@@ -2,7 +2,7 @@
 @import url("skins.css");
 * { box-sizing: border-box }
 html, body { margin: 0; height: 100%; background: transparent; overflow: hidden }
-body { font-family: var(--body); color: var(--fg); -webkit-font-smoothing: antialiased; user-select: none; cursor: default }
+body { font-family: var(--body); color: var(--fg); -webkit-font-smoothing: antialiased; -webkit-user-select: none; user-select: none; cursor: default }
 button { font: inherit; color: inherit; cursor: default }
 
 /* The window's vibrancy blurs what is behind it; this tints it to the palette. */
@@ -23,7 +23,7 @@ button { font: inherit; color: inherit; cursor: default }
 .dinput textarea::placeholder { color: var(--dim) }
 .dinput .txt, .agtr .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 /* Thingy's avatar: a round face that plays the loop for its mood (src/ui/avatar.tsx). */
-.davatar { width: 30px; height: 30px; flex: none; user-select: none; transition: width .25s var(--ease), height .25s var(--ease) }
+.davatar { width: 30px; height: 30px; flex: none; -webkit-user-select: none; user-select: none; transition: width .25s var(--ease), height .25s var(--ease) }
 .dinput .davatar { align-self: flex-start }
 /* Thingy's robot, the pager: the avatar window floats it and the app shows it as .davatar. */
 .obody, .bot { --bot: #ee7d6d; --bot-dark: #cf6152; --bot-light: #f6a092; --bot-screen: #4fbf8f; --bot-pixel: #173a2d;
@@ -70,7 +70,7 @@ button { font: inherit; color: inherit; cursor: default }
   font-family: var(--display); font-weight: 800; font-size: 16px }
 
 .dbody { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 2px 26px 16px 16px; display: flex; flex-direction: column; gap: 10px;
-  font-size: 14px; line-height: 21px; scrollbar-width: none; user-select: text; cursor: auto }
+  font-size: 14px; line-height: 21px; scrollbar-width: none; -webkit-user-select: text; user-select: text; cursor: auto }
 .dbody::-webkit-scrollbar { display: none }
 .dbody:empty { display: none }
 .dbody ul, .dbody ol { margin: 0 0 8px; padding-left: 18px; display: grid; gap: 2px }
@@ -200,7 +200,7 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dsystem::before, .dsystem::after { content: ""; flex: 1; height: 1px; background: var(--border) }
 .dcodercard { flex: none }
 
-.dcard { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; user-select: none }
+.dcard { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; -webkit-user-select: none; user-select: none }
 .dcard .head { display: flex; align-items: center; gap: 12px; padding: 12px 12px 0 }
 .dcard .head .dapp { width: 32px; height: 32px; font-size: 14px; background: var(--elev); border: 0 }
 .dcard .head b { font-size: 14px; line-height: 20px; font-weight: 600 }
@@ -237,7 +237,7 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dsecret .head b { white-space: pre-wrap; overflow-wrap: anywhere }
 .dsecret .head small { overflow-wrap: anywhere }
 .dsecret-field { padding: 12px 12px 0 }
-.dsecret-field input { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--ink); color: var(--fg); font: inherit; font-size: 14px; outline: 0; user-select: text }
+.dsecret-field input { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--ink); color: var(--fg); font: inherit; font-size: 14px; outline: 0; -webkit-user-select: text; user-select: text }
 .dsecret-field input:focus-visible { border-color: var(--accent) }
 .dchoice .head b { white-space: pre-wrap; overflow-wrap: anywhere }
 .dchoice-options { display: grid; gap: 6px; padding: 12px 12px 0 }
@@ -248,7 +248,7 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dchoice-option[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--elev)) }
 .dchoice-answered .dchoice-option:disabled { opacity: .6 }
 .dchoice-answered .dchoice-option[aria-pressed="true"]:disabled { opacity: 1 }
-.dchoice .acts input { flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--ink); color: var(--fg); font: inherit; font-size: 13px; outline: 0; user-select: text }
+.dchoice .acts input { flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--ink); color: var(--fg); font: inherit; font-size: 13px; outline: 0; -webkit-user-select: text; user-select: text }
 .dchoice .acts input:focus-visible { border-color: var(--accent) }
 .dchoice-answer { padding: 10px 12px 12px; font-size: 12.5px; line-height: 18px; color: var(--muted); overflow-wrap: anywhere }
 .dchoice-error { padding: 8px 12px 0; font-size: 12.5px; line-height: 18px; color: var(--err); overflow-wrap: anywhere }
@@ -314,7 +314,7 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .qr svg { display: block; width: 100%; height: 100% }
 .qr.dim svg { opacity: .15 }
 .qr .over { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink); font-weight: 600; font-size: 14px }
-.code { font-family: var(--mono); font-size: 15px; letter-spacing: .12em; color: var(--fg); user-select: text }
+.code { font-family: var(--mono); font-size: 15px; letter-spacing: .12em; color: var(--fg); -webkit-user-select: text; user-select: text }
 .wait { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg); padding: 6px 12px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border) }
 
 /* Reduce motion stops animation by its name only, so a spinner keeps its phase delay. Spinners show work
@@ -415,7 +415,7 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dsecrets .dsecret .kv .dmono { font-size: 12.5px }
 .dsecrets .dsecret :is(.dmcp, .acts) { padding: 14px 0 0 }
 .dsecrets .dsecret .acts .dmuted { overflow-wrap: anywhere }
-.dcard.dsecret { user-select: text }
+.dcard.dsecret { -webkit-user-select: text; user-select: text }
 .dcard.dsecret .dsecret-note { padding: 8px 0 0; font-size: 12.5px }
 .dcard.dsecret .acts .dmuted { align-self: center; font-size: 12.5px }
 .dsecret-intro { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 16px }
@@ -501,7 +501,7 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dshare .code { font-size: 12.5px; letter-spacing: 0; overflow-wrap: anywhere }
 
 /* Product cards: a row that scrolls sideways. */
-.dprods { flex: none; display: flex; gap: 10px; overflow-x: auto; scrollbar-width: none; padding-bottom: 4px; margin: 2px 0 8px; user-select: none }
+.dprods { flex: none; display: flex; gap: 10px; overflow-x: auto; scrollbar-width: none; padding-bottom: 4px; margin: 2px 0 8px; -webkit-user-select: none; user-select: none }
 .dprods::-webkit-scrollbar { display: none }
 .dprod { flex: none; width: 208px; position: relative }
 .dbody a.dprod-card, .dprod-card { display: grid; grid-template-rows: auto 1fr; height: 100%; color: var(--fg); text-decoration: none; border: 1.5px solid var(--border); border-radius: 16px;
@@ -522,7 +522,7 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dprod.pending .dprod-card { min-height: 220px; cursor: default }
 
 /* Recommendation cards: places, films, events. Shorter than the phone's and without buttons; a click opens the page, or Maps for a place. */
-.drecs { flex: none; display: flex; gap: 10px; overflow-x: auto; scrollbar-width: none; padding-bottom: 4px; margin: 2px 0 8px; align-items: start; user-select: none }
+.drecs { flex: none; display: flex; gap: 10px; overflow-x: auto; scrollbar-width: none; padding-bottom: 4px; margin: 2px 0 8px; align-items: start; -webkit-user-select: none; user-select: none }
 .drecs::-webkit-scrollbar { display: none }
 .dbody a.drec, .drec { flex: none; width: 216px; display: grid; color: var(--fg); text-decoration: none; border: 1.5px solid var(--border); border-radius: 16px;
   overflow: hidden; background: var(--elev); box-shadow: 0 3px 0 var(--border); cursor: pointer }
@@ -653,7 +653,7 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dfield input[type="time"], .dfield input[type="date"] { color-scheme: dark }
 
 /* Custom bots list and editor */
-.bot-av { flex: none; display: inline-flex; align-items: center; justify-content: center; user-select: none }
+.bot-av { flex: none; display: inline-flex; align-items: center; justify-content: center; -webkit-user-select: none; user-select: none }
 .bot-av .bot-face { width: 100%; height: 100% }
 .bot-item { align-items: center }
 .bot-sec-row { display: flex; align-items: center; justify-content: space-between; gap: 8px }
@@ -675,7 +675,7 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dreader .rbody { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 14px }
 .dreader .kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 13px; line-height: 20px }
 .dreader .kv span:nth-child(odd) { color: var(--muted) }
-.dreader .kv span:nth-child(even) { overflow-wrap: anywhere; user-select: text }
+.dreader .kv span:nth-child(even) { overflow-wrap: anywhere; -webkit-user-select: text; user-select: text }
 .dreader .rfiles { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0 }
 .dreader .rfiles li { display: contents }
 .dreader .rfile { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border: 1px solid transparent; border-radius: var(--radius-sm); background: var(--elev); color: var(--fg); font: inherit; font-size: 12px; line-height: 18px; cursor: pointer }
@@ -688,7 +688,7 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dreader .rsaved { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted) }
 .dreader .rsaved .dbtn { min-height: 24px }
 .dreader .rsaved.bad { color: var(--err) }
-.dreader .rtext { flex: 1; min-height: 0; overflow: auto; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; user-select: text }
+.dreader .rtext { flex: 1; min-height: 0; overflow: auto; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; -webkit-user-select: text; user-select: text }
 .dreader .rframe { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: #fff; color: #1d1d1f }
 
 /* Shortcut sheet: every key in the bar, opened with Cmd-/. */
@@ -699,7 +699,7 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 
 /* Pictures in a reply: a row of thumbnails; hover shows Save, a click opens the viewer. */
 .drpics { display: flex; flex-wrap: wrap; gap: 8px }
-.drpic { position: relative; width: 200px; height: 125px; border-radius: var(--radius); overflow: hidden; flex: none; background: var(--elev); user-select: none }
+.drpic { position: relative; width: 200px; height: 125px; border-radius: var(--radius); overflow: hidden; flex: none; background: var(--elev); -webkit-user-select: none; user-select: none }
 .drpic .pic { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in }
 .drpic img { display: block; width: 100%; height: 100%; object-fit: cover }
 .drpic .save { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; padding: 0;
@@ -709,7 +709,7 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .drpic.gone { border: 1px dashed var(--dim); background: none; color: var(--muted); display: grid; place-items: center; font-size: 12px; text-align: center; padding: 8px }
 .dviewer .vi { flex: 1; min-height: 0; display: flex; align-items: center; gap: 10px; padding: 14px }
 .dviewer .vi { overflow: hidden }
-.dviewer .vi img { flex: 1; min-width: 0; height: 100%; object-fit: contain; border-radius: var(--radius-sm); touch-action: none; transform-origin: 0 0; user-select: none; -webkit-user-drag: none }
+.dviewer .vi img { flex: 1; min-width: 0; height: 100%; object-fit: contain; border-radius: var(--radius-sm); touch-action: none; transform-origin: 0 0; -webkit-user-select: none; user-select: none; -webkit-user-drag: none }
 .dviewer .nav { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--border); background: var(--elev); color: var(--fg); display: grid; place-items: center; padding: 0; flex: none }
 .dviewer .nav:disabled { opacity: .3 }
 .dviewer .nav.prev svg { transform: rotate(180deg) }
@@ -723,7 +723,7 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dsaved.bad { background: var(--err) }
 
 /* Under a finished reply: Copy, and the agent that answered. */
-.dmessage-time { font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; color: var(--muted); user-select: none }
+.dmessage-time { font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; color: var(--muted); -webkit-user-select: none; user-select: none }
 .turn > .dmessage-time { align-self: flex-end; margin: -6px 3px 0 0 }
 .dreplyacts { display: flex; margin: -4px 0 0 -6px }
 .dreplyacts:has(.dmessage-time) { margin-left: 0; align-items: center; gap: 6px }
@@ -751,7 +751,7 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dmrow[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 28%, transparent) }
 
 /* Charts from show_chart and show_stock_chart. Hover reads a point; a stock's range buttons fetch it again. */
-.dchart { border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev); padding: 12px 14px 10px; display: grid; gap: 8px; user-select: none }
+.dchart { border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev); padding: 12px 14px 10px; display: grid; gap: 8px; -webkit-user-select: none; user-select: none }
 .dchart .ch { display: flex; align-items: flex-start; gap: 12px }
 .dchart .ch b { font-size: 14px; font-weight: 600 }
 .dchart .ch small { font-size: 12px; color: var(--muted) }
@@ -772,7 +772,7 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dchart .foot .src { margin-left: auto }
 .droute { gap: 10px }
 /* What show put in the chat: each email row opens the reader. */
-.dshown { padding: 4px; user-select: auto }
+.dshown { padding: 4px; -webkit-user-select: auto; user-select: auto }
 .dshown ol { display: grid; gap: 2px; list-style: none; margin: 0; padding: 0 }
 .dshown .dopen { display: grid; min-width: 0; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer }
 .dshown .dopen:hover { background: var(--hover) }
@@ -1026,7 +1026,7 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dstate.ask { border-color: color-mix(in srgb, var(--hot) 50%, transparent); color: var(--hot) }
 .dapp.dcoderav { width: 28px; height: 28px; border-radius: var(--radius-sm); font-size: 10.5px; background: var(--elev) }
 .dapp.dcoderav.claude { color: #F2A27A } .dapp.dcoderav.codex { color: var(--fg) }
-.dcard.dcoder { flex: none; user-select: text }
+.dcard.dcoder { flex: none; -webkit-user-select: text; user-select: text }
 .dcoder .row { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px }
 .dcoder .sec { font-size: var(--label-size); font-weight: 600; letter-spacing: var(--label-track); text-transform: var(--label-case); color: var(--dim); padding: 8px 12px 2px }
 .dcoder .plan { display: grid; gap: 2px; padding: 0 12px }
@@ -1040,7 +1040,7 @@ button.dachip:hover { border-color: var(--border-hi) }
    keeps a readable column in the middle of the conversation. */
 .agshell { flex: 1 1 auto; min-height: 0; display: flex; position: relative }
 .agmain, .agconv { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column }
-.agshell.resizing { user-select: none; cursor: col-resize } .agshell.resizing-bottom { cursor: row-resize }
+.agshell.resizing { -webkit-user-select: none; user-select: none; cursor: col-resize } .agshell.resizing-bottom { cursor: row-resize }
 .agshell:is(.resizing, .tabdrag) .agpviews { pointer-events: none }
 #agbody { padding: 12px 20px 12px }
 .agdiv { flex: none; width: 7px; margin: 0 -3px; cursor: col-resize; position: relative; z-index: 2; outline: 0 }
@@ -1065,7 +1065,7 @@ button.dachip:hover { border-color: var(--border-hi) }
 .agpbtn:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); color: var(--fg) }
 .agshell.narrow [data-pact="dock"] { display: none }
 /* A tab dragged to the right or bottom edge docks there; the zone shows where. */
-.agshell.tabdrag { user-select: none; cursor: grabbing }
+.agshell.tabdrag { -webkit-user-select: none; user-select: none; cursor: grabbing }
 .agtab.dragging { opacity: .4 }
 .agtabghost { position: fixed; left: 0; top: 0; transform: translate(var(--x, 0), var(--y, 0)); z-index: 50; pointer-events: none; background: var(--elev, var(--elev)); color: var(--fg); box-shadow: 0 6px 18px color-mix(in srgb, var(--shade) 45%, transparent) }
 .agdropzone { position: absolute; z-index: 4; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 8px; border-radius: var(--radius); border: 1px dashed var(--accent); background: color-mix(in srgb, var(--ok) 10%, transparent); color: var(--accent); font-size: 12px; pointer-events: none }
@@ -1086,7 +1086,7 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dsubrow .kstop:hover { color: var(--fg) }
 .agpstage { flex: 1; min-height: 0; position: relative; overflow: hidden; display: grid; place-items: center; background: var(--deep) }
 .agpstage.img { display: block; cursor: grab; touch-action: none } .agpstage.img.drag { cursor: grabbing }
-.agpstage.img img { position: absolute; left: 0; top: 0; transform: translate3d(var(--x, 0), var(--y, 0), 0) scale(var(--scale, 1)); transform-origin: 0 0; max-width: none; image-rendering: auto; user-select: none; -webkit-user-drag: none }
+.agpstage.img img { position: absolute; left: 0; top: 0; transform: translate3d(var(--x, 0), var(--y, 0), 0) scale(var(--scale, 1)); transform-origin: 0 0; max-width: none; image-rendering: auto; -webkit-user-select: none; user-select: none; -webkit-user-drag: none }
 .agpstage.img.drag img, .agpstage.img.zooming img { will-change: transform }
 .agpstage video { max-width: 100%; max-height: 100%; outline: 0 }
 .agpstage.pdf { display: flex } .agpstage.pdf iframe { flex: 1; border: 0; background: #fff }
@@ -1119,7 +1119,7 @@ button.dachip:hover { border-color: var(--border-hi) }
 .agtree { flex: 1; min-height: 0; overflow: auto; padding: 4px; outline: 0 }
 .agtrows { position: relative } .agtrows > .agtr { position: absolute; top: 0; left: 0; right: 0 }
 .agtree.dropping { outline: 1px dashed var(--accent); outline-offset: -4px }
-.agtr { display: flex; align-items: center; gap: 6px; padding: 3px 8px 3px calc(8px + var(--d) * 16px); border-radius: 5px; font: 12px var(--mono); color: var(--fg); cursor: pointer; user-select: none }
+.agtr { display: flex; align-items: center; gap: 6px; padding: 3px 8px 3px calc(8px + var(--d) * 16px); border-radius: 5px; font: 12px var(--mono); color: var(--fg); cursor: pointer; -webkit-user-select: none; user-select: none }
 .agtr:hover { background: color-mix(in srgb, var(--fg) 5%, transparent) } .agtr.on { background: color-mix(in srgb, var(--fg) 9%, transparent) }
 .agtr.drop { background: color-mix(in srgb, var(--ok) 14%, transparent); box-shadow: inset 0 0 0 1px var(--accent) }
 .agtr.ign { opacity: .5 } .agtr svg { flex: none; color: var(--muted) }
@@ -1165,7 +1165,7 @@ button.dachip:hover { border-color: var(--border-hi) }
 /* A file of the Files tab as text, and a terminal tab. */
 .agcode { flex: 1; min-height: 0; overflow: auto }
 .agcode pre { margin: 0; padding: 8px 10px; font: 11.5px/17px var(--mono); color: var(--fg); white-space: pre; tab-size: 4 }
-.agcode .ln { display: inline-block; width: var(--lnw, 3ch); margin-right: 12px; text-align: right; color: var(--dim); -webkit-user-select: none; user-select: none }
+.agcode .ln { display: inline-block; width: var(--lnw, 3ch); margin-right: 12px; text-align: right; color: var(--dim); -webkit-user-select: none; -webkit-user-select: none; user-select: none }
 .agcode .k, .dcoderen .cmd .k { color: #C792EA } .agcode .s, .dcoderen .cmd .s { color: #A5D6A7 } .agcode .c, .dcoderen .cmd .c { color: var(--dim); font-style: italic } .agcode .n, .dcoderen .cmd .n { color: #F2B482 }
 .agpview.term .tm-term { flex: 1; min-height: 0; height: auto; padding: 6px 8px; background: var(--deep) }
 /* A terminal screen (terminals/termview.ts): its canvas, and the hidden field keys and IME type into. */
@@ -1205,7 +1205,7 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dsubprompt .prompt-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 .dsubprompt .prompt-toggle svg { width: 12px; height: 12px }
 .dsubprompt .prompt-toggle[aria-expanded="true"] svg { transform: rotate(90deg) }
-.dsubprompt pre { margin: 4px 8px 8px 32px; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/20px var(--mono); color: var(--muted); user-select: text }
+.dsubprompt pre { margin: 4px 8px 8px 32px; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/20px var(--mono); color: var(--muted); -webkit-user-select: text; user-select: text }
 .dcrumb { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 16px; color: var(--muted); margin-bottom: 16px; white-space: nowrap }
 .dcrumb button:not(.dbtn) { all: unset; cursor: pointer; overflow: hidden; text-overflow: ellipsis } .dcrumb button:not(.dbtn):hover { color: var(--fg) }
 .dcrumb button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
@@ -1222,11 +1222,11 @@ button.dachip:hover { border-color: var(--border-hi) }
 /* A plain step opens on click to show its whole target, such as a long command. */
 .dbody .dcoderen.tool.row.step { cursor: pointer }
 .dbody .dcoderen.tool.row.step.full { align-items: start }
-.dbody .dcoderen.tool.row.step.full .tt { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 20px; cursor: text; user-select: text }
-.dbody .dcoderen.tool.row .out.box { max-height: 260px; overflow: auto; white-space: pre; overflow-wrap: normal; margin-top: 5px; border: 1px solid var(--border); cursor: text; user-select: text }
-.dbody .dcoderen.tool .cmd { cursor: text; user-select: text }
+.dbody .dcoderen.tool.row.step.full .tt { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 20px; cursor: text; -webkit-user-select: text; user-select: text }
+.dbody .dcoderen.tool.row .out.box { max-height: 260px; overflow: auto; white-space: pre; overflow-wrap: normal; margin-top: 5px; border: 1px solid var(--border); cursor: text; -webkit-user-select: text; user-select: text }
+.dbody .dcoderen.tool .cmd { cursor: text; -webkit-user-select: text; user-select: text }
 /* An open step's details under its row: what it was called with, then what it returned. */
-.dstepd { display: grid; gap: 4px; margin: 2px 0 6px 18px; padding: 6px 0 6px 10px; border-left: 1px solid var(--border); font-size: 12px; line-height: 18px; color: var(--muted); cursor: text; user-select: text }
+.dstepd { display: grid; gap: 4px; margin: 2px 0 6px 18px; padding: 6px 0 6px 10px; border-left: 1px solid var(--border); font-size: 12px; line-height: 18px; color: var(--muted); cursor: text; -webkit-user-select: text; user-select: text }
 .dstepd .hd { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 500; color: var(--dim); text-transform: uppercase; letter-spacing: .04em }
 .dstepd .hd + * { margin-bottom: 4px }
 .dstepd dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 10px; row-gap: 2px; margin: 0 }
@@ -1240,7 +1240,7 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dstepd .cp { display: grid; place-items: center; width: 18px; height: 18px }
 .dstepd .cp svg { width: 12px; height: 12px }
 .dstepd .more { justify-self: start; font-size: 12px; color: var(--accent) }
-.ddiff { grid-column: 2 / -1; margin-top: 5px; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: auto; max-height: 320px; font: 11.5px/18px var(--mono); cursor: text; user-select: text }
+.ddiff { grid-column: 2 / -1; margin-top: 5px; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: auto; max-height: 320px; font: 11.5px/18px var(--mono); cursor: text; -webkit-user-select: text; user-select: text }
 .ddiff + .ddiff { margin-top: 6px }
 .ddiff .dh { padding: 3px 10px; border-bottom: 1px solid var(--border); background: var(--surface); color: var(--dim) }
 .ddiff > div:not(.dh) { padding: 0 10px; white-space: pre; color: var(--muted); min-width: max-content }
@@ -1416,10 +1416,10 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dcoderen.user b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
 .dcoderen.user a { color: var(--accent); overflow-wrap: anywhere }
 /* Edit sits beside the bubble, out of its flow, and shows while the pointer is on the message. */
-.dprompt-edit-open { position: absolute; right: 100%; bottom: 2px; padding: 8px; opacity: 0; user-select: none; transition: opacity .2s var(--glide) }
+.dprompt-edit-open { position: absolute; right: 100%; bottom: 2px; padding: 8px; opacity: 0; -webkit-user-select: none; user-select: none; transition: opacity .2s var(--glide) }
 .dcoderen.user:hover > .dprompt-edit-open, .dprompt-edit-open:focus-visible { opacity: 1 }
 .dcoderen.user.dprompt-edit { width: 100%; gap: 8px; white-space: normal }
-.dprompt-edit textarea { width: 100%; max-height: 320px; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--fg); font: inherit; user-select: text }
+.dprompt-edit textarea { width: 100%; max-height: 320px; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--fg); font: inherit; -webkit-user-select: text; user-select: text }
 .dprompt-edit .note { font-size: 12px; line-height: 16px; color: var(--muted) }
 .dprompt-edit .acts { display: flex; justify-content: flex-end; gap: 6px }
 .dcoderen.fromsession { display: grid; gap: 2px; padding: 6px 10px; border-left: 2px solid var(--border); font-size: 13px; line-height: 19px; white-space: pre-wrap }
@@ -1541,7 +1541,7 @@ button.dachip:hover { border-color: var(--border-hi) }
 .cc-pjc .box { position: relative; border: 1px solid var(--border); border-radius: var(--radius); background: color-mix(in srgb, var(--elev) 92%, transparent); padding: 10px 10px 8px 12px; display: grid; gap: 8px }
 .cc-pjc .box:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, transparent) }
 .cc-pjc textarea { display: block; width: 100%; resize: none; min-height: 21px; max-height: 200px; line-height: 21px; overflow-y: hidden; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin }
-.cc-pjc input, .cc-pjc textarea { border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; font-size: 14px; caret-color: var(--accent); padding: 0; min-width: 0; user-select: text }
+.cc-pjc input, .cc-pjc textarea { border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; font-size: 14px; caret-color: var(--accent); padding: 0; min-width: 0; -webkit-user-select: text; user-select: text }
 .cc-pjc input::placeholder, .cc-pjc textarea::placeholder { color: var(--dim) }
 .cc-pjc .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap }
 .cc-pjc .choices { display: contents }
@@ -1799,7 +1799,7 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dsecret { flex: 1; font-family: var(--mono); font-size: 12.5px }
 .dcred-form { padding: 10px 0; border-bottom: 1px solid var(--border); display: grid; gap: 8px; font-size: 13px }
 .dflow { padding: 8px 10px; margin: 4px 0; border-radius: var(--radius-sm); background: var(--elev); border: 1px solid var(--border); font-size: 12.5px; display: grid; gap: 6px }
-.dflowcode { font-family: var(--mono); font-size: 18px; font-weight: 600; letter-spacing: .1em; user-select: all; cursor: text }
+.dflowcode { font-family: var(--mono); font-size: 18px; font-weight: 600; letter-spacing: .1em; -webkit-user-select: all; user-select: all; cursor: text }
 /* A state chip: neutral, or coloured by what it says. Built by stateChip. */
 .chip { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); font-size: 10.5px; font-weight: 600; line-height: 17px; white-space: nowrap }
 .chip.running, .chip.run, .chip.done { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent) }
@@ -1876,7 +1876,7 @@ button.dachip:hover { border-color: var(--border-hi) }
 .agrunninglist { flex: 1; min-height: 0; overflow: auto; padding: 4px }
 .agrunningrow { cursor: default }
 .agrunningrow .t { cursor: pointer }
-.agrunningrow.whole .t b { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text }
+.agrunningrow.whole .t b { white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text }
 .agrunningrow .r { display: flex; gap: 6px; align-items: center }
 .agrunningrow .dbtn { padding: 2px 10px; min-height: 0; font-size: 12px }
 .agrunningerror { padding: 8px }
@@ -1956,7 +1956,7 @@ button.dachip:hover { border-color: var(--border-hi) }
 .prompt-stash-panel button:focus-visible { outline: 2px solid var(--accent) }
 .prompt-stash-panel button:disabled { opacity: .4; cursor: default }
 .prompt-stash-note { padding: 8px 16px; color: var(--dim); font-size: 12px; line-height: 16px }
-.dcoderen.tool .call-details { grid-column: 2 / -1; min-width: 0; cursor: text; user-select: text }
+.dcoderen.tool .call-details { grid-column: 2 / -1; min-width: 0; cursor: text; -webkit-user-select: text; user-select: text }
 .call-details dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin: 8px 0; font-size: 12px; line-height: 16px }
 .call-details dt, .call-details h4 { color: var(--dim); font-size: 12px; line-height: 16px; font-weight: 400 }
 .call-details dd { margin: 0; overflow-wrap: anywhere }
@@ -2094,12 +2094,12 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .oui-bar-curr { --tone: var(--accent); position: absolute; inset: 2px 0; transform-origin: left center; border-radius: 999px; background: var(--tone); transition: transform .3s var(--ease) }
 .oui-bar-num { color: var(--muted); text-align: right; white-space: nowrap }
 .oui-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px }
-.oui-btn { min-height: 32px; padding: 0 15px; border-radius: 999px; font-size: 13px; cursor: pointer; user-select: none }
+.oui-btn { min-height: 32px; padding: 0 15px; border-radius: 999px; font-size: 13px; cursor: pointer; -webkit-user-select: none; user-select: none }
 .oui-btn:disabled { cursor: default }
 .oui-form { display: flex; flex-direction: column; gap: 12px; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev) }
 .oui-card > .oui-form { padding: 0; border: 0; background: none }
 .oui-field { display: flex; flex-direction: column; gap: 5px }
-.oui-input, .oui-textarea { width: 100%; box-sizing: border-box; padding: 7px 11px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--fg); font: 13.5px/1.4 var(--body); user-select: text }
+.oui-input, .oui-textarea { width: 100%; box-sizing: border-box; padding: 7px 11px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--fg); font: 13.5px/1.4 var(--body); -webkit-user-select: text; user-select: text }
 .oui-input { min-height: 34px }
 .oui-textarea { resize: vertical }
 .oui-input:focus-visible, .oui-textarea:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent) }
@@ -2200,7 +2200,7 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .dash-dock-link:hover { color: var(--fg); background: var(--hover) }
 .dash-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted) }
 .dash-sheet { border: 1px solid var(--border); border-radius: var(--radius); background: color-mix(in srgb, var(--surface) 88%, var(--ink)); box-shadow: var(--shadow-card); overflow: hidden }
-.dash-transcript { max-height: 260px; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; scrollbar-width: thin; user-select: text; cursor: auto }
+.dash-transcript { max-height: 260px; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; scrollbar-width: thin; -webkit-user-select: text; user-select: text; cursor: auto }
 .dash-transcript-empty { font-size: 12.5px; color: var(--muted); padding: 4px 2px }
 .dash-ask { font-size: 13.5px; line-height: 1.45 }
 .dash-reply { font-size: 13.5px; line-height: 1.5; color: var(--fg) }
@@ -2311,7 +2311,7 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .dconnect-paste .dfield input { min-height: 36px; font-family: var(--mono); font-size: 12px }
 .dconnect-paste .dbtn { min-height: 36px; padding: 0 12px; font-size: 14px }
 .dconnect .derr { min-height: 18px; font-size: 14px; line-height: 20px; text-wrap: pretty }
-.dkey { font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; user-select: text }
+.dkey { font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text }
 .dassistant { margin-bottom: 12px }
 .dassistant .dtoggle { padding: 10px 12px }
 
@@ -2332,7 +2332,7 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .turn > :not(.dcoderen) { margin-left: 40px }
 .dreplyface { display: none }
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dcoderen.agent > .dreplyface { display: block; position: absolute; left: 0; top: 0; width: 28px; height: 28px; max-width: none; border-radius: 50%;
-  pointer-events: none; user-select: none }
+  pointer-events: none; -webkit-user-select: none; user-select: none }
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dcard .acts kbd { display: none }
 /* Keep the time visible while the reply actions appear on hover or focus. */
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dreplyacts { margin-top: -2px }
@@ -2450,7 +2450,7 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .mg-actions { justify-content: space-between; font-size: 12px; color: var(--muted); flex-wrap: wrap }
 .mg-actions strong { font-weight: 500; color: var(--link) }
 .mg-inspector .dmem { padding: 14px 0; gap: 6px; border-radius: 0; border-top: 1px solid var(--border-hi); grid-template-columns: minmax(0,1fr) }
-.mg-inspector .c, .mg-inspector q { user-select: text }
+.mg-inspector .c, .mg-inspector q { -webkit-user-select: text; user-select: text }
 .mg-edit, .mg-neighbor { padding: 0 }
 .mg-neighbor { color: var(--fg); font-weight: 600; justify-self: start }
 .mg-edit:hover, .mg-neighbor:hover { text-decoration: underline; color: var(--fg) }
@@ -2531,7 +2531,7 @@ body:has(> .server-reconnect) > :is(.cc-set-scrim, .am-scrim) { top: var(--recon
 .pf-activity-head { display: flex; align-items: center; justify-content: space-between; gap: 8px }
 .pf-activity-title { display: inline-flex; align-items: center; gap: 7px; font-size: 12px }
 .pf-activity-title b { font-weight: 600 }
-.pf-activity-summary { margin: 0; font-size: 12.5px; line-height: 18px; color: var(--fg); user-select: text }
+.pf-activity-summary { margin: 0; font-size: 12.5px; line-height: 18px; color: var(--fg); -webkit-user-select: text; user-select: text }
 .pf-activity-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px }
 .pf-act-row { display: flex; align-items: baseline; gap: 8px; font-size: 12px; line-height: 17px }
 .pf-act-row time { color: var(--dim); font-variant-numeric: tabular-nums; flex-shrink: 0; font-size: 11px }
@@ -2541,7 +2541,7 @@ body:has(> .server-reconnect) > :is(.cc-set-scrim, .am-scrim) { top: var(--recon
 .pf-act-row.kind-graph .pf-act-dot { background: #4cb9ae }
 .pf-act-row.kind-summary .pf-act-dot { background: #8bb66f }
 .pf-act-row.kind-error .pf-act-dot { background: var(--err) }
-.pf-act-msg { color: var(--muted); overflow-wrap: anywhere; user-select: text }
+.pf-act-msg { color: var(--muted); overflow-wrap: anywhere; -webkit-user-select: text; user-select: text }
 .pf-act-row.kind-error .pf-act-msg { color: var(--err) }
 .pf-act-row.kind-summary .pf-act-msg { color: var(--fg) }
 
@@ -2582,7 +2582,7 @@ body:has(> .server-reconnect) > :is(.cc-set-scrim, .am-scrim) { top: var(--recon
 .pf-row:last-child { border-bottom-color: transparent }
 .pf-row:hover { background: var(--hover) }
 .pf-row-main { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 8px; min-width: 0; flex: 1 }
-.pf-row-text { font-size: 13.5px; line-height: 20px; color: var(--fg); overflow-wrap: anywhere; user-select: text }
+.pf-row-text { font-size: 13.5px; line-height: 20px; color: var(--fg); overflow-wrap: anywhere; -webkit-user-select: text; user-select: text }
 .pf-detail-pill { font-size: 11.5px; padding: 1px 7px; border-radius: 999px; background: var(--elev); color: var(--muted); white-space: nowrap }
 .pf-pinned { font-size: 10.5px; padding: 1px 6px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border)); color: var(--accent); white-space: nowrap }
 
@@ -2600,7 +2600,7 @@ body:has(> .server-reconnect) > :is(.cc-set-scrim, .am-scrim) { top: var(--recon
 .pf-tag.tone-like .pf-tag-dot { background: var(--accent) }
 .pf-tag.tone-dislike .pf-tag-dot { background: var(--err) }
 .pf-tag.tone-place .pf-tag-dot { background: #e5aa54 }
-.pf-tag-text { overflow-wrap: anywhere; user-select: text }
+.pf-tag-text { overflow-wrap: anywhere; -webkit-user-select: text; user-select: text }
 .pf-tag-detail { font-size: 11.5px; color: var(--muted) }
 .pf-tag .pf-row-acts { margin-left: 2px; margin-right: -4px }
 .pf-tag .pf-icon-btn { width: 20px; height: 20px }
@@ -2657,7 +2657,7 @@ body:has(> .server-reconnect) > :is(.cc-set-scrim, .am-scrim) { top: var(--recon
 .pf-detail-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
 .pf-detail-title h2 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -.01em }
 .pf-detail-acts { display: flex; align-items: center; gap: 6px; flex-shrink: 0 }
-.pf-summary { margin: 0; font-size: 14px; line-height: 22px; color: var(--fg); user-select: text }
+.pf-summary { margin: 0; font-size: 14px; line-height: 22px; color: var(--fg); -webkit-user-select: text; user-select: text }
 .pf-detail-sec { display: flex; flex-direction: column; gap: 10px }
 .pf-detail-sec h4 { margin: 0; font-size: 11.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; padding-bottom: 6px; border-bottom: 1px solid var(--border) }
 .pf-rel-grid { display: flex; flex-direction: column; gap: 8px }
@@ -2683,3 +2683,6 @@ body:has(> .server-reconnect) > :is(.cc-set-scrim, .am-scrim) { top: var(--recon
   .pf-person-detail { padding: 16px }
   .pf-editor-grid, .pf-add-rel { grid-template-columns: 1fr }
 }
+
+/* Text is selected in the chat and in fields only. */
+input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-select: text }

@@ -1,7 +1,7 @@
 /* The overlay while the assistant uses the Mac: two transparent windows.
    The ring window covers the screen and never takes a click; the strip
    window, at the top centre, holds the goal and Stop. */
-html, .wbody { background: transparent; margin: 0; overflow: hidden; user-select: none; -webkit-user-select: none }
+html, .wbody { background: transparent; margin: 0; overflow: hidden; -webkit-user-select: none; user-select: none; -webkit-user-select: none }
 .wbody[data-part="ring"] { width: 100vw; height: 100vh; pointer-events: none }
 /* A soft glow round the screen's edge says the assistant has the Mac. */
 .wedge { position: fixed; inset: 0; border-radius: 10px; pointer-events: none;
