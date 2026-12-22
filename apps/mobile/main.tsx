@@ -26,6 +26,7 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Setup, LinkDevice, invite, type Invitation } from "./pairing";
+import { Notifications } from "./notifications";
 import { Drawer, Header, Sidebar, type Chat } from "./navigation";
 import { Settings, type Routine, type Model } from "./settings";
 import "./style.css";
@@ -544,7 +545,26 @@ function App() {
             busy={busy}
             show={() => setDrawer(true)}
             start={() => void run(() => start(null))}
-          />
+          >
+            <Notifications
+              notices={threads.notices}
+              visit={(item, reply) =>
+                run(async () => {
+                  const next = items.find((c) => c.id === item.id) ??
+                    threads.threads.get(item.id)?.chat ?? {
+                      id: item.id,
+                      title: item.title,
+                      updated_at: item.at,
+                      pinned: false,
+                      bot_id: null,
+                    };
+                  await open(next);
+                  const target = threads.threads.get(item.id);
+                  if (reply && target) threads.submit(target, reply, false);
+                })
+              }
+            />
+          </Header>
           {error && (
             <aside role="alert" className="derr">
               {error}

@@ -26,6 +26,7 @@ macro_rules! actions {
 }
 
 reads! {
+    alerts_list:ListAlerts,
     provider_auth:GetProviderAuth, routed_models:ListRoutedModels, secret_allows:ListSecretAllows, active_runs:ListActiveRuns, providers:GetProviderRouting,endpoints:ListModelEndpoints,secrets_list:ListSecrets,devices:ListDevices, profile:GetUserProfile, dashboards:ListDashboards,
     graph:ListMemoryGraph, grants:ListGrants, credits:GetCredits, usage:GetUsageDetails,
     owner_models:GetOwnerModels, permissions:GetAppTools, accounts:ListAppAccounts,
@@ -34,6 +35,7 @@ reads! {
     search_apps:SearchApps, memory_history:ListMemoryHistory, improvements:ListMemoryImprovements,
 }
 actions! {
+    alerts_read:ReadAlerts, alerts_dismiss:DismissAlerts,
     disconnect_provider_auth:DisconnectProviderAuth,
     forget_secret_allow:ForgetSecretAllow, set_providers:SetProviderRouting,save_secret:UpdateSecret,add_secret:AddSecret,remove_secret:DeleteSecret,timezone:SetTimezone, stop:CancelRun, remove_device:RemoveDevice, delete_dashboard:DeleteDashboard,
     delete_memory:DeleteMemory, delete_skill:DeleteSkill, undo_skill:UndoSkill,

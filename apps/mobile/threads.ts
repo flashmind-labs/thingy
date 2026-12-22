@@ -2,6 +2,12 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { get, set, del, entries } from "idb-keyval";
 import { useRef, useReducer, useEffect } from "react";
 import type { ThinkingLevel } from "../desktop/src/chat/thinking-state.ts";
+import { useNotifications } from "./notifications";
+import {
+  completed as replyReady,
+  resolved,
+  waiting as needsInput,
+} from "../desktop/src/center/notices-state.ts";
 import type { Chat } from "./navigation";
 
 export type Step = {
@@ -148,6 +154,7 @@ export function useThreads(
   refresh: () => Promise<void>,
   currentId: string | null,
 ) {
+  const notices = useNotifications();
   const selected = useRef(currentId);
   selected.current = currentId;
   const scheduled = useRef(new Map<string, string>()).current;
@@ -202,25 +209,32 @@ export function useThreads(
   }
   const watching = useRef(false);
   const completed = useRef(new Set<string>()).current;
-  function notice({ session_id: id, pending, resolved }: Pending) {
+  function notice({ session_id: id, pending, resolved: done }: Pending) {
     const t = threads.get(id);
-    if (resolved) {
+    if (done) {
+      notices.update((list) => resolved(list, id));
       completed.add(pending.query_id);
       if (waiting.get(id)?.query_id === pending.query_id) waiting.delete(id);
       if (t?.question?.text.query_id === pending.query_id) t.question = null;
     } else if (!completed.has(pending.query_id)) {
       waiting.set(id, pending);
+      const title = t?.chat.title || "Thingy";
+      notices.update((list) =>
+        needsInput(list, { id, title, reason: "approval" }, selected.current),
+      );
       if (t && !t.question) t.question = { kind: "approval", text: pending };
       if (!t) void refresh();
     }
     redraw();
   }
   async function questions() {
+    void notices.load();
     if (!watching.current) {
       watching.current = true;
-      const notices = new Channel<Pending>();
-      notices.onmessage = notice;
-      void invoke("watch_approvals", { notices }).catch(() => {
+      const channel = new Channel<Pending | null>();
+      channel.onmessage = (event) =>
+        event ? notice(event) : void notices.load();
+      void invoke("watch_approvals", { notices: channel }).catch(() => {
         watching.current = false;
       });
     }
@@ -431,6 +445,17 @@ export function useThreads(
         t.messages = [...turns, [false, reply, at, t.steps]];
         if (files.length) await reload(t);
       }
+      const foreground = document.hidden ? null : selected.current;
+      if (t.question) {
+        const reason = t.question.kind === "choice" ? "input" : t.question.kind;
+        notices.update((list) =>
+          needsInput(list, { ...t.chat, reason }, foreground),
+        );
+      } else if (proceed) {
+        notices.update((list) =>
+          replyReady(resolved(list, t.chat.id), t.chat, foreground),
+        );
+      }
       if (result === "waiting") await questions();
     } catch (error) {
       if (!finished && !reply) t.messages = before;
@@ -508,6 +533,7 @@ export function useThreads(
     }
   }
   function answered(t: Thread, runId: string | null, queryId: string) {
+    notices.update((list) => resolved(list, t.chat.id));
     completed.add(queryId);
     if (t.question?.text.query_id === queryId) t.question = null;
     if (waiting.get(t.chat.id)?.query_id === queryId) waiting.delete(t.chat.id);
@@ -518,6 +544,7 @@ export function useThreads(
     }
   }
   return {
+    notices,
     threads,
     local,
     waiting,

@@ -12,6 +12,8 @@ export default defineConfig({
       name: "mobile-openui",
       enforce: "pre",
       resolveId(source, importer) {
+        if (importer?.endsWith("/ui/maker-logos.ts") && source.endsWith(".svg"))
+          return this.resolve(source + "?raw", importer, { skipSelf: true });
         if (importer?.endsWith("/ui/openui.tsx") && source === "./tauri.ts")
           return resolve("openui-bridge.ts");
         if (

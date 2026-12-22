@@ -88,7 +88,7 @@ export function Drawer({
         event.touches.length !== 1 ||
         !(target instanceof Element) ||
         target.closest(
-          "input,textarea,select,pre,table,.katex,a,.bot-strip,dialog.chat-menu",
+          "input,textarea,select,pre,table,.katex,a,.bot-strip,dialog.chat-menu,.nt,.dmodel-pick",
         ) ||
         document.querySelector(".chat-menu[open]")
       )
@@ -204,11 +204,13 @@ export function Drawer({
 }
 
 export function Header({
+  children,
   title,
   show,
   start,
   busy,
 }: {
+  children: ReactNode;
   title: string;
   show: () => void;
   start: () => void;
@@ -223,6 +225,7 @@ export function Header({
       <button aria-label="New chat" disabled={busy} onClick={start}>
         <SquarePen size={21} />
       </button>
+      {children}
     </header>
   );
 }

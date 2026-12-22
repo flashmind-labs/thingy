@@ -58,7 +58,7 @@ for (const browser of [chromium, webkit])
                   return {
                     models: [
                       {
-                        id: "owner/example",
+                        id: "meta-llama/example",
                         name: "Sample model",
                         input_price: null,
                         output_price: null,
@@ -216,9 +216,19 @@ for (const browser of [chromium, webkit])
           .locator(".chat-options")
           .evaluate((el) => el.scrollWidth <= el.clientWidth),
       );
-      await page.setViewportSize({ width: 850, height: 800 });
       await model.click();
+      await page
+        .locator(".dmodel-row .dvendor[data-logo=meta] svg")
+        .first()
+        .waitFor();
+      assert.ok(
+        await page
+          .locator(".dmodel-think")
+          .evaluate((el) => el.scrollWidth <= el.clientWidth),
+      );
       await page.getByRole("option", { name: /Sample model/ }).click();
+      assert.doesNotMatch(await model.innerText(), /\.svg/);
+      await page.setViewportSize({ width: 850, height: 800 });
       await model.click();
       await page.getByRole("radio", { name: /High/ }).click();
       await model.click();
@@ -266,7 +276,7 @@ for (const browser of [chromium, webkit])
       assert.ok(
         first &&
           first.includes("sample.txt") &&
-          first.includes("owner/example"),
+          first.includes("meta-llama/example"),
       );
       assert.equal(retry, first);
       assert.equal(await composer.inputValue(), "Second draft");
@@ -535,5 +545,118 @@ for (const browser of [chromium, webkit])
           .inputValue(),
         /About my profile/,
       );
+    },
+  );
+
+for (const browser of [chromium, webkit])
+  test(
+    browser.name() + " reads, dismisses and replies from the header bell",
+    async (t) => {
+      const instance = await browser.launch();
+      t.after(() => instance.close());
+      const page = await instance.newPage({
+        viewport: { width: 320, height: 740 },
+        hasTouch: true,
+      });
+      page.setDefaultTimeout(5000);
+      await page.route("https://mobile.test/**", (r) =>
+        r.fulfill({
+          path:
+            "dist/" +
+            (new URL(r.request().url()).pathname.slice(1) || "index.html"),
+        }),
+      );
+      await page.addInitScript(() => {
+        let alerts = ["Digest", "Reminder"].map((title, i) => ({
+          title,
+          session_id: title,
+          source: "Routine",
+          text: title + " details",
+          at: { secs_since_epoch: 100 + i, nanos_since_epoch: 0 },
+          read: false,
+        }));
+        Object.assign(window, {
+          __TAURI_INTERNALS__: {
+            transformCallback: () => 1,
+            invoke: async (
+              cmd: string,
+              args: { request: { ids: string[] }; message: string; id: string },
+            ) => {
+              switch (cmd) {
+                case "is_linked":
+                  return true;
+                case "new_id":
+                  return "draft";
+                case "alerts_list":
+                  return alerts;
+                case "alerts_read":
+                  for (const alert of alerts)
+                    alert.read = args.request.ids.includes(alert.session_id);
+                  sessionStorage.setItem(
+                    "read",
+                    String(alerts.filter((a) => a.read).length),
+                  );
+                  return null;
+                case "alerts_dismiss":
+                  alerts = alerts.filter(
+                    (a) => !args.request.ids.includes(a.session_id),
+                  );
+                  sessionStorage.setItem("remaining", String(alerts.length));
+                  return null;
+                case "history":
+                  return { messages: [], pending: null };
+                case "active_run":
+                  return null;
+                case "send":
+                  sessionStorage.setItem("sent", args.id + " " + args.message);
+                  alerts = [];
+                  return "completed";
+                case "models":
+                  return { models: [] };
+                case "suggestions":
+                  return { personal: false, suggestions: [] };
+                default:
+                  return [];
+              }
+            },
+          },
+        });
+      });
+      await page.goto("https://mobile.test");
+      await page.getByRole("button", { name: "Notifications, 2 unread" }).tap();
+      assert.equal(
+        await page.evaluate(() => sessionStorage.getItem("read")),
+        "2",
+      );
+      const pop = page.locator(".nt-pop");
+      for (const width of [320, 411, 850, 320]) {
+        await page.setViewportSize({ width, height: 740 });
+        await page.waitForFunction(() => {
+          const panel = document.querySelector(".nt-pop");
+          if (!panel) return false;
+          const box = panel.getBoundingClientRect();
+          return (
+            box.left >= 0 &&
+            box.right <= innerWidth &&
+            panel.scrollWidth <= panel.clientWidth
+          );
+        });
+      }
+      await pop.getByText("Digest", { exact: true }).tap();
+      await pop.getByText("Digest details").waitFor();
+      await pop.getByRole("button", { name: "Dismiss" }).tap();
+      assert.equal(
+        await page.evaluate(() => sessionStorage.getItem("remaining")),
+        "1",
+      );
+      await pop.getByText("Reminder", { exact: true }).tap();
+      await pop.getByLabel("Reply").fill("Tell me more");
+      await pop.getByRole("button", { name: "Send" }).tap();
+      await page.waitForFunction(() => sessionStorage.getItem("sent"));
+      assert.equal(
+        await page.evaluate(() => sessionStorage.getItem("sent")),
+        "Reminder Tell me more",
+      );
+      await pop.waitFor({ state: "detached" });
     },
   );

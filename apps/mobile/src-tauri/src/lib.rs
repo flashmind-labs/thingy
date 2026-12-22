@@ -221,7 +221,7 @@ struct ApprovalNotice {
 async fn watch_approvals(
     phone: State<'_, Phone>,
     watcher: State<'_, Mutex<Option<Follow>>>,
-    notices: Channel<ApprovalNotice>,
+    notices: Channel<Option<ApprovalNotice>>,
 ) -> tauri::Result<()> {
     let client = phone.current()?;
     let follow = Follow::start(
@@ -229,13 +229,13 @@ async fn watch_approvals(
         Arc::new(move |event| {
             if let AppEvent::Notice { notice, .. } = event
                 && !notice.group
-                && let Some(pending) = notice.approval
             {
-                let _ = notices.send(ApprovalNotice {
+                let notice = *notice;
+                let _ = notices.send(notice.approval.map(|pending| ApprovalNotice {
                     session_id: notice.session_id,
                     pending,
                     resolved: notice.changed,
-                });
+                }));
             }
             // Receiving a card does not mean the user saw it. Keep push delivery.
             false
@@ -694,6 +694,9 @@ pub fn run() {
             actions::improvements,
             actions::stop,
             actions::timezone,
+            actions::alerts_list,
+            actions::alerts_read,
+            actions::alerts_dismiss,
             actions::provider_auth,
             providers::connect_provider_auth,
             actions::disconnect_provider_auth,

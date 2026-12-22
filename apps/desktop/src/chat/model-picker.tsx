@@ -113,7 +113,7 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
 
   useLayoutEffect(() => {
     if (!open) return;
-    search.current?.focus();
+    if (!window.matchMedia("(pointer: coarse)").matches) search.current?.focus();
   }, [open]);
 
   useLayoutEffect(() => {
