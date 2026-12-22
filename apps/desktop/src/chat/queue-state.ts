@@ -77,8 +77,8 @@ export const deniesCard = (busy: Busy, to: Route) => busy.approval && to !== "qu
 
 /// What happens to a chat's queued prompts as its reply changes: they go into
 /// a reply that runs (again) with a known id, up to the first with pictures
-/// or files, out as the next message once nothing runs or waits, or they wait. A failed reply's held queue waits for
-/// the user.
+/// or files, out as the next message once nothing runs or waits, or they wait.
+/// A failed reply's held queue waits for the user.
 export type Drain = "steer" | "send" | "wait";
 
 export function drain(q: ChatQueue, reply: Reply): Drain {
