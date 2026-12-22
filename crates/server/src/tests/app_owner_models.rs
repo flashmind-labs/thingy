@@ -282,7 +282,7 @@ async fn picking_a_model_saves_without_probing_while_test_checks_routing() {
 
     // Testing sends a one-token check with the server's private routing.
     let failed = app
-        .test_owner_model(&owner, "vendor/private")
+        .test_owner_model(&owner, "vendor/private", None)
         .await
         .expect("a test");
     assert!(!failed.ok);
@@ -296,7 +296,7 @@ async fn picking_a_model_saves_without_probing_while_test_checks_routing() {
     );
 
     let ok = app
-        .test_owner_model(&owner, "openai/gpt-6.3-astra")
+        .test_owner_model(&owner, "openai/gpt-6.3-astra", None)
         .await
         .expect("a test");
     assert!(ok.ok);
@@ -317,14 +317,14 @@ async fn the_owner_tests_a_model_and_hears_why_it_failed() {
     let owner = user(&app).await;
 
     let fine = app
-        .test_owner_model(&owner, "vendor/fast")
+        .test_owner_model(&owner, "vendor/fast", None)
         .await
         .expect("a test");
     assert!(fine.ok && fine.error.is_none());
     assert!(fine.first_token_ms.is_some());
 
     let failed = app
-        .test_owner_model(&owner, "vendor/private")
+        .test_owner_model(&owner, "vendor/private", None)
         .await
         .expect("a test");
     assert!(!failed.ok);
@@ -646,4 +646,141 @@ async fn each_job_thinks_at_its_own_pick_else_at_its_default() {
         app.set_job_thinking(&stranger, ModelUse::Chat, None).await,
         Err(ApiError::Unauthorized {})
     ));
+}
+
+#[test]
+fn decision_model_ids_and_catalog_parse() {
+    assert_eq!(
+        openrouter_decision_model(" google/gemini-decision-2 ")
+            .ok()
+            .as_deref(),
+        Some("google/gemini-decision-2")
+    );
+    assert_eq!(
+        openrouter_decision_model("~typesafe/jev-latest")
+            .ok()
+            .as_deref(),
+        Some("~typesafe/jev-latest")
+    );
+    assert_eq!(
+        openrouter_decision_model("jev-1.16").ok().as_deref(),
+        Some("jev-1.16")
+    );
+
+    for bad in ["", "invalid", "vendor/", "/model", "vendor/a b"] {
+        assert!(openrouter_decision_model(bad).is_err(), "{bad:?}");
+    }
+
+    let body = r#"{"data":[
+        {"id":"celeris/celeris-1.1-decision","name":"Celeris: Celeris 1.1","context_length":131072,"pricing":{"prompt":"0.000000004","completion":"0"}},
+        {"id":"google/gemini-decision-2","name":"Google: Gemini Decision 2","context_length":262144,"architecture":{"input_modalities":["text","image"]},"pricing":{"prompt":"0.0000001","completion":"0"}},
+        {"id":"subquadratic/subq-snap-1.3","name":"Subquadratic: SubQ Snap 1.3","context_length":393216,"pricing":{"prompt":"0.00000002","completion":"0"}}
+    ]}"#;
+    let parsed = decision_choices_from_json(body).expect("catalog parses");
+    let ids: Vec<&str> = parsed.iter().map(|entry| entry.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec![
+            "google/gemini-decision-2",
+            "subquadratic/subq-snap-1.3",
+            "celeris/celeris-1.1-decision",
+        ]
+    );
+    assert!(parsed[0].suggested);
+    assert!(parsed[1].suggested);
+    assert!(!parsed[2].suggested);
+    assert_eq!(parsed[0].reasoning, Some(false));
+    assert!(parsed[0].images);
+    assert!((parsed[0].input_price.unwrap() - 0.1).abs() < 1e-9);
+}
+
+#[tokio::test]
+async fn decision_model_defaults_to_gemini_and_can_be_changed_by_owner() {
+    let db = TestDb::new().await.expect("a test database");
+    let store = db.store().await.expect("a store");
+    let make = |store: Store| {
+        let default: Model = "openrouter:vendor/default".parse().unwrap();
+        let decision = Arc::new(
+            crate::agent::decision::DecisionTool::new("test-key".into()).expect("decision builds"),
+        );
+        App::new(
+            store,
+            Arc::new(Lists::default()),
+            AgentLlmConfig::new(default.clone()),
+            ServerTools {
+                decision: Some(decision),
+                ..ServerTools::default()
+            },
+            ModelChoices::only(default),
+        )
+    };
+
+    let app = make(store.clone());
+    let owner = user(&app).await;
+    let before = app.owner_models(&owner).await.expect("owner models");
+    let row = before
+        .jobs
+        .iter()
+        .find(|job| job.job == ModelUse::Decisions)
+        .expect("decisions row listed");
+    assert_eq!(
+        row.setting.model,
+        crate::agent::decision::DEFAULT_DECISION_MODEL
+    );
+    assert_eq!(
+        row.setting.default,
+        crate::agent::decision::DEFAULT_DECISION_MODEL
+    );
+    assert!(!row.setting.picked);
+    assert_eq!(row.setting.default_thinking, None);
+
+    let after = app
+        .set_owner_model(
+            &owner,
+            ModelUse::Decisions,
+            Some("subquadratic/subq-snap-1.3"),
+        )
+        .await
+        .expect("pick saves");
+    let row = after
+        .jobs
+        .iter()
+        .find(|job| job.job == ModelUse::Decisions)
+        .unwrap();
+    assert_eq!(row.setting.model, "subquadratic/subq-snap-1.3");
+    assert!(row.setting.picked);
+    assert_eq!(
+        app.decision().unwrap().model(),
+        "subquadratic/subq-snap-1.3"
+    );
+
+    // Thinking cannot be set on decision models.
+    assert!(matches!(
+        app.set_job_thinking(&owner, ModelUse::Decisions, Some(ReasoningLevel::Low))
+            .await,
+        Err(ApiError::BadRequest { .. })
+    ));
+
+    // Persists across restart, and clearing restores the default.
+    let restarted = make(store);
+    restarted.load_owner_models().await.expect("reload");
+    assert_eq!(
+        restarted.decision().unwrap().model(),
+        "subquadratic/subq-snap-1.3"
+    );
+
+    let cleared = restarted
+        .set_owner_model(&owner, ModelUse::Decisions, None)
+        .await
+        .expect("clear saves");
+    let row = cleared
+        .jobs
+        .iter()
+        .find(|job| job.job == ModelUse::Decisions)
+        .unwrap();
+    assert_eq!(
+        row.setting.model,
+        crate::agent::decision::DEFAULT_DECISION_MODEL
+    );
+    assert!(!row.setting.picked);
 }

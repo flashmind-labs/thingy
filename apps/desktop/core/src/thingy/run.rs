@@ -254,15 +254,17 @@ pub struct Sent {
     pub spoken: bool,
     /// What the Mac showed when it was said, for live mode to act on.
     pub screen: Option<thingy_proto::desktop::Tree>,
-    /// The thinking level the user fixed for the chat; `None` leaves it to Auto.
+    /// The thinking level the user fixed for the chat; `None` uses Settings > Models > Chat.
     pub thinking: Option<ReasoningLevel>,
+    /// The OpenRouter model id picked for this turn; `None` uses Settings > Models > Chat.
+    pub model: Option<String>,
     /// Optional custom bot id when starting a new bot chat.
     pub bot_id: Option<String>,
 }
 
 impl Sent {
     /// Just words, as Retry sends a prompt again.
-    fn text(message: String, thinking: Option<ReasoningLevel>) -> Self {
+    fn text(message: String, thinking: Option<ReasoningLevel>, model: Option<String>) -> Self {
         Self {
             message,
             images: Vec::new(),
@@ -271,6 +273,7 @@ impl Sent {
             spoken: false,
             screen: None,
             thinking,
+            model,
             bot_id: None,
         }
     }
@@ -396,10 +399,11 @@ impl Thingy {
             request_id: Uuid::new_v4(),
             message: sent.message,
             images,
-            // The server picks the model, and the thinking unless the user fixed it.
+            // Settings > Models > Chat is used unless the user overrode them per turn.
             model: None,
             thinking: None,
             thinking_pick: sent.thinking,
+            model_pick: sent.model,
             platform: Some(Platform::Macos {}),
             files,
             research: false,
@@ -473,7 +477,7 @@ impl Thingy {
         let Some(timestamp) = retried_at(entries, &prompt) else {
             self.post(
                 chat_id(Some(&session)),
-                Sent::text(prompt.text, prompt.thinking),
+                Sent::text(prompt.text, prompt.thinking, prompt.model),
                 sink,
             )
             .await?;
@@ -486,7 +490,7 @@ impl Thingy {
         .await?;
         self.post(
             chat_id(Some(&session)),
-            Sent::text(prompt.text, prompt.thinking),
+            Sent::text(prompt.text, prompt.thinking, prompt.model),
             sink,
         )
         .await?;
@@ -912,8 +916,10 @@ pub struct Retried {
     /// has it from the server; a prompt drawn as it was sent has none yet.
     pub at: Option<i64>,
     pub text: String,
-    /// The thinking level the user fixed for the chat; `None` leaves it to Auto.
+    /// The thinking level the user fixed for the chat; `None` uses Settings > Models > Chat.
     pub thinking: Option<ReasoningLevel>,
+    /// The OpenRouter model id picked for this turn; `None` uses Settings > Models > Chat.
+    pub model: Option<String>,
 }
 
 /// The time of the user entry in `entries` that is `prompt`: the one at its

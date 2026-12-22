@@ -12,9 +12,11 @@ const models = (picked: string | null): OwnerModels => ({
   jobs: [],
 });
 
-test("a typed id is an OpenRouter vendor/model id", () => {
+test("a typed id is an OpenRouter vendor/model id, and decisions also allow ~aliases and jev-*", () => {
   assert.deepEqual(typedModel("  vendor/model "), { ok: true, id: "vendor/model" });
   assert.deepEqual(typedModel("openrouter:vendor/model"), { ok: true, id: "vendor/model" });
+  assert.deepEqual(typedModel("~typesafe/jev-latest", true), { ok: true, id: "~typesafe/jev-latest" });
+  assert.deepEqual(typedModel("jev-1.16", true), { ok: true, id: "jev-1.16" });
   for (const bad of ["", "model", "vendor/", "vendor/a b"]) assert.equal(typedModel(bad).ok, false, bad);
 });
 

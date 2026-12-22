@@ -11,9 +11,9 @@ database_url = "postgres://thingy:thingy@127.0.0.1:55432/thingy"
 model = "openrouter:deepseek/deepseek-v4.1-flash-1214"
 # Other models users can pick for their own turns.
 # model_choices = ["openrouter:z-ai/glm-5.3-flash", "openrouter:anthropic/claude-sonnet-5.5"]
-# Auto: Jev picks each prompt's thinking on the user's model. Users have it
-# on until they turn it off; without an entry here it is unavailable.
-# auto_models."openrouter:openai/gpt-6-luna" = "Every prompt"
+# OpenRouter decision model for reply gates, memory scoring, filing and feeds.
+# Defaults to google/gemini-decision-2; the owner can change it in Settings > Models.
+# decision_model = "google/gemini-decision-2"
 # Describes images for models without vision. Defaults to `model` when it sees images.
 # vision_model = "openrouter:z-ai/glm-5.3-flash"
 provider_key = "sk-or-v1-YOUR-KEY-HERE"

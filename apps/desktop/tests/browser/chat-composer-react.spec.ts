@@ -251,22 +251,72 @@ test("file drag overlay stays mounted until the pointer leaves", async ({ page }
   await expect(overlay).toHaveCount(0);
 });
 
-test("a thinking level fixed in the composer goes with that chat's messages", async ({ page }) => {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
+test("composer defaults thinking to Settings without Auto and switches models across turns", async ({ page }) => {
+  const owner = {
+    can_change: true,
+    chat: { model: "openai/gpt-6.3-astra", default: "openai/gpt-6.3-astra", picked: false, thinking: "medium", default_thinking: "low" },
+    voice: { model: "deepseek/deepseek-v4.1-flash-1214", default: "deepseek/deepseek-v4.1-flash-1214", picked: false, thinking: null, default_thinking: "low" },
+    background: null,
+    suggested: ["openai/gpt-6.3-astra", "anthropic/claude-sonnet-5.6"],
+    jobs: [],
+  };
+  const choices = {
+    models: [
+      { id: "openai/gpt-6.3-astra", name: "OpenAI: GPT-6.3 Astra", context_length: 400_000, input_price: 1.25, output_price: 10, images: true, audio: false, suggested: true, first_token_ms: 400, reasoning: true },
+      { id: "anthropic/claude-sonnet-5.6", name: "Anthropic: Claude Sonnet 5.6", context_length: 200_000, input_price: 2, output_price: 10, images: true, audio: false, suggested: false, first_token_ms: null, reasoning: true },
+    ],
+    decision_models: [],
+  };
+  await openDesktop(page, {
+    status: { link: "linked", signed_out: false, server: true, live: false, session: null },
+    owner_models: owner,
+    owner_model_choices: choices,
+    open_session: [],
+    session_agents: [],
+    session_files: [],
+    session_sources: [],
+  });
   await page.evaluate(() => window.__navigation.open({ chat: { session: null } }));
-  const picker = page.getByRole("button", { name: "Thinking: Auto" });
+
+  // Defaults to Settings' thinking level (Medium) with no Auto option.
+  const picker = page.getByRole("button", { name: "Thinking: Medium" });
   await expect(picker).toBeVisible();
   await picker.focus();
   await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitemradio", { name: /Auto/ })).toHaveCount(0);
   await page.getByRole("menuitemradio", { name: /High/ }).click();
   await expect(page.getByRole("button", { name: "Thinking: High" })).toBeVisible();
-  const sent = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "send_prompt").map(call => call.args.thinking ?? null));
-  await page.locator("#ask").fill("Plan my week");
+
+  // Switch model in the composer for turn 1.
+  const modelBtn = page.locator("#modelAsk");
+  await expect(modelBtn).toHaveAccessibleName("Model: GPT-6.3 Astra (default)");
+  await modelBtn.click();
+  await page.getByRole("combobox", { name: "Search models" }).fill("sonnet");
+  await page.getByRole("option", { name: /Claude Sonnet 5.6/ }).click();
+  await expect(modelBtn).toHaveAccessibleName("Model: Claude Sonnet 5.6");
+
+  const sent = () => page.evaluate(() =>
+    window.__navigation.calls()
+      .filter(call => call.command === "send_prompt")
+      .map(call => ({ thinking: call.args.thinking ?? null, model: call.args.model ?? null })),
+  );
+  await page.locator("#ask").fill("Turn one");
   await page.locator("#ask").press("Enter");
-  await expect.poll(sent).toEqual(["high"]);
+  await expect.poll(sent).toEqual([{ thinking: "high", model: "anthropic/claude-sonnet-5.6" }]);
+
+  // Switch back to default model on turn 2 in the same chat.
+  await modelBtn.click();
+  await page.getByRole("option", { name: /Default \(GPT-6\.3 Astra\)/ }).click();
+  await expect(modelBtn).toHaveAccessibleName("Model: GPT-6.3 Astra (default)");
+  await page.locator("#ask").fill("Turn two");
+  await page.locator("#ask").press("Enter");
+  await expect.poll(sent).toEqual([
+    { thinking: "high", model: "anthropic/claude-sonnet-5.6" },
+    { thinking: "high", model: null },
+  ]);
+
+  // A new chat starts back on Settings' default thinking and model.
   await page.evaluate(() => window.__navigation.open({ chat: { session: null } }));
-  await expect(page.getByRole("button", { name: "Thinking: Auto" })).toBeVisible();
-  await page.locator("#ask").fill("Hello");
-  await page.locator("#ask").press("Enter");
-  await expect.poll(sent).toEqual(["high", null]);
+  await expect(page.getByRole("button", { name: "Thinking: Medium" })).toBeVisible();
+  await expect(modelBtn).toHaveAccessibleName("Model: GPT-6.3 Astra (default)");
 });

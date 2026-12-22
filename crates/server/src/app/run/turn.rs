@@ -3,7 +3,6 @@
 use super::{
     super::{
         App, Message, agents,
-        auto::{AutoChoice, Prompt},
         context::ContextInput,
         desktop::{self, MacSession},
         device::Parked,
@@ -40,7 +39,7 @@ use crate::{
     apps::{bound, kept, markdown},
     config::RoleModel,
     memory::memories::{self, Exchange, Turn, did},
-    protocol::{ApprovalDecision, AutoPick, Run, RunEvent, SPAWN_AGENT, Usage, desktop::Request},
+    protocol::{ApprovalDecision, Run, RunEvent, SPAWN_AGENT, Usage, desktop::Request},
     routines::cron,
     routines::events,
     routines::wake,
@@ -119,12 +118,7 @@ impl App {
         // A routine's chat that had no saved session yet was made for this run.
         let fresh_chat = is_cron && answer.is_none() && !had_context;
 
-        let prompt = Prompt {
-            message: &message.message,
-            images: message.images.len(),
-            conversation: &conversation,
-        };
-        // Spoken turns, and turns resuming one, run on the fast voice model, without Auto.
+        // Spoken turns, and turns resuming one, run on the fast voice model.
         let kind = self
             .turn_kind(user, chat, message.is_spoken(), resuming)
             .await;
@@ -133,27 +127,10 @@ impl App {
             TurnKind::Chat if background => TurnKind::Routines,
             kind => kind,
         };
-        let one_off = message.model.is_some() || bot_model.is_some() || kind == TurnKind::Voice;
-        // The chat's own level wins over the owner's pick for the job, and either over Auto.
-        let fixed_thinking = message.thinking.or_else(|| self.thinking_pick(kind));
-        // The picks ask a model, so a stop does not wait for them.
-        let picking = async {
-            // A one-off pick wins over Auto, a resumed turn keeps its pick, and routines skip Auto.
-            // A thinking level the user fixed for the chat stands in for Auto's: the model is
-            // the one Auto runs on either way, so Jev is not asked.
-            match (one_off, resuming, fixed_thinking) {
-                (true, _, _) => None,
-                (false, true, _) => self.resumed_pick(user, chat).await,
-                (false, false, _) if background => None,
-                (false, false, Some(thinking)) => Some(AutoChoice {
-                    model: self.model_for(kind),
-                    thinking,
-                }),
-                (false, false, None) => self.auto_pick(user, &prompt).await,
-            }
-        };
-        let Some(auto) = cancel.run_until_cancelled(picking).await else {
-            return self.stopped_early(user, run, message, live).await;
+        let resumed = if resuming {
+            self.resumed_turn(user, chat).await
+        } else {
+            None
         };
 
         // The user's Mac, when one is linked now and they let the assistant use it.
@@ -182,23 +159,22 @@ impl App {
             .map(|mac| mac.connection.clone());
         let desktop = linked_mac.as_ref().map(|mac| mac.connection.clone());
         let desktop_linked = screen.is_some();
-        let (model, thinking) = match (&auto, &bot_model) {
-            (_, Some(override_model)) => (override_model.clone(), self.thinking_for(kind)),
-            (Some(auto), None) => (auto.model.clone(), auto.thinking),
-            // The server picks; `message.model` from older apps is ignored.
-            (None, None) => (self.model_for(kind), self.thinking_for(kind)),
+        let model = if kind == TurnKind::Voice {
+            self.model_for(TurnKind::Voice)
+        } else {
+            message
+                .model
+                .clone()
+                .or_else(|| resumed.as_ref().map(|turn| turn.model.clone()))
+                .or(bot_model)
+                .unwrap_or_else(|| self.model_for(kind))
         };
+        let thinking = message
+            .thinking
+            .or_else(|| resumed.as_ref().and_then(|turn| turn.thinking))
+            .unwrap_or_else(|| self.thinking_for(kind));
         // The owner's pick, named when the model fails.
         let picked = self.job_pick(kind).filter(|pick| *pick == model);
-
-        if let Some(auto) = &auto {
-            live.push(RunEvent::AutoPicked {
-                pick: AutoPick {
-                    model: auto.model.to_string(),
-                    thinking: auto.thinking,
-                },
-            });
-        }
 
         let mut llm = self
             .llm
@@ -1582,7 +1558,7 @@ impl App {
         // adds to the one it carries on.
         let record = TurnRecord {
             model: model.to_string(),
-            auto_thinking: auto.as_ref().map(|auto| auto.thinking),
+            auto_thinking: message.thinking,
             reasoning: String::new(),
             memory_score: if resuming { None } else { memory_score },
             thoughts: Vec::new(),

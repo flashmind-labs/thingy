@@ -15,6 +15,8 @@ use uuid::Uuid;
 const OWNER: &str = "owner";
 /// The `server_settings` key that holds the server's configured public base URL.
 const PUBLIC_URL: &str = "public_url";
+/// The `server_settings` key that holds the owner's picked decision model id.
+const DECISION_MODEL: &str = "decision_model";
 
 /// The `server_settings` key that holds the owner's model for jobs of `kind`.
 fn model_key(kind: TurnKind) -> &'static str {
@@ -139,6 +141,16 @@ impl Store {
     /// Saves the server's public base URL / custom domain, by account `by`; `None` clears it.
     pub(crate) async fn set_public_url(&self, url: Option<&str>, by: &str) -> Result<()> {
         self.set_owner_setting(PUBLIC_URL, url, by).await
+    }
+
+    /// The decision model the owner picked, as an OpenRouter decision model id.
+    pub(crate) async fn decision_model(&self) -> Result<Option<String>> {
+        self.owner_setting(DECISION_MODEL).await
+    }
+
+    /// Picks `model` for decision calls, by account `by`; `None` restores the server default.
+    pub(crate) async fn set_decision_model(&self, model: Option<&str>, by: &str) -> Result<()> {
+        self.set_owner_setting(DECISION_MODEL, model, by).await
     }
 
     /// The text the owner saved under `key`.

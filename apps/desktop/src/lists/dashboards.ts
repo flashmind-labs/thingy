@@ -2,6 +2,8 @@
 import { flushSync } from "react-dom";
 import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
 import { S, windowHooks } from "../bar/core.ts";
+import { modelToSend } from "../chat/model.ts";
+import { thinkingToSend } from "../chat/thinking.ts";
 import { Channel, invoke } from "../ui/tauri.ts";
 import type { BarEvent } from "../chat/runs.ts";
 import {
@@ -220,7 +222,8 @@ async function sendFromDashboard(text: string) {
       message: prompt,
       images: [],
       files: [],
-      thinking: null,
+      thinking: thinkingToSend(board.chat_id ?? null, false),
+      model: modelToSend(board.chat_id ?? null, false),
       botId: null,
       onEvent: channel,
     });

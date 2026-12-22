@@ -2286,13 +2286,20 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 /* After sources or follow-up suggestions, Copy keeps its own row a little below the chips. */
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] :is(.dsources, .dreplies) + .dreplyacts { height: auto; margin-top: 2px }
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .turn:is(:hover, :focus-within) .dreplyacts > :not(.dmessage-time) { opacity: 1 }
-/* The composer's thinking picker: a chip by the mic, its menu above it. */
+/* The composer's model and thinking pickers: chips beside the mic, menus above. */
 .dthinkpick { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font: inherit; font-size: 12px; line-height: 1; cursor: pointer; white-space: nowrap }
 .dthinkpick:hover, .dthinkpick[aria-expanded="true"] { color: var(--fg); background: var(--elev) }
 .dthinkpick[data-focus-visible] { outline: 2px solid var(--accent); outline-offset: 2px }
-.dthinkpick:not([data-pick="auto"]) { color: var(--accent) }
+.dthinkpick:not([data-pick="default"]):not([data-pick="auto"]) { color: var(--accent) }
 .dthinkico { display: grid; place-items: center }
 .dbar[data-mode="window"][data-view="chat"] .dinput .dthinkpick { align-self: flex-end; margin-bottom: 2px }
+.dinput .dcombo { align-self: flex-end; margin-bottom: 2px }
+.dcombo-field.dcombo-composer { width: auto; max-width: 176px; min-height: 28px; height: 28px; padding: 0 8px; gap: 5px; border: 0; background: transparent; color: var(--muted); font-size: 12px; line-height: 1 }
+.dcombo-field.dcombo-composer .dvendor { width: 14px; height: 14px }
+.dcombo-field.dcombo-composer .dvendor svg { width: 13px; height: 13px }
+.dcombo-field.dcombo-composer:hover:not(:disabled), .dcombo-field.dcombo-composer[aria-expanded="true"] { color: var(--fg); background: var(--elev) }
+.dcombo-field.dcombo-composer:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.dcombo-field.dcombo-composer .dmodel-lbl.picked { color: var(--accent) }
 .dthinkmenu { min-width: 200px; outline: 0 }
 .dthinkmenu [role="menu"] { outline: 0 }
 .dthinkmenu [role="menuitemradio"] { display: flex; align-items: baseline; gap: 8px; box-sizing: border-box; width: 100%; padding: 5px 10px 5px 22px; border-radius: 5px; font-size: 12px; color: var(--fg); cursor: pointer; outline: 0; position: relative }

@@ -13,6 +13,7 @@ fn retried(at: Option<i64>, text: &str) -> Retried {
         at,
         text: text.to_owned(),
         thinking: None,
+        model: None,
     }
 }
 

@@ -44,10 +44,11 @@ async fn mock(
         body.len()
     );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/api/v1/systemone", listener.local_addr().unwrap());
+    let base = format!("http://{}", listener.local_addr().unwrap());
     let tool = DecisionTool::new("private-test-key".into())
         .unwrap()
-        .with_system_one_url(url);
+        .with_system_one_url(format!("{base}/api/v1/systemone"))
+        .with_decisions_url(format!("{base}/api/alpha/decisions"));
     let (tx, rx) = unbounded_channel();
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
@@ -60,13 +61,16 @@ async fn mock(
 }
 
 #[tokio::test]
-async fn returns_answers_from_jev() {
-    let body = r#"{"id":"r1","model":"jev-1.13","answers":{"needs_reply":{"p":0.93},"team":{"choice":"billing"}},"usage":{"input_tokens":12}}"#;
+async fn returns_answers_from_default_decision_model_and_updates_when_picked() {
+    let body = r#"{"id":"r1","model":"google/gemini-decision-2","answers":{"needs_reply":{"p":0.93},"team":{"choice":"billing"}},"usage":{"input_tokens":12}}"#;
     let (tool, mut requests) = mock("200 OK", body).await;
+    assert_eq!(tool.model(), DEFAULT_DECISION_MODEL);
+
     let output = tool.decide(&args()).await.unwrap();
     let request = requests.recv().await.unwrap();
+    assert!(request.contains("POST /api/alpha/decisions"));
     assert!(request.contains("Bearer private-test-key"));
-    assert!(request.contains("\"model\":\"jev-latest\""));
+    assert!(request.contains("\"model\":\"google/gemini-decision-2\""));
     assert!(request.contains("\"type\":\"choice\""));
     assert_eq!(output["answers"]["team"]["choice"], "billing");
     assert_eq!(output["answers"]["needs_reply"]["p"], 0.93);
@@ -74,6 +78,20 @@ async fn returns_answers_from_jev() {
     let md = format_answers(&output);
     assert!(md.contains("- needs_reply: p=0.93"), "{md}");
     assert!(md.contains("- team: billing"), "{md}");
+
+    tool.set_picked(Some("subquadratic/subq-snap-1.3".into()));
+    assert_eq!(tool.model(), "subquadratic/subq-snap-1.3");
+    let _ = tool.decide(&args()).await.unwrap();
+    let second = requests.recv().await.unwrap();
+    assert!(second.contains("\"model\":\"subquadratic/subq-snap-1.3\""));
+
+    tool.set_picked(None);
+    assert_eq!(tool.model(), DEFAULT_DECISION_MODEL);
+
+    let elapsed = tool.probe("subquadratic/subq-snap-1.3").await.unwrap();
+    assert!(elapsed < Duration::from_secs(5));
+    let probed = requests.recv().await.unwrap();
+    assert!(probed.contains("\"model\":\"subquadratic/subq-snap-1.3\""));
 }
 
 #[tokio::test]

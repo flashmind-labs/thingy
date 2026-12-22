@@ -89,15 +89,20 @@ async fn main() -> Result<()> {
         config.model_choices.clone(),
     )
     .await
-    .with_routing(config.model_routing())
-    .with_auto(config.auto_models.clone());
+    .with_routing(config.model_routing());
 
     let search = config
         .firecrawl_key
         .as_ref()
         .map(|key| SearchTool::new(key.clone()).map(Arc::new))
         .transpose()?;
-    let decision = Some(Arc::new(DecisionTool::new(SecretString::from(key))?));
+    let mut decision = DecisionTool::new(SecretString::from(key))?;
+
+    if let Some(model) = config.decision_model.as_deref() {
+        decision = decision.with_default_model(model);
+    }
+
+    let decision = Some(Arc::new(decision));
     let vision_model = config
         .vision_model
         .as_deref()

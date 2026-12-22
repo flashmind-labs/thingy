@@ -52,9 +52,11 @@ requests! {
     /// that keeps tables (`desktop::Tree::table`), so live mode acts on it
     /// without reading it first. `progress` asks for the run's
     /// `RunEvent::Compacting` and `Compacted`, which older apps cannot read.
-    /// `thinking_pick` is a thinking level the user fixed for the chat: the
-    /// turn runs on Auto's model with it instead of Auto's thinking. `None`
-    /// leaves the thinking to Auto. `thinking` from older apps is ignored.
+    /// `thinking_pick` is a thinking level the user fixed for the chat; `None`
+    /// runs at the chat thinking level from Settings. `model_pick` is an
+    /// OpenRouter model id (`vendor/model`) to run this turn on; `None` runs on
+    /// the chat model from Settings (or the bot's model). `model` and `thinking`
+    /// from older apps are ignored.
     /// `secrets` says the app shows `DeviceQuery::Secret` cards: only then
     /// may the turn ask for a secret, and only then does the stream carry them.
     /// `choices` says the same of `DeviceQuery::Choice` cards; without it the
@@ -82,6 +84,8 @@ requests! {
         progress: bool,
         #[serde(default)]
         thinking_pick: Option<ReasoningLevel>,
+        #[serde(default)]
+        model_pick: Option<String>,
         #[serde(default)]
         secrets: bool,
         #[serde(default)]
@@ -1387,9 +1391,15 @@ requests! {
     /// call tools. Servers from before it do not answer it, and the app
     /// offers only the suggested ones.
     433 ListOwnerModelChoices {} => Call<OwnerModelChoices>
-    /// The owner tries the OpenRouter model `model` with a one-token request
-    /// routed as turns are; `Unauthorized` for anyone but the owner.
-    434 TestOwnerModel { model: String } => Call<ModelTest>
+    /// The owner tries the OpenRouter model `model` with a tiny probe request:
+    /// Decisions API when `kind` is `Some(ModelUse::Decisions)`, else a
+    /// one-token chat request routed as turns are; `Unauthorized` for anyone
+    /// but the owner.
+    434 TestOwnerModel {
+        model: String,
+        #[serde(default)]
+        kind: Option<ModelUse>,
+    } => Call<ModelTest>
     /// The languages the caller speaks to Thingy. Servers from before it do
     /// not answer it, and the app shows no language setting.
     435 GetSpeakingLanguages {} => Call<SpeakingLanguages>

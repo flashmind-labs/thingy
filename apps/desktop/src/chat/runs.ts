@@ -32,6 +32,7 @@ import { refreshDashboards } from "../lists/dashboards.ts";
 import { canSteer, enqueue, sendQueued, setAsk, steer, steerQueued } from "./queue.ts";
 import { deniesCard, route } from "./queue-state.ts";
 import { cancelDictation } from "./dictation.ts";
+import { modelToSend } from "./model.ts";
 import { thinkingToSend } from "./thinking.ts";
 
 /// What a run streams into the bar (`BarEvent`).
@@ -386,6 +387,7 @@ export async function send(message: string) {
   const began = S.session === null;
   const id = S.session ??= newId();
   const thinking = thinkingToSend(id, began);
+  const model = modelToSend(id, began);
   drawAttached();
   const ask = chatAsk.current;
   removeChatSuggestions(body()!);
@@ -402,7 +404,7 @@ export async function send(message: string) {
   scrollDown();
   await stopping.get(id);
   const uploads = files.map(({ name, mime, data }) => ({ name, mime, data }));
-  await runTurn(id, turn, invoke("send_prompt", { session: id, message, images, files: uploads, thinking, botId: S.botId ?? null, onEvent: follow(id, turn) }));
+  await runTurn(id, turn, invoke("send_prompt", { session: id, message, images, files: uploads, thinking, model, botId: S.botId ?? null, onEvent: follow(id, turn) }));
 }
 
 // Chats whose run, started on another device, the bar is looking up or following.

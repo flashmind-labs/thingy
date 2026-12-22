@@ -29,8 +29,24 @@ use std::{
 /// How long OpenRouter's list of models is kept before it is fetched again.
 const CATALOG_FOR: Duration = Duration::from_secs(60 * 60);
 
+/// Timeout for fetching the OpenRouter decision models list.
+const DECISION_CATALOG_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// OpenRouter's decision models list endpoint.
+const OPENROUTER_DECISION_MODELS_URL: &str =
+    "https://openrouter.ai/api/v1/models?output_modalities=decisions";
+
 /// How long the one-token check of a picked model may take, inside the app's wait for an answer.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(25);
+
+/// Decision models Settings recommends, ranked first in the Decisions picker.
+const SUGGESTED_DECISIONS: [&str; 5] = [
+    "google/gemini-decision-2",
+    "subquadratic/subq-snap-1.3",
+    "typesafe/jev-1.16",
+    "nace-ai/drex-max-v2",
+    "liquid/d1.3",
+];
 
 /// The models Settings recommends, with the time to their first words measured
 /// through OpenRouter under the privacy settings (December 2026).
@@ -106,11 +122,106 @@ impl Picked {
 #[derive(Default)]
 pub(super) struct Catalog {
     listed: AsyncMutex<Option<Listing>>,
+    decisions: AsyncMutex<Option<DecisionListing>>,
 }
 
 struct Listing {
     at: Instant,
     models: Arc<[ModelInfo]>,
+}
+
+struct DecisionListing {
+    at: Instant,
+    models: Arc<[ModelChoiceInfo]>,
+}
+
+#[derive(serde::Deserialize)]
+struct DecisionCatalogResponse {
+    data: Vec<DecisionCatalogEntry>,
+}
+
+#[derive(serde::Deserialize)]
+struct DecisionCatalogEntry {
+    id: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    context_length: Option<u32>,
+    #[serde(default)]
+    architecture: Option<DecisionCatalogArchitecture>,
+    #[serde(default)]
+    pricing: Option<DecisionCatalogPricing>,
+}
+
+#[derive(serde::Deserialize)]
+struct DecisionCatalogArchitecture {
+    #[serde(default)]
+    input_modalities: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct DecisionCatalogPricing {
+    #[serde(default)]
+    prompt: Option<String>,
+    #[serde(default)]
+    completion: Option<String>,
+}
+
+fn parse_price_per_million(raw: Option<&str>) -> Option<f64> {
+    let per_token: f64 = raw?.parse().ok()?;
+    (per_token >= 0.0).then_some(per_token * 1_000_000.0)
+}
+
+fn decision_rank(id: &str) -> Option<usize> {
+    SUGGESTED_DECISIONS.iter().position(|entry| *entry == id)
+}
+
+pub(crate) fn decision_choices_from_json(body: &str) -> Option<Vec<ModelChoiceInfo>> {
+    let parsed: DecisionCatalogResponse = serde_json::from_str(body).ok()?;
+    let mut choices: Vec<ModelChoiceInfo> = parsed
+        .data
+        .into_iter()
+        .map(|entry| {
+            let input_modalities = entry
+                .architecture
+                .map(|arch| arch.input_modalities)
+                .unwrap_or_default();
+            let input_price = entry
+                .pricing
+                .as_ref()
+                .and_then(|pricing| parse_price_per_million(pricing.prompt.as_deref()));
+            let output_price = entry
+                .pricing
+                .as_ref()
+                .and_then(|pricing| parse_price_per_million(pricing.completion.as_deref()));
+            let suggested = decision_rank(&entry.id).is_some();
+
+            ModelChoiceInfo {
+                name: entry.name.unwrap_or_else(|| entry.id.clone()),
+                id: entry.id,
+                context_length: entry.context_length.filter(|len| *len > 0),
+                input_price,
+                output_price,
+                images: input_modalities.iter().any(|m| m == "image"),
+                audio: input_modalities.iter().any(|m| m == "audio"),
+                suggested,
+                first_token_ms: None,
+                reasoning: Some(false),
+            }
+        })
+        .collect();
+
+    choices.sort_by(|a, b| match (decision_rank(&a.id), decision_rank(&b.id)) {
+        (Some(a), Some(b)) => a.cmp(&b),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => a
+            .name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.id.cmp(&b.id)),
+    });
+    Some(choices)
 }
 
 impl Catalog {
@@ -138,6 +249,49 @@ impl Catalog {
         });
         Some(models)
     }
+
+    /// OpenRouter decision models, cached for `CATALOG_FOR`; `None` when unreachable.
+    pub(super) async fn decision_models(&self, fresh: bool) -> Option<Arc<[ModelChoiceInfo]>> {
+        let mut listed = self.decisions.lock().await;
+
+        if let Some(listing) = listed.as_ref()
+            && !fresh
+            && listing.at.elapsed() < CATALOG_FOR
+        {
+            return Some(listing.models.clone());
+        }
+
+        let fetched = fetch_decision_models().await;
+        let Some(models) = fetched else {
+            return listed.as_ref().map(|listing| listing.models.clone());
+        };
+
+        let models: Arc<[ModelChoiceInfo]> = models.into();
+        *listed = Some(DecisionListing {
+            at: Instant::now(),
+            models: models.clone(),
+        });
+        Some(models)
+    }
+}
+
+async fn fetch_decision_models() -> Option<Vec<ModelChoiceInfo>> {
+    let client = thingy_proto::https::client()
+        .timeout(DECISION_CATALOG_TIMEOUT)
+        .build()
+        .ok()?;
+    let response = client
+        .get(OPENROUTER_DECISION_MODELS_URL)
+        .send()
+        .await
+        .ok()?;
+
+    if !response.status().is_success() {
+        return None;
+    }
+
+    let body = response.text().await.ok()?;
+    decision_choices_from_json(&body)
 }
 
 /// The models the picker lists: those that write text and call tools, but not the
@@ -226,7 +380,9 @@ impl TryFrom<ModelUse> for TurnKind {
             ModelUse::SkillReviewer => Ok(Self::SkillReviewer),
             ModelUse::ImprovementReviewer => Ok(Self::ImprovementReviewer),
             ModelUse::Helpers => Ok(Self::Helpers),
-            ModelUse::Unknown => Err(ApiError::bad_request("unknown kind of turn")),
+            ModelUse::Decisions | ModelUse::Unknown => {
+                Err(ApiError::bad_request("unknown kind of turn"))
+            }
         }
     }
 }
@@ -264,6 +420,41 @@ pub(crate) fn openrouter_model(id: &str) -> Result<Model, ApiError> {
         .map_err(|_| ApiError::bad_request(format!("\"{id}\" is not an OpenRouter model id")))
 }
 
+/// The OpenRouter decision model id `id` names: `vendor/model`, `~vendor/model`,
+/// or a bare `jev-*` alias.
+pub(crate) fn openrouter_decision_model(id: &str) -> Result<String, ApiError> {
+    let id = id.trim();
+    let id = id.strip_prefix("openrouter:").unwrap_or(id);
+
+    if id.is_empty() || id.len() > 200 || id.contains(char::is_whitespace) {
+        return Err(ApiError::bad_request(format!(
+            "\"{id}\" is not an OpenRouter decision model id, such as {}",
+            SUGGESTED_DECISIONS[0]
+        )));
+    }
+
+    if id.starts_with("jev-") && id.len() > 4 {
+        return Ok(id.to_owned());
+    }
+
+    let trimmed = id.strip_prefix('~').unwrap_or(id);
+    let Some((vendor, model)) = trimmed.split_once('/') else {
+        return Err(ApiError::bad_request(format!(
+            "\"{id}\" is not an OpenRouter decision model id, such as {}",
+            SUGGESTED_DECISIONS[0]
+        )));
+    };
+
+    if vendor.is_empty() || model.is_empty() {
+        return Err(ApiError::bad_request(format!(
+            "\"{id}\" is not an OpenRouter decision model id, such as {}",
+            SUGGESTED_DECISIONS[0]
+        )));
+    }
+
+    Ok(id.to_owned())
+}
+
 impl App {
     /// Reads the owner's picks, once at start.
     pub async fn load_owner_models(&self) -> Result<()> {
@@ -279,6 +470,15 @@ impl App {
             match openrouter_model(&id) {
                 Ok(model) => self.picked_mut(|picked| picked.set(kind, Some(model))),
                 Err(error) => log::warn!("ignoring the saved model {id:?}: {error}"),
+            }
+        }
+
+        if let Some(decision) = self.decision()
+            && let Some(id) = self.store.decision_model().await?
+        {
+            match openrouter_decision_model(&id) {
+                Ok(model) => decision.set_picked(Some(model)),
+                Err(error) => log::warn!("ignoring the saved decision model {id:?}: {error}"),
             }
         }
 
@@ -340,6 +540,29 @@ impl App {
             thinking: self.owner_thinking(kind),
             default_thinking: Some(self.thinking_without_pick(kind)),
         };
+        let mut jobs: Vec<JobModel> = TurnKind::ALL
+            .into_iter()
+            .map(|kind| JobModel {
+                job: kind.into(),
+                follows: None,
+                setting: setting(kind),
+            })
+            .collect();
+
+        if let Some(decision) = self.decision() {
+            jobs.push(JobModel {
+                job: ModelUse::Decisions,
+                follows: None,
+                setting: ModelSetting {
+                    model: decision.model(),
+                    default: decision.default_model().to_owned(),
+                    picked: decision.picked().is_some(),
+                    thinking: None,
+                    default_thinking: None,
+                },
+            });
+        }
+
         Ok(OwnerModels {
             can_change: self.is_owner(user).await?,
             chat: setting(TurnKind::Chat),
@@ -349,14 +572,7 @@ impl App {
                 .iter()
                 .map(|recommended| recommended.id.to_owned())
                 .collect(),
-            jobs: TurnKind::ALL
-                .into_iter()
-                .map(|kind| JobModel {
-                    job: kind.into(),
-                    follows: None,
-                    setting: setting(kind),
-                })
-                .collect(),
+            jobs,
         })
     }
 
@@ -397,6 +613,12 @@ impl App {
             return Err(ApiError::Unauthorized {});
         }
 
+        if kind == ModelUse::Decisions {
+            return Err(ApiError::bad_request(
+                "decision models do not take a thinking level",
+            ));
+        }
+
         let kind = TurnKind::try_from(kind)?;
         self.store
             .set_owner_thinking(kind, thinking, user.id())
@@ -410,10 +632,20 @@ impl App {
 
     /// The OpenRouter models the owner may pick; none when the provider lists nothing.
     pub async fn owner_model_choices(&self) -> OwnerModelChoices {
-        let listed = self.catalog.models(self, false).await;
+        let (listed, decisions) = tokio::join!(self.catalog.models(self, false), async {
+            if self.decision().is_some() {
+                self.catalog.decision_models(false).await
+            } else {
+                None
+            }
+        });
 
         OwnerModelChoices {
             models: listed.as_deref().map(model_choices).unwrap_or_default(),
+            decision_models: decisions
+                .as_deref()
+                .map(|list| list.to_vec())
+                .unwrap_or_default(),
         }
     }
 
@@ -426,6 +658,21 @@ impl App {
     ) -> Result<OwnerModels, ApiError> {
         if !self.is_owner(user).await? {
             return Err(ApiError::Unauthorized {});
+        }
+
+        if kind == ModelUse::Decisions {
+            let Some(decision) = self.decision() else {
+                return Err(ApiError::bad_request(
+                    "decision models are not configured on this server",
+                ));
+            };
+            let picked = model.map(openrouter_decision_model).transpose()?;
+            self.store
+                .set_decision_model(picked.as_deref(), user.id())
+                .await?;
+            log::info!("owner picked a decision model; user={user} model={picked:?}");
+            decision.set_picked(picked);
+            return Ok(self.owner_models(user).await?);
         }
 
         let kind = TurnKind::try_from(kind)?;
@@ -469,10 +716,42 @@ impl App {
 }
 
 impl App {
-    /// The owner tries `model` with a one-token request.
-    pub async fn test_owner_model(&self, user: &User, model: &str) -> Result<ModelTest, ApiError> {
+    /// The owner tries `model` with a tiny probe request.
+    pub async fn test_owner_model(
+        &self,
+        user: &User,
+        model: &str,
+        kind: Option<ModelUse>,
+    ) -> Result<ModelTest, ApiError> {
         if !self.is_owner(user).await? {
             return Err(ApiError::Unauthorized {});
+        }
+
+        if kind == Some(ModelUse::Decisions) {
+            let Some(decision) = self.decision() else {
+                return Err(ApiError::bad_request(
+                    "decision models are not configured on this server",
+                ));
+            };
+            let id = openrouter_decision_model(model)?;
+            let started = Instant::now();
+            let tried = decision.probe(&id).await;
+            let total_ms = millis(started.elapsed());
+
+            return Ok(match tried {
+                Ok(elapsed) => ModelTest {
+                    ok: true,
+                    first_token_ms: Some(millis(elapsed)),
+                    total_ms,
+                    error: None,
+                },
+                Err(error) => ModelTest {
+                    ok: false,
+                    first_token_ms: None,
+                    total_ms,
+                    error: Some(error),
+                },
+            });
         }
 
         let model = openrouter_model(model)?;

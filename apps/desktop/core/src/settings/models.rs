@@ -75,10 +75,14 @@ impl Thingy {
         }
     }
 
-    /// Tries `model` with a one-token request on the server, which says how
+    /// Tries `model` with a tiny probe request on the server, which says how
     /// soon it answered or why it failed.
-    pub async fn test_owner_model(&self, model: String) -> Result<ModelTest> {
-        match self.call(TestOwnerModel { model }).await {
+    pub async fn test_owner_model(
+        &self,
+        model: String,
+        kind: Option<ModelUse>,
+    ) -> Result<ModelTest> {
+        match self.call(TestOwnerModel { model, kind }).await {
             Err(DesktopError::Api(ApiError::BadRequest { message })) => {
                 Err(DesktopError::BadRequest(message))
             }

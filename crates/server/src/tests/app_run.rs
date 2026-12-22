@@ -803,6 +803,7 @@ async fn a_turn_a_restart_cut_off_is_picked_up_once() {
 #[derive(Default)]
 struct Thinks {
     levels: Mutex<Vec<ReasoningLevel>>,
+    models: Mutex<Vec<String>>,
 }
 
 #[async_trait]
@@ -825,6 +826,8 @@ impl LlmProvider for Thinks {
         if main {
             let mut levels = self.levels.lock().expect("the levels are available");
             levels.push(request.reasoning);
+            let mut models = self.models.lock().expect("the models are available");
+            models.push(request.model.to_string());
         }
 
         Box::pin(async_stream::stream! {
@@ -876,22 +879,19 @@ async fn a_thinking_level_fixed_for_the_chat_is_the_turns() {
         },
     )
     .await;
-    let picked = fixed.iter().find_map(|event| match event {
-        RunEvent::AutoPicked { pick } => Some(pick.thinking),
-        _ => None,
-    });
-    assert_eq!(
-        picked,
-        Some(ReasoningLevel::High),
-        "the turn says what it thinks with"
-    );
-
-    let auto = run_to_end(&app, &user, message(chat)).await;
     assert!(
-        !auto
+        !fixed
             .iter()
             .any(|event| matches!(event, RunEvent::AutoPicked { .. })),
-        "without Auto's models, a turn left to Auto runs on the server's level"
+        "Auto is removed: turns no longer emit AutoPicked"
+    );
+
+    let default = run_to_end(&app, &user, message(chat)).await;
+    assert!(
+        !default
+            .iter()
+            .any(|event| matches!(event, RunEvent::AutoPicked { .. })),
+        "without an override, a turn runs on the Settings thinking level"
     );
 
     let levels = provider
@@ -904,6 +904,71 @@ async fn a_thinking_level_fixed_for_the_chat_is_the_turns() {
         vec![
             ReasoningLevel::High,
             app.thinking_for(crate::app::TurnKind::Chat)
+        ]
+    );
+}
+
+#[tokio::test]
+async fn switching_models_across_turns_runs_each_turn_on_its_model() {
+    let db = TestDb::new().await.expect("a test database");
+    let store = db.store().await.expect("a store");
+    let provider = Arc::new(Thinks::default());
+    let app = app_on(store, provider.clone()).await;
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+    let chat = Uuid::new_v4();
+
+    let first: flashmind::types::Model = "openrouter:anthropic/claude-sonnet-5.6".parse().unwrap();
+    let second: flashmind::types::Model = "openrouter:openai/gpt-6.3-astra".parse().unwrap();
+
+    let _ = run_to_end(
+        &app,
+        &user,
+        Message {
+            model: Some(first.clone()),
+            thinking: Some(ReasoningLevel::Medium),
+            ..message(chat)
+        },
+    )
+    .await;
+    let _ = run_to_end(
+        &app,
+        &user,
+        Message {
+            model: Some(second.clone()),
+            thinking: Some(ReasoningLevel::High),
+            ..message(chat)
+        },
+    )
+    .await;
+    let _ = run_to_end(&app, &user, message(chat)).await;
+
+    let models = provider
+        .models
+        .lock()
+        .expect("the models are available")
+        .clone();
+    assert_eq!(
+        models,
+        vec![
+            first.to_string(),
+            second.to_string(),
+            app.model_for(crate::app::TurnKind::Chat).to_string(),
+        ]
+    );
+    let levels = provider
+        .levels
+        .lock()
+        .expect("the levels are available")
+        .clone();
+    assert_eq!(
+        levels,
+        vec![
+            ReasoningLevel::Medium,
+            ReasoningLevel::High,
+            app.thinking_for(crate::app::TurnKind::Chat),
         ]
     );
 }

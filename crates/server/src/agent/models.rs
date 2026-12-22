@@ -1,4 +1,4 @@
-//! The server's default model, the other models it knows and the ones Auto may pick.
+//! The server's default model and the other models it knows.
 
 use crate::protocol::Models;
 use flashmind::types::{LlmProvider, Model, ModelInfo, ProviderPreferences, ReasoningLevel};
@@ -10,15 +10,6 @@ pub struct ModelChoices {
     choices: Vec<Choice>,
     /// Provider routing for models that do not use the server's own.
     routing: HashMap<Model, ProviderPreferences>,
-    /// The offered models Jev may pick per prompt, in choice order.
-    auto: Vec<AutoModel>,
-}
-
-/// A model Jev may pick, with what it is good for.
-pub struct AutoModel {
-    pub model: Model,
-    pub name: String,
-    pub when: String,
 }
 
 struct Choice {
@@ -53,7 +44,6 @@ impl ModelChoices {
                 output_price: None,
             }],
             routing: HashMap::new(),
-            auto: Vec::new(),
         }
     }
 
@@ -99,7 +89,6 @@ impl ModelChoices {
         Self {
             choices,
             routing: HashMap::new(),
-            auto: Vec::new(),
         }
     }
 
@@ -107,31 +96,6 @@ impl ModelChoices {
     pub fn with_routing(mut self, routing: HashMap<Model, ProviderPreferences>) -> Self {
         self.routing = routing;
         self
-    }
-
-    /// Lets Jev pick among these models; unoffered ones are dropped with a warning.
-    pub fn with_auto(mut self, mut described: HashMap<Model, String>) -> Self {
-        self.auto = self
-            .choices
-            .iter()
-            .filter_map(|choice| {
-                described.remove(&choice.model).map(|when| AutoModel {
-                    model: choice.model.clone(),
-                    name: choice.name.clone(),
-                    when,
-                })
-            })
-            .collect();
-        for model in described.keys() {
-            log::warn!("auto model is not a model choice; model={model}");
-        }
-
-        self
-    }
-
-    /// The models Jev may pick, empty when Auto is unavailable.
-    pub fn auto(&self) -> &[AutoModel] {
-        &self.auto
     }
 
     /// The display name of an offered model.

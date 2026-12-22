@@ -64,11 +64,15 @@ pub async fn set_job_thinking(
     thingy.set_job_thinking(kind, thinking).await
 }
 
-/// Tries `model` with a one-token request on the server, which says how soon it answered
+/// Tries `model` with a tiny probe request on the server, which says how soon it answered
 /// or why it failed.
 #[tauri::command]
-pub async fn test_owner_model(thingy: Service<'_>, model: String) -> Result<ModelTest> {
-    thingy.test_owner_model(model).await
+pub async fn test_owner_model(
+    thingy: Service<'_>,
+    model: String,
+    kind: Option<ModelUse>,
+) -> Result<ModelTest> {
+    thingy.test_owner_model(model, kind).await
 }
 
 /// When the user's chats compact on their own; `None` from a server too old to say.

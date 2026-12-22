@@ -25,6 +25,8 @@ interface ModelsViewProps {
   models: OwnerModels;
   /// OpenRouter's models that write text and call tools, sorted; null when the server does not list them.
   choices: ListedModel[] | null;
+  /// OpenRouter's decision models, sorted; null when the server does not list them.
+  decisionChoices: ListedModel[] | null;
   /// The pick the server is saving.
   busy: ModelNote | null;
   /// Why the server refused the last pick.
@@ -72,15 +74,16 @@ export function ModelsView(p: ModelsViewProps) {
       {pickableUses(p.models).map(({ use, title, about }) => {
         const testing = p.testing?.use === use ? p.testing : null;
         const model = settingOf(p.models, use).model;
+        const rowChoices = use === "decisions" ? p.decisionChoices : p.choices;
         return <div key={use} className="djob" role="group" aria-label={title}>
           <div className="djob-text">
             <div className="djob-k">{title}</div>
             <div className="djob-about">{about}</div>
-            <div className="djob-h">{servedBy(routed, model, use === "chat" ? "Last reply" : "Last call")}</div>
+            <div className="djob-h">{use === "decisions" ? "OpenRouter Decisions API" : servedBy(routed, model, use === "chat" ? "Last reply" : "Last call")}</div>
           </div>
           <div className="djob-picks">
-            <ModelPicker use={use} title={title} models={p.models} choices={p.choices} locked={p.busy !== null || !p.models.can_change} pick={model => p.pick(use, model)} />
-            {picksThinking(p.models, use) && <Suspense fallback={null}><JobThinkingMenu use={use} models={p.models} choices={p.choices}
+            <ModelPicker use={use} title={title} models={p.models} choices={rowChoices} locked={p.busy !== null || !p.models.can_change} pick={model => p.pick(use, model)} />
+            {picksThinking(p.models, use) && <Suspense fallback={null}><JobThinkingMenu use={use} models={p.models} choices={rowChoices}
               locked={p.busy !== null || !p.models.can_change} think={thinking => p.think(use, thinking)} /></Suspense>}
           </div>
           {p.models.can_change && <button type="button" className="dbtn quiet small" id={`model-${use}-test`} disabled={p.busy !== null || testing?.state === "running"} onClick={() => p.test(use)}>{testing?.state === "running" ? "Testing…" : "Test"}</button>}
@@ -235,8 +238,11 @@ function ModelPicker(p: { use: ModelUse; title: string; models: OwnerModels; cho
 
   const search = (query: string) => {
     const { options, more } = pickerOptions(p.models, p.use, p.choices, query);
+    const emptyText = p.use === "decisions"
+      ? "No decision model matches. Type an id, such as vendor/model, to try it anyway."
+      : "No model that calls tools matches. Type a full id, such as vendor/model, to try it anyway.";
     const note = <>
-      {!options.length && <div className="dcombo-note">No model that calls tools matches. Type a full id, such as vendor/model, to try it anyway.</div>}
+      {!options.length && <div className="dcombo-note">{emptyText}</div>}
       {more > 0 && <div className="dcombo-note">{more} more: keep typing to narrow the list.</div>}
     </>;
     return { options, note };

@@ -9,7 +9,7 @@ import { THINKING_PICKS, type ThinkingLevel } from "../chat/thinking-state.ts";
 /// the chats. "background" is the memory keeper.
 export type ModelUse =
   | "chat" | "sub_agents" | "routines" | "voice" | "background"
-  | "skill_reviewer" | "improvement_reviewer" | "event_triage" | "helpers";
+  | "skill_reviewer" | "improvement_reviewer" | "event_triage" | "helpers" | "decisions";
 
 /// The model one kind of turn runs on (ModelSetting).
 export interface ModelSetting {
@@ -65,6 +65,7 @@ export const MODEL_USES: readonly ModelJob[] = [
   { use: "improvement_reviewer", title: "Improvement reviewer", about: "Reads finished chats for what Thingy could do better" },
   { use: "event_triage", title: "Event triage", about: "Sorts new events from connected apps" },
   { use: "helpers", title: "Small helpers", about: "Chat titles, starter suggestions, follow-up replies and summaries" },
+  { use: "decisions", title: "Decisions", about: "Reply gates, memory scoring, filing and email or Slack feeds" },
 ];
 
 /// What older servers let Settings pick: the chat, live voice and, once it has it,
@@ -113,10 +114,12 @@ export function jobModelsKey(models: OwnerModels): string {
 /// A model id typed in: a `vendor/model` OpenRouter id, or why it is not one.
 export type TypedModel = { ok: true; id: string } | { ok: false; error: string };
 
-export function typedModel(text: string): TypedModel {
+export function typedModel(text: string, allowDecision = false): TypedModel {
   const id = text.trim().replace(/^openrouter:/, "");
   if (!id) return { ok: false, error: "Type an OpenRouter model id." };
-  if (/\s/.test(id) || !/^[^/]+\/[^/].*$/.test(id)) return { ok: false, error: `"${id}" is not an OpenRouter id, such as vendor/model.` };
+  if (allowDecision && /^jev-\S+$/.test(id)) return { ok: true, id };
+  const body = allowDecision && id.startsWith("~") ? id.slice(1) : id;
+  if (/\s/.test(id) || !/^[^/]+\/[^/].*$/.test(body)) return { ok: false, error: `"${id}" is not an OpenRouter id, such as vendor/model.` };
   return { ok: true, id };
 }
 
@@ -142,6 +145,7 @@ export interface ListedModel {
 /// What ListOwnerModelChoices answers (OwnerModelChoices).
 export interface OwnerModelChoices {
   models: ListedModel[];
+  decision_models?: ListedModel[];
 }
 
 /// The models whose id or name holds every word of `query`, in their order.
@@ -198,7 +202,8 @@ export interface PickerList {
 /// query lists the matches, and an OpenRouter id that matches none exactly last.
 /// `listed` is null when the server does not list models: the suggested ids stand in.
 export function pickerOptions(models: OwnerModels, use: ModelUse, listed: readonly ListedModel[] | null, query: string): PickerList {
-  const all = listed ?? models.suggested.map(bareModel);
+  const isDecisions = use === "decisions";
+  const all = listed ?? (isDecisions ? [] : models.suggested.map(bareModel));
   const found = searchModels(all, query);
   const shown = found.slice(0, SHOWN);
   const options: PickerOption[] = shown.map(model => ({ kind: "listed", model }));
@@ -208,7 +213,7 @@ export function pickerOptions(models: OwnerModels, use: ModelUse, listed: readon
   const label = defaultLabel(models, use);
   if (!words || `${label} ${setting.default}`.toLowerCase().includes(words)) options.unshift({ kind: "default", model: setting.default, label });
 
-  const typed = typedModel(query);
+  const typed = typedModel(query, isDecisions);
   if (typed.ok && !all.some(model => model.id === typed.id)) options.push({ kind: "typed", id: typed.id });
 
   return { options, more: found.length - shown.length };
@@ -361,7 +366,7 @@ export function thinkingChoices(models: OwnerModels, use: ModelUse, listed: read
   const level = setting.default_thinking ? levelLabel(setting.default_thinking) : "The server's level";
   const hint = follows ? `${level}, as ${jobTitle(follows)} thinks` : `${level}, the server's level`;
   const reasons = currentModel(models, use, listed).reasoning !== false;
-  const levels = THINKING_PICKS.flatMap(choice => choice.pick === "auto" ? [] : [{ ...choice, pick: choice.pick }])
+  const levels = THINKING_PICKS
     .filter(choice => reasons || choice.pick === "off" || choice.pick === setting.thinking);
   return [{ pick: "default", label: "Same as default", hint }, ...levels];
 }

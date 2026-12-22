@@ -146,6 +146,7 @@ impl Voice {
                 spoken: true,
                 screen,
                 thinking: None,
+                model: None,
                 bot_id: None,
             };
 

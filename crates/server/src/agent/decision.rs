@@ -1,22 +1,29 @@
-//! Server-only Jev decisions through OpenRouter. The key and upstream error bodies never reach clients.
-use crate::agent::models::AutoModel;
+//! Server-only OpenRouter decision calls. The key and upstream error bodies never reach clients.
 use anyhow::{Result, ensure};
 use async_trait::async_trait;
 use flashmind::{
-    llm::{JEV_LATEST_MODEL, JevQuestion, JevRequest, JevResponse, OpenRouterProvider},
+    llm::{JevQuestion, JevRequest, JevResponse, OpenRouterProvider},
     types::{
-        LlmError, LlmErrorKind, ReasoningLevel,
+        LlmError, LlmErrorKind,
         tool::{Tool, ToolContext, ToolResult},
     },
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    sync::{PoisonError, RwLock},
+    time::{Duration, Instant},
+};
+
+/// Default OpenRouter decision model when neither config nor owner pick overrides it.
+pub const DEFAULT_DECISION_MODEL: &str = "google/gemini-decision-2";
 
 const MAX_STATE_BYTES: usize = 20_000;
 const MAX_QUESTIONS: usize = 16;
 const MAX_ID_BYTES: usize = 64;
+const PROBE_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// What counts as a yes and as a no for a yes/no question.
 pub struct Criteria {
@@ -24,38 +31,11 @@ pub struct Criteria {
     pub no: &'static str,
 }
 
-/// The model and thinking Jev picked for a prompt.
-pub struct Routed<'a> {
-    pub model: &'a AutoModel,
-    pub thinking: ReasoningLevel,
-}
-
-const PICK_MODEL: &str = "Which model should answer the user's latest message? Pick the one whose description fits the task best; prefer the faster model when both would do it well.";
-const PICK_THINKING: &str =
-    "How long should the model think before answering the user's latest message?";
-/// The thinking levels Jev picks from, with what each suits.
-const THINKING: [(ReasoningLevel, &str); 4] = [
-    (
-        ReasoningLevel::Off,
-        "Replies that need no thought: small talk, thanks, a yes or no, rewording or translating a short text.",
-    ),
-    (
-        ReasoningLevel::Low,
-        "Quick lookups: a fact, a price, opening hours, the news, a short reply.",
-    ),
-    (
-        ReasoningLevel::Medium,
-        "A few steps or tools: comparing options, reading one email thread, a short plan.",
-    ),
-    (
-        ReasoningLevel::High,
-        "Demanding work: planning a week's schedule, organizing events, reading or writing email across threads, multi-step tasks.",
-    ),
-];
-
 /// Holds the key only inside the provider, which has no `Debug` and never logs it.
 pub struct DecisionTool {
     provider: OpenRouterProvider,
+    default_model: String,
+    picked: RwLock<Option<String>>,
 }
 
 #[derive(Deserialize)]
@@ -73,13 +53,81 @@ impl DecisionTool {
             "invalid OpenRouter key"
         );
         let provider = OpenRouterProvider::new(raw.to_owned()).with_app_name("Thingy".into());
-        Ok(Self { provider })
+        Ok(Self {
+            provider,
+            default_model: DEFAULT_DECISION_MODEL.to_owned(),
+            picked: RwLock::new(None),
+        })
+    }
+
+    /// Sets the server's default decision model (used when the owner has not picked one).
+    pub fn with_default_model(mut self, model: impl Into<String>) -> Self {
+        self.default_model = model.into();
+        self
+    }
+
+    /// The server's default decision model id.
+    pub fn default_model(&self) -> &str {
+        &self.default_model
+    }
+
+    /// The decision model currently in use: the owner's pick, else the server default.
+    pub fn model(&self) -> String {
+        self.picked().unwrap_or_else(|| self.default_model.clone())
+    }
+
+    /// The owner's picked decision model id, if any.
+    pub fn picked(&self) -> Option<String> {
+        self.picked
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Updates the owner's picked decision model; `None` falls back to `default_model`.
+    pub fn set_picked(&self, model: Option<String>) {
+        *self.picked.write().unwrap_or_else(PoisonError::into_inner) = model;
     }
 
     #[cfg(test)]
-    fn with_system_one_url(self, url: String) -> Self {
+    pub(crate) fn with_system_one_url(self, url: String) -> Self {
         Self {
             provider: self.provider.with_system_one_url(url),
+            ..self
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_decisions_url(self, url: String) -> Self {
+        Self {
+            provider: self.provider.with_decisions_url(url),
+            ..self
+        }
+    }
+
+    /// Sends a minimal yes/no probe to `model` and returns elapsed latency or a client-safe error.
+    pub async fn probe(&self, model: &str) -> Result<Duration, String> {
+        let questions = BTreeMap::from([(
+            "ok".to_owned(),
+            JevQuestion::Noul {
+                instructions: "Is the text \"ping\"?".into(),
+                criteria: None,
+            },
+        )]);
+        let req = JevRequest {
+            model: model.to_owned(),
+            state: "ping".into(),
+            questions,
+        };
+        let started = Instant::now();
+
+        match tokio::time::timeout(PROBE_TIMEOUT, self.provider.decide(req)).await {
+            Ok(Ok(_)) => Ok(started.elapsed()),
+            Ok(Err(error)) => Err(describe(error)),
+            Err(_) => Err(format!(
+                "{model} did not answer within {} seconds.",
+                PROBE_TIMEOUT.as_secs()
+            )),
         }
     }
 
@@ -117,7 +165,7 @@ impl DecisionTool {
                 ((*key).to_owned(), question)
             })
             .collect();
-        let response = self.provider.decide(request(state, asked)).await?;
+        let response = self.provider.decide(self.request(state, asked)).await?;
         Ok(response
             .answers
             .iter()
@@ -125,7 +173,7 @@ impl DecisionTool {
             .collect())
     }
 
-    /// Jev's pick of one of `options` for `instructions` about `state`.
+    /// Decision model's pick of one of `options` for `instructions` about `state`.
     pub async fn choose(
         &self,
         state: &str,
@@ -140,17 +188,17 @@ impl DecisionTool {
                 .collect(),
         };
         let questions = BTreeMap::from([("choice".to_owned(), question)]);
-        let response = self.provider.decide(request(state, questions)).await?;
-        let picked =
-            choice(&response, "choice").ok_or_else(|| anyhow::anyhow!("Jev made no choice"))?;
+        let response = self.provider.decide(self.request(state, questions)).await?;
+        let picked = choice(&response, "choice")
+            .ok_or_else(|| anyhow::anyhow!("Decision model made no choice"))?;
         options
             .iter()
             .map(|(key, _)| *key)
             .find(|key| *key == picked)
-            .ok_or_else(|| anyhow::anyhow!("Jev chose an unknown option: {picked}"))
+            .ok_or_else(|| anyhow::anyhow!("Decision model chose an unknown option: {picked}"))
     }
 
-    /// Jev's pick for each of `questions`, in one request; unanswered or unknown picks are missing.
+    /// Decision model's pick for each of `questions`, in one request; unanswered or unknown picks are missing.
     pub async fn choose_each(
         &self,
         state: &str,
@@ -171,7 +219,7 @@ impl DecisionTool {
                 ((*key).to_owned(), question)
             })
             .collect();
-        let response = self.provider.decide(request(state, asked)).await?;
+        let response = self.provider.decide(self.request(state, asked)).await?;
         Ok(questions
             .iter()
             .filter_map(|(key, _)| {
@@ -185,42 +233,6 @@ impl DecisionTool {
             .collect())
     }
 
-    /// Jev's pick of a model and thinking level; with one model only the thinking is asked.
-    pub async fn route<'a>(&self, state: &str, models: &'a [AutoModel]) -> Result<Routed<'a>> {
-        let mut questions = BTreeMap::from([("thinking".to_owned(), thinking_question())]);
-
-        if models.len() > 1 {
-            let criteria = models
-                .iter()
-                .map(|auto| (auto.model.name().to_owned(), auto.when.clone()))
-                .collect();
-            questions.insert(
-                "model".to_owned(),
-                JevQuestion::Choice {
-                    instructions: PICK_MODEL.into(),
-                    criteria,
-                },
-            );
-        }
-
-        let response = self.provider.decide(request(state, questions)).await?;
-        let thinking = choice(&response, "thinking")
-            .and_then(|level| level.parse().ok())
-            .ok_or_else(|| anyhow::anyhow!("Jev picked no thinking level"))?;
-        let model = match models {
-            [only] => only,
-            _ => {
-                let picked = choice(&response, "model")
-                    .ok_or_else(|| anyhow::anyhow!("Jev picked no model"))?;
-                models
-                    .iter()
-                    .find(|auto| auto.model.name() == picked)
-                    .ok_or_else(|| anyhow::anyhow!("Jev picked an unknown model: {picked}"))?
-            }
-        };
-        Ok(Routed { model, thinking })
-    }
-
     async fn judge(
         &self,
         state: &str,
@@ -232,42 +244,31 @@ impl DecisionTool {
             criteria,
         };
         let questions = BTreeMap::from([("yes".to_owned(), question)]);
-        let response = self.provider.decide(request(state, questions)).await?;
+        let response = self.provider.decide(self.request(state, questions)).await?;
         response
             .answers
             .get("yes")
             .and_then(|answer| answer["noul"].as_f64())
-            .ok_or_else(|| anyhow::anyhow!("Jev gave no probability"))
+            .ok_or_else(|| anyhow::anyhow!("Decision model gave no probability"))
     }
 
     async fn decide(&self, args: &Value) -> Result<Value, String> {
-        let request = parse(args)?;
+        let request = parse(args, self.model())?;
         let response = self.provider.decide(request).await.map_err(describe)?;
         Ok(json!({"answers": response.answers}))
     }
-}
 
-/// How long the model should think, with what each level suits.
-fn thinking_question() -> JevQuestion {
-    JevQuestion::Choice {
-        instructions: PICK_THINKING.into(),
-        criteria: THINKING
-            .iter()
-            .map(|(level, when)| (level.to_string(), (*when).to_owned()))
-            .collect(),
+    /// A request for `questions` about `state`, cut to what the decision model takes.
+    fn request(&self, state: &str, questions: BTreeMap<String, JevQuestion>) -> JevRequest {
+        JevRequest {
+            model: self.model(),
+            state: state[..state.floor_char_boundary(MAX_STATE_BYTES)].into(),
+            questions,
+        }
     }
 }
 
-/// A request for `questions` about `state`, cut to what Jev takes.
-fn request(state: &str, questions: BTreeMap<String, JevQuestion>) -> JevRequest {
-    JevRequest {
-        model: JEV_LATEST_MODEL.into(),
-        state: state[..state.floor_char_boundary(MAX_STATE_BYTES)].into(),
-        questions,
-    }
-}
-
-/// The option Jev picked for the choice question `key`.
+/// The option the decision model picked for the choice question `key`.
 fn choice<'a>(response: &'a JevResponse, key: &str) -> Option<&'a str> {
     response
         .answers
@@ -282,11 +283,11 @@ fn describe(error: anyhow::Error) -> String {
             "Decision is rate limited. Try again shortly.".into()
         }
         Some(error) => format!("Decision failed: {}.", error.message),
-        None => "Decision could not reach Jev. Try again shortly.".into(),
+        None => "Decision could not reach the decision model. Try again shortly.".into(),
     }
 }
 
-fn parse(args: &Value) -> Result<JevRequest, String> {
+fn parse(args: &Value, model: String) -> Result<JevRequest, String> {
     let args = DecisionArgs::deserialize(args).map_err(|e| format!("Invalid decision: {e}"))?;
     let state = args.state.trim();
 
@@ -311,7 +312,7 @@ fn parse(args: &Value) -> Result<JevRequest, String> {
     }
 
     Ok(JevRequest {
-        model: JEV_LATEST_MODEL.into(),
+        model,
         state: state.into(),
         questions: args.questions,
     })

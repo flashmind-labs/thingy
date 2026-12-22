@@ -21,6 +21,7 @@ import type { PanePage } from "../bar/pane.ts";
 
 import { A, type App, appsIn, appsOut, type AppsView, loadApps, type McpServer, renderAppPermissions, renderApps, renderMcpServer, THIS_MAC } from "./apps.ts";
 import { toWindow } from "../chat/chat.ts";
+import { syncModelChoices, syncOwnerModels } from "../chat/model.ts";
 import { bar, type LinkState, S, windowHooks } from "../bar/core.ts";
 import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
 import { hintModel } from "../bar/hints.ts";
@@ -129,6 +130,8 @@ export const SET: {
   models: OwnerModels | null;
   /// OpenRouter's models the owner may pick, sorted; null until listed, or when the server does not list them.
   modelChoices: ListedModel[] | null;
+  /// OpenRouter's decision models the owner may pick, sorted; null until listed.
+  decisionChoices: ListedModel[] | null;
   /// The languages the user speaks to Thingy; null until the server answered, or when it has no such setting.
   speaking: SpeakingLanguages | null;
   /// When the user's chats compact on their own; null until the server answered, or when it has no such setting.
@@ -139,7 +142,7 @@ export const SET: {
   secrets: Secret[] | null;
   /// Inbound webhooks and the server's public URL; null until the server answered or on older servers.
   webhooks: WebhooksState | null;
-} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, speaking: null, compaction: null, embedding: null, secrets: null, webhooks: null };
+} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, decisionChoices: null, speaking: null, compaction: null, embedding: null, secrets: null, webhooks: null };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
@@ -191,6 +194,7 @@ function loadServerParts(alive: () => boolean) {
   modelsRead.run(invoke<OwnerModels | null>("owner_models")).then(m => {
     if (m === STALE) return false;
     SET.models = m;
+    syncOwnerModels(m);
     return true;
   }, e => { console.warn(e); return true; })
     .then(current => {
@@ -202,6 +206,8 @@ function loadServerParts(alive: () => boolean) {
   invoke<OwnerModelChoices | null>("owner_model_choices").then(c => {
     // The server sends them sorted: the suggested ones first, then by name.
     SET.modelChoices = c && c.models;
+    SET.decisionChoices = c && (c.decision_models ?? null);
+    syncModelChoices(SET.modelChoices, SET.decisionChoices);
   }, e => { console.warn(e); })
     .then(() => { if (alive()) redrawSettings(); });
   speakingRead.run(invoke<SpeakingLanguages | null>("speaking_languages")).then(l => {
@@ -536,7 +542,7 @@ function localView(kind: LocalView): ReactNode {
       change: connectChange(),
     }) : null;
     case "models": return SET.models ? createElement(ModelsView, {
-      models: SET.models, choices: SET.modelChoices, busy: modelsBusy, error: modelsError, testing: modelTesting,
+      models: SET.models, choices: SET.modelChoices, decisionChoices: SET.decisionChoices, busy: modelsBusy, error: modelsError, testing: modelTesting,
       pick: (use: ModelUse, model: string | null) => void pickModel(use, model),
       think: (use: ModelUse, thinking: JobThinking) => void pickThinking(use, thinking),
       test: (use: ModelUse) => void testModel(use),
@@ -677,6 +683,7 @@ async function pickModel(use: ModelUse, model: string | null) {
   redrawSettings();
   try {
     SET.models = await invoke<OwnerModels>("set_owner_model", { kind: use, model });
+    syncOwnerModels(SET.models);
   } catch (error) { modelsError = { use, text: String(error) }; }
   finally { modelsPicking = false; modelsBusy = null; redrawSettings(); }
 }
@@ -689,11 +696,12 @@ async function pickThinking(use: ModelUse, thinking: JobThinking) {
   redrawSettings();
   try {
     SET.models = await invoke<OwnerModels>("set_job_thinking", { kind: use, thinking: thinking === "default" ? null : thinking });
+    syncOwnerModels(SET.models);
   } catch (error) { modelsError = { use, text: String(error) }; }
   finally { modelsPicking = false; redrawSettings(); }
 }
 
-/// Tries the model `use` runs on with a one-token request on the server.
+/// Tries the model `use` runs on with a tiny probe request on the server.
 async function testModel(use: ModelUse) {
   const model = SET.models ? settingOf(SET.models, use).model : null;
   if (!model || modelTesting?.state === "running") return;
@@ -701,7 +709,7 @@ async function testModel(use: ModelUse) {
   redrawSettings();
   let test: ModelTest;
   try {
-    test = await invoke<ModelTest>("test_owner_model", { model });
+    test = await invoke<ModelTest>("test_owner_model", { model, kind: use });
   } catch (error) { test = { ok: false, first_token_ms: null, total_ms: 0, error: String(error) }; }
   modelTesting = { use, state: "done", test };
   redrawSettings();

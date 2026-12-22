@@ -31,6 +31,7 @@ mod voice;
 
 pub use live_talk::TalkError;
 pub use notice::{Answer, Draws, Message, Reach, UserNotice};
+pub(crate) use owner_models::openrouter_model;
 pub use voice::LiveTranscription;
 
 use crate::agent::metering::for_job;

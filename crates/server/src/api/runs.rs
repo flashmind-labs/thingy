@@ -5,7 +5,7 @@ use crate::{
     agent::images::{MAX_IMAGE_BYTES, MAX_IMAGES},
     agent::live::Subscription,
     api::router::{Cx, Sink},
-    app::{Answer, Draws, Message},
+    app::{Answer, Draws, Message, openrouter_model},
     protocol::*,
     store::CreateRun,
 };
@@ -35,10 +35,17 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
         });
     }
 
-    let model = match &req.model {
-        Some(id) => Some(cx.app.models.find(id).ok_or(ApiError::NotFound {})?.clone()),
-        None => None,
-    };
+    if let Some(id) = &req.model
+        && cx.app.models.find(id).is_none()
+    {
+        return Err(ApiError::NotFound {});
+    }
+
+    let model = req
+        .model_pick
+        .as_deref()
+        .map(openrouter_model)
+        .transpose()?;
     // Transcribed last: a refused or retried message costs no transcription.
     if let Some(voice) = &req.voice {
         let request = req.request_id.to_string();

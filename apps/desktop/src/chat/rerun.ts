@@ -7,6 +7,7 @@ import { follow, runTurn, startRun } from "./runs.ts";
 import { here, S, stopping } from "../bar/core.ts";
 import { refreshHints } from "../bar/hints.ts";
 import { invoke } from "../ui/tauri.ts";
+import { modelToSend } from "./model.ts";
 import { thinkingToSend } from "./thinking.ts";
 
 // ---------- Reply actions ----------
@@ -46,5 +47,5 @@ export async function rerun(turn: Turn) {
   refreshHints();
   scrollDown();
   await stopping.get(id);
-  await runTurn(id, fresh, invoke("rerun_prompt", { session: id, at, text: question, thinking: thinkingToSend(id, false), onEvent: follow(id, fresh) }));
+  await runTurn(id, fresh, invoke("rerun_prompt", { session: id, at, text: question, thinking: thinkingToSend(id, false), model: modelToSend(id, false), onEvent: follow(id, fresh) }));
 }

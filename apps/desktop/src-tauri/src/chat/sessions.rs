@@ -31,6 +31,7 @@ pub async fn send_prompt(
     images: Vec<DataImage>,
     files: Vec<FileUpload>,
     thinking: Option<ReasoningLevel>,
+    model: Option<String>,
     bot_id: Option<String>,
     on_event: Channel<BarEvent>,
 ) -> Result<String> {
@@ -42,6 +43,7 @@ pub async fn send_prompt(
         spoken: false,
         screen: None,
         thinking,
+        model,
         bot_id,
     };
     let session_id = chat_id(session.as_deref());
@@ -58,6 +60,10 @@ pub async fn send_prompt(
 /// after it first: Retry. The server picks the model, and the thinking
 /// unless the user fixed it for the chat.
 #[tauri::command]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a command's arguments are the keys the app invokes it with"
+)]
 pub async fn rerun_prompt(
     window: WebviewWindow,
     thingy: Service<'_>,
@@ -65,10 +71,16 @@ pub async fn rerun_prompt(
     at: Option<i64>,
     text: String,
     thinking: Option<ReasoningLevel>,
+    model: Option<String>,
     on_event: Channel<BarEvent>,
 ) -> Result<()> {
     center::remember_for(&window, &thingy, Some(session.clone()));
-    let prompt = Retried { at, text, thinking };
+    let prompt = Retried {
+        at,
+        text,
+        thinking,
+        model,
+    };
     thingy.rerun(session, prompt, to_bar(on_event, None)).await
 }
 

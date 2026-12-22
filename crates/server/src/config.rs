@@ -45,13 +45,17 @@ pub struct Config {
     /// Postgres connection string. Falls back to `DATABASE_URL`.
     pub database_url: Option<SecretString>,
     pub model: String,
-    /// Other models the server knows, besides `model`: `auto_models` must be among them,
-    /// and a chat that last ran on one is compacted with it. Users do not pick them.
+    /// Other models the server knows, besides `model`, kept for legacy bots and
+    /// compacting older chats.
     #[serde(default)]
     pub model_choices: Vec<Model>,
-    /// Models Jev may pick per prompt; set, Auto runs for every user, unset it is off.
+    /// Removed Auto routing table, kept so old configs load.
+    #[serde(default, rename = "auto_models")]
+    _auto_models: Option<IgnoredAny>,
+    /// OpenRouter decision model id used for gates, memory scoring, filing and
+    /// feeds unless the owner picks another; defaults to `google/gemini-decision-2`.
     #[serde(default)]
-    pub auto_models: HashMap<Model, String>,
+    pub decision_model: Option<String>,
     /// Removed per-prompt agents, kept so old configs load.
     #[serde(default, rename = "agents")]
     _agents: Option<IgnoredAny>,

@@ -144,9 +144,56 @@ test("Test tries the running model and says how soon it answered", async ({ page
   const sheet = page.getByRole("dialog", { name: "Settings" });
   await sheet.getByRole("button", { name: /^Models/ }).click();
   await sheet.locator("#model-voice-test").click();
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "test_owner_model").map(call => call.args))).toEqual([{ model: "xiaomi/mimo-v2.6-flash" }]);
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "test_owner_model").map(call => call.args))).toEqual([{ model: "xiaomi/mimo-v2.6-flash", kind: "voice" }]);
   await expect(sheet.getByText("Works: answered in 0.66 s, first words after 0.41 s.")).toBeVisible();
   if (shots) await sheet.screenshot({ path: `${shots}/models-tested.png` });
+});
+
+test("Decisions row picks from decision models without a thinking menu and tests via kind=decisions", async ({ page }) => {
+  const decisionChoices = [
+    model("google/gemini-decision-2", "Google: Gemini Decision 2", 0.1, 0, 262_144, true),
+    model("subquadratic/subq-snap-1.3", "Subquadratic: SubQ Snap 1.3", 0.02, 0, 393_216, true),
+  ];
+  const withDecisions = {
+    ...owner,
+    jobs: [
+      { job: "chat", follows: null, setting: { model: "deepseek/deepseek-v4.1-flash-1214", default: "deepseek/deepseek-v4.1-flash-1214", picked: false, thinking: null, default_thinking: "low" } },
+      { job: "decisions", follows: null, setting: { model: "google/gemini-decision-2", default: "google/gemini-decision-2", picked: false, thinking: null, default_thinking: null } },
+    ],
+  };
+  const updated = {
+    ...withDecisions,
+    jobs: [
+      withDecisions.jobs[0],
+      { job: "decisions", follows: null, setting: { model: "subquadratic/subq-snap-1.3", default: "google/gemini-decision-2", picked: true, thinking: null, default_thinking: null } },
+    ],
+  };
+  await openDesktop(page, {
+    status: linked,
+    settings,
+    list_devices: { devices: [], server: "answered" },
+    owner_models: withDecisions,
+    owner_model_choices: { ...choices, decision_models: decisionChoices },
+    set_owner_model: updated,
+    test_owner_model: { ok: true, first_token_ms: 120, total_ms: 140, error: null },
+  });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Settings" });
+  await sheet.getByRole("button", { name: /^Models/ }).click();
+
+  const row = sheet.getByRole("group", { name: "Decisions" });
+  await expect(row).toBeVisible();
+  await expect(sheet.locator("#thinking-decisions")).toHaveCount(0);
+  const picker = sheet.locator("#model-decisions");
+  await expect(picker).toHaveText("Google: Gemini Decision 2 (default)");
+
+  await picker.click();
+  await sheet.getByRole("option", { name: /SubQ Snap 1.3/ }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_owner_model").map(call => call.args))).toEqual([{ kind: "decisions", model: "subquadratic/subq-snap-1.3" }]);
+  await expect(picker).toHaveText("Subquadratic: SubQ Snap 1.3");
+
+  await sheet.locator("#model-decisions-test").click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "test_owner_model").map(call => call.args))).toEqual([{ model: "subquadratic/subq-snap-1.3", kind: "decisions" }]);
 });
 
 test("a refused pick says why under its slot", async ({ page }) => {

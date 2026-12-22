@@ -99,6 +99,8 @@ pub enum ModelUse {
     /// Chat titles, starter suggestions, follow-up checks and compaction
     /// summaries.
     Helpers,
+    /// Fast decision model for reply gates, memory scoring, filing and feeds.
+    Decisions,
     /// A use this app does not know.
     #[serde(other)]
     Unknown,
@@ -402,10 +404,14 @@ ffi_structs! {
         pub error: Option<String>,
     }
 
-    /// The OpenRouter models the owner may pick: those that write text and call tools.
+    /// The OpenRouter models the owner may pick: those that write text and call tools,
+    /// plus decision models for `ModelUse::Decisions`.
     pub struct OwnerModelChoices {
         /// The suggested ones first, fastest first, then the rest by name.
         pub models: Vec<ModelChoiceInfo>,
+        /// OpenRouter decision models (`output_modalities=decisions`), suggested first.
+        #[serde(default)]
+        pub decision_models: Vec<ModelChoiceInfo>,
     }
 
     /// One OpenRouter model, as the picker lists it.
