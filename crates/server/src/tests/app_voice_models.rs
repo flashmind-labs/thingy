@@ -264,3 +264,27 @@ fn every_known_release_day_is_a_day() {
         }
     }
 }
+
+#[tokio::test]
+async fn an_openrouter_key_added_later_serves_a_kept_live_pick() {
+    let db = TestDb::new().await.expect("a test database");
+    let app = app(
+        db.store().await.expect("a store"),
+        ConfigServiceKeys::default(),
+    )
+    .await;
+    let owner = owner(&app).await;
+    app.set_voice_model(&owner, VoiceJob::Input, Some(LIVE_ELEVENLABS.into()), None)
+        .await
+        .unwrap();
+
+    app.credits.set_key(None).await;
+    app.load_voice_models().await.unwrap();
+    assert!(app.relayed_stt().is_none());
+
+    app.credits
+        .set_key(Some(SecretString::from("later-key")))
+        .await;
+    assert!(app.relayed_stt().is_some());
+    assert!(app.realtime_stt().available());
+}

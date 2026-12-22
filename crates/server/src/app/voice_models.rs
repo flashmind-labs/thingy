@@ -479,12 +479,19 @@ impl App {
             Some(VoiceInput::Recorded(model)) => {
                 Arc::new(RecordedStt::new(self.voice.clone(), model))
             }
-            Some(VoiceInput::ElevenLabs | VoiceInput::Mistral) | None => self
-                .realtime
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone(),
+            Some(VoiceInput::ElevenLabs) => {
+                self.relayed_stt().unwrap_or_else(|| self.own_key_stt())
+            }
+            Some(VoiceInput::Mistral) | None => self.own_key_stt(),
         }
+    }
+
+    /// The live backend built from the server's own maker keys.
+    fn own_key_stt(&self) -> Arc<dyn RealtimeStt> {
+        self.realtime
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Builds the live backend again, after a key or the pick changed.
@@ -498,25 +505,29 @@ impl App {
             .server_keys
             .key(ServerServiceKey::ElevenLabs)
             .filter(|_| self.voice_input() != Some(VoiceInput::Mistral));
-        // With no ElevenLabs key, a pick of its model goes through OpenRouter.
-        let relayed = self
-            .credits
-            .key()
-            .filter(|_| elevenlabs.is_none())
-            .filter(|_| self.voice_input() == Some(VoiceInput::ElevenLabs));
-        let config = self.voice.config();
-        let realtime: Arc<dyn RealtimeStt> = match relayed {
-            Some(key) => Arc::new(ElevenLabsStt::through_openrouter(
-                key,
-                config.elevenlabs_realtime_model.clone(),
-                config.elevenlabs_silence_secs,
-            )),
-            None => build_realtime(elevenlabs.as_ref(), mistral.as_ref(), config),
-        };
         *self
             .realtime
             .write()
-            .unwrap_or_else(PoisonError::into_inner) = realtime;
+            .unwrap_or_else(PoisonError::into_inner) =
+            build_realtime(elevenlabs.as_ref(), mistral.as_ref(), self.voice.config());
+    }
+
+    /// ElevenLabs' live model through OpenRouter, for a pick of it with no
+    /// ElevenLabs key. Built for each use, as the OpenRouter key changes
+    /// while the server runs.
+    fn relayed_stt(&self) -> Option<Arc<dyn RealtimeStt>> {
+        if self.server_keys.key(ServerServiceKey::ElevenLabs).is_some() {
+            return None;
+        }
+
+        let config = self.voice.config();
+        self.credits.key().map(|key| {
+            Arc::new(ElevenLabsStt::through_openrouter(
+                key,
+                config.elevenlabs_realtime_model.clone(),
+                config.elevenlabs_silence_secs,
+            )) as Arc<dyn RealtimeStt>
+        })
     }
 
     fn use_voice_input(&self, pick: Option<VoiceInput>) {
