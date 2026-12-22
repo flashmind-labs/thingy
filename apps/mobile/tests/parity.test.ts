@@ -204,6 +204,11 @@ for (const browser of [chromium, webkit])
         name: "Message",
         exact: true,
       });
+      await composer.waitFor();
+      assert.equal(
+        await page.getByRole("button", { name: "Research" }).count(),
+        0,
+      );
       const model = page.locator(".dmodel-pill");
       await row("Alpha").click();
       await page
@@ -278,6 +283,7 @@ for (const browser of [chromium, webkit])
           first.includes("sample.txt") &&
           first.includes("meta-llama/example"),
       );
+      assert.doesNotMatch(first ?? "", /"research":/);
       assert.equal(retry, first);
       assert.equal(await composer.inputValue(), "Second draft");
       await row("Beta").click();

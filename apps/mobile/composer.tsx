@@ -1,13 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  ArrowUp,
-  Paperclip,
-  Search,
-  Square,
-  Telescope,
-  Quote,
-  Mic,
-} from "lucide-react";
+import { ArrowUp, Paperclip, Search, Square, Quote, Mic } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { AvatarFace } from "../desktop/src/ui/avatar.tsx";
 import {
@@ -237,14 +229,6 @@ export function Composer({
           setModelPick={(model) => threads.change(t, { model: model ?? "" })}
           setPick={(thinking) => threads.change(t, { thinking })}
         />
-        <button
-          aria-pressed={t.research}
-          aria-label="Research"
-          onClick={() => threads.change(t, { research: !t.research })}
-        >
-          <Telescope size={16} />
-          <span>Research</span>
-        </button>
         <label className="attach">
           <Mic size={17} />
           <input

@@ -67,14 +67,12 @@ type Prompt = {
   files: Attachment[];
   model: string | null;
   thinking: ThinkingLevel | null;
-  research: boolean;
 };
 type Draft = {
   draft: string;
   files: Attachment[];
   model: string;
   thinking: ThinkingLevel | null;
-  research: boolean;
   outbox: Prompt[];
 };
 type Saved = { chat: Chat; draft: Draft };
@@ -98,7 +96,6 @@ const empty = (): Draft => ({
   files: [],
   model: "",
   thinking: null,
-  research: false,
   outbox: [],
 });
 function create(chat: Chat, draft: Draft): Thread {
@@ -165,19 +162,17 @@ export function useThreads(
   const waiting = useRef(new Map<string, Waiting>()).current;
   const local = useRef(new Map<string, Chat>()).current;
   function persist(t: Thread) {
-    const { draft, files, model, thinking, research, outbox, chat } = t;
+    const { draft, files, model, thinking, outbox, chat } = t;
     const saved: Saved = {
       chat,
-      draft: { draft, files, model, thinking, research, outbox },
+      draft: { draft, files, model, thinking, outbox },
     };
     const keep = draft || files.length || outbox.length;
     if (keep) local.set(chat.id, chat);
     else local.delete(chat.id);
     redraw();
     const write =
-      keep || model || thinking || research
-        ? set(key(chat.id), saved)
-        : del(key(chat.id));
+      keep || model || thinking ? set(key(chat.id), saved) : del(key(chat.id));
     return write.catch(() => {
       t.savingError = true;
       redraw();
@@ -417,7 +412,6 @@ export function useThreads(
           resume,
           model: prompt?.model ?? null,
           thinking: prompt?.thinking ?? null,
-          research: prompt?.research ?? false,
           images: files
             .filter((a) => a.mime.startsWith("image/"))
             .map((a) => a.data),
@@ -493,7 +487,6 @@ export function useThreads(
       request_id: crypto.randomUUID(),
       model: t.model || null,
       thinking: t.thinking,
-      research: t.research,
     };
     t.outbox.push(prompt);
     if (fromComposer) {
