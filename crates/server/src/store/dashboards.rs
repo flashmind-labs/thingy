@@ -240,12 +240,15 @@ impl Store {
             return row;
         };
         row.folder = folders.folder(&row.id);
+        let saved_at = row.updated_at;
 
         if let Some(changed) = folders.changed(&row.id).await {
             row.updated_at = row.updated_at.max(changed);
         }
 
-        if row.format != DashboardFormat::Openui {
+        // A save leaves the same source in both, so only a file edited since has another. An
+        // older one is from before a save made while the server had no folder.
+        if row.format != DashboardFormat::Openui || row.updated_at == saved_at {
             return row;
         }
 

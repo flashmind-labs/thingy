@@ -16,6 +16,9 @@ the phone or Windows.
 
 - Load CSS, JS, fonts and pictures from any CDN, and `fetch` any API that allows browsers.
 - It has no `localStorage`, cookies, popups or frames, and it cannot change the user's apps.
+- It never leaves `index.html`: `location.reload()`, a refresh tag and links to other files in the
+  folder do nothing. To refresh, fetch the data again on a timer or a button and redraw. For
+  several views, show and hide sections.
 
 ## Data and links
 

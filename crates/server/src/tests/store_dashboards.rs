@@ -135,6 +135,27 @@ async fn a_broken_file_shows_the_last_good_source() {
 }
 
 #[tokio::test]
+async fn a_file_older_than_the_last_save_is_not_shown() {
+    let db = TestDb::new().await.expect("test database");
+    let store = db.store().await.expect("test store");
+    let owner = user(&store, "u-dash-stale").await;
+    let dir = tempfile::tempdir().unwrap();
+    store.keep_dashboards_in(dir.path()).await.unwrap();
+    let saved = store.save_dashboard(&owner, board(BOARD)).await.unwrap();
+
+    // A run without the folder saves to the database only.
+    let without = db.store().await.expect("test store");
+    let update = SaveDashboard {
+        id: Some(&saved.id),
+        ..board(EDITED)
+    };
+    without.save_dashboard(&owner, update).await.unwrap();
+
+    let shown = store.list_dashboards(&owner).await.unwrap().remove(0);
+    assert_eq!(shown.source, EDITED);
+}
+
+#[tokio::test]
 async fn a_page_lives_in_its_folder_and_goes_with_it() {
     let db = TestDb::new().await.expect("test database");
     let store = db.store().await.expect("test store");
