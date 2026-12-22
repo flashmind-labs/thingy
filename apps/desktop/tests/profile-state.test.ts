@@ -5,8 +5,12 @@ import {
   filterPeople,
   findPersonTarget,
   formatClockInTimezone,
+  isPreviewOnlyProfile,
   parseCsvList,
+  personAvatarTone,
+  personInitials,
   timezoneOptions,
+  type DesktopUserProfile,
   type PersonProfile,
   type ProfileEntry,
 } from "../src/lists/profile-state.ts";
@@ -84,4 +88,31 @@ test("filters people across name, relationship, facts, and relations and resolve
 
 test("parses comma-separated aliases cleanly", () => {
   assert.deepEqual(parseCsvList(" Ani, , Anna , "), ["Ani", "Anna"]);
+});
+
+test("derives stable initials, avatar tones, and preview-only status", () => {
+  assert.equal(personInitials("Ana"), "AN");
+  assert.equal(personInitials("Ana Maria Silva"), "AS");
+  assert.equal(personInitials("   "), "?");
+  assert.equal(personAvatarTone("Ana"), personAvatarTone("Ana"));
+
+  const base: DesktopUserProfile = {
+    timezone: "UTC",
+    timezone_set: false,
+    location: null,
+    places: [],
+    entries: [
+      { id: "memory:1", section: "about", text: "From memory", detail: null, source: "memory", memory_ids: ["1"], updated_at: "2026-01-01T00:00:00Z" },
+    ],
+    people: [],
+    last_curated_at: null,
+    curating: false,
+    system_timezone: "Europe/Madrid",
+    timezone_manual: false,
+  };
+  assert.equal(isPreviewOnlyProfile(base), true);
+  assert.equal(isPreviewOnlyProfile({
+    ...base,
+    entries: [{ ...base.entries[0], id: "c1", source: "curated" }],
+  }), false);
 });

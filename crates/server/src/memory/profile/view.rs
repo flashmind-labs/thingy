@@ -92,7 +92,7 @@ pub fn person_view(row: PersonProfileRow) -> PersonProfile {
 
 /// Heuristic fallback mapping an uncurated user memory into a profile section.
 pub fn classify_memory(row: &MemoryRow, today: NaiveDate) -> Option<ProfileSection> {
-    if row.scope != Scope::User || row.kind.is_log() {
+    if row.scope != Scope::User || row.kind.is_log() || looks_operational_noise(&row.content) {
         return None;
     }
 
@@ -125,6 +125,24 @@ pub fn classify_memory(row: &MemoryRow, today: NaiveDate) -> Option<ProfileSecti
     }
 }
 
+fn looks_operational_noise(content: &str) -> bool {
+    if content.chars().count() > 200 {
+        return true;
+    }
+
+    let lower = content.to_lowercase();
+    const NOISE_CUES: &[&str] = &[
+        "asked thingy",
+        "thingy was corrected",
+        "drafted ",
+        "did not send",
+        "mcp tool",
+        "tgcli",
+        "authenticate the ",
+    ];
+    NOISE_CUES.iter().any(|cue| lower.contains(cue))
+}
+
 fn classify_preference(lower: &str) -> ProfileSection {
     const DISLIKE_CUES: &[&str] = &[
         "dislike",
@@ -144,10 +162,8 @@ fn classify_preference(lower: &str) -> ProfileSection {
         "do not like",
         "never eats",
         "never drinks",
-        "no ",
     ];
     const LIKE_CUES: &[&str] = &[
-        "like ",
         "likes ",
         "love ",
         "loves ",
@@ -156,8 +172,6 @@ fn classify_preference(lower: &str) -> ProfileSection {
         "favorite",
         "favourite",
         "fan of",
-        "into ",
-        "prefers ",
     ];
 
     if DISLIKE_CUES.iter().any(|cue| lower.contains(cue)) {
@@ -196,12 +210,19 @@ fn memory_detail(row: &MemoryRow) -> Option<String> {
     }
 }
 
-/// Combines curated/user profile entries with any uncurated user memories not yet covered.
+/// Combines curated/user profile entries with a clean fallback preview before first curation.
+/// Once the background curator has produced curated entries, raw uncurated memories are no
+/// longer dumped alongside them.
 pub fn build_entries(
     stored: Vec<ProfileEntryRow>,
     memories: &[MemoryRow],
     today: NaiveDate,
 ) -> Vec<ProfileEntry> {
+    const MAX_PREVIEW_PER_SECTION: usize = 8;
+
+    let has_curated = stored
+        .iter()
+        .any(|row| row.source == ProfileSource::Curated);
     let mut covered: HashSet<String> = HashSet::new();
     let mut entries: Vec<ProfileEntry> = stored
         .into_iter()
@@ -211,24 +232,34 @@ pub fn build_entries(
         })
         .collect();
 
-    for row in memories {
-        if covered.contains(&row.id) {
-            continue;
+    if !has_curated {
+        let mut preview_counts: HashMap<ProfileSection, usize> = HashMap::new();
+
+        for row in memories {
+            if covered.contains(&row.id) {
+                continue;
+            }
+
+            let Some(section) = classify_memory(row, today) else {
+                continue;
+            };
+
+            let count = preview_counts.entry(section).or_insert(0);
+            if *count >= MAX_PREVIEW_PER_SECTION {
+                continue;
+            }
+            *count += 1;
+
+            entries.push(ProfileEntry {
+                id: format!("{MEMORY_PREFIX}{}", row.id),
+                section,
+                text: row.content.clone(),
+                detail: memory_detail(row),
+                source: ProfileSource::Memory,
+                memory_ids: vec![row.id.clone()],
+                updated_at: rfc3339(row.at),
+            });
         }
-
-        let Some(section) = classify_memory(row, today) else {
-            continue;
-        };
-
-        entries.push(ProfileEntry {
-            id: format!("{MEMORY_PREFIX}{}", row.id),
-            section,
-            text: row.content.clone(),
-            detail: memory_detail(row),
-            source: ProfileSource::Memory,
-            memory_ids: vec![row.id.clone()],
-            updated_at: rfc3339(row.at),
-        });
     }
 
     entries.sort_by(|a, b| {
@@ -320,6 +351,9 @@ pub fn build_people(
         }
     }
 
+    let has_curated = stored
+        .iter()
+        .any(|row| row.source == ProfileSource::Curated);
     let mut matched_entities: HashSet<Uuid> = HashSet::new();
     let mut people: Vec<PersonProfile> = Vec::new();
 
@@ -375,6 +409,11 @@ pub fn build_people(
 
     for (entity_id, ev) in evidence {
         if matched_entities.contains(&entity_id) || ev.name.is_empty() {
+            continue;
+        }
+
+        // Once curated people exist, suppress single-mention noise entities that the curator skipped.
+        if has_curated && ev.relation_to_user.is_none() && ev.memory_ids.len() < 2 {
             continue;
         }
 

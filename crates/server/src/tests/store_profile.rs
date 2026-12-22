@@ -331,4 +331,23 @@ async fn profile_entries_people_and_curation_state_round_trip() {
             .await
             .unwrap()
     );
+
+    // Once curated entries exist, discarded uncurated memories are not dumped back into Profile.
+    store
+        .upsert_profile_entry(
+            &key,
+            NewProfileEntry {
+                id: None,
+                section: ProfileSection::About,
+                text: "Based in Madrid",
+                detail: None,
+                source: ProfileSource::Curated,
+                memory_ids: &[],
+            },
+        )
+        .await
+        .unwrap();
+    let curated_view = alice.user_profile().await.unwrap();
+    assert_eq!(curated_view.entries.len(), 1);
+    assert_eq!(curated_view.entries[0].text, "Based in Madrid");
 }

@@ -86,18 +86,42 @@ export interface SectionMeta {
   title: string;
   placeholder: string;
   detailPlaceholder: string | null;
+  layout: "list" | "chips";
 }
 
 export const PROFILE_SECTIONS: readonly SectionMeta[] = [
-  { key: "about", title: "About", placeholder: "Add something about you (name, languages, home…)", detailPlaceholder: null },
-  { key: "likes", title: "Likes", placeholder: "Add something you like or enjoy…", detailPlaceholder: null },
-  { key: "dislikes", title: "Dislikes", placeholder: "Add something you dislike or avoid…", detailPlaceholder: null },
-  { key: "preferences", title: "Preferences", placeholder: "Add a preference or how Thingy should act…", detailPlaceholder: null },
-  { key: "current_location", title: "Where you are", placeholder: "Add where you live or are staying now…", detailPlaceholder: "Dates (optional)" },
-  { key: "places_visited", title: "Where you've been", placeholder: "Add a city or trip you've been to…", detailPlaceholder: "When (e.g. Oct 2025)" },
-  { key: "work", title: "Work", placeholder: "Add your role, team, project, or goal…", detailPlaceholder: null },
-  { key: "routines", title: "Routines", placeholder: "Add a recurring habit or schedule…", detailPlaceholder: null },
+  { key: "about", title: "About", placeholder: "Add something about you (name, languages, home…)", detailPlaceholder: null, layout: "list" },
+  { key: "current_location", title: "Where you are", placeholder: "Add where you live or are staying now…", detailPlaceholder: "Dates (optional)", layout: "list" },
+  { key: "work", title: "Work", placeholder: "Add your role, team, project, or goal…", detailPlaceholder: null, layout: "list" },
+  { key: "likes", title: "Likes", placeholder: "Add something you like or enjoy…", detailPlaceholder: null, layout: "chips" },
+  { key: "dislikes", title: "Dislikes", placeholder: "Add something you dislike or avoid…", detailPlaceholder: null, layout: "chips" },
+  { key: "preferences", title: "Preferences", placeholder: "Add a preference or how Thingy should act…", detailPlaceholder: null, layout: "list" },
+  { key: "places_visited", title: "Places visited", placeholder: "Add a city or trip you've been to…", detailPlaceholder: "When (e.g. Oct 2025)", layout: "chips" },
+  { key: "routines", title: "Routines", placeholder: "Add a recurring habit or schedule…", detailPlaceholder: null, layout: "list" },
 ];
+
+const AVATAR_TONES = ["#729de0", "#4cb9ae", "#9b8bea", "#e5aa54", "#dd86a1", "#8bb66f"] as const;
+
+export function personInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] ?? ""}${parts[parts.length - 1][0] ?? ""}`.toUpperCase();
+}
+
+export function personAvatarTone(name: string): string {
+  let hash = 0;
+  for (let i = 0; i < name.length; i += 1) {
+    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_TONES[hash % AVATAR_TONES.length];
+}
+
+export function isPreviewOnlyProfile(data: DesktopUserProfile): boolean {
+  const hasCurated = data.entries.some(e => e.source === "curated")
+    || data.people.some(p => p.source === "curated");
+  return !hasCurated && data.entries.some(e => e.source === "memory");
+}
 
 export const ENTITY_KINDS: readonly { kind: EntityKind; label: string; color: string }[] = [
   { kind: "person", label: "Person", color: "#9b8bea" },

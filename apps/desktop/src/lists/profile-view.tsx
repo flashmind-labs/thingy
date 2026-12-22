@@ -12,8 +12,10 @@ import {
   findPersonTarget,
   formatClockInTimezone,
   formatZoneOffset,
+  isPreviewOnlyProfile,
   parseCsvList,
-  sourceLabel,
+  personAvatarTone,
+  personInitials,
   timezoneOptions,
   type DesktopUserProfile,
   type EntityKind,
@@ -24,6 +26,8 @@ import {
   type SectionMeta,
   type TimezoneOption,
 } from "./profile-state.ts";
+
+const SECTION_COLLAPSE_LIMIT = 8;
 
 export interface ProfileViewProps {
   data: DesktopUserProfile | null;
@@ -54,9 +58,11 @@ export function ProfileView(p: ProfileViewProps) {
 
   const peopleCount = p.data?.people.length ?? 0;
   const curating = p.data?.curating ?? false;
-  const lastCurated = p.data?.last_curated_at
-    ? `Curated ${formatAgo(Date.parse(p.data.last_curated_at), "since")}`
-    : "Not curated yet";
+  const statusLabel = curating
+    ? "Organizing…"
+    : p.data?.last_curated_at
+      ? `Updated ${formatAgo(Date.parse(p.data.last_curated_at), "since")}`
+      : "";
 
   return (
     <div className="pf-page">
@@ -70,16 +76,16 @@ export function ProfileView(p: ProfileViewProps) {
           </button>
         </div>
         <div className="pf-head-right">
-          <small className="dmuted">{curating ? "Analyzing memories & profile…" : lastCurated}</small>
+          {statusLabel && <small className="pf-status">{statusLabel}</small>}
           <button
             type="button"
-            className="dbtn small"
-            title="Index memory relations, merge duplicates, and update your profile and people"
+            className="dbtn small pf-org-btn"
+            title="Index memory relations, merge duplicates, and organize your profile and people"
             disabled={p.busy || curating || !p.loaded}
             onClick={p.onCurate}
           >
-            <Icon name="sync" size={13} />
-            {curating ? "Analyzing…" : "Analyze & organize"}
+            {curating ? <span className="dspin" /> : <Icon name="sync" size={12} />}
+            <span>{curating ? "Organizing" : "Organize"}</span>
           </button>
         </div>
       </div>
@@ -98,6 +104,8 @@ export function ProfileView(p: ProfileViewProps) {
           data={p.data}
           now={now}
           busy={p.busy}
+          curating={curating}
+          onCurate={p.onCurate}
           onSetTimezone={p.onSetTimezone}
           onSaveEntry={p.onSaveEntry}
           onDeleteEntry={p.onDeleteEntry}
@@ -108,6 +116,8 @@ export function ProfileView(p: ProfileViewProps) {
           query={p.peopleQuery}
           selectedId={p.selectedPersonId}
           busy={p.busy}
+          curating={curating}
+          onCurate={p.onCurate}
           onQuery={p.onPeopleQuery}
           onSelect={p.onSelectPerson}
           onSave={p.onSavePerson}
@@ -122,20 +132,36 @@ function UserProfileTab(p: {
   data: DesktopUserProfile;
   now: Date;
   busy: boolean;
+  curating: boolean;
+  onCurate(): void;
   onSetTimezone(timezone: string | null): void;
   onSaveEntry(id: string | null, section: ProfileSection, text: string, detail: string | null): Promise<boolean>;
   onDeleteEntry(id: string): void;
 }) {
   const { data, now } = p;
+  const [filter, setFilter] = useState<ProfileSection | "all">("all");
+  const [openAddSection, setOpenAddSection] = useState<ProfileSection | null>(null);
+
   const grouped = entriesBySection(data.entries);
   const clock = formatClockInTimezone(data.timezone, now);
-  const tzModeLabel = data.timezone_manual
-    ? "Manual override"
+  const previewOnly = isPreviewOnlyProfile(data);
+  const tzMode = data.timezone_manual
+    ? "Manual"
     : data.system_timezone
-      ? `Automatic (${data.system_timezone})`
+      ? "Auto"
       : data.timezone_set
-        ? "Synced from device"
-        : "Default (UTC)";
+        ? "Synced"
+        : "Default";
+
+  const nonEmptySections = PROFILE_SECTIONS.filter(
+    meta => grouped[meta.key].length > 0 || openAddSection === meta.key,
+  );
+  const emptySections = PROFILE_SECTIONS.filter(
+    meta => grouped[meta.key].length === 0 && openAddSection !== meta.key,
+  );
+  const visibleSections = filter === "all"
+    ? nonEmptySections
+    : PROFILE_SECTIONS.filter(meta => meta.key === filter);
 
   const searchTimezone = (query: string) => {
     const options = timezoneOptions(query, data.system_timezone);
@@ -156,105 +182,191 @@ function UserProfileTab(p: {
 
   return (
     <div className="pf-scroll">
-      <section className="dcard pf-meta-card" aria-label="Time and location">
-        <div className="pf-meta-row">
-          <div className="pf-meta-copy">
-            <b>Timezone</b>
-            <small className="dmuted">{clock} · {tzModeLabel}</small>
-          </div>
-          <div className="pf-meta-controls">
-            <Combo<TimezoneOption>
-              id="profileTimezone"
-              label={`Timezone: ${data.timezone}`}
-              field={<span>{data.timezone}</span>}
-              listLabel="Timezones"
-              searchLabel="Search timezones"
-              placeholder="Search city or region…"
-              locked={p.busy}
-              multiple={false}
-              size="dcombo-narrow"
-              search={searchTimezone}
-              optionKey={opt => opt.kind === "auto" ? "__auto__" : opt.timezone}
-              selected={opt => opt.kind === "auto" ? !data.timezone_manual : (data.timezone_manual && opt.timezone === data.timezone)}
-              row={opt => opt.kind === "auto" ? (
-                <span className="dcombo-name">
-                  <b>Automatic (system)</b>
-                  {opt.systemTimezone && <small>{opt.systemTimezone}</small>}
-                </span>
-              ) : (
-                <span className="dcombo-name">
-                  <b>{opt.timezone}</b>
-                  <small>{formatZoneOffset(opt.timezone, now)}</small>
-                </span>
-              )}
-              heading={() => null}
-              pick={pickTimezone}
-            />
-            {data.timezone_manual && data.system_timezone && (
-              <button type="button" className="dbtn quiet small" disabled={p.busy} onClick={() => p.onSetTimezone(null)}>
-                Use system
-              </button>
-            )}
-          </div>
-        </div>
-
-        {(data.location || data.places.length > 0) && (
-          <div className="pf-meta-divider">
-            {data.location && (
-              <div className="pf-loc-line">
-                <Icon name="place" size={14} />
-                <span>
-                  <b>{data.location.place ?? `${data.location.latitude.toFixed(3)}, ${data.location.longitude.toFixed(3)}`}</b>
-                  <small className="dmuted"> · updated {formatAgo(Date.parse(data.location.updated_at), "since")}</small>
-                </span>
+      <div className="pf-canvas">
+        <section className="pf-context" aria-label="Time and location">
+          <div className="pf-context-main">
+            <div className="pf-clock-block">
+              <div className="pf-clock-top">
+                <span className="pf-clock-val">{clock}</span>
+                <span className="pf-mode-pill">{tzMode}</span>
               </div>
-            )}
-            {data.places.length > 0 && (
-              <div className="pf-places">
-                {data.places.map(place => (
-                  <span key={place.id} className={`pf-place-pill${place.here ? " here" : ""}`} title={place.address ?? place.name}>
-                    <span>{place.name}</span>
-                    {place.here && <span className="pf-here-dot">Here</span>}
+              <span className="pf-clock-sub">
+                Routines run in this timezone
+                {data.timezone_manual && data.system_timezone && (
+                  <>
+                    {" · "}
+                    <button
+                      type="button"
+                      className="pf-text-link"
+                      disabled={p.busy}
+                      onClick={() => p.onSetTimezone(null)}
+                    >
+                      Reset to {data.system_timezone}
+                    </button>
+                  </>
+                )}
+              </span>
+            </div>
+            <div className="pf-tz-pick">
+              <Combo<TimezoneOption>
+                id="profileTimezone"
+                label={`Timezone: ${data.timezone}`}
+                field={<span>{data.timezone}</span>}
+                listLabel="Timezones"
+                searchLabel="Search timezones"
+                placeholder="Search city or region…"
+                locked={p.busy}
+                multiple={false}
+                size="dcombo-narrow"
+                search={searchTimezone}
+                optionKey={opt => opt.kind === "auto" ? "__auto__" : opt.timezone}
+                selected={opt => opt.kind === "auto" ? !data.timezone_manual : (data.timezone_manual && opt.timezone === data.timezone)}
+                row={opt => opt.kind === "auto" ? (
+                  <span className="dcombo-name">
+                    <b>Automatic (system)</b>
+                    {opt.systemTimezone && <small>{opt.systemTimezone}</small>}
                   </span>
-                ))}
-              </div>
-            )}
+                ) : (
+                  <span className="dcombo-name">
+                    <b>{opt.timezone}</b>
+                    <small>{formatZoneOffset(opt.timezone, now)}</small>
+                  </span>
+                )}
+                heading={() => null}
+                pick={pickTimezone}
+              />
+            </div>
+          </div>
+
+          {(data.location || data.places.length > 0) && (
+            <div className="pf-context-loc">
+              {data.location && (
+                <div className="pf-loc-chip">
+                  <Icon name="place" size={13} />
+                  <b>{data.location.place ?? `${data.location.latitude.toFixed(3)}, ${data.location.longitude.toFixed(3)}`}</b>
+                  <span className="dmuted">{formatAgo(Date.parse(data.location.updated_at), "since")}</span>
+                </div>
+              )}
+              {data.places.map(place => (
+                <span key={place.id} className={`pf-place-pill${place.here ? " here" : ""}`} title={place.address ?? place.name}>
+                  {place.here && <span className="pf-live-dot" />}
+                  <span>{place.name}</span>
+                </span>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {previewOnly && (
+          <div className="pf-banner">
+            <div className="pf-banner-copy">
+              <b>Preview from raw memories</b>
+              <span className="dmuted">Organize your profile to distill key facts, likes, and people automatically.</span>
+            </div>
+            <button type="button" className="dbtn pri small" disabled={p.busy || p.curating} onClick={p.onCurate}>
+              {p.curating ? "Organizing…" : "Organize now"}
+            </button>
           </div>
         )}
-      </section>
 
-      <div className="pf-grid">
-        {PROFILE_SECTIONS.map(meta => (
-          <ProfileSectionCard
-            key={meta.key}
-            meta={meta}
-            entries={grouped[meta.key]}
-            busy={p.busy}
-            onSave={p.onSaveEntry}
-            onDelete={p.onDeleteEntry}
-          />
-        ))}
+        {nonEmptySections.length > 1 && (
+          <div className="pf-filter-bar" role="tablist" aria-label="Filter sections">
+            <button
+              type="button"
+              className="dchip"
+              aria-pressed={filter === "all"}
+              onClick={() => setFilter("all")}
+            >
+              All <span className="dmut">{data.entries.length}</span>
+            </button>
+            {nonEmptySections.map(meta => (
+              <button
+                key={meta.key}
+                type="button"
+                className="dchip"
+                aria-pressed={filter === meta.key}
+                onClick={() => setFilter(meta.key)}
+              >
+                {meta.title} <span className="dmut">{grouped[meta.key].length}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {visibleSections.length === 0 ? (
+          <div className="pf-empty-state">
+            <b>Nothing in your profile yet</b>
+            <p className="dmuted">Click Organize to build a profile from your memories, or add facts below.</p>
+          </div>
+        ) : (
+          <div className="pf-sections">
+            {visibleSections.map(meta => (
+              <ProfileSectionBlock
+                key={meta.key}
+                meta={meta}
+                entries={grouped[meta.key]}
+                busy={p.busy}
+                forceAdding={openAddSection === meta.key}
+                onCloseForceAdd={() => setOpenAddSection(cur => cur === meta.key ? null : cur)}
+                onSave={p.onSaveEntry}
+                onDelete={p.onDeleteEntry}
+              />
+            ))}
+          </div>
+        )}
+
+        {filter === "all" && emptySections.length > 0 && (
+          <div className="pf-add-sections">
+            <span className="pf-add-label">Add to</span>
+            {emptySections.map(meta => (
+              <button
+                key={meta.key}
+                type="button"
+                className="pf-ghost-pill"
+                disabled={p.busy}
+                onClick={() => setOpenAddSection(meta.key)}
+              >
+                <Icon name="add" size={11} />
+                {meta.title}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
-function ProfileSectionCard(p: {
+function ProfileSectionBlock(p: {
   meta: SectionMeta;
   entries: readonly ProfileEntry[];
   busy: boolean;
+  forceAdding: boolean;
+  onCloseForceAdd(): void;
   onSave(id: string | null, section: ProfileSection, text: string, detail: string | null): Promise<boolean>;
   onDelete(id: string): void;
 }) {
   const [adding, setAdding] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [newText, setNewText] = useState("");
   const [newDetail, setNewDetail] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
   const [editDetail, setEditDetail] = useState("");
 
-  const startEdit = (entry: ProfileEntry) => {
+  const isAdding = adding || p.forceAdding;
+  const visible = expanded || p.entries.length <= SECTION_COLLAPSE_LIMIT
+    ? p.entries
+    : p.entries.slice(0, SECTION_COLLAPSE_LIMIT);
+  const hiddenCount = p.entries.length - visible.length;
+
+  const closeAdd = () => {
     setAdding(false);
+    p.onCloseForceAdd();
+  };
+
+  const startEdit = (entry: ProfileEntry) => {
+    closeAdd();
     setEditingId(entry.id);
     setEditText(entry.text);
     setEditDetail(entry.detail ?? "");
@@ -267,7 +379,7 @@ function ProfileSectionCard(p: {
     if (ok) {
       setNewText("");
       setNewDetail("");
-      setAdding(false);
+      closeAdd();
     }
   };
 
@@ -279,20 +391,29 @@ function ProfileSectionCard(p: {
     if (ok) setEditingId(null);
   };
 
+  const toneClass = p.meta.key === "likes"
+    ? " tone-like"
+    : p.meta.key === "dislikes"
+      ? " tone-dislike"
+      : p.meta.key === "places_visited"
+        ? " tone-place"
+        : "";
+
   return (
-    <section className="dcard pf-section" aria-label={p.meta.title}>
+    <section className="pf-sec" aria-label={p.meta.title}>
       <div className="pf-sec-head">
         <h3>
           <span>{p.meta.title}</span>
-          {p.entries.length > 0 && <span className="dmut">{p.entries.length}</span>}
+          {p.entries.length > 0 && <span className="pf-sec-count">{p.entries.length}</span>}
         </h3>
         <button
           type="button"
-          className="dbtn quiet small"
+          className="pf-sec-add"
           disabled={p.busy}
           onClick={() => {
             setEditingId(null);
-            setAdding(open => !open);
+            if (isAdding) closeAdd();
+            else setAdding(true);
           }}
         >
           <Icon name="add" size={11} />
@@ -300,7 +421,7 @@ function ProfileSectionCard(p: {
         </button>
       </div>
 
-      {adding && (
+      {isAdding && (
         <form
           className="pf-inline-form"
           onSubmit={event => {
@@ -308,46 +429,48 @@ function ProfileSectionCard(p: {
             void submitAdd();
           }}
         >
-          <input
-            autoFocus
-            placeholder={p.meta.placeholder}
-            value={newText}
-            maxLength={400}
-            disabled={p.busy}
-            onChange={e => setNewText(e.currentTarget.value)}
-            onKeyDown={e => { if (e.key === "Escape") setAdding(false); }}
-          />
-          {p.meta.detailPlaceholder && (
+          <div className="pf-inline-inputs">
             <input
-              placeholder={p.meta.detailPlaceholder}
-              value={newDetail}
-              maxLength={120}
+              autoFocus
+              placeholder={p.meta.placeholder}
+              value={newText}
+              maxLength={400}
               disabled={p.busy}
-              onChange={e => setNewDetail(e.currentTarget.value)}
-              onKeyDown={e => { if (e.key === "Escape") setAdding(false); }}
+              onChange={e => setNewText(e.currentTarget.value)}
+              onKeyDown={e => { if (e.key === "Escape") closeAdd(); }}
             />
-          )}
+            {p.meta.detailPlaceholder && (
+              <input
+                className="pf-detail-input"
+                placeholder={p.meta.detailPlaceholder}
+                value={newDetail}
+                maxLength={120}
+                disabled={p.busy}
+                onChange={e => setNewDetail(e.currentTarget.value)}
+                onKeyDown={e => { if (e.key === "Escape") closeAdd(); }}
+              />
+            )}
+          </div>
           <div className="pf-inline-acts">
             <button type="submit" className="dbtn pri small" disabled={p.busy || !newText.trim()}>Save</button>
-            <button type="button" className="dbtn quiet small" disabled={p.busy} onClick={() => setAdding(false)}>Cancel</button>
+            <button type="button" className="dbtn quiet small" disabled={p.busy} onClick={closeAdd}>Cancel</button>
           </div>
         </form>
       )}
 
-      {p.entries.length === 0 && !adding ? (
-        <div className="pf-empty dmuted">Nothing yet</div>
-      ) : (
-        <ul className="pf-entries">
-          {p.entries.map(entry => (
-            <li key={entry.id} className="pf-entry">
-              {editingId === entry.id ? (
-                <form
-                  className="pf-inline-form"
-                  onSubmit={event => {
-                    event.preventDefault();
-                    void submitEdit();
-                  }}
-                >
+      {p.meta.layout === "chips" ? (
+        <div className="pf-tag-cloud">
+          {visible.map(entry => (
+            editingId === entry.id ? (
+              <form
+                key={entry.id}
+                className="pf-inline-form pf-tag-edit-form"
+                onSubmit={event => {
+                  event.preventDefault();
+                  void submitEdit();
+                }}
+              >
+                <div className="pf-inline-inputs">
                   <input
                     autoFocus
                     value={editText}
@@ -358,6 +481,7 @@ function ProfileSectionCard(p: {
                   />
                   {p.meta.detailPlaceholder && (
                     <input
+                      className="pf-detail-input"
                       placeholder={p.meta.detailPlaceholder}
                       value={editDetail}
                       maxLength={120}
@@ -366,6 +490,63 @@ function ProfileSectionCard(p: {
                       onKeyDown={e => { if (e.key === "Escape") setEditingId(null); }}
                     />
                   )}
+                </div>
+                <div className="pf-inline-acts">
+                  <button type="submit" className="dbtn pri small" disabled={p.busy || !editText.trim()}>Save</button>
+                  <button type="button" className="dbtn quiet small" disabled={p.busy} onClick={() => setEditingId(null)}>Cancel</button>
+                </div>
+              </form>
+            ) : (
+              <div key={entry.id} className={`pf-tag${toneClass}`}>
+                <span className="pf-tag-dot" />
+                <span className="pf-tag-text">{entry.text}</span>
+                {entry.detail && <span className="pf-tag-detail">{entry.detail}</span>}
+                {entry.source === "user" && <span className="pf-pinned" title="Edited by you">Pinned</span>}
+                <span className="pf-row-acts">
+                  <button type="button" className="pf-icon-btn" title="Edit" aria-label="Edit" disabled={p.busy} onClick={() => startEdit(entry)}>
+                    <Icon name="edit" size={11} />
+                  </button>
+                  <button type="button" className="pf-icon-btn danger" title="Remove" aria-label="Remove" disabled={p.busy} onClick={() => p.onDelete(entry.id)}>
+                    <Icon name="remove" size={11} />
+                  </button>
+                </span>
+              </div>
+            )
+          ))}
+        </div>
+      ) : (
+        <ul className="pf-list">
+          {visible.map(entry => (
+            <li key={entry.id} className="pf-row">
+              {editingId === entry.id ? (
+                <form
+                  className="pf-inline-form"
+                  onSubmit={event => {
+                    event.preventDefault();
+                    void submitEdit();
+                  }}
+                >
+                  <div className="pf-inline-inputs">
+                    <input
+                      autoFocus
+                      value={editText}
+                      maxLength={400}
+                      disabled={p.busy}
+                      onChange={e => setEditText(e.currentTarget.value)}
+                      onKeyDown={e => { if (e.key === "Escape") setEditingId(null); }}
+                    />
+                    {p.meta.detailPlaceholder && (
+                      <input
+                        className="pf-detail-input"
+                        placeholder={p.meta.detailPlaceholder}
+                        value={editDetail}
+                        maxLength={120}
+                        disabled={p.busy}
+                        onChange={e => setEditDetail(e.currentTarget.value)}
+                        onKeyDown={e => { if (e.key === "Escape") setEditingId(null); }}
+                      />
+                    )}
+                  </div>
                   <div className="pf-inline-acts">
                     <button type="submit" className="dbtn pri small" disabled={p.busy || !editText.trim()}>Save</button>
                     <button type="button" className="dbtn quiet small" disabled={p.busy} onClick={() => setEditingId(null)}>Cancel</button>
@@ -373,18 +554,16 @@ function ProfileSectionCard(p: {
                 </form>
               ) : (
                 <>
-                  <div className="pf-entry-body">
-                    <span className="pf-entry-text">{entry.text}</span>
-                    <div className="pf-entry-meta">
-                      {entry.detail && <span className="pf-detail-pill">{entry.detail}</span>}
-                      <span className="pf-src" title={sourceLabel(entry.source)}>{sourceLabel(entry.source)}</span>
-                    </div>
+                  <div className="pf-row-main">
+                    <span className="pf-row-text">{entry.text}</span>
+                    {entry.detail && <span className="pf-detail-pill">{entry.detail}</span>}
+                    {entry.source === "user" && <span className="pf-pinned" title="Edited by you">Pinned</span>}
                   </div>
-                  <div className="pf-entry-acts">
-                    <button type="button" className="dbtn quiet small" title="Edit" aria-label="Edit" disabled={p.busy} onClick={() => startEdit(entry)}>
+                  <div className="pf-row-acts">
+                    <button type="button" className="pf-icon-btn" title="Edit" aria-label="Edit" disabled={p.busy} onClick={() => startEdit(entry)}>
                       <Icon name="edit" size={12} />
                     </button>
-                    <button type="button" className="dbtn quiet small warn" title="Delete" aria-label="Delete" disabled={p.busy} onClick={() => p.onDelete(entry.id)}>
+                    <button type="button" className="pf-icon-btn danger" title="Remove" aria-label="Remove" disabled={p.busy} onClick={() => p.onDelete(entry.id)}>
                       <Icon name="remove" size={12} />
                     </button>
                   </div>
@@ -393,6 +572,17 @@ function ProfileSectionCard(p: {
             </li>
           ))}
         </ul>
+      )}
+
+      {hiddenCount > 0 && (
+        <button type="button" className="pf-more-btn" onClick={() => setExpanded(true)}>
+          Show {hiddenCount} more
+        </button>
+      )}
+      {expanded && p.entries.length > SECTION_COLLAPSE_LIMIT && (
+        <button type="button" className="pf-more-btn" onClick={() => setExpanded(false)}>
+          Show less
+        </button>
       )}
     </section>
   );
@@ -403,6 +593,8 @@ function PeopleTab(p: {
   query: string;
   selectedId: string | null;
   busy: boolean;
+  curating: boolean;
+  onCurate(): void;
   onQuery(query: string): void;
   onSelect(id: string): void;
   onSave(draft: PersonDraft): Promise<PersonProfile | null>;
@@ -410,6 +602,8 @@ function PeopleTab(p: {
 }) {
   const [editing, setEditing] = useState<PersonDraft | null>(null);
   const filtered = filterPeople(p.people, p.query);
+  const curatedPeople = filtered.filter(person => person.source !== "memory");
+  const graphPeople = filtered.filter(person => person.source === "memory");
   const selected = filtered.find(person => person.id === p.selectedId)
     ?? p.people.find(person => person.id === p.selectedId)
     ?? filtered[0]
@@ -441,12 +635,40 @@ function PeopleTab(p: {
     });
   };
 
+  const renderPersonRow = (person: PersonProfile) => {
+    const active = selected?.id === person.id;
+    const tone = personAvatarTone(person.name);
+    const sub = person.summary || person.facts[0]
+      || (person.relations.length > 0 ? `${person.relations.length} connection${person.relations.length === 1 ? "" : "s"}` : "");
+    return (
+      <button
+        key={person.id}
+        type="button"
+        role="option"
+        aria-selected={active}
+        className={`pf-person-row${active ? " active" : ""}`}
+        onClick={() => p.onSelect(person.id)}
+      >
+        <span className="pf-avatar sm" style={{ "--tone": tone } as React.CSSProperties}>
+          {personInitials(person.name)}
+        </span>
+        <span className="pf-person-copy">
+          <span className="pf-person-row-top">
+            <b>{person.name}</b>
+            {person.relation && <span className="pf-rel-badge">{person.relation}</span>}
+          </span>
+          {sub && <small className="dmuted">{sub}</small>}
+        </span>
+      </button>
+    );
+  };
+
   return (
     <div className="pf-people-wrap">
       <div className="pf-people-bar">
         <input
           type="search"
-          placeholder="Search people, relationships, places, projects…"
+          placeholder="Search people, relationships, companies, places…"
           value={p.query}
           onChange={e => p.onQuery(e.currentTarget.value)}
         />
@@ -458,56 +680,48 @@ function PeopleTab(p: {
 
       {editing ? (
         <div className="pf-scroll">
-          <PersonEditor
-            draft={editing}
-            busy={p.busy}
-            onCancel={() => setEditing(null)}
-            onSave={async next => {
-              const saved = await p.onSave(next);
-              if (saved) setEditing(null);
-            }}
-          />
+          <div className="pf-canvas">
+            <PersonEditor
+              draft={editing}
+              busy={p.busy}
+              onCancel={() => setEditing(null)}
+              onSave={async next => {
+                const saved = await p.onSave(next);
+                if (saved) setEditing(null);
+              }}
+            />
+          </div>
         </div>
       ) : p.people.length === 0 ? (
         <div className="dempty">
-          <b className="dbig">No people profiled yet.</b>
-          <span className="dmuted dblock">Click Curate to build profiles from your memories, or add someone yourself.</span>
-          <button type="button" className="dbtn pri" disabled={p.busy} onClick={startNew}>Add person</button>
+          <b className="dbig">No people profiled yet</b>
+          <span className="dmuted dblock">Click Organize to build profiles from your memories, or add someone yourself.</span>
+          <div className="dline">
+            <button type="button" className="dbtn pri" disabled={p.busy || p.curating} onClick={p.onCurate}>Organize</button>
+            <button type="button" className="dbtn" disabled={p.busy} onClick={startNew}>Add person</button>
+          </div>
         </div>
       ) : (
         <div className="pf-people-split">
           <div className="pf-people-list" role="listbox" aria-label="People">
             {filtered.length === 0 ? (
               <div className="dpad dmuted">No matching people.</div>
-            ) : filtered.map(person => {
-              const active = selected?.id === person.id;
-              return (
-                <button
-                  key={person.id}
-                  type="button"
-                  role="option"
-                  aria-selected={active}
-                  className={`pf-person-row${active ? " active" : ""}`}
-                  onClick={() => p.onSelect(person.id)}
-                >
-                  <div className="pf-person-row-top">
-                    <b>{person.name}</b>
-                    {person.relation && <span className="pf-rel-badge">{person.relation}</span>}
-                  </div>
-                  <small className="dmuted">
-                    {[
-                      person.summary || person.facts[0] || "",
-                      person.relations.length > 0 ? `${person.relations.length} link${person.relations.length === 1 ? "" : "s"}` : "",
-                    ].filter(Boolean).join(" · ") || "No notes yet"}
-                  </small>
-                </button>
-              );
-            })}
+            ) : (
+              <>
+                {curatedPeople.map(renderPersonRow)}
+                {graphPeople.length > 0 && (
+                  <>
+                    {curatedPeople.length > 0 && <div className="pf-list-sep">Mentioned in memories</div>}
+                    {graphPeople.map(renderPersonRow)}
+                  </>
+                )}
+              </>
+            )}
           </div>
 
           <div className="pf-person-detail">
             {selected ? (
-              <PersonDetailCard
+              <PersonDetailView
                 person={selected}
                 allPeople={p.people}
                 busy={p.busy}
@@ -525,7 +739,7 @@ function PeopleTab(p: {
   );
 }
 
-function PersonDetailCard(p: {
+function PersonDetailView(p: {
   person: PersonProfile;
   allPeople: readonly PersonProfile[];
   busy: boolean;
@@ -535,28 +749,33 @@ function PersonDetailCard(p: {
 }) {
   const { person } = p;
   const canDelete = !person.id.startsWith("entity:");
+  const tone = personAvatarTone(person.name);
 
   return (
-    <div className="dcard pf-detail-card">
+    <div className="pf-detail-doc">
       <div className="pf-detail-head">
-        <div>
-          <div className="pf-detail-title">
-            <h2>{person.name}</h2>
-            {person.relation && <span className="pf-rel-badge lg">{person.relation}</span>}
+        <div className="pf-detail-id">
+          <span className="pf-avatar lg" style={{ "--tone": tone } as React.CSSProperties}>
+            {personInitials(person.name)}
+          </span>
+          <div>
+            <div className="pf-detail-title">
+              <h2>{person.name}</h2>
+              {person.relation && <span className="pf-rel-badge lg">{person.relation}</span>}
+              {person.source === "user" && <span className="pf-pinned">Pinned</span>}
+            </div>
+            {person.aliases.length > 0 && (
+              <small className="dmuted">Also known as {person.aliases.join(", ")}</small>
+            )}
           </div>
-          {person.aliases.length > 0 && (
-            <small className="dmuted">Also known as: {person.aliases.join(", ")}</small>
-          )}
         </div>
         <div className="pf-detail-acts">
-          <span className="pf-src">{sourceLabel(person.source)}</span>
           <button type="button" className="dbtn small" disabled={p.busy} onClick={p.onEdit}>
             <Icon name="edit" size={12} />
             Edit
           </button>
           {canDelete && (
             <button type="button" className="dbtn quiet small warn" disabled={p.busy} onClick={p.onDelete}>
-              <Icon name="remove" size={12} />
               Delete
             </button>
           )}
@@ -565,12 +784,10 @@ function PersonDetailCard(p: {
 
       {person.summary && <p className="pf-summary">{person.summary}</p>}
 
-      <div className="pf-detail-block">
-        <h4>Relations & Connections</h4>
-        {person.relations.length === 0 ? (
-          <div className="dmuted pf-empty">No linked entities yet.</div>
-        ) : (
-          <div className="pf-rel-list">
+      {person.relations.length > 0 && (
+        <section className="pf-detail-sec">
+          <h4>Connections</h4>
+          <div className="pf-rel-grid">
             {person.relations.map((rel, idx) => {
               const linkedPerson = findPersonTarget(p.allPeople, rel);
               const color = entityKindColor(rel.target_kind);
@@ -578,16 +795,15 @@ function PersonDetailCard(p: {
                 <button
                   type="button"
                   className="pf-entity-link"
-                  style={{ borderColor: color }}
                   onClick={() => p.onSelectPerson(linkedPerson.id)}
                 >
                   <span className="pf-kind-dot" style={{ background: color }} />
                   {rel.target_name}
                 </button>
               ) : (
-                <span className="pf-entity-tag" style={{ borderColor: color }}>
+                <span className="pf-entity-tag">
                   <span className="pf-kind-dot" style={{ background: color }} />
-                  {rel.target_name}
+                  <span>{rel.target_name}</span>
                   <small>{rel.target_kind}</small>
                 </span>
               );
@@ -610,19 +826,23 @@ function PersonDetailCard(p: {
               );
             })}
           </div>
-        )}
-      </div>
+        </section>
+      )}
 
-      <div className="pf-detail-block">
-        <h4>Facts & Notes</h4>
+      <section className="pf-detail-sec">
+        <h4>Notes</h4>
         {person.facts.length === 0 ? (
           <div className="dmuted pf-empty">No notes recorded yet.</div>
         ) : (
-          <ul className="pf-facts">
-            {person.facts.map((fact, idx) => <li key={idx}>{fact}</li>)}
+          <ul className="pf-list">
+            {person.facts.map((fact, idx) => (
+              <li key={idx} className="pf-row">
+                <span className="pf-row-text">{fact}</span>
+              </li>
+            ))}
           </ul>
         )}
-      </div>
+      </section>
     </div>
   );
 }
@@ -685,7 +905,7 @@ function PersonEditor(p: {
 
   return (
     <form
-      className="dcard pf-editor"
+      className="pf-editor"
       onSubmit={event => {
         event.preventDefault();
         void submit();
@@ -717,12 +937,12 @@ function PersonEditor(p: {
       </label>
 
       <label className="dfield">
-        <span>Facts & notes (one per line)</span>
+        <span>Notes (one per line)</span>
         <textarea rows={4} value={factsText} placeholder="Likes espresso&#10;Birthday is May 14&#10;Works on design systems" disabled={p.busy} onChange={e => setFactsText(e.currentTarget.value)} />
       </label>
 
       <div className="dfield">
-        <span>Relations to other people, places, or things</span>
+        <span>Connections</span>
         {relations.length > 0 && (
           <ul className="pf-edit-rels">
             {relations.map((rel, idx) => (
