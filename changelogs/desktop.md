@@ -7,6 +7,22 @@ Other apps have independent versions and changelogs:
 [node](node.md), [Android](android.md),
 [iOS](ios.md), and [server](server.md).
 
+## [0.1.4] - 2026-12-22
+
+### Added
+
+- Desktop: switch the chat model from the composer across turns.
+- Desktop: configure the server decision model under Settings > Models.
+- Desktop: shows an in-app notification in the bell when another chat asks for
+  an approval, choice, or secret, and clears it when you open that chat or
+  answer the prompt.
+- Desktop: routine runs on a chat now appear right away with their separator and stream thinking, tool calls, and text live as they run.
+
+### Changed
+
+- Desktop: removed Auto thinking routing; chats default to the Chat thinking level from Settings.
+- Desktop: redesigned Profile and People views into a cleaner centered editorial layout with chip sections for likes, dislikes, and places visited, hairline lists with hover actions, section filter pills, and monogram avatars.
+
 ## [0.1.3] - 2026-12-22
 
 ### Added
