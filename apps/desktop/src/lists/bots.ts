@@ -42,7 +42,8 @@ function notifyBotsChanged() {
 
 export async function loadBotsCache(): Promise<Bot[]> {
   try {
-    botsCache = await invoke<Bot[]>("list_bots");
+    const bots = await invoke<Bot[] | null>("list_bots");
+    botsCache = Array.isArray(bots) ? bots : [];
     if (S.view === "chat" && S.botId) drawQueue();
   } catch (e) {
     console.warn("loading bots:", e);

@@ -79,6 +79,7 @@ function installNativeBoundary(responses: Record<string, unknown>): void {
     status: { link: "linked", signed_out: false, server: true, live: false, session: null },
   };
   answers.list_sessions = [];
+  answers.list_bots = [];
   Object.assign(answers, responses);
   const boundary: NativeBoundary = {
     core: {

@@ -61,10 +61,10 @@ test("an HTML email shows its text and its own look in the reader under the app'
 
   await page.keyboard.press("Escape");
   await expect(reader).toHaveCount(0);
-  // WebKit reports a refusal whenever a parser meets a `style` attribute,
-  // even in the inert document the reader parses in; the reader applies
-  // the same CSS through the CSSOM, as the colour above shows.
-  const parsedStyle = /^Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline' does not appear/;
+  // WebKit and Chromium report a refusal whenever a parser meets a `style`
+  // attribute, even in the inert document the reader parses in; the reader
+  // applies the same CSS through the CSSOM, as the colour above shows.
+  const parsedStyle = /^(Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline' does not appear|Applying inline style violates the following Content Security Policy directive)/;
   expect(errors.slice(before).filter(error => !parsedStyle.test(error))).toEqual([]);
 });
 

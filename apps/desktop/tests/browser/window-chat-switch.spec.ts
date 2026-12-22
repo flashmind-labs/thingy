@@ -95,24 +95,24 @@ test("with the search palette open, ⌘1 to ⌘9 leave the chat behind it alone"
 });
 
 test("Ctrl+Tab in the window's prompt goes to the next chat in the sidebar, wraps, and Ctrl+Shift+Tab goes back", async ({ page }) => {
-  // The sidebar lists the pinned chat-9 first, then chat-0 to chat-4.
-  await openChat(page, "chat-4");
+  // The sidebar lists the pinned chat-9 first, then chat-0 to chat-8.
+  await openChat(page, "chat-8");
   const ask = page.locator("#ask");
   await ask.focus();
   await page.keyboard.press("Control+Tab");
-  await expect.poll(() => opened(page)).toEqual(["chat-4", "chat-9"]);
+  await expect.poll(() => opened(page)).toEqual(["chat-8", "chat-9"]);
   await expect(page.locator("#side .cc-chat button[aria-current='true']")).toHaveAccessibleName("Chat number 9");
   // The prompt keeps the focus, as after a click in the sidebar.
   await expect(ask).toBeFocused();
   await page.keyboard.press("Control+Tab");
-  await expect.poll(() => opened(page)).toEqual(["chat-4", "chat-9", "chat-0"]);
+  await expect.poll(() => opened(page)).toEqual(["chat-8", "chat-9", "chat-0"]);
   await expect(ask).toBeFocused();
   await page.keyboard.press("Control+Shift+Tab");
-  await expect.poll(() => opened(page)).toEqual(["chat-4", "chat-9", "chat-0", "chat-9"]);
+  await expect.poll(() => opened(page)).toEqual(["chat-8", "chat-9", "chat-0", "chat-9"]);
   // Shift+Tab alone moves focus as always and opens nothing.
   await page.keyboard.press("Shift+Tab");
   await page.waitForTimeout(200);
-  expect(await opened(page)).toEqual(["chat-4", "chat-9", "chat-0", "chat-9"]);
+  expect(await opened(page)).toEqual(["chat-8", "chat-9", "chat-0", "chat-9"]);
 });
 
 test("mouse side buttons go back and forward, and stay quiet behind dialogs", async ({ page }) => {

@@ -31,7 +31,7 @@ test("routine list and editor keep focus and scroll through updates", async ({ p
   await expect(page.locator("[data-day]")).toHaveCount(7);
   await page.locator("#nrprompt").fill("Summarise");
   await page.locator("#nrgo").click();
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "create_cron").map(call => call.args))).toEqual([{ label: "Draft", prompt: "Summarise", schedule: "0 8 * * 1" }]);
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "create_cron").map(call => call.args))).toEqual([{ label: "Draft", prompt: "Summarise", schedule: "0 8 * * 1", botId: null }]);
 });
 
 test("grant icon returns after cancelling revoke", async ({ page }) => {
