@@ -106,6 +106,8 @@ function setPrompt(text: string) {
   ask.setSelectionRange(text.length, text.length);
   // The prompt grows and keeps its draft as it does for typing.
   ask.dispatchEvent(new Event("input", { bubbles: true }));
+  // Code moving the caret does not scroll to it, as typing does.
+  ask.scrollTop = ask.scrollHeight;
 }
 
 /// Puts away `message` after a moment, unless something replaced it.
