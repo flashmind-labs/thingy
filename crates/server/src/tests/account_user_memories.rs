@@ -941,3 +941,34 @@ async fn manual_improvement_resumes_across_visits_and_counts_committed_results()
     assert_eq!(user.memory_improvements().await.unwrap()[0].skipped, 1);
     assert_eq!(user.memory_graph().await.unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn keyword_search_finds_an_exact_name_the_vector_misses() {
+    let db = TestDb::new().await.unwrap();
+    let alice = User::for_test(db.store().await.unwrap(), "alice");
+    let id = alice
+        .store
+        .add_memory(
+            &alice.key,
+            fact("Kestrel Analytics invoices are due monthly on the first business day."),
+        )
+        .await
+        .unwrap();
+    // Shares only a stop word with the message.
+    alice
+        .store
+        .add_memory(&alice.key, fact("Notes about the weekly plan."))
+        .await
+        .unwrap();
+    let message = "what about Kestrel";
+    let by_meaning = alice
+        .store
+        .similar_memories(&alice.key, message, Cut::Recall, 10)
+        .await
+        .unwrap();
+    assert!(by_meaning.is_empty());
+
+    let found = alice.prompt_memories(&recall(message)).await.unwrap();
+    let ids: Vec<&str> = found.iter().map(|found| found.row.id.as_str()).collect();
+    assert_eq!(ids, [id.as_str()]);
+}

@@ -158,3 +158,43 @@ fn github_notifications_are_sorted_by_reason() {
         .is_err()
     );
 }
+
+#[test]
+fn outlook_mail_reads_both_field_styles_and_skips_other() {
+    let message = |data: Value| TriggerMessage {
+        user: "outside-1".into(),
+        slug: OUTLOOK_NEW_MESSAGE.into(),
+        data,
+        at: Utc::now(),
+    };
+    let snake = AppEvent::try_from(&message(json!({
+            "event_type": "created",
+            "id": "AAMk1",
+            "outlook_message": {
+                "subject": "Invoice",
+                "from_address": {"email_address": {"name": "Billing", "address": "billing@example.com"}},
+                "body_preview": "Due soon",
+                "conversation_id": "c1",
+                "inference_classification": "focused"
+            }
+        })))
+        .unwrap();
+    assert_eq!(snake.summary, "From Billing: Invoice");
+    assert_eq!(snake.ids["thread_id"], "c1");
+    assert_eq!(snake.key.as_ref(), "outlook:AAMk1");
+
+    let camel = AppEvent::try_from(&message(json!({
+        "id": "AAMk2",
+        "message": {"subject": "Hi", "from": {"emailAddress": {"address": "a@example.com"}}}
+    })))
+    .unwrap();
+    assert_eq!(camel.summary, "From a@example.com: Hi");
+
+    assert!(
+        AppEvent::try_from(&message(json!({
+            "id": "AAMk3",
+            "outlook_message": {"subject": "Sale", "inference_classification": "other"}
+        })))
+        .is_err()
+    );
+}

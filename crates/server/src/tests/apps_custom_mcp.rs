@@ -140,3 +140,49 @@ fn a_changed_tool_list_is_told_with_the_tools_on_from_now() {
     assert!(kept.starts_with("The tool list of Notes changed"), "{kept}");
     assert!(kept.ends_with("MCP_NOTES_SEARCH."), "{kept}");
 }
+
+#[test]
+fn a_host_takes_a_few_calls_a_second_from_everyone() {
+    let limits = Limits::default();
+    let now = Instant::now();
+    let mut permits = Vec::new();
+
+    for i in 0..HOST_CALLS_PER_SECOND {
+        permits.push(
+            limits
+                .begin_at("mcp.example", &format!("user{i}"), now)
+                .unwrap(),
+        );
+    }
+
+    assert_eq!(
+        limits.begin_at("mcp.example", "other", now).err(),
+        Some(Refused::HostBusy)
+    );
+    // Another host has its own budget.
+    assert!(limits.begin_at("other.example", "other", now).is_ok());
+    drop(permits);
+    let later = now + Duration::from_secs(1);
+    assert!(limits.begin_at("mcp.example", "other", later).is_ok());
+}
+
+#[test]
+fn one_user_gets_a_few_calls_a_minute() {
+    let limits = Limits::default();
+    let start = Instant::now();
+
+    for i in 0..USER_CALLS_PER_MINUTE {
+        // Spread out so the host's per-second budget is not what stops it.
+        let at = start + Duration::from_secs(u64::from(i));
+        limits.begin_at("mcp.example", "alice", at).unwrap();
+    }
+
+    let at = start + Duration::from_secs(30);
+    assert_eq!(
+        limits.begin_at("mcp.example", "alice", at).err(),
+        Some(Refused::UserLimit)
+    );
+    assert!(limits.begin_at("mcp.example", "bob", at).is_ok());
+    let next_minute = start + Duration::from_secs(61);
+    assert!(limits.begin_at("mcp.example", "alice", next_minute).is_ok());
+}
