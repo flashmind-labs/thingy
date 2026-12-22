@@ -7,6 +7,107 @@ Other apps have independent versions and changelogs:
 [node](node.md), [Android](android.md),
 [iOS](ios.md), and [server](server.md).
 
+## [0.1.6] - 2026-12-22
+
+### Added
+
+- Android and iOS: a brief checkmark confirms a successful device link.
+- Android and iOS: view chats beside the conversation on tablets and unfolded phones.
+- Android and iOS: create and edit bots, chat with them, choose a model, use research and see personalized prompts.
+- Android and iOS: manage memories, routines, skills and webhooks, and check connected apps and MCP servers.
+- Android and iOS: Apps and bot permissions show service logos or initials for apps and MCP servers.
+- Android and iOS now show Markdown in sent messages and preserve typed line breaks. Both sides of a chat support tables, task lists, math and links that open in the browser.
+- Android and iOS now have a Copy button below each reply and beside each code block.
+- Android and iOS: attach files and images, choose a model and thinking level per chat, stop replies, queue messages and answer requests in the conversation.
+- Android and iOS: open interactive dashboards, edit your profile and manage apps, providers, secrets and linked devices from the sidebar.
+- Android and iOS: connect ChatGPT or OpenRouter in Models when the server supports sign-in. See the connected account and manage access.
+- Android and iOS: view organizer activity, add quick notes about a person and start a chat from Profile.
+- Desktop: Settings > Models now lets the owner configure, replace, or disconnect server API keys (Firecrawl, ElevenLabs, Mistral, and OpenAI).
+- Desktop: the top-bar usage pill now shows provider icons (like Beep), ElevenLabs remaining character limits when configured, and ChatGPT plan info with tracked usage and a usage link in the popover.
+- Desktop: the composer model picker now includes a left provider column (ChatGPT and OpenRouter) with icons, matching Beep.
+- Android and iOS: open Notifications from the chat header to read, reply to or dismiss alerts and return to chats that need your attention.
+- Android and iOS: search messages across chats and see matching text in the chat list.
+- Android and iOS: send a follow-up while a reply runs. Attachments wait for the next turn.
+- Android and iOS: retry a stopped reply or one interrupted by a server restart. The app asks before replacing later messages.
+- Android and iOS: connect Fastmail and add another account from Apps.
+- Desktop, Android and iOS: Images and files sent while a reply runs go into that reply with their text. The assistant reads them at its next step. With an older server they wait in the queue and go out once the reply ends.
+- Desktop: edit a message you already sent and send it again. The old message, its reply and everything after it are replaced, and its pictures and files stay attached.
+- Android and iOS: edit a message you already sent and send it again, with the same rules.
+- macOS and Linux: dashboards can be web pages, shown in their own frame that cannot reach
+  the app. They follow your theme, open links in your browser and reload with Refresh.
+- Desktop: Settings > Voice picks what hears you and the voice that reads
+  aloud. Voice input lists every speech-to-text model with how many languages
+  it knows and when it came out, and sorts by newest, most languages or name.
+  Models your OpenRouter privacy settings block are marked. The spoken voice
+  has a button to hear it.
+- Desktop: search shows when each chat was last active, on the right of its row.
+- Desktop: model lists show the logos of more model makers, fetched from OpenRouter.
+- Desktop: each agent shows the model that runs it. This needs an updated server.
+- Desktop: Settings > Models shows the provider (OpenRouter or ChatGPT) under each model.
+- Desktop: Shift+Cmd+M (Ctrl+Shift+M on Windows) opens and closes the model picker, as in Beep. A search looks in every provider.
+- Android and iOS: chat messages show their local time and the app follows system light and dark mode.
+
+### Changed
+
+- Desktop: open the pairing QR code from Link a device below Search in the sidebar.
+- Android and iOS: open directly in chat. Swipe from the left or tap Chats for search, pinned chats, bots and device linking.
+- Android and iOS: swipe to reveal chats with a drawer that follows your finger and eases into place.
+- Android and iOS: pinned chats have their own section. Hold a chat to rename, pin, unpin or delete it.
+- Android and iOS: long presses select text in messages and editable fields without selecting app controls.
+- Android and iOS: swipe right in a conversation to open chat history. Swipe left to close history or start a fresh chat when the composer is empty.
+- Android and iOS: start a bot chat or create a bot above the scrollable history. The drawer shows pinned chats and the ten most recent others. Search or choose Show all to find older chats.
+- Android and iOS: switch Settings sections from the bottom bar, search compact memory previews and open a single memory to edit it. Routine instructions stay collapsed until you need them.
+- Android and iOS now use Thingy’s coral pager avatar on the home screen.
+- Desktop: OpenRouter connected via `config.toml` can now be disconnected and re-authenticated from Settings > Models.
+- Android and iOS: removed the retired Research mode from chat. Saved drafts and retries now send as regular messages.
+- Android and iOS: The message field uses the desktop composer. You can still queue messages and stop a reply from the same bar.
+- Desktop: Settings no longer lists your connected apps under Apps in the left
+  pane. Open an app from the Apps page.
+- Phone: a cleaner chat screen. Attach, model, dictation and send sit in the
+  message box, search is in the header, and the chat list shows when each chat
+  last changed.
+- Desktop: replaced the ChatGPT token-count card in the credits popover with a direct ChatGPT usage link button.
+- Desktop: moved the OpenRouter credits and ChatGPT usage buttons in the credits popover directly below the OpenRouter and ElevenLabs balance cards.
+- Desktop: with a trackpad, the sidebar's lists stop where you leave them
+  instead of settling on a row.
+- Desktop: agents that a chat starts show as one card, with a short title, what
+  each does now, its time, and Stop all. A card with several agents folds when
+  they all finish.
+- Desktop: the voice input list says that OpenRouter also runs ElevenLabs'
+  live model.
+- Desktop: the privacy shield and blocked apps are on the Computer page in Settings, under the screen switch. The Privacy page is gone.
+- Desktop: hide the `(default)` suffix in the Settings model picker buttons.
+- Android and iOS: search for a model and choose a thinking level in the same menu as desktop. Follow a running routine in its chat.
+- Desktop: format model names in the chat model picker like Beep and disambiguate ChatGPT plan vs OpenRouter rows cleanly during search instead of showing raw `openai`.
+
+### Fixed
+
+- Android and iOS: opening Thingy no longer leaves a blank screen.
+- Android and iOS: pinching no longer magnifies the whole app.
+- Android and iOS: linked devices open at home immediately, even while the server is unreachable.
+- Android and iOS: the Fastmail logo sits directly on the app background, with a light envelope in dark mode.
+- Android and iOS: service logos now sit directly on the Apps and bot permissions screens without white tiles.
+- Android and iOS: chats reconnect after a stale connection, show loading and tool progress, and recover interrupted replies.
+- Android and iOS: switching chats or reopening the app keeps your draft and any message awaiting delivery separate.
+- Android and iOS: pending approvals reappear when you open a chat. Eligible tools can be allowed once, for this chat or permanently. Actions that always ask offer only Allow and Deny.
+- Desktop: background approvals now follow the same one-time restrictions as chat approvals.
+- Android and iOS: the model picker shows provider logos and fits thinking levels on small screens. Tap Search to open the keyboard.
+- Desktop: A queued message that goes out no longer clears what you are typing.
+- Android: the header and the message box stay on screen when the keyboard opens.
+- Android and iOS: the microphone button records in the app and writes the words
+  in the message box. It opened a file picker before.
+- Desktop: the sidebar's chats and the tool lists in Settings scroll smoothly
+  with a mouse wheel on macOS, without pausing or slipping between rows.
+- Desktop: the button back to the newest chats sits beside the Chats heading,
+  so it no longer pushes the list down when it appears.
+- Desktop: the prompt scrolls to show the newest words while you dictate.
+- Desktop: ElevenLabs models show the ElevenLabs logo in the voice model list.
+- Desktop: scrolling through a reply while it is still being written no longer jumps back to the reply's start.
+
+### Performance
+
+- Android and iOS: Reopen recent chats from local storage and load older messages on demand. The cache keeps up to 100 messages per chat across eight chats, with an 8 MiB total limit.
+
 ## [0.1.5] - 2026-12-22
 
 ### Added
