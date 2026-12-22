@@ -849,7 +849,7 @@ function applyTheme() {
 applyTheme();
 window.addEventListener("appearance", applyTheme);
 dark.addEventListener("change", applyTheme);
-// The keyboard covers part of the page: keep the header and composer in what is left.
+// Android's keyboard covers part of the page: keep the header and composer in what is left.
 function fitKeyboard() {
   const view = window.visualViewport;
   if (!view) return;
@@ -858,8 +858,10 @@ function fitKeyboard() {
   style.setProperty("--view-height", view.height + "px");
   style.setProperty("--view-top", view.offsetTop + "px");
 }
-fitKeyboard();
-window.visualViewport?.addEventListener("resize", fitKeyboard);
-window.visualViewport?.addEventListener("scroll", fitKeyboard);
+if (/Android/.test(navigator.userAgent)) {
+  fitKeyboard();
+  window.visualViewport?.addEventListener("resize", fitKeyboard);
+  window.visualViewport?.addEventListener("scroll", fitKeyboard);
+}
 const root = document.getElementById("root");
 if (root) createRoot(root).render(<App />);
