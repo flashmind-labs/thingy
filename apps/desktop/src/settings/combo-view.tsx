@@ -33,10 +33,10 @@ export interface ComboProps<T> {
   /// A heading drawn above the option at `index`; null for none.
   heading(options: readonly T[], index: number, query: string): string | null;
   pick(option: T): ComboAfterPick;
-  /// Controls between the search box and the options; none when left out.
-  toolbar?: ReactNode;
-  /// An option that is shown and cannot be picked; every one can when left out.
-  disabled?(option: T): boolean;
+  /// Controls between the search box and the options; none: null.
+  toolbar: ReactNode;
+  /// An option that is shown and cannot be picked; null when every one can.
+  disabled: ((option: T) => boolean) | null;
 }
 
 /// A searchable dropdown: the current choice, and on open a search box over the

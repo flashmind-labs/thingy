@@ -150,7 +150,7 @@ function SpeakingLanguagesSetting(p: { speaking: SpeakingLanguages; busy: boolea
   };
 
   return <div className="dtoggle"><span><b>Speaking language</b><small>{p.error ?? speakingNote(p.speaking)}</small></span>
-    <Combo id="speakingLanguage" label={`Speaking language: ${label}`} field={<span>{label}</span>} listLabel="Speaking language" searchLabel="Search languages" placeholder="Search languages"
+    <Combo toolbar={null} disabled={null} id="speakingLanguage" label={`Speaking language: ${label}`} field={<span>{label}</span>} listLabel="Speaking language" searchLabel="Search languages" placeholder="Search languages"
       locked={p.busy} multiple size="dcombo-narrow" search={search} optionKey={option => option.kind === "automatic" ? "auto" : option.choice.code}
       selected={option => isPicked(picked, option)} row={option => <span className="dcombo-name"><b>{option.kind === "automatic" ? "Automatic" : option.choice.name}</b></span>}
       heading={() => null} pick={pick} />

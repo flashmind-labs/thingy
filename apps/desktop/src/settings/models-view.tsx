@@ -365,7 +365,7 @@ function ModelPicker(p: { use: ModelUse; title: string; models: OwnerModels; cho
     return "close";
   };
 
-  return <Combo id={`model-${p.use}`} label={`${p.title}: ${label}`} field={<><Badge id={current.id} /><span>{current.name}</span></>}
+  return <Combo toolbar={null} disabled={null} id={`model-${p.use}`} label={`${p.title}: ${label}`} field={<><Badge id={current.id} /><span>{current.name}</span></>}
     listLabel={p.title} searchLabel={`Search models for ${p.title}`} placeholder="Search all models, or type vendor/model"
     locked={p.locked} multiple={false} size={null} search={search} optionKey={optionKey} selected={option => isCurrent(p.models, p.use, option)}
     row={option => <Row option={option} />} heading={groupHeading} pick={pick} />;

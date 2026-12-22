@@ -293,7 +293,7 @@ function UserProfileTab(p: {
               </span>
             </div>
             <div className="pf-tz-pick">
-              <Combo<TimezoneOption>
+              <Combo<TimezoneOption> toolbar={null} disabled={null}
                 id="profileTimezone"
                 label={`Timezone: ${data.timezone}`}
                 field={<span>{data.timezone}</span>}
