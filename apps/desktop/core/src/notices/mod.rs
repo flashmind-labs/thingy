@@ -5,8 +5,40 @@
 pub mod work;
 
 use crate::{center::CenterTarget, chat::alerts::AlertView};
+use serde::Serialize;
 use thingy_proto::Notice;
 use uuid::Uuid;
+
+/// Why a chat waits on the user, for the in-app notifications bell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitingReason {
+    Approval,
+    Input,
+    Secret,
+}
+
+/// The reason `notice` asks the user to act in a chat; `None` for alerts,
+/// resolved questions, or notices without a chat id.
+pub fn waiting_reason(notice: &Notice) -> Option<WaitingReason> {
+    if notice.changed || notice.group || notice.session_id.is_empty() {
+        return None;
+    }
+
+    if notice.approval.is_some() {
+        return Some(WaitingReason::Approval);
+    }
+
+    if notice.waiting {
+        return Some(if notice.title == "Secret needed" {
+            WaitingReason::Secret
+        } else {
+            WaitingReason::Input
+        });
+    }
+
+    None
+}
 
 /// What Allow and Deny on a notice answer.
 #[derive(Debug, Clone, PartialEq)]

@@ -9,9 +9,9 @@ import { NoticesView } from "./notices-view.tsx";
 import { pane } from "../bar/pane.ts";
 import { invoke, listen } from "../ui/tauri.ts";
 import { commandKey, WINDOWS } from "../ui/platform.ts";
-import { type Completion, completed, alertIds, type Alerts, type Item, find, markRead, rows, unreadIds, without } from "./notices-state.ts";
+import { type Completion, type WaitingPrompt, completed, waiting, resolved, alertIds, type Alerts, type Item, find, markRead, rows, unreadIds, without } from "./notices-state.ts";
 import { onShownChange, paneShown } from "../ui/active.ts";
-import { paneOn } from "./sidebar.ts";
+import { chatList, paneOn } from "./sidebar.ts";
 import { go } from "./views.ts";
 import { pushLayer } from "../ui/escape.ts";
 
@@ -118,10 +118,10 @@ export function mountNotices() {
     });
   };
 
-  /// A row's click: the alert opens in the pane.
+  /// A row's click: the alert opens in the pane, a chat opens directly.
   const openItem = (i: Item) => {
     read([i.id]);
-    if (i.kind === "chat") {
+    if (i.kind !== "alert") {
       toggle(false);
       go({ chat: { session: i.id } });
       return;
@@ -167,23 +167,44 @@ export function mountNotices() {
       toggle(!open, true);
     }
   });
-  const clearVisibleReply = () => {
-    const { view, session } = paneOn();
-    if (view === "chat" && session && paneShown() && document.hasFocus() && find(items, session)?.kind === "chat") {
-      dismiss([session]);
-    }
+  const foregroundChat = () => {
+    const current = paneOn();
+    return current.view === "chat" && paneShown() && document.hasFocus() ? current.session : null;
   };
 
-  pane.onChange(clearVisibleReply);
-  onShownChange(clearVisibleReply, true);
-  window.addEventListener("focus", clearVisibleReply);
+  const clearVisibleChat = () => {
+    const session = foregroundChat();
+    const item = session ? find(items, session) : null;
+    if (session && item && item.kind !== "alert") dismiss([session]);
+  };
+
+  const clearWaiting = (id: string) => {
+    const next = resolved(items, id);
+    if (next === items) return;
+    items = next;
+    draw();
+  };
+
+  pane.onChange(clearVisibleChat);
+  onShownChange(clearVisibleChat, true);
+  window.addEventListener("focus", clearVisibleChat);
 
   listen<Completion>("chat-completed", e => {
-    const current = paneOn();
-    const foreground = current.view === "chat" && paneShown() && document.hasFocus() ? current.session : null;
-    items = completed(items, e.payload, foreground);
+    const next = completed(items, e.payload, foregroundChat());
+    if (next === items) return;
+    items = next;
     draw();
   });
+  listen<WaitingPrompt>("chat-waiting", e => {
+    const title = chatList.find(c => c.id === e.payload.id)?.title || e.payload.title || "Chat";
+    const next = waiting(items, { ...e.payload, title }, foregroundChat());
+    if (next === items) return;
+    items = next;
+    draw();
+  });
+  listen<{ id: string }>("chat-waiting-cleared", e => clearWaiting(e.payload.id));
+  listen<{ session: string }>("approval-answered", e => clearWaiting(e.payload.session));
+  listen<{ session_id: string }>("work-resolved", e => clearWaiting(e.payload.session_id));
   listen<boolean>("signed-out", e => {
     if (e.payload) {
       items = [];

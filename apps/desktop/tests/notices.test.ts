@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { type Alert, completed, alertIds, badge, bellLabel, find, markRead, rows, subLine, unreadCount, unreadIds, without } from "../src/center/notices-state.ts";
+import { type Alert, completed, waiting, resolved, alertIds, badge, bellLabel, find, markRead, rows, subLine, unreadCount, unreadIds, without } from "../src/center/notices-state.ts";
 
 const alert = (id: string, over: Partial<Alert> = {}): Alert => ({ session_id: id, title: `Title ${id}`, source: "Apps", text: `Text ${id}`, read: false, at: 1_760_000_000_000, ...over });
 
@@ -58,4 +58,33 @@ test("only background replies enter the bell and only alerts go to the server", 
   const again = completed(refreshed, chat, null);
   assert.deepEqual(unreadIds(again), ["c"]);
   assert.equal(again.length, 1);
+});
+
+test("waiting prompts enter the bell when out of the chat and clear when resolved", () => {
+  const alerts = rows([alert("a")]);
+  const prompt = { id: "c", title: "Trip", reason: "input" as const };
+  assert.equal(waiting(alerts, prompt, "c"), alerts);
+
+  const list = waiting(alerts, prompt, "other");
+  assert.equal(find(list, "c")?.kind, "waiting");
+  assert.equal(find(list, "c")?.source, "Input needed");
+  assert.equal(badge(list), "2");
+  assert.deepEqual(alertIds(list, unreadIds(list)), ["a"]);
+
+  const kept = rows([alert("a")], list);
+  assert.equal(find(kept, "c")?.kind, "waiting");
+
+  const updated = waiting(kept, { id: "c", title: "Trip", reason: "secret" }, null);
+  assert.equal(find(updated, "c")?.source, "Secret needed");
+  assert.equal(updated.length, 2);
+
+  const cleared = resolved(updated, "c");
+  assert.equal(find(cleared, "c"), null);
+  assert.equal(cleared.length, 1);
+
+  const done = completed(updated, { id: "c", title: "Trip" }, null);
+  assert.equal(find(done, "c")?.kind, "chat");
+  assert.equal(find(done, "c")?.source, "Reply ready");
+  assert.equal(resolved(done, "c"), done);
+  assert.equal(resolved(done, "a"), done);
 });

@@ -11,10 +11,19 @@ use crate::{
     tray,
     voice::Voice,
 };
+use serde::Serialize;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
-use thingy_desktop_core::notices::may_be_alert;
+use thingy_desktop_core::notices::{WaitingReason, may_be_alert, waiting_reason};
 use thingy_proto::Notice;
+
+/// A chat waiting on the user, for the in-app notifications bell.
+#[derive(Debug, Clone, Serialize)]
+struct ChatWaiting {
+    id: String,
+    title: String,
+    reason: WaitingReason,
+}
 
 /// Routes what the server pushes. It pushes notices to every key on the
 /// account; the first one this key gets means the phone linked it.
@@ -110,6 +119,17 @@ pub(super) fn chat_notice(
         &notice.session_id,
     ) {
         return;
+    }
+
+    if let Some(reason) = waiting_reason(&notice) {
+        let _ = app.emit(
+            "chat-waiting",
+            ChatWaiting {
+                id: notice.session_id.clone(),
+                title: notice.title.clone(),
+                reason,
+            },
+        );
     }
     // While live mode is on in the orb, an approval asks there.
     let Some(notice) = voice.approval_notice(notice) else {

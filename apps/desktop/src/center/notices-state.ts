@@ -15,9 +15,18 @@ export interface Alert {
 /// `null` when there are no alerts to have.
 export type Alerts = Alert[] | null;
 
+/// Why a chat waits on the user in the notifications bell.
+export type WaitingReason = "approval" | "input" | "secret";
+
+const WAITING_SOURCE: Record<WaitingReason, string> = {
+  approval: "Approval needed",
+  input: "Input needed",
+  secret: "Secret needed",
+};
+
 /// One row of the pane.
 export interface Item {
-  kind: "chat" | "alert";
+  kind: "chat" | "waiting" | "alert";
   id: string;
   title: string;
   text: string;
@@ -31,8 +40,8 @@ export const fromAlert = (a: Alert): Item => ({ kind: "alert", id: a.session_id,
 /// The alerts as rows, newest first; none before the server answers.
 export function rows(alerts: Alerts, current: Item[] = []): Item[] {
   const fresh = (alerts ?? []).map(fromAlert);
-  const chats = current.filter(i => i.kind === "chat" && !find(fresh, i.id));
-  return [...fresh, ...chats].sort((a, b) => b.at - a.at);
+  const local = current.filter(i => i.kind !== "alert" && !find(fresh, i.id));
+  return [...fresh, ...local].sort((a, b) => b.at - a.at);
 }
 
 /// The most the badge counts to.
@@ -83,11 +92,36 @@ export function subLine(i: Item, ago: string): string {
 
 export type Completion = Pick<Item, "id" | "title">;
 
+export interface WaitingPrompt {
+  id: string;
+  title: string;
+  reason: WaitingReason;
+}
+
 export function completed(items: Item[], chat: Completion, foreground: string | null): Item[] {
   if (chat.id === foreground || find(items, chat.id)?.kind === "alert") return items;
 
   const item: Item = { ...chat, kind: "chat", source: "Reply ready", text: "", at: Date.now(), read: false };
   return [item, ...without(items, [chat.id])];
+}
+
+export function waiting(items: Item[], prompt: WaitingPrompt, foreground: string | null): Item[] {
+  if (prompt.id === foreground || find(items, prompt.id)?.kind === "alert") return items;
+
+  const item: Item = {
+    id: prompt.id,
+    title: prompt.title,
+    kind: "waiting",
+    source: WAITING_SOURCE[prompt.reason],
+    text: "",
+    at: Date.now(),
+    read: false,
+  };
+  return [item, ...without(items, [prompt.id])];
+}
+
+export function resolved(items: Item[], id: string): Item[] {
+  return find(items, id)?.kind === "waiting" ? without(items, [id]) : items;
 }
 
 export function alertIds(items: Item[], ids: string[]): string[] {

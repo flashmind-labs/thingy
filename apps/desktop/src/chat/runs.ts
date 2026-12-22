@@ -256,6 +256,9 @@ export function follow(id: string | null, first: Turn) {
         if (ev.agent) endAgent(turnState(at).steps, ev.call_id, agentRun(ev.agent), agentState(ev.agent));
         drawWork(at);
         if (ev.name === "ask_user" && ev.parent === null) dropChoiceCard(at);
+        if (id && ev.parent === null && (ev.name === "ask_user" || ev.name === "ask_secret")) {
+          void emit("chat-waiting-cleared", { id }).catch(e => console.warn("clearing waiting chat:", e));
+        }
         if ((ev.name === "save_dashboard" || ev.name === "delete_dashboard") && ev.success) void refreshDashboards();
         if (changesBots(ev.name, ev.success)) void refreshBots();
         toolOutput(at, ev, liveCard(ev.name, ev.call_id, ev.success));
@@ -266,19 +269,24 @@ export function follow(id: string | null, first: Turn) {
       case "transcript": heard(turn, ev.text); break;
       case "approval":
         approvalCard(id, turn, ev);
+        notifyWaiting(id, "approval");
         break;
       case "secret":
         secretCard(turn, ev);
+        notifyWaiting(id, "secret");
         break;
       case "choice":
         choiceCard(turn, ev);
+        notifyWaiting(id, "input");
         break;
       case "error": failed(turn, ev.message); break;
       case "finished":
         turnState(turn).status = ev.status;
-        if (id && ev.status === "completed" && !(S.view === "chat" && S.session === id && paneShown() && document.hasFocus())) {
-          const title = S.cache.find(row => row.id === id)?.title || "Chat";
+        if (id && ev.status === "completed" && !chatFocused(id)) {
+          const title = chatTitle(id);
           void emit("chat-completed", { id, title }).catch(e => console.warn("notifying chat completion:", e));
+        } else if (id && ev.status !== "waiting") {
+          void emit("chat-waiting-cleared", { id }).catch(e => console.warn("clearing waiting chat:", e));
         }
         if (ev.status === "cancelled") stoppedRow(turn);
         if (ev.status === "interrupted") stoppedRow(turn, "Cut off by a server restart");
@@ -297,6 +305,14 @@ export function follow(id: string | null, first: Turn) {
     if (followed(turn)) keepDown();
   };
   return channel;
+}
+
+const chatTitle = (id: string) => S.cache.find(row => row.id === id)?.title || "Chat";
+const chatFocused = (id: string) => S.view === "chat" && S.session === id && paneShown() && document.hasFocus();
+
+function notifyWaiting(id: string | null, reason: "approval" | "input" | "secret") {
+  if (!id || chatFocused(id)) return;
+  void emit("chat-waiting", { id, title: chatTitle(id), reason }).catch(e => console.warn("notifying waiting chat:", e));
 }
 
 /// What the finished `turn` of chat `id` called its tools with, which the

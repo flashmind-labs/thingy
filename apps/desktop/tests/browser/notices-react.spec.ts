@@ -46,3 +46,35 @@ test("an empty open pane focuses notifications that arrive later", async ({ page
   await page.evaluate(value => window.__navigation.emit("alerts", value), [alert("first", 1)]);
   await expect(page.locator('.nt-row[data-id="first"]')).toBeFocused();
 });
+
+test("waiting chat prompts appear in the bell, open the chat on click, and clear when resolved", async ({ page }) => {
+  const chats = [
+    { id: "chat-a", title: "Deploy check", pinned: false, updated_at: 2 },
+    { id: "chat-b", title: "Notes", pinned: false, updated_at: 1 },
+  ];
+  await openDesktop(page, {
+    alerts_list: [],
+    list_sessions: chats,
+    open_session: [],
+    session_agents: [],
+    session_files: [],
+    session_sources: [],
+  });
+  await expect(page.locator(".cc-chat")).toHaveCount(2);
+
+  await page.evaluate(() => window.__navigation.emit("chat-waiting", { id: "chat-a", title: "Input needed", reason: "input" }));
+  await expect(page.locator(".nt-n")).toHaveText("1");
+  await page.getByRole("button", { name: /Notifications/ }).click();
+  const row = page.locator('.nt-row[data-id="chat-a"]');
+  await expect(row).toContainText("Deploy check");
+  await expect(row).toContainText("Input needed");
+
+  await page.evaluate(() => window.__navigation.emit("approval-answered", { session: "chat-a", query_id: "q1" }));
+  await expect(row).toHaveCount(0);
+
+  await page.evaluate(() => window.__navigation.emit("chat-waiting", { id: "chat-b", title: "Allow Gmail: send email?", reason: "approval" }));
+  await expect(page.locator('.nt-row[data-id="chat-b"]')).toContainText("Approval needed");
+  await page.locator('.nt-row[data-id="chat-b"]').click();
+  await expect(page.locator(".nt-pop")).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(c => c.command === "open_session" && c.args.id === "chat-b"))).toBe(true);
+});

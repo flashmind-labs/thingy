@@ -88,3 +88,42 @@ fn waiting_input_notices_skip_alert_lookup_and_open_the_chat() {
     );
     assert!(!may_be_alert(&sample(&id.to_string(), Some("run1"), false)));
 }
+
+#[test]
+fn waiting_reason_classifies_chat_prompts_and_skips_other_notices() {
+    let id = Uuid::new_v4().to_string();
+
+    assert_eq!(
+        waiting_reason(&sample(&id, Some("run1"), false)),
+        Some(WaitingReason::Approval)
+    );
+    assert_eq!(
+        waiting_reason(&sample(&id, Some(""), false)),
+        Some(WaitingReason::Approval)
+    );
+
+    let mut choice = sample(&id, None, false);
+    choice.title = "Input needed".into();
+    choice.waiting = true;
+    assert_eq!(waiting_reason(&choice), Some(WaitingReason::Input));
+
+    let mut secret = sample(&id, None, false);
+    secret.title = "Secret needed".into();
+    secret.waiting = true;
+    assert_eq!(waiting_reason(&secret), Some(WaitingReason::Secret));
+
+    let alert = sample(&id, None, false);
+    assert_eq!(waiting_reason(&alert), None);
+
+    let mut resolved = sample(&id, Some(""), false);
+    resolved.changed = true;
+    assert_eq!(waiting_reason(&resolved), None);
+
+    let mut empty = choice.clone();
+    empty.session_id.clear();
+    assert_eq!(waiting_reason(&empty), None);
+
+    let mut group = choice;
+    group.group = true;
+    assert_eq!(waiting_reason(&group), None);
+}
