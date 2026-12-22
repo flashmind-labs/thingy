@@ -1,4 +1,6 @@
 import { useState, type ReactNode } from "react";
+import type { VoiceJob, VoiceModels } from "./voice-models-state.ts";
+import { VoiceModelRows, type VoiceSaving } from "./voice-models-view.tsx";
 import type { BackgroundWork, LiveEngine, LiveEngineInfo, MacSettings, NoticeVoice, PauseLength, PrivacyShield } from "./settings.ts";
 import { blockApp, unblockApp } from "./privacy-state.ts";
 import { screenOptionsShown, withGroup, type MacAccess } from "./mac-settings-state.ts";
@@ -70,15 +72,22 @@ interface VoiceProps {
   /// Why the server refused the last pick.
   speakingError: string | null;
   languages(picked: LanguageCode[]): void;
+  /// What hears the user and what reads aloud; null when the server has no such setting.
+  voiceModels: VoiceModels | null;
+  /// The voice pick the server is saving, or why it refused the last.
+  voiceSaving: VoiceSaving;
+  /// Picks a voice model; null goes back to the server's own.
+  pickVoiceModel(job: VoiceJob, model: string | null, voice: string | null): void;
 }
 const voices: [NoticeVoice, string][] = [["ask", "Ask first"], ["aloud", "Read aloud right away"], ["off", "Off"]];
 const pauses: [PauseLength, string][] = [["short", "0.6 s"], ["normal", "1 s"], ["long", "1.5 s"]];
 const voiceNotes: Record<NoticeVoice, string> = { ask: "Shown by the assistant on screen with Play when you are here and not on a call", aloud: "Read aloud when you are here and not on a call", off: "Notification only" };
 
-/// Voice: how Thingy listens, how it answers in live mode, and how it reads out notes.
+/// Voice: what hears and speaks, how Thingy listens, how it answers in live mode, and how it reads out notes.
 export function VoiceView(p: VoiceProps) {
   const s = p.settings, busy = p.busy.size > 0;
-  return <>{(p.speaking || p.live) && <Group title="Listening">
+  return <>{p.voiceModels && <Group title="Models"><div className="djobs-box"><div className="djobs"><VoiceModelRows models={p.voiceModels} saving={p.voiceSaving} pick={p.pickVoiceModel} /></div></div></Group>}
+    {(p.speaking || p.live) && <Group title="Listening">
       {p.speaking && <SpeakingLanguagesSetting speaking={p.speaking} busy={busy} error={p.speakingError} pick={p.languages} />}
       {p.live && <><div className="dtoggle"><span><b>When I stop talking</b><small>{s.send_on_pause ? "Sends after a short pause. Saying “send” sends at once." : "Pauses never send. Say “send” or “stop” when you are done."}</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="When I stop talking"><button className="dchip" role="radio" aria-checked={s.send_on_pause} aria-pressed={s.send_on_pause} data-pause="1" disabled={busy} onClick={() => p.pause(true)}>Send when I stop talking</button><button className="dchip" role="radio" aria-checked={!s.send_on_pause} aria-pressed={!s.send_on_pause} data-pause="0" disabled={busy} onClick={() => p.pause(false)}>Wait until I say “send”</button></div>
       {s.send_on_pause && <div className="dset-nest"><div className="dtoggle"><span><b>Pause before sending</b><small>How long you stay quiet before live mode sends what you said</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="Pause before sending">{pauses.map(([key, label]) => { const on = (s.pause_length ?? "normal") === key; return <button key={key} className="dchip" role="radio" aria-checked={on} aria-pressed={on} data-wait={key} disabled={busy} onClick={() => p.pauseLength(key)}>{label}</button>; })}</div></div>}</>}

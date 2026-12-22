@@ -631,11 +631,11 @@ impl App {
     fn speech_setting(&self, choices: &[VoiceModelChoice]) -> VoiceModelSetting {
         let config = self.voice.config();
         let direct = self.voice.has_speaker();
-        let model = config.speech_model.capability_name();
+        let own = config.speech();
         let default_name = if direct {
             config_name("ElevenLabs", &config.elevenlabs_speech_model)
         } else {
-            name_of(choices, model)
+            name_of(choices, &own.model)
         };
 
         match self.voice.speech_pick() {
@@ -650,7 +650,7 @@ impl App {
                 model: if direct {
                     config.elevenlabs_speech_model.clone()
                 } else {
-                    model.to_owned()
+                    own.model
                 },
                 name: default_name.clone(),
                 default_name,
@@ -658,7 +658,7 @@ impl App {
                 voice: Some(match (direct, config.elevenlabs_voice.as_str()) {
                     (true, GEORGE) => "george".to_owned(),
                     (true, voice) => voice.to_owned(),
-                    (false, _) => config.voice.clone(),
+                    (false, _) => own.voice,
                 }),
             },
         }

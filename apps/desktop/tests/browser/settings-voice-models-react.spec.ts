@@ -33,7 +33,7 @@ test("voice input lists every model with its languages, sorts them and picks one
   await openDesktop(page, { ...base, voice_models: voiceModels, set_voice_model: picked });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const sheet = page.getByRole("dialog", { name: "Settings" });
-  await sheet.getByRole("button", { name: /^Models/ }).click();
+  await sheet.getByRole("button", { name: /^Voice/ }).click();
   const field = sheet.locator("#voice-model-input");
   await expect(field).toHaveAccessibleName(`Voice input: Server default (${scribe})`);
   await field.click();
@@ -64,7 +64,7 @@ test("the spoken voice picks a voice and plays it", async ({ page }) => {
   await openDesktop(page, { ...base, voice_models: { ...voiceModels, speech }, set_voice_model: { ...voiceModels, speech: { ...speech, voice: "gb_jane_sarcasm" } }, voice_sample: [73, 68, 51] });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const sheet = page.getByRole("dialog", { name: "Settings" });
-  await sheet.getByRole("button", { name: /^Models/ }).click();
+  await sheet.getByRole("button", { name: /^Voice/ }).click();
   const voice = sheet.getByRole("combobox", { name: "Voice", exact: true });
   await expect(voice).toHaveValue("en_paul_neutral");
   await sheet.locator("#voice-model-speech").scrollIntoViewIfNeeded();
@@ -81,7 +81,7 @@ test("an older server shows no voice rows", async ({ page }) => {
   await openDesktop(page, { ...base, voice_models: null });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const sheet = page.getByRole("dialog", { name: "Settings" });
-  await sheet.getByRole("button", { name: /^Models/ }).click();
-  await expect(sheet.locator("#model-chat")).toBeVisible();
+  await sheet.getByRole("button", { name: /^Voice/ }).click();
+  await expect(sheet.getByRole("group", { name: "Notes" })).toBeVisible();
   await expect(sheet.locator("#voice-model-input")).toHaveCount(0);
 });

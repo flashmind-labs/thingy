@@ -5,8 +5,6 @@ import { HostsPerModel } from "./providers-view.tsx";
 import { lastHost, type ProviderRoutingSettings, type RoutedModels } from "./providers-state.ts";
 import { invoke } from "../ui/tauri.ts";
 import { Badge } from "./model-badge.tsx";
-import { VoiceModelRows, type VoiceSaving } from "./voice-models-view.tsx";
-import type { VoiceJob, VoiceModels } from "./voice-models-state.ts";
 import { CAP_CHOICES, compactionNote, parseCap, parsePercent, PERCENT_CHOICES, withChoice, type CompactionSettings, type Parsed } from "./compaction-state.ts";
 import { litModel, modelFacts, moveView, pickerLocked, pickFor, type EmbeddingSettings } from "./embedding-state.ts";
 import { currentModel, defaultLabel, isChatGptModel, picksThinking, type JobThinking, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, testLine, SERVER_KEY_META, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
@@ -59,12 +57,6 @@ interface ModelsViewProps {
   pickEmbedding(model: string | null): void;
   /// Starts a failed move again.
   retryEmbedding(): void;
-  /// What hears the user and what reads aloud; null when the server has no such setting.
-  voiceModels: VoiceModels | null;
-  /// The voice pick the server is saving, or why it refused the last.
-  voiceSaving: VoiceSaving;
-  /// Picks a voice model; null goes back to the server's own.
-  pickVoiceModel(job: VoiceJob, model: string | null, voice: string | null): void;
   /// Connected status of ChatGPT plan usage and OpenRouter; null from an older server.
   providerAuth: ProviderAuthStatus | null;
   /// Which provider OAuth action is currently in flight, if any.
@@ -123,7 +115,6 @@ export function ModelsView(p: ModelsViewProps) {
           {testing?.state === "done" && <div className={testing.test.ok ? "dmuted dslot-ok djob-note" : "derr djob-note"} role="status">{testLine(testing.test)}</div>}
         </div>;
       })}
-      {p.voiceModels && <VoiceModelRows models={p.voiceModels} saving={p.voiceSaving} pick={p.pickVoiceModel} />}
       {p.embedding && <MemorySearch settings={p.embedding} routed={routed} busy={p.embeddingBusy} error={p.embeddingError} pick={p.pickEmbedding} retry={p.retryEmbedding} />}
     </div></div>
     {routed && routed.uses.length > 0 && <HostsPerModel routed={routed} />}

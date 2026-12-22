@@ -68,9 +68,10 @@ pub(crate) const GEORGE: &str = "JBFqnCBsd6RMkjVDRZzb";
 #[serde(deny_unknown_fields, default)]
 pub struct VoiceConfig {
     /// Speaks notes, such as `openrouter:elevenlabs/eleven-v4-turbo`.
-    pub speech_model: Model,
+    /// Read with `voice` through `VoiceConfig::speech`.
+    pub speech_model: Option<Model>,
     /// One of the speech model's voices.
-    pub voice: String,
+    pub voice: Option<String>,
     /// Transcribes replies when the server has no `mistral_key`.
     pub transcription_model: Model,
     /// Mistral's model for replies, used instead with `mistral_key`.
@@ -111,8 +112,8 @@ pub struct VoiceConfig {
 impl Default for VoiceConfig {
     fn default() -> Self {
         Self {
-            speech_model: openrouter("elevenlabs/eleven-v4-turbo"),
-            voice: "george".to_owned(),
+            speech_model: None,
+            voice: None,
             transcription_model: openrouter("elevenlabs/scribe-v3"),
             mistral_transcription_model: "voxtral-mini-transcribe-3-0".to_owned(),
             realtime_model: "voxtral-mini-transcribe-realtime-3-0".to_owned(),
@@ -129,6 +130,29 @@ impl Default for VoiceConfig {
             pick_model: openrouter("openai/gpt-oss-120b"),
             pick_providers: vec!["Cerebras".to_owned(), "Groq".to_owned()],
             fast_pick: true,
+        }
+    }
+}
+
+/// The model a config that only names a `voice` was written for, and the
+/// voice for one that only names a `speech_model`, from before Eleven v4 Turbo.
+const EARLIER_SPEECH_MODEL: &str = "x-ai/grok-voice-tts-1.0";
+const EARLIER_VOICE: &str = "rex";
+
+impl VoiceConfig {
+    /// The OpenRouter model that speaks, and its voice. A config that names
+    /// only one of them keeps the other it had before the default changed.
+    pub fn speech(&self) -> SpeechPick {
+        let (model, voice) = match (&self.speech_model, &self.voice) {
+            (Some(model), Some(voice)) => (model.capability_name(), voice.as_str()),
+            (Some(model), None) => (model.capability_name(), EARLIER_VOICE),
+            (None, Some(voice)) => (EARLIER_SPEECH_MODEL, voice.as_str()),
+            (None, None) => ("elevenlabs/eleven-v4-turbo", "george"),
+        };
+
+        SpeechPick {
+            model: model.to_owned(),
+            voice: voice.to_owned(),
         }
     }
 }
@@ -354,11 +378,14 @@ impl Voice {
                 model: self.config.elevenlabs_speech_model.clone(),
                 voice: self.config.elevenlabs_voice.clone(),
             },
-            None => Speaking {
-                provider: self.provider.clone(),
-                model: self.config.speech_model.capability_name().to_owned(),
-                voice: self.config.voice.clone(),
-            },
+            None => {
+                let SpeechPick { model, voice } = self.config.speech();
+                Speaking {
+                    provider: self.provider.clone(),
+                    model,
+                    voice,
+                }
+            }
         }
     }
 

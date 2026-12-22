@@ -182,3 +182,18 @@ pub(super) async fn elevenlabs_speaks_in_place_of_the_provider_when_set() {
         vec!["speech:elevenlabs/eleven-v4-turbo:george:mp3:Done."]
     );
 }
+
+#[test]
+fn a_config_naming_only_a_voice_or_a_model_keeps_what_it_had() {
+    let speech = |config: &str| {
+        let config: VoiceConfig = toml::from_str(config).expect("a config");
+        let SpeechPick { model, voice } = config.speech();
+        format!("{model} {voice}")
+    };
+    assert_eq!(speech(""), "elevenlabs/eleven-v4-turbo george");
+    assert_eq!(speech("voice = \"ara\""), "x-ai/grok-voice-tts-1.0 ara");
+    let model = "speech_model = \"openrouter:x-ai/grok-voice-tts-1.0\"";
+    assert_eq!(speech(model), "x-ai/grok-voice-tts-1.0 rex");
+    let both = "speech_model = \"openrouter:vendor/speaks\"\nvoice = \"ann\"";
+    assert_eq!(speech(both), "vendor/speaks ann");
+}

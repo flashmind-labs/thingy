@@ -14,7 +14,7 @@ interface VoiceModelRowsProps {
   pick(job: VoiceJob, model: string | null, voice: string | null): void;
 }
 
-/// Settings > Models: what turns speech into words, and what reads aloud.
+/// Settings > Voice: what turns speech into words, and what reads aloud.
 export function VoiceModelRows(p: VoiceModelRowsProps) {
   const { models } = p;
   const locked = p.saving.state === "saving" || !models.can_change;

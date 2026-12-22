@@ -106,7 +106,7 @@ export function releasedLabel(model: VoiceModelChoice): string {
 export function blockedReason(model: VoiceModelChoice): string | null {
   switch (model.blocked) {
     case null: return null;
-    case "key": return model.live ? `Add ${model.id === "live:elevenlabs" ? "an ElevenLabs" : "a Mistral"} key above to use it` : "Connect OpenRouter to use it";
+    case "key": return model.live ? `Add ${model.id === "live:elevenlabs" ? "an ElevenLabs" : "a Mistral"} key in Models to use it` : "Connect OpenRouter to use it";
     case "privacy": return "Blocked by your OpenRouter privacy settings";
     case "unknown": return "Not available now";
   }

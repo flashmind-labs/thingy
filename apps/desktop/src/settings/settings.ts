@@ -539,6 +539,7 @@ function localView(kind: LocalView): ReactNode {
       sounds: (enabled: boolean) => void changeGeneral("sounds", "set_voice_sounds", { enabled }),
       speaking: SET.speaking, speakingError,
       languages: (picked: LanguageCode[]) => void pickLanguages(picked),
+      voiceModels: SET.voiceModels, voiceSaving, pickVoiceModel: (job: VoiceJob, model: string | null, voice: string | null) => void pickVoiceModel(job, model, voice),
     }) : null;
     case "appearance": return createElement(AppearanceView);
 
@@ -561,7 +562,6 @@ function localView(kind: LocalView): ReactNode {
       providerAuth: SET.providerAuth, providerAuthBusy, providerAuthError,
       connectProvider: (provider: ModelProviderAuth) => void runProviderAuth("connect_provider_auth", provider),
       disconnectProvider: (provider: ModelProviderAuth) => void runProviderAuth("disconnect_provider_auth", provider),
-      voiceModels: SET.voiceModels, voiceSaving, pickVoiceModel: (job: VoiceJob, model: string | null, voice: string | null) => void pickVoiceModel(job, model, voice),
       serverKeys: SET.serverKeys, serverKeyBusy, serverKeyError,
       setServerKey: (service: ServerServiceKey, apiKey: string | null) => saveServerKey(service, apiKey),
     }) : null;

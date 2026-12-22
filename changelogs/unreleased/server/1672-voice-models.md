@@ -8,5 +8,4 @@
 ### Changed
 
 - Voice notes and live replies speak with Eleven v4 Turbo unless the config
-  names another model. A config that sets `voice` for another speech model must
-  now also set `speech_model`.
+  names a model or a voice, which keeps working as before.
