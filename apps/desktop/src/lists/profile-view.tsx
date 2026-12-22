@@ -10,6 +10,7 @@ import {
   entityKindColor,
   filterPeople,
   findPersonTarget,
+  formatActivityTime,
   formatClockInTimezone,
   formatZoneOffset,
   isPreviewOnlyProfile,
@@ -21,6 +22,7 @@ import {
   type EntityKind,
   type PersonProfile,
   type PersonRelation,
+  type ProfileActivityEvent,
   type ProfileEntry,
   type ProfileSection,
   type SectionMeta,
@@ -42,14 +44,18 @@ export interface ProfileViewProps {
   onSelectPerson(id: string): void;
   onSetTimezone(timezone: string | null): void;
   onCurate(): void;
+  onChatProfile(): void;
+  onChatPerson(person: PersonProfile): void;
   onSaveEntry(id: string | null, section: ProfileSection, text: string, detail: string | null): Promise<boolean>;
   onDeleteEntry(id: string): void;
   onSavePerson(draft: PersonDraft): Promise<PersonProfile | null>;
+  onSavePersonNotes(person: PersonProfile, facts: string[]): Promise<boolean>;
   onDeletePerson(id: string): void;
 }
 
 export function ProfileView(p: ProfileViewProps) {
   const [now, setNow] = useState(() => new Date());
+  const [activityPref, setActivityPref] = useState<boolean | null>(null);
 
   useEffect(() => {
     const id = setInterval(() => setNow(new Date()), 30_000);
@@ -58,11 +64,18 @@ export function ProfileView(p: ProfileViewProps) {
 
   const peopleCount = p.data?.people.length ?? 0;
   const curating = p.data?.curating ?? false;
-  const statusLabel = curating
-    ? "Organizing…"
-    : p.data?.last_curated_at
-      ? `Updated ${formatAgo(Date.parse(p.data.last_curated_at), "since")}`
-      : "";
+  const activity = p.data?.activity ?? [];
+  const lastSummary = p.data?.last_summary ?? null;
+  const hasActivity = curating || activity.length > 0 || lastSummary !== null;
+  const showActivity = hasActivity && (activityPref ?? curating);
+
+  useEffect(() => {
+    if (curating) setActivityPref(true);
+  }, [curating]);
+
+  const updatedLabel = !curating && p.data?.last_curated_at
+    ? `Updated ${formatAgo(Date.parse(p.data.last_curated_at), "since")}`
+    : "";
 
   return (
     <div className="pf-page">
@@ -76,7 +89,28 @@ export function ProfileView(p: ProfileViewProps) {
           </button>
         </div>
         <div className="pf-head-right">
-          {statusLabel && <small className="pf-status">{statusLabel}</small>}
+          {hasActivity ? (
+            <button
+              type="button"
+              className={`pf-status-btn${showActivity ? " on" : ""}`}
+              aria-expanded={showActivity}
+              onClick={() => setActivityPref(!showActivity)}
+            >
+              <span>{updatedLabel || "Activity"}</span>
+            </button>
+          ) : updatedLabel ? (
+            <small className="pf-status">{updatedLabel}</small>
+          ) : null}
+          <button
+            type="button"
+            className="dbtn quiet small pf-org-btn"
+            title="Start a chat to update or collapse profile memories"
+            disabled={p.busy || !p.loaded || p.data === null}
+            onClick={p.onChatProfile}
+          >
+            <Icon name="chat" size={12} />
+            <span>Chat</span>
+          </button>
           <button
             type="button"
             className="dbtn small pf-org-btn"
@@ -89,6 +123,15 @@ export function ProfileView(p: ProfileViewProps) {
           </button>
         </div>
       </div>
+
+      {showActivity && (
+        <ActivityPanel
+          curating={curating}
+          events={activity}
+          summary={lastSummary}
+          onClose={() => setActivityPref(false)}
+        />
+      )}
 
       {p.error && <div className="derr dpadx">{p.error}</div>}
 
@@ -118,12 +161,52 @@ export function ProfileView(p: ProfileViewProps) {
           busy={p.busy}
           curating={curating}
           onCurate={p.onCurate}
+          onChatPerson={p.onChatPerson}
           onQuery={p.onPeopleQuery}
           onSelect={p.onSelectPerson}
           onSave={p.onSavePerson}
+          onSaveNotes={p.onSavePersonNotes}
           onDelete={p.onDeletePerson}
         />
       )}
+    </div>
+  );
+}
+
+function ActivityPanel(p: {
+  curating: boolean;
+  events: readonly ProfileActivityEvent[];
+  summary: string | null;
+  onClose(): void;
+}) {
+  return (
+    <div className="pf-activity" role="region" aria-label="Organizer activity">
+      <div className="pf-activity-inner">
+        <div className="pf-activity-head">
+          <span className="pf-activity-title">
+            {p.curating && <span className="dspin" />}
+            <b>{p.curating ? "Organizer live log" : "Last organizer run"}</b>
+            {p.events.length > 0 && <span className="pf-sec-count">{p.events.length}</span>}
+          </span>
+          <button type="button" className="pf-sec-add" onClick={p.onClose}>Hide</button>
+        </div>
+        {!p.curating && p.summary && (
+          <p className="pf-activity-summary">{p.summary}</p>
+        )}
+        {p.events.length === 0 ? (
+          <div className="pf-empty dmuted">{p.curating ? "Starting organizer…" : "No recorded steps yet."}</div>
+        ) : (
+          <ol className="pf-activity-list">
+            {p.events.map((ev, idx) => (
+              <li key={`${ev.at}-${idx}`} className={`pf-act-row kind-${ev.kind}`}>
+                <time>{formatActivityTime(ev.at)}</time>
+                <span className="pf-act-dot" />
+                <span className="pf-act-msg">{ev.message}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
     </div>
   );
 }
@@ -595,9 +678,11 @@ function PeopleTab(p: {
   busy: boolean;
   curating: boolean;
   onCurate(): void;
+  onChatPerson(person: PersonProfile): void;
   onQuery(query: string): void;
   onSelect(id: string): void;
   onSave(draft: PersonDraft): Promise<PersonProfile | null>;
+  onSaveNotes(person: PersonProfile, facts: string[]): Promise<boolean>;
   onDelete(id: string): void;
 }) {
   const [editing, setEditing] = useState<PersonDraft | null>(null);
@@ -726,6 +811,8 @@ function PeopleTab(p: {
                 allPeople={p.people}
                 busy={p.busy}
                 onSelectPerson={p.onSelect}
+                onChat={() => p.onChatPerson(selected)}
+                onSaveNotes={facts => p.onSaveNotes(selected, facts)}
                 onEdit={() => startEdit(selected)}
                 onDelete={() => p.onDelete(selected.id)}
               />
@@ -744,12 +831,49 @@ function PersonDetailView(p: {
   allPeople: readonly PersonProfile[];
   busy: boolean;
   onSelectPerson(id: string): void;
+  onChat(): void;
+  onSaveNotes(facts: string[]): Promise<boolean>;
   onEdit(): void;
   onDelete(): void;
 }) {
   const { person } = p;
   const canDelete = !person.id.startsWith("entity:");
   const tone = personAvatarTone(person.name);
+  const [addingNote, setAddingNote] = useState(false);
+  const [newNote, setNewNote] = useState("");
+  const [editIdx, setEditIdx] = useState<number | null>(null);
+  const [editNote, setEditNote] = useState("");
+
+  useEffect(() => {
+    setAddingNote(false);
+    setNewNote("");
+    setEditIdx(null);
+    setEditNote("");
+  }, [person.id]);
+
+  const submitAddNote = async () => {
+    const trimmed = newNote.trim();
+    if (!trimmed) return;
+    const ok = await p.onSaveNotes([...person.facts, trimmed]);
+    if (ok) {
+      setNewNote("");
+      setAddingNote(false);
+    }
+  };
+
+  const submitEditNote = async () => {
+    if (editIdx === null) return;
+    const trimmed = editNote.trim();
+    if (!trimmed) return;
+    const next = person.facts.map((fact, idx) => idx === editIdx ? trimmed : fact);
+    const ok = await p.onSaveNotes(next);
+    if (ok) setEditIdx(null);
+  };
+
+  const removeNote = (index: number) => {
+    const next = person.facts.filter((_, idx) => idx !== index);
+    void p.onSaveNotes(next);
+  };
 
   return (
     <div className="pf-detail-doc">
@@ -770,6 +894,16 @@ function PersonDetailView(p: {
           </div>
         </div>
         <div className="pf-detail-acts">
+          <button
+            type="button"
+            className="dbtn small"
+            title={`Discuss ${person.name} in chat to update or collapse memories`}
+            disabled={p.busy}
+            onClick={p.onChat}
+          >
+            <Icon name="chat" size={12} />
+            Chat
+          </button>
           <button type="button" className="dbtn small" disabled={p.busy} onClick={p.onEdit}>
             <Icon name="edit" size={12} />
             Edit
@@ -830,14 +964,111 @@ function PersonDetailView(p: {
       )}
 
       <section className="pf-detail-sec">
-        <h4>Notes</h4>
-        {person.facts.length === 0 ? (
-          <div className="dmuted pf-empty">No notes recorded yet.</div>
+        <div className="pf-sec-head">
+          <h3>
+            <span>Notes</span>
+            {person.facts.length > 0 && <span className="pf-sec-count">{person.facts.length}</span>}
+          </h3>
+          <button
+            type="button"
+            className="pf-sec-add"
+            disabled={p.busy}
+            onClick={() => {
+              setEditIdx(null);
+              setAddingNote(open => !open);
+            }}
+          >
+            <Icon name="add" size={11} />
+            Add note
+          </button>
+        </div>
+
+        {addingNote && (
+          <form
+            className="pf-inline-form"
+            onSubmit={event => {
+              event.preventDefault();
+              void submitAddNote();
+            }}
+          >
+            <div className="pf-inline-inputs">
+              <input
+                autoFocus
+                placeholder={`Add a note about ${person.name}…`}
+                value={newNote}
+                maxLength={240}
+                disabled={p.busy}
+                onChange={e => setNewNote(e.currentTarget.value)}
+                onKeyDown={e => { if (e.key === "Escape") setAddingNote(false); }}
+              />
+            </div>
+            <div className="pf-inline-acts">
+              <button type="submit" className="dbtn pri small" disabled={p.busy || !newNote.trim()}>Save</button>
+              <button type="button" className="dbtn quiet small" disabled={p.busy} onClick={() => setAddingNote(false)}>Cancel</button>
+            </div>
+          </form>
+        )}
+
+        {person.facts.length === 0 && !addingNote ? (
+          <div className="dmuted pf-empty">No notes yet. Add a note or start a chat to update memories.</div>
         ) : (
           <ul className="pf-list">
             {person.facts.map((fact, idx) => (
               <li key={idx} className="pf-row">
-                <span className="pf-row-text">{fact}</span>
+                {editIdx === idx ? (
+                  <form
+                    className="pf-inline-form"
+                    onSubmit={event => {
+                      event.preventDefault();
+                      void submitEditNote();
+                    }}
+                  >
+                    <div className="pf-inline-inputs">
+                      <input
+                        autoFocus
+                        value={editNote}
+                        maxLength={240}
+                        disabled={p.busy}
+                        onChange={e => setEditNote(e.currentTarget.value)}
+                        onKeyDown={e => { if (e.key === "Escape") setEditIdx(null); }}
+                      />
+                    </div>
+                    <div className="pf-inline-acts">
+                      <button type="submit" className="dbtn pri small" disabled={p.busy || !editNote.trim()}>Save</button>
+                      <button type="button" className="dbtn quiet small" disabled={p.busy} onClick={() => setEditIdx(null)}>Cancel</button>
+                    </div>
+                  </form>
+                ) : (
+                  <>
+                    <span className="pf-row-text">{fact}</span>
+                    <div className="pf-row-acts">
+                      <button
+                        type="button"
+                        className="pf-icon-btn"
+                        title="Edit note"
+                        aria-label="Edit note"
+                        disabled={p.busy}
+                        onClick={() => {
+                          setAddingNote(false);
+                          setEditIdx(idx);
+                          setEditNote(fact);
+                        }}
+                      >
+                        <Icon name="edit" size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className="pf-icon-btn danger"
+                        title="Remove note"
+                        aria-label="Remove note"
+                        disabled={p.busy}
+                        onClick={() => removeNote(idx)}
+                      >
+                        <Icon name="remove" size={12} />
+                      </button>
+                    </div>
+                  </>
+                )}
               </li>
             ))}
           </ul>

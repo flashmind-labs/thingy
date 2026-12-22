@@ -68,6 +68,12 @@ export interface SavedPlace {
   routines: number;
 }
 
+export interface ProfileActivityEvent {
+  at: string;
+  kind: string;
+  message: string;
+}
+
 export interface DesktopUserProfile {
   timezone: string;
   timezone_set: boolean;
@@ -77,6 +83,8 @@ export interface DesktopUserProfile {
   people: PersonProfile[];
   last_curated_at: string | null;
   curating: boolean;
+  activity: ProfileActivityEvent[];
+  last_summary: string | null;
   system_timezone: string | null;
   timezone_manual: boolean;
 }
@@ -297,4 +305,28 @@ export function parseCsvList(raw: string): string[] {
     .split(",")
     .map(part => part.trim())
     .filter(part => part.length > 0);
+}
+
+export function formatActivityTime(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }).format(new Date(ms));
+  } catch {
+    return "";
+  }
+}
+
+export function buildPersonChatPrompt(person: PersonProfile): string {
+  const who = person.relation ? `${person.name} (${person.relation})` : person.name;
+  return `About ${who}: `;
+}
+
+export function buildProfileChatPrompt(): string {
+  return "About my profile and memories: ";
 }

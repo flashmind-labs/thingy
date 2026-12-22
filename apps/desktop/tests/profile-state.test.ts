@@ -107,6 +107,8 @@ test("derives stable initials, avatar tones, and preview-only status", () => {
     people: [],
     last_curated_at: null,
     curating: false,
+    activity: [],
+    last_summary: null,
     system_timezone: "Europe/Madrid",
     timezone_manual: false,
   };

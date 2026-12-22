@@ -3,8 +3,8 @@
 use crate::{
     memory::memories::current,
     protocol::{
-        LocationSnapshot, MemoryLink, PersonProfile, PersonRelation, Place, ProfileEntry,
-        ProfileSection, ProfileSource, UserProfile,
+        LocationSnapshot, MemoryLink, PersonProfile, PersonRelation, Place, ProfileActivityEvent,
+        ProfileEntry, ProfileSection, ProfileSource, UserProfile,
     },
     store::{Location, MemoryRow, PersonProfileRow, ProfileEntryRow, SavedPlace, Scope},
 };
@@ -544,6 +544,8 @@ pub fn assemble(
     today: NaiveDate,
     last_curated_at: Option<DateTime<Utc>>,
     curating: bool,
+    activity: Vec<ProfileActivityEvent>,
+    last_summary: Option<String>,
 ) -> UserProfile {
     let timezone_set = saved_timezone.is_some();
     let timezone = saved_timezone.unwrap_or_else(|| "UTC".to_owned());
@@ -557,5 +559,7 @@ pub fn assemble(
         people: build_people(stored_people, memories, links),
         last_curated_at: last_curated_at.map(rfc3339),
         curating,
+        activity,
+        last_summary,
     }
 }

@@ -76,9 +76,27 @@ impl User {
         &self,
         memory_count: i32,
         observation_count: i32,
+        activity: &[crate::protocol::ProfileActivityEvent],
+        summary: Option<&str>,
     ) -> Result<()> {
         self.store
-            .mark_profile_curated(&self.key, memory_count, observation_count)
+            .mark_profile_curated(
+                &self.key,
+                memory_count,
+                observation_count,
+                activity,
+                summary,
+            )
+            .await
+    }
+
+    pub(crate) async fn save_profile_curation_activity(
+        &self,
+        activity: &[crate::protocol::ProfileActivityEvent],
+        summary: Option<&str>,
+    ) -> Result<()> {
+        self.store
+            .save_profile_curation_activity(&self.key, activity, summary)
             .await
     }
 
@@ -107,6 +125,12 @@ impl User {
             async { Ok(self.today().await) },
         )?;
 
+        let live = curator::live_activity(self.id());
+        let (curating, activity, last_summary) = match live {
+            Some(events) => (true, events, None),
+            None => (false, curation.activity, curation.summary),
+        };
+
         Ok(view::assemble(
             saved_tz,
             location,
@@ -117,7 +141,9 @@ impl User {
             &audit.links,
             today,
             curation.curated_at,
-            curator::is_curating(self.id()),
+            curating,
+            activity,
+            last_summary,
         ))
     }
 

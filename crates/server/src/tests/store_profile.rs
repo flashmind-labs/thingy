@@ -231,11 +231,21 @@ async fn profile_entries_people_and_curation_state_round_trip() {
     );
 
     // Profile assembly reflects timezone, curated/user entries, fallback memories, and curation state.
-    store.mark_profile_curated(&key, 3, 2).await.unwrap();
+    let sample_activity = vec![crate::protocol::ProfileActivityEvent {
+        at: "2026-12-22T10:00:00Z".to_owned(),
+        kind: "summary".to_owned(),
+        message: "Organized 3 memories.".to_owned(),
+    }];
+    store
+        .mark_profile_curated(&key, 3, 2, &sample_activity, Some("Organized 3 memories."))
+        .await
+        .unwrap();
     let state = store.profile_curation_state(&key).await.unwrap();
     assert!(state.curated_at.is_some());
     assert_eq!(state.memory_count, 3);
     assert_eq!(state.observation_count, 2);
+    assert_eq!(state.activity.len(), 1);
+    assert_eq!(state.summary.as_deref(), Some("Organized 3 memories."));
 
     let assembled = alice.user_profile().await.unwrap();
     assert_eq!(assembled.timezone, "Europe/Madrid");

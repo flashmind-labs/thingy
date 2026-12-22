@@ -3,7 +3,7 @@
 use super::{Store, pg_text};
 use crate::{
     account::user::UserKey,
-    protocol::{PersonRelation, ProfileSection, ProfileSource},
+    protocol::{PersonRelation, ProfileActivityEvent, ProfileSection, ProfileSource},
 };
 use anyhow::Result;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -62,12 +62,14 @@ pub struct NewPersonProfile<'a> {
     pub source: ProfileSource,
 }
 
-/// When the background profile curator last ran for a user and how much input existed then.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// When the background profile curator last ran for a user and its recorded activity log.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProfileCurationState {
     pub curated_at: Option<DateTime<Utc>>,
     pub memory_count: i32,
     pub observation_count: i32,
+    pub activity: Vec<ProfileActivityEvent>,
+    pub summary: Option<String>,
 }
 
 fn entry_from(row: &PgRow) -> Result<ProfileEntryRow> {
@@ -595,7 +597,7 @@ impl Store {
         user: &UserKey,
     ) -> Result<ProfileCurationState> {
         let row = sqlx::query(
-            "SELECT curated_at, memory_count, observation_count
+            "SELECT curated_at, memory_count, observation_count, activity, summary
              FROM profile_curation
              WHERE user_id=$1",
         )
@@ -605,10 +607,15 @@ impl Store {
         let Some(row) = row else {
             return Ok(ProfileCurationState::default());
         };
+        let Json(activity): Json<Vec<ProfileActivityEvent>> = row.try_get("activity")?;
+        let raw_summary: String = row.try_get("summary")?;
+        let summary = (!raw_summary.trim().is_empty()).then_some(raw_summary);
         Ok(ProfileCurationState {
             curated_at: row.try_get("curated_at")?,
             memory_count: row.try_get("memory_count")?,
             observation_count: row.try_get("observation_count")?,
+            activity,
+            summary,
         })
     }
 
@@ -617,16 +624,48 @@ impl Store {
         user: &UserKey,
         memory_count: i32,
         observation_count: i32,
+        activity: &[ProfileActivityEvent],
+        summary: Option<&str>,
     ) -> Result<()> {
+        let summary = summary.map(pg_text).unwrap_or_default();
         sqlx::query(
-            "INSERT INTO profile_curation (user_id, curated_at, memory_count, observation_count)
-             VALUES ($1, now(), $2, $3)
+            "INSERT INTO profile_curation (user_id, curated_at, memory_count, observation_count, activity, summary)
+             VALUES ($1, now(), $2, $3, $4, $5)
              ON CONFLICT (user_id) DO UPDATE
-             SET curated_at=now(), memory_count=excluded.memory_count, observation_count=excluded.observation_count",
+             SET curated_at=now(),
+                 memory_count=excluded.memory_count,
+                 observation_count=excluded.observation_count,
+                 activity=excluded.activity,
+                 summary=excluded.summary",
         )
         .bind(user.as_ref())
         .bind(memory_count)
         .bind(observation_count)
+        .bind(Json(activity))
+        .bind(summary.as_ref())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Saves the latest organizer run's activity log and summary without advancing `curated_at`.
+    pub(crate) async fn save_profile_curation_activity(
+        &self,
+        user: &UserKey,
+        activity: &[ProfileActivityEvent],
+        summary: Option<&str>,
+    ) -> Result<()> {
+        let summary = summary.map(pg_text).unwrap_or_default();
+        sqlx::query(
+            "INSERT INTO profile_curation (user_id, activity, summary)
+             VALUES ($1, $2, $3)
+             ON CONFLICT (user_id) DO UPDATE
+             SET activity=excluded.activity,
+                 summary=excluded.summary",
+        )
+        .bind(user.as_ref())
+        .bind(Json(activity))
+        .bind(summary.as_ref())
         .execute(&self.pool)
         .await?;
         Ok(())

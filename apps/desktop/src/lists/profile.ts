@@ -4,13 +4,17 @@
 import { flushSync } from "react-dom";
 import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
 import { S } from "../bar/core.ts";
+import { newChat } from "../chat/chat.ts";
+import { setAsk } from "../chat/queue.ts";
 import { invoke } from "../ui/tauri.ts";
-import type {
-  DesktopUserProfile,
-  PersonProfile,
-  PersonRelation,
-  ProfileEntry,
-  ProfileSection,
+import {
+  buildPersonChatPrompt,
+  buildProfileChatPrompt,
+  type DesktopUserProfile,
+  type PersonProfile,
+  type PersonRelation,
+  type ProfileEntry,
+  type ProfileSection,
 } from "./profile-state.ts";
 
 export type ProfileTab = "you" | "people";
@@ -234,6 +238,26 @@ async function deletePerson(id: string) {
   }
 }
 
+async function openChatDraft(prompt: string) {
+  stopPolling();
+  await newChat();
+  setAsk(prompt);
+}
+
+async function savePersonNotes(person: PersonProfile, facts: string[]): Promise<boolean> {
+  const saved = await savePerson({
+    id: person.id,
+    entity_id: person.entity_id,
+    name: person.name,
+    relation: person.relation,
+    summary: person.summary,
+    aliases: [...person.aliases],
+    facts,
+    relations: person.relations.map(r => ({ ...r })),
+  });
+  return saved !== null;
+}
+
 export function drawProfile() {
   const root = profilePage();
   flushSync(() => {
@@ -266,11 +290,18 @@ export function drawProfile() {
         onCurate() {
           void curateNow();
         },
+        onChatProfile() {
+          void openChatDraft(buildProfileChatPrompt());
+        },
+        onChatPerson(person: PersonProfile) {
+          void openChatDraft(buildPersonChatPrompt(person));
+        },
         onSaveEntry: saveEntry,
         onDeleteEntry(id: string) {
           void deleteEntry(id);
         },
         onSavePerson: savePerson,
+        onSavePersonNotes: savePersonNotes,
         onDeletePerson(id: string) {
           void deletePerson(id);
         },

@@ -5,7 +5,7 @@ use crate::{
     account::user::User,
     agent::{
         metering::for_job,
-        subagents::{Pool, Spec, Watch},
+        subagents::{Ended, Pool, Spec, Watch},
     },
     app::{App, TurnKind},
     config::RoleModel,
@@ -14,9 +14,10 @@ use crate::{
             did::redact,
             graph::{MAX_TOPIC, relation_tools},
         },
+        profile::view::rfc3339,
         starters::background_paused,
     },
-    protocol::{MemoryLink, PersonRelation, ProfileSection, ProfileSource},
+    protocol::{MemoryLink, PersonRelation, ProfileActivityEvent, ProfileSection, ProfileSource},
     store::{
         Location, MemoryRow, NewPersonProfile, NewProfileEntry, PersonProfileRow, ProfileEntryRow,
         SavedPlace, Scope,
@@ -54,6 +55,7 @@ const MAX_MEMORY_CHARS_IN_PROMPT: usize = 220;
 const MAX_LINKS_IN_PROMPT: usize = 120;
 const MAX_MANUAL_INDEX_BATCHES: usize = 8;
 const MAX_SWEEP_INDEX_BATCHES: usize = 2;
+const MAX_ACTIVITY_EVENTS: usize = 80;
 const REFRESH_AFTER: ChronoDuration = ChronoDuration::hours(24);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -62,15 +64,37 @@ enum CurateMode {
     Sweep,
 }
 
-static CURATING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+static LIVE_RUNS: LazyLock<Mutex<HashMap<String, Vec<ProfileActivityEvent>>>> =
+    LazyLock::new(Mutex::default);
 
-fn curating_set() -> MutexGuard<'static, HashSet<String>> {
-    CURATING.lock().unwrap_or_else(PoisonError::into_inner)
+fn live_runs() -> MutexGuard<'static, HashMap<String, Vec<ProfileActivityEvent>>> {
+    LIVE_RUNS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether the background profile curator is currently running for `user_id`.
-pub fn is_curating(user_id: &str) -> bool {
-    curating_set().contains(user_id)
+/// Returns the live organizer events if a run is currently active for `user_id`.
+pub fn live_activity(user_id: &str) -> Option<Vec<ProfileActivityEvent>> {
+    live_runs().get(user_id).cloned()
+}
+
+fn record_event(user_id: &str, kind: &str, message: impl Into<String>) {
+    let mut runs = live_runs();
+    let Some(events) = runs.get_mut(user_id) else {
+        return;
+    };
+
+    if events.len() >= MAX_ACTIVITY_EVENTS {
+        events.remove(0);
+    }
+
+    events.push(ProfileActivityEvent {
+        at: rfc3339(Utc::now()),
+        kind: kind.to_owned(),
+        message: message.into(),
+    });
+}
+
+fn snapshot_events(user_id: &str) -> Vec<ProfileActivityEvent> {
+    live_runs().get(user_id).cloned().unwrap_or_default()
 }
 
 struct CurateClaim {
@@ -79,7 +103,14 @@ struct CurateClaim {
 
 impl CurateClaim {
     fn take(user_id: &str) -> Option<Self> {
-        curating_set().insert(user_id.to_owned()).then(|| Self {
+        let mut runs = live_runs();
+
+        if runs.contains_key(user_id) {
+            return None;
+        }
+
+        runs.insert(user_id.to_owned(), Vec::new());
+        Some(Self {
             user_id: user_id.to_owned(),
         })
     }
@@ -87,7 +118,7 @@ impl CurateClaim {
 
 impl Drop for CurateClaim {
     fn drop(&mut self) {
-        curating_set().remove(&self.user_id);
+        live_runs().remove(&self.user_id);
     }
 }
 
@@ -191,25 +222,52 @@ async fn index_pending_relations(app: &Arc<App>, user: &Arc<User>, max_batches: 
 
 async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Result<()> {
     let started = Instant::now();
+    record_event(
+        user.id(),
+        "index",
+        match mode {
+            CurateMode::Manual => "Started organizing profile and memory relations",
+            CurateMode::Sweep => "Started background profile sweep",
+        },
+    );
 
     // Stage 1: tidy overlapping user memories (on manual trigger) and index pending relations
     // so the profile curator sees an up-to-date memory graph.
     if mode == CurateMode::Manual {
-        if let Err(error) = user
+        record_event(user.id(), "index", "Checking user memories for duplicates");
+        match user
             .curate_scope(app.background_generator(user.id()), &Scope::User)
             .await
         {
-            log::warn!("profile pre-curation memory tidy skipped: {error:#}; user={user}");
+            Ok(0) => {}
+            Ok(changed) => record_event(
+                user.id(),
+                "index",
+                format!("Tidied {changed} overlapping user memories"),
+            ),
+            Err(error) => {
+                log::warn!("profile pre-curation memory tidy skipped: {error:#}; user={user}");
+            }
         }
 
         let indexed = index_pending_relations(app, user, MAX_MANUAL_INDEX_BATCHES).await;
         if indexed > 0 {
             log::info!("profile pre-curation indexed {indexed} memory relations; user={user}");
+            record_event(
+                user.id(),
+                "index",
+                format!("Indexed {indexed} new memory relations"),
+            );
         }
     } else if !background_paused() {
         let indexed = index_pending_relations(app, user, MAX_SWEEP_INDEX_BATCHES).await;
         if indexed > 0 {
             log::info!("profile sweep indexed {indexed} memory relations; user={user}");
+            record_event(
+                user.id(),
+                "index",
+                format!("Indexed {indexed} new memory relations"),
+            );
         }
     }
 
@@ -238,9 +296,31 @@ async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Resu
 
     if user_memories.is_empty() && user_links.is_empty() && places.is_empty() && location.is_none()
     {
-        user.mark_profile_curated(mem_count, obs_count).await?;
+        record_event(
+            user.id(),
+            "summary",
+            "No memories or places to organize yet",
+        );
+        let events = snapshot_events(user.id());
+        user.mark_profile_curated(
+            mem_count,
+            obs_count,
+            &events,
+            Some("Nothing to organize yet."),
+        )
+        .await?;
         return Ok(());
     }
+
+    record_event(
+        user.id(),
+        "index",
+        format!(
+            "Reviewing {} memories and {} graph links",
+            user_memories.len(),
+            user_links.len()
+        ),
+    );
 
     let valid_memory_ids: HashSet<String> = user_memories.iter().map(|r| r.id.clone()).collect();
     let entity_index = EntityIndex::from_links(&user_links);
@@ -329,6 +409,24 @@ async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Resu
             .iter()
             .any(|row| row.source == ProfileSource::Curated);
 
+    let summary = match &result {
+        Ok(Ended::Replied(reply)) if !reply.trim().is_empty() => compact_snippet(reply, 360),
+        Ok(_) => format!(
+            "Organized {} profile entries and {} people in {:.0}s.",
+            final_entries.len(),
+            final_people.len(),
+            started.elapsed().as_secs_f32()
+        ),
+        Err(error) => format!("Stopped early: {error}"),
+    };
+
+    record_event(
+        user.id(),
+        if result.is_ok() { "summary" } else { "error" },
+        summary.clone(),
+    );
+    let events = snapshot_events(user.id());
+
     if result.is_ok() || has_curated {
         let (final_mem_count, final_obs_count) =
             match tokio::try_join!(user.memory_rows(), user.memory_audit()) {
@@ -351,7 +449,7 @@ async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Resu
                 ),
                 Err(_) => (mem_count, obs_count),
             };
-        user.mark_profile_curated(final_mem_count, final_obs_count)
+        user.mark_profile_curated(final_mem_count, final_obs_count, &events, Some(&summary))
             .await?;
         result?;
         log::info!(
@@ -361,6 +459,9 @@ async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Resu
             final_people.len()
         );
     } else {
+        let _ = user
+            .save_profile_curation_activity(&events, Some(&summary))
+            .await;
         result?;
     }
     Ok(())
@@ -775,6 +876,16 @@ impl UpsertProfileEntryTool {
                 memory_ids: &memory_ids,
             })
             .await?;
+        record_event(
+            self.ctx.user.id(),
+            "profile",
+            format!(
+                "{} {}: {}",
+                if id.is_some() { "Updated" } else { "Added" },
+                saved.section.as_ref().replace('_', " "),
+                compact_snippet(&saved.text, 90)
+            ),
+        );
         Ok(format!("Saved profile entry {}.", saved.id))
     }
 }
@@ -836,6 +947,15 @@ impl RemoveProfileEntryTool {
             "cannot remove a user-edited profile entry"
         );
         self.ctx.user.delete_profile_entry(id).await?;
+        record_event(
+            self.ctx.user.id(),
+            "profile",
+            format!(
+                "Removed {}: {}",
+                existing.section.as_ref().replace('_', " "),
+                compact_snippet(&existing.text, 80)
+            ),
+        );
         Ok(format!("Removed profile entry {id}."))
     }
 }
@@ -1079,6 +1199,20 @@ impl UpsertPersonProfileTool {
                 source: ProfileSource::Curated,
             })
             .await?;
+        let rel_suffix = if saved.relation.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", saved.relation)
+        };
+        record_event(
+            self.ctx.user.id(),
+            "person",
+            format!(
+                "{} {}{rel_suffix}",
+                if id.is_some() { "Updated" } else { "Added" },
+                saved.name
+            ),
+        );
         Ok(format!(
             "Saved person profile {} ({}).",
             saved.name, saved.id
@@ -1136,6 +1270,11 @@ impl RemovePersonProfileTool {
             "cannot remove a user-edited person profile"
         );
         self.ctx.user.delete_person_profile(id).await?;
+        record_event(
+            self.ctx.user.id(),
+            "person",
+            format!("Removed person profile {}", existing.name),
+        );
         Ok(format!("Removed person profile {id}."))
     }
 }
@@ -1221,6 +1360,14 @@ impl MergeEntitiesTool {
             entities.people.remove(&source);
         }
 
+        record_event(
+            self.ctx.user.id(),
+            "graph",
+            format!(
+                "Merged duplicate {source_kind} entity ({})",
+                args.reason.trim()
+            ),
+        );
         Ok(format!("Merged entity {source} into {target}."))
     }
 }
@@ -1299,6 +1446,11 @@ impl RelabelMemoryRelationTool {
         ensure!(
             changed,
             "relation not found or memory changed; check memory_id and previous_predicate"
+        );
+        record_event(
+            self.ctx.user.id(),
+            "graph",
+            format!("Relabeled relation '{previous}' -> '{predicate}'"),
         );
         Ok(format!(
             "Relabeled relation on {} to '{predicate}'.",

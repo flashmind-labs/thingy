@@ -412,6 +412,16 @@ ffi_structs! {
         pub updated_at: String,
     }
 
+    /// One timestamped step from the profile organizer agent.
+    pub struct ProfileActivityEvent {
+        /// RFC 3339 timestamp of the step.
+        pub at: String,
+        /// Short category: `index`, `graph`, `profile`, `person`, `summary`, or `error`.
+        pub kind: String,
+        /// Human-readable description of what happened.
+        pub message: String,
+    }
+
     /// The user's live profile: timezone, location, saved places, curated profile entries, and people.
     pub struct UserProfile {
         pub timezone: String,
@@ -429,5 +439,11 @@ ffi_structs! {
         pub last_curated_at: Option<String>,
         #[serde(default)]
         pub curating: bool,
+        /// Live steps while organizing, or the last completed run's activity log.
+        #[serde(default)]
+        pub activity: Vec<ProfileActivityEvent>,
+        /// Short plain-text summary (or failure reason) from the last organizer run.
+        #[serde(default)]
+        pub last_summary: Option<String>,
     }
 }
