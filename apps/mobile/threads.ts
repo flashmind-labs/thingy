@@ -3,13 +3,18 @@ import {
   flatten,
   savePage,
   writeSnapshot,
-  snapshots,
+  snapshot,
+  snapshotIds,
+  savedChats,
+  saveChats,
+  dropChat,
+  clearCache,
   type Page,
 } from "./history";
 import { route } from "../desktop/src/chat/queue-state.ts";
 import { EDIT_LOCKED } from "../desktop/src/chat/prompt-editor-view.tsx";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { get, set, del, entries } from "idb-keyval";
+import { get, set, del, delMany, entries, keys } from "idb-keyval";
 import { useRef, useReducer, useEffect } from "react";
 import type { ThinkingLevel } from "../desktop/src/chat/thinking-state.ts";
 import { useNotifications } from "./notifications";
@@ -285,6 +290,8 @@ type ActiveRun = {
 export function useThreads(
   refresh: () => Promise<void>,
   currentId: string | null,
+  /// Called after a read failed: the server may have removed this device.
+  failed: () => void,
 ) {
   const notices = useNotifications();
   const selected = useRef(currentId);
@@ -296,7 +303,9 @@ export function useThreads(
   const check = useRef(0);
   const waiting = useRef(new Map<string, Waiting>()).current;
   const local = useRef(new Map<string, Chat>()).current;
+  const wiped = useRef(false);
   function persist(t: Thread) {
+    if (wiped.current) return Promise.resolve();
     const { draft, files, model, thinking, outbox, chat } = t;
     const saved: Saved = {
       chat,
@@ -321,7 +330,8 @@ export function useThreads(
   async function restore() {
     const identity = await invoke<string>("history_scope").catch(() => null);
     scope.current = typeof identity === "string" ? identity : "";
-    const cached = await snapshots(scope.current);
+    wiped.current = false;
+    const cached = await savedChats(scope.current);
 
     const rows = await entries<string, Saved>().catch(() => []);
     let fresh: Chat | null = null;
@@ -334,10 +344,40 @@ export function useThreads(
       }
     }
     redraw();
-    return { fresh, cached: cached.map((row) => row.chat) };
+    return { fresh, cached };
+  }
+  /// Keeps the list the server sent, and drops the snapshots of chats it no
+  /// longer has. The list stops at 200, so it asks about the rest.
+  async function listed(chats: Chat[]) {
+    const at = scope.current;
+    saveChats(at, chats);
+    const shown = new Set(chats.map((c) => c.id));
+    const missing = (await snapshotIds(at)).filter((id) => !shown.has(id));
+    if (!missing.length) return;
+    const kept = await invoke<string[]>("existing_sessions", {
+      request: { ids: missing },
+    }).catch(() => null);
+    if (!Array.isArray(kept)) return;
+    for (const id of missing)
+      if (!kept.includes(id)) writeSnapshot(at, id, null);
+  }
+  /// Drops every chat and draft kept on this device.
+  async function wipe() {
+    wiped.current = true;
+    scope.current = "";
+    for (const t of threads.values()) t.generation++;
+    threads.clear();
+    local.clear();
+    waiting.clear();
+    running.clear();
+    scheduled.clear();
+    const drafts = (await keys<string>().catch(() => [])).filter((k) =>
+      k.startsWith("thread-v1/"),
+    );
+    await Promise.all([clearCache(), delMany(drafts).catch(() => {})]);
   }
   function forget(id: string) {
-    writeSnapshot(scope.current, id, null);
+    dropChat(scope.current, id);
     threads.delete(id);
     local.delete(id);
     waiting.delete(id);
@@ -370,12 +410,14 @@ export function useThreads(
       !t?.page ||
       t.page.legacy ||
       t.progress ||
-      t.loadingOlder ||
-      t.page.turns.length > 50
+      t.loadingOlder
     )
       return;
     const generation = ++t.generation;
-    const page = await fetchPage(t.chat.id, t.page).catch(() => null);
+    const page = await fetchPage(t.chat.id, t.page).catch(() => {
+      failed();
+      return null;
+    });
     if (!page || generation !== t.generation || t.progress) return;
     const previous = t.page.turns;
     if (
@@ -412,6 +454,7 @@ export function useThreads(
     const runs = await invoke<ActiveRun[]>("active_runs", {
       request: {},
     }).catch(() => null);
+    if (!runs) failed();
     if (id !== check.current || !runs) return;
     running.clear();
     scheduled.clear();
@@ -473,9 +516,7 @@ export function useThreads(
     t.chat = chat;
     if (!fresh && !t.progress && chat.updated_at !== 0) {
       if (!t.page && !t.messages.length) {
-        const cached = (await snapshots(scope.current)).find(
-          (row) => row.chat.id === chat.id,
-        );
+        const cached = await snapshot(scope.current, chat.id);
         if (cached && !t.progress && !t.messages.length) {
           t.page = cached;
           applyHistory(t, flatten(cached));
@@ -949,6 +990,8 @@ export function useThreads(
     running,
     scheduled,
     restore,
+    listed,
+    wipe,
     change,
     questions,
     forget,

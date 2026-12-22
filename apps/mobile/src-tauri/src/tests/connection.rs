@@ -56,3 +56,20 @@ fn history_keeps_waiting_approval_separate_from_messages() {
         Some("review")
     );
 }
+
+#[test]
+fn only_a_removed_key_is_remembered_as_removed() {
+    let phone = Phone {
+        key: SecretKey::generate(),
+        client: Mutex::new(None),
+        removed: AtomicBool::new(false),
+    };
+    assert!(phone.note::<()>(Err(Refusal::NotInvited.into())).is_err());
+    assert!(!removed_of(&phone));
+    assert!(phone.note::<()>(Err(Refusal::Revoked.into())).is_err());
+    assert!(removed_of(&phone));
+}
+
+fn removed_of(phone: &Phone) -> bool {
+    phone.removed.load(Ordering::SeqCst)
+}

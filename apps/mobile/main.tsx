@@ -254,7 +254,7 @@ function App() {
   const [linked, setLinked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const threads = useThreads(refresh, chat?.id ?? null);
+  const threads = useThreads(refresh, chat?.id ?? null, () => void removed());
   const thread = chat ? threads.threads.get(chat.id) : null;
   const messages = thread?.messages ?? [];
   const progress = thread?.progress ?? null;
@@ -288,6 +288,20 @@ function App() {
       setBusy(false);
     }
   }
+  async function removed() {
+    const gone = await invoke<boolean>("removed").catch(() => false);
+    if (gone !== true) return;
+    revision.current++;
+    await threads.wipe();
+    setItems([]);
+    setBots([]);
+    setRoutines([]);
+    setPanel(null);
+    setDrawer(false);
+    setChat(null);
+    setUnlinked(true);
+    setError("This device was removed from the account.");
+  }
   async function refresh() {
     const current = ++revision.current;
     setListState("loading");
@@ -300,8 +314,10 @@ function App() {
       }
       setItems(chats);
       setListState("ready");
+      void threads.listed(chats);
     } catch {
       if (current === revision.current) setListState("offline");
+      await removed();
       return;
     }
     void threads.questions();

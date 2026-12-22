@@ -18,18 +18,20 @@ if (existsSync(sources)) {
 }
 
 // The web view records dictation only when the app itself holds both of these.
+// Android would also copy the saved chats into the user's cloud backup.
 const manifest = "src-tauri/gen/android/app/src/main/AndroidManifest.xml";
 if (existsSync(manifest)) {
   const source = readFileSync(manifest, "utf8");
   const missing = ["RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS"]
     .map((name) => `<uses-permission android:name="android.permission.${name}" />`)
     .filter((line) => !source.includes(line));
-  if (missing.length) {
-    writeFileSync(
-      manifest,
-      source.replace("<application", missing.join("\n    ") + "\n    <application"),
-    );
-  }
+  let updated = missing.length
+    ? source.replace("<application", missing.join("\n    ") + "\n    <application")
+    : source;
+  updated = updated.includes("android:allowBackup=")
+    ? updated.replace(/android:allowBackup="[^"]*"/, 'android:allowBackup="false"')
+    : updated.replace("<application", '<application android:allowBackup="false"');
+  if (updated !== source) writeFileSync(manifest, updated);
 }
 
 // Tauri's generated projects keep their own copies of the launcher artwork.

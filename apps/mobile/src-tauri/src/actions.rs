@@ -26,7 +26,7 @@ macro_rules! actions {
 }
 
 reads! {
-    search_sessions:SearchChats,
+    search_sessions:SearchChats, existing_sessions:ExistingSessions,
     alerts_list:ListAlerts,
     provider_auth:GetProviderAuth, routed_models:ListRoutedModels, secret_allows:ListSecretAllows, active_runs:ListActiveRuns, providers:GetProviderRouting,endpoints:ListModelEndpoints,secrets_list:ListSecrets,devices:ListDevices, profile:GetUserProfile, dashboards:ListDashboards,
     graph:ListMemoryGraph, grants:ListGrants, credits:GetCredits, usage:GetUsageDetails,

@@ -10,7 +10,10 @@ use std::time::Duration;
 use std::{
     fs,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tauri::ipc::Channel;
 use tauri::{Manager, State};
@@ -22,6 +25,7 @@ use thingy_proto::{
     Session, Skill, SuggestPrompts, SyncSession, TurnRevision, UpdateBot, UpdateCron, UpdateMemory,
     UpdateSkill, UpdateWebhook, WebhooksState,
     client::{Client, refusal},
+    http::Refusal,
     link::{SignIn, pairing_uri, read_sign_in},
 };
 use thingy_proto::{AppEvent, PendingApproval, follow::Follow};
@@ -47,6 +51,8 @@ fn retryable(error: &anyhow::Error) -> bool {
 struct Phone {
     key: SecretKey,
     client: Mutex<Option<Arc<Client>>>,
+    /// The server refused this device's key: it was removed from the account.
+    removed: AtomicBool,
 }
 
 impl Phone {
@@ -84,6 +90,21 @@ impl Phone {
     }
 
     async fn read<R: Call + Sync>(&self, request: &R) -> anyhow::Result<R::Reply> {
+        self.note(self.read_once(request).await)
+    }
+
+    /// Remembers that a reply said this device was removed, for `removed`.
+    fn note<T>(&self, reply: anyhow::Result<T>) -> anyhow::Result<T> {
+        if let Err(error) = &reply
+            && refusal(error) == Some(Refusal::Revoked)
+        {
+            self.removed.store(true, Ordering::SeqCst);
+        }
+
+        reply
+    }
+
+    async fn read_once<R: Call + Sync>(&self, request: &R) -> anyhow::Result<R::Reply> {
         let client = self.current()?;
         match timeout(READ_TIMEOUT, client.call(request)).await {
             Ok(Ok(reply)) => return Ok(reply),
@@ -123,6 +144,7 @@ impl Phone {
         let mut phone = Self {
             key,
             client: Mutex::new(None),
+            removed: AtomicBool::new(false),
         };
         let address = dir.join("assistant");
         if address.try_exists()? {
@@ -180,6 +202,7 @@ async fn connect(
         .client
         .lock()
         .map_err(|_| anyhow::anyhow!("Connection unavailable"))? = Some(phone.connect(id)?);
+    phone.removed.store(false, Ordering::SeqCst);
     Ok(())
 }
 
@@ -190,6 +213,11 @@ fn is_linked(phone: State<'_, Phone>) -> tauri::Result<bool> {
         .lock()
         .map_err(|_| anyhow::anyhow!("Connection unavailable"))?;
     Ok(client.is_some())
+}
+
+#[tauri::command]
+fn removed(phone: State<'_, Phone>) -> bool {
+    phone.removed.load(Ordering::SeqCst)
 }
 
 #[tauri::command]
@@ -763,6 +791,7 @@ pub fn run() {
             actions::stop,
             actions::timezone,
             actions::search_sessions,
+            actions::existing_sessions,
             actions::delete_turns_from,
             actions::steer_run,
             actions::steer_run_with,
@@ -824,6 +853,7 @@ pub fn run() {
             invite,
             new_id,
             is_linked,
+            removed,
             connect,
             chats,
             history_scope,

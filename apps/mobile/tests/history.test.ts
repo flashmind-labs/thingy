@@ -27,6 +27,7 @@ for (const browser of [chromium, webkit]) {
             invoke: async (
               cmd: string,
               args: {
+                request: { ids: string[] };
                 id: string;
                 before: number | null;
                 known: { id: number }[];
@@ -41,6 +42,17 @@ for (const browser of [chromium, webkit]) {
                 case "history_scope":
                   return mode === "other" ? "other" : "test";
                 case "chats":
+                  if (mode === "removed") throw Error("Refused");
+                  if (mode === "deleted" || mode === "waiting")
+                    return [
+                      {
+                        id: "b",
+                        title: "Other chat",
+                        updated_at: 123,
+                        pinned: false,
+                        bot_id: null,
+                      },
+                    ];
                   if (mode === "many")
                     return Array.from({ length: 9 }, (_, i) => ({
                       id: "row" + i,
@@ -64,8 +76,34 @@ for (const browser of [chromium, webkit]) {
                   return { personal: false, suggestions: [] };
                 case "models":
                   return { models: [] };
+                case "existing_sessions":
+                  return mode === "deleted" ? [] : args.request.ids;
+                case "removed":
+                  return mode === "removed";
                 case "history": {
                   if (mode === "offline") throw Error("Offline");
+                  if (mode === "waiting")
+                    return {
+                      more: false,
+                      turns: [
+                        {
+                          revision: { id: 1, update_id: 1, count: 1 },
+                          history: {
+                            messages: [[true, "Send the report", 3, []]],
+                            scheduled: [],
+                            pending: {
+                              query_id: "ask",
+                              approval: {
+                                app: "Example",
+                                action: "Send",
+                                fields: [],
+                                arguments: "",
+                              },
+                            },
+                          },
+                        },
+                      ],
+                    };
                   if (mode === "many")
                     return {
                       messages: [[true, args.id, 1, []]],
@@ -119,6 +157,17 @@ for (const browser of [chromium, webkit]) {
       await open();
       await page.getByText("Load older messages").click();
       await page.getByText("Question 1", { exact: true }).waitFor();
+      // A live refresh of more than 50 turns runs and keeps the older one.
+      await page.evaluate(() => {
+        localStorage.removeItem("known");
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await page.waitForFunction(() => localStorage.getItem("known") === "50");
+      await page.waitForTimeout(200);
+      assert.equal(
+        await page.getByText("Question 1", { exact: true }).count(),
+        1,
+      );
       await page.evaluate(() => localStorage.setItem("mode", "offline"));
       await page.reload();
       await open();
@@ -131,6 +180,11 @@ for (const browser of [chromium, webkit]) {
       await page.reload();
       await open();
       await page.getByText("Edited 49").waitFor();
+      // Turns older than the server's newest page stay.
+      assert.equal(
+        await page.getByText("Question 30", { exact: true }).count(),
+        1,
+      );
       assert.equal(
         await page.evaluate(() => localStorage.getItem("known")),
         "33",
@@ -154,13 +208,46 @@ for (const browser of [chromium, webkit]) {
         await page.evaluate(() => localStorage.setItem("mode", "offline"));
         await page.reload();
         await page.getByRole("button", { name: "Chats", exact: true }).click();
+        // The whole list shows, and more than eight chats open offline.
         await page.locator(".chat-row").getByText("Row 8").waitFor();
-        assert.equal(await page.locator(".chat-row").count(), 8);
-        assert.equal(
-          await page.locator(".chat-row").getByText("Row 0").count(),
-          0,
-        );
+        assert.equal(await page.locator(".chat-row").count(), 9);
+        await page.locator(".chat-row").getByText("Row 0").click();
+        await page.getByText("row0", { exact: true }).waitFor();
       }
+      // A waiting approval does not keep its chat out of the cache.
+      const kept = () =>
+        page.evaluate(
+          () =>
+            new Promise<string[]>((done) => {
+              const request = indexedDB.open("chat-history-v1");
+              request.onsuccess = () => {
+                const all = request.result
+                  .transaction("snapshots")
+                  .objectStore("snapshots")
+                  .getAllKeys();
+                all.onsuccess = () => done(all.result.map(String));
+              };
+            }),
+        );
+      await page.evaluate(() => localStorage.setItem("mode", "waiting"));
+      await page.reload();
+      await page.getByRole("button", { name: "Chats", exact: true }).click();
+      await page.locator(".chat-row").getByText("Other chat").click();
+      await page.getByText("Send the report", { exact: true }).waitFor();
+      await page.waitForTimeout(200);
+      assert.ok((await kept()).includes("chat/b"));
+      // A snapshot of a chat the server no longer has goes.
+      await page.evaluate(() => localStorage.setItem("mode", "deleted"));
+      await page.reload();
+      await page.getByRole("button", { name: "Chats", exact: true }).click();
+      await page.locator(".chat-row").getByText("Other chat").waitFor();
+      await page.waitForTimeout(200);
+      assert.ok(!(await kept()).includes("chat/a"));
+      // A removed device keeps no chats.
+      await page.evaluate(() => localStorage.setItem("mode", "removed"));
+      await page.reload();
+      await page.getByText("This device was removed").waitFor();
+      assert.deepEqual(await kept(), []);
       await page.evaluate(() => localStorage.setItem("mode", "other"));
       await page.reload();
       await page.getByRole("button", { name: "Chats", exact: true }).click();
