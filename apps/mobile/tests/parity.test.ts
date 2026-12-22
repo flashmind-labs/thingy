@@ -506,15 +506,25 @@ for (const browser of [chromium, webkit])
       });
       await page.goto("https://mobile.test");
       const connect = page.getByText("Continue with ChatGPT");
+      async function checkWidths() {
+        for (const width of [320, 411, 850]) {
+          await page.setViewportSize({ width, height: 780 });
+          assert.ok(
+            await page.evaluate(() => document.body.scrollWidth <= innerWidth),
+            "Content should fit at " + width + "px",
+          );
+        }
+      }
+
       await connect.waitFor();
-      assert.equal(
-        await page.evaluate(() => document.body.scrollWidth <= innerWidth),
-        true,
-      );
+      await checkWidths();
       await connect.click();
       await page.locator("#welcome").waitFor();
       await page.setViewportSize({ width: 850, height: 800 });
       await page.getByText("Profile", { exact: true }).click();
+      await page.locator(".pf-page").waitFor();
+      await checkWidths();
+      await page.setViewportSize({ width: 320, height: 740 });
       await page
         .getByTitle("Start a chat to update or collapse profile memories")
         .click();
