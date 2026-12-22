@@ -29,6 +29,9 @@ html, body.cbody { background: var(--ink) }
 .cc-main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; container-type: inline-size }
 .cc-top { min-height: 38px; flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--border) }
 .cc-top h2 { white-space: nowrap; margin: 0; font-family: var(--display); font-weight: 800; font-size: 20px; letter-spacing: -0.03em; line-height: 1 }
+.cc-top h2 { min-width: 0; display: flex; align-items: center; gap: 8px }
+.cc-top .chat-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; cursor: text; line-height: 1.4 }
+.cc-top .chat-title-input { width: min(480px, 40vw); margin: -3px 0; padding: 2px 6px; font: inherit; letter-spacing: inherit; color: var(--fg); background: transparent; border: 1px solid var(--border); border-radius: 6px }
 .cc-top small { font-size: 12px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .cc-view { user-select: text; cursor: auto; flex: 1; min-height: 0; overflow: auto; padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 14px; scrollbar-width: thin }
 .cc-sec { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 7px }

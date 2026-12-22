@@ -59,6 +59,7 @@ export function paneTitle(): ViewHead {
       title: c?.title ?? (bot ? `New ${bot.name} chat` : "New chat"),
       sub,
       tools: tools.length ? tools : null,
+      chat: c?.id ?? null,
     };
   }
 
@@ -101,11 +102,12 @@ export function paneTitle(): ViewHead {
       title: board?.title ?? "Dashboard",
       sub,
       tools: tools && tools.length ? tools : null,
+      chat: null,
     };
   }
 
   const [title, sub] = (on.view ? PANE_TITLES[on.view] : null) ?? ["Thingy", ""];
-  return { title, sub, tools: null };
+  return { title, sub, tools: null, chat: null };
 }
 
 function pinButton(c: ChatItem) {

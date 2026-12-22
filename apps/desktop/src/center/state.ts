@@ -5,8 +5,9 @@ import type { pane, PaneTarget } from "../bar/pane.ts";
 /// A page of the window, as `go` opens it: what the pane shows.
 export interface Location { target: PaneTarget }
 
-/// A page's header: its title and line, and buttons beside them.
-export interface ViewHead { title: string; sub: string; tools: ReactNode }
+/// A page's header: its title and line, and buttons beside them. `chat` is the
+/// chat the title renames, null when the title is fixed.
+export interface ViewHead { title: string; sub: string; tools: ReactNode; chat: string | null }
 
 /// A chat in the sidebar.
 export type ChatItem = Awaited<ReturnType<typeof pane.chatRows>>[number];

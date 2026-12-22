@@ -1,7 +1,7 @@
 import { createElement, Fragment } from "react";
 import { flushSync } from "react-dom";
 // Going to a page of the window, Back and Forward, and the header it draws.
-import { recordTiming } from "../ui/tauri.ts";
+import { invoke, recordTiming } from "../ui/tauri.ts";
 import { shownChanged } from "../ui/active.ts";
 import { perfOpened, perfView, perfViewOf } from "../ui/perf.ts";
 import { type PaneTarget, pane } from "../bar/pane.ts";
@@ -10,7 +10,8 @@ import { assistantHome, pageHidden } from "../settings/subscription.ts";
 import { openSettings } from "../settings/sheet.ts";
 import { type Location, state } from "./state.ts";
 import { paneTitle } from "./pane.ts";
-import { drawSide } from "./sidebar.ts";
+import { ChatTitle } from "./chat-title.tsx";
+import { drawSide, reloadChats } from "./sidebar.ts";
 import { PageTiming, pageName } from "./page-timing.ts";
 import { windowHistory } from "./window-router.ts";
 import { placeWindowParts } from "./window-root.ts";
@@ -85,11 +86,18 @@ function fadeIn(box: HTMLElement) {
   box.animate([{ opacity: .5 }, { opacity: 1 }], { duration: 100, easing: "cubic-bezier(.2, .8, .2, 1)" });
 }
 
+function renameChat(id: string) {
+  return async (title: string) => {
+    await invoke("rename_session", { id, title });
+    await reloadChats();
+  };
+}
+
 export function drawTop() {
-  const head = currentPage ? paneTitle() : { title: "Thingy", sub: "", tools: null };
+  const head = currentPage ? paneTitle() : { title: "Thingy", sub: "", tools: null, chat: null };
   const page = JSON.stringify([currentPage, S.view, S.session]);
   placeWindowParts({
-    title: head.title || "Thingy",
+    title: head.chat === null ? head.title || "Thingy" : createElement(ChatTitle, { key: head.chat, title: head.title, save: renameChat(head.chat) }),
     date: head.sub,
     tools: head.tools ? createElement(Fragment, { key: page }, head.tools) : null,
   });
