@@ -7,6 +7,11 @@
 //! mover embeds every memory with the target in batches, then flips `model`
 //! in one update, and recall reads the old model until then. A memory written
 //! meanwhile gets the old model's vector and is picked up by the move.
+//!
+//! When no embedding provider is configured yet (for example ChatGPT-only mode),
+//! `Spaces` keeps a non-embedding base store so Postgres tables exist and
+//! metadata/keyword operations continue working until OpenRouter or an OpenAI
+//! API key is connected.
 
 use super::{super::Store, USER, history::HISTORY_OF};
 use crate::{
@@ -18,23 +23,58 @@ use crate::{
     protocol::{EmbeddingModelChoice, EmbeddingMove, EmbeddingSettings},
 };
 use anyhow::{Context, Result, bail};
-use flashmind::memory::MemoryStore;
+use async_trait::async_trait;
+use flashmind::memory::{EmbeddingProvider, FlashmemError, MemoryStore};
 use sqlx::{PgPool, Row};
+use std::sync::{Arc, PoisonError, RwLock};
 
 /// Longest move error kept, in characters.
 const MAX_ERROR_CHARS: usize = 300;
 
-/// One `MemoryStore` per model the server can embed with.
-#[derive(Clone)]
-pub(crate) struct Spaces {
-    pub(crate) embedders: Embedders,
+/// Placeholder embedder used solely to initialize the Postgres memory schema
+/// and perform non-vector reads/deletes when no embedding API key is configured.
+struct DisabledEmbedding;
+
+#[async_trait]
+impl EmbeddingProvider for DisabledEmbedding {
+    async fn embed(&self, _text: &str) -> flashmind::memory::Result<Vec<f32>> {
+        Err(FlashmemError::Config(
+            "embeddings are not configured on this server".into(),
+        ))
+    }
+
+    fn dimensions(&self) -> usize {
+        1
+    }
+
+    fn name(&self) -> &str {
+        "disabled"
+    }
+
+    fn model(&self) -> &str {
+        ""
+    }
+}
+
+struct SpacesInner {
+    embedders: Embedders,
     stores: Vec<MemoryStore>,
 }
 
+/// One `MemoryStore` per model the server can embed with, hot-swappable when
+/// OpenRouter is connected or disconnected.
+#[derive(Clone)]
+pub(crate) struct Spaces {
+    /// Always available for non-vector operations (`get`, `records`, `delete`, etc.).
+    base: MemoryStore,
+    inner: Arc<RwLock<SpacesInner>>,
+}
+
 /// A model and the store of its vectors.
-pub(crate) struct Space<'a> {
+#[derive(Clone)]
+pub(crate) struct Space {
     pub(crate) model: &'static EmbeddingModel,
-    pub(crate) store: &'a MemoryStore,
+    pub(crate) store: MemoryStore,
 }
 
 /// What one step of a move did.
@@ -49,7 +89,7 @@ pub(crate) enum Moved {
 }
 
 /// What a user's `memory_spaces` row says.
-struct SpaceRow {
+pub(super) struct SpaceRow {
     model: String,
     target: Option<String>,
     refreshed: Option<String>,
@@ -57,45 +97,119 @@ struct SpaceRow {
 }
 
 impl Spaces {
-    /// A store per model in `embedders`, on `pool`.
+    /// A store per model in `embedders`, on `pool`. Works even when `embedders`
+    /// is empty (no vector embedding key configured yet).
     pub(crate) async fn connect(pool: &PgPool, embedders: Embedders) -> Result<Self> {
-        let mut stores = Vec::with_capacity(embedders.models.len());
-
-        for embedder in &embedders.models {
-            stores.push(
-                MemoryStore::connect_postgres(pool.clone(), embedder.provider.clone()).await?,
-            );
-        }
-
-        Ok(Self { embedders, stores })
-    }
-
-    /// The store of model `id`.
-    fn space(&self, id: &str) -> Result<Space<'_>> {
-        let at = self
-            .embedders
-            .models
-            .iter()
-            .position(|e| e.model.id == id)
-            .with_context(|| format!("no key in the config embeds with {id}"))?;
-        Ok(Space {
-            model: self.embedders.models[at].model,
-            store: &self.stores[at],
+        let base = MemoryStore::connect_postgres(pool.clone(), Arc::new(DisabledEmbedding)).await?;
+        let stores = connect_stores(pool, &embedders).await?;
+        Ok(Self {
+            base,
+            inner: Arc::new(RwLock::new(SpacesInner { embedders, stores })),
         })
     }
 
-    /// The default model's store, for what reads or writes no vector.
-    pub(crate) fn any(&self) -> &MemoryStore {
-        self.space(self.embedders.default.id)
-            .map(|space| space.store)
-            .unwrap_or(&self.stores[0])
+    /// Replaces the active embedding models live (for example after OpenRouter OAuth).
+    pub(crate) async fn replace(&self, pool: &PgPool, embedders: Embedders) -> Result<()> {
+        let pool = pool.clone();
+        let next_embedders = embedders.clone();
+        let handle = tokio::runtime::Handle::current();
+        let stores = tokio::task::spawn_blocking(move || {
+            handle.block_on(connect_stores(&pool, &next_embedders))
+        })
+        .await
+        .context("connecting embedding stores task failed")??;
+        let mut inner = self.inner.write().unwrap_or_else(PoisonError::into_inner);
+        inner.embedders = embedders;
+        inner.stores = stores;
+        Ok(())
+    }
+
+    pub(crate) fn has_embedders(&self) -> bool {
+        !self
+            .inner
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .embedders
+            .is_empty()
+    }
+
+    pub(crate) fn default_model(&self) -> &'static EmbeddingModel {
+        self.inner
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .embedders
+            .default
+    }
+
+    /// The store of model `id`, if an embedder for `id` is active.
+    fn try_space(&self, id: &str) -> Option<Space> {
+        let inner = self.inner.read().unwrap_or_else(PoisonError::into_inner);
+        let at = inner
+            .embedders
+            .models
+            .iter()
+            .position(|e| e.model.id == id)?;
+        Some(Space {
+            model: inner.embedders.models[at].model,
+            store: inner.stores[at].clone(),
+        })
+    }
+
+    /// The store of model `id`.
+    fn space(&self, id: &str) -> Result<Space> {
+        self.try_space(id)
+            .with_context(|| format!("no key in the config embeds with {id}"))
+    }
+
+    /// A store for operations that read or write no vector.
+    pub(crate) fn any(&self) -> MemoryStore {
+        let inner = self.inner.read().unwrap_or_else(PoisonError::into_inner);
+        if let Some(at) = inner
+            .embedders
+            .models
+            .iter()
+            .position(|e| e.model.id == inner.embedders.default.id)
+        {
+            return inner.stores[at].clone();
+        }
+        inner
+            .stores
+            .first()
+            .cloned()
+            .unwrap_or_else(|| self.base.clone())
     }
 
     /// The model `picked`, else the server's default.
     fn wanted(&self, picked: Option<&str>) -> &'static EmbeddingModel {
+        let inner = self.inner.read().unwrap_or_else(PoisonError::into_inner);
         picked
-            .and_then(|id| self.embedders.get(id))
-            .map_or(self.embedders.default, |e| e.model)
+            .and_then(|id| inner.embedders.get(id))
+            .map_or(inner.embedders.default, |e| e.model)
+    }
+
+    fn model_choices(&self) -> (Vec<EmbeddingModelChoice>, String) {
+        let inner = self.inner.read().unwrap_or_else(PoisonError::into_inner);
+        let choices = inner
+            .embedders
+            .models
+            .iter()
+            .map(|e| EmbeddingModelChoice {
+                id: e.model.id.to_owned(),
+                label: e.model.label.to_owned(),
+                dimensions: e.model.dimensions,
+                usd_per_million: e.model.usd_per_million,
+            })
+            .collect();
+        (choices, inner.embedders.default.id.to_owned())
+    }
+
+    fn has_model(&self, id: &str) -> bool {
+        self.inner
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .embedders
+            .get(id)
+            .is_some()
     }
 
     /// Moves the vectors of a table made before `memory_vectors` into it, as
@@ -112,7 +226,16 @@ impl Spaces {
             return Ok(());
         }
 
-        let model = self.embedders.legacy.id;
+        let model = self
+            .inner
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .embedders
+            .legacy
+            .id;
+        let Some(space) = self.try_space(model) else {
+            return Ok(());
+        };
         let users = sqlx::query(
             "INSERT INTO memory_spaces (user_id, model)
              SELECT DISTINCT value, $1 FROM memory_meta WHERE key = $2
@@ -123,13 +246,47 @@ impl Spaces {
         .execute(pool)
         .await?
         .rows_affected();
-        let moved = self.space(model)?.store.adopt_legacy_vectors().await?;
+        let moved = space.store.adopt_legacy_vectors().await?;
         log::info!("memories of {users} users are in {model}: moved {moved} vectors");
         Ok(())
     }
 }
 
+async fn connect_stores(pool: &PgPool, embedders: &Embedders) -> Result<Vec<MemoryStore>> {
+    let mut stores = Vec::with_capacity(embedders.models.len());
+
+    for embedder in &embedders.models {
+        stores.push(MemoryStore::connect_postgres(pool.clone(), embedder.provider.clone()).await?);
+    }
+
+    Ok(stores)
+}
+
 impl Store {
+    /// Hot-swaps the active embedding providers (for example when OpenRouter
+    /// OAuth connects or disconnects).
+    pub async fn set_embedders(&self, embedders: Embedders) -> Result<()> {
+        let enabled = !embedders.is_empty();
+        self.memories.replace(&self.pool, embedders).await?;
+
+        if enabled {
+            self.memories.adopt_legacy(&self.pool).await?;
+            self.notify_moves();
+        }
+
+        Ok(())
+    }
+
+    /// Whether at least one embedding model is currently active.
+    pub fn has_embedders(&self) -> bool {
+        self.memories.has_embedders()
+    }
+
+    /// The default embedding model metadata (even when no embedder key is active).
+    pub(crate) fn default_embedding_model(&self) -> &'static EmbeddingModel {
+        self.memories.default_model()
+    }
+
     /// Runs `work` with its embedding calls routed and counted for `user`.
     pub(crate) async fn embedding_for<T>(
         &self,
@@ -139,10 +296,19 @@ impl Store {
         routed_embedding::embedding_for(user.as_ref(), self, work).await
     }
 
-    /// The model the user's memories are in now, which recall reads.
-    pub(crate) async fn memory_space(&self, user: &UserKey) -> Result<Space<'_>> {
+    /// The model the user's memories are in now, which recall reads. Returns
+    /// `Ok(None)` when no embedding provider is configured on the server yet.
+    pub(crate) async fn memory_space(&self, user: &UserKey) -> Result<Option<Space>> {
+        if !self.memories.has_embedders() {
+            return Ok(None);
+        }
+
         let row = self.space_row(user).await?;
-        self.memories.space(&row.model)
+
+        match self.memories.try_space(&row.model) {
+            Some(space) => Ok(Some(space)),
+            None => self.memories.space(&row.model).map(Some),
+        }
     }
 
     /// The model `user`'s memories should be in: their pick, else the default.
@@ -157,7 +323,7 @@ impl Store {
     }
 
     /// The user's row, made in the model they want when they have none yet.
-    async fn space_row(&self, user: &UserKey) -> Result<SpaceRow> {
+    pub(super) async fn space_row(&self, user: &UserKey) -> Result<SpaceRow> {
         if let Some(row) = self.read_space_row(user.as_ref()).await? {
             return Ok(row);
         }
@@ -203,25 +369,19 @@ impl Store {
                 .fetch_optional(&self.pool)
                 .await?
                 .flatten();
-        let moving = match &row.target {
-            Some(target) => Some(self.move_progress(user, &row, target).await?),
-            None => None,
+        let (models, default) = self.memories.model_choices();
+        let moving = if self.memories.has_embedders() {
+            match &row.target {
+                Some(target) => Some(self.move_progress(user, &row, target).await?),
+                None => None,
+            }
+        } else {
+            None
         };
 
         Ok(EmbeddingSettings {
-            models: self
-                .memories
-                .embedders
-                .models
-                .iter()
-                .map(|e| EmbeddingModelChoice {
-                    id: e.model.id.to_owned(),
-                    label: e.model.label.to_owned(),
-                    dimensions: e.model.dimensions,
-                    usd_per_million: e.model.usd_per_million,
-                })
-                .collect(),
-            default: self.memories.embedders.default.id.to_owned(),
+            models,
+            default,
             picked,
             current: row.model,
             moving,
@@ -276,8 +436,12 @@ impl Store {
         user: &UserKey,
         picked: Option<&str>,
     ) -> Result<()> {
+        if !self.memories.has_embedders() {
+            bail!("connect OpenRouter or configure an OpenAI API key to enable embeddings");
+        }
+
         if let Some(id) = picked
-            && self.memories.embedders.get(id).is_none()
+            && !self.memories.has_model(id)
         {
             bail!("{id} is not a model this server embeds with");
         }
@@ -312,6 +476,10 @@ impl Store {
     /// Re-embeds the user's memories: moves them to the model they want, or
     /// when they are in it already, embeds them again in place.
     pub(crate) async fn reembed_memories(&self, user: &UserKey) -> Result<()> {
+        if !self.memories.has_embedders() {
+            bail!("connect OpenRouter or configure an OpenAI API key to enable embeddings");
+        }
+
         self.reconcile_space(user).await?;
         sqlx::query(
             "UPDATE memory_spaces
@@ -329,6 +497,10 @@ impl Store {
 
     /// Starts, redirects or calls off the user's move so they end up in the model they want.
     pub(crate) async fn reconcile_space(&self, user: &UserKey) -> Result<()> {
+        if !self.memories.has_embedders() {
+            return Ok(());
+        }
+
         let wanted = self.wanted_model(user).await?;
         let row = self.space_row(user).await?;
         let refreshing = row.target.as_deref() == Some(row.model.as_str());
@@ -352,9 +524,11 @@ impl Store {
         .await?;
 
         // What a called off move embedded is of no use now.
-        if row.target.is_some() && !refreshing {
-            self.memories
-                .space(&row.model)?
+        if row.target.is_some()
+            && !refreshing
+            && let Some(space) = self.memories.try_space(&row.model)
+        {
+            space
                 .store
                 .drop_other_vectors(&[(USER, user.as_ref())])
                 .await?;
@@ -366,6 +540,10 @@ impl Store {
 
     /// The ids of users whose memories are moving, failed moves left out.
     pub(crate) async fn pending_moves(&self) -> Result<Vec<String>> {
+        if !self.memories.has_embedders() {
+            return Ok(Vec::new());
+        }
+
         Ok(sqlx::query_scalar(
             "SELECT user_id FROM memory_spaces WHERE target IS NOT NULL AND error IS NULL",
         )
@@ -375,6 +553,10 @@ impl Store {
 
     /// Embeds up to `batch` of the user's memories for their move, or ends it.
     pub(crate) async fn move_step(&self, user: &UserKey, batch: usize) -> Result<Moved> {
+        if !self.memories.has_embedders() {
+            return Ok(Moved::Idle);
+        }
+
         self.embedding_for(user, async {
             let Some(row) = self.read_space_row(user.as_ref()).await? else {
                 return Ok(Moved::Idle);
@@ -500,7 +682,9 @@ impl Store {
     /// the model they are in, such as ones written while their move ended.
     pub(crate) async fn heal_vectors(&self, user: &UserKey, batch: usize) -> Result<usize> {
         self.embedding_for(user, async {
-            let space = self.memory_space(user).await?;
+            let Some(space) = self.memory_space(user).await? else {
+                return Ok(0);
+            };
             Ok(space
                 .store
                 .embed_missing(&[(USER, user.as_ref())], batch)

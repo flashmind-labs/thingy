@@ -4,7 +4,7 @@
 import { createStore } from "zustand";
 import { changeListeners, S, type LinkState } from "../bar/core.ts";
 import { invoke, listen } from "../ui/tauri.ts";
-import type { ListedModel, OwnerModelChoices, OwnerModels } from "../settings/models-state.ts";
+import type { ListedModel, OwnerModelChoices, OwnerModels, ProviderAuthStatus } from "../settings/models-state.ts";
 import { adoptModel, chooseModel, modelOverrideOf, parseModelPicks, type ModelPicks } from "./model-state.ts";
 import { normalizeThinking, type ThinkingLevel } from "./thinking-state.ts";
 
@@ -14,6 +14,7 @@ export interface ChatModelsState {
   owner: OwnerModels | null;
   choices: ListedModel[] | null;
   decisionChoices: ListedModel[] | null;
+  providerAuth: ProviderAuthStatus | null;
   picks: ModelPicks;
   session: string | null;
 }
@@ -22,6 +23,7 @@ export const chatModels = createStore<ChatModelsState>(() => ({
   owner: null,
   choices: null,
   decisionChoices: null,
+  providerAuth: null,
   picks: stored(),
   session: S.session,
 }));
@@ -31,23 +33,32 @@ changeListeners.push(now => chatModels.setState({ session: now.session }));
 let loading = false;
 let loaded = false;
 
-/// Loads `owner_models` and `owner_model_choices` once when linked, so the composer
-/// shows Settings' default model/thinking and lets the user switch models per turn.
+/// Loads `owner_models`, `owner_model_choices` and `provider_auth` once when linked, so
+/// the composer shows Settings' default model/thinking and first-run setup when needed.
 export function ensureChatModelsLoaded() {
   if (S.link !== "linked" || loaded || loading) return;
   loading = true;
   void Promise.all([
     invoke<OwnerModels | null>("owner_models").catch(() => null),
     invoke<OwnerModelChoices | null>("owner_model_choices").catch(() => null),
-  ]).then(([owner, listed]) => {
+    invoke<ProviderAuthStatus | null>("provider_auth").catch(() => null),
+  ]).then(([owner, listed, providerAuth]) => {
     loading = false;
-    loaded = owner !== null || listed !== null;
+    loaded = owner !== null || listed !== null || providerAuth !== null;
     chatModels.setState(prev => ({
       owner: owner ?? prev.owner,
       choices: listed ? listed.models : prev.choices,
       decisionChoices: listed?.decision_models ?? prev.decisionChoices,
+      providerAuth: providerAuth ?? prev.providerAuth,
     }));
   });
+}
+
+/// Forces a fresh read of `owner_models`, `owner_model_choices` and `provider_auth`.
+export function refreshChatModels() {
+  loaded = false;
+  loading = false;
+  ensureChatModelsLoaded();
 }
 
 /// Keeps the composer in sync whenever Settings > Models reads or saves changes.
@@ -59,6 +70,11 @@ export function syncOwnerModels(owner: OwnerModels | null) {
 /// Keeps the composer's choices in sync whenever Settings > Models loads choices.
 export function syncModelChoices(choices: ListedModel[] | null, decisionChoices: ListedModel[] | null) {
   chatModels.setState({ choices, decisionChoices });
+}
+
+/// Keeps provider auth state in sync between Settings > Models and the welcome screen.
+export function syncProviderAuth(providerAuth: ProviderAuthStatus | null) {
+  chatModels.setState({ providerAuth });
 }
 
 /// Default thinking level from Settings > Models > Chat.

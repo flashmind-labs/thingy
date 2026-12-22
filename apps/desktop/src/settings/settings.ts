@@ -7,7 +7,7 @@ import { ServerView } from "./server-view.tsx";
 import { ComputerView, GeneralView, PrivacyView, VoiceView } from "./general-view.tsx";
 import { AppearanceView } from "./local-view.tsx";
 import { ModelsView, type ModelNote, type ModelTesting } from "./models-view.tsx";
-import { settingOf, type JobThinking, type ListedModel, type ModelTest, type ModelUse, type OwnerModelChoices, type OwnerModels } from "./models-state.ts";
+import { settingOf, type JobThinking, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModelChoices, type OwnerModels, type ProviderAuthStatus } from "./models-state.ts";
 import type { LanguageCode, SpeakingLanguages } from "./speaking-state.ts";
 import type { CompactionSettings } from "./compaction-state.ts";
 import { MOVE_POLL_MS, pickerLocked, type EmbeddingSettings } from "./embedding-state.ts";
@@ -21,7 +21,7 @@ import type { PanePage } from "../bar/pane.ts";
 
 import { A, type App, appsIn, appsOut, type AppsView, loadApps, type McpServer, renderAppPermissions, renderApps, renderMcpServer, THIS_MAC } from "./apps.ts";
 import { toWindow } from "../chat/chat.ts";
-import { syncModelChoices, syncOwnerModels } from "../chat/model.ts";
+import { refreshChatModels, syncModelChoices, syncOwnerModels, syncProviderAuth } from "../chat/model.ts";
 import { bar, type LinkState, S, windowHooks } from "../bar/core.ts";
 import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
 import { hintModel } from "../bar/hints.ts";
@@ -132,6 +132,8 @@ export const SET: {
   modelChoices: ListedModel[] | null;
   /// OpenRouter's decision models the owner may pick, sorted; null until listed.
   decisionChoices: ListedModel[] | null;
+  /// Connected status of ChatGPT plan usage and OpenRouter; null until loaded or on older servers.
+  providerAuth: ProviderAuthStatus | null;
   /// The languages the user speaks to Thingy; null until the server answered, or when it has no such setting.
   speaking: SpeakingLanguages | null;
   /// When the user's chats compact on their own; null until the server answered, or when it has no such setting.
@@ -142,7 +144,7 @@ export const SET: {
   secrets: Secret[] | null;
   /// Inbound webhooks and the server's public URL; null until the server answered or on older servers.
   webhooks: WebhooksState | null;
-} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, decisionChoices: null, speaking: null, compaction: null, embedding: null, secrets: null, webhooks: null };
+} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, speaking: null, compaction: null, embedding: null, secrets: null, webhooks: null };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
@@ -208,6 +210,11 @@ function loadServerParts(alive: () => boolean) {
     SET.modelChoices = c && c.models;
     SET.decisionChoices = c && (c.decision_models ?? null);
     syncModelChoices(SET.modelChoices, SET.decisionChoices);
+  }, e => { console.warn(e); })
+    .then(() => { if (alive()) redrawSettings(); });
+  invoke<ProviderAuthStatus | null>("provider_auth").then(a => {
+    SET.providerAuth = a;
+    syncProviderAuth(a);
   }, e => { console.warn(e); })
     .then(() => { if (alive()) redrawSettings(); });
   speakingRead.run(invoke<SpeakingLanguages | null>("speaking_languages")).then(l => {
@@ -551,6 +558,9 @@ function localView(kind: LocalView): ReactNode {
       embedding: SET.embedding, embeddingBusy: embeddingSaving, embeddingError,
       pickEmbedding: (model: string | null) => void changeEmbedding("set_embedding_model", { model }),
       retryEmbedding: () => void changeEmbedding("retry_embedding_move", {}),
+      providerAuth: SET.providerAuth, providerAuthBusy, providerAuthError,
+      connectProvider: (provider: ModelProviderAuth) => void runProviderAuth("connect_provider_auth", provider),
+      disconnectProvider: (provider: ModelProviderAuth) => void runProviderAuth("disconnect_provider_auth", provider),
     }) : null;
     case "apps": return createElement(AppsOverview, { apps: A.apps, servers: A.servers, open: () => setAway("apps", renderApps) });
     case "secrets": return SET.secrets ? createElement(SecretsView, { secrets: SET.secrets, update: editSecrets }) : null;
@@ -713,6 +723,38 @@ async function testModel(use: ModelUse) {
   } catch (error) { test = { ok: false, first_token_ms: null, total_ms: 0, error: String(error) }; }
   modelTesting = { use, state: "done", test };
   redrawSettings();
+}
+
+let providerAuthBusy: ModelProviderAuth | null = null, providerAuthError: string | null = null;
+async function runProviderAuth(command: "connect_provider_auth" | "disconnect_provider_auth", provider: ModelProviderAuth) {
+  if (providerAuthBusy !== null) return;
+  providerAuthBusy = provider;
+  providerAuthError = null;
+  redrawSettings();
+  try {
+    const status = await invoke<ProviderAuthStatus>(command, { provider }, 310_000);
+    SET.providerAuth = status;
+    syncProviderAuth(status);
+    // Refresh models, choices and embeddings right after provider changes.
+    const [models, choices, embedding] = await Promise.all([
+      invoke<OwnerModels | null>("owner_models").catch(() => null),
+      invoke<OwnerModelChoices | null>("owner_model_choices").catch(() => null),
+      invoke<EmbeddingSettings | null>("embedding_settings").catch(() => null),
+    ]);
+    if (models) { SET.models = models; syncOwnerModels(models); }
+    if (choices) {
+      SET.modelChoices = choices.models;
+      SET.decisionChoices = choices.decision_models ?? null;
+      syncModelChoices(SET.modelChoices, SET.decisionChoices);
+    }
+    if (embedding) SET.embedding = embedding;
+    refreshChatModels();
+  } catch (error) {
+    providerAuthError = String(error);
+  } finally {
+    providerAuthBusy = null;
+    redrawSettings();
+  }
 }
 
 // The data attributes that name a Settings control when it has no id.

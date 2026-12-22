@@ -94,12 +94,18 @@ impl User {
             return Ok(Vec::new());
         }
 
-        let model = self.store.memory_space(&self.key).await?.model;
+        let model = self
+            .store
+            .memory_space(&self.key)
+            .await?
+            .map_or_else(|| self.store.default_embedding_model(), |space| space.model);
         let floor = model.score(Cut::Recall);
         let with_context = recall.with_context.trim();
         let today = self.today().await;
         let alone = async {
-            let query = self.store.recall_vector(&self.key, message).await?;
+            let Some(query) = self.store.recall_vector(&self.key, message).await? else {
+                return Ok::<_, anyhow::Error>((None, Vec::new()));
+            };
             let hits = self
                 .store
                 .ranked_memories(
@@ -109,7 +115,7 @@ impl User {
                     CANDIDATES,
                 )
                 .await?;
-            Ok::<_, anyhow::Error>((query, hits))
+            Ok::<_, anyhow::Error>((Some(query), hits))
         };
         let in_context = async {
             match with_context != message && !with_context.is_empty() {
@@ -236,33 +242,35 @@ impl User {
         let mut seeds: Vec<_> = fused.into_iter().take(2).collect();
         let mut seen: Vec<_> = ranked.iter().map(|hit| hit.row.id.clone()).collect();
 
-        for _ in 0..2 {
-            if seeds.is_empty() {
-                break;
-            }
+        if let Some(query) = &query {
+            for _ in 0..2 {
+                if seeds.is_empty() {
+                    break;
+                }
 
-            let neighbors = self
-                .store
-                .ranked_memories(
-                    &self.key,
-                    &query,
-                    Candidates::Related {
-                        seeds: &seeds,
-                        seen: &seen,
-                    },
-                    CANDIDATES,
-                )
-                .await?;
-            seeds.clear();
+                let neighbors = self
+                    .store
+                    .ranked_memories(
+                        &self.key,
+                        query,
+                        Candidates::Related {
+                            seeds: &seeds,
+                            seen: &seen,
+                        },
+                        CANDIDATES,
+                    )
+                    .await?;
+                seeds.clear();
 
-            for hit in neighbors
-                .into_iter()
-                .filter(|hit| recalled(&hit.row))
-                .take(2)
-            {
-                seeds.push(hit.row.id.clone());
-                seen.push(hit.row.id.clone());
-                ranked.push(hit);
+                for hit in neighbors
+                    .into_iter()
+                    .filter(|hit| recalled(&hit.row))
+                    .take(2)
+                {
+                    seeds.push(hit.row.id.clone());
+                    seen.push(hit.row.id.clone());
+                    ranked.push(hit);
+                }
             }
         }
 

@@ -124,6 +124,47 @@ pub(super) async fn set_job_thinking(
     cx.app.set_job_thinking(&cx.user, kind, thinking).await
 }
 
+/// Connected status of ChatGPT plan usage and OpenRouter on this server.
+pub(super) async fn get_provider_auth(cx: Cx, _: GetProviderAuth) -> Reply<ProviderAuthStatus> {
+    Ok(cx.app.provider_auth_status(&cx.user).await?)
+}
+
+/// Starts a ChatGPT or OpenRouter OAuth flow for the desktop app's loopback callback.
+pub(super) async fn start_provider_auth(
+    cx: Cx,
+    StartProviderAuth {
+        provider,
+        redirect_uri,
+    }: StartProviderAuth,
+) -> Reply<ProviderAuthStart> {
+    cx.app
+        .start_provider_auth(&cx.user, provider, &redirect_uri)
+        .await
+}
+
+/// Completes a ChatGPT or OpenRouter OAuth flow and activates the provider live.
+pub(super) async fn finish_provider_auth(
+    cx: Cx,
+    FinishProviderAuth {
+        provider,
+        code,
+        state,
+        client_id,
+    }: FinishProviderAuth,
+) -> Reply<ProviderAuthStatus> {
+    cx.app
+        .finish_provider_auth(&cx.user, provider, &code, &state, client_id.as_deref())
+        .await
+}
+
+/// Disconnects a ChatGPT or OpenRouter OAuth provider from this server.
+pub(super) async fn disconnect_provider_auth(
+    cx: Cx,
+    DisconnectProviderAuth { provider }: DisconnectProviderAuth,
+) -> Reply<ProviderAuthStatus> {
+    cx.app.disconnect_provider_auth(&cx.user, provider).await
+}
+
 /// The languages the caller speaks to Thingy.
 pub(super) async fn get_speaking_languages(
     cx: Cx,

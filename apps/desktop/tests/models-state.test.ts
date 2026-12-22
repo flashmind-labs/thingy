@@ -12,12 +12,14 @@ const models = (picked: string | null): OwnerModels => ({
   jobs: [],
 });
 
-test("a typed id is an OpenRouter vendor/model id, and decisions also allow ~aliases and jev-*", () => {
+test("a typed id is an OpenRouter vendor/model or ChatGPT openai:slug id, and decisions also allow ~aliases and jev-*", () => {
   assert.deepEqual(typedModel("  vendor/model "), { ok: true, id: "vendor/model" });
   assert.deepEqual(typedModel("openrouter:vendor/model"), { ok: true, id: "vendor/model" });
+  assert.deepEqual(typedModel("openai:gpt-6.2-sol"), { ok: true, id: "openai:gpt-6.2-sol" });
+  assert.equal(typedModel("openai:gpt-6.2-sol", true).ok, false);
   assert.deepEqual(typedModel("~typesafe/jev-latest", true), { ok: true, id: "~typesafe/jev-latest" });
   assert.deepEqual(typedModel("jev-1.16", true), { ok: true, id: "jev-1.16" });
-  for (const bad of ["", "model", "vendor/", "vendor/a b"]) assert.equal(typedModel(bad).ok, false, bad);
+  for (const bad of ["", "model", "vendor/", "vendor/a b", "openai:", "openai:a b"]) assert.equal(typedModel(bad).ok, false, bad);
 });
 
 const listed = (id: string, name: string, extra: Partial<ListedModel> = {}): ListedModel => ({
@@ -71,14 +73,18 @@ test("without a list from the server the suggested ids stand in", () => {
   assert.equal(pricePair(catalog[0]), "in $0.25 · out $1.00");
 });
 
-test("the unsearched list heads the recommended models and then all the others", () => {
+test("the unsearched list heads ChatGPT plan, recommended models, and then all the others", () => {
   const { options } = pickerOptions(models(null), "chat", catalog, "");
   assert.deepEqual(options.map((_, index) => groupHeading(options, index, "")), [null, "Recommended", "All models", null]);
   assert.equal(groupHeading(options, 1, "flash"), null);
+  const withChatGpt = [listed("openai:gpt-6.2-sol", "ChatGPT: GPT-6.2 Sol", { suggested: true }), ...catalog];
+  const mixed = pickerOptions(models(null), "chat", withChatGpt, "").options;
+  assert.deepEqual(mixed.map((_, index) => groupHeading(mixed, index, "")), [null, "ChatGPT plan", "Recommended", "All models", null]);
 });
 
 test("a model shows its maker's logo by vendor, none for an unknown one, and a test reads in a line", () => {
   assert.equal(makerLogo("openai/gpt-6"), "openai");
+  assert.equal(makerLogo("openai:gpt-6.2-sol"), "openai");
   assert.equal(makerLogo("~anthropic/claude"), "claude");
   assert.equal(makerLogo("x-ai/grok-5"), "xai");
   assert.equal(makerLogo("google/gemini-3-pro"), "gemini");

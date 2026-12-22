@@ -16,8 +16,10 @@ pub(crate) mod memory_context;
 mod notice;
 mod notify;
 mod owner_models;
+mod provider_auth;
 mod provider_routing;
 
+pub use provider_auth::ProviderAuthRuntime;
 pub use provider_routing::BackgroundModel;
 mod run;
 mod skills;
@@ -94,6 +96,8 @@ pub struct App {
     catalog: owner_models::Catalog,
     /// The server's OpenRouter balance, kept a few seconds for the app's header.
     credits: credits::OpenRouterCredits,
+    /// Live OAuth state for ChatGPT and OpenRouter providers, when enabled.
+    provider_auth: Option<Arc<ProviderAuthRuntime>>,
     /// What a new `User` is built from.
     shared: Shared,
     /// Every user signed in since the server started, by id.
@@ -188,13 +192,15 @@ pub struct ServerTools {
     pub http_listen: Option<SocketAddr>,
     /// The server's public endpoint ID, returned by `GET /server`.
     pub server_id: Option<EndpointId>,
+    /// Live OAuth provider runtime (ChatGPT + OpenRouter hot-swap).
+    pub provider_auth: Option<Arc<ProviderAuthRuntime>>,
 }
 
 /// The part of `ServerTools` a run registers itself.
 struct RunTools {
     search: Option<Arc<SearchTool>>,
     firecrawl_key: Option<SecretString>,
-    decision: Option<Arc<DecisionTool>>,
+    decision: Arc<RwLock<Option<Arc<DecisionTool>>>>,
     transitous: Option<Arc<Transitous>>,
 }
 
@@ -283,9 +289,11 @@ impl App {
             public_url,
             http_listen,
             server_id,
+            provider_auth,
         } = tools;
         let (notifications, _) = broadcast::channel(64);
         let provider: Arc<dyn LlmProvider> = Arc::new(RecentAttachments::new(provider));
+        let decision = Arc::new(RwLock::new(decision));
 
         let credential_key = Arc::new(credential_key.unwrap_or_else(CredentialKey::random));
         let shared = Shared {
@@ -317,6 +325,7 @@ impl App {
             picked: RwLock::default(),
             catalog: owner_models::Catalog::default(),
             credits: credits::OpenRouterCredits::new(openrouter_key),
+            provider_auth,
             tools: RunTools {
                 search,
                 firecrawl_key,
@@ -475,12 +484,12 @@ impl App {
         user
     }
 
-    /// The model a job of `kind` runs on: the owner's pick, else the config's: the
-    /// server's default for a chat and the `[voice] turn_model` for a voice turn, so
-    /// spoken replies come fast. A pick an older app stored or sent is ignored.
+    /// The model a job of `kind` runs on: the owner's pick, else the config's (or
+    /// the active ChatGPT default model when running in ChatGPT-only mode).
     pub(crate) fn model_for(&self, kind: TurnKind) -> Model {
         self.job_pick(kind)
-            .unwrap_or_else(|| self.config_model(kind))
+            .filter(|model| self.provider_supports(model))
+            .unwrap_or_else(|| self.model_without_pick(kind))
     }
 
     /// The owner's pick for `kind`; `None` runs it on the config's model.
@@ -498,12 +507,9 @@ impl App {
     pub(crate) fn llm_for(&self, kind: TurnKind) -> AgentLlmConfig {
         let mut llm = self.llm.clone();
         llm.reasoning = self.thinking_for(kind);
-
-        if let Some(model) = self.job_pick(kind) {
-            llm.provider_preferences = self.routing_for(&model);
-            llm.model = model;
-        }
-
+        let model = self.model_for(kind);
+        llm.provider_preferences = self.routing_for(&model);
+        llm.model = model;
         llm
     }
 
@@ -642,8 +648,12 @@ impl App {
     }
 
     /// Jev, when the server has an OpenRouter key.
-    pub fn decision(&self) -> Option<&DecisionTool> {
-        self.tools.decision.as_deref()
+    pub fn decision(&self) -> Option<Arc<DecisionTool>> {
+        self.tools
+            .decision
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Summarizes each session on the helpers model (the owner's pick or server default).

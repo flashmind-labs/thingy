@@ -6,7 +6,8 @@ use super::{
     user_keys::{insert_account, new_account},
 };
 use crate::{app::TurnKind, protocol::ReasoningLevel, store::SignIn};
-use anyhow::Result;
+use anyhow::{Context, Result};
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use iroh::EndpointId;
 use serde_json::Value;
 use uuid::Uuid;
@@ -17,6 +18,12 @@ const OWNER: &str = "owner";
 const PUBLIC_URL: &str = "public_url";
 /// The `server_settings` key that holds the owner's picked decision model id.
 const DECISION_MODEL: &str = "decision_model";
+/// The `server_settings` key for the stable ChatGPT OAuth `ext_agent_host_id` URN.
+const CHATGPT_HOST_ID: &str = "chatgpt_host_id";
+/// The `server_settings` key for the sealed ChatGPT OAuth credentials JSON.
+const CHATGPT_AUTH: &str = "chatgpt_auth";
+/// The `server_settings` key for the sealed OpenRouter OAuth API key.
+const OPENROUTER_KEY: &str = "openrouter_key";
 
 /// The `server_settings` key that holds the owner's model for jobs of `kind`.
 fn model_key(kind: TurnKind) -> &'static str {
@@ -151,6 +158,64 @@ impl Store {
     /// Picks `model` for decision calls, by account `by`; `None` restores the server default.
     pub(crate) async fn set_decision_model(&self, model: Option<&str>, by: &str) -> Result<()> {
         self.set_owner_setting(DECISION_MODEL, model, by).await
+    }
+
+    /// Stable `urn:uuid:<uuid>` host id for ChatGPT dynamic client registration,
+    /// created once and kept across restarts.
+    pub async fn ensure_chatgpt_host_id(&self) -> Result<String> {
+        if let Some(existing) = self.owner_setting(CHATGPT_HOST_ID).await? {
+            return Ok(existing);
+        }
+
+        let generated = format!("urn:uuid:{}", Uuid::new_v4());
+        sqlx::query(
+            "INSERT INTO server_settings (key, value, updated_by) VALUES ($1, $2, $3)
+             ON CONFLICT (key) DO NOTHING",
+        )
+        .bind(CHATGPT_HOST_ID)
+        .bind(Value::String(generated))
+        .bind("server")
+        .execute(&self.pool)
+        .await?;
+
+        self.owner_setting(CHATGPT_HOST_ID)
+            .await?
+            .context("chatgpt_host_id was just created")
+    }
+
+    /// The sealed ChatGPT OAuth credential bytes, if stored.
+    pub async fn chatgpt_auth_sealed(&self) -> Result<Option<Vec<u8>>> {
+        self.owner_bytes(CHATGPT_AUTH).await
+    }
+
+    /// Stores or clears the sealed ChatGPT OAuth credential bytes.
+    pub async fn set_chatgpt_auth_sealed(&self, sealed: Option<&[u8]>, by: &str) -> Result<()> {
+        self.set_owner_bytes(CHATGPT_AUTH, sealed, by).await
+    }
+
+    /// The sealed OpenRouter OAuth API key bytes, if stored.
+    pub async fn openrouter_key_sealed(&self) -> Result<Option<Vec<u8>>> {
+        self.owner_bytes(OPENROUTER_KEY).await
+    }
+
+    /// Stores or clears the sealed OpenRouter OAuth API key bytes.
+    pub async fn set_openrouter_key_sealed(&self, sealed: Option<&[u8]>, by: &str) -> Result<()> {
+        self.set_owner_bytes(OPENROUTER_KEY, sealed, by).await
+    }
+
+    async fn owner_bytes(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        let Some(encoded) = self.owner_setting(key).await? else {
+            return Ok(None);
+        };
+        let decoded = BASE64
+            .decode(encoded.as_bytes())
+            .with_context(|| format!("decoding sealed {key}"))?;
+        Ok(Some(decoded))
+    }
+
+    async fn set_owner_bytes(&self, key: &str, value: Option<&[u8]>, by: &str) -> Result<()> {
+        let encoded = value.map(|bytes| BASE64.encode(bytes));
+        self.set_owner_setting(key, encoded.as_deref(), by).await
     }
 
     /// The text the owner saved under `key`.

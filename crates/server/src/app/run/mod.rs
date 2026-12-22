@@ -157,7 +157,16 @@ fn failure_on(error: &str, picked: Option<&Model>) -> String {
 /// What the user is told about a failed model request, by its cause. The
 /// provider's own refusals come first: they say what the owner has to fix.
 pub(super) fn failure_message(error: &str) -> &'static str {
-    let openrouter = error.to_ascii_lowercase().contains("openrouter");
+    let lower = error.to_ascii_lowercase();
+    let openrouter = lower.contains("openrouter");
+
+    if lower.contains("subscription_sharing_usage_limit_exceeded") {
+        return "Your ChatGPT plan usage limit was reached. Manage usage at https://chatgpt.com/settings/usage.";
+    }
+
+    if lower.contains("chatgpt sign-in expired") {
+        return "ChatGPT sign-in expired. Reconnect ChatGPT in Settings, Models.";
+    }
 
     match provider_status(error) {
         Some(402) if openrouter => return "Out of model credits. Add credits at OpenRouter.",

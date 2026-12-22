@@ -88,6 +88,7 @@ impl App {
         };
         let mut routed: Vec<RoutedModel> = uses
             .into_iter()
+            .filter(|(_, _, model, _)| model.provider != flashmind::types::Provider::OpenAi)
             .map(|(purpose, label, model, tools)| RoutedModel {
                 purpose,
                 label,
@@ -98,31 +99,33 @@ impl App {
             .collect();
 
         let embeddings = user.embedding_settings().await?;
-        let label_of = |id: &str| {
-            embeddings
-                .models
-                .iter()
-                .find(|choice| choice.id == id)
-                .map_or_else(|| id.to_owned(), |choice| choice.label.clone())
-        };
-        routed.push(RoutedModel {
-            purpose: ModelPurpose::Embeddings,
-            label: "Memory search".to_owned(),
-            name: label_of(&embeddings.current),
-            model: embeddings.current.clone(),
-            tools: false,
-        });
-
-        if let Some(moving) = &embeddings.moving
-            && moving.to != embeddings.current
-        {
+        if !embeddings.models.is_empty() {
+            let label_of = |id: &str| {
+                embeddings
+                    .models
+                    .iter()
+                    .find(|choice| choice.id == id)
+                    .map_or_else(|| id.to_owned(), |choice| choice.label.clone())
+            };
             routed.push(RoutedModel {
                 purpose: ModelPurpose::Embeddings,
-                label: "Memory search (moving to)".to_owned(),
-                name: label_of(&moving.to),
-                model: moving.to.clone(),
+                label: "Memory search".to_owned(),
+                name: label_of(&embeddings.current),
+                model: embeddings.current.clone(),
                 tools: false,
             });
+
+            if let Some(moving) = &embeddings.moving
+                && moving.to != embeddings.current
+            {
+                routed.push(RoutedModel {
+                    purpose: ModelPurpose::Embeddings,
+                    label: "Memory search (moving to)".to_owned(),
+                    name: label_of(&moving.to),
+                    model: moving.to.clone(),
+                    tools: false,
+                });
+            }
         }
 
         Ok(routed)

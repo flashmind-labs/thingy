@@ -101,6 +101,8 @@ sample_values! {
     CreditScope => [CreditScope::Account, CreditScope::ApiKey, CreditScope::Budget, CreditScope::Unknown]
     LiveEngine => [LiveEngine::ElevenLabs, LiveEngine::OpenaiRealtime, LiveEngine::Unknown]
     ModelUse => [ModelUse::Chat, ModelUse::Voice, ModelUse::Unknown]
+    ModelProviderAuth => [ModelProviderAuth::ChatGpt, ModelProviderAuth::OpenRouter, ModelProviderAuth::Unknown]
+    OpenRouterAuthSource => [OpenRouterAuthSource::None, OpenRouterAuthSource::Oauth, OpenRouterAuthSource::Config, OpenRouterAuthSource::Unknown]
     ImprovementStatus => [ImprovementStatus::Queued, ImprovementStatus::Running, ImprovementStatus::Pausing,
         ImprovementStatus::Paused, ImprovementStatus::Completed, ImprovementStatus::Failed, ImprovementStatus::Unknown]
     ProfileSection => [

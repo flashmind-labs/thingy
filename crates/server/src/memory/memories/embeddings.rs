@@ -11,8 +11,9 @@ use crate::config::Config;
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use flashmind::memory::{EmbeddingProvider, OpenAIEmbedding};
-use flashmind::types::ProviderPreferences;
+use flashmind::types::{Model, ProviderPreferences};
 use secrecy::SecretString;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// The model a server uses unless its config names another.
@@ -203,19 +204,65 @@ pub struct Embedders {
     pub legacy: &'static EmbeddingModel,
 }
 
+/// Config inputs needed to rebuild [`Embedders`] live when OpenRouter OAuth
+/// connects or disconnects.
+#[derive(Clone, Default)]
+pub struct EmbedderConfig {
+    pub openai_key: Option<String>,
+    pub embedding_model: Option<String>,
+    pub routing: ProviderPreferences,
+    pub model_routing: HashMap<Model, ProviderPreferences>,
+}
+
+impl EmbedderConfig {
+    pub fn from_config(config: &Config) -> Self {
+        Self {
+            openai_key: config.openai_key.clone(),
+            embedding_model: config.embedding_model.clone(),
+            routing: config.routing.clone(),
+            model_routing: config.model_routing(),
+        }
+    }
+
+    fn routing_for(&self, id: &str) -> ProviderPreferences {
+        self.model_routing
+            .iter()
+            .find(|(model, _)| model.name() == id)
+            .map_or_else(|| self.routing.clone(), |(_, routing)| routing.clone())
+    }
+}
+
 impl Embedders {
+    /// No embedding providers configured yet (keyword/recency recall only until
+    /// OpenRouter or an OpenAI API key is connected).
+    pub fn empty() -> Self {
+        Self {
+            models: Vec::new(),
+            default: &GEMINI_EMBEDDING_2,
+            legacy: &TEXT_EMBEDDING_3_SMALL,
+        }
+    }
+
     /// Every model the config has a key for: OpenAI's through OpenAI when
     /// `openai_key` is set, every model through OpenRouter with `provider_key`.
-    /// The default is `embedding_model`, else Gemini, else text-embedding-3-small
-    /// with only an OpenAI key.
+    /// Returns an empty set when neither key is set so the server can run
+    /// with ChatGPT OAuth alone until OpenRouter is connected.
     pub fn from_config(config: &Config) -> Result<Self> {
+        Self::from_settings(
+            &EmbedderConfig::from_config(config),
+            config.provider_key.as_deref(),
+        )
+    }
+
+    /// Builds embedders from [`EmbedderConfig`] and an active `openrouter_key`.
+    pub fn from_settings(settings: &EmbedderConfig, openrouter_key: Option<&str>) -> Result<Self> {
         let mut models = Vec::new();
 
         for model in MODELS {
             let inner: Arc<dyn EmbeddingProvider> = match (
                 model.id.strip_prefix("openai/"),
-                &config.openai_key,
-                &config.provider_key,
+                &settings.openai_key,
+                openrouter_key,
             ) {
                 (Some(name), Some(openai_key), _) => Arc::new(OpenAIEmbedding::new(
                     Some(openai_key.clone()),
@@ -223,9 +270,9 @@ impl Embedders {
                     None,
                 )?),
                 (_, _, Some(provider_key)) => Arc::new(RoutedEmbedding::new(
-                    SecretString::from(provider_key.as_str()),
+                    SecretString::from(provider_key),
                     model,
-                    server_routing(config, model.id),
+                    settings.routing_for(model.id),
                 )?),
                 _ => continue,
             };
@@ -235,9 +282,20 @@ impl Embedders {
             });
         }
 
-        let default = match &config.embedding_model {
+        if models.is_empty() {
+            if let Some(id) = &settings.embedding_model
+                && !MODELS.iter().any(|model| model.id == id)
+            {
+                let known: Vec<&str> = MODELS.iter().map(|model| model.id).collect();
+                bail!("embedding_model {id} is not one of {}", known.join(", "));
+            }
+
+            return Ok(Self::empty());
+        }
+
+        let default = match &settings.embedding_model {
             Some(id) => id.as_str(),
-            None if config.provider_key.is_some() => DEFAULT_MODEL,
+            None if openrouter_key.is_some() => DEFAULT_MODEL,
             None => LEGACY_MODEL,
         };
         let Some(default) = models.iter().find(|e| e.model.id == default) else {
@@ -255,6 +313,11 @@ impl Embedders {
         })
     }
 
+    /// Whether no embedding models are currently available.
+    pub fn is_empty(&self) -> bool {
+        self.models.is_empty()
+    }
+
     /// The embedder for model `id`, if this server has it.
     pub fn get(&self, id: &str) -> Option<&Embedder> {
         self.models.iter().find(|e| e.model.id == id)
@@ -265,16 +328,6 @@ impl Embedders {
         self.get(id)
             .with_context(|| format!("no key in the config embeds with {id}"))
     }
-}
-
-/// The config's routing for embedding model `id`: its own order and
-/// precisions when the config names them, else the server's.
-fn server_routing(config: &Config, id: &str) -> ProviderPreferences {
-    config
-        .model_routing()
-        .into_iter()
-        .find(|(model, _)| model.name() == id)
-        .map_or_else(|| config.routing.clone(), |(_, routing)| routing)
 }
 
 /// A provider that labels its vectors with the catalog id, so OpenAI's

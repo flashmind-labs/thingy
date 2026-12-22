@@ -1744,6 +1744,27 @@ requests! {
     507 DeletePersonProfile { id: String } => Call<()>
     /// Triggers background curation of the user's profile and people profiles.
     508 CurateUserProfile {} => Call<UserProfile>
+    /// Connected status of ChatGPT plan usage and OpenRouter on the server.
+    509 GetProviderAuth {} => Call<ProviderAuthStatus>
+    /// Starts an OAuth authorization flow for ChatGPT or OpenRouter using the
+    /// desktop app's local loopback `redirect_uri`. Owner only.
+    510 StartProviderAuth {
+        provider: ModelProviderAuth,
+        redirect_uri: String,
+    } => Call<ProviderAuthStart>
+    /// Finishes an OAuth flow with the callback `code`, `state` and optional
+    /// ChatGPT `client_id`, saving credentials and activating the provider live.
+    511 FinishProviderAuth {
+        provider: ModelProviderAuth,
+        code: String,
+        state: String,
+        #[serde(default)]
+        client_id: Option<String>,
+    } => Call<ProviderAuthStatus>
+    /// Disconnects a ChatGPT or OpenRouter OAuth provider from the server. Owner only.
+    512 DisconnectProviderAuth {
+        provider: ModelProviderAuth,
+    } => Call<ProviderAuthStatus>
 }
 
 #[cfg(test)]

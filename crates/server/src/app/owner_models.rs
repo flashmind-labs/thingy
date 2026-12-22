@@ -16,8 +16,8 @@ use crate::{
 };
 use anyhow::Result;
 use flashmind::types::{
-    CompletionRequest, Message, Model, ModelCategory, ModelInfo, ReasoningLevel, SamplingParams,
-    StreamEvent, ToolDefinition,
+    CompletionRequest, Message, Model, ModelCategory, ModelInfo, Provider, ReasoningLevel,
+    SamplingParams, StreamEvent, ToolDefinition,
 };
 use futures::StreamExt;
 use std::{
@@ -225,6 +225,12 @@ pub(crate) fn decision_choices_from_json(body: &str) -> Option<Vec<ModelChoiceIn
 }
 
 impl Catalog {
+    /// Clears cached model listings so the next call fetches fresh models.
+    pub(super) async fn clear(&self) {
+        *self.listed.lock().await = None;
+        *self.decisions.lock().await = None;
+    }
+
     /// Every listed model, from the cache unless it is older than `CATALOG_FOR` or
     /// `fresh` asks for a new list. `None` when the provider lists nothing.
     pub(super) async fn models(&self, app: &App, fresh: bool) -> Option<Arc<[ModelInfo]>> {
@@ -298,6 +304,19 @@ async fn fetch_decision_models() -> Option<Vec<ModelChoiceInfo>> {
 /// `:batch` variants, which answer late. The suggested ones first, fastest first, then
 /// the rest by name.
 pub(crate) fn model_choices(listed: &[ModelInfo]) -> Vec<ModelChoiceInfo> {
+    let mut chatgpt_order: HashMap<String, usize> = HashMap::new();
+    let mut next_chatgpt = 0usize;
+
+    for info in listed {
+        if info.id.starts_with("openai:") {
+            chatgpt_order.entry(info.id.clone()).or_insert_with(|| {
+                let idx = next_chatgpt;
+                next_chatgpt += 1;
+                idx
+            });
+        }
+    }
+
     let mut choices: Vec<ModelChoiceInfo> = listed
         .iter()
         .filter(|info| {
@@ -313,7 +332,7 @@ pub(crate) fn model_choices(listed: &[ModelInfo]) -> Vec<ModelChoiceInfo> {
             output_price: per_million(info.pricing.completion),
             images: info.capabilities.images,
             audio: info.capabilities.audio,
-            suggested: recommended(&info.id).is_some(),
+            suggested: recommended(&info.id).is_some() || chatgpt_order.contains_key(&info.id),
             first_token_ms: recommended(&info.id)
                 .map(|(_, recommended)| recommended.first_token_ms),
             reasoning: Some(info.capabilities.reasoning),
@@ -321,15 +340,25 @@ pub(crate) fn model_choices(listed: &[ModelInfo]) -> Vec<ModelChoiceInfo> {
         .collect();
     let rank = |id: &str| recommended(id).map(|(at, _)| at);
 
-    choices.sort_by(|a, b| match (rank(&a.id), rank(&b.id)) {
-        (Some(a), Some(b)) => a.cmp(&b),
-        (Some(_), None) => std::cmp::Ordering::Less,
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => a
-            .name
-            .to_lowercase()
-            .cmp(&b.name.to_lowercase())
-            .then_with(|| a.id.cmp(&b.id)),
+    choices.sort_by(|a, b| {
+        match (
+            chatgpt_order.get(&a.id),
+            chatgpt_order.get(&b.id),
+            rank(&a.id),
+            rank(&b.id),
+        ) {
+            (Some(a), Some(b), _, _) => a.cmp(b),
+            (Some(_), None, _, _) => std::cmp::Ordering::Less,
+            (None, Some(_), _, _) => std::cmp::Ordering::Greater,
+            (None, None, Some(a), Some(b)) => a.cmp(&b),
+            (None, None, Some(_), None) => std::cmp::Ordering::Less,
+            (None, None, None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None, None, None) => a
+                .name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then_with(|| a.id.cmp(&b.id)),
+        }
     });
     choices
 }
@@ -338,7 +367,10 @@ pub(crate) fn model_choices(listed: &[ModelInfo]) -> Vec<ModelChoiceInfo> {
 /// owner can act on.
 pub(crate) fn probe_failure(model: &Model, error: &str) -> String {
     let lower = error.to_ascii_lowercase();
-    let reason = if lower.contains("data policy") || lower.contains("zero data retention") {
+    let reason = if lower.contains("subscription_sharing_usage_limit_exceeded") {
+        "your ChatGPT plan usage limit was reached; manage usage at https://chatgpt.com/settings/usage"
+            .to_owned()
+    } else if lower.contains("data policy") || lower.contains("zero data retention") {
         "no endpoint matches the privacy settings: it needs a provider that keeps no data \
          and does not train on it"
             .to_owned()
@@ -352,10 +384,15 @@ pub(crate) fn probe_failure(model: &Model, error: &str) -> String {
         failure_message(error).trim_end_matches('.').to_owned()
     } else {
         let said = provider_message(error).unwrap_or_default();
-        format!("OpenRouter said \"{}\"", said.trim_end_matches('.'))
+        let vendor = if model.provider == Provider::OpenAi {
+            "ChatGPT"
+        } else {
+            "OpenRouter"
+        };
+        format!("{vendor} said \"{}\"", said.trim_end_matches('.'))
     };
 
-    format!("{} does not work here: {reason}.", model.name())
+    format!("{} does not work here: {reason}.", display_model_id(model))
 }
 
 /// The `message` of the JSON error body in a provider error, if it has one.
@@ -403,14 +440,37 @@ impl From<TurnKind> for ModelUse {
     }
 }
 
-/// The OpenRouter model `id` names, given as `vendor/model` or `openrouter:vendor/model`.
+/// Wire/UI model id: `openai:<slug>` for ChatGPT plan models, `vendor/model` for OpenRouter.
+pub(crate) fn display_model_id(model: &Model) -> String {
+    match model.provider {
+        Provider::OpenAi => format!("openai:{}", model.name()),
+        _ => model.name().to_owned(),
+    }
+}
+
+/// Parses a model id accepted by Settings and per-turn overrides:
+/// - `openai:<slug>` for ChatGPT plan usage
+/// - `vendor/model` or `openrouter:vendor/model` for OpenRouter
 pub(crate) fn openrouter_model(id: &str) -> Result<Model, ApiError> {
     let id = id.trim();
+
+    if let Some(slug) = id.strip_prefix("openai:") {
+        if slug.is_empty() || slug.len() > 200 || slug.contains(char::is_whitespace) {
+            return Err(ApiError::bad_request(format!(
+                "\"{id}\" is not a valid ChatGPT model id, such as openai:gpt-6.2-sol"
+            )));
+        }
+
+        return format!("openai:{slug}").parse().map_err(|_| {
+            ApiError::bad_request(format!("\"{id}\" is not a valid ChatGPT model id"))
+        });
+    }
+
     let id = id.strip_prefix("openrouter:").unwrap_or(id);
 
     if id.is_empty() || id.contains(char::is_whitespace) || !id.contains('/') {
         return Err(ApiError::bad_request(format!(
-            "\"{id}\" is not an OpenRouter model id, such as {}",
+            "\"{id}\" is not an OpenRouter or ChatGPT model id, such as {}",
             SUGGESTED[0].id
         )));
     }
@@ -527,15 +587,15 @@ impl App {
     }
 
     /// Whether `user` owns this assistant, the server's owner.
-    async fn is_owner(&self, user: &User) -> Result<bool> {
+    pub(super) async fn is_owner(&self, user: &User) -> Result<bool> {
         Ok(self.instance_owner().await?.as_deref() == Some(user.id()))
     }
 
     /// The models the assistant runs on, as `user` sees them.
     pub async fn owner_models(&self, user: &User) -> Result<OwnerModels> {
         let setting = |kind| ModelSetting {
-            model: self.model_for(kind).name().to_owned(),
-            default: self.model_without_pick(kind).name().to_owned(),
+            model: display_model_id(&self.model_for(kind)),
+            default: display_model_id(&self.model_without_pick(kind)),
             picked: self.owner_pick(kind).is_some(),
             thinking: self.owner_thinking(kind),
             default_thinking: Some(self.thinking_without_pick(kind)),
@@ -576,9 +636,18 @@ impl App {
         })
     }
 
-    /// What a job runs on while it has no pick of its own.
-    fn model_without_pick(&self, kind: TurnKind) -> Model {
-        self.config_model(kind)
+    /// What a job runs on while it has no pick of its own. When the server is
+    /// connected to ChatGPT only (no OpenRouter), unpicked OpenRouter config
+    /// defaults automatically fall back to the first available ChatGPT model.
+    pub(super) fn model_without_pick(&self, kind: TurnKind) -> Model {
+        let configured = self.config_model(kind);
+        if self.chatgpt_only()
+            && configured.provider != Provider::OpenAi
+            && let Some(chatgpt) = self.chatgpt_default_model()
+        {
+            return chatgpt;
+        }
+        configured
     }
 
     /// How long a job thinks while it has no thinking pick of its own.
@@ -691,11 +760,21 @@ impl App {
         Ok(self.owner_models(user).await?)
     }
 
-    /// Refuses a model OpenRouter does not list. A provider that lists nothing lets it
-    /// through, and a turn on it says what went wrong.
+    /// Refuses a model the connected provider does not list. A provider that lists
+    /// nothing lets it through, and a turn on it says what went wrong.
     async fn check_listed(&self, model: &Model) -> Result<(), ApiError> {
+        if !self.provider_supports(model) {
+            let msg = if model.provider == Provider::OpenAi {
+                "ChatGPT is not connected. Connect ChatGPT in Settings > Models first."
+            } else {
+                "OpenRouter is not connected. Connect OpenRouter in Settings > Models first."
+            };
+            return Err(ApiError::bad_request(msg));
+        }
+
+        let target = display_model_id(model);
         let listed = match self.catalog.models(self, false).await {
-            Some(listed) if listed.iter().any(|info| info.id == model.name()) => Some(listed),
+            Some(listed) if listed.iter().any(|info| info.id == target) => Some(listed),
             // A model listed since the cached list was fetched.
             _ => self.catalog.models(self, true).await,
         };
@@ -704,8 +783,15 @@ impl App {
             return Ok(());
         };
 
-        if listed.iter().any(|info| info.id == model.name()) {
+        if listed.iter().any(|info| info.id == target) {
             return Ok(());
+        }
+
+        if model.provider == Provider::OpenAi {
+            return Err(ApiError::bad_request(format!(
+                "Your ChatGPT account does not list model \"{}\".",
+                model.name()
+            )));
         }
 
         Err(ApiError::bad_request(format!(

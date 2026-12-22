@@ -8,9 +8,9 @@ use crate::{
 use thingy_proto::{
     ApiError, CompactionSettings, Credits, EmbeddingSettings, GetCompactionSettings,
     GetEmbeddingSettings, GetProviderRouting, ListModelEndpoints, ListRoutedModels, ModelEndpoint,
-    ModelTest, ModelUse, OwnerModelChoices, OwnerModels, ProviderRouting, ProviderRoutingSettings,
-    ReasoningLevel, RetryEmbeddingMove, RoutedModels, SetCompactionSettings, SetEmbeddingModel,
-    SetProviderRouting, UsageDetails,
+    ModelProviderAuth, ModelTest, ModelUse, OwnerModelChoices, OwnerModels, ProviderAuthStatus,
+    ProviderRouting, ProviderRoutingSettings, ReasoningLevel, RetryEmbeddingMove, RoutedModels,
+    SetCompactionSettings, SetEmbeddingModel, SetProviderRouting, UsageDetails,
 };
 use uuid::Uuid;
 
@@ -188,4 +188,28 @@ pub async fn set_embedding_model(
 #[tauri::command]
 pub async fn retry_embedding_move(thingy: Service<'_>) -> Result<EmbeddingSettings> {
     thingy.call(RetryEmbeddingMove {}).await
+}
+
+/// Connected status of ChatGPT plan usage and OpenRouter on the server.
+#[tauri::command]
+pub async fn provider_auth(thingy: Service<'_>) -> Result<Option<ProviderAuthStatus>> {
+    thingy.provider_auth().await
+}
+
+/// Connects ChatGPT plan usage or OpenRouter via browser OAuth.
+#[tauri::command]
+pub async fn connect_provider_auth(
+    thingy: Service<'_>,
+    provider: ModelProviderAuth,
+) -> Result<ProviderAuthStatus> {
+    thingy.connect_provider_auth(provider).await
+}
+
+/// Disconnects ChatGPT plan usage or OpenRouter OAuth from the server.
+#[tauri::command]
+pub async fn disconnect_provider_auth(
+    thingy: Service<'_>,
+    provider: ModelProviderAuth,
+) -> Result<ProviderAuthStatus> {
+    thingy.disconnect_provider_auth(provider).await
 }

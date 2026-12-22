@@ -1294,7 +1294,7 @@ impl App {
                     break status;
                 }
                 checks_left -= 1;
-                let Some(decision) = &self.tools.decision else {
+                let Some(decision) = self.decision() else {
                     break status;
                 };
                 let scheduled = self.scheduled_tasks(user, message.cron_id.as_deref()).await;
@@ -1307,7 +1307,7 @@ impl App {
                     can_map,
                     can_schedule,
                 };
-                let verdict = gates::review(decision, &draft).await;
+                let verdict = gates::review(decision.as_ref(), &draft).await;
                 checked_to = reply.len();
                 let Some(verdict) = verdict else {
                     break status;
@@ -2101,8 +2101,8 @@ impl App {
             register_web_tools(registry, key.expose_secret(), desktop_linked);
         }
 
-        if let Some(decision) = &self.tools.decision {
-            registry.register(decision.clone());
+        if let Some(decision) = self.decision() {
+            registry.register(decision);
         }
 
         if let Some(transitous) = &self.tools.transitous {

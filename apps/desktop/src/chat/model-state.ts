@@ -2,7 +2,7 @@
 // combined model and thinking picker in the composer.
 
 import { z } from "zod/v4";
-import { formatContext, pricePair, seconds, SHOWN, typedModel, vendorOf, type ListedModel } from "../settings/models-state.ts";
+import { formatContext, isChatGptModel, pricePair, seconds, SHOWN, typedModel, vendorOf, type ListedModel } from "../settings/models-state.ts";
 import { pickLabel, THINKING_PICKS, type ThinkingLevel } from "./thinking-state.ts";
 
 /// Per-chat model overrides, and the one picked for a new chat before its first turn.
@@ -54,6 +54,7 @@ export function parseModelPicks(raw: string | null): ModelPicks {
 export function shortModelName(name: string): string {
   const colon = name.indexOf(": ");
   if (colon >= 0) return name.slice(colon + 2);
+  if (name.startsWith("openai:")) return name.slice("openai:".length);
   const slash = name.indexOf("/");
   if (slash >= 0) return name.slice(slash + 1);
   return name;
@@ -178,20 +179,22 @@ export function chatModelRowValue(row: ChatModelRow): string | null {
 }
 
 /// Subtle section heading over `rows[index]` when not searching.
-export function chatModelHeading(rows: readonly ChatModelRow[], index: number, query: string): "Recommended" | "All models" | null {
+export function chatModelHeading(rows: readonly ChatModelRow[], index: number, query: string): "ChatGPT plan" | "Recommended" | "All models" | null {
   const row = rows[index];
   if (query.trim() || row?.kind !== "listed") return null;
+  const group = isChatGptModel(row.model.id) ? "ChatGPT plan" : row.model.suggested ? "Recommended" : "All models";
   const before = rows[index - 1];
-  const group = row.model.suggested;
-  if (before?.kind === "listed" && before.model.suggested === group) return null;
-  return group ? "Recommended" : "All models";
+  const prev = before?.kind === "listed"
+    ? (isChatGptModel(before.model.id) ? "ChatGPT plan" : before.model.suggested ? "Recommended" : "All models")
+    : null;
+  return prev === group ? null : group;
 }
 
 /// Hover tooltip for a model row: full id, price, context and speed without cluttering the row.
 export function chatModelTooltip(row: ChatModelRow): string {
   switch (row.kind) {
     case "default": return `Settings default (${row.model})`;
-    case "typed": return `Use custom OpenRouter id ${row.id}`;
+    case "typed": return isChatGptModel(row.id) ? `Use ChatGPT model ${row.id}` : `Use custom OpenRouter id ${row.id}`;
     case "listed": {
       const details = [
         row.model.id,

@@ -160,7 +160,7 @@ impl Store {
         user: &UserKey,
         job: &Improvement,
     ) -> Result<bool> {
-        self.memory_space(user).await?;
+        self.space_row(user).await?;
         let mut tx = self.pool.begin().await?;
         let mut jobs = locked(&mut tx, user).await?;
 

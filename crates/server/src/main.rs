@@ -1,12 +1,13 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use flashmind::{
     llm::{ElevenLabsProvider, MistralProvider, OpenRouterProvider},
     types::{AgentLlmConfig, LlmProvider, Model},
 };
 use iroh::SecretKey;
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 use std::{
     env, fs,
+    io::{self, IsTerminal, Write},
     path::Path,
     sync::Arc,
     time::{Duration, SystemTime},
@@ -15,29 +16,49 @@ use thingy_proto::logging::{self, RollingFile};
 use thingy_server::{
     account::credentials::CredentialKey,
     account::instance,
-    agent::cache_session::SharedCacheSessions,
-    agent::decision::DecisionTool,
-    agent::metering::Metered,
-    agent::models::ModelChoices,
-    agent::routing::Routed,
+    agent::{
+        auth::{
+            Pkce,
+            chatgpt::{self, ChatGptTokens, StoredChatGptAuth},
+            loopback::{CallbackParams, LoopbackServer, parse_callback_url},
+            openrouter, random_state,
+        },
+        cache_session::SharedCacheSessions,
+        decision::DecisionTool,
+        metering::Metered,
+        models::ModelChoices,
+        provider::MultiProvider,
+        routing::Routed,
+    },
     api::{http, peer},
-    app::{App, BackgroundModel, ServerTools, admin},
+    app::{App, BackgroundModel, ProviderAuthRuntime, ServerTools, admin},
     config::{self, Config},
-    memory::{memories, watchers::WatcherKind},
+    memory::{
+        memories::embeddings::{EmbedderConfig, Embedders},
+        watchers::WatcherKind,
+    },
     protocol::{ModelUse, ReasoningLevel},
-    push::Pulse,
-    push::apns::Apns,
-    push::fcm::Firebase,
-    push::remote::{Fallback, RemotePush},
+    push::{
+        Pulse,
+        apns::Apns,
+        fcm::Firebase,
+        remote::{Fallback, RemotePush},
+    },
     reports::{self, Reports},
     store::Store,
-    tools::Transitous,
-    tools::search::SearchTool,
-    voice::realtime::Brains,
-    voice::stt::{ElevenLabsStt, MistralStt, RealtimeStt},
+    tools::{Transitous, search::SearchTool},
+    voice::{
+        realtime::Brains,
+        stt::{ElevenLabsStt, MistralStt, RealtimeStt},
+    },
 };
+use url::Url;
 
-/// `thingy-server [config]` serves; `thingy-server link [config]` prints the link code.
+/// How long CLI OAuth waits for a browser callback or pasted URL.
+const CLI_OAUTH_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// `thingy-server [config]` serves; `thingy-server link [config]` prints the link code;
+/// `thingy-server login chatgpt|openrouter [config]` signs into a model provider via OAuth.
 #[tokio::main]
 async fn main() -> Result<()> {
     let mut args = env::args().skip(1);
@@ -46,6 +67,13 @@ async fn main() -> Result<()> {
     if first.as_deref() == Some("link") {
         let config_path = args.next().unwrap_or_else(|| "config.toml".into());
         return print_link(&read_config(&config_path)?);
+    }
+
+    if first.as_deref() == Some("login") {
+        let provider = args.next().unwrap_or_default();
+        let config_path = args.next().unwrap_or_else(|| "config.toml".into());
+        let config = read_config(&config_path)?;
+        return run_login(&provider, &config).await;
     }
 
     let config_path = first.unwrap_or_else(|| "config.toml".into());
@@ -58,29 +86,89 @@ async fn main() -> Result<()> {
     // use most of 8k before a long table is written.
     llm.max_tokens = Some(32_000);
     llm.provider_preferences = Some(config.routing.clone());
-    let key = config
-        .provider_key
-        .as_deref()
-        .context("provider_key is required for OpenRouter")?;
-    let embedders = memories::embeddings::Embedders::from_config(&config)?;
-    let store = Store::open(&config.database_url()?, embedders).await?;
-    // Loaded before the provider, which names its cache sessions after it.
+
+    // Loaded before the store credentials and provider cache sessions.
     let secret_key = config::load_secret_key(config.secret_key.as_deref())?;
-    let metered = Arc::new(
-        Metered::new(
-            Arc::new(SharedCacheSessions::new(
-                // Requests that send no routing of their own, such as a voice turn on a
-                // model the config does not route, keep to the server's.
-                Arc::new(
-                    OpenRouterProvider::new(key.to_owned())
-                        .with_provider_preferences(config.routing.clone()),
-                ),
-                &secret_key.public(),
-            )),
+    let credential_key = Arc::new(CredentialKey::derive(&secret_key));
+    let store = Store::open(&config.database_url()?, Embedders::empty()).await?;
+
+    let openrouter_from_config = config.provider_key.is_some();
+    let mut openrouter_key: Option<SecretString> =
+        config.provider_key.as_deref().map(SecretString::from);
+
+    if openrouter_key.is_none() {
+        match openrouter::load_key(&store, &credential_key).await {
+            Ok(saved) => openrouter_key = saved,
+            Err(error) => log::warn!("ignoring unreadable saved OpenRouter OAuth key: {error:#}"),
+        }
+    }
+
+    let mut chatgpt_auth: Option<StoredChatGptAuth> =
+        match chatgpt::load_auth(&store, &credential_key).await {
+            Ok(saved) => saved,
+            Err(error) => {
+                log::warn!("ignoring unreadable saved ChatGPT OAuth session: {error:#}");
+                None
+            }
+        };
+
+    if openrouter_key.is_none() && chatgpt_auth.is_none() {
+        if io::stdin().is_terminal() {
+            match startup_provider_setup(&store, &credential_key).await {
+                Ok(StartupChoice::ChatGpt(auth)) => chatgpt_auth = Some(auth),
+                Ok(StartupChoice::OpenRouter(key)) => openrouter_key = Some(key),
+                Ok(StartupChoice::Skip) => {}
+                Err(error) => {
+                    eprintln!("Provider setup did not complete: {error:#}");
+                    eprintln!(
+                        "Continuing startup. You can connect ChatGPT or OpenRouter in the desktop app or run `thingy-server login chatgpt|openrouter`."
+                    );
+                }
+            }
+        } else {
+            log::info!(
+                "no model provider configured yet: run `thingy-server login chatgpt` or \
+                 `thingy-server login openrouter`, or connect a provider in Settings > Models"
+            );
+        }
+    }
+
+    let embedder_config = EmbedderConfig::from_config(&config);
+    let embedders = Embedders::from_settings(
+        &embedder_config,
+        openrouter_key.as_ref().map(|k| k.expose_secret()),
+    )?;
+    store.set_embedders(embedders).await?;
+
+    let openrouter_provider: Option<Arc<dyn LlmProvider>> = openrouter_key.as_ref().map(|key| {
+        Arc::new(SharedCacheSessions::new(
+            // Requests that send no routing of their own, such as a voice turn on a
+            // model the config does not route, keep to the server's.
+            Arc::new(
+                OpenRouterProvider::new(key.expose_secret().to_owned())
+                    .with_provider_preferences(config.routing.clone()),
+            ),
+            &secret_key.public(),
+        )) as Arc<dyn LlmProvider>
+    });
+    let chatgpt_tokens = chatgpt_auth.map(|auth| {
+        Arc::new(ChatGptTokens::new(
+            auth,
             store.clone(),
-        )
-        .await,
-    );
+            credential_key.clone(),
+        ))
+    });
+    let multi = Arc::new(MultiProvider::new(openrouter_provider, chatgpt_tokens));
+    let provider_auth = Arc::new(ProviderAuthRuntime::new(
+        multi.clone(),
+        openrouter_from_config,
+        config.routing.clone(),
+        Some(secret_key.public()),
+        embedder_config,
+        config.decision_model.clone(),
+    ));
+
+    let metered = Arc::new(Metered::new(multi, store.clone()).await);
     // Outermost, so a retry after a leak is metered with its own provider.
     let provider = Arc::new(Routed::new(metered, store.clone(), config.routing.clone()));
     let models = ModelChoices::resolve(
@@ -96,13 +184,16 @@ async fn main() -> Result<()> {
         .as_ref()
         .map(|key| SearchTool::new(key.clone()).map(Arc::new))
         .transpose()?;
-    let mut decision = DecisionTool::new(SecretString::from(key))?;
-
-    if let Some(model) = config.decision_model.as_deref() {
-        decision = decision.with_default_model(model);
-    }
-
-    let decision = Some(Arc::new(decision));
+    let decision = match &openrouter_key {
+        Some(key) => {
+            let mut tool = DecisionTool::new(key.clone())?;
+            if let Some(model) = config.decision_model.as_deref() {
+                tool = tool.with_default_model(model);
+            }
+            Some(Arc::new(tool))
+        }
+        None => None,
+    };
     let vision_model = config
         .vision_model
         .as_deref()
@@ -146,10 +237,11 @@ async fn main() -> Result<()> {
             brains: Brains::from_config(&config.live),
             memory_model: Some(config.memory_model.clone()),
             background_models: background_models(&config),
-            openrouter_key: Some(SecretString::from(key)),
+            openrouter_key,
             public_url: config.public_url.clone(),
             http_listen: Some(config.http_listen()),
             server_id: Some(secret_key.public()),
+            provider_auth: Some(provider_auth),
         },
         models,
     );
@@ -160,6 +252,7 @@ async fn main() -> Result<()> {
     // logged instead of dropped.
     let notices = app.notifications.subscribe();
     app.load_owner_models().await?;
+    app.refresh_chatgpt_default_model().await;
     app.load_public_url().await?;
     app.start_users().await?;
     // Turns the last stop cut off carry on before the apps connect, so they
@@ -265,6 +358,197 @@ async fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+enum StartupChoice {
+    ChatGpt(StoredChatGptAuth),
+    OpenRouter(SecretString),
+    Skip,
+}
+
+async fn startup_provider_setup(
+    store: &Store,
+    credential_key: &CredentialKey,
+) -> Result<StartupChoice> {
+    println!();
+    println!("No model provider is configured yet.");
+    println!("  1) Continue with ChatGPT (use your ChatGPT plan)");
+    println!("  2) Connect with OpenRouter (OAuth)");
+    println!("  3) Skip and connect later from the Thingy desktop app");
+    print!("Choice [1-3]: ");
+    io::stdout().flush()?;
+
+    let line = read_stdin_line().await?;
+    match line.trim() {
+        "1" | "chatgpt" => Ok(StartupChoice::ChatGpt(
+            cli_login_chatgpt(store, credential_key).await?,
+        )),
+        "2" | "openrouter" => Ok(StartupChoice::OpenRouter(
+            cli_login_openrouter(store, credential_key).await?,
+        )),
+        "" | "3" | "skip" => Ok(StartupChoice::Skip),
+        other => {
+            println!("Skipping startup setup (unrecognized choice {other:?}).");
+            Ok(StartupChoice::Skip)
+        }
+    }
+}
+
+async fn run_login(provider: &str, config: &Config) -> Result<()> {
+    let secret_key = config::load_secret_key(config.secret_key.as_deref())?;
+    let credential_key = CredentialKey::derive(&secret_key);
+    let store = Store::open(&config.database_url()?, Embedders::empty()).await?;
+
+    match provider.trim().to_ascii_lowercase().as_str() {
+        "chatgpt" | "openai" => {
+            let auth = cli_login_chatgpt(&store, &credential_key).await?;
+            let who = auth.email.as_deref().unwrap_or(&auth.subject);
+            println!("Connected ChatGPT plan usage ({who}).");
+            println!("Manage usage: {}", chatgpt::USAGE_URL);
+            Ok(())
+        }
+        "openrouter" => {
+            let _ = cli_login_openrouter(&store, &credential_key).await?;
+            println!("Connected OpenRouter via OAuth.");
+            Ok(())
+        }
+        _ => bail!("usage: thingy-server login <chatgpt|openrouter> [config.toml]"),
+    }
+}
+
+async fn cli_login_chatgpt(
+    store: &Store,
+    credential_key: &CredentialKey,
+) -> Result<StoredChatGptAuth> {
+    let loopback = LoopbackServer::bind(chatgpt::CALLBACK_PATH).await?;
+    let redirect_uri = loopback.redirect_uri().to_owned();
+    let host_id = store.ensure_chatgpt_host_id().await?;
+    let existing = chatgpt::load_auth(store, credential_key)
+        .await
+        .ok()
+        .flatten();
+    let saved_client_id = existing.as_ref().map(|a| a.client_id.clone());
+    let pkce = Pkce::generate();
+    let state = random_state();
+    let nonce = random_state();
+
+    let auth_url = chatgpt::build_authorize_url(&chatgpt::AuthorizeParams {
+        authorize_url: chatgpt::AUTHORIZE_URL,
+        redirect_uri: &redirect_uri,
+        host_id: &host_id,
+        pkce: &pkce,
+        state: &state,
+        nonce: &nonce,
+        saved_client_id: saved_client_id.as_deref(),
+        id_token_hint: existing.as_ref().map(|a| a.id_token.expose_secret()),
+        login_hint: existing.as_ref().and_then(|a| a.email.as_deref()),
+    })?;
+
+    println!();
+    println!("Open this URL in your browser to sign in with ChatGPT:");
+    println!("{auth_url}");
+    println!();
+    println!(
+        "Waiting for callback on {redirect_uri} (or paste the redirected callback URL here if running on a remote machine):"
+    );
+
+    let callback = wait_for_callback_or_paste(loopback, Some(&state)).await?;
+    let client_id = callback
+        .client_id
+        .as_deref()
+        .or(saved_client_id.as_deref())
+        .context("ChatGPT callback did not include a client_id")?;
+    let http = thingy_proto::https::client()
+        .timeout(Duration::from_secs(20))
+        .build()?;
+    let auth = chatgpt::exchange_code(
+        &http,
+        &chatgpt::ExchangeParams {
+            endpoints: &chatgpt::Endpoints::default(),
+            client_id,
+            code: &callback.code,
+            verifier: &pkce.verifier,
+            redirect_uri: &redirect_uri,
+            expected_nonce: &nonce,
+        },
+    )
+    .await?;
+    chatgpt::save_auth(store, credential_key, &auth, "cli").await?;
+    Ok(auth)
+}
+
+async fn cli_login_openrouter(
+    store: &Store,
+    credential_key: &CredentialKey,
+) -> Result<SecretString> {
+    let loopback = LoopbackServer::bind(openrouter::CALLBACK_PATH).await?;
+    let redirect_uri = loopback.redirect_uri().to_owned();
+    let pkce = Pkce::generate();
+    let state = random_state();
+    let auth_url = openrouter::build_authorize_url(
+        openrouter::AUTHORIZE_URL,
+        Some(&redirect_uri),
+        &pkce,
+        Some(&state),
+    )?;
+
+    println!();
+    println!("Open this URL in your browser to connect OpenRouter:");
+    println!("{auth_url}");
+    println!();
+    println!(
+        "Waiting for callback on {redirect_uri} (or paste the redirected callback URL or authorization code here):"
+    );
+
+    let callback = wait_for_callback_or_paste(loopback, Some(&state)).await?;
+    let http = thingy_proto::https::client()
+        .timeout(Duration::from_secs(20))
+        .build()?;
+    let key = openrouter::exchange_code(
+        &http,
+        openrouter::EXCHANGE_URL,
+        &callback.code,
+        &pkce.verifier,
+    )
+    .await?;
+    openrouter::save_key(store, credential_key, &key, "cli").await?;
+    Ok(key)
+}
+
+async fn wait_for_callback_or_paste(
+    loopback: LoopbackServer,
+    expected_state: Option<&str>,
+) -> Result<CallbackParams> {
+    let expected = expected_state.map(str::to_owned);
+    tokio::select! {
+        res = loopback.wait_for_callback(expected_state, CLI_OAUTH_TIMEOUT) => res,
+        line = read_stdin_line() => {
+            let trimmed = line?.trim().to_owned();
+            if trimmed.is_empty() {
+                bail!("cancelled");
+            }
+            if let Ok(url) = Url::parse(&trimmed) {
+                parse_callback_url(&url, expected.as_deref())
+            } else {
+                Ok(CallbackParams {
+                    code: trimmed,
+                    state: expected,
+                    client_id: None,
+                })
+            }
+        }
+    }
+}
+
+async fn read_stdin_line() -> Result<String> {
+    tokio::task::spawn_blocking(|| {
+        let mut line = String::new();
+        io::stdin().read_line(&mut line)?;
+        Ok::<_, io::Error>(line)
+    })
+    .await
+    .context("reading stdin")?
+    .context("reading stdin")
 }
 
 /// Serves the apps over iroh too. A server that cannot start iroh keeps

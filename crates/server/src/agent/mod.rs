@@ -2,6 +2,7 @@
 //! reply (gates), titles, follow-ups and background sub-agents. `app::App` drives turns.
 
 pub mod attachments;
+pub mod auth;
 pub mod cache_session;
 pub mod compaction;
 pub mod decision;
@@ -14,6 +15,7 @@ pub mod metering;
 pub mod models;
 pub mod paging;
 pub(crate) mod planner;
+pub mod provider;
 pub mod routing;
 pub mod sources;
 pub mod steps;

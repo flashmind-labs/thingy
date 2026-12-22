@@ -12,6 +12,13 @@ macro_rules! forward_llm {
                 self.inner.provider()
             }
 
+            fn supports_native_context(
+                &self,
+                request: &flashmind::types::CompletionRequest,
+            ) -> bool {
+                self.inner.supports_native_context(request)
+            }
+
             async fn context_window(&self, model: &flashmind::types::Model) -> Option<u32> {
                 self.inner.context_window(model).await
             }

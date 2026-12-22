@@ -7,7 +7,7 @@ import { invoke } from "../ui/tauri.ts";
 import { MAKER_LOGO_SVG } from "../ui/maker-logos.ts";
 import { CAP_CHOICES, compactionNote, parseCap, parsePercent, PERCENT_CHOICES, withChoice, type CompactionSettings, type Parsed } from "./compaction-state.ts";
 import { litModel, modelFacts, moveView, pickerLocked, pickFor, type EmbeddingSettings } from "./embedding-state.ts";
-import { currentModel, defaultLabel, picksThinking, type JobThinking, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, makerLogo, testLine, type ListedModel, type ModelTest, type ModelUse, type OwnerModels, type PickerOption } from "./models-state.ts";
+import { currentModel, defaultLabel, isChatGptModel, picksThinking, type JobThinking, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, makerLogo, testLine, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus } from "./models-state.ts";
 
 /// A job's thinking menu, loaded on its own, as react-aria needs a DOM.
 const JobThinkingMenu = lazy(() => import("./job-thinking-view.tsx").then(({ JobThinkingMenu }) => ({ default: JobThinkingMenu })));
@@ -57,18 +57,28 @@ interface ModelsViewProps {
   pickEmbedding(model: string | null): void;
   /// Starts a failed move again.
   retryEmbedding(): void;
+  /// Connected status of ChatGPT plan usage and OpenRouter; null from an older server.
+  providerAuth: ProviderAuthStatus | null;
+  /// Which provider OAuth action is currently in flight, if any.
+  providerAuthBusy: ModelProviderAuth | null;
+  /// Last OAuth connect/disconnect error, if any.
+  providerAuthError: string | null;
+  /// Runs the browser OAuth flow to connect ChatGPT or OpenRouter.
+  connectProvider(provider: ModelProviderAuth): void;
+  /// Disconnects ChatGPT or OpenRouter OAuth from the server.
+  disconnectProvider(provider: ModelProviderAuth): void;
 }
 
-/// Settings > Models: what each job uses, as a list of rows with what the job does,
-/// the host that served it last, its model picker and its thinking picker, then the hosts
-/// each model may run on.
-/// Only the owner may change the models; each user sets their own routing.
+/// Settings > Models: connected providers (ChatGPT plan usage and OpenRouter),
+/// what each job uses, and which hosts may run OpenRouter models.
 export function ModelsView(p: ModelsViewProps) {
   const routed = useRouted(p.models, p.embedding);
+  const usageUrl = p.providerAuth?.chatgpt_usage_url ?? "https://chatgpt.com/settings/usage";
 
   return <>
-    <div className="dmuted dmodels-intro">Which model does each job, and which hosts may run it.</div>
-    {!p.models.can_change && <div className="dmuted">Only the assistant's owner can change its models.</div>}
+    <div className="dmuted dmodels-intro">Connect ChatGPT or OpenRouter, choose which model does each job, and control routing.</div>
+    {!p.models.can_change && <div className="dmuted">Only the assistant's owner can change its models or providers.</div>}
+    {p.providerAuth && <ProviderAccounts status={p.providerAuth} busy={p.providerAuthBusy} error={p.providerAuthError} connect={p.connectProvider} disconnect={p.disconnectProvider} />}
     <h3 className="dsec-title">What each job uses</h3>
     <div className="djobs-box"><div className="djobs">
       {pickableUses(p.models).map(({ use, title, about }) => {
@@ -79,7 +89,11 @@ export function ModelsView(p: ModelsViewProps) {
           <div className="djob-text">
             <div className="djob-k">{title}</div>
             <div className="djob-about">{about}</div>
-            <div className="djob-h">{use === "decisions" ? "OpenRouter Decisions API" : servedBy(routed, model, use === "chat" ? "Last reply" : "Last call")}</div>
+            <div className="djob-h">{use === "decisions"
+              ? "OpenRouter Decisions API"
+              : isChatGptModel(model)
+                ? <>Using ChatGPT plan · <button type="button" className="dlink" onClick={() => void invoke("open_url", { url: usageUrl })}>Manage usage</button></>
+                : servedBy(routed, model, use === "chat" ? "Last reply" : "Last call")}</div>
           </div>
           <div className="djob-picks">
             <ModelPicker use={use} title={title} models={p.models} choices={rowChoices} locked={p.busy !== null || !p.models.can_change} pick={model => p.pick(use, model)} />
@@ -94,8 +108,66 @@ export function ModelsView(p: ModelsViewProps) {
       })}
       {p.embedding && <MemorySearch settings={p.embedding} routed={routed} busy={p.embeddingBusy} error={p.embeddingError} pick={p.pickEmbedding} retry={p.retryEmbedding} />}
     </div></div>
-    {routed && <HostsPerModel routed={routed} />}
+    {routed && routed.uses.length > 0 && <HostsPerModel routed={routed} />}
     {p.compaction && <AutoCompact settings={p.compaction} model={currentModel(p.models, "chat", p.choices)} busy={p.compactionBusy} error={p.compactionError} change={p.compact} />}
+  </>;
+}
+
+/// Connected model providers: ChatGPT plan usage (SIWC) and OpenRouter OAuth PKCE.
+function ProviderAccounts(p: {
+  status: ProviderAuthStatus;
+  busy: ModelProviderAuth | null;
+  error: string | null;
+  connect(provider: ModelProviderAuth): void;
+  disconnect(provider: ModelProviderAuth): void;
+}) {
+  const s = p.status;
+  const chatgptLabel = [s.chatgpt_email, s.chatgpt_plan ? `${s.chatgpt_plan} plan` : null].filter(Boolean).join(" · ");
+
+  return <>
+    <h3 className="dsec-title">Model providers</h3>
+    <div className="dproviders">
+      <div className="dprovider" role="group" aria-label="ChatGPT plan">
+        <div className="djob-text">
+          <div className="djob-k">ChatGPT</div>
+          <div className="djob-about">Use models included in your ChatGPT subscription</div>
+          <div className="djob-h">
+            {s.chatgpt_connected
+              ? <>Using ChatGPT plan{chatgptLabel ? ` (${chatgptLabel})` : ""} · <button type="button" className="dlink" onClick={() => void invoke("open_url", { url: s.chatgpt_usage_url })}>Manage usage</button></>
+              : "Not connected"}
+          </div>
+        </div>
+        {s.can_change && <div className="dprovider-actions">
+          {s.chatgpt_connected
+            ? <button type="button" className="dbtn quiet small" id="chatgpt-disconnect" disabled={p.busy !== null} onClick={() => p.disconnect("chat_gpt")}>{p.busy === "chat_gpt" ? "Disconnecting…" : "Disconnect"}</button>
+            : <button type="button" className="dbtn small" id="chatgpt-connect" disabled={p.busy !== null} onClick={() => p.connect("chat_gpt")}>{p.busy === "chat_gpt" ? "Waiting for browser…" : "Continue with ChatGPT"}</button>}
+        </div>}
+      </div>
+
+      <div className="dprovider" role="group" aria-label="OpenRouter">
+        <div className="djob-text">
+          <div className="djob-k">OpenRouter</div>
+          <div className="djob-about">Access OpenRouter models, decision routing, and vector memory search</div>
+          <div className="djob-h">
+            {s.openrouter_connected
+              ? (s.openrouter_source === "config" ? "Connected via server config" : "Connected via OAuth")
+              : "Not connected"}
+          </div>
+        </div>
+        {s.can_change && <div className="dprovider-actions">
+          {s.openrouter_connected
+            ? (s.openrouter_source === "oauth"
+              ? <button type="button" className="dbtn quiet small" id="openrouter-disconnect" disabled={p.busy !== null} onClick={() => p.disconnect("open_router")}>{p.busy === "open_router" ? "Disconnecting…" : "Disconnect"}</button>
+              : <span className="dmuted">Managed in config.toml</span>)
+            : <button type="button" className="dbtn small" id="openrouter-connect" disabled={p.busy !== null} onClick={() => p.connect("open_router")}>{p.busy === "open_router" ? "Waiting for browser…" : "Connect with OpenRouter"}</button>}
+        </div>}
+      </div>
+
+      {!s.embeddings_enabled && (s.chatgpt_connected || s.openrouter_connected) && (
+        <div className="dmuted djob-note">Memory search uses keywords and recency until OpenRouter (or an OpenAI API key) is connected.</div>
+      )}
+      {p.error && <div className="derr djob-note" role="alert">{p.error}</div>}
+    </div>
   </>;
 }
 
@@ -132,6 +204,15 @@ function servedBy(routed: RoutedModels | null, model: string, what: string) {
 /// recall reads the old model until then. A move that stopped says why, with Retry and a way back.
 function MemorySearch(p: { settings: EmbeddingSettings; routed: RoutedModels | null; busy: boolean; error: string | null; pick(model: string | null): void; retry(): void }) {
   const s = p.settings;
+  if (s.models.length === 0) {
+    return <div className="djob" role="group" aria-label="Memory search">
+      <div className="djob-text">
+        <div className="djob-k">Memory search</div>
+        <div className="djob-about">Finds memories by meaning</div>
+        <div className="djob-h">Connect OpenRouter to enable vector search; keyword and recency recall is active.</div>
+      </div>
+    </div>;
+  }
   const view = moveView(s);
   const locked = p.busy || pickerLocked(s);
   const lit = litModel(s);

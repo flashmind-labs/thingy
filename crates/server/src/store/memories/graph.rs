@@ -71,7 +71,9 @@ impl Store {
         &self,
         user: &UserKey,
     ) -> Result<(usize, Vec<MemoryRow>)> {
-        let space = self.memory_space(user).await?;
+        let Some(space) = self.memory_space(user).await? else {
+            return Ok((0, Vec::new()));
+        };
         let rows = self.pending_observations(user, space.model).await?;
         let Some(first) = rows.first() else {
             return Ok((0, Vec::new()));
@@ -181,7 +183,9 @@ impl Store {
             return Ok(Vec::new());
         }
 
-        let space = self.memory_space(user).await?;
+        let Some(space) = self.memory_space(user).await? else {
+            return Ok(Vec::new());
+        };
         let texts: Vec<_> = indexed
             .iter()
             .map(|(row, item)| item.as_ref().and_then(|o| o.search_text(row)))
@@ -316,7 +320,9 @@ impl Store {
         };
         let before = serde_json::to_value(&observation)?;
         observation.relabel(predicate);
-        let space = self.memory_space(user).await?;
+        let Some(space) = self.memory_space(user).await? else {
+            return Ok(false);
+        };
         let vector = match observation.search_text(&row) {
             Some(text) => Some(Vector::from(
                 self.embedding_for(user, async {
@@ -404,17 +410,23 @@ impl Store {
         Ok(true)
     }
 
-    pub(crate) async fn recall_vector(&self, user: &UserKey, text: &str) -> Result<RecallVector> {
-        let space = self.memory_space(user).await?;
+    pub(crate) async fn recall_vector(
+        &self,
+        user: &UserKey,
+        text: &str,
+    ) -> Result<Option<RecallVector>> {
+        let Some(space) = self.memory_space(user).await? else {
+            return Ok(None);
+        };
         let embedding = self
             .embedding_for(user, async {
                 Ok(space.store.embedder().embed(text).await?)
             })
             .await?;
-        Ok(RecallVector {
+        Ok(Some(RecallVector {
             model: space.model,
             embedding: embedding.into(),
-        })
+        }))
     }
 
     /// Keep the better of the original and contextual matches. With seeds, rank only

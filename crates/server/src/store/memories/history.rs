@@ -141,8 +141,6 @@ impl Store {
         by: &str,
         reason: Option<&str>,
     ) -> Result<()> {
-        let space = self.memory_space(user).await?;
-        let mut builder = space.store.store(&row.content).expires_at(history_expiry());
         let mut pairs = history_pairs(user, row, by, &now_text());
 
         if let Some(reason) = reason.map(str::trim).filter(|reason| !reason.is_empty()) {
@@ -152,11 +150,19 @@ impl Store {
             ));
         }
 
-        for (key, value) in pairs {
-            builder = builder.meta(key, &value);
+        if let Some(space) = self.memory_space(user).await? {
+            let mut builder = space.store.store(&row.content).expires_at(history_expiry());
+
+            for (key, value) in pairs {
+                builder = builder.meta(key, &value);
+            }
+
+            builder.await?;
+        } else {
+            self.insert_raw_memory(&row.content, Some(history_expiry()), &pairs)
+                .await?;
         }
 
-        builder.await?;
         self.trim_history(user, by).await
     }
 

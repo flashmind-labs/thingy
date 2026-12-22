@@ -70,6 +70,20 @@ impl IntegrationOwner<'_> {
     }
 }
 
+/// Associated data for a server-wide model provider credential (such as
+/// ChatGPT OAuth or OpenRouter OAuth), so it never opens as a user credential.
+pub struct ServerAuthOwner<'a> {
+    pub provider: &'a str,
+}
+
+impl ServerAuthOwner<'_> {
+    fn aad(&self) -> Vec<u8> {
+        ["server provider auth", self.provider]
+            .join("\0")
+            .into_bytes()
+    }
+}
+
 pub struct CredentialKey(SecretBox<[u8; 32]>);
 
 impl CredentialKey {
@@ -144,6 +158,28 @@ impl CredentialKey {
             &owner.aad(),
             sealed,
             &format!("integration {}", owner.provider),
+        )
+    }
+
+    /// A server-wide model provider credential, sealed for `owner`.
+    pub fn seal_server_auth(
+        &self,
+        owner: &ServerAuthOwner<'_>,
+        plain: &SecretString,
+    ) -> Result<Vec<u8>> {
+        self.seal_for(&owner.aad(), plain)
+    }
+
+    /// What `seal_server_auth` sealed for `owner`.
+    pub fn open_server_auth(
+        &self,
+        owner: &ServerAuthOwner<'_>,
+        sealed: &[u8],
+    ) -> Result<SecretString> {
+        self.open_for(
+            &owner.aad(),
+            sealed,
+            &format!("server provider auth {}", owner.provider),
         )
     }
 

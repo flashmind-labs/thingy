@@ -53,7 +53,7 @@ impl User {
 
     /// Jev's category for each of `contents` in one request; `None` when Jev is off or failed.
     pub(super) async fn file_each(&self, contents: &[&str]) -> Vec<Option<&'static str>> {
-        let Some(decision) = self.decision.as_ref() else {
+        let Some(decision) = self.decision() else {
             return vec![None; contents.len()];
         };
 
@@ -87,7 +87,7 @@ impl User {
 
     /// Jev's category for a memory, `None` when Jev is not set up or failed.
     pub(super) async fn file(&self, content: &str) -> Option<&'static str> {
-        let decision = self.decision.as_ref()?;
+        let decision = self.decision()?;
 
         match decision.choose(content, FILE_QUESTION, &FILING).await {
             Ok(category) => Some(category),
@@ -100,7 +100,7 @@ impl User {
 
     /// Files unfiled or stale-category memories a few at a time; returns how many.
     pub(crate) async fn file_memories(&self) -> Result<usize> {
-        if self.decision.is_none() || background_paused() {
+        if self.decision().is_none() || background_paused() {
             return Ok(0);
         }
 

@@ -141,9 +141,8 @@ pub struct CallUsage {
 pub struct Metered {
     inner: Arc<dyn LlmProvider>,
     store: Store,
-    /// Listed once at startup, which also serves `list_models`.
-    models: Option<Vec<ModelInfo>>,
-    prices: HashMap<String, ModelPricing>,
+    /// Model prices, refreshed whenever `list_models` succeeds.
+    prices: std::sync::RwLock<HashMap<String, ModelPricing>>,
 }
 
 impl Metered {
@@ -157,15 +156,23 @@ impl Metered {
         Self {
             inner,
             store,
-            models,
-            prices,
+            prices: std::sync::RwLock::new(prices),
         }
     }
 }
 
 forward_llm!(Metered {
     async fn list_models(&self) -> Option<Vec<ModelInfo>> {
-        self.models.clone()
+        let models = self.inner.list_models().await?;
+        let mut prices = self
+            .prices
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        prices.clear();
+        for info in &models {
+            prices.insert(info.id.clone(), info.pricing.clone());
+        }
+        Some(models)
     }
 
     fn complete(&self, mut request: CompletionRequest) -> CompletionStream {
@@ -185,7 +192,16 @@ forward_llm!(Metered {
         let model = request.model.to_string();
         let charge = CHARGED_TO.try_with(Charge::clone).ok();
         let job = current_job();
-        let pricing = self.prices.get(request.model.name()).cloned();
+        let pricing = {
+            let prices = self
+                .prices
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            prices
+                .get(request.model.name())
+                .or_else(|| prices.get(&model))
+                .cloned()
+        };
         let store = self.store.clone();
         let mut usage: Option<TokenUsage> = None;
         let stream = self

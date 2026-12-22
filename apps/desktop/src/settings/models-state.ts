@@ -111,15 +111,45 @@ export function jobModelsKey(models: OwnerModels): string {
   return all.join("|");
 }
 
-/// A model id typed in: a `vendor/model` OpenRouter id, or why it is not one.
+/// Which OAuth model provider to connect or disconnect (ModelProviderAuth).
+export type ModelProviderAuth = "chat_gpt" | "open_router";
+
+/// Where the server's OpenRouter API key came from (OpenRouterAuthSource).
+export type OpenRouterAuthSource = "none" | "oauth" | "config" | "unknown";
+
+/// Connected status of ChatGPT plan usage and OpenRouter on the server (ProviderAuthStatus).
+export interface ProviderAuthStatus {
+  can_change: boolean;
+  needs_setup: boolean;
+  chatgpt_connected: boolean;
+  chatgpt_email: string | null;
+  chatgpt_plan: string | null;
+  chatgpt_usage_url: string;
+  openrouter_connected: boolean;
+  openrouter_source: OpenRouterAuthSource;
+  embeddings_enabled: boolean;
+}
+
+/// Whether `id` is a ChatGPT plan model (`openai:<slug>`).
+export function isChatGptModel(id: string): boolean {
+  return id.startsWith("openai:");
+}
+
+/// A model id typed in: an OpenRouter `vendor/model` or ChatGPT `openai:<slug>` id, or why it is not one.
 export type TypedModel = { ok: true; id: string } | { ok: false; error: string };
 
 export function typedModel(text: string, allowDecision = false): TypedModel {
-  const id = text.trim().replace(/^openrouter:/, "");
-  if (!id) return { ok: false, error: "Type an OpenRouter model id." };
+  const raw = text.trim();
+  if (!raw) return { ok: false, error: "Type a model id, such as vendor/model or openai:gpt-6.2-sol." };
+  if (!allowDecision && raw.startsWith("openai:")) {
+    const slug = raw.slice("openai:".length);
+    if (!slug || /\s/.test(slug)) return { ok: false, error: `"${raw}" is not a valid ChatGPT model id, such as openai:gpt-6.2-sol.` };
+    return { ok: true, id: raw };
+  }
+  const id = raw.replace(/^openrouter:/, "");
   if (allowDecision && /^jev-\S+$/.test(id)) return { ok: true, id };
   const body = allowDecision && id.startsWith("~") ? id.slice(1) : id;
-  if (/\s/.test(id) || !/^[^/]+\/[^/].*$/.test(body)) return { ok: false, error: `"${id}" is not an OpenRouter id, such as vendor/model.` };
+  if (/\s/.test(id) || !/^[^/]+\/[^/].*$/.test(body)) return { ok: false, error: `"${id}" is not an OpenRouter or ChatGPT id, such as vendor/model.` };
   return { ok: true, id };
 }
 
@@ -264,19 +294,23 @@ export function pricePair(model: ListedModel): string {
   return `in ${formatPrice(model.input_price)} · out ${formatPrice(model.output_price)}`;
 }
 
-/// The heading over `options[index]` when the list is not searched: "Recommended" over
-/// the first recommended model, "All models" over the first other one.
-export function groupHeading(options: readonly PickerOption[], index: number, query: string): "Recommended" | "All models" | null {
+/// The heading over `options[index]` when the list is not searched: "ChatGPT plan"
+/// over ChatGPT models, "Recommended" over the first recommended OpenRouter model,
+/// and "All models" over the rest.
+export function groupHeading(options: readonly PickerOption[], index: number, query: string): "ChatGPT plan" | "Recommended" | "All models" | null {
   const option = options[index];
   if (query.trim() || option?.kind !== "listed") return null;
+  const groupOf = (m: ListedModel): "ChatGPT plan" | "Recommended" | "All models" =>
+    isChatGptModel(m.id) ? "ChatGPT plan" : m.suggested ? "Recommended" : "All models";
+  const group = groupOf(option.model);
   const before = options[index - 1];
-  const group = option.model.suggested;
-  if (before?.kind === "listed" && before.model.suggested === group) return null;
-  return group ? "Recommended" : "All models";
+  if (before?.kind === "listed" && groupOf(before.model) === group) return null;
+  return group;
 }
 
-/// Who makes `id`, from its `vendor/` part: "openai/gpt-6" is OpenAI's.
+/// Who makes `id`, from its `vendor/` part or `openai:` prefix.
 export function vendorOf(id: string): string {
+  if (id.startsWith("openai:")) return "openai";
   return id.replace(/^~/, "").split("/")[0] ?? id;
 }
 

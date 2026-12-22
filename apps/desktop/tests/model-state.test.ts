@@ -40,6 +40,8 @@ test("stored model picks parse safely and shortModelName strips vendor prefixes"
   assert.deepEqual(parseModelPicks(null), NO_MODEL_PICKS);
   assert.deepEqual(parseModelPicks("bad json"), NO_MODEL_PICKS);
   assert.equal(shortModelName("OpenAI: GPT-6.3 Astra"), "GPT-6.3 Astra");
+  assert.equal(shortModelName("ChatGPT: GPT-6.2 Sol"), "GPT-6.2 Sol");
+  assert.equal(shortModelName("openai:gpt-6.2-sol"), "gpt-6.2-sol");
   assert.equal(shortModelName("anthropic/claude-sonnet-5.6"), "claude-sonnet-5.6");
 });
 

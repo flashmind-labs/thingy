@@ -21,13 +21,26 @@ impl Store {
         limit: usize,
     ) -> Result<Vec<Scored>> {
         self.embedding_for(user, async {
+            let Some(space) = self.memory_space(user).await? else {
+                let model = self.default_embedding_model();
+                let score = model.score(Cut::Recallable).max(0.5);
+                let rows = self
+                    .keyword_memories(user, query, limit.saturating_mul(3).max(10))
+                    .await?;
+                return Ok(rows
+                    .into_iter()
+                    .filter(|row| category.is_none_or(|cat| row.category == cat))
+                    .filter(|row| scope.is_none_or(|scope| row.scope == *scope))
+                    .take(limit)
+                    .map(|row| Scored { row, score, model })
+                    .collect());
+            };
             let stored = scope.and_then(Scope::stored);
             let read = if scope == Some(&Scope::User) {
                 limit * 3
             } else {
                 limit
             };
-            let space = self.memory_space(user).await?;
             let mut search = space
                 .store
                 .search(query)
@@ -60,7 +73,9 @@ impl Store {
         cut: Cut,
         limit: usize,
     ) -> Result<Vec<Scored>> {
-        let vector = self.recall_vector(user, query).await?;
+        let Some(vector) = self.recall_vector(user, query).await? else {
+            return Ok(Vec::new());
+        };
         self.ranked_memories(user, &vector, super::Candidates::Direct(cut), limit)
             .await
     }
@@ -136,7 +151,9 @@ impl Store {
         cut: Cut,
     ) -> Result<Vec<Scored>> {
         self.embedding_for(user, async {
-            let space = self.memory_space(user).await?;
+            let Some(space) = self.memory_space(user).await? else {
+                return Ok(Vec::new());
+            };
             let mut similar = space
                 .store
                 .similar(text)

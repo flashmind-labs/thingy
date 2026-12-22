@@ -40,7 +40,7 @@ use flashmind::{core::CancellationToken, tools::mcp::McpRegistry};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fmt,
-    sync::{Arc, Mutex, PoisonError, Weak},
+    sync::{Arc, Mutex, PoisonError, RwLock, Weak},
     time::{Duration, Instant},
 };
 use tokio::{
@@ -85,7 +85,7 @@ pub struct User {
     /// `None` = not yet loaded, `Some(None)` = no user key, `Some(Some(c))` = user's key.
     user_composio: AsyncMutex<Option<Option<Arc<Composio>>>>,
     /// Files memories under a category; without it they stay unfiled.
-    decision: Option<Arc<DecisionTool>>,
+    decision: Arc<RwLock<Option<Arc<DecisionTool>>>>,
     /// MCP servers the user connected, such as Fastmail, made on first use.
     pub(crate) mcp: Arc<McpSlot>,
     /// The servers the user added by URL, which connect only when called.
@@ -115,7 +115,7 @@ pub(crate) struct Shared {
     pub notifications: broadcast::Sender<UserNotice>,
     pub composio_callback_url: Option<String>,
     pub credential_key: Arc<crate::account::credentials::CredentialKey>,
-    pub decision: Option<Arc<DecisionTool>>,
+    pub decision: Arc<RwLock<Option<Arc<DecisionTool>>>>,
     pub desktops: Arc<crate::app::desktop::Desktops>,
 }
 
@@ -158,7 +158,7 @@ impl User {
                 notifications,
                 composio_callback_url: None,
                 credential_key: Arc::new(crate::account::credentials::CredentialKey::random()),
-                decision: None,
+                decision: Arc::new(RwLock::new(None)),
                 desktops: Arc::default(),
             },
         )
@@ -167,6 +167,14 @@ impl User {
     /// The user's id, as configured in the server's auth.
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    /// Jev decision tool, when OpenRouter is connected on the server.
+    pub(crate) fn decision(&self) -> Option<Arc<DecisionTool>> {
+        self.decision
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// The id outside services, such as Composio, know the user by.

@@ -44,6 +44,9 @@ pub struct Config {
     pub public_url: Option<String>,
     /// Postgres connection string. Falls back to `DATABASE_URL`.
     pub database_url: Option<SecretString>,
+    /// Default chat model; falls back to `openrouter:openai/gpt-6.3-astra`
+    /// (or the first available ChatGPT model when running with ChatGPT OAuth only).
+    #[serde(default = "default_model")]
     pub model: String,
     /// Other models the server knows, besides `model`, kept for legacy bots and
     /// compacting older chats.
@@ -183,6 +186,10 @@ pub struct RoleModel {
     pub model: Model,
     #[serde(default = "default_thinking")]
     pub thinking: ReasoningLevel,
+}
+
+fn default_model() -> String {
+    "openrouter:openai/gpt-6.3-astra".to_owned()
 }
 
 fn default_memory_model() -> RoleModel {

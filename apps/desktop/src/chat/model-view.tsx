@@ -7,7 +7,8 @@ import { useStore } from "zustand";
 import { Icon } from "../ui/icons.tsx";
 import { pushLayer } from "../ui/escape.ts";
 import { MAKER_LOGO_SVG } from "../ui/maker-logos.ts";
-import { makerLogo, type ListedModel } from "../settings/models-state.ts";
+import { isChatGptModel, makerLogo, type ListedModel } from "../settings/models-state.ts";
+import { invoke } from "../ui/tauri.ts";
 import { chatModels, defaultChatModel, defaultChatThinking, ensureChatModelsLoaded, setModelPick } from "./model.ts";
 import { chatModelHeading, chatModelRowKey, chatModelRows, chatModelRowValue, chatModelTooltip, modelOverrideOf, modelPillView, placeModelPicker, shortModelName, type ChatModelRow, type PickerPlacement } from "./model-state.ts";
 import { picks, setPick, shownPick } from "./thinking.ts";
@@ -145,6 +146,9 @@ export function ChatModelPicker() {
       case "typed": return !isDefaultModel && activeId === row.id;
     }
   };
+
+  const usingChatGpt = isChatGptModel(activeId);
+  const usageUrl = state.providerAuth?.chatgpt_usage_url ?? "https://chatgpt.com/settings/usage";
 
   const pickRow = (row: ChatModelRow) => {
     setModelPick(chatModelRowValue(row));
@@ -301,8 +305,9 @@ export function ChatModelPicker() {
               </button>
             </Fragment>;
           })}
-          {!rows.length && <p className="dmodel-none" role="status">No model matches. Type vendor/model to use it anyway.</p>}
+          {!rows.length && <p className="dmodel-none" role="status">No model matches. Type vendor/model or openai:&lt;model&gt; to use it anyway.</p>}
           {more > 0 && <p className="dmodel-none" role="status">{more} more: keep typing to narrow.</p>}
+          {(usingChatGpt || state.providerAuth?.chatgpt_connected) && <p className="dmodel-none">Using ChatGPT plan · <button type="button" className="dlink" onClick={() => void invoke("open_url", { url: usageUrl })}>Manage usage</button></p>}
         </div>
       </div>
 

@@ -38,7 +38,7 @@ async fn sync_feeds(app: &App, user: &User, feeds: &[Feed], every: Duration) {
     join_all(
         feeds
             .iter()
-            .map(|&feed| sync_feed(app, decision, user, feed, every)),
+            .map(|&feed| sync_feed(app, decision.as_ref(), user, feed, every)),
     )
     .await;
 }

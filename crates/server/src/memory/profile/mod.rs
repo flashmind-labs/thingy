@@ -130,7 +130,8 @@ async fn read(app: Arc<App>, user: Arc<User>, source: Source, claim: Claim) {
     let mut summary = Summary::default();
     let read = match source {
         Source::Mail(mailbox) => {
-            read_mail(generator, app.decision(), &user, mailbox, &mut summary).await
+            let decision = app.decision();
+            read_mail(generator, decision.as_deref(), &user, mailbox, &mut summary).await
         }
         Source::Calendar(calendar) => read_calendar(generator, &user, calendar, &mut summary).await,
     };

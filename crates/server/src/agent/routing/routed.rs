@@ -10,7 +10,7 @@ use crate::{
     store::Store,
 };
 use flashmind::types::{
-    CompletionRequest, CompletionStream, LlmProvider, ModelInfo, ProviderPreferences,
+    CompletionRequest, CompletionStream, LlmProvider, ModelInfo, Provider, ProviderPreferences,
 };
 use futures::StreamExt;
 use std::sync::Arc;
@@ -46,14 +46,18 @@ forward_llm!(Routed {
         let job = current_job();
 
         Box::pin(async_stream::stream! {
-            request.provider_preferences = resolve(
-                &store,
-                user.as_deref(),
-                request.model.name(),
-                request.provider_preferences.take(),
-                &defaults,
-            )
-            .await;
+            if request.model.provider == Provider::OpenAi {
+                request.provider_preferences = None;
+            } else {
+                request.provider_preferences = resolve(
+                    &store,
+                    user.as_deref(),
+                    request.model.name(),
+                    request.provider_preferences.take(),
+                    &defaults,
+                )
+                .await;
+            }
             let mut stream = with_job(job, || inner.complete(request));
 
             while let Some(event) = stream.next().await {

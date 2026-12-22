@@ -12,7 +12,7 @@ use reqwest::{Client, StatusCode};
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use std::{
-    sync::OnceLock,
+    sync::{OnceLock, PoisonError, RwLock},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -27,7 +27,7 @@ const OPENROUTER_API: &str = "https://openrouter.ai/api/v1";
 
 /// The server's OpenRouter balance, read through its key.
 pub(super) struct OpenRouterCredits {
-    key: Option<SecretString>,
+    key: RwLock<Option<SecretString>>,
     /// Built on the first read, so a server or test that never reads needs no TLS set up.
     client: OnceLock<Client>,
     api: String,
@@ -55,11 +55,17 @@ impl OpenRouterCredits {
     /// Asks the API at `api` instead of OpenRouter's, for tests.
     pub(super) fn at(key: Option<SecretString>, api: &str) -> Self {
         Self {
-            key,
+            key: RwLock::new(key),
             client: OnceLock::new(),
             api: api.trim_end_matches('/').to_owned(),
             read: AsyncMutex::default(),
         }
+    }
+
+    /// Updates the OpenRouter API key live and drops any cached balance.
+    pub(super) async fn set_key(&self, key: Option<SecretString>) {
+        *self.key.write().unwrap_or_else(PoisonError::into_inner) = key;
+        *self.read.lock().await = None;
     }
 
     /// The balance, from the last reading unless it is older than `FRESH_FOR`.
@@ -71,7 +77,12 @@ impl OpenRouterCredits {
     /// older than `FRESH_FOR`. A failed read keeps the last known, and waits
     /// as long to try again.
     pub(super) async fn known(&self) -> Known {
-        let Some(key) = &self.key else {
+        let key = self
+            .key
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let Some(key) = key else {
             return nothing();
         };
         let mut read = self.read.lock().await;
@@ -82,7 +93,7 @@ impl OpenRouterCredits {
             return reading.known.clone();
         }
 
-        let known = match self.fetch(key).await {
+        let known = match self.fetch(&key).await {
             Some(known) => known,
             None => read
                 .as_ref()

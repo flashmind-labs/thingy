@@ -586,6 +586,13 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .djob-note { grid-column: 1 / -1 }
 .djob-pick { min-height: 30px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--fg); font: inherit; font-size: 13px; padding: 0 8px }
 .djob-facts { font-size: 12px }
+.dlink { border: 0; background: none; padding: 0; color: var(--accent, var(--fg)); font: inherit; text-decoration: underline; cursor: pointer }
+.dlink:hover { opacity: .85 }
+.dproviders { display: grid; border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev) }
+.dprovider { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 12px; border-top: 1px solid var(--border) }
+.dprovider:first-child { border-top: 0 }
+.dprovider-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0 }
+.dproviders .djob-note { padding: 8px 12px; border-top: 1px solid var(--border) }
 @container (max-width: 640px) { .djobs { grid-template-columns: minmax(0, 1fr) 136px } .djob-text { grid-row: 1 } .djob > .dbtn { grid-column: 2; grid-row: 1; justify-self: end } .djob .dcombo { grid-column: 1; grid-row: 2 } .djob .dthinkpick { grid-column: 2; grid-row: 2 } .djob > .djob-pick { grid-column: 1 / -1; grid-row: 2 } }
 .dhosts { display: grid; gap: 12px }
 .dcard { border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev); overflow: hidden }

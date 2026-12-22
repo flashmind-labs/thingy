@@ -234,18 +234,92 @@ impl Store {
                 refs: &fact.refs,
             };
             let content = pg_text(fact.content);
-            let space = self.memory_space(user).await?;
-            let mut builder = space
-                .store
-                .store(&content)
-                .expires_at_opt(expiry(&valid, kind));
-            for (key, value) in meta.pairs() {
-                builder = builder.meta(key, &value);
-            }
+            let expires_at = expiry(&valid, kind);
+            let pairs = meta.pairs();
 
-            Ok(builder.await?)
+            if let Some(space) = self.memory_space(user).await? {
+                let mut builder = space.store.store(&content).expires_at_opt(expires_at);
+                for (key, value) in pairs {
+                    builder = builder.meta(key, &value);
+                }
+
+                Ok(builder.await?)
+            } else {
+                self.insert_raw_memory(&content, expires_at, &pairs).await
+            }
         })
         .await
+    }
+
+    /// Inserts a memory without an embedding vector when no embedding provider
+    /// is configured yet. Once an embedder is enabled, `heal_vectors` embeds it.
+    pub(super) async fn insert_raw_memory(
+        &self,
+        content: &str,
+        expires_at: Option<i64>,
+        pairs: &[(&str, String)],
+    ) -> Result<String> {
+        let id = Uuid::new_v4().to_string();
+        let now = Utc::now().timestamp();
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "INSERT INTO memories (id, content, created_at, expires_at) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(&id)
+        .bind(content)
+        .bind(now)
+        .bind(expires_at)
+        .execute(&mut *tx)
+        .await?;
+
+        for (key, value) in pairs {
+            sqlx::query("INSERT INTO memory_meta (memory_id, key, value) VALUES ($1, $2, $3)")
+                .bind(&id)
+                .bind(*key)
+                .bind(value)
+                .execute(&mut *tx)
+                .await?;
+        }
+
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    /// Updates a memory's text, expiry, and metadata without re-embedding it.
+    async fn update_raw_memory(
+        &self,
+        id: &str,
+        content: &str,
+        expires_at: Option<i64>,
+        pairs: &[(&str, &str)],
+    ) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("UPDATE memories SET content = $2, expires_at = $3 WHERE id = $1")
+            .bind(id)
+            .bind(content)
+            .bind(expires_at)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM memory_meta WHERE memory_id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+
+        for (key, value) in pairs {
+            sqlx::query("INSERT INTO memory_meta (memory_id, key, value) VALUES ($1, $2, $3)")
+                .bind(id)
+                .bind(*key)
+                .bind(*value)
+                .execute(&mut *tx)
+                .await?;
+        }
+
+        sqlx::query("DELETE FROM memory_vectors WHERE memory_id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// The user's memory with this id, if it is theirs.
@@ -278,16 +352,18 @@ impl Store {
         let pairs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (*k, v.as_str())).collect();
         // New text keeps only the vector of the model it is embedded with
         // here; a move under way embeds it again.
-        self.memory_space(user)
-            .await?
-            .store
-            .update(
-                &row.id,
-                Some(&pg_text(content)),
-                Some(&pairs),
-                Some(expiry(&row.valid, row.kind)),
-            )
-            .await?;
+        let text = pg_text(content);
+        let expires_at = expiry(&row.valid, row.kind);
+
+        if let Some(space) = self.memory_space(user).await? {
+            space
+                .store
+                .update(&row.id, Some(&text), Some(&pairs), Some(expires_at))
+                .await?;
+        } else {
+            self.update_raw_memory(&row.id, &text, expires_at, &pairs)
+                .await?;
+        }
         Ok(Some(before))
     }
 

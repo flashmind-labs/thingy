@@ -718,3 +718,81 @@ wire_structs! {
         pub context_length: Option<u32>,
     }
 }
+
+/// Which model provider OAuth flow to connect or disconnect.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::IntoStaticStr,
+    strum::EnumString,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum ModelProviderAuth {
+    ChatGpt,
+    OpenRouter,
+    #[serde(other)]
+    Unknown,
+}
+
+/// Where the server's active OpenRouter API key came from.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::IntoStaticStr,
+    strum::EnumString,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum OpenRouterAuthSource {
+    None,
+    Oauth,
+    Config,
+    #[serde(other)]
+    Unknown,
+}
+
+wire_structs! {
+    /// Connected status of the server's ChatGPT and OpenRouter providers.
+    pub struct ProviderAuthStatus {
+        /// Only the server's owner may connect or disconnect providers.
+        pub can_change: bool,
+        /// Neither ChatGPT nor OpenRouter is connected yet.
+        pub needs_setup: bool,
+        /// Whether ChatGPT plan usage is connected via OAuth.
+        pub chatgpt_connected: bool,
+        /// Signed-in ChatGPT account email, when available.
+        #[serde(default)]
+        pub chatgpt_email: Option<String>,
+        /// Signed-in ChatGPT plan label (such as `plus` or `pro`), when available.
+        #[serde(default)]
+        pub chatgpt_plan: Option<String>,
+        /// URL where the user manages their ChatGPT plan usage.
+        pub chatgpt_usage_url: String,
+        /// Whether OpenRouter is configured (via OAuth or `config.toml`).
+        pub openrouter_connected: bool,
+        /// Where the active OpenRouter key came from.
+        pub openrouter_source: OpenRouterAuthSource,
+        /// Whether vector memory embeddings are active.
+        #[serde(default)]
+        pub embeddings_enabled: bool,
+    }
+
+    /// The browser authorization URL and state for a desktop OAuth flow.
+    pub struct ProviderAuthStart {
+        pub auth_url: String,
+        pub state: String,
+    }
+}

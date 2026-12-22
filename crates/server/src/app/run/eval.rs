@@ -589,7 +589,7 @@ impl App {
                 return Ok(());
             }
             checks_left -= 1;
-            let Some(decision) = &self.tools.decision else {
+            let Some(decision) = self.decision() else {
                 return Ok(());
             };
             let calls: Vec<gates::Call> = out
@@ -612,7 +612,7 @@ impl App {
                 can_map,
                 can_schedule,
             };
-            let verdict = gates::review(decision, &draft).await;
+            let verdict = gates::review(&decision, &draft).await;
             checked_to = out.reply.len();
             let Some(verdict) = verdict else {
                 return Ok(());
