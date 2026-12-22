@@ -7,7 +7,9 @@ import { turnElement, turnsOf, viewOf, type Turn } from "../src/chat/transcript.
 import { body, renderChat } from "../src/chat/chat.ts";
 import { follow, send, startRun, stop, type BarEvent } from "../src/chat/runs.ts";
 import { queued, S } from "../src/bar/core.ts";
-import { popQueued } from "../src/chat/queue.ts";
+import { popQueued, sendNow } from "../src/chat/queue.ts";
+import { textPrompt } from "../src/chat/queue-state.ts";
+import { attached } from "../src/chat/attach.ts";
 
 globalThis.getComputedStyle = window.getComputedStyle.bind(window);
 
@@ -113,7 +115,7 @@ test("prompts the reply did not take go out together once it ends", async () => 
   await send("Skip newsletters");
   await send("And flag anything from my boss");
   await settle();
-  assert.deepEqual(queued.get(SESSION)?.list, ["Skip newsletters", "And flag anything from my boss"]);
+  assert.deepEqual(queued.get(SESSION)?.list, ["Skip newsletters", "And flag anything from my boss"].map(textPrompt));
   assert.deepEqual(sent(), []);
 
   emit({ kind: "finished", status: "completed" });
@@ -126,7 +128,7 @@ test("prompts the reply did not take go out together once it ends", async () => 
 
 test("stopping by hand sends the whole queue at once", async () => {
   running("Book a table");
-  queued.set(SESSION, { list: ["for four", "near the office"], sending: [], held: false });
+  queued.set(SESSION, { list: ["for four", "near the office"].map(textPrompt), sending: [], held: false });
   calls.length = 0;
   stop();
   await later();
@@ -257,7 +259,7 @@ test("a server that cannot take a prompt back leaves it to go into the reply", a
   (sendingRow("Open on Sunday")!.querySelector('button[aria-label="Take back"]') as HTMLButtonElement).click();
   await settle();
   await steer.answer("ended");
-  assert.deepEqual(queued.get(SESSION)?.list, ["Open on Sunday"], "it waits for the end of the reply as before");
+  assert.deepEqual(queued.get(SESSION)?.list, ["Open on Sunday"].map(textPrompt), "it waits for the end of the reply as before");
   emit({ kind: "finished", status: "completed" });
   await later();
   await settle();
@@ -337,7 +339,7 @@ test("with an older server, prompts wait in the queue and go out as one", async 
   await send("Under 300 euros");
   await settle();
   assert.equal(calls.filter(call => call.cmd === "steer_run").length, 1, "it asks only once");
-  assert.deepEqual(queued.get(SESSION)?.list, ["Direct only", "Under 300 euros"]);
+  assert.deepEqual(queued.get(SESSION)?.list, ["Direct only", "Under 300 euros"].map(textPrompt));
   assert.match(bar.querySelector(".dhints")!.textContent!, /queue/);
 
   emit({ kind: "finished", status: "completed" });
@@ -345,4 +347,51 @@ test("with an older server, prompts wait in the queue and go out as one", async 
   await settle();
   assert.deepEqual(sent(), ["Direct only\n\nUnder 300 euros"]);
   delete answers.steer_run;
+});
+
+/// The last prompt sent, with its pictures.
+const lastSent = () => {
+  const { message, images } = calls.findLast(call => call.cmd === "send_prompt")!.args as { message: string; images: string[] };
+  return { message, images };
+};
+
+test("pictures sent during a reply wait with their words and go out once it ends", async () => {
+  const { emit } = running("Find flights");
+  calls.length = 0;
+  attached.pics = ["data:fares"];
+  await send("Dubai to London is cheaper");
+  assert.deepEqual(attached.pics, [], "the prompt is free for the next one");
+  assert.equal(bar.querySelector("#queue .qpic")?.getAttribute("src"), "data:fares");
+  // Words typed after it do not overtake it.
+  await send("Use that one");
+  assert.equal(calls.some(call => call.cmd === "steer_run" || call.cmd === "send_prompt"), false);
+
+  // What is typed and attached as the queue goes out stays in the prompt.
+  const ask = bar.querySelector("#ask") as unknown as HTMLTextAreaElement;
+  ask.value = "Also";
+  attached.pics = ["data:draft"];
+  emit({ kind: "finished", status: "completed" });
+  await later();
+  await settle();
+  assert.deepEqual(lastSent(), { message: "Dubai to London is cheaper\n\nUse that one", images: ["data:fares"] });
+  assert.equal(ask.value, "Also");
+  assert.deepEqual(attached.pics, ["data:draft"]);
+  assert.equal(queued.has(SESSION), false);
+  attached.pics = [];
+  ask.value = "";
+});
+
+test("sending a queued picture now stops the reply and sends it", async () => {
+  const { turn } = running("Find flights");
+  calls.length = 0;
+  attached.pics = ["data:fares"];
+  await send("");
+  sendNow(0);
+  await later();
+  await settle();
+  assert.equal(turnState(turn).stopped, true);
+  assert.equal(calls.some(call => call.cmd === "steer_run"), false);
+  assert.deepEqual(lastSent(), { message: "What is this?", images: ["data:fares"] });
+  assert.equal(sent().length, 1);
+  assert.equal(queued.has(SESSION), false);
 });

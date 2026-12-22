@@ -5,6 +5,7 @@ import { refreshHints } from "../bar/hints.ts";
 import { createElement } from "react";
 import { createDocumentScope } from "../ui/document-root.tsx";
 import { ICON } from "../ui/icons.tsx";
+import { fits, joinQueued, type Attachment, type MessageLimits, type QueuedPrompt } from "./queue-state.ts";
 
 // ---------- Attached images and files ----------
 
@@ -17,10 +18,6 @@ export interface AskFile {
   id?: string;
 }
 
-/// A file waiting in the prompt, its bytes in base64 (`FileUpload`, and
-/// its size).
-export type Attachment = Omit<AskFile, "id"> & { data: string };
-
 // Pictures and files pasted or dropped into the prompt, sent with the next
 // message. Each picture is shrunk and sent as JPEG, as the phone does; other
 // files go as they are, up to MAX_UPLOAD in all.
@@ -28,6 +25,7 @@ export const attached: { pics: string[]; files: Attachment[]; error: string; tim
 export const MAX_IMAGES = 8;
 export const MAX_UPLOAD = 5 * 1024 * 1024;
 export const PIC_SIDE = 1024;
+export const MESSAGE_LIMITS: MessageLimits = { attachments: MAX_IMAGES, bytes: MAX_UPLOAD };
 
 export const attachedCount = () => attached.pics.length + attached.files.length;
 
@@ -45,6 +43,21 @@ export function unattach(i: number) {
   else attached.files.splice(i - attached.pics.length, 1);
   attached.error = "";
   drawAttached();
+}
+
+/// Puts a queued prompt's pictures and files back before the attached ones.
+/// False when one message cannot carry them all: nothing changes then.
+export function reattach(prompt: QueuedPrompt) {
+  const all = joinQueued([prompt, { text: "", pics: attached.pics, files: attached.files }]);
+
+  if (!fits(all, MESSAGE_LIMITS)) {
+    attachError("Too many attachments to edit this with the ones here");
+    return false;
+  }
+
+  attached.pics = [...all.pics];
+  attached.files = [...all.files];
+  return true;
 }
 
 export function attachError(text: string) {

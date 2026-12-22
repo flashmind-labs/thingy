@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deniesCard, drain, joinQueued, route, settle, stillTakingBack, type ChatQueue } from "../src/chat/queue-state.ts";
+import { attachmentsWait, deniesCard, drain, joinQueued, route, settle, stillTakingBack, takeMessage, takeTexts, textPrompt, type ChatQueue, type QueuedPrompt } from "../src/chat/queue-state.ts";
 
+const pictures = (text: string, ...pics: string[]): QueuedPrompt => ({ text, pics, files: [] });
 const idle = { running: false, runId: false, approval: false, attached: false, steerable: true };
 
 test("a prompt typed during a reply goes into it when the server takes that", () => {
@@ -31,8 +32,11 @@ test("a prompt typed while an approval card waits denies it and goes out at once
 });
 
 test("the queue goes out as one message, oldest first", () => {
-  assert.equal(joinQueued(["first", "  second\n", "", "third"]), "first\n\nsecond\n\nthird");
-  assert.equal(joinQueued([]), "");
+  assert.equal(joinQueued(["first", "  second\n", "", "third"].map(textPrompt)).text, "first\n\nsecond\n\nthird");
+  assert.deepEqual(joinQueued([]), textPrompt(""));
+  const file = { name: "a.pdf", mime: "application/pdf", size: 1, data: "" };
+  assert.deepEqual(joinQueued([pictures("one", "a"), textPrompt("two"), { ...pictures("", "b", "c"), files: [file] }]),
+    { text: "one\n\ntwo", pics: ["a", "b", "c"], files: [file] });
 });
 
 test("only a prompt the reply took stays out of the queue", () => {
@@ -55,7 +59,7 @@ test("a prompt taken back before the reply read it is gone, or back in the field
   assert.equal(stillTakingBack("failed"), false);
 });
 
-const queue = (list: string[], over: Partial<ChatQueue> = {}): ChatQueue => ({ list, sending: [], held: false, ...over });
+const queue = (list: (string | QueuedPrompt)[], over: Partial<ChatQueue> = {}): ChatQueue => ({ list: list.map(prompt => typeof prompt === "string" ? textPrompt(prompt) : prompt), sending: [], held: false, ...over });
 const reply = { running: false, runId: false, approval: false, steerable: true };
 
 test("a prompt queued before an approval card showed goes into the run the answer resumes", () => {
@@ -70,7 +74,7 @@ test("a prompt the reply did not take tries again when the run carries on", () =
   const q = queue([]);
   // Sent into the run, which answered `ended`: it goes back in the queue.
   assert.equal(settle("ended", "keep"), "requeued");
-  q.list.push("also archive it");
+  q.list.push(textPrompt("also archive it"));
   assert.equal(drain(q, { ...reply, running: true, runId: true }), "steer");
   // An older server waits for the end of the reply instead.
   assert.equal(drain(q, { ...reply, running: true, runId: true, steerable: false }), "wait");
@@ -87,4 +91,28 @@ test("the queue goes out as the next message once the run really ended", () => {
 
 test("a prompt with pictures or files waits for the reply to end", () => {
   assert.equal(route({ ...idle, running: true, runId: true, attached: true }), "queue");
+});
+
+test("queued pictures never go into a reply, and the prompts after them keep their order", () => {
+  const running = { ...reply, running: true, runId: true };
+  const q = queue(["first", pictures("look", "a"), "last"]);
+  assert.equal(attachmentsWait(q), true);
+  assert.equal(drain(q, running), "steer");
+  assert.deepEqual(takeTexts(q.list), [textPrompt("first")]);
+  assert.equal(drain(q, running), "wait");
+  assert.equal(drain(q, reply), "send");
+  // A held queue waits for the user, so it holds nothing typed later back.
+  assert.equal(attachmentsWait({ ...q, held: true }), false);
+  assert.equal(attachmentsWait(queue(["only words"])), false);
+});
+
+test("a queue with more than one message carries goes out over several", () => {
+  const limits = { attachments: 2, bytes: 10 };
+  const file = (size: number): QueuedPrompt => ({ text: "", pics: [], files: [{ name: "a", mime: "", size, data: "" }] });
+  const { list } = queue([pictures("one", "a", "b"), "two", pictures("three", "c"), file(6), file(6)]);
+  assert.deepEqual(takeMessage(list, limits), pictures("one\n\ntwo", "a", "b"));
+  const next = takeMessage(list, limits);
+  assert.deepEqual([next.text, next.pics, next.files.length], ["three", ["c"], 1]);
+  assert.equal(takeMessage(list, limits).files.length, 1);
+  assert.deepEqual(list, []);
 });

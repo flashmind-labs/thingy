@@ -1,9 +1,8 @@
 // A chat's runs: sending a prompt, following what it streams, finishing,
 // watching another device's run and stopping.
-import { chatAsk } from "./chat-shell.tsx";
 import { turnState } from "./turn-state.ts";
 import { invalidateTranscript, setView, shownTurn, turnsOf, viewOf, type Turn } from "./transcript.ts";
-import { attached, attachError, drawAttached } from "./attach.ts";
+import { attached, drawAttached } from "./attach.ts";
 import { drawChats, loadChats, touch } from "./chats.ts";
 import { changed, entry, here, live, newId, queued, S, stopping } from "../bar/core.ts";
 import { refreshHints } from "../bar/hints.ts";
@@ -16,7 +15,6 @@ import { answerHtml } from "./turnrows.ts";
 import { paneShown } from "../ui/active.ts";
 import { Channel, emit, invoke } from "../ui/tauri.ts";
 import { body, drawQueue, forgetChat, keepDown, retireFinished, scrollDown } from "./chat.ts";
-import { grow } from "./ask-height.ts";
 import { addThought, drawWork, endThought, failed, newTurn, removeChatSuggestions, setChatText, suggestions, toolOutput, turnIn, type ToolOutput } from "./turns.ts";
 import { endAgent, endTool, findCall, foldsWhenDone, giveArguments, heldUp, noHoldups, startAgentCall, startTool, stopTools, type HoldupEvent } from "./turn-steps-state.ts";
 import type { Step } from "../ui/turn.ts";
@@ -30,7 +28,7 @@ import { refreshBots } from "../lists/bots.ts";
 import { changesBots } from "../lists/bots-state.ts";
 import { refreshDashboards } from "../lists/dashboards.ts";
 import { canSteer, enqueue, releaseSending, sendQueued, setAsk, steer, steerQueued } from "./queue.ts";
-import { deniesCard, route } from "./queue-state.ts";
+import { attachmentsWait, carries, deniesCard, route, type QueuedPrompt } from "./queue-state.ts";
 import { cancelDictation } from "./dictation.ts";
 import { modelToSend } from "./model.ts";
 import { thinkingToSend } from "./thinking.ts";
@@ -361,47 +359,49 @@ export async function runTurn(id: string | null, first: Turn, run: Promise<unkno
   if (!turnState(turn).done) finish(id, turn);
 }
 
+/// Sends `message` with what is attached, as Return does: into the running
+/// reply, in the queue, or as the chat's next message.
 export async function send(message: string) {
-  const images = attached.pics.slice(), files = attached.files.slice();
-  const n = images.length + files.length;
-  if (!message.trim() && !n) return;
+  const prompt: QueuedPrompt = { text: message.trim(), pics: attached.pics.slice(), files: attached.files.slice() };
+  const withAttachments = carries(prompt);
+  if (!prompt.text && !withAttachments) return;
   // Sent as it is: words still coming would put it back in the prompt.
   cancelDictation();
   const busy = here();
-  if (n && busy?.run) return attachError(`${files.length ? "Files" : "Images"} send once this reply finishes`);
   // "go on" while the reply waits for the user on the Mac lets it go on, rather than queueing.
-  if (busy?.run && await invoke<boolean>("desktop_go_on_said", { text: message }).catch(() => false)) return setAsk("");
+  if (busy?.run && !withAttachments && await invoke<boolean>("desktop_go_on_said", { text: message }).catch(() => false)) return setAsk("");
   // Words sent while the reply waits on a question answer it.
-  if (busy?.run && !n && answerWithText(message)) return setAsk("");
-  const typed = { running: !!busy?.run, runId: !!busy?.run?.id, approval: !!busy?.approval, attached: n > 0, steerable: canSteer() };
+  if (busy?.run && !withAttachments && answerWithText(message)) return setAsk("");
+  const approval = !!busy?.approval;
+  // Words that deny a card do not wait behind queued pictures.
+  const behind = !approval && attachmentsWait(queued.get(S.session));
+  const typed = { running: !!busy?.run, runId: !!busy?.run?.id, approval, attached: withAttachments || behind, steerable: canSteer() };
 
   const to = route(typed);
   // Sent instead of answering the card, it denies it; the server denies its calls as it takes it.
   if (deniesCard(typed, to)) deniedByMessage(S.session);
+  if (to === "steer") return steer(prompt.text);
 
-  switch (to) {
-    case "steer": return steer(message.trim());
-    case "queue": return enqueue(message.trim());
-    case "send": break;
-  }
-
-  message = message.trim() || (n > 1 ? "What are these?" : "What is this?");
   attached.pics = [];
   attached.files = [];
+  if (to === "queue") return enqueue(prompt);
+
+  setAsk("");
+  await sendPrompt(prompt);
+}
+
+/// Sends `prompt` as the open chat's next message, or a new chat's first.
+export async function sendPrompt({ text, pics, files }: QueuedPrompt) {
+  const message = text || (pics.length + files.length > 1 ? "What are these?" : "What is this?");
   // The chat has begun: the prompt asks for a follow-up.
   const began = S.session === null;
   const id = S.session ??= newId();
   const thinking = thinkingToSend(id, began);
   const model = modelToSend(id, began);
   drawAttached();
-  const ask = chatAsk.current;
   removeChatSuggestions(body()!);
-  if (ask) {
-    ask.value = "";
-    grow(ask);
-  }
 
-  const turn = newTurn(message, images.map(url => ({ url })), files);
+  const turn = newTurn(message, pics.map(url => ({ url })), [...files]);
   turnState(turn).user = true;
   startRun(id, turn, null);
   touch(id, message);
@@ -409,7 +409,7 @@ export async function send(message: string) {
   scrollDown();
   await stopping.get(id);
   const uploads = files.map(({ name, mime, data }) => ({ name, mime, data }));
-  await runTurn(id, turn, invoke("send_prompt", { session: id, message, images, files: uploads, thinking, model, botId: S.botId ?? null, onEvent: follow(id, turn) }));
+  await runTurn(id, turn, invoke("send_prompt", { session: id, message, images: pics, files: uploads, thinking, model, botId: S.botId ?? null, onEvent: follow(id, turn) }));
 }
 
 // Chats whose run, started on another device, the bar is looking up or following.

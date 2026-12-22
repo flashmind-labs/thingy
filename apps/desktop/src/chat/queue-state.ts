@@ -1,11 +1,33 @@
 // What happens to a prompt typed while a chat's reply runs, and how the
 // prompts still waiting go out once it ends.
 
+/// A file waiting to go with a prompt, its bytes in base64 (`FileUpload`, and
+/// its size).
+export interface Attachment {
+  name: string;
+  mime: string;
+  size: number;
+  data: string;
+}
+
+/// A prompt waiting for the reply to end, with the pictures and files it
+/// carries. Its text may be empty when it carries some.
+export interface QueuedPrompt {
+  text: string;
+  pics: readonly string[];
+  files: readonly Attachment[];
+}
+
+export const textPrompt = (text: string): QueuedPrompt => ({ text, pics: [], files: [] });
+
+/// Whether `prompt` has pictures or files, which cannot go into a running reply.
+export const carries = (prompt: QueuedPrompt) => prompt.pics.length + prompt.files.length > 0;
+
 /// A chat's prompts typed during its reply. `sending` went into the reply
 /// and wait for the server to take them; `list` waits for the reply to end.
 /// `held` keeps `list` after a reply that failed, until the user sends it.
 export interface ChatQueue {
-  list: string[];
+  list: QueuedPrompt[];
   sending: string[];
   held: boolean;
 }
@@ -31,7 +53,8 @@ export interface Reply {
 }
 
 export interface Busy extends Reply {
-  /// Pictures or files go with the prompt; only a prompt of its own takes them.
+  /// Pictures or files go with the prompt, or with one queued before it that
+  /// it must not overtake; only a prompt of its own takes them.
   attached: boolean;
 }
 
@@ -53,21 +76,51 @@ export const DENIED_BY_MESSAGE = "Denied: you sent a new message";
 export const deniesCard = (busy: Busy, to: Route) => busy.approval && to !== "queue";
 
 /// What happens to a chat's queued prompts as its reply changes: they go into
-/// a reply that runs (again) with a known id, out as the next message once
-/// nothing runs or waits, or they wait. A failed reply's held queue waits for
+/// a reply that runs (again) with a known id, up to the first with pictures
+/// or files, out as the next message once nothing runs or waits, or they wait. A failed reply's held queue waits for
 /// the user.
 export type Drain = "steer" | "send" | "wait";
 
 export function drain(q: ChatQueue, reply: Reply): Drain {
   if (!q.list.length || q.held) return "wait";
-  if (reply.running) return reply.runId && reply.steerable ? "steer" : "wait";
+  if (reply.running) return reply.runId && reply.steerable && !carries(q.list[0]) ? "steer" : "wait";
   if (reply.approval || q.sending.length) return "wait";
   return "send";
 }
 
-/// The queued prompts as the one message they go out as, oldest first.
-export function joinQueued(list: readonly string[]) {
-  return list.map(text => text.trim()).filter(Boolean).join("\n\n");
+/// Whether prompts with pictures or files wait in `q` for the reply to end,
+/// so one typed now waits behind them. A held queue waits for the user.
+export const attachmentsWait = (q: ChatQueue | undefined) => !!q && !q.held && q.list.some(carries);
+
+/// Takes the prompts before the first with pictures or files off `list`.
+export function takeTexts(list: QueuedPrompt[]) {
+  const end = list.findIndex(carries);
+  return list.splice(0, end < 0 ? list.length : end);
+}
+
+/// The most pictures and files one message carries, and the most bytes its
+/// files hold together.
+export interface MessageLimits { attachments: number; bytes: number }
+
+export function fits({ pics, files }: QueuedPrompt, limits: MessageLimits) {
+  return pics.length + files.length <= limits.attachments && files.reduce((sum, file) => sum + file.size, 0) <= limits.bytes;
+}
+
+/// Takes the next message off `list`: its prompts from the oldest on, as many
+/// as one message carries. The rest go out after its reply.
+export function takeMessage(list: QueuedPrompt[], limits: MessageLimits): QueuedPrompt {
+  let end = 1;
+  while (end < list.length && fits(joinQueued(list.slice(0, end + 1)), limits)) end++;
+  return joinQueued(list.splice(0, end));
+}
+
+/// Queued prompts as the one message they go out as, oldest first.
+export function joinQueued(list: readonly QueuedPrompt[]): QueuedPrompt {
+  return {
+    text: list.map(prompt => prompt.text.trim()).filter(Boolean).join("\n\n"),
+    pics: list.flatMap(prompt => prompt.pics),
+    files: list.flatMap(prompt => prompt.files),
+  };
 }
 
 /// What the user asked of a prompt sent into the reply that the server has

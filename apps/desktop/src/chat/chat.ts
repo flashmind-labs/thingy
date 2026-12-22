@@ -18,7 +18,7 @@ import { followEnd, releaseClick, unfollowEnd } from "../ui/followend.ts";
 import { invoke } from "../ui/tauri.ts";
 import type { ChatBody } from "../ui/turn.ts";
 import { grow } from "./ask-height.ts";
-import { canSteer, sendNow, setAsk, takeBackSending } from "./queue.ts";
+import { canSteer, sendNow, setAsk, takeBackQueued, takeBackSending } from "./queue.ts";
 import { openSession } from "./history.ts";
 import { findCachedBot } from "../lists/bots.ts";
 
@@ -112,16 +112,7 @@ export function drawQueue() {
   const shell = chatShell;
   if (!shell || shell.page.host.parentElement !== bar || S.view !== "chat") return;
   const q = queued.get(S.session);
-  const update = (index: number, edit: boolean) => {
-    const current = queued.get(S.session);
-    if (!current) return;
-    const [text] = current.list.splice(index, 1);
-    if (!current.list.length && !current.sending.length) queued.delete(S.session);
-    if (edit) setAsk([text, chatAsk.current?.value ?? ""].filter(value => value.trim()).join("\n\n"));
-    drawQueue();
-    refreshHints();
-    focusAsk();
-  };
+  const update = (index: number, edit: boolean) => { takeBackQueued(index, edit); focusAsk(); };
   flushSync(() => shell.page.show({ view: "chat", props: {
     body: shell.body, hints: currentChatHints(), running: !!here()?.run, approval: !!here()?.approval, steerable: canSteer(), followUp: S.session != null, bot: findCachedBot(S.botId), dock: shell.dock, queue: q ?? null, attachments: attached,
     recent: barRecent(), switcher: switcherShown ? { rows: switchChats(), current: S.session } : null, openRecent: (id: string) => void openRecent(id),
