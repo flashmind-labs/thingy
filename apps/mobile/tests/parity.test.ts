@@ -1,0 +1,529 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { chromium, webkit } from "playwright";
+
+for (const browser of [chromium, webkit])
+  test(
+    browser.name() +
+      " keeps failed sends, drafts and chat settings apart across navigation and restart",
+    async (t) => {
+      const instance = await browser.launch();
+      t.after(() => instance.close());
+      const page = await instance.newPage({
+        viewport: { width: 850, height: 800 },
+      });
+      page.setDefaultTimeout(5000);
+      await page.route("https://mobile.test/**", (r) =>
+        r.fulfill({
+          path:
+            "dist/" +
+            (new URL(r.request().url()).pathname.slice(1) || "index.html"),
+        }),
+      );
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      await page.addInitScript(() => {
+        let active = false;
+        Object.assign(window, {
+          __TAURI_INTERNALS__: {
+            transformCallback: () => 1,
+            invoke: async (
+              cmd: string,
+              args: {
+                message: string;
+                id: string;
+                delta: { onmessage: (u: unknown) => void };
+                options: {
+                  request_id: string;
+                  model: string;
+                  thinking: string;
+                  files: { name: string }[];
+                };
+              },
+            ) => {
+              switch (cmd) {
+                case "is_linked":
+                  return true;
+                case "new_id":
+                  return "fresh";
+                case "chats":
+                  return ["Alpha", "Beta"].map((id) => ({
+                    title: id,
+                    id,
+                    updated_at: 1,
+                    pinned: false,
+                    bot_id: null,
+                  }));
+                case "models":
+                  return {
+                    models: [
+                      {
+                        id: "owner/example",
+                        name: "Sample model",
+                        input_price: null,
+                        output_price: null,
+                        context_length: null,
+                        reasoning: true,
+                        images: false,
+                        audio: false,
+                        first_token_ms: null,
+                        suggested: true,
+                      },
+                    ],
+                  };
+                case "suggestions":
+                  return { personal: false, suggestions: [] };
+                case "active_run":
+                  return null;
+                case "history":
+                  return {
+                    messages: [[false, "History for " + args.id, 42, []]],
+                    pending: null,
+                  };
+                case "routines":
+                  return [
+                    {
+                      id: "check",
+                      label: "Weekly",
+                      chat_id: "Beta",
+                      enabled: true,
+                      schedule: "0 9 * * 1",
+                      bot_id: null,
+                      prompt: "Example",
+                    },
+                  ];
+                case "secrets_list":
+                  return [
+                    {
+                      name: "EXAMPLE_KEY",
+                      hosts: ["example.org"],
+                      unreadable: false,
+                    },
+                  ];
+                case "choose_answer":
+                  window.dispatchEvent(new Event("answered"));
+                  return true;
+                case "profile":
+                  return {
+                    timezone: "UTC",
+                    timezone_set: true,
+                    places: [],
+                    people: [],
+                    entries: [],
+                    curating: false,
+                    last_curated_at: null,
+                    location: null,
+                  };
+                case "dashboards":
+                  return [
+                    {
+                      id: "d1",
+                      title: "Metrics",
+                      source: 'root = Heading("Sample dashboard")',
+                      description: "Example",
+                      chat_id: "Alpha",
+                    },
+                  ];
+                case "stop":
+                  window.dispatchEvent(new Event("stop"));
+                  return;
+                case "send": {
+                  if (args.message === "Choose") {
+                    args.delta.onmessage({
+                      kind: "choice",
+                      text: {
+                        run_id: "run",
+                        query_id: "query",
+                        ask: {
+                          question: "Day?",
+                          options: [{ label: "Monday", description: "" }],
+                          multi_select: false,
+                        },
+                      },
+                    });
+                    await new Promise<void>((resolve) =>
+                      window.addEventListener("answered", () => resolve(), {
+                        once: true,
+                      }),
+                    );
+                    args.delta.onmessage({
+                      kind: "text",
+                      text: '~~~product\n{"title":"Test item","url":"https://example.org/item"}\n~~~',
+                    });
+                    return "completed";
+                  }
+                  if (args.message === "Please stop") {
+                    args.delta.onmessage({ kind: "started", text: "run" });
+                    await new Promise<void>((resolve) =>
+                      window.addEventListener("stop", () => resolve(), {
+                        once: true,
+                      }),
+                    );
+                    return "cancelled";
+                  }
+                  if (active) throw Error("Duplicate send");
+                  const emit = args.delta.onmessage;
+                  const request = args.options;
+                  if (!sessionStorage.getItem("first")) {
+                    sessionStorage.setItem("first", JSON.stringify(request));
+                    active = true;
+                    emit({ kind: "progress", text: "Waiting on network" });
+                    await new Promise<void>((resolve) =>
+                      window.addEventListener("fail", () => resolve(), {
+                        once: true,
+                      }),
+                    );
+                    active = false;
+                    throw Error("Connection interrupted");
+                  }
+                  sessionStorage.setItem("retry", JSON.stringify(request));
+                  emit({ kind: "started", text: "example" });
+                  emit({
+                    kind: "step",
+                    text: {
+                      name: "Calendar",
+                      call_id: "c",
+                      success: true,
+                      output: "Done",
+                    },
+                  });
+                  emit({ kind: "text", text: "Recovered" });
+                  return "completed";
+                }
+                default:
+                  return [];
+              }
+            },
+          },
+        });
+      });
+      await page.goto("https://mobile.test");
+      const row = (id: string) =>
+        page.locator(".chat-row .dchat").filter({ hasText: id });
+      const composer = page.getByRole("textbox", {
+        name: "Message",
+        exact: true,
+      });
+      const model = page.locator(".dmodel-pill");
+      await row("Alpha").click();
+      await page
+        .getByText("History for Alpha", { exact: true })
+        .first()
+        .waitFor();
+      await page.setViewportSize({ width: 320, height: 740 });
+      assert.ok(
+        await page
+          .locator(".chat-options")
+          .evaluate((el) => el.scrollWidth <= el.clientWidth),
+      );
+      await page.setViewportSize({ width: 850, height: 800 });
+      await model.click();
+      await page.getByRole("option", { name: /Sample model/ }).click();
+      await model.click();
+      await page.getByRole("radio", { name: /High/ }).click();
+      await model.click();
+      await composer.fill("First message");
+      await page.getByLabel("Attach files").setInputFiles({
+        name: "sample.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("example"),
+      });
+      await page.getByRole("button", { name: "Send", exact: true }).click();
+      await page.getByText("Waiting on network").waitFor();
+      await composer.fill("Second draft");
+      await row("Beta").click();
+      await page
+        .getByText("History for Beta", { exact: true })
+        .first()
+        .waitFor();
+      assert.doesNotMatch(await model.innerText(), /Sample model/);
+      await composer.fill("Other draft");
+      await page.evaluate(() => window.dispatchEvent(new Event("fail")));
+      await row("Alpha").getByText("Check message").waitFor();
+      await row("Alpha").click();
+      await page
+        .getByText("History for Alpha", { exact: true })
+        .first()
+        .waitFor();
+      assert.equal(await composer.inputValue(), "Second draft");
+      assert.equal(await page.locator("[role=alert]:visible").count(), 1);
+      await page.locator(".queued").getByText("First message").waitFor();
+      await page.reload();
+      await row("Alpha").click();
+      await page
+        .getByText("History for Alpha", { exact: true })
+        .first()
+        .waitFor();
+      assert.equal(await composer.inputValue(), "Second draft");
+      assert.match(await model.innerText(), /Sample model/);
+      assert.match(await model.innerText(), /High/i);
+      await page.getByRole("button", { name: "Retry", exact: true }).click();
+      await page.locator(".queued").waitFor({ state: "detached" });
+      const [first, retry] = await page.evaluate(() => [
+        sessionStorage.getItem("first"),
+        sessionStorage.getItem("retry"),
+      ]);
+      assert.ok(
+        first &&
+          first.includes("sample.txt") &&
+          first.includes("owner/example"),
+      );
+      assert.equal(retry, first);
+      assert.equal(await composer.inputValue(), "Second draft");
+      await row("Beta").click();
+      await page
+        .getByText("History for Beta", { exact: true })
+        .first()
+        .waitFor();
+      assert.equal(await composer.inputValue(), "Other draft");
+      await page.getByText(/Manage routine/).waitFor();
+      await composer.fill("Choose");
+      await page.getByRole("button", { name: "Send", exact: true }).click();
+      await page.getByLabel("Monday").check();
+      await page.getByText("Submit answer").click();
+      await page
+        .locator(".product-list strong")
+        .getByText("Test item")
+        .waitFor();
+      await composer.fill("Please stop");
+      await page.getByRole("button", { name: "Send", exact: true }).click();
+      await composer.fill("Keep queued");
+      await page.getByLabel("Queue message").click();
+      await page.getByLabel("Stop reply").click();
+      await page.getByText("Send queued message").waitFor();
+      await page.getByText("Keep queued").waitFor();
+      await page.getByText("Preferences", { exact: true }).click();
+      await page.getByText("Secrets", { exact: true }).click();
+      await page.getByText("EXAMPLE_KEY", { exact: true }).waitFor();
+      await page.getByRole("button", { name: "Back" }).click();
+      await page.getByRole("button", { name: "Back" }).click();
+      await page.getByText("Profile", { exact: true }).click();
+      await page.locator(".pf-page").waitFor();
+      await page.getByRole("button", { name: "Back" }).click();
+      await page.getByText("Dashboards", { exact: true }).click();
+      await page.getByText("View dashboard").click();
+      await page.locator(".oui-block").getByText("Sample dashboard").waitFor();
+      assert.deepEqual(errors, []);
+    },
+  );
+
+for (const browser of [chromium, webkit])
+  test(
+    browser.name() +
+      " restores approvals and sends each desktop permission scope",
+    async (t) => {
+      const instance = await browser.launch();
+      t.after(() => instance.close());
+      const page = await instance.newPage({
+        viewport: { width: 850, height: 800 },
+      });
+      page.setDefaultTimeout(5000);
+      await page.route("https://mobile.test/**", (r) =>
+        r.fulfill({
+          path:
+            "dist/" +
+            (new URL(r.request().url()).pathname.slice(1) || "index.html"),
+        }),
+      );
+      await page.addInitScript(() => {
+        let done = false;
+        Object.assign(window, {
+          __TAURI_INTERNALS__: {
+            transformCallback: () => 1,
+            invoke: async (
+              cmd: string,
+              args: {
+                decision: string;
+                queryId: string;
+                notices: { onmessage: (notice: unknown) => void };
+              },
+            ) => {
+              const approval = {
+                app: "Example",
+                action: "run a command",
+                fields: [
+                  {
+                    label: "Runs",
+                    value: "echo example",
+                    item: null,
+                    email: null,
+                  },
+                ],
+                arguments: '{"mode":"sample"}',
+              };
+              switch (cmd) {
+                case "is_linked":
+                  return true;
+                case "new_id":
+                  return "fresh";
+                case "chats":
+                  return [
+                    {
+                      id: "review",
+                      title: "Review",
+                      updated_at: 1,
+                      pinned: false,
+                      bot_id: null,
+                    },
+                  ];
+                case "suggestions":
+                  return { personal: false, suggestions: [] };
+                case "active_run":
+                  return null;
+                case "history":
+                  return {
+                    messages: [],
+                    pending: done ? null : { query_id: "test", approval },
+                  };
+                case "watch_approvals":
+                  window.addEventListener("install", () =>
+                    args.notices.onmessage({
+                      session_id: "review",
+                      resolved: false,
+                      pending: {
+                        query_id: "install",
+                        approval: {
+                          ...approval,
+                          action: "install with Homebrew",
+                        },
+                      },
+                    }),
+                  );
+                  return;
+                case "approve":
+                  sessionStorage.setItem(
+                    "scope",
+                    args.queryId + "/" + args.decision,
+                  );
+                  done = true;
+                  return "resumed";
+                case "send":
+                  return "completed";
+                default:
+                  return [];
+              }
+            },
+          },
+        });
+      });
+      for (const scope of ["allow", "session", "always", "deny"]) {
+        await page.goto("https://mobile.test");
+        await page
+          .locator(".chat-row .dchat")
+          .filter({ hasText: "Review" })
+          .click();
+        await page.getByText("echo example").waitFor();
+        await page.setViewportSize({ width: 320, height: 730 });
+        await page.getByText("All parameters").click();
+        await page.getByText("sample", { exact: false }).first().waitFor();
+        const buttons = page.locator(".decision [data-d]");
+        assert.equal(await buttons.count(), 4);
+        assert.ok(
+          await page
+            .locator(".decision")
+            .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+        );
+        await page.locator('[data-d="' + scope + '"]').click();
+        await page.locator(".decision").waitFor({ state: "detached" });
+        assert.equal(
+          await page.evaluate(() => sessionStorage.getItem("scope")),
+          "test/" + scope,
+        );
+        await page.evaluate(() => window.dispatchEvent(new Event("install")));
+        await page.getByText("install with Homebrew?").waitFor();
+        assert.deepEqual(await buttons.allTextContents(), ["Allow", "Deny"]);
+        await page.setViewportSize({ width: 850, height: 800 });
+      }
+    },
+  );
+
+for (const browser of [chromium, webkit])
+  test(
+    browser.name() + " connects a model provider and starts a profile chat",
+    async (t) => {
+      const instance = await browser.launch();
+      t.after(() => instance.close());
+      const page = await instance.newPage({
+        viewport: { width: 411, height: 780 },
+      });
+      page.setDefaultTimeout(5000);
+      await page.route("https://mobile.test/**", (r) =>
+        r.fulfill({
+          path:
+            "dist/" +
+            (new URL(r.request().url()).pathname.slice(1) || "index.html"),
+        }),
+      );
+      await page.addInitScript(() => {
+        let connected = false,
+          next = 0;
+        Object.assign(window, {
+          __TAURI_INTERNALS__: {
+            transformCallback: () => 1,
+            invoke: async (cmd: string, args: { provider: string }) => {
+              switch (cmd) {
+                case "is_linked":
+                  return true;
+                case "new_id":
+                  return "draft" + ++next;
+                case "connect_provider_auth":
+                  connected = args.provider === "chat_gpt";
+                  return {
+                    can_change: true,
+                    needs_setup: !connected,
+                    chatgpt_connected: connected,
+                  };
+                case "provider_auth":
+                  return {
+                    can_change: true,
+                    needs_setup: !connected,
+                    chatgpt_connected: connected,
+                  };
+                case "profile":
+                  return {
+                    timezone: "UTC",
+                    timezone_set: true,
+                    places: [],
+                    people: [],
+                    entries: [],
+                    curating: false,
+                    last_curated_at: null,
+                    location: null,
+                    activity: [],
+                  };
+                case "suggestions":
+                  return { personal: false, suggestions: [] };
+                case "models":
+                  return { models: [] };
+                case "send":
+                  throw Error("Unexpected send");
+                default:
+                  return [];
+              }
+            },
+          },
+        });
+      });
+      await page.goto("https://mobile.test");
+      const connect = page.getByText("Continue with ChatGPT");
+      await connect.waitFor();
+      assert.equal(
+        await page.evaluate(() => document.body.scrollWidth <= innerWidth),
+        true,
+      );
+      await connect.click();
+      await page.locator("#welcome").waitFor();
+      await page.setViewportSize({ width: 850, height: 800 });
+      await page.getByText("Profile", { exact: true }).click();
+      await page
+        .getByTitle("Start a chat to update or collapse profile memories")
+        .click();
+      await page.locator(".pf-page").waitFor({ state: "detached" });
+      assert.match(
+        await page
+          .getByRole("textbox", { name: "Message", exact: true })
+          .inputValue(),
+        /About my profile/,
+      );
+    },
+  );

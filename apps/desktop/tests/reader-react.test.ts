@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { ApprovalFields } from "../src/chat/approval-items-view.tsx";
-import { closeReader } from "../src/chat/reader.ts";
+import { openReader, closeReader } from "../src/chat/reader.ts";
 import type { ApprovalField } from "../src/chat/approval-cards.ts";
 import type { EmailRef, EmailView } from "../src/chat/reader-state.ts";
 
@@ -31,7 +31,7 @@ test("an email row opens the reader, which shows it in a shadow root", async () 
   const host = document.createElement("div");
   bar.append(host);
   const root = createRoot(host);
-  await act(() => root.render(createElement(ApprovalFields, { fields })));
+  await act(() => root.render(createElement(ApprovalFields, { fields, openReader })));
 
   const rows = host.querySelectorAll(".ditems li");
   assert.equal(rows.length, 2);
@@ -75,7 +75,7 @@ test("a double click opens the email once and closing gives focus back to its ro
   const host = document.createElement("div");
   bar.append(host);
   const root = createRoot(host);
-  await act(() => root.render(createElement(ApprovalFields, { fields })));
+  await act(() => root.render(createElement(ApprovalFields, { fields, openReader })));
   const open = host.querySelector<HTMLButtonElement>(".ditems li button.dopen");
   assert.ok(open);
   const reads = () => calls.filter(call => call.cmd === "read_email").length;
@@ -101,7 +101,7 @@ test("an attachment chip saves its file to Downloads, then shows it or why it fa
   const host = document.createElement("div");
   bar.append(host);
   const root = createRoot(host);
-  await act(() => root.render(createElement(ApprovalFields, { fields })));
+  await act(() => root.render(createElement(ApprovalFields, { fields, openReader })));
   const open = host.querySelector<HTMLButtonElement>(".ditems li button.dopen");
   assert.ok(open);
   await act(async () => { open.click(); });

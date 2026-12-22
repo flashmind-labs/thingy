@@ -53,7 +53,7 @@ test("a chat with an attached routine shows the header pill and supports pause, 
     session_agents: [],
     session_files: [],
     session_sources: [],
-    list_crons: [hourlyRoutine, otherRoutine],
+    list_bots: [], list_crons: [hourlyRoutine, otherRoutine],
     toggle_cron: false,
     run_cron: "chat-upload",
     delete_cron: null,
@@ -115,7 +115,7 @@ test("the pill appears after a turn attaches a routine to the open chat and hide
     session_agents: [],
     session_files: [],
     session_sources: [],
-    list_crons: [otherRoutine],
+    list_bots: [], list_crons: [otherRoutine],
   });
 
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-plain" } }));

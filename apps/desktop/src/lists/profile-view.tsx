@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Combo, type ComboAfterPick } from "../settings/combo-view.tsx";
 import { formatAgo } from "../ui/format.ts";
 import { Icon } from "../ui/icons.tsx";
-import type { PersonDraft, ProfileTab } from "./profile.ts";
+
 import {
   ENTITY_KINDS,
   PROFILE_SECTIONS,
@@ -18,6 +18,8 @@ import {
   personAvatarTone,
   personInitials,
   timezoneOptions,
+  type PersonDraft,
+  type ProfileTab,
   type DesktopUserProfile,
   type EntityKind,
   type PersonProfile,

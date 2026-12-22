@@ -1,6 +1,42 @@
 // What approval cards show, kept apart from the DOM so it can be tested:
 // which approvals still wait, and the logo of the app that asks.
 
+import type { EmailRef } from "./reader-state.ts";
+
+/// One line of an approval card. `item` is which of the action's items it
+/// describes, from 1, or `null` for the card as a whole; `email` the email
+/// that item is, which the reader opens, or `null`.
+export interface ApprovalField {
+  label: string;
+  value: string;
+  item: number | null;
+  email: EmailRef | null;
+}
+
+/// An action waiting for the user's OK (`Asking`).
+export interface Asking {
+  query_id: string;
+  app: string;
+  action: string;
+  fields: ApprovalField[];
+  /// Every argument the call sends, as JSON with secrets masked; empty when
+  /// the server sent none.
+  arguments: string;
+}
+
+/// The user's answer to an approval card.
+export type Decision = "allow" | "session" | "always" | "deny";
+
+/// A routine asking for a grant (`request_grant`). A grant always ends, so
+/// its card has no Always, and the Always key allows it.
+export const forRoutine = (action: string | null | undefined) => /for a routine$/.test(action ?? "");
+
+/// A card the user can only allow once: a routine's grant, installing a
+/// program, a skill or an MCP server, or removing an MCP server, which ask
+/// every time. Always and the session key allow it.
+export const onlyOnce = (action: string | null | undefined) => forRoutine(action) || ONCE.test(action ?? "");
+const ONCE = /^install |^remove an MCP server$|^change an MCP proxy$/;
+
 /// Approvals answered here that the server may still list, by the chat they are
 /// in.
 export class AnsweredIds {

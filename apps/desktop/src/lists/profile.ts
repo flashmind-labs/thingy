@@ -12,23 +12,11 @@ import {
   buildProfileChatPrompt,
   type DesktopUserProfile,
   type PersonProfile,
-  type PersonRelation,
+  type PersonDraft,
+  type ProfileTab,
   type ProfileEntry,
   type ProfileSection,
 } from "./profile-state.ts";
-
-export type ProfileTab = "you" | "people";
-
-export interface PersonDraft {
-  id: string | null;
-  entity_id: string | null;
-  name: string;
-  relation: string;
-  summary: string;
-  aliases: string[];
-  facts: string[];
-  relations: PersonRelation[];
-}
 
 interface ProfileStore {
   data: DesktopUserProfile | null;

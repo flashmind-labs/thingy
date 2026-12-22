@@ -1,13 +1,11 @@
 import { AppLogo } from "./applogo-view.tsx";
-import { ApprovalFields } from "./approval-items-view.tsx";
+import { openReader } from "./reader.ts";
+import { ApprovalActions, ApprovalFields } from "./approval-items-view.tsx";
 import { AllParameters } from "./approval-params-view.tsx";
-import { forRoutine, type Decision } from "./approval-cards.ts";
+import { forRoutine, onlyOnce } from "./approval-cards.ts";
 import { answerWorkById, type HeldQuestion } from "../bar/work.ts";
-import { ICON } from "../ui/icons.tsx";
 
 const SAID = { allow: "Allowed once. The work goes on.", session: "Allowed for the rest of this chat. The work goes on.", always: "Allowed, and always allowed from now on. The work goes on.", deny: "Denied. The work goes on without it.", grant: "Allowed for this routine. The work goes on." };
-const BUTTONS: readonly [Decision, string, string, string][] = [["allow", "Allow", "pri", `⌘${ICON.ret}`], ["session", "Allow in this chat", "", `⇧⌘${ICON.ret}`], ["always", "Always allow this tool", "", `⌥⌘${ICON.ret}`], ["deny", "Deny", "warn", "⌘D"]];
-
 export interface BackgroundQuestions { session: string | null; questions: HeldQuestion[]; first: string | null; chatApproval: boolean }
 export function BackgroundView({ value }: { value: BackgroundQuestions }) {
   return <><div className="dmuted">{value.first ? "Background work is waiting for you" : "Background work"}</div>{value.questions.map(question => question.withdrawn || question.answer
@@ -16,5 +14,5 @@ export function BackgroundView({ value }: { value: BackgroundQuestions }) {
 }
 
 function BackgroundCard({ question, session, shortcut }: { question: HeldQuestion; session: string | null; shortcut: boolean }) {
-  return <div className="dcard" data-q={question.query_id}><div className="head"><AppLogo app={question.app} /><div className="dcol"><b>{question.action}?</b><small>Background work asks first</small></div></div><ApprovalFields fields={question.fields} /><AllParameters json={question.arguments} /><div className="acts">{BUTTONS.filter(([decision]) => (decision !== "always" && decision !== "session") || !forRoutine(question.action)).map(([decision, label, cls, key]) => <button className={`dbtn ${cls}`} data-d={decision} key={decision} onClick={() => void answerWorkById(session, question.query_id, decision)}>{label}{shortcut && <kbd dangerouslySetInnerHTML={{ __html: key }} />}</button>)}</div></div>;
+  return <div className="dcard" data-q={question.query_id}><div className="head"><AppLogo app={question.app} /><div className="dcol"><b>{question.action}?</b><small>Background work asks first</small></div></div><ApprovalFields openReader={openReader} fields={question.fields} /><AllParameters json={question.arguments} /><ApprovalActions once={onlyOnce(question.action)} answer={decision => void answerWorkById(session, question.query_id, decision)} shortcuts={shortcut} /></div>;
 }

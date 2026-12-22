@@ -2,47 +2,14 @@
 import { turnState } from "./turn-state.ts";
 import { setView, type Turn } from "./transcript.ts";
 import { entry, live, S, stopping } from "../bar/core.ts";
-import { AnsweredIds } from "./approvals.ts";
+import { AnsweredIds, forRoutine, onlyOnce, type Asking, type Decision } from "./approvals.ts";
 import type { LiveEntry, PendingApproval } from "../bar/core.ts";
 import { refreshHints } from "../bar/hints.ts";
 import { invoke } from "../ui/tauri.ts";
 import { follow, runTurn } from "./runs.ts";
-import type { EmailRef } from "./reader-state.ts";
 import { DENIED_BY_MESSAGE } from "./queue-state.ts";
 
-/// One line of an approval card. `item` is which of the action's items it
-/// describes, from 1, or `null` for the card as a whole; `email` the email
-/// that item is, which the reader opens, or `null`.
-export interface ApprovalField {
-  label: string;
-  value: string;
-  item: number | null;
-  email: EmailRef | null;
-}
-
-/// An action waiting for the user's OK (`Asking`).
-export interface Asking {
-  query_id: string;
-  app: string;
-  action: string;
-  fields: ApprovalField[];
-  /// Every argument the call sends, as JSON with secrets masked; empty when
-  /// the server sent none.
-  arguments: string;
-}
-
-/// The user's answer to an approval card.
-export type Decision = "allow" | "session" | "always" | "deny";
-
-/// A routine asking for a grant (`request_grant`). A grant always ends, so
-/// its card has no Always, and the Always key allows it.
-export const forRoutine = (action: string | null | undefined) => /for a routine$/.test(action ?? "");
-
-/// A card the user can only allow once: a routine's grant, installing a
-/// program, a skill or an MCP server, or removing an MCP server, which ask
-/// every time. Always and the session key allow it.
-export const onlyOnce = (action: string | null | undefined) => forRoutine(action) || ONCE.test(action ?? "");
-const ONCE = /^install |^remove an MCP server$|^change an MCP proxy$/;
+export { forRoutine, onlyOnce, type ApprovalField, type Asking, type Decision } from "./approvals.ts";
 
 /// Turn approvals answered in this window.
 export const answeredTurns = new AnsweredIds();

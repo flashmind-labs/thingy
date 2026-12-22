@@ -9,12 +9,20 @@
   "dependencies": {
     "@tauri-apps/api": "2.13.0",
     "@tauri-apps/plugin-barcode-scanner": "^2.5.3",
+    "@tauri-apps/plugin-opener": "^2.7.3",
+    "idb-keyval": "^6.3.0",
     "jsqr": "^1.4.0",
     "lucide-react": "^1.94.0",
     "qrcode": "^1.5.4",
     "react": "^19",
     "react-dom": "^19",
-    "react-markdown": "^10.1.0"
+    "react-markdown": "^10.1.0",
+    "rehype-katex": "^7.0.1",
+    "remark-breaks": "^4.0.0",
+    "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0",
+    "simple-icons": "^16.41.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.1",
@@ -22,6 +30,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "playwright": "^1.65.0",
+    "prettier": "^3.10.3",
     "typescript": "^6",
     "vite": "^7"
   },

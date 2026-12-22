@@ -362,7 +362,7 @@ test("openui Image and Map components render photos and interactive pins synced 
   await expect(ready).toContainText("Picked: a1");
 
   // Clicking a pin updates the shared $picked state and footer immediately.
-  await torreviejaPin.click({ force: true });
+  await torreviejaPin.click();
   await expect(torreviejaPin).toHaveAttribute("aria-pressed", "true");
   await expect(albateraPin).toHaveAttribute("aria-pressed", "false");
   await expect(ready).toContainText("Picked: a2");

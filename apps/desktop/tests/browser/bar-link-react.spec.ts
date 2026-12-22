@@ -62,3 +62,10 @@ test("synchronous screen replacement remounts a detached account page", async ({
   await page.evaluate(() => { window.__navigation.respond("status", { link: "unlinked", signed_out: false, server: true, live: false, session: null }); window.__navigation.emit("bar-shown", "link"); });
   await expect(page.getByText("Waiting for phone…")).toBeVisible();
 });
+
+test("the sidebar opens the pairing QR code directly", async ({ page }) => {
+  await openDesktop(page, { invite_phone: { code: "PHONE", qr_svg: "<svg></svg>", expires_in: 60 } });
+  await page.getByText("Link a device", { exact: true }).click();
+  await expect(page.locator("#iqr svg")).toBeAttached();
+  await expect(page.getByText("PHONE", { exact: true })).toBeVisible();
+});

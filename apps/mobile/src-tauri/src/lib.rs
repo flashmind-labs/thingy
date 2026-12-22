@@ -1,15 +1,34 @@
+mod actions;
+#[path = "../../../desktop/core/src/chat/email.rs"]
+mod email;
+mod providers;
+use anyhow::Context;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use iroh::{EndpointId, SecretKey};
+use std::time::Duration;
 use std::{
     fs,
     path::Path,
     sync::{Arc, Mutex},
 };
+use tauri::ipc::Channel;
 use tauri::{Manager, State};
 use thingy_proto::{
-    Chat, GetSession, HistoryEntry, InviteDevice, ListChats, Platform, RunEvent, Session,
-    client::Client,
+    ApiError, AppIntegration, Bot, Call, Chat, CreateBot, CreateCron, Cron, DeleteBot,
+    DeleteSession, GetEvents, GetSession, HistoryEntry, InviteDevice, ListApps, ListBots,
+    ListChats, ListCrons, ListMcpServers, ListMemories, ListSkills, ListWebhooks, McpServer,
+    Memory, OpenCronChat, PinSession, Platform, PromptSuggestions, RenameSession, RunEvent,
+    Session, Skill, SuggestPrompts, UpdateBot, UpdateCron, UpdateMemory, UpdateSkill,
+    UpdateWebhook, WebhooksState,
+    client::{Client, refusal},
     link::{SignIn, pairing_uri, read_sign_in},
 };
+use thingy_proto::{AppEvent, PendingApproval, follow::Follow};
+use thingy_proto::{
+    Approval, ChoiceAsk, DeviceQuery, HistoryTool, ListOwnerModelChoices, MAX_UPLOAD,
+    OwnerModelChoices, ReasoningLevel, SecretAsk, Upload, WebSource,
+};
+use tokio::time::timeout;
 use uuid::Uuid;
 
 const PLATFORM: Platform = if cfg!(target_os = "ios") {
@@ -17,6 +36,12 @@ const PLATFORM: Platform = if cfg!(target_os = "ios") {
 } else {
     Platform::Android {}
 };
+
+const READ_TIMEOUT: Duration = Duration::from_secs(12);
+
+fn retryable(error: &anyhow::Error) -> bool {
+    !error.is::<ApiError>() && refusal(error).is_none()
+}
 
 struct Phone {
     key: SecretKey,
@@ -37,6 +62,39 @@ impl Phone {
             .clone()
             .ok_or_else(|| anyhow::anyhow!("Connect your phone first"))
     }
+    // A suspended phone can keep a stale relay connection after changing networks.
+    // Replace it once even when several reads fail together.
+    fn reconnect(&self, old: &Arc<Client>) -> anyhow::Result<Arc<Client>> {
+        let fresh = Arc::new(
+            Client::new(old.base(), self.key.clone())?
+                .with_app(PLATFORM, env!("CARGO_PKG_VERSION")),
+        );
+        let mut slot = self
+            .client
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Connection unavailable"))?;
+        let current = slot.as_mut().context("Connect your phone first")?;
+
+        if Arc::ptr_eq(current, old) {
+            *current = fresh;
+        }
+
+        Ok(current.clone())
+    }
+
+    async fn read<R: Call + Sync>(&self, request: &R) -> anyhow::Result<R::Reply> {
+        let client = self.current()?;
+        match timeout(READ_TIMEOUT, client.call(request)).await {
+            Ok(Ok(reply)) => return Ok(reply),
+            Ok(Err(error)) if !retryable(&error) => return Err(error),
+            _ => {}
+        }
+        let fresh = self.reconnect(&client)?;
+        timeout(READ_TIMEOUT, fresh.call(request))
+            .await
+            .context("The assistant is unreachable. Check your connection and retry.")?
+    }
+
     fn load(dir: &Path) -> anyhow::Result<Self> {
         fs::create_dir_all(dir)?;
         let path = dir.join("identity");
@@ -125,30 +183,173 @@ async fn connect(
 }
 
 #[tauri::command]
-async fn chats(phone: State<'_, Phone>) -> tauri::Result<Option<Vec<Session>>> {
-    let Ok(client) = phone.current() else {
-        return Ok(None);
-    };
-    Ok(Some(client.call(&ListChats {}).await?))
+fn is_linked(phone: State<'_, Phone>) -> tauri::Result<bool> {
+    let client = phone
+        .client
+        .lock()
+        .map_err(|_| anyhow::anyhow!("Connection unavailable"))?;
+    Ok(client.is_some())
 }
 
 #[tauri::command]
-async fn history(phone: State<'_, Phone>, id: Uuid) -> tauri::Result<Vec<(bool, String)>> {
-    Ok(phone
-        .current()?
-        .call(&GetSession { id: id.to_string() })
-        .await?
+async fn chats(phone: State<'_, Phone>) -> tauri::Result<Option<Vec<Session>>> {
+    Ok(Some(phone.read(&ListChats {}).await?))
+}
+
+type MessageRow = (bool, String, Option<i64>, Vec<HistoryTool>);
+
+#[derive(Default, serde::Serialize)]
+struct History {
+    messages: Vec<MessageRow>,
+    pending: Option<Waiting>,
+}
+
+#[derive(serde::Serialize)]
+struct Waiting {
+    query_id: String,
+    approval: Approval,
+}
+
+#[derive(serde::Serialize)]
+struct ApprovalNotice {
+    session_id: String,
+    pending: PendingApproval,
+    resolved: bool,
+}
+
+#[tauri::command]
+async fn watch_approvals(
+    phone: State<'_, Phone>,
+    watcher: State<'_, Mutex<Option<Follow>>>,
+    notices: Channel<ApprovalNotice>,
+) -> tauri::Result<()> {
+    let client = phone.current()?;
+    let follow = Follow::start(
+        client,
+        Arc::new(move |event| {
+            if let AppEvent::Notice { notice, .. } = event
+                && !notice.group
+                && let Some(pending) = notice.approval
+            {
+                let _ = notices.send(ApprovalNotice {
+                    session_id: notice.session_id,
+                    pending,
+                    resolved: notice.changed,
+                });
+            }
+            // Receiving a card does not mean the user saw it. Keep push delivery.
+            false
+        }),
+    );
+    *watcher
+        .lock()
+        .map_err(|_| anyhow::anyhow!("Approval updates unavailable"))? = Some(follow);
+    Ok(())
+}
+
+#[tauri::command]
+async fn history(phone: State<'_, Phone>, id: Uuid) -> tauri::Result<History> {
+    let entries = match phone.read(&GetSession { id: id.to_string() }).await {
+        Ok(entries) => entries,
+        Err(e) if matches!(e.downcast_ref::<ApiError>(), Some(ApiError::NotFound {})) => {
+            return Ok(History::default());
+        }
+        Err(e) => return Err(e.into()),
+    };
+    Ok(chat_history(entries))
+}
+
+fn chat_history(entries: Vec<HistoryEntry>) -> History {
+    let mut pending = None;
+    let messages = entries
         .into_iter()
-        .map(|entry| match entry {
-            HistoryEntry::User { content, .. } => (true, content),
-            HistoryEntry::Assistant { content, .. } => (false, content),
-            HistoryEntry::Scheduled { label, .. } => (false, label),
-            HistoryEntry::Approval { .. } => (
-                false,
-                "Approval requested. Check desktop for details.".into(),
-            ),
+        .filter_map(|entry| match entry {
+            HistoryEntry::User {
+                content, timestamp, ..
+            } => Some((true, content, Some(timestamp), vec![])),
+            HistoryEntry::Assistant {
+                content,
+                timestamp,
+                tools,
+                ..
+            } => Some((false, content, Some(timestamp), tools)),
+            HistoryEntry::Scheduled { label, timestamp } => {
+                Some((false, label, Some(timestamp), vec![]))
+            }
+            HistoryEntry::Approval { query_id, approval } => {
+                pending = Some(Waiting { query_id, approval });
+                None
+            }
         })
-        .collect())
+        .collect();
+    History { messages, pending }
+}
+
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", content = "text", rename_all = "snake_case")]
+enum ReplyUpdate {
+    Progress(String),
+    Text(String),
+    Started(String),
+    Step(HistoryTool),
+    Sources(Vec<WebSource>),
+    Approval {
+        query_id: String,
+        approval: Approval,
+    },
+    Choice {
+        run_id: String,
+        query_id: String,
+        ask: ChoiceAsk,
+    },
+    Secret {
+        run_id: String,
+        query_id: String,
+        ask: SecretAsk,
+    },
+}
+
+#[derive(serde::Deserialize)]
+struct TurnOptions {
+    request_id: Uuid,
+    model: Option<String>,
+    thinking: Option<ReasoningLevel>,
+    research: bool,
+    images: Vec<String>,
+    files: Vec<Attachment>,
+    resume: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct Attachment {
+    name: String,
+    mime: String,
+    data: String,
+}
+
+fn uploads(files: Vec<Attachment>) -> anyhow::Result<Vec<Upload>> {
+    let mut left = MAX_UPLOAD;
+    files
+        .into_iter()
+        .map(|file| {
+            let data = STANDARD.decode(file.data)?;
+            left = left.checked_sub(data.len()).context("Files exceed 5 MB")?;
+            Ok(Upload {
+                name: file.name,
+                mime: file.mime,
+                data,
+            })
+        })
+        .collect()
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum TurnResult {
+    Completed,
+    Reconnected,
+    Waiting,
+    Cancelled,
 }
 
 #[tauri::command]
@@ -156,46 +357,303 @@ async fn send(
     phone: State<'_, Phone>,
     id: Uuid,
     message: String,
-    delta: tauri::ipc::Channel<String>,
-) -> tauri::Result<()> {
-    let mut replies = phone
-        .current()?
-        .stream(&Chat {
-            session_id: id,
-            request_id: Uuid::new_v4(),
-            message,
-            images: vec![],
-            model: None,
-            thinking: None,
-            platform: Some(PLATFORM),
-            files: vec![],
-            research: false,
-            voice: None,
-            spoken: false,
-            screen: None,
-            progress: false,
-            thinking_pick: None,
-            secrets: false,
-            choices: false,
-        })
-        .await?;
-    while let Some(event) = replies.next().await? {
-        match event.event {
-            RunEvent::DeviceQuery { .. } => {
-                delta.send("Check desktop for a pending request.".into())?
+    bot_id: Option<String>,
+    options: TurnOptions,
+    delta: Channel<ReplyUpdate>,
+) -> tauri::Result<TurnResult> {
+    let progress = |label: String| delta.send(ReplyUpdate::Progress(label));
+    if options.images.len() > 8 {
+        return Err(anyhow::anyhow!("Attach up to eight images").into());
+    }
+    let request = Chat {
+        bot_id,
+        session_id: id,
+        request_id: options.request_id,
+        message,
+        images: options.images,
+        model: None,
+        model_pick: options.model,
+        thinking: None,
+        platform: Some(PLATFORM),
+        files: uploads(options.files)?,
+        research: options.research,
+        voice: None,
+        spoken: false,
+        screen: None,
+        progress: true,
+        thinking_pick: options.thinking,
+        secrets: true,
+        choices: true,
+    };
+    let mut client = phone.current()?;
+    // The server deduplicates chat submissions by request_id. Never mint a new
+    // request when the connection drops before we receive the response headers.
+    let mut run = options.resume;
+    let mut replies = if let Some(run_id) = run.clone() {
+        timeout(
+            READ_TIMEOUT,
+            client.stream(&GetEvents {
+                run_id,
+                after: 0,
+                progress: true,
+                secrets: true,
+                choices: true,
+            }),
+        )
+        .await
+        .context("Could not resume reply")??
+    } else {
+        match timeout(READ_TIMEOUT, client.stream(&request)).await {
+            Ok(Ok(stream)) => stream,
+            Ok(Err(error)) if !retryable(&error) => return Err(error.into()),
+            _ => {
+                progress("Reconnecting…".into())?;
+                client = phone.reconnect(&client)?;
+                timeout(READ_TIMEOUT, client.stream(&request))
+                    .await
+                    .context("Could not confirm delivery. Check the chat before sending again.")??
             }
-            RunEvent::TextDelta { delta: text } => delta.send(text)?,
+        }
+    };
+    let mut after = 0;
+    let mut resumed = false;
+    let mut thinking = false;
+    loop {
+        let event = match timeout(Duration::from_secs(90), replies.next()).await {
+            Ok(Ok(Some(event))) => event,
+            Ok(Err(error)) if !retryable(&error) => return Err(error.into()),
+            _ if !resumed && run.is_some() => {
+                resumed = true;
+                progress("Reconnecting…".into())?;
+                client = phone.reconnect(&client)?;
+                let resume = GetEvents {
+                    run_id: run.clone().context("Missing run")?,
+                    after,
+                    progress: true,
+                    secrets: true,
+                    choices: true,
+                };
+                replies = timeout(READ_TIMEOUT, client.stream(&resume))
+                    .await
+                    .context("Could not reconnect to this reply.")??;
+                progress("Waiting for reply…".into())?;
+                continue;
+            }
+            _ => {
+                return Err(anyhow::anyhow!(
+                    "Reply interrupted. Reopen this chat to check its history."
+                )
+                .into());
+            }
+        };
+        after = event.seq;
+        if !matches!(event.event, RunEvent::ReasoningDelta { .. }) {
+            thinking = false
+        }
+        match event.event {
+            RunEvent::RunStarted { run_id, .. } => {
+                delta.send(ReplyUpdate::Started(run_id.clone()))?;
+                run = Some(run_id);
+                progress("Thinking…".into())?;
+            }
+            RunEvent::ReasoningDelta { .. } if !thinking => {
+                thinking = true;
+                progress("Thinking…".into())?;
+            }
+            RunEvent::ToolStarted {
+                name, description, ..
+            } => progress(if description.trim().is_empty() {
+                format!("Using {name}…")
+            } else {
+                description
+            })?,
+            RunEvent::ToolResult {
+                name,
+                call_id,
+                output,
+                success,
+            } => {
+                delta.send(ReplyUpdate::Step(HistoryTool {
+                    name,
+                    call_id,
+                    output,
+                    success,
+                }))?;
+                progress("Reviewing results…".into())?;
+            }
+            RunEvent::Sources { sources } => delta.send(ReplyUpdate::Sources(sources))?,
+            RunEvent::DeviceQuery { query_id, query } => {
+                let run_id = run.clone().context("No active run")?;
+                match query {
+                    DeviceQuery::Approve { approval } => {
+                        delta.send(ReplyUpdate::Approval { query_id, approval })?
+                    }
+                    DeviceQuery::Choice { ask } => delta.send(ReplyUpdate::Choice {
+                        run_id,
+                        query_id,
+                        ask,
+                    })?,
+                    DeviceQuery::Secret { ask } => delta.send(ReplyUpdate::Secret {
+                        run_id,
+                        query_id,
+                        ask,
+                    })?,
+                    _ => {
+                        progress("Waiting for desktop…".into())?;
+                        continue;
+                    }
+                }
+                progress("Waiting for your answer…".into())?;
+            }
+            RunEvent::Compacting {} => progress("Summarizing conversation…".into())?,
+            RunEvent::Compacted {} => progress("Thinking…".into())?,
+
+            RunEvent::TextDelta { delta: text } => delta.send(ReplyUpdate::Text(text))?,
             RunEvent::Error { message } => return Err(anyhow::anyhow!(message).into()),
-            RunEvent::RunFinished { .. } => return Ok(()),
+            RunEvent::RunFinished { status, .. } => {
+                return match status.as_str() {
+                    "completed" if resumed => Ok(TurnResult::Reconnected),
+                    "completed" => Ok(TurnResult::Completed),
+                    "waiting" => Ok(TurnResult::Waiting),
+                    "cancelled" | "canceled" => Ok(TurnResult::Cancelled),
+                    _ => Err(anyhow::anyhow!(
+                        "Reply ended ({status}). Check the chat for details."
+                    )
+                    .into()),
+                };
+            }
             _ => {}
         }
     }
-    Err(anyhow::anyhow!("Reply interrupted. Reopen this chat to check its history.").into())
 }
 
 #[tauri::command]
 fn new_id() -> Uuid {
     Uuid::new_v4()
+}
+
+#[tauri::command]
+async fn suggestions(phone: State<'_, Phone>) -> tauri::Result<PromptSuggestions> {
+    Ok(phone
+        .current()?
+        .call(&SuggestPrompts { refresh: false })
+        .await?)
+}
+
+#[tauri::command]
+async fn enable_webhook(phone: State<'_, Phone>, id: String, enabled: bool) -> tauri::Result<()> {
+    phone
+        .current()?
+        .call(&UpdateWebhook {
+            id,
+            enabled: Some(enabled),
+            name: None,
+            custom_domain: None,
+            clear_custom_domain: false,
+            secret: None,
+            clear_secret: false,
+            prompt: None,
+            clear_prompt: false,
+            bot_id: None,
+            clear_bot: false,
+        })
+        .await?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn bots(phone: State<'_, Phone>) -> tauri::Result<Vec<Bot>> {
+    Ok(phone.read(&ListBots {}).await?)
+}
+
+#[tauri::command]
+async fn models(phone: State<'_, Phone>) -> tauri::Result<OwnerModelChoices> {
+    Ok(phone.read(&ListOwnerModelChoices {}).await?)
+}
+
+#[tauri::command]
+async fn apps(phone: State<'_, Phone>) -> tauri::Result<Vec<AppIntegration>> {
+    Ok(phone.read(&ListApps {}).await?)
+}
+
+#[tauri::command]
+async fn mcps(phone: State<'_, Phone>) -> tauri::Result<Vec<McpServer>> {
+    Ok(phone.read(&ListMcpServers {}).await?)
+}
+
+#[tauri::command]
+async fn memories(phone: State<'_, Phone>) -> tauri::Result<Vec<Memory>> {
+    Ok(phone.read(&ListMemories {}).await?)
+}
+
+#[tauri::command]
+async fn routines(phone: State<'_, Phone>) -> tauri::Result<Vec<Cron>> {
+    Ok(phone.read(&ListCrons {}).await?)
+}
+
+#[tauri::command]
+async fn skills(phone: State<'_, Phone>) -> tauri::Result<Vec<Skill>> {
+    Ok(phone.read(&ListSkills {}).await?)
+}
+
+#[tauri::command]
+async fn webhooks(phone: State<'_, Phone>) -> tauri::Result<WebhooksState> {
+    Ok(phone.read(&ListWebhooks {}).await?)
+}
+
+#[tauri::command]
+async fn create_bot(phone: State<'_, Phone>, request: CreateBot) -> tauri::Result<Bot> {
+    Ok(phone.current()?.call(&request).await?)
+}
+
+#[tauri::command]
+async fn update_bot(phone: State<'_, Phone>, request: UpdateBot) -> tauri::Result<Bot> {
+    Ok(phone.current()?.call(&request).await?)
+}
+
+#[tauri::command]
+async fn delete_bot(phone: State<'_, Phone>, request: DeleteBot) -> tauri::Result<()> {
+    Ok(phone.current()?.call(&request).await?)
+}
+
+#[tauri::command]
+async fn pin_chat(phone: State<'_, Phone>, request: PinSession) -> tauri::Result<()> {
+    Ok(phone.current()?.call(&request).await?)
+}
+
+#[tauri::command]
+async fn delete_chat(phone: State<'_, Phone>, request: DeleteSession) -> tauri::Result<()> {
+    Ok(phone.current()?.call(&request).await?)
+}
+
+#[tauri::command]
+async fn rename_chat(phone: State<'_, Phone>, request: RenameSession) -> tauri::Result<()> {
+    Ok(phone.current()?.call(&request).await?)
+}
+
+#[tauri::command]
+async fn update_memory(phone: State<'_, Phone>, request: UpdateMemory) -> tauri::Result<()> {
+    Ok(phone.current()?.call(&request).await?)
+}
+
+#[tauri::command]
+async fn update_skill(phone: State<'_, Phone>, request: UpdateSkill) -> tauri::Result<Skill> {
+    Ok(phone.current()?.call(&request).await?)
+}
+
+#[tauri::command]
+async fn open_routine(phone: State<'_, Phone>, request: OpenCronChat) -> tauri::Result<String> {
+    Ok(phone.current()?.call(&request).await?)
+}
+
+#[tauri::command]
+async fn update_routine(phone: State<'_, Phone>, request: UpdateCron) -> tauri::Result<()> {
+    Ok(phone.current()?.call(&request).await?)
+}
+
+#[tauri::command]
+async fn create_routine(phone: State<'_, Phone>, request: CreateCron) -> tauri::Result<String> {
+    Ok(phone.current()?.call(&request).await?)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -205,21 +663,120 @@ pub fn run() {
 
     let builder = tauri::Builder::default();
     #[cfg(mobile)]
-    let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
+    let builder = builder
+        .plugin(tauri_plugin_barcode_scanner::init())
+        .plugin(tauri_plugin_opener::init());
     builder
         .setup(|app| {
+            app.manage(Mutex::new(None::<Follow>));
             app.manage(Phone::load(&app.path().app_data_dir()?)?);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            actions::devices,
+            actions::profile,
+            actions::dashboards,
+            actions::graph,
+            actions::grants,
+            actions::credits,
+            actions::usage,
+            actions::owner_models,
+            actions::permissions,
+            actions::accounts,
+            watch_approvals,
+            actions::active_run,
+            actions::session_files,
+            actions::session_images,
+            actions::sources,
+            actions::context_usage,
+            actions::search_apps,
+            actions::memory_history,
+            actions::improvements,
+            actions::stop,
+            actions::timezone,
+            actions::provider_auth,
+            providers::connect_provider_auth,
+            actions::disconnect_provider_auth,
+            actions::routed_models,
+            actions::secret_allows,
+            actions::forget_secret_allow,
+            actions::providers,
+            actions::set_providers,
+            actions::endpoints,
+            actions::dictate,
+            actions::secrets_list,
+            actions::save_secret,
+            actions::add_secret,
+            actions::remove_secret,
+            actions::active_runs,
+            actions::remove_device,
+            actions::delete_dashboard,
+            actions::delete_memory,
+            actions::delete_skill,
+            actions::undo_skill,
+            actions::run_routine,
+            actions::delete_routine,
+            actions::revoke,
+            actions::create_hook,
+            actions::update_hook,
+            actions::delete_hook,
+            actions::connect_app,
+            actions::disconnect_app,
+            actions::remove_account,
+            actions::add_server,
+            actions::connect_server,
+            actions::remove_server,
+            actions::rename_server,
+            actions::curate,
+            actions::improve,
+            actions::pause_improvement,
+            actions::set_model,
+            actions::set_thinking,
+            actions::save_entry,
+            actions::delete_entry,
+            actions::save_person,
+            actions::delete_person,
+            actions::query_dashboard_tool,
+            actions::approve,
+            actions::read_email,
+            actions::choose_answer,
+            actions::secret_answer,
+            actions::save_permissions,
+            actions::file_data,
             scan_assistant,
             invite,
             new_id,
+            is_linked,
             connect,
             chats,
             history,
+            suggestions,
+            enable_webhook,
+            bots,
+            models,
+            apps,
+            mcps,
+            memories,
+            routines,
+            skills,
+            webhooks,
+            create_bot,
+            update_bot,
+            delete_bot,
+            pin_chat,
+            delete_chat,
+            rename_chat,
+            update_memory,
+            update_skill,
+            open_routine,
+            update_routine,
+            create_routine,
             send
         ])
         .run(tauri::generate_context!())
         .expect("mobile app startup failed");
 }
+
+#[cfg(test)]
+#[path = "tests/connection.rs"]
+mod connection_tests;

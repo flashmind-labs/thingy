@@ -1,12 +1,29 @@
 import { Fragment, useMemo, useState, type KeyboardEvent } from "react";
-import type { ApprovalField } from "./approval-cards.ts";
+import type { ApprovalField, Decision } from "./approvals.ts";
 import { Icon } from "../ui/icons.tsx";
 import { itemPage, layoutFields, pageStep, rangeLabel, turnPage, type ApprovalItem } from "./approval-items-state.ts";
-import { openReader } from "./reader.ts";
+import type { EmailRef } from "./reader-state.ts";
+
+type OpenReader = (email: EmailRef, title: string) => void;
+
+export function ApprovalActions({ once, answer, shortcuts }: {
+  once: boolean;
+  answer: (decision: Decision) => void;
+  shortcuts: boolean;
+}) {
+  return <div className="acts">
+    <button className="dbtn pri" data-d="allow" onClick={() => answer("allow")}>Allow{shortcuts && <kbd>⌘<Icon name="ret" /></kbd>}</button>
+    {!once && <>
+      <button className="dbtn" data-d="session" title="Allow this action without asking until this chat ends" onClick={() => answer("session")}>Allow in this chat{shortcuts && <kbd>⇧⌘<Icon name="ret" /></kbd>}</button>
+      <button className="dbtn" data-d="always" title="Let this tool run without asking from now on. Change it under Apps in Settings." onClick={() => answer("always")}>Always allow this tool{shortcuts && <kbd>⌥⌘<Icon name="ret" /></kbd>}</button>
+    </>}
+    <button className="dbtn warn" data-d="deny" onClick={() => answer("deny")}>Deny{shortcuts && <kbd>⌘D</kbd>}</button>
+  </div>;
+}
 
 /// An approval card's fields: its own as label and value, and the items the
 /// action is on as rows, three at a time with a pager when there are more.
-export function ApprovalFields({ fields }: { fields: readonly ApprovalField[] }) {
+export function ApprovalFields({ fields, openReader }: { openReader: OpenReader; fields: readonly ApprovalField[] }) {
   const layout = useMemo(() => layoutFields(fields), [fields]);
   const [page, setPage] = useState(0);
   const shown = itemPage(layout.items, page);
@@ -22,7 +39,7 @@ export function ApprovalFields({ fields }: { fields: readonly ApprovalField[] })
   return <>
     {layout.head.length > 0 && <FieldList fields={layout.head} />}
     {total > 0 && <div className="ditems" role="group" aria-label={total === 1 ? "1 item" : `${total} items`} tabIndex={shown.kind === "paged" ? 0 : undefined} onKeyDown={onKeyDown}>
-      <ol>{shown.shown.map(item => <ItemRow key={item.key} item={item} />)}</ol>
+      <ol>{shown.shown.map(item => <ItemRow openReader={openReader} key={item.key} item={item} />)}</ol>
       {shown.kind === "paged" && <div className="dpager">
         <span aria-live="polite">{rangeLabel(shown)}</span>
         <span className="pg">
@@ -40,7 +57,7 @@ function FieldList({ fields }: { fields: readonly ApprovalField[] }) {
 }
 
 /// One item as a row; an email opens in the reader on a click or Enter.
-function ItemRow({ item }: { item: ApprovalItem }) {
+function ItemRow({ item, openReader }: { item: ApprovalItem; openReader: OpenReader }) {
   const line = (field: ApprovalField, className: string) => <span className={className} title={`${field.label}: ${field.value}`}>{field.value}</span>;
   const lines = <>
     {line(item.main, "mn")}

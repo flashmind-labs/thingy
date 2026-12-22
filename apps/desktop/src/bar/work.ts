@@ -1,5 +1,5 @@
 import { body, keepDown } from "../chat/chat.ts";
-import { type ApprovalField, type Decision, forRoutine } from "../chat/approval-cards.ts";
+import { type ApprovalField, type Decision, onlyOnce } from "../chat/approval-cards.ts";
 import { here, S } from "./core.ts";
 import { refreshHints } from "./hints.ts";
 import { notice } from "../chat/media.ts";
@@ -66,7 +66,7 @@ export function answerWorkById(id: string | null, queryId: string, decision: Dec
 
 export async function answerWork(id: string | null, q: HeldQuestion | undefined, decision: Decision) {
   if (!q || q.answer || q.withdrawn) return;
-  if ((decision === "always" || decision === "session") && forRoutine(q.action)) decision = "allow";
+  if ((decision === "always" || decision === "session") && onlyOnce(q.action)) decision = "allow";
   q.answer = decision;
   answeredWork.mark(q.query_id, id);
   redrawIfOpen(id);

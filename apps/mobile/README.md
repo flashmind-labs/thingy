@@ -1,6 +1,6 @@
 # Mobile chat
 
-Run `npm ci` here. For browser tests, install Chromium and WebKit with
+Run `npm ci` in `apps/desktop` for the shared UI, then here. For browser tests, install Chromium and WebKit with
 `npx playwright install chromium webkit`, then run `npm test`.
 
 With the Android SDK and NDK configured, run:
@@ -20,4 +20,4 @@ npm run tauri ios build -- --debug --target aarch64-sim
 
 Scan the QR code from `thingy-server link` for a new server. For an existing
 account, choose Link a device on a connected device and scan its invitation.
-Scanning connects immediately. Approvals still require desktop.
+Scanning connects immediately. Review pending approvals in the conversation.

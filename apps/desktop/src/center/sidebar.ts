@@ -11,7 +11,7 @@ import { currentLocation, go, goHome, drawTop } from "./views.ts";
 import { thingyViews } from "../settings/subscription.ts";
 import { assistantFooter, signedOutFooter } from "../settings/server-state.ts";
 import { openSettings } from "../settings/sheet.ts";
-import { IC } from "../ui/icons.tsx";
+import { IC, ICON } from "../ui/icons.tsx";
 import { createElement, type ReactNode } from "react";
 import { placeWindowParts } from "./window-root.ts";
 import { windowHost } from "./window-shell.tsx";
@@ -71,6 +71,10 @@ export function drawSide() {
     { svg: linked ? IC.compose : IC.chat, label: linked ? "New chat" : "Sign in", current: linked && on.view === "chat" && on.session === null && on.botId === null, className: "", shortcut: "", open: goHome },
     { svg: IC.find, label: "Search", current: false, className: "cc-search", open: openPalette, shortcut: WINDOWS ? "Ctrl+K" : "⌘K" },
   ];
+  if (linked && S.server && !S.signedOut) {
+    links.push({ svg: ICON.phone, label: "Link a device", current: on.view === "invite-phone", className: "", shortcut: "", open: () => go("invite") });
+  }
+
   const side: ReactNode[] = [];
 
   for (const [name, g] of [...groups].sort((a, b) => a[1].order - b[1].order)) {

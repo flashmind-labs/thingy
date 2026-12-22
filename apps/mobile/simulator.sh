@@ -10,6 +10,8 @@ cd target/aarch64-apple-ios-sim/debug
 app=Thingy.app
 library=libthingy_mobile_lib.dylib
 mkdir -p "$app/Frameworks"
+cp ../../launcher/ios/AppIcon-60x60@2x.png "$app/AppIcon@2x.png"
+cp ../../launcher/ios/AppIcon-60x60@3x.png "$app/AppIcon@3x.png"
 cp "$library" "$app/Frameworks/"
 install_name_tool -id "@rpath/$library" "$app/Frameworks/$library"
 
@@ -28,6 +30,7 @@ cat > "$app/Info.plist" <<'JSON'
   "CFBundleIdentifier": "app.thingy.mobile",
   "CFBundleExecutable": "Thingy",
   "CFBundleName": "Thingy",
+  "CFBundleIcons": { "CFBundlePrimaryIcon": { "CFBundleIconFiles": ["AppIcon"] } },
   "NSCameraUsageDescription": "Scan a QR code to connect to your assistant.",
   "CFBundleVersion": "1",
   "CFBundleShortVersionString": "0.1.0",

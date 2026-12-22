@@ -2,7 +2,7 @@
 // first, then each item the action is on (such as the emails it moves) as
 // one row, a page at a time, then what the card says after them.
 
-import type { ApprovalField } from "./approval-cards.ts";
+import type { ApprovalField } from "./approvals.ts";
 import type { EmailRef } from "./reader-state.ts";
 
 /// Items a card shows at once; a card with more pages through them.

@@ -1,6 +1,6 @@
 import { attachedCount } from "../chat/attach.ts";
 import { barRecent, drawQueue, switchChats } from "../chat/chat.ts";
-import { forRoutine } from "../chat/approval-cards.ts";
+import { onlyOnce } from "../chat/approval-cards.ts";
 import { $, bar, here, PANE, queued, S } from "./core.ts";
 import { linkChip } from "../settings/server-state.ts";
 import { liveParts, LV } from "./live.ts";
@@ -48,7 +48,7 @@ export function chatHints() {
   const escHint: Hint[] = PANE ? [] : [S.session !== null || S.botId !== null ? ["esc", "back"] : ["esc", "to hide"]];
 
   if (approval || question) {
-    const once = question ? forRoutine(question.action) : approval?.once;
+    const once = question ? onlyOnce(question.action) : approval?.once;
     return make([[`⌘${ICON.ret}`, "allow"], ...(once ? [] : [[`⇧⌘${ICON.ret}`, "this session"], [`⌥⌘${ICON.ret}`, "always"]]), ["⌘D", "deny"], ...escHint]);
   }
 

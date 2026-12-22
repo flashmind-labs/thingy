@@ -1,38 +1,252 @@
-import { useState, useEffect, useRef } from "react";
+import {
+  Fragment,
+  memo,
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+} from "react";
 import { createRoot } from "react-dom/client";
-import { Channel, invoke } from "@tauri-apps/api/core";
-import { Welcome } from "../desktop/src/chat/welcome.tsx";
+import { invoke } from "@tauri-apps/api/core";
+import {
+  Welcome,
+  type Suggestions,
+} from "../desktop/src/chat/welcome-content.tsx";
 import { AvatarFace } from "../desktop/src/ui/avatar.tsx";
 import {
-  ArrowUp,
-  ChevronLeft,
-  ScanLine,
-  Plus,
-  RefreshCw,
-  Pin,
-  Search,
-} from "lucide-react";
+  normalizeBotColor,
+  type Bot,
+} from "../desktop/src/lists/bots-state.ts";
+import { Check, ChevronLeft, Copy } from "lucide-react";
+import { writeClipboard } from "../desktop/src/ui/parts.ts";
 import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import remarkBreaks from "remark-breaks";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { Setup, LinkDevice, invite, type Invitation } from "./pairing";
+import { Drawer, Header, Sidebar, type Chat } from "./navigation";
+import { Settings, type Routine, type Model } from "./settings";
 import "./style.css";
 
-type Chat = { id: string; title: string; pinned: boolean; updated_at: number };
-type Message = [mine: boolean, text: string];
-type Page =
-  | { kind: "setup" }
-  | { kind: "invite"; invitation: Invitation }
-  | { kind: "list"; items: Chat[] }
-  | { kind: "chat"; chat: Chat };
+import { useThreads, type Message } from "./threads";
+import { Decision } from "./decisions";
+import { Composer } from "./composer";
+import { Preview } from "./media";
+import { ProviderAccounts } from "../desktop/src/settings/provider-accounts.tsx";
+import type {
+  ProviderAuthStatus,
+  ModelProviderAuth,
+} from "../desktop/src/settings/models-state.ts";
+import { Workspace, type Page } from "./workspace";
+import { Block, Steps } from "./cards";
 
+const clock = new Intl.DateTimeFormat(undefined, {
+  hour: "numeric",
+  minute: "2-digit",
+});
+function ChatTime({ at }: { at: number | null }) {
+  if (!at) return null;
+  const date = new Date(at);
+  return (
+    <time className="dmessage-time" dateTime={date.toISOString()}>
+      {clock.format(date)}
+    </time>
+  );
+}
+function CopyAction({ kind }: { kind: "code" | "reply" }) {
+  const [status, setStatus] = useState<"Copy" | "Copied" | "Copy failed">(
+    "Copy",
+  );
+  const timer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (timer.current !== null) window.clearTimeout(timer.current);
+    },
+    [],
+  );
+
+  async function copy(button: HTMLButtonElement) {
+    const source =
+      kind === "code"
+        ? button.parentElement?.querySelector("pre")?.textContent
+        : button.closest("article")?.querySelector<HTMLElement>(".dreplytext")
+            ?.innerText;
+    try {
+      if (!source) throw new Error("Empty selection");
+      await writeClipboard(kind === "code" ? source : source.trim());
+      setStatus("Copied");
+    } catch {
+      setStatus("Copy failed");
+    }
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setStatus("Copy"), 1200);
+  }
+
+  return (
+    <button
+      className="dcopy"
+      aria-label={status === "Copy" ? `Copy ${kind}` : status}
+      onClick={(event) => void copy(event.currentTarget)}
+    >
+      {status === "Copied" ? <Check size={15} /> : <Copy size={15} />}
+      {kind === "reply" && status}
+    </button>
+  );
+}
+
+const MessageBody = memo(function MessageBody({
+  message: [mine, text, at, steps],
+  action,
+  streaming,
+  onError,
+}: {
+  message: Message;
+  action: (text: string) => void;
+  streaming: boolean;
+  onError: (message: string) => void;
+}) {
+  return (
+    <article className={mine ? "dcoderen user md" : "dcoderen agent md reply"}>
+      {mine && <b>You</b>}
+      {!!steps?.length && <Steps steps={steps} />}
+      <div className={mine ? "said" : "dreplytext"}>
+        <Markdown
+          remarkPlugins={
+            mine
+              ? [remarkGfm, remarkMath, remarkBreaks]
+              : [remarkGfm, remarkMath]
+          }
+          rehypePlugins={[[rehypeKatex, { output: "mathml", maxSize: 10 }]]}
+          components={{
+            pre: ({ children }) => (
+              <>
+                {!mine && (
+                  <Block action={action} streaming={streaming}>
+                    {children}
+                  </Block>
+                )}
+                <div className="code-block">
+                  <pre>{children}</pre>
+                  <CopyAction kind="code" />
+                </div>
+              </>
+            ),
+            img: ({ alt }) => <span>{alt}</span>,
+            a: ({ href, children }) =>
+              href && /^https?:\/\//i.test(href) ? (
+                <a
+                  href={href}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    void openUrl(href).catch(() =>
+                      onError("Could not open link."),
+                    );
+                  }}
+                >
+                  {children}
+                </a>
+              ) : (
+                <span>{children}</span>
+              ),
+          }}
+        >
+          {text}
+        </Markdown>
+      </div>
+      {mine ? (
+        <ChatTime at={at} />
+      ) : (
+        <div className="dreplyacts">
+          <ChatTime at={at} />
+          <CopyAction kind="reply" />
+        </div>
+      )}
+    </article>
+  );
+});
+
+type Panel =
+  | { kind: "workspace"; page: Page }
+  | { kind: "settings"; page: "bots" | "create" | "routine" }
+  | { kind: "invite"; invitation: Invitation };
+function suggest() {
+  return invoke<Suggestions>("suggestions");
+}
 function App() {
-  const [page, show] = useState<Page>({ kind: "setup" });
+  const [chat, setChat] = useState<Chat | null>(null);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [drawer, setDrawer] = useState(false);
+  const close = useCallback(() => setDrawer(false), []);
+  const [bots, setBots] = useState<Bot[]>([]);
+  const [routines, setRoutines] = useState<Routine[]>([]);
+  const routine = routines.find((r) => r.chat_id === chat?.id);
+  const [auth, setAuth] = useState<ProviderAuthStatus | null>(null);
+  const [connecting, setConnecting] = useState<ModelProviderAuth | null>(null);
+  const [authError, failAuth] = useState<string | null>(null);
+  async function authorize(provider: ModelProviderAuth, connect: boolean) {
+    if (connecting) return;
+    setConnecting(provider);
+    failAuth(null);
+    try {
+      const status = connect
+        ? await invoke<ProviderAuthStatus>("connect_provider_auth", {
+            provider,
+          })
+        : await invoke<ProviderAuthStatus>("disconnect_provider_auth", {
+            request: { provider },
+          });
+      setAuth(status);
+      void refresh();
+    } catch (error) {
+      failAuth(String(error));
+    } finally {
+      setConnecting(null);
+    }
+  }
+  const providers = auth && (
+    <div className="mobile-providers">
+      <ProviderAccounts
+        status={auth}
+        busy={connecting}
+        error={authError}
+        openUsage={(url) => {
+          if (url.startsWith("https://")) void openUrl(url);
+        }}
+        connect={(provider) => void authorize(provider, true)}
+        disconnect={(provider) => void authorize(provider, false)}
+      />
+    </div>
+  );
+  const [models, setModels] = useState<Model[]>([]);
+
+  const [items, setItems] = useState<Chat[]>([]);
+  const [linked, setLinked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [draft, edit] = useState("");
+  const threads = useThreads(refresh, chat?.id ?? null);
+  const thread = chat ? threads.threads.get(chat.id) : null;
+  const messages = thread?.messages ?? [];
+  const progress = thread?.progress ?? null;
+  const draft = thread?.draft ?? "";
+  const sendCard = useCallback(
+    (text: string) => {
+      if (thread) threads.submit(thread, text, false);
+    },
+    [thread],
+  );
+  const conversation = useRef<HTMLDivElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
-  const [query, search] = useState("");
   const follow = useRef(true);
+  const [unlinked, setUnlinked] = useState(false);
+  const [listState, setListState] = useState<"loading" | "ready" | "offline">(
+    "loading",
+  );
+
+  const [opening, setOpening] = useState(false);
+  const revision = useRef(0);
+  const bot = bots.find((b) => b.id === chat?.bot_id) ?? null;
   async function run(action: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -44,152 +258,342 @@ function App() {
       setBusy(false);
     }
   }
-  async function list() {
-    const items = await invoke<Chat[] | null>("chats");
-    show(items === null ? { kind: "setup" } : { kind: "list", items });
+  async function refresh() {
+    const current = ++revision.current;
+    setListState("loading");
+    try {
+      const chats = await invoke<Chat[] | null>("chats");
+      if (current !== revision.current) return;
+      if (!chats) {
+        setListState("offline");
+        return;
+      }
+      setItems(chats);
+      setListState("ready");
+    } catch {
+      if (current === revision.current) setListState("offline");
+      return;
+    }
+    void threads.questions();
+    void invoke<ProviderAuthStatus>("provider_auth", { request: {} })
+      .then((value) => {
+        if (
+          current === revision.current &&
+          typeof value?.can_change === "boolean"
+        )
+          setAuth(value);
+      })
+      .catch(() => {});
+    void invoke<Routine[]>("routines")
+      .then((data) => setRoutines(data ?? []))
+      .catch(() => {});
+    void invoke<Bot[]>("bots")
+      .then(setBots)
+      .catch(() => {});
+    void invoke<{ models: Model[]; choices?: Model[] }>("models")
+      .then((m) => setModels(m.models ?? m.choices ?? []))
+      .catch(() => {});
+  }
+  async function home(paired: boolean) {
+    const fresh = await threads.restore();
+    if (fresh) await open(fresh, true);
+    else await start(null);
+    if (paired) setLinked(true);
+    void refresh();
+  }
+  async function restore() {
+    if (await invoke<boolean>("is_linked")) await home(false);
+    else setUnlinked(true);
   }
   useEffect(() => {
-    void run(list);
+    void run(restore);
   }, []);
   useEffect(() => {
+    if (!linked) return;
+    const timer = window.setTimeout(() => setLinked(false), 2200);
+    return () => window.clearTimeout(timer);
+  }, [linked]);
+  useEffect(() => {
     if (follow.current) bottom.current?.scrollIntoView();
-  }, [messages]);
-  async function open(chat: Chat, fresh = false) {
-    const history = fresh
-      ? []
-      : await invoke<Message[]>("history", { id: chat.id });
-    follow.current = true;
-    setMessages(history);
-    edit("");
-    show({ kind: "chat", chat });
+  }, [messages, progress]);
+  async function open(next: Chat, fresh = false) {
+    setOpening(!fresh);
+    try {
+      await threads.open(next, fresh);
+      follow.current = true;
+      setChat(next);
+    } finally {
+      setOpening(false);
+    }
+    close();
+    setPanel(null);
   }
-  async function send(id: string, input = draft) {
-    follow.current = true;
-    const message = input.trim();
-    const delta = new Channel<string>();
-    const turns: Message[] = [...messages, [true, message]];
-    let reply = "";
-    delta.onmessage = (text) => {
-      reply += text;
-      setMessages([...turns, [false, reply]]);
-    };
-    setMessages(turns);
-    edit("");
-    await invoke("send", { id, message, delta });
+  async function start(bot: Bot | null) {
+    await open(
+      {
+        id: await invoke<string>("new_id"),
+        title: bot?.name ?? "Thingy",
+        bot_id: bot?.id ?? null,
+        pinned: false,
+        updated_at: 0,
+      },
+      true,
+    );
+  }
+  function swipeNew() {
+    void run(async () => {
+      await start(null);
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        conversation.current?.animate(
+          [
+            { transform: "translateX(32%)", opacity: 0 },
+            { transform: "translateX(0)", opacity: 1 },
+          ],
+          { duration: 280, easing: "cubic-bezier(.22,.75,.22,1)" },
+        );
+      }
+    });
   }
   function link() {
-    void run(async () => show({ kind: "invite", invitation: await invite() }));
+    void run(async () => {
+      const invitation = await invite();
+      close();
+      setPanel({ kind: "invite", invitation });
+    });
   }
-  if (page.kind === "setup")
-    return <Setup busy={busy} error={error} run={run} connected={list} />;
-  return (
-    <main className="cwin">
-      <header className="cc-brand">
-        {page.kind === "list" ? (
+  if (!chat && !unlinked)
+    return (
+      <main className="startup">
+        <AvatarFace mood="idle" />
+        {error && (
           <>
-            <div className="cc-mark">
-              <AvatarFace mood="idle" />
-              <b>Thingy</b>
-            </div>
-            <button
-              aria-label="Refresh"
-              disabled={busy}
-              onClick={() => void run(list)}
-            >
-              <RefreshCw size={18} />
+            <p role="alert">{error}</p>
+            <button className="dbtn" onClick={() => void run(restore)}>
+              Retry
             </button>
-            <button disabled={busy} onClick={link}>
-              <ScanLine size={19} />
-              Link a device
-            </button>
-          </>
-        ) : (
-          <>
-            <button disabled={busy} onClick={() => void run(list)}>
-              <ChevronLeft size={20} />
-              Chats
-            </button>
-            <b>{page.kind === "chat" ? page.chat.title : "Thingy"}</b>
           </>
         )}
-      </header>
-      {error && (
-        <aside role="alert" className="derr">
-          {error}
-        </aside>
-      )}
-      {page.kind === "invite" ? (
-        <LinkDevice invitation={page.invitation} again={link} />
-      ) : page.kind === "list" ? (
-        <section id="pane-box">
-          <div className="list-head">
-            <h1>Chats</h1>
+      </main>
+    );
+  if (!chat || !thread)
+    return (
+      <Setup busy={busy} error={error} run={run} connected={() => home(true)} />
+    );
+  if (panel?.kind === "workspace")
+    return (
+      <main className="cwin">
+        {error && (
+          <aside role="alert" className="derr">
+            {error}
+          </aside>
+        )}
+        <Workspace
+          providers={providers}
+          run={run}
+          busy={busy}
+          page={panel.page}
+          exit={() => {
+            setPanel(null);
+            setError("");
+          }}
+          open={async (id, title, text) => {
+            const next = items.find((c) => c.id === id) ?? {
+              id: id ?? (await invoke<string>("new_id")),
+              title,
+              bot_id: null,
+              pinned: false,
+              updated_at: id ? Date.now() : 0,
+            };
+            await open(next, !id);
+            const target = threads.threads.get(next.id);
+            if (text && target)
+              threads.change(target, {
+                draft: [target.draft, text].filter(Boolean).join("\n"),
+              });
+          }}
+        />
+      </main>
+    );
+  if (panel)
+    return (
+      <main className="cwin">
+        {panel.kind === "invite" && (
+          <header className="cc-brand">
             <button
-              className="dbtn pri"
               disabled={busy}
-              onClick={() =>
-                void run(async () =>
-                  open(
-                    {
-                      id: await invoke<string>("new_id"),
-                      title: "New chat",
-                      pinned: false,
-                      updated_at: Date.now(),
-                    },
-                    true,
-                  ),
-                )
-              }
+              onClick={() => {
+                setPanel(null);
+                setError("");
+              }}
             >
-              <Plus size={18} />
-              New chat
+              <ChevronLeft size={20} />
+              Back
             </button>
-          </div>
-          <label className="filter">
-            <Search size={17} />
-            <input
-              type="search"
-              placeholder="Search chats"
-              value={query}
-              onChange={(event) => search(event.target.value)}
-            />
-          </label>
-          <div id="list">
-            {page.items
-              .filter((item) =>
-                item.title.toLowerCase().includes(query.trim().toLowerCase()),
+            <b>Link a device</b>
+          </header>
+        )}
+        {error && (
+          <aside role="alert" className="derr">
+            {error}
+          </aside>
+        )}
+        {panel.kind === "invite" ? (
+          <LinkDevice invitation={panel.invitation} again={link} />
+        ) : (
+          <Settings
+            exit={() => {
+              setPanel(null);
+              setError("");
+            }}
+            routineId={panel.page === "routine" ? (routine?.id ?? null) : null}
+            initiallyCreating={panel.page === "create"}
+            bots={bots}
+            models={models}
+            busy={busy}
+            run={run}
+            refresh={async () => {
+              await refresh();
+            }}
+            changeBots={(next) => {
+              setBots(next);
+              if (chat.bot_id && !next.some((b) => b.id === chat.bot_id))
+                setChat({ ...chat, bot_id: null });
+            }}
+            open={open}
+            start={start}
+          />
+        )}
+      </main>
+    );
+  return (
+    <main className="cwin">
+      {linked && (
+        <div className="linked" role="status">
+          <Check size={22} strokeWidth={3} />
+          Device linked
+        </div>
+      )}
+      <div className="workspace">
+        <Drawer
+          newChat={busy || draft.length > 0 ? null : swipeNew}
+          visible={drawer}
+          setVisible={setDrawer}
+          close={close}
+        >
+          <Sidebar
+            workspace={(page) => {
+              close();
+              setError("");
+              setPanel({ kind: "workspace", page });
+            }}
+            listState={listState}
+            opening={opening}
+            deleted={async (id) => {
+              revision.current++;
+              setItems((rows) => rows.filter((c) => c.id !== id));
+              threads.forget(id);
+              if (chat.id === id) await start(null);
+            }}
+            current={chat}
+            chats={[
+              ...Array.from(threads.local.values()).filter(
+                (c) =>
+                  !items.some((item) => item.id === c.id) && c.id !== chat.id,
+              ),
+              ...items,
+            ]}
+            bots={bots}
+            busy={busy}
+            activity={(id) => {
+              const t = threads.threads.get(id);
+              return threads.waiting.has(id) || t?.question
+                ? "Needs input"
+                : t?.progress || threads.running.has(id)
+                  ? threads.scheduled.has(id)
+                    ? "Running routine"
+                    : "Running"
+                  : (t?.error && "Check message") ||
+                    (t?.draft && "Draft") ||
+                    "";
+            }}
+            close={close}
+            open={(next) => void run(() => open(next))}
+            start={(b) => void run(() => start(b))}
+            settings={(page) => {
+              close();
+              setError("");
+              setPanel({ kind: "settings", page });
+            }}
+            link={link}
+            refresh={() =>
+              void run(async () => {
+                await refresh();
+              })
+            }
+            changed={(next) => {
+              setItems((rows) =>
+                rows.map((c) => (c.id === next.id ? next : c)),
+              );
+              if (next.id === chat.id) setChat(next);
+            }}
+          />
+        </Drawer>
+        <div className="conversation" ref={conversation}>
+          <Header
+            title={chat.title || bot?.name || "Thingy"}
+            busy={busy}
+            show={() => setDrawer(true)}
+            start={() => void run(() => start(null))}
+          />
+          {error && (
+            <aside role="alert" className="derr">
+              {error}
+            </aside>
+          )}
+          {routine && (
+            <button
+              className="dbtn routine-link"
+              onClick={() => setPanel({ kind: "settings", page: "routine" })}
+            >
+              {routine.label} · {routine.enabled ? routine.schedule : "Paused"}{" "}
+              · Manage routine
+            </button>
+          )}
+          {listState === "loading" && !progress && items.length === 0 && (
+            <div role="status" className="work-status">
+              Loading chats…
+            </div>
+          )}
+          {listState === "offline" && (
+            <aside role="status">
+              Couldn’t load chats.{" "}
+              <button
+                className="dbtn"
+                disabled={busy}
+                onClick={() => void run(refresh)}
+              >
+                Retry
+              </button>
+            </aside>
+          )}
+          {localStorage.getItem("notify") !== "off" &&
+            items
+              .filter(
+                (c) =>
+                  c.id !== chat.id &&
+                  (threads.waiting.has(c.id) ||
+                    threads.threads.get(c.id)?.question),
               )
-              .map((chat, i) => (
+              .slice(0, 1)
+              .map((c) => (
                 <button
-                  className="dchat"
-                  data-i={i}
-                  key={chat.id}
-                  disabled={busy}
-                  onClick={() => void run(() => open(chat))}
+                  key={c.id}
+                  className="dbtn attention"
+                  onClick={() => void run(() => open(c))}
                 >
-                  <span className="t">
-                    <span>{chat.title || "Untitled"}</span>
-                  </span>
-                  {chat.pinned && <Pin size={14} aria-label="Pinned" />}
-                  {chat.updated_at > 0 && (
-                    <span className="w">
-                      {new Date(chat.updated_at).toLocaleDateString(undefined, {
-                        month: "short",
-                        day: "numeric",
-                      })}
-                    </span>
-                  )}
+                  {c.title} needs your input
                 </button>
               ))}
-          </div>
-          <p className="empty">
-            {query
-              ? "No matching chats"
-              : "Start a new chat to ask Thingy a question."}
-          </p>
-        </section>
-      ) : (
-        <>
           <section
             className="thread"
             onScroll={(event) => {
@@ -198,59 +602,155 @@ function App() {
                 el.scrollHeight - el.scrollTop - el.clientHeight < 70;
             }}
           >
-            {messages.length === 0 && !busy && (
-              <Welcome
-                send={(text) => void run(() => send(page.chat.id, text))}
-              />
-            )}
-            {messages.map(([mine, text], index) =>
-              mine ? (
-                <article className="dcoderen user" key={index}>
-                  {text}
-                </article>
+            {messages.length === 0 &&
+              !busy &&
+              !thread.outbox.length &&
+              !progress &&
+              !thread.question &&
+              (auth?.needs_setup ? (
+                providers
               ) : (
-                <article className="reply" key={index}>
-                  <Markdown
-                    components={{
-                      img: () => null,
-                      a: ({ children }) => <span>{children}</span>,
-                    }}
-                  >
-                    {text}
-                  </Markdown>
-                </article>
+                <Welcome bot={bot} suggest={suggest} send={sendCard} />
+              ))}
+            {messages.map((message, index) => {
+              const at = message[2] ?? 0;
+              const assets = thread.assets.get(at) ?? [];
+              const sources = message[0]
+                ? []
+                : (thread.sources.get(messages[index - 1]?.[2] ?? at) ?? []);
+              return (
+                <Fragment key={index}>
+                  <MessageBody
+                    message={message}
+                    streaming={!!progress && index === messages.length - 1}
+                    action={sendCard}
+                    onError={setError}
+                  />
+                  {assets.map((file) => (
+                    <Preview key={file.id} file={file} />
+                  ))}
+                  {sources.length > 0 && (
+                    <details className="steps">
+                      <summary>Sources</summary>
+                      {sources.map((s) => (
+                        <button
+                          key={s.url}
+                          className="dbtn"
+                          onClick={() => {
+                            if (/^https?:\/\//i.test(s.url))
+                              void openUrl(s.url).catch(() =>
+                                setError("Could not open source"),
+                              );
+                          }}
+                        >
+                          {s.title || s.url}
+                        </button>
+                      ))}
+                    </details>
+                  )}
+                </Fragment>
+              );
+            })}
+            {thread.savingError && (
+              <aside role="alert">
+                Storage unavailable. Keep this chat open to preserve your draft.
+              </aside>
+            )}
+            {thread.error && (
+              <aside className="derr" role="alert">
+                {thread.error}
+              </aside>
+            )}
+            {thread.outbox.map((p, i) =>
+              thread.sending === p.request_id ? null : (
+                <div className="queued" key={p.request_id}>
+                  <small>
+                    {!progress && !i && p.attempted
+                      ? "Check delivery"
+                      : "Queued"}
+                  </small>
+                  <p>{p.message}</p>
+                  {p.files.map((f) => f.name).join(", ")}
+                  <div className="actions">
+                    {!progress && !i && !thread.question && (
+                      <button onClick={() => void threads.retry(thread)}>
+                        {p.attempted ? "Retry" : "Send queued message"}
+                      </button>
+                    )}
+                    <button
+                      onClick={() =>
+                        threads.change(thread, {
+                          draft: [thread.draft, p.message]
+                            .filter(Boolean)
+                            .join("\n"),
+                          files: [...thread.files, ...p.files],
+                          outbox: thread.outbox.filter((q) => q !== p),
+                        })
+                      }
+                    >
+                      Move to draft
+                    </button>
+                    <button
+                      onClick={() =>
+                        threads.change(thread, {
+                          outbox: thread.outbox.filter((q) => q !== p),
+                        })
+                      }
+                    >
+                      Discard
+                    </button>
+                  </div>
+                </div>
               ),
             )}
-            {busy && <small>Replying…</small>}
+            {thread.question && (
+              <Decision
+                key={thread.question.text.query_id}
+                id={chat.id}
+                question={thread.question}
+                answered={(id, queryId) =>
+                  threads.answered(thread, id, queryId)
+                }
+              />
+            )}
+            {progress && messages.at(-1)?.[0] && <Steps steps={thread.steps} />}
+            {progress && (
+              <div role="status" className="work-status">
+                {threads.scheduled.has(chat.id) &&
+                  threads.scheduled.get(chat.id) + " · "}
+                {progress}
+              </div>
+            )}
+            {opening && (
+              <div role="status" className="work-status">
+                Loading chat…
+              </div>
+            )}
             <div ref={bottom} />
           </section>
-          <form
-            className="dinput"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!busy && draft.trim()) void run(() => send(page.chat.id));
-            }}
-          >
-            <AvatarFace mood={busy ? "thinking" : "idle"} />
-            <textarea
-              aria-label="Message"
-              rows={Math.min(5, draft.split("\n").length)}
-              value={draft}
-              onChange={(event) => edit(event.target.value)}
-              placeholder="Message Thingy"
-            />
-            <button
-              className="dsend"
-              aria-label="Send"
-              disabled={busy || !draft.trim()}
-            >
-              <ArrowUp size={21} />
-            </button>
-          </form>
-        </>
-      )}
+          <Composer
+            auth={auth}
+            key={chat.id}
+            t={thread}
+            threads={threads}
+            bot={bot}
+            models={models}
+            busy={busy}
+          />
+        </div>
+      </div>
     </main>
   );
 }
+const dark = matchMedia("(prefers-color-scheme: dark)");
+function applyTheme() {
+  const mode = localStorage.getItem("appearance");
+  const night = mode === "dark" || (mode !== "light" && dark.matches);
+  document.documentElement.dataset.skin = night ? "classic" : "classic-light";
+  document.documentElement.style.colorScheme = night ? "dark" : "light";
+}
+applyTheme();
+window.addEventListener("appearance", applyTheme);
+dark.addEventListener("change", applyTheme);
 const root = document.getElementById("root");
 if (root) createRoot(root).render(<App />);

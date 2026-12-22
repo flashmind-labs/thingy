@@ -1,0 +1,536 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { get, set, del, entries } from "idb-keyval";
+import { useRef, useReducer, useEffect } from "react";
+import type { ThinkingLevel } from "../desktop/src/chat/thinking-state.ts";
+import type { Chat } from "./navigation";
+
+export type Step = {
+  name: string;
+  call_id: string;
+  output: string;
+  success: boolean;
+};
+export type Source = { title: string; url: string };
+export type Message = [
+  mine: boolean,
+  text: string,
+  at: number | null,
+  steps: Step[],
+];
+export type Attachment = { name: string; mime: string; data: string };
+export type Asset = { id: string; mime: string; name: string };
+type Approval = Omit<
+  import("../desktop/src/chat/approvals.ts").Asking,
+  "query_id"
+>;
+type Waiting = { approval: Approval; query_id: string };
+type History = { messages: Message[]; pending: Waiting | null };
+type Pending = { session_id: string; pending: Waiting; resolved: boolean };
+export type Question =
+  | { kind: "approval"; text: { query_id: string; approval: Approval } }
+  | {
+      kind: "choice";
+      text: {
+        run_id: string;
+        query_id: string;
+        ask: {
+          question: string;
+          options: { label: string; description: string }[];
+          multi_select: boolean;
+        };
+      };
+    }
+  | {
+      kind: "secret";
+      text: {
+        run_id: string;
+        query_id: string;
+        ask: { prompt: string; session: string; command: string; cwd: string };
+      };
+    };
+type ReplyUpdate =
+  | Question
+  | { kind: "text" | "progress" | "started"; text: string }
+  | { kind: "step"; text: Step }
+  | { kind: "sources"; text: Source[] };
+type Prompt = {
+  attempted: boolean;
+  run: string | null;
+  message: string;
+  request_id: string;
+  files: Attachment[];
+  model: string | null;
+  thinking: ThinkingLevel | null;
+  research: boolean;
+};
+type Draft = {
+  draft: string;
+  files: Attachment[];
+  model: string;
+  thinking: ThinkingLevel | null;
+  research: boolean;
+  outbox: Prompt[];
+};
+type Saved = { chat: Chat; draft: Draft };
+export type Thread = Draft & {
+  nextRun: string | null;
+  sending: string | null;
+  chat: Chat;
+  messages: Message[];
+  progress: string | null;
+  runId: string | null;
+  error: string;
+  question: Question | null;
+  steps: Step[];
+  sources: Map<number, Source[]>;
+  assets: Map<number, Asset[]>;
+  savingError: boolean;
+};
+const key = (id: string) => "thread-v1/" + id;
+const empty = (): Draft => ({
+  draft: "",
+  files: [],
+  model: "",
+  thinking: null,
+  research: false,
+  outbox: [],
+});
+function create(chat: Chat, draft: Draft): Thread {
+  return {
+    ...draft,
+    chat,
+    nextRun: null,
+    sending: null,
+    messages: [],
+    progress: null,
+    runId: null,
+    error: "",
+    question: null,
+    steps: [],
+    sources: new Map(),
+    assets: new Map(),
+    savingError: false,
+  };
+}
+
+async function media(t: Thread, redraw: () => void) {
+  const request = { session_id: t.chat.id };
+  const [files, images, sources] = await Promise.all([
+    invoke<{ message: number; files: Asset[] }[]>("session_files", {
+      request,
+    }).catch(() => []),
+    invoke<{ message: number; images: Asset[] }[]>("session_images", {
+      request,
+    }).catch(() => []),
+    invoke<{ message: number; sources: Source[] }[]>("sources", {
+      request,
+    }).catch(() => []),
+  ]);
+  t.assets.clear();
+  t.sources.clear();
+  for (const row of files ?? []) t.assets.set(row.message, row.files);
+  for (const row of images ?? [])
+    t.assets.set(row.message, [
+      ...(t.assets.get(row.message) ?? []),
+      ...row.images.map((a) => ({ ...a, name: "Image" })),
+    ]);
+  for (const row of sources ?? []) t.sources.set(row.message, row.sources);
+  redraw();
+}
+
+type ActiveRun = {
+  id: string;
+  session_id: string;
+  status: string;
+  scheduled: string | null;
+};
+export function useThreads(
+  refresh: () => Promise<void>,
+  currentId: string | null,
+) {
+  const selected = useRef(currentId);
+  selected.current = currentId;
+  const scheduled = useRef(new Map<string, string>()).current;
+  const threads = useRef(new Map<string, Thread>()).current;
+  const [, redraw] = useReducer((v: number) => v + 1, 0);
+  const running = useRef(new Set<string>()).current;
+  const check = useRef(0);
+  const waiting = useRef(new Map<string, Waiting>()).current;
+  const local = useRef(new Map<string, Chat>()).current;
+  function persist(t: Thread) {
+    const { draft, files, model, thinking, research, outbox, chat } = t;
+    const saved: Saved = {
+      chat,
+      draft: { draft, files, model, thinking, research, outbox },
+    };
+    const keep = draft || files.length || outbox.length;
+    if (keep) local.set(chat.id, chat);
+    else local.delete(chat.id);
+    redraw();
+    const write =
+      keep || model || thinking || research
+        ? set(key(chat.id), saved)
+        : del(key(chat.id));
+    return write.catch(() => {
+      t.savingError = true;
+      redraw();
+    });
+  }
+  function change(t: Thread, changes: Partial<Draft>) {
+    Object.assign(t, changes);
+    void persist(t);
+  }
+  async function restore() {
+    const rows = await entries<string, Saved>().catch(() => []);
+    let fresh: Chat | null = null;
+    for (const [k, { chat, draft }] of rows) {
+      if (!k.startsWith("thread-v1/") || !chat || !draft) continue;
+      if (draft.draft || draft.files.length || draft.outbox.length) {
+        local.set(chat.id, chat);
+        if (chat.updated_at === 0 && !chat.bot_id && !draft.outbox.length)
+          fresh = chat;
+      }
+    }
+    redraw();
+    return fresh;
+  }
+  function forget(id: string) {
+    threads.delete(id);
+    local.delete(id);
+    waiting.delete(id);
+    void del(key(id)).catch(() => {});
+  }
+  const watching = useRef(false);
+  const completed = useRef(new Set<string>()).current;
+  function notice({ session_id: id, pending, resolved }: Pending) {
+    const t = threads.get(id);
+    if (resolved) {
+      completed.add(pending.query_id);
+      if (waiting.get(id)?.query_id === pending.query_id) waiting.delete(id);
+      if (t?.question?.text.query_id === pending.query_id) t.question = null;
+    } else if (!completed.has(pending.query_id)) {
+      waiting.set(id, pending);
+      if (t && !t.question) t.question = { kind: "approval", text: pending };
+      if (!t) void refresh();
+    }
+    redraw();
+  }
+  async function questions() {
+    if (!watching.current) {
+      watching.current = true;
+      const notices = new Channel<Pending>();
+      notices.onmessage = notice;
+      void invoke("watch_approvals", { notices }).catch(() => {
+        watching.current = false;
+      });
+    }
+    const id = ++check.current;
+    const runs = await invoke<ActiveRun[]>("active_runs", {
+      request: {},
+    }).catch(() => null);
+    if (id !== check.current || !runs) return;
+    running.clear();
+    scheduled.clear();
+    for (const run of runs) {
+      running.add(run.session_id);
+      if (run.scheduled != null) {
+        scheduled.set(run.session_id, run.scheduled || "Routine");
+        const t = threads.get(run.session_id);
+        if (
+          t &&
+          selected.current === run.session_id &&
+          !t.progress &&
+          !t.question &&
+          run.status === "running"
+        )
+          void stream(t, null, run.id);
+      }
+    }
+    redraw();
+  }
+  function applyHistory(t: Thread, history: History) {
+    t.messages = history.messages;
+    const pending = history.pending;
+    if (pending && !completed.has(pending.query_id)) {
+      t.question = { kind: "approval", text: pending };
+      waiting.set(t.chat.id, pending);
+    } else if (
+      t.question?.kind === "approval" &&
+      !t.progress &&
+      !t.question.text.query_id.includes("::")
+    ) {
+      waiting.delete(t.chat.id);
+      t.question = null;
+    }
+  }
+  useEffect(() => {
+    function visible() {
+      if (!document.hidden && threads.size) void questions();
+    }
+    const timer = setInterval(visible, 20000);
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, []);
+  async function open(chat: Chat, fresh = false) {
+    let t = threads.get(chat.id);
+    if (!t) {
+      const saved = await get<Saved>(key(chat.id)).catch(() => null);
+      t = create(chat, saved?.draft ?? empty());
+      threads.set(chat.id, t);
+    }
+    t.chat = chat;
+    if (!fresh && !t.progress && chat.updated_at !== 0) {
+      let history: History;
+      try {
+        history = await invoke<History>("history", { id: chat.id });
+        if (!t.outbox.length) t.error = "";
+      } catch (error) {
+        if (!local.has(chat.id) && !t.messages.length) throw error;
+        t.error = "Could not refresh chat. " + String(error);
+        return t;
+      }
+      if (!t.progress) applyHistory(t, history);
+      void media(t, redraw);
+      const pending = waiting.get(chat.id);
+      if (pending) t.question = { kind: "approval", text: pending };
+      const current = t;
+      const snapshot = t.messages;
+      void invoke<ActiveRun | null>("active_run", {
+        request: { session_id: chat.id },
+      })
+        .then((run) => {
+          if (
+            run &&
+            run.status === "running" &&
+            snapshot === current.messages &&
+            !current.progress &&
+            !current.question
+          ) {
+            if (run.scheduled != null)
+              scheduled.set(chat.id, run.scheduled || "Routine");
+            void stream(current, null, run.id);
+          }
+        })
+        .catch(() => {});
+    }
+    if (t.outbox[0]?.attempted && !t.progress && !t.error)
+      t.error = "Delivery unconfirmed. Check the conversation before retrying.";
+    return t;
+  }
+  async function reload(t: Thread) {
+    applyHistory(t, await invoke<History>("history", { id: t.chat.id }));
+    void media(t, redraw);
+  }
+  async function stream(
+    t: Thread,
+    prompt: Prompt | null,
+    resume: string | null,
+  ) {
+    if (t.progress) return;
+    const { chat } = t;
+    const attached =
+      prompt ??
+      t.outbox.find((p) => p.run === resume && resume !== null) ??
+      null;
+    if (prompt) {
+      prompt.attempted = true;
+      void persist(t);
+    }
+    t.sending = attached?.request_id ?? null;
+    const delta = new Channel<ReplyUpdate>();
+    const at = Date.now();
+    const before = t.messages;
+    const turns: Message[] = prompt
+      ? [...before, [true, prompt.message, at, []]]
+      : before;
+    t.messages = turns;
+    t.progress = resume ? "Resuming…" : "Sending…";
+    t.error = "";
+    t.runId = resume;
+    t.steps = [];
+    let reply = "",
+      active = true,
+      finished = false,
+      proceed = false;
+    redraw();
+    delta.onmessage = (u) => {
+      if (!active) return;
+      switch (u.kind) {
+        case "started":
+          t.runId = u.text;
+          if (prompt) {
+            prompt.run = u.text;
+            void persist(t);
+          }
+          break;
+        case "step":
+          t.steps = [...t.steps, u.text];
+          break;
+        case "progress":
+          t.progress = u.text;
+          break;
+        case "sources":
+          t.sources.set(at, u.text);
+          break;
+        case "text":
+          reply += u.text;
+          t.progress = "Replying…";
+          t.messages = [...turns, [false, reply, at, t.steps]];
+          break;
+        case "approval":
+          if (!completed.has(u.text.query_id)) t.question = u;
+          break;
+        case "choice":
+        case "secret":
+          t.question = u;
+          break;
+      }
+      redraw();
+    };
+    try {
+      const files = prompt?.files ?? [];
+      const result = await invoke<
+        "completed" | "reconnected" | "waiting" | "cancelled"
+      >("send", {
+        id: chat.id,
+        botId: chat.bot_id,
+        message: prompt?.message ?? "",
+        options: {
+          request_id: prompt?.request_id ?? crypto.randomUUID(),
+          resume,
+          model: prompt?.model ?? null,
+          thinking: prompt?.thinking ?? null,
+          research: prompt?.research ?? false,
+          images: files
+            .filter((a) => a.mime.startsWith("image/"))
+            .map((a) => a.data),
+          files: files
+            .filter((a) => !a.mime.startsWith("image/"))
+            .map((a) => ({
+              ...a,
+              data: a.data.slice(a.data.indexOf(",") + 1),
+            })),
+        },
+        delta,
+      });
+      if (attached) {
+        t.outbox = t.outbox.filter((q) => q !== attached);
+        void persist(t);
+      }
+      finished = true;
+      proceed = result === "completed" || result === "reconnected";
+      if (result !== "waiting") t.question = null;
+      if (resume || result === "reconnected" || !proceed || !reply) {
+        t.progress = "Loading reply…";
+        redraw();
+        await reload(t);
+      } else {
+        t.messages = [...turns, [false, reply, at, t.steps]];
+        if (files.length) await reload(t);
+      }
+      if (result === "waiting") await questions();
+    } catch (error) {
+      if (!finished && !reply) t.messages = before;
+      t.error = String(error);
+    } finally {
+      active = false;
+      t.progress = null;
+      t.runId = null;
+      t.sending = null;
+      redraw();
+      if (t.nextRun) {
+        const next = t.nextRun;
+        t.nextRun = null;
+        void stream(t, null, next);
+        return;
+      }
+      void refresh();
+      if (
+        proceed &&
+        !t.error &&
+        !t.question &&
+        t.outbox[0]?.attempted === false
+      )
+        void stream(t, t.outbox[0] ?? null, null);
+    }
+  }
+  function submit(t: Thread, input: string, fromComposer: boolean) {
+    const files = fromComposer ? t.files : [];
+    if (!input.trim()) return;
+    const prompt: Prompt = {
+      attempted: false,
+      run: null,
+      message: input.trim(),
+      files,
+      request_id: crypto.randomUUID(),
+      model: t.model || null,
+      thinking: t.thinking,
+      research: t.research,
+    };
+    t.outbox.push(prompt);
+    if (fromComposer) {
+      t.draft = "";
+      t.files = [];
+    }
+    if (!t.chat.updated_at)
+      t.chat = {
+        ...t.chat,
+        title: prompt.message.slice(0, 55) || "Attachment",
+        updated_at: Date.now(),
+      };
+    void persist(t);
+    if (!t.progress && !t.question && t.outbox.length === 1)
+      void stream(t, prompt, null);
+  }
+  async function retry(t: Thread) {
+    const prompt = t.outbox[0];
+    if (!prompt || t.progress) return;
+    t.progress = "Checking delivery…";
+    redraw();
+    try {
+      await reload(t);
+      const run = await invoke<{ id: string } | null>("active_run", {
+        request: { session_id: t.chat.id },
+      });
+      t.progress = null;
+      if (run) {
+        await stream(t, null, run.id);
+        return;
+      }
+      await stream(t, prompt, null);
+    } catch (e) {
+      t.error = String(e);
+      t.progress = null;
+      redraw();
+    }
+  }
+  function answered(t: Thread, runId: string | null, queryId: string) {
+    completed.add(queryId);
+    if (t.question?.text.query_id === queryId) t.question = null;
+    if (waiting.get(t.chat.id)?.query_id === queryId) waiting.delete(t.chat.id);
+    redraw();
+    if (runId && runId !== t.runId) {
+      if (t.progress) t.nextRun = runId;
+      else void stream(t, null, runId);
+    }
+  }
+  return {
+    threads,
+    local,
+    waiting,
+    running,
+    scheduled,
+    restore,
+    change,
+    questions,
+    forget,
+    open,
+    submit,
+    retry,
+    answered,
+    redraw,
+  };
+}

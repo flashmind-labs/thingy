@@ -5,7 +5,7 @@ import { openDesktop } from "./harness.ts";
 const routines = Array.from({ length: 25 }, (_, index) => ({ id: `routine-${index}`, label: `Routine ${index}`, prompt: "Summarise", schedule: "0 8 * * *", enabled: true, created_at: "2025-01-01T00:00:00Z", run_once: false, last_run_at: null, next_run_at: null }));
 
 test("routine list and editor keep focus and scroll through updates", async ({ page }) => {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_crons: routines, list_grants: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_bots: [], list_crons: routines, list_grants: [] });
   await page.goto("https://app.test/index.html");
   await expect(page.locator("#bar")).toBeVisible();
   const bundle = await build({ entryPoints: ["tests/browser/routines-bar-fixture.ts"], bundle: true, loader: { ".svg": "text" }, write: false, platform: "browser", format: "iife" });
@@ -36,7 +36,7 @@ test("routine list and editor keep focus and scroll through updates", async ({ p
 
 test("grant icon returns after cancelling revoke", async ({ page }) => {
   const grant = { id: "grant", routine_id: "routine", routine: "Morning", app: "Example", action: "Read", fields: [], per_run: 1, expires_at: 0, created_at: 0, last_used_at: null };
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_crons: routines, list_grants: [grant], list_apps: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_bots: [], list_crons: routines, list_grants: [grant], list_apps: [] });
   await page.goto("https://app.test/index.html");
   const bundle = await build({ entryPoints: ["tests/browser/routines-bar-fixture.ts"], bundle: true, loader: { ".svg": "text" }, write: false, platform: "browser", format: "iife" });
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
@@ -52,7 +52,7 @@ test("grant icon returns after cancelling revoke", async ({ page }) => {
 test("clicking a routine row opens its dedicated chat", async ({ page }) => {
   await openDesktop(page, {
     status: { link: "linked", signed_out: false, server: true, live: false, session: null },
-    list_crons: routines.slice(0, 2),
+    list_bots: [], list_crons: routines.slice(0, 2),
     list_grants: [],
     open_cron_chat: "chat-routine-0",
     open_session: [],

@@ -1,0 +1,11 @@
+{
+  "identifier": "links",
+  "windows": ["main"],
+  "platforms": ["android", "iOS"],
+  "permissions": [
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "https://*" }, { "url": "http://*" }]
+    }
+  ]
+}

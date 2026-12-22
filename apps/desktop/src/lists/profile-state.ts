@@ -330,3 +330,16 @@ export function buildPersonChatPrompt(person: PersonProfile): string {
 export function buildProfileChatPrompt(): string {
   return "About my profile and memories: ";
 }
+
+export type ProfileTab = "you" | "people";
+
+export interface PersonDraft {
+  id: string | null;
+  entity_id: string | null;
+  name: string;
+  relation: string;
+  summary: string;
+  aliases: string[];
+  facts: string[];
+  relations: PersonRelation[];
+}
