@@ -293,6 +293,8 @@ private class DashboardPage(private val activity: Activity, args: OpenArgs) {
   fun external(url: Uri) {
     val scheme = url.scheme?.lowercase()
     if (closed || (scheme != "http" && scheme != "https")) return
+    // The page's own address exists only here: no browser can open it.
+    if (url.host == host) return
     if (tapped == 0L || SystemClock.uptimeMillis() - tapped > TAP_MILLIS) return
     tapped = 0
     try {
