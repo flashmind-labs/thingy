@@ -50,6 +50,7 @@ fn only_a_stream_that_asked_carries_what_older_apps_cannot_read() {
         compacting: true,
         secrets: true,
         choices: true,
+        agents: true,
     };
     let none = Progress::default();
 

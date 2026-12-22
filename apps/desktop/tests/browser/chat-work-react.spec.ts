@@ -172,3 +172,41 @@ test("a saved turn a restart cut off says so under it, with Retry", async ({ pag
   await expect(stopped.getByRole("button", { name: "Retry" })).toBeVisible();
   expect(pageErrors(page)).toEqual([]);
 });
+
+test("agents show as one card with their model, and stop from it", async ({ page }) => {
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
+  await page.evaluate(() => {
+    const invoke = window.__TAURI__.core.invoke;
+    window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
+      if (command === "send_prompt" && args?.onEvent && typeof args.onEvent === "object" && "onmessage" in args.onEvent) {
+        const channel = args.onEvent;
+        Reflect.set(window, "agentEvent", (event: unknown) => { if (typeof channel.onmessage === "function") channel.onmessage(event); });
+        return new Promise<T>(() => {});
+      }
+      return invoke<T>(command, args);
+    };
+  });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "live-chat" } }));
+  await page.locator("#ask").fill("Compare two things");
+  await page.locator("#ask").press("Enter");
+  await page.waitForFunction(() => Reflect.has(window, "agentEvent"));
+  await page.evaluate(() => {
+    const emit = Reflect.get(window, "agentEvent") as (event: unknown) => void;
+    emit({ kind: "started", run_id: "run-1" });
+    for (const [id, title, model] of [["a1", "Check travel card terms", "anthropic/claude-sonnet-5.6"], ["a2", "Compare cards with no foreign exchange fee across every bank in the list", "openai/gpt-6.3-astra"]]) {
+      emit({ kind: "tool_started", call_id: id, name: "spawn_agent", description: title, parent: null });
+      emit({ kind: "agent_started", call_id: id, model, task: `${title}. Use official terms and be concise.` });
+    }
+    emit({ kind: "tool_started", call_id: "a1::c1", name: "web_search", description: "Searching the official terms", parent: "a1" });
+  });
+
+  const card = page.locator(".dteam");
+  await expect(card).toContainText("2 agents");
+  await expect(card).toContainText("Searching the web");
+  await expect(card.locator(".model").first()).toContainText("Sonnet");
+  await expect(card.getByRole("button", { name: "Stop all" })).toBeVisible();
+  await card.locator(".dteam-open").first().click();
+  await expect(card.locator(".task")).toContainText("Use official terms");
+  await card.screenshot({ path: "test-results/agents.png" });
+  expect(await pageErrors(page)).toEqual([]);
+});

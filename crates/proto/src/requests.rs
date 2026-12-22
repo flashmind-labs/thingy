@@ -61,6 +61,8 @@ requests! {
     /// may the turn ask for a secret, and only then does the stream carry them.
     /// `choices` says the same of `DeviceQuery::Choice` cards; without it the
     /// turn's questions come as text.
+    /// `agents` asks for the run's `RunEvent::AgentStarted`, which older apps
+    /// cannot read.
     2 Chat {
         session_id: Uuid,
         request_id: Uuid,
@@ -92,10 +94,12 @@ requests! {
         choices: bool,
         #[serde(default)]
         bot_id: Option<String>,
+        #[serde(default)]
+        agents: bool,
     } => Stream<Event>
     3 GetRun { id: String } => Call<Run>
     4 CancelRun { id: String } => Call<()>
-    /// `progress`, `secrets` and `choices` as for `Chat`.
+    /// `progress`, `secrets`, `choices` and `agents` as for `Chat`.
     5 GetEvents {
         run_id: String,
         after: i64,
@@ -105,6 +109,8 @@ requests! {
         secrets: bool,
         #[serde(default)]
         choices: bool,
+        #[serde(default)]
+        agents: bool,
     } => Stream<Event>
     /// Returns whether a run was still waiting for this answer.
     6 DeviceResult { run_id: String, query_id: String, answer: DeviceAnswer } => Call<bool>

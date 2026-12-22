@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { endAgent, endTool, foldsWhenDone, heldUp, layout, liveLine, noHoldups, replyHtml, savedSteps, startAgentCall, startTool, stopTools, think, toolSteps, write, type TurnBlock, type TurnStep } from "../src/chat/turn-steps-state.ts";
+import { nameAgent, endAgent, endTool, foldsWhenDone, heldUp, layout, liveLine, noHoldups, replyHtml, savedSteps, startAgentCall, startTool, stopTools, think, toolSteps, write, type TurnBlock, type TurnStep } from "../src/chat/turn-steps-state.ts";
 
+const run = (task: string) => ({ title: task, task, model: null, ms: null, began: null, summary: null, steps: [] });
 const tool = (id: string) => ({ id, name: "search_mail", label: "Search mail", state: "run" as const, agent: null, args: null, output: null });
 
 /// A live turn that thinks, writes, calls a tool, thinks again and writes again.
@@ -23,6 +24,7 @@ const shown = (blocks: TurnBlock[]) => blocks.map(block => block.kind === "text"
   switch (row.kind) {
     case "thinking": return `thinking ${row.thought.text}`;
     case "tool": return `tool ${row.step.id}`;
+    case "agents": return `agents ${row.steps.map(step => step.id).join(" ")}`;
     case "tools": return `tools ${row.steps.map(step => step.id).join(" ")}`;
   }
 }).join(", ")}`);
@@ -138,7 +140,7 @@ test("repeated calls of one tool share a row that counts them", () => {
 
 test("an agent's calls go inside its step, which keeps its own row and ends with its report", () => {
   const steps: TurnStep[] = [];
-  const agent = (id: string, task: string) => ({ id, name: "spawn_agent", label: `Agent: ${task}`, state: "run" as const, agent: { task, summary: null, steps: [] }, args: null, output: null });
+  const agent = (id: string, task: string) => ({ id, name: "spawn_agent", label: `Agent: ${task}`, state: "run" as const, agent: run(task), args: null, output: null });
   startTool(steps, agent("a1", "Inbox"), 0);
   startTool(steps, agent("a2", "Inbox"), 1);
   startAgentCall(steps, "a1", tool("a1::c1"), 2);
@@ -147,14 +149,14 @@ test("an agent's calls go inside its step, which keeps its own row and ends with
 
   // Two agents on the same task still draw a row each, and a call of an
   // agent not shown goes after the turn's steps.
-  assert.deepEqual(shown(layout(steps, true, false)), ["start: tool a1, tool a2, tool gone::c1"]);
+  assert.deepEqual(shown(layout(steps, true, false)), ["start: agents a1 a2, tool gone::c1"]);
   const [first, second] = toolSteps(steps);
   assert.deepEqual(first.agent?.steps.map(call => call.id), ["a1::c1"]);
   assert.deepEqual(second.agent?.steps.map(call => call.id), ["a2::c1"]);
 
   endTool(steps, "a1::c1", true, "");
   assert.equal(first.agent?.steps[0].state, "ok");
-  endAgent(steps, "a1", { task: "Inbox", summary: "Moved 3.", steps: [tool("kept")] }, "ok");
+  endAgent(steps, "a1", { ...run("Inbox"), summary: "Moved 3.", steps: [tool("kept")] }, "ok");
   assert.equal(first.state, "ok");
   assert.equal(first.agent?.summary, "Moved 3.");
   assert.deepEqual(first.agent?.steps.map(call => call.id), ["kept"]);
@@ -197,4 +199,16 @@ test("a running turn's line says what holds it up, each from its own start", () 
 
   holdups = heldUp(holdups, { kind: "compacted" }, 11000);
   assert.deepEqual(liveLine(steps, holdups, 0), { kind: "working", start: 0, doing: null });
+});
+
+test("agents spawned one after another share a card, and take the model they are said to run on", () => {
+  const steps: TurnStep[] = [];
+  for (const id of ["a1", "a2"]) startTool(steps, { id, name: "spawn_agent", label: "Agent: Inbox", state: "run", agent: run("Inbox"), args: null, output: null }, 0);
+  nameAgent(steps, "a2", "openai/model", "Read the inbox.");
+  assert.deepEqual(shown(layout(steps, true, false)), ["start: agents a1 a2"]);
+  const [first, second] = toolSteps(steps);
+  assert.deepEqual([first.agent?.model, second.agent?.model, second.agent?.task], [null, "openai/model", "Read the inbox."]);
+  // An older server's record names no model: what was seen live stays.
+  endAgent(steps, "a2", run("Inbox"), "ok");
+  assert.equal(toolSteps(steps)[1].agent?.model, "openai/model");
 });

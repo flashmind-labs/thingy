@@ -16,6 +16,7 @@ use uuid::Uuid;
 pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> {
     let progress = Progress {
         compacting: req.progress,
+        agents: req.agents,
         secrets: req.secrets,
         choices: req.choices,
     };
@@ -278,6 +279,7 @@ pub(super) async fn get_events(cx: Cx, req: GetEvents, sink: Sink<Event>) -> Rep
         progress,
         secrets,
         choices,
+        agents,
     } = req;
 
     if after < 0 {
@@ -289,6 +291,7 @@ pub(super) async fn get_events(cx: Cx, req: GetEvents, sink: Sink<Event>) -> Rep
         compacting: progress,
         secrets,
         choices,
+        agents,
     };
     follow(&cx, run, after, progress, &sink).await
 }
@@ -300,6 +303,7 @@ pub(super) struct Progress {
     pub(super) compacting: bool,
     pub(super) secrets: bool,
     pub(super) choices: bool,
+    pub(super) agents: bool,
 }
 
 impl Progress {
@@ -307,6 +311,7 @@ impl Progress {
     pub(super) fn sends(self, event: &RunEvent) -> bool {
         match event {
             RunEvent::Compacting {} | RunEvent::Compacted {} => self.compacting,
+            RunEvent::AgentStarted { .. } => self.agents,
             RunEvent::DeviceQuery {
                 query: DeviceQuery::Secret { .. },
                 ..

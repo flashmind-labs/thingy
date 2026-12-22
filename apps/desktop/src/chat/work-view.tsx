@@ -11,9 +11,12 @@ import { AvatarFace } from "../ui/avatar.tsx";
 import { invoke } from "../ui/tauri.ts";
 import { writeClipboard } from "../ui/parts.ts";
 import { liveText } from "./karaoke.ts";
-import { clock, KIND_ICONS, thoughtLabel } from "./turn-format.ts";
+import { clock, duration, KIND_ICONS, thoughtLabel } from "./turn-format.ts";
 import { attachLive } from "./thoughtlive.ts";
 import { AgentTurnHeading, Since, StepMarkView, tickClocks, type TurnHeading } from "./turn-heading-view.tsx";
+import { foldsAgents, nowLine, stepCount, tally } from "./agents-state.ts";
+import { shortModelName } from "./model-state.ts";
+import { Badge } from "../settings/model-badge.tsx";
 import { RouteView } from "./route-view.tsx";
 import { ShownView } from "./shown-view.tsx";
 import { argumentsView, OUTPUT_FIRST, OUTPUT_MORE, outputView } from "./step-details-state.ts";
@@ -214,6 +217,7 @@ function WorkBox({ work, box: name, ...value }: WorkBoxValue & { work: WorkView;
     {shown.rows.map(row => {
       switch (row.kind) {
         case "thinking": return <Thought key={row.thought.key} value={row.thought} onToggle={open => work.toggleThought(row.thought.index, open)} />;
+        case "agents": return <AgentsCard key={row.key} steps={row.steps} />;
         case "tool": return <WorkStepRow key={row.step.key} step={row.step} />;
         case "tools": return <WorkStepsRow key={row.group.key} group={row.group} />;
       }
@@ -445,19 +449,42 @@ const Suggestions = memo(function Suggestions({ replies, send }: { replies: read
 });
 const STEP_MARKS = { run: "running", ok: "done", bad: "failed", stop: "stopped" } as const;
 const WorkStepRow = memo(function WorkStepRow({ step }: { step: WorkStep }) {
-  return step.agent ? <AgentStepRow step={step} agent={step.agent} /> : <CallRow step={step} />;
+  return <CallRow step={step} />;
 });
-/// An agent the turn spawned: "Agent: <task>", which opens to its own calls,
-/// live while it runs, and its report once it ended.
-const AgentStepRow = memo(function AgentStepRow({ step, agent }: { step: WorkStep; agent: WorkAgent }) {
+const agentTime = (agent: WorkAgent, running: boolean) => running && agent.began !== null ? <Since start={agent.began} /> : agent.ms !== null ? <span>{duration(agent.ms)}</span> : null;
+/// The agents a turn spawned one after another, as one card: a head that
+/// counts them and stops them all, and a row each. One alone has no head.
+const AgentsCard = memo(function AgentsCard({ steps }: { steps: readonly WorkStep[] }) {
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const [arrived] = useState(() => steps.some(step => step.state === "run"));
+  const states = steps.map(step => step.state);
+  const open = chosen ?? !foldsAgents(states);
+  const stops = steps.flatMap(step => step.agent?.stop ?? []);
+  const calls = steps.reduce((sum, step) => sum + (step.agent?.steps.length ?? 0), 0);
+  return <div className={`dteam${arrived ? " dstep-in" : ""}`}>
+    {steps.length > 1 && <div className="dteam-head">
+      <button className="dteam-fold" aria-expanded={open} onClick={() => setChosen(!open)}><b>{steps.length} agents</b><span>{[tally(states), stepCount(calls)].filter(Boolean).join(" · ")}</span><span className={`cv${open ? " on" : ""}`}><Icon name="chev" /></span></button>
+      {stops.length > 1 && <button className="dteam-stop" onClick={() => stops.forEach(stop => stop())}>Stop all</button>}
+    </div>}
+    {(open || steps.length === 1) && steps.map(step => step.agent && <AgentRow key={step.key} step={step} agent={step.agent} />)}
+  </div>;
+});
+/// An agent: its title, its model and what it does now. Opens to its whole
+/// task, its calls and its report.
+const AgentRow = memo(function AgentRow({ step, agent }: { step: WorkStep; agent: WorkAgent }) {
   const [open, setOpen] = useState(false);
-  const [arrived] = useState(step.state === "run");
-  const calls = agent.steps.length;
-  const status = step.state === "run" ? `${calls ? `${calls} ${calls === 1 ? "step" : "steps"}, ` : ""}running` : step.state === "stop" ? "stopped" : step.state === "bad" ? "failed" : calls ? `${calls} ${calls === 1 ? "step" : "steps"}` : "";
-  return <div className={`dtrun dagent${open ? " open" : ""}${arrived ? " dstep-in" : ""}`}>
-    <button aria-expanded={open} aria-label={`${step.label}${status ? `, ${status}` : ""}`} onClick={() => setOpen(shown => !shown)}><span className="ki" dangerouslySetInnerHTML={{ __html: KIND_ICONS[step.kind] }} /><span title={step.label}>{step.label}</span><span className="sm">{status}</span><span className="cv" dangerouslySetInnerHTML={{ __html: ICON.chev }} /></button>
-    {agent.stop && <button className="dstop" aria-label={`Stop ${step.label}`} onClick={event => { event.stopPropagation(); agent.stop?.(); }}>Stop</button>}
-    <div className="bd"><div><div className="in">{agent.steps.map(call => <WorkStepRow key={call.key} step={call} />)}{agent.summary !== null && <div className="dsum">{agent.summary}</div>}</div></div></div>
+  const line = nowLine(step.state, agent.summary, agent.steps);
+  const count = stepCount(agent.steps.length);
+  return <div className={`dteam-row${open ? " open" : ""}`}>
+    <button className="dteam-open" aria-expanded={open} onClick={() => setOpen(shown => !shown)}>
+      <span className="mk"><StepMarkView mark={STEP_MARKS[step.state]} /></span>
+      <span className="tl" title={agent.title}>{agent.title}</span>
+      <span className="meta">{agent.model !== null && <span className="model" title={`Runs on ${agent.model}`}><Badge id={agent.model} />{shortModelName(agent.model)}</span>}{count && <span>{count}</span>}{agentTime(agent, step.state === "run")}</span>
+      <span className="cv"><Icon name="chev" /></span>
+      <span className={`now${step.state === "bad" ? " bad" : ""}`}>{line}</span>
+    </button>
+    {agent.stop && <button className="dteam-stop" aria-label={`Stop ${agent.title}`} onClick={() => agent.stop?.()}>Stop</button>}
+    {open && <div className="dteam-body"><p className="task">{agent.task}</p>{agent.steps.map(call => <WorkStepRow key={call.key} step={call} />)}{agent.summary !== null && <div className="sum">{agent.summary}</div>}</div>}
   </div>;
 });
 /// A call as one row. Opened, it shows its whole target and, under it,

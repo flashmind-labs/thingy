@@ -272,9 +272,31 @@ async fn an_agent_does_its_task_and_its_calls_show_inside_its_step() {
         serde_json::from_str(&setup.turn.shown("a1").expect("a record")).expect("JSON");
     assert_eq!(shown["type"], "agent");
     assert_eq!(shown["task"], "meet");
+    // With no title given, the task names the agent.
+    assert_eq!(shown["title"], "meet");
+    assert!(!shown["model"].as_str().expect("a model").is_empty());
+    assert!(shown["ms"].is_u64(), "{shown}");
     assert_eq!(shown["status"], "done");
     assert_eq!(shown["steps"][0]["name"], "meet");
     assert_eq!(shown["steps"][0]["state"], "done");
+}
+
+#[tokio::test]
+async fn a_spawn_call_tells_the_chat_its_model_and_whole_task() {
+    let setup = setup().await;
+    let args = json!({ "title": "Check the terms", "task": "  Read them.\nReport the fee.  " });
+    let Some(RunEvent::AgentStarted {
+        call_id,
+        model,
+        task,
+    }) = setup.turn.started("a1", &args)
+    else {
+        panic!("no agent event");
+    };
+    assert_eq!(call_id, "a1");
+    assert!(!model.is_empty());
+    assert_eq!(task, "Read them.\nReport the fee.");
+    assert!(setup.turn.started("a1", &json!({ "task": " " })).is_none());
 }
 
 #[tokio::test]

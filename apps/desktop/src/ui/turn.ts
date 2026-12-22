@@ -20,7 +20,15 @@ export interface Step {
 /// An agent a turn spawned: its task, its own calls and, once it ended, its
 /// report or why it ended without one.
 export interface AgentRun {
+  /// A few words that name the task.
+  title: string;
   task: string;
+  /// The model that runs it, `null` when the server did not say.
+  model: string | null;
+  /// How long it ran, `null` while it runs or when not known.
+  ms: number | null;
+  /// When it was seen to start, `null` for one read back.
+  began: number | null;
   summary: string | null;
   steps: Step[];
 }

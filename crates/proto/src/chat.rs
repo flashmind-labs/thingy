@@ -187,7 +187,9 @@ ffi_enum! {
     /// `Compacting` says the agent summarizes the chat's older messages
     /// before it goes on, which streams nothing for a while, and
     /// `Compacted` that it is done; only a stream asked with `progress`
-    /// carries them.
+    /// carries them. `AgentStarted` says which model runs the agent of
+    /// `spawn_agent` call `call_id` and its whole task; only a stream asked
+    /// with `agents` carries it.
     #[derive(Debug, Clone, PartialEq)]
     pub enum RunEvent {
         0 TextDelta { delta: String }
@@ -205,6 +207,7 @@ ffi_enum! {
         12 Sources { sources: Vec<WebSource> }
         13 Compacting {}
         14 Compacted {}
+        15 AgentStarted { call_id: String, model: String, task: String }
     }
 }
 

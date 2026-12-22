@@ -130,8 +130,17 @@ export function giveArguments(steps: readonly TurnStep[], args: ReadonlyMap<stri
 export function endAgent(steps: TurnStep[], id: string, agent: AgentRun, state: Step["state"]) {
   const call = findCall(steps, id);
   if (!call) return;
-  call.agent = agent;
+  // A server that keeps no model or time leaves what was seen live.
+  call.agent = { ...agent, model: agent.model ?? call.agent?.model ?? null, ms: agent.ms ?? (call.agent?.began == null ? null : Date.now() - call.agent.began) };
   call.state = state;
+}
+
+/// The agent of call `id` runs on `model`, with `task` as its whole task.
+export function nameAgent(steps: TurnStep[], id: string, model: string, task: string) {
+  const agent = findCall(steps, id)?.agent;
+  if (!agent) return;
+  agent.model = model;
+  agent.task = task;
 }
 
 /// The turn ended: calls still running, its own and its agents', did not finish.
@@ -205,12 +214,13 @@ export function foldsWhenDone(end: TurnEnd): boolean {
 export type WorkRowAt =
   | { kind: "thinking"; index: number; thought: TurnThought }
   | { kind: "tool"; index: number; step: Step }
-  | { kind: "tools"; index: number; steps: Step[] };
+  | { kind: "tools"; index: number; steps: Step[] }
+  /// Agents spawned one after another share a card.
+  | { kind: "agents"; index: number; steps: Step[] };
 
 /// Whether `step` joins the calls of `row`: the same tool, reading the same.
 function joins(row: WorkRowAt | undefined, step: Step): row is Extract<WorkRowAt, { kind: "tool" | "tools" }> {
   const first = row?.kind === "tool" ? row.step : row?.kind === "tools" ? row.steps[0] : null;
-  // An agent keeps its own row: each opens to what it did.
   return first !== null && first.agent === null && step.agent === null && first.name === step.name && first.label === step.label;
 }
 
@@ -218,6 +228,13 @@ function joins(row: WorkRowAt | undefined, step: Step): row is Extract<WorkRowAt
 /// calls before it when it repeats them.
 function addTool(rows: WorkRowAt[], index: number, step: Step) {
   const last = rows.at(-1);
+
+  if (step.agent) {
+    if (last?.kind === "agents") last.steps.push(step);
+    else rows.push({ kind: "agents", index, steps: [step] });
+    return;
+  }
+
   if (!joins(last, step)) { rows.push({ kind: "tool", index, step }); return; }
   if (last.kind === "tools") last.steps.push(step);
   else rows[rows.length - 1] = { kind: "tools", index: last.index, steps: [last.step, step] };

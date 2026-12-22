@@ -32,14 +32,14 @@ export interface WorkStep { key: string; kind: ToolKind; verb: string; target: s
 export interface StepDetails { args: string | null; output: string | null }
 /// An agent's step opens to its own calls and its report. `stop` stops it
 /// while it runs, and is `null` once it ended.
-export interface WorkAgent { steps: WorkStep[]; summary: string | null; stop: (() => void) | null }
+export interface WorkAgent { title: string; task: string; model: string | null; ms: number | null; began: number | null; steps: WorkStep[]; summary: string | null; stop: (() => void) | null }
 /// A thought of the turn; `index` is its place in the turn's steps.
 export interface WorkThought { key: string; index: number; text: string; ms: number | null; live: boolean; open: boolean; folding: boolean }
 export type WorkLive = LiveLine;
 /// Calls of one tool that read the same, one after another, as one row
 /// that counts them and opens to each. `failed` counts the calls that failed.
 export interface WorkStepGroup { key: string; kind: ToolKind; label: string; count: number; failed: number; state: WorkStep["state"]; steps: WorkStep[] }
-export type WorkRow = { kind: "thinking"; thought: WorkThought } | { kind: "tool"; step: WorkStep } | { kind: "tools"; group: WorkStepGroup };
+export type WorkRow = { kind: "thinking"; thought: WorkThought } | { kind: "agents"; key: string; steps: WorkStep[] } | { kind: "tool"; step: WorkStep } | { kind: "tools"; group: WorkStepGroup };
 /// A box of thoughts and tool calls, or a text the turn wrote between them.
 /// `face` marks the turn's first text, which Thingy's face sits beside; a
 /// box's `fold` is the line that opens and folds its steps.

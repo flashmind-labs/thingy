@@ -36,7 +36,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
@@ -259,6 +259,25 @@ impl Turn {
         })
     }
 
+    /// The model a `spawn_agent` call with `args` runs on.
+    fn choice(&self, args: &Value) -> &Choice {
+        match args.get("model").and_then(Value::as_str) {
+            Some("cheaper") => self.cheaper.as_ref().unwrap_or(&self.model),
+            _ => &self.model,
+        }
+    }
+
+    /// What the chat shows of the agent `spawn_agent` call `call_id` starts.
+    pub(super) fn started(&self, call_id: &str, args: &Value) -> Option<RunEvent> {
+        let task = args.get("task").and_then(Value::as_str)?.trim();
+
+        (!task.is_empty()).then(|| RunEvent::AgentStarted {
+            call_id: call_id.to_owned(),
+            model: self.choice(args).model.model.name().to_owned(),
+            task: task.to_owned(),
+        })
+    }
+
     /// The tool the turn's model spawns agents with.
     pub(super) fn tool(self: &Arc<Self>) -> Arc<dyn Tool> {
         Arc::new(SpawnAgentTool { turn: self.clone() })
@@ -380,6 +399,11 @@ fn kept_output(name: &str, output: &str) -> String {
 #[derive(Debug, Clone, Serialize)]
 pub(super) struct Record {
     task: String,
+    /// A few words that name the task, for the agent's row.
+    title: String,
+    model: String,
+    /// How long it ran, once it ended.
+    ms: Option<u64>,
     status: Status,
     /// Its last reply, or why it ended without one.
     summary: String,
@@ -455,6 +479,9 @@ impl Record {
         json!({
             "type": "agent",
             "task": self.task,
+            "title": self.title,
+            "model": self.model,
+            "ms": self.ms,
             "status": self.status,
             "summary": self.summary,
             "steps": self.steps,
@@ -471,6 +498,26 @@ impl Record {
             .map(|step| step.description.as_str())
             .collect()
     }
+}
+
+/// The most characters an agent's title keeps.
+const TITLE_CHARS: usize = 60;
+
+/// The title of a `spawn_agent` call, or the start of its task when it gave none.
+fn title(args: &Value) -> String {
+    let line = |key: &str| {
+        args.get(key)
+            .and_then(Value::as_str)
+            .and_then(|text| text.trim().lines().next())
+            .filter(|line| !line.is_empty())
+    };
+
+    line("title")
+        .or_else(|| line("task"))
+        .unwrap_or_default()
+        .chars()
+        .take(TITLE_CHARS)
+        .collect()
 }
 
 /// Spawns one agent for a task and returns its summary once it ends.
@@ -499,6 +546,11 @@ impl Tool for SpawnAgentTool {
 
     fn parameters(&self) -> Value {
         let mut properties = json!({
+            "title": {
+                "type": "string",
+                "maxLength": TITLE_CHARS,
+                "description": "Three to six words that name the task, shown to the user."
+            },
             "task": {
                 "type": "string",
                 "description": "The whole task: what to do, on which items, what to leave \
@@ -518,7 +570,7 @@ impl Tool for SpawnAgentTool {
         json!({
             "type": "object",
             "properties": properties,
-            "required": ["task"],
+            "required": ["title", "task"],
             "additionalProperties": false
         })
     }
@@ -528,10 +580,7 @@ impl Tool for SpawnAgentTool {
     }
 
     fn humanize(&self, args: &Value) -> String {
-        args.get("task")
-            .and_then(Value::as_str)
-            .map(|task| task.lines().next().unwrap_or_default().trim().to_owned())
-            .unwrap_or_default()
+        title(args)
     }
 
     async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
@@ -549,23 +598,23 @@ impl Tool for SpawnAgentTool {
             ));
         };
         let turn = &self.turn;
-        let choice = match ctx.args.get("model").and_then(Value::as_str) {
-            Some("cheaper") => turn.cheaper.as_ref().unwrap_or(&turn.model),
-            _ => &turn.model,
-        }
-        .clone();
+        let choice = turn.choice(&ctx.args).clone();
         let stop = ctx.child_token();
         let running = Running::start(turn, call, &stop);
         lock(&turn.records).insert(
             call.to_owned(),
             Record {
                 task: task.to_owned(),
+                title: title(&ctx.args),
+                model: choice.model.model.name().to_owned(),
+                ms: None,
                 status: Status::Running,
                 summary: String::new(),
                 steps: Vec::new(),
             },
         );
 
+        let began = Instant::now();
         let ended = self.run(&ctx, task, choice, &stop).await;
 
         drop(running);
@@ -586,6 +635,7 @@ impl Tool for SpawnAgentTool {
         let mut sent = Vec::new();
         turn.record(call, |record| {
             record.status = status;
+            record.ms = u64::try_from(began.elapsed().as_millis()).ok();
             record.summary = summary.clone();
             sent = record.sent().into_iter().map(str::to_owned).collect();
         });
@@ -852,6 +902,9 @@ impl Tool for CallBotTool {
             call.to_owned(),
             Record {
                 task: label,
+                title: bot.name.clone(),
+                model: choice.model.model.name().to_owned(),
+                ms: None,
                 status: Status::Running,
                 summary: String::new(),
                 steps: Vec::new(),

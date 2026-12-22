@@ -42,6 +42,9 @@ export interface ToolStep extends ToolOutput {
 /// An agent a turn spawned, as its `spawn_agent` step was kept (`SpawnedAgent`).
 export interface SpawnedAgent {
   task: string;
+  title: string | null;
+  model: string | null;
+  ms: number | null;
   state: "running" | "done" | "failed" | "stopped";
   summary: string;
   steps: ToolStep[];
@@ -58,7 +61,8 @@ export function savedCall(x: ToolStep): Step | null {
 
 /// What the chat shows of an agent the server kept.
 export function agentRun(agent: SpawnedAgent): AgentRun {
-  return { task: agent.task, summary: agent.summary || null, steps: agent.steps.flatMap(step => savedCall(step) ?? []) };
+  const title = agent.title ?? agent.task.split("\n")[0];
+  return { title, task: agent.task, model: agent.model, ms: agent.ms, began: null, summary: agent.summary || null, steps: agent.steps.flatMap(step => savedCall(step) ?? []) };
 }
 
 /// The state of an agent's step: one still running when kept did not finish.

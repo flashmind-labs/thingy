@@ -106,6 +106,12 @@ pub enum BarEvent {
         /// call of the turn itself.
         parent: Option<String>,
     },
+    /// The model and whole task of the agent of `spawn_agent` call `call_id`.
+    AgentStarted {
+        call_id: String,
+        model: String,
+        task: String,
+    },
     ToolResult {
         call_id: String,
         name: String,
@@ -414,6 +420,7 @@ impl Thingy {
             secrets: true,
             choices: true,
             bot_id: sent.bot_id,
+            agents: true,
         };
         let session = session_id.to_string();
         let from = RunSource::Chat(Box::new(chat));
@@ -437,6 +444,7 @@ impl Thingy {
                         progress: true,
                         secrets: true,
                         choices: true,
+                        agents: true,
                     };
                     self.stream(more).await
                 }
@@ -908,6 +916,15 @@ impl Thingy {
                     hear.finished(&status);
                     BarEvent::Finished { status }
                 }
+                RunEvent::AgentStarted {
+                    call_id,
+                    model,
+                    task,
+                } => BarEvent::AgentStarted {
+                    call_id,
+                    model,
+                    task,
+                },
                 RunEvent::Compacting {} => BarEvent::Compacting,
                 RunEvent::Compacted {} => BarEvent::Compacted,
                 RunEvent::Transcript { text } => BarEvent::Transcript { text },

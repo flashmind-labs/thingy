@@ -445,6 +445,7 @@ async fn send(
         thinking_pick: options.thinking,
         secrets: true,
         choices: true,
+        agents: false,
     };
     let mut client = phone.current()?;
     // The server deduplicates chat submissions by request_id. Never mint a new
@@ -459,6 +460,7 @@ async fn send(
                 progress: true,
                 secrets: true,
                 choices: true,
+                agents: false,
             }),
         )
         .await
@@ -493,6 +495,7 @@ async fn send(
                     progress: true,
                     secrets: true,
                     choices: true,
+                    agents: false,
                 };
                 replies = timeout(READ_TIMEOUT, client.stream(&resume))
                     .await
@@ -566,6 +569,8 @@ async fn send(
                 }
                 progress("Waiting for your answer…".into())?;
             }
+            // Not asked for.
+            RunEvent::AgentStarted { .. } => {}
             RunEvent::Compacting {} => progress("Summarizing conversation…".into())?,
             RunEvent::Compacted {} => progress("Thinking…".into())?,
 

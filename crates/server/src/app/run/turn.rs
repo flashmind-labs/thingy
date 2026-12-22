@@ -1134,17 +1134,29 @@ impl App {
                                 name,
                                 id,
                                 humanized,
-                                ..
+                                arguments,
                             }) => {
                                 timer.output(Output::Tool);
                                 said.clear();
                                 thought.clear();
                                 tools_running += 1;
                                 after_tool = true;
-                                RunEvent::ToolStarted {
+                                let agent = agent_turn
+                                    .as_ref()
+                                    .filter(|_| name == SPAWN_AGENT)
+                                    .and_then(|agent_turn| agent_turn.started(&id, &arguments));
+                                let started = RunEvent::ToolStarted {
                                     name,
                                     call_id: id,
                                     description: humanized,
+                                };
+
+                                match agent {
+                                    Some(agent) => {
+                                        live.push(started);
+                                        agent
+                                    }
+                                    None => started,
                                 }
                             }
                             Some(AgentEvent::ToolResult {

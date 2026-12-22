@@ -48,6 +48,7 @@ async fn main() -> Result<()> {
                 progress: false,
                 secrets: false,
                 choices: false,
+                agents: false,
             };
             let mut events = c.stream(&request).await?;
             let wait = Duration::from_secs(45);
@@ -81,6 +82,7 @@ async fn chat(c: &Client, message: &str) -> Result<()> {
         progress: false,
         secrets: false,
         choices: false,
+        agents: false,
         thinking_pick: None,
         model_pick: None,
         bot_id: None,

@@ -93,6 +93,11 @@ function stepRow(step: Step, index: number, turn: Turn): WorkStep {
   const [, verb = shown, target = ""] = /^(\S+)\s+([\s\S]*)$/.exec(shown) ?? [];
   const key = step.id || `step:${index}`;
   const agent: WorkAgent | null = step.agent && {
+    title: step.agent.title,
+    task: step.agent.task,
+    model: step.agent.model,
+    ms: step.agent.ms,
+    began: step.agent.began,
     steps: step.agent.steps.map((call, at) => ({ ...stepRow(call, at, turn), key: call.id || `${key}:${at}` })),
     summary: step.agent.summary,
     stop: step.state === "run" && step.id ? () => stopAgent(turn, step.id) : null,
@@ -133,6 +138,10 @@ export function drawWork(turn: Turn) {
       switch (row.kind) {
         case "tool": return { kind: "tool", step: stepRow(row.step, row.index, turn) };
         case "tools": return { kind: "tools", group: stepsRow(row.steps, row.index, turn) };
+        case "agents": {
+          const steps = row.steps.map((step, at) => ({ ...stepRow(step, row.index, turn), key: step.id || `step:${row.index}:${at}` }));
+          return { kind: "agents", key: `agents:${steps[0].key}`, steps };
+        }
         case "thinking": return { kind: "thinking", thought: thoughtRow(row.thought, `chat:${key}:${row.index}`, row.index, running) };
       }
     }) });

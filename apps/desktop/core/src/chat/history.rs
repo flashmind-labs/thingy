@@ -231,6 +231,12 @@ pub enum AgentState {
 #[derive(Debug, Clone, Serialize)]
 pub struct SpawnedAgent {
     pub task: String,
+    /// A few words that name the task; `None` from an older server.
+    pub title: Option<String>,
+    /// The model that ran it; `None` from an older server.
+    pub model: Option<String>,
+    /// How long it ran, in milliseconds.
+    pub ms: Option<u64>,
     pub state: AgentState,
     /// Its report, or why it ended without one.
     pub summary: String,
@@ -244,6 +250,12 @@ struct AgentOutput {
     #[serde(rename = "type")]
     kind: String,
     task: String,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    ms: Option<u64>,
     status: AgentState,
     #[serde(default)]
     summary: String,
@@ -282,6 +294,9 @@ fn spawned_agent(name: &str, output: &str) -> Option<Box<SpawnedAgent>> {
         .collect();
     Some(Box::new(SpawnedAgent {
         task: shown.task,
+        title: shown.title.filter(|title| !title.is_empty()),
+        model: shown.model.filter(|model| !model.is_empty()),
+        ms: shown.ms,
         state: shown.status,
         summary: shown.summary,
         steps,

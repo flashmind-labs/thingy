@@ -16,7 +16,7 @@ import { paneShown } from "../ui/active.ts";
 import { Channel, emit, invoke } from "../ui/tauri.ts";
 import { body, drawQueue, forgetChat, keepDown, retireFinished, scrollDown } from "./chat.ts";
 import { addThought, drawWork, endThought, failed, newTurn, removeChatSuggestions, setChatText, suggestions, toolOutput, turnIn, type ToolOutput } from "./turns.ts";
-import { endAgent, endTool, findCall, foldsWhenDone, giveArguments, heldUp, noHoldups, startAgentCall, startTool, stopTools, type HoldupEvent } from "./turn-steps-state.ts";
+import { endAgent, nameAgent, endTool, findCall, foldsWhenDone, giveArguments, heldUp, noHoldups, startAgentCall, startTool, stopTools, type HoldupEvent } from "./turn-steps-state.ts";
 import type { Step } from "../ui/turn.ts";
 import { approvalCard, deniedByMessage, dropAgentCard, type Asking } from "./approval-cards.ts";
 import { dropSecretCard, secretCard } from "./secret-cards.ts";
@@ -43,6 +43,8 @@ export type BarEvent =
   /// `parent` is the `spawn_agent` call whose agent made the call, `null`
   /// for a call of the turn itself.
   | { kind: "tool_started"; call_id: string; name: string; description: string; parent: string | null }
+  /// The model and whole task of the agent of `spawn_agent` call `call_id`.
+  | { kind: "agent_started"; call_id: string; model: string; task: string }
   | ({ kind: "tool_result"; call_id: string; name: string; success: boolean; parent: string | null; agent: SpawnedAgent | null; output: string } & ToolOutput)
   | { kind: "sources"; sources: WebSource[] }
   | { kind: "replies"; replies: string[] }
@@ -243,7 +245,7 @@ export function follow(id: string | null, first: Turn) {
         return;
       case "tool_started": {
         if (QUIET_TOOLS.has(ev.name)) break;
-        const agent = ev.name === SPAWN_AGENT && ev.parent === null ? { task: ev.description, summary: null, steps: [] } : null;
+        const agent = ev.name === SPAWN_AGENT && ev.parent === null ? { title: ev.description, task: ev.description, model: null, ms: null, began: Date.now(), summary: null, steps: [] } : null;
         const step: Step = { id: ev.call_id, name: ev.name, label: stepLabel(ev.name, ev.description), state: "run", agent, args: null, output: null };
         if (ev.parent === null) startTool(turnState(turn).steps, step, Date.now());
         else {
@@ -252,6 +254,12 @@ export function follow(id: string | null, first: Turn) {
           if (at !== turn) drawWork(at);
         }
         drawWork(turn);
+        break;
+      }
+      case "agent_started": {
+        const at = holding(ev.call_id);
+        nameAgent(turnState(at).steps, ev.call_id, ev.model, ev.task);
+        drawWork(at);
         break;
       }
       case "tool_result": {

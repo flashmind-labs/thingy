@@ -287,6 +287,7 @@ impl Server {
             progress: false,
             secrets: false,
             choices: false,
+            agents: false,
             thinking_pick: None,
             model_pick: None,
             bot_id: None,
@@ -339,6 +340,7 @@ impl Server {
                         progress: false,
                         secrets: false,
                         choices: false,
+                        agents: false,
                     })
                     .await
                     .expect("the events resume");
