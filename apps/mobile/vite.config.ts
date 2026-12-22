@@ -1,4 +1,5 @@
 import { defineConfig } from "vite";
+import { build } from "esbuild";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 const mapDir = resolve("../desktop/node_modules/maplibre-gl/dist");
@@ -25,7 +26,20 @@ export default defineConfig({
         )
           return resolve("settings-bridge.ts");
       },
-      generateBundle() {
+      async generateBundle() {
+        // HTML dashboards load this as thingy.js: one plain script, outside the app.
+        const bridge = await build({
+          entryPoints: [resolve("dashboard-bridge.ts")],
+          bundle: true,
+          format: "iife",
+          minify: true,
+          write: false,
+        });
+        this.emitFile({
+          type: "asset",
+          fileName: "dashboard-bridge.js",
+          source: bridge.outputFiles[0].text,
+        });
         for (const name of [
           "index.html",
           "mermaid.min.js",

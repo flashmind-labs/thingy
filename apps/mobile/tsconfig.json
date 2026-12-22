@@ -14,5 +14,5 @@
     "skipLibCheck": true,
     "types": ["vite/client"]
   },
-  "include": ["main.tsx"]
+  "include": ["main.tsx", "dashboard-bridge.ts"]
 }

@@ -12,6 +12,7 @@ import type {
   PersonProfile,
 } from "../desktop/src/lists/profile-state.ts";
 import type { Dashboard } from "../desktop/src/lists/dashboards-state.ts";
+import { THEME_TOKENS } from "../desktop/src/lists/dashboard-page-state.ts";
 import { OpenUiBlock } from "../desktop/src/ui/openui.tsx";
 import { THINKING_PICKS } from "../desktop/src/chat/thinking-state.ts";
 import type { Model } from "./settings";
@@ -357,6 +358,23 @@ function Models({ run }: Work) {
   );
 }
 
+/// Whether `dashboard` is a web page this phone can show. iOS keeps the notice in `source`.
+const opensPage = (dashboard: Dashboard) =>
+  dashboard.format === "html" && /Android/.test(navigator.userAgent);
+
+/// Shows the page of `dashboard` over the app, in the app's colors.
+function openPage({ id, title }: Dashboard) {
+  const style = getComputedStyle(document.documentElement);
+  const tokens = Object.fromEntries(
+    THEME_TOKENS.map((name) => [
+      name,
+      style.getPropertyValue(`--${name}`).trim(),
+    ]),
+  );
+  const theme = { dark: style.colorScheme === "dark", tokens };
+  return invoke<void>("open_dashboard_page", { id, title, theme });
+}
+
 function SettingsPage(p: Props & { select: (page: Page) => void }) {
   const { run, page } = p;
   const [query, filter] = useState("");
@@ -495,13 +513,21 @@ function SettingsPage(p: Props & { select: (page: Page) => void }) {
               <button onClick={() => open("")}>Open chat</button>
             </div>
             <h2>{d.title}</h2>
-            <OpenUiBlock
-              source={d.source}
-              streaming={false}
-              onAction={(text) =>
-                open('[Dashboard "' + d.title + '" (id: ' + d.id + ")] " + text)
-              }
-            />
+            {opensPage(d) ? (
+              <button onClick={() => void run(() => openPage(d))}>
+                Open page
+              </button>
+            ) : (
+              <OpenUiBlock
+                source={d.source}
+                streaming={false}
+                onAction={(text) =>
+                  open(
+                    '[Dashboard "' + d.title + '" (id: ' + d.id + ")] " + text,
+                  )
+                }
+              />
+            )}
           </>
         );
       }
@@ -514,7 +540,10 @@ function SettingsPage(p: Props & { select: (page: Page) => void }) {
                 <DashboardCard
                   key={d.id}
                   dashboard={d}
-                  onOpen={() => show(d)}
+                  onOpen={() => {
+                    show(d);
+                    if (opensPage(d)) void run(() => openPage(d));
+                  }}
                   onDelete={() => remove("delete_dashboard", d.id, refresh)}
                 />
               ))

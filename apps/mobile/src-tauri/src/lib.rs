@@ -1,4 +1,5 @@
 mod actions;
+mod dashboard;
 #[path = "../../../desktop/core/src/chat/email.rs"]
 mod email;
 mod providers;
@@ -731,7 +732,8 @@ pub fn run() {
     #[cfg(mobile)]
     let builder = builder
         .plugin(tauri_plugin_barcode_scanner::init())
-        .plugin(tauri_plugin_opener::init());
+        .plugin(tauri_plugin_opener::init())
+        .plugin(dashboard::init());
     builder
         .setup(|app| {
             app.manage(Mutex::new(None::<Follow>));
@@ -811,6 +813,7 @@ pub fn run() {
             actions::save_person,
             actions::delete_person,
             actions::query_dashboard_tool,
+            dashboard::open_dashboard_page,
             actions::approve,
             actions::read_email,
             actions::choose_answer,

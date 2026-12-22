@@ -11,6 +11,12 @@ if (existsSync(path)) {
   }
 }
 
+// HTML dashboards open in a WebView of their own, kept here: the project is generated.
+const sources = "src-tauri/gen/android/app/src/main/java/app/thingy/mobile";
+if (existsSync(sources)) {
+  cpSync("android/DashboardPlugin.kt", `${sources}/DashboardPlugin.kt`);
+}
+
 // The web view records dictation only when the app itself holds both of these.
 const manifest = "src-tauri/gen/android/app/src/main/AndroidManifest.xml";
 if (existsSync(manifest)) {
