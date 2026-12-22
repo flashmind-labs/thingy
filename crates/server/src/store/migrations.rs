@@ -608,6 +608,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "profile curation activity",
         include_str!("../../migrations/0137_profile_curation_activity.sql"),
     ),
+    (
+        139,
+        "chat title settled",
+        include_str!("../../migrations/0139_chat_title_settled.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

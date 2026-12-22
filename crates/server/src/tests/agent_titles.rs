@@ -66,11 +66,16 @@ async fn picks_quiet_changed_sessions_and_keeps_manual_titles() {
 
     assert!(
         !store
-            .set_generated_title(&renamed, "Generated")
+            .set_generated_title(&renamed, "Generated", TitleSource::Provisional)
             .await
             .unwrap()
     );
-    assert!(store.set_generated_title(&busy, "Busy one").await.unwrap());
+    assert!(
+        store
+            .set_generated_title(&busy, "Busy one", TitleSource::Provisional)
+            .await
+            .unwrap()
+    );
     let titles: Vec<(String, String)> = User::for_test(store.clone(), "alice")
         .sessions()
         .await
@@ -228,14 +233,19 @@ async fn a_routines_chat_is_named_after_it_and_not_retitled() {
             .unwrap()
             .contains(&own)
     );
-    assert!(!store.set_generated_title(&own, "Watering").await.unwrap());
+    assert!(
+        !store
+            .set_generated_title(&own, "Watering", TitleSource::Provisional)
+            .await
+            .unwrap()
+    );
     assert_eq!(title(&store, &own).await, "Plants");
 
     // An existing titled chat keeps its title when a routine runs inside it.
     let existing = chat(&store, "existing").await;
     assert!(
         store
-            .set_generated_title(&existing, "Upload progress")
+            .set_generated_title(&existing, "Upload progress", TitleSource::Provisional)
             .await
             .unwrap()
     );
@@ -390,6 +400,64 @@ impl flashmind::types::LlmProvider for Names {
             }
         })
     }
+}
+
+#[tokio::test]
+async fn a_title_from_the_whole_chat_stays_when_the_chat_goes_on() {
+    use crate::store::TurnsToDelete;
+
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let alice = UserKey::for_test("alice");
+    let llm = AgentLlmConfig::new("openai:test".parse().expect("a model name"));
+    let trip = SessionRef {
+        user: "alice".into(),
+        id: test_chat("trip"),
+    };
+    let say = async |text: &str, at: i64| {
+        test_turn(&store, &alice, trip.id, text, at).await.unwrap();
+        // Titled before this message, which is now 15 minutes old.
+        sqlx::query("UPDATE chats SET titled_at = now() - interval '1 hour' WHERE id = $1")
+            .bind(trip.id)
+            .execute(store.pool())
+            .await
+            .unwrap();
+        set_updated(&store, trip.id, "15 minutes").await;
+    };
+
+    // A title from the first message gives way to one from the whole chat.
+    say("Plan a trip to Lisbon", 1000).await;
+    store
+        .set_generated_title(&trip, "Lisbon", TitleSource::Provisional)
+        .await
+        .unwrap();
+    say("Hotels near the river too", 2000).await;
+    assert_eq!(
+        retitle_idle(&store, &Names(Some("Lisbon trip plan")), &llm).await,
+        vec![trip.clone()]
+    );
+    assert_eq!(title(&store, &trip).await, "Lisbon trip plan");
+
+    // That one stays, whatever is said next.
+    say("Now compare airline miles", 3000).await;
+    assert!(
+        retitle_idle(&store, &Names(Some("Airline miles")), &llm)
+            .await
+            .is_empty()
+    );
+    assert_eq!(title(&store, &trip).await, "Lisbon trip plan");
+
+    // Rewritten from its first message, the chat is titled again.
+    store
+        .delete_turn(&alice, trip.id, 1000, TurnsToDelete::Onward)
+        .await
+        .unwrap();
+    say("Write a birthday poem for mum", 4000).await;
+    assert_eq!(
+        retitle_idle(&store, &Names(Some("Birthday poem")), &llm).await,
+        vec![trip.clone()]
+    );
+    assert_eq!(title(&store, &trip).await, "Birthday poem");
 }
 
 /// Runs the routine naming sweep on a model that answers `name`.

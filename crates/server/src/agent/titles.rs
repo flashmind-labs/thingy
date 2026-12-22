@@ -1,16 +1,18 @@
-//! Names each session from its first message, then from the whole chat once quiet. Typed titles are kept.
+//! Names each session from its first message, then once from the whole chat when it first goes quiet. That title and typed ones are kept.
 
 use crate::{
     agent::metering::{Charge, charged_to},
     app::App,
     memory::starters::Generator,
-    store::{RoutineName, SessionRef, Store, StoredBody, StoredMessage, UnnamedRoutine},
+    store::{
+        RoutineName, SessionRef, Store, StoredBody, StoredMessage, TitleSource, UnnamedRoutine,
+    },
 };
 use anyhow::{Result, bail};
 use flashmind::types::{AgentLlmConfig, LlmProvider};
 use std::{sync::Arc, time::Duration};
 
-/// A session is retitled once nobody has used it for this long, and no run is going in it.
+/// A session is retitled, one time, once nobody has used it for this long, and no run is going in it.
 pub const IDLE_BEFORE_RETITLE: Duration = Duration::from_secs(10 * 60);
 const SWEEP_EVERY: Duration = Duration::from_secs(30);
 const MAX_TITLE_CHARS: usize = 60;
@@ -69,7 +71,10 @@ pub async fn name_first(
     let prompt = format!("First message:\n{}", clip(message, MAX_MESSAGE_CHARS));
 
     match charged_to(Charge::background(session.id), ask(&generator, prompt)).await {
-        Ok(title) => match store.set_generated_title(session, &title).await {
+        Ok(title) => match store
+            .set_generated_title(session, &title, TitleSource::Provisional)
+            .await
+        {
             Ok(titled) => titled,
             Err(error) => {
                 log::warn!("unable to save title: {error}; session={}", session.id);
@@ -83,7 +88,7 @@ pub async fn name_first(
     }
 }
 
-/// Retitles every session that changed and went quiet; returns the retitled ones.
+/// Retitles every session that went quiet and has no title from the whole chat yet; returns the retitled ones.
 pub async fn retitle_idle(
     store: &Store,
     provider: &dyn LlmProvider,
@@ -138,7 +143,9 @@ async fn retitle(store: &Store, generator: Generator<'_>, session: &SessionRef) 
         ask(&generator, format!("Chat:\n{text}")),
     )
     .await?;
-    store.set_generated_title(session, &title).await
+    store
+        .set_generated_title(session, &title, TitleSource::WholeChat)
+        .await
 }
 
 /// A name for a routine that does `task`.

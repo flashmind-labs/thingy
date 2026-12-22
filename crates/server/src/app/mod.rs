@@ -652,7 +652,7 @@ impl App {
         });
     }
 
-    /// Retitles sessions that changed and have gone quiet.
+    /// Retitles, one time each, sessions that have gone quiet.
     pub async fn retitle_idle_sessions(&self) {
         let llm = self.llm_for(TurnKind::Helpers);
         let retitling = titles::retitle_idle(&self.store, self.provider.as_ref(), &llm);

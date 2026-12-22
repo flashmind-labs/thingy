@@ -4,7 +4,7 @@ use crate::{
     account::user::User,
     app::{App, Draws, Message},
     protocol::{DeviceKind, Run},
-    store::{CreateRun, Location, RunStatus, SessionRef},
+    store::{CreateRun, Location, RunStatus, SessionRef, TitleSource},
 };
 use anyhow::Result;
 use chrono::{Offset, Utc};
@@ -385,7 +385,7 @@ pub(crate) async fn finish(app: &App, user: &User, run: &Run, finished: Finished
 
             if let Err(error) = app
                 .store
-                .set_generated_title(&session, finished.label)
+                .set_generated_title(&session, finished.label, TitleSource::Provisional)
                 .await
             {
                 log::warn!("wake: unable to title the chat: {error}; run_id={}", run.id);

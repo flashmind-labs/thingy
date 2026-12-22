@@ -79,6 +79,15 @@ pub enum RoutineTitle {
     IfUnnamed,
 }
 
+/// What a generated title was written from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TitleSource {
+    /// Less than the whole chat, such as its first message: replaced once the chat goes quiet.
+    Provisional,
+    /// The whole chat: kept, whatever is said next.
+    WholeChat,
+}
+
 /// A quiet session and how big its last prompt was.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuietSession {
@@ -488,14 +497,20 @@ impl Store {
     }
 
     /// Stores a generated title unless the user or a routine named the session; returns whether stored.
-    pub async fn set_generated_title(&self, session: &SessionRef, title: &str) -> Result<bool> {
+    pub async fn set_generated_title(
+        &self,
+        session: &SessionRef,
+        title: &str,
+        source: TitleSource,
+    ) -> Result<bool> {
         let mut tx = self.pool.begin().await?;
         let stored = sqlx::query(
-            "UPDATE chats SET title = $2, titled_at = now()
+            "UPDATE chats SET title = $2, titled_at = now(), title_settled = $3
              WHERE id = $1 AND kind = 'session' AND NOT title_manual AND title_routine IS NULL",
         )
         .bind(session.id)
         .bind(title)
+        .bind(source == TitleSource::WholeChat)
         .execute(&mut *tx)
         .await?
         .rows_affected();
@@ -554,7 +569,7 @@ impl Store {
         .await?)
     }
 
-    /// Sessions changed since titling, idle for `idle`, with no run; ones untouched for a day are skipped.
+    /// Sessions not yet titled from the whole chat and changed since any title, idle for `idle`, with no run; ones untouched for a day are skipped.
     pub async fn sessions_to_title(&self, idle: Duration) -> Result<Vec<SessionRef>> {
         let rows = sqlx::query(
             "SELECT m.user_id, c.id FROM chats c
@@ -564,6 +579,7 @@ impl Store {
                AND c.updated_at <= now() - make_interval(secs => $1)
                AND c.updated_at >= now() - interval '1 day'
                AND (c.titled_at IS NULL OR c.titled_at < c.updated_at)
+               AND NOT c.title_settled
                AND NOT c.title_manual
                AND c.title_routine IS NULL
                AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.chat_id = c.id AND r.status = 'running')
@@ -714,6 +730,12 @@ impl Store {
             let before = entries.len();
             entries.retain(|entry| !is_summary(&entry.kind));
             changed |= entries.len() < before;
+
+            // Its title was about what is gone, so the chat is titled again.
+            sqlx::query("UPDATE chats SET title_settled = FALSE WHERE id = $1")
+                .bind(chat)
+                .execute(&mut *tx)
+                .await?;
         }
 
         if changed {

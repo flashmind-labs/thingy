@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::TitleSource;
 
 #[tokio::test]
 async fn search_finds_words_inside_messages() {
@@ -224,7 +225,7 @@ async fn a_first_run_that_saved_nothing_leaves_no_titled_chat_behind() {
             };
             assert!(
                 store
-                    .set_generated_title(&session, "Greeting")
+                    .set_generated_title(&session, "Greeting", TitleSource::Provisional)
                     .await
                     .unwrap()
             );
