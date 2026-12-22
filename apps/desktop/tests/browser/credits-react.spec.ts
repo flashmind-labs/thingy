@@ -75,6 +75,17 @@ test("the header shows ElevenLabs characters left with icons and ChatGPT plan in
     },
   };
   await openDesktop(page, { credits: combined });
+  await page.evaluate(() => {
+    window.__navigation.respond("usage_details", {
+      account: { today: 1.25, week: 4.5, month: 12, total: 50 },
+      chat: null,
+      background: null,
+      last_reply: null,
+      served_by: [],
+      background_served_by: [],
+      served_last_day: [],
+    });
+  });
   const pill = page.locator(".cr-pill");
   await expect(pill).toContainText("$23 left");
   await expect(pill).toContainText("33.7K left");
@@ -86,6 +97,13 @@ test("the header shows ElevenLabs characters left with icons and ChatGPT plan in
   await expect(pop).toContainText("66% used");
   await expect(pop).not.toContainText("OpenAI does not share");
   await expect(pop).not.toContainText("4.2k tokens");
+  await expect(pop.locator(".cr-sec")).toBeVisible();
+  expect(await pop.locator(":scope > *").evaluateAll(els => els.map(el => el.className))).toEqual([
+    "cr-card",
+    "cr-card",
+    "cr-acts",
+    "cr-sec",
+  ]);
   await pop.getByRole("button", { name: "ChatGPT usage" }).click();
   await expect.poll(() => page.evaluate(() =>
     window.__navigation.calls().filter(c => c.command === "open_url").map(c => c.args),

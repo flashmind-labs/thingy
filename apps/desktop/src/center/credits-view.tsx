@@ -85,6 +85,16 @@ export function CreditsView({ state, open, at, sections, toggle, openUrl }: Prop
         </div>
       </section>}
 
+      {(openrouter || chatgpt) && <div className="cr-acts">
+        {openrouter && <button type="button" ref={primaryLink} className="cr-open" onClick={() => openUrl(CREDITS_PAGE)}>Open OpenRouter credits</button>}
+        {chatgpt && <button
+          type="button"
+          ref={openrouter ? undefined : primaryLink}
+          className="cr-open"
+          onClick={() => openUrl(chatgpt.usage_url)}
+        ><Mark provider="chatgpt" />ChatGPT usage</button>}
+      </div>}
+
       {sections.map(section => <section key={section.title} className={section.title === "Last 24 hours" ? "cr-sec cr-stack" : "cr-sec"} aria-label={section.title}>
         <h6>{section.title}</h6>
         <table>
@@ -97,16 +107,6 @@ export function CreditsView({ state, open, at, sections, toggle, openUrl }: Prop
           </tbody>
         </table>
       </section>)}
-
-      {(openrouter || chatgpt) && <div className="cr-acts">
-        {openrouter && <button type="button" ref={primaryLink} className="cr-open" onClick={() => openUrl(CREDITS_PAGE)}>Open OpenRouter credits</button>}
-        {chatgpt && <button
-          type="button"
-          ref={openrouter ? undefined : primaryLink}
-          className="cr-open"
-          onClick={() => openUrl(chatgpt.usage_url)}
-        ><Mark provider="chatgpt" />ChatGPT usage</button>}
-      </div>}
     </div>}
   </>;
 }
