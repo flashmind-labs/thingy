@@ -454,10 +454,10 @@ impl Store {
         .execute(&mut *tx)
         .await?
         .rows_affected();
-        // A new message brings an archived chat back to the lists. A run that
-        // only resumes the chat, as after an approval, adds none.
+        // A message the user sends brings an archived chat back to the lists.
+        // Routine runs, and runs that only resume the chat, leave it archived.
         let restored = inserted == 1
-            && !matches!(opener, RunOpener::None)
+            && matches!(opener, RunOpener::Prompt(_))
             && sqlx::query(
                 "UPDATE chat_members SET archived = FALSE
                  WHERE chat_id = $1 AND user_id = $2 AND archived",

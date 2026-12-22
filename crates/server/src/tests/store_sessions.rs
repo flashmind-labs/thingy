@@ -509,3 +509,25 @@ async fn a_message_sent_into_a_run_restores_its_chat() {
     store.restore_run_chat(&alice, &run.id).await.unwrap();
     assert!(!store.sessions(&alice).await.unwrap()[0].archived);
 }
+
+#[tokio::test]
+async fn a_routine_run_leaves_its_chat_archived() {
+    use crate::store::{CreateRun, TestDb, test_chat, test_turn};
+
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let alice = UserKey::for_test("alice");
+    let chat = test_chat("s1");
+    test_turn(&store, &alice, chat, "Check the mail daily", 1000)
+        .await
+        .unwrap();
+    store.archive_session(&alice, chat, true).await.unwrap();
+
+    let run = store
+        .create_scheduled_run_for_bot(&alice, chat, "req", "Check the mail", "Mail", None)
+        .await
+        .unwrap();
+
+    assert!(matches!(run, CreateRun::Created(_)));
+    assert!(store.sessions(&alice).await.unwrap()[0].archived);
+}
