@@ -86,6 +86,7 @@ async fn a_card_saved_before_emails_opens_them_after_a_start() {
                 prompt_tokens: Some(0),
                 steps: &steps,
                 stands_alone: false,
+                bump: true,
                 carried: TurnRecord::default(),
                 thoughts: &[],
             }),

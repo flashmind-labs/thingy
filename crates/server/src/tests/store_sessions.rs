@@ -168,6 +168,7 @@ async fn a_prompt_shows_while_its_run_goes_and_gives_way_to_the_turn() {
         prompt_tokens: Some(0),
         steps: &steps,
         stands_alone: false,
+        bump: true,
         carried: TurnRecord::default(),
         thoughts: &[],
     };
@@ -443,6 +444,7 @@ async fn a_scheduled_run_shows_its_separator_while_running_and_gives_way_on_fini
         prompt_tokens: None,
         steps: &[],
         stands_alone: true,
+        bump: false,
         carried: TurnRecord::default(),
         thoughts: &[],
     };

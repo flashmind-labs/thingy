@@ -67,6 +67,7 @@ async fn save_chat(store: &Store, name: &str, chat: &Conversation, tokens: u32) 
         prompt_tokens: Some(tokens),
         steps: &steps,
         stands_alone: false,
+        bump: true,
         carried: Default::default(),
         thoughts: &[],
     };
@@ -240,6 +241,7 @@ async fn a_run_during_compaction_wins() {
         prompt_tokens: Some(40_000),
         steps: &steps[steps.len() - 1..],
         stands_alone: false,
+        bump: true,
         carried: Default::default(),
         thoughts: &[],
     };

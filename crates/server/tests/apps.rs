@@ -950,7 +950,7 @@ async fn watch(h: &Harness, task: &str, session: Option<Uuid>) -> CronJob {
 }
 
 #[tokio::test]
-async fn a_routine_that_finds_nothing_leaves_nothing_behind() {
+async fn a_quiet_routine_keeps_its_separator_and_output_without_bumping_the_chat() {
     let h = Harness::new().await;
     let c = h.client().await;
     let session = chat_with_a_turn(&c).await;
@@ -962,7 +962,6 @@ async fn a_routine_that_finds_nothing_leaves_nothing_behind() {
         .await
         .unwrap()
     };
-    let before = history().await;
     let listed = |sessions: Vec<Session>, id: &str| sessions.into_iter().find(|s| s.id == id);
     let listed_before = listed(user.sessions().await.unwrap(), &session.to_string()).unwrap();
 
@@ -977,22 +976,46 @@ async fn a_routine_that_finds_nothing_leaves_nothing_behind() {
     let tools = h.provider.tools.lock().unwrap().clone();
     assert!(tools.iter().any(|t| t == "end_routine"), "{tools:?}");
     assert!(!tools.iter().any(|t| t == "cron_create"), "{tools:?}");
-    // The chat shows nothing new and stays where it was in the list.
-    assert_eq!(history().await, before);
+    // The chat keeps the routine's separator and output without bumping its position in the list.
+    let entries = history().await;
+    let [
+        HistoryEntry::User { .. },
+        HistoryEntry::Assistant { .. },
+        HistoryEntry::Scheduled { label, .. },
+        HistoryEntry::Assistant { content, .. },
+    ] = entries.as_slice()
+    else {
+        panic!("unexpected history: {entries:?}");
+    };
+    assert_eq!(label, "Sam's reply");
+    assert_eq!(content, "I remember your preference.");
     let listed_after = listed(user.sessions().await.unwrap(), &session.to_string()).unwrap();
     assert_eq!(listed_after.updated_at, listed_before.updated_at);
     // A quiet check goes on running.
     let routines = user.list_crons().await.unwrap();
     assert!(routines.iter().any(|r| r.id == job.id.to_string()));
 
-    // A routine set up outside a chat leaves no empty chat behind.
+    // A standalone routine also keeps its run in its chat.
     let loose = watch(&h, "Check whether Sam replied.", None).await;
     let run = cron::run_job(&h.app, &user, &loose, cron::WhenBusy::Wait)
         .await
         .unwrap()
         .expect("a run starts");
     run_over(&h.app, &run.id).await;
-    assert!(listed(user.sessions().await.unwrap(), &run.session_id).is_none());
+    assert!(listed(user.sessions().await.unwrap(), &run.session_id).is_some());
+    let loose_entries = c
+        .call(&GetSession {
+            id: run.session_id.clone(),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        loose_entries.as_slice(),
+        [
+            HistoryEntry::Scheduled { label, .. },
+            HistoryEntry::Assistant { .. },
+        ] if label == "Sam's reply"
+    ));
 }
 
 #[tokio::test]
@@ -1010,7 +1033,7 @@ async fn a_routine_tells_the_user_in_its_chat_once_and_ends_itself() {
     assert_eq!(run.session_id, session.to_string());
     run_over(&h.app, &run.id).await;
 
-    // The chat gets the reply alone, with no routine turn and no tools.
+    // The chat gets the routine separator, its reply, and its tool steps.
     let history = c
         .call(&GetSession {
             id: session.to_string(),
@@ -1021,11 +1044,7 @@ async fn a_routine_tells_the_user_in_its_chat_once_and_ends_itself() {
         HistoryEntry::User { .. },
         HistoryEntry::Assistant { tools: turn, .. },
         HistoryEntry::Scheduled { label, .. },
-        HistoryEntry::Assistant {
-            content: told,
-            tools,
-            ..
-        },
+        HistoryEntry::Assistant { content: told, .. },
     ] = history.as_slice()
     else {
         panic!("unexpected history: {history:?}");
@@ -1033,7 +1052,6 @@ async fn a_routine_tells_the_user_in_its_chat_once_and_ends_itself() {
     assert_eq!(turn.len(), 1, "the user's turn keeps its tools");
     assert_eq!(label, "Sam's reply");
     assert_eq!(told, "I remember your preference.");
-    assert!(tools.is_empty());
     // It ended itself, so it never runs again.
     let routines = user.list_crons().await.unwrap();
     assert!(routines.iter().all(|r| r.id != job.id.to_string()));

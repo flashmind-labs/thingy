@@ -38,6 +38,8 @@ pub struct FinishedTurn<'a> {
     pub steps: &'a [Step],
     /// Whether non-opening steps stand alone (a routine notice) instead of carrying on the latest turn.
     pub stands_alone: bool,
+    /// Whether saving this turn bumps `chats.updated_at`; false for quiet routine runs.
+    pub bump: bool,
     /// Added to the carried-on turn: its reasoning and a resumed turn's memory score.
     pub carried: TurnRecord,
     /// The reasoning in pieces, placed among `steps`.
@@ -604,9 +606,9 @@ impl Store {
             {
                 bumped.extend(patch_turn(&mut tx, chat, carried, &turn.carried).await?);
             }
-            // A turn that shows nothing, like a quiet routine's, leaves the
-            // chat where it was in the list.
-            if !turn.steps.is_empty() || was_user_prompt {
+            // Quiet routine runs keep their separator and output in the chat
+            // without bumping the chat to the top of the list.
+            if (turn.bump && !turn.steps.is_empty()) || was_user_prompt {
                 touch(&mut tx, chat).await?;
             }
 

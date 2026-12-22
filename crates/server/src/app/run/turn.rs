@@ -108,15 +108,12 @@ impl App {
         // The model runs on the context, which may be compacted. The apps
         // read the turn's steps, saved as messages when it ends.
         let stored_context = user.context(chat).await?;
-        let had_context = stored_context.is_some();
         let mut conversation =
             stored_context.map_or_else(Conversation::new, |context| context.conversation);
         drop_follow_ups(&mut conversation);
         // A routine runs without the chat's history; its turn joins the context once it ends.
         let chat_context = (is_cron && answer.is_none())
             .then(|| mem::replace(&mut conversation, Conversation::new()));
-        // A routine's chat that had no saved session yet was made for this run.
-        let fresh_chat = is_cron && answer.is_none() && !had_context;
 
         // Spoken turns, and turns resuming one, run on the fast voice model.
         let kind = self
@@ -1345,17 +1342,13 @@ impl App {
             .as_ref()
             .map(|grants| grants.take_used())
             .unwrap_or_default();
-        // A routine that found nothing to say and did nothing leaves no
-        // trace in the chat.
+        // Quiet routine runs still save their separator and output in the chat,
+        // but skip push notifications and leave the chat's list position alone.
         let quiet = is_cron && status == RunStatus::Completed && !notify.load(Ordering::SeqCst);
         let used_grant = !used.is_empty();
         let silent = quiet && !used_grant;
-        // A routine that told the user something shows only what it told
-        // them, which is also the notice: not a sign-off written after it.
-        let notice_only = is_cron && status == RunStatus::Completed;
-        // Pages go out before the run finishes so the streaming app shows them at once; a routine
-        // shows only its notice, so it has none.
-        let sources = (!notice_only && !sources.is_empty()).then(|| sources.to_wire());
+        let completed_cron = is_cron && status == RunStatus::Completed;
+        let sources = (!sources.is_empty()).then(|| sources.to_wire());
 
         if let Some(sources) = &sources {
             live.push(RunEvent::Sources {
@@ -1363,7 +1356,7 @@ impl App {
             });
         }
 
-        let told = notice_only
+        let told = completed_cron
             .then(|| steps::routine_reply(conversation.entries(), Some(turn_started)))
             .flatten();
         let told = match &told {
@@ -1371,7 +1364,6 @@ impl App {
                 body: StepBody::Assistant { content },
                 ..
             }) => content.as_str(),
-            _ if notice_only => "",
             _ => reply.as_str(),
         };
         // A run that stops to ask notifies with the question instead.
@@ -1578,19 +1570,9 @@ impl App {
         {
             turns.insert(asked.timestamp.timestamp_millis(), record);
         }
-        // A silent routine shows nothing; one that told the user something shows only that message,
-        // with the pictures and files it sent, not how it checked.
-        let mut saved = if quiet {
-            steps::Steps::default()
-        } else if notice_only {
-            steps::routine_notice(
-                conversation.entries(),
-                Some(turn_started),
-                steps::steps(conversation.entries(), Some(turn_started), &calls, &turns),
-            )
-        } else {
-            steps::steps(conversation.entries(), Some(turn_started), &calls, &turns)
-        };
+        // Every routine run keeps its scheduled separator, tool steps and reply
+        // in the chat so what streamed live stays visible once it finishes.
+        let mut saved = steps::steps(conversation.entries(), Some(turn_started), &calls, &turns);
         if let Some(agent_turn) = &agent_turn {
             for step in &mut saved.steps {
                 if let StepBody::Tool {
@@ -1623,8 +1605,14 @@ impl App {
             parts.join("\n\n")
         };
         let shift = used.len();
+        let insert_at = usize::from(
+            saved
+                .steps
+                .first()
+                .is_some_and(|step| step.body.opens_turn()),
+        );
         saved.steps.splice(
-            0..0,
+            insert_at..insert_at,
             used.into_iter().map(|used| Step {
                 sent_at: used.at,
                 body: StepBody::Assistant { content: used.text },
@@ -1632,7 +1620,9 @@ impl App {
         );
 
         for thought in &mut saved.thoughts {
-            thought.at += shift;
+            if thought.at >= insert_at {
+                thought.at += shift;
+            }
         }
         // A call that only names its records, such as a message ID, says what
         // they are, so the user knows what it acts on.
@@ -1656,12 +1646,8 @@ impl App {
         // conversation and appends a summary of its result (or its raw entries
         // while parked for approval so the open call can be resumed). A
         // standalone routine chat replaces its context when it forgets prior
-        // runs, and leaves it untouched when it stayed silent.
+        // runs.
         let mut stored = chat_context.and_then(|mut chat_context| {
-            if silent {
-                return Some(chat_context);
-            }
-
             let prior_chat = has_prior_conversation(&chat_context);
 
             if !prior_chat && message.forget_prior {
@@ -1673,10 +1659,13 @@ impl App {
             permissions::close_open_calls(&mut chat_context, permissions::SUPERSEDED);
 
             if prior_chat && parked.is_none() {
-                chat_context.add(ConversationEntry::system_message(routine_context_note(
-                    message.scheduled.as_deref(),
-                    &routine_output,
-                )));
+                if !routine_output.is_empty() {
+                    chat_context.add(ConversationEntry::system_message(routine_context_note(
+                        message.scheduled.as_deref(),
+                        &routine_output,
+                    )));
+                }
+
                 return Some(chat_context);
             }
 
@@ -1718,7 +1707,8 @@ impl App {
             context: stored.as_ref().unwrap_or(&conversation),
             prompt_tokens: stored.is_none().then_some(prompt_tokens),
             steps: &saved.steps,
-            stands_alone: notice_only,
+            stands_alone: completed_cron,
+            bump: !silent,
             carried: TurnRecord {
                 reasoning: saved.carried_reasoning.clone(),
                 memory_score: if resuming { memory_score } else { None },
@@ -1857,17 +1847,6 @@ impl App {
             status: status.as_ref().to_owned(),
             updated_at: finished.map(|saved| SystemTime::from(saved.updated_at)),
         });
-        // A chat made for a silent routine run is deleted, but only while still empty: another
-        // run may have started in it since.
-        if silent
-            && fresh_chat
-            && let Err(error) = user.delete_empty_session(chat).await
-        {
-            log::warn!(
-                "unable to delete a quiet routine's chat: {error:#}; run_id={}",
-                run.id
-            );
-        }
         // A task that ended, such as a routine run, an event's wake or work
         // handed back, is read by the watchers now rather than once quiet.
         if background && !matches!(status, RunStatus::Waiting | RunStatus::Interrupted) {
@@ -1926,6 +1905,7 @@ impl App {
                 prompt_tokens: None,
                 steps: &saved.steps,
                 stands_alone: false,
+                bump: true,
                 carried: TurnRecord::default(),
                 thoughts: &saved.thoughts,
             };

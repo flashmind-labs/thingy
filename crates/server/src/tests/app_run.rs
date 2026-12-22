@@ -1684,6 +1684,139 @@ async fn a_routine_run_on_an_existing_chat_shows_live_and_records_its_result_in_
 }
 
 #[tokio::test]
+async fn a_quiet_routine_run_on_an_existing_chat_keeps_its_separator_and_output() {
+    struct QuietProvider {
+        seen_followup: Arc<Mutex<Option<String>>>,
+    }
+
+    #[async_trait]
+    impl LlmProvider for QuietProvider {
+        fn name(&self) -> &str {
+            "test"
+        }
+        fn provider(&self) -> Provider {
+            Provider::OpenAi
+        }
+        fn complete(&self, request: CompletionRequest) -> CompletionStream {
+            let is_routine = request
+                .messages
+                .iter()
+                .any(|m| m.content.contains("INTERNAL_QUIET_CHECK"));
+            let is_followup = request
+                .messages
+                .iter()
+                .any(|m| m.content.contains("FOLLOWUP_AFTER_QUIET"));
+
+            if is_followup {
+                let joined = request
+                    .messages
+                    .iter()
+                    .map(|m| m.content.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n---\n");
+                *self.seen_followup.lock().unwrap() = Some(joined);
+            }
+
+            Box::pin(async_stream::stream! {
+                let reply = if is_routine {
+                    "No release assets yet."
+                } else if is_followup {
+                    "Still waiting on the release."
+                } else {
+                    "Watching for the release."
+                };
+                yield Ok(StreamEvent::ContentDelta(reply.into()));
+                yield Ok(StreamEvent::Finished(FinishReason::Stop));
+            })
+        }
+    }
+
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let db = TestDb::new().await.expect("a test database");
+    let store = db.store().await.expect("a store");
+    let seen_followup = Arc::new(Mutex::new(None));
+    let provider = Arc::new(QuietProvider {
+        seen_followup: seen_followup.clone(),
+    });
+    let model = "openai:test".parse().expect("a model name");
+    let models = ModelChoices::resolve(provider.as_ref(), model, Vec::new()).await;
+    let app = App::new(
+        store.clone(),
+        provider,
+        AgentLlmConfig::new("openai:test".parse().expect("a model name")),
+        ServerTools::default(),
+        models,
+    );
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+    let chat = Uuid::new_v4();
+
+    let initial = Message {
+        message: "Watch every 5 minutes".into(),
+        ..message(chat)
+    };
+    finished(&app, app.submit(&user, initial).await.expect("submitted")).await;
+
+    let before: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("SELECT updated_at FROM chats WHERE id = $1")
+            .bind(chat)
+            .fetch_one(store.pool())
+            .await
+            .expect("updated_at before");
+
+    let routine = Message {
+        message: "INTERNAL_QUIET_CHECK: inspect release assets".into(),
+        cron_id: Some(Uuid::new_v4().to_string()),
+        scheduled: Some("Release watch".into()),
+        always_sent: false,
+        forget_prior: true,
+        ..message(chat)
+    };
+    finished(&app, app.submit(&user, routine).await.expect("routine")).await;
+
+    let after: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("SELECT updated_at FROM chats WHERE id = $1")
+            .bind(chat)
+            .fetch_one(store.pool())
+            .await
+            .expect("updated_at after");
+    assert_eq!(after, before, "quiet routine run does not bump the chat");
+
+    let messages = user
+        .session_messages(chat)
+        .await
+        .expect("messages")
+        .expect("chat exists");
+    let tail = &messages[messages.len().saturating_sub(2)..];
+    assert!(matches!(
+        &tail[0].body,
+        StoredBody::Scheduled { label, .. } if label == "Release watch"
+    ));
+    assert!(matches!(
+        &tail[1].body,
+        StoredBody::Assistant { content, .. } if content.contains("No release assets yet.")
+    ));
+
+    let followup = Message {
+        message: "FOLLOWUP_AFTER_QUIET: what happened?".into(),
+        ..message(chat)
+    };
+    finished(&app, app.submit(&user, followup).await.expect("followup")).await;
+
+    let seen = seen_followup
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("followup reached model");
+    assert!(
+        seen.contains("Routine run (Release watch), the result:\nNo release assets yet."),
+        "quiet run result stays in context: {seen}"
+    );
+}
+
+#[tokio::test]
 async fn catch_up_missed_runs_once_and_skips_paused_then_resumed_routines() {
     struct StaticReply;
 

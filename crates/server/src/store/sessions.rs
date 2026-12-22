@@ -604,6 +604,7 @@ impl Store {
     }
 
     /// Atomically deletes `chat` if it shows nothing and has no run; false when kept or gone.
+    #[cfg(test)]
     pub(crate) async fn delete_empty_session(&self, user: &UserKey, chat: Uuid) -> Result<bool> {
         let mut tx = self.pool.begin().await?;
         // Locking the chat holds off a run or message that would name it.
