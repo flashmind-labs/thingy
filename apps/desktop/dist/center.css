@@ -1316,3 +1316,6 @@ html[data-move=next]::view-transition-new(page) { animation: .2s cubic-bezier(.2
 }
 @keyframes motion-rise { from { opacity: 0; transform: translateY(8px) } }
 @keyframes motion-paper { from { background-color: var(--intro) } 55% { background-color: var(--middle) } to { background-color: var(--ink) } }
+
+/* The section already says what a row is; its icon shows on the collapsed rail only. */
+.cwin:not(.side-collapsed) :is(.cc-chat, .cc-dash) .sidebar-icon { display: none !important }
