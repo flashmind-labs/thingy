@@ -302,7 +302,7 @@ test("two prompts sent into a reply at once leave no empty turn with a heading",
 
   assert.equal(!!turnElement(first!)?.querySelector(".dcoderturn"), false, "no heading over nothing done");
   assert.doesNotMatch(said(first!), /Worked/);
-  assert.match(turnElement(second!)?.querySelector(".dcoderturn button")?.textContent ?? "", /Used 1 tool/);
+  assert.match(turnElement(second!)?.querySelector(".dcoderturn button")?.textContent ?? "", /Ran 1 command/);
   delete answers.steer_run;
 });
 

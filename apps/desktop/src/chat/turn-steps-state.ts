@@ -295,9 +295,9 @@ export function layout(steps: readonly TurnStep[], running: boolean, open: boole
 /// The log's kind of call for a Thingy tool, for its row's icon and the
 /// line that sums up a box.
 export function stepKind(name: string): ToolKind {
-  if (/^(web_search|browser|open_browser)$/.test(name)) return "web";
-  if (/^(exec|node|desktop)$/.test(name)) return "command";
-  if (name === "attach") return "read";
+  if (/^(web_search|web_scrape|web_extract|web_map|web_crawl|web_search_read|browser|open_browser)$/.test(name)) return "web";
+  if (/^(run_command|mac_run_command|server_run_command|command_session|execute_code|exec|node|desktop)$/.test(name)) return "command";
+  if (/^(attach|read_file)$/.test(name)) return "read";
   return name.startsWith("mcp") || (name && name === name.toUpperCase()) ? "mcp" : "other";
 }
 

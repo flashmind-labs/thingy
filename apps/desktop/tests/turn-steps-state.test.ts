@@ -300,4 +300,6 @@ test("a box's line names at most two kinds of call and counts the rest", () => {
   // A saved thought's length is not known.
   assert.equal(progressSummary([thought(null), call("memory")]), "Thought · Used 1 tool");
   assert.equal(progressSummary([thought(400)]), "Thought for 1s");
+  assert.equal(progressSummary([call("run_command"), call("command_session"), call("web_scrape"), call("read_file")]),
+    "Ran 2 commands, made 1 web request, performed 1 other action");
 });

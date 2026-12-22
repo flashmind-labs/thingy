@@ -8,7 +8,7 @@ import { type Chart } from "./charts.ts";
 import type { AnsweredChoice } from "./choice-cards-state.ts";
 
 import { picMime, type PicRef, type ProductCard, type SentFile, type SentImage } from "./media.ts";
-import { DESCRIBED, doneLabel, stepDetail } from "./tools.ts";
+import { DESCRIBED, doneLabel, stepDetail, toolLabel } from "./tools.ts";
 import { endLive, trackLive } from "./thoughtlive.ts";
 import { turnHeading } from "./turn-heading-view.tsx";
 import { linkified } from "../ui/format.ts";
@@ -86,8 +86,9 @@ function stepRow(step: Step, index: number, turn: Turn): WorkStep {
   const label = done(step.label);
   // The row says what the call was about; a row of repeated calls keeps the
   // tool's words. A described tool's own words say it already, except
-  // memory's, which name only the action.
-  const detail = DESCRIBED.has(step.name) && step.name !== "memory" ? null : stepDetail(step.name, step.args);
+  // memory's (which name only the action) or a saved step with no stored label.
+  const generic = step.label === toolLabel(step.name);
+  const detail = DESCRIBED.has(step.name) && step.name !== "memory" && !generic ? null : stepDetail(step.name, step.args);
   const shown = detail === null ? label : done(detail);
   const [, verb = shown, target = ""] = /^(\S+)\s+([\s\S]*)$/.exec(shown) ?? [];
   const key = step.id || `step:${index}`;

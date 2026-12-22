@@ -2260,13 +2260,15 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .dassistant .dtoggle { padding: 10px 12px }
 
 /* Simple, the way the app starts: only what a chat needs, set clear and calm. Settings, Appearance shows everything again. */
-:root[data-detail="simple"] .dbar[data-view="chat"] :is(.dhints, .dgrip, .dcoderturn) { display: none }
+:root[data-detail="simple"] .dbar[data-view="chat"] :is(.dhints, .dgrip, .dcoderturn.dheading) { display: none }
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dbody { gap: 24px; font-size: 14px; line-height: 20px }
 /* The parts of one turn stack close together, the reply just under the message it answers. */
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .turn { gap: 8px }
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dcoderen.user { max-width: 70%; margin-bottom: 4px; padding: 8px 12px; border-radius: var(--radius); font-size: 14px; line-height: 20px; background: var(--elev) }
 /* A turn's steps box with only its hidden heading in it takes no gap. */
-:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .turn > .tools:not(:has(> :not(.dcoderturn))) { display: none }
+:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .turn > .tools:not(:has(> :not(.dcoderturn.dheading))) { display: none }
+/* A turn's collapsible steps toggle sits calmly above the reply without a dividing rule. */
+:root[data-detail="simple"] .dbar[data-view="chat"] .dcoderturn.dfold { padding-bottom: 0; border-bottom: 0 }
 /* A reply is plain text beside Thingy's face; what follows it in the turn lines up with the text. */
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dcoderen.agent { position: relative; min-height: 28px; padding: 4px 0 0 40px; font-size: 14px; line-height: 20px }
 /* The face shows once, by a reply's first text; the texts after it read on as paragraphs. */

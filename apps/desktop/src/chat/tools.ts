@@ -84,6 +84,7 @@ export const TOOL_LABELS: Record<string, string> = {
   request_grant: "Asking to allow a routine",
   install_skill: "Installing a skill",
   run_command: "Running a command",
+  command_session: "Using a command session",
   read_file: "Reading a file",
   // Tools from before devices, still in older chats.
   mac_brew_search: "Searching Homebrew",
@@ -112,7 +113,7 @@ export const DESCRIBED = new Set([
   "desktop", "send_file", "exec", "attach", "connect_app",
   "install_skill", "mac_brew_search", "mac_brew_install",
   "mac_run_command", "server_run_command", "attach_file",
-  "mac_save_file", "server_save_file", "run_command", "read_file",
+  "mac_save_file", "server_save_file", "run_command", "command_session", "read_file",
 ]);
 /// A finished step's label in the past tense, as on the phone: "Recalling
 /// memories" becomes "Recalled memories". Unknown verbs stay as they are.
@@ -168,7 +169,7 @@ export function toolLabel(name: string) {
 /// The most of a call's query or address its row shows.
 const TARGET_MAX = 60;
 /// The arguments that say what a call was about, in the order they are looked for.
-const TARGET_KEYS = ["query", "q", "search", "url", "urls", "text", "subject", "name", "path", "file_name", "title"];
+const TARGET_KEYS = ["command", "query", "q", "search", "url", "urls", "text", "subject", "name", "path", "file_name", "title"];
 /// What a `memory` call does, by its `action`.
 const MEMORY_VERBS: Record<string, string> = { recall: "Recalling", store: "Remembering", update: "Updating", forget: "Forgetting" };
 
@@ -213,6 +214,7 @@ function callTarget(fields: Record<string, unknown>): string | null {
     const value = Array.isArray(raw) ? raw.find(item => typeof item === "string") : raw;
     if (typeof value !== "string" || !value.trim()) continue;
     const text = value.trim().replace(/\s+/g, " ");
+    if (key === "command") return cut(text, TARGET_MAX);
     const page = pageName(text);
     return page ?? `“${cut(text, TARGET_MAX)}”`;
   }
