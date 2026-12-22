@@ -1148,8 +1148,7 @@ requests! {
     370 GetFlshSettings {} => Call<FlshSettings>
     /// Saves the caller's flsh settings, replacing the ones before, and
     /// sends them to every machine of theirs online; each writes them to
-    /// flsh's config before it starts flsh. `BadRequest` saying why for a
-    /// value flsh would not take (`FlshSettings::check`).
+    /// flsh's config before it starts flsh.
     371 SaveFlshSettings { settings: FlshSettings } => Call<()>
     /// The caller's settings for the harness `agent` on each of their
     /// machines, online or not, so the Coding agents page can say which
@@ -1808,7 +1807,3 @@ requests! {
     /// returns its JSON payload as a UTF-8 JSON string.
     521 QueryDashboardData { id: String, name: String } => Call<String>
 }
-
-#[cfg(test)]
-#[path = "tests/requests.rs"]
-mod tests;

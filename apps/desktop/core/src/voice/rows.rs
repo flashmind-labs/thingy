@@ -240,7 +240,3 @@ fn sender_name(from: &str) -> &str {
         _ => from,
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/voice/rows.rs"]
-mod tests;

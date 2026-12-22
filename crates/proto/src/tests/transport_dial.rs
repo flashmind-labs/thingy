@@ -5,21 +5,6 @@ fn id() -> EndpointId {
 }
 
 #[test]
-fn a_url_loses_its_trailing_slash() {
-    let address: ServerAddress = " https://example.com/ ".parse().unwrap();
-    assert_eq!(address, ServerAddress::Http("https://example.com".into()));
-    assert_eq!(address.to_string(), "https://example.com");
-}
-
-#[test]
-fn an_endpoint_id_reads_back_as_written() {
-    let text = format!("iroh:{}", id());
-    let address: ServerAddress = text.parse().unwrap();
-    assert_eq!(address, ServerAddress::Iroh(EndpointAddr::new(id())));
-    assert_eq!(address.to_string(), text);
-}
-
-#[test]
 fn an_endpoint_may_name_addresses_to_try() {
     let text = format!("iroh:{}@192.0.2.1:4433,[2001:db8::1]:4433", id());
     let ServerAddress::Iroh(addr) = text.parse().unwrap() else {
@@ -82,11 +67,4 @@ async fn the_desktop_link_dials_the_server_as_the_apps_key() {
     assert_eq!(accepted.alpn(), DESKTOP_ALPN);
     assert_eq!(accepted.remote_id(), app_key.public());
     server.close().await;
-}
-
-#[tokio::test]
-async fn a_server_at_a_url_has_no_desktop_link() {
-    let client =
-        crate::client::Client::new("http://127.0.0.1:9", SecretKey::from_bytes(&[3; 32])).unwrap();
-    assert!(client.desktop_link().await.unwrap().is_none());
 }

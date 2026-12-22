@@ -95,22 +95,6 @@ async fn returns_answers_from_default_decision_model_and_updates_when_picked() {
 }
 
 #[tokio::test]
-async fn chooses_for_each_question_in_one_request() {
-    let options = [("plan", "Trips"), ("work", "Jobs")];
-    let body = r#"{"model":"jev-1.13","answers":{"1":{"choice":"plan"},"2":{"choice":"travel"}}}"#;
-    let (tool, mut requests) = mock("200 OK", body).await;
-    let questions = [("1", "Memory 1?"), ("2", "Memory 2?"), ("3", "Memory 3?")];
-    let filed = tool
-        .choose_each("1. Is in Lisbon.\n2. Works at Acme.", &questions, &options)
-        .await
-        .unwrap();
-    assert_eq!(filed, BTreeMap::from([("1".to_owned(), "plan")]));
-    let request = requests.recv().await.unwrap();
-    assert!(request.contains("Memory 3?"));
-    assert!(requests.try_recv().is_err(), "one request for all three");
-}
-
-#[tokio::test]
 async fn redacts_upstream_errors() {
     let (tool, mut requests) = mock("429 Too Many Requests", "private-test-key").await;
     let error = tool.decide(&args()).await.unwrap_err();

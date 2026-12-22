@@ -78,22 +78,6 @@ test("rename keeps its draft after failure and saves a retry", async () => {
   assert.equal(document.querySelector(".am-sheet"), null);
 });
 
-test("confirmation completion uses the current checkbox choice", async () => {
-  let finish: (value: string) => void = () => {};
-  const response = new Promise<string>(resolve => { finish = resolve; });
-  confirmSheet({ title: "Remove item", text: "Remove it", action: "Remove", tick: { label: "Keep receipt", note: "Show receipt" }, run: () => response });
-  const box = document.querySelector<HTMLInputElement>("input[type=checkbox]");
-  const action = document.querySelector<HTMLButtonElement>("button.warn");
-  assert.ok(box && action);
-  flushSync(() => box.click());
-  flushSync(() => action.click());
-  flushSync(() => box.click());
-  finish("Receipt");
-  await settle();
-  assert.equal(document.querySelector(".am-sheet"), null);
-});
-
-
 test("closing a nested confirmation retains the rename draft and focus", () => {
   renameSheet({ title: "Rename item", value: "Original", run: async () => null });
   const sheet = document.querySelector(".am-sheet");

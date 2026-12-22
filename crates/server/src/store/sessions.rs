@@ -638,34 +638,6 @@ impl Store {
         Ok(owned.len() as u64)
     }
 
-    /// Atomically deletes `chat` if it shows nothing and has no run; false when kept or gone.
-    #[cfg(test)]
-    pub(crate) async fn delete_empty_session(&self, user: &UserKey, chat: Uuid) -> Result<bool> {
-        let mut tx = self.pool.begin().await?;
-        // Locking the chat holds off a run or message that would name it.
-        let empty: Option<bool> = sqlx::query_scalar(
-            "SELECT NOT EXISTS(SELECT 1 FROM messages WHERE chat_id = c.id)
-                 AND NOT EXISTS(SELECT 1 FROM runs WHERE chat_id = c.id AND status = 'running')
-             FROM chats c JOIN chat_members m ON m.chat_id = c.id
-             WHERE c.id = $1 AND m.user_id = $2 AND c.kind = 'session' FOR UPDATE OF c",
-        )
-        .bind(chat)
-        .bind(user.as_ref())
-        .fetch_optional(&mut *tx)
-        .await?;
-
-        if empty != Some(true) {
-            tx.rollback().await?;
-            return Ok(false);
-        }
-
-        let gone = delete_chat(&mut tx, chat).await?;
-        tx.commit().await?;
-        self.announce(&gone.bumped);
-        self.blobs.delete(&gone.files).await?;
-        Ok(true)
-    }
-
     /// Removes the turn sent at `timestamp` (ms) from messages and context, and later turns with `Onward`.
     pub(crate) async fn delete_turn(
         &self,

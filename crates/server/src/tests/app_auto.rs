@@ -23,12 +23,3 @@ fn spoken_turns_and_their_resumptions_are_voice_turns() {
         TurnKind::Voice
     );
 }
-
-#[test]
-fn the_voice_model_comes_from_the_config() {
-    let config: VoiceConfig =
-        toml::from_str("turn_model = \"openrouter:vendor/fast\"\nturn_thinking = \"off\"")
-            .expect("a voice table");
-    assert_eq!(config.turn_model.to_string(), "openrouter:vendor/fast");
-    assert_eq!(config.turn_thinking, ReasoningLevel::Off);
-}

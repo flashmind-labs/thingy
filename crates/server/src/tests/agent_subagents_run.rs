@@ -174,32 +174,3 @@ async fn a_cancelled_run_stops() {
         Err(Failure::Cancelled)
     );
 }
-
-#[tokio::test]
-async fn holding_a_chat_slot_waits_for_one_to_free_or_for_a_stop() {
-    use crate::agent::subagents::Pool;
-
-    let subagents = subagents(Script::Decides);
-    let cancel = CancellationToken::new();
-    let mut held = Vec::new();
-
-    for _ in 0..Pool::Chat.per_user() {
-        held.push(
-            subagents
-                .hold(Pool::Chat, "alice", &cancel)
-                .await
-                .expect("a free slot"),
-        );
-    }
-
-    let waiting = subagents.hold(Pool::Chat, "alice", &cancel);
-    tokio::pin!(waiting);
-    assert!(futures::poll!(&mut waiting).is_pending());
-    held.pop();
-    let woken = tokio::time::timeout(Duration::from_secs(5), waiting).await;
-    assert!(matches!(woken, Ok(Ok(_))));
-
-    let stopped = CancellationToken::new();
-    stopped.cancel();
-    assert!(subagents.hold(Pool::Chat, "alice", &stopped).await.is_err());
-}

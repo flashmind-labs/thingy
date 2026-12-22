@@ -4,11 +4,7 @@ import {
   checkCreate,
   checkEdit,
   checkPublicUrl,
-  withPublicUrl,
-  withSavedWebhook,
-  withoutWebhook,
   type Webhook,
-  type WebhooksState,
 } from "../src/settings/webhooks-state.ts";
 
 const sample: Webhook = {
@@ -104,29 +100,4 @@ describe("webhooks-state", () => {
     );
   });
 
-  it("updates webhook list and recalculates non-custom URLs on public_url change", () => {
-    const custom: Webhook = {
-      ...sample,
-      id: "wh-2",
-      custom_domain: "https://own.example.com",
-      url: "https://own.example.com/webhooks/tok2",
-    };
-    let state: WebhooksState = {
-      public_url: "https://server.example.com",
-      http_listen: "http://127.0.0.1:8080",
-      webhooks: [sample, custom],
-    };
-
-    state = withPublicUrl(state, "https://new.example.com");
-    assert.equal(state.webhooks[0]?.url, "https://new.example.com/webhooks/tok1");
-    assert.equal(state.webhooks[1]?.url, "https://own.example.com/webhooks/tok2");
-
-    const updated = { ...sample, name: "Renamed" };
-    state = withSavedWebhook(state, updated);
-    assert.equal(state.webhooks[0]?.name, "Renamed");
-
-    state = withoutWebhook(state, "wh-1");
-    assert.equal(state.webhooks.length, 1);
-    assert.equal(state.webhooks[0]?.id, "wh-2");
-  });
 });

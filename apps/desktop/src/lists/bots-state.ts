@@ -109,14 +109,6 @@ export function botColorSwatch(raw: string | null | undefined): string {
   return BOT_COLORS.find(c => c.id === color)?.swatch ?? "#bfe0ff";
 }
 
-/// Two-letter badge initials for a bot's name.
-export function botInitials(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return "B";
-  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
-  return `${words[0][0]}${words[1][0]}`.toUpperCase();
-}
-
 export function emptyBotDraft(): BotDraft {
   return {
     name: "",

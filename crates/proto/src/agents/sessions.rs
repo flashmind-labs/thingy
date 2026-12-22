@@ -1,6 +1,6 @@
 //! Coding-agent sessions on the user's machines.
 
-use crate::{AgentEffort, ApiError, MachineCapability, ModelId, ProviderCredits, Upload};
+use crate::{AgentEffort, MachineCapability, ModelId, ProviderCredits, Upload};
 use std::time::SystemTime;
 use uuid::Uuid;
 
@@ -241,9 +241,8 @@ ffi_enum! {
     /// What `SteerAgentSession` does to a session: `Prompt` sends it a
     /// message after the running turn, `Cancel` stops the turn and drops
     /// waiting messages, `Close` ends the session and stops the agent.
-    /// `PromptImages` is `Prompt` with images after the text, as
-    /// `check_agent_images` allows them; `text` may then be empty. A
-    /// server older than `Feature::AGENT_IMAGES` refuses it, and so does an
+    /// `PromptImages` is `Prompt` with images after the text; `text` may
+    /// then be empty. A server older than `Feature::AGENT_IMAGES` refuses it, and so does an
     /// agent that takes no images. `Configure` switches the running session
     /// to `model` and thinking `effort` (either may be `None` to keep it),
     /// from its next turn; a server older than `Feature::AGENT_CONFIGURE`
@@ -272,85 +271,6 @@ ffi_enum! {
         7 SetMode { mode: String }
         8 StopTask { task: String }
         9 StopAll {}
-    }
-}
-
-/// The image types `AgentSteer::PromptImages` may carry.
-const AGENT_IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];
-
-/// The most images one `AgentSteer::PromptImages` may carry.
-pub const MAX_AGENT_IMAGES: usize = 5;
-
-/// The largest one image may be.
-pub const MAX_AGENT_IMAGE: usize = 5 * 1024 * 1024;
-
-/// The most all of a message's images may hold, so the request stays
-/// under a frame.
-pub const MAX_AGENT_IMAGES_TOTAL: usize = 7 * 1024 * 1024;
-
-/// Refuses images an agent prompt may not carry: too many, too large, or
-/// not a PNG, JPEG, GIF or WebP whose bytes say so too.
-pub fn check_agent_images(images: &[Upload]) -> Result<(), ApiError> {
-    if images.len() > MAX_AGENT_IMAGES {
-        return Err(ApiError::bad_request(format!(
-            "At most {MAX_AGENT_IMAGES} images go with one message."
-        )));
-    }
-
-    let mut total = 0usize;
-
-    for image in images {
-        let name = if image.name.is_empty() {
-            "An image"
-        } else {
-            image.name.as_str()
-        };
-
-        if !AGENT_IMAGE_TYPES.contains(&image.mime.as_str()) {
-            return Err(ApiError::bad_request(format!(
-                "{name} is not a PNG, JPEG, GIF or WebP image."
-            )));
-        }
-
-        if image.data.len() > MAX_AGENT_IMAGE {
-            return Err(ApiError::bad_request(format!(
-                "{name} is over {} MB; images up to {} MB go.",
-                MAX_AGENT_IMAGE >> 20,
-                MAX_AGENT_IMAGE >> 20
-            )));
-        }
-
-        if sniff_image(&image.data) != Some(image.mime.as_str()) {
-            return Err(ApiError::bad_request(format!(
-                "{name} is not the {} it says it is.",
-                image.mime
-            )));
-        }
-        total = total.saturating_add(image.data.len());
-    }
-
-    if total > MAX_AGENT_IMAGES_TOTAL {
-        return Err(ApiError::bad_request(format!(
-            "The images are over {} MB together.",
-            MAX_AGENT_IMAGES_TOTAL >> 20
-        )));
-    }
-
-    Ok(())
-}
-
-/// The image type `data` starts like, of `AGENT_IMAGE_TYPES`.
-pub fn sniff_image(data: &[u8]) -> Option<&'static str> {
-    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some("image/png")
-    } else if data.starts_with(&[0xff, 0xd8, 0xff]) {
-        Some("image/jpeg")
-    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
-        Some("image/gif")
-    } else if data.len() >= 12 && data.starts_with(b"RIFF") && &data[8..12] == b"WEBP" {
-        Some("image/webp")
-    } else {
-        None
     }
 }
 

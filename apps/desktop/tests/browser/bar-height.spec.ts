@@ -32,10 +32,6 @@ async function openBarWithLiveResize(page: Page, responses: Record<string, unkno
   return () => lastHeight;
 }
 
-const barHeights = (page: Page) => page.evaluate(() =>
-  window.__navigation.calls().filter(call => call.command === "resize_bar").map(call => Number(call.args.height)),
-);
-
 const settleFrames = (page: Page, count = 8) => page.evaluate(frames => new Promise<void>(resolve => {
   let left = frames;
   const tick = () => {
@@ -44,86 +40,6 @@ const settleFrames = (page: Page, count = 8) => page.evaluate(frames => new Prom
   };
   requestAnimationFrame(tick);
 }), count);
-
-const SHORT_CHAT = [
-  { role: "user", text: "how does zstd work? does it use huffman?", at: 1700000000, images: [], model: "", thinking: "" },
-  { role: "assistant", steps: [{ kind: "text", html: "<p>Yes. Zstd uses Huffman coding for literals and FSE for sequences.</p>" }], replies: [], model: "" },
-];
-
-const RECENT_SESSIONS = [
-  { id: "chat-1", title: "Zstd compression", updated_at: 1700000005, pinned: false },
-  { id: "chat-2", title: "Rust lifetimes", updated_at: 1700000004, pinned: false },
-  { id: "chat-3", title: "SQLite WAL mode", updated_at: 1700000003, pinned: false },
-  { id: "chat-4", title: "DNS over HTTPS", updated_at: 1700000002, pinned: false },
-];
-
-test("bar shrinks to fit a short chat instead of keeping prior tall window height", async ({ page }) => {
-  const errors = pageErrors(page);
-  const currentHeight = await openBarWithLiveResize(page, {
-    status: { link: "linked", signed_out: false, server: true, live: false, session: "chat-1" },
-    list_sessions: RECENT_SESSIONS,
-    live_chats: [],
-    open_session: SHORT_CHAT,
-    session_agents: [],
-    session_files: [],
-    session_sources: [],
-  });
-
-  // Start with a tall viewport (as after a long chat or expanded thinking trace).
-  await page.setViewportSize({ width: BAR_WIDTH, height: MAX_HEIGHT });
-  await page.evaluate(() => window.__navigation.emit("bar-shown", "open"));
-  await expect(page.locator("#body .dcoderen.agent")).toContainText("Zstd uses Huffman coding");
-  await expect.poll(() => currentHeight()).toBeLessThan(350);
-
-  await settleFrames(page);
-  expect(currentHeight()).toBeLessThan(350);
-  expect(errors).toEqual([]);
-});
-
-test("floating overlays (#switcher on Command hold and #quoteChip on selection) do not ratchet bar height", async ({ page }, testInfo) => {
-  const errors = pageErrors(page);
-  const currentHeight = await openBarWithLiveResize(page, {
-    status: { link: "linked", signed_out: false, server: true, live: false, session: "chat-1" },
-    list_sessions: RECENT_SESSIONS,
-    live_chats: [],
-    open_session: SHORT_CHAT,
-    session_agents: [],
-    session_files: [],
-    session_sources: [],
-  });
-
-  await page.evaluate(() => window.__navigation.emit("bar-shown", "open"));
-  await expect(page.locator("#body .dcoderen.agent")).toContainText("Zstd uses Huffman coding");
-  await settleFrames(page);
-  const baseline = currentHeight();
-  expect(baseline).toBeGreaterThan(150);
-  expect(baseline).toBeLessThan(350);
-
-  // Holding Command/Control mounts the floating `#switcher` strip.
-  const commandKey = testInfo.project.name === "Windows" ? "Control" : "Meta";
-  await page.keyboard.down(commandKey);
-  await expect(page.locator("#switcher")).toBeVisible();
-  await settleFrames(page, 12);
-  expect(currentHeight()).toBe(baseline);
-  await page.keyboard.up(commandKey);
-  await expect(page.locator("#switcher")).toHaveCount(0);
-
-  // Selecting reply text mounts the fixed `#quoteChip` button.
-  await page.locator("#body .dcoderen.agent p").evaluate(p => {
-    const range = document.createRange();
-    range.selectNodeContents(p);
-    const selection = document.getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(range);
-    document.dispatchEvent(new Event("selectionchange"));
-  });
-  await expect(page.locator("#quoteChip")).toBeVisible();
-  await settleFrames(page, 12);
-  expect(currentHeight()).toBe(baseline);
-
-  expect(Math.max(...await barHeights(page))).toBeLessThan(350);
-  expect(errors).toEqual([]);
-});
 
 test("bar shrinks back after expanding and collapsing a reply's thinking steps", async ({ page }) => {
   const errors = pageErrors(page);

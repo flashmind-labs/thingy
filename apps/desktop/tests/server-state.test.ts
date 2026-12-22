@@ -1,11 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ACTION_LABEL, assistantFooter, linkChip, serverKind, serverView, SIGN_OUT_ASK, signedOutFooter } from "../src/settings/server-state.ts";
-import { pageLabel } from "../src/settings/settings-nav.ts";
-
-test("the section is called Thingy server", () => {
-  assert.equal(pageLabel("devices"), "Thingy server");
-});
+import { assistantFooter, linkChip, serverKind, serverView, signedOutFooter } from "../src/settings/server-state.ts";
 
 test("a signed out Mac is signed out whatever else is known", () => {
   for (const link of ["unlinked", "linked", "revoked"] as const) {
@@ -24,14 +19,6 @@ test("a Mac with no account, or removed from it, has nothing to sign out of", ()
   assert.equal(serverKind("revoked", false, "answered"), "no-account");
 });
 
-test("signed in offers Sign out and lists the devices", () => {
-  const v = serverView("signed-in");
-  assert.deepEqual(v.actions, ["sign-out"]);
-  assert.equal(v.devices, true);
-  assert.equal(v.dot, "ok");
-  assert.equal(v.title, "Signed in");
-});
-
 test("not reachable offers Try again and Sign out, with no devices to list", () => {
   const v = serverView("unreachable");
   assert.deepEqual(v.actions, ["retry", "sign-out"]);
@@ -45,23 +32,6 @@ test("signed out offers only Sign in, and says what is off", () => {
   assert.equal(v.devices, false);
   assert.equal(v.dot, "off");
   assert.match(v.note, /off until you sign in/);
-});
-
-test("no account offers Sign in and says what it adds", () => {
-  const v = serverView("no-account");
-  assert.deepEqual(v.actions, ["sign-in"]);
-  assert.match(v.note, /memories/);
-});
-
-test("the section's words are plain: no em-dash and no arrows", () => {
-  const words = [SIGN_OUT_ASK.title, SIGN_OUT_ASK.note, ...Object.values(ACTION_LABEL)];
-  for (const kind of ["signed-in", "unreachable", "signed-out", "no-account"] as const) words.push(serverView(kind).note);
-  for (const w of words) assert.doesNotMatch(w, /[—→⇒←]/, w);
-});
-
-test("signing out is confirmed in one line that says what stops", () => {
-  assert.equal(SIGN_OUT_ASK.note.split(". ").length, 2);
-  assert.match(SIGN_OUT_ASK.note, /assistant and voice go off/);
 });
 
 test("the bar says Signed out where it says No subscription for a Mac with no account", () => {

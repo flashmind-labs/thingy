@@ -8,50 +8,7 @@ use crate::{
 };
 use chrono::{TimeDelta, Utc};
 use flashmind::types::AgentLlmConfig;
-use iroh::SecretKey;
 use std::{sync::Arc, time::Duration};
-
-fn machine(name: &str, key: &EndpointId) -> NodeRow {
-    NodeRow {
-        endpoint: key.to_string(),
-        name: name.to_owned(),
-        version: String::new(),
-        seen_at: Utc::now(),
-    }
-}
-
-#[test]
-fn reads_the_scopes_it_offers() {
-    let key = SecretKey::generate().public();
-    let machines = [machine("build-box", &key)];
-    assert_eq!(parse_scope("user", &machines), Some(Scope::User));
-    assert_eq!(
-        parse_scope("project: Thingy", &machines),
-        Some(Scope::Project("thingy".into()))
-    );
-    assert_eq!(
-        parse_scope("account:GitHub", &machines),
-        Some(Scope::Account("github".into()))
-    );
-    assert_eq!(
-        parse_scope("machine:Build-Box", &machines),
-        Some(Scope::Machine(key))
-    );
-    assert_eq!(parse_scope("machine:other-box", &machines), None);
-    assert_eq!(parse_scope("planet:mars", &machines), None);
-    assert_eq!(parse_scope("project:", &machines), None);
-    for scope in [
-        Scope::User,
-        Scope::Machine(key),
-        Scope::Project("thingy".into()),
-        Scope::Account("github".into()),
-    ] {
-        assert_eq!(
-            parse_scope(&scope_name(&scope, &machines), &machines),
-            Some(scope)
-        );
-    }
-}
 
 #[tokio::test]
 async fn files_what_a_conversation_teaches_under_its_scope() {

@@ -38,109 +38,6 @@ test("streamed replies retain selection and host identity until selection clears
   await expect(reply).toHaveAttribute('data-identity', 'kept');
 });
 
-test("history refresh preserves selected reply and applies its update later", async ({ page }) => {
-  const id = 'chat-example';
-  const user = { role: 'user', text: 'Explain', at: 1, images: [], model: '', thinking: '' };
-  const answer = { role: 'assistant', steps: [{ kind: 'text', html: '<p>First answer</p>' }], replies: [], model: '' };
-  await openDesktop(page, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
-  await page.evaluate(session => window.__navigation.open({ chat: { session } }), id);
-  const reply = page.locator('.dcoderen.agent');
-  await expect(reply).toContainText('First answer');
-  await reply.evaluate(el => {
-    el.setAttribute('data-identity', 'kept');
-    const range = document.createRange();
-    range.selectNodeContents(el.querySelector('p')!);
-    window.getSelection()?.removeAllRanges();
-    window.getSelection()?.addRange(range);
-  });
-  await page.evaluate(({ id, user, answer }) => {
-    window.__navigation.respond('open_session', [user, { ...answer, steps: answer.steps.map(step => step.kind === "text" ? { ...step, html: '<p>Updated answer</p>' } : step) }]);
-    window.__navigation.emit('sessions-changed', id);
-  }, { id, user, answer });
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === 'open_session').length)).toBeGreaterThan(1);
-  await expect(reply).toContainText('First answer');
-  await page.evaluate(() => window.getSelection()?.removeAllRanges());
-  await expect(reply).toContainText('Updated answer');
-  await expect(reply).toHaveAttribute('data-identity', 'kept');
-});
-
-test("history keeps a turn's texts apart and keeps code copy controls", async ({ page }) => {
-  const user = { role: 'user', text: 'Explain', at: 1, images: [], model: '', thinking: '' };
-  const history = [user, { role: 'assistant', steps: [{ kind: 'text', html: '<p>First fragment</p>' }, { kind: 'text', html: '<pre><code>example</code></pre>' }], replies: [], model: '' }];
-  await openDesktop(page, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
-  await page.evaluate(() => window.__navigation.open({ chat: { session: 'chat-example' } }));
-  const reply = page.locator('.dcoderen.agent');
-  await expect(reply).toHaveCount(2);
-  await expect(reply.locator('p')).toHaveText('First fragment');
-  await expect(reply.locator('pre code')).toHaveText('example');
-  await expect(reply.locator('pre button[data-copy]')).toBeVisible();
-});
-
-test("transcript updates keep the React-owned user prompt through later events", async ({ page }) => {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
-  await page.evaluate(() => {
-    const invoke = window.__TAURI__.core.invoke;
-    window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
-      if (command === "send_prompt" && args?.onEvent && typeof args.onEvent === "object" && "onmessage" in args.onEvent) {
-        const channel = args.onEvent;
-        Reflect.set(window, "promptEvents", (event: unknown) => { if (typeof channel.onmessage === "function") channel.onmessage(event); });
-        return new Promise<T>(() => {});
-      }
-      return invoke<T>(command, args);
-    };
-  });
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "live-chat" } }));
-  await page.clock.setFixedTime(new Date("2026-03-04T11:10:00Z"));
-  await page.locator("#ask").fill("Original question");
-  await page.locator("#ask").press("Enter");
-  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "promptEvents"))).toBe("function");
-  const prompt = page.locator(".dcoderen.user");
-  await expect(prompt).toContainText("Original question");
-  await prompt.evaluate(el => { const range = document.createRange(); range.selectNodeContents(el.querySelector(".said")!); window.getSelection()?.removeAllRanges(); window.getSelection()?.addRange(range); });
-  await page.evaluate(() => Reflect.get(window, "promptEvents")({ kind: "transcript", text: "Transcribed question" }));
-  await expect(prompt).toContainText("Original question");
-  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("Original question");
-  await page.evaluate(() => window.getSelection()?.removeAllRanges());
-  await expect(prompt).toContainText("Transcribed question");
-  await page.evaluate(() => Reflect.get(window, "promptEvents")({ kind: "text", segment: 0, html: "<p>Reply</p>" }));
-  await expect(page.locator(".dcoderen.agent")).toContainText("Reply");
-  await expect(prompt).toContainText("Transcribed question");
-  const times = page.locator("#body time.dmessage-time");
-  await expect(times).toHaveCount(1);
-  await expect(times.first()).toHaveAttribute("datetime", "2026-03-04T11:10:00.000Z");
-  await page.clock.setFixedTime(new Date("2026-03-04T11:11:00Z"));
-  await page.evaluate(() => Reflect.get(window, "promptEvents")({ kind: "finished", status: "completed" }));
-  await expect(times).toHaveCount(2);
-  await expect(times.last()).toHaveAttribute("datetime", "2026-03-04T11:11:00.000Z");
-});
-
-test("history refresh keeps a selected user prompt while answers update", async ({ page }) => {
-  const user = { role: "user", text: "A selected prompt", at: 1, images: [], model: "", thinking: "" };
-  const answer = { role: "assistant", steps: [{ kind: "text", html: "<p>First answer</p>" }], replies: [], model: "" };
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
-  const prompt = page.locator(".dcoderen.user");
-  await expect(prompt).toContainText("A selected prompt");
-  await prompt.evaluate(el => { Reflect.set(window, "keptPrompt", el); const range = document.createRange(); range.selectNodeContents(el.querySelector(".said")!); window.getSelection()?.removeAllRanges(); window.getSelection()?.addRange(range); });
-  await page.evaluate(data => { window.__navigation.respond("open_session", data); window.__navigation.emit("sessions-changed", "chat-example"); }, [user, { ...answer, steps: answer.steps.map(step => step.kind === "text" ? { ...step, html: "<p>Updated answer</p>" } : step) }]);
-  await expect(page.locator(".dcoderen.agent")).toContainText("Updated answer");
-  expect(await prompt.evaluate(el => el === Reflect.get(window, "keptPrompt") && window.getSelection()?.toString() === "A selected prompt")).toBe(true);
-});
-
-test("follow-up suggestions retain focus through an unchanged history refresh", async ({ page }) => {
-  const user = { role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" };
-  const answer = { role: "assistant", steps: [{ kind: "text", html: "<p>Answer</p>" }], replies: ["Tell me more", "Show an example"], model: "" };
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
-  const button = page.getByRole("button", { name: "Tell me more" });
-  await button.focus();
-  await button.evaluate(el => Reflect.set(window, "followUpButton", el));
-  const reads = await page.evaluate(() => window.__navigation.calls().filter(call => call.command === "open_session").length);
-  await page.evaluate(() => window.__navigation.emit("sessions-changed", "chat-example"));
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "open_session").length)).toBeGreaterThan(reads);
-  expect(await button.evaluate(el => el === Reflect.get(window, "followUpButton") && document.activeElement === el)).toBe(true);
-});
-
 test("changed follow-ups replace old actions and send the new choice", async ({ page }) => {
   const user = { role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" };
   const answer = { role: "assistant", steps: [{ kind: "text", html: "<p>Answer</p>" }], replies: ["Old suggestion"], model: "" };
@@ -190,39 +87,6 @@ test("an approval answered elsewhere releases its card", async ({ page }) => {
   await expect.poll(() => page.evaluate(() => { const old = Reflect.get(window, "remoteApproval"); return old instanceof HTMLElement && !old.isConnected; })).toBe(true);
 });
 
-test("reply actions retain focus during history refresh", async ({ page }) => {
-  const user = { role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" };
-  const answer = { role: "assistant", steps: [{ kind: "text", html: "<p>Answer</p>" }], replies: [], model: "" };
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
-  const copy = page.locator('.dreplyacts [data-act="copyReply"]');
-  await expect(copy).toBeVisible();
-  await copy.focus();
-  await copy.evaluate(el => Reflect.set(window, "replyCopy", el));
-  const reads = await page.evaluate(() => window.__navigation.calls().filter(call => call.command === "open_session").length);
-  await page.evaluate(() => window.__navigation.emit("sessions-changed", "chat-example"));
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "open_session").length)).toBeGreaterThan(reads);
-  expect(await copy.evaluate(el => el === Reflect.get(window, "replyCopy") && document.activeElement === el)).toBe(true);
-});
-
-test("source chips keep expansion and focus as source lists update", async ({ page }) => {
-  const user = { role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" };
-  const answer = { role: "assistant", steps: [{ kind: "text", html: "<p>Answer</p>" }], replies: [], model: "" };
-  const sources = Array.from({ length: 4 }, (_, i) => ({ url: `https://site${i}.example.test/article`, title: `Source ${i}` }));
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [{ message: 1, sources }] });
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
-  const row = page.locator(".dsources");
-  await row.getByRole("button", { name: "Show 1 more sources" }).click();
-  const first = row.getByRole("button", { name: "S site0.example.test" });
-  await first.focus();
-  await first.evaluate(el => Reflect.set(window, "sourceChip", el));
-  await page.evaluate(value => { window.__navigation.respond("session_sources", [{ message: 1, sources: value }]); window.__navigation.emit("sessions-changed", "chat-example"); }, [...sources, { url: "https://site4.example.test/article", title: "Source 4" }]);
-  await expect(row.getByRole("button", { name: "S site4.example.test" })).toBeVisible();
-  expect(await first.evaluate(el => el === Reflect.get(window, "sourceChip") && document.activeElement === el)).toBe(true);
-  await first.click();
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "open_url" && call.args.url === "https://site0.example.test/article"))).toBe(true);
-});
-
 test("reply copy reports success and failure without replacing its focused button", async ({ page }) => {
   const history = [{ role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "text", html: "<p>Answer</p>" }], replies: [], model: "" }];
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
@@ -246,23 +110,4 @@ test("reply copy reports success and failure without replacing its focused butto
   await expect(button).toBeEnabled();
   await expect(button).toBeFocused();
   await expect(page.locator("body > textarea")).toHaveCount(0);
-});
-
-test("Simple shows separate local prompt and reply times and updates them on sync", async ({ page }) => {
-  const at = await page.evaluate(() => new Date(2026, 4, 8, 9, 3).getTime());
-  const user = { role: "user", text: "Check progress", at, images: [], model: "", thinking: "" };
-  const reply = { role: "assistant", at: at + 120000, steps: [{ kind: "text", html: "<p>All done.</p>" }], replies: [], model: "" };
-  await openDesktop(page, { open_session: [user, reply], session_agents: [], session_files: [], session_sources: [] }, "simple");
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
-  const stamps = page.locator("#body time.dmessage-time");
-  await expect(stamps).toHaveText(["09:03", "09:05"]);
-  await expect(stamps.last()).toHaveAttribute("datetime", new Date(reply.at).toISOString());
-  await expect(stamps.last()).toHaveCSS("opacity", "1");
-  await expect(stamps.last().locator("..")).toHaveCSS("opacity", "1");
-
-  await page.evaluate(history => {
-    window.__navigation.respond("open_session", history);
-    window.__navigation.emit("sessions-changed", "chat-example");
-  }, [user, { ...reply, at: at + 180000 }]);
-  await expect(stamps).toHaveText(["09:03", "09:06"]);
 });

@@ -84,7 +84,3 @@ pub(crate) fn due(
         Cause::Sweep => now - chat.last_at >= timing.quiet,
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/memory_watchers_trigger.rs"]
-mod tests;

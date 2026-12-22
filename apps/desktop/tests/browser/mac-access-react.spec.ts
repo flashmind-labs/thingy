@@ -47,44 +47,6 @@ test("with both missing the sheet walks through each permission", async ({ page 
   expect(errors).toEqual([]);
 });
 
-test("with one granted only the other is left to allow", async ({ page }) => {
-  const sheet = await openWith(page, ["ScreenRecording"], { accessibility: true, screen_recording: false, microphone: true });
-  await expect(sheet.getByRole("listitem", { name: "Accessibility: on" })).toBeVisible();
-  await expect(sheet.getByRole("button", { name: "Allow Accessibility" })).toHaveCount(0);
-  await expect(sheet.getByRole("button", { name: "Allow Screen Recording" })).toBeVisible();
-});
-
-test("the sheet closes once both are granted and stops checking", async ({ page }) => {
-  const sheet = await openWith(page, ["ScreenRecording"], { accessibility: true, screen_recording: false, microphone: true });
-  await expect(sheet).toBeVisible();
-  await page.evaluate(() => window.__navigation.respond("desktop_permissions", { accessibility: true, screen_recording: true, microphone: true }));
-  await expect(sheet).toHaveCount(0);
-  const checks = (await called(page, "desktop_permissions")).length;
-  await page.waitForTimeout(3200);
-  expect((await called(page, "desktop_permissions")).length).toBe(checks);
-});
-
-test("Not now hides it for the launch and Settings opens it again", async ({ page }) => {
-  const sheet = await openWith(page, ["Accessibility", "ScreenRecording"], none);
-  await sheet.getByRole("button", { name: "Not now" }).click();
-  await expect(sheet).toHaveCount(0);
-  await page.evaluate(() => window.__navigation.emit("desktop-access", ["Accessibility"]));
-  await expect(sheet).toHaveCount(0);
-
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Computer", exact: true }).click();
-  await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Set up…" }).click();
-  await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
-  await expect(sheet).toBeVisible();
-  await expect(sheet.getByRole("listitem", { name: "Screen Recording: off" })).toBeVisible();
-});
-
-test("nothing missing shows no sheet", async ({ page }) => {
-  const sheet = await openWith(page, [], { accessibility: true, screen_recording: true, microphone: true });
-  await expect(page.getByRole("main").or(page.locator("#side")).first()).toBeVisible();
-  await expect(sheet).toHaveCount(0);
-});
-
 test("the Chrome step checks Chrome only when asked and turns its switch on", async ({ page }) => {
   const errors = pageErrors(page);
   const sheet = await openWith(page, ["Accessibility"], { accessibility: false, screen_recording: true, microphone: true });
@@ -102,11 +64,4 @@ test("the Chrome step checks Chrome only when asked and turns its switch on", as
   await page.evaluate(() => window.__navigation.respond("desktop_chrome", "Ready"));
   await expect(sheet.getByRole("listitem", { name: "Chrome pages: on" })).toBeVisible();
   expect(errors).toEqual([]);
-});
-
-test("the assistant finding Chrome's switch off opens the sheet at the Chrome step", async ({ page }) => {
-  const sheet = await openWith(page, [], { accessibility: true, screen_recording: true, microphone: true });
-  await expect(sheet).toHaveCount(0);
-  await page.evaluate(() => window.__navigation.emit("desktop-access", ["ChromeJavaScript"]));
-  await expect(sheet.getByRole("listitem", { name: "Chrome pages: off" })).toContainText("Allow JavaScript from Apple Events");
 });

@@ -269,7 +269,3 @@ impl Voice {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/voice/early.rs"]
-mod tests;

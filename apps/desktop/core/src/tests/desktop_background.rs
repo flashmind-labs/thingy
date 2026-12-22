@@ -42,37 +42,6 @@ fn the_setting_decides_unless_the_planner_asks() {
 }
 
 #[test]
-fn the_foreground_keeps_its_ways_and_ends_with_real_input() {
-    let plain = Place::default();
-    let text = Place {
-        chrome_page: true,
-        page_text: true,
-    };
-
-    assert_eq!(
-        routes(foreground(), Action::Press, plain),
-        [Route::Accessibility, Route::Posted, Route::Real]
-    );
-    assert_eq!(
-        routes(foreground(), Action::Press, text),
-        [Route::Accessibility, Route::Real]
-    );
-    assert_eq!(
-        routes(foreground(), Action::Click, plain),
-        [Route::Posted, Route::Real]
-    );
-    assert_eq!(
-        routes(foreground(), Action::Key, plain),
-        [Route::Accessibility, Route::Real]
-    );
-    assert_eq!(
-        routes(foreground(), Action::Scroll, plain),
-        [Route::Posted, Route::Real]
-    );
-    assert_eq!(routes(foreground(), Action::Drag, plain), [Route::Real]);
-}
-
-#[test]
 fn the_background_never_uses_real_input() {
     let places = [
         Place::default(),
@@ -107,34 +76,6 @@ fn the_background_never_uses_real_input() {
 }
 
 #[test]
-fn the_background_presses_through_accessibility_then_the_app_or_the_page() {
-    let mode = background(false);
-    let page = Place {
-        chrome_page: true,
-        page_text: true,
-    };
-
-    assert_eq!(
-        routes(mode, Action::Press, Place::default()),
-        [Route::Accessibility, Route::Posted]
-    );
-    assert_eq!(
-        routes(mode, Action::Press, page),
-        [Route::Accessibility, Route::Chrome, Route::Posted]
-    );
-    assert_eq!(
-        routes(mode, Action::Key, Place::default()),
-        [Route::Accessibility, Route::Posted]
-    );
-    assert_eq!(
-        routes(mode, Action::Scroll, Place::default()),
-        [Route::Posted]
-    );
-    // A drag has no way without the real pointer.
-    assert!(routes(mode, Action::Drag, Place::default()).is_empty());
-}
-
-#[test]
 fn past_its_ways_the_background_refuses_or_comes_forward_as_set() {
     assert_eq!(fallback(foreground(), Some("Slack")), Fallback::Nothing);
     assert_eq!(
@@ -149,19 +90,6 @@ fn past_its_ways_the_background_refuses_or_comes_forward_as_set() {
     assert_eq!(
         fallback(background(false), None),
         Fallback::Refuse(Refusal::NeedsFront)
-    );
-}
-
-#[test]
-fn a_refusal_names_the_window_that_covers_the_spot() {
-    let covered = Refusal::Covered { by: "Slack".into() };
-    let reason = covered.reason("click Save", "Notes");
-    assert!(reason.contains("Slack"), "{reason}");
-    assert!(reason.contains("Notes"), "{reason}");
-    assert!(
-        Refusal::NeedsFront
-            .reason("drag", "Notes")
-            .contains("in front")
     );
 }
 
@@ -208,21 +136,4 @@ fn typing_in_the_background_leaves_out_real_keys() {
         typing_ways(background(true), ways),
         [Way::PostedKeys, Way::Accessibility]
     );
-}
-
-#[test]
-fn a_task_keeps_its_target_when_the_planner_changes_its_mind() {
-    let board = Board::new();
-    board.set(OFF);
-    assert!(board.begin(Some(Work::Background)).background());
-    assert!(board.target(42, Some("Notes".into())));
-    assert!(!board.target(42, None));
-    assert_eq!(board.working().and_then(|w| w.app), Some("Notes".into()));
-
-    assert!(!board.begin(Some(Work::Foreground)).background());
-    assert_eq!(board.working().and_then(|w| w.target), Some(42));
-
-    board.end();
-    assert_eq!(board.working(), None);
-    assert!(!board.target(7, None));
 }

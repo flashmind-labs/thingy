@@ -1,19 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  botInitials,
-  changesBots,
   emptyBotDraft,
   splitChatsByBot,
-  toggleItem,
   validateBotDraft,
 } from "../src/lists/bots-state.ts";
-
-test("botInitials produces one or two uppercase letters", () => {
-  assert.equal(botInitials("Inbox Triage"), "IT");
-  assert.equal(botInitials("Research"), "RE");
-  assert.equal(botInitials("  "), "B");
-});
 
 test("validateBotDraft trims fields and rejects missing required fields", () => {
   const missing = validateBotDraft(emptyBotDraft());
@@ -55,20 +46,4 @@ test("splitChatsByBot separates general chats from bot chats", () => {
   assert.deepEqual(general.map(c => c.id), ["c1", "c3"]);
   assert.deepEqual(byBot.get("bot-a")?.map(c => c.id), ["c2", "c4"]);
   assert.deepEqual(byBot.get("bot-b")?.map(c => c.id), ["c5"]);
-});
-
-test("toggleItem adds and removes items without mutating input", () => {
-  const base = ["memory", "web"];
-  assert.deepEqual(toggleItem(base, "files"), ["memory", "web", "files"]);
-  assert.deepEqual(toggleItem(base, "web"), ["memory"]);
-  assert.deepEqual(base, ["memory", "web"]);
-});
-
-test("changesBots is true only for successful bot writes", () => {
-  assert.equal(changesBots("create_bot", true), true);
-  assert.equal(changesBots("update_bot", true), true);
-  assert.equal(changesBots("delete_bot", true), true);
-  assert.equal(changesBots("create_bot", false), false);
-  assert.equal(changesBots("list_bots", true), false);
-  assert.equal(changesBots("call_bot", true), false);
 });

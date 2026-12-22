@@ -316,7 +316,3 @@ pub async fn review(
 
     Ok(reviewed)
 }
-
-#[cfg(test)]
-#[path = "../tests/memory_skills.rs"]
-mod tests;

@@ -236,16 +236,6 @@ export function formatContext(tokens: number | null): string {
   return `${Math.round(tokens / 1000)}K`;
 }
 
-/// A listed model's details line: price in and out per million, context and what else it reads.
-export function modelDetails(model: ListedModel): string {
-  const parts = [`${formatPrice(model.input_price)} in, ${formatPrice(model.output_price)} out per M`];
-  const context = formatContext(model.context_length);
-  if (context) parts.push(`${context} context`);
-  const reads = [model.images && "images", model.audio && "audio"].filter((part): part is string => typeof part === "string");
-  if (reads.length) parts.push(`reads ${reads.join(" and ")}`);
-  return parts.join(" · ");
-}
-
 /// How many matches a picker lists before asking for more words.
 export const SHOWN = 80;
 

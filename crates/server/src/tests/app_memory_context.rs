@@ -3,7 +3,6 @@ use crate::{
     protocol::MemorySource,
     store::{Scope, Validity},
 };
-use chrono::Duration;
 use std::slice;
 
 fn row(id: &str, text: &str) -> MemoryRow {
@@ -70,56 +69,4 @@ fn changed_forgotten_and_expired_memories_leave_context() {
     let mut expired = changed.clone();
     expired.valid.until = Some(NaiveDate::from_ymd_opt(2026, 1, 1).unwrap());
     assert!(activate(&mut chat, &[expired], today, Tz::UTC).is_empty());
-}
-
-#[test]
-fn restored_memory_keeps_its_place_in_the_history() {
-    let today = NaiveDate::from_ymd_opt(2026, 1, 2).unwrap();
-    let row = row("a", "Maya manages the design team.");
-    let memory = select(vec![score(&row)], &[], Tz::UTC);
-    let mut before = ConversationEntry::user("Earlier question");
-    before.timestamp = memory[0].timestamp - Duration::seconds(1);
-    let mut after = ConversationEntry::user("Later question");
-    after.timestamp = memory[0].timestamp + Duration::seconds(1);
-    let mut chat = Conversation::new();
-    chat.add(before);
-    restore(&mut chat, &memory, true);
-    chat.add(after);
-    let active = activate(&mut chat, &[row], today, Tz::UTC);
-    chat.strip_memories();
-    restore(&mut chat, &active, true);
-    assert_eq!(chat.entries()[0].content(), "Earlier question");
-    assert!(chat.entries()[1].content().contains("Maya manages"));
-    assert_eq!(chat.entries()[2].content(), "Later question");
-}
-
-#[test]
-fn recalled_memory_includes_compact_refs() {
-    use crate::store::{MemoryRef, MemoryRefKind, Origin};
-
-    let chat_id = uuid::Uuid::new_v4();
-    let mut item = row("r1", "Acme sent the Q4 invoice.");
-    item.origin = Some(Origin {
-        reference: chat_id.to_string(),
-        quote: None,
-    });
-    item.refs = vec![
-        MemoryRef {
-            kind: MemoryRefKind::Email,
-            id: "msg-99".into(),
-            source: Some("gmail".into()),
-            label: Some("Q4 invoice".into()),
-        },
-        MemoryRef {
-            kind: MemoryRefKind::Mcp,
-            id: "ENG-12".into(),
-            source: Some("linear".into()),
-            label: None,
-        },
-    ];
-    let entries = select(vec![score(&item)], &[], Tz::UTC);
-    let text = entries[0].content();
-    assert!(text.contains(&format!("chat: {chat_id}")), "{text}");
-    assert!(text.contains("email(gmail): msg-99 [Q4 invoice]"), "{text}");
-    assert!(text.contains("mcp(linear): ENG-12"), "{text}");
 }

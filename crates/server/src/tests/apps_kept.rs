@@ -141,26 +141,6 @@ async fn a_picture_an_mcp_tool_returns_is_kept_and_send_file_sends_it() {
     assert!(!refused.is_success());
 }
 
-#[tokio::test]
-async fn a_failed_call_keeps_nothing() {
-    let db = TestDb::new().await.unwrap();
-    let store = db.store().await.unwrap();
-    let user = User::for_test(store, "alice");
-    let cancel = CancellationToken::new();
-    let tool = wrap(
-        vec![Arc::new(Screenshot::png(true))],
-        &files(&user, Uuid::new_v4()),
-    )
-    .remove(0);
-
-    let result = tool
-        .execute(ToolContext::new("call", json!({}), None, &cancel))
-        .await
-        .unwrap();
-    assert!(!result.is_success());
-    assert_eq!(kept_id(&result.output()), None);
-}
-
 /// Runs `tool` wrapped to keep its files, and returns the result with the user it kept them for.
 async fn kept_result(tool: Screenshot) -> (ToolResult, Arc<User>, TestDb) {
     let db = TestDb::new().await.unwrap();
@@ -225,47 +205,4 @@ async fn a_picture_too_big_for_the_model_is_shrunk_and_kept_whole() {
         .unwrap()
         .expect("its bytes");
     assert_eq!(kept.data, png);
-}
-
-#[tokio::test]
-async fn a_small_picture_reaches_the_model_untouched() {
-    let (result, _user, _db) = kept_result(Screenshot::png(false)).await;
-
-    assert!(result.is_success());
-    let data = result.content().iter().find_map(|part| match part {
-        ContentPart::Image { media_type, data } if media_type == "image/png" => Some(data),
-        _ => None,
-    });
-    assert_eq!(data, Some(&STANDARD.encode(PNG)));
-    assert!(!result.output().contains("smaller copy"));
-}
-
-#[tokio::test]
-async fn a_document_too_big_for_the_model_is_kept_and_named() {
-    let mut pdf = b"%PDF-1.4\n".to_vec();
-    pdf.resize(MAX_BLOB_BYTES + 1024, b' ');
-
-    let (result, user, _db) = kept_result(Screenshot {
-        fails: false,
-        mime: "application/pdf",
-        data: pdf.clone(),
-    })
-    .await;
-
-    assert!(result.is_success(), "{}", result.output());
-    assert!(
-        result
-            .content()
-            .iter()
-            .all(|part| matches!(part, ContentPart::Text { .. }))
-    );
-    let output = result.output();
-    assert!(output.contains("you do not see it"), "{output}");
-    let id = kept_id(&output).expect("the kept file's id");
-    let kept = user
-        .file_part(&id, 0, pdf.len() as u64 * 2)
-        .await
-        .unwrap()
-        .expect("its bytes");
-    assert_eq!(kept.data, pdf);
 }

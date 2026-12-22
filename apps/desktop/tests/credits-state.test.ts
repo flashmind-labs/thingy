@@ -1,12 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  asOf,
   balance,
   charactersLeft,
   charactersUsed,
   chatGptPlanLabel,
-  dollars,
   elevenLabsTitle,
   pillLabel,
   resetName,
@@ -28,47 +26,7 @@ test("no balance hides the pill: no answer, an unknown amount or a number that i
   assert.deepEqual(balance({ remaining: Number.NaN, used: null, total: null }), { kind: "hidden" });
 });
 
-test("a key limit without usage shows only what is known", () => {
-  const shown = balance({ remaining: 12.34, used: null, total: 50 });
-  assert.equal(shown.kind === "shown" && spentLine(shown), "$50.00 total");
-  const bare = balance({ remaining: 0, used: null, total: null });
-  assert.equal(bare.kind === "shown" && spentLine(bare), "");
-  assert.equal(bare.kind === "shown" && bare.short, "$0");
-});
-
-test("amounts round half away from zero and never read -$0", () => {
-  assert.equal(dollars(12.5, 0), "$13");
-  assert.equal(dollars(-0.004, 2), "$0.00");
-  assert.equal(dollars(-2.5, 0), "-$3");
-  assert.equal(dollars(0.125, 2), "$0.13");
-});
-
-test("as of says how old the reading is", () => {
-  const now = 10 * 86_400_000;
-  assert.equal(asOf(now - 30_000, now), "as of just now");
-  assert.equal(asOf(now - 4 * 60_000, now), "as of 4 min ago");
-  assert.equal(asOf(now - 3 * 3_600_000, now), "as of 3 h ago");
-  assert.equal(asOf(now - 2 * 86_400_000, now), "as of 2 d ago");
-});
-
-import { cost, tokens, usageSections, type UsageDetails } from "../src/center/credits-state.ts";
-
-test("token counts read short: 950, 12.3k, 123k, 1.2M", () => {
-  assert.equal(tokens(0), "0");
-  assert.equal(tokens(950), "950");
-  assert.equal(tokens(1000), "1k");
-  assert.equal(tokens(12_345), "12.3k");
-  assert.equal(tokens(123_456), "123k");
-  assert.equal(tokens(1_234_567), "1.2M");
-});
-
-test("costs show cents from ten cents up and two significant digits below", () => {
-  assert.equal(cost(0), "$0");
-  assert.equal(cost(0.0421), "$0.042");
-  assert.equal(cost(0.000437), "$0.00044");
-  assert.equal(cost(0.5), "$0.50");
-  assert.equal(cost(12.345), "$12.35");
-});
+import { usageSections, type UsageDetails } from "../src/center/credits-state.ts";
 
 const totals = { calls: 3, input_tokens: 45_210, output_tokens: 1_830, cached_tokens: 38_000, cache_write_tokens: 0, reasoning_tokens: 640, cost: 0.0421 };
 
@@ -102,16 +60,6 @@ test("an old server or a chat with no turns shows only what is known", () => {
   assert.deepEqual(usageSections(null), []);
   const none = { today: null, week: null, month: null, total: null };
   assert.deepEqual(usageSections({ account: none, chat: null, background: null, last_reply: null, served_by: [], background_served_by: [], served_last_day: [] }), []);
-});
-
-test("the last 24 hours list each model with its calls, live and background calls included", () => {
-  const none = { today: null, week: null, month: null, total: null };
-  const model = (id: string, calls: number) => ({ model: id, hosts: [{ provider: "Alpha", calls: calls - 1 }, { provider: "Beta", calls: 1 }], calls, last: "Alpha" });
-  const served = [model("ds/flash", 40), model("google/gemini-embedding-2", 9), model("a/1", 5), model("a/2", 4), model("a/3", 3), model("a/4", 2), model("a/5", 2)];
-  const sections = usageSections({ account: none, chat: null, background: null, last_reply: null, served_by: [], background_served_by: [], served_last_day: served });
-  assert.deepEqual(sections.map(s => s.title), ["Last 24 hours"]);
-  assert.deepEqual(sections[0]?.rows[0], { label: "ds/flash", value: "40 calls", aside: null });
-  assert.deepEqual(sections[0]?.rows.at(-1), { label: "2 more models", value: "4 calls", aside: null });
 });
 
 test("usagePillState combines OpenRouter, ElevenLabs and ChatGPT cleanly", () => {

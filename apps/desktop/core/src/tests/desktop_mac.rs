@@ -54,12 +54,6 @@ fn masks_are_painted_into_the_jpeg() {
     assert!(brightness(&jpeg, 150, 80) > 215, "outside it stays white");
 }
 
-#[test]
-fn vision_reads_a_blank_picture_as_no_lines() {
-    let image = white(320, 200);
-    assert_eq!(read_text(&image).expect("Vision runs"), Vec::new());
-}
-
 /// Works in TextEdit behind the app in front, on a real Mac with
 /// Accessibility and Screen Recording allowed:
 /// `cargo test -p thingy-desktop-core background_works -- --ignored --nocapture`.

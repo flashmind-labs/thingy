@@ -55,7 +55,3 @@ pub fn center_open(
 pub fn center_pending(pending: State<'_, Pending>) -> Option<CenterTarget> {
     pending.take()
 }
-
-#[cfg(test)]
-#[path = "../tests/center_targets.rs"]
-mod tests;

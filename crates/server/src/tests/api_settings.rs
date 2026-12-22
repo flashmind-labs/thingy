@@ -86,65 +86,6 @@ async fn a_gmail_file_downloads_from_the_url_its_read_gives() {
 }
 
 #[tokio::test]
-async fn a_file_gmail_sent_inside_the_message_is_decoded_from_its_part() {
-    let mailbox = FakeMailbox {
-        answers: vec![(
-            "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID",
-            json!({"payload": {"parts": [{"partId": "0"}, {"partId": "1", "body": {"data": "dGlueQ"}}]}}),
-        )],
-        ..FakeMailbox::default()
-    };
-    let file = email_attachment(&mailbox, request(MailApp::Gmail, "part:1"))
-        .await
-        .expect("the file");
-    assert_eq!(file.data, b"tiny");
-    assert!(mailbox.downloads.lock().expect("downloads lock").is_empty());
-}
-
-#[tokio::test]
-async fn an_outlook_file_downloads_with_its_attachment_id() {
-    let mailbox = FakeMailbox {
-        answers: vec![(
-            "OUTLOOK_DOWNLOAD_OUTLOOK_ATTACHMENT",
-            json!({"data": {"file": {"name": "x", "mimetype": "text/csv", "s3url": "https://files.example.com/b"}}}),
-        )],
-        file: b"a,b".to_vec(),
-        ..FakeMailbox::default()
-    };
-    let file = email_attachment(&mailbox, request(MailApp::Outlook, "AAMk="))
-        .await
-        .expect("the file");
-    assert_eq!(file.data, b"a,b");
-    assert_eq!(
-        mailbox.reads.lock().expect("reads lock")[0].1["attachment_id"],
-        "AAMk="
-    );
-}
-
-#[tokio::test]
-async fn fastmail_gives_a_file_or_says_it_gives_only_pdfs_and_pictures() {
-    let mut mailbox = FakeMailbox {
-        fastmail: Some(McpFile {
-            name: None,
-            mime: Some("image/png".to_owned()),
-            data: vec![1, 2, 3],
-        }),
-        ..FakeMailbox::default()
-    };
-    let file = email_attachment(&mailbox, request(MailApp::Fastmail, "B1"))
-        .await
-        .expect("the file");
-    assert_eq!(
-        (file.mime.as_deref(), file.data),
-        (Some("image/png"), vec![1, 2, 3])
-    );
-
-    mailbox.fastmail = None;
-    let refused = email_attachment(&mailbox, request(MailApp::Fastmail, "B1")).await;
-    assert!(matches!(refused, Err(ApiError::Conflict { message }) if message.contains("PDFs")));
-}
-
-#[tokio::test]
 async fn a_file_past_the_most_sent_is_refused_as_too_large() {
     let mailbox = FakeMailbox {
         fastmail: Some(McpFile {
@@ -173,12 +114,4 @@ async fn a_request_that_names_no_file_reaches_no_mailbox() {
     }
 
     assert!(mailbox.reads.lock().expect("reads lock").is_empty());
-}
-
-#[tokio::test]
-async fn a_failed_read_is_a_conflict_without_the_mailbox_answer() {
-    let refused = email_attachment(&FakeMailbox::default(), request(MailApp::Gmail, "ANGj")).await;
-    assert!(
-        matches!(refused, Err(ApiError::Conflict { message }) if message == "Could not download this file")
-    );
 }

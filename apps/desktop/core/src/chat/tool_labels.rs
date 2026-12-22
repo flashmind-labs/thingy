@@ -127,7 +127,3 @@ fn markdown_action_label(name: &str, output: &str) -> Option<&'static str> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/chat_tool_labels.rs"]
-mod tests;

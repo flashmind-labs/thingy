@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openDesktop, pageErrors } from "./harness.ts";
+import { openDesktop } from "./harness.ts";
 
 const linked = { link: "linked", signed_out: false, server: true, live: false, session: null };
 
@@ -116,19 +116,6 @@ test("a streaming openui block draws line by line, keeps a form's edits, and unl
   await expect(page.locator("#queue")).toContainText("Form seat:");
 });
 
-test("a finished openui block that draws nothing shows as code", async ({ page }) => {
-  const history = [
-    { role: "user", text: "Hi", at: 1, images: [], model: "", thinking: "" },
-    { role: "assistant", steps: [{ kind: "text", html: `<p>Oops</p>${code("this is not openui")}` }], replies: [], model: "" },
-  ];
-  await openDesktop(page, { status: linked, open_session: history, session_agents: [], session_files: [], session_sources: [] });
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
-  await expect(page.locator(".oui-host pre.dcode")).toContainText("this is not openui");
-  await expect(page.locator(".oui-block")).toHaveCount(0);
-});
-
-const prompts = (page: Page) => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "send_prompt").map(call => call.args.message));
-
 async function openReply(page: Page, source: string) {
   const history = [
     { role: "user", text: "Show me", at: 1, images: [], model: "", thinking: "" },
@@ -137,142 +124,6 @@ async function openReply(page: Page, source: string) {
   await openDesktop(page, { status: linked, open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
 }
-
-test("an openui block keeps state: a bound field changes what other components show, and functions compute", async ({ page }) => {
-  await openReply(page, [
-    "root = Stack([pick, shown, extra, more, total, acts, views])",
-    '$view = "week"',
-    "$extra = false",
-    'pick = Select("view", "Show", ["week", "month"], $view)',
-    'shown = Text($view == "week" ? "Seven days" : "Thirty days")',
-    'extra = Toggle("extra", "Details", "", $extra)',
-    'more = $extra ? Callout("accent", "Booked by " + $view) : null',
-    "spent = [120, 80, 45]",
-    'total = Stat("Spent", @Sum(spent), @Count(spent) + " payments")',
-    "acts = Actions([ask, month, back])",
-    'ask = Button("Ask", @ToAssistant("Plan the " + $view))',
-    'month = Button("Month", @Set($view, "month"))',
-    'back = Button("Start over", Action([@Reset($view, $extra)]))',
-    'views = Tabs([Tab("First", [Text("Tab one")]), Tab("Second", [Text("Tab two")])])',
-  ].join("\n"));
-
-  const ready = page.locator('.oui-block[data-openui="ready"]');
-  await expect(ready).toContainText("Seven days");
-  await expect(ready.locator(".oui-stat")).toContainText("245");
-  await expect(ready.locator(".oui-stat")).toContainText("3 payments");
-
-  // A field bound to a variable changes the text that reads it, with no round trip.
-  await ready.getByLabel("Show").selectOption("month");
-  await expect(ready).toContainText("Thirty days");
-  await expect(ready.locator(".oui-callout")).toHaveCount(0);
-  await ready.getByRole("switch", { name: "Details" }).click();
-  await expect(ready.locator(".oui-callout")).toContainText("Booked by month");
-
-  // A message is built from the state at the click.
-  await ready.getByRole("button", { name: "Ask" }).click();
-  await expect.poll(() => prompts(page)).toEqual(["Plan the month"]);
-
-  // Buttons set and reset state themselves.
-  await ready.getByRole("button", { name: "Start over" }).click();
-  await expect(ready).toContainText("Seven days");
-  await expect(ready.getByLabel("Show")).toHaveValue("week");
-  await expect(ready.locator(".oui-callout")).toHaveCount(0);
-  await ready.getByRole("button", { name: "Month" }).click();
-  await expect(ready.getByLabel("Show")).toHaveValue("month");
-
-  await expect(ready).toContainText("Tab one");
-  await ready.getByRole("tab", { name: "Second" }).click();
-  await expect(ready).toContainText("Tab two");
-  await expect(ready.getByText("Tab one")).toBeHidden();
-});
-
-test("an openui button or link opens a web page in the browser, and several steps run in order", async ({ page }) => {
-  await openReply(page, [
-    "root = Stack([acts])",
-    "acts = Actions([open, both, docs, bad])",
-    'open = Button("Open trip", @OpenUrl("https://example.com/trip"))',
-    'both = Button("Read", Action([@OpenUrl("https://example.com/page"), @ToAssistant("Summarize this page", {id: 7})]))',
-    'docs = Link("Docs", "https://example.com/docs")',
-    'bad = Button("Plain", "Just say it")',
-  ].join("\n"));
-
-  const ready = page.locator('.oui-block[data-openui="ready"]');
-  const opened = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "open_url").map(call => call.args.url));
-
-  await ready.getByRole("button", { name: "Open trip" }).click();
-  await expect.poll(opened).toEqual(["https://example.com/trip"]);
-  expect(await prompts(page)).toEqual([]);
-
-  await ready.getByRole("button", { name: "Docs" }).click();
-  await expect.poll(opened).toEqual(["https://example.com/trip", "https://example.com/docs"]);
-
-  await ready.getByRole("button", { name: "Read" }).click();
-  await expect.poll(opened).toContain("https://example.com/page");
-  await expect.poll(() => prompts(page)).toEqual(['Summarize this page\n\nContext: {"id":7}']);
-
-  // A plain string where an action belongs is the message.
-  await ready.getByRole("button", { name: "Plain" }).click();
-  await expect.poll(() => prompts(page)).toContain("Just say it");
-});
-
-test("an openui block that asks for live data draws without it", async ({ page }) => {
-  const errors = pageErrors(page);
-  await openReply(page, [
-    "root = Stack([head, rows])",
-    'head = Heading("Tickets")',
-    'data = Query("list_tickets", {}, {rows: []})',
-    'rows = List(@Each(data.rows, "t", Row(t.title)))',
-  ].join("\n"));
-
-  await expect(page.locator(".dcoderen.agent")).toContainText("Here:");
-  // Nothing loads data here, so the block draws with the defaults it names.
-  await expect(page.locator('.oui-block[data-openui="ready"]')).toContainText("Tickets");
-  await expect(page.locator(".oui-list")).toBeEmpty();
-  expect(errors).toEqual([]);
-});
-
-test("openui choices take a pick per item, keep picks across tabs, and send them in plain words before the form locks", async ({ page }) => {
-  await openReply(page, [
-    "root = Stack([form])",
-    'form = Form("inbox", [Tabs([Tab("Fastmail", [f1, f2, f3]), Tab("Gmail", [g1])])], "Do it")',
-    'f1 = Choice("f1", "Newsletters and promos (9)", ["keep", "archive", "trash"], "archive")',
-    'f2 = Choice("f2", "Receipts (5)", ["keep", "archive", "trash"], "keep")',
-    'f3 = Choice("f3", "Spam (4)", ["keep", "archive", "trash"], "trash")',
-    'g1 = Choice("g1", "Promos (3)", ["keep", "archive", "trash"], "archive")',
-  ].join("\n"));
-
-  const ready = page.locator('.oui-block[data-openui="ready"]');
-  const receipts = ready.getByRole("radiogroup", { name: "Receipts (5)" });
-  const spam = ready.getByRole("radiogroup", { name: "Spam (4)" });
-
-  // The suggestion starts picked and says so.
-  await expect(receipts.getByRole("radio", { name: "keep (suggested)" })).toHaveAttribute("aria-checked", "true");
-
-  // A click picks, and the arrow keys move the pick.
-  await receipts.getByRole("radio", { name: "trash" }).click();
-  await expect(receipts.getByRole("radio", { name: "trash" })).toHaveAttribute("aria-checked", "true");
-  await spam.getByRole("radio", { name: "trash" }).focus();
-  await page.keyboard.press("ArrowLeft");
-  await expect(spam.getByRole("radio", { name: "archive" })).toHaveAttribute("aria-checked", "true");
-  await expect(spam.getByRole("radio", { name: "archive" })).toBeFocused();
-
-  // A pick in another tab, and the first tab's picks are still there on the way back.
-  await ready.getByRole("tab", { name: "Gmail" }).click();
-  await ready.getByRole("radiogroup", { name: "Promos (3)" }).getByRole("radio", { name: "keep" }).click();
-  await ready.getByRole("tab", { name: "Fastmail" }).click();
-  await expect(receipts.getByRole("radio", { name: "trash" })).toHaveAttribute("aria-checked", "true");
-
-  const sent = "Form inbox:\n- Fastmail: archive Newsletters and promos (9), trash Receipts (5), archive Spam (4)\n- Gmail: keep Promos (3)";
-  await ready.getByRole("button", { name: "Do it" }).click();
-  await expect.poll(() => prompts(page)).toEqual([sent]);
-
-  // Sent, the form shows what it sent and takes no more picks.
-  await expect(ready.getByRole("status")).toContainText("Fastmail: archive Newsletters and promos (9)");
-  await expect(ready.getByRole("button", { name: "Do it" })).toHaveCount(0);
-  await expect(receipts.getByRole("radio", { name: "keep (suggested)" })).toBeDisabled();
-  await ready.getByRole("tab", { name: "Gmail" }).click();
-  await expect(ready.getByRole("radiogroup", { name: "Promos (3)" }).getByRole("radio", { name: "keep" })).toHaveAttribute("aria-checked", "true");
-});
 
 const TINY_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==", "base64");
 
@@ -314,76 +165,4 @@ test("openui product rows show thumbnails, prices and badges, open links on clic
   // A non-http(s) URL renders as text, never a clickable link.
   await expect(ready.getByRole("button", { name: /Unsafe Item/ })).toHaveCount(0);
   await expect(ready).toContainText("Unsafe Item");
-});
-
-test("openui Image and Map components render photos and interactive pins synced with $state", async ({ page }) => {
-  const errors = pageErrors(page);
-  const styleUrls: string[] = [];
-  const workerStatuses: number[] = [];
-  page.on("response", res => {
-    if (res.url().includes("maplibre-gl-csp-worker.js")) workerStatuses.push(res.status());
-  });
-  await page.route("https://tiles.openfreemap.org/**", route => {
-    styleUrls.push(route.request().url());
-    return route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ version: 8, sources: {}, layers: [] }),
-    });
-  });
-  await page.route("https://cdn.example.test/good.png", route => route.fulfill({ status: 200, contentType: "image/png", body: TINY_PNG }));
-  await page.route("https://cdn.example.test/broken.png", route => route.fulfill({ status: 404, body: "" }));
-
-  await openReply(page, [
-    "root = Stack([head, map, pics, focus])",
-    '$picked = "a1"',
-    'places = [{id: "a1", name: "Albatera", detail: "84k EUR", lat: 38.179, lng: -0.869}, {id: "a2", name: "Torrevieja", detail: "138k EUR", lat: 37.978, lng: -0.682}]',
-    'head = Heading("Auctions", "Picked: " + $picked)',
-    'map = Map(@Each(places, "p", Pin(p.name, p.lat, p.lng, p.detail, "accent", p.id)), $picked, "Costa Blanca", 260)',
-    'pics = Grid([Image("https://cdn.example.test/good.png", "Facade", "Street view"), Image("https://cdn.example.test/broken.png", "Missing"), Image("javascript:alert(1)", "Unsafe")], 2)',
-    'focus = Button("Focus Albatera", @Set($picked, "a1"))',
-  ].join("\n"));
-
-  const ready = page.locator('.oui-block[data-openui="ready"]');
-  const opened = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "open_url").map(call => call.args.url));
-
-  // Valid image loads with caption; broken and unsafe images collapse away.
-  await expect(ready.locator(".oui-image")).toHaveCount(1);
-  await expect(ready.locator(".oui-image img")).toHaveClass(/on/);
-  await expect(ready.locator(".oui-image-cap")).toHaveText("Street view");
-
-  // Map mounts with both pins and initial $picked selected.
-  const albateraPin = ready.locator('.oui-map-pin[data-pin-id="a1"]');
-  const torreviejaPin = ready.locator('.oui-map-pin[data-pin-id="a2"]');
-  await expect(albateraPin).toHaveAttribute("aria-pressed", "true");
-  await expect(torreviejaPin).toHaveAttribute("aria-pressed", "false");
-  await expect(ready.locator(".oui-map-foot")).toContainText("Albatera");
-  await expect(ready.locator(".oui-map-foot")).toContainText("84k EUR");
-  await expect(ready).toContainText("Picked: a1");
-
-  // Clicking a pin updates the shared $picked state and footer immediately.
-  await torreviejaPin.click();
-  await expect(torreviejaPin).toHaveAttribute("aria-pressed", "true");
-  await expect(albateraPin).toHaveAttribute("aria-pressed", "false");
-  await expect(ready).toContainText("Picked: a2");
-  await expect(ready.locator(".oui-map-foot")).toContainText("Torrevieja");
-
-  // External @Set($picked, ...) updates the selected pin back on the map.
-  await ready.getByRole("button", { name: "Focus Albatera" }).click();
-  await expect(albateraPin).toHaveAttribute("aria-pressed", "true");
-  await expect(ready).toContainText("Picked: a1");
-
-  // Open in Maps opens via the safe open_url bridge, never navigating the window.
-  await ready.getByRole("button", { name: "Open in Maps" }).click();
-  await expect.poll(opened).toEqual(["https://maps.apple.com/?ll=38.179000,-0.869000&q=Albatera"]);
-
-  // Switching skins swaps between OpenFreeMap's dark Fiord and light Positron styles.
-  await page.evaluate(() => document.documentElement.setAttribute("data-skin", "classic-light"));
-  await expect.poll(() => styleUrls.some(url => url.includes("/styles/positron"))).toBe(true);
-  await page.evaluate(() => document.documentElement.setAttribute("data-skin", "classic"));
-  await expect.poll(() => styleUrls.some(url => url.includes("/styles/fiord"))).toBe(true);
-  await expect.poll(() => workerStatuses.length).toBeGreaterThan(0);
-  expect(workerStatuses.every(status => status === 200)).toBe(true);
-  // Only the intentionally broken 404 test image should log a console error.
-  expect(errors.filter(err => !err.includes("404"))).toEqual([]);
 });

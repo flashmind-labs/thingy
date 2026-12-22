@@ -7,24 +7,11 @@
 //! for a list) means Thingy leaves that key to flsh's own default.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
-use thiserror::Error;
 
 /// A model as flsh names it, `provider:name` such as
 /// `openrouter:moonshotai/kimi-k2`: flsh's own type, so a model Thingy writes
 /// is one flsh reads.
 pub use flashmind_types::Model as FlshModel;
-
-/// The fewest tokens a compaction threshold may be: below it flsh would
-/// compact on every turn.
-const MIN_COMPACT_TOKENS: u32 = 1_000;
-/// The most tokens a compaction threshold may be; no model's window is
-/// larger.
-const MAX_COMPACT_TOKENS: u32 = 10_000_000;
-/// The most per-model compaction rules.
-const MAX_MODEL_RULES: usize = 64;
-/// The longest model name in a rule.
-const MAX_MODEL_LEN: usize = 200;
 
 wire_structs! {
     /// flsh's settings as the user set them in Thingy.
@@ -119,80 +106,3 @@ pub enum FlshQuantization {
     /// Providers that do not say.
     Unknown,
 }
-
-/// Why settings cannot be saved.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub enum FlshSettingsError {
-    #[error("{0} is listed twice in the allowed quantizations.")]
-    DuplicateQuantization(&'static str),
-    #[error(
-        "A compaction threshold must be between {MIN_COMPACT_TOKENS} and {MAX_COMPACT_TOKENS} tokens."
-    )]
-    Tokens,
-    #[error("At most {MAX_MODEL_RULES} models can have their own compaction rule.")]
-    TooManyModels,
-    #[error("{0} has two compaction rules.")]
-    DuplicateModel(String),
-    #[error(
-        "A model is named provider:model, such as openrouter:vendor/model, in at most {MAX_MODEL_LEN} characters."
-    )]
-    BadModel,
-}
-
-impl FlshAutoCompact {
-    fn check(&self) -> Result<(), FlshSettingsError> {
-        match self.tokens {
-            Some(tokens) if !(MIN_COMPACT_TOKENS..=MAX_COMPACT_TOKENS).contains(&tokens) => {
-                Err(FlshSettingsError::Tokens)
-            }
-            _ => Ok(()),
-        }
-    }
-}
-
-impl FlshSettings {
-    /// Whether these settings can be written to flsh's config as they are.
-    pub fn check(&self) -> Result<(), FlshSettingsError> {
-        let mut seen = HashSet::new();
-
-        for quantization in &self.quantizations {
-            if !seen.insert(*quantization) {
-                return Err(FlshSettingsError::DuplicateQuantization(
-                    quantization.into(),
-                ));
-            }
-        }
-
-        if let Some(autocompact) = &self.autocompact {
-            autocompact.check()?;
-        }
-
-        if self.models.len() > MAX_MODEL_RULES {
-            return Err(FlshSettingsError::TooManyModels);
-        }
-
-        let mut models = HashSet::new();
-
-        for rule in &self.models {
-            let name = rule.model.to_string();
-            let plain = name.len() <= MAX_MODEL_LEN
-                && !name.chars().any(|c| c.is_control())
-                && !rule.model.name().is_empty();
-            if !plain {
-                return Err(FlshSettingsError::BadModel);
-            }
-
-            if !models.insert(name.clone()) {
-                return Err(FlshSettingsError::DuplicateModel(name));
-            }
-
-            rule.autocompact.check()?;
-        }
-
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-#[path = "../tests/agents_flsh.rs"]
-mod tests;

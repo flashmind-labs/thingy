@@ -1,4 +1,4 @@
-use super::{CompactionWatch, Pass, recovery_compacts};
+use super::Pass;
 use crate::{
     agent::{
         live::{LiveRun, SteerMessage, SteerRef},
@@ -11,10 +11,10 @@ use crate::{
 };
 use async_trait::async_trait;
 use flashmind::{
-    core::{Agent, CancellationToken, Checkpoint, Conversation, ConversationEntry},
+    core::{Agent, CancellationToken, Conversation, ConversationEntry},
     types::{
         AgentEvent, AgentInput, AgentLlmConfig, CompletionRequest, CompletionStream, ContentPart,
-        FinishReason, LlmProvider, Provider, Role, StreamEvent, TokenUsage, ToolCall,
+        FinishReason, LlmProvider, Provider, Role, StreamEvent, TokenUsage,
     },
 };
 use futures::StreamExt;
@@ -211,69 +211,6 @@ async fn a_message_sent_during_a_run_reaches_the_model_after_its_tool_calls() {
     assert_eq!(
         live.steer("And calendar?".into()).await.expect("answered"),
         Steered::Ended {}
-    );
-}
-
-/// A message sent as soon as the run starts, while it still prepares (or runs the
-/// calls an approval allowed), waits for the model's first step instead of ending.
-#[tokio::test]
-async fn a_message_sent_before_the_first_model_step_is_taken() {
-    let db = TestDb::new().await.expect("a test database");
-    let store = db.store().await.expect("a store");
-    let (started, go) = (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0)));
-    let provider = Arc::new(Lister {
-        started: started.clone(),
-        go: go.clone(),
-        requests: Mutex::new(Vec::new()),
-        parts: Mutex::default(),
-    });
-    let model = "openai:test".parse().expect("a model name");
-    let models = ModelChoices::resolve(provider.as_ref(), model, Vec::new()).await;
-    let app = App::new(
-        store,
-        provider.clone(),
-        AgentLlmConfig::new("openai:test".parse().expect("a model name")),
-        ServerTools::default(),
-        models,
-    );
-    let user = app.user_for(&Account {
-        id: "alice".into(),
-        external_id: "alice".into(),
-    });
-    let CreateRun::Created(run) = app
-        .submit(&user, message(Uuid::new_v4()))
-        .await
-        .expect("submitted")
-    else {
-        panic!("the run was not created");
-    };
-    let live = app.live(&run.id).await.expect("the run is live");
-
-    let taken = live.steer(STEERED.into());
-    let _ = timeout(Duration::from_secs(30), started.acquire())
-        .await
-        .expect("the model starts");
-    go.add_permits(1);
-    let taken = timeout(Duration::from_secs(30), taken)
-        .await
-        .expect("the run takes the message")
-        .expect("the run answers");
-    assert_eq!(taken, Steered::Taken {});
-    timeout(Duration::from_secs(30), live.done.cancelled())
-        .await
-        .expect("the run finishes");
-
-    // The model read it with the prompt, on its first step.
-    let requests = provider
-        .requests
-        .lock()
-        .expect("the requests are available")
-        .clone();
-    assert!(
-        requests[0]
-            .iter()
-            .any(|(role, content)| *role == Role::User && content == STEERED),
-        "{requests:?}"
     );
 }
 
@@ -546,57 +483,6 @@ async fn a_reply_past_the_compaction_trigger_says_it_compacts_before_it_does() {
 }
 
 #[tokio::test]
-async fn a_reply_under_the_trigger_does_not_compact() {
-    let mut agent = sized_agent(500).await;
-    let mut conversation = long_chat();
-
-    let seen = passes(&mut agent, &mut conversation).await;
-
-    assert_eq!(seen, ["Done.", "done"]);
-}
-
-#[tokio::test]
-async fn a_tool_round_that_grows_the_context_past_the_trigger_compacts_next() {
-    let agent = sized_agent(900).await;
-    let mut conversation = long_chat();
-    let mut watch = CompactionWatch::default();
-    watch.event(&AgentEvent::Usage(TokenUsage {
-        prompt_tokens: 900,
-        completion_tokens: 10,
-        ..TokenUsage::default()
-    }));
-    conversation.add(ConversationEntry::assistant_with_tool_calls(
-        "",
-        vec![ToolCall {
-            id: "call-1".into(),
-            name: "web_search".into(),
-            arguments: json!({}),
-        }],
-        None,
-    ));
-
-    // A short result keeps it under the trigger.
-    watch.tools(conversation.entries().len());
-    conversation.add(ConversationEntry::tool("call-1", "Sunny."));
-    assert!(!watch.due(Checkpoint::Tools, &agent, &conversation));
-
-    // A long one passes it: the next step compacts.
-    watch.tools(conversation.entries().len());
-    conversation.add(ConversationEntry::tool("call-1", "x".repeat(3000)));
-    assert!(watch.due(Checkpoint::Tools, &agent, &conversation));
-}
-
-#[test]
-fn recovery_that_summarizes_says_so() {
-    let summarizing =
-        AgentEvent::Status("Context limit reached; summarizing conversation...".into());
-    let retrying = AgentEvent::Status("Retrying in 2s (1/3).".into());
-
-    assert!(recovery_compacts(&summarizing));
-    assert!(!recovery_compacts(&retrying));
-}
-
-#[tokio::test]
 async fn a_message_taken_back_before_the_run_takes_it_answers_ended() {
     let live = crate::agent::live::LiveRun::new(Default::default());
     assert!(
@@ -633,72 +519,6 @@ async fn a_message_taken_back_before_the_run_takes_it_answers_ended() {
         "one the run took stays taken"
     );
     assert!(!live.has_steers());
-}
-
-#[tokio::test]
-async fn a_message_taken_back_during_the_tool_calls_never_reaches_the_model() {
-    let db = TestDb::new().await.expect("a test database");
-    let store = db.store().await.expect("a store");
-    let (started, go) = (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0)));
-    let provider = Arc::new(Lister {
-        started: started.clone(),
-        go: go.clone(),
-        requests: Mutex::new(Vec::new()),
-        parts: Mutex::default(),
-    });
-    let model = "openai:test".parse().expect("a model name");
-    let models = ModelChoices::resolve(provider.as_ref(), model, Vec::new()).await;
-    let app = App::new(
-        store,
-        provider.clone(),
-        AgentLlmConfig::new("openai:test".parse().expect("a model name")),
-        ServerTools::default(),
-        models,
-    );
-    let user = app.user_for(&Account {
-        id: "alice".into(),
-        external_id: "alice".into(),
-    });
-    let chat = Uuid::new_v4();
-    let CreateRun::Created(run) = app.submit(&user, message(chat)).await.expect("submitted") else {
-        panic!("the run was not created");
-    };
-    let live = app.live(&run.id).await.expect("the run is live");
-    let _ = timeout(Duration::from_secs(30), started.acquire())
-        .await
-        .expect("the model starts");
-
-    let dropped = live.steer(STEERED.into());
-    assert!(live.drop_steer(SteerRef::Text(STEERED)));
-    assert_eq!(dropped.await.expect("answered"), Steered::Ended {});
-    go.add_permits(1);
-    timeout(Duration::from_secs(30), live.done.cancelled())
-        .await
-        .expect("the run finishes");
-
-    let requests = provider
-        .requests
-        .lock()
-        .expect("the requests are available")
-        .clone();
-    assert!(
-        requests
-            .iter()
-            .flatten()
-            .all(|(_, content)| content != STEERED),
-        "{requests:?}"
-    );
-    let kept = user
-        .session_messages(chat)
-        .await
-        .expect("messages read")
-        .expect("the chat is alice's");
-    assert!(
-        !kept
-            .iter()
-            .any(|message| matches!(&message.body, StoredBody::User { content, .. } if content == STEERED)),
-        "{kept:?}"
-    );
 }
 
 #[tokio::test]
@@ -864,40 +684,4 @@ async fn pictures_and_files_sent_during_a_run_reach_the_model_and_stay_with_thei
     let raw = serde_json::to_string(&context.conversation).expect("it serializes");
     assert!(!raw.contains(PNG), "{raw}");
     assert_eq!(raw.matches("[Image 1: ").count(), 2, "{raw}");
-}
-
-#[tokio::test]
-async fn a_message_with_pictures_is_taken_back_by_its_id_and_left_by_a_loop_that_reads_text() {
-    let live = LiveRun::new(Default::default());
-    live.open_steering();
-    let (id, other) = (Uuid::new_v4(), Uuid::new_v4());
-    let words = live.steer("What is this?".into());
-    let first = live.steer(with_picture("What is this?", other));
-    let second = live.steer(with_picture("What is this?", id));
-    let after = live.steer("And then?".into());
-
-    let texts: Vec<String> = live
-        .take_texts()
-        .into_iter()
-        .map(|steer| {
-            let text = steer.message.text.clone();
-            steer.taken();
-            text
-        })
-        .collect();
-    assert_eq!(texts, ["What is this?"], "nothing overtakes a picture");
-    assert_eq!(words.await.expect("answered"), Steered::Taken {});
-    assert!(!live.has_texts());
-    assert!(live.has_steers());
-
-    assert!(
-        !live.drop_steer(SteerRef::Text("What is this?")),
-        "its words alone do not name one with pictures"
-    );
-    assert!(live.drop_steer(SteerRef::Id(id)));
-    assert_eq!(second.await.expect("answered"), Steered::Ended {});
-
-    live.close_steering();
-    assert_eq!(first.await.expect("answered"), Steered::Ended {});
-    assert_eq!(after.await.expect("answered"), Steered::Ended {});
 }

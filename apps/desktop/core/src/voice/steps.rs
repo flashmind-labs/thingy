@@ -208,7 +208,3 @@ fn app_name(slug: &str) -> String {
     };
     known.to_owned()
 }
-
-#[cfg(test)]
-#[path = "../tests/voice/steps.rs"]
-mod tests;

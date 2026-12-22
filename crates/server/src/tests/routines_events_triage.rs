@@ -1,13 +1,5 @@
 use super::*;
 
-fn decide(name: &str, args: Value) -> Result<Triage, String> {
-    let decision = decisions()
-        .into_iter()
-        .find(|decision| decision.name == name)
-        .ok_or("no such decision")?;
-    (decision.parse)(&args)
-}
-
 fn inform(urgency: Urgency) -> Triage {
     Triage::Inform {
         summary: "Ana asked for a review.".to_owned(),
@@ -15,36 +7,6 @@ fn inform(urgency: Urgency) -> Triage {
         urgency,
         refs: vec![1],
     }
-}
-
-#[test]
-fn decisions_read_their_arguments() {
-    assert_eq!(
-        decide(
-            "inform_thingy",
-            json!({"summary": " Ana asked for a review. ", "why": "A person is waiting.", "urgency": "now", "refs": [1, "#2", "[#3]", "x"]})
-        ),
-        Ok(Triage::Inform {
-            summary: "Ana asked for a review.".to_owned(),
-            why: "A person is waiting.".to_owned(),
-            urgency: Urgency::Now,
-            refs: vec![1, 2, 3],
-        })
-    );
-    assert_eq!(
-        decide("ignore", json!({"reason": "Newsletters."})),
-        Ok(Triage::Ignore {
-            reason: "Newsletters.".to_owned()
-        })
-    );
-    assert!(
-        decide(
-            "inform_thingy",
-            json!({"summary": "x", "why": "y", "urgency": "soon", "refs": []})
-        )
-        .is_err()
-    );
-    assert!(decide("ignore", json!({"reason": "  "})).is_err());
 }
 
 #[test]

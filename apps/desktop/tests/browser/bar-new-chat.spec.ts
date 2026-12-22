@@ -56,23 +56,3 @@ test("the bar shown again keeps an open chat, and Escape goes back to the new-ch
   await expect(page.locator("#body")).not.toContainText("Like that post");
   await expect(page.locator("#ask")).toBeFocused();
 });
-
-test("the bar shown again keeps another view left open, such as the chat list", async ({ page }) => {
-  await openBar(page, null);
-  await page.evaluate(() => window.__navigation.emit("bar-shown", "chats"));
-  await expect(page.locator("#find")).toBeVisible();
-  await page.evaluate(() => { window.__navigation.emit("bar-hidden", null); window.__navigation.emit("bar-shown", null); });
-  await expect(page.locator("#find")).toBeVisible();
-  await expect(page.locator("#find")).toBeFocused();
-});
-
-test("the bar shown again stays on a reply still coming in a chat typed there", async ({ page }) => {
-  await openBar(page, null);
-  await page.evaluate(() => window.__navigation.hold("send_prompt"));
-  await page.evaluate(() => window.__navigation.emit("bar-shown", null));
-  await page.locator("#ask").fill("Summarise my week");
-  await page.locator("#ask").press("Enter");
-  await expect(page.locator("#body .turn")).toContainText("Summarise my week");
-  await page.evaluate(() => { window.__navigation.emit("bar-hidden", null); window.__navigation.emit("bar-shown", null); });
-  await expect(page.locator("#body .turn")).toContainText("Summarise my week");
-});

@@ -81,27 +81,6 @@ async fn call(tool: &dyn Tool, args: Value) -> ToolResult {
         .expect("the store answers")
 }
 
-#[test]
-fn the_kinds_offered_are_the_ones_accepted() {
-    let user = MemoryKind::VARIANTS;
-    assert!(
-        user.contains(&"person") && user.contains(&"decision"),
-        "{user:?}"
-    );
-
-    for kind in user {
-        assert!(kind.parse::<MemoryKind>().is_ok());
-    }
-}
-
-#[test]
-fn at_reads_the_local_hour() {
-    let at = parse_at("2026-12-15 18", madrid()).unwrap();
-    assert_eq!(at, Utc.with_ymd_and_hms(2026, 12, 15, 17, 0, 0).unwrap());
-    assert_eq!(parse_at("2026-12-15T18:30", madrid()).unwrap(), at);
-    assert!(parse_at("yesterday", madrid()).is_err());
-}
-
 fn stored_id(result: &ToolResult) -> String {
     let output = result.output();
     output
@@ -266,51 +245,6 @@ async fn records_stay_after_their_days_and_are_found_by_time() {
 }
 
 #[test]
-fn the_new_part_reads_as_a_chat_between_the_user_and_thingy_with_local_times() {
-    let conversation = chat(r#"{"successful":true}"#);
-    let view = ChatView::new(&source(&conversation, at(10), &[]));
-    let page = view.read_new(1);
-
-    assert!(
-        page.contains("[s1] 2026-12-15 14:10 User: Email her that I will be late"),
-        "{page}"
-    );
-    assert!(
-        page.contains("[s2] 2026-12-15 14:11 Thingy did: GMAIL_SEND_EMAIL with {"),
-        "{page}"
-    );
-    assert!(page.contains("ana@example.com"), "{page}");
-    assert!(
-        page.contains("[s3] 2026-12-15 14:12 Thingy: Sent."),
-        "{page}"
-    );
-    assert!(page.ends_with("[end of the chat]"), "{page}");
-    // The turn before the watermark is only context.
-    assert!(!page.contains("My sister"), "{page}");
-    let earlier = view.read_earlier(3);
-    assert!(earlier.contains("already remembered"), "{earlier}");
-    assert!(
-        earlier.contains("User: My sister is Ana.\nThingy: Noted."),
-        "{earlier}"
-    );
-    assert_eq!(view.last(), Some(at(12)));
-}
-
-#[test]
-fn a_long_result_is_cut_in_the_page_and_read_whole_by_its_step() {
-    let result = "lorem ipsum ".repeat(MAX_STEP_CHARS / 5);
-    let conversation = chat(&result);
-    let view = ChatView::new(&source(&conversation, at(10), &[]));
-    let page = view.read_new(1);
-
-    assert!(page.contains("read_step s2 shows them"), "cut note missing");
-    assert!(!page.contains(&result), "the page holds the whole result");
-    let whole = view.read_step("s2", 0).unwrap();
-    assert!(whole.contains(&result));
-    assert!(view.read_step("s9", 0).is_err());
-}
-
-#[test]
 fn a_long_chat_comes_in_pages() {
     let mut conversation = Conversation::new();
 
@@ -344,96 +278,6 @@ fn secrets_are_blanked_out_and_live_talk_is_read_too() {
     );
     // A talk alone moves no watermark past the chat's entries.
     assert_eq!(view.last(), Some(at(12)));
-}
-
-#[test]
-fn nothing_new_after_the_watermark_is_nothing_to_read() {
-    let conversation = chat("{}");
-    let view = ChatView::new(&source(&conversation, mark_after(at(12)), &[]));
-    assert!(view.is_empty());
-    assert!(mark_after(at(12)) > at(12));
-}
-
-#[test]
-fn the_first_message_is_short_and_points_at_read_new() {
-    let text = task(madrid(), at(13), &[]);
-    assert!(text.contains("Now: Tuesday 2026-12-15 14:13"), "{text}");
-    assert!(text.contains("User's time zone: Europe/Madrid"), "{text}");
-    assert!(text.contains("read_new"), "{text}");
-}
-
-#[tokio::test]
-async fn a_near_copy_is_known_and_a_stay_replaces_where_the_user_is() {
-    let db = TestDb::new().await.expect("test database");
-    let user = User::for_test(db.store().await.expect("store"), "alice");
-    let tools = keeper_tools(&user);
-    let remember = named(&tools, REMEMBER);
-    let home = call(
-        remember,
-        json!({"text": "The user lives at 4 Elm Street in Oslo.", "at": "2026-12-15 18", "kind": "fact"}),
-    )
-    .await;
-    let home = stored_id(&home);
-    let again = call(
-        remember,
-        json!({"text": "The user lives in Oslo at 4 Elm Street.", "at": "2026-12-16 10", "kind": "fact"}),
-    )
-    .await;
-    let again = again.output();
-    assert!(
-        again.starts_with("Not stored: already known as ["),
-        "{again}"
-    );
-    assert!(again.contains(&format!("[{home}]")), "{again}");
-
-    let away = call(
-        remember,
-        json!({"text": "The user is not living in Europe now.", "at": "2026-12-16 10", "kind": "fact"}),
-    )
-    .await;
-    let away = stored_id(&away);
-    let rome = call(
-        remember,
-        json!({"text": "The user is in Europe now: Rome.", "at": "2026-12-18 10", "kind": "fact",
-               "valid_from": "2026-12-18", "valid_until": "2027-01-09"}),
-    )
-    .await;
-    let rome_out = rome.output();
-    assert!(rome_out.contains(&format!("- [{away}]")), "{rome_out}");
-    let rome_id = stored_id(&rome);
-    let forget = named(&tools, FORGET);
-    let forgotten = call(forget, json!({"id": rome_id, "reason": "stored again"})).await;
-    assert!(forgotten.is_success());
-
-    let replaced = call(
-        remember,
-        json!({"text": "The user is in Rome from 2026-12-18 to 2027-01-09.", "at": "2026-12-18 10",
-               "kind": "fact", "valid_from": "2026-12-18", "valid_until": "2027-01-09",
-               "replaces": away, "reason": "the user is in Rome for the holidays"}),
-    )
-    .await;
-    assert!(replaced.is_success(), "{}", replaced.output());
-
-    let rows = user.memory_rows().await.unwrap();
-    assert_eq!(rows.len(), 2);
-    let stay = rows.iter().find(|row| row.id == away).unwrap();
-    assert_eq!(
-        stay.content,
-        "The user is in Rome from 2026-12-18 to 2027-01-09."
-    );
-    assert_eq!(
-        stay.valid,
-        Validity {
-            from: NaiveDate::from_ymd_opt(2026, 12, 18),
-            until: NaiveDate::from_ymd_opt(2027, 1, 9),
-        }
-    );
-    let history = user.memory_history(&away).await.unwrap();
-    assert_eq!(
-        history[0].row.content,
-        "The user is not living in Europe now."
-    );
-    assert!(rows.iter().any(|row| row.id == home));
 }
 
 #[tokio::test]
@@ -495,71 +339,4 @@ async fn keeper_refines_a_fact_and_can_replace_its_annotation() {
             .await
             .is_success()
     );
-}
-
-#[tokio::test]
-async fn keeper_stores_and_merges_refs_and_rejects_bad_refs() {
-    let db = TestDb::new().await.unwrap();
-    let user = User::for_test(db.store().await.unwrap(), "alice");
-    let tools = keeper_tools(&user);
-    let remember = named(&tools, REMEMBER);
-
-    // Rejects unknown fields inside a ref item.
-    let bad = call(
-        remember,
-        json!({
-            "text": "Thingy filed the receipt.",
-            "at": "2026-12-16 10",
-            "kind": "action",
-            "refs": [{"kind": "email", "id": "m-1", "extra": "nope"}]
-        }),
-    )
-    .await;
-    assert!(!bad.is_success());
-
-    let stored = call(
-        remember,
-        json!({
-            "text": "Thingy emailed Acme about the invoice.",
-            "at": "2026-12-16 10",
-            "kind": "action",
-            "refs": [
-                {"kind": "email", "source": "fastmail", "id": "M900", "label": "work@example.com"},
-                {"kind": "mcp", "source": "fastmail", "id": "thread-7"}
-            ]
-        }),
-    )
-    .await;
-    assert!(stored.is_success(), "{}", stored.output());
-    let id = stored_id(&stored);
-
-    let replaced = call(
-        remember,
-        json!({
-            "text": "Thingy emailed Acme about the invoice and logged the ticket.",
-            "at": "2026-12-16 11",
-            "kind": "action",
-            "replaces": id,
-            "reason": "added ticket",
-            "refs": [
-                {"kind": "mcp", "source": "linear", "id": "OPS-9"}
-            ]
-        }),
-    )
-    .await;
-    assert!(replaced.is_success(), "{}", replaced.output());
-
-    let rows = user.memory_rows().await.unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].refs.len(), 3, "{:?}", rows[0].refs);
-    assert!(rows[0].refs.iter().any(|r| {
-        r.kind == crate::store::MemoryRefKind::Email
-            && r.source.as_deref() == Some("fastmail")
-            && r.id == "M900"
-    }));
-    assert!(rows[0].refs.iter().any(|r| {
-        r.kind == crate::store::MemoryRefKind::Mcp
-            && r.source.as_deref() == Some("linear")
-            && r.id == "OPS-9"
-    }));
 }

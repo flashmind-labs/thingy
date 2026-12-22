@@ -41,11 +41,3 @@ fn links_cannot_replace_the_ui() {
         assert!(!allowed(&Url::parse(link).unwrap()), "{link}");
     }
 }
-
-#[test]
-fn a_hidden_preview_can_go_blank() {
-    assert!(allowed(&Url::parse("about:blank").unwrap()));
-    assert!(!allowed(
-        &Url::parse("thingyview://localhost/example/").unwrap()
-    ));
-}

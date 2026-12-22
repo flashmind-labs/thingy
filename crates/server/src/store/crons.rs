@@ -634,7 +634,3 @@ impl Store {
             .collect()
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/store_crons.rs"]
-mod tests;

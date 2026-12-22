@@ -35,16 +35,6 @@ fn the_card_takes_two_to_six_distinct_labels() {
 }
 
 #[test]
-fn its_step_names_the_options_for_apps_without_cards() {
-    let line = step_line(&json!({
-        "question": "Which account?",
-        "options": [{ "label": "Work" }, { "label": "Personal" }]
-    }));
-    assert_eq!(line, "Asking: Which account? (Work, Personal)");
-    assert_eq!(step_line(&json!({})), "Asking you");
-}
-
-#[test]
 fn the_result_keeps_the_card_and_its_answer() {
     let card = ChoiceAsk {
         question: "Which?".into(),

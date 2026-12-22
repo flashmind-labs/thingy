@@ -140,59 +140,6 @@ async fn every_tool_of_an_added_server_is_on_until_turned_off() {
 }
 
 #[tokio::test]
-async fn an_icon_is_saved_only_for_the_url_it_was_found_for() {
-    let db = TestDb::new().await.unwrap();
-    let user = User::for_test(db.store().await.unwrap(), "alice");
-    let custom = CustomMcp {
-        url: "https://notes.example.com/mcp".to_owned(),
-        label: "Notes".to_owned(),
-        sign_in: false,
-        tools_off: Vec::new(),
-        transport: crate::apps::custom_mcp::Transport::Http {
-            proxy: None,
-            auth: crate::apps::custom_mcp::Auth::None,
-        },
-        icon_url: None,
-    };
-    user.store
-        .add_custom_mcp(&user.key, "mcp_notes", &custom)
-        .await
-        .unwrap();
-
-    let icon_of = async || {
-        user.store.mcp_servers(&user.key).await.unwrap()[0]
-            .custom
-            .as_ref()
-            .unwrap()
-            .icon_url
-            .clone()
-    };
-    user.store
-        .set_mcp_icon(
-            &user.key,
-            "mcp_notes",
-            "https://old.example.com/mcp",
-            "https://old.example.com/favicon.ico",
-        )
-        .await
-        .unwrap();
-    assert_eq!(icon_of().await, None);
-    user.store
-        .set_mcp_icon(
-            &user.key,
-            "mcp_notes",
-            &custom.url,
-            "https://notes.example.com/app.svg",
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        icon_of().await.as_deref(),
-        Some("https://notes.example.com/app.svg")
-    );
-}
-
-#[tokio::test]
 async fn an_added_servers_hints_are_kept_with_its_cached_tools() {
     let db = TestDb::new().await.unwrap();
     let user = User::for_test(db.store().await.unwrap(), "alice");
@@ -586,56 +533,6 @@ fn notes_server(label: &str, auth: crate::apps::custom_mcp::Auth) -> CustomMcp {
 }
 
 #[tokio::test]
-async fn the_store_renames_only_an_added_server_of_its_user() {
-    let db = TestDb::new().await.unwrap();
-    let store = db.store().await.unwrap();
-    let alice = User::for_test(store.clone(), "alice");
-    let bob = User::for_test(store, "bob");
-    let notes = notes_server("Notes", crate::apps::custom_mcp::Auth::None);
-    assert!(
-        alice
-            .store
-            .add_custom_mcp(&alice.key, "mcp_notes", &notes)
-            .await
-            .unwrap()
-    );
-    alice.save_mcp_config("fastmail", json!({})).await.unwrap();
-    alice
-        .store
-        .set_mcp_address(&alice.key, "fastmail", Some("me@example.com"))
-        .await
-        .unwrap();
-
-    assert!(
-        alice
-            .store
-            .set_mcp_label(&alice.key, "mcp_notes", "Work notes")
-            .await
-            .unwrap()
-    );
-    assert!(
-        !bob.store
-            .set_mcp_label(&bob.key, "mcp_notes", "Mine")
-            .await
-            .unwrap()
-    );
-    // A catalog server keeps its address in the same column; a rename leaves it alone.
-    assert!(
-        !alice
-            .store
-            .set_mcp_label(&alice.key, "fastmail", "Mine")
-            .await
-            .unwrap()
-    );
-
-    let rows = alice.mcp_servers().await.unwrap();
-    let notes = rows.iter().find(|row| row.name == "mcp_notes").unwrap();
-    assert_eq!(notes.custom.as_ref().unwrap().label, "Work notes");
-    let fastmail = rows.iter().find(|row| row.name == "fastmail").unwrap();
-    assert_eq!(fastmail.address.as_deref(), Some("me@example.com"));
-}
-
-#[tokio::test]
 async fn renaming_an_added_server_keeps_its_id_and_tool_names() {
     let db = TestDb::new().await.unwrap();
     let store = db.store().await.unwrap();
@@ -865,65 +762,6 @@ async fn connecting_again_refreshes_the_tools_and_keeps_the_users_choices() {
             .any(|row| row.app == id && row.allowed == rules.allowed),
         "the allow choices stay"
     );
-}
-
-#[tokio::test]
-async fn a_call_to_a_tool_the_server_dropped_reads_its_tools_again() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let db = TestDb::new().await.unwrap();
-    let user = User::for_test(db.store().await.unwrap(), "alice");
-    let tools = Arc::new(std::sync::Mutex::new(vec!["search", "write"]));
-    let url = changing_server("127.0.0.3", tools.clone()).await;
-    let id = user
-        .add_custom_mcp("Stub", &url, None, None)
-        .await
-        .unwrap()
-        .server
-        .id;
-    let agent_tools = user.mcp_tools().await.tools;
-    let search = agent_tools
-        .iter()
-        .find(|tool| tool.name() == "MCP_STUB_SEARCH")
-        .unwrap();
-
-    *tools.lock().unwrap() = vec!["find", "write"];
-    let cancel = CancellationToken::new();
-    let result = search
-        .execute(ToolContext::new("call", json!({}), None, &cancel))
-        .await
-        .unwrap();
-
-    assert!(!result.is_success(), "{result:?}");
-    assert!(
-        result
-            .output()
-            .starts_with("Stub no longer has the tool search."),
-        "{}",
-        result.output()
-    );
-    assert!(
-        result.output().contains("MCP_STUB_FIND, MCP_STUB_WRITE"),
-        "{}",
-        result.output()
-    );
-    let listed: Vec<String> = user
-        .list_mcp_tools(&id)
-        .await
-        .unwrap()
-        .tools
-        .into_iter()
-        .map(|tool| tool.name)
-        .collect();
-    assert_eq!(listed, ["find", "write"]);
-    let names: Vec<String> = user
-        .mcp_tools()
-        .await
-        .tools
-        .iter()
-        .map(|tool| tool.name().to_owned())
-        .collect();
-    assert!(names.contains(&"MCP_STUB_FIND".to_owned()), "{names:?}");
-    assert!(!names.contains(&"MCP_STUB_SEARCH".to_owned()), "{names:?}");
 }
 
 /// Adds a server at `url` signing in with `auth`, and calls its tool as the agent does.

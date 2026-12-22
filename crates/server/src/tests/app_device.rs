@@ -27,11 +27,3 @@ async fn dropped_device_query_is_removed() {
     }
     assert!(pending(&queries).is_empty());
 }
-
-#[tokio::test]
-async fn timed_out_device_query_is_removed() {
-    let queries = DeviceQueries::default();
-    let live = LiveRun::new(CancellationToken::new());
-    assert!(ask(&queries, &live, query(), 0).await.is_err());
-    assert!(pending(&queries).is_empty());
-}

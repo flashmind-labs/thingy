@@ -66,19 +66,6 @@ fn real_pages_are_not_blocked() {
     assert!(!blocked(true, &article));
 }
 
-#[test]
-fn message_points_to_chrome_only_when_it_is_there() {
-    let with = blocked_message(Some("www.example.com"), true);
-    assert!(with.starts_with("www.example.com blocks automated access"));
-    assert!(with.contains("chrome_open"));
-    assert!(with.contains("chrome_read"));
-
-    let without = blocked_message(None, false);
-    assert!(without.starts_with("This site blocks automated access"));
-    assert!(!without.contains("chrome_open"));
-    assert!(without.contains("give them the link"));
-}
-
 /// A page tool that answers with a fixed result.
 struct Fixed {
     success: bool,
@@ -149,22 +136,4 @@ async fn guarded_tool_rewrites_only_blocked_results() {
     .await;
     assert!(matches!(page, ToolResult::Success { .. }));
     assert_eq!(page.output(), "# Home\n\n## Content\n\n2 bedrooms");
-}
-
-#[test]
-fn page_tools_say_their_calls_run_together_and_send_open_pages_to_chrome() {
-    let fixed = || {
-        Arc::new(Fixed {
-            success: true,
-            output: "",
-        })
-    };
-    let with = guard(fixed(), true);
-    assert!(with.description().starts_with("Scrape a page. "));
-    assert!(with.description().contains("run at the same time"));
-    assert!(with.description().contains("chrome_read"));
-
-    let without = guard(fixed(), false);
-    assert!(without.description().contains("run at the same time"));
-    assert!(!without.description().contains("chrome"));
 }

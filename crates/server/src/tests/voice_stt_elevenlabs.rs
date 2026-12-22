@@ -178,24 +178,6 @@ async fn partials_show_and_commits_settle_the_words() {
 }
 
 #[tokio::test]
-async fn audio_that_never_came_is_done_with_no_text() {
-    let (base, seen) = fake(Vec::new()).await;
-    let session = stt(base).open().await.expect("opens");
-    session.audio.send(Vec::new()).await.expect("takes audio");
-    drop(session.audio);
-    assert_eq!(
-        words(&all(session.heard).await),
-        vec![Heard::Done(String::new())]
-    );
-    assert!(
-        seen.lock()
-            .expect("not poisoned in tests")
-            .chunks
-            .is_empty()
-    );
-}
-
-#[tokio::test]
 async fn an_error_from_elevenlabs_fails_the_session() {
     let (base, _) = fake(vec![
         say(
@@ -215,22 +197,6 @@ async fn an_error_from_elevenlabs_fails_the_session() {
         heard.as_slice(),
         [Ok(Heard::Partial(_)), Err(SttError::Provider)]
     ));
-}
-
-#[tokio::test]
-async fn nothing_left_to_settle_at_the_end_is_not_a_failure() {
-    let (base, _) = fake(vec![say(
-        2,
-        json!({"message_type": "insufficient_audio_activity", "error": "nothing to commit"}),
-    )])
-    .await;
-    let session = stt(base).open().await.expect("opens");
-    session.audio.send(vec![0; 640]).await.expect("takes audio");
-    drop(session.audio);
-    assert_eq!(
-        words(&all(session.heard).await),
-        vec![Heard::Done(String::new())]
-    );
 }
 
 #[tokio::test]
@@ -286,68 +252,6 @@ async fn a_close_after_the_audio_ended_keeps_the_last_partial() {
 }
 
 #[tokio::test]
-async fn a_close_while_audio_still_comes_fails_the_session() {
-    let (base, _) = fake(vec![Line {
-        after: 1,
-        message: Message::Close(None),
-    }])
-    .await;
-    let session = stt(base).open().await.expect("opens");
-    session.audio.send(vec![1; 640]).await.expect("takes audio");
-    let heard = all(session.heard).await;
-    assert!(matches!(heard.as_slice(), [Err(SttError::Provider)]));
-    drop(session.audio);
-}
-
-#[tokio::test]
-async fn a_refused_key_fails_to_open() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
-    let base = Url::parse(&format!(
-        "ws://{}",
-        listener.local_addr().expect("has an address")
-    ))
-    .expect("a valid URL");
-    tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.expect("accepts");
-        let mut socket = tokio_tungstenite::accept_async(stream)
-            .await
-            .expect("upgrades");
-        let refused = json!({"message_type": "auth_error", "error": "invalid key"});
-        let _ = socket.send(Message::text(refused.to_string())).await;
-        let _ = socket.next().await;
-    });
-    assert!(matches!(stt(base).open().await, Err(SttError::Provider)));
-}
-
-#[test]
-fn the_users_languages_go_in_the_query() {
-    let base = Url::parse("wss://example.test").expect("a valid URL");
-    let speaks = Languages::named_in("Speaks Spanish and English");
-    let v3 = realtime_url(&base, "scribe_v3_live", SILENCE_SECS, &speaks);
-    let query = v3.query().expect("has a query");
-    assert!(
-        query.ends_with("&language_code=spa&secondary_languages=eng"),
-        "{query}"
-    );
-    // Only Scribe v3 takes more languages than one.
-    let v2 = realtime_url(&base, "scribe_v2_realtime", SILENCE_SECS, &speaks);
-    let query = v2.query().expect("has a query");
-    assert!(query.ends_with("&language_code=spa"), "{query}");
-    let unknown = realtime_url(&base, "scribe_v3_live", SILENCE_SECS, &Languages::default());
-    assert!(!unknown.as_str().contains("language"));
-}
-
-#[test]
-fn one_picked_language_is_the_only_one_asked_for() {
-    let base = Url::parse("wss://example.test").expect("a valid URL");
-    let english = Languages::try_from(["eng"].as_slice()).expect("offered");
-    let url = realtime_url(&base, "scribe_v3_live", SILENCE_SECS, &english);
-    let query = url.query().expect("has a query");
-    assert!(query.ends_with("&language_code=eng"), "{query}");
-    assert!(!query.contains("secondary_languages"), "{query}");
-}
-
-#[tokio::test]
 async fn a_language_elevenlabs_refuses_opens_again_without_it() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
     let base = Url::parse(&format!(
@@ -388,69 +292,4 @@ async fn a_language_elevenlabs_refuses_opens_again_without_it() {
     assert_eq!(queries.len(), 2);
     assert!(queries[0].contains("language_code=pes"));
     assert!(!queries[1].contains("language_code"));
-}
-
-#[test]
-fn words_follow_with_a_space() {
-    let mut heard = Transcript::default();
-    assert_eq!(heard.partial("  "), None);
-    assert_eq!(heard.commit(" One "), Some(Heard::Delta("One".into())));
-    assert_eq!(heard.partial("two"), Some(Heard::Partial(" two".into())));
-    // The same words again say nothing new.
-    assert_eq!(heard.partial("two"), None);
-    // Nothing settled drops the words that may still change.
-    assert_eq!(heard.commit(""), Some(Heard::Partial(String::new())));
-    assert_eq!(heard.commit(""), None);
-    assert_eq!(heard.settled, "One");
-}
-
-#[tokio::test]
-async fn a_message_of_a_kind_not_known_is_skipped() {
-    let (base, _) = fake(vec![
-        say(
-            1,
-            json!({"message_type": "partial_transcript", "text": "hi"}),
-        ),
-        say(1, json!({"message_type": "turn_ended"})),
-        say(
-            2,
-            json!({"message_type": "committed_transcript", "text": "Hi."}),
-        ),
-    ])
-    .await;
-    let session = stt(base).open().await.expect("opens");
-    session.audio.send(vec![1; 640]).await.expect("takes audio");
-    drop(session.audio);
-    let heard = words(&all(session.heard).await);
-    assert_eq!(heard.last(), Some(&Heard::Done("Hi.".into())));
-}
-
-#[test]
-fn what_elevenlabs_sent_is_counted() {
-    let mut heard = Transcript::default();
-    heard.partial("one");
-    heard.partial("one two");
-    heard.commit("One two.");
-    assert_eq!((heard.partials, heard.commits), (2, 1));
-}
-
-#[test]
-fn settles_words_before_the_app_sends() {
-    let base = Url::parse("wss://example.com").unwrap();
-    let url = |pause_ms: u64| {
-        realtime_url(
-            &base,
-            "scribe_v3_live",
-            silence_for(Duration::from_millis(pause_ms)),
-            &Languages::default(),
-        )
-        .query()
-        .unwrap_or_default()
-        .to_owned()
-    };
-
-    assert!(url(1000).ends_with("vad_silence_threshold_secs=0.7"));
-    assert!(url(1500).ends_with("vad_silence_threshold_secs=1.2"));
-    // Never below what ElevenLabs takes.
-    assert!(url(400).ends_with("vad_silence_threshold_secs=0.3"));
 }

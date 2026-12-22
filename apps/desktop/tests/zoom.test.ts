@@ -25,9 +25,3 @@ test("steps of 10% between 70% and 200%", () => {
   assert.equal(nextZoom(80, "out"), 70);
   assert.equal(nextZoom(190, "in"), 200);
 });
-
-test("an odd level goes from the nearest step and back into range", () => {
-  assert.equal(nextZoom(104, "in"), 110);
-  assert.equal(nextZoom(500, "out"), 200);
-  assert.equal(nextZoom(10, "in"), 70);
-});

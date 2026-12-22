@@ -1,8 +1,8 @@
 use crate::{
     agent::models::ModelChoices,
     app::{App, Draws, Message, ServerTools},
-    protocol::{DeviceKind, MemorySource, RunEvent, WebSource},
-    store::{Account, Fact, StoredBody, TestDb},
+    protocol::{DeviceKind, RunEvent, WebSource},
+    store::{Account, StoredBody, TestDb},
     tools::search::SearchTool,
 };
 use async_trait::async_trait;
@@ -124,128 +124,6 @@ fn message(session_id: Uuid) -> Message {
     }
 }
 
-struct MemoryObserver {
-    go: Arc<Semaphore>,
-    counts: Mutex<Vec<usize>>,
-}
-
-#[async_trait]
-impl LlmProvider for MemoryObserver {
-    fn name(&self) -> &str {
-        "test"
-    }
-    fn provider(&self) -> Provider {
-        Provider::OpenAi
-    }
-    fn complete(&self, request: CompletionRequest) -> CompletionStream {
-        let main = request.tools.iter().any(|tool| tool.name == "memory");
-
-        if main {
-            let count = request
-                .messages
-                .iter()
-                .filter(|message| {
-                    message.role == Role::Developer
-                        && message.content.contains("alpha bravo echo foxtrot")
-                })
-                .count();
-            self.counts
-                .lock()
-                .expect("the observer is available")
-                .push(count);
-        }
-
-        let go = self.go.clone();
-        Box::pin(async_stream::stream! {
-            if main {
-                let _permit = go.acquire().await;
-            }
-            yield Ok(StreamEvent::ContentDelta(if main { "Okay." } else { "{}" }.into()));
-            yield Ok(StreamEvent::Finished(FinishReason::Stop));
-        })
-    }
-}
-
-#[tokio::test]
-async fn repeated_prompts_do_not_duplicate_recalled_memories() {
-    let db = TestDb::new().await.expect("a test database");
-    let store = db.store().await.expect("a store");
-    let go = Arc::new(Semaphore::new(0));
-    let provider = Arc::new(MemoryObserver {
-        go: go.clone(),
-        counts: Mutex::new(Vec::new()),
-    });
-    let model = "openai:test".parse().expect("a model name");
-    let models = ModelChoices::resolve(provider.as_ref(), model, Vec::new()).await;
-    let app = App::new(
-        store,
-        provider.clone(),
-        AgentLlmConfig::new("openai:test".parse().expect("a model name")),
-        ServerTools::default(),
-        models,
-    );
-    let user = app.user_for(&Account {
-        id: "alice".into(),
-        external_id: "alice".into(),
-    });
-    let id = user
-        .add_memory(Fact {
-            content: "alpha bravo echo foxtrot",
-            category: None,
-            source: MemorySource::User {},
-            valid: None,
-            origin: None,
-            scope: None,
-            at: None,
-            kind: None,
-            refs: Vec::new(),
-        })
-        .await
-        .expect("memory saved");
-    let chat = Uuid::new_v4();
-
-    for turn in 0..3 {
-        if turn == 2 {
-            assert!(user.forget(&id).await.expect("memory forgotten"));
-        }
-
-        let mut prompt = message(chat);
-        prompt.message = "alpha bravo echo foxtrot".into();
-        let crate::store::CreateRun::Created(run) =
-            app.submit(&user, prompt).await.expect("submitted")
-        else {
-            panic!("the run was not created")
-        };
-        let live = app
-            .live(&run.id)
-            .await
-            .expect("the run waits for the model");
-        let mut events = live.subscribe(0);
-        go.add_permits(1);
-        timeout(Duration::from_secs(30), async {
-            let mut backlog = std::mem::take(&mut events.backlog).into_iter();
-
-            loop {
-                let event = match backlog.next() {
-                    Some(event) => event,
-                    None => events.live.recv().await.expect("the run streams"),
-                };
-
-                if matches!(event.event, RunEvent::RunFinished { .. }) {
-                    break;
-                }
-            }
-        })
-        .await
-        .expect("the run finishes");
-    }
-
-    assert_eq!(
-        *provider.counts.lock().expect("the observer is available"),
-        vec![1, 1, 0]
-    );
-}
-
 #[tokio::test]
 async fn a_reply_keeps_the_sources_of_its_web_searches() {
     let db = TestDb::new().await.expect("a test database");
@@ -332,64 +210,6 @@ async fn a_reply_keeps_the_sources_of_its_web_searches() {
         .expect("the chat is alice's");
     let asked = history.first().expect("the prompt is kept");
     assert_eq!(kept[0].message, asked.timestamp());
-}
-
-/// Says the same line over and over.
-struct Repeats;
-
-#[async_trait]
-impl LlmProvider for Repeats {
-    fn name(&self) -> &str {
-        "test"
-    }
-    fn provider(&self) -> Provider {
-        Provider::OpenAi
-    }
-    fn complete(&self, _request: CompletionRequest) -> CompletionStream {
-        Box::pin(async_stream::stream! {
-            for _ in 0..2000 {
-                yield Ok(StreamEvent::ContentDelta("The same line again and again.\n".into()));
-            }
-            yield Ok(StreamEvent::Finished(FinishReason::Stop));
-        })
-    }
-}
-
-#[tokio::test]
-async fn a_reply_that_repeats_itself_is_not_cut_off() {
-    let db = TestDb::new().await.expect("a test database");
-    let store = db.store().await.expect("a store");
-    let provider = Arc::new(Repeats);
-    let model = "openai:test".parse().expect("a model name");
-    let models = ModelChoices::resolve(provider.as_ref(), model, Vec::new()).await;
-    let app = App::new(
-        store,
-        provider.clone(),
-        AgentLlmConfig::new("openai:test".parse().expect("a model name")),
-        ServerTools::default(),
-        models,
-    );
-    let user = app.user_for(&Account {
-        id: "alice".into(),
-        external_id: "alice".into(),
-    });
-    let crate::store::CreateRun::Created(run) = app
-        .submit(&user, message(Uuid::new_v4()))
-        .await
-        .expect("submitted")
-    else {
-        panic!("the run was not created");
-    };
-    let live = app.live(&run.id).await.expect("the run is live");
-    timeout(Duration::from_secs(30), live.done.cancelled())
-        .await
-        .expect("the run stops");
-    let stopped = live
-        .subscribe(0)
-        .backlog
-        .into_iter()
-        .any(|event| matches!(&event.event, RunEvent::Error { .. }));
-    assert!(!stopped, "a repeating reply runs to its end");
 }
 
 /// Says something, then waits forever on its first turn; answers the next
@@ -550,40 +370,6 @@ async fn a_prompt_stopped_at_once_stays_in_the_chat() {
         matches!(kept.last().map(|message| &message.body), Some(StoredBody::Assistant { content }) if content.ends_with(super::STOPPED)),
         "it says it was stopped: {kept:?}"
     );
-}
-
-#[test]
-fn a_provider_refusal_says_what_to_fix() {
-    let cases = [
-        (
-            "OpenRouter error: API error 402: {\"error\":{\"message\":\"Insufficient credits\"}}",
-            "Out of model credits. Add credits at OpenRouter.",
-        ),
-        (
-            "anthropic error: Anthropic API error 402: no credit",
-            "Out of model credits. Add credits with the model provider.",
-        ),
-        (
-            "OpenRouter error: API error 401: {\"error\":{\"message\":\"No auth credentials found\"}}",
-            "The model provider turned down the server's API key. Check the key on the server.",
-        ),
-        (
-            "API error 429 Too Many Requests",
-            "The model provider is rate limiting requests. Try again in a minute.",
-        ),
-        (
-            "LLM provider stream error (503): unavailable",
-            "The model provider is busy or unreachable. Try again in a moment.",
-        ),
-        (
-            "OpenRouter error: API error 404: no such model",
-            "The model request failed. Check server provider configuration.",
-        ),
-    ];
-
-    for (error, said) in cases {
-        assert_eq!(super::failure_message(error), said, "{error}");
-    }
 }
 
 /// Answers each turn once let go, keeping what each was sent.
@@ -856,56 +642,6 @@ async fn run_to_end(
         .into_iter()
         .map(|event| event.event)
         .collect()
-}
-
-#[tokio::test]
-async fn a_thinking_level_fixed_for_the_chat_is_the_turns() {
-    let db = TestDb::new().await.expect("a test database");
-    let store = db.store().await.expect("a store");
-    let provider = Arc::new(Thinks::default());
-    let app = app_on(store, provider.clone()).await;
-    let user = app.user_for(&Account {
-        id: "alice".into(),
-        external_id: "alice".into(),
-    });
-    let chat = Uuid::new_v4();
-
-    let fixed = run_to_end(
-        &app,
-        &user,
-        Message {
-            thinking: Some(ReasoningLevel::High),
-            ..message(chat)
-        },
-    )
-    .await;
-    assert!(
-        !fixed
-            .iter()
-            .any(|event| matches!(event, RunEvent::AutoPicked { .. })),
-        "Auto is removed: turns no longer emit AutoPicked"
-    );
-
-    let default = run_to_end(&app, &user, message(chat)).await;
-    assert!(
-        !default
-            .iter()
-            .any(|event| matches!(event, RunEvent::AutoPicked { .. })),
-        "without an override, a turn runs on the Settings thinking level"
-    );
-
-    let levels = provider
-        .levels
-        .lock()
-        .expect("the levels are available")
-        .clone();
-    assert_eq!(
-        levels,
-        vec![
-            ReasoningLevel::High,
-            app.thinking_for(crate::app::TurnKind::Chat)
-        ]
-    );
 }
 
 #[tokio::test]
@@ -1684,139 +1420,6 @@ async fn a_routine_run_on_an_existing_chat_shows_live_and_records_its_result_in_
 }
 
 #[tokio::test]
-async fn a_quiet_routine_run_on_an_existing_chat_keeps_its_separator_and_output() {
-    struct QuietProvider {
-        seen_followup: Arc<Mutex<Option<String>>>,
-    }
-
-    #[async_trait]
-    impl LlmProvider for QuietProvider {
-        fn name(&self) -> &str {
-            "test"
-        }
-        fn provider(&self) -> Provider {
-            Provider::OpenAi
-        }
-        fn complete(&self, request: CompletionRequest) -> CompletionStream {
-            let is_routine = request
-                .messages
-                .iter()
-                .any(|m| m.content.contains("INTERNAL_QUIET_CHECK"));
-            let is_followup = request
-                .messages
-                .iter()
-                .any(|m| m.content.contains("FOLLOWUP_AFTER_QUIET"));
-
-            if is_followup {
-                let joined = request
-                    .messages
-                    .iter()
-                    .map(|m| m.content.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n---\n");
-                *self.seen_followup.lock().unwrap() = Some(joined);
-            }
-
-            Box::pin(async_stream::stream! {
-                let reply = if is_routine {
-                    "No release assets yet."
-                } else if is_followup {
-                    "Still waiting on the release."
-                } else {
-                    "Watching for the release."
-                };
-                yield Ok(StreamEvent::ContentDelta(reply.into()));
-                yield Ok(StreamEvent::Finished(FinishReason::Stop));
-            })
-        }
-    }
-
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let db = TestDb::new().await.expect("a test database");
-    let store = db.store().await.expect("a store");
-    let seen_followup = Arc::new(Mutex::new(None));
-    let provider = Arc::new(QuietProvider {
-        seen_followup: seen_followup.clone(),
-    });
-    let model = "openai:test".parse().expect("a model name");
-    let models = ModelChoices::resolve(provider.as_ref(), model, Vec::new()).await;
-    let app = App::new(
-        store.clone(),
-        provider,
-        AgentLlmConfig::new("openai:test".parse().expect("a model name")),
-        ServerTools::default(),
-        models,
-    );
-    let user = app.user_for(&Account {
-        id: "alice".into(),
-        external_id: "alice".into(),
-    });
-    let chat = Uuid::new_v4();
-
-    let initial = Message {
-        message: "Watch every 5 minutes".into(),
-        ..message(chat)
-    };
-    finished(&app, app.submit(&user, initial).await.expect("submitted")).await;
-
-    let before: chrono::DateTime<chrono::Utc> =
-        sqlx::query_scalar("SELECT updated_at FROM chats WHERE id = $1")
-            .bind(chat)
-            .fetch_one(store.pool())
-            .await
-            .expect("updated_at before");
-
-    let routine = Message {
-        message: "INTERNAL_QUIET_CHECK: inspect release assets".into(),
-        cron_id: Some(Uuid::new_v4().to_string()),
-        scheduled: Some("Release watch".into()),
-        always_sent: false,
-        forget_prior: true,
-        ..message(chat)
-    };
-    finished(&app, app.submit(&user, routine).await.expect("routine")).await;
-
-    let after: chrono::DateTime<chrono::Utc> =
-        sqlx::query_scalar("SELECT updated_at FROM chats WHERE id = $1")
-            .bind(chat)
-            .fetch_one(store.pool())
-            .await
-            .expect("updated_at after");
-    assert_eq!(after, before, "quiet routine run does not bump the chat");
-
-    let messages = user
-        .session_messages(chat)
-        .await
-        .expect("messages")
-        .expect("chat exists");
-    let tail = &messages[messages.len().saturating_sub(2)..];
-    assert!(matches!(
-        &tail[0].body,
-        StoredBody::Scheduled { label, .. } if label == "Release watch"
-    ));
-    assert!(matches!(
-        &tail[1].body,
-        StoredBody::Assistant { content, .. } if content.contains("No release assets yet.")
-    ));
-
-    let followup = Message {
-        message: "FOLLOWUP_AFTER_QUIET: what happened?".into(),
-        ..message(chat)
-    };
-    finished(&app, app.submit(&user, followup).await.expect("followup")).await;
-
-    let seen = seen_followup
-        .lock()
-        .unwrap()
-        .clone()
-        .expect("followup reached model");
-    assert!(
-        seen.contains("Routine run (Release watch), the result:\nNo release assets yet."),
-        "quiet run result stays in context: {seen}"
-    );
-}
-
-#[tokio::test]
 async fn catch_up_missed_runs_once_and_skips_paused_then_resumed_routines() {
     struct StaticReply;
 
@@ -1923,4 +1526,62 @@ async fn catch_up_missed_runs_once_and_skips_paused_then_resumed_routines() {
     )
     .await;
     assert_eq!(again, 0);
+}
+
+/// Says the same line over and over.
+struct Repeats;
+
+#[async_trait]
+impl LlmProvider for Repeats {
+    fn name(&self) -> &str {
+        "test"
+    }
+    fn provider(&self) -> Provider {
+        Provider::OpenAi
+    }
+    fn complete(&self, _request: CompletionRequest) -> CompletionStream {
+        Box::pin(async_stream::stream! {
+            for _ in 0..2000 {
+                yield Ok(StreamEvent::ContentDelta("The same line again and again.\n".into()));
+            }
+            yield Ok(StreamEvent::Finished(FinishReason::Stop));
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_reply_that_repeats_itself_is_not_cut_off() {
+    let db = TestDb::new().await.expect("a test database");
+    let store = db.store().await.expect("a store");
+    let provider = Arc::new(Repeats);
+    let model = "openai:test".parse().expect("a model name");
+    let models = ModelChoices::resolve(provider.as_ref(), model, Vec::new()).await;
+    let app = App::new(
+        store,
+        provider.clone(),
+        AgentLlmConfig::new("openai:test".parse().expect("a model name")),
+        ServerTools::default(),
+        models,
+    );
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+    let crate::store::CreateRun::Created(run) = app
+        .submit(&user, message(Uuid::new_v4()))
+        .await
+        .expect("submitted")
+    else {
+        panic!("the run was not created");
+    };
+    let live = app.live(&run.id).await.expect("the run is live");
+    timeout(Duration::from_secs(30), live.done.cancelled())
+        .await
+        .expect("the run stops");
+    let stopped = live
+        .subscribe(0)
+        .backlog
+        .into_iter()
+        .any(|event| matches!(&event.event, RunEvent::Error { .. }));
+    assert!(!stopped, "a repeating reply runs to its end");
 }

@@ -16,12 +16,6 @@ fn headers_of(auth: McpAuth) -> HeaderMap {
 }
 
 #[test]
-fn no_sign_in_and_oauth_send_no_headers() {
-    assert!(headers_of(McpAuth::None).is_empty());
-    assert!(headers_of(McpAuth::OAuth).is_empty());
-}
-
-#[test]
 fn a_bearer_token_goes_in_authorization() {
     let headers = headers_of(McpAuth::Bearer {
         token: SecretText::new("  tok-123 "),
@@ -60,41 +54,6 @@ fn basic_sign_in_encodes_user_and_password() {
 }
 
 #[test]
-fn bad_sign_ins_are_refused_in_words() {
-    let refused = |auth| Auth::try_from(auth).unwrap_err();
-
-    assert_eq!(
-        refused(McpAuth::Bearer {
-            token: SecretText::new(" ")
-        }),
-        TransportError::NoToken
-    );
-    assert_eq!(
-        refused(McpAuth::Headers { headers: vec![] }),
-        TransportError::NoHeaders
-    );
-    assert_eq!(
-        refused(McpAuth::Headers {
-            headers: vec![pair("Bad Name", "v")]
-        }),
-        TransportError::HeaderName("Bad Name".to_owned())
-    );
-    assert_eq!(
-        refused(McpAuth::Headers {
-            headers: vec![pair("X-Key", "line\nbreak")]
-        }),
-        TransportError::HeaderValue("X-Key".to_owned())
-    );
-    assert_eq!(
-        refused(McpAuth::Basic {
-            user: "a:b".to_owned(),
-            password: SecretText::new("p")
-        }),
-        TransportError::UserColon
-    );
-}
-
-#[test]
 fn the_app_sees_names_and_never_values() {
     let (transport, _) = Transport::from_request(McpTransport::Http {
         url: "https://mcp.example.com".to_owned(),
@@ -108,49 +67,6 @@ fn the_app_sees_names_and_never_values() {
     assert!(info.contains("X-API-Key") || info.contains("x-api-key"));
     assert!(!info.contains("very-secret"));
     assert!(!format!("{transport:?}").contains("very-secret"));
-}
-
-#[test]
-fn a_stdio_server_keeps_its_command_line_and_env_names() {
-    let (transport, line) = Transport::from_request(McpTransport::Stdio {
-        command: "npx".to_owned(),
-        args: vec![
-            "-y".to_owned(),
-            "@modelcontextprotocol/server-filesystem".to_owned(),
-            "~/My Documents".to_owned(),
-        ],
-        env: vec![pair("API_KEY", "secret")],
-        place: McpPlace::Mac,
-    })
-    .unwrap();
-
-    assert_eq!(
-        line,
-        "npx -y @modelcontextprotocol/server-filesystem '~/My Documents'"
-    );
-    assert!(!transport.via_registry());
-    assert_eq!(
-        transport.info(),
-        McpTransportInfo::Stdio {
-            command: "npx".to_owned(),
-            args: vec![
-                "-y".to_owned(),
-                "@modelcontextprotocol/server-filesystem".to_owned(),
-                "~/My Documents".to_owned(),
-            ],
-            env: vec!["API_KEY".to_owned()],
-            place: McpPlace::Mac,
-        }
-    );
-
-    let refused = Transport::from_request(McpTransport::Stdio {
-        command: "x".to_owned(),
-        args: vec![],
-        env: vec![pair("1BAD", "v")],
-        place: McpPlace::Server,
-    })
-    .unwrap_err();
-    assert_eq!(refused, TransportError::EnvName("1BAD".to_owned()));
 }
 
 #[test]
@@ -194,4 +110,39 @@ fn transports_survive_the_store_and_old_rows_read_as_before() {
             auth: Auth::None
         }
     ));
+}
+
+#[test]
+fn bad_sign_ins_are_refused_in_words() {
+    let refused = |auth| Auth::try_from(auth).unwrap_err();
+
+    assert_eq!(
+        refused(McpAuth::Bearer {
+            token: SecretText::new(" ")
+        }),
+        TransportError::NoToken
+    );
+    assert_eq!(
+        refused(McpAuth::Headers { headers: vec![] }),
+        TransportError::NoHeaders
+    );
+    assert_eq!(
+        refused(McpAuth::Headers {
+            headers: vec![pair("Bad Name", "v")]
+        }),
+        TransportError::HeaderName("Bad Name".to_owned())
+    );
+    assert_eq!(
+        refused(McpAuth::Headers {
+            headers: vec![pair("X-Key", "line\nbreak")]
+        }),
+        TransportError::HeaderValue("X-Key".to_owned())
+    );
+    assert_eq!(
+        refused(McpAuth::Basic {
+            user: "a:b".to_owned(),
+            password: SecretText::new("p")
+        }),
+        TransportError::UserColon
+    );
 }

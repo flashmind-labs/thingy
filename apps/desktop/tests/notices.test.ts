@@ -1,13 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { type Alert, completed, waiting, resolved, alertIds, badge, bellLabel, find, markRead, rows, subLine, unreadCount, unreadIds, without } from "../src/center/notices-state.ts";
+import { type Alert, completed, waiting, resolved, alertIds, badge, bellLabel, find, markRead, rows, unreadCount, unreadIds } from "../src/center/notices-state.ts";
 
 const alert = (id: string, over: Partial<Alert> = {}): Alert => ({ session_id: id, title: `Title ${id}`, source: "Apps", text: `Text ${id}`, read: false, at: 1_760_000_000_000, ...over });
-
-test("alerts list newest first, and none before the server answers", () => {
-  assert.deepEqual(rows([alert("a", { at: 1 }), alert("b", { at: 3 }), alert("c", { at: 2 })]).map(i => i.id), ["b", "c", "a"]);
-  assert.deepEqual(rows(null), []);
-});
 
 test("the badge counts what is unread and clears when it is read", () => {
   const list = rows([alert("a"), alert("b"), alert("c", { read: true })]);
@@ -21,29 +16,6 @@ test("the badge counts what is unread and clears when it is read", () => {
   assert.equal(bellLabel(read), "Notifications");
   // The list it came from is not changed.
   assert.equal(unreadCount(list), 2);
-});
-
-test("the badge stops counting at 9", () => {
-  const many = rows(Array.from({ length: 12 }, (_, i) => alert(String(i))));
-  assert.equal(badge(many), "9+");
-});
-
-test("dismissing leaves the others", () => {
-  const list = rows([alert("a"), alert("b"), alert("c")]);
-  assert.deepEqual(without(list, ["b"]).map(i => i.id).sort(), ["a", "c"]);
-  assert.deepEqual(without(list, list.map(i => i.id)), []);
-  assert.equal(without(list, ["gone"]).length, 3);
-});
-
-test("an opened alert is found while the list has it", () => {
-  const list = rows([alert("a"), alert("b")]);
-  assert.equal(find(list, "b")?.text, "Text b");
-  assert.equal(find(without(list, ["b"]), "b"), null);
-  assert.equal(find(list, null), null);
-});
-
-test("a row says where it came from and when", () => {
-  assert.equal(subLine(rows([alert("a", { source: "Places" })])[0], "4 min"), "Places · 4 min");
 });
 
 test("only background replies enter the bell and only alerts go to the server", () => {

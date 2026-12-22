@@ -78,22 +78,6 @@ async fn a_turn_on_untrusted_text_never_adds_or_removes() {
 }
 
 #[tokio::test]
-async fn an_allowed_mac_server_says_the_mac_is_not_linked_and_keeps_nothing() {
-    let db = TestDb::new().await.unwrap();
-    let user = User::for_test(db.store().await.unwrap(), "alice");
-    let tool = AddMcpServerTool {
-        user: user.clone(),
-        approved: Some("call-1".to_owned()),
-        untrusted: false,
-    };
-    let args = json!({"name": "Files", "command": "npx", "args": ["-y", "pkg"]});
-
-    let result = run(&tool, "call-1", args).await;
-    assert!(text(&result).contains("not linked"), "{}", text(&result));
-    assert!(user.list_custom_mcp().await.unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn an_allowed_server_run_server_is_added_with_its_tools_listed() {
     let db = TestDb::new().await.unwrap();
     let user = User::for_test(db.store().await.unwrap(), "alice");

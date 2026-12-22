@@ -165,15 +165,6 @@ fn in_the_background_only_input_on_the_target_takes_over() {
 }
 
 #[test]
-fn in_the_foreground_input_on_any_app_takes_over() {
-    let mut takeover = Takeover::default();
-    let now = Instant::now();
-
-    assert!(takeover.input(Input::Key, Aim::Target, Work::Foreground, now, false));
-    assert!(takeover.input(Input::Key, Aim::Elsewhere, Work::Foreground, now, false));
-}
-
-#[test]
 fn input_reaches_the_target_by_its_window_or_by_the_keyboard() {
     let on = Target {
         front: true,

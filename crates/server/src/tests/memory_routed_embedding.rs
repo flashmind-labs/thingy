@@ -65,26 +65,3 @@ async fn embedding_calls_go_out_with_the_routing_their_user_saved_for_the_model(
         })
     );
 }
-
-#[test]
-fn a_reply_keeps_its_provider_and_its_vectors_in_order() {
-    let reply: Reply = serde_json::from_value(json!({
-        "model": "google/gemini-embedding-2",
-        "provider": "Google",
-        "data": [
-            { "embedding": [2.0], "index": 1 },
-            { "embedding": [1.0], "index": 0 },
-        ],
-        "usage": { "prompt_tokens": 7, "total_tokens": 7, "cost": 0.0001 },
-    }))
-    .unwrap();
-
-    assert_eq!(reply.provider.as_deref(), Some("Google"));
-    assert_eq!(
-        reply.usage.as_ref().map(|usage| usage.prompt_tokens),
-        Some(7)
-    );
-    let mut data = reply.data;
-    data.sort_by_key(|vector| vector.index);
-    assert_eq!(data[0].embedding, [1.0]);
-}

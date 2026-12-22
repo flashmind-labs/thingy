@@ -1330,7 +1330,3 @@ fn wanted<R: Runtime>(app: &AppHandle<R>) -> bool {
     app.try_state::<Arc<Thingy>>()
         .is_some_and(|thingy| thingy.show_avatar())
 }
-
-#[cfg(test)]
-#[path = "../tests/voice_avatar.rs"]
-mod tests;

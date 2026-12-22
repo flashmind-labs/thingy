@@ -223,7 +223,3 @@ impl Store {
         Ok(deleted > 0)
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/store_cron_jobs.rs"]
-mod tests;

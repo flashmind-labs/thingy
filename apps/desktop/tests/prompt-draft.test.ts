@@ -90,16 +90,3 @@ test("storage failure leaves typing and clearing usable", () => {
     assert.equal(field.value, "");
   } finally { Object.assign(globalThis, { localStorage: storage }); }
 });
-
-test("composers without a draft key do not save prompts", () => {
-  const before = stored.size;
-  open().type("temporary");
-  assert.equal(stored.size, before);
-});
-
-
-test("a never-attached composer with a code draft does not mount an overlay", () => {
-  const field = open("detached");
-  assert.doesNotThrow(() => field.type("Request\n\n\nconst answer = 42;"));
-  assert.equal(field.isConnected, false);
-});

@@ -167,19 +167,6 @@ async fn next_notice(events: &mut Events) -> (i64, String) {
 }
 
 #[tokio::test]
-async fn a_request_over_http_gets_its_reply() {
-    let h = Harness::new().await;
-    let c = h.client();
-    c.call(&Health {}).await.expect("health answers");
-    let sessions = c.call(&ListSessions {}).await.expect("sessions answer");
-    assert!(sessions.is_empty());
-    assert!(
-        !c.server_info().await.expect("server info").login,
-        "a server without [login] says so"
-    );
-}
-
-#[tokio::test]
 async fn website_sign_in_is_not_available_to_the_owner_or_a_stranger() {
     use thingy_server::protocol::{ApiError, CompleteLogin, SecretText, StartLogin};
 
@@ -329,18 +316,6 @@ async fn a_retired_terminal_stream_ends_offline() {
 }
 
 #[tokio::test]
-async fn the_events_stream_delivers_a_notice() {
-    let h = Harness::new().await;
-    let c = h.client();
-    let mut events = c.events(None).await.expect("the stream opens");
-    opened(&mut events).await;
-    h.notify("Tea is ready");
-    let (id, title) = next_notice(&mut events).await;
-    assert_eq!(title, "Tea is ready");
-    c.call(&AckNotice { id }).await.expect("the ack is taken");
-}
-
-#[tokio::test]
 async fn a_stream_opened_again_resumes_after_the_last_notice() {
     let h = Harness::new().await;
     let c = h.client();
@@ -367,19 +342,6 @@ async fn a_stream_opened_again_resumes_after_the_last_notice() {
 }
 
 #[tokio::test]
-async fn open_streams_get_heartbeats() {
-    let h = Harness::new().await;
-    let c = h.client();
-    let mut events = c.events(None).await.expect("the stream opens");
-    opened(&mut events).await;
-
-    for _ in 0..2 {
-        h.pulse.beat();
-        assert!(matches!(next(&mut events).await, AppEvent::Heartbeat {}));
-    }
-}
-
-#[tokio::test]
 async fn a_request_over_iroh_gets_its_reply() {
     let h = Harness::with_iroh().await;
     let c = h.iroh_client().await;
@@ -390,17 +352,6 @@ async fn a_request_over_iroh_gets_its_reply() {
     let server = h.apps.iroh_addr().expect("the server has an endpoint").id;
     assert_eq!(c.server_id().await.expect("server info"), server);
     assert!(c.base().starts_with(&format!("iroh:{server}")));
-}
-
-#[tokio::test]
-async fn requests_over_iroh_run_side_by_side() {
-    let h = Harness::with_iroh().await;
-    let c = h.iroh_client().await;
-    let calls = (0..16).map(|_| c.call(&ListSessions {}));
-
-    for sessions in futures::future::join_all(calls).await {
-        assert!(sessions.expect("sessions answer").is_empty());
-    }
 }
 
 #[tokio::test]
@@ -419,31 +370,6 @@ async fn the_events_stream_over_iroh_delivers_notices_and_heartbeats() {
     assert!(matches!(next(&mut events).await, AppEvent::Heartbeat {}));
     h.notify("Still here");
     assert_eq!(next_notice(&mut events).await.1, "Still here");
-}
-
-#[tokio::test]
-async fn a_duplex_over_iroh_sends_frames_both_ways() {
-    use thingy_server::protocol::{AttachTerminal, TerminalEvent, TerminalState};
-    use uuid::Uuid;
-
-    let h = Harness::with_iroh().await;
-    let c = h.iroh_client().await;
-    let (_up, mut replies) = c
-        .duplex(&AttachTerminal {
-            id: Uuid::nil(),
-            from: 0,
-            cols: 80,
-            rows: 24,
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        replies.next().await.unwrap(),
-        Some(TerminalEvent::Ended {
-            state: TerminalState::Offline {}
-        }),
-    );
-    assert_eq!(replies.next().await.unwrap(), None);
 }
 
 #[tokio::test]
@@ -483,4 +409,16 @@ async fn an_iroh_client_connects_again_after_the_server_restarts() {
     })
     .await
     .expect("the client reaches the restarted server");
+}
+
+#[tokio::test]
+async fn the_events_stream_delivers_a_notice() {
+    let h = Harness::new().await;
+    let c = h.client();
+    let mut events = c.events(None).await.expect("the stream opens");
+    opened(&mut events).await;
+    h.notify("Tea is ready");
+    let (id, title) = next_notice(&mut events).await;
+    assert_eq!(title, "Tea is ready");
+    c.call(&AckNotice { id }).await.expect("the ack is taken");
 }

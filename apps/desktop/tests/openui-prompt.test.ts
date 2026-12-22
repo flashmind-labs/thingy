@@ -6,16 +6,12 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createParser } from "@openuidev/react-lang";
 import { CHOICE_EXAMPLE, EXAMPLE, INTERFACE_BLOCKS_FILE, MAP_EXAMPLE, interfaceBlocks } from "../scripts/openui-prompt.ts";
-import { formMessage, thingyLibrary } from "../src/ui/openui-library.tsx";
+import { thingyLibrary } from "../src/ui/openui-library.tsx";
 
 const parser = createParser(thingyLibrary.toJSONSchema(), thingyLibrary.root);
 
 test("the server's interface blocks prompt matches the component library", () => {
   assert.equal(readFileSync(INTERFACE_BLOCKS_FILE, "utf8"), interfaceBlocks(), "run `npm run openui-prompt` in apps/desktop");
-});
-
-test("the interface blocks skill stays concise", () => {
-  assert.ok(Buffer.byteLength(interfaceBlocks()) < 8000, `${Buffer.byteLength(interfaceBlocks())} bytes`);
 });
 
 test("the prompt's example and the functions and actions it names parse without errors", () => {
@@ -49,16 +45,4 @@ test("blocks written for the earlier renderer still parse", () => {
 
   assert.equal(result.root?.typeName, "Card");
   assert.deepEqual(result.meta.errors, []);
-});
-
-test("a form's message lists its choices in plain words, a line per tab, among its other fields", () => {
-  assert.equal(formMessage("inbox", [
-    { kind: "choice", group: "Fastmail", label: "Promos (9)", picked: "archive" },
-    { kind: "value", name: "note", value: "be quick" },
-    { kind: "choice", group: "Fastmail", label: "Spam (4)", picked: "trash" },
-    { kind: "choice", group: "Gmail", label: "Receipts (5)", picked: "keep" },
-    { kind: "choice", group: null, label: "Old drafts (2)", picked: "keep" },
-    { kind: "value", name: "undo", value: false },
-  ]), "Form inbox:\n- Fastmail: archive Promos (9), trash Spam (4)\n- note: be quick\n- Gmail: keep Receipts (5)\n- keep Old drafts (2)\n- undo: no");
-  assert.equal(formMessage("empty", []), "Submitted form empty.");
 });

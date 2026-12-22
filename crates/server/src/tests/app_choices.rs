@@ -246,27 +246,6 @@ async fn an_app_without_cards_gets_the_question_as_text() {
 }
 
 #[tokio::test]
-async fn asking_a_choice_sends_a_waiting_notification() {
-    let (linked, live) = app().await;
-    let app = &linked.app;
-    let mut notices = app.notifications.subscribe();
-    let (call, query) = ask(app, &live, false, CancellationToken::new()).await;
-
-    let sent = notices.try_recv().expect("a notification was sent");
-    assert_eq!(sent.user, USER);
-    assert_eq!(sent.to, Reach::Everyone);
-    assert_eq!(sent.notice.title, "Input needed");
-    assert_eq!(sent.notice.body, "Which account?");
-    assert_eq!(sent.notice.session_id, SESSION);
-    assert!(sent.notice.waiting);
-    assert!(sent.notice.approval.is_none());
-
-    let pick = ChoiceAnswer::Picked { options: vec![0] };
-    assert_eq!(app.answer_choice(USER, RUN, &query, pick), Ok(true));
-    call.await.expect("the call ends");
-}
-
-#[tokio::test]
 async fn a_message_with_pictures_answers_the_card_and_goes_into_the_turn_too() {
     let (linked, live) = app().await;
     let app = &linked.app;

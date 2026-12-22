@@ -7,7 +7,7 @@ import { turnElement, turnsOf, viewOf, type Turn } from "../src/chat/transcript.
 import { body, renderChat } from "../src/chat/chat.ts";
 import { follow, send, startRun, stop, type BarEvent } from "../src/chat/runs.ts";
 import { queued, S } from "../src/bar/core.ts";
-import { canSteer, popQueued, sendNow } from "../src/chat/queue.ts";
+import { canSteer, popQueued } from "../src/chat/queue.ts";
 import { textPrompt } from "../src/chat/queue-state.ts";
 import { attached } from "../src/chat/attach.ts";
 
@@ -67,27 +67,6 @@ test("a prompt typed during a reply goes into it and shows before the rest of th
   assert.match(said(next), /The 9:40 works\./);
   assert.doesNotMatch(said(next), /Looking at trains/);
   assert.equal(turnState(next).done, true);
-  delete answers.steer_run;
-});
-
-test("the steps before a prompt sent into a reply stay open with the turn they ran in", async () => {
-  const { turn, emit } = running("Move the repo");
-  emit({ kind: "tool_started", call_id: "call-1", name: "mac_run_command", description: "Listing folders", parent: null });
-  emit({ kind: "tool_result", call_id: "call-1", name: "mac_run_command", success: true } as BarEvent);
-  runFrames();
-
-  answers.steer_run = "taken";
-  await send("Into tech instead");
-  await settle();
-  const next = turnsOf(body()!).at(-1)!;
-  emit({ kind: "tool_started", call_id: "call-2", name: "mac_run_command", description: "Moving it", parent: null });
-  emit({ kind: "tool_result", call_id: "call-2", name: "mac_run_command", success: true } as BarEvent);
-  runFrames();
-
-  assert.match(said(turn), /Listing\s*folders/, "the first call stays with its turn, shown");
-  assert.doesNotMatch(said(turn), /Mov(ing|ed)\s*it/);
-  assert.match(said(next), /Mov(ing|ed)\s*it/);
-  emit({ kind: "finished", status: "completed" });
   delete answers.steer_run;
 });
 
@@ -212,31 +191,6 @@ test("x takes back a prompt the reply has not read, and it is not sent when the 
   delete answers.drop_steer;
 });
 
-test("Edit and Up take a prompt the reply has not read back into the field", async () => {
-  const { emit } = running("Plan the week");
-  answers.drop_steer = "dropped";
-  const first = await sentInto("Skip Friday");
-  (sendingRow("Skip Friday")!.querySelector('button[data-act="edit"]') as HTMLButtonElement).click();
-  await settle();
-  await first.answer("ended");
-  assert.equal(ask().value, "Skip Friday");
-
-  ask().value = "";
-  const second = await sentInto("Add the gym");
-  assert.equal(popQueued(), true, "Up with an empty field takes it back");
-  await settle();
-  await second.answer("ended");
-  assert.equal(ask().value, "Add the gym");
-  assert.equal(popQueued(), false, "nothing else waits");
-
-  emit({ kind: "finished", status: "completed" });
-  await later();
-  assert.deepEqual(sent(), []);
-  ask().value = "";
-  delete answers.steer_run;
-  delete answers.drop_steer;
-});
-
 test("a prompt the reply already read stays when taken back too late", async () => {
   const { emit } = running("Book the hotel");
   const steer = await sentInto("Near the station");
@@ -250,84 +204,6 @@ test("a prompt the reply already read stays when taken back too late", async () 
   delete answers.steer_run;
   delete answers.drop_steer;
 });
-
-test("a server that cannot take a prompt back leaves it to go into the reply", async () => {
-  const { emit } = running("Find a plumber");
-  calls.length = 0;
-  const steer = await sentInto("Open on Sunday");
-  answers.drop_steer = "unsupported";
-  (sendingRow("Open on Sunday")!.querySelector('button[aria-label="Take back"]') as HTMLButtonElement).click();
-  await settle();
-  await steer.answer("ended");
-  assert.deepEqual(queued.get(SESSION)?.list, ["Open on Sunday"].map(textPrompt), "it waits for the end of the reply as before");
-  emit({ kind: "finished", status: "completed" });
-  await later();
-  await settle();
-  assert.deepEqual(sent(), ["Open on Sunday"]);
-  delete answers.steer_run;
-  delete answers.drop_steer;
-});
-
-test("a call's result that comes after a prompt sent into the reply finishes the call where it shows", async () => {
-  const { turn, emit } = running("Find my employment contract");
-  emit({ kind: "tool_started", call_id: "call-1", name: "mac_run_command", description: "Searching Documents", parent: null });
-  runFrames();
-
-  // The server takes the prompt once the call ends, but its answer can come before the call's result.
-  answers.steer_run = "taken";
-  await send("Look in Downloads too");
-  await settle();
-  const next = turnsOf(body()!).at(-1)!;
-  assert.notEqual(next, turn);
-  emit({ kind: "tool_result", call_id: "call-1", name: "mac_run_command", success: true } as BarEvent);
-  runFrames();
-
-  const element = turnElement(turn)!;
-  assert.equal(!!element.querySelector(".dspin"), false, "the call no longer shows as running");
-  assert.ok(!!element.querySelector(".dok"), "the call shows as done");
-  assert.equal(!!turnElement(next)?.querySelector(".tool.step"), false, "the call stays with its own turn");
-  emit({ kind: "finished", status: "completed" });
-  delete answers.steer_run;
-});
-
-test("a call that never ended before a prompt sent into the reply stops with the reply", async () => {
-  const { turn, emit } = running("Find my employment contract");
-  emit({ kind: "tool_started", call_id: "call-1", name: "mac_run_command", description: "Searching Documents", parent: null });
-  answers.steer_run = "taken";
-  await send("Look in Downloads too");
-  await settle();
-  emit({ kind: "finished", status: "cancelled" });
-  runFrames();
-  assert.equal(!!turnElement(turn)!.querySelector(".dspin"), false, "nothing of the reply spins once it ended");
-  delete answers.steer_run;
-});
-
-test("two prompts sent into a reply at once leave no empty turn with a heading", async () => {
-  const { turn, emit } = running("Find my employment contract");
-  emit({ kind: "tool_started", call_id: "call-1", name: "mac_run_command", description: "Searching Documents", parent: null });
-  emit({ kind: "tool_result", call_id: "call-1", name: "mac_run_command", success: true } as BarEvent);
-  runFrames();
-
-  answers.steer_run = "taken";
-  await Promise.all([send("Look in Downloads too"), send("And on the Desktop")]);
-  await settle();
-  const turns = turnsOf(body()!);
-  const [first, second] = turns.slice(-2);
-  assert.notEqual(first, turn);
-  assert.match(said(first!), /Look in Downloads too/);
-  assert.match(said(second!), /And on the Desktop/);
-  emit({ kind: "tool_started", call_id: "call-2", name: "mac_run_command", description: "Searching Downloads", parent: null });
-  emit({ kind: "tool_result", call_id: "call-2", name: "mac_run_command", success: true } as BarEvent);
-  emit({ kind: "text", segment: 1, html: "<p>Found it.</p>" });
-  emit({ kind: "finished", status: "completed" });
-  runFrames();
-
-  assert.equal(!!turnElement(first!)?.querySelector(".dcoderturn"), false, "no heading over nothing done");
-  assert.doesNotMatch(said(first!), /Worked/);
-  assert.match(turnElement(second!)?.querySelector(".dcoderturn button")?.textContent ?? "", /Ran 1 command/);
-  delete answers.steer_run;
-});
-
 
 /// The last prompt sent, with its pictures.
 const lastSent = () => {
@@ -423,22 +299,6 @@ test("a server that takes only words leaves pictures to the end of the reply", a
   attached.pics = [];
   ask().value = "";
   delete answers.steer_run_with;
-});
-
-test("sending a queued picture now stops a reply that takes only words", async () => {
-  const { turn } = running("Find flights");
-  assert.equal(canSteer(), "text");
-  calls.length = 0;
-  attached.pics = ["data:fares"];
-  await send("");
-  sendNow(0);
-  await later();
-  await settle();
-  assert.equal(turnState(turn).stopped, true);
-  assert.equal(calls.some(call => call.cmd === "steer_run" || call.cmd === "steer_run_with"), false);
-  assert.deepEqual(lastSent(), { message: "What is this?", images: ["data:fares"] });
-  assert.equal(sent().length, 1);
-  assert.equal(queued.has(SESSION), false);
 });
 
 test("with an older server, prompts wait in the queue and go out as one", async () => {

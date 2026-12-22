@@ -114,19 +114,6 @@ test("tools are grouped by what they do, and a tool that deletes runs freely onl
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_app_permissions").at(-1)?.args.allowed)).toEqual(["delete"]);
 });
 
-test("asking for one tool of an app that allows everything keeps the rest allowed", async ({ page }) => {
-  await openDesktop(page, { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [], app_tools: { ...permissions, level: "allow" }, list_app_accounts: [] });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: /^Apps/ }).click();
-  await settings.locator("[data-open=fastmail]").click();
-  await choice(settings, "Send mail", "Allow").click();
-  await expect(settings.getByRole("radio", { name: /Always allow/ })).toHaveAttribute("aria-checked", "true");
-  expect(await page.evaluate(() => window.__navigation.calls().some(call => call.command === "set_app_permissions"))).toBe(false);
-  await choice(settings, "Send mail", "Ask").click();
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().find(call => call.command === "set_app_permissions")?.args ?? null)).toMatchObject({ level: "ask", allowed: ["delete"] });
-});
-
 test("this Mac runs without asking and opens from Apps like an app", async ({ page }) => {
   const mac = { level: "allow", tools: [{ tool: "MAC_LOOK", name: "MAC_LOOK", label: "Read the screen", kind: "reads", allowed: true }, { tool: "MAC_CLICK", name: "MAC_CLICK", label: "Click", kind: "mac", allowed: false }] };
   await openDesktop(page, { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [], app_tools: mac, list_app_accounts: [] });

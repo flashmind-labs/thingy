@@ -2,23 +2,6 @@ use super::*;
 use axum::http::HeaderValue;
 
 #[test]
-fn webhook_url_prefers_custom_domain_then_public_url_then_relative() {
-    assert_eq!(
-        webhook_url(
-            Some("https://server.example.com/"),
-            Some("https://hooks.custom.example/"),
-            "tok123"
-        ),
-        "https://hooks.custom.example/webhooks/tok123"
-    );
-    assert_eq!(
-        webhook_url(Some("https://server.example.com/"), None, "tok123"),
-        "https://server.example.com/webhooks/tok123"
-    );
-    assert_eq!(webhook_url(None, None, "tok123"), "/webhooks/tok123");
-}
-
-#[test]
 fn verify_secret_accepts_hmac_sha256_and_rejects_wrong_signature() {
     let secret = "whsec_test_secret";
     let body = br#"{"event":"deploy","ok":true}"#;

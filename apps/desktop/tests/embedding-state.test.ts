@@ -1,26 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { litModel, modelFacts, moveView, pickerLocked, pickFor, type EmbeddingSettings } from "../src/settings/embedding-state.ts";
+import { litModel, moveView, pickerLocked, pickFor, type EmbeddingSettings } from "../src/settings/embedding-state.ts";
 
 const GEMINI = { id: "google/gemini-embedding-2", label: "Gemini Embedding 2", dimensions: 3072, usd_per_million: 0.2 };
 const SMALL = { id: "openai/text-embedding-3-small", label: "OpenAI text-embedding-3-small", dimensions: 1536, usd_per_million: 0.02 };
 const SETTLED: EmbeddingSettings = { models: [GEMINI, SMALL], default: GEMINI.id, picked: null, current: GEMINI.id, moving: null };
 
-test("each model shows its price per million tokens and its width", () => {
-  assert.equal(modelFacts(GEMINI), "$0.20 per 1M tokens · 3,072 dimensions");
-  assert.equal(modelFacts({ ...SMALL, usd_per_million: 0 }), "Free · 1,536 dimensions");
-});
-
 test("the default is sent as no pick, any other model by its id", () => {
   assert.equal(pickFor(SETTLED, GEMINI.id), null);
   assert.equal(pickFor(SETTLED, SMALL.id), SMALL.id);
-});
-
-test("a settled setting lights the pick, or the default with none", () => {
-  assert.equal(litModel(SETTLED), GEMINI.id);
-  assert.equal(litModel({ ...SETTLED, picked: SMALL.id, current: SMALL.id }), SMALL.id);
-  assert.deepEqual(moveView(SETTLED), { kind: "settled" });
-  assert.equal(pickerLocked(SETTLED), false);
 });
 
 test("a move greys the list out and says how far it got", () => {

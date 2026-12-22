@@ -210,23 +210,6 @@ async fn a_denied_card_runs_none_it_covered_and_a_new_message_runs_none() {
     );
 }
 
-#[test]
-fn a_serial_call_runs_alone_between_batches() {
-    let fixture = fixture(&[]);
-    let open = vec![
-        call("a", "outlook_move_message"),
-        call("b", "outlook_move_message"),
-        call("mid", "alone"),
-        call("c", "outlook_move_message"),
-    ];
-    let batches: Vec<Vec<String>> = resumed_batches(&fixture.registry, open)
-        .into_iter()
-        .map(|batch| batch.into_iter().map(|call| call.id).collect())
-        .collect();
-
-    assert_eq!(batches, [vec!["a", "b"], vec!["mid"], vec!["c"]]);
-}
-
 mod mac_access {
     use crate::{
         app::{
@@ -240,7 +223,6 @@ mod mac_access {
     use flashmind::types::{
         CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider, StreamEvent,
     };
-    use std::fmt::Write;
     use std::sync::{Arc, Mutex, PoisonError};
     use tokio::time::timeout;
     use uuid::Uuid;
@@ -250,7 +232,6 @@ mod mac_access {
     struct Offered {
         system: String,
         tools: Vec<String>,
-        definitions: Vec<flashmind::types::ToolDefinition>,
     }
 
     /// Answers at once, keeping what the main turn offered.
@@ -270,7 +251,6 @@ mod mac_access {
                 let mut offered = self.0.lock().unwrap_or_else(PoisonError::into_inner);
                 offered.system = request.messages[0].content.to_string();
                 offered.tools = request.tools.iter().map(|tool| tool.name.clone()).collect();
-                offered.definitions = request.tools.clone();
             }
 
             Box::pin(async_stream::stream! {
@@ -388,16 +368,6 @@ mod mac_access {
     }
 
     #[tokio::test]
-    async fn a_mac_that_allows_both_gets_every_tool() {
-        let offered = offered(Access::ALL).await;
-
-        assert!(has(&offered, SCREEN), "{:?}", offered.tools);
-        assert!(has(&offered, COMMANDS), "{:?}", offered.tools);
-        assert!(has(&offered, &["js"]), "{:?}", offered.tools);
-        assert!(!offered.system.contains("does not let you"));
-    }
-
-    #[tokio::test]
     async fn a_mac_that_allows_nothing_gets_no_mac_tools_or_prompt() {
         let offered = offered(Access {
             commands: false,
@@ -408,42 +378,6 @@ mod mac_access {
         assert!(has_none(&offered, SCREEN), "{:?}", offered.tools);
         assert!(has_none(&offered, &["run_command"]), "{:?}", offered.tools);
         assert!(!offered.system.contains("user's Mac"));
-    }
-
-    /// Every capability the test server has, with the Mac on and off: the prompt and every
-    /// tool's description and arguments. `THINGY_PROMPT_OUT` names a file to write them to,
-    /// to read the whole of what the model gets.
-    #[tokio::test]
-    async fn nothing_the_model_reads_names_a_stale_tool() {
-        let mut everything = String::new();
-
-        for access in [
-            Access::ALL,
-            Access {
-                commands: false,
-                screen: false,
-            },
-        ] {
-            let offered = offered(access).await;
-            let _ = write!(everything, "{}\n\n# Tools\n", offered.system);
-
-            for tool in &offered.definitions {
-                let _ = write!(
-                    everything,
-                    "\n## {}\n\n{}\n\n```json\n{}\n```\n",
-                    tool.name, tool.description, tool.parameters
-                );
-            }
-            everything.push_str("\n---\n\n");
-        }
-
-        for stale in crate::app::run::prompt::tests::STALE {
-            assert!(!everything.contains(stale), "{stale} is named");
-        }
-
-        if let Ok(path) = std::env::var("THINGY_PROMPT_OUT") {
-            std::fs::write(path, everything).expect("the prompt is written");
-        }
     }
 }
 

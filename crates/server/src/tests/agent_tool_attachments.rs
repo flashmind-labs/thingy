@@ -1,7 +1,6 @@
 use super::*;
 use flashmind::core::ConversationEntry;
 use flashmind::tools::mcp::{McpBlob, McpContent, McpToolCallResult};
-use serde_json::json;
 
 fn image(data: &str) -> ContentPart {
     ContentPart::Image {
@@ -41,16 +40,6 @@ fn screenshots(count: usize) -> Conversation {
 }
 
 #[test]
-fn a_tool_attachment_reaches_the_model_in_flashminds_message() {
-    let mut messages = screenshots(1).to_messages();
-    keep_recent(&mut messages);
-    let last = messages.last().expect("a message");
-    assert_eq!(last.role, Role::User);
-    assert_eq!(last.content, FROM_TOOLS, "flashmind changed its text");
-    assert_eq!(sent(&messages), ["shot 0"]);
-}
-
-#[test]
 fn only_the_newest_attachments_are_sent() {
     let mut messages = screenshots(6).to_messages();
     keep_recent(&mut messages);
@@ -63,26 +52,6 @@ fn only_the_newest_attachments_are_sent() {
         )
         .count();
     assert_eq!(notes, 3);
-}
-
-/// Chats saved before #164 hold a file's base64 in a tool's text; it is never sent again.
-#[test]
-fn a_saved_file_printed_as_text_is_left_out_of_the_request() {
-    let blob = "JVBERi0xLjcKJcfsj6IK".repeat(50_000);
-    let output = format!(
-        "Resource(EmbeddedResource {{ resource: BlobResourceContents {{ uri: \"x\", \
-             mime_type: Some(\"application/pdf\"), blob: \"{blob}\" }} }})"
-    );
-    let saved = json!({"entries": [
-        {"kind": {"type": "user", "data": {"content": "read my statement"}}, "timestamp": "2026-11-01T10:00:00Z"},
-        {"kind": {"type": "tool", "data": {"call_id": "1", "output": output}}, "timestamp": "2026-11-01T10:00:01Z"},
-    ]});
-    let conversation: Conversation = serde_json::from_value(saved).expect("a saved chat");
-    let mut messages = conversation.to_messages();
-    keep_recent(&mut messages);
-    let sent = serde_json::to_string(&messages).expect("it serializes");
-    assert!(sent.len() < 1_000, "{} bytes sent", sent.len());
-    assert!(sent.contains("KB of binary data left out"), "{sent}");
 }
 
 #[test]

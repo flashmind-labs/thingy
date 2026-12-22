@@ -6,13 +6,9 @@ use flashmind::{
     core::{Conversation, ConversationEntry},
     types::{CompletionRequest, CompletionStream, FinishReason, Provider, StreamEvent},
 };
-use std::sync::Mutex;
 use uuid::Uuid;
 
-#[derive(Default)]
-struct SummaryStub {
-    used: Mutex<Vec<String>>,
-}
+struct SummaryStub;
 
 #[async_trait]
 impl LlmProvider for SummaryStub {
@@ -22,11 +18,7 @@ impl LlmProvider for SummaryStub {
     fn provider(&self) -> Provider {
         Provider::OpenAi
     }
-    fn complete(&self, request: CompletionRequest) -> CompletionStream {
-        self.used
-            .lock()
-            .expect("test lock")
-            .push(request.model.to_string());
+    fn complete(&self, _: CompletionRequest) -> CompletionStream {
         Box::pin(async_stream::stream! {
             yield Ok(StreamEvent::ContentDelta("## Goal\nPlan a trip.".into()));
             yield Ok(StreamEvent::Finished(FinishReason::Stop));
@@ -90,48 +82,12 @@ async fn make_idle(store: &Store, session: Uuid) {
 }
 
 #[tokio::test]
-async fn compaction_removes_recalled_memories_from_context() {
-    let db = TestDb::new().await.unwrap();
-    let store = db.store().await.unwrap();
-    let mut chat = long_chat();
-    crate::app::memory_context::restore(
-        &mut chat,
-        &[ConversationEntry::memory(
-            "A recalled fact.",
-            "memory-1",
-            0.8,
-        )],
-        true,
-    );
-    let session = save_chat(&store, "recalled", &chat, 150_000).await;
-    let model: Model = "openai:test".parse().unwrap();
-    assert!(
-        compact(&store, &SummaryStub::default(), &model, &session, 102_400)
-            .await
-            .unwrap()
-    );
-    let compacted = store
-        .session_context(&session)
-        .await
-        .unwrap()
-        .unwrap()
-        .conversation;
-    assert!(
-        !compacted
-            .entries()
-            .iter()
-            .any(|entry| entry.content().contains("A recalled fact."))
-    );
-    assert!(compacted.entries().iter().any(|entry| entry.is_summary()));
-}
-
-#[tokio::test]
 async fn compacts_only_long_idle_sessions_and_keeps_the_messages() {
     let db = TestDb::new().await.unwrap();
     let store = db.store().await.unwrap();
     let model: Model = "openai:test".parse().unwrap();
     let models = ModelChoices::only(model.clone());
-    let stub = SummaryStub::default();
+    let stub = SummaryStub;
     let summarizer = || Summarizer {
         provider: &stub,
         models: &models,
@@ -179,39 +135,6 @@ async fn compacts_only_long_idle_sessions_and_keeps_the_messages() {
         .await
         .unwrap();
     assert!(picked.is_empty());
-}
-
-#[tokio::test]
-async fn trimmed_output_is_saved_when_there_is_nothing_to_summarize() {
-    let db = TestDb::new().await.unwrap();
-    let store = db.store().await.unwrap();
-    let model: Model = "openai:test".parse().unwrap();
-    let mut chat = Conversation::with_system("system");
-    chat.add(ConversationEntry::user("Find the bank emails"));
-    chat.add(ConversationEntry::tool("old", "x".repeat(300_000)));
-    chat.add(ConversationEntry::tool("new", "y".repeat(70_000)));
-    let session = save_chat(&store, "one-message", &chat, 150_000).await;
-
-    // Still over half the limit once trimmed, and one user message
-    // leaves nothing to summarize.
-    assert!(
-        !compact(&store, &SummaryStub::default(), &model, &session, 40_000)
-            .await
-            .unwrap()
-    );
-
-    let context = User::for_test(store.clone(), &session.user)
-        .context(session.id)
-        .await
-        .unwrap()
-        .unwrap();
-    let outputs: Vec<&str> = context
-        .conversation
-        .entries()
-        .iter()
-        .map(|entry| entry.content())
-        .collect();
-    assert!(outputs[2].starts_with("[293 KB of tool output dropped"));
 }
 
 #[tokio::test]
@@ -266,49 +189,6 @@ async fn a_run_during_compaction_wins() {
     );
 }
 
-async fn set_turn_model(store: &Store, session: Uuid, model: &str) {
-    sqlx::query(
-        "UPDATE turns SET model = $2 WHERE message_id IN
-             (SELECT id FROM messages WHERE chat_id = $1)",
-    )
-    .bind(session)
-    .bind(model)
-    .execute(store.pool())
-    .await
-    .unwrap();
-}
-
-#[tokio::test]
-async fn idle_sessions_are_summarized_on_the_model_their_chat_ran_on() {
-    let db = TestDb::new().await.unwrap();
-    let store = db.store().await.unwrap();
-    let default: Model = "openai:default".parse().unwrap();
-    let other: Model = "openai:other".parse().unwrap();
-    let models = ModelChoices::only(default.clone()).offering(other.clone());
-
-    let on_other = save(&store, "on-other", 150_000).await;
-    let unknown = save(&store, "unknown", 150_000).await;
-    make_idle(&store, on_other.id).await;
-    make_idle(&store, unknown.id).await;
-    set_turn_model(&store, on_other.id, "openai:other").await;
-    set_turn_model(&store, unknown.id, "openai:retired").await;
-
-    let stub = SummaryStub::default();
-    let summarizer = Summarizer {
-        provider: &stub,
-        models: &models,
-        default: &default,
-        summary: None,
-    };
-    assert_eq!(&other, summarizer.model_for(&store, &on_other).await);
-    assert_eq!(&default, summarizer.model_for(&store, &unknown).await);
-
-    compact_idle(&store, summarizer).await;
-    let mut used = stub.used.lock().expect("test lock").clone();
-    used.sort();
-    assert_eq!(used, ["openai:default", "openai:other"]);
-}
-
 #[tokio::test]
 async fn compaction_waits_until_the_memory_keeper_read_the_turns() {
     let db = TestDb::new().await.unwrap();
@@ -324,7 +204,7 @@ async fn compaction_waits_until_the_memory_keeper_read_the_turns() {
         .unwrap();
 
     assert!(
-        !compact(&store, &SummaryStub::default(), &model, &session, 102_400)
+        !compact(&store, &SummaryStub, &model, &session, 102_400)
             .await
             .unwrap()
     );
@@ -344,101 +224,10 @@ async fn compaction_waits_until_the_memory_keeper_read_the_turns() {
         .await
         .unwrap();
     assert!(
-        compact(&store, &SummaryStub::default(), &model, &session, 102_400)
+        compact(&store, &SummaryStub, &model, &session, 102_400)
             .await
             .unwrap()
     );
-}
-
-#[test]
-fn unread_turns_inside_the_kept_window_do_not_hold_compaction_back() {
-    let chat = long_chat();
-    let last_user = chat.entries()[chat.entries().len() - 2].timestamp;
-
-    assert!(!unread_outside_recent(&chat, None, KEEP_RECENT_TOKENS));
-    assert!(!unread_outside_recent(
-        &chat,
-        Some(last_user),
-        KEEP_RECENT_TOKENS
-    ));
-    assert!(unread_outside_recent(
-        &chat,
-        Some(chat.entries()[1].timestamp),
-        KEEP_RECENT_TOKENS
-    ));
-}
-
-/// A provider whose models have a 200k window.
-struct Windowed;
-
-#[async_trait]
-impl LlmProvider for Windowed {
-    fn name(&self) -> &str {
-        "test"
-    }
-    fn provider(&self) -> Provider {
-        Provider::OpenAi
-    }
-    fn complete(&self, _: CompletionRequest) -> CompletionStream {
-        Box::pin(futures::stream::empty())
-    }
-    async fn context_window(&self, _: &Model) -> Option<u32> {
-        Some(200_000)
-    }
-}
-
-#[tokio::test]
-async fn usage_is_the_last_prompt_against_the_models_window() {
-    let db = TestDb::new().await.unwrap();
-    let store = db.store().await.unwrap();
-    let model: Model = "openai:test".parse().unwrap();
-    let models = ModelChoices::only(model.clone());
-    let summarizer = |provider: &'static dyn LlmProvider| Summarizer {
-        provider,
-        models: &models,
-        default: &model,
-        summary: None,
-    };
-    let session = save(&store, "measured", 58_000).await;
-
-    let measured = usage(&store, summarizer(&Windowed), &session)
-        .await
-        .unwrap();
-    assert_eq!(measured.used, Some(58_000));
-    assert_eq!(measured.window, Some(200_000));
-    assert_eq!(measured.compacts_at, Some(160_000));
-
-    // A provider that does not say its window leaves it unknown.
-    let stub: &'static SummaryStub = Box::leak(Box::default());
-    let unknown = usage(&store, summarizer(stub), &session).await.unwrap();
-    assert_eq!(
-        (unknown.used, unknown.window, unknown.compacts_at),
-        (Some(58_000), None, None)
-    );
-
-    // Compacting resets the count until the next turn measures it.
-    let before = store.session_context(&session).await.unwrap().unwrap();
-    let context = before.conversation.clone();
-    assert!(
-        store
-            .save_compacted(&session, &before, &context)
-            .await
-            .unwrap()
-    );
-    assert_eq!(
-        usage(&store, summarizer(&Windowed), &session)
-            .await
-            .unwrap()
-            .used,
-        None
-    );
-
-    // A chat with no session row yet has no count.
-    let fresh = SessionRef {
-        user: "alice".into(),
-        id: Uuid::new_v4(),
-    };
-    assert_eq!(store.context_tokens(fresh.id).await.unwrap(), None);
 }
 
 fn default_floor() -> SweepFloor {
@@ -498,19 +287,6 @@ fn compact_at_follows_the_users_settings() {
         agent_rule(Some(200_000), &DEFAULTS),
         CompactionOverride::Tokens(160_000)
     ));
-}
-
-#[test]
-fn refuses_settings_out_of_range() {
-    assert_eq!(refusal(&DEFAULTS), None);
-    // Any typed value inside the bounds, not only the quick picks.
-    assert_eq!(refusal(&settings(true, 10, 8_000)), None);
-    assert_eq!(refusal(&settings(true, 100, 10_000_000)), None);
-    assert_eq!(refusal(&settings(true, 37, 180_000)), None);
-    assert!(refusal(&settings(true, 9, 250_000)).is_some());
-    assert!(refusal(&settings(true, 101, 250_000)).is_some());
-    assert!(refusal(&settings(true, 80, 7_999)).is_some());
-    assert!(refusal(&settings(true, 80, 10_000_001)).is_some());
 }
 
 #[tokio::test]

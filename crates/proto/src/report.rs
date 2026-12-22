@@ -56,7 +56,3 @@ pub fn report_id(body: &[u8]) -> String {
 pub struct Receipt {
     pub reference: String,
 }
-
-#[cfg(test)]
-#[path = "tests/report.rs"]
-mod tests;

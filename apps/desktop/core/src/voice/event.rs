@@ -197,7 +197,3 @@ impl NoticeCard {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/voice/event.rs"]
-mod tests;

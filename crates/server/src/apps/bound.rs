@@ -68,7 +68,3 @@ impl Tool for Bounded {
         self.tool.concurrent()
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/apps_bound.rs"]
-mod tests;

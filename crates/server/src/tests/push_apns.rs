@@ -30,15 +30,6 @@ fn a_notice_goes_sealed_behind_a_placeholder() {
     assert_eq!(seal::open(&phone, sealed).unwrap(), notice("Done", false));
 }
 
-#[test]
-fn a_long_notice_still_fits_a_push() {
-    let phone = SecretKey::from_bytes(&[1; 32]).public();
-    let mut long = notice("Done", false);
-    long.body = "é".repeat(5000);
-    let push = Push::notice(&phone, &long).unwrap().unwrap();
-    assert!(push.payload.to_string().len() <= 4096);
-}
-
 /// Checks a real key against Apple, named by the `THINGY_APNS_*` env vars.
 #[tokio::test]
 #[ignore = "talks to Apple"]

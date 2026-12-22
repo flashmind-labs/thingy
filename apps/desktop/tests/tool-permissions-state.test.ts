@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allowedTools, chooseTool, fromPermissions, groupTools, needsConfirm, stateOf, type AppTools } from "../src/settings/tool-permissions-state.ts";
+import { allowedTools, chooseTool, fromPermissions, needsConfirm, stateOf, type AppTools } from "../src/settings/tool-permissions-state.ts";
 
 const tools: AppTools = { level: "ask", tools: [
   { tool: "READ", name: "READ", label: "Read", kind: "reads", allowed: true },
@@ -8,10 +8,6 @@ const tools: AppTools = { level: "ask", tools: [
   { tool: "DROP", name: "DROP", label: "Drop", kind: "destroys", allowed: false },
 ] };
 const [read, edit, drop] = tools.tools;
-
-test("tools group by what they do, actions before reads", () => {
-  assert.deepEqual(groupTools(tools).map(group => group.title), ["Asks first", "Always asks", "Runs without asking"]);
-});
 
 test("a tool's state follows the app's level and the user's pick", () => {
   if (!read || !edit || !drop) throw new Error("fixture");

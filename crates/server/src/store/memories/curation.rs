@@ -98,7 +98,3 @@ impl Store {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/store_memories_curation.rs"]
-mod tests;

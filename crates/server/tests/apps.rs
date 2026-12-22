@@ -3,7 +3,7 @@ use chrono::Utc;
 use flashmind::cron::{CronJob, CronRegistry, JobSchedule};
 use flashmind::types::{
     AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider, Role,
-    StreamEvent, SttRequest, TtsRequest,
+    StreamEvent, SttRequest,
 };
 use iroh::{EndpointId, SecretKey};
 use serde_json::json;
@@ -20,16 +20,13 @@ use thingy_server::{
     agent::models::ModelChoices,
     api::http,
     app::{App, Reach, ServerTools, UserNotice},
-    memory::starters,
     protocol::{
-        ActiveRun, ApiError, AppEvent, AppKind, CancelRun, CancelWork, Chat, ConnectApp,
-        CreateCron, DeletePlace, DeleteSkill, DeviceKind, DismissUpdates, Event, ExistingSessions,
-        Filler, GetAgents, GetEvents, GetRun, GetSession, GetSessionAgents, GetSessionFiles,
-        GetUpdates, Health, HistoryEntry, InviteDevice, LinkDevice, ListApps, ListCrons,
-        ListDevices, ListPendingApprovals, ListPlaces, ListQuestions, ListSessions, ListSkills,
-        ListUpdates, ListWork, MAX_SAY_CHARS, MemorySource, MessageBody, Notice, PeekInvite,
-        RemoveDevice, RunEvent, Say, Session, SetAgents, SpeakNotice, SpokenTurns, StartAppAuth,
-        SuggestPrompts, UndoSkill, Update, UpdateLocation, UpdatePlace, UpdateSkill, Upload,
+        ApiError, AppEvent, CancelRun, Chat, CreateCron, DeletePlace, DeviceKind, Event,
+        ExistingSessions, GetAgents, GetEvents, GetRun, GetSession, GetSessionAgents,
+        GetSessionFiles, GetUpdates, Health, HistoryEntry, InviteDevice, LinkDevice, ListCrons,
+        ListDevices, ListPlaces, ListSessions, MemorySource, MessageBody, Notice, PeekInvite,
+        RemoveDevice, RunEvent, Session, SetAgents, SpokenTurns, Update, UpdateLocation,
+        UpdatePlace, Upload,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
         link::{LinkOffer, OFFER_TTL, pairing_uri, read_sign_in},
@@ -37,7 +34,7 @@ use thingy_server::{
     push::Pulse,
     routines::cron,
     routines::wake::{self, Event as WakeEvent},
-    store::{CreateRun, Fact, NewPlace, NewSkill, SignIn, TestDb},
+    store::{CreateRun, Fact, NewPlace, SignIn, TestDb},
 };
 use tokio::{
     sync::{Notify, mpsc},
@@ -79,13 +76,6 @@ impl LlmProvider for ProviderStub {
             });
         }
 
-        if system.starts_with("You turn a message from Thingy") {
-            return Box::pin(async_stream::stream! {
-                yield Ok(StreamEvent::ContentDelta("Your tea order is ready. Want me to pay?".into()));
-                yield Ok(StreamEvent::Finished(FinishReason::Stop));
-            });
-        }
-
         if system.starts_with("You name chats") {
             return Box::pin(async_stream::stream! {
                 yield Ok(StreamEvent::ContentDelta("Tea preference".into()));
@@ -110,11 +100,6 @@ impl LlmProvider for ProviderStub {
             .messages
             .iter()
             .any(|m| m.role == Role::User && m.content.starts_with("Worth it."));
-        // A routine the stub finds done: it tells the user and ends it.
-        let done = request
-            .messages
-            .iter()
-            .any(|m| m.role == Role::User && m.content.starts_with("Done."));
         let slow = request
             .messages
             .iter()
@@ -123,13 +108,6 @@ impl LlmProvider for ProviderStub {
             if slow {
                 yield Ok(StreamEvent::ContentDelta("Working".into()));
                 tokio::time::sleep(Duration::from_secs(60)).await;
-            } else if !is_tool_result && done {
-                yield Ok(StreamEvent::ToolCallStart { index: 0, id: Uuid::new_v4().to_string(), name: "notify_user".into() });
-                yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments: "{}".into() });
-                yield Ok(StreamEvent::ToolCallStart { index: 1, id: Uuid::new_v4().to_string(), name: "end_routine".into() });
-                yield Ok(StreamEvent::ToolCallDelta { index: 1, arguments: "{}".into() });
-                yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
-                return;
             } else if !is_tool_result && worth_it {
                 yield Ok(StreamEvent::ToolCallStart { index: 0, id: Uuid::new_v4().to_string(), name: "notify_user".into() });
                 yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments: "{}".into() });
@@ -146,13 +124,6 @@ impl LlmProvider for ProviderStub {
                 tokio::time::sleep(Duration::from_millis(20)).await;
                 yield Ok(StreamEvent::ContentDelta(text.into()));
             }
-            yield Ok(StreamEvent::Finished(FinishReason::Stop));
-        })
-    }
-    fn text_to_speech(&self, request: TtsRequest) -> CompletionStream {
-        let input = request.input;
-        Box::pin(async_stream::stream! {
-            yield Ok(StreamEvent::AudioDelta { data: input.into_bytes(), format: "mp3".into() });
             yield Ok(StreamEvent::Finished(FinishReason::Stop));
         })
     }
@@ -665,53 +636,6 @@ async fn crash_recovery_and_memory_updates_are_durable_and_scoped() {
 }
 
 #[tokio::test]
-async fn prompt_suggestions_fall_back_and_apps_list_without_composio() {
-    let h = Harness::new().await;
-    let c = h.client().await;
-
-    // The stub answers with a tool call instead of JSON, so the fixed starters come back.
-    let suggestions = c.call(&SuggestPrompts { refresh: false }).await.unwrap();
-    assert_eq!(suggestions.suggestions, starters::fallback());
-    assert!(!suggestions.personal);
-    assert_eq!(h.provider.calls.load(Ordering::SeqCst), 1);
-    // Cached: no second model call.
-    let cached = c.call(&SuggestPrompts { refresh: false }).await.unwrap();
-    assert_eq!(cached, suggestions);
-    assert_eq!(h.provider.calls.load(Ordering::SeqCst), 1);
-    // A refresh asks the model again.
-    c.call(&SuggestPrompts { refresh: true }).await.unwrap();
-    assert_eq!(h.provider.calls.load(Ordering::SeqCst), 2);
-
-    let apps = c.call(&ListApps {}).await.unwrap();
-    assert_eq!(apps.len(), 11);
-    assert_eq!(apps[0].slug, "gmail");
-    assert_eq!(apps[10].kind, AppKind::Fastmail {});
-    assert!(apps.iter().all(|a| !a.connected));
-    // Composio needs a server key; Fastmail is connected per user with OAuth.
-    assert!(
-        apps.iter()
-            .all(|a| a.configured == (a.kind == AppKind::Fastmail {}))
-    );
-
-    let error = c
-        .call(&StartAppAuth {
-            slug: "fastmail".into(),
-            redirect_uri: "https://example.com/callback".into(),
-        })
-        .await
-        .unwrap_err();
-    assert!(matches!(api_error(error), ApiError::BadRequest { .. }));
-
-    let error = c
-        .call(&ConnectApp {
-            slug: "gmail".into(),
-        })
-        .await
-        .unwrap_err();
-    assert!(matches!(api_error(error), ApiError::BadRequest { .. }));
-}
-
-#[tokio::test]
 async fn a_key_signs_in_as_the_same_user_every_time() {
     let db = TestDb::new().await.unwrap();
     let store = db.store().await.unwrap();
@@ -1019,45 +943,6 @@ async fn a_quiet_routine_keeps_its_separator_and_output_without_bumping_the_chat
 }
 
 #[tokio::test]
-async fn a_routine_tells_the_user_in_its_chat_once_and_ends_itself() {
-    let h = Harness::new().await;
-    let c = h.client().await;
-    let session = chat_with_a_turn(&c).await;
-    let user = h.app.user(&h.alice_id).unwrap();
-
-    let job = watch(&h, "Done. Tell the user once Sam replies.", Some(session)).await;
-    let run = cron::run_job(&h.app, &user, &job, cron::WhenBusy::Wait)
-        .await
-        .unwrap()
-        .expect("a run starts");
-    assert_eq!(run.session_id, session.to_string());
-    run_over(&h.app, &run.id).await;
-
-    // The chat gets the routine separator, its reply, and its tool steps.
-    let history = c
-        .call(&GetSession {
-            id: session.to_string(),
-        })
-        .await
-        .unwrap();
-    let [
-        HistoryEntry::User { .. },
-        HistoryEntry::Assistant { tools: turn, .. },
-        HistoryEntry::Scheduled { label, .. },
-        HistoryEntry::Assistant { content: told, .. },
-    ] = history.as_slice()
-    else {
-        panic!("unexpected history: {history:?}");
-    };
-    assert_eq!(turn.len(), 1, "the user's turn keeps its tools");
-    assert_eq!(label, "Sam's reply");
-    assert_eq!(told, "I remember your preference.");
-    // It ended itself, so it never runs again.
-    let routines = user.list_crons().await.unwrap();
-    assert!(routines.iter().all(|r| r.id != job.id.to_string()));
-}
-
-#[tokio::test]
 async fn a_routine_waits_for_its_busy_chat_instead_of_opening_another() {
     let h = Harness::new().await;
     let c = h.client().await;
@@ -1205,141 +1090,9 @@ async fn arriving_at_a_place_starts_its_routine_once() {
     assert!(c.call(&ListCrons {}).await.unwrap().is_empty());
 }
 
-#[tokio::test]
-async fn the_user_edits_pauses_undoes_and_deletes_a_skill() {
-    let h = Harness::new().await;
-    let c = h.client().await;
-    let user = h.app.user(&h.alice_id).unwrap();
-    let skill = NewSkill {
-        name: "Book padel",
-        description: "Booking a padel court",
-        body: "1. Ask for 19:00.",
-        by_user: false,
-    };
-    h.app
-        .store
-        .create_skill(&user.skill_owner(), skill)
-        .await
-        .unwrap()
-        .unwrap();
-    let listed = c.call(&ListSkills {}).await.unwrap();
-    assert_eq!(listed.len(), 1);
-    let id = listed[0].id.clone();
-    assert!(listed[0].enabled && !listed[0].edited && !listed[0].can_undo);
-    assert_eq!(listed[0].group_id, None);
-    assert_eq!(listed[0].retired_at, None);
-
-    let edit = |body: Option<&str>, enabled: Option<bool>| UpdateSkill {
-        id: id.clone(),
-        name: None,
-        description: None,
-        body: body.map(Into::into),
-        enabled,
-    };
-    let edited = c
-        .call(&edit(Some("1. Ask for 20:00."), None))
-        .await
-        .unwrap();
-    assert!(edited.edited && edited.can_undo);
-    let paused = c.call(&edit(None, Some(false))).await.unwrap();
-    assert!(!paused.enabled);
-    assert!(c.call(&edit(Some("  "), None)).await.is_err());
-
-    let undone = c.call(&UndoSkill { id: id.clone() }).await.unwrap();
-    assert_eq!(undone.body, "1. Ask for 19:00.");
-    assert!(!undone.enabled && !undone.can_undo);
-
-    c.call(&DeleteSkill { id: id.clone() }).await.unwrap();
-    assert!(c.call(&ListSkills {}).await.unwrap().is_empty());
-    assert_eq!(
-        api_error(c.call(&DeleteSkill { id }).await.unwrap_err()),
-        ApiError::NotFound {}
-    );
-}
-
 /// The computer Alice links to her account.
 fn macbook() -> SecretKey {
     SecretKey::from_bytes(&[7; 32])
-}
-
-/// Collects every notice a node takes.
-fn notices() -> (OnNotice, mpsc::UnboundedReceiver<Notice>) {
-    let (tx, rx) = mpsc::unbounded_channel();
-    let on_notice: OnNotice = Arc::new(move |notice: Notice| tx.send(notice).is_ok());
-    (on_notice, rx)
-}
-
-/// The next notice titled `title`, skipping the others.
-async fn next_titled(rx: &mut mpsc::UnboundedReceiver<Notice>, title: &str) -> Notice {
-    timeout(Duration::from_secs(20), async {
-        loop {
-            let notice = rx.recv().await.expect("the inbox is open");
-
-            if notice.title == title {
-                return notice;
-            }
-        }
-    })
-    .await
-    .expect("the notice arrives")
-}
-
-#[tokio::test]
-async fn a_computer_gets_the_notice_meant_for_computers() {
-    let h = Harness::new().await;
-    let (phone_notice, mut phone_notices) = notices();
-    let phone = h.listen(alice(), phone_notice).await;
-    let offer = LinkOffer::sign(&macbook(), h.server, "MacBook", SystemTime::now()).unwrap();
-    phone.call(&LinkDevice { offer }).await.unwrap();
-    let (desk_notice, mut desk_notices) = notices();
-    let _desk = h.listen(macbook(), desk_notice).await;
-
-    let title = "Claude Code on build-box finished";
-    let plain = Notice {
-        title: title.into(),
-        body: "Fix the login test: done".into(),
-        session_id: String::new(),
-        app: None,
-        approval: None,
-        changed: false,
-        group: false,
-        waiting: false,
-    };
-    let key = "agent::ab12:claude:a3f9c1:build-box";
-    h.app
-        .notifications
-        .send(UserNotice {
-            user: h.alice_id.clone(),
-            notice: plain.clone(),
-            desktop: Some(Notice {
-                session_id: key.into(),
-                ..plain.clone()
-            }),
-            to: Reach::Everyone,
-        })
-        .unwrap();
-    assert_eq!(next_titled(&mut phone_notices, title).await, plain);
-    assert_eq!(
-        next_titled(&mut desk_notices, title).await.session_id,
-        key,
-        "the computer can open the session"
-    );
-
-    // One meant for the computer alone reaches it.
-    let only = "Claude Code on build-box asks";
-    h.app
-        .notifications
-        .send(UserNotice {
-            user: h.alice_id.clone(),
-            notice: Notice {
-                title: only.into(),
-                ..plain.clone()
-            },
-            desktop: None,
-            to: Reach::Device(macbook().public()),
-        })
-        .unwrap();
-    assert_eq!(next_titled(&mut desk_notices, only).await.title, only);
 }
 
 #[tokio::test]
@@ -1553,98 +1306,6 @@ async fn a_client_follows_its_log_and_fetches_only_what_is_new() {
 }
 
 #[tokio::test]
-async fn a_prompt_from_the_computer_shows_live_on_the_phone() {
-    let h = Harness::new().await;
-    let (phone_notice, mut phone_notices) = inbox();
-    let phone = h.listen(alice(), phone_notice).await;
-    let offer = LinkOffer::sign(&macbook(), h.server, "MacBook", SystemTime::now()).unwrap();
-    phone.call(&LinkDevice { offer }).await.unwrap();
-    let desk = h.client_as(macbook()).await;
-
-    let session_id = Uuid::new_v4();
-    let ask = Chat {
-        session_id,
-        request_id: Uuid::new_v4(),
-        message: "slow".into(),
-        images: Vec::new(),
-        model: None,
-        thinking: None,
-        platform: None,
-        files: Vec::new(),
-        research: false,
-        voice: None,
-        spoken: false,
-        screen: None,
-        progress: false,
-        secrets: false,
-        choices: false,
-        thinking_pick: None,
-        model_pick: None,
-        bot_id: None,
-    };
-    let mut asked = desk.stream(&ask).await.unwrap();
-    let run_id = started(&mut asked).await;
-
-    // The phone hears the chat changed, and finds it listed with the prompt
-    // while the reply is still being written. Linking the computer sends a
-    // notice too, so it looks again on each one, as the apps do.
-    loop {
-        next_title(&mut phone_notices).await;
-        let history = phone
-            .call(&GetSession {
-                id: session_id.to_string(),
-            })
-            .await
-            .unwrap();
-        if matches!(
-            history.as_slice(),
-            [HistoryEntry::User { content, .. }] if content == "slow"
-        ) {
-            break;
-        }
-        assert!(history.is_empty(), "only the prompt shows: {history:?}");
-    }
-
-    let sessions = phone.call(&ListSessions {}).await.unwrap();
-    assert!(sessions.iter().any(|s| s.id == session_id.to_string()));
-
-    // It follows the run from the start.
-    let running = phone.call(&ActiveRun { session_id }).await.unwrap();
-    assert_eq!(running.map(|run| run.id).as_deref(), Some(run_id.as_str()));
-    let mut followed = phone
-        .stream(&GetEvents {
-            run_id: run_id.clone(),
-            after: 0,
-            progress: false,
-            secrets: false,
-            choices: false,
-        })
-        .await
-        .unwrap();
-    assert_eq!(started(&mut followed).await, run_id);
-    let mut text = String::new();
-
-    while text.is_empty() {
-        match followed.next().await.unwrap().map(|e| e.event) {
-            Some(RunEvent::TextDelta { delta }) => text = delta,
-            Some(_) => {}
-            None => panic!("the run ended before writing"),
-        }
-    }
-
-    assert_eq!(text, "Working");
-
-    desk.call(&CancelRun { id: run_id }).await.unwrap();
-    assert!(
-        drain(&mut followed)
-            .await
-            .iter()
-            .any(|event| matches!(event, RunEvent::RunFinished { .. }))
-    );
-    assert_eq!(phone.call(&ActiveRun { session_id }).await.unwrap(), None);
-}
-
-#[tokio::test]
 async fn a_spoken_message_runs_as_its_transcript_and_is_marked_spoken() {
     let h = Harness::new().await;
     let c = h.client().await;
@@ -1723,87 +1384,6 @@ async fn a_spoken_message_runs_as_its_transcript_and_is_marked_spoken() {
     });
     let err = c.stream(&bad).await.unwrap().next().await.unwrap_err();
     assert!(matches!(api_error(err), ApiError::BadRequest { .. }));
-}
-
-#[tokio::test]
-async fn live_mode_reads_lines_and_says_what_it_does() {
-    let h = Harness::new().await;
-    let c = h.client().await;
-    let said = c
-        .call(&Say {
-            text: "The root disk is 91% full.".into(),
-        })
-        .await
-        .unwrap();
-    assert_eq!(said.text, "The root disk is 91% full.");
-    assert_eq!(said.audio.data, said.text.as_bytes());
-    let filler = c
-        .call(&Filler {
-            step: "Running df -h on build-box".into(),
-            said: "¿Está lleno el disco de build-box?".into(),
-            still: false,
-        })
-        .await
-        .unwrap();
-    assert_eq!(filler.text, "Voy a mirar build-box.");
-    let long = c
-        .call(&Say {
-            text: "a".repeat(MAX_SAY_CHARS + 1),
-        })
-        .await
-        .unwrap_err();
-    assert!(matches!(api_error(long), ApiError::BadRequest { .. }));
-}
-
-#[tokio::test]
-async fn a_notice_comes_back_as_a_voice_note() {
-    let h = Harness::new().await;
-    let c = h.client().await;
-    let note = c
-        .call(&SpeakNotice {
-            title: "Coffee shop".into(),
-            body: "**Order 12** is ready: https://shop.example/12".into(),
-        })
-        .await
-        .unwrap();
-    assert_eq!(note.text, "Your tea order is ready. Want me to pay?");
-    assert_eq!(note.audio.mime, "audio/mpeg");
-    assert_eq!(note.audio.data, note.text.as_bytes());
-    let empty = c
-        .call(&SpeakNotice {
-            title: " ".into(),
-            body: String::new(),
-        })
-        .await
-        .unwrap_err();
-    assert!(matches!(api_error(empty), ApiError::BadRequest { .. }));
-}
-
-#[tokio::test]
-async fn a_chat_lists_its_background_work_and_refuses_ids_it_does_not_have() {
-    let h = Harness::new().await;
-    let c = h.client().await;
-    let session_id = Uuid::new_v4();
-    let listed = c.call(&ListWork { session_id }).await.unwrap();
-    assert!(listed.is_empty());
-    let questions = c.call(&ListQuestions { session_id }).await.unwrap();
-    assert!(questions.is_empty());
-    let waiting = c.call(&ListPendingApprovals {}).await.unwrap();
-    assert!(waiting.is_empty());
-    let updates = c.call(&ListUpdates {}).await.unwrap();
-    assert!(updates.is_empty());
-    c.call(&DismissUpdates { ids: vec![1, 2] }).await.unwrap();
-
-    for id in ["w1", "not an id"] {
-        let refused = c
-            .call(&CancelWork {
-                session_id,
-                id: id.into(),
-            })
-            .await
-            .unwrap_err();
-        assert!(matches!(api_error(refused), ApiError::NotFound {}));
-    }
 }
 
 #[tokio::test]

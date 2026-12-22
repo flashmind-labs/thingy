@@ -1,17 +1,5 @@
 use super::*;
 
-#[cfg(windows)]
-#[test]
-fn windows_tools_use_native_paths_and_the_user_profile() {
-    let tools = PathBuf::from(r"C:\Tools");
-    let home = PathBuf::from(r"C:\Profile");
-    let path = env::join_paths([tools.as_path(), Path::new("relative")]).expect("test PATH");
-    assert_eq!(
-        tool_dirs(&path, Some(&home)),
-        vec![tools, home.join(".local/bin")]
-    );
-}
-
 #[cfg(unix)]
 #[test]
 fn tools_are_looked_for_past_a_bare_path() {

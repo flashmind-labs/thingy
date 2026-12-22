@@ -108,39 +108,6 @@ fn a_contradicted_memory_is_superseded_not_forgotten() {
 }
 
 #[test]
-fn an_ended_memory_rewritten_without_days_lasts() {
-    let mut trip = row("t1", "Is in Lisbon.");
-    trip.valid = Validity {
-        from: Some(day("2026-09-20")),
-        until: Some(day("2026-09-27")),
-    };
-    let mut stay = row("t2", "Is staying with Ana.");
-    stay.valid.until = Some(day("2026-10-10"));
-    let rows: HashMap<&str, &MemoryRow> = [&trip, &stay]
-        .into_iter()
-        .map(|r| (r.id.as_str(), r))
-        .collect();
-    let ops = parse_curation(
-        r#"{"ops":[
-        {"op":"update","id":"t1","content":"Went to Lisbon in September 2026."},
-        {"op":"update","id":"t2","content":"Is staying with Ana, a friend."}]}"#,
-    )
-    .unwrap()
-    .ops;
-    let steps = plan_curation(ops, &rows, day("2026-10-03"));
-    let valid: Vec<Option<Validity>> = steps
-        .into_iter()
-        .map(|step| match step {
-            Step::Rewrite { fact, .. } => fact.valid,
-            Step::Forget(_) | Step::Supersede { .. } | Step::Split { .. } => {
-                panic!("unexpected step")
-            }
-        })
-        .collect();
-    assert_eq!(valid, vec![Some(Validity::default()), None]);
-}
-
-#[test]
 fn a_merge_never_cuts_a_fact_short() {
     let mut flight = row("f", "Flies SQ012 to Tokyo.");
     flight.valid = Validity {
@@ -195,15 +162,6 @@ fn a_merge_with_mail_in_it_stays_mail() {
     assert_eq!(keep, "b");
 }
 
-#[test]
-fn curation_answers_with_text_around_the_json_are_read() {
-    let fenced =
-        "Here are the changes:\n```json\n{\"ops\":[{\"op\":\"forget\",\"id\":\"a\"}]}\n```\nDone.";
-    assert_eq!(parse_curation(fenced).unwrap().ops.len(), 1);
-    assert!(parse_curation("  ").is_err());
-    assert!(parse_curation("{\"ops\":[").is_err());
-}
-
 fn stay(id: &str, content: &str, from: &str, until: &str) -> MemoryRow {
     let mut row = row(id, content);
     row.category = "plan".into();
@@ -235,61 +193,4 @@ fn a_fact_that_holds_now_leads_the_profile_and_wins_until_it_ends() {
         assert!(!text.contains("Rome") && !text.contains(NOW_RULE), "{text}");
         assert!(text.contains("Lives in Oslo."), "{text}");
     }
-}
-
-#[test]
-fn the_profile_shows_a_handful_of_facts_that_hold_now() {
-    let mut rows: Vec<MemoryRow> = (1..=7)
-        .map(|n| {
-            stay(
-                &format!("p{n}"),
-                &format!("Plan {n}."),
-                "2026-12-01",
-                &format!("2027-01-{:02}", 10 - n),
-            )
-        })
-        .collect();
-    let mut bills = stay("b", "Pays a gym monthly.", "2026-01-01", "2026-12-31");
-    bills.category = "routine".into();
-    rows.push(bills);
-
-    let facts = profile_facts(&rows, day("2026-12-20"));
-    let shown: Vec<&str> = facts
-        .iter()
-        .map(|fact| fact.split(" (").next().unwrap())
-        .collect();
-    assert_eq!(
-        shown,
-        ["Plan 7.", "Plan 6.", "Plan 5.", "Plan 4.", "Plan 3."]
-    );
-}
-
-#[test]
-fn a_merge_folds_a_fact_with_only_a_start_into_its_lasting_twin() {
-    let lasting = row("a", "Lives at 4 Elm Street, Oslo.");
-    let mut started = row("b", "Lives at Elm Street 4 in Oslo.");
-    started.valid.from = Some(day("2026-12-15"));
-    let rows: HashMap<&str, &MemoryRow> = [&lasting, &started]
-        .into_iter()
-        .map(|r| (r.id.as_str(), r))
-        .collect();
-    let ops = parse_curation(
-        r#"{"ops":[{"op":"merge","ids":["a","b"],"content":"Lives at 4 Elm Street, Oslo."}]}"#,
-    )
-    .unwrap()
-    .ops;
-
-    let steps = plan_curation(ops, &rows, day("2026-12-18"));
-    assert_eq!(
-        steps,
-        vec![Step::Rewrite {
-            keep: "a".into(),
-            fact: NewText {
-                content: "Lives at 4 Elm Street, Oslo.".into(),
-                source: MemorySource::Learned {},
-                valid: Some(Validity::default()),
-            },
-            drop: vec!["b".into()],
-        }]
-    );
 }

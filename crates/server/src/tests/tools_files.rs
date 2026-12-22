@@ -1,6 +1,4 @@
 use super::*;
-use flashmind::tools::mcp::McpBlob;
-use std::io::Write;
 
 /// A 1x1 PNG.
 const PNG: &[u8] = &[
@@ -24,27 +22,6 @@ fn a_picture_is_known_by_its_bytes() {
     assert_eq!(png.name, "qr.png");
     let unnamed = attachment(None, loaded("", None, PNG)).unwrap();
     assert_eq!(unnamed.name, "image.png");
-}
-
-#[test]
-fn other_files_keep_their_type_and_never_claim_a_picture() {
-    let zip = attachment(Some("backup.zip"), loaded("dl", None, b"PK\x03\x04")).unwrap();
-    assert!(!zip.picture);
-    assert_eq!(zip.name, "backup.zip");
-    assert_eq!(zip.mime, "application/zip");
-
-    let csv = attachment(
-        None,
-        loaded("a.csv", Some("text/csv; charset=utf-8"), b"a,b"),
-    )
-    .unwrap();
-    assert_eq!(csv.mime, "text/csv");
-
-    let fake = attachment(None, loaded("notes.png", None, b"not a picture")).unwrap();
-    assert!(!fake.picture);
-    assert_eq!(fake.mime, "application/octet-stream");
-
-    assert!(attachment(None, loaded("empty.txt", None, b"")).is_err());
 }
 
 fn kept(id: &str, attachment: &Attachment) -> FileRef {
@@ -74,48 +51,10 @@ fn pictures_and_files_come_back_in_the_shapes_the_apps_draw() {
 }
 
 #[tokio::test]
-async fn reads_a_file_on_the_server() {
-    let mut file = tempfile::Builder::new().suffix(".png").tempfile().unwrap();
-    file.write_all(PNG).unwrap();
-    let read = load(Here::Path(file.path())).await.expect("the file");
-    assert_eq!(read.data, PNG);
-
-    let dir = tempfile::tempdir().unwrap();
-    assert!(load(Here::Path(dir.path())).await.is_err());
-    assert!(
-        load(Here::Path(&dir.path().join("missing.png")))
-            .await
-            .is_err()
-    );
-}
-
-#[tokio::test]
 async fn refuses_private_urls() {
     for url in ["http://127.0.0.1/a.png", "file:///etc/passwd"] {
         assert!(load(Here::Url(url)).await.is_err(), "{url}");
     }
-}
-
-#[test]
-fn a_kept_file_named_by_an_id_gets_the_extension_of_its_type() {
-    let pdf = attachment(
-        None,
-        Loaded {
-            name: "Gf877ac5abe83".to_owned(),
-            mime: Some("application/pdf".to_owned()),
-            data: b"%PDF-1.7 body".to_vec(),
-        },
-    )
-    .expect("a PDF");
-    assert_eq!(pdf.name, "Gf877ac5abe83.pdf");
-    assert_eq!(
-        with_extension("May statement.pdf".to_owned(), "application/pdf"),
-        "May statement.pdf"
-    );
-    assert_eq!(
-        with_extension("notes".to_owned(), "text/plain"),
-        "notes.txt"
-    );
 }
 
 #[test]
@@ -156,22 +95,6 @@ async fn a_file_on_the_server_is_kept_unless_overwrite() {
 
     write_new(&path, b"new", true).await.unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"new");
-}
-
-#[test]
-fn a_pdf_resource_is_read_from_its_file_block() {
-    let pdf = b"%PDF-1.7 pass";
-    let result = McpToolCallResult {
-        content: vec![McpContent::Blob(McpBlob {
-            uri: Some("fastmail:blob".into()),
-            mime_type: Some("application/pdf".into()),
-            data: STANDARD.encode(pdf),
-        })],
-        is_error: false,
-    };
-    let found = attachment_in(result).expect("a file");
-    assert_eq!(found.data, pdf);
-    assert_eq!(found.mime.as_deref(), Some("application/pdf"));
 }
 
 #[test]

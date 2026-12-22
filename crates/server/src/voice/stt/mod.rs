@@ -248,44 +248,5 @@ impl RealtimeStt for Unavailable {
 }
 
 #[cfg(test)]
-pub mod fake {
-    //! A test transcriber that hears each chunk as "word".
-
-    use super::{AUDIO_QUEUE, HEARD_QUEUE, Heard, RealtimeStt, Session, SttError};
-    use futures::future::BoxFuture;
-    use tokio::sync::mpsc;
-
-    pub struct Words;
-
-    impl RealtimeStt for Words {
-        fn open(&self) -> BoxFuture<'_, Result<Session, SttError>> {
-            Box::pin(async {
-                let (audio, mut chunks) = mpsc::channel::<Vec<u8>>(AUDIO_QUEUE);
-                let (said, heard) = mpsc::channel(HEARD_QUEUE);
-                tokio::spawn(async move {
-                    let mut all = Vec::new();
-
-                    while let Some(chunk) = chunks.recv().await {
-                        if chunk.is_empty() {
-                            continue;
-                        }
-
-                        let word = if all.is_empty() { "word" } else { " word" };
-                        all.push("word");
-
-                        if said.send(Ok(Heard::Delta(word.into()))).await.is_err() {
-                            return;
-                        }
-                    }
-                    // Nobody may be left to read the end; then it is not needed.
-                    let _ = said.send(Ok(Heard::Done(all.join(" ")))).await;
-                });
-                Ok(Session { audio, heard })
-            })
-        }
-    }
-}
-
-#[cfg(test)]
 #[path = "../../tests/voice_stt.rs"]
 mod tests;

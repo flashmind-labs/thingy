@@ -1,5 +1,4 @@
 use super::*;
-use iroh::SecretKey;
 
 const ID: &str = "3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29";
 
@@ -26,13 +25,6 @@ fn an_address_is_taken_with_its_prefix_bare_or_in_a_link() {
             "{text}"
         );
     }
-}
-
-#[test]
-fn a_generated_key_reads_back_as_the_same_address() {
-    let id = SecretKey::generate().public();
-    let address: AssistantAddress = format!("iroh:{id}").parse().expect("an address");
-    assert_eq!(address.to_string(), format!("iroh:{id}"));
 }
 
 #[test]

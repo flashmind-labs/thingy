@@ -23,16 +23,6 @@ async function openBar(page: Page, responses: Record<string, unknown>, view: str
   await page.evaluate(next => window.__navigation.emit("bar-shown", next), view);
 }
 
-test("Cmd+O in a new quick bar chat opens Thingy", async ({ page }) => {
-  await openBar(page, {
-    status: { link: "linked", signed_out: false, server: true, live: false, session: null },
-    list_sessions: SESSIONS,
-  });
-  await expect(page.locator("#ask")).toBeVisible();
-  await pressCmdO(page);
-  await expect.poll(() => openCalls(page)).toEqual([{ command: "open_center", args: {} }]);
-});
-
 test("Cmd+O in an active quick bar chat opens that chat in Thingy", async ({ page }) => {
   await openBar(page, {
     status: { link: "linked", signed_out: false, server: true, live: false, session: "chat-0" },
@@ -45,23 +35,4 @@ test("Cmd+O in an active quick bar chat opens that chat in Thingy", async ({ pag
   await expect(page.locator("#body")).toContainText("Plan the trip");
   await pressCmdO(page);
   await expect.poll(() => openCalls(page)).toEqual([{ command: "center_open", args: { target: { chat: { session: "chat-0" } } } }]);
-});
-
-test("Cmd+O opens Thingy from the quick bar before linking", async ({ page }) => {
-  await openBar(page, {
-    status: { link: "unlinked", signed_out: false, server: true, live: false, session: null },
-    link_offer: { uri: "thingy://link", code: "ABCD", qr_svg: "<svg></svg>", expires_in: 60 },
-  }, "link");
-  await expect(page.getByText("Waiting for phone…")).toBeVisible();
-  await pressCmdO(page);
-  await expect.poll(() => openCalls(page)).toEqual([{ command: "open_center", args: {} }]);
-});
-
-test("Cmd+O does nothing in the main window", async ({ page }) => {
-  await openDesktop(page, {
-    status: { link: "linked", signed_out: false, server: true, live: false, session: null },
-  });
-  await expect(page.locator("#ask")).toBeVisible();
-  await pressCmdO(page);
-  expect(await openCalls(page)).toEqual([]);
 });

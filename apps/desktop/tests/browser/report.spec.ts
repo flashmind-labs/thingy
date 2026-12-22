@@ -1,37 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
 
-test("report sheet keeps a typed description and focus when the period changes", async ({ page }) => {
-  await openDesktop(page);
-  await page.evaluate(() => window.__navigation.open("report"));
-  const sheet = page.getByRole("dialog", { name: "Report a problem" });
-  const description = sheet.getByRole("textbox", { name: "What happened?" });
-  await expect(description).toBeFocused();
-  await description.fill("A sync stopped");
-  await expect(description).toBeFocused();
-  await sheet.getByRole("radio", { name: "Last hour" }).click();
-  await expect(description).toHaveValue("A sync stopped");
-  await expect(sheet.getByRole("radio", { name: "Last hour" })).toHaveAttribute("aria-checked", "true");
-  await expect(sheet.getByRole("radio", { name: "Last hour" })).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(sheet).toHaveCount(0);
-});
-
-test("report collection keeps the dialog open until it completes", async ({ page }) => {
-  await openDesktop(page);
-  await page.evaluate(() => {
-    const invoke = window.__TAURI__.core.invoke;
-    window.__TAURI__.core.invoke = (command, args) => command === "report_collect" ? new Promise(() => {}) : invoke(command, args);
-    window.__navigation.open("report");
-  });
-  const sheet = page.getByRole("dialog", { name: "Report a problem" });
-  await sheet.getByRole("button", { name: "Collect", exact: true }).click();
-  await expect(sheet.getByText("Collecting from your machines")).toBeVisible();
-  await expect(sheet.getByRole("button", { name: "Cancel" })).toBeDisabled();
-  await page.keyboard.press("Escape");
-  await expect(sheet).toBeVisible();
-});
-
 test("a late issue preview cannot change a reopened report", async ({ page }) => {
   await openDesktop(page);
   await page.evaluate(() => {

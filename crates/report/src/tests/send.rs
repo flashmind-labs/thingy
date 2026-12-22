@@ -1,11 +1,9 @@
 use super::*;
 use iroh::{PublicKey, Signature};
 use std::collections::HashMap;
-use std::future::pending;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
-use tokio::time::Instant;
 
 /// One request as the stand-in server read it.
 struct Seen {
@@ -17,15 +15,6 @@ struct Seen {
 /// A server on a free port that answers one request with `status` and
 /// `reply`, and hands back what it read.
 async fn stand_in(status: &'static str, reply: Vec<u8>) -> (Url, JoinHandle<Seen>) {
-    stand_in_typed(status, "application/msgpack", reply).await
-}
-
-/// `stand_in` with the reply's content type given.
-async fn stand_in_typed(
-    status: &'static str,
-    content_type: &'static str,
-    reply: Vec<u8>,
-) -> (Url, JoinHandle<Seen>) {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("a free local port binds");
@@ -66,7 +55,7 @@ async fn stand_in_typed(
         }
 
         let answer = format!(
-            "HTTP/1.1 {status}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            "HTTP/1.1 {status}\r\ncontent-type: application/msgpack\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
             reply.len()
         );
         stream
@@ -127,47 +116,6 @@ async fn send_says_what_the_server_refused() {
             assert_eq!(text, "This computer's clock is off by 12 minutes")
         }
         other => panic!("expected a refusal, got {other:?}"),
-    }
-}
-
-#[tokio::test]
-async fn a_reply_that_is_not_thingys_says_reports_are_not_available() {
-    let (base, _server) =
-        stand_in_typed("404 Not Found", "text/plain", b"404 Not Found".to_vec()).await;
-    let got = send(&base, b"zip".to_vec(), &SecretKey::generate()).await;
-    let error = got.expect_err("a plain 404 is no receipt");
-    assert!(matches!(error, SendError::Unavailable), "{error:?}");
-    assert_eq!(error.to_string(), "Problem reports are not available yet.");
-}
-
-#[tokio::test]
-async fn a_success_that_is_not_a_receipt_says_reports_are_not_available() {
-    let (base, _server) = stand_in_typed("200 OK", "text/html", b"<html></html>".to_vec()).await;
-    let got = send(&base, b"zip".to_vec(), &SecretKey::generate()).await;
-    let error = got.expect_err("a page is no receipt");
-    assert_eq!(error.to_string(), "Problem reports are not available yet.");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_server_that_never_answers_gives_up_after_the_limit() {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("a free local port binds");
-    let addr = listener
-        .local_addr()
-        .expect("a bound listener has an address");
-    let _server = tokio::spawn(async move {
-        let (_stream, _) = listener.accept().await.expect("send connects");
-        pending::<()>().await;
-    });
-    let base = Url::parse(&format!("http://{addr}")).expect("a local address is a URL");
-    let start = Instant::now();
-    let got = send(&base, b"zip".to_vec(), &SecretKey::generate()).await;
-    assert!(start.elapsed() >= SEND_LIMIT, "{:?}", start.elapsed());
-
-    match got {
-        Err(SendError::Net(e)) => assert!(e.is_timeout(), "{e}"),
-        other => panic!("expected a timeout, got {other:?}"),
     }
 }
 

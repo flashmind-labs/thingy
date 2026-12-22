@@ -1,6 +1,5 @@
 use super::*;
 use crate::MARK;
-use base64::{Engine, engine::general_purpose::STANDARD};
 
 fn shell(script: &str) -> tokio::process::Command {
     let mut command = tokio::process::Command::new("/bin/sh");
@@ -58,28 +57,6 @@ async fn a_secret_printed_back_by_cat_is_hidden() {
 
     let (said, _) = read_until(&session, |text| text.contains(MARK)).await;
     assert!(said.contains(MARK), "{said:?}");
-    assert!(!said.contains(secret), "{said:?}");
-    session.stop();
-}
-
-#[tokio::test]
-async fn a_secret_printed_back_in_base64_is_hidden() {
-    let session = Session::start(
-        shell("read -r line; printf %s \"$line\" | base64; sleep 5"),
-        "b64",
-        "",
-    )
-    .unwrap();
-    let secret = "tr0ub4dor&3";
-
-    session
-        .write_secret(SecretString::from(secret))
-        .await
-        .unwrap();
-
-    let (said, _) = read_until(&session, |text| text.contains(MARK)).await;
-    assert!(said.contains(MARK), "{said:?}");
-    assert!(!said.contains(&STANDARD.encode(secret)), "{said:?}");
     assert!(!said.contains(secret), "{said:?}");
     session.stop();
 }

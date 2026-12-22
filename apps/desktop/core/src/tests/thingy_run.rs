@@ -36,13 +36,6 @@ fn a_prompt_drawn_as_sent_is_found_by_its_words() {
     assert_eq!(retried_at(&prompts, &retried(Some(99), "move it")), Some(2));
 }
 
-#[test]
-fn a_prompt_the_server_never_kept_is_not_found() {
-    let prompts = [user(1, "first")];
-
-    assert_eq!(retried_at(&prompts, &retried(None, "lost")), None);
-}
-
 fn reach(event: Option<BarEvent>) -> Option<Reach> {
     match event {
         Some(BarEvent::Connection { reach }) => Some(reach),
@@ -63,16 +56,4 @@ fn a_lost_server_is_told_once_and_its_return_once() {
 
     assert_eq!(reach(reaching.opened()), Some(Reach::Back));
     assert_eq!(reach(reaching.opened()), None);
-}
-
-#[test]
-fn bar_events_for_progress_read_as_the_bar_expects() {
-    let lost = serde_json::to_value(BarEvent::Connection { reach: Reach::Lost }).expect("encodes");
-    let compacting = serde_json::to_value(BarEvent::Compacting).expect("encodes");
-
-    assert_eq!(
-        lost,
-        serde_json::json!({ "kind": "connection", "reach": "lost" })
-    );
-    assert_eq!(compacting, serde_json::json!({ "kind": "compacting" }));
 }

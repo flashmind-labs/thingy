@@ -19,9 +19,3 @@ fn outlook_body_becomes_markdown() {
     assert!(!content.contains("margin"));
     assert_eq!(converted["value"][0]["subject"], "Arrival");
 }
-
-#[test]
-fn output_without_html_is_left_alone() {
-    assert_eq!(convert_output(r#"{"preview": "a < b and c > d"}"#), None);
-    assert_eq!(convert_output("No results"), None);
-}

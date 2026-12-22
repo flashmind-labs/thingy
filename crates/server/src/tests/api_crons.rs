@@ -1,4 +1,4 @@
-//! Routines: a suggested name is made from the task and saved only by a rename.
+//! Routines: opening one gives its one dedicated chat, to its owner only.
 
 use super::*;
 use crate::{
@@ -57,77 +57,6 @@ async fn app(model: &'static str) -> (TestDb, Arc<App>) {
         ModelChoices::only("openai:test".parse().unwrap()),
     );
     (db, app)
-}
-
-async fn label(cx: &Cx, id: &str) -> String {
-    let crons = list_crons(cx.clone(), ListCrons {}).await.unwrap();
-    crons.into_iter().find(|c| c.id == id).unwrap().label
-}
-
-#[tokio::test]
-async fn a_suggested_name_comes_from_the_task_and_is_saved_only_by_a_rename() {
-    let (_db, app) = app("\"Plant watering.\"").await;
-    let alice = cx(&app, "alice");
-    let bob = cx(&app, "bob");
-    let id = create_cron(
-        alice.clone(),
-        CreateCron {
-            label: "Mine".into(),
-            prompt: "Remind me to water the plants".into(),
-            schedule: "0 9 * * *".into(),
-            bot_id: None,
-        },
-    )
-    .await
-    .unwrap();
-
-    let name = suggest_cron_name(alice.clone(), SuggestCronName { id: id.clone() })
-        .await
-        .unwrap();
-    assert_eq!(name, "Plant watering");
-    assert_eq!(label(&alice, &id).await, "Mine");
-
-    // Someone else's routine, or none, is not found.
-    let theirs = suggest_cron_name(bob, SuggestCronName { id: id.clone() }).await;
-    assert!(matches!(theirs, Err(ApiError::NotFound {})));
-    let none = suggest_cron_name(alice.clone(), SuggestCronName { id: "nope".into() }).await;
-    assert!(matches!(none, Err(ApiError::NotFound {})));
-
-    update_cron(
-        alice.clone(),
-        UpdateCron {
-            id: id.clone(),
-            enabled: None,
-            label: Some(name),
-            schedule: None,
-            bot_id: None,
-            clear_bot: false,
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(label(&alice, &id).await, "Plant watering");
-}
-
-#[tokio::test]
-async fn a_name_the_model_cannot_make_is_a_conflict() {
-    let (_db, app) = app("  \n").await;
-    let alice = cx(&app, "alice");
-    let id = create_cron(
-        alice.clone(),
-        CreateCron {
-            label: "Mine".into(),
-            prompt: "Remind me to water the plants".into(),
-            schedule: "0 9 * * *".into(),
-            bot_id: None,
-        },
-    )
-    .await
-    .unwrap();
-
-    let suggested = suggest_cron_name(alice.clone(), SuggestCronName { id: id.clone() }).await;
-    assert!(matches!(suggested, Err(ApiError::Conflict { .. })));
-    assert_eq!(label(&alice, &id).await, "Mine");
 }
 
 #[tokio::test]

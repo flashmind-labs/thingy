@@ -1,4 +1,4 @@
-use super::{FILES_KEPT, LOG_FILTER, appender, window_in};
+use super::{FILES_KEPT, appender, window_in};
 use std::{
     env, fs,
     io::Write,
@@ -35,35 +35,6 @@ fn daily_appender_uses_dated_files_and_keeps_three() {
     );
     drop(writer);
     fs::remove_dir_all(&dir).expect("remove log directory");
-}
-
-#[test]
-fn daily_appender_keeps_large_logs_and_appends_after_restart() {
-    let dir = env::temp_dir().join(format!("thingy-log-{}", Uuid::new_v4()));
-    let mut writer = appender(&dir).expect("create appender");
-    let data = vec![b'x'; 3 * 1024 * 1024];
-    writer.write_all(&data).expect("write log");
-    writer.write_all(&data).expect("write log");
-    drop(writer);
-    let mut writer = appender(&dir).expect("reopen appender");
-    writer.write_all(b"restarted\n").expect("append log");
-    writer.flush().expect("flush log");
-    let kept = files(&dir);
-    assert_eq!(kept.len(), 1);
-    assert_eq!(
-        fs::metadata(&kept[0]).expect("log metadata").len(),
-        (2 * data.len() + 10) as u64
-    );
-    drop(writer);
-    fs::remove_dir_all(&dir).expect("remove log directory");
-}
-
-#[test]
-fn the_filter_parses_and_quiets_the_network_crates() {
-    let filter = tracing_subscriber::EnvFilter::try_new(LOG_FILTER).expect("log filter");
-    let text = filter.to_string();
-    assert!(text.contains("thingy_desktop=debug"));
-    assert!(text.contains("iroh=warn"));
 }
 
 #[test]

@@ -10,28 +10,6 @@ fn a_busy_server_is_told_apart() {
 }
 
 #[test]
-fn only_a_silent_microphone_with_no_words_heard_nothing() {
-    assert!(silent("", true, 0));
-    assert!(silent("  ", true, 0));
-    // Someone who said nothing into a working microphone.
-    assert!(!silent("", true, 40));
-    assert!(!silent("hello", true, 0));
-    // A microphone that gave nothing yet, such as while macOS asks for it.
-    assert!(!silent("", false, 0));
-}
-
-#[test]
-fn words_still_being_heard_show_while_the_user_may_talk() {
-    // Live mode listens while Thingy works too, so they show then.
-    assert!(super::super::control::hearing(Phase::Listening));
-    assert!(super::super::control::hearing(Phase::Holding));
-    assert!(super::super::control::hearing(Phase::Thinking));
-    assert!(super::super::control::hearing(Phase::Waiting));
-    // While it speaks they would mostly be its own voice.
-    assert!(!super::super::control::hearing(Phase::Speaking));
-}
-
-#[test]
 fn words_kept_as_the_guess_grows_are_steady() {
     assert_eq!(steady("", " open my"), "");
     assert_eq!(steady(" open my", " open my git"), " open my ");

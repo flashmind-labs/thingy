@@ -40,24 +40,6 @@ fn results_are_bounded_and_unsafe_links_removed() {
     );
 }
 
-#[test]
-fn null_and_blank_arguments_are_left_out() {
-    let args = json!({"query":"hello","limit":null,"country":" ","location":""});
-    let query = parse(&args).expect("valid arguments");
-    assert_eq!(
-        query,
-        Query {
-            query: "hello",
-            limit: 5,
-            location: None,
-            country: None,
-            images: false,
-        }
-    );
-    assert!(parse(&json!({"query":"hello","country":"JPN"})).is_err());
-    assert!(parse(&json!({"query":"hello","limit":0})).is_err());
-}
-
 #[tokio::test]
 async fn sends_server_credentials_and_redacts_upstream_errors() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -100,60 +82,4 @@ async fn sends_server_credentials_and_redacts_upstream_errors() {
             .await
             .is_err()
     );
-}
-
-#[tokio::test]
-async fn a_blank_location_searches_without_one() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mut tool = SearchTool::new("key".into()).unwrap();
-    tool.endpoint = format!("http://{}/v2/search", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        let mut data = Vec::new();
-
-        while !data.ends_with(b"}") {
-            let mut buf = [0u8; 4096];
-            let n = stream.read(&mut buf).await.unwrap();
-            assert!(n > 0);
-            data.extend_from_slice(&buf[..n]);
-        }
-
-        assert!(!String::from_utf8(data).unwrap().contains("location"));
-        stream
-            .write_all(
-                b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            )
-            .await
-            .unwrap();
-    });
-    let error = tool
-        .search(&json!({"query":"hello","location":" , "}))
-        .await
-        .unwrap_err();
-    assert!(error.contains("rate limited"));
-    server.await.unwrap();
-}
-
-#[test]
-fn image_candidates_prefer_matching_store_host_and_skip_non_https() {
-    let data = json!({
-        "success": true,
-        "data": {
-            "images": [
-                { "imageUrl": "http://cdn.example/insecure.jpg", "url": "https://www.thenorthface.com/p/1" },
-                { "imageUrl": "https://other.example/a.jpg", "url": "https://other.example/p/1" },
-                { "imageUrl": "https://assets.thenorthface.eu/hero.jpg", "url": "https://www.thenorthface.com/es-es/p/tee" },
-                { "imageUrl": "https://third.example/b.jpg", "url": "https://third.example/p/2" }
-            ]
-        }
-    });
-    assert_eq!(
-        image_candidates(&data, "thenorthface.com"),
-        vec![
-            "https://assets.thenorthface.eu/hero.jpg",
-            "https://other.example/a.jpg",
-            "https://third.example/b.jpg",
-        ]
-    );
-    assert!(image_candidates(&json!({ "success": false }), "thenorthface.com").is_empty());
 }

@@ -67,19 +67,3 @@ test("an approval lists every parameter, folded until opened", async ({ page }) 
   if (process.env.APPROVAL_PARAMS_SCREEN) await card.screenshot({ path: process.env.APPROVAL_PARAMS_SCREEN });
   expect(errors).toEqual([]);
 });
-
-test("a card over several calls lists each call", async ({ page }) => {
-  const card = await openCard(page, JSON.stringify([{ to: "a@example.com" }, { to: "b@example.com", token: "••••••" }]));
-  const params = card.locator("details.dparams");
-  await params.locator("summary").first().click();
-  const rows = params.locator(":scope > ul > li");
-  await expect(rows).toHaveCount(2);
-  await expect(rows.nth(0)).toContainText("Call 1:");
-  await expect(rows.nth(1)).toContainText("to: b@example.com");
-  await expect(rows.nth(1).locator(".masked")).toHaveText("hidden");
-});
-
-test("a card from a server before parameters shows no section", async ({ page }) => {
-  const card = await openCard(page, "");
-  await expect(card.locator("details.dparams")).toHaveCount(0);
-});

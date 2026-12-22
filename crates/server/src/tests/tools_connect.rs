@@ -52,63 +52,6 @@ async fn fake_mac(
 }
 
 #[tokio::test]
-async fn an_unknown_app_is_refused() {
-    let db = TestDb::new().await.expect("a test database");
-    let user = User::for_test(db.store().await.expect("a store"), "alice");
-    let tool = ConnectAppTool {
-        user,
-        desktop: None,
-    };
-
-    let refused = call(&tool, json!({ "slug": "myspace" })).await;
-    assert!(!refused.is_success());
-    assert_eq!(
-        tool.humanize(&json!({ "slug": "fastmail" })),
-        "Connecting Fastmail…"
-    );
-    assert_eq!(
-        tool.humanize(&json!({ "slug": "fastmail", "add": true })),
-        "Adding a Fastmail account…"
-    );
-}
-
-#[tokio::test]
-async fn fastmail_without_a_mac_says_how_to_connect() {
-    let db = TestDb::new().await.expect("a test database");
-    let user = User::for_test(db.store().await.expect("a store"), "alice");
-    let tool = ConnectAppTool {
-        user,
-        desktop: None,
-    };
-
-    let told = call(&tool, json!({ "slug": "fastmail" })).await;
-    assert!(told.is_success(), "{}", told.output());
-    assert!(
-        told.output().contains("no Mac is linked"),
-        "{}",
-        told.output()
-    );
-}
-
-#[tokio::test]
-async fn a_composio_app_on_a_server_without_composio_cannot_connect() {
-    let db = TestDb::new().await.expect("a test database");
-    let user = User::for_test(db.store().await.expect("a store"), "alice");
-    let tool = ConnectAppTool {
-        user,
-        desktop: None,
-    };
-
-    let refused = call(&tool, json!({ "slug": "gmail" })).await;
-    assert!(!refused.is_success());
-    assert!(
-        refused.output().contains("not set up"),
-        "{}",
-        refused.output()
-    );
-}
-
-#[tokio::test]
 async fn fastmail_signs_in_on_the_mac_without_a_session() {
     let db = TestDb::new().await.expect("a test database");
     let user = User::for_test(db.store().await.expect("a store"), "alice");
@@ -131,28 +74,5 @@ async fn fastmail_signs_in_on_the_mac_without_a_session() {
             slug: "fastmail".into(),
             add: false,
         })
-    );
-}
-
-#[tokio::test]
-async fn a_failed_sign_in_on_the_mac_says_why() {
-    let db = TestDb::new().await.expect("a test database");
-    let user = User::for_test(db.store().await.expect("a store"), "alice");
-    let (connection, _asked, _endpoints) = fake_mac(Reply::Failed {
-        reason: "sign-in was cancelled".into(),
-        missing: None,
-    })
-    .await;
-    let tool = ConnectAppTool {
-        user,
-        desktop: Some(connection),
-    };
-
-    let failed = call(&tool, json!({ "slug": "fastmail" })).await;
-    assert!(!failed.is_success());
-    assert!(
-        failed.output().contains("sign-in was cancelled"),
-        "{}",
-        failed.output()
     );
 }

@@ -217,7 +217,3 @@ fn streak(days: &[NaiveDate], today: NaiveDate) -> i64 {
 
     streak
 }
-
-#[cfg(test)]
-#[path = "../tests/store_habits.rs"]
-mod tests;

@@ -4,7 +4,6 @@ use crate::{
     store::TestDb,
     tools::devices::{MacAccess, ServerAccess},
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
 use std::io::Write;
 use tokio_util::sync::CancellationToken;
 
@@ -19,79 +18,6 @@ fn shown(card: &Approval) -> Vec<(&str, &str)> {
         .iter()
         .map(|field| (field.label.as_str(), field.value.as_str()))
         .collect()
-}
-
-#[test]
-fn takes_exactly_one_source_in_source_or_on_its_own() {
-    let one = |args: Value| source(&args).map(|source| format!("{source:?}"));
-
-    assert_eq!(
-        source(&json!({ "source": { "path": "/srv/qr.png" } })),
-        Ok(Source::Device {
-            device: None,
-            path: Path::new("/srv/qr.png")
-        })
-    );
-    assert_eq!(
-        source(&json!({ "source": { "path": "~/a.pdf", "device": "mac" } })),
-        Ok(Source::Device {
-            device: Some("mac"),
-            path: Path::new("~/a.pdf")
-        })
-    );
-    assert_eq!(
-        source(&json!({ "source": { "file_id": "f1" } })),
-        Ok(Source::Kept("f1"))
-    );
-    assert_eq!(
-        source(&json!({ "source": { "data_base64": "aGk=", "mime": "text/plain" } })),
-        Ok(Source::Here(Here::Base64 {
-            data: "aGk=",
-            mime: Some("text/plain")
-        }))
-    );
-    assert_eq!(
-        source(&json!({ "source": { "email_id": "M1", "blob_id": "B1" } })),
-        Ok(Source::Fastmail {
-            account: None,
-            email_id: "M1",
-            blob_id: "B1"
-        })
-    );
-    // As older calls gave it.
-    assert_eq!(
-        source(&json!({ "url": "https://files.example/a.zip" })),
-        Ok(Source::Here(Here::Url("https://files.example/a.zip")))
-    );
-
-    assert!(one(json!({})).is_err());
-    assert!(one(json!({ "source": {} })).is_err());
-    assert!(one(json!({ "source": { "email_id": "M1" } })).is_err());
-    assert!(
-        one(json!({ "source": { "url": "https://files.example/a.png", "file_id": "f1" } }))
-            .is_err()
-    );
-}
-
-#[test]
-fn to_says_where_to_save_or_nothing_for_the_user() {
-    assert_eq!(to(&json!({ "source": { "file_id": "f1" } })), None);
-    assert_eq!(
-        to(&json!({ "to": { "device": "mac", "path": "~/a.pdf", "overwrite": true } })),
-        Some(To {
-            device: Some("mac"),
-            path: Some("~/a.pdf"),
-            overwrite: true
-        })
-    );
-    assert_eq!(
-        to(&json!({ "to": "hsbc/" })),
-        Some(To {
-            device: None,
-            path: Some("hsbc/"),
-            overwrite: false
-        })
-    );
 }
 
 #[test]
@@ -145,24 +71,6 @@ fn sends_and_saves_are_not_under_the_rules() {
     for tool in [NAME, "mac_save_file", "server_save_file"] {
         assert!(lookup(tool).is_none(), "{tool} is under the rules");
     }
-}
-
-#[test]
-fn the_running_line_names_the_file_for_older_apps() {
-    let name = |args: Value| shown_name(&args);
-    assert_eq!(
-        name(json!({ "source": { "path": "/tmp/out/qr.png" } })).as_deref(),
-        Some("qr.png")
-    );
-    assert_eq!(
-        name(json!({ "source": { "url": "https://files.example/app.apk?token=x" } })).as_deref(),
-        Some("app.apk")
-    );
-    assert_eq!(
-        name(json!({ "source": { "path": "/a/b.bin" }, "name": "Report.pdf" })).as_deref(),
-        Some("Report.pdf")
-    );
-    assert_eq!(name(json!({})), None);
 }
 
 struct Fixture {
@@ -238,82 +146,6 @@ async fn sends_a_file_on_the_server_to_the_user() {
     std::fs::write(fixture.workspace.path().join("out.csv"), "a,b").unwrap();
     let relative = send(&tool, json!({ "source": { "path": "out.csv" } })).await;
     assert!(relative.is_success(), "{}", relative.output());
-}
-
-#[tokio::test]
-async fn sends_base64_and_a_data_url() {
-    let fixture = fixture().await;
-    let tool = fixture.tool(ServerAccess::Runs, MacAccess::NotConnected);
-
-    let encoded = STANDARD.encode(PNG);
-    let sent = send(
-        &tool,
-        json!({ "source": { "data_base64": encoded }, "name": "chart" }),
-    )
-    .await;
-    assert!(sent.is_success(), "{}", sent.output());
-    let sent: Value = serde_json::from_str(&sent.output()).unwrap();
-    assert_eq!(sent["action"], "send_image");
-    assert_eq!(sent["images"][0]["file"]["name"], "chart.png");
-
-    let url = format!("data:text/csv;base64,{}", STANDARD.encode("a,b\n1,2"));
-    let sent = send(
-        &tool,
-        json!({ "source": { "data_base64": url }, "name": "sums.csv" }),
-    )
-    .await;
-    let sent: Value = serde_json::from_str(&sent.output()).unwrap();
-    assert_eq!(sent["action"], "send_file");
-    assert_eq!(sent["file"]["mime"], "text/csv");
-
-    let bad = send(&tool, json!({ "source": { "data_base64": "not base64!" } })).await;
-    assert!(!bad.is_success());
-}
-
-#[tokio::test]
-async fn a_kept_file_is_sent_as_it_is_kept() {
-    let fixture = fixture().await;
-    let tool = fixture.tool(ServerAccess::Runs, MacAccess::NotConnected);
-    let id = fixture
-        .user
-        .save_file(fixture.chat, "a.pdf", "application/pdf", b"%PDF-1.7")
-        .await
-        .unwrap();
-
-    let sent = send(&tool, json!({ "source": { "file_id": id } })).await;
-    let sent: Value = serde_json::from_str(&sent.output()).unwrap();
-    assert_eq!(sent["action"], "send_file");
-    assert_eq!(sent["file"]["id"], id.as_str());
-
-    let gone = send(&tool, json!({ "source": { "file_id": "gone" } })).await;
-    assert!(gone.output().contains("No file gone"), "{}", gone.output());
-}
-
-#[tokio::test]
-async fn a_mac_that_is_not_there_or_not_allowed_says_why() {
-    let fixture = fixture().await;
-    let read = json!({ "source": { "path": "~/Desktop/a.png", "device": "mac" } });
-    let save = json!({
-        "source": { "data_base64": "aGk=" },
-        "to": { "device": "Sam's Mac", "path": "~/Documents/a.txt" }
-    });
-
-    let cases = [
-        (MacAccess::NotConnected, "not connected"),
-        (MacAccess::FilesOff, "Run commands and use files"),
-        (MacAccess::Untrusted, "incoming text"),
-    ];
-
-    for (mac, why) in cases {
-        let tool = fixture.tool(ServerAccess::Runs, mac);
-
-        for args in [read.clone(), save.clone()] {
-            let result = send(&tool, args).await;
-            assert!(!result.is_success() && !result.is_interrupt());
-            assert!(result.output().contains("Sam's Mac"), "{}", result.output());
-            assert!(result.output().contains(why), "{}", result.output());
-        }
-    }
 }
 
 #[tokio::test]

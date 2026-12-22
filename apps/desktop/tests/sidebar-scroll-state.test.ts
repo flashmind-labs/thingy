@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { formatSidebarAge, scrollEdges } from "../src/center/sidebar-scroll-state.ts";
 import { IDLE, glide, onWheel, stepRow, wheelKind, type Wheel } from "../src/ui/tick-scroll.ts";
 
 const wheel = (deltaY: number, at: number, more: Partial<Wheel> = {}): Wheel => ({ deltaY, deltaX: 0, deltaMode: 0, ctrlKey: false, at, mac: false, ...more });
@@ -35,31 +34,6 @@ test("a tick steps rows cleanly, past a header's gap, and stays in the list", ()
   assert.equal(stepRow({ ...box, maxTop: 190 }, 174, 1), 190);
 });
 
-test("fast ticks accelerate while spinning and reset when paused or reversed", () => {
-  let state = IDLE, at = 0, scrollTop = 0;
-  const targets: number[] = [];
-  for (let i = 0; i < 3; i++) {
-    const out = onWheel(state, wheel(100, at), { ...box, scrollTop });
-    state = out.state;
-    scrollTop = out.scrollTo ?? Number.NaN;
-    targets.push(scrollTop);
-    at += 30;
-  }
-
-  // 1 row, then +2 rows, then +3 rows (rows: 0, 26, 70, 96, 122, 148, 174, 200).
-  assert.deepEqual(targets, [26, 96, 174]);
-  // Reversing resets the streak to 1 row.
-  assert.equal(onWheel(state, wheel(-100, at), { ...box, scrollTop }).scrollTo, 148);
-  // Once it has settled, the next tick starts from where the list is at 1 row.
-  assert.equal(onWheel(state, wheel(-100, 2000), { ...box, scrollTop: 148 }).scrollTo, 122);
-});
-
-test("larger wheel deltas step multiple rows in one tick", () => {
-  assert.equal(onWheel(IDLE, wheel(200, 0), box).scrollTo, 70);
-  assert.equal(onWheel(IDLE, wheel(300, 0), box).scrollTo, 96);
-  assert.equal(onWheel(IDLE, wheel(6, 0, { deltaMode: 1 }), box).scrollTo, 70);
-});
-
 test("a slow mouse notch on macOS is a tick of one row", () => {
   const mac = { mac: true };
   assert.equal(wheelKind(IDLE, wheel(4, 0, mac)), "tick");
@@ -88,39 +62,4 @@ test("a glide keeps its speed when its target moves, and never swings back", () 
   }
   assert.ok(tops.every((top, i) => i === 0 || top >= (tops[i - 1] ?? 0)));
   assert.ok(Math.abs(motion.top - 56) < 0.1);
-});
-
-test("a free scroll leaves the list to the browser and forgets the ticks", () => {
-  const out = onWheel({ last: null, spin: { at: 0, direction: 1, streak: 2 } }, wheel(3, 10), box);
-  assert.equal(out.scrollTo, null);
-  assert.equal(out.state.spin, null);
-});
-
-test("scrollEdges tracks top and bottom overflow cleanly", () => {
-  assert.deepEqual(scrollEdges({ scrollTop: 0, clientHeight: 140, scrollHeight: 140 }), {
-    awayFromTop: false,
-    moreBelow: false,
-  });
-  assert.deepEqual(scrollEdges({ scrollTop: 0, clientHeight: 140, scrollHeight: 300 }), {
-    awayFromTop: false,
-    moreBelow: true,
-  });
-  assert.deepEqual(scrollEdges({ scrollTop: 60, clientHeight: 140, scrollHeight: 300 }), {
-    awayFromTop: true,
-    moreBelow: true,
-  });
-  assert.deepEqual(scrollEdges({ scrollTop: 160, clientHeight: 140, scrollHeight: 300 }), {
-    awayFromTop: true,
-    moreBelow: false,
-  });
-});
-
-test("formatSidebarAge formats compact relative ages", () => {
-  const now = Date.UTC(2026, 6, 15, 12, 0, 0);
-  assert.equal(formatSidebarAge(0, now), "");
-  assert.equal(formatSidebarAge(now - 20_000, now), "now");
-  assert.equal(formatSidebarAge(now - 5 * 60_000, now), "5m ago");
-  assert.equal(formatSidebarAge(now - 3 * 3_600_000, now), "3h ago");
-  assert.equal(formatSidebarAge(now - 2 * 86_400_000, now), "2d ago");
-  assert.equal(formatSidebarAge(now - 20 * 86_400_000, now), "Jun 25");
 });

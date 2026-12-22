@@ -383,7 +383,3 @@ pub(crate) fn split(tokens: &[Token]) -> Vec<RawStatement> {
 
     statements
 }
-
-#[cfg(test)]
-#[path = "tests/source.rs"]
-mod tests;

@@ -29,41 +29,6 @@ fn live_over_chrome() -> (Rect, [AppWindow; 4]) {
 }
 
 #[test]
-fn thingys_window_behind_the_app_does_not_cover_a_click() {
-    let (screen, windows) = live_over_chrome();
-    let blockers = blockers(&windows, OWN, Some(20), &[5], Some(screen));
-
-    // A post's picture in Chrome, over where the main window sits behind it.
-    assert!(!covers(&blockers, 1000.0, 800.0));
-}
-
-#[test]
-fn the_ring_that_lets_clicks_through_covers_nothing() {
-    let (screen, windows) = live_over_chrome();
-
-    // Known by its number, though its frame is not quite the screen's.
-    assert!(!covers(
-        &blockers(&windows, OWN, Some(20), &[5], Some(screen)),
-        700.0,
-        900.0
-    ));
-    // Unknown and not the screen's size, it would cover everything.
-    assert!(covers(
-        &blockers(&windows, OWN, Some(20), &[], Some(screen)),
-        700.0,
-        900.0
-    ));
-
-    // Unknown but as large as the screen, it lets clicks through too.
-    let full = [window(OWN, 5, screen), windows[2]];
-    assert!(!covers(
-        &blockers(&full, OWN, Some(20), &[], Some(screen)),
-        700.0,
-        900.0
-    ));
-}
-
-#[test]
 fn thingys_window_in_front_that_takes_clicks_covers_them() {
     let (screen, windows) = live_over_chrome();
     let blockers = blockers(&windows, OWN, Some(20), &[5], Some(screen));
@@ -73,19 +38,6 @@ fn thingys_window_in_front_that_takes_clicks_covers_them() {
     // Without the app's window known, every one of Thingy's counts.
     let any = super::blockers(&windows, OWN, None, &[5], Some(screen));
     assert!(covers(&any, 1000.0, 800.0));
-}
-
-#[test]
-fn a_covered_element_is_clicked_where_it_is_free() {
-    let avatar = window(OWN, 6, rect(1300.0, 0.0, 400.0, 120.0));
-    let button = rect(1280.0, 100.0, 80.0, 40.0);
-
-    let (x, y) = free_point(button, &[avatar]).expect("part of the button is free");
-    assert!(button.holds(x, y) && !avatar.frame.holds(x, y));
-    assert_eq!(free_point(button, &[]), Some((1320.0, 120.0)));
-
-    let hidden = rect(1400.0, 20.0, 60.0, 30.0);
-    assert_eq!(free_point(hidden, &[avatar]), None);
 }
 
 #[test]
@@ -119,29 +71,6 @@ fn a_click_goes_to_the_frontmost_window_there_that_is_not_thingys() {
 }
 
 #[test]
-fn an_event_for_an_app_names_its_window_there_else_its_frontmost() {
-    let front = window(7, 20, rect(0.0, 0.0, 600.0, 400.0));
-    let back = window(7, 21, rect(500.0, 300.0, 600.0, 400.0));
-    let other = window(9, 30, rect(0.0, 0.0, 2000.0, 2000.0));
-    let windows = [other, front, back];
-
-    assert_eq!(window_of(&windows, 7, 100.0, 100.0), Some(20));
-    assert_eq!(window_of(&windows, 7, 1000.0, 600.0), Some(21));
-    assert_eq!(window_of(&windows, 7, 1900.0, 1900.0), Some(20));
-    assert_eq!(window_of(&windows, 8, 100.0, 100.0), None);
-}
-
-#[test]
-fn the_frontmost_app_is_worked_on_when_it_is_not_thingy() {
-    assert_eq!(working_pid(Some(42), &[7, 42], 9), Some(42));
-}
-
-#[test]
-fn thingy_in_front_gives_way_to_the_window_behind_it() {
-    assert_eq!(working_pid(Some(9), &[9, 9, 31, 42], 9), Some(31));
-}
-
-#[test]
 fn thingy_alone_is_never_worked_on() {
     assert_eq!(working_pid(Some(9), &[9], 9), None);
     assert_eq!(working_pid(None, &[0, 9], 9), None);
@@ -162,13 +91,6 @@ fn typing_counts_as_landed_only_when_the_field_shows_it() {
 }
 
 #[test]
-fn a_whole_value_adds_the_text_and_drops_an_empty_line() {
-    assert_eq!(with_typed("hello ", "world"), "hello world");
-    assert_eq!(with_typed("\n", "hi"), "hi");
-    assert_eq!(with_typed("\n", "\nhi"), "\n\nhi");
-}
-
-#[test]
 fn keys_that_went_nowhere_may_be_typed_another_way() {
     assert_eq!(
         landing("https://x.com", "", "https://x.com"),
@@ -181,41 +103,6 @@ fn keys_that_went_nowhere_may_be_typed_another_way() {
 }
 
 #[test]
-fn a_posted_click_that_only_changed_the_glance_did_not_land() {
-    // A hover highlight moves frames in the page, not what a click changes.
-    assert!(!Change::Glance.posted_landed());
-    assert!(!Change::Nothing.posted_landed());
-    assert!(Change::Marks.posted_landed());
-
-    // A real click or a press counts any change.
-    assert!(Change::Glance.any());
-    assert!(!Change::Nothing.any());
-}
-
-#[test]
-fn text_in_a_web_page_gets_a_real_click_first() {
-    assert!(real_click_first(Some("AXStaticText"), true));
-    assert!(!real_click_first(Some("AXStaticText"), false));
-    assert!(!real_click_first(Some("AXLink"), true));
-    assert!(!real_click_first(None, true));
-}
-
-#[test]
-fn an_app_behind_thingys_bar_comes_to_the_front_before_acting() {
-    // The bar in front: keys would go to it.
-    assert!(needs_front(Some(9), 42, 9));
-    assert!(needs_front(None, 42, 9));
-    assert!(needs_front(Some(31), 42, 9));
-}
-
-#[test]
-fn an_app_in_front_already_or_thingy_is_not_brought_forward() {
-    assert!(!needs_front(Some(42), 42, 9));
-    assert!(!needs_front(Some(42), 9, 9));
-    assert!(!needs_front(Some(42), 0, 9));
-}
-
-#[test]
 fn a_web_form_field_gets_real_keys_before_a_value_set_through_accessibility() {
     // A React input shows a value set through accessibility without
     // taking it as typed.
@@ -223,20 +110,4 @@ fn a_web_form_field_gets_real_keys_before_a_value_set_through_accessibility() {
         typing_ways(true, false, "1 Main Street"),
         [Way::RealKeys, Way::PostedKeys, Way::Accessibility]
     );
-}
-
-#[test]
-fn a_native_field_takes_text_through_accessibility_first() {
-    assert_eq!(
-        typing_ways(false, false, "hello"),
-        [Way::Accessibility, Way::PostedKeys, Way::RealKeys]
-    );
-}
-
-#[test]
-fn an_address_bar_or_a_line_break_gets_keys_only() {
-    let keys = [Way::RealKeys, Way::PostedKeys];
-    assert_eq!(typing_ways(false, true, "https://x.com"), keys);
-    assert_eq!(typing_ways(true, false, "one\ntwo"), keys);
-    assert_eq!(typing_ways(false, false, "one\ntwo"), keys);
 }

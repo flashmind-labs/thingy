@@ -14,11 +14,9 @@
 //! `on_two`, `on_three`, `on_single` and `on_held` decide.
 
 use super::avatar::{Clicked, Clicks};
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 use crate::desktop::presses::own_modifier;
 pub use crate::desktop::presses::posted_just_now;
-#[cfg(test)]
-use crate::desktop::presses::posting_press;
 #[cfg(target_os = "macos")]
 use crate::desktop::presses::since_own_press;
 use std::time::{Duration, Instant};

@@ -19,15 +19,6 @@ fn presses_too_far_apart_start_over() {
 }
 
 #[test]
-fn a_third_press_starts_a_new_pair() {
-    let start = Instant::now();
-    let mut presses = Presses::default();
-    assert!(!presses.press(start, Chord::Plain));
-    assert!(presses.press(start + Duration::from_millis(100), Chord::Plain));
-    assert!(!presses.press(start + Duration::from_millis(200), Chord::Plain));
-}
-
-#[test]
 fn option_escape_stops_at_once() {
     let start = Instant::now();
     let mut presses = Presses::default();

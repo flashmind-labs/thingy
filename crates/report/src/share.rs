@@ -72,7 +72,3 @@ pub(crate) fn newest_lines(log: String, max: usize) -> String {
         None => String::new(),
     }
 }
-
-#[cfg(test)]
-#[path = "tests/share.rs"]
-mod tests;

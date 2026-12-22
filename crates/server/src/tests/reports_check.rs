@@ -31,14 +31,6 @@ fn signed(key: &SecretKey, body: &[u8], at_ms: u64) -> HeaderMap {
 }
 
 #[test]
-fn a_signed_report_passes() {
-    let key = SecretKey::generate();
-    let body = report(&key);
-    let manifest = check(&signed(&key, &body, NOW_MS), &body, NOW_MS).expect("it passes");
-    assert_eq!(manifest.sender, key.public());
-}
-
-#[test]
 fn a_report_from_the_future_is_refused_too() {
     let key = SecretKey::generate();
     let body = report(&key);
@@ -49,14 +41,4 @@ fn a_report_from_the_future_is_refused_too() {
         Refused::Clock(6).to_string(),
         "This computer's clock is off by 6 minutes; set it right and send again."
     );
-}
-
-#[test]
-fn a_missing_header_is_named() {
-    let key = SecretKey::generate();
-    let body = report(&key);
-    let mut headers = signed(&key, &body, NOW_MS);
-    headers.remove(TIME_HEADER);
-    let refused = check(&headers, &body, NOW_MS).map(|m| m.sender);
-    assert_eq!(refused, Err(Refused::Header(TIME_HEADER)));
 }

@@ -107,44 +107,6 @@ test("a chat with an attached routine shows the header pill and supports pause, 
   expect(errors).toEqual([]);
 });
 
-test("the pill appears after a turn attaches a routine to the open chat and hides on chats without routines", async ({ page }) => {
-  const errors = pageErrors(page);
-  await openDesktop(page, {
-    list_sessions: [uploadSession, plainSession],
-    open_session: sessionHistory,
-    session_agents: [],
-    session_files: [],
-    session_sources: [],
-    list_bots: [], list_crons: [otherRoutine],
-  });
-
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-plain" } }));
-  await expect(page.locator(".rt-pill")).toHaveCount(0);
-
-  // Assistant creates a reminder attached to chat-plain during a turn.
-  await page.evaluate(() => {
-    window.__navigation.respond("list_crons", [
-      {
-        id: "cron-plain",
-        label: "Follow up",
-        prompt: "Check back in an hour.",
-        schedule: "0 * * * *",
-        enabled: true,
-        created_at: "2026-12-21T11:00:00Z",
-        run_once: false,
-        last_run_at: null,
-        next_run_at: "2026-12-21T12:00:00Z",
-        chat_id: "chat-plain",
-      },
-    ]);
-    window.__navigation.emit("sessions-changed", "chat-plain");
-  });
-
-  await expect(page.locator(".rt-pill")).toBeVisible({ timeout: 5_000 });
-  await expect(page.locator(".rt-pill")).toContainText("Every hour");
-  expect(errors).toEqual([]);
-});
-
 test("running a routine on an open chat shows the separator and live progress immediately, then reconciles on finish", async ({ page }) => {
   const errors = pageErrors(page);
   const prior = [

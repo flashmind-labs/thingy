@@ -45,7 +45,3 @@ fn decode(png: &str) -> Result<ImageData<'static>> {
         bytes: Cow::Owned(image.into_raw()),
     })
 }
-
-#[cfg(test)]
-#[path = "../tests/chat_clipboard.rs"]
-mod tests;

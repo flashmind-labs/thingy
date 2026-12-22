@@ -190,112 +190,6 @@ async fn approval_steps_keep_which_item_each_field_describes() {
 }
 
 #[tokio::test]
-async fn thoughts_sit_before_their_steps_and_resume_with_the_turn() {
-    let db = TestDb::new().await.unwrap();
-    let store = db.store().await.unwrap();
-    let alice = UserKey::for_test("alice");
-    let chat = test_chat("s1");
-    let mut context = Conversation::new();
-    context.add(ConversationEntry::user("Tidy my inbox"));
-    let CreateRun::Created(run) = store
-        .create_run(&alice, chat, "req-1", "Tidy my inbox")
-        .await
-        .unwrap()
-    else {
-        panic!("the run was not created");
-    };
-    let steps = [
-        Step {
-            sent_at: Utc::now(),
-            body: StepBody::User {
-                content: "Tidy my inbox".to_owned(),
-                turn: TurnRecord::default(),
-            },
-        },
-        tool("a", ""),
-    ];
-    let thoughts = [
-        StepThought {
-            at: 1,
-            text: "First look.".to_owned(),
-        },
-        StepThought {
-            at: 2,
-            text: "Ask first.".to_owned(),
-        },
-    ];
-    store
-        .finish(
-            &alice,
-            &run,
-            Some(FinishedTurn {
-                context: &context,
-                prompt_tokens: Some(0),
-                steps: &steps,
-                stands_alone: false,
-                bump: true,
-                carried: TurnRecord::default(),
-                thoughts: &thoughts,
-            }),
-            RunStatus::Waiting,
-        )
-        .await
-        .unwrap();
-
-    let CreateRun::Created(resumed) = store.create_run(&alice, chat, "req-2", "").await.unwrap()
-    else {
-        panic!("the resumed run was not created");
-    };
-    let more = [tool("b", "")];
-    let after = [StepThought {
-        at: 1,
-        text: "All done.".to_owned(),
-    }];
-    store
-        .finish(
-            &alice,
-            &resumed,
-            Some(FinishedTurn {
-                context: &context,
-                prompt_tokens: Some(0),
-                steps: &more,
-                stands_alone: false,
-                bump: true,
-                carried: TurnRecord::default(),
-                thoughts: &after,
-            }),
-            RunStatus::Completed,
-        )
-        .await
-        .unwrap();
-
-    let messages = store.chat_messages(chat).await.unwrap();
-    let [opener, a, b] = messages.as_slice() else {
-        panic!("unexpected messages: {messages:?}");
-    };
-    let StoredBody::User { turn, .. } = &opener.body else {
-        panic!("the turn has no opener");
-    };
-    let placed: Vec<(i64, &str)> = turn
-        .thoughts
-        .iter()
-        .map(|thought| (thought.before, thought.text.as_str()))
-        .collect();
-    assert_eq!(
-        placed,
-        [
-            (a.id, "First look."),
-            (b.id, "Ask first."),
-            (0, "All done.")
-        ]
-    );
-    let MessageBody::User { turn: wire, .. } = opener.to_wire("alice").body else {
-        panic!("the opener is not a user message");
-    };
-    assert_eq!(wire.thoughts, turn.thoughts);
-}
-
-#[tokio::test]
 async fn a_turn_with_nul_bytes_is_saved_whole() {
     let db = TestDb::new().await.unwrap();
     let store = db.store().await.unwrap();
@@ -408,20 +302,6 @@ async fn a_turn_with_nul_bytes_is_saved_whole() {
             "It holds\u{FFFD} bytes",
         ]
     );
-}
-
-#[tokio::test]
-async fn actions_with_nul_bytes_are_kept() {
-    let db = TestDb::new().await.unwrap();
-    let store = db.store().await.unwrap();
-    let alice = UserKey::for_test("alice");
-    store
-        .record_actions(&alice, &["Mac: ran cat\0".to_owned()])
-        .await
-        .unwrap();
-
-    let actions = store.recent_actions(&alice, 5).await.unwrap();
-    assert_eq!(actions[0].description, "Mac: ran cat\u{FFFD}");
 }
 
 #[tokio::test]

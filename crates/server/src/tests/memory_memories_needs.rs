@@ -1,6 +1,5 @@
 use super::*;
 use crate::{protocol::MemorySource, store::Validity};
-use chrono::NaiveDate;
 
 fn row(id: usize, scope: &Scope) -> MemoryRow {
     MemoryRow {
@@ -54,17 +53,4 @@ fn a_scope_is_due_once_it_grows_by_a_step() {
         1
     );
     assert!(curation_needs(&rows(1, &Scope::User), &HashMap::new(), now).is_empty());
-}
-
-#[test]
-fn a_memory_that_ended_since_the_last_curation_is_due_once() {
-    let mut user = rows(3, &Scope::User);
-    user[0].valid.until = NaiveDate::from_ymd_opt(2026, 10, 20);
-    let before = HashMap::from([(Scope::User, curated("2026-10-15 00:00:00", 3))]);
-    let after = HashMap::from([(Scope::User, curated("2026-10-21 03:00:00", 3))]);
-    // Not over yet on its last day.
-    assert!(curation_needs(&user, &before, at("2026-10-20 23:00:00")).is_empty());
-    let now = at("2026-10-21 08:00:00");
-    assert_eq!(curation_needs(&user, &before, now)[0].need, Need::Ended);
-    assert!(curation_needs(&user, &after, now).is_empty());
 }

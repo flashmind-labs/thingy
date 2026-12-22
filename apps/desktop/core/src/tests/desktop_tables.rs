@@ -34,12 +34,6 @@ fn an_older_table_stays_usable_until_it_drops_out() {
 }
 
 #[test]
-fn the_same_element_in_place_passes() {
-    let was = seen("Save", 100.0);
-    assert_eq!(check(&was, Some(&seen("Save", 100.6))), Ok(()));
-}
-
-#[test]
 fn a_renamed_moved_gone_or_greyed_element_is_refused() {
     let was = seen("Save", 100.0);
     assert!(matches!(

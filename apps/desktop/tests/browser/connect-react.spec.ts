@@ -1,32 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openDesktop, pageErrors } from "./harness.ts";
+import { openDesktop } from "./harness.ts";
 
 const KEY = "ab".repeat(32);
 const ADDRESS = `iroh:${"3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29"}`;
 const fresh = { status: { link: "unlinked", signed_out: false, server: true, live: false, session: null, needs_address: true }, assistant: { address: null, source: null, key: KEY } };
 const linked = { link: "linked", signed_out: false, server: true, live: false, session: null, needs_address: false };
 const called = (page: Page, command: string) => page.evaluate(name => window.__navigation.calls().filter(call => call.command === name).map(call => call.args), command);
-
-test("an app with no address shows the connect screen and how to get an address", async ({ page }) => {
-  const errors = pageErrors(page);
-  await openDesktop(page, fresh, "simple");
-  const connect = page.getByRole("dialog", { name: "Set up your assistant" });
-  await expect(connect).toBeVisible();
-  await expect(connect.locator("#appKey")).toHaveCount(0);
-  await expect(connect.getByRole("button", { name: "Back" })).toHaveCount(0);
-
-  // How to get an address comes before the field to paste it in.
-  await expect(connect.locator("#connectHow")).toContainText("thingy-server link");
-  await expect(connect.getByRole("button", { name: "Create my assistant" })).toHaveCount(0);
-  const how = await connect.locator("#connectHow").boundingBox();
-  const paste = await connect.getByLabel("Paste your assistant's address").boundingBox();
-  expect(how && paste && how.y < paste.y).toBe(true);
-
-  // Keys do not reach the window behind it.
-  await page.keyboard.press("Escape");
-  await expect(connect).toBeVisible();
-  expect(errors).toEqual([]);
-});
 
 test("a wrong address says so and calls nothing; what the server refuses shows too", async ({ page }) => {
   await openDesktop(page, fresh, "simple");

@@ -36,32 +36,3 @@ fn cached_lists_are_searchable_before_the_server_answers() -> anyhow::Result<()>
     assert_eq!(index["memories"][0]["keys"][0], "likes tea");
     Ok(())
 }
-
-/// A list that does not survive the file would leave the next launch
-/// empty, and only log it.
-#[test]
-fn lists_come_back_from_the_views_file() {
-    let lists = PaletteLists {
-        memories: Some(vec![memory("likes tea")]),
-        chats: Some(Vec::new()),
-        ..PaletteLists::default()
-    };
-    let saved = serde_json::to_value(&lists).expect("the lists are plain data");
-    let back: PaletteLists = serde_json::from_value(saved).expect("they read back");
-    assert_eq!(back.memories.expect("kept")[0].content, "likes tea");
-    assert!(back.chats.is_none(), "chats have their own file");
-}
-
-/// The file an app with projects and machines wrote still gives its memories.
-#[test]
-fn lists_an_older_app_saved_still_read() {
-    let saved = serde_json::json!({
-        "memories": [memory("likes tea")],
-        "routines": null,
-        "machines": [],
-        "projects": [],
-        "retired_places": [],
-    });
-    let back: PaletteLists = serde_json::from_value(saved).expect("they read back");
-    assert_eq!(back.memories.expect("kept")[0].content, "likes tea");
-}

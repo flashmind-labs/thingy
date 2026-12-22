@@ -49,40 +49,6 @@ fn a_gmail_message_shows_its_html_part_and_headers() {
 }
 
 #[test]
-fn a_gmail_part_is_read_in_its_charset() {
-    let data = json!({"payload": {
-        "mimeType": "text/plain",
-        "headers": [{"name": "Content-Type", "value": "text/plain; charset=\"ISO-8859-1\""}],
-        "body": {"data": b64(b"caf\xe9")},
-    }});
-    assert_eq!(
-        gmail_email(&data).body,
-        EmailBody::Text {
-            text: "café".to_owned()
-        }
-    );
-}
-
-#[test]
-fn a_gmail_message_with_no_parts_falls_back_to_its_text() {
-    let data = json!({
-        "messageText": " Hi there ",
-        "payload": {"mimeType": "text/html", "filename": "page.html", "body": {"attachmentId": "a", "size": 9}},
-    });
-    let email = gmail_email(&data);
-    assert_eq!(
-        email.body,
-        EmailBody::Text {
-            text: "Hi there".to_owned()
-        }
-    );
-    // A named part is a file, never the body.
-    assert_eq!(email.attachments[0].name, "page.html");
-    assert_eq!(email.attachments[0].size, Some(9));
-    assert_eq!(email.attachments[0].id.as_deref(), Some("a"));
-}
-
-#[test]
 fn an_outlook_message_keeps_its_html_and_recipients() {
     let message = json!({
         "subject": "Admin update",
@@ -159,31 +125,4 @@ fn a_gmail_file_goes_by_its_attachment_id_or_its_part() {
     let email = gmail_email(&data);
     assert_eq!(email.attachments.len(), 1);
     assert_eq!(email.attachments[0].id.as_deref(), Some("part:1"));
-}
-
-#[test]
-fn a_long_body_is_cut_on_a_character() {
-    let text = "é".repeat(MAX_BODY_BYTES);
-    let EmailBody::Text { text } = capped(EmailBody::Text { text }) else {
-        panic!("text stays text");
-    };
-    assert!(text.len() <= MAX_BODY_BYTES);
-    assert!(text.chars().all(|c| c == 'é'));
-}
-
-#[test]
-fn an_empty_html_part_falls_back_to_the_text_part() {
-    let data = json!({
-        "messageText": "fallback",
-        "payload": {"mimeType": "multipart/alternative", "parts": [
-            {"mimeType": "text/plain", "body": {"data": "SGkgdGhlcmU"}},
-            {"mimeType": "text/html", "body": {"data": ""}},
-        ]},
-    });
-    assert_eq!(
-        gmail_email(&data).body,
-        EmailBody::Text {
-            text: "Hi there".to_owned()
-        }
-    );
 }

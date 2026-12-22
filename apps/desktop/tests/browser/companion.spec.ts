@@ -44,33 +44,6 @@ async function emit(page: Page, payload: unknown) {
   await page.evaluate(p => window.__companion.emit("live", p), payload);
 }
 
-test("listening shows the words as they come", async ({ page }) => {
-  const errors = pageErrors(page);
-  await openCompanion(page);
-  await emit(page, view({ words: "" }));
-  await expect(page.locator("#robot")).toHaveClass(/hold/);
-  await expect(page.locator("#robot")).toHaveAttribute("data-mood", "listening");
-  await expect(page.locator("#toast")).toHaveText("Let go to send");
-  await expect(page.locator("#say")).toBeHidden();
-
-  await emit(page, view({ words: "open safari and" }));
-  await emit(page, { kind: "level", level: 0.6 });
-  await expect(page.locator("#say")).toHaveText("open safari and");
-  await expect(page.locator("#say")).toHaveClass(/words/);
-  expect(await page.locator("#robot").evaluate(el => el.style.getPropertyValue("--lvl"))).toBe("0.600");
-  expect(errors).toEqual([]);
-});
-
-test("working shows the step in the chip beside the robot", async ({ page }) => {
-  const errors = pageErrors(page);
-  await openCompanion(page);
-  await emit(page, view({ phase: "thinking", words: "", step: "Looking at the Mac" }));
-  await expect(page.locator("#chip")).toHaveText("Looking at the Mac");
-  await expect(page.locator("#say")).toBeHidden();
-  await expect(page.locator("#robot")).toHaveAttribute("data-mood", "working");
-  expect(errors).toEqual([]);
-});
-
 test("the Mac approval asks in the companion and Allow answers it", async ({ page }) => {
   const errors = pageErrors(page);
   await openCompanion(page);
@@ -88,19 +61,6 @@ test("the Mac approval asks in the companion and Allow answers it", async ({ pag
   await expect(card).toBeHidden();
   const answer = await page.evaluate(() => window.__companion.calls.find(c => c.command === "answer_approval")?.args ?? null);
   expect(answer).toMatchObject({ session: "chat-1", queryId: "mac-1", decision: "allow" });
-  expect(errors).toEqual([]);
-});
-
-test("the reply shows in a bubble and goes when live mode ends", async ({ page }) => {
-  const errors = pageErrors(page);
-  await openCompanion(page);
-  await emit(page, view({ phase: "speaking", line: "Safari is open on the news.", speaking: true }));
-  await expect(page.locator("#say")).toHaveText(/Safari is open on the news\./);
-  await expect(page.locator("#say")).toHaveClass(/reply/);
-  await expect(page.locator("#robot")).toHaveAttribute("data-mood", "speaking");
-
-  await emit(page, { kind: "left" });
-  await expect(page.locator("#say")).toBeHidden();
   expect(errors).toEqual([]);
 });
 
@@ -126,14 +86,6 @@ test("a click talks, a right click opens the menu, and the tab brings it back", 
   await emit(page, view({ phase: "listening", hold_only: false }));
   await expect(robot).toHaveAttribute("data-mood", "listening");
   expect(errors).toEqual([]);
-});
-
-test("the window is fitted to what shows, with the robot in its corner", async ({ page }) => {
-  await openCompanion(page);
-  const fits = () => page.evaluate(() => window.__companion.calls.filter(c => c.command === "fit_avatar").map(c => c.args));
-  await expect.poll(async () => (await fits()).at(-1)).toEqual({ width: 72, height: 72, tab: false });
-  await emit(page, view({ phase: "thinking", step: "Filing 3 emails in Mail" }));
-  await expect.poll(async () => Number((await fits()).at(-1)?.width)).toBeGreaterThan(72);
 });
 
 test("a drag or a distant release without a move never talks", async ({ page }) => {

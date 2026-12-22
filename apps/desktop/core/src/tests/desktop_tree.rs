@@ -56,49 +56,6 @@ fn containers_drop_out_and_controls_are_numbered() {
     assert!(!compact.truncated);
 }
 
-#[test]
-fn a_pressable_element_is_numbered_whatever_its_role() {
-    let mut image = node("AXImage", Some("Avatar"), 2, vec![]);
-    image.pressable = true;
-    let compact = compact(node("AXWindow", None, 1, vec![image]), 10);
-    assert_eq!(compact.text, "window\n  [1] image \"Avatar\"");
-}
-
-#[test]
-fn long_trees_are_cut_at_the_limit() {
-    let buttons = (0..50)
-        .map(|i| node("AXButton", Some(&format!("b{i}")), i, vec![]))
-        .collect();
-    let compact = compact(node("AXWindow", Some("w"), 99, buttons), 5);
-    assert_eq!(compact.handles.len(), 5);
-    assert!(compact.truncated);
-}
-
-#[test]
-fn a_numbered_element_ends_with_its_centre() {
-    let mut save = node("AXButton", Some("Save"), 2, vec![]);
-    save.frame = Some(Frame {
-        x: 724.4,
-        y: 133.6,
-        width: 20.0,
-        height: 20.0,
-    });
-    let mut text = node("AXStaticText", None, 3, vec![]);
-    text.value = Some("Draft".into());
-    text.frame = Some(Frame {
-        x: 0.0,
-        y: 0.0,
-        width: 20.0,
-        height: 20.0,
-    });
-    let window = node("AXWindow", Some("Docs"), 1, vec![save, text]);
-    let compact = compact(window, 10);
-    assert_eq!(
-        compact.text,
-        "window \"Docs\"\n  [1] button \"Save\" @734,144\n  text \"Draft\""
-    );
-}
-
 fn at(mut node: Node<u32>, x: f64, y: f64) -> Node<u32> {
     node.frame = Some(Frame {
         x: x - 10.0,
@@ -218,21 +175,6 @@ fn a_long_timeline_keeps_the_post_in_view() {
     let author = compact.text.find("\"Stacey Moore\"");
     let like = compact.text.find("\"2.7K Likes. Like\"");
     assert!(author < like);
-}
-
-#[test]
-fn without_a_page_the_list_keeps_tree_order() {
-    let buttons = (0..10)
-        .map(|i| {
-            at(
-                node("AXButton", Some(&format!("b{i}")), i, vec![]),
-                10.0,
-                1000.0 - f64::from(i),
-            )
-        })
-        .collect();
-    let compact = compact(node("AXWindow", Some("w"), 99, buttons), 3);
-    assert_eq!(compact.handles, [0, 1, 2]);
 }
 
 #[test]

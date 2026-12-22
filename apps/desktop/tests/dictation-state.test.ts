@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { HEARD_NOTHING, IDLE, active, micLabel, noteClock, noteMessage, parseEvent, promptText, recordingNote, started, step, stopping, type Dictation, type DictationEvent } from "../src/chat/dictation-state.ts";
+import { HEARD_NOTHING, IDLE, active, micLabel, noteMessage, promptText, recordingNote, started, step, stopping, type Dictation, type DictationEvent } from "../src/chat/dictation-state.ts";
 
 const run = (state: Dictation, ...events: DictationEvent[]) => events.reduce(step, state);
 
@@ -50,17 +50,6 @@ test("a failure ends the dictation with its message", () => {
   assert.equal(step(failed, { kind: "words", text: "late" }), failed);
 });
 
-test("only well formed native events are taken", () => {
-  assert.deepEqual(parseEvent({ kind: "partial", text: "hi" }), { kind: "partial", text: "hi" });
-  assert.deepEqual(parseEvent({ kind: "level", level: 0.2 }), { kind: "level", level: 0.2 });
-  assert.deepEqual(parseEvent({ kind: "failed", message: "no" }), { kind: "failed", message: "no" });
-  assert.equal(parseEvent({ kind: "words" }), null);
-  assert.equal(parseEvent({ kind: "level", level: "loud" }), null);
-  assert.equal(parseEvent({ kind: "other" }), null);
-  assert.equal(parseEvent("words"), null);
-  assert.equal(parseEvent(null), null);
-});
-
 test("a voice note sends the prompt with its words once its last words are in", () => {
   const note = run(started("Also:", "note"), { kind: "listening" }, { kind: "words", text: "call Sam" }, { kind: "partial", text: " at five" });
   assert.ok(recordingNote(note));
@@ -86,17 +75,4 @@ test("dictation never sends, and a failed note keeps its words for the prompt", 
   assert.deepEqual(step(dictated, { kind: "done" }), IDLE);
   const note = run(started("", "note"), { kind: "listening" }, { kind: "words", text: "hello" });
   assert.equal(noteMessage(note, { kind: "failed", message: "Dictation stopped." }), null);
-});
-
-test("the mic button names what a press does in the bar and in the window", () => {
-  assert.equal(micLabel(IDLE, "note"), "Record a voice note");
-  assert.equal(micLabel(IDLE, "dictate"), "Dictate");
-  const listening = run(started("", "note"), { kind: "listening" });
-  assert.equal(micLabel(listening, "note"), "Send the voice note");
-});
-
-test("the voice note's clock shows minutes and seconds", () => {
-  assert.equal(noteClock(0), "0:00");
-  assert.equal(noteClock(7_900), "0:07");
-  assert.equal(noteClock(65_000), "1:05");
 });

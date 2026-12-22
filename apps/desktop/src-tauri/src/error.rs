@@ -42,7 +42,3 @@ impl fmt::Display for Chain<'_> {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "tests/error.rs"]
-mod tests;

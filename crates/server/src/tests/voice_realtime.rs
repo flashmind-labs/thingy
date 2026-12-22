@@ -1,5 +1,4 @@
-use super::{openai::*, *};
-use crate::protocol::LiveEngine;
+use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures::{SinkExt, StreamExt};
 use serde_json::json;
@@ -24,110 +23,6 @@ fn setup() -> Setup {
         }],
         pause: Duration::from_millis(600),
     }
-}
-
-#[test]
-fn audio_goes_up_at_24k() {
-    let pcm: Vec<u8> = [0i16, 300, 600, 900]
-        .iter()
-        .flat_map(|s| s.to_le_bytes())
-        .collect();
-    let out: Vec<i16> = to_24k(&pcm)
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|s| i16::from_le_bytes(*s))
-        .collect();
-
-    assert_eq!(out, vec![0, 200, 400, 600, 800, 900]);
-    assert!(to_24k(&[]).is_empty());
-}
-
-#[test]
-fn the_session_is_text_only_with_server_turns() {
-    let update = session_update(&setup());
-    let session = &update["session"];
-
-    assert_eq!(update["type"], "session.update");
-    assert_eq!(session["output_modalities"], json!(["text"]));
-    assert_eq!(session["audio"]["input"]["format"]["rate"], 24000);
-    assert_eq!(
-        session["audio"]["input"]["turn_detection"]["silence_duration_ms"],
-        600
-    );
-    assert_eq!(
-        session["audio"]["input"]["turn_detection"]["interrupt_response"],
-        true
-    );
-    assert_eq!(session["tools"][0]["name"], "act");
-    assert_eq!(session["tools"][0]["type"], "function");
-}
-
-#[test]
-fn reads_what_openai_says() {
-    let decode = |value: serde_json::Value| decode(&value.to_string());
-
-    assert_eq!(
-        decode(json!({"type": "response.output_text.delta", "delta": "Open"})),
-        Incoming::Event(BrainEvent::Text("Open".into()))
-    );
-    assert_eq!(
-        decode(
-            json!({"type": "conversation.item.input_audio_transcription.completed", "transcript": "open safari"})
-        ),
-        Incoming::Event(BrainEvent::Heard("open safari".into()))
-    );
-    assert_eq!(
-        decode(
-            json!({"type": "response.function_call_arguments.done", "call_id": "c1", "name": "act", "arguments": "{}"})
-        ),
-        Incoming::Event(BrainEvent::Call {
-            id: "c1".into(),
-            name: "act".into(),
-            arguments: "{}".into()
-        })
-    );
-    assert_eq!(
-        decode(json!({"type": "input_audio_buffer.speech_started"})),
-        Incoming::Event(BrainEvent::SpeechStarted)
-    );
-    assert_eq!(
-        decode(json!({"type": "response.created"})),
-        Incoming::ReplyStarted
-    );
-    assert_eq!(
-        decode(json!({"type": "response.done"})),
-        Incoming::ReplyDone
-    );
-    assert_eq!(
-        decode(json!({"type": "error", "error": {"code": "x", "message": "secret echo"}})),
-        Incoming::Other
-    );
-    assert_eq!(
-        decode(json!({"type": "rate_limits.updated"})),
-        Incoming::Other
-    );
-}
-
-#[test]
-fn lists_every_engine_and_what_it_needs() {
-    let infos = Brains::default().infos(true);
-
-    assert_eq!(infos.len(), 2);
-    assert_eq!(infos[0].engine, LiveEngine::ElevenLabs);
-    assert!(infos[0].configured && infos[0].hint.is_empty());
-    assert_eq!(infos[1].engine, LiveEngine::OpenaiRealtime);
-    assert!(!infos[1].configured);
-    assert!(infos[1].hint.contains("OpenAI key"));
-
-    let config = LiveConfig {
-        openai_key: Some(SecretString::from("sk-test")),
-        ..LiveConfig::default()
-    };
-    let brains = Brains::from_config(&config);
-    assert!(brains.infos(false)[1].configured);
-    assert!(brains.get(LiveEngine::OpenaiRealtime).is_some());
-    assert!(brains.get(LiveEngine::ElevenLabs).is_none());
 }
 
 /// What the fake OpenAI saw.

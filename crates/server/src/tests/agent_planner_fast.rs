@@ -31,16 +31,6 @@ fn a_name_shared_or_missing_goes_to_the_model() {
 }
 
 #[test]
-fn a_pick_reads_the_models_json() {
-    let pick = parse(r#"{"do": "click", "element": 3, "keys": "", "sure": 0.93}"#).unwrap();
-    assert_eq!(pick.line, click(3));
-    assert_eq!(pick.clone().sure_line(), click(3));
-
-    let pick = parse(r#"Here: {"do":"press","keys":"cmd+l","sure":1}"#).unwrap();
-    assert_eq!(pick.line, Some(Line::Press("cmd+l".parse().unwrap())));
-}
-
-#[test]
 fn an_unsure_or_empty_pick_runs_nothing() {
     let pick = parse(r#"{"do": "click", "element": 3, "sure": 0.6}"#).unwrap();
     assert_eq!(pick.sure_line(), None);

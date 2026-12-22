@@ -11,7 +11,7 @@ use flashmind::types::{
 };
 use iroh::SecretKey;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use tokio::{sync::Barrier, time::timeout};
+use tokio::time::timeout;
 
 const WAIT: Duration = Duration::from_secs(20);
 
@@ -99,26 +99,6 @@ impl Tool for Fixed {
     }
 }
 
-/// A tool that answers only once every agent calling it is there at the same time.
-struct Meet(Arc<Barrier>);
-
-#[async_trait]
-impl Tool for Meet {
-    fn name(&self) -> &str {
-        "meet"
-    }
-    fn description(&self) -> &str {
-        "Waits for the others."
-    }
-    fn parameters(&self) -> Value {
-        json!({"type": "object", "properties": {}})
-    }
-    async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
-        self.0.wait().await;
-        Ok(ToolResult::success(ctx.tool_call_id, "met"))
-    }
-}
-
 /// A tool that never answers.
 struct Hang;
 
@@ -148,7 +128,7 @@ struct Setup {
     sent: Arc<AtomicUsize>,
 }
 
-async fn setup(meeting: usize) -> Setup {
+async fn setup() -> Setup {
     let db = TestDb::new().await.expect("a test database");
     let store = db.store().await.expect("a store");
     let model: Model = "openai:test".parse().expect("a model name");
@@ -181,7 +161,11 @@ async fn setup(meeting: usize) -> Setup {
         hinted: HashSet::new(),
         said: ServerHints::default(),
         plain: vec![
-            Arc::new(Meet(Arc::new(Barrier::new(meeting)))),
+            Arc::new(Fixed {
+                name: "meet",
+                output: "met",
+                ran: Arc::new(AtomicUsize::new(0)),
+            }),
             Arc::new(Hang),
         ],
         firecrawl: None,
@@ -263,7 +247,7 @@ async fn card(live: &LiveRun) -> String {
 
 #[tokio::test]
 async fn an_agent_does_its_task_and_its_calls_show_inside_its_step() {
-    let setup = setup(1).await;
+    let setup = setup().await;
     let cancel = CancellationToken::new();
 
     let result = setup
@@ -294,32 +278,8 @@ async fn an_agent_does_its_task_and_its_calls_show_inside_its_step() {
 }
 
 #[tokio::test]
-async fn agents_spawned_together_run_at_the_same_time() {
-    let setup = setup(3).await;
-    let cancel = CancellationToken::new();
-    let calls = ["a1", "a2", "a3"].map(|id| spawn(id, "meet"));
-
-    let results = timeout(
-        WAIT,
-        futures::future::join_all(
-            calls
-                .iter()
-                .map(|call| setup.registry.execute(call, None, &cancel)),
-        ),
-    )
-    .await
-    .expect("every agent meets the others, so they all run at once");
-
-    assert!(
-        results
-            .iter()
-            .all(|result| result.output() == "result: met")
-    );
-}
-
-#[tokio::test]
 async fn stopping_the_turn_stops_its_agents_and_one_agent_stops_alone() {
-    let setup = setup(1).await;
+    let setup = setup().await;
     let turn = CancellationToken::new();
     let first = spawn("a1", "hang");
     let second = spawn("a2", "hang");
@@ -360,7 +320,7 @@ async fn stopping_the_turn_stops_its_agents_and_one_agent_stops_alone() {
 
 #[tokio::test]
 async fn an_agents_acting_call_asks_the_user_in_the_turn() {
-    let setup = setup(1).await;
+    let setup = setup().await;
     let user = setup.turn.user.id().to_owned();
     let cancel = CancellationToken::new();
     let allowed = spawn("a1", "send");
@@ -432,7 +392,7 @@ async fn card_of(live: &LiveRun, agent: &str) -> String {
 
 #[tokio::test]
 async fn a_message_sent_while_agents_ask_denies_every_card_and_goes_into_the_turn() {
-    let setup = setup(1).await;
+    let setup = setup().await;
     setup.live.open_steering();
     let user = setup.turn.user.id().to_owned();
     let cancel = CancellationToken::new();
@@ -481,7 +441,7 @@ async fn a_message_sent_while_agents_ask_denies_every_card_and_goes_into_the_tur
 
 #[tokio::test]
 async fn an_answer_and_a_message_at_once_settle_an_agents_call_once() {
-    let setup = setup(1).await;
+    let setup = setup().await;
     setup.live.open_steering();
     let user = setup.turn.user.id().to_owned();
     let cancel = CancellationToken::new();

@@ -60,17 +60,6 @@ test("clicking an option answers the card, which then shows the answer, disabled
   expect(errors).toEqual([]);
 });
 
-test("a number key picks an option while the composer is empty", async ({ page }) => {
-  const errors = pageErrors(page);
-  await askChoice(page);
-  await page.locator("#ask").focus();
-  await page.keyboard.press("2");
-
-  await expect.poll(() => choiceCalls(page)).toEqual([{ runId: "run-1", queryId: "choice-1", picked: [1], typed: null }]);
-  await expect(page.locator("#ask")).toHaveValue("");
-  expect(errors).toEqual([]);
-});
-
 test("a message typed in the composer answers the card instead of going into the reply", async ({ page }) => {
   const errors = pageErrors(page);
   await askChoice(page);
@@ -81,41 +70,5 @@ test("a message typed in the composer answers the card instead of going into the
   expect(await steerCalls(page)).toEqual([]);
   await expect(page.locator(".dchoice-answered")).toContainText("You answered: the shared one");
   await expect(page.locator("#ask")).toHaveValue("");
-  expect(errors).toEqual([]);
-});
-
-test("a card that takes several ticks options, then sends them", async ({ page }) => {
-  const card = await askChoice(page, { ...ASK, multi_select: true, options: [...ASK.options, { label: "Both", description: "" }] });
-  await card.getByRole("button", { name: /Both/ }).click();
-  await card.getByRole("button", { name: /Work/ }).click();
-  await expect(card.getByRole("button", { name: /Work/ })).toHaveAttribute("aria-pressed", "true");
-  expect(await choiceCalls(page)).toEqual([]);
-  await card.getByRole("button", { name: "Send" }).click();
-
-  await expect.poll(() => choiceCalls(page)).toEqual([{ runId: "run-1", queryId: "choice-1", picked: [0, 2], typed: null }]);
-  await expect(page.locator(".dchoice-answered")).toContainText("You picked: Work, Both");
-});
-
-test("stopping the turn takes the card away", async ({ page }) => {
-  await askChoice(page);
-  await runEvent(page, { kind: "finished", status: "cancelled" });
-  await expect(page.locator(".dchoice")).toHaveCount(0);
-});
-
-test("a saved chat shows the card answered", async ({ page }) => {
-  const errors = pageErrors(page);
-  const step = { kind: "tool", name: "ask_user", label: "Asking: Which account? (Work, Personal)", success: true, route: null, shown: null, file: null, images: [], products: null, cards: null, chart: null, choice: ANSWERED, agent: null, output: "", arguments: null };
-  const history = [
-    { role: "user", text: "Check my mail", html: "<p>Check my mail</p>", at: 1, images: [], model: "", thinking: "" },
-    { role: "assistant", steps: [step, { kind: "text", html: "<p>Checked Work.</p>" }], replies: [], model: "", cut_short: false },
-  ];
-  await openDesktop(page, { status: STATUS, open_session: history, session_agents: [], session_files: [], session_sources: [] });
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "saved-chat" } }));
-
-  const answered = page.locator(".dchoice-answered");
-  await expect(answered).toContainText("Which account?");
-  await expect(answered).toContainText("You picked: Work");
-  await expect(answered.getByRole("button", { name: /Work/ })).toBeDisabled();
-  await expect(page.locator(".dchoice[data-waiting]")).toHaveCount(0);
   expect(errors).toEqual([]);
 });

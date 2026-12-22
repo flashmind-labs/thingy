@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { adopt, choose, DEFAULT_THINKING, NO_PICKS, normalizeThinking, overrideOf, parsePicks, pickLabel, pickOf, THINKING_PICKS } from "../src/chat/thinking-state.ts";
+import { adopt, choose, NO_PICKS, overrideOf, pickOf, THINKING_PICKS } from "../src/chat/thinking-state.ts";
 
 test("a chat defaults to Settings' thinking level until overridden, and Auto is gone", () => {
   assert.equal(THINKING_PICKS.some(choice => (choice.pick as string) === "auto"), false);
@@ -26,22 +26,4 @@ test("a new chat keeps the level picked before it began, and the next starts on 
   assert.equal(pickOf(begun, "chat-new", "low"), "off");
   assert.equal(pickOf(begun, null, "low"), "low");
   assert.equal(adopt(NO_PICKS, "chat-new"), NO_PICKS, "nothing picked leaves the picks as they are");
-});
-
-test("stored picks are read back, and anything else is none", () => {
-  const picks = adopt(choose(choose(NO_PICKS, "chat-a", "low", "medium"), null, "high", "medium"), "chat-b");
-  assert.deepEqual(parsePicks(JSON.stringify(picks)), picks);
-  assert.deepEqual(parsePicks(null), NO_PICKS);
-  assert.deepEqual(parsePicks("not json"), NO_PICKS);
-  assert.deepEqual(parsePicks(JSON.stringify({ chats: { a: "max" }, fresh: null })), NO_PICKS);
-});
-
-test("normalizeThinking maps server reasoning levels onto composer levels", () => {
-  assert.equal(normalizeThinking(null), DEFAULT_THINKING);
-  assert.equal(normalizeThinking("off"), "off");
-  assert.equal(normalizeThinking("minimal"), "low");
-  assert.equal(normalizeThinking("medium"), "medium");
-  assert.equal(normalizeThinking("xhigh"), "high");
-  assert.equal(normalizeThinking("max"), "high");
-  assert.equal(pickLabel("medium"), "Medium");
 });

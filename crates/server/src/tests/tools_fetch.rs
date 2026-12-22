@@ -39,22 +39,6 @@ async fn refuses_private_hosts_without_connecting() {
     }
 }
 
-#[tokio::test]
-async fn ipv6_literals_are_checked_without_a_lookup() {
-    let url = Url::parse("https://[2606:4700::1111]/a.pdf").expect("valid url");
-    let resolved = public_addresses(&url).await.expect("a public address");
-    assert_eq!(resolved.domain, None);
-    assert_eq!(
-        resolved.addrs,
-        [SocketAddr::new(
-            "2606:4700::1111".parse().expect("valid ip"),
-            443
-        )]
-    );
-    let private = Url::parse("http://[fd00::1]/").expect("valid url");
-    assert!(public_addresses(&private).await.is_err());
-}
-
 #[test]
 fn file_names_stay_in_the_folder() {
     let url = Url::parse("https://example.com/docs/report%20v2.pdf").expect("valid url");

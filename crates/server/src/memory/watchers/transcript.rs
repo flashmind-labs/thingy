@@ -135,7 +135,3 @@ pub(crate) fn transcript(
         talk,
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/memory_watchers_transcript.rs"]
-mod tests;

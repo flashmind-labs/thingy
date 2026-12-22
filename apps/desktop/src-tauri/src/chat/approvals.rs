@@ -196,7 +196,3 @@ pub(crate) async fn answer_chat(
 
     followed
 }
-
-#[cfg(test)]
-#[path = "../tests/chat_approvals.rs"]
-mod tests;

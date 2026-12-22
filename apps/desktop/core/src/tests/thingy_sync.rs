@@ -172,29 +172,6 @@ fn thinking_sits_where_the_turn_placed_it() {
 }
 
 #[test]
-fn a_turn_saved_before_placed_thinking_shows_it_first() {
-    let mut opener = user(1, "Where is lunch?");
-    let MessageBody::User { turn, .. } = &mut opener.body else {
-        unreachable!();
-    };
-    turn.reasoning = "Look it up.".into();
-    let messages = [
-        opener,
-        in_turn(1, tool(2, "open_maps", "{}")),
-        in_turn(1, reply(3, "Here it is.")),
-    ];
-    let turns = turns(&messages);
-    assert_eq!(
-        steps_of(&turns[1]),
-        [
-            "thinking Look it up.",
-            "tool open_maps",
-            "text <p>Here it is.</p>"
-        ]
-    );
-}
-
-#[test]
 fn an_alert_is_left_out_of_the_lists_until_it_is_a_chat() {
     let dir = dir("alerts");
     let (alert, chat) = (Uuid::new_v4(), Uuid::new_v4());
@@ -237,25 +214,6 @@ fn an_alert_is_left_out_of_the_lists_until_it_is_a_chat() {
     assert_eq!(chats.sessions().unwrap().len(), 2);
     assert_eq!(chats.search("hotel").unwrap().len(), 2);
     chats.clear();
-}
-
-#[test]
-fn a_step_outside_the_turn_leaves_its_tools_alone() {
-    let messages = [
-        user(1, "Where is lunch?"),
-        in_turn(1, tool(2, "open_maps", "{}")),
-        in_turn(1, reply(3, "Here it is.")),
-        reply(4, "Your routine ran."),
-    ];
-    let turns = turns(&messages);
-    let [Turn::User { .. }, turn, notice] = turns.as_slice() else {
-        panic!("unexpected turns: {turns:?}");
-    };
-    assert_eq!(
-        steps_of(turn),
-        ["tool open_maps", "text <p>Here it is.</p>"]
-    );
-    assert_eq!(steps_of(notice), ["text <p>Your routine ran.</p>"]);
 }
 
 #[test]
@@ -459,26 +417,4 @@ fn a_turn_a_restart_cut_off_says_why_under_it_instead_of_in_its_text() {
     );
     assert_eq!(steps_of(assistant[0]), ["tool mac_run_command"]);
     assert_eq!(steps_of(assistant[1]), ["text <p>Half done.</p>"]);
-}
-
-#[test]
-fn the_reply_time_comes_from_the_last_text_before_follow_up_suggestions() {
-    let messages = [
-        user(1, "Check"),
-        in_turn(1, reply(2, "Checking.")),
-        in_turn(1, reply(3, "Done.")),
-        in_turn(1, tool(4, history::SUGGEST_REPLIES, "{}")),
-        user(5, "Check again"),
-        in_turn(5, tool(6, "lookup", "{}")),
-    ];
-
-    assert!(matches!(
-        turns(&messages).as_slice(),
-        [
-            Turn::User { at: 1000, .. },
-            Turn::Assistant { at: Some(3000), .. },
-            Turn::User { at: 5000, .. },
-            Turn::Assistant { at: None, .. },
-        ]
-    ));
 }

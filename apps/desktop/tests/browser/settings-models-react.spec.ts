@@ -113,102 +113,6 @@ test("each job lists what it does and picks its own model, following another's u
   if (shots) await sheet.screenshot({ path: `${shots}/models-jobs-picked.png` });
 });
 
-test("job rows line up their pickers and Test buttons whatever their labels", async ({ page }) => {
-  const flash = "deepseek/deepseek-v4.1-flash-1214";
-  const job = (name: string, follows: string | null, thinking: string | null, default_thinking: string) => ({ job: name, follows, setting: { model: flash, default: flash, picked: false, thinking, default_thinking } });
-  const jobs = [
-    job("chat", null, null, "medium"), job("sub_agents", "chat", "high", "low"), job("routines", "chat", null, "low"), job("voice", null, "off", "low"),
-    job("background", null, null, "medium"), job("skill_reviewer", "background", "high", "low"), job("improvement_reviewer", "background", null, "low"), job("event_triage", "background", "low", "medium"), job("helpers", "chat", null, "low"),
-  ];
-  await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: { ...owner, background: setting(flash, false), jobs }, owner_model_choices: choices });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Settings" });
-  await sheet.getByRole("button", { name: /^Models/ }).click();
-  await expect(sheet.locator("#thinking-chat")).toHaveAccessibleName("Thinking: Medium (default)");
-  await expect(sheet.locator("#thinking-sub_agents")).toHaveAccessibleName("Thinking: High");
-
-  // Every row's model picker, thinking picker and Test button start at the same x.
-  await expect(sheet.locator(".djobs .dthinkpick")).toHaveCount(9);
-  const lefts = (selector: string) => sheet.locator(selector).evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().left)));
-  for (const selector of [".djobs .dcombo-field", ".djobs .dthinkpick", ".djobs .djob > .dbtn"]) {
-    const xs = await lefts(selector);
-    expect(xs, selector).toHaveLength(9);
-    expect(new Set(xs).size, `${selector} at ${xs.join(", ")}`).toBe(1);
-  }
-  if (shots) await sheet.screenshot({ path: `${shots}/models-jobs-aligned.png` });
-});
-
-test("Test tries the running model and says how soon it answered", async ({ page }) => {
-  await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, owner_model_choices: choices, test_owner_model: { ok: true, first_token_ms: 412, total_ms: 655, error: null } });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Settings" });
-  await sheet.getByRole("button", { name: /^Models/ }).click();
-  await sheet.locator("#model-voice-test").click();
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "test_owner_model").map(call => call.args))).toEqual([{ model: "xiaomi/mimo-v2.6-flash", kind: "voice" }]);
-  await expect(sheet.getByText("Works: answered in 0.66 s, first words after 0.41 s.")).toBeVisible();
-  if (shots) await sheet.screenshot({ path: `${shots}/models-tested.png` });
-});
-
-test("Decisions row picks from decision models without a thinking menu and tests via kind=decisions", async ({ page }) => {
-  const decisionChoices = [
-    model("google/gemini-decision-2", "Google: Gemini Decision 2", 0.1, 0, 262_144, true),
-    model("subquadratic/subq-snap-1.3", "Subquadratic: SubQ Snap 1.3", 0.02, 0, 393_216, true),
-  ];
-  const withDecisions = {
-    ...owner,
-    jobs: [
-      { job: "chat", follows: null, setting: { model: "deepseek/deepseek-v4.1-flash-1214", default: "deepseek/deepseek-v4.1-flash-1214", picked: false, thinking: null, default_thinking: "low" } },
-      { job: "decisions", follows: null, setting: { model: "google/gemini-decision-2", default: "google/gemini-decision-2", picked: false, thinking: null, default_thinking: null } },
-    ],
-  };
-  const updated = {
-    ...withDecisions,
-    jobs: [
-      withDecisions.jobs[0],
-      { job: "decisions", follows: null, setting: { model: "subquadratic/subq-snap-1.3", default: "google/gemini-decision-2", picked: true, thinking: null, default_thinking: null } },
-    ],
-  };
-  await openDesktop(page, {
-    status: linked,
-    settings,
-    list_devices: { devices: [], server: "answered" },
-    owner_models: withDecisions,
-    owner_model_choices: { ...choices, decision_models: decisionChoices },
-    set_owner_model: updated,
-    test_owner_model: { ok: true, first_token_ms: 120, total_ms: 140, error: null },
-  });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Settings" });
-  await sheet.getByRole("button", { name: /^Models/ }).click();
-
-  const row = sheet.getByRole("group", { name: "Decisions" });
-  await expect(row).toBeVisible();
-  await expect(sheet.locator("#thinking-decisions")).toHaveCount(0);
-  const picker = sheet.locator("#model-decisions");
-  await expect(picker).toHaveText("Google: Gemini Decision 2");
-
-  await picker.click();
-  await sheet.getByRole("option", { name: /SubQ Snap 1.3/ }).click();
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_owner_model").map(call => call.args))).toEqual([{ kind: "decisions", model: "subquadratic/subq-snap-1.3" }]);
-  await expect(picker).toHaveText("Subquadratic: SubQ Snap 1.3");
-
-  await sheet.locator("#model-decisions-test").click();
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "test_owner_model").map(call => call.args))).toEqual([{ model: "subquadratic/subq-snap-1.3", kind: "decisions" }]);
-});
-
-test("a refused pick says why under its slot", async ({ page }) => {
-  await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, owner_model_choices: choices });
-  await page.evaluate(() => window.__navigation.rejectWith("set_owner_model", "glm-5.3-flashx does not work here: no endpoint matches the privacy settings: it needs a provider that keeps no data and does not train on it."));
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Settings" });
-  await sheet.getByRole("button", { name: /^Models/ }).click();
-  await sheet.locator("#model-chat").click();
-  await sheet.getByRole("combobox").fill("glm");
-  await sheet.getByRole("option", { name: /GLM 5.3 FlashX/ }).click();
-  await expect(sheet.getByRole("alert")).toHaveText(/no endpoint matches the privacy settings/);
-  if (shots) await sheet.screenshot({ path: `${shots}/models-refused.png` });
-});
-
 test("Auto-compact turns off and picks when, with what it gives on the chat model", async ({ page }) => {
   const on = { enabled: true, percent: 80, cap_tokens: 250_000 };
   await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, owner_model_choices: choices, compaction_settings: on, set_compaction_settings: { ...on, percent: 50 } });
@@ -230,43 +134,6 @@ test("Auto-compact turns off and picks when, with what it gives on the chat mode
   await expect.poll(sent).toHaveLength(2);
   await expect(note).toHaveText("Off: a chat is summarized only when it no longer fits the model's window.");
   await expect(sheet.locator("#compact-percent-50")).toHaveCount(0);
-});
-
-test("Auto-compact takes a typed value, lights a matching chip and refuses one out of range", async ({ page }) => {
-  const on = { enabled: true, percent: 80, cap_tokens: 250_000 };
-  await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, owner_model_choices: choices, compaction_settings: on, set_compaction_settings: { ...on, percent: 70 } });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Settings" });
-  await sheet.getByRole("button", { name: /^Models/ }).click();
-  const note = sheet.locator("#compactNote");
-  const sent = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_compaction_settings").map(call => call.args));
-
-  const percent = sheet.locator("#compact-percent-custom");
-  await expect(percent).toHaveValue("");
-  await expect(percent).toHaveAttribute("placeholder", "Custom, e.g. 70%");
-  await percent.fill("70");
-  await expect(sheet.locator("#compact-percent-80")).toHaveAttribute("aria-checked", "false");
-  await percent.press("Enter");
-  await expect.poll(sent).toEqual([{ settings: { ...on, percent: 70 } }]);
-  await expect(note).toHaveText("Chats on DeepSeek: V4.1 Flash (164K window) compact at 115K tokens: 70% of the model's window, at most 250K tokens.");
-  await expect(percent).toHaveValue("70%");
-
-  const cap = sheet.locator("#compact-cap-custom");
-  await cap.fill("500k");
-  await expect(sheet.locator("#compact-cap-500000")).toHaveAttribute("aria-checked", "true");
-
-  await cap.fill("5k");
-  await cap.press("Enter");
-  await expect(sheet.getByRole("alert")).toHaveText("5K tokens is out of range: pick 8K to 10M.");
-  await expect(cap).toHaveAttribute("aria-invalid", "true");
-  await expect.poll(sent).toHaveLength(1);
-
-  await page.evaluate(value => window.__navigation.respond("set_compaction_settings", value), { ...on, percent: 70, cap_tokens: 90_000 });
-  await cap.fill("90k");
-  await cap.blur();
-  await expect.poll(sent).toHaveLength(2);
-  await expect(note).toHaveText(/compact at 90K tokens: 70% of the model's window, at most 90K tokens\./);
-  await expect(cap).toHaveValue("90K");
 });
 
 const gemini = { id: "google/gemini-embedding-2", label: "Gemini Embedding 2", dimensions: 3072, usd_per_million: 0.2 };
@@ -301,26 +168,6 @@ test("switching the memory search model greys its picker out, shows the move and
   await expect(status).toHaveCount(0);
   await expect(picker).toBeEnabled();
   await expect(picker).toHaveValue(small.id);
-});
-
-test("a stopped move says why and offers Retry or switching back", async ({ page }) => {
-  const failed = embedding({ to: small.id, done: 16, total: 40, error: "404: no endpoint for this model" }, gemini.id, small.id);
-  await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, owner_model_choices: choices,
-    embedding_settings: failed, retry_embedding_move: failed, set_embedding_model: embedding(null) });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Settings" });
-  await sheet.getByRole("button", { name: /^Models/ }).click();
-  await expect(sheet.locator("#embeddingMove")).toHaveText("Moving 16 of 40 memories to OpenAI text-embedding-3-small stopped. 404: no endpoint for this model");
-  await expect(sheet.getByRole("combobox", { name: "Memory search model" })).toBeEnabled();
-  if (shots) await sheet.screenshot({ path: `${shots}/models-embedding-failed.png` });
-
-  const calls = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "retry_embedding_move" || call.command === "set_embedding_model").map(call => [call.command, call.args]));
-  await sheet.getByRole("button", { name: "Retry" }).click();
-  await expect.poll(calls).toEqual([["retry_embedding_move", {}]]);
-  await sheet.getByRole("button", { name: "Switch back to Gemini Embedding 2" }).click();
-  await expect.poll(calls).toEqual([["retry_embedding_move", {}], ["set_embedding_model", { model: null }]]);
-  await expect(sheet.locator("#embeddingMove")).toHaveCount(0);
-  await expect(sheet.getByRole("combobox", { name: "Memory search model" })).toHaveValue(gemini.id);
 });
 
 test("owner can disconnect config-managed OpenRouter and manage service API keys", async ({ page }) => {

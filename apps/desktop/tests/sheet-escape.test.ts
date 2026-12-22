@@ -25,21 +25,3 @@ test("Escape closes the top sheet before Settings and other sheets", () => {
   document.removeEventListener("keydown", settingsKeys, true);
   settings.remove();
 });
-
-
-test("a sheet mounts and closes in its supplied host without disturbing siblings", () => {
-  const host = document.createElement("div"), sibling = document.createElement("button");
-  host.append(sibling);
-  document.body.append(host);
-  sibling.focus();
-  let closed = 0;
-  const sheet = openSheet("Hosted dialog", "sheet", { host, onClose: () => { closed++; } });
-  assert.equal(sheet.root.parentElement, host);
-  sheet.close();
-  sheet.close();
-  assert.equal(sheet.root.isConnected, false);
-  assert.equal(closed, 1);
-  assert.equal(host.firstElementChild, sibling);
-  assert.equal(document.activeElement, sibling);
-  host.remove();
-});

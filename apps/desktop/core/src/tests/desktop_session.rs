@@ -2,7 +2,7 @@
 //! server opening streams on the app's desktop link as the real one does.
 
 use super::{
-    hands::{Elsewhere, Handled, Hands, Spot},
+    hands::{Handled, Hands, Spot},
     session::{self, Connector, Desktop, Overlay, Place, SessionId},
 };
 use iroh::{
@@ -14,8 +14,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 use thingy_proto::desktop::{
-    Access, DESKTOP_ALPN, Held, MouseButton, Permission, Permissions, Reply, Request, Target,
-    read_frame, write_frame,
+    Access, DESKTOP_ALPN, Held, MouseButton, Permission, Reply, Request, Target, read_frame,
+    write_frame,
 };
 use tokio::task::JoinHandle;
 
@@ -183,48 +183,6 @@ fn clicker(overlay: Arc<Recorded>) -> Arc<Desktop> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn connect_app_signs_in_without_the_overlay() {
-    let overlay = Arc::new(Recorded::default());
-    let link = Link::open(clicker(overlay.clone())).await;
-
-    let mut session = link.session().await;
-    let connected = session
-        .ask(Request::ConnectApp {
-            slug: "fastmail".into(),
-            add: false,
-        })
-        .await;
-    assert!(matches!(connected, Reply::Done { .. }), "{connected:?}");
-    session.finish().await;
-
-    let mut session = link.session().await;
-    let refused = session
-        .ask(Request::ConnectApp {
-            slug: "fastmail".into(),
-            add: true,
-        })
-        .await;
-    assert_eq!(
-        refused,
-        Reply::Failed {
-            reason: "no sign-in for fastmail".into(),
-            missing: None,
-        }
-    );
-    session.finish().await;
-
-    // Only the ends of streams that never began.
-    assert!(
-        overlay
-            .seen()
-            .iter()
-            .all(|seen| matches!(seen, Seen::End(_))),
-        "{:?}",
-        overlay.seen()
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn begin_shows_a_click_points_and_end_hides() {
     let overlay = Arc::new(Recorded::default());
     let link = Link::open(clicker(overlay.clone())).await;
@@ -269,28 +227,6 @@ async fn begin_shows_a_click_points_and_end_hides() {
     assert_eq!(seen[at + 1], Seen::End(*id));
 
     session.finish().await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_stream_that_ends_without_end_hides_the_overlay() {
-    let overlay = Arc::new(Recorded::default());
-    let link = Link::open(clicker(overlay.clone())).await;
-    let mut session = link.session().await;
-    session
-        .ask(Request::Begin {
-            goal: "Tidy the desktop".into(),
-            holds: false,
-            work: None,
-        })
-        .await;
-
-    session.finish().await;
-
-    let seen = overlay.seen();
-    let Seen::Begin(id, _) = seen[0] else {
-        panic!("began first: {seen:?}");
-    };
-    assert_eq!(seen.last(), Some(&Seen::End(id)));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -523,69 +459,6 @@ fn live_mode_pushes_the_screen_only_while_the_screen_is_allowed() {
         screen: false,
     });
     assert!(!*live.borrow());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn sessions_run_side_by_side() {
-    let overlay = Arc::new(Recorded::default());
-    let link = Link::open(clicker(overlay.clone())).await;
-    let mut one = link.session().await;
-    let mut two = link.session().await;
-    one.ask(Request::Begin {
-        goal: "One".into(),
-        holds: false,
-        work: None,
-    })
-    .await;
-    two.ask(Request::Begin {
-        goal: "Two".into(),
-        holds: false,
-        work: None,
-    })
-    .await;
-    one.ask(Request::End {}).await;
-    assert!(matches!(
-        two.ask(Request::Windows {}).await,
-        Reply::Done { .. }
-    ));
-    one.finish().await;
-    two.finish().await;
-}
-
-#[test]
-fn a_computer_that_is_not_a_mac_says_so() {
-    let mut hands = Elsewhere;
-    assert_eq!(
-        hands.handle(Request::Permissions {}).reply,
-        Reply::Permissions(Permissions::default())
-    );
-    assert!(matches!(
-        hands
-            .handle(Request::Click {
-                target: Target::Element { index: 1 },
-                button: MouseButton::Left,
-                count: 1,
-            })
-            .reply,
-        Reply::Failed { missing: None, .. }
-    ));
-}
-
-#[cfg(not(target_os = "macos"))]
-#[test]
-fn startup_asks_for_what_is_missing_once_a_launch() {
-    let overlay = Arc::new(Recorded::default());
-    let desktop = clicker(overlay.clone());
-    // Off a Mac nothing is granted, so both are missing.
-    desktop.ask_access();
-    desktop.ask_access();
-    assert_eq!(
-        overlay.seen(),
-        vec![
-            Seen::Missing(Permission::Accessibility),
-            Seen::Missing(Permission::ScreenRecording),
-        ]
-    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

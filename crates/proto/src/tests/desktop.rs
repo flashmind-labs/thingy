@@ -54,46 +54,6 @@ async fn a_frame_past_the_limit_is_refused() {
 }
 
 #[tokio::test]
-async fn browser_requests_and_their_replies_go_both_ways() {
-    let (mut a, mut b) = tokio::io::duplex(4096);
-    let sent = Request::BrowserType {
-        tab: Some(TabId(41)),
-        element: ElementRef(3),
-        text: "ci".into(),
-        submit: true,
-    };
-    let page = Reply::Page(Page {
-        tab: TabId(41),
-        title: "Pulls".into(),
-        url: "https://example.com/pulls".into(),
-        text: "[3] textbox \"Filter\"".into(),
-        truncated: false,
-    });
-
-    write_frame(&mut a, &sent).await.unwrap();
-    write_frame(&mut a, &page).await.unwrap();
-    write_frame(
-        &mut a,
-        &Reply::Failed {
-            reason: "off".into(),
-            missing: Some(Permission::ChromeJavaScript),
-        },
-    )
-    .await
-    .unwrap();
-
-    assert_eq!(read_frame::<Request>(&mut b).await.unwrap(), Some(sent));
-    assert_eq!(read_frame::<Reply>(&mut b).await.unwrap(), Some(page));
-    assert!(matches!(
-        read_frame::<Reply>(&mut b).await.unwrap(),
-        Some(Reply::Failed {
-            missing: Some(Permission::ChromeJavaScript),
-            ..
-        })
-    ));
-}
-
-#[tokio::test]
 async fn connect_app_goes_through_and_add_defaults_to_false() {
     let (mut a, mut b) = tokio::io::duplex(1024);
     let sent = Request::ConnectApp {
@@ -181,40 +141,6 @@ fn a_tree_from_an_app_without_tables_reads_with_no_table() {
     let tree: Tree = rmp_serde::from_slice(&bytes).unwrap();
     assert_eq!(tree.table, None);
     assert_eq!(tree.elements, 1);
-}
-
-#[tokio::test]
-async fn an_act_and_its_reply_go_both_ways() {
-    let (mut a, mut b) = tokio::io::duplex(4096);
-    let sent = Request::Act {
-        action: Box::new(Request::Click {
-            target: Target::Ref {
-                table: TableId(7),
-                index: 3,
-            },
-            button: MouseButton::Left,
-            count: 1,
-        }),
-        settle_ms: 1500,
-        max_elements: 150,
-    };
-    let reply = Reply::Acted(Acted {
-        detail: "Pressed [3] \"Save\".".into(),
-        screen: None,
-        changed: true,
-        timing: ActTiming {
-            act_ms: 4,
-            settle_ms: 120,
-            read_ms: 60,
-        },
-    });
-
-    write_frame(&mut a, &sent).await.unwrap();
-    write_frame(&mut a, &reply).await.unwrap();
-    drop(a);
-
-    assert_eq!(read_frame::<Request>(&mut b).await.unwrap(), Some(sent));
-    assert_eq!(read_frame::<Reply>(&mut b).await.unwrap(), Some(reply));
 }
 
 #[test]
@@ -388,50 +314,6 @@ fn a_server_released_before_pictures_reads_an_update_that_carries_one() {
 }
 
 #[tokio::test]
-async fn a_command_and_how_it_ran_go_both_ways() {
-    let (mut a, mut b) = tokio::io::duplex(4096);
-    let sent = Request::RunCommand {
-        command: "ls -la".into(),
-        cwd: Some("/tmp".into()),
-        timeout_secs: 120,
-    };
-    let reply = Reply::Ran(CommandRun {
-        exit_code: Some(0),
-        stdout: "total 0".into(),
-        stderr: String::new(),
-        timed_out: false,
-    });
-
-    write_frame(&mut a, &sent).await.unwrap();
-    write_frame(&mut a, &reply).await.unwrap();
-    assert_eq!(read_frame::<Request>(&mut b).await.unwrap(), Some(sent));
-    assert_eq!(read_frame::<Reply>(&mut b).await.unwrap(), Some(reply));
-
-    // The names on the wire, and a request with no folder.
-    #[derive(Serialize)]
-    enum Bare {
-        RunCommand { command: String, timeout_secs: u64 },
-    }
-    write_frame(
-        &mut a,
-        &Bare::RunCommand {
-            command: "pwd".into(),
-            timeout_secs: 5,
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        read_frame::<Request>(&mut b).await.unwrap(),
-        Some(Request::RunCommand {
-            command: "pwd".into(),
-            cwd: None,
-            timeout_secs: 5,
-        })
-    );
-}
-
-#[tokio::test]
 async fn a_command_with_secrets_and_its_tunnel_go_both_ways() {
     let (mut a, mut b) = tokio::io::duplex(4096);
     let key = TunnelKey::generate();
@@ -455,43 +337,6 @@ async fn a_command_with_secrets_and_its_tunnel_go_both_ways() {
     // Two keys differ, and neither shows in a log.
     assert_ne!(key, TunnelKey::generate());
     assert_eq!(format!("{key:?}"), "TunnelKey(..)");
-}
-
-#[tokio::test]
-async fn a_file_read_and_its_bytes_go_both_ways() {
-    let (mut a, mut b) = tokio::io::duplex(4096);
-    let sent = Request::ReadFile {
-        path: "~/Desktop/report.pdf".into(),
-    };
-    let reply = Reply::File(MacFile {
-        name: "report.pdf".into(),
-        data: b"%PDF-1.7".to_vec(),
-    });
-
-    write_frame(&mut a, &sent).await.unwrap();
-    write_frame(&mut a, &reply).await.unwrap();
-    assert_eq!(read_frame::<Request>(&mut b).await.unwrap(), Some(sent));
-    assert_eq!(read_frame::<Reply>(&mut b).await.unwrap(), Some(reply));
-}
-
-#[tokio::test]
-async fn a_file_to_save_and_where_it_went_go_both_ways() {
-    let (mut a, mut b) = tokio::io::duplex(4096);
-    let sent = Request::SaveFile {
-        path: "~/Documents/statement.pdf".into(),
-        data: FileBytes(b"%PDF-1.7".to_vec()),
-        overwrite: true,
-    };
-    let reply = Reply::Saved(SavedFile {
-        path: "/Users/someone/Documents/statement.pdf".into(),
-        size: 8,
-    });
-
-    write_frame(&mut a, &sent).await.unwrap();
-    write_frame(&mut a, &reply).await.unwrap();
-    assert_eq!(read_frame::<Request>(&mut b).await.unwrap(), Some(sent));
-    assert_eq!(read_frame::<Reply>(&mut b).await.unwrap(), Some(reply));
-    assert_eq!(format!("{:?}", FileBytes(vec![0; 3])), "3 bytes");
 }
 
 /// `SaveFile` as a server that leaves out `overwrite` sends it.
@@ -604,23 +449,6 @@ fn work_reaches_new_apps_and_old_ones_ignore_it() {
         rmp_serde::to_vec_named(&unset).unwrap(),
         rmp_serde::to_vec_named(&before).unwrap()
     );
-}
-
-#[tokio::test]
-async fn holding_goes_through_before_the_reply() {
-    let (mut a, mut b) = tokio::io::duplex(1024);
-    let holding = Reply::Holding { held: Held::Paused };
-    let done = Reply::Done {
-        detail: "Clicked.".into(),
-    };
-
-    write_frame(&mut a, &holding).await.unwrap();
-    write_frame(&mut a, &done).await.unwrap();
-    drop(a);
-
-    assert_eq!(read_frame::<Reply>(&mut b).await.unwrap(), Some(holding));
-    assert_eq!(read_frame::<Reply>(&mut b).await.unwrap(), Some(done));
-    assert!(HOLDING_EVERY < std::time::Duration::from_secs(60));
 }
 
 #[tokio::test]

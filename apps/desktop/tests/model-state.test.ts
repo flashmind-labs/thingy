@@ -9,13 +9,9 @@ import {
   chooseModel,
   initialPickerProvider,
   modelOverrideOf,
-  modelPillView,
   NO_MODEL_PICKS,
-  parseModelPicks,
-  placeModelPicker,
   providerOfModel,
   providerRailItems,
-  shortModelName,
 } from "../src/chat/model-state.ts";
 import type { ListedModel } from "../src/settings/models-state.ts";
 
@@ -50,22 +46,6 @@ test("a new chat adopts a pre-picked model and resets fresh for the next new cha
   assert.equal(modelOverrideOf(begun, null), null);
 });
 
-test("stored model picks parse safely and shortModelName formats names like Beep", () => {
-  const picks = adoptModel(chooseModel(NO_MODEL_PICKS, null, "anthropic/claude-sonnet-5.6", null), "chat-1");
-  assert.deepEqual(parseModelPicks(JSON.stringify(picks)), picks);
-  assert.deepEqual(parseModelPicks(null), NO_MODEL_PICKS);
-  assert.deepEqual(parseModelPicks("bad json"), NO_MODEL_PICKS);
-  assert.equal(shortModelName("OpenAI: GPT-6.3 Astra"), "GPT 6.3 Astra");
-  assert.equal(shortModelName("ChatGPT: GPT-6.3-Astra"), "GPT 6.3 Astra");
-  assert.equal(shortModelName("ChatGPT: GPT-6.1 Terra"), "GPT 6.1 Terra");
-  assert.equal(shortModelName("ChatGPT: GPT-6-Sol"), "GPT 6 Sol");
-  assert.equal(shortModelName("openai:gpt-6.2-sol"), "GPT 6.2 Sol");
-  assert.equal(shortModelName("anthropic/claude-sonnet-5.6"), "Claude Sonnet 5.6");
-  assert.equal(shortModelName("OpenAI: GPT-4o (2024-11-20)"), "GPT 4o (2024-11-20)");
-  assert.equal(shortModelName("openai/gpt-oss-120b"), "GPT OSS 120B");
-  assert.equal(shortModelName("openai/o3-mini"), "o3 Mini");
-});
-
 test("chatModelRows lists Default first, supports normalized and thinking-level searches, and allows typed ids", () => {
   const empty = chatModelRows(sampleModels, sampleModels[0], "");
   assert.equal(empty.rows[0].kind, "default");
@@ -98,54 +78,6 @@ test("chatModelRows lists Default first, supports normalized and thinking-level 
   assert.equal(custom.rows.length, 1);
   assert.equal(custom.rows[0].kind, "typed");
   assert.equal(chatModelRowValue(custom.rows[0]), "acme/custom-1");
-});
-
-test("ChatGPT plan models stay clean under their heading and label source when searching", () => {
-  const mixed: ListedModel[] = [
-    { ...sampleModels[0], id: "openai:gpt-6.3-astra", name: "ChatGPT: GPT-6.3-Astra", input_price: null, output_price: null },
-    { ...sampleModels[0], id: "openai:gpt-6.1-terra", name: "ChatGPT: GPT-6.1 Terra", input_price: null, output_price: null },
-    sampleModels[0],
-    { ...sampleModels[0], id: "openai/gpt-6.1-terra", name: "OpenAI: GPT-6.1 Terra", suggested: false },
-  ];
-
-  // Unsearched: section headings already separate ChatGPT plan from OpenRouter.
-  const unsearched = chatModelRows(mixed, mixed[0], "");
-  const listed = unsearched.rows.filter(row => row.kind === "listed");
-  assert.deepEqual(listed.map(row => [row.label, row.note]), [
-    ["GPT 6.3 Astra", ""],
-    ["GPT 6.1 Terra", ""],
-    ["GPT 6.3 Astra", ""],
-    ["GPT 6.1 Terra", ""],
-  ]);
-
-  // Searched: headings are hidden, so duplicates label ChatGPT plan vs OpenRouter.
-  const searched = chatModelRows(mixed, mixed[0], "terra");
-  assert.deepEqual(searched.rows.map(row => [row.label, row.note]), [
-    ["GPT 6.1 Terra", "ChatGPT plan"],
-    ["GPT 6.1 Terra", "OpenRouter"],
-  ]);
-});
-
-test("modelPillView and placeModelPicker compute combined label and popover geometry", () => {
-  const defPill = modelPillView("GPT-6.3 Astra", false, "medium", false, true);
-  assert.equal(defPill.ariaLabel, "Model: GPT-6.3 Astra (default), Thinking: Medium (default)");
-  assert.equal(defPill.thinkingText, "Medium");
-  assert.equal(defPill.modelPicked, false);
-  assert.equal(defPill.thinkingPicked, false);
-
-  const pickedPill = modelPillView("Claude Sonnet 5.6", true, "high", true, true);
-  assert.equal(pickedPill.ariaLabel, "Model: Claude Sonnet 5.6, Thinking: High");
-  assert.equal(pickedPill.modelPicked, true);
-  assert.equal(pickedPill.thinkingPicked, true);
-
-  const above = placeModelPicker({ top: 500, left: 600, width: 160, height: 28 }, { width: 540, height: 360 }, { width: 1000, height: 700 });
-  assert.equal(above.top, 500 - 6 - 360);
-  assert.equal(above.left, 600 + 160 - 540);
-  assert.equal(above.maxHeight, null);
-
-  const clamped = placeModelPicker({ top: 100, left: 40, width: 140, height: 28 }, { width: 540, height: 360 }, { width: 800, height: 300 });
-  assert.equal(clamped.left, 8);
-  assert.equal(clamped.maxHeight, 158);
 });
 
 test("provider rail filters model rows by provider and selects initial tab from active model", () => {

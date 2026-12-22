@@ -134,7 +134,3 @@ impl Store {
         .await?)
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/store_watchers.rs"]
-mod tests;

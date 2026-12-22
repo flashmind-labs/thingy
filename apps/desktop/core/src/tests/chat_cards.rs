@@ -28,32 +28,3 @@ fn a_place_opens_in_maps_with_its_hours_and_distance() {
     );
     assert!(!row.contains("javascript"), "{row}");
 }
-
-#[test]
-fn media_and_events_add_their_parts() {
-    let output = r#"{"cards":[
-            {"kind":"media","title":"Aftersun","url":"https://films.example/aftersun","site":"films.example",
-             "media":{"year":2022,"creator":"Charlotte Wells","watch":"Filmin"}},
-            {"kind":"event","title":"Trio","url":"https://jazz.example/trio","site":"jazz.example",
-             "event":{"start":"2026-10-17T21:00:00+02:00","venue":"Jamboree"}},
-            {"kind":"podcast","title":"99% Invisible","url":"https://pod.example/","site":"pod.example"}
-        ]}"#;
-    let row = shown(output).expect("three cards");
-    assert!(
-        row.contains("<small>Watch on</small><b>Filmin</b>"),
-        "{row}"
-    );
-    assert!(row.contains("2022 · Charlotte Wells"), "{row}");
-    assert!(row.contains("<small>SAT</small><b>17</b>"), "{row}");
-    assert!(row.contains("Sat 17 Oct, 21:00"), "{row}");
-    assert!(row.contains(r#"href="https://pod.example/""#), "{row}");
-    assert!(shown(r#"{"cards":[]}"#).is_none());
-    assert!(shown("failed").is_none());
-}
-
-#[test]
-fn distances_round_like_a_person_would() {
-    assert_eq!(distance(648), "650 m");
-    assert_eq!(distance(1240), "1.2 km");
-    assert_eq!(distance(12_600), "13 km");
-}

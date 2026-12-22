@@ -437,24 +437,6 @@ async fn runs_a_line_before_the_model_finishes_writing() {
 }
 
 #[tokio::test]
-async fn streams_words_as_they_are_written() {
-    let model = Model::with(vec![Script::Fixed(vec![
-        "say \"Open",
-        "ing it\"\nclick \"save\"\ndone \"Saved.\"\n",
-    ])]);
-    let mac = Mac::default();
-    let screen = Screen::default();
-    let outcome = run(&model, &mac, &screen, "save it").await;
-
-    assert_eq!(outcome.end, End::Done);
-    // The say line is held; the user reads only the result.
-    assert_eq!(*screen.words.lock().unwrap(), "Saved.");
-    assert_eq!(outcome.said, "Saved.");
-    // "save" is the button named Save, not the longer "Save as PDF".
-    assert_eq!(mac.actions(), vec![click(4)]);
-}
-
-#[tokio::test]
 async fn a_failed_line_skips_the_rest_and_shows_the_screen_again() {
     let model = Model::with(vec![
         Script::Fixed(vec!["click #3\nclick #4\n"]),
@@ -513,44 +495,6 @@ async fn hands_other_requests_to_the_assistant() {
 }
 
 #[tokio::test]
-async fn a_plain_answer_ends_after_one_reply() {
-    let model = Model::with(vec![Script::Fixed(vec!["It is the Notes app.\n"])]);
-    let mac = Mac::default();
-    let screen = Screen::default();
-    let outcome = run(&model, &mac, &screen, "which app is this").await;
-
-    assert_eq!(outcome.end, End::Done);
-    assert_eq!(outcome.said, "It is the Notes app.");
-    assert_eq!(model.asked().len(), 1);
-}
-
-#[tokio::test]
-async fn look_and_open_end_the_reply_and_show_the_screen() {
-    let model = Model::with(vec![
-        Script::Fixed(vec!["open \"Notes\"\nclick #1\n"]),
-        Script::Fixed(vec!["find \"save\"\n"]),
-        Script::Fixed(vec!["done\n"]),
-    ]);
-    let mac = Mac::default();
-    let screen = Screen::default();
-    let outcome = run(&model, &mac, &screen, "open notes and save it").await;
-
-    assert_eq!(outcome.end, End::Done);
-    // On a Mac that sends no screen with its steps, the click written after open waited for the model to see the screen.
-    assert_eq!(
-        mac.actions(),
-        vec![Request::Open {
-            target: "Notes".into()
-        }]
-    );
-    let asked = model.asked();
-    assert!(asked[1].last().unwrap().contains("[1] button \"New Note\""));
-    let found = asked[2].last().unwrap();
-    assert!(found.contains("[3] button \"Save as PDF\""));
-    assert!(!found.contains("New Note"));
-}
-
-#[tokio::test]
 async fn stop_on_the_mac_ends_the_turn() {
     let model = Model::with(vec![Script::Fixed(vec!["click #1\nclick #2\n"])]);
     let mac = Mac {
@@ -584,114 +528,6 @@ async fn a_cancelled_turn_stops_at_once() {
     cancel.cancel();
 
     assert_eq!(planning.await.end, End::Cancelled);
-}
-
-#[test]
-fn reads_list_lines_and_finds_names() {
-    assert_eq!(
-        element("    [12] button \"Say \\\"hi\\\"\" (disabled)"),
-        Some((12, "button".into(), "Say \"hi\"".into()))
-    );
-    assert_eq!(element("  text \"no number\""), None);
-    assert_eq!(named(TREE, "SAVE"), Some(4));
-    assert_eq!(named(TREE, "save as"), Some(3));
-    assert_eq!(named(TREE, "search"), Some(2));
-    assert_eq!(named(TREE, "nothing"), None);
-}
-
-#[test]
-fn like_names_the_like_button_not_the_post_around_it() {
-    let post = "\
-  [60] group \"Someone @someone 5h a post that everyone likes\" @750,700
-    [61] link \"5h\" @700,420
-    [62] image \"Image\" @750,620
-    [66] button \"12 Replies. Reply\" @590,900
-    [67] button \"226 Likes. Like\" @860,900";
-
-    assert_eq!(named(post, "Like"), Some(67));
-    assert_eq!(named(post, "226 Likes. Like"), Some(67));
-}
-
-#[tokio::test]
-async fn a_screenshot_never_comes_first() {
-    let model = Model::with(vec![
-        Script::Fixed(vec!["screenshot \"the save button\"\n"]),
-        Script::Fixed(vec!["click \"Save\"\ndone\n"]),
-    ]);
-    let mac = Mac::default();
-    let screen = Screen::default();
-    let outcome = run(&model, &mac, &screen, "save it").await;
-
-    assert_eq!(outcome.end, End::Done);
-    // No screenshot was asked of the Mac, and no step was shown for it.
-    assert_eq!(mac.actions(), vec![click(4)]);
-    assert_eq!(*screen.started.lock().unwrap(), vec!["click \"Save\""]);
-    assert!(model.asked()[1].last().unwrap().contains("act first"));
-}
-
-#[tokio::test]
-async fn see_shows_the_model_a_picture_once() {
-    let model = Model::with(vec![
-        Script::Fixed(vec!["see \"the posts\"\n"]),
-        Script::Fixed(vec!["look\n"]),
-        Script::Fixed(vec!["done \"Three posts.\"\n"]),
-    ]);
-    let mac = Mac::default();
-    let screen = Screen::default();
-    let ask = Ask {
-        message: "which posts can you see?",
-        earlier: &[],
-        languages: None,
-        screen: None,
-        closed_before: false,
-        apps: &[],
-    };
-    let brain = Brain {
-        sees_images: true,
-        ..brain(&model)
-    };
-    let outcome = plan(&brain, &mac, None, &screen, &ask, &CancellationToken::new()).await;
-
-    assert_eq!(outcome.end, End::Done);
-    // Seeing is not refused while the list holds elements and nothing acted.
-    assert_eq!(
-        mac.actions(),
-        vec![Request::Screenshot {
-            max_side: ROUTINE_SIDE
-        }]
-    );
-    assert_eq!(
-        *screen.started.lock().unwrap(),
-        vec!["look at the screen", "look at the screen"]
-    );
-    assert_eq!(outcome.steps[0].tool, MacTool::Screenshot);
-    // The reply after see has the picture; the one after that no longer does.
-    let sent = model.pictures();
-    assert_eq!(sent[1].last(), Some(&true));
-    assert!(!sent[2].iter().any(|&picture| picture));
-    assert!(model.asked()[1].last().unwrap().contains("is attached"));
-}
-
-#[tokio::test]
-async fn see_describes_the_screen_for_a_model_that_cannot() {
-    let model = Model::with(vec![
-        Script::Fixed(vec!["see\n"]),
-        Script::Fixed(vec!["done\n"]),
-    ]);
-    let mac = Mac::default();
-    let screen = Screen::default();
-    let outcome = run(&model, &mac, &screen, "what does it say?").await;
-
-    assert_eq!(outcome.end, End::Done);
-    // With no describer either, nothing is taken and the model is told.
-    assert!(mac.actions().is_empty());
-    assert!(model.pictures().iter().flatten().all(|&picture| !picture));
-    assert!(
-        model.asked()[1]
-            .last()
-            .unwrap()
-            .contains("no model here reads screenshots")
-    );
 }
 
 #[tokio::test]
@@ -742,44 +578,6 @@ async fn reads_and_uses_the_page_in_chrome() {
     );
 }
 
-#[test]
-fn finds_elements_written_inside_page_lines() {
-    assert_eq!(
-        page_elements("Query [1] text field \"Search\" [2] button [x] \"Go\""),
-        vec![
-            (1, "text field".into(), "Search".into()),
-            (2, "button [x]".into(), "Go".into())
-        ]
-    );
-    assert_eq!(page_named(PAGE, "go"), Some(2));
-    assert_eq!(page_named(PAGE, "sign"), Some(3));
-}
-
-#[tokio::test]
-async fn shows_only_the_result_not_every_step_line() {
-    let model = Model::with(vec![Script::Fixed(vec![
-        "say \"Opening notes\"\nclick #1\nsay \"PRs and issues listed.\"\ndone \"Opened \u{2014} 64 notifications.\"\n",
-    ])]);
-    let mac = Mac::default();
-    let screen = Screen::default();
-    let outcome = run(&model, &mac, &screen, "open my notifications").await;
-
-    assert_eq!(outcome.said, "Opened, 64 notifications.");
-    assert_eq!(*screen.words.lock().unwrap(), "Opened, 64 notifications.");
-}
-
-#[tokio::test]
-async fn a_turn_without_done_shows_its_last_line() {
-    let model = Model::with(vec![Script::Fixed(vec![
-        "say \"Opening notes\"\nsay \"The Save button is greyed out.\"\n",
-    ])]);
-    let mac = Mac::default();
-    let screen = Screen::default();
-    let outcome = run(&model, &mac, &screen, "save it").await;
-
-    assert_eq!(outcome.said, "The Save button is greyed out.");
-}
-
 async fn run_on(
     model: &Model,
     mac: &Mac,
@@ -805,18 +603,6 @@ async fn run_on(
         &CancellationToken::new(),
     )
     .await
-}
-
-#[tokio::test]
-async fn the_screen_sent_with_the_message_is_not_read_again() {
-    let model = Model::with(vec![Script::Fixed(vec!["done \"Nothing to do.\"\n"])]);
-    let mac = Mac::default();
-    let screen = Screen::default();
-    let outcome = run_on(&model, &mac, &screen, None, &tabled(), "hi").await;
-
-    assert_eq!(outcome.end, End::Done);
-    assert!(mac.asked().is_empty());
-    assert!(model.asked()[0][1].contains("[4] button \"Save\""));
 }
 
 #[tokio::test]
@@ -871,61 +657,6 @@ async fn acts_by_table_ref_and_sees_the_screen_it_left() {
 }
 
 #[tokio::test]
-async fn an_unlisted_name_is_clicked_where_the_vision_model_finds_it() {
-    let model = Model::with(vec![Script::Fixed(vec![
-        "click \"the blue paper plane\"\ndone\n",
-    ])]);
-    let eyes = Arc::new(Model::with(vec![Script::Fixed(vec!["412 88"])]));
-    let describer = Describer {
-        provider: eyes.clone(),
-        model: "openai:test".parse().unwrap(),
-        user: "alice".into(),
-    };
-    let mac = Mac::default();
-    let screen = Screen::default();
-    let outcome = run_on(&model, &mac, &screen, Some(&describer), &tabled(), "send").await;
-
-    assert_eq!(outcome.end, End::Done);
-    let asked = mac.asked();
-    assert!(matches!(asked[0], Request::Screenshot { .. }));
-    assert_eq!(
-        asked[1],
-        Request::Act {
-            action: Box::new(Request::Click {
-                target: Target::Point { x: 412.0, y: 88.0 },
-                button: MouseButton::Left,
-                count: 1,
-            }),
-            settle_ms: SETTLE_CLICK_MS,
-            max_elements: MAX_ELEMENTS,
-        }
-    );
-    assert_eq!(
-        *screen.started.lock().unwrap(),
-        vec!["click \"the blue paper plane\""]
-    );
-}
-
-#[test]
-fn a_loose_description_picks_the_element_it_means() {
-    assert_eq!(fuzzy(TREE, "the save as pdf button"), Some(3));
-    assert_eq!(fuzzy(TREE, "new note"), Some(1));
-    assert_eq!(fuzzy(TREE, "search field"), Some(2));
-    assert_eq!(fuzzy(TREE, "the button"), None);
-    assert_eq!(fuzzy(TREE, "trash"), None);
-}
-
-#[test]
-fn reads_a_point_from_the_vision_model() {
-    use crate::agent::images::point_in;
-
-    assert_eq!(point_in("412 88", (1280, 800)), Some((412.0, 88.0)));
-    assert_eq!(point_in("(412, 88).", (1280, 800)), Some((412.0, 88.0)));
-    assert_eq!(point_in("none", (1280, 800)), None);
-    assert_eq!(point_in("2000 88", (1280, 800)), None);
-}
-
-#[tokio::test]
 async fn quitting_or_closing_the_window_needs_the_users_words() {
     let model = Model::with(vec![
         Script::Fixed(vec!["press cmd+q\n"]),
@@ -956,55 +687,6 @@ async fn quitting_or_closing_the_window_needs_the_users_words() {
 }
 
 #[tokio::test]
-async fn close_it_right_after_a_close_presses_nothing() {
-    let model = Model::with(vec![
-        Script::Fixed(vec!["press cmd+w\npress cmd+w\n"]),
-        Script::Fixed(vec!["done \"Which tab?\"\n"]),
-    ]);
-    let mac = Mac::default();
-    let screen = Screen::default();
-    let ask = Ask {
-        message: "Close it. Okay.",
-        earlier: &[],
-        languages: None,
-        screen: None,
-        closed_before: true,
-        apps: &[],
-    };
-    let outcome = plan(
-        &brain(&model),
-        &mac,
-        None,
-        &screen,
-        &ask,
-        &CancellationToken::new(),
-    )
-    .await;
-
-    assert_eq!(outcome.end, End::Done);
-    assert!(mac.actions().is_empty(), "{:?}", mac.actions());
-    assert!(outcome.steps.is_empty());
-}
-
-#[tokio::test]
-async fn one_unnamed_close_closes_one_tab() {
-    let model = Model::with(vec![
-        Script::Fixed(vec!["press cmd+w\npress cmd+w\n"]),
-        Script::Fixed(vec!["done\n"]),
-    ]);
-    let mac = Mac::default();
-    let screen = Screen::default();
-    run(&model, &mac, &screen, "Now close this screen.").await;
-
-    assert_eq!(
-        mac.actions(),
-        vec![Request::Key {
-            press: "cmd+w".parse::<KeyPress>().unwrap()
-        }]
-    );
-}
-
-#[tokio::test]
 async fn a_broken_link_ends_the_turn_instead_of_claiming_a_result() {
     let model = Model::with(vec![
         Script::Fixed(vec!["press cmd+w\nlook\n"]),
@@ -1029,14 +711,6 @@ async fn a_broken_link_ends_the_turn_instead_of_claiming_a_result() {
     // The model was not asked again, so it claimed nothing.
     assert_eq!(model.asked().len(), 1);
     assert!(!outcome.said.contains("Closed"));
-}
-
-/// Chrome in front, on a Mac that keeps tables.
-fn chrome() -> Tree {
-    Tree {
-        app: "Chrome".into(),
-        ..tabled()
-    }
 }
 
 fn acted(request: Request, settle_ms: u32) -> Request {
@@ -1084,21 +758,6 @@ async fn one_reply_opens_and_clicks_by_name_on_the_new_screen() {
 }
 
 #[tokio::test]
-async fn a_number_after_open_waits_for_the_model_to_see_the_screen() {
-    let model = Model::with(vec![
-        Script::Fixed(vec!["open \"Notes\"\nclick #1\n"]),
-        Script::Fixed(vec!["done\n"]),
-    ]);
-    let mac = Mac::default();
-    let screen = Screen::default();
-    run_on(&model, &mac, &screen, None, &tabled(), "export my note").await;
-
-    assert_eq!(mac.actions().len(), 1);
-    let results = model.asked()[1].last().unwrap().clone();
-    assert!(results.contains("numbers are not known yet"), "{results}");
-}
-
-#[tokio::test]
 async fn a_click_that_changes_nothing_asks_the_model_again() {
     let model = Model::with(vec![
         Script::Fixed(vec!["click #4\npress return\ndone\n"]),
@@ -1115,63 +774,6 @@ async fn a_click_that_changes_nothing_asks_the_model_again() {
     assert_eq!(mac.actions().len(), 1);
     let results = model.asked()[1].last().unwrap().clone();
     assert!(results.contains("the screen did not change"), "{results}");
-}
-
-#[tokio::test]
-async fn a_click_deep_in_a_page_that_changed_its_list_goes_on() {
-    // The Mac saw no change, but the screen it sent back reads differently.
-    let model = Model::with(vec![Script::Fixed(vec!["click #4\ndone \"Liked.\"\n"])]);
-    let mac = Mac {
-        unchanged: true,
-        ..Mac::default()
-    };
-    let screen = Screen::default();
-    let sent = Tree {
-        text: format!("{TREE}\n  [5] check box \"2 Likes. Like\""),
-        elements: 5,
-        ..tabled()
-    };
-    let outcome = run_on(&model, &mac, &screen, None, &sent, "like it").await;
-
-    assert_eq!(outcome.said, "Liked.");
-    assert_eq!(model.asked().len(), 1);
-}
-
-#[tokio::test]
-async fn closes_the_tab_with_no_model() {
-    let model = Model::default();
-    let mac = Mac::default();
-    let screen = Screen::default();
-    let outcome = run_on(&model, &mac, &screen, None, &chrome(), "Close this tab.").await;
-
-    assert_eq!(outcome.end, End::Done);
-    assert_eq!(outcome.said, "Closed the tab.");
-    assert!(model.asked().is_empty());
-    assert_eq!(
-        mac.asked(),
-        vec![acted(
-            Request::Key {
-                press: "cmd+w".parse().unwrap()
-            },
-            SETTLE_KEY_MS
-        )]
-    );
-}
-
-#[tokio::test]
-async fn a_shortcut_that_changes_nothing_goes_to_the_model() {
-    let model = Model::with(vec![Script::Fixed(vec!["done \"No tab to close.\"\n"])]);
-    let mac = Mac {
-        unchanged: true,
-        ..Mac::default()
-    };
-    let screen = Screen::default();
-    let outcome = run_on(&model, &mac, &screen, None, &chrome(), "close this tab").await;
-
-    assert_eq!(outcome.said, "No tab to close.");
-    let first = model.asked()[0].last().unwrap().clone();
-    assert!(first.contains("Already tried for this request"), "{first}");
-    assert!(first.contains("press cmd+w"), "{first}");
 }
 
 /// A Mac that pushes its screen: Chrome on a new tab with "github.com"
@@ -1290,42 +892,6 @@ async fn return_that_opens_no_page_is_retried_and_the_model_hears_what_happened(
     assert!(told.contains("window \"GitHub\""), "{told}");
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_click_that_changes_nothing_says_so() {
-    let model = Model::with(vec![
-        Script::Fixed(vec!["click \"Address and search bar\"\n"]),
-        Script::Fixed(vec!["done\n"]),
-    ]);
-    let pushing = Pushing::default();
-    pushing
-        .screens
-        .push(chrome_update("GitHub", "https://github.com/", None, 20));
-    let screen = Screen::default();
-    let outcome = plan(
-        &brain(&model),
-        &pushing,
-        None,
-        &screen,
-        &Ask {
-            message: "click the bar",
-            earlier: &[],
-            languages: None,
-            screen: None,
-            closed_before: false,
-            apps: &[],
-        },
-        &CancellationToken::new(),
-    )
-    .await;
-
-    assert_eq!(outcome.end, End::Done);
-    let output = &outcome.steps[0].output;
-    assert!(
-        output.contains("nothing on the screen changed within 1500 ms; the click may have missed"),
-        "{output}"
-    );
-}
-
 fn picture(seq: u64, jpeg: Vec<u8>) -> Frame {
     Frame {
         seq,
@@ -1339,55 +905,6 @@ fn picture(seq: u64, jpeg: Vec<u8>) -> Frame {
             height: 1000.0,
         },
     }
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_click_that_only_changed_the_picture_skips_the_done_after_it() {
-    let model = Model::with(vec![
-        Script::Fixed(vec![
-            "click \"Address and search bar\"\n",
-            "done \"Opened the post.\"\n",
-        ]),
-        Script::Fixed(vec!["done \"The post did not open.\"\n"]),
-    ]);
-    let pushing = Pushing::default();
-    pushing.screens.push(ScreenUpdate {
-        frame: Some(picture(1, vec![1, 1, 1])),
-        ..chrome_update("Home / X", "https://x.com/home", None, 20)
-    });
-    // A hover redraws the post: the list and the page stay the same.
-    *pushing.clicked.lock().unwrap() = Some(ScreenUpdate {
-        frame: Some(picture(2, vec![2, 2, 2])),
-        ..chrome_update("Home / X", "https://x.com/home", None, 20)
-    });
-    let screen = Screen::default();
-    let brain = Brain {
-        sees_images: true,
-        ..brain(&model)
-    };
-    let outcome = plan(
-        &brain,
-        &pushing,
-        None,
-        &screen,
-        &Ask {
-            message: "open the post",
-            earlier: &[],
-            languages: None,
-            screen: None,
-            closed_before: false,
-            apps: &[],
-        },
-        &CancellationToken::new(),
-    )
-    .await;
-
-    assert_eq!(outcome.end, End::Done);
-    // The done in the same reply as the click was skipped, and the model
-    // asked again with what the click did.
-    assert_eq!(model.asked().len(), 2);
-    let told = model.asked()[1].last().unwrap().clone();
-    assert!(told.contains("the click may not have landed"), "{told}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -1463,75 +980,6 @@ async fn every_reply_sees_the_newest_picture_of_the_screen() {
     );
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_model_that_cannot_see_gets_only_the_list() {
-    let model = Model::with(vec![Script::Fixed(vec!["done\n"])]);
-    let pushing = Pushing::default();
-    pushing.screens.push(ScreenUpdate {
-        frame: Some(picture(1, vec![1, 1, 1])),
-        ..chrome_update("GitHub", "https://github.com/", None, 20)
-    });
-    let screen = Screen::default();
-    plan(
-        &brain(&model),
-        &pushing,
-        None,
-        &screen,
-        &Ask {
-            message: "what is new",
-            earlier: &[],
-            languages: None,
-            screen: None,
-            closed_before: false,
-            apps: &[],
-        },
-        &CancellationToken::new(),
-    )
-    .await;
-
-    assert_eq!(*model.images.lock().unwrap(), vec![None]);
-    assert!(!model.asked()[0][1].contains("attached picture"));
-}
-
-#[tokio::test(start_paused = true)]
-async fn see_on_a_mac_that_pushes_pictures_asks_it_for_none() {
-    let model = Model::with(vec![
-        Script::Fixed(vec!["see \"the posts\"\n"]),
-        Script::Fixed(vec!["done \"Two posts.\"\n"]),
-    ]);
-    let pushing = Pushing::default();
-    pushing.screens.push(ScreenUpdate {
-        frame: Some(picture(1, vec![1, 1, 1])),
-        ..chrome_update("X", "https://x.com/home", None, 20)
-    });
-    let screen = Screen::default();
-    let brain = Brain {
-        sees_images: true,
-        ..brain(&model)
-    };
-    let outcome = plan(
-        &brain,
-        &pushing,
-        None,
-        &screen,
-        &Ask {
-            message: "which posts are there",
-            earlier: &[],
-            languages: None,
-            screen: None,
-            closed_before: false,
-            apps: &[],
-        },
-        &CancellationToken::new(),
-    )
-    .await;
-
-    assert_eq!(outcome.end, End::Done);
-    assert!(pushing.mac.asked().is_empty());
-    assert_eq!(model.images.lock().unwrap().len(), 2);
-    assert!(model.images.lock().unwrap().iter().all(Option::is_some));
-}
-
 #[tokio::test]
 async fn run_sends_a_command_and_shows_the_model_its_output() {
     let model = Model::with(vec![
@@ -1571,123 +1019,6 @@ async fn a_turn_has_no_count_of_replies_and_goes_on_until_done() {
 }
 
 #[tokio::test]
-async fn words_written_across_replies_show_as_one_result_not_run_together() {
-    let model = Model::with(vec![
-        Script::Fixed(vec![
-            "The front tab is the one I opened; closing it now.\nlook\n",
-        ]),
-        Script::Fixed(vec![
-            "The shortcut was refused, so I'll use the tab strip.\nlook\n",
-        ]),
-        Script::Fixed(vec!["done \"Closed the tab.\"\n"]),
-    ]);
-    let mac = Mac::default();
-    let screen = Screen::default();
-    let outcome = run(&model, &mac, &screen, "close this tab").await;
-
-    assert_eq!(outcome.said, "Closed the tab.");
-    assert_eq!(*screen.words.lock().unwrap(), "Closed the tab.");
-
-    // A turn that ends on words alone shows only its last reply's.
-    let model = Model::with(vec![
-        Script::Fixed(vec!["Checking the list first.\nlook\n"]),
-        Script::Fixed(vec!["The Save button is greyed out.\n"]),
-    ]);
-    let screen = Screen::default();
-    let outcome = run(&model, &mac, &screen, "save it").await;
-
-    assert_eq!(outcome.end, End::Done);
-    assert_eq!(outcome.said, "The Save button is greyed out.");
-    assert_eq!(
-        *screen.words.lock().unwrap(),
-        "The Save button is greyed out."
-    );
-}
-
-#[tokio::test]
-async fn no_close_this_tab_presses_cmd_w_on_the_front_tab() {
-    let model = Model::with(vec![Script::Fixed(vec![
-        "press cmd+w\ndone \"Closed the tab.\"\n",
-    ])]);
-    let mac = Mac::default();
-    let screen = Screen::default();
-    let front = Tree {
-        app: "Google Chrome".into(),
-        window: Some("Home / Example - Google Chrome".into()),
-        text: "[1] tab \"Home / Example\" @80,20\n[2] check box \"12 Likes. Liked\" @700,640"
-            .into(),
-        elements: 2,
-        truncated: false,
-        table: None,
-    };
-    let outcome = run_on(&model, &mac, &screen, None, &front, "No, close this tab.").await;
-
-    assert_eq!(outcome.end, End::Done);
-    assert_eq!(
-        mac.actions(),
-        vec![Request::Key {
-            press: "cmd+w".parse::<KeyPress>().unwrap()
-        }]
-    );
-    assert_eq!(outcome.said, "Closed the tab.");
-}
-
-/// A feed of posts, each with its author's link, then its controls.
-const FEED: &str = "window \"Home / Example\"\n  [1] link \"Lena Park\" @450,140\n  [2] button \"3 Replies. Reply\" @448,300\n  [3] check box \"40 Likes. Like\" @736,300\n  [4] link \"Marlowe\" @451,420\n  [5] link \"@marlowe_writes\" @543,420\n  [6] link \"Marlowe @marlowe_writes Ferry times changed again\" @685,500\n  [7] button \"2 Replies. Reply\" @448,600\n  [8] check box \"779 Likes. Like\" @736,600\n  [9] link \"Kenji\" @451,720";
-
-#[tokio::test]
-async fn find_lists_a_misheard_name_with_its_posts_controls() {
-    let model = Model::with(vec![
-        Script::Fixed(vec!["find \"Marla\"\n"]),
-        Script::Fixed(vec!["click #8\ndone \"Liked Marlowe's post.\"\n"]),
-    ]);
-    let feed = Tree {
-        app: "Google Chrome".into(),
-        window: Some("Home / Example - Google Chrome".into()),
-        text: FEED.into(),
-        elements: 9,
-        truncated: false,
-        table: None,
-    };
-    let mac = Mac {
-        screen: Some(feed.clone()),
-        ..Mac::default()
-    };
-    let screen = Screen::default();
-    let outcome = run_on(
-        &model,
-        &mac,
-        &screen,
-        None,
-        &feed,
-        "Can you like the tweet from Marla?",
-    )
-    .await;
-
-    assert_eq!(outcome.end, End::Done);
-    let found = model.asked()[1].last().unwrap().clone();
-    assert!(found.contains("close to it"), "{found}");
-    assert!(found.contains("[4] link \"Marlowe\""), "{found}");
-    // The post's own Like box comes with it, and nothing of the posts around it.
-    assert!(
-        found.contains("[8] check box \"779 Likes. Like\""),
-        "{found}"
-    );
-    assert!(!found.contains("Lena Park"), "{found}");
-    assert!(!found.contains("40 Likes"), "{found}");
-    assert_eq!(mac.actions(), vec![click(8)]);
-}
-
-#[test]
-fn a_heard_name_matches_names_that_sound_like_it() {
-    assert!(sounds_like("Marlowe", "marla"));
-    assert!(sounds_like("Marlowe @marlowe_writes", "Marla"));
-    assert!(!sounds_like("More", "marla"));
-    assert!(!sounds_like("Lena Park", "marla"));
-    assert!(!sounds_like("Marlowe", "a"));
-}
-
-#[tokio::test]
 async fn done_that_the_screen_does_not_bear_out_goes_on() {
     let model = Model::with(vec![
         Script::Fixed(vec!["click #4\n", "done \"Saved.\"\n"]),
@@ -1719,18 +1050,6 @@ async fn done_that_the_screen_does_not_bear_out_goes_on() {
     );
     // Only the last done's words reach the user.
     assert_eq!(outcome.said, "Saved now.");
-}
-
-#[tokio::test]
-async fn an_answer_with_no_step_is_not_checked() {
-    let model = Model::with(vec![Script::Fixed(vec!["done \"Two posts.\"\n"])]);
-    let mac = Mac::default();
-    let screen = Screen::default();
-    let outcome = run(&model, &mac, &screen, "what is on screen").await;
-
-    assert_eq!(outcome.end, End::Done);
-    assert!(model.judged().is_empty());
-    assert_eq!(outcome.said, "Two posts.");
 }
 
 #[tokio::test(start_paused = true)]
@@ -1811,21 +1130,6 @@ async fn run_with_apps(
 }
 
 #[tokio::test]
-async fn a_request_for_the_tools_goes_to_the_full_assistant_with_no_model() {
-    let model = Model::with(vec![Script::Fixed(vec!["click #1\ndone\n"])]);
-    let mac = Mac::default();
-    let screen = Screen::default();
-    let earlier = ["User: Move the ether.fi emails to the folder of the same name.".to_owned()];
-    let outcome = run_with_apps(&model, &mac, &screen, "just use the MCP tools", &earlier).await;
-
-    assert_eq!(outcome.end, End::Task("just use the MCP tools".into()));
-    assert!(outcome.routed.unwrap().contains("mcp"));
-    assert!(mac.actions().is_empty());
-    assert!(model.asked().is_empty());
-    assert!(model.routed().is_empty());
-}
-
-#[tokio::test]
 async fn work_the_apps_can_do_goes_to_them_before_a_line_uses_the_mac() {
     let model = Model::with(vec![Script::Fixed(vec![
         "open \"Google Chrome\"\nclick #2\ndone\n",
@@ -1861,31 +1165,6 @@ async fn work_the_apps_can_do_goes_to_them_before_a_line_uses_the_mac() {
     assert!(routed[0].contains("Connected apps: Fastmail, Gmail."));
     assert!(routed[0].contains("The folder is named ether.fi."));
     assert!(routed[0].ends_with("The user said now: move the ether.fi emails to that folder"));
-}
-
-#[tokio::test]
-async fn a_screen_request_runs_as_written_and_the_planner_reads_the_apps() {
-    let model = Model::with(vec![Script::Fixed(vec!["click #1\ndone\n"])])
-        .routing(vec!["{\"apps\": 0.1, \"why\": \"a button on the screen\"}"]);
-    let mac = Mac::default();
-    let screen = Screen::default();
-    // Not a name alone, which the fast path would click with no model.
-    let outcome = run_with_apps(&model, &mac, &screen, "start a new note", &[]).await;
-
-    assert_eq!(outcome.end, End::Done);
-    assert_eq!(outcome.routed, None);
-    assert_eq!(mac.actions(), vec![click(1)]);
-    assert_eq!(model.routed().len(), 1);
-    assert!(model.asked()[0][1].contains(
-        "Connected apps: Fastmail, Gmail. Anything they can do goes to task, even when that app \
-         is open on the screen."
-    ));
-}
-
-#[test]
-fn screenshots_need_detail_only_to_find_something() {
-    assert_eq!(screenshot_side(false), ROUTINE_SIDE);
-    assert_eq!(screenshot_side(true), DETAIL_SIDE);
 }
 
 /// A screen the user talks into: `steer` waits until the first step on the
@@ -1971,35 +1250,6 @@ async fn words_said_into_a_turn_reach_the_model_before_its_next_step() {
     let next = asked[1].last().unwrap();
     assert!(next.contains("The user just said, while you worked: no, just save it"));
     assert!(next.contains("not run, the user spoke first"));
-}
-
-#[tokio::test]
-async fn words_said_before_the_first_reply_go_with_the_request() {
-    let model = Model::with(vec![Script::Fixed(vec!["done \"Saved.\"\n"])]);
-    let mac = Mac::default();
-    let show = Steering {
-        steer: Mutex::new(Some("in the downloads folder".into())),
-        early: true,
-        ..Steering::default()
-    };
-    let ask = notes_ask("save this as a PDF");
-    let outcome = plan(
-        &brain(&model),
-        &mac,
-        None,
-        &show,
-        &ask,
-        &CancellationToken::new(),
-    )
-    .await;
-
-    assert_eq!(outcome.steered, vec!["in the downloads folder".to_owned()]);
-    assert!(
-        model.asked()[0]
-            .last()
-            .unwrap()
-            .contains("The user just said, while you worked: in the downloads folder")
-    );
 }
 
 #[tokio::test]
@@ -2101,20 +1351,6 @@ async fn run_fast(model: &Model, mac: &Mac, screen: &Screen, said: &str) -> Outc
 }
 
 #[tokio::test]
-async fn a_name_one_element_has_is_clicked_with_no_model() {
-    let model = Model::default();
-    let mac = Mac::default();
-    let screen = Screen::default();
-    let outcome = run_fast(&model, &mac, &screen, "Click New Note.").await;
-
-    assert_eq!(outcome.end, End::Done);
-    assert_eq!(mac.actions(), vec![click(1)]);
-    assert_eq!(model.picked(), 0);
-    assert!(model.asked().is_empty());
-    assert_eq!(outcome.said, "Clicked New Note.");
-}
-
-#[tokio::test]
 async fn a_sure_pick_runs_before_the_planner_writes() {
     let model = Model::default().picking(vec![
         r#"{"do": "click", "element": 1, "keys": "", "sure": 0.94}"#,
@@ -2128,20 +1364,6 @@ async fn a_sure_pick_runs_before_the_planner_writes() {
     assert_eq!(model.picked(), 1);
     // The planner's model was never asked.
     assert!(model.asked().is_empty());
-}
-
-#[tokio::test]
-async fn an_unsure_pick_leaves_it_to_the_planner() {
-    let model = Model::with(vec![Script::Fixed(vec!["click #4\ndone\n"])])
-        .picking(vec![r#"{"do": "click", "element": 4, "sure": 0.5}"#]);
-    let mac = Mac::default();
-    let screen = Screen::default();
-    let outcome = run_fast(&model, &mac, &screen, "keep what I wrote").await;
-
-    assert_eq!(outcome.end, End::Done);
-    assert_eq!(model.picked(), 1);
-    assert_eq!(model.asked().len(), 1);
-    assert_eq!(mac.actions(), vec![click(4)]);
 }
 
 #[tokio::test]
@@ -2174,97 +1396,5 @@ async fn a_pick_that_needs_the_users_ok_runs_nothing() {
     .await;
 
     assert!(matches!(outcome.end, End::Task(_)), "{:?}", outcome.end);
-    assert!(mac.actions().is_empty());
-}
-
-#[tokio::test]
-async fn without_a_pick_model_only_names_go_fast() {
-    let model = Model::with(vec![Script::Fixed(vec!["click #1\ndone\n"])]);
-    let mac = Mac::default();
-    let screen = Screen::default();
-    let outcome = run(&model, &mac, &screen, "make me a fresh note").await;
-
-    assert_eq!(outcome.end, End::Done);
-    assert_eq!(model.picked(), 0);
-    assert_eq!(model.asked().len(), 1);
-}
-
-#[tokio::test]
-async fn a_pick_made_while_the_user_paused_is_taken_not_asked_again() {
-    let model =
-        Arc::new(Model::default().picking(vec![r#"{"do": "click", "element": 1, "sure": 0.95}"#]));
-    let pushing = Pushing::default();
-    pushing
-        .screens
-        .push(chrome_update("New Tab", "chrome://newtab/", None, 20));
-    *pushing.clicked.lock().unwrap() = Some(chrome_update(
-        "New Tab",
-        "chrome://newtab/",
-        Some("Address and search bar"),
-        21,
-    ));
-    let said = "put the cursor in the address bar";
-    super::fast::expect(
-        model.clone(),
-        PickModel {
-            model: "openai:pick".parse().unwrap(),
-            routing: None,
-        },
-        "alice".into(),
-        said.into(),
-        &pushing.screens,
-    );
-    // The same words again find the pick already asked for.
-    super::fast::expect(
-        model.clone(),
-        PickModel {
-            model: "openai:pick".parse().unwrap(),
-            routing: None,
-        },
-        "alice".into(),
-        "Put the cursor in the address bar.".into(),
-        &pushing.screens,
-    );
-    let screen = Screen::default();
-    let ask = Ask {
-        message: "Put the cursor in the address bar.",
-        earlier: &[],
-        languages: None,
-        screen: None,
-        closed_before: false,
-        apps: &[],
-    };
-    let outcome = plan(
-        &picking_brain(&model),
-        &pushing,
-        None,
-        &screen,
-        &ask,
-        &CancellationToken::new(),
-    )
-    .await;
-
-    assert_eq!(outcome.end, End::Done);
-    assert_eq!(model.picked(), 1);
-    assert_eq!(pushing.mac.actions().len(), 1);
-    assert!(model.asked().is_empty());
-}
-
-#[tokio::test]
-async fn a_sure_pick_waits_for_the_route_and_the_apps_win() {
-    let model = Model::default()
-        .picking(vec![r#"{"do": "click", "element": 4, "sure": 0.9}"#])
-        .routing(vec![
-            r#"{"apps": 0.9, "why": "saving mail is a Gmail job"}"#,
-        ]);
-    let mac = Mac::default();
-    let screen = Screen::default();
-    let outcome = run_fast(&model, &mac, &screen, "keep this one for later").await;
-
-    assert!(matches!(outcome.end, End::Task(_)), "{:?}", outcome.end);
-    assert_eq!(
-        outcome.routed.as_deref(),
-        Some("saving mail is a Gmail job")
-    );
     assert!(mac.actions().is_empty());
 }

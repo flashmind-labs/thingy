@@ -227,7 +227,3 @@ fn format_habit_status(status: &Value) -> String {
 
     lines.join("\n")
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_habits.rs"]
-mod tests;

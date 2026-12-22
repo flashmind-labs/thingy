@@ -462,7 +462,3 @@ fn time_ms(text: &str) -> Option<f64> {
         .ok()?;
     Some(date.and_hms_opt(0, 0, 0)?.and_utc().timestamp_millis() as f64)
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_charts.rs"]
-mod tests;

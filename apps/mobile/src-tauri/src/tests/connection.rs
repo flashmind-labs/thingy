@@ -1,28 +1,6 @@
 use super::*;
 
 #[test]
-fn concurrent_failures_replace_the_client_only_once() -> anyhow::Result<()> {
-    let phone = Phone {
-        key: SecretKey::generate(),
-        client: Mutex::new(None),
-    };
-    let old = phone.connect(SecretKey::generate().public())?;
-    *phone
-        .client
-        .lock()
-        .map_err(|_| anyhow::anyhow!("Unavailable"))? = Some(old.clone());
-
-    let fresh = phone.reconnect(&old)?;
-    let late = phone.reconnect(&old)?;
-
-    assert!(!Arc::ptr_eq(&old, &fresh));
-    assert!(Arc::ptr_eq(&fresh, &late));
-    assert_eq!(fresh.id(), old.id());
-    assert_eq!(fresh.base(), old.base());
-    Ok(())
-}
-
-#[test]
 fn server_refusals_are_not_retried() {
     assert!(!retryable(&ApiError::Unauthorized {}.into()));
     assert!(retryable(

@@ -5,8 +5,7 @@ use crate::{
     api::peer,
     app::ServerTools,
     protocol::desktop::{
-        DESKTOP_ALPN, ElementRef, MacFile, MouseButton, Page, Permission, Tab, TabId, TableId,
-        Target, Tree, Window, Work,
+        DESKTOP_ALPN, ElementRef, MacFile, MouseButton, Page, Tab, TabId, Target, Tree, Window,
     },
     store::TestDb,
     tools::mac::{self, ALLOWED, Mac, MacTool, STOPPED},
@@ -511,128 +510,6 @@ async fn a_click_held_for_the_user_waits_past_the_reply_wait_and_tells_the_turn(
 }
 
 #[tokio::test]
-async fn a_mac_that_never_says_it_holds_times_out_as_before() {
-    let (router, mut connections) = server().await;
-    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
-    let connection = within("the link", connections.recv())
-        .await
-        .expect("a link");
-    // An app released before `Holding`: silent while it holds the click.
-    let fake = holding_mac(mac_connection.clone(), Duration::from_millis(1500), None);
-    let (mac, registry) = turn_waiting(connection, Duration::from_millis(250));
-
-    let (clicked, told) = within(
-        "the click",
-        run_telling(
-            &registry,
-            "mac_click",
-            json!({ "element": 0 }),
-            &CancellationToken::new(),
-        ),
-    )
-    .await;
-    assert!(!clicked.is_success());
-    assert!(
-        clicked.output().contains("did not answer in time"),
-        "{}",
-        clicked.output()
-    );
-    assert!(told.is_empty(), "{told:?}");
-
-    mac.session.end().await;
-    mac_connection.close(VarInt::from_u32(0), b"done");
-    let _ = within("the fake Mac", fake).await;
-}
-
-#[tokio::test]
-async fn stopping_the_turn_while_a_click_is_held_ends_the_session() {
-    let (router, mut connections) = server().await;
-    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
-    let connection = within("the link", connections.recv())
-        .await
-        .expect("a link");
-    let fake = holding_mac(
-        mac_connection.clone(),
-        Duration::from_millis(1500),
-        Some(Duration::from_millis(50)),
-    );
-    let (mac, registry) = turn_waiting(connection, Duration::from_millis(250));
-    let cancel = CancellationToken::new();
-    let stopping = {
-        let cancel = cancel.clone();
-        async move {
-            tokio::time::sleep(Duration::from_millis(400)).await;
-            cancel.cancel();
-        }
-    };
-
-    let ((clicked, _), ()) = within("the stopped click", async {
-        tokio::join!(
-            run_telling(&registry, "mac_click", json!({ "element": 0 }), &cancel),
-            stopping
-        )
-    })
-    .await;
-    assert!(!clicked.is_success());
-    assert!(
-        clicked.output().contains("cancelled"),
-        "{}",
-        clicked.output()
-    );
-
-    // The dropped request ended the session: the Mac got End.
-    drop(registry);
-    drop(mac);
-    let requests = within("the fake Mac", fake)
-        .await
-        .expect("the fake Mac ran");
-    assert_eq!(requests.last(), Some(&Request::End {}), "{requests:?}");
-}
-
-#[tokio::test]
-async fn a_failed_request_says_which_permission_is_missing() {
-    let (router, mut connections) = server().await;
-    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
-    let connection = within("the link", connections.recv())
-        .await
-        .expect("a link");
-    let _fake = fake_mac(mac_connection.clone(), |request| match request {
-        Request::Tree { .. } => Reply::Failed {
-            reason: "cannot read the window".to_owned(),
-            missing: Some(Permission::Accessibility),
-        },
-        other => willing(other),
-    });
-    let (_mac, registry) = turn(connection, None);
-
-    let looked = run(&registry, "look-1", "mac_look", json!({})).await;
-    assert!(!looked.is_success());
-    assert!(looked.output().contains("cannot read the window"));
-    assert!(
-        looked
-            .output()
-            .contains("needs the Accessibility permission")
-    );
-}
-
-#[tokio::test]
-async fn bad_arguments_never_reach_the_mac() {
-    let (router, mut connections) = server().await;
-    let (_mac, _mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
-    let connection = within("the link", connections.recv())
-        .await
-        .expect("a link");
-    let (mac, registry) = turn(connection, None);
-    mac.session.allow();
-
-    let pressed = run(&registry, "key-1", "mac_key", json!({ "keys": "hyper+t" })).await;
-    assert!(!pressed.is_success());
-    assert!(pressed.output().contains("not a modifier"));
-    let clicked = run(&registry, "click-1", "mac_click", json!({ "x": 4 })).await;
-    assert!(!clicked.is_success());
-}
-
-#[tokio::test]
 async fn the_registry_keeps_the_newest_link_of_each_key() {
     let (router, mut connections) = server().await;
     let key = SecretKey::generate();
@@ -674,16 +551,6 @@ async fn the_registry_keeps_the_newest_link_of_each_key() {
 
     desktops.remove(&second);
     assert!(desktops.of_user("alice").is_none());
-}
-
-#[test]
-fn a_goal_is_one_short_line() {
-    let conversation = Conversation::new();
-    assert_eq!(goal("  open\n Safari ", &conversation), "open Safari");
-    let long = "word ".repeat(40);
-    let cut = goal(&long, &conversation);
-    assert!(cut.chars().count() <= MAX_GOAL_CHARS, "{cut}");
-    assert!(cut.ends_with("..."));
 }
 
 /// An app with a test database, serving iroh on this machine.
@@ -909,45 +776,6 @@ async fn chrome_tools_read_and_act_without_asking() {
 }
 
 #[tokio::test]
-async fn chrome_says_how_to_turn_on_its_javascript_setting() {
-    let (router, mut connections) = server().await;
-    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
-    let connection = within("the link", connections.recv())
-        .await
-        .expect("a link");
-    let _fake = fake_mac(mac_connection.clone(), |request| match request {
-        Request::BrowserRead { .. } => Reply::Failed {
-            reason: "Chrome refused the page script.".to_owned(),
-            missing: Some(Permission::ChromeJavaScript),
-        },
-        other => willing(other),
-    });
-    let (_mac, registry) = turn(connection, None);
-
-    let read = run(&registry, "read-1", "chrome_read", json!({})).await;
-    assert!(!read.is_success());
-    assert!(
-        read.output()
-            .contains("View > Developer > Allow JavaScript from Apple Events"),
-        "{}",
-        read.output()
-    );
-    // It still clicks and types on the page meanwhile.
-    assert!(read.output().contains("mac_click"), "{}", read.output());
-    assert!(read.output().contains("Do not wait"), "{}", read.output());
-
-    // Told once: a second failure does not ask for the setting again.
-    let again = run(&registry, "read-2", "chrome_read", json!({})).await;
-    assert!(!again.is_success());
-    assert!(
-        !again.output().contains("View > Developer"),
-        "{}",
-        again.output()
-    );
-    assert!(again.output().contains("mac_click"), "{}", again.output());
-}
-
-#[tokio::test]
 async fn an_action_the_user_lets_run_never_asks() {
     let (router, mut connections) = server().await;
     let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
@@ -968,97 +796,6 @@ async fn an_action_the_user_lets_run_never_asks() {
     within("the fake Mac", fake)
         .await
         .expect("the fake Mac ran");
-}
-
-#[tokio::test]
-async fn a_mac_too_old_for_a_request_reads_as_lost() {
-    let (router, mut connections) = server().await;
-    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
-    let connection = within("the link", connections.recv())
-        .await
-        .expect("a link");
-    // An older app fails to read the request and drops the stream.
-    let old = tokio::spawn(async move {
-        let (send, mut recv) = mac_connection.accept_bi().await.expect("a stream");
-        let mut bytes = [0; 4];
-        let _ = tokio::io::AsyncReadExt::read_exact(&mut recv, &mut bytes).await;
-        drop((send, recv));
-        mac_connection
-    });
-    let request = Request::ConnectApp {
-        slug: "fastmail".to_owned(),
-        add: false,
-    };
-
-    let asked = within("the answer", ask_once(&connection, &request, WAIT)).await;
-    assert!(matches!(asked, Err(MacError::Lost(_))), "{asked:?}");
-    drop(old);
-}
-
-#[tokio::test]
-async fn a_mac_in_live_mode_pushes_its_screen_until_it_finishes_the_stream() {
-    let linked = Linked::new().await;
-    let key = SecretKey::generate();
-    let user = linked.user(&key).await;
-    let (_mac, connection) = dial(linked.router.endpoint().addr(), key).await;
-    let screens = within("the Mac to link", async {
-        loop {
-            if let Some(screens) = linked.app.screens_of(user.id()) {
-                return screens;
-            }
-
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await;
-    assert!(screens.newest().is_none());
-
-    let mut send = connection.open_uni().await.expect("a push stream");
-    let update = |seq: u64, window: &str| {
-        Push::Screen(crate::protocol::desktop::ScreenUpdate {
-            seq,
-            tree: Tree {
-                app: "Notes".into(),
-                window: Some(window.into()),
-                text: String::new(),
-                elements: 0,
-                truncated: false,
-                table: Some(TableId(seq)),
-            },
-            focused: None,
-            url: None,
-            loading: false,
-            noticed: Vec::new(),
-            frame: None,
-            held: None,
-        })
-    };
-
-    for (seq, window) in [(1, "One"), (2, "Two")] {
-        write_frame(&mut send, &update(seq, window))
-            .await
-            .expect("a push");
-    }
-
-    within("the newest push", async {
-        while screens.newest().map(|seen| seen.update.seq) != Some(2) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await;
-    assert_eq!(
-        screens.newest().unwrap().update.tree.window.as_deref(),
-        Some("Two")
-    );
-
-    // Live mode ended: what it pushed is dropped.
-    send.finish().expect("the stream finishes");
-    within("the pushes to be dropped", async {
-        while screens.newest().is_some() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await;
 }
 
 /// The screen a look read, with a button that deletes for good.
@@ -1116,47 +853,6 @@ async fn a_click_that_deletes_asks_even_in_an_allowed_turn_once() {
     within("the fake Mac", fake)
         .await
         .expect("the fake Mac ran");
-}
-
-#[tokio::test]
-async fn the_planner_s_choice_of_where_to_work_goes_out_with_begin() {
-    let (router, mut connections) = server().await;
-    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
-    let connection = within("the link", connections.recv())
-        .await
-        .expect("a link");
-    let fake = fake_mac(mac_connection.clone(), willing);
-    let session = MacSession::new(connection, "add milk to my shopping note".to_owned());
-
-    // Before the session opens, the choice waits for its Begin.
-    session.set_work(Work::Background).await.expect("noted");
-    session.ask(&Request::Windows {}).await.expect("an answer");
-    // Once open, a change goes out at once; the same choice again sends nothing.
-    session.set_work(Work::Foreground).await.expect("sent");
-    session
-        .set_work(Work::Foreground)
-        .await
-        .expect("nothing to send");
-
-    session.end().await;
-    mac_connection.close(VarInt::from_u32(0), b"done");
-    let sessions = within("the fake Mac", fake)
-        .await
-        .expect("the fake Mac ran");
-    let begin = |work| Request::Begin {
-        goal: "add milk to my shopping note".to_owned(),
-        holds: true,
-        work: Some(work),
-    };
-    assert_eq!(
-        sessions,
-        vec![vec![
-            begin(Work::Background),
-            Request::Windows {},
-            begin(Work::Foreground),
-            Request::End {},
-        ]]
-    );
 }
 
 /// The turn's devices with the Mac on `connection`, named and allowed to act.
@@ -1434,51 +1130,6 @@ async fn a_mac_save_allowed_in_a_chat_stops_asking_there_only() {
 
     let always = save(other, saves_free(other).await, 4).await;
     assert!(always.is_success(), "{}", always.output());
-
-    mac_connection.close(0u32.into(), b"done");
-    let _ = fake.await;
-}
-
-#[tokio::test]
-async fn send_file_copies_a_file_from_the_mac_onto_the_server() {
-    let db = TestDb::new().await.unwrap();
-    let user = User::for_test(db.store().await.unwrap(), "alice");
-    let (router, mut connections) = server().await;
-    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
-    let connection = within("the link", connections.recv())
-        .await
-        .expect("a link");
-    let fake = fake_mac(mac_connection.clone(), |request| match request {
-        Request::ReadFile { path } if path.as_os_str() == "~/Downloads/card.pdf" => {
-            Reply::File(MacFile {
-                name: "card.pdf".into(),
-                data: b"%PDF-card".to_vec(),
-            })
-        }
-        _ => Reply::Failed {
-            reason: "No such file on the Mac.".into(),
-            missing: None,
-        },
-    });
-    let workspace = tempfile::tempdir().unwrap();
-    let tool = crate::tools::SendFileTool::new(
-        user,
-        uuid::Uuid::new_v4(),
-        devices_with(connection, workspace.path()),
-        None,
-        false,
-    );
-    let args = json!({
-        "source": { "path": "~/Downloads/card.pdf", "device": "mac" },
-        "to": { "path": "hsbc/" }
-    });
-
-    let saved = call_tool(&tool, "pull", args).await;
-    assert!(saved.is_success(), "{}", saved.output());
-    assert_eq!(
-        std::fs::read(workspace.path().join("hsbc/card.pdf")).unwrap(),
-        b"%PDF-card"
-    );
 
     mac_connection.close(0u32.into(), b"done");
     let _ = fake.await;

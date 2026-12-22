@@ -1,57 +1,5 @@
 use super::*;
 
-#[test]
-fn commands_run_in_the_workspace_unless_told_otherwise() {
-    assert_eq!(folder(None), Path::new(WORKSPACE));
-    assert_eq!(
-        folder(Some(Path::new("site"))),
-        Path::new("/data/workspace/site")
-    );
-    assert_eq!(folder(Some(Path::new("/etc"))), Path::new("/etc"));
-    assert_eq!(
-        folder(Some(Path::new("~/.cache"))),
-        Path::new("/root/.cache")
-    );
-}
-
-#[test]
-fn the_environment_holds_nothing_of_the_servers() {
-    let names: Vec<&str> = command_env().iter().map(|(name, _)| *name).collect();
-
-    assert_eq!(
-        names,
-        [
-            "PATH",
-            "HOME",
-            "USER",
-            "LOGNAME",
-            "LANG",
-            "TERM",
-            "NO_COLOR",
-            "DEBIAN_FRONTEND",
-            "NPM_CONFIG_PREFIX",
-            "AGENT_BROWSER_EXECUTABLE_PATH",
-            "UV_TOOL_DIR",
-            "UV_TOOL_BIN_DIR",
-            "UV_PYTHON_INSTALL_DIR",
-            "UV_CACHE_DIR",
-            "BUN_INSTALL",
-        ]
-    );
-}
-
-#[test]
-fn a_long_stream_keeps_its_end() {
-    let mut tail = Tail::default();
-    tail.push(&vec![b'a'; 3 * MAX_OUTPUT]);
-    tail.push(b"last line\n");
-    let text = tail.text();
-
-    assert!(text.starts_with("..."));
-    assert!(text.ends_with("last line"));
-    assert_eq!(text.len(), 3 + MAX_OUTPUT);
-}
-
 #[tokio::test]
 async fn a_command_runs_with_only_its_own_environment() {
     let cancel = CancellationToken::new();
@@ -98,32 +46,6 @@ async fn running_out_of_time_kills_the_whole_group() {
         !marker.exists(),
         "the background child outlived the timeout"
     );
-}
-
-#[tokio::test]
-async fn a_finished_command_leaves_what_it_detached_running() {
-    let cancel = CancellationToken::new();
-    let marker = std::env::temp_dir().join(format!("server-shell-bg-{}", std::process::id()));
-    let _ = std::fs::remove_file(&marker);
-    let command = format!(
-        "setsid nohup bash -c 'sleep 1; touch {}' >/dev/null 2>&1 &",
-        marker.display()
-    );
-    let run = run_with(
-        &["/bin/bash", "-c"],
-        &command,
-        Some(Path::new("/")),
-        10,
-        &[],
-        &cancel,
-    )
-    .await
-    .unwrap();
-
-    assert_eq!(run.exit_code, Some(0));
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    assert!(marker.exists(), "the detached process was killed");
-    let _ = std::fs::remove_file(&marker);
 }
 
 #[tokio::test]

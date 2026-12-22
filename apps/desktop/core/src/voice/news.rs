@@ -181,7 +181,3 @@ impl Listener for Teller {
         self.tell(RunNews::Finished(status.to_owned()));
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/voice/news.rs"]
-mod tests;

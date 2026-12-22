@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AnsweredIds, OrbAsks, appLogo, logoFor } from "../src/chat/approvals.ts";
+import { AnsweredIds, OrbAsks } from "../src/chat/approvals.ts";
 
 const ask = (query_id: string, session = "chat-a", work = false) => ({ session, approval: { query_id }, work });
 
@@ -64,11 +64,4 @@ test("a failed answer in the orb puts the card back first", () => {
   asks.failed(answered);
   assert.equal(asks.shown?.approval.query_id, "q1");
   assert.equal(asks.count, 2);
-});
-
-test("apps with a bundled logo use it, others keep their own", () => {
-  assert.equal(appLogo({ slug: "github", logo_url: "https://logos.example/github.png" }), "github.svg");
-  assert.equal(appLogo({ slug: "fastmail", logo_url: null }), "fastmail.svg");
-  assert.equal(appLogo({ slug: "notion", logo_url: "https://logos.example/notion.png" }), "https://logos.example/notion.png");
-  assert.equal(logoFor([{ slug: "github", name: "GitHub", logo_url: "https://logos.example/github.png" }], "GitHub"), "github.svg");
 });

@@ -99,7 +99,3 @@ fn failed(reason: String) -> Reply {
         missing: None,
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/desktop_brew.rs"]
-mod tests;

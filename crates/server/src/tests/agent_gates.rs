@@ -25,17 +25,3 @@ fn a_shown_map_or_a_schedule_settles_its_check() {
         .collect();
     assert_eq!(settled, ["map"]);
 }
-
-#[test]
-fn a_routine_is_not_asked_to_schedule() {
-    let draft = Draft {
-        asked: "Check whether .bitcoin is on sale.",
-        reply: "Not on sale yet, I will keep checking.",
-        calls: &[],
-        scheduled: &[],
-        can_map: true,
-        can_schedule: false,
-    };
-    let promised = CHECKS.iter().find(|check| check.key == "promised");
-    assert!((promised.expect("promised check").settled)(&draft));
-}

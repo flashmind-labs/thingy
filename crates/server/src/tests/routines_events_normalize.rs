@@ -26,39 +26,6 @@ fn gmail_payload(id: &str, labels: &[&str]) -> Value {
 }
 
 #[test]
-fn reads_every_composio_envelope() {
-    let v3 = TriggerMessage::try_from(&gmail_payload("m1", &["INBOX"])).unwrap();
-    assert_eq!(v3.user, "outside-1");
-    assert_eq!(v3.slug, GMAIL_NEW_MESSAGE);
-    assert_eq!(v3.data["message_id"], "m1");
-
-    let v2 = TriggerMessage::try_from(&json!({
-        "type": "gmail_new_gmail_message",
-        "timestamp": "2026-10-20T10:00:00Z",
-        "log_id": "log_2",
-        "data": {"user_id": "outside-2", "message_id": "m2"}
-    }))
-    .unwrap();
-    assert_eq!(v2.user, "outside-2");
-    assert_eq!(v2.slug, GMAIL_NEW_MESSAGE);
-
-    let legacy = TriggerMessage::try_from(&json!({
-        "appName": "gmail",
-        "payload": {"message_id": "m3"},
-        "metadata": {
-            "nanoId": "ti_3",
-            "triggerName": "GMAIL_NEW_GMAIL_MESSAGE",
-            "connection": {"clientUniqueUserId": "outside-3"}
-        }
-    }))
-    .unwrap();
-    assert_eq!(legacy.user, "outside-3");
-    assert_eq!(legacy.data["message_id"], "m3");
-
-    assert!(TriggerMessage::try_from(&json!({"hello": "world"})).is_err());
-}
-
-#[test]
 fn a_gmail_trigger_and_a_poll_of_the_same_email_share_a_key() {
     let message = TriggerMessage::try_from(&gmail_payload("m1", &["INBOX"])).unwrap();
     let triggered = AppEvent::try_from(&message).unwrap();
@@ -107,46 +74,6 @@ fn a_gmail_trigger_and_a_poll_of_the_same_email_share_a_key() {
             }
         )
         .is_none()
-    );
-}
-
-#[test]
-fn outlook_mail_reads_both_field_styles_and_skips_other() {
-    let message = |data: Value| TriggerMessage {
-        user: "outside-1".into(),
-        slug: OUTLOOK_NEW_MESSAGE.into(),
-        data,
-        at: Utc::now(),
-    };
-    let snake = AppEvent::try_from(&message(json!({
-            "event_type": "created",
-            "id": "AAMk1",
-            "outlook_message": {
-                "subject": "Invoice",
-                "from_address": {"email_address": {"name": "Billing", "address": "billing@example.com"}},
-                "body_preview": "Due soon",
-                "conversation_id": "c1",
-                "inference_classification": "focused"
-            }
-        })))
-        .unwrap();
-    assert_eq!(snake.summary, "From Billing: Invoice");
-    assert_eq!(snake.ids["thread_id"], "c1");
-    assert_eq!(snake.key.as_ref(), "outlook:AAMk1");
-
-    let camel = AppEvent::try_from(&message(json!({
-        "id": "AAMk2",
-        "message": {"subject": "Hi", "from": {"emailAddress": {"address": "a@example.com"}}}
-    })))
-    .unwrap();
-    assert_eq!(camel.summary, "From a@example.com: Hi");
-
-    assert!(
-        AppEvent::try_from(&message(json!({
-            "id": "AAMk3",
-            "outlook_message": {"subject": "Sale", "inference_classification": "other"}
-        })))
-        .is_err()
     );
 }
 

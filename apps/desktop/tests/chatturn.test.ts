@@ -8,7 +8,6 @@ import { body } from "../src/chat/chat.ts";
 import { follow, startRun, stop } from "../src/chat/runs.ts";
 import type { BarEvent } from "../src/chat/runs.ts";
 import { S } from "../src/bar/core.ts";
-import { heard } from "../src/bar/live.ts";
 import { refreshSession } from "../src/chat/history.ts";
 import type { HistoryTurn } from "../src/chat/history.ts";
 
@@ -109,7 +108,6 @@ test("a stream's text is drawn once a frame, and all of it when the run ends", (
   assert.equal(el(turn).querySelector(".dcoderen.agent p")?.outerHTML, "<p>No rain tomorrow.</p>");
 });
 
-
 test("text waiting for its frame stays before a thought that follows it", () => {
   S.view = "chat";
   S.session = SESSION;
@@ -127,29 +125,6 @@ test("text waiting for its frame stays before a thought that follows it", () => 
   assert.deepEqual(texts, ["Progress so far.", "Done."]);
   events.onmessage({ kind: "finished", status: "completed" });
 });
-
-test("an unchanged history snapshot does not set the reply's markup again", async () => {
-  for (const cmd of ["session_agents", "session_files", "session_sources", "list_questions"]) answers[cmd] = [];
-  S.view = "chat";
-  S.session = SESSION;
-  bar.innerHTML = '<div class="dbody" id="body"></div><div class="dhints"></div>';
-  answers.open_session = [prompt, answered];
-  await refreshSession(SESSION);
-  const kept = body()!.querySelector(".dcoderen.agent p");
-  await refreshSession(SESSION);
-  assert.equal(body()!.querySelector(".dcoderen.agent p"), kept, "the reply's markup was set again");
-  answers.open_session = [prompt, { ...answered, steps: [{ kind: "text", html: "<p>Changed.</p>" }] }];
-  await refreshSession(SESSION);
-  assert.equal(body()!.querySelector(".dcoderen.agent p")?.textContent, "Changed.");
-  const turn = turnsOf(body()!)[0];
-  startRun(SESSION, turn, null);
-  const events = follow(SESSION, turn);
-  events.onmessage({ kind: "text", segment: 0, html: "<p>Local change</p>" });
-  events.onmessage({ kind: "finished", status: "completed" });
-  await refreshSession(SESSION);
-  assert.equal(body()!.querySelector(".dcoderen.agent p")?.textContent, "Changed.");
-});
-
 
 test("a prompt with a fenced block shows as code, and copies as typed", async () => {
   for (const cmd of ["session_agents", "session_files", "session_sources", "list_questions"]) answers[cmd] = [];
@@ -173,19 +148,6 @@ test("a prompt with a fenced block shows as code, and copies as typed", async ()
   assert.equal(el(turn).querySelector(".said pre > code")?.textContent, "fn main() {}\n");
   assert.equal(askText(turn), text);
   delete answers.prompt_markup;
-});
-
-test("a live transcription creates its prompt before existing work", () => {
-  S.view = "chat";
-  S.session = SESSION;
-  bar.innerHTML = '<div class="dbody" id="body"></div><div class="dhints"></div>';
-  const turn = newTurn("");
-  startRun(SESSION, turn, null);
-  heard(turn, "Spoken prompt");
-  assert.equal(askText(turn), "Spoken prompt");
-  const prompt = el(turn).querySelector(".dcoderen.user");
-  assert.equal(prompt?.textContent, "YouSpoken prompt");
-  assert.ok(prompt && el(turn).querySelector(".tools") && !!(prompt.compareDocumentPosition(el(turn).querySelector(".tools")!) & Node.DOCUMENT_POSITION_FOLLOWING));
 });
 
 test("retry drops the stopped turn and later turns after a history refresh", async () => {

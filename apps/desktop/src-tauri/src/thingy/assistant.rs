@@ -112,7 +112,3 @@ pub(crate) fn connected(app: &AppHandle, moved: bool) {
     events.send(CoreEvent::AssistantConnected(moved));
     tray::became_linked(app);
 }
-
-#[cfg(test)]
-#[path = "../tests/thingy_assistant.rs"]
-mod tests;

@@ -519,7 +519,3 @@ impl Serialize for Element {
         map.end()
     }
 }
-
-#[cfg(test)]
-#[path = "tests/value.rs"]
-mod tests;

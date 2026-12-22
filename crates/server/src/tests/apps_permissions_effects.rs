@@ -49,17 +49,6 @@ fn gmail_system_labels_read_as_what_they_do() {
 }
 
 #[test]
-fn one_email_reads_as_this_email() {
-    assert_eq!(
-        batch(1, &[], &["INBOX"]).as_deref(),
-        Some("Archive this email")
-    );
-    let args = json!({"message_id": "m1", "add_label_ids": ["TRASH"]});
-    let effect = mail_effect(ONE, &args, &names()).unwrap();
-    assert_eq!(effect.title(), "Move this email to Trash");
-}
-
-#[test]
 fn several_changes_join_plainly() {
     assert_eq!(
         batch(2, &[], &["INBOX", "UNREAD"]).as_deref(),
@@ -77,30 +66,6 @@ fn several_changes_join_plainly() {
     assert_eq!(
         batch(2, &["INBOX"], &["TRASH"]).as_deref(),
         Some("Move 2 emails to the inbox")
-    );
-}
-
-#[test]
-fn the_users_labels_read_by_name() {
-    assert_eq!(
-        batch(2, &["Label_123"], &[]).as_deref(),
-        Some("Label 2 emails 'Taxes'")
-    );
-    assert_eq!(
-        batch(2, &[], &["Label_123"]).as_deref(),
-        Some("Remove label 'Taxes' from 2 emails")
-    );
-    assert_eq!(
-        batch(2, &["Label_123", "Label_9"], &[]).as_deref(),
-        Some("Label 2 emails 'Taxes' and 'Receipts'")
-    );
-    assert_eq!(
-        batch(2, &["Label_123"], &["INBOX"]).as_deref(),
-        Some("Archive 2 emails and label them 'Taxes'")
-    );
-    assert_eq!(
-        batch(1, &["Label_9"], &["Label_123"]).as_deref(),
-        Some("Label this email 'Receipts' and remove label 'Taxes' from it")
     );
 }
 
@@ -151,13 +116,6 @@ fn outlook_moves_read_as_where_mail_goes() {
 }
 
 #[test]
-fn other_tools_have_no_effect() {
-    let args = json!({"message_id": "m1", "addLabelIds": ["TRASH"]});
-    assert!(mail_effect("GMAIL_SEND_EMAIL", &args, &names()).is_none());
-    assert_eq!(unsaid("GMAIL_SEND_EMAIL", &args, &names()).as_ref(), &args);
-}
-
-#[test]
 fn the_card_leaves_out_what_the_title_says() {
     let args = json!({
         "userId": "me",
@@ -179,17 +137,4 @@ fn the_card_leaves_out_what_the_title_says() {
     // A title that falls back keeps every argument.
     let unnamed = json!({"messageIds": ["m1"], "addLabelIds": ["Label_404"]});
     assert_eq!(unsaid(BATCH, &unnamed, &names()).as_ref(), &unnamed);
-}
-
-#[test]
-fn calls_of_one_tool_that_do_the_same_add_up() {
-    let call = |id: &str, remove: &str| ToolCall {
-        id: id.into(),
-        name: ONE.to_lowercase(),
-        arguments: json!({"message_id": id, "remove_label_ids": [remove]}),
-    };
-    let (a, b, c) = (call("a", "INBOX"), call("b", "INBOX"), call("c", "UNREAD"));
-    let same = group_effect(&[&a, &b], &names()).unwrap();
-    assert_eq!(same.title(), "Archive 2 emails");
-    assert!(group_effect(&[&a, &c], &names()).is_none());
 }

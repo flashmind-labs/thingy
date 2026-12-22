@@ -465,10 +465,10 @@ pub fn missing(granted: Permissions) -> Vec<Permission> {
 
 /// A computer that is not a Mac: it answers what it has, which is no
 /// permission, and refuses the rest.
-#[cfg(any(test, not(target_os = "macos")))]
+#[cfg(not(target_os = "macos"))]
 pub struct Elsewhere;
 
-#[cfg(any(test, not(target_os = "macos")))]
+#[cfg(not(target_os = "macos"))]
 impl Hands for Elsewhere {
     fn handle(&mut self, request: Request) -> Handled {
         match request {

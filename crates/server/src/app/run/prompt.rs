@@ -254,4 +254,4 @@ fn is_tool_name(word: &str) -> bool {
 
 #[cfg(test)]
 #[path = "../../tests/app_run_prompt.rs"]
-pub(crate) mod tests;
+mod tests;

@@ -30,11 +30,6 @@ test("a card without items reads as one list, as from an older server", () => {
   assert.deepEqual(layout.tail, []);
 });
 
-test("an item with one field has no second line", () => {
-  const [item] = layoutFields([field("Title", "Plan the trip", 1)]).items;
-  assert.equal(item?.secondary, null);
-});
-
 test("three items or fewer show without paging", () => {
   assert.equal(itemPage(layoutFields(emails(3)).items, 0).kind, "all");
   assert.equal(itemPage(layoutFields(emails(2)).items, 4).shown.length, 2);

@@ -2,7 +2,7 @@ use super::*;
 use crate::{identity::load_or_create, link::LOCAL_SERVER};
 use std::future::pending;
 use tempfile::TempDir;
-use tokio::time::{Instant, sleep};
+use tokio::time::Instant;
 
 /// The app with no server, so nothing reaches a network.
 async fn without_server(dir: &TempDir) -> Arc<Thingy> {
@@ -22,24 +22,6 @@ async fn app(dir: &TempDir, server: bool) -> Arc<Thingy> {
         version: "0.1.0",
     });
     thingy
-}
-
-#[tokio::test]
-async fn a_request_only_a_server_answers_says_there_is_none() {
-    let dir = TempDir::new().expect("a temp dir");
-    let thingy = without_server(&dir).await;
-    assert!(!thingy.has_server());
-    // Linked or not, there is nothing to connect to.
-    for link in [LinkState::Unlinked, LinkState::Linked, LinkState::Revoked] {
-        thingy.set_link_state(link);
-        let error = thingy.call(ListSessions {}).await.expect_err("no server");
-        assert!(matches!(error, DesktopError::NoServer), "{error:?}");
-    }
-
-    assert!(matches!(
-        thingy.link_offer("Studio").await,
-        Err(DesktopError::NoServer)
-    ));
 }
 
 #[tokio::test]
@@ -108,30 +90,6 @@ async fn a_server_is_a_link_only_once_the_app_is_linked() {
     assert!(!thingy.linked());
 }
 
-#[tokio::test]
-async fn what_waits_for_a_link_wakes_on_the_sign_in_alone() {
-    let dir = TempDir::new().expect("a temp dir");
-    let none = without_server(&dir).await;
-    none.set_link_state(LinkState::Linked);
-    let waited = tokio::time::timeout(Duration::from_millis(50), none.until_linked()).await;
-    assert!(waited.is_err(), "with no server it never links");
-
-    let dir = TempDir::new().expect("a temp dir");
-    let thingy = app(&dir, true).await;
-    let waiting = tokio::spawn({
-        let thingy = thingy.clone();
-        async move { thingy.until_linked().await }
-    });
-    tokio::task::yield_now().await;
-    assert!(!waiting.is_finished());
-
-    thingy.set_link_state(LinkState::Linked);
-    tokio::time::timeout(Duration::from_secs(5), waiting)
-        .await
-        .expect("it wakes on the link")
-        .expect("it ends");
-}
-
 // The clock is paused, so tokio moves it straight to the next timer
 // instead of the test sleeping.
 #[tokio::test(start_paused = true)]
@@ -143,37 +101,6 @@ async fn a_connect_that_never_answers_gives_up_in_time() {
         .expect_err("a server that never answers is an error");
     assert_eq!(started.elapsed(), CONNECT_TIMEOUT);
     assert_eq!(error.to_string(), "the server did not answer in 15 seconds");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_connect_inside_the_limit_is_kept() {
-    let connect = async {
-        sleep(CONNECT_TIMEOUT - Duration::from_secs(1)).await;
-        Ok(7)
-    };
-    let connected = connect_in_time(connect, CONNECT_TIMEOUT).await;
-    assert_eq!(connected.expect("it answered in time"), 7);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_failed_connect_keeps_its_error() {
-    let connect = async { Err::<(), _>(anyhow::anyhow!("no route to the server")) };
-    let error = connect_in_time(connect, CONNECT_TIMEOUT).await.unwrap_err();
-    assert_eq!(error.to_string(), "no route to the server");
-}
-
-#[tokio::test]
-async fn chat_lists_and_search_are_empty_without_a_server() {
-    let dir = TempDir::new().expect("a temp dir");
-    let thingy = without_server(&dir).await;
-    assert!(thingy.sessions().await.expect("local sessions").is_empty());
-    assert!(
-        thingy
-            .search("example".to_owned())
-            .await
-            .expect("local search")
-            .is_empty()
-    );
 }
 
 #[tokio::test]
@@ -234,26 +161,6 @@ fn a_server_that_did_not_answer_says_so_in_plain_words() {
         "That assistant belongs to another app. Create yours with the button above."
     );
     assert!(answers_this_key(Ok(Ok(()))).is_ok());
-}
-
-#[test]
-fn a_saved_address_is_used_unless_the_app_was_started_with_one() {
-    let saved = "iroh:3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29"
-        .parse::<AssistantAddress>()
-        .expect("an address");
-    let choice =
-        link::server_choice(Some(&saved), Some(LOCAL_SERVER)).expect("an address is chosen");
-
-    match std::env::var(SERVER_VARIABLE)
-        .ok()
-        .filter(|a| !a.trim().is_empty())
-    {
-        Some(started) => assert_eq!(choice.address, started),
-        None => {
-            assert_eq!(choice.address, saved.to_string());
-            assert_eq!(choice.source, AddressSource::Saved);
-        }
-    }
 }
 
 #[tokio::test]

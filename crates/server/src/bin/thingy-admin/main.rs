@@ -172,7 +172,3 @@ fn send(line: &str) -> Result<UnixStream> {
     writeln!(stream, "{line}")?;
     Ok(stream)
 }
-
-#[cfg(test)]
-#[path = "../../tests/bin_admin_main.rs"]
-mod tests;

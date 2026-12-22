@@ -414,7 +414,3 @@ impl Builtin {
 pub(crate) fn is_reserved(name: &str) -> bool {
     matches!(name, "Query" | "Mutation")
 }
-
-#[cfg(test)]
-#[path = "tests/schema.rs"]
-mod tests;

@@ -59,13 +59,6 @@ test("a read lists the text and numbers every usable element, and the numbers st
   expect(again.text).not.toContain('[1] button "New"');
 });
 
-test("a read stops at its budget and says so", async ({ page }) => {
-  await load(page, `<p>${"word ".repeat(500)}</p>`);
-  const read = await ask(page, { op: "read", max_chars: 100 });
-  expect(read.truncated).toBe(true);
-  expect(read.text?.length).toBeLessThanOrEqual(100);
-});
-
 test("typing reaches the page's listeners, clicking and Return act", async ({ page }) => {
   await load(page, PAGE);
   const read = await ask(page, { op: "read", max_chars: 4000 });

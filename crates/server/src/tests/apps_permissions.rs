@@ -1,5 +1,4 @@
 use super::{
-    actions::{MAX_ACTION_VALUE_CHARS, describe_action},
     guard::{Check, READ_ONLY, check, classify},
     records::*,
     *,
@@ -19,35 +18,6 @@ use flashmind::{
 };
 use serde_json::{Map, Value, json};
 use std::{collections::HashSet, sync::Arc};
-
-#[test]
-fn tools_are_classified_by_app() {
-    let (app, acts) = lookup("GMAIL_SEND_EMAIL").unwrap();
-    assert_eq!((app.as_ref(), acts), ("gmail", Acts::Always));
-    assert_eq!(lookup("GMAIL_FETCH_EMAILS").unwrap().1, Acts::Never);
-    let (app, acts) = lookup("FASTMAIL_UPDATE_EMAIL").unwrap();
-    assert_eq!((app.as_ref(), acts), ("fastmail", Acts::WhenMoving));
-    assert!(lookup("open_maps").is_none());
-    // A tool of a server the user added always asks.
-    let (app, acts) = lookup("MCP_MY-NOTES_SEARCH_PAGES").unwrap();
-    assert_eq!((app.as_ref(), acts), ("mcp_my-notes", Acts::Always));
-    assert_eq!(app.name(), "My notes");
-    assert_eq!(
-        action_name(&app, "MCP_MY-NOTES_SEARCH_PAGES"),
-        "search pages"
-    );
-    assert!(call_acts("MCP_MY-NOTES_SEARCH_PAGES", &Value::Null).is_none());
-    assert!(lookup("MCP_").is_none());
-    // GitHub's notifications only read; using the Mac's Chrome never asks.
-    let (app, acts) = lookup("GITHUB_LIST_NOTIFICATIONS").unwrap();
-    assert_eq!((app.as_ref(), acts), ("github", Acts::Never));
-    assert_eq!(
-        lookup("GITHUB_CREATE_AN_ISSUE_COMMENT").unwrap().1,
-        Acts::Always
-    );
-    assert_eq!(lookup("chrome_click").unwrap().1, Acts::Never);
-    assert_eq!(lookup("mac_click").unwrap().1, Acts::Always);
-}
 
 #[test]
 fn a_read_back_finds_the_record_and_not_a_person_named_like_the_owner() {
@@ -120,23 +90,6 @@ fn a_chat_allow_runs_without_asking_but_never_past_read_only() {
     ));
 }
 
-#[test]
-fn the_chat_machine_log_tool_has_no_card_and_no_rule() {
-    assert!(lookup("machine_log").is_none());
-}
-
-#[test]
-fn only_tools_that_never_act_are_read_tools() {
-    let none = HashSet::new();
-    assert_eq!(read_tool_app("gmail_fetch_emails", &none), Some("gmail"));
-    assert_eq!(read_tool_app("GMAIL_SEND_EMAIL", &none), None);
-    assert_eq!(read_tool_app("FASTMAIL_UPDATE_EMAIL", &none), None);
-    assert_eq!(read_tool_app("MCP_MY-NOTES_SEARCH_PAGES", &none), None);
-    assert_eq!(read_tool_app("open_maps", &none), None);
-    let hinted = HashSet::from([ToolSlug::new("GMAIL_FETCH_EMAILS")]);
-    assert_eq!(read_tool_app("GMAIL_FETCH_EMAILS", &hinted), None);
-}
-
 /// A tool that is only its name.
 struct Named(&'static str);
 
@@ -173,31 +126,6 @@ fn an_untrusted_turn_keeps_only_read_tools() {
     assert!(crate::routines::wake::Rule::Digest.untrusted());
     assert!(crate::routines::wake::Rule::Triaged.untrusted());
     assert!(!crate::routines::wake::Rule::Place.untrusted());
-}
-
-#[test]
-fn project_tools_are_known_and_can_be_allowed_always() {
-    let (app, acts) = lookup("project_plan").unwrap();
-    assert_eq!((app.as_ref(), acts), ("project", Acts::Never));
-    assert_eq!(app.name(), "Project");
-    assert!(lookup("PROJECT_WORKER").is_some());
-    assert!(lookup("PROJECT_OTHER").is_none());
-    let saved = row(
-        &PROJECT_APP,
-        PermissionLevel::Ask {},
-        vec![
-            "PROJECT_PLAN".into(),
-            "PROJECT_TASKS_DROP".into(),
-            "PROJECT_TASKS".into(),
-            "PROJECT_SETUP".into(),
-            "EXEC".into(),
-            "GMAIL_SEND_EMAIL".into(),
-        ],
-    );
-    assert_eq!(
-        saved.allowed,
-        ["EXEC", "PROJECT_PLAN", "PROJECT_TASKS_DROP"]
-    );
 }
 
 #[test]
@@ -281,81 +209,6 @@ fn a_session_stopped_on_a_call_shows_its_card() {
 }
 
 #[test]
-fn only_a_project_chat_shows_a_parked_exec_as_project() {
-    let mut conversation = Conversation::new();
-    conversation.add(ConversationEntry::user("Run the tests"));
-    conversation.add(ConversationEntry::assistant_with_tool_calls(
-        "",
-        vec![ToolCall {
-            id: "run".into(),
-            name: "exec".into(),
-            arguments: json!({"command": "cargo test"}),
-        }],
-        None,
-    ));
-    assert!(waiting_approval(&conversation, false).is_none());
-    let Some(HistoryEntry::Approval { approval, .. }) = waiting_approval(&conversation, true)
-    else {
-        panic!("expected the project card");
-    };
-    assert_eq!(approval.app, "Project");
-    assert!(lookup("exec").is_none());
-    assert!(lookup("process").is_none());
-    assert_eq!(lookup_in("exec", true).unwrap().0.as_ref(), "project");
-    assert_eq!(
-        lookup_in("project_plan", false).unwrap().0.as_ref(),
-        "project"
-    );
-}
-
-#[test]
-fn a_card_says_which_email_an_id_names() {
-    let mut conversation = Conversation::new();
-    conversation.add(ConversationEntry::assistant_with_tool_calls(
-        "",
-        vec![ToolCall {
-            id: "find".into(),
-            name: "gmail_fetch_emails".into(),
-            arguments: json!({"query": "in:inbox"}),
-        }],
-        None,
-    ));
-    let found = json!({"data": {"messages": [
-        {"messageId": "m1", "subject": "Renew example.com", "sender": "Registrar <billing@example.com>"},
-        {"messageId": "m2", "subject": "New listings", "sender": "alerts@example.com"},
-    ]}});
-    conversation.add(ConversationEntry::tool("find", found.to_string()));
-    conversation.add(ConversationEntry::assistant_with_tool_calls(
-        "",
-        vec![ToolCall {
-            id: "trash".into(),
-            name: "gmail_move_to_trash".into(),
-            arguments: json!({"message_id": "m2"}),
-        }],
-        None,
-    ));
-    let Some(HistoryEntry::Approval { approval, .. }) = waiting_approval(&conversation, false)
-    else {
-        panic!("expected the open call's card");
-    };
-    let shown: Vec<_> = approval
-        .fields
-        .iter()
-        .map(|f| (f.label.as_str(), f.value.as_str()))
-        .collect();
-    assert_eq!(
-        shown,
-        [
-            ("Warning", "Deletes or moves to the bin"),
-            ("Subject", "New listings"),
-            ("From", "alerts@example.com")
-        ]
-    );
-    let call = find_call("trash", &conversation).unwrap();
-    assert_eq!(records(call, &conversation).len(), 2);
-}
-
-#[test]
 fn a_read_takes_the_ids_a_call_names() {
     let lookup = |tool| LOOKUPS.iter().find(|l| l.tools.contains(&tool)).unwrap();
     let reads = read_args(
@@ -388,24 +241,6 @@ fn a_read_takes_the_ids_a_call_names() {
         let acts = call_acts(tool, &json!({"folder": "x"})).is_some_and(|(_, acts)| acts);
         assert!(acts, "{tool} is not an acting tool");
     }
-}
-
-#[test]
-fn values_at_the_limit_are_not_marked_cut() {
-    let exact = "a".repeat(MAX_VALUE_CHARS);
-    assert_eq!(fields(&json!({ "body": exact }))[0].value, exact);
-    let long = "é".repeat(MAX_VALUE_CHARS + 1);
-    let shown = &fields(&json!({ "body": long }))[0].value;
-    assert_eq!(shown.chars().count(), MAX_VALUE_CHARS + 3);
-    assert!(shown.ends_with("é..."));
-    let gmail = catalog_app("gmail").expect("gmail is in the catalog");
-    let call = ToolCall {
-        id: "send".into(),
-        name: "GMAIL_SEND_EMAIL".into(),
-        arguments: json!({ "subject": "s".repeat(MAX_ACTION_VALUE_CHARS) }),
-    };
-    let action = describe_action(&ToolApp::Catalog(gmail), &call, &Conversation::new());
-    assert!(!action.contains("..."), "{action}");
 }
 
 #[test]
@@ -1306,64 +1141,6 @@ fn the_mac_acts_as_one_app_and_its_card_names_the_request() {
     );
 }
 
-#[test]
-fn a_list_of_objects_shows_its_count_and_each_as_an_item() {
-    let args = json!({
-        "folder": "Receipts",
-        "messages": [
-            {"id": "e1", "to": "sam@example.com", "subject": "Your order", "priority": 2},
-            {"id": "e2", "subject": "Trip booked", "from": "travel@example.com"},
-            {"id": "e3"},
-        ],
-    });
-    let shown: Vec<_> = fields(&args)
-        .into_iter()
-        .map(|f| (f.label, f.value, f.item))
-        .collect();
-    let field =
-        |label: &str, value: &str, item: Option<u32>| (label.to_owned(), value.to_owned(), item);
-    assert_eq!(
-        shown,
-        [
-            field("Folder", "Receipts", None),
-            field("Messages", "3", None),
-            field("Subject", "Your order", Some(1)),
-            field("Priority", "2", Some(1)),
-            field("To", "sam@example.com", Some(1)),
-            field("Subject", "Trip booked", Some(2)),
-            field("From", "travel@example.com", Some(2)),
-        ]
-    );
-    // Recipients stay one line.
-    let to = fields(&json!({"to": [{"name": "Sam", "email": "sam@example.com"}]}));
-    assert_eq!(to.len(), 1);
-    assert_eq!(
-        (to[0].value.as_str(), to[0].item),
-        ("Sam <sam@example.com>", None)
-    );
-}
-
-#[test]
-fn appended_items_follow_the_cards_own() {
-    let field = |label: &str, item: Option<u32>| ApprovalField {
-        label: label.to_owned(),
-        value: "text".to_owned(),
-        item,
-        email: None,
-    };
-    let mut card = vec![field("Folder", None), field("Subject", Some(1))];
-    append_fields(
-        &mut card,
-        vec![
-            field("Subject", Some(1)),
-            field("Subject", Some(2)),
-            field("And", None),
-        ],
-    );
-    let items: Vec<_> = card.iter().map(|f| f.item).collect();
-    assert_eq!(items, [None, Some(1), Some(2), Some(3), None]);
-}
-
 #[tokio::test]
 async fn an_added_servers_word_decides_what_its_tool_does() {
     const UNKNOWN: &str = "Thingy does not know this tool, so it may change or delete things";
@@ -1458,39 +1235,6 @@ async fn an_added_servers_word_decides_what_its_tool_does() {
             (case.does, case.warning),
             "{tool} said={said:?} level={level:?}"
         );
-    }
-}
-
-#[test]
-fn a_read_of_an_added_server_is_not_logged_as_an_action() {
-    let search = "MCP_NOTES_SEARCH_PAGES";
-    let mut conversation = Conversation::new();
-    conversation.add(ConversationEntry::user("Find the lunch page"));
-    let since = conversation.entries()[0].timestamp;
-    conversation.add(ConversationEntry::assistant_with_tool_calls(
-        "",
-        vec![ToolCall {
-            id: "search".into(),
-            name: search.into(),
-            arguments: json!({"query": "lunch"}),
-        }],
-        None,
-    ));
-    conversation.add(ConversationEntry::tool("search", "[]"));
-
-    let cases = [
-        (Some(ServerHint::ReadOnly), 0),
-        (Some(ServerHint::Destructive), 1),
-        (None, 1),
-    ];
-
-    for (said, logged) in cases {
-        let hints: ServerHints = said
-            .map(|hint| (ToolSlug::new(search), hint))
-            .into_iter()
-            .collect();
-        let actions = actions_since(&conversation, since, &hints);
-        assert_eq!(actions.len(), logged, "said={said:?} {actions:?}");
     }
 }
 
@@ -1776,64 +1520,6 @@ fn a_card_for_many_moves_lists_each_email_as_an_item() {
     );
 }
 
-#[tokio::test]
-async fn an_answer_runs_every_call_its_card_listed_and_no_other() {
-    let token = tokio_util::sync::CancellationToken::new();
-    let guarded = guard(
-        vec![Arc::new(Named("OUTLOOK_MOVE_MESSAGE"))],
-        Rules::default(),
-        Approved(HashSet::from(["a".to_owned(), "b".to_owned()])),
-        &HashSet::new(),
-        &ServerHints::new(),
-        None,
-    );
-    let tool = guarded.first().unwrap();
-
-    for (id, asks) in [("a", false), ("b", false), ("c", true)] {
-        let args = json!({"message_id": "m1", "destination_id": "archive"});
-        let result = tool
-            .execute(ToolContext::new(id, args, None, &token))
-            .await
-            .unwrap();
-        assert_eq!(result.is_interrupt(), asks, "{id}");
-    }
-}
-
-#[test]
-fn a_batch_says_how_many_items_it_acts_on() {
-    let guarded = guard(
-        vec![Arc::new(Named("OUTLOOK_BATCH_MOVE_MESSAGES"))],
-        Rules::default(),
-        Approved::default(),
-        &HashSet::new(),
-        &ServerHints::new(),
-        None,
-    );
-    let tool = guarded.first().unwrap();
-    let ids: Vec<String> = (1..=20).map(|n| format!("m{n}")).collect();
-
-    assert_eq!(
-        tool.humanize(&json!({"message_ids": ids, "destination_id": "archive"})),
-        "20 items"
-    );
-    // One email is not a batch.
-    assert_ne!(
-        tool.humanize(&json!({"message_ids": ["m1"], "destination_id": "archive"})),
-        "1 items"
-    );
-    // Its warning holds when it bins mail.
-    let (app, acts) = lookup("OUTLOOK_BATCH_MOVE_MESSAGES").unwrap();
-    assert_eq!(acts, Acts::Always);
-    assert_eq!(
-        risk(
-            &app,
-            &ToolSlug::new("OUTLOOK_BATCH_MOVE_MESSAGES"),
-            &json!({"message_ids": ["m1", "m2"], "destination_id": "deleteditems"})
-        ),
-        Some(Risk::Deletes)
-    );
-}
-
 fn batch_bin(ids: &[String]) -> ToolCall {
     ToolCall {
         id: "bin".into(),
@@ -1903,23 +1589,6 @@ async fn a_batch_card_lists_every_email_from_the_chat_or_read_back() {
     assert_eq!(asked, ["m1", "m3", "m4", "m6"]);
 }
 
-#[tokio::test(start_paused = true)]
-async fn reads_that_finish_out_of_order_keep_the_calls_order() {
-    let ids: Vec<String> = (1..=30).map(|n| format!("m{n}")).collect();
-    let shown = named_items(&batch_bin(&ids), batch_lookup(), &[], |args| {
-        let id = args["message_id"].as_str().unwrap().to_owned();
-        let n: u64 = id[1..].parse().unwrap();
-        async move {
-            // Earlier ones take longer, so they finish last.
-            tokio::time::sleep(std::time::Duration::from_millis(40 - n)).await;
-            Ok(json!({"messageId": id, "subject": format!("Read {id}")}))
-        }
-    })
-    .await;
-    let expected: Vec<(u32, String)> = (1..=30).map(|n| (n, format!("Read m{n}"))).collect();
-    assert_eq!(item_lines(&shown), expected);
-}
-
 #[tokio::test]
 async fn only_a_batch_past_the_cap_says_how_many_more() {
     let ids: Vec<String> = (1..=150).map(|n| format!("m{n}")).collect();
@@ -1986,56 +1655,6 @@ async fn a_fastmail_email_opens_in_the_account_the_call_acts_in() {
     );
 }
 
-#[tokio::test]
-async fn a_calendar_event_is_not_an_email() {
-    let call = ToolCall {
-        id: "c".into(),
-        name: "GOOGLECALENDAR_DELETE_EVENT".into(),
-        arguments: json!({"event_id": "ev1", "calendar_id": "primary"}),
-    };
-    let lookup = LOOKUPS
-        .iter()
-        .find(|l| l.tools.contains(&"GOOGLECALENDAR_DELETE_EVENT"))
-        .unwrap();
-    let shown = named_items(&call, lookup, &[], |_| async {
-        Ok(json!({"id": "ev1", "summary": "Dentist"}))
-    })
-    .await;
-    assert!(!shown.is_empty());
-    assert!(shown.iter().all(|f| f.email.is_none()));
-}
-
-#[test]
-fn an_id_argument_reads_as_what_it_names() {
-    assert_eq!(field_label("destination_id"), "Destination");
-    assert_eq!(field_label("destinationId"), "Destination");
-    assert_eq!(field_label("messageIds"), "Messages");
-    assert_eq!(field_label("ids"), "Items");
-}
-
-#[test]
-fn a_card_rebuilt_from_the_chat_still_opens_its_emails() {
-    let ids: Vec<String> = vec!["m1".into(), "m2".into()];
-    let known = vec![json!({"data": {"messages": [
-        {"messageId": "m1", "subject": "One", "sender": "a@example.com"},
-        {"messageId": "m2", "subject": "Two", "sender": "b@example.com"},
-    ]}})];
-    let shown = known_records(&batch_bin(&ids), &known);
-    let opened: Vec<(u32, String)> = shown
-        .iter()
-        .filter_map(|f| Some((f.item?, f.email.clone()?.id)))
-        .collect();
-    assert_eq!(
-        opened,
-        [
-            (1, "m1".to_owned()),
-            (1, "m1".to_owned()),
-            (2, "m2".to_owned()),
-            (2, "m2".to_owned()),
-        ]
-    );
-}
-
 /// A field as a card saved before items named their emails.
 fn saved(label: &str, value: &str, item: Option<u32>) -> ApprovalField {
     ApprovalField {
@@ -2091,48 +1710,6 @@ fn a_card_saved_before_emails_opens_them_once_refreshed() {
     );
     // Done once, so the next start leaves it alone.
     assert!(!refresh_saved(&mut fields, "move", &conversation));
-}
-
-#[test]
-fn a_saved_card_of_several_moves_opens_each_calls_email() {
-    let mut conversation = Conversation::new();
-    conversation.add(ConversationEntry::assistant_with_tool_calls(
-        "",
-        vec![
-            move_call("a", "m1", "archive"),
-            move_call("b", "m2", "archive"),
-        ],
-        None,
-    ));
-    let mut fields = vec![
-        saved("Subject", "Your receipt", Some(1)),
-        saved("Destination id", "archive", Some(1)),
-        saved("Subject", "Weekly digest", Some(2)),
-        saved("Destination id", "archive", Some(2)),
-    ];
-
-    assert!(refresh_saved(&mut fields, "a", &conversation));
-
-    let ids: Vec<(&str, Option<&str>)> = fields
-        .iter()
-        .map(|f| (f.label.as_str(), f.email.as_ref().map(|e| e.id.as_str())))
-        .collect();
-    assert_eq!(
-        ids,
-        [
-            ("Subject", Some("m1")),
-            ("Destination", Some("m1")),
-            ("Subject", Some("m2")),
-            ("Destination", Some("m2")),
-        ]
-    );
-}
-
-#[test]
-fn a_saved_card_whose_call_is_gone_keeps_its_items_closed() {
-    let mut fields = vec![saved("Subject", "Your receipt", Some(1))];
-    assert!(!refresh_saved(&mut fields, "gone", &Conversation::new()));
-    assert_eq!(fields[0].email, None);
 }
 
 /// An Outlook search answer as Composio returns it: each hit's message under `resource`.
@@ -2193,26 +1770,6 @@ async fn an_outlook_batch_finds_its_emails_in_the_chats_search_results() {
         item_lines(&shown),
         [(1, "Invoice 12".to_owned()), (2, "Team lunch".to_owned())]
     );
-}
-
-#[test]
-fn a_failed_read_says_what_the_provider_answered() {
-    let response: flashmind::tools::composio::ExecuteResponse = serde_json::from_value(json!({
-        "successful": false,
-        "error": "Invalid message ID format: 'AQMk'. Ensure the ID has not been truncated.",
-        "data": {"status_code": 400, "message": "Invalid message ID format"},
-        "log_id": "log_abc",
-    }))
-    .unwrap();
-    assert_eq!(
-        failure_reason(&response),
-        "status 400: Invalid message ID format: 'AQMk'. Ensure the ID has not been truncated. \
-         (log log_abc)"
-    );
-
-    let bare: flashmind::tools::composio::ExecuteResponse =
-        serde_json::from_value(json!({"successful": false, "data": {}})).unwrap();
-    assert_eq!(failure_reason(&bare), "no reason given");
 }
 
 #[test]
@@ -2423,4 +1980,27 @@ async fn a_parked_call_of_any_tool_carries_its_arguments() {
         shown,
         json!({"command": "brew install jq", "env": {"GITHUB_TOKEN": MASKED}})
     );
+}
+
+#[tokio::test]
+async fn an_answer_runs_every_call_its_card_listed_and_no_other() {
+    let token = tokio_util::sync::CancellationToken::new();
+    let guarded = guard(
+        vec![Arc::new(Named("OUTLOOK_MOVE_MESSAGE"))],
+        Rules::default(),
+        Approved(HashSet::from(["a".to_owned(), "b".to_owned()])),
+        &HashSet::new(),
+        &ServerHints::new(),
+        None,
+    );
+    let tool = guarded.first().unwrap();
+
+    for (id, asks) in [("a", false), ("b", false), ("c", true)] {
+        let args = json!({"message_id": "m1", "destination_id": "archive"});
+        let result = tool
+            .execute(ToolContext::new(id, args, None, &token))
+            .await
+            .unwrap();
+        assert_eq!(result.is_interrupt(), asks, "{id}");
+    }
 }

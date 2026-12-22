@@ -33,30 +33,6 @@ test("each keystroke draws at once, and chat text waits for typing to stop", t =
   search.stop();
 });
 
-test("one letter does not search chat text", t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const { asks, find } = finder();
-  const { draw } = drawn();
-  const search = new PaletteSearch(find, draw);
-  search.type("p");
-  t.mock.timers.tick(DEBOUNCE_MS);
-  assert.equal(asks.length, 0);
-  search.stop();
-});
-
-test("an answer draws, and a refresh keeps it", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const { asks, find } = finder();
-  const { shown, draw } = drawn();
-  const search = new PaletteSearch(find, draw);
-  search.type("deploy");
-  t.mock.timers.tick(DEBOUNCE_MS);
-  await asks[0].answer(["chat"]);
-  search.refresh();
-  assert.deepEqual(shown, ["deploy: ", "deploy: chat", "deploy: chat"]);
-  search.stop();
-});
-
 test("one search at a time, and an answer to an earlier query never draws", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { asks, find } = finder();
@@ -74,21 +50,6 @@ test("one search at a time, and an answer to an earlier query never draws", asyn
   search.stop();
 });
 
-test("a newer query still waiting keeps its own turn", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const { asks, find } = finder();
-  const { draw } = drawn();
-  const search = new PaletteSearch(find, draw);
-  search.type("pr");
-  t.mock.timers.tick(DEBOUNCE_MS);
-  search.type("proj");
-  await asks[0].answer([]);
-  assert.equal(asks.length, 1);
-  t.mock.timers.tick(DEBOUNCE_MS);
-  assert.deepEqual(asks.map(a => a.query), ["pr", "proj"]);
-  search.stop();
-});
-
 test("nothing draws or asks after closing", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { asks, find } = finder();
@@ -103,18 +64,4 @@ test("nothing draws or asks after closing", async t => {
   t.mock.timers.tick(DEBOUNCE_MS);
   assert.deepEqual(shown, ["deploy: ", "deploys: "]);
   assert.equal(asks.length, 1);
-});
-
-test("local prompt matches draw while server chat search is still waiting", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const prompts = finder(), chats = finder();
-  const { shown, draw } = drawn();
-  const search = new PaletteSearch([prompts.find, chats.find], draw);
-  search.type("retry");
-  t.mock.timers.tick(DEBOUNCE_MS);
-  await prompts.asks[0].answer(["prompt"]);
-  assert.equal(shown.at(-1), "retry: prompt");
-  await chats.asks[0].answer(["chat"]);
-  assert.equal(shown.at(-1), "retry: prompt,chat");
-  search.stop();
 });

@@ -19,20 +19,6 @@ struct Choice {
     output_price: Option<f64>,
 }
 
-#[cfg(test)]
-impl ModelChoices {
-    /// Offers `model` besides the ones already offered.
-    pub(crate) fn offering(mut self, model: Model) -> Self {
-        self.choices.push(Choice {
-            name: model.name().to_owned(),
-            model,
-            input_price: None,
-            output_price: None,
-        });
-        self
-    }
-}
-
 impl ModelChoices {
     /// Only the default.
     pub fn only(default: Model) -> Self {

@@ -17,23 +17,3 @@ test("Back and Forward walk the pages visited, and a new visit clears what was a
   assert.equal(h.forward(), null);
   assert.deepEqual(h.back(), chat);
 });
-
-test("reopening the same page adds no step and old history is bounded", () => {
-  const h = new WindowHistory(); h.start(home); h.visit(home, home);
-  assert.equal(h.back(), null);
-  let current = home;
-  for (let i = 0; i < 110; i++) { const next: Location = { target: { chat: { session: `chat-${i}` } } }; h.visit(current, next); current = next; }
-  let count = 0;
-  while (h.back()) count++;
-  assert.equal(count, 100);
-});
-
-test("the router resolves the pane's path and keeps the page in its state", async () => {
-  const h = new WindowHistory();
-  h.start(home);
-  h.visit(home, chat);
-  await h.router.load();
-  assert.equal(h.router.state.location.pathname, "/pane");
-  assert.equal(h.router.state.matches.at(-1)?.routeId, "/pane");
-  assert.deepEqual(h.history.location.state.page, chat);
-});

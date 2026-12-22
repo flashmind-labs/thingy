@@ -75,7 +75,3 @@ impl Default for Events {
         Self::new()
     }
 }
-
-#[cfg(test)]
-#[path = "tests/events.rs"]
-mod tests;

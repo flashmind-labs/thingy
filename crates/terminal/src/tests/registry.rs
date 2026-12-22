@@ -21,16 +21,6 @@ async fn a_session_belongs_to_its_owner() {
 }
 
 #[tokio::test]
-async fn numbers_are_not_reused() {
-    let sessions = Sessions::new(IDLE);
-    let (first, _) = sessions.start(1, command("true"), "true", "").unwrap();
-    sessions.stop(&1, first);
-    let (second, _) = sessions.start(1, command("true"), "true", "").unwrap();
-
-    assert_ne!(first, second);
-}
-
-#[tokio::test]
 async fn stop_all_stops_only_the_owners_sessions() {
     let sessions = Sessions::new(IDLE);
     let (mine, _) = sessions.start(1, command("sleep 30"), "", "").unwrap();

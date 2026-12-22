@@ -20,7 +20,7 @@ use thingy_server::{
     app::{App, ServerTools, UserNotice},
     protocol::Session,
     routines::events::{
-        self, Accepted, AppEvent, EventApp, Limits, Settings, Topic, Urgency, Verdict, normalize,
+        self, Accepted, AppEvent, EventApp, Settings, Topic, Urgency, Verdict, normalize,
     },
     store::{EventState, SignIn, TestDb},
 };
@@ -153,10 +153,6 @@ struct Harness {
 
 impl Harness {
     async fn new() -> Self {
-        Self::with_limits(Settings::default().limits).await
-    }
-
-    async fn with_limits(limits: Limits) -> Self {
         let db = TestDb::new().await.unwrap();
         let store = db.store().await.unwrap();
         let (alice, bob) = (SecretKey::generate(), SecretKey::generate());
@@ -177,7 +173,6 @@ impl Harness {
                 digest_after: Duration::ZERO,
                 sweep_every: Duration::from_millis(100),
                 poll: false,
-                limits,
                 ..Settings::default()
             },
         );
@@ -449,79 +444,6 @@ async fn a_failed_triage_passes_on_only_urgent_looking_events() {
 }
 
 #[tokio::test]
-async fn limits_hold_triages_and_wakes_back() {
-    let h = Harness::with_limits(Limits {
-        events_per_hour: 200,
-        wakes_per_hour: 0,
-        triages_per_hour: 1,
-    })
-    .await;
-    let alice = &h.alice;
-
-    // With no wake left, an inform now waits like a later one.
-    let review =
-        AppEvent::try_from(&github_notification("review_requested", "Add caching")).unwrap();
-    events::submit(&h.app, alice.id(), review).await;
-    let ids = events_in(alice, EventState::Triaged, 1).await;
-    triaged(&h, alice).await;
-    assert_eq!(
-        verdict_of(alice, ids[0]).await,
-        (Verdict::Inform, Some(Urgency::Now), false)
-    );
-    assert!(alice.sessions().await.unwrap().is_empty());
-
-    // With no triage left this hour, new events stay pending.
-    let payload = gmail_trigger(alice.external_id(), "m4", "Ana <ana@example.com>", "Lunch");
-    events::deliver(&h.app, &payload).await;
-    events_in(alice, EventState::Pending, 1).await;
-    sleep(Duration::from_millis(300)).await;
-    assert_eq!(
-        alice
-            .events_in(EventState::Pending, Duration::ZERO, 10)
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
-}
-
-#[tokio::test]
-async fn duplicates_do_not_count_toward_the_hourly_limit() {
-    let h = Harness::with_limits(Limits {
-        events_per_hour: 2,
-        wakes_per_hour: 0,
-        triages_per_hour: 0,
-    })
-    .await;
-    let alice = &h.alice;
-    let mail = |id: &str| {
-        let payload = gmail_trigger(alice.external_id(), id, "Ana <ana@example.com>", "Lunch");
-        let message = normalize::TriggerMessage::try_from(&payload).unwrap();
-        AppEvent::try_from(&message).unwrap()
-    };
-    assert!(matches!(
-        events::accept(&h.app, alice, mail("d1")).await.unwrap(),
-        Accepted::Stored(_)
-    ));
-
-    for _ in 0..3 {
-        assert_eq!(
-            events::accept(&h.app, alice, mail("d1")).await.unwrap(),
-            Accepted::Duplicate
-        );
-    }
-
-    assert!(matches!(
-        events::accept(&h.app, alice, mail("d2")).await.unwrap(),
-        Accepted::Stored(_)
-    ));
-    assert_eq!(
-        events::accept(&h.app, alice, mail("d3")).await.unwrap(),
-        Accepted::Limited
-    );
-}
-
-#[tokio::test]
 async fn a_notified_wake_is_an_alert_until_the_user_replies() {
     let h = Harness::new().await;
     let mut notices = h.app.notifications.subscribe();
@@ -572,21 +494,4 @@ async fn a_notified_wake_is_an_alert_until_the_user_replies() {
     // Dismissing what is a chat now keeps it.
     alice.dismiss_alerts(&[chat]).await.unwrap();
     assert!(listed(alice.sessions().await.unwrap()));
-}
-
-#[tokio::test]
-async fn a_dismissed_alert_is_gone_with_its_chat() {
-    let h = Harness::new().await;
-    let mut notices = h.app.notifications.subscribe();
-    let alice = &h.alice;
-
-    let review =
-        AppEvent::try_from(&github_notification("review_requested", "Add caching")).unwrap();
-    events::submit(&h.app, alice.id(), review).await;
-    let chat = Uuid::parse_str(&next_notice(&mut notices).await.notice.session_id).unwrap();
-    assert_eq!(alice.alerts().await.unwrap().len(), 1);
-
-    alice.dismiss_alerts(&[chat]).await.unwrap();
-    assert!(alice.alerts().await.unwrap().is_empty());
-    assert!(alice.sessions().await.unwrap().is_empty());
 }

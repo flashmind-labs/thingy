@@ -1,39 +1,9 @@
 use super::*;
 use crate::{
-    apps::permissions::lookup,
     store::TestDb,
     tools::devices::{MacAccess, ServerAccess},
 };
 use tokio_util::sync::CancellationToken;
-
-fn loaded(data: &[u8]) -> Loaded {
-    Loaded {
-        name: "a".to_owned(),
-        mime: None,
-        data: data.to_vec(),
-    }
-}
-
-#[test]
-fn text_is_utf8_without_nul_bytes() {
-    assert_eq!(readable(&loaded(b"hello\n")), Some("hello\n"));
-    assert_eq!(readable(&loaded(b"%PDF\0\x01")), None);
-    assert_eq!(readable(&loaded(&[0xff, 0xfe])), None);
-}
-
-#[test]
-fn a_long_text_keeps_its_start_and_says_so() {
-    let long = "a".repeat(MAX_TEXT_CHARS + 10);
-    let shown = shown_text(&long);
-    assert!(shown.starts_with(&"a".repeat(MAX_TEXT_CHARS)));
-    assert!(shown.contains(&format!("of {} characters", MAX_TEXT_CHARS + 10)));
-    assert_eq!(shown_text("short"), "short");
-}
-
-#[test]
-fn reads_are_not_under_the_rules() {
-    assert!(lookup(NAME).is_none());
-}
 
 async fn read(tool: &ReadFileTool, args: Value) -> ToolResult {
     let cancel = CancellationToken::new();

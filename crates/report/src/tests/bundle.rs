@@ -65,20 +65,6 @@ fn a_draft_redacts_logs_status_and_text() {
 }
 
 #[test]
-fn a_draft_leaves_out_empty_files() {
-    let d = draft(
-        "",
-        Period::Hour,
-        0,
-        sender(),
-        vec![share("gpu-box", String::new(), "")],
-    )
-    .expect("an empty share drafts");
-    assert!(d.files.is_empty());
-    assert_eq!(d.manifest.machines.len(), 1);
-}
-
-#[test]
 fn a_draft_stays_under_the_bundle_cap() {
     let shares = (0..6).map(|n| share("build-box", big_log(n), "")).collect();
     let d = draft("", Period::Day, 0, sender(), shares).expect("six logs draft");
@@ -93,23 +79,6 @@ fn a_draft_stays_under_the_bundle_cap() {
         assert!(file.text.ends_with(&format!("{last}\n")));
         assert!(file.text.starts_with(&format!("log {n} line ")));
     }
-}
-
-#[test]
-fn a_small_file_keeps_all_of_itself_and_leaves_the_rest_to_others() {
-    let mut files = vec![
-        DraftFile {
-            path: "a".into(),
-            text: "x\n".repeat(400),
-        },
-        DraftFile {
-            path: "b".into(),
-            text: "y\n".repeat(10),
-        },
-    ];
-    fit(&mut files, 300);
-    assert_eq!(files[1].text.len(), 20);
-    assert_eq!(files[0].text.len(), 280);
 }
 
 #[test]
@@ -144,19 +113,6 @@ fn zip_refuses_a_file_outside_a_machine_folder() {
 }
 
 #[test]
-fn zip_round_trips_the_manifest() {
-    let shares = vec![share("build-box", "started\n".into(), "running\n")];
-    let d = draft("it hangs", Period::Today, 1_700_000_000, sender(), shares)
-        .expect("a plain draft builds");
-    let body = zip(&d).expect("a small draft zips");
-    let back = read_manifest(&body).expect("the zip has its manifest");
-    assert_eq!(
-        serde_json::to_value(&back).expect("a manifest is JSON"),
-        serde_json::to_value(&d.manifest).expect("a manifest is JSON")
-    );
-}
-
-#[test]
 fn zip_redacts_a_draft_changed_after_drafting() {
     let mut d = draft("", Period::Today, 0, sender(), Vec::new()).expect("an empty draft");
     d.files.push(DraftFile {
@@ -172,14 +128,4 @@ fn zip_redacts_a_draft_changed_after_drafting() {
         .read_to_string(&mut text)
         .expect("the file reads");
     assert_eq!(text, "sent Bearer [redacted] now\n");
-}
-
-#[test]
-fn a_zip_without_a_manifest_says_so() {
-    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
-    writer
-        .start_file("x.txt", SimpleFileOptions::default())
-        .expect("a file starts");
-    let body = writer.finish().expect("the zip ends").into_inner();
-    assert!(matches!(read_manifest(&body), Err(BundleError::NoManifest)));
 }

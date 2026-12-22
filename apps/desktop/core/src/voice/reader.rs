@@ -584,7 +584,3 @@ impl Voice {
         Ok(dir.join(format!("live-{n}.mp3")))
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/voice/reader.rs"]
-mod tests;

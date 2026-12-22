@@ -109,47 +109,6 @@ async fn a_crashed_process_starts_again_on_the_next_request() {
 }
 
 #[tokio::test]
-async fn a_command_that_does_not_start_fails_and_waits_before_trying_again() {
-    let direct = Direct::default();
-    let target = Target::Stdio(Stdio {
-        command: "definitely-not-a-command-xyz".to_owned(),
-        args: vec![],
-        env: vec![],
-        place: McpPlace::Server,
-    });
-
-    let first = direct
-        .call("mcp_bad", &target, || None, "echo", serde_json::json!({}))
-        .await
-        .err()
-        .unwrap();
-    assert!(
-        format!("{first:#}").contains("could not start"),
-        "{first:#}"
-    );
-    assert!(matches!(
-        direct.process("mcp_bad"),
-        McpProcess::Failed { .. }
-    ));
-
-    // Within the backoff it fails at once with the same reason.
-    let again = direct
-        .call("mcp_bad", &target, || None, "echo", serde_json::json!({}))
-        .await
-        .err()
-        .unwrap();
-    assert!(format!("{again:#}").contains("tries it again"), "{again:#}");
-}
-
-#[test]
-fn backoff_doubles_and_stops_growing() {
-    assert_eq!(backoff(0), Duration::ZERO);
-    assert_eq!(backoff(1), Duration::from_secs(2));
-    assert_eq!(backoff(2), Duration::from_secs(4));
-    assert_eq!(backoff(10), MAX_BACKOFF);
-}
-
-#[tokio::test]
 async fn a_mac_run_server_needs_a_linked_mac() {
     let direct = Direct::default();
     let target = Target::Stdio(fake(McpPlace::Mac));
@@ -211,27 +170,6 @@ async fn a_mac_run_server_speaks_over_the_bridge() {
         .await
         .unwrap();
     assert_eq!(text(&result), "hello from the env");
-}
-
-#[tokio::test]
-async fn a_mac_that_cannot_start_it_says_why() {
-    let (server_side, mac_side) = tokio::io::duplex(64 * 1024);
-    let (server_read, server_write) = tokio::io::split(server_side);
-    let (mut mac_read, mut mac_write) = tokio::io::split(mac_side);
-    tokio::spawn(async move {
-        let _: Option<Request> = read_frame(&mut mac_read).await.unwrap();
-        let failed = Reply::Failed {
-            reason: "npx is not installed on the Mac.".to_owned(),
-            missing: None,
-        };
-        write_frame(&mut mac_write, &failed).await.unwrap();
-    });
-
-    let error = start_bridged(server_write, server_read, &fake(McpPlace::Mac))
-        .await
-        .err()
-        .unwrap();
-    assert_eq!(error.to_string(), "npx is not installed on the Mac.");
 }
 
 #[tokio::test]

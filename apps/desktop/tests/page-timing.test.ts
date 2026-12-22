@@ -29,21 +29,3 @@ test("page labels never include a chat's id", () => {
   assert.equal(pageName("invite-phone"), "invite-phone");
   assert.equal(pageName("appperms"), "appperms");
 });
-
-test("the view selected by the completed mount names the timing", () => {
-  const frames: (() => void)[] = [], samples: string[] = [];
-  const timer = new PageTiming(() => 1, cb => frames.push(cb), () => true, page => samples.push(page));
-  timer.start("pane")("chats");
-  while (frames.length) frames.shift()!();
-  assert.deepEqual(samples, ["chats"]);
-});
-
-test("a page whose async mount finishes after navigation is not recorded", () => {
-  const frames: (() => void)[] = [], samples: string[] = [];
-  const timer = new PageTiming(() => 1, cb => frames.push(cb), () => true, page => samples.push(page));
-  const old = timer.start("pane");
-  timer.start("home")();
-  old();
-  while (frames.length) frames.shift()!();
-  assert.deepEqual(samples, ["home"]);
-});

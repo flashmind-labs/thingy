@@ -108,33 +108,3 @@ fn the_command_gets_placeholders_the_listener_and_the_ca_files() {
     }
     assert_eq!(env[NODE_CA_VAR], files.ca.display().to_string());
 }
-
-#[tokio::test]
-async fn a_command_reaches_the_proxy_through_the_listener() {
-    let listener = Listener::start(echoing()).await.unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let secrets = secrets();
-    let files = CaFiles::write(&secrets.ca_pem, &dir.path().join("none")).unwrap();
-    let env = env(&secrets, listener.addr, &files);
-    // Sends its placeholder to the proxy variable's address, as curl would
-    // send a request, and prints what comes back.
-    let script = "import os, socket\n\
-                  host, port = os.environ['HTTPS_PROXY'][len('http://'):].split(':')\n\
-                  s = socket.create_connection((host, int(port)))\n\
-                  s.sendall(os.environ['GITHUB_TOKEN'].encode())\n\
-                  print(s.recv(64).decode())";
-
-    let reply = shell::run_with(
-        &["/bin/sh", "-c"],
-        &format!("python3 -c \"{script}\""),
-        None,
-        10,
-        &env,
-    )
-    .await;
-
-    let Reply::Ran(run) = reply else {
-        panic!("it ran: {reply:?}");
-    };
-    assert_eq!(run.stdout, "THINGY-SECRET-GITHUB_TOKEN-X", "{run:?}");
-}

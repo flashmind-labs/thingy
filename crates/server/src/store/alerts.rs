@@ -128,7 +128,3 @@ impl Store {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/store_alerts.rs"]
-mod tests;

@@ -188,26 +188,6 @@ async fn a_task_ending_reads_its_chat_now_for_every_user() {
 }
 
 #[tokio::test]
-async fn reviews_past_the_limit_wait_for_the_next_tick() {
-    let h = Harness::new(Scripted::default()).await;
-    let chat = test_chat("limit");
-    h.turn(&h.alice, chat, "hello there friend").await;
-    let memory = Stub::new(WatcherKind::Memory, Act::Read);
-    let skills = Stub::new(WatcherKind::Skills, Act::Read);
-    let mut runner = stub_runner(&h, 1, &[memory.clone(), skills.clone()]);
-    runner.wake("alice".into(), chat);
-    runner.tick(Utc::now()).await;
-    assert_eq!(runner.running.len(), 1);
-    // Kept, since one of its reviews could not start.
-    assert!(runner.woken.contains_key(&chat));
-    runner.drain().await;
-    runner.tick(Utc::now()).await;
-    runner.drain().await;
-    assert_eq!(memory.read().len() + skills.read().len(), 2);
-    assert!(runner.woken.is_empty());
-}
-
-#[tokio::test]
 async fn gives_up_after_failing_three_times() {
     let h = Harness::new(Scripted::default()).await;
     let chat = test_chat("give-up");

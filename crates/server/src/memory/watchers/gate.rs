@@ -27,7 +27,3 @@ pub(super) fn friction(messages: &[StoredMessage]) -> bool {
         )
     })
 }
-
-#[cfg(test)]
-#[path = "../../tests/memory_watchers_gate.rs"]
-mod tests;

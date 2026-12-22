@@ -1,13 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { windowCommand, windowTakes } from "../src/ui/windowkeys.ts";
+import { windowCommand } from "../src/ui/windowkeys.ts";
 
 const key = (key: string, extra: Partial<KeyboardEvent> = {}) => ({ key, ctrlKey: false, metaKey: true, shiftKey: false, ...extra });
-
-test("the window owns its pages' keys and leaves the rest to the pane", () => {
-  for (const owned of ["k", "K", ",", "/", "m", "j", "l"]) assert.equal(windowTakes(owned), true, owned);
-  for (const left of ["r", "n", "g", "q"]) assert.equal(windowTakes(left), false, left);
-});
 
 test("window commands open the palette, Settings, the shortcuts and the assistant's pages", () => {
   assert.deepEqual(windowCommand(key("k"), true, false), { kind: "palette" });
@@ -18,14 +13,6 @@ test("window commands open the palette, Settings, the shortcuts and the assistan
   assert.deepEqual(windowCommand(key("l"), true, false), { kind: "pane", view: "skills" });
   assert.equal(windowCommand(key("n"), true, false), null);
   assert.equal(windowCommand(key("q"), true, false), null);
-});
-
-test("window history and closing keep their priority and modifiers", () => {
-  assert.deepEqual(windowCommand(key("[", { altKey: true }), false, false), { kind: "history", forward: false });
-  assert.deepEqual(windowCommand(key("]"), false, false), { kind: "history", forward: true });
-  assert.equal(windowCommand(key("[", { shiftKey: true }), true, false), null);
-  assert.deepEqual(windowCommand(key("w", { altKey: true }), true, false), { kind: "close" });
-  assert.equal(windowCommand(key("w", { shiftKey: true }), true, false), null);
 });
 
 test("with no account the assistant's keys are blocked and the palette stays", () => {

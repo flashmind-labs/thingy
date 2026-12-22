@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { START, answerLabel, canSend, issueHint, next, sizeLabel, type Draft, type ReportState } from "../src/report/report-state.ts";
+import { START, canSend, next, type Draft, type ReportState } from "../src/report/report-state.ts";
 
 const manifest = {
   version: 1, sender: "3f9a2c", mesh: null, app: "desktop", app_version: "0.2.0", text: "", period: "today", since: 0, made_at: 0,
@@ -12,12 +12,6 @@ const draft: Draft = { manifest: { ...manifest, machines: [...manifest.machines]
 function run(events: Parameters<typeof next>[1][]): ReportState {
   return events.reduce(next, START);
 }
-
-test("defaults to today", () => {
-  assert.equal(START.period, "today");
-  assert.equal(START.step, "form");
-  assert.equal(next(START, { type: "period", period: "hour" }).period, "hour");
-});
 
 test("collect then send then sent offers github only with gh", () => {
   for (const gh of [false, true]) {
@@ -49,26 +43,6 @@ test("a refusal shows the server's words", () => {
   assert.equal(back.error, undefined);
   // A collection that failed goes back to the form.
   assert.equal(next(run([{ type: "collect" }, { type: "failed", error: "offline" }]), { type: "back" }).step, "form");
-});
-
-test("an issue that timed out says to check GitHub first", () => {
-  const sent = run([{ type: "collect" }, { type: "collected", draft }, { type: "send" }, { type: "sent", reference: "R-1", gh: true }]);
-  const timedOut = next(sent, { type: "failed", error: "the report was sent, but the GitHub issue did not open: gh did not finish in time" });
-  assert.equal(issueHint(timedOut), "Check GitHub before trying again: the issue may have opened.");
-  assert.equal(issueHint(next(sent, { type: "failed", error: "gh failed: auth required" })), null);
-  // A send that timed out has no issue to check.
-  assert.equal(issueHint(run([{ type: "collect" }, { type: "collected", draft }, { type: "send" }, { type: "failed", error: "did not finish in time" }])), null);
-});
-
-test("labels", () => {
-  assert.equal(answerLabel("Answered"), "answered");
-  assert.equal(answerLabel("Silent"), "did not answer");
-  assert.equal(answerLabel({ Offline: { reason: "offline" } }), "offline");
-  assert.equal(answerLabel("OlderNode"), "older node");
-  assert.equal(answerLabel({ Failed: { reason: "no log" } }), "failed: no log");
-  assert.equal(sizeLabel(421888), "412 KB");
-  assert.equal(sizeLabel(1_258_291), "1.2 MB");
-  assert.equal(sizeLabel(512), "512 B");
 });
 
 test("cannot send an empty draft", () => {

@@ -1,12 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { assistantHome, thingyViews, keyHidden, pageHidden } from "../src/settings/subscription.ts";
-
-test("with no account the Thingy group lists Settings alone", () => {
-  const views = [{ view: "memories" }, { view: "routines" }, { view: "settings" }];
-  assert.deepEqual(thingyViews(views, false), [{ view: "settings" }]);
-  assert.equal(thingyViews(views, true).length, 3);
-});
+import { assistantHome, keyHidden, pageHidden } from "../src/settings/subscription.ts";
 
 test("with no account the assistant's keys and pages do nothing", () => {
   for (const key of ["m", "j", "l", "g", "k"]) {

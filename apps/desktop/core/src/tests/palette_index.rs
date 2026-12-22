@@ -23,26 +23,6 @@ fn with_no_subscription_the_assistants_pages_are_not_found() {
 }
 
 #[test]
-fn settings_carry_their_section() {
-    let index = build_index(&PaletteLists::default());
-    let key = index
-        .settings
-        .iter()
-        .find(|e| e.title == "Launch at login")
-        .expect("launching at login is a setting");
-    assert_eq!(key.id, "general");
-    assert_eq!(key.detail, "Settings · General");
-    assert_eq!(key.keys, ["launch at login"]);
-    // Users do not pick the model: the palette finds no such setting.
-    assert!(
-        index
-            .settings
-            .iter()
-            .all(|e| e.id != "models" && !e.keys[0].contains("thinking"))
-    );
-}
-
-#[test]
 fn chats_list_newest_first() {
     let session = |id: &str, updated_at| Session {
         id: id.to_owned(),

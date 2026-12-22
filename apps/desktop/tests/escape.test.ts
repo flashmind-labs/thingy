@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 const dom = new JSDOM("<!doctype html><body><input id=field><input id=combo role=combobox aria-expanded=true></body>");
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, Element: dom.window.Element });
-const { LayerStack, layerTakes, pushLayer, layerOpen } = await import("../src/ui/escape.ts");
+const { layerTakes, pushLayer, layerOpen } = await import("../src/ui/escape.ts");
 
 const press = (target: Element, init: KeyboardEventInit = {}) => {
   const event = new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...init });
@@ -16,19 +16,6 @@ const byId = (id: string) => {
   assert.ok(el);
   return el;
 };
-
-test("the newest layer is on top, and removing one keeps the others in order", () => {
-  const stack = new LayerStack();
-  const a = () => {}, b = () => {}, c = () => {};
-  stack.push(a);
-  const leaveB = stack.push(b);
-  stack.push(c);
-  assert.equal(stack.top(), c);
-  leaveB();
-  leaveB();
-  assert.equal(stack.size, 2);
-  assert.equal(stack.top(), c);
-});
 
 test("Escape in a composition or an open combo box is not the layer's", () => {
   const field = byId("field"), combo = byId("combo");

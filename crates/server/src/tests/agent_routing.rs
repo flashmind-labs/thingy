@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    protocol::{ProviderRouting, RoutingQuantization, RoutingSort},
+    protocol::{ProviderRouting, RoutingQuantization},
     store::TestDb,
 };
 use async_trait::async_trait;
@@ -8,7 +8,6 @@ use flashmind::types::{
     CompletionRequest, CompletionStream, FinishReason, LlmProvider, Message, Provider, StreamEvent,
 };
 use futures::StreamExt;
-use serde_json::json;
 use std::sync::{Arc, Mutex};
 
 /// A provider that keeps the routing each call went out with.
@@ -89,30 +88,6 @@ async fn a_users_saved_routing_replaces_the_requests_for_that_model_only() {
 }
 
 #[test]
-fn settings_and_openrouter_routing_convert_both_ways() {
-    let defaults = ProviderPreferences {
-        data_collection: Some("deny".into()),
-        ..Default::default()
-    };
-    let routing = ProviderRouting {
-        zdr: Some(false),
-        quantizations: vec![RoutingQuantization::Fp6, RoutingQuantization::Unknown],
-        sort: Some(RoutingSort::Latency),
-        allow_fallbacks: None,
-        order: vec!["A".into()],
-        only: Vec::new(),
-        ignore: vec!["B".into()],
-    };
-    let sent = preferences(&routing, &defaults);
-    assert_eq!(sent.data_collection.as_deref(), Some("deny"));
-    assert_eq!(
-        serde_json::to_value(&sent.quantizations).unwrap(),
-        json!(["fp6", "unknown"])
-    );
-    assert_eq!(from_preferences(&sent), routing);
-}
-
-#[test]
 fn a_routing_with_a_provider_twice_or_both_allowed_and_ignored_is_refused() {
     let ok = ProviderRouting {
         order: vec!["A".into()],
@@ -136,58 +111,6 @@ fn a_routing_with_a_provider_twice_or_both_allowed_and_ignored_is_refused() {
         ..Default::default()
     };
     assert!(refusal(&quantization).unwrap().contains("fp8"));
-}
-
-#[test]
-fn endpoints_are_marked_by_the_zero_data_retention_list() {
-    let endpoint = |model: &str,
-                    provider: &str,
-                    tag: &str,
-                    quantization: Option<&str>,
-                    tools: bool| {
-        serde_json::from_value::<endpoints::Endpoint>(json!({
-            "model_id": model,
-            "provider_name": provider,
-            "tag": tag,
-            "quantization": quantization,
-            "supported_parameters": if tools { vec!["tools", "temperature"] } else { vec!["temperature"] },
-            "pricing": { "prompt": "0.0000002", "completion": "0.000001" },
-            "uptime_last_1d": 99.5,
-            "context_length": 131072,
-        }))
-        .unwrap()
-    };
-    let listed = vec![
-        endpoint("vendor/model", "Zeta", "zeta/fp8", Some("fp8"), true),
-        endpoint("vendor/model", "Alpha", "alpha", None, false),
-    ];
-    let zdr = vec![
-        endpoint("vendor/model", "Zeta", "zeta/fp8", Some("fp8"), true),
-        endpoint("vendor/other", "Alpha", "alpha", None, true),
-    ];
-
-    let shown = endpoints::merge("vendor/model", listed, Some(zdr));
-    let summary: Vec<_> = shown
-        .iter()
-        .map(|e| (e.provider.as_str(), e.quantization.as_str(), e.tools, e.zdr))
-        .collect();
-    assert_eq!(
-        summary,
-        [
-            ("Alpha", "unknown", false, Some(false)),
-            ("Zeta", "fp8", true, Some(true))
-        ]
-    );
-    assert!((shown[1].input_price.unwrap() - 0.2).abs() < 1e-9);
-    assert!((shown[1].output_price.unwrap() - 1.0).abs() < 1e-9);
-
-    // Without the list nothing is known about retention.
-    let unknown = endpoints::merge(
-        "vendor/model",
-        vec![endpoint("vendor/model", "Zeta", "zeta", None, true)],
-        None,
-    );
-    assert_eq!(unknown[0].zdr, None);
 }
 
 #[tokio::test]

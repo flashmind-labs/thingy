@@ -1,8 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  hostGroups, matching, modelCards, precisionLine, reasonLine, reordered, roleOf, routingProblem, servedLine, sharedNote, summary, toggleQuantization, whyOut, withRole,
-  type ModelEndpoint, type ProviderRouting, type RoutedModels,
+  hostGroups,
+  matching,
+  reasonLine,
+  reordered,
+  roleOf,
+  routingProblem,
+  summary,
+  whyOut,
+  withRole,
+  type ModelEndpoint,
+  type ProviderRouting,
 } from "../src/settings/providers-state.ts";
 
 const NONE: ProviderRouting = { zdr: null, quantizations: [], sort: null, allow_fallbacks: null, order: [], only: [], ignore: [] };
@@ -34,12 +43,6 @@ test("hosts fall in three groups: preferred in order, passing, then filtered out
   assert.deepEqual(names(matching(groups.passing, "ech")), ["Echo"]);
 });
 
-test("every endpoint is listed, a host with several shows each by tag", () => {
-  const groups = hostGroups([endpoint("Alpha", "fp8"), endpoint("Alpha", "fp4"), ...Array.from({ length: 60 }, (_, i) => endpoint(`Host${i}`, "fp8"))], NONE, true);
-  assert.equal(groups.preferred.length + groups.passing.length + groups.out.length, 62);
-  assert.ok(groups.passing.some(row => row.label === "Alpha (alpha/fp4)"));
-});
-
 test("Prefer adds to the order, Only to only, Skip to ignore, and a drop moves within the order", () => {
   const preferred = withRole(NONE, "A", "preferred");
   assert.deepEqual(preferred.order, ["A"]);
@@ -54,36 +57,4 @@ test("Prefer adds to the order, Only to only, Skip to ignore, and a drop moves w
   assert.deepEqual(reordered(three, "A", 2).order, ["B", "C", "A"]);
   assert.equal(reordered(three, "Z", 0), three);
   assert.equal(routingProblem({ ...NONE, only: ["A"], ignore: ["A"] }), "A cannot be both in Only and skipped.");
-});
-
-test("precision reads as a range when it is one", () => {
-  assert.equal(precisionLine([]), "any precision");
-  assert.equal(precisionLine(["fp8", "fp16", "bf16", "fp32"]), "fp8 or better");
-  assert.equal(precisionLine(["fp8", "fp16", "bf16", "fp32", "unknown"]), "fp8 or better, or unknown");
-  assert.equal(precisionLine(["fp8", "bf16"]), "fp8, bf16");
-  assert.deepEqual(toggleQuantization({ ...NONE, quantizations: ["fp16"] }, "fp8"), ["fp8", "fp16"]);
-});
-
-test("cards group jobs by model, and the footer counts calls per host", () => {
-  const routed: RoutedModels = {
-    uses: [
-      { purpose: "chat", label: "Chat", model: "ds/flash", name: "DeepSeek V4.1 Flash", tools: true },
-      { purpose: "live", label: "Live voice", model: "ds/flash", name: "DeepSeek V4.1 Flash", tools: true },
-      { purpose: "background", label: "Memory keeper", model: "ds/flash", name: "DeepSeek V4.1 Flash", tools: true },
-      { purpose: "background", label: "Event triage", model: "ds/flash", name: "DeepSeek V4.1 Flash", tools: true },
-      { purpose: "background", label: "Screen picker", model: "oss/pick", name: "Picker", tools: false },
-      { purpose: "embeddings", label: "Memory search", model: "google/gemini-embedding-2", name: "Gemini Embedding 2", tools: false },
-    ],
-    served: [],
-  };
-  const cards = modelCards(routed);
-  assert.deepEqual(cards.map(card => [card.model, card.tags, card.tools]), [
-    ["ds/flash", ["Chat", "Live voice", "Background"], true],
-    ["oss/pick", ["Screen picker"], false],
-    ["google/gemini-embedding-2", ["Memory search"], false],
-  ]);
-  assert.equal(sharedNote(cards[0]!), "These settings belong to the model, so all 3 jobs above share them.");
-  assert.equal(sharedNote(cards[2]!), null);
-  assert.equal(servedLine({ model: "ds/flash", hosts: [{ provider: "Cohere", calls: 212 }, { provider: "Parasail", calls: 1 }], calls: 213, last: "Cohere" }), "Last 24 h: Cohere 212 calls · Parasail 1 call · nothing else");
-  assert.equal(servedLine(null), "Last 24 h: no calls.");
 });

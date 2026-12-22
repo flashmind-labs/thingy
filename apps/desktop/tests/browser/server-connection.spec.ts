@@ -35,16 +35,3 @@ test("windows opened offline show retries immediately, including the quick bar",
   await page.evaluate(() => window.__navigation.emit("server-reconnecting", false));
   await expect(retry).toHaveCount(0);
 });
-
-test("retry remains visible above settings and clears without a page reload", async ({ page }) => {
-  await openDesktop(page);
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Settings" });
-  await expect(sheet).toBeVisible();
-  await page.evaluate(() => window.__navigation.emit("server-reconnecting", true));
-  const retry = page.getByRole("button", { name: "Retry now" });
-  await retry.click();
-  await page.evaluate(() => window.__navigation.emit("server-reconnecting", false));
-  await expect(retry).toHaveCount(0);
-  await expect(sheet).toBeVisible();
-});

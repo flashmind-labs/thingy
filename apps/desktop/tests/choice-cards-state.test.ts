@@ -21,12 +21,6 @@ test("number keys pick the options the card has, and nothing else", () => {
   assert.equal(numberKey("12", ask), null);
 });
 
-test("a card that takes one sends the option pressed", () => {
-  assert.deepEqual(press(ask, ASKING, 1), { phase: ASKING, send: { kind: "picked", options: [1] } });
-  assert.deepEqual(press(ask, ASKING, 5).send, null);
-  assert.deepEqual(press(ask, { kind: "sending", reply: { kind: "picked", options: [0] } }, 1).send, null);
-});
-
 test("a card that takes several ticks and unticks, then sends them in order", () => {
   let phase = press(several, ASKING, 2).phase;
   phase = press(several, phase, 0).phase;

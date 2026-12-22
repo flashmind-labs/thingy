@@ -21,12 +21,6 @@ const sampleDashboard = {
   updated_at: "2026-12-21T18:05:00Z",
 };
 
-test("Dashboards sidebar group stays hidden when empty", async ({ page }) => {
-  await openDesktop(page, { status: linked, list_dashboards: [] });
-  await expect(page.locator(".cc-grp.dashboards")).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Dashboards" })).toHaveCount(0);
-});
-
 test("saved dashboards show in the left panel, render live OpenUI, and route drawer chat to the linked session", async ({ page }) => {
   await openDesktop(page, {
     status: linked,

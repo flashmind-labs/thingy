@@ -32,13 +32,6 @@ fn rewrite_merges_text_and_keeps_media_after() {
     assert_eq!(parts(&result), json_parts(vec![text("AB"), image()]));
 }
 
-#[test]
-fn rewrite_leaves_media_only_results_alone() {
-    let mut result = ToolResult::success_with_content("c", vec![image()]);
-    rewrite_text(&mut result, |old| Some(old + "x"));
-    assert_eq!(parts(&result), json_parts(vec![image()]));
-}
-
 fn marked(value: Value) -> bool {
     mark(value.to_string()).starts_with(MORE)
 }

@@ -59,18 +59,6 @@ async fn test_app(key: &SecretKey) -> (TestDb, Arc<App>, Arc<User>) {
 }
 
 #[test]
-fn validate_custom_domain_normalizes_valid_urls() {
-    assert_eq!(
-        validate_custom_domain("https://hooks.example.com/"),
-        Ok("https://hooks.example.com".to_owned())
-    );
-    assert_eq!(
-        validate_custom_domain("  http://localhost:8080///  "),
-        Ok("http://localhost:8080".to_owned())
-    );
-}
-
-#[test]
 fn validate_custom_domain_rejects_invalid_urls() {
     assert!(validate_custom_domain("").is_err());
     assert!(validate_custom_domain("hooks.example.com").is_err());

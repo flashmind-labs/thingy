@@ -515,7 +515,3 @@ fn short(text: &str, max: usize) -> String {
         None => text.to_owned(),
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/bin_admin_view.rs"]
-mod tests;

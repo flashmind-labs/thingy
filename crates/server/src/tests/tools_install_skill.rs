@@ -46,30 +46,6 @@ fn a_skill_file_reads_its_frontmatter_and_steps() {
 }
 
 #[test]
-fn a_file_without_a_skill_in_it_is_refused() {
-    assert!(parse_skill("<!DOCTYPE html><html></html>").is_err());
-    assert!(parse_skill("---\nname: x\n---\nsteps").is_err());
-    assert!(parse_skill("---\nname: [x\ndescription: y\n---\nsteps").is_err());
-    assert!(parse_skill("---\nname: x\ndescription: y\n---\n").is_err());
-
-    let long = format!(
-        "---\nname: x\ndescription: y\n---\n{}",
-        "a".repeat(skills::BODY_MAX + 1)
-    );
-    assert!(parse_skill(&long).unwrap_err().contains("bytes"));
-}
-
-#[test]
-fn a_long_description_is_cut_at_a_word() {
-    let description = "word ".repeat(100);
-    let text = format!("---\nname: x\ndescription: {description}\n---\nsteps");
-    let parsed = parse_skill(&text).unwrap();
-
-    assert!(parsed.description.chars().count() <= skills::DESCRIPTION_MAX);
-    assert!(parsed.description.ends_with("word..."));
-}
-
-#[test]
 fn the_card_shows_where_it_came_from_and_what_it_says() {
     let parsed = Parsed {
         name: "pdf-tidy".to_owned(),

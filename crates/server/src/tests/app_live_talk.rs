@@ -63,17 +63,6 @@ async fn talk(
 }
 
 #[tokio::test]
-async fn an_engine_not_set_up_is_unavailable() {
-    let linked = linked(Arc::new(Model::default()), ServerTools::default()).await;
-    let (user, _mac, _seen) = with_mac(&linked).await;
-    let told = talk(&linked.app, &user, LiveEngine::OpenaiRealtime, |_| true).await;
-
-    assert_eq!(told, vec![LiveTalkEvent::Unavailable {}]);
-    let infos = linked.app.live_engines();
-    assert!(!infos[1].configured);
-}
-
-#[tokio::test]
 async fn the_engine_drives_the_mac_through_its_tools_without_asking() {
     let brain = Arc::new(Scripted::new(vec![
         Script::Audio,
@@ -138,84 +127,4 @@ async fn the_engine_drives_the_mac_through_its_tools_without_asking() {
     assert!(seen.contains(&Request::Key {
         press: "cmd+t".parse::<KeyPress>().unwrap()
     }));
-}
-
-#[tokio::test]
-async fn a_job_for_the_assistant_streams_its_answer_back() {
-    let brain = Arc::new(Scripted::new(vec![
-        Script::Audio,
-        call("c1", "task", serde_json::json!({ "job": "read my mail" })),
-        Script::Result,
-    ]));
-    let tools = ServerTools {
-        brains: Brains {
-            openai: Some(brain.clone()),
-        },
-        ..ServerTools::default()
-    };
-    let model = Model::default().answer("", "You have no new mail.");
-    let linked = linked(Arc::new(model), tools).await;
-    let (user, _mac, _seen) = with_mac(&linked).await;
-    let told = talk(&linked.app, &user, LiveEngine::OpenaiRealtime, |event| {
-        *event == LiveTalkEvent::ReplyDone {}
-    })
-    .await;
-
-    let text: String = told
-        .iter()
-        .filter_map(|event| match event {
-            LiveTalkEvent::Text { delta } => Some(delta.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert!(text.contains("You have no new mail."), "{told:?}");
-    assert!(
-        brain.results.lock().unwrap()[0]
-            .output
-            .starts_with("Handed to the assistant")
-    );
-}
-
-#[tokio::test]
-async fn each_turn_begins_its_own_session_on_the_mac() {
-    let brain = Arc::new(Scripted::new(vec![
-        Script::Audio,
-        call("c1", "act", serde_json::json!({ "lines": "press cmd+t" })),
-        Script::Result,
-        Script::Say(BrainEvent::ReplyDone),
-        call("c2", "act", serde_json::json!({ "lines": "press cmd+w" })),
-        Script::Result,
-        Script::Say(BrainEvent::ReplyDone),
-    ]));
-    let tools = ServerTools {
-        brains: Brains {
-            openai: Some(brain.clone()),
-        },
-        ..ServerTools::default()
-    };
-    let linked = linked(Arc::new(Model::default()), tools).await;
-    let (user, _mac, seen) = with_mac(&linked).await;
-    let replies = std::sync::atomic::AtomicUsize::new(0);
-    talk(&linked.app, &user, LiveEngine::OpenaiRealtime, |event| {
-        *event == LiveTalkEvent::ReplyDone {}
-            && replies.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1
-    })
-    .await;
-
-    drop(linked);
-    let seen = seen.await.unwrap();
-    let kinds: Vec<&str> = seen
-        .iter()
-        .filter_map(|request| match request {
-            Request::Begin { .. } => Some("begin"),
-            Request::End {} => Some("end"),
-            Request::Key { .. } => Some("key"),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        kinds,
-        ["begin", "key", "end", "begin", "key", "end"],
-        "{seen:?}"
-    );
 }

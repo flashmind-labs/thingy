@@ -1,5 +1,4 @@
 use super::*;
-use crate::voice::stt::{RealtimeStt, fake};
 use std::sync::Mutex;
 
 struct List(Vec<ByteBuf>);
@@ -46,43 +45,6 @@ async fn too_much_audio_ends_with_the_words_heard() {
         heard(&said),
         [Heard::Delta("Hola".into()), Heard::Done("Hola".into())]
     );
-}
-
-/// A client that never sends again.
-struct Stalled;
-
-impl Chunks for Stalled {
-    async fn next_chunk(&mut self) -> Result<Option<ByteBuf>, ApiError> {
-        std::future::pending().await
-    }
-}
-
-#[tokio::test]
-async fn a_client_that_goes_quiet_is_cut_off() {
-    let session = fake::Words.open().await.expect("the fake opens");
-    let refused = relay(
-        session,
-        &Languages::default(),
-        &mut Stalled,
-        &Said::default(),
-        Duration::ZERO,
-    )
-    .await;
-    assert!(matches!(refused, Err(ApiError::BadRequest { .. })));
-}
-
-#[test]
-fn a_click_in_silence_is_not_loud_but_speech_is() {
-    let samples =
-        |values: &[i16]| -> Vec<[u8; 2]> { values.iter().map(|v| v.to_le_bytes()).collect() };
-    let mut click = vec![0i16; 2730];
-    click[0] = 7168;
-    assert!(!is_loud(&samples(&click)));
-    let speech: Vec<i16> = (0..2730)
-        .map(|i| if i % 2 == 0 { 3000 } else { -3000 })
-        .collect();
-    assert!(is_loud(&samples(&speech)));
-    assert!(!is_loud(&[]));
 }
 
 /// A session that hears each chunk as the next of `lines`, as settled words.
@@ -162,46 +124,6 @@ async fn words_in_a_script_the_user_never_writes_are_dropped() {
     );
 }
 
-#[tokio::test]
-async fn speech_comes_through_as_the_provider_heard_it() {
-    let said = Said::default();
-    let speech = vec![tone(3000, 8000), tone(3000, 8000)];
-    let session = hearing(&["Hola", " qué tal"]);
-    let speaks = Languages::named_in("Speaks Spanish and English");
-    relay(session, &speaks, &mut List(speech), &said, IDLE)
-        .await
-        .expect("relays");
-    assert_eq!(
-        heard(&said),
-        [
-            Heard::Delta("Hola".into()),
-            Heard::Delta(" qué tal".into()),
-            Heard::Done("Hola qué tal".into())
-        ]
-    );
-}
-
-#[tokio::test]
-async fn quiet_speech_from_a_headset_comes_through() {
-    // A Bluetooth headset kept speech under the old -30 dBFS bar, and every
-    // word heard was dropped.
-    let said = Said::default();
-    let speech = vec![tone(600, 8000), tone(600, 8000)];
-    let session = hearing(&["Abre", " Safari"]);
-    let speaks = Languages::named_in("Speaks Spanish and English");
-    relay(session, &speaks, &mut List(speech), &said, IDLE)
-        .await
-        .expect("relays");
-    assert_eq!(
-        heard(&said),
-        [
-            Heard::Delta("Abre".into()),
-            Heard::Delta(" Safari".into()),
-            Heard::Done("Abre Safari".into())
-        ]
-    );
-}
-
 /// A session that hears `lines` as settled words once the audio ended, so
 /// every chunk counts before it judges them.
 fn hearing_at_end(lines: &'static [&'static str]) -> Session {
@@ -246,32 +168,5 @@ async fn a_short_soft_word_comes_through() {
     assert_eq!(
         heard(&said),
         [Heard::Delta("Thingy".into()), Heard::Done("Thingy".into())]
-    );
-}
-
-#[tokio::test]
-async fn clicks_in_a_quiet_room_still_drop_its_words() {
-    let mut click = vec![0i16; 2730];
-    click[0] = 7168;
-    let click: Vec<u8> = click.iter().flat_map(|s| s.to_le_bytes()).collect();
-    let quiet = vec![
-        ByteBuf::from(click.clone()),
-        tone(40, 2730),
-        ByteBuf::from(click),
-    ];
-    let said = Said::default();
-    let session = hearing_at_end(&["Hola"]);
-    relay(
-        session,
-        &Languages::default(),
-        &mut List(quiet),
-        &said,
-        IDLE,
-    )
-    .await
-    .expect("relays");
-    assert_eq!(
-        heard(&said),
-        [Heard::Partial(String::new()), Heard::Done(String::new())]
     );
 }

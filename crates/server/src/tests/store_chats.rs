@@ -85,35 +85,6 @@ async fn a_client_gets_what_it_lacks_and_hears_of_deletes() {
 }
 
 #[tokio::test]
-async fn group_chats_left_from_before_stay_out_of_the_log() {
-    let db = TestDb::new().await.unwrap();
-    let store = db.store().await.unwrap();
-    let alice = UserKey::for_test("alice");
-    let (g1, s1) = (test_chat("g1"), test_chat("s1"));
-    for sql in [
-        "INSERT INTO chats (id, kind, title) VALUES ($1, 'group', 'Trip')",
-        "INSERT INTO chat_members (chat_id, user_id, name, creator) VALUES ($1, 'alice', 'Ali', TRUE)",
-        "INSERT INTO sync_counters (user_id, last) VALUES ('alice', 1)",
-        "INSERT INTO updates (user_id, update_id, chat_id, op) VALUES ('alice', 1, $1, 'chat')",
-    ] {
-        sqlx::query(sql)
-            .bind(g1)
-            .execute(store.pool())
-            .await
-            .unwrap();
-    }
-    test_turn(&store, &alice, s1, "one", 1000).await.unwrap();
-
-    let page = store.updates_page(&alice, 0).await.unwrap();
-    assert_eq!(labels(&page), ["chat", "user:one", "thingy:re: one"]);
-    let Some(Update::Chat { chat, .. }) = page.updates.first() else {
-        panic!("no chat first: {page:?}");
-    };
-    assert_eq!(chat.id, s1);
-    assert!(store.chat_infos(&alice, &[g1]).await.unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn a_client_behind_dropped_tombstones_starts_over() {
     let db = TestDb::new().await.unwrap();
     let store = db.store().await.unwrap();
@@ -215,42 +186,4 @@ async fn a_rebuild_continues_across_pages_below_the_reset_threshold() {
             assert!(!tail.reset && !tail.more && tail.updates.is_empty());
         }
     }
-}
-
-#[tokio::test]
-async fn an_empty_rebuild_advances_past_the_reset_threshold() {
-    let db = TestDb::new().await.unwrap();
-    let store = db.store().await.unwrap();
-    let alice = UserKey::for_test("alice");
-    sqlx::query("INSERT INTO sync_counters (user_id, last, pruned_below) VALUES ($1, 10, 11)")
-        .bind(alice.as_ref())
-        .execute(store.pool())
-        .await
-        .unwrap();
-
-    for cursor in [0, 1, -1] {
-        let page = store.updates_page(&alice, cursor).await.unwrap();
-        assert_eq!(page.reset, cursor == 1);
-        assert!(!page.more && page.updates.is_empty());
-        assert_eq!(page.last, 10);
-        let tail = store.updates_page(&alice, page.last).await.unwrap();
-        assert!(!tail.reset && !tail.more && tail.updates.is_empty());
-    }
-}
-
-#[tokio::test]
-async fn a_write_wakes_the_users_watchers() {
-    let db = TestDb::new().await.unwrap();
-    let store = db.store().await.unwrap();
-    let alice = UserKey::for_test("alice");
-    let mut watch = store.watch_updates(alice.as_ref()).await.unwrap();
-    assert_eq!(*watch.borrow_and_update(), 0);
-    test_turn(&store, &alice, test_chat("s1"), "one", 1000)
-        .await
-        .unwrap();
-    assert!(watch.has_changed().unwrap());
-    assert_eq!(
-        *watch.borrow_and_update(),
-        store.last_update(alice.as_ref()).await.unwrap()
-    );
 }

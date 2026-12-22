@@ -1,7 +1,7 @@
 use super::*;
 use crate::action::ButtonAction;
+use crate::parse;
 use crate::state::{HostAction, State};
-use crate::{Component, parse};
 
 fn child(element: &Element, at: usize) -> Element {
     match element.prop("children") {
@@ -78,39 +78,6 @@ fn actions_set_and_reset_state_and_hand_the_rest_to_the_host() {
         }]
     );
     assert_eq!(state.get("$view"), Some(&Value::from("week")));
-}
-
-#[test]
-fn each_writes_its_item_into_the_steps_it_makes() {
-    let result = parse(
-        "root = Stack([acts])\npeople = [{name: \"Ana\"}, {name: \"Ben\"}]\nacts = Actions(@Each(people, \"p\", Button(p.name, @Set($picked, p.name))))",
-    );
-    let tree = State::new(&result).evaluate(&result).root.expect("root");
-    let Some(Value::List(buttons)) = child(&tree, 0).prop("buttons").cloned() else {
-        panic!("buttons");
-    };
-    let ben = buttons[1].as_element().expect("a button");
-
-    assert_eq!(ben.component, Component::Button);
-    assert_eq!(
-        ButtonAction::from(ben.prop("action")),
-        ButtonAction::Plan(ActionPlan {
-            steps: vec![ActionStep::Set {
-                target: "$picked".into(),
-                value: Node::Str("Ben".into())
-            }]
-        })
-    );
-}
-
-#[test]
-fn a_plain_string_action_is_the_message() {
-    let result = parse("root = Stack([Button(\"Plain\", \"Just say it\")])");
-    let tree = State::new(&result).evaluate(&result).root.expect("root");
-    assert_eq!(
-        ButtonAction::from(child(&tree, 0).prop("action")),
-        ButtonAction::Message("Just say it".into())
-    );
 }
 
 #[test]

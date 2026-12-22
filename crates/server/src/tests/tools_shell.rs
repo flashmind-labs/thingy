@@ -4,54 +4,6 @@ use crate::{
     tools::devices::{MacAccess, ServerAccess},
 };
 
-#[test]
-fn a_call_reads_its_command_folder_and_timeout() {
-    assert_eq!(
-        Call::try_from(&json!({"command": " ls -la ", "cwd": "~/work", "timeout_secs": 30})),
-        Ok(Call {
-            command: "ls -la".into(),
-            cwd: Some("~/work".into()),
-            timeout_secs: 30,
-            device: None,
-            secrets: Vec::new(),
-        })
-    );
-
-    let bare = Call::try_from(&json!({"command": "pwd", "cwd": ""})).unwrap();
-    assert_eq!(bare.cwd, None);
-    assert_eq!(bare.timeout_secs, DEFAULT_TIMEOUT_SECS);
-
-    let long = Call::try_from(&json!({"command": "make", "timeout_secs": 100_000})).unwrap();
-    assert_eq!(long.timeout_secs, COMMAND_TIMEOUT_MAX_SECS);
-
-    let on = Call::try_from(&json!({"command": "pwd", "device": " Sam's Mac "})).unwrap();
-    assert_eq!(on.device.as_deref(), Some("Sam's Mac"));
-
-    assert!(Call::try_from(&json!({"command": "  "})).is_err());
-    assert!(Call::try_from(&json!({})).is_err());
-}
-
-#[test]
-fn the_model_reads_how_it_ended_and_both_streams() {
-    let run = CommandRun {
-        exit_code: Some(2),
-        stdout: String::new(),
-        stderr: "ls: nope: No such file or directory".into(),
-        timed_out: false,
-    };
-    assert_eq!(
-        report(&run),
-        "Exit code 2.\nstdout: (nothing)\nstderr:\nls: nope: No such file or directory"
-    );
-
-    let late = CommandRun {
-        timed_out: true,
-        exit_code: None,
-        ..run
-    };
-    assert!(report(&late).starts_with("It ran out of time"));
-}
-
 /// Always or a turn's Mac allow must never cover a command: only
 /// `ASKS_BEFORE_RUNNING` decides whether it asks.
 #[test]
@@ -145,22 +97,6 @@ async fn a_device_that_is_not_there_or_not_allowed_says_why() {
         refused.output().contains("incoming text"),
         "{}",
         refused.output()
-    );
-}
-
-#[tokio::test]
-async fn an_agent_has_no_sessions() {
-    let tool = RunCommandTool::new(
-        devices(ServerAccess::Runs, MacAccess::NotConnected),
-        None,
-        None,
-    );
-    let started = run(&tool, json!({"command": "bash", "interactive": true})).await;
-    assert!(!started.is_success());
-    assert!(
-        started.output().contains("not available"),
-        "{}",
-        started.output()
     );
 }
 

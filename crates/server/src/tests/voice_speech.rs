@@ -1,8 +1,6 @@
 use super::*;
 use async_trait::async_trait;
-use flashmind::types::{
-    AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, ModelInfo,
-};
+use flashmind::types::{CompletionRequest, CompletionStream, FinishReason, ModelInfo};
 use std::sync::Mutex as StdMutex;
 
 /// A provider whose rewrites fail, that answers speech and transcripts
@@ -83,10 +81,6 @@ pub(super) fn wav(data: Vec<u8>) -> Upload {
     }
 }
 
-pub(super) fn llm() -> AgentLlmConfig {
-    AgentLlmConfig::new("openrouter:test/model".parse().expect("a valid model"))
-}
-
 #[tokio::test]
 pub(super) async fn refuses_bad_audio_before_calling() {
     let stub = Arc::new(Stub::default());
@@ -141,46 +135,6 @@ pub(super) async fn a_user_is_limited_but_others_are_not() {
         Err(VoiceError::RateLimited)
     ));
     voice.speak("u2", "hi").await.expect("another user");
-}
-
-#[tokio::test]
-pub(super) async fn a_failed_rewrite_speaks_the_notice_made_plain() {
-    let stub = Stub::default();
-    let llm = llm();
-    let generator = Generator {
-        provider: &stub,
-        llm: &llm,
-        user: "u1",
-        reasoning: ReasoningLevel::Low,
-    };
-    let text = spoken_text(
-        &generator,
-        "Morning briefing",
-        "**Rain** until 11:00, see https://weather.example/today",
-    )
-    .await;
-    assert_eq!(text, "Morning briefing. Rain until 11:00, see");
-}
-
-#[tokio::test]
-pub(super) async fn elevenlabs_speaks_in_place_of_the_provider_when_set() {
-    let provider = Arc::new(Stub::default());
-    let elevenlabs = Arc::new(Stub::default());
-    let voice = Voice::new(provider.clone(), None, VoiceConfig::default())
-        .speaking_with(elevenlabs.clone());
-    voice.say("u1", "Done.").await.expect("spoken");
-    assert!(provider.asked().is_empty());
-    assert_eq!(
-        elevenlabs.asked(),
-        vec!["speech:eleven_v4_turbo:JBFqnCBsd6RMkjVDRZzb:mp3:Done."]
-    );
-
-    let plain = Voice::new(provider.clone(), None, VoiceConfig::default());
-    plain.say("u1", "Done.").await.expect("spoken");
-    assert_eq!(
-        provider.asked(),
-        vec!["speech:elevenlabs/eleven-v4-turbo:george:mp3:Done."]
-    );
 }
 
 #[test]

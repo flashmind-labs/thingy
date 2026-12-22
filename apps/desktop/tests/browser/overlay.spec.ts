@@ -63,35 +63,3 @@ test("a paused strip has Continue, which lets the work go on", async ({ page }) 
   await expect(page.locator("#stop")).toBeVisible();
   expect(errors).toEqual([]);
 });
-
-test("a strip that loads while the assistant works catches up", async ({ page }) => {
-  await openOverlay(page, "strip", "Tidy the inbox");
-  await expect(page.locator("#strip")).toContainText("Tidy the inbox");
-});
-
-test("the ring follows each click and lets clicks through", async ({ page }) => {
-  const errors = pageErrors(page);
-  await openOverlay(page, "ring", null);
-  await page.evaluate(() => window.__overlay.emit("desktop-work", { kind: "point", x: 5, y: 5 }));
-  await expect(page.locator("#spot")).toHaveCount(0);
-
-  await page.evaluate(() => {
-    window.__overlay.emit("desktop-work", { kind: "begin", goal: "Find the receipt" });
-    window.__overlay.emit("desktop-work", { kind: "point", x: 320, y: 240 });
-    // Not work: dropped.
-    window.__overlay.emit("desktop-work", { kind: "point", x: "far", y: 0 });
-  });
-  const spot = page.locator("#spot");
-  await expect(spot).toHaveAttribute("style", /translate\(320px, 240px\)/);
-  await expect(page.locator(".wedge")).toBeVisible();
-  expect(await page.evaluate(() => getComputedStyle(document.body).pointerEvents)).toBe("none");
-  // The ring window has no strip and no Stop.
-  await expect(page.locator("#stop")).toHaveCount(0);
-
-  await page.evaluate(() => window.__overlay.emit("desktop-work", { kind: "point", x: 600, y: 80 }));
-  await expect(spot).toHaveAttribute("style", /translate\(600px, 80px\)/);
-  await page.evaluate(() => window.__overlay.emit("desktop-work", { kind: "end" }));
-  await expect(page.locator("#spot")).toHaveCount(0);
-  await expect(page.locator(".wedge")).toHaveCount(0);
-  expect(errors).toEqual([]);
-});

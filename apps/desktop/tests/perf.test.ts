@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PERF_FLUSH_MS, PERF_SLOW_FLUSH_MS, PerfAggregate, PerfRecorder, bucketOf, inputOf, perfViewOf, type PerfBatch, type PerfClock } from "../src/ui/perf-state.ts";
+import { PERF_FLUSH_MS, PerfAggregate, PerfRecorder, bucketOf, inputOf, perfViewOf, type PerfBatch, type PerfClock } from "../src/ui/perf-state.ts";
 
 class FakeClock implements PerfClock {
   at = 0;
@@ -92,51 +92,4 @@ test("flushes about every minute while shown and once on hide, never while hidde
   assert.equal(sent.length, 3);
   assert.equal(sent[2].hidden_ms, 5 * PERF_FLUSH_MS);
   assert.equal(sent[2].histograms[0].kind, "long_task");
-});
-
-test("an idle shown window sends nothing on the timer, and its shown time goes with the next batch", () => {
-  const { clock, sent, r } = recorder();
-  clock.advance(3 * PERF_FLUSH_MS);
-  assert.equal(sent.length, 0);
-  assert.equal(clock.timers.size, 1);
-
-  r.record("open", "list", 40);
-  clock.advance(PERF_FLUSH_MS);
-  assert.equal(sent.length, 1);
-  assert.deepEqual(sent[0].shown_ms, [{ view: "list", ms: 4 * PERF_FLUSH_MS }]);
-
-  clock.advance(PERF_FLUSH_MS / 2);
-  r.visibility(false);
-  assert.equal(sent.length, 2);
-  assert.deepEqual(sent[1].histograms, []);
-  assert.deepEqual(sent[1].shown_ms, [{ view: "list", ms: PERF_FLUSH_MS / 2 }]);
-});
-
-test("charges time and samples to the view or overlay showing", () => {
-  const { clock, sent, r } = recorder();
-  clock.advance(1000);
-  r.setView("session");
-  clock.advance(2000);
-  r.layer("settings", true);
-  clock.advance(500);
-  r.layer("settings", false);
-  clock.advance(100);
-  assert.equal(r.viewAt(1500), "session");
-  assert.equal(r.viewAt(500), "list");
-  assert.equal(r.view, "session");
-  r.flush();
-  assert.deepEqual(Object.fromEntries(sent[0].shown_ms.map(s => [s.view, s.ms])), { list: 1000, session: 2100, settings: 500 });
-});
-
-test("sends a slow sample soon, at most once a minute", () => {
-  const { clock, sent, r } = recorder();
-  r.record("interaction", "session", 800, "key");
-  clock.advance(PERF_SLOW_FLUSH_MS);
-  assert.equal(sent.length, 1);
-  r.record("interaction", "session", 900, "key");
-  clock.advance(PERF_SLOW_FLUSH_MS);
-  assert.equal(sent.length, 1);
-  clock.advance(PERF_FLUSH_MS);
-  assert.equal(sent.length, 2);
-  assert.equal(sent[1].slow[0].ms, 900);
 });

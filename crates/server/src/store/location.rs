@@ -166,7 +166,3 @@ pub(super) fn compaction_settings(row: &PgRow, first: usize) -> Result<Compactio
         cap_tokens: u32::try_from(cap)?,
     })
 }
-
-#[cfg(test)]
-#[path = "../tests/store_location.rs"]
-mod tests;

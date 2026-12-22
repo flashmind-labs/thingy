@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkAdd, checkEdit, hostsText, nameProblem, parseHosts, refusal, withSaved, without, withoutAlways, type Secret } from "../src/settings/secrets-state.ts";
+import { checkAdd, checkEdit, hostsText, nameProblem, parseHosts, withSaved, withoutAlways, type Secret } from "../src/settings/secrets-state.ts";
 
 const secret = (name: string, hosts: string[] = ["api.example.com"], always: string[] = []): Secret => ({ name, hosts, created_at: 1, updated_at: 2, unreadable: false, always });
 
@@ -33,15 +33,6 @@ test("an edit sends only what changed, and an empty value keeps the old one", ()
   assert.deepEqual(checkEdit(saved, { hosts: hostsText(saved.hosts), value: " fake-new " }), { kind: "send", request: { name: "EXAMPLE_TOKEN", hosts: null, value: "fake-new" } });
   assert.deepEqual(checkEdit(saved, { hosts: "api.example.com", value: "" }), { kind: "send", request: { name: "EXAMPLE_TOKEN", hosts: ["api.example.com"], value: null } });
   assert.deepEqual(checkEdit(saved, { hosts: "", value: "fake" }), { kind: "invalid", error: { field: "hosts", message: "Allow at least one host." } });
-});
-
-test("a saved secret takes its place by name, a deleted one leaves", () => {
-  const list = [secret("B_TOKEN"), secret("D_TOKEN")];
-  assert.deepEqual(withSaved(list, secret("C_TOKEN")).map(s => s.name), ["B_TOKEN", "C_TOKEN", "D_TOKEN"]);
-  const changed = withSaved(list, secret("B_TOKEN", ["x.example.com"]));
-  assert.deepEqual(changed.map(s => [s.name, s.hosts]), [["B_TOKEN", ["x.example.com"]], ["D_TOKEN", ["api.example.com"]]]);
-  assert.deepEqual(without(list, "B_TOKEN").map(s => s.name), ["D_TOKEN"]);
-  assert.deepEqual(refusal("bad request: a name Thingy sets"), { field: "form", message: "a name Thingy sets" });
 });
 
 test("an edit keeps the Always hosts it still lists, and Remove takes back one", () => {

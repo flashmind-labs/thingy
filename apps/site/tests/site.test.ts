@@ -4,11 +4,11 @@ import { test } from "node:test";
 import { allowed, base64url, caller, type Caller, type KeyFetcher } from "../src/access.ts";
 import { answer, registration, type Settings } from "../src/site.ts";
 import { open } from "../scripts/sqlite.ts";
-import { check, endpoint, running, work } from "../host/runner.ts";
+import { check, work } from "../host/runner.ts";
 
 const TEAM = "example.cloudflareaccess.com", AUD = "aud-example";
 const SITE = "https://thingy.example.com";
-const KEY = "ab".repeat(32), ADDRESS = `iroh:${"cd".repeat(32)}`;
+const ADDRESS = `iroh:${"cd".repeat(32)}`;
 const settings: Settings = { allowedDomains: "example.com", allowedEmails: "", registration: "open", runnerClient: "runner.access", limit: 2, appScheme: "thingy" };
 
 /// An Access token as Cloudflare signs it, and the key set that checks it.
@@ -204,15 +204,4 @@ test("the shared config leaves each assistant's key, database and owner to it", 
   assert.throws(() => check('secret_key = "elsewhere"\n'));
   assert.throws(() => check('database_url = "postgres://x"\n'));
   assert.throws(() => check("model = 1\n[instance]\n"));
-});
-
-test("the server's address is read from its link code", () => {
-  assert.equal(endpoint(`  Link: thingy://x\n  Server: ${KEY}\n\n`), KEY);
-  assert.equal(endpoint("Server: nope"), null);
-});
-
-test("a restart reads how many runs are going on from psql", () => {
-  assert.equal(running("2\n"), 2);
-  assert.equal(running("0"), 0);
-  assert.equal(running("ERROR:  relation \"runs\" does not exist"), null);
 });
