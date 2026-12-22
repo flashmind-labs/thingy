@@ -7,7 +7,7 @@ import { invoke } from "../ui/tauri.ts";
 import { Badge } from "./model-badge.tsx";
 import { CAP_CHOICES, compactionNote, parseCap, parsePercent, PERCENT_CHOICES, withChoice, type CompactionSettings, type Parsed } from "./compaction-state.ts";
 import { litModel, modelFacts, moveView, pickerLocked, pickFor, type EmbeddingSettings } from "./embedding-state.ts";
-import { currentModel, defaultLabel, isChatGptModel, picksThinking, type JobThinking, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, testLine, SERVER_KEY_META, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
+import { currentModel, defaultLabel, isChatGptModel, picksThinking, providerLabel, type JobThinking, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, testLine, SERVER_KEY_META, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
 
 /// A job's thinking menu, loaded on its own, as react-aria needs a DOM.
 const JobThinkingMenu = lazy(() => import("./job-thinking-view.tsx").then(({ JobThinkingMenu }) => ({ default: JobThinkingMenu })));
@@ -109,6 +109,7 @@ export function ModelsView(p: ModelsViewProps) {
             {picksThinking(p.models, use) && <Suspense fallback={null}><JobThinkingMenu use={use} models={p.models} choices={rowChoices}
               locked={p.busy !== null || !p.models.can_change} think={thinking => p.think(use, thinking)} /></Suspense>}
           </div>
+          <div className="djob-via">{providerLabel(model)}</div>
           {p.models.can_change && <button type="button" className="dbtn quiet small" id={`model-${use}-test`} disabled={p.busy !== null || testing?.state === "running"} onClick={() => p.test(use)}>{testing?.state === "running" ? "Testing…" : "Test"}</button>}
           {p.busy?.use === use && <div className="dmuted djob-note" role="status">Saving {p.busy.text}…</div>}
           {p.error?.use === use && <div className="derr djob-note" role="alert">{p.error.text}</div>}
@@ -259,6 +260,7 @@ function MemorySearch(p: { settings: EmbeddingSettings; routed: RoutedModels | n
       onChange={e => { const id = e.currentTarget.value; if (id !== lit) p.pick(pickFor(s, id)); }}>
       {s.models.map(model => <option key={model.id} value={model.id}>{model.label}{model.id === s.default ? " (server default)" : ""}</option>)}
     </select>
+    <div className="djob-via">{providerLabel(s.current)}</div>
     {chosen && <div className="dmuted djob-facts djob-note">{modelFacts(chosen)}</div>}
     {view.kind === "moving" && <div className="dmuted djob-note" role="status" id="embeddingMove">{view.line}…</div>}
     {view.kind === "failed" && <>

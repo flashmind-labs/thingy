@@ -27,6 +27,7 @@ test("a model slot is a searchable dropdown that picks with the keyboard", async
   await expect(chat).toHaveAccessibleName("Chat: Server default (DeepSeek: V4.1 Flash)");
   await expect(chat).toHaveText("DeepSeek: V4.1 Flash");
   await expect(sheet.locator("#model-voice")).toHaveText("Xiaomi: MiMo V2.6 Flash");
+  await expect(sheet.getByRole("group", { name: "Chat", exact: true }).locator(".djob-via")).toHaveText("OpenRouter");
   if (shots) await sheet.screenshot({ path: `${shots}/models-page.png` });
 
   await chat.click();

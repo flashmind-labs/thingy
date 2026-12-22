@@ -169,6 +169,11 @@ export function isChatGptModel(id: string): boolean {
   return id.startsWith("openai:");
 }
 
+/// Who serves `id`: the connected ChatGPT plan for `openai:` ids, else OpenRouter.
+export function providerLabel(id: string): "ChatGPT" | "OpenRouter" {
+  return isChatGptModel(id) ? "ChatGPT" : "OpenRouter";
+}
+
 /// A model id typed in: an OpenRouter `vendor/model` or ChatGPT `openai:<slug>` id, or why it is not one.
 export type TypedModel = { ok: true; id: string } | { ok: false; error: string };
 
