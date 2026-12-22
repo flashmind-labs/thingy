@@ -456,6 +456,10 @@ ffi_structs! {
         /// The custom bot this session belongs to, when it is a bot chat.
         #[serde(default)]
         pub bot_id: Option<String>,
+        /// Closed by the caller: left out of the lists until restored.
+        /// `false` from a server before archiving.
+        #[serde(default)]
+        pub archived: bool,
     }
 
     /// A shared copy of a session. Sharing was removed; released apps still read it.
@@ -527,6 +531,9 @@ ffi_structs! {
         /// The custom bot this chat belongs to, when it is a bot chat.
         #[serde(default)]
         pub bot_id: Option<String>,
+        /// Closed by the caller: left out of the lists until restored.
+        #[serde(default)]
+        pub archived: bool,
     }
 
     /// One step of a chat: a message, a tool call, an approval card.

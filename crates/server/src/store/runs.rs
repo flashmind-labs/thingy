@@ -454,9 +454,24 @@ impl Store {
         .execute(&mut *tx)
         .await?
         .rows_affected();
+        // A new message brings an archived chat back to the lists. A run that
+        // only resumes the chat, as after an approval, adds none.
+        let restored = inserted == 1
+            && !matches!(opener, RunOpener::None)
+            && sqlx::query(
+                "UPDATE chat_members SET archived = FALSE
+                 WHERE chat_id = $1 AND user_id = $2 AND archived",
+            )
+            .bind(chat)
+            .bind(user)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+                > 0;
         // A new session shows up in the user's list right away, titled by
         // this first message.
-        let mut bumped = if inserted == 1 && (session == SessionChat::New || bot_bound) {
+        let mut bumped = if inserted == 1 && (session == SessionChat::New || bot_bound || restored)
+        {
             log_chat(&mut tx, chat, UpdateOp::Chat, Readers::User(user)).await?
         } else {
             Vec::new()

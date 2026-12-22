@@ -241,7 +241,13 @@ async fn steer(cx: &Cx, run_id: &str, message: SteerMessage) -> Reply<Steered> {
         return Ok(Steered::Ended {});
     };
 
-    Ok(cx.app.steer(cx.user.id(), run_id, &live, message).await)
+    let steered = cx.app.steer(cx.user.id(), run_id, &live, message).await;
+
+    if matches!(steered, Steered::Taken {}) {
+        cx.user.restore_run_chat(run_id).await?;
+    }
+
+    Ok(steered)
 }
 
 /// Takes back a message sent into a running run before the run takes it.

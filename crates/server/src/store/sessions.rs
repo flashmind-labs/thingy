@@ -174,8 +174,8 @@ fn is_summary(kind: &EntryKind) -> bool {
     matches!(kind, EntryKind::Developer { tag, .. } if tag.as_deref() == Some("summary"))
 }
 
-/// Session id, title, pinned, updated_at and bot_id columns, reading `chats c` and `chat_members m`.
-const SESSION_COLUMNS: &str = "c.id, {title}, m.pinned, c.updated_at, c.bot_id";
+/// Session id, title, pinned, updated_at, bot_id and archived columns, reading `chats c` and `chat_members m`.
+const SESSION_COLUMNS: &str = "c.id, {title}, m.pinned, c.updated_at, c.bot_id, m.archived";
 
 /// Listed once a turn is saved or its first run is going, so it shows everywhere at once.
 const SHOWN: &str = "(EXISTS (SELECT 1 FROM sessions s WHERE s.chat_id = c.id)
@@ -204,7 +204,7 @@ fn session_columns() -> String {
     SESSION_COLUMNS.replace("{title}", SESSION_TITLE)
 }
 
-/// A session from the columns id, title, pinned, updated_at and bot_id.
+/// A session from the columns id, title, pinned, updated_at, bot_id and archived.
 fn session(r: &PgRow) -> Result<Session> {
     Ok(Session {
         id: r.try_get::<Uuid, _>(0)?.to_string(),
@@ -212,6 +212,7 @@ fn session(r: &PgRow) -> Result<Session> {
         pinned: r.try_get(2)?,
         updated_at: r.try_get::<DateTime<Utc>, _>(3)?.timestamp_millis(),
         bot_id: r.try_get(4)?,
+        archived: r.try_get(5)?,
     })
 }
 
@@ -240,11 +241,16 @@ impl Store {
     }
 
     async fn listed_sessions(&self, user: &UserKey, listing: Listing) -> Result<Vec<Session>> {
+        // Archived chats have their own limit, so they never push others out.
         let rows = sqlx::query(&format!(
-            "SELECT {} FROM chats c
-             JOIN chat_members m ON m.chat_id = c.id
-             WHERE m.user_id = $1 AND c.kind = 'session' AND {SHOWN} AND {}
-             ORDER BY m.pinned DESC, c.seq DESC LIMIT 200",
+            "SELECT * FROM (
+                 SELECT {}, c.seq, row_number() OVER (
+                     PARTITION BY m.archived ORDER BY m.pinned DESC, c.seq DESC) AS place
+                 FROM chats c JOIN chat_members m ON m.chat_id = c.id
+                 WHERE m.user_id = $1 AND c.kind = 'session' AND {SHOWN} AND {}
+             ) listed
+             WHERE place <= 200
+             ORDER BY pinned DESC, seq DESC",
             session_columns(),
             listing.condition()
         ))
@@ -311,8 +317,8 @@ impl Store {
             .map(|r| {
                 Ok(FoundSession {
                     session: session(r)?,
-                    text: r.try_get(5)?,
-                    from_user: r.try_get(6)?,
+                    text: r.try_get(6)?,
+                    from_user: r.try_get(7)?,
                 })
             })
             .collect()
@@ -776,6 +782,52 @@ impl Store {
         tx.commit().await?;
         self.announce(&bumped);
         Ok(true)
+    }
+
+    pub(crate) async fn archive_session(
+        &self,
+        user: &UserKey,
+        chat: Uuid,
+        archived: bool,
+    ) -> Result<bool> {
+        if !self.owns_session(user, chat).await? {
+            return Ok(false);
+        }
+
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("UPDATE chat_members SET archived = $3 WHERE chat_id = $1 AND user_id = $2")
+            .bind(chat)
+            .bind(user.as_ref())
+            .bind(archived)
+            .execute(&mut *tx)
+            .await?;
+        let bumped = log_chat(&mut tx, chat, UpdateOp::Chat, Readers::User(user.as_ref())).await?;
+        tx.commit().await?;
+        self.announce(&bumped);
+        Ok(true)
+    }
+
+    /// Restores the chat of run `run_id`, for a message sent into it.
+    pub(crate) async fn restore_run_chat(&self, user: &UserKey, run_id: &str) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let chat: Option<Uuid> = sqlx::query_scalar(
+            "UPDATE chat_members m SET archived = FALSE FROM runs r
+             WHERE r.id = $1 AND r.user_id = $2 AND m.chat_id = r.chat_id
+               AND m.user_id = $2 AND m.archived
+             RETURNING m.chat_id",
+        )
+        .bind(run_id)
+        .bind(user.as_ref())
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let Some(chat) = chat else {
+            return Ok(());
+        };
+        let bumped = log_chat(&mut tx, chat, UpdateOp::Chat, Readers::User(user.as_ref())).await?;
+        tx.commit().await?;
+        self.announce(&bumped);
+        Ok(())
     }
 
     /// What the model sees for a session.

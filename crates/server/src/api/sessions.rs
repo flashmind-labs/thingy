@@ -281,3 +281,10 @@ fn deleted_turn(deleted: DeletedTurn) -> Reply<()> {
 pub(super) async fn pin_session(cx: Cx, PinSession { id, pinned }: PinSession) -> Reply<()> {
     found(cx.user.pin_session(chat_id(&id)?, pinned).await?)
 }
+
+pub(super) async fn archive_session(
+    cx: Cx,
+    ArchiveSession { id, archived }: ArchiveSession,
+) -> Reply<()> {
+    found(cx.user.archive_session(id, archived).await?)
+}

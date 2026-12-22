@@ -618,6 +618,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "dashboard folders",
         include_str!("../../migrations/0140_dashboard_folders.sql"),
     ),
+    (
+        141,
+        "chat_archive",
+        include_str!("../../migrations/0141_chat_archive.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

@@ -138,6 +138,23 @@ impl User {
         Ok(pinned)
     }
 
+    /// Archives a chat or restores it; `false` when the user has no such chat.
+    pub async fn archive_session(&self, session_id: Uuid, archived: bool) -> Result<bool> {
+        let found = self
+            .store
+            .archive_session(&self.key, session_id, archived)
+            .await?;
+        self.changed("");
+        Ok(found)
+    }
+
+    /// Restores the chat of run `run_id` if it was archived.
+    pub async fn restore_run_chat(&self, run_id: &str) -> Result<()> {
+        self.store.restore_run_chat(&self.key, run_id).await?;
+        self.changed("");
+        Ok(())
+    }
+
     /// Keeps a file Thingy sends in `session_id` and returns its id.
     pub(crate) async fn save_file(
         &self,

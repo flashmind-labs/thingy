@@ -424,3 +424,88 @@ async fn session_sync_pages_and_only_returns_missing_turns() {
             .all(|t| t.revision != request.known[49])
     );
 }
+
+#[tokio::test]
+async fn an_archived_chat_stays_listed_and_a_new_prompt_restores_it() {
+    use crate::{
+        protocol::Update,
+        store::{CreateRun, TestDb, test_chat, test_turn},
+    };
+
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let alice = UserKey::for_test("alice");
+    let bob = UserKey::for_test("bob");
+    let chat = test_chat("s1");
+    test_turn(&store, &alice, chat, "Find the Kimpton", 1000)
+        .await
+        .unwrap();
+
+    assert!(!store.archive_session(&bob, chat, true).await.unwrap());
+
+    let before = store.updates_page(&alice, 0).await.unwrap().last;
+    assert!(store.archive_session(&alice, chat, true).await.unwrap());
+
+    // Released apps list with these, and must keep every chat.
+    for listed in [
+        store.sessions(&alice).await.unwrap(),
+        store.chats(&alice).await.unwrap(),
+    ] {
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].archived);
+    }
+
+    let found = store
+        .search_sessions(&alice, "kimpton", 10, Listing::Chats)
+        .await
+        .unwrap();
+    assert!(found[0].session.archived);
+    assert!(found[0].text.contains("Kimpton"));
+
+    // Other devices hear of it.
+    let archived = |updates: Vec<Update>| {
+        updates.into_iter().find_map(|update| match update {
+            Update::Chat { chat, .. } => Some(chat.archived),
+            _ => None,
+        })
+    };
+    let page = store.updates_page(&alice, before).await.unwrap();
+    assert_eq!(archived(page.updates), Some(true));
+
+    let run = store
+        .create_prompt_run(&alice, chat, "again", "And the price?")
+        .await
+        .unwrap();
+    assert!(matches!(run, CreateRun::Created(_)));
+    assert!(!store.sessions(&alice).await.unwrap()[0].archived);
+
+    let restored = store.updates_page(&alice, page.last).await.unwrap();
+    assert_eq!(archived(restored.updates), Some(false));
+}
+
+#[tokio::test]
+async fn a_message_sent_into_a_run_restores_its_chat() {
+    use crate::store::{CreateRun, TestDb, test_chat};
+
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let alice = UserKey::for_test("alice");
+    let chat = test_chat("s1");
+    let CreateRun::Created(run) = store
+        .create_prompt_run(&alice, chat, "req", "hi")
+        .await
+        .unwrap()
+    else {
+        panic!("the run was not created");
+    };
+
+    store.archive_session(&alice, chat, true).await.unwrap();
+    store
+        .restore_run_chat(&UserKey::for_test("bob"), &run.id)
+        .await
+        .unwrap();
+    assert!(store.sessions(&alice).await.unwrap()[0].archived);
+
+    store.restore_run_chat(&alice, &run.id).await.unwrap();
+    assert!(!store.sessions(&alice).await.unwrap()[0].archived);
+}

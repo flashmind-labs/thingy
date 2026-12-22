@@ -1815,4 +1815,9 @@ requests! {
     /// The SVG logo OpenRouter shows for the models of `vendor`, the prefix of
     /// their ids; `None` when it has none or cannot be reached.
     522 GetMakerIcon { vendor: String } => Call<Option<String>>
+    /// Archives a chat, or restores it. An archived chat keeps its messages
+    /// and is still listed and found, with `Session::archived` set for the app
+    /// to leave it out of its chat lists. A new prompt or routine run in it
+    /// restores it.
+    523 ArchiveSession { id: Uuid, archived: bool } => Call<()>
 }
