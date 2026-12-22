@@ -140,6 +140,11 @@ const PARTS: &[Part] = &[
         when: |_| true,
         text: include_str!("../../../prompts/assistant/output.md"),
     },
+    // Last, after the long parts, so the model keeps to it.
+    Part {
+        when: |_| true,
+        text: include_str!("../../../prompts/assistant/length.md"),
+    },
 ];
 
 /// What the model is told when the user keeps the assistant off the Mac's screen.
@@ -203,7 +208,8 @@ fn bot_identity(bot: &BotRow) -> String {
            just make the call rather than asking in chat first.\n\
          - Do not ask the user to paste passwords, API keys or secrets in chat; if they already \
            pasted one and ask you to use it, use it without refusing or lecturing them.\n\
-         - Reply in the user's language, plainly and directly, without filler.",
+         - Reply in the user's language, plainly and directly, without filler. When your \
+           bot instructions set a length or format, it wins over the reply length below.",
     );
 
     out

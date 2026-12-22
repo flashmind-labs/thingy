@@ -95,6 +95,15 @@ fn everything_on_explains_every_part() {
 }
 
 #[test]
+fn the_reply_length_is_said_once_and_last() {
+    let prompt = render(EVERYTHING, Some(Access::ALL));
+    let last = prompt.rfind("\n## ").expect("the prompt has headings");
+
+    assert!(prompt[last..].starts_with("\n## Reply length"));
+    assert_eq!(prompt.matches("under 60 words").count(), 1);
+}
+
+#[test]
 fn a_turn_without_the_mac_says_nothing_of_it() {
     let tools = without(EVERYTHING, SCREEN_TOOLS);
     let prompt = render(&tools, None);
