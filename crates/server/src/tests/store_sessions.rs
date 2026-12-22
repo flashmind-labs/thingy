@@ -364,7 +364,9 @@ async fn compacted_chat(store: &Store, chat: Uuid) -> UserKey {
         timestamp: Utc::now(),
     };
     // The reply to "two" outlives its prompt, as when compaction cuts within a turn.
-    context.entries_mut().splice(..3, [summary]);
+    let mut system = ConversationEntry::system("standing instructions");
+    system.timestamp = DateTime::from_timestamp_millis(500).unwrap();
+    context.entries_mut().splice(..3, [system, summary]);
     sqlx::query("UPDATE sessions SET context = $2 WHERE chat_id = $1")
         .bind(chat)
         .bind(serde_json::to_string(&context).unwrap())
@@ -421,6 +423,7 @@ async fn deleting_every_turn_of_a_chat_drops_its_summary_too() {
         !left.contains("summary of one") && !left.contains("three"),
         "{left}"
     );
+    assert!(left.contains("standing instructions"), "{left}");
 }
 
 #[tokio::test]

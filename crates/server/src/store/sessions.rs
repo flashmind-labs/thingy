@@ -706,14 +706,17 @@ impl Store {
         .bind(opener)
         .fetch_one(&mut *tx)
         .await?;
-        let emptied = which == TurnsToDelete::Onward && !kept;
+        let mut changed = remove_turn(&mut context, timestamp, which);
 
-        if emptied {
-            // Nothing is left for a summary to describe.
-            context = Conversation::new();
+        if which == TurnsToDelete::Onward && !kept {
+            // No turn is left for a summary to describe.
+            let entries = context.entries_mut();
+            let before = entries.len();
+            entries.retain(|entry| !is_summary(&entry.kind));
+            changed |= entries.len() < before;
         }
 
-        if emptied || remove_turn(&mut context, timestamp, which) {
+        if changed {
             sqlx::query("UPDATE sessions SET context = $2 WHERE chat_id = $1")
                 .bind(chat)
                 .bind(serde_json::to_string(&context)?)
