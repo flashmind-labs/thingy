@@ -127,6 +127,50 @@ export function Confirm({
   );
 }
 
+/// A saved dashboard: a tap opens it, holding it offers to delete it.
+function DashboardCard({
+  dashboard,
+  onOpen,
+  onDelete,
+}: {
+  dashboard: Dashboard;
+  onOpen: () => void;
+  onDelete: () => void;
+}) {
+  const [held, hold] = useState(false);
+  return (
+    <article className="dashboard-card">
+      <button
+        type="button"
+        onClick={() => (held ? hold(false) : onOpen())}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          hold(true);
+        }}
+      >
+        <strong>{dashboard.title}</strong>
+        {dashboard.description && <span>{dashboard.description}</span>}
+      </button>
+      {held && (
+        <div className="actions">
+          <button type="button" onClick={() => hold(false)}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              hold(false);
+              onDelete();
+            }}
+          >
+            Delete dashboard
+          </button>
+        </div>
+      )}
+    </article>
+  );
+}
+
 function Profile({ run, busy, open }: Props) {
   const [tab, select] = useState<ProfileTab>("you"),
     [search, find] = useState(""),
@@ -467,17 +511,12 @@ function SettingsPage(p: Props & { select: (page: Page) => void }) {
           render={(rows, refresh) =>
             rows.length ? (
               rows.map((d) => (
-                <article key={d.id}>
-                  <h3>{d.title}</h3>
-                  <p>{d.description}</p>
-                  <button className="dbtn" onClick={() => show(d)}>
-                    View dashboard
-                  </button>
-                  <Confirm
-                    label="Delete dashboard"
-                    onConfirm={() => remove("delete_dashboard", d.id, refresh)}
-                  />
-                </article>
+                <DashboardCard
+                  key={d.id}
+                  dashboard={d}
+                  onOpen={() => show(d)}
+                  onDelete={() => remove("delete_dashboard", d.id, refresh)}
+                />
               ))
             ) : (
               <p>Ask Thingy in chat to create a dashboard.</p>

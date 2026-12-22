@@ -1940,3 +1940,23 @@ main.cwin > .settings-nav {
     gap: 0;
   }
 }
+
+/* The whole dashboard card is the button that opens it. */
+.mobile-settings .dashboard-card > button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  user-select: none;
+}
+.mobile-settings .dashboard-card > button > span {
+  color: var(--muted);
+}

@@ -320,7 +320,10 @@ for (const browser of [chromium, webkit])
       await page.locator(".pf-page").waitFor();
       await page.getByRole("button", { name: "Back" }).click();
       await page.getByText("Dashboards", { exact: true }).click();
-      await page.getByText("View dashboard").click();
+      await page.getByRole("button", { name: /Metrics/ }).click({ button: "right" });
+      await page.getByRole("button", { name: "Delete dashboard" }).waitFor();
+      await page.getByRole("button", { name: "Cancel" }).click();
+      await page.getByRole("button", { name: /Metrics/ }).click();
       await page.locator(".oui-block").getByText("Sample dashboard").waitFor();
       assert.deepEqual(errors, []);
     },
