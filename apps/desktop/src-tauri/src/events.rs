@@ -76,6 +76,7 @@ fn message(event: CoreEvent) -> Option<Message> {
             "sessions-changed",
             Value::String(id.map(|id| id.to_string()).unwrap_or_default()),
         ),
+        CoreEvent::ChatDetails(id) => (To::Every, "chat-details", Value::String(id.to_string())),
         CoreEvent::Alerts(alerts) => (To::Every, "alerts", json(alerts)),
         CoreEvent::PaletteChanged => (To::Every, "palette-changed", Value::Null),
         CoreEvent::ChatsSynced => return None,

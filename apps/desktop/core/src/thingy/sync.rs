@@ -15,9 +15,14 @@ use serde::{Deserialize, Serialize};
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, HashMap, HashSet},
-    fs, mem,
+    fs,
+    io::ErrorKind,
+    mem,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use thingy_proto::{
@@ -37,6 +42,16 @@ const LAST_RETRY: Duration = Duration::from_secs(2);
 pub struct Chats {
     dir: PathBuf,
     synced: Mutex<Synced>,
+    /// Counts `clear`, so a page asked for before one is not applied after.
+    cleared: AtomicU64,
+}
+
+/// What the server says about a chat's tool calls beside its messages, by
+/// call id. Kept in memory only.
+#[derive(Debug, Default, Clone)]
+pub struct ToolDetails {
+    pub labels: HashMap<String, String>,
+    pub arguments: HashMap<String, String>,
 }
 
 #[derive(Default)]
@@ -48,6 +63,7 @@ struct Synced {
     messages: HashMap<Uuid, BTreeMap<i64, ChatMessage>>,
     /// Alerts the user has not replied to: sessions the lists leave out.
     alerts: HashSet<Uuid>,
+    details: HashMap<Uuid, ToolDetails>,
 }
 
 /// `index.json`: the cursor and the chats, without their messages.
@@ -59,6 +75,14 @@ struct Index {
     /// does not show them as chats.
     #[serde(default)]
     alerts: Vec<Uuid>,
+    /// False while the first sync, or one after a reset, has pages left.
+    /// Copies from before this field count as whole.
+    #[serde(default = "whole")]
+    ready: bool,
+}
+
+fn whole() -> bool {
+    true
 }
 
 /// The chats a page changed, for the bar to reload.
@@ -71,12 +95,18 @@ impl Chats {
     /// Reads the copy kept in `dir`. A missing or unreadable one starts
     /// empty and fills from the server.
     pub fn load(dir: PathBuf) -> Self {
+        if dir.exists()
+            && let Err(e) = private_dir(&dir)
+        {
+            log::warn!("closing the chats to other users: {e}");
+        }
+
         let mut synced = Synced::default();
         let index = fs::read(dir.join("index.json"))
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Index>(&bytes).ok());
         if let Some(index) = index {
-            synced.ready = true;
+            synced.ready = index.ready;
             synced.last = index.last;
             synced.alerts = index.alerts.into_iter().collect();
 
@@ -94,6 +124,7 @@ impl Chats {
         Self {
             dir,
             synced: Mutex::new(synced),
+            cleared: AtomicU64::new(0),
         }
     }
 
@@ -105,9 +136,24 @@ impl Chats {
         self.synced().last
     }
 
+    /// How often the copy was dropped, for `apply_since`.
+    pub fn cleared(&self) -> u64 {
+        self.cleared.load(Ordering::SeqCst)
+    }
+
     /// Applies `page` and saves what it changed.
     pub fn apply(&self, page: UpdatePage) -> Changed {
-        let mut synced = self.synced();
+        self.apply_to(self.synced(), page)
+    }
+
+    /// `apply` for a page asked for when `cleared` read `since`; `None`,
+    /// and nothing kept, when the copy was dropped meanwhile.
+    pub fn apply_since(&self, since: u64, page: UpdatePage) -> Option<Changed> {
+        let synced = self.synced();
+        (self.cleared() == since).then(|| self.apply_to(synced, page))
+    }
+
+    fn apply_to(&self, mut synced: MutexGuard<'_, Synced>, page: UpdatePage) -> Changed {
         let mut changed = Changed::default();
         let mut touched = HashSet::new();
         let mut gone = HashSet::new();
@@ -119,6 +165,8 @@ impl Chats {
             }
 
             synced.messages.clear();
+            synced.details.clear();
+            synced.ready = false;
         }
 
         for update in page.updates {
@@ -155,6 +203,7 @@ impl Chats {
                     }
 
                     synced.messages.remove(&chat_id);
+                    synced.details.remove(&chat_id);
                     touched.remove(&chat_id);
                     gone.insert(chat_id);
                 }
@@ -188,6 +237,7 @@ impl Chats {
         gone: &HashSet<Uuid>,
     ) -> anyhow::Result<()> {
         fs::create_dir_all(self.dir.join("chats"))?;
+        private_dir(&self.dir)?;
 
         for id in gone {
             let _ = fs::remove_file(chat_file(&self.dir, *id));
@@ -206,15 +256,44 @@ impl Chats {
             last: synced.last,
             chats: synced.chats.values().cloned().collect(),
             alerts: synced.alerts.iter().copied().collect(),
+            ready: synced.ready,
         };
         write(&self.dir.join("index.json"), &serde_json::to_vec(&index)?)?;
         Ok(())
     }
 
-    /// Drops the copy, when this computer starts over with a new key.
+    /// Drops the copy, when this computer leaves the account or moves to
+    /// another server.
     pub fn clear(&self) {
-        *self.synced() = Synced::default();
-        let _ = fs::remove_dir_all(&self.dir);
+        let mut synced = self.synced();
+        *synced = Synced::default();
+        self.cleared.fetch_add(1, Ordering::SeqCst);
+
+        if let Err(e) = fs::remove_dir_all(&self.dir)
+            && e.kind() != ErrorKind::NotFound
+        {
+            log::warn!("dropping the chats: {e}");
+        }
+    }
+
+    /// The tool details last fetched for chat `id`.
+    pub fn tool_details(&self, id: Uuid) -> ToolDetails {
+        self.synced().details.get(&id).cloned().unwrap_or_default()
+    }
+
+    /// Adds `fetched` to what is kept for chat `id`, and says whether that
+    /// held anything new. A fetch that failed is empty and takes nothing away.
+    pub fn keep_tool_details(&self, id: Uuid, fetched: ToolDetails) -> bool {
+        let mut synced = self.synced();
+
+        if !synced.chats.contains_key(&id) {
+            return false;
+        }
+
+        let kept = synced.details.entry(id).or_default();
+        let labels = merge(&mut kept.labels, fetched.labels);
+        let arguments = merge(&mut kept.arguments, fetched.arguments);
+        labels || arguments
     }
 
     /// Takes a chat out of the copy, after deleting or leaving it here,
@@ -223,6 +302,7 @@ impl Chats {
         let mut synced = self.synced();
         synced.chats.remove(&id);
         synced.messages.remove(&id);
+        synced.details.remove(&id);
     }
 
     /// Leaves `alerts`, the sessions the assistant started on its own that
@@ -367,6 +447,31 @@ impl Changed {
             self.sessions.insert(chat.id);
         }
     }
+}
+
+/// Adds `new` to `kept`; true when an entry was not there as it is now.
+fn merge(kept: &mut HashMap<String, String>, new: HashMap<String, String>) -> bool {
+    let mut changed = false;
+
+    for (key, value) in new {
+        if kept.get(&key) != Some(&value) {
+            kept.insert(key, value);
+            changed = true;
+        }
+    }
+
+    changed
+}
+
+/// Leaves `dir` to this user alone, as it holds the chats.
+fn private_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+
+    Ok(())
 }
 
 fn chat_file(dir: &Path, id: Uuid) -> PathBuf {
@@ -584,10 +689,13 @@ async fn catch_up(thingy: &Thingy) -> Result<()> {
     let mut alert_changed = false;
 
     loop {
+        let since = thingy.chats().cleared();
         let after = thingy.chats().last();
         let page = thingy.call(GetUpdates { after }).await?;
         let more = page.more;
-        let changed = thingy.chats().apply(page);
+        let Some(changed) = thingy.chats().apply_since(since, page) else {
+            return Ok(());
+        };
 
         for id in changed.sessions {
             sessions_changed = true;

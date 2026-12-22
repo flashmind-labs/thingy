@@ -1,8 +1,11 @@
 use super::*;
+use crate::thingy::ToolDetails;
 use crate::{identity::load_or_create, link::LOCAL_SERVER};
-use std::future::pending;
+use std::{collections::HashMap, future::pending, time::Duration};
 use tempfile::TempDir;
+use thingy_proto::{ChatInfo, ChatKind, ChatMessage, MessageBody, Update, UpdatePage};
 use tokio::time::Instant;
+use uuid::Uuid;
 
 /// The app with no server, so nothing reaches a network.
 async fn without_server(dir: &TempDir) -> Arc<Thingy> {
@@ -184,4 +187,103 @@ async fn an_old_state_file_with_server_mode_still_loads_its_saved_assistant() {
     let choice = thingy.address().expect("the saved address");
     assert_eq!(choice.source, AddressSource::Saved);
     assert_eq!(choice.address, format!("iroh:{saved}"));
+}
+
+/// Puts one chat in the app's copy, and returns its id.
+fn keep_a_chat(chats: &Chats) -> Uuid {
+    let id = Uuid::new_v4();
+    let message = |message_id, body| Update::Message {
+        update_id: message_id,
+        chat_id: id,
+        message: ChatMessage {
+            id: message_id,
+            turn_id: None,
+            timestamp: message_id,
+            body,
+        },
+    };
+    chats.apply(UpdatePage {
+        updates: vec![
+            Update::Chat {
+                update_id: 1,
+                chat: ChatInfo {
+                    id,
+                    kind: ChatKind::Session {},
+                    title: "Lunch".into(),
+                    pinned: false,
+                    members: Vec::new(),
+                    apps_shared: true,
+                    bot_id: None,
+                },
+            },
+            message(
+                2,
+                MessageBody::Tool {
+                    call_id: "c2".into(),
+                    name: "search_mail".into(),
+                    output: "{}".into(),
+                    success: true,
+                },
+            ),
+        ],
+        last: 2,
+        more: false,
+        reset: false,
+    });
+    id
+}
+
+#[tokio::test]
+async fn signing_out_keeps_the_chats_and_a_removed_key_drops_them() {
+    let dir = TempDir::new().expect("a temp dir");
+    let thingy = app(&dir, true).await;
+    thingy.set_link_state(LinkState::Linked);
+    keep_a_chat(thingy.chats());
+
+    thingy.sign_out().await;
+    assert!(dir.path().join("sync/index.json").exists());
+
+    // Another server's refusal is no removal.
+    thingy.failed(Refusal::NotInvited.into());
+    assert!(dir.path().join("sync/index.json").exists());
+
+    let error = thingy.failed(Refusal::Revoked.into());
+    assert!(matches!(error, DesktopError::Revoked), "{error:?}");
+    assert!(!dir.path().join("sync").exists());
+    assert!(thingy.chats().sessions().is_none());
+}
+
+#[tokio::test]
+async fn a_key_removed_before_this_launch_leaves_no_chats() {
+    let dir = TempDir::new().expect("a temp dir");
+    keep_a_chat(&Chats::load(dir.path().join("sync")));
+    fs::write(dir.path().join("state.json"), r#"{"link":"revoked"}"#).expect("the state");
+    app(&dir, true).await;
+    assert!(!dir.path().join("sync").exists());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_kept_chat_shows_at_once_with_the_labels_fetched_before() {
+    let dir = TempDir::new().expect("a temp dir");
+    let thingy = app(&dir, true).await;
+    thingy.set_link_state(LinkState::Linked);
+    let id = keep_a_chat(thingy.chats());
+    thingy.chats().keep_tool_details(
+        id,
+        ToolDetails {
+            labels: HashMap::from([("c2".into(), "Searched mail".into())]),
+            arguments: HashMap::new(),
+        },
+    );
+    let started = Instant::now();
+
+    let turns = thingy.history(id.to_string()).await.expect("the copy");
+
+    assert_eq!(
+        started.elapsed(),
+        Duration::ZERO,
+        "it waited for the server"
+    );
+    let shown = serde_json::to_string(&turns).expect("turns serialize");
+    assert!(shown.contains("Searched mail"), "{shown}");
 }

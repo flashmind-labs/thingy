@@ -53,6 +53,18 @@ fn the_alerts_go_out_as_the_bell_reads_them() {
 }
 
 #[test]
+fn the_windows_hear_that_a_chats_tool_details_arrived() {
+    assert_eq!(
+        heard(CoreEvent::ChatDetails(Uuid::from_u128(1))),
+        (
+            To::Every,
+            "chat-details",
+            r#""00000000-0000-0000-0000-000000000001""#.into()
+        )
+    );
+}
+
+#[test]
 fn app_sign_ins_go_to_the_bar_as_they_did() {
     assert_eq!(
         heard(CoreEvent::AppConnected("fastmail".into())),

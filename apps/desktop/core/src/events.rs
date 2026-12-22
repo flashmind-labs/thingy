@@ -31,6 +31,8 @@ pub enum CoreEvent {
     /// A session changed in the local copy of the chats; None when the
     /// lists as a whole changed, as when an alert became a chat.
     SessionsChanged(Option<Uuid>),
+    /// A session's tool labels or arguments arrived after it was shown.
+    ChatDetails(Uuid),
     /// The assistant's alerts, read again; None when there are none to
     /// have.
     Alerts(Option<Vec<AlertView>>),

@@ -8,21 +8,20 @@ use crate::{
         tool_labels,
     },
     error::Result,
-    thingy::{Field, Thingy},
+    events::CoreEvent,
+    thingy::{Field, Thingy, ToolDetails},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, sync::Arc};
 use thingy_proto::{
     Chart, GetSession, GetSessionImages, GetToolArguments, GetToolLabels, HistoryEntry, ImageRef,
     SPAWN_AGENT, SentImages,
 };
-use tokio::{join, time::timeout};
+use tokio::join;
 use uuid::Uuid;
 
 /// The most of a tool call's output or arguments a step's details carry.
 pub const DETAIL_MAX: usize = 8 * 1024;
-/// How long a chat read from the copy waits for its tool labels.
-const LABELS_WAIT: Duration = Duration::from_millis(500);
 /// The server saves follow-up replies as this tool's result.
 pub const SUGGEST_REPLIES: &str = "suggest_replies";
 /// Its result names a file Thingy sent, which shows as a card, or lists the
@@ -353,21 +352,17 @@ impl Pictures {
 }
 
 impl Thingy {
-    pub async fn history(&self, id: String) -> Result<Vec<Turn>> {
+    /// Chat `id`'s turns. The copy shows at once, with the tool details kept
+    /// from before; newer ones are fetched behind it and announced.
+    pub async fn history(self: &Arc<Self>, id: String) -> Result<Vec<Turn>> {
         let session_id = Uuid::parse_str(&id).ok();
 
-        if let Some(turns) = session_id.and_then(|id| self.chats().session(id)) {
-            // The copy shows at once: the labels only name tool steps
-            // better, so a slow or absent server does not hold it back.
-            let (labels, arguments) = join!(
-                timeout(LABELS_WAIT, self.tool_labels(session_id)),
-                timeout(LABELS_WAIT, self.tool_arguments(session_id)),
-            );
-            let labels = labels.unwrap_or_else(|_| {
-                log::debug!("tool labels of {id} were slow; showing the chat without them");
-                HashMap::new()
-            });
-            let arguments = arguments.unwrap_or_default();
+        if let Some(id) = session_id
+            && let Some(turns) = self.chats().session(id)
+        {
+            let ToolDetails { labels, arguments } = self.chats().tool_details(id);
+            let thingy = Arc::clone(self);
+            tokio::spawn(async move { thingy.refresh_tool_details(id).await });
             return Ok(with_arguments(with_labels(turns, labels), arguments));
         }
 
@@ -383,6 +378,19 @@ impl Thingy {
             .map(|entry| turn(entry, &mut pictures))
             .collect();
         Ok(with_arguments(with_labels(turns, labels), arguments))
+    }
+
+    /// Fetches chat `id`'s tool details, and says so when they hold more
+    /// than the copy was shown with.
+    async fn refresh_tool_details(&self, id: Uuid) {
+        let (labels, arguments) = join!(self.tool_labels(Some(id)), self.tool_arguments(Some(id)));
+
+        if self
+            .chats()
+            .keep_tool_details(id, ToolDetails { labels, arguments })
+        {
+            self.events().send(CoreEvent::ChatDetails(id));
+        }
     }
 
     /// What each tool call of chat `session_id` was called with, by call

@@ -418,3 +418,118 @@ fn a_turn_a_restart_cut_off_says_why_under_it_instead_of_in_its_text() {
     assert_eq!(steps_of(assistant[0]), ["tool mac_run_command"]);
     assert_eq!(steps_of(assistant[1]), ["text <p>Half done.</p>"]);
 }
+
+/// A synced session with one message, as a page of the log.
+fn one_chat(id: Uuid, more: bool) -> UpdatePage {
+    UpdatePage {
+        more,
+        ..page(
+            2,
+            vec![
+                Update::Chat {
+                    update_id: 1,
+                    chat: info(id, ChatKind::Session {}, "Lunch"),
+                },
+                Update::Message {
+                    update_id: 2,
+                    chat_id: id,
+                    message: user(10, "hi"),
+                },
+            ],
+        )
+    }
+}
+
+#[test]
+fn a_first_sync_cut_short_is_not_shown_until_it_finishes() {
+    let dir = dir("first");
+    let id = Uuid::new_v4();
+    Chats::load(dir.clone()).apply(one_chat(id, true));
+
+    let reopened = Chats::load(dir.clone());
+    assert_eq!(reopened.last(), 2);
+    assert!(reopened.sessions().is_none());
+    assert!(reopened.session(id).is_none());
+
+    reopened.apply(page(2, Vec::new()));
+    assert_eq!(Chats::load(dir.clone()).sessions().unwrap().len(), 1);
+
+    // A reset starts over, so it is not whole either until its last page.
+    reopened.apply(UpdatePage {
+        reset: true,
+        ..one_chat(id, true)
+    });
+    assert!(Chats::load(dir.clone()).sessions().is_none());
+    reopened.clear();
+}
+
+#[test]
+fn a_copy_saved_before_the_ready_mark_counts_as_whole() {
+    let dir = dir("old-index");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("index.json"), r#"{"last":2,"chats":[]}"#).unwrap();
+    assert!(Chats::load(dir.clone()).sessions().is_some());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_page_asked_for_before_the_copy_was_dropped_is_not_kept() {
+    let dir = dir("late");
+    let chats = Chats::load(dir.clone());
+    let since = chats.cleared();
+    chats.clear();
+    assert!(
+        chats
+            .apply_since(since, one_chat(Uuid::new_v4(), false))
+            .is_none()
+    );
+    assert!(!dir.exists());
+    assert!(
+        chats
+            .apply_since(chats.cleared(), one_chat(Uuid::new_v4(), false))
+            .is_some()
+    );
+    chats.clear();
+}
+
+#[cfg(unix)]
+#[test]
+fn only_this_user_can_open_the_copy() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mode = |dir: &Path| fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+
+    let fresh = dir("mode");
+    let chats = Chats::load(fresh.clone());
+    chats.apply(one_chat(Uuid::new_v4(), false));
+    assert_eq!(mode(&fresh), 0o700);
+
+    // A copy an earlier version left open is closed as it loads.
+    fs::set_permissions(&fresh, fs::Permissions::from_mode(0o755)).unwrap();
+    Chats::load(fresh.clone());
+    assert_eq!(mode(&fresh), 0o700);
+    chats.clear();
+}
+
+#[test]
+fn tool_details_change_only_when_a_fetch_holds_something_new() {
+    let dir = dir("details");
+    let id = Uuid::new_v4();
+    let chats = Chats::load(dir);
+    let fetched = || ToolDetails {
+        labels: HashMap::from([("c1".into(), "Reading mail".into())]),
+        arguments: HashMap::new(),
+    };
+    assert!(!chats.keep_tool_details(id, fetched()), "no such chat");
+
+    chats.apply(one_chat(id, false));
+    assert!(chats.keep_tool_details(id, fetched()));
+    assert!(!chats.keep_tool_details(id, fetched()));
+    // A failed fetch is empty and takes nothing away.
+    assert!(!chats.keep_tool_details(id, ToolDetails::default()));
+    assert_eq!(chats.tool_details(id).labels["c1"], "Reading mail");
+
+    chats.forget(id);
+    assert!(chats.tool_details(id).labels.is_empty());
+    chats.clear();
+}

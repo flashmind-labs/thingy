@@ -45,14 +45,20 @@ listen<LinkState>("link-state", async e => {
 export const listIdle = () => S.view !== "chats" || (!S.chats.query && S.chats.mode === "list");
 // While the bar is hidden a change only marks these; each runs once when it shows.
 const reloadChats = ambient(() => { if (listIdle()) loadChats(""); }, 0, paneShown);
+/// Redraws chat `id` when it is the one on screen, or once its run ends.
+function refreshShown(id: string | null) {
+  if (S.view !== "chat" || !id || id !== S.session) return;
+  const current = here();
+  if (current?.run) current.refreshAfter = true;
+  else refreshSession(id).then(() => watchRun(id));
+}
+
 listen<string | null>("sessions-changed", e => {
-  if (S.view === "chat" && e.payload && e.payload === S.session) {
-    const current = here();
-    if (current?.run) current.refreshAfter = true;
-    else refreshSession(S.session).then(() => watchRun(e.payload));
-  }
+  refreshShown(e.payload);
   reloadChats();
 });
+// Tool labels and arguments that arrived after the chat was drawn.
+listen<string>("chat-details", e => refreshShown(e.payload));
 
 /// Shows `done` in button `b` for a moment, then `back` again.
 function flash(b: UndoButton, done: string, back: string) {

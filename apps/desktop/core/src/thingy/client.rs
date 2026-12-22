@@ -113,6 +113,12 @@ impl Thingy {
         } = setup;
         let (tx, rx) = mpsc::unbounded_channel();
         let saved = file.load();
+
+        // Removed while an older version ran, which kept the chats.
+        if saved.effective_link() == LinkState::Revoked {
+            chats.clear();
+        }
+
         crate::desktop::privacy::set(saved.privacy.clone());
         crate::desktop::background::set(saved.background);
         let choice = server
@@ -675,11 +681,17 @@ impl Thingy {
         self.stop_events();
     }
 
+    /// This computer left the account: nothing of its chats stays here.
+    fn revoked(&self) {
+        self.set_link_state(LinkState::Revoked);
+        self.stop_events();
+        self.chats.clear();
+    }
+
     /// Maps a failed request, marking the key revoked when the server said so.
     pub fn failed(&self, e: anyhow::Error) -> DesktopError {
         if refusal(&e) == Some(Refusal::Revoked) {
-            self.set_link_state(LinkState::Revoked);
-            self.stop_events();
+            self.revoked();
             return DesktopError::Revoked;
         }
 
@@ -809,8 +821,7 @@ impl Thingy {
     pub async fn unlink(&self) -> Result<()> {
         let id = self.id().to_string();
         self.call(RemoveDevice { id }).await?;
-        self.set_link_state(LinkState::Revoked);
-        self.stop_events();
+        self.revoked();
         Ok(())
     }
 
