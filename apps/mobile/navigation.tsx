@@ -6,7 +6,10 @@ import {
   type ReactNode,
 } from "react";
 import {
-  PanelLeft,
+  Menu,
+  UserRound,
+  LayoutDashboard,
+  SlidersHorizontal,
   ChevronRight,
   Plus,
   Search,
@@ -206,12 +209,17 @@ export function Drawer({
 export function Header({
   children,
   title,
+  bot,
+  find,
   show,
   start,
   busy,
 }: {
   children: ReactNode;
   title: string;
+  bot: Bot | null;
+  /** Opens or closes the search in this chat, `null` when it has no messages. */
+  find: (() => void) | null;
   show: () => void;
   start: () => void;
   busy: boolean;
@@ -219,9 +227,21 @@ export function Header({
   return (
     <header className="cc-brand">
       <button className="drawer-toggle" aria-label="Chats" onClick={show}>
-        <PanelLeft size={22} />
+        <Menu size={23} />
       </button>
+      {bot && (
+        <AvatarFace
+          mood="idle"
+          color={normalizeBotColor(bot.avatar_color)}
+          still
+        />
+      )}
       <b>{title}</b>
+      {find && (
+        <button aria-label="Find messages" onClick={find}>
+          <Search size={20} />
+        </button>
+      )}
       <button aria-label="New chat" disabled={busy} onClick={start}>
         <SquarePen size={21} />
       </button>
@@ -252,6 +272,29 @@ type SearchMatch = { session: Chat; snippet: string };
 type SearchResult = { term: string; matches: SearchMatch[] | null };
 
 const recentLimit = 10;
+const workspacePages = [
+  { page: "Profile", Icon: UserRound },
+  { page: "Dashboards", Icon: LayoutDashboard },
+  { page: "Preferences", Icon: SlidersHorizontal },
+] as const;
+
+const time = new Intl.DateTimeFormat(undefined, {
+  hour: "numeric",
+  minute: "2-digit",
+});
+const weekday = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+const day = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+});
+/// When a chat last changed: the time today, the weekday this week, or the date.
+function lastChange(at: number) {
+  const midnight = new Date().setHours(0, 0, 0, 0);
+  if (at >= midnight) return time.format(at);
+
+  return (at > midnight - 6 * 86_400_000 ? weekday : day).format(at);
+}
+
 export function Sidebar(p: Actions) {
   const [expanded, expand] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
@@ -446,24 +489,27 @@ export function Sidebar(p: Actions) {
       </div>
       <footer>
         <div className="workspace-links">
-          {(["Profile", "Dashboards", "Preferences"] as const).map((page) => (
+          {workspacePages.map(({ page, Icon }) => (
             <button
               key={page}
               disabled={p.busy}
               onClick={() => p.workspace(page)}
             >
+              <Icon size={20} />
               {page}
             </button>
           ))}
         </div>
-        <button disabled={p.busy} onClick={() => p.settings("bots")}>
-          <Settings2 size={18} />
-          Bots & settings
-        </button>
-        <button disabled={p.busy} onClick={p.link}>
-          <ScanLine size={18} />
-          Link a device
-        </button>
+        <div className="side-actions">
+          <button disabled={p.busy} onClick={() => p.settings("bots")}>
+            <Settings2 size={18} />
+            Bots & settings
+          </button>
+          <button disabled={p.busy} onClick={p.link}>
+            <ScanLine size={18} />
+            Link a device
+          </button>
+        </div>
       </footer>
     </div>
   );
@@ -660,6 +706,11 @@ function ChatRow({
           {bot && <small>{bot.name}</small>}
           {activity && <small className="run-state">{activity}</small>}
         </span>
+        {chat.updated_at > 0 && (
+          <time dateTime={new Date(chat.updated_at).toISOString()}>
+            {lastChange(chat.updated_at)}
+          </time>
+        )}
       </button>
     </div>
   );

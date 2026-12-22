@@ -32,6 +32,7 @@ cat > "$app/Info.plist" <<'JSON'
   "CFBundleName": "Thingy",
   "CFBundleIcons": { "CFBundlePrimaryIcon": { "CFBundleIconFiles": ["AppIcon"] } },
   "NSCameraUsageDescription": "Scan a QR code to connect to your assistant.",
+  "NSMicrophoneUsageDescription": "Record what you say to write a message.",
   "CFBundleVersion": "1",
   "CFBundleShortVersionString": "0.1.0",
   "CFBundlePackageType": "APPL",

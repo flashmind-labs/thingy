@@ -92,7 +92,7 @@ function CopyAction({ kind }: { kind: "code" | "reply" }) {
       onClick={(event) => void copy(event.currentTarget)}
     >
       {status === "Copied" ? <Check size={15} /> : <Copy size={15} />}
-      {kind === "reply" && status}
+      {kind === "reply" && status !== "Copy" && status}
     </button>
   );
 }
@@ -246,6 +246,7 @@ function App() {
   );
 
   const [opening, setOpening] = useState(false);
+  const [finding, setFinding] = useState(false);
   const revision = useRef(0);
   const bot = bots.find((b) => b.id === chat?.bot_id) ?? null;
   async function run(action: () => Promise<void>) {
@@ -318,11 +319,24 @@ function App() {
   useEffect(() => {
     if (follow.current) bottom.current?.scrollIntoView();
   }, [messages, progress]);
+  const hasMessages = messages.length > 0;
+  useEffect(() => {
+    const view = window.visualViewport;
+    if (!view || !hasMessages) return;
+
+    // The keyboard shrinks the chat, so the newest message slides out of view.
+    function stay() {
+      if (follow.current) bottom.current?.scrollIntoView();
+    }
+    view.addEventListener("resize", stay);
+    return () => view.removeEventListener("resize", stay);
+  }, [hasMessages]);
   async function open(next: Chat, fresh = false) {
     setOpening(!fresh);
     try {
       await threads.open(next, fresh);
       follow.current = true;
+      setFinding(false);
       setChat(next);
     } finally {
       setOpening(false);
@@ -543,6 +557,8 @@ function App() {
         <div className="conversation" ref={conversation}>
           <Header
             title={chat.title || bot?.name || "Thingy"}
+            bot={bot}
+            find={messages.length ? () => setFinding((on) => !on) : null}
             busy={busy}
             show={() => setDrawer(true)}
             start={() => void run(() => start(null))}
@@ -815,6 +831,8 @@ function App() {
             bot={bot}
             models={models}
             busy={busy}
+            finding={finding}
+            closeFind={() => setFinding(false)}
           />
         </div>
       </div>
@@ -831,5 +849,17 @@ function applyTheme() {
 applyTheme();
 window.addEventListener("appearance", applyTheme);
 dark.addEventListener("change", applyTheme);
+// The keyboard covers part of the page: keep the header and composer in what is left.
+function fitKeyboard() {
+  const view = window.visualViewport;
+  if (!view) return;
+
+  const style = document.documentElement.style;
+  style.setProperty("--view-height", view.height + "px");
+  style.setProperty("--view-top", view.offsetTop + "px");
+}
+fitKeyboard();
+window.visualViewport?.addEventListener("resize", fitKeyboard);
+window.visualViewport?.addEventListener("scroll", fitKeyboard);
 const root = document.getElementById("root");
 if (root) createRoot(root).render(<App />);

@@ -21,3 +21,7 @@ npm run tauri ios build -- --debug --target aarch64-sim
 Scan the QR code from `thingy-server link` for a new server. For an existing
 account, choose Link a device on a connected device and scan its invitation.
 Scanning connects immediately. Review pending approvals in the conversation.
+
+The microphone button records up to a minute in the app and adds the words to
+the message. `android.ts` adds the Android permissions it needs to the generated
+project. The server must have transcription set up.

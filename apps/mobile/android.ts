@@ -11,6 +11,21 @@ if (existsSync(path)) {
   }
 }
 
+// The web view records dictation only when the app itself holds both of these.
+const manifest = "src-tauri/gen/android/app/src/main/AndroidManifest.xml";
+if (existsSync(manifest)) {
+  const source = readFileSync(manifest, "utf8");
+  const missing = ["RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS"]
+    .map((name) => `<uses-permission android:name="android.permission.${name}" />`)
+    .filter((line) => !source.includes(line));
+  if (missing.length) {
+    writeFileSync(
+      manifest,
+      source.replace("<application", missing.join("\n    ") + "\n    <application"),
+    );
+  }
+}
+
 // Tauri's generated projects keep their own copies of the launcher artwork.
 const icons = "src-tauri/target/launcher";
 const resources = "src-tauri/gen/android/app/src/main/res";

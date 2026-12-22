@@ -3,5 +3,7 @@
 <dict>
   <key>NSCameraUsageDescription</key>
   <string>Scan a QR code to connect to your assistant.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Record what you say to write a message.</string>
 </dict>
 </plist>

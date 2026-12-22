@@ -76,12 +76,10 @@ export function Preview({ file }: { file: Asset }) {
 }
 
 // The server's Transcribe stream accepts mono signed 16-bit PCM at 16 kHz.
-export async function transcribe(file: File) {
-  if (file.size > 12 * 1024 * 1024)
-    throw Error("Choose a recording up to one minute.");
+export async function transcribe(recording: Blob) {
   const ctx = new OfflineAudioContext(1, 1, 16000);
-  const audio = await ctx.decodeAudioData(await file.arrayBuffer());
-  if (audio.duration > 60) throw Error("Choose a recording up to one minute.");
+  const audio = await ctx.decodeAudioData(await recording.arrayBuffer());
+  if (audio.duration > 60) throw Error("Record up to one minute.");
   const samples = new DataView(new ArrayBuffer(audio.length * 2));
   const left = audio.getChannelData(0),
     right = audio.numberOfChannels > 1 ? audio.getChannelData(1) : left;

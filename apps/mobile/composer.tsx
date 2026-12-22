@@ -1,6 +1,14 @@
 import { canSteer } from "./threads";
 import { useEffect, useRef, useState } from "react";
-import { Paperclip, Search, Square, Quote, Mic } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Mic,
+  Plus,
+  Quote,
+  Square,
+  X,
+} from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { ComposerInput } from "../desktop/src/chat/composer-input.tsx";
 import {
@@ -12,7 +20,8 @@ import type { ProviderAuthStatus } from "../desktop/src/settings/models-state.ts
 import { ModelPicker } from "../desktop/src/chat/model-picker.tsx";
 import { normalizeThinking } from "../desktop/src/chat/thinking-state.ts";
 import { withQuote, quoteBlock } from "../desktop/src/chat/quote-state.ts";
-import { attachments, transcribe } from "./media";
+import { attachments } from "./media";
+import { Recorder } from "./dictation";
 import type { Model } from "./settings";
 import type { Thread, useThreads } from "./threads";
 
@@ -23,6 +32,8 @@ export function Composer({
   bot,
   models,
   busy,
+  finding,
+  closeFind,
 }: {
   t: Thread;
   threads: ReturnType<typeof useThreads>;
@@ -30,6 +41,8 @@ export function Composer({
   models: Model[];
   auth: ProviderAuthStatus | null;
   busy: boolean;
+  finding: boolean;
+  closeFind: () => void;
 }) {
   type Defaults = {
     model: string;
@@ -56,17 +69,14 @@ export function Composer({
     };
   }, [auth?.chatgpt_connected, auth?.openrouter_connected]);
   const field = useRef<HTMLTextAreaElement>(null);
-  const [find, search] = useState<string | null>(null);
+  const [find, search] = useState("");
   const [index, select] = useState(0);
   const [quote, setQuote] = useState("");
   const [error, fail] = useState("");
   const [reading, read] = useState(false);
+  const [recording, record] = useState(false);
   const matches = t.messages.flatMap(([mine, text], i) =>
-    (
-      find
-        ? text.toLowerCase().includes(find.toLowerCase())
-        : find === "" && mine
-    )
+    finding && (find ? text.toLowerCase().includes(find.toLowerCase()) : mine)
       ? [i]
       : [],
   );
@@ -78,6 +88,11 @@ export function Composer({
     row?.classList.add("found");
     return () => row?.classList.remove("found");
   }, [target, find]);
+  useEffect(() => {
+    if (finding) return;
+    search("");
+    select(0);
+  }, [finding]);
   useEffect(() => {
     function selection() {
       const s = document.getSelection();
@@ -96,18 +111,6 @@ export function Composer({
     read(true);
     try {
       threads.change(t, { files: await attachments(files, t.files) });
-    } catch (e) {
-      fail(String(e));
-    } finally {
-      read(false);
-    }
-  }
-  async function dictate(file: File) {
-    read(true);
-    fail("");
-    try {
-      const words = await transcribe(file);
-      threads.change(t, { draft: [t.draft, words].filter(Boolean).join(" ") });
     } catch (e) {
       fail(String(e));
     } finally {
@@ -135,7 +138,7 @@ export function Composer({
           {error} ×
         </button>
       )}
-      {find !== null && (
+      {finding && (
         <div className="actions finder">
           <input
             autoFocus
@@ -153,24 +156,28 @@ export function Composer({
             {matches.length ? index + 1 : 0}/{matches.length}
           </small>
           <button
+            aria-label="Previous match"
             disabled={!matches.length}
             onClick={() =>
               select((index + matches.length - 1) % matches.length)
             }
           >
-            Previous
+            <ChevronUp size={18} />
           </button>
           <button
+            aria-label="Next match"
             disabled={!matches.length}
             onClick={() => select((index + 1) % matches.length)}
           >
-            Next
+            <ChevronDown size={18} />
           </button>
-          <button onClick={() => search(null)}>Close</button>
+          <button aria-label="Close find" onClick={closeFind}>
+            <X size={18} />
+          </button>
         </div>
       )}
       {t.files.length > 0 && (
-        <div className="actions">
+        <div className="actions files">
           {t.files.map((file, i) => (
             <button
               key={i}
@@ -187,117 +194,123 @@ export function Composer({
           ))}
         </div>
       )}
-      <div className="chat-options">
-        {quote && (
-          <button
-            onPointerDown={(e) => e.preventDefault()}
-            onClick={() => {
-              const block = quoteBlock(quote);
-              if (block)
-                threads.change(t, { draft: withQuote(t.draft, block).value });
-              setQuote("");
-              field.current?.focus();
-            }}
-          >
-            <Quote size={15} />
-            Quote
-          </button>
-        )}
-        <label className="attach">
-          <Paperclip size={17} />
-          <input
-            aria-label="Attach files"
-            type="file"
-            multiple
-            disabled={reading}
-            onChange={(e) => {
-              void add(Array.from(e.target.files ?? []));
-              e.target.value = "";
-            }}
-          />
-        </label>
-        <ModelPicker
-          providerAuth={auth}
-          openUsage={(url) => {
-            if (url.startsWith("https://")) void openUrl(url);
-          }}
-          all={models}
-          defaultId={bot?.model || defaults?.model || "Default model"}
-          modelOverride={t.model || null}
-          thinkingOverride={t.thinking}
-          settingsThinking={normalizeThinking(
-            defaults?.thinking ?? defaults?.default_thinking ?? null,
-          )}
-          setModelPick={(model) => threads.change(t, { model: model ?? "" })}
-          setPick={(thinking) => threads.change(t, { thinking })}
-        />
-        <label className="attach">
-          <Mic size={17} />
-          <input
-            aria-label="Dictate a message"
-            type="file"
-            accept="audio/*"
-            capture="user"
-            disabled={reading}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void dictate(file);
-              e.target.value = "";
-            }}
-          />
-        </label>
+      {quote && (
         <button
-          aria-label="Find messages"
-          onClick={() => search(find === null ? "" : null)}
+          className="quote-pill"
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={() => {
+            const block = quoteBlock(quote);
+            if (block)
+              threads.change(t, { draft: withQuote(t.draft, block).value });
+            setQuote("");
+            field.current?.focus();
+          }}
         >
-          <Search size={16} />
+          <Quote size={15} />
+          Quote
         </button>
-      </div>
-      <ComposerInput
-        botColor={bot ? normalizeBotColor(bot.avatar_color) : null}
-        running={!!t.progress}
-        textareaRef={field}
-        ariaLabel="Message"
-        rows={Math.min(5, t.draft.split("\n").length)}
-        value={t.draft}
-        placeholder={
-          t.files.length
-            ? "Add a message"
-            : bot
-              ? "Message " + bot.name
-              : "Message Thingy"
-        }
-        onChange={(draft) => threads.change(t, { draft })}
-        onPaste={(e) => {
-          const files = Array.from(e.clipboardData.files);
-          if (files.length) {
-            e.preventDefault();
-            void add(files);
+      )}
+      {recording ? (
+        <Recorder
+          onWords={(words) =>
+            threads.change(t, {
+              draft: [t.draft, words].filter(Boolean).join(" "),
+            })
           }
-        }}
-        extra={
-          t.runId && (
-            <button
-              className="dbtn"
-              type="button"
-              aria-label="Stop reply"
-              onClick={() => void stop()}
-            >
-              <Square size={16} />
-            </button>
-          )
-        }
-        onStop={null}
-        onSend={() => threads.submit(t, t.draft, true)}
-        sendLabel={
-          canSteer(t, !!t.files.length)
-            ? "Send into reply"
-            : t.progress
-              ? "Queue message"
-              : "Send"
-        }
-        sendDisabled={busy || reading || !t.draft.trim()}
-      />
+          onError={fail}
+          onClose={() => record(false)}
+        />
+      ) : (
+        <ComposerInput
+          botColor={bot ? normalizeBotColor(bot.avatar_color) : null}
+          running={!!t.progress}
+          textareaRef={field}
+          ariaLabel="Message"
+          rows={Math.min(5, t.draft.split("\n").length)}
+          value={t.draft}
+          placeholder={
+            t.files.length
+              ? "Add a message"
+              : bot
+                ? "Message " + bot.name
+                : "Message Thingy"
+          }
+          onChange={(draft) => threads.change(t, { draft })}
+          onPaste={(e) => {
+            const files = Array.from(e.clipboardData.files);
+            if (files.length) {
+              e.preventDefault();
+              void add(files);
+            }
+          }}
+          extra={
+            <div className="chat-options">
+              <label className="attach">
+                <Plus size={22} />
+                <input
+                  aria-label="Attach files"
+                  type="file"
+                  multiple
+                  disabled={reading}
+                  onChange={(e) => {
+                    void add(Array.from(e.target.files ?? []));
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+              <ModelPicker
+                providerAuth={auth}
+                openUsage={(url) => {
+                  if (url.startsWith("https://")) void openUrl(url);
+                }}
+                all={models}
+                defaultId={bot?.model || defaults?.model || "Default model"}
+                modelOverride={t.model || null}
+                thinkingOverride={t.thinking}
+                settingsThinking={normalizeThinking(
+                  defaults?.thinking ?? defaults?.default_thinking ?? null,
+                )}
+                setModelPick={(model) =>
+                  threads.change(t, { model: model ?? "" })
+                }
+                setPick={(thinking) => threads.change(t, { thinking })}
+              />
+              <button
+                type="button"
+                className="dictate"
+                aria-label="Dictate a message"
+                disabled={reading}
+                onClick={() => {
+                  fail("");
+                  record(true);
+                }}
+              >
+                <Mic size={20} />
+              </button>
+              {t.runId && (
+                <button
+                  type="button"
+                  className="stop"
+                  aria-label="Stop reply"
+                  onClick={() => void stop()}
+                >
+                  <Square size={14} fill="currentColor" />
+                </button>
+              )}
+            </div>
+          }
+          onStop={null}
+          onSend={() => threads.submit(t, t.draft, true)}
+          sendLabel={
+            canSteer(t, !!t.files.length)
+              ? "Send into reply"
+              : t.progress
+                ? "Queue message"
+                : "Send"
+          }
+          sendDisabled={busy || reading || !t.draft.trim()}
+        />
+      )}
     </>
   );
 }
