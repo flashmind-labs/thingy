@@ -496,7 +496,7 @@ async fn each_job_runs_on_its_own_pick_else_on_its_default() {
     );
     assert_eq!(
         app.llm_for(TurnKind::Helpers).model.name(),
-        "vendor/default"
+        DEFAULT_HELPERS_MODEL
     );
 
     // A job's own pick moves only that job.
@@ -515,7 +515,7 @@ async fn each_job_runs_on_its_own_pick_else_on_its_default() {
     assert_eq!(app.model_for(TurnKind::Routines).name(), "vendor/default");
     assert_eq!(
         app.llm_for(TurnKind::Helpers).model.name(),
-        "vendor/default"
+        DEFAULT_HELPERS_MODEL
     );
     assert_eq!(app.model_for(TurnKind::SubAgents).name(), "vendor/fast");
     let models = app.owner_models(&owner).await.unwrap();
@@ -547,7 +547,10 @@ async fn each_job_runs_on_its_own_pick_else_on_its_default() {
     assert_eq!(model_of("Chat").as_deref(), Some(SUGGESTED[1].id));
     assert_eq!(model_of("Sub-agents").as_deref(), Some("vendor/fast"));
     assert_eq!(model_of("Event triage").as_deref(), Some(SUGGESTED[1].id));
-    assert_eq!(model_of("Small helpers").as_deref(), Some("vendor/default"));
+    assert_eq!(
+        model_of("Small helpers").as_deref(),
+        Some(DEFAULT_HELPERS_MODEL)
+    );
 
     // The picks outlive a restart, and going back to none restores the server default.
     let again = with_provider(store, Arc::new(Lists::default()));

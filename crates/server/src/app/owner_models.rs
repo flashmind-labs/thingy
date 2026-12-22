@@ -39,6 +39,19 @@ const OPENROUTER_DECISION_MODELS_URL: &str =
 /// How long the one-token check of a picked model may take, inside the app's wait for an answer.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(25);
 
+/// Default model for Small helpers (chat titles, starter suggestions, follow-ups and summaries).
+const DEFAULT_HELPERS_MODEL: &str = "deepseek/deepseek-v4.1-flash-1214";
+
+fn default_helpers_model() -> Model {
+    Model {
+        provider: Provider::OpenRouter,
+        model: flashmind::types::AliasedModel {
+            name: DEFAULT_HELPERS_MODEL.to_owned(),
+            real_name: None,
+        },
+    }
+}
+
 /// Decision models Settings recommends, ranked first in the Decisions picker.
 const SUGGESTED_DECISIONS: [&str; 5] = [
     "google/gemini-decision-2",
@@ -570,9 +583,10 @@ impl App {
     /// model, the memory keeper's when the config names none.
     pub(super) fn config_model(&self, kind: TurnKind) -> Model {
         match kind {
-            TurnKind::Chat | TurnKind::SubAgents | TurnKind::Routines | TurnKind::Helpers => {
+            TurnKind::Chat | TurnKind::SubAgents | TurnKind::Routines => {
                 self.models.default_model().clone()
             }
+            TurnKind::Helpers => default_helpers_model(),
             TurnKind::Voice => self.voice.config().turn_model.clone(),
             TurnKind::Background => self.memory_model.model.clone(),
             TurnKind::EventTriage | TurnKind::SkillReviewer | TurnKind::ImprovementReviewer => self
