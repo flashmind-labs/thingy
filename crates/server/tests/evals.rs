@@ -3,6 +3,7 @@
 //! cost money and the model is not deterministic, so they are ignored by
 //! default. `just eval` runs them with the dev config, and `just eval wake`
 //! runs only the woken-agent cases.
+use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{Duration as Days, Local, NaiveDate, Utc};
 use flashmind::{
     llm::OpenRouterProvider,
@@ -22,7 +23,9 @@ use thingy_server::{
     config::Config,
     memory::memories,
     memory::starters::Generator,
-    protocol::{Chat, GetEvents, MemorySource, RunEvent, client::Client},
+    protocol::{
+        Chat, GetEvents, MemorySource, RunEvent, SteerRunWith, Steered, Upload, client::Client,
+    },
     push::Pulse,
     routines::wake,
     store::{Fact, Location, TestDb, Validity},
@@ -107,6 +110,8 @@ struct Turn {
     /// What each memory search returned, for reading a failed case.
     recalled: Vec<String>,
     errors: Vec<String>,
+    /// What became of the message sent into the turn, when one was.
+    steered: Option<Steered>,
 }
 
 #[derive(Deserialize)]
@@ -233,6 +238,10 @@ impl Server {
             transitous: Some(Arc::new(
                 Transitous::new().expect("the Transitous client builds"),
             )),
+            vision_model: config
+                .vision_model
+                .as_deref()
+                .map(|model| model.parse().expect("the vision model parses")),
             ..ServerTools::default()
         };
         let app = App::new(store, provider, llm, tools, models);
@@ -242,11 +251,28 @@ impl Server {
         Self { _db: db, app, apps }
     }
 
+    fn client(&self) -> Arc<Client> {
+        let client = Client::new(self.apps.url(), SecretKey::generate()).expect("a phone client");
+        Arc::new(client)
+    }
+
     /// Sends `message` in a new chat and reads the turn to its end.
     async fn turn(&self, message: &str) -> Turn {
-        let client = Client::new(self.apps.url(), SecretKey::generate()).expect("a phone client");
+        let client = self.client();
+        self.turn_in(&client, Uuid::new_v4(), message, None).await
+    }
+
+    /// Sends `message` in the chat `session_id` and reads the turn to its end.
+    /// `steer` goes into the run at its first tool call.
+    async fn turn_in(
+        &self,
+        client: &Arc<Client>,
+        session_id: Uuid,
+        message: &str,
+        mut steer: Option<Steer>,
+    ) -> Turn {
         let chat = Chat {
-            session_id: Uuid::new_v4(),
+            session_id,
             request_id: Uuid::new_v4(),
             message: message.into(),
             images: Vec::new(),
@@ -267,6 +293,7 @@ impl Server {
         };
         let mut replies = client.stream(&chat).await.expect("the chat starts");
         let mut events = Vec::new();
+        let mut steered = None;
         // The server ends each stream after a window, as it does for the app,
         // so a long turn is followed with `GetEvents` until it finishes.
         let read = async {
@@ -279,6 +306,21 @@ impl Server {
 
                     if let RunEvent::RunStarted { run_id: id, .. } = &event.event {
                         run_id = Some(id.clone());
+                    }
+
+                    if let (RunEvent::ToolStarted { .. }, Some(run_id)) = (&event.event, &run_id)
+                        && let Some(steer) = steer.take()
+                    {
+                        let client = Arc::clone(client);
+                        let request = SteerRunWith {
+                            run_id: run_id.clone(),
+                            id: Uuid::new_v4(),
+                            message: steer.message,
+                            images: steer.images,
+                            files: steer.files,
+                        };
+                        // Answered once the run takes it, so it waits beside the stream.
+                        steered = Some(tokio::spawn(async move { client.call(&request).await }));
                     }
 
                     events.push(event.event);
@@ -309,7 +351,18 @@ impl Server {
             });
         }
 
-        Turn::read(events)
+        let mut turn = Turn::read(events);
+
+        if let Some(steered) = steered {
+            let answer = timeout(TURN_TIMEOUT, steered)
+                .await
+                .expect("the steer is answered")
+                .expect("the steer call runs")
+                .expect("the server knows the request");
+            turn.steered = Some(answer);
+        }
+
+        turn
     }
 }
 
@@ -394,6 +447,110 @@ async fn run_cases(config: &Config, cases: &[&Case]) -> Vec<Outcome> {
     }
 
     outcomes
+}
+
+/// A message sent into a running turn.
+struct Steer {
+    message: String,
+    images: Vec<String>,
+    files: Vec<Upload>,
+}
+
+/// A model that sees images reads the picture itself; one that does not reads
+/// its description, written by the vision model.
+const PICTURE_MODELS: &[&str] = &[
+    "openrouter:anthropic/claude-haiku-5.5",
+    "openrouter:deepseek/deepseek-v4.1-flash-1214",
+];
+/// The number `tests/fixtures/ticket.png` shows, and nothing else says.
+const PICTURE_NUMBER: &str = "4827";
+const FILE_WORD: &str = "marmalade";
+
+/// A picture and a file sent into a running reply reach the model during that
+/// reply, and the next turn still knows what they showed.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "calls the real model; run with `just eval steer`"]
+async fn steered_picture_evals() {
+    let only = env::var("THINGY_EVAL").ok();
+
+    if only.is_some_and(|only| !"steered picture".contains(&only)) {
+        return;
+    }
+
+    let picture = STANDARD.encode(include_bytes!("fixtures/ticket.png"));
+    let mut failed = 0;
+
+    for model in PICTURE_MODELS {
+        let mut config = config();
+        config.model = (*model).to_owned();
+        config.vision_model = Some(PICTURE_MODELS[0].to_owned());
+        let server = Server::start(&config).await;
+        let client = server.client();
+        let chat = Uuid::new_v4();
+        let steer = Steer {
+            message: "Also: what number is on this ticket, and what is the word in the file? \
+                      Put both in your answer."
+                .into(),
+            images: vec![format!("data:image/png;base64,{picture}")],
+            files: vec![Upload {
+                name: "word.txt".into(),
+                mime: "text/plain".into(),
+                data: format!("The word is {FILE_WORD}.").into_bytes(),
+            }],
+        };
+        let first = server
+            .turn_in(
+                &client,
+                chat,
+                "Search the web for the tallest building in Madrid. When you have it, search \
+                 for who designed it. One search at a time.",
+                Some(steer),
+            )
+            .await;
+        let next = server
+            .turn_in(
+                &client,
+                chat,
+                "Without searching: repeat the number on the ticket I sent.",
+                None,
+            )
+            .await;
+
+        let mut failures: Vec<String> = first
+            .errors
+            .iter()
+            .chain(&next.errors)
+            .map(|error| format!("error: {error}"))
+            .collect();
+
+        if first.steered != Some(Steered::Taken {}) {
+            failures.push(format!("the steer answered {:?}", first.steered));
+        }
+
+        for (reply, wanted) in [
+            (&first.reply, PICTURE_NUMBER),
+            (&first.reply, FILE_WORD),
+            (&next.reply, PICTURE_NUMBER),
+        ] {
+            if !reply.to_lowercase().contains(wanted) {
+                failures.push(format!("{wanted} is not in: {reply}"));
+            }
+        }
+
+        let result = if failures.is_empty() { "PASS" } else { "FAIL" };
+        println!("{result} steered picture, {model}");
+        println!("  tools: {:?}", first.tools);
+        println!("  reply: {}", first.reply.replace('\n', " "));
+        println!("  next: {}", next.reply.replace('\n', " "));
+
+        for failure in &failures {
+            println!("  - {failure}");
+        }
+
+        failed += usize::from(!failures.is_empty());
+    }
+
+    assert_eq!(failed, 0, "{failed} steered picture evals failed");
 }
 
 /// The judge for woken runs: the newest small model from another family
