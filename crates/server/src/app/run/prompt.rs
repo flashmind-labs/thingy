@@ -97,6 +97,10 @@ const PARTS: &[Part] = &[
         text: include_str!("../../../prompts/assistant/saved-secrets.md"),
     },
     Part {
+        when: |offer| !offer.secrets && offer.has("run_command"),
+        text: NO_SAVED_SECRETS,
+    },
+    Part {
         when: |offer| offer.has("command_session") && !offer.has("ask_secret"),
         text: NO_SECRETS,
     },
@@ -147,6 +151,10 @@ const NO_SCREEN: &str = "The user does not let you see the screen of their Mac o
 const NO_COMMANDS: &str = "The user does not let you run commands or read and save files on \
     their Mac. If a task needs that, tell them it needs Run commands and use files, in \
     Thingy's Settings.";
+/// What the model is told when no saved secret is available to its commands.
+const NO_SAVED_SECRETS: &str = "No saved secret is available to commands now. When one needs \
+    a key or token for a service, the user can add it in Thingy's Settings > Secrets, with the \
+    hosts it may go to.";
 /// What the model is told when the app cannot show a secret card.
 const NO_SECRETS: &str = "This app cannot show a card for a password or code, so when a \
     command asks for one, tell the user to run that step themselves in a terminal.";

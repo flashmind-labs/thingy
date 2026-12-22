@@ -236,6 +236,7 @@ async fn the_model_reads_names_and_hosts_never_values() {
 
     assert!(told.contains("GITHUB_TOKEN (api.github.com)"), "{told}");
     assert!(told.contains("\"secrets\""), "{told}");
+    assert!(told.contains("Never print, save or send"), "{told}");
     assert!(!told.contains(VALUE));
 }
 

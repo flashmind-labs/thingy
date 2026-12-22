@@ -255,7 +255,15 @@ impl RunCommandTool {
         self.description.push_str(&format!(
             " secrets lists the user's secrets the command uses by name, on the server or the \
              Mac: each is in its environment as a placeholder that works only through Thingy's \
-             proxy, and only for its hosts. The user's secrets: {}.",
+             proxy, and only for its hosts, over HTTPS, until the command ends. Never print, save or \
+             send the variable anywhere else.{} The user's secrets: {}.",
+            match asks {
+                true => "",
+                false => {
+                    " Only a secret the user already allowed works here: if one is refused, \
+                     say so in your answer."
+                }
+            },
             secrets.describe()
         ));
         self.secrets = Some(secrets);

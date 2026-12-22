@@ -272,6 +272,8 @@ fn saved_secrets_are_explained_only_when_run_command_takes_them() {
 
     assert!(offer(true).contains("Thingy's proxy"));
     assert!(!offer(false).contains("Thingy's proxy"));
+    assert!(!offer(true).contains("No saved secret is available"));
+    assert!(offer(false).contains("Settings > Secrets"));
 }
 
 #[test]
