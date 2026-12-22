@@ -85,3 +85,14 @@ test("an older server shows no voice rows", async ({ page }) => {
   await expect(sheet.getByRole("group", { name: "Notes" })).toBeVisible();
   await expect(sheet.locator("#voice-model-input")).toHaveCount(0);
 });
+
+test("a maker without a bundled logo shows the one from the server", async ({ page }) => {
+  const choices = [model("madeup/one", "Made Up: One")];
+  const maker_icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2" fill="#000"><path d="M0 0h2v2H0z"/></svg>';
+  await openDesktop(page, { ...base, voice_models: { ...voiceModels, input_choices: choices }, maker_icon });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Settings" });
+  await sheet.getByRole("button", { name: /^Voice/ }).click();
+  await sheet.locator("#voice-model-input").click();
+  await expect(sheet.getByRole("option", { name: /Made Up/ }).locator(".dvendor[data-logo=madeup] img")).toBeVisible();
+});

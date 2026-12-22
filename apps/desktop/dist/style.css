@@ -458,7 +458,7 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dvendor { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; color: var(--fg) }
 .dvendor svg, .dvendor img, .dvendor i { width: 18px; height: 18px; display: block; object-fit: contain }
 .dvendor i { background: currentColor; mask: center / contain no-repeat }
-.dvendor img { box-sizing: border-box; padding: 2px; border-radius: 4px; background: #fff }
+.dvendor img { box-sizing: border-box; padding: 1px; border-radius: 3px; background: #fff }
 .dvendor:not([data-logo]) { color: var(--muted) }
 .dcombo-field .dvendor { width: 18px; height: 18px }
 .dcombo-field .dvendor svg, .dcombo-field .dvendor img, .dcombo-field .dvendor i { width: 16px; height: 16px }

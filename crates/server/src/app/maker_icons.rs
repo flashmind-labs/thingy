@@ -91,6 +91,12 @@ async fn fetch(vendor: &str) -> Option<String> {
 
     let page = text(format!("{SITE}/{vendor}")).await?;
     let path = BRAND.find(&page)?.as_str();
+
+    // Makers without a logo of their own show Hugging Face's.
+    if path.ends_with("/huggingface.svg") && vendor != "huggingface" {
+        return None;
+    }
+
     let icon = text(format!("{SITE}{path}")).await?;
     (icon.starts_with("<svg") && icon.len() <= MAX_ICON_BYTES).then_some(icon)
 }
