@@ -63,6 +63,10 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .manage(Arc::new(chat::clipboard::ImageClipboard::default()))
         .manage(Arc::new(chat::dictation::Dictations::default()))
+        .register_asynchronous_uri_scheme_protocol(
+            settings::dashboard_pages::SCHEME,
+            settings::dashboard_pages::serve,
+        )
         .setup(|app| Ok(setup(app)?))
         .on_page_load(|webview, _| bar::zoom::on_load(webview))
         .on_window_event(|window, event| match event {
@@ -268,6 +272,8 @@ pub fn run() {
             settings::bots::create_bot,
             settings::bots::update_bot,
             settings::bots::delete_bot,
+            settings::dashboard_pages::open_dashboard_page,
+            settings::dashboard_pages::query_dashboard_data,
             settings::dashboards::list_dashboards,
             settings::dashboards::get_dashboard,
             settings::dashboards::delete_dashboard,

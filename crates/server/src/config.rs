@@ -16,6 +16,7 @@ use crate::{
     account::instance::InstanceConfig,
     memory::watchers::WatchersConfig,
     routines::events::EventsConfig,
+    tools::server_shell,
     voice::{VoiceConfig, realtime::LiveConfig},
 };
 use anyhow::{Context, Result};
@@ -23,6 +24,9 @@ use flashmind::types::{Model, ProviderPreferences, ProviderSort, Quantization, R
 use iroh::{EndpointId, SecretKey};
 use secrecy::SecretString;
 use serde::{Deserialize, de::IgnoredAny};
+
+/// The folder dashboards keep theirs in.
+const DASHBOARDS: &str = "dashboards";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -255,7 +259,20 @@ impl Config {
             .unwrap_or_else(|| PathBuf::from("logs"))
     }
 
-    /// The Postgres connection string from the config or `DATABASE_URL`.
+    /// Where dashboards keep their files: in the workspace commands use when the server has
+    /// one, else next to its key.
+    pub fn dashboards_dir(&self) -> PathBuf {
+        if server_shell::available() {
+            return Path::new(server_shell::WORKSPACE).join(DASHBOARDS);
+        }
+
+        self.secret_key
+            .as_deref()
+            .and_then(Path::parent)
+            .unwrap_or(Path::new(""))
+            .join(DASHBOARDS)
+    }
+
     /// Where the apps' HTTP listens.
     pub fn http_listen(&self) -> SocketAddr {
         self.http_listen.unwrap_or(SocketAddr::from((
@@ -289,6 +306,7 @@ impl Config {
         Ok(self)
     }
 
+    /// The Postgres connection string from the config or `DATABASE_URL`.
     pub fn database_url(&self) -> Result<SecretString> {
         if let Some(url) = &self.database_url {
             return Ok(url.clone());

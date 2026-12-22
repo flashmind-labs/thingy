@@ -1,5 +1,6 @@
 //! Keep app windows on the bundled UI and deny web popups.
 
+use crate::settings::dashboard_pages::FRAMES;
 use tauri::{Manager, Runtime, WebviewWindowBuilder, webview::NewWindowResponse};
 use url::Url;
 
@@ -15,6 +16,11 @@ fn allowed(url: &Url) -> bool {
     if !url.username().is_empty() || url.password().is_some() || url.port().is_some() {
         return false;
     }
+    // A dashboard's page, once, in the frame opened for it.
+    if FRAMES.claim(url) {
+        return true;
+    }
+
     // WebKit also sends iframe navigations here. Hidden previews navigate
     // to about:blank to stop their scripts.
     if url.as_str() == "about:blank" {

@@ -32,6 +32,8 @@ thingy-proto = { path = "../../../crates/proto", features = ["client"] }
 thingy-report = { path = "../../../crates/report" }
 iroh = { version = "1.4.1", default-features = false, features = ["tls-ring", "fast-apple-datapath"] }
 log = "0.4"
+mime_guess = "2"
+percent-encoding = "2"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 secrecy = "0.10"

@@ -1,74 +1,55 @@
-//! Dedicated agent tools for creating, listing, and deleting persistent OpenUI
+//! Dedicated agent tools for creating, listing, and deleting the persistent
 //! dashboards shown in the desktop left panel.
 
 use crate::{
     account::user::User,
+    protocol::DashboardFormat,
     store::{
-        SaveDashboard,
-        dashboards::{MAX_DESCRIPTION_CHARS, MAX_SOURCE_BYTES, MAX_TITLE_CHARS},
+        DashboardQuery, SaveDashboard,
+        dashboards::{MAX_DESCRIPTION_CHARS, MAX_TITLE_CHARS},
     },
+    tools::dashboard_query,
 };
 use anyhow::Result;
 use async_trait::async_trait;
 use flashmind::types::tool::{Tool, ToolContext, ToolResult};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{fmt::Write, sync::Arc};
+use std::{collections::HashSet, fmt::Write, sync::Arc};
 use uuid::Uuid;
 
 pub(crate) const SAVE_NAME: &str = "save_dashboard";
 pub(crate) const LIST_NAME: &str = "list_dashboards";
 pub(crate) const DELETE_NAME: &str = "delete_dashboard";
 
-/// Validates OpenUI Lang source before persisting a dashboard so broken UI
-/// never lands in the user's left panel.
-pub(crate) fn validate_openui_source(source: &str) -> std::result::Result<(), String> {
-    let trimmed = source.trim();
-
-    if trimmed.is_empty() {
-        return Err("source cannot be empty".to_owned());
-    }
-
-    if trimmed.len() > MAX_SOURCE_BYTES {
-        return Err(format!(
-            "source exceeds {MAX_SOURCE_BYTES} bytes ({} bytes)",
-            trimmed.len()
-        ));
-    }
-
-    let parsed = thingy_openui::parse(trimmed);
-    let mut problems = Vec::new();
-
-    if parsed.root.is_none() && parsed.root_expression.is_none() {
-        problems.push("block has no valid root component (start with `root = Stack(...)`)".into());
-    }
-
-    if parsed.meta.incomplete {
-        problems.push("source is incomplete (unclosed string, bracket or parenthesis)".into());
-    }
-
-    for name in &parsed.meta.unresolved {
-        problems.push(format!("unresolved reference `{name}`"));
-    }
-
-    for err in &parsed.meta.errors {
-        problems.push(err.message.clone());
-    }
-
-    if !problems.is_empty() {
-        return Err(format!(
-            "Invalid OpenUI source; fix and call `{SAVE_NAME}` again:\n- {}",
-            problems.join("\n- ")
-        ));
-    }
-
-    Ok(())
-}
+/// Most queries one dashboard declares.
+const MAX_QUERIES: usize = 50;
+const MAX_QUERY_NAME_CHARS: usize = 60;
 
 /// Creates or updates a persistent dashboard in the desktop left panel.
 pub(crate) struct SaveDashboardTool {
     pub(crate) user: Arc<User>,
     pub(crate) chat: Option<Uuid>,
+    /// Whether it saves web pages. A page runs scripts that reach the internet, so a turn on
+    /// text anyone can send never writes one, as it saves no other file.
+    pub(crate) pages: bool,
+}
+
+/// The formats a save names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SaveFormat {
+    Openui,
+    Html,
+}
+
+impl From<SaveFormat> for DashboardFormat {
+    fn from(format: SaveFormat) -> Self {
+        match format {
+            SaveFormat::Openui => Self::Openui,
+            SaveFormat::Html => Self::Html,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -78,8 +59,85 @@ struct SaveArgs {
     id: Option<String>,
     title: String,
     #[serde(default)]
-    description: String,
-    source: String,
+    description: Option<String>,
+    #[serde(default)]
+    format: Option<SaveFormat>,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    queries: Option<Vec<DashboardQuery>>,
+}
+
+impl SaveArgs {
+    fn id(&self) -> Option<&str> {
+        self.id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+    }
+}
+
+/// Checks the names in `queries`: the page asks for each by its own.
+fn check_names(queries: &[DashboardQuery]) -> std::result::Result<(), String> {
+    if queries.len() > MAX_QUERIES {
+        return Err(format!("declare at most {MAX_QUERIES} queries"));
+    }
+
+    let mut names = HashSet::new();
+
+    for DashboardQuery { name, .. } in queries {
+        if name.trim().is_empty() || name.chars().count() > MAX_QUERY_NAME_CHARS {
+            return Err(format!(
+                "a query name must be between 1 and {MAX_QUERY_NAME_CHARS} characters"
+            ));
+        }
+
+        if !names.insert(name) {
+            return Err(format!("two queries are named \"{name}\""));
+        }
+    }
+
+    Ok(())
+}
+
+impl SaveDashboardTool {
+    /// Why the save `args` asks for is refused, if it is.
+    async fn refusal(&self, args: &SaveArgs) -> Result<Option<String>> {
+        let kept = match args.id() {
+            Some(id) => self.user.get_dashboard(id).await?.map(|row| row.format),
+            None => None,
+        };
+        let format = args.format.map(DashboardFormat::from).or(kept);
+        let page = format == Some(DashboardFormat::Html);
+
+        if !self.pages && (page || kept == Some(DashboardFormat::Html)) {
+            return Ok(Some(
+                "Not done: this turn started from incoming text, not from the user, so it never \
+                 saves a web page."
+                    .to_owned(),
+            ));
+        }
+
+        let queries = args.queries.as_deref().unwrap_or_default();
+
+        if !queries.is_empty() && !page {
+            return Ok(Some(
+                "`queries` are for the html format; OpenUI source uses `Query(...)`.".to_owned(),
+            ));
+        }
+
+        if let Err(reason) = check_names(queries) {
+            return Ok(Some(reason));
+        }
+
+        for query in queries {
+            if let Err(error) = dashboard_query::check(&self.user, &query.tool).await {
+                return Ok(Some(format!("Query \"{}\": {error}", query.name)));
+            }
+        }
+
+        Ok(None)
+    }
 }
 
 #[async_trait]
@@ -89,11 +147,13 @@ impl Tool for SaveDashboardTool {
     }
 
     fn description(&self) -> &str {
-        "Create or update a persistent interactive OpenUI dashboard that appears in the user's \
-         desktop left panel and stays accessible anytime. Load the `openui` skill first for exact \
-         component signatures (`Map`, `Pin`, `Image`, `Grid`, `Card`, `Stat`, `Table`, `BarChart`, \
-         `$state`). Omit `id` to create a new dashboard; pass `id` to update an existing one in \
-         place. The OpenUI `source` is validated before saving."
+        "Create or update a persistent interactive dashboard that appears in the user's desktop \
+         left panel and stays accessible anytime. Prefer the `openui` format, which matches the \
+         app and also shows on the phone; use `html` when OpenUI cannot draw what is needed or \
+         the user asks for a web page. Load the `openui` skill first, or `web-dashboard` for \
+         html. Omit `id` to create a dashboard; pass \
+         `id` to update one in place. Each dashboard has a folder, given in the result: to change \
+         a file there, edit it and call this again with `id` and no `source`."
     }
 
     fn parameters(&self) -> Value {
@@ -113,15 +173,47 @@ impl Tool for SaveDashboardTool {
                 "description": {
                     "type": "string",
                     "maxLength": MAX_DESCRIPTION_CHARS,
-                    "description": "Optional one-line summary shown under the title."
+                    "description": "Optional one-line summary shown under the title. Omit on an update to keep it."
+                },
+                "format": {
+                    "type": "string",
+                    "enum": ["openui", "html"],
+                    "description": "What `source` is. Default openui, or the dashboard's own on an update."
                 },
                 "source": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Valid OpenUI Lang source (without ```openui fences), starting with `root = Stack(...)`."
+                    "description": "openui: valid OpenUI Lang (without ```openui fences), starting with `root = Stack(...)`. html: the whole index.html, usually with its CSS and JS inline. Omit on an update to keep the files in the folder as they are."
+                },
+                "queries": {
+                    "type": "array",
+                    "maxItems": MAX_QUERIES,
+                    "description": "html only: every read-only query the page may run, with fixed arguments. The page gets nothing else from the user's apps, and can send what it gets anywhere, so declare only what it shows. Omit on an update to keep them.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": MAX_QUERY_NAME_CHARS,
+                                "description": "What the page calls it: `thingy.data(name)`."
+                            },
+                            "tool": {
+                                "type": "string",
+                                "minLength": 1,
+                                "description": "fetch_json, stock_quote, list_routines, list_places, or a read-only tool of a connected app."
+                            },
+                            "arguments": {
+                                "type": "object",
+                                "description": "The tool's arguments."
+                            }
+                        },
+                        "required": ["name", "tool"],
+                        "additionalProperties": false
+                    }
                 }
             },
-            "required": ["title", "source"],
+            "required": ["title"],
             "additionalProperties": false
         })
     }
@@ -149,35 +241,43 @@ impl Tool for SaveDashboardTool {
             Err(error) => return Ok(ToolResult::failure(ctx.tool_call_id, error.to_string())),
         };
 
-        if let Err(reason) = validate_openui_source(&args.source) {
+        if let Some(reason) = self.refusal(&args).await? {
             return Ok(ToolResult::failure(ctx.tool_call_id, reason));
         }
 
-        let updating = args.id.as_deref().is_some_and(|id| !id.trim().is_empty());
-
-        match self
+        let verb = if args.id().is_some() {
+            "Updated"
+        } else {
+            "Saved"
+        };
+        let saved = self
             .user
             .save_dashboard(SaveDashboard {
-                id: args.id.as_deref(),
+                id: args.id(),
                 chat_id: self.chat,
                 title: &args.title,
-                description: &args.description,
-                source: &args.source,
+                description: args.description.as_deref(),
+                format: args.format.map(Into::<DashboardFormat>::into),
+                source: args.source.as_deref(),
+                queries: args.queries.clone(),
             })
-            .await
-        {
+            .await;
+
+        match saved {
             Ok(row) => {
-                let verb = if updating { "Updated" } else { "Saved" };
-                Ok(ToolResult::success(
-                    ctx.tool_call_id,
-                    format!(
-                        "{verb} dashboard \"{}\" (id: {}). It is now available in the Dashboards \
-                         section of the left panel.",
-                        row.title, row.id
-                    ),
-                ))
+                let mut said = format!(
+                    "{verb} dashboard \"{}\" (id: {}). It is now available in the Dashboards \
+                     section of the left panel.",
+                    row.title, row.id
+                );
+
+                if let Some(folder) = &row.folder {
+                    let _ = write!(said, " Its folder: {}", folder.display());
+                }
+
+                Ok(ToolResult::success(ctx.tool_call_id, said))
             }
-            Err(error) => Ok(ToolResult::failure(ctx.tool_call_id, error.to_string())),
+            Err(error) => Ok(ToolResult::failure(ctx.tool_call_id, format!("{error:#}"))),
         }
     }
 }
@@ -194,8 +294,8 @@ impl Tool for ListDashboardsTool {
     }
 
     fn description(&self) -> &str {
-        "List the user's saved dashboards (id, title, description, last updated) so you can \
-         update or delete one."
+        "List the user's saved dashboards (id, title, format, folder, description, last updated) so \
+         you can update or delete one."
     }
 
     fn parameters(&self) -> Value {
@@ -225,14 +325,30 @@ impl Tool for ListDashboardsTool {
         for row in rows {
             let _ = write!(
                 out,
-                "\n- {} (id: {}, updated: {})",
+                "\n- {} (id: {}, format: {}, updated: {})",
                 row.title,
                 row.id,
+                row.format,
                 row.updated_at.to_rfc3339()
             );
 
             if !row.description.is_empty() {
                 let _ = write!(out, ": {}", row.description);
+            }
+
+            if let Some(folder) = &row.folder {
+                let _ = write!(out, "\n  Folder: {}", folder.display());
+            }
+
+            for query in &row.queries {
+                let _ = write!(out, "\n  Query {}: {}", query.name, query.tool);
+            }
+
+            if let Some(problem) = &row.problem {
+                let _ = write!(
+                    out,
+                    "\n  Its file is broken, so the last good one is shown. {problem}"
+                );
             }
         }
 
@@ -258,7 +374,7 @@ impl Tool for DeleteDashboardTool {
     }
 
     fn description(&self) -> &str {
-        "Delete one of the user's saved dashboards by id."
+        "Delete one of the user's saved dashboards by id, with its folder."
     }
 
     fn parameters(&self) -> Value {

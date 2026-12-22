@@ -36,6 +36,7 @@ fn links_cannot_replace_the_ui() {
         "data:text/html,hello",
         "javascript:alert(1)",
         "blob:tauri://localhost/example",
+        "thingyboard://localhost/0b7f6f0e-54a5-4d3c-9a39-0c2f7a6f1a11/index.html",
     ] {
         assert!(!allowed(&Url::parse(link).unwrap()), "{link}");
     }

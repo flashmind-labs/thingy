@@ -59,9 +59,15 @@ const options = {
   define: { "process.env.NODE_ENV": process.argv.includes("--watch") ? '"development"' : '"production"' },
 };
 
-if (process.argv.includes("--watch")) {
-  const ctx = await esbuild.context(options);
-  await ctx.watch();
-} else {
-  await esbuild.build(options);
+// The script HTML dashboards load as thingy.js: one plain file, for a page outside the app.
+const bridge = {
+  ...options,
+  entryPoints: { "dashboard-bridge": "src/lists/dashboard-bridge.ts" },
+  format: "iife",
+  splitting: false,
+};
+
+for (const each of [options, bridge]) {
+  if (process.argv.includes("--watch")) await (await esbuild.context(each)).watch();
+  else await esbuild.build(each);
 }

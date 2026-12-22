@@ -46,3 +46,16 @@ fn builtin_openui_skill_can_be_viewed_and_cannot_be_modified() {
     );
     assert!(handle_builtin(&ctx_other, Action::View, "custom-skill").is_none());
 }
+
+#[test]
+fn the_web_dashboard_skill_tells_how_a_page_gets_its_data() {
+    let cancel = CancellationToken::new();
+    let view = ToolContext::new(
+        "c1",
+        json!({"action": "view", "name": "web-dashboard"}),
+        None,
+        &cancel,
+    );
+    let viewed = handle_builtin(&view, Action::View, "web-dashboard").expect("handled");
+    assert!(viewed.output().contains("thingy.data("));
+}

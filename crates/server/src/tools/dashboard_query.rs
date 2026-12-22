@@ -17,12 +17,12 @@ use crate::{
 };
 use flashmind::{
     core::CancellationToken,
-    types::tool::{ToolContext, ToolResult},
+    types::tool::{Tool, ToolContext, ToolResult},
 };
 use reqwest::Url;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 /// Largest JSON body `fetch_json` reads from a public HTTPS endpoint.
 const MAX_FETCH_JSON_BYTES: u64 = 256 * 1024;
@@ -55,13 +55,16 @@ pub(crate) async fn execute(
     tool: &str,
     raw_arguments: &str,
 ) -> Result<String, ApiError> {
+    run(user, tool, parse_arguments(raw_arguments)?).await
+}
+
+/// [`execute`] with the arguments parsed.
+pub(crate) async fn run(user: &User, tool: &str, args: Value) -> Result<String, ApiError> {
     let tool = tool.trim();
 
     if tool.is_empty() {
         return Err(ApiError::bad_request("query tool name is required"));
     }
-
-    let args = parse_arguments(raw_arguments)?;
 
     let value = match tool {
         "fetch_json" => run_fetch_json(args).await?,
@@ -72,6 +75,15 @@ pub(crate) async fn execute(
     };
 
     serialize_bounded(&value)
+}
+
+/// Whether a dashboard may query `tool` for `user`: it is one of the built-in queries or a
+/// read-only tool of a connected app.
+pub(crate) async fn check(user: &User, tool: &str) -> Result<(), ApiError> {
+    match tool {
+        "fetch_json" | "stock_quote" | "list_routines" | "list_places" => Ok(()),
+        other => connected_read_tool(user, other).await.map(drop),
+    }
 }
 
 fn parse_arguments(raw: &str) -> Result<Value, ApiError> {
@@ -215,7 +227,8 @@ async fn run_list_places(user: &User, args: Value) -> Result<Value, ApiError> {
     Ok(json!({ "places": items }))
 }
 
-async fn run_connected_read_tool(user: &User, tool: &str, args: Value) -> Result<Value, ApiError> {
+/// The connected app's tool named `tool`, if it only reads.
+async fn connected_read_tool(user: &User, tool: &str) -> Result<Arc<dyn Tool>, ApiError> {
     let (app_tools, mcp_tools) = tokio::join!(user.app_tools(), user.mcp_tools());
 
     let mut said = app_tools.said;
@@ -240,6 +253,11 @@ async fn run_connected_read_tool(user: &User, tool: &str, args: Value) -> Result
         )));
     }
 
+    Ok(candidate)
+}
+
+async fn run_connected_read_tool(user: &User, tool: &str, args: Value) -> Result<Value, ApiError> {
+    let candidate = connected_read_tool(user, tool).await?;
     let cancel = CancellationToken::new();
     let call_id = format!("dashboard-query-{}", uuid::Uuid::new_v4());
     let result = tokio::time::timeout(

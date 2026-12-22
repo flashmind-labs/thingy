@@ -2149,6 +2149,7 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 /* Persistent full-pane OpenUI dashboard + docked linked-chat drawer */
 .dash-page { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden }
 .dash-canvas { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 24px 28px 32px; scrollbar-width: thin }
+.dash-frame { flex: 1 1 auto; min-height: 0; width: 100%; border: 0; background: var(--ink) }
 .dash-canvas > .oui-block { max-width: 1040px; margin: 0 auto }
 .dash-canvas .oui-stack { gap: 14px }
 .dash-canvas .oui-grid { gap: 12px }

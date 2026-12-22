@@ -120,6 +120,7 @@ sample_values! {
         ProfileSection::Routines,
         ProfileSection::Unknown,
     ]
+    DashboardFormat => [DashboardFormat::Openui, DashboardFormat::Html, DashboardFormat::Unknown]
     ProfileSource => [ProfileSource::User, ProfileSource::Curated, ProfileSource::Memory, ProfileSource::Unknown]
     MailApp => [MailApp::Gmail, MailApp::Outlook, MailApp::Fastmail, MailApp::Unknown]
     CreditUnit => [CreditUnit::Usd, CreditUnit::Credits, CreditUnit::Unknown]

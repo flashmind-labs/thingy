@@ -92,6 +92,13 @@ async fn main() -> Result<()> {
     let credential_key = Arc::new(CredentialKey::derive(&secret_key));
     let store = Store::open(&config.database_url()?, Embedders::empty()).await?;
 
+    // Without the folder, dashboards are read from the database as before.
+    match store.keep_dashboards_in(&config.dashboards_dir()).await {
+        Ok(0) => {}
+        Ok(moved) => log::info!("dashboards: moved {moved} from the database to their folders"),
+        Err(error) => log::warn!("dashboards: no folder to keep them in: {error:#}"),
+    }
+
     let openrouter_config_present = config.provider_key.is_some();
     let saved_openrouter = match openrouter::load_key(&store, &credential_key).await {
         Ok(saved) => saved,

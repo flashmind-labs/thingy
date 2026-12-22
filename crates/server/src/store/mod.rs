@@ -13,7 +13,10 @@ use anyhow::Result;
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use secrecy::{ExposeSecret, SecretString};
 use sqlx::{PgPool, postgres::PgPoolOptions};
-use std::{borrow::Cow, sync::Arc};
+use std::{
+    borrow::Cow,
+    sync::{Arc, OnceLock},
+};
 use tokio::sync::Notify;
 
 mod actions;
@@ -29,6 +32,7 @@ mod chats;
 mod credentials;
 mod cron_jobs;
 mod crons;
+mod dashboard_folders;
 pub(crate) mod dashboards;
 mod devices;
 mod digest;
@@ -78,7 +82,8 @@ pub use credentials::{
 };
 pub(crate) use cron_jobs::{ArmedCronJob, decode_schedule};
 pub(crate) use crons::{CronRun, LabelSource, RoutineName, UnnamedRoutine};
-pub use dashboards::{DashboardRow, SaveDashboard};
+use dashboard_folders::DashboardFolders;
+pub use dashboards::{DashboardQuery, DashboardRow, SaveDashboard};
 pub use devices::{PushDevice, PushService, PushToken};
 pub use digest::AttentionItem;
 pub use events::{EventRow, EventState, NewTriage, RecentEvent, TriageRow, TriggerRow, UpdateRow};
@@ -124,6 +129,8 @@ pub struct Store {
     crons_changed: Arc<Notify>,
     /// The bytes of kept files and pictures.
     blobs: Arc<dyn Blobs>,
+    /// Where dashboards keep their files, once the server has a folder for them.
+    dashboard_folders: Arc<OnceLock<DashboardFolders>>,
     /// Wakes the update streams when a user's log moves.
     updates: Arc<UpdateHub>,
 }
@@ -174,6 +181,7 @@ impl Store {
             memories,
             moves_changed: Arc::new(Notify::new()),
             crons_changed: Arc::new(Notify::new()),
+            dashboard_folders: Arc::default(),
             updates: Arc::default(),
         })
     }

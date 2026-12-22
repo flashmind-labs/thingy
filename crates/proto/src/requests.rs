@@ -1801,6 +1801,12 @@ requests! {
         model: Option<String>,
         voice: Option<String>,
     } => Call<VoiceModels>
+    /// Up to `FILE_PART` bytes of a file in an HTML dashboard's folder, from `offset` on.
+    /// `path` is relative to the folder. `NotFound` when absent or outside it.
+    520 GetDashboardFile { id: String, path: String, offset: u64 } => Call<FilePart>
+    /// Runs the read-only query an HTML dashboard declared as `name` when it was saved, and
+    /// returns its JSON payload as a UTF-8 JSON string.
+    521 QueryDashboardData { id: String, name: String } => Call<String>
 }
 
 #[cfg(test)]

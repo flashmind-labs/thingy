@@ -53,8 +53,16 @@ pub const BUILTIN_OPENUI: BuiltinSkill = BuiltinSkill {
     desktop_only: true,
 };
 
+/// Dashboards saved as web pages, for what OpenUI cannot draw.
+pub const BUILTIN_WEB_DASHBOARD: BuiltinSkill = BuiltinSkill {
+    name: "web-dashboard",
+    description: "Build a saved dashboard as a web page (HTML, CSS and JS), when the user asks for one or OpenUI cannot draw it",
+    body: include_str!("../../prompts/web-dashboard.md"),
+    desktop_only: true,
+};
+
 /// Every Thingy-controlled built-in skill, in listing order.
-pub const BUILTINS: &[BuiltinSkill] = &[BUILTIN_OPENUI];
+pub const BUILTINS: &[BuiltinSkill] = &[BUILTIN_OPENUI, BUILTIN_WEB_DASHBOARD];
 
 /// Looks up a built-in skill by name (case-insensitive).
 pub fn builtin(name: &str) -> Option<&'static BuiltinSkill> {

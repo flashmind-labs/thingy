@@ -13,7 +13,7 @@ import { currentLocation, go, goHome } from "./views.ts";
 import { paneOn, chatList, drawSide, reloadGroup, setPinned } from "./sidebar.ts";
 import { findCachedBot, openBotSheet } from "../lists/bots.ts";
 import { dashboardUpdatedMs } from "../lists/dashboards-state.ts";
-import { deleteDashboardById, findCachedDashboard, refreshOpenDashboard } from "../lists/dashboards.ts";
+import { deleteDashboardById, findCachedDashboard, reloadOpenDashboard } from "../lists/dashboards.ts";
 import { confirmSheet } from "../ui/menu.ts";
 import { showNotices } from "./notices.ts";
 
@@ -79,7 +79,7 @@ export function paneTitle(): ViewHead {
         type: "button",
         className: "dbtn quiet small",
         key: "dash-refresh",
-        onClick: () => { void refreshOpenDashboard(); },
+        onClick: () => { void reloadOpenDashboard(); },
       }, "Refresh"),
       createElement("button", {
         type: "button",

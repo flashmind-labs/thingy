@@ -219,6 +219,8 @@ pub fn router() -> Router {
         .call(super::dashboards::get_dashboard)
         .call(super::dashboards::delete_dashboard)
         .call(super::dashboards::query_dashboard_tool)
+        .call(super::dashboards::get_dashboard_file)
+        .call(super::dashboards::query_dashboard_data)
         .call(super::profile::get_user_profile)
         .call(super::profile::upsert_profile_entry)
         .call(super::profile::delete_profile_entry)

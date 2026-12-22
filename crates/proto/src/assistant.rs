@@ -69,6 +69,33 @@ pub enum ImprovementStatus {
     Unknown,
 }
 
+/// What a saved dashboard is drawn from.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::Display,
+    strum::EnumString,
+    strum::IntoStaticStr,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum DashboardFormat {
+    /// OpenUI Lang, which the app draws natively.
+    #[default]
+    Openui,
+    /// A web page, read with `GetDashboardFile`.
+    Html,
+    #[serde(other)]
+    #[strum(disabled)]
+    Unknown,
+}
+
 ffi_structs! {
     /// A bounded activity log, without copies of source messages or memory text.
     pub struct ImprovementEvent {
@@ -336,15 +363,18 @@ ffi_structs! {
         pub updated_at: String,
     }
 
-    /// A persistent interactive OpenUI dashboard saved by a chat session.
+    /// A persistent interactive dashboard saved by a chat session.
     pub struct Dashboard {
         pub id: String,
         pub title: String,
         /// One-line summary shown under the title, empty when omitted.
         #[serde(default)]
         pub description: String,
-        /// The OpenUI Lang source rendered natively on the desktop.
+        /// The OpenUI Lang source rendered natively on the desktop. For another format, a
+        /// notice for apps that do not know `format`.
         pub source: String,
+        #[serde(default)]
+        pub format: DashboardFormat,
         /// The chat that created or last updated this dashboard, when still present.
         #[serde(default)]
         pub chat_id: Option<String>,

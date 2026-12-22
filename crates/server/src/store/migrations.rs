@@ -613,6 +613,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "chat title settled",
         include_str!("../../migrations/0139_chat_title_settled.sql"),
     ),
+    (
+        140,
+        "dashboard folders",
+        include_str!("../../migrations/0140_dashboard_folders.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

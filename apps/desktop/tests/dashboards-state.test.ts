@@ -15,6 +15,7 @@ const board = (id: string, title: string, updated_at: string): Dashboard => ({
   title,
   description: "",
   source: 'root = Stack([Heading("Hi")])',
+  format: "openui",
   chat_id: "chat-1",
   created_at: "2026-12-21T10:00:00Z",
   updated_at,

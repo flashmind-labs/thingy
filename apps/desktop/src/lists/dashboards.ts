@@ -82,6 +82,7 @@ function dashboardPage() {
 let openDashboard: Dashboard | null = null;
 let openError: string | null = null;
 let openLoading = false;
+let reloads = 0;
 let drawerOpen = false;
 let drawerBusy = false;
 let drawerStatus: string | null = null;
@@ -137,7 +138,13 @@ export async function renderDashboard(id: string) {
   }
 }
 
-export async function refreshOpenDashboard() {
+/// Reads the open dashboard again and loads its page anew, for the Refresh button.
+export function reloadOpenDashboard() {
+  reloads++;
+  return refreshOpenDashboard();
+}
+
+async function refreshOpenDashboard() {
   const id = S.dashboardId;
   if (S.view !== "dashboard" || !id) return;
   try {
@@ -249,6 +256,7 @@ function drawDashboard() {
       view: "dashboard",
       props: {
         dashboard: openDashboard,
+        reloads,
         loading: openLoading,
         error: openError,
         drawerOpen,

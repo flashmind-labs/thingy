@@ -252,6 +252,11 @@ impl App {
         // Nor does it change routines: a routine's run is trusted, so one made here would act on the text.
         if untrusted {
             cron::remove_changing_tools(&mut registry);
+            registry.register(Arc::new(tools::dashboards::SaveDashboardTool {
+                user: user.clone(),
+                chat: Some(chat),
+                pages: false,
+            }));
         }
 
         if message

@@ -1,10 +1,12 @@
-// Pure types and helpers for persistent OpenUI dashboards.
+// Pure types and helpers for persistent dashboards.
 
 export interface Dashboard {
   id: string;
   title: string;
   description: string;
+  /// OpenUI Lang. For another format, a notice in it.
   source: string;
+  format: "openui" | "html" | "unknown";
   chat_id: string | null;
   created_at: string;
   updated_at: string;

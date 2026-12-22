@@ -116,6 +116,7 @@ pub fn registry(
     registry.register(Arc::new(dashboards::SaveDashboardTool {
         user: user.clone(),
         chat: chat_id,
+        pages: true,
     }));
     registry.register(Arc::new(dashboards::ListDashboardsTool {
         user: user.clone(),

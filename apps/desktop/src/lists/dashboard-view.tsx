@@ -1,14 +1,17 @@
-// Full-pane view for a persistent OpenUI dashboard with a docked linked-chat drawer
+// Full-pane view for a persistent dashboard with a docked linked-chat drawer
 // reusing Thingy's native ChatComposer.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { OpenUiBlock } from "../ui/openui.tsx";
 import { Spinner } from "../ui/kit.tsx";
 import { ChatComposer } from "../chat/composer-view.tsx";
 import { PANE } from "../bar/core.ts";
+import { DashboardPage } from "./dashboard-page.tsx";
 import type { Dashboard, DashboardChatTurn } from "./dashboards-state.ts";
 
 export interface DashboardViewProps {
   dashboard: Dashboard | null;
+  /// Counts the times the user asked for a fresh page.
+  reloads: number;
   loading: boolean;
   error: string | null;
   drawerOpen: boolean;
@@ -24,6 +27,7 @@ export interface DashboardViewProps {
 
 export function DashboardView({
   dashboard,
+  reloads,
   loading,
   error,
   drawerOpen,
@@ -95,14 +99,18 @@ export function DashboardView({
 
   return (
     <div className="dash-page" data-dashboard-id={dashboard.id}>
-      <div className="dash-canvas">
-        <OpenUiBlock
-          key={`${dashboard.id}:${dashboard.updated_at}`}
-          source={dashboard.source}
-          streaming={false}
-          onAction={onAction}
-        />
-      </div>
+      {dashboard.format === "html" ? (
+        <DashboardPage key={`${dashboard.id}:${dashboard.updated_at}:${reloads}`} id={dashboard.id} title={dashboard.title} />
+      ) : (
+        <div className="dash-canvas">
+          <OpenUiBlock
+            key={`${dashboard.id}:${dashboard.updated_at}`}
+            source={dashboard.source}
+            streaming={false}
+            onAction={onAction}
+          />
+        </div>
+      )}
 
       <section className={`dash-dock${drawerOpen ? " open" : ""}`} aria-label="Dashboard chat">
         <div className="dash-dock-in">
