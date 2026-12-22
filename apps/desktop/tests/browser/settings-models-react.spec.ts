@@ -25,7 +25,7 @@ test("a model slot is a searchable dropdown that picks with the keyboard", async
   await sheet.getByRole("button", { name: /^Models/ }).click();
   const chat = sheet.locator("#model-chat");
   await expect(chat).toHaveAccessibleName("Chat: Server default (DeepSeek: V4.1 Flash)");
-  await expect(chat).toHaveText("DeepSeek: V4.1 Flash (default)");
+  await expect(chat).toHaveText("DeepSeek: V4.1 Flash");
   await expect(sheet.locator("#model-voice")).toHaveText("Xiaomi: MiMo V2.6 Flash");
   if (shots) await sheet.screenshot({ path: `${shots}/models-page.png` });
 
@@ -185,7 +185,7 @@ test("Decisions row picks from decision models without a thinking menu and tests
   await expect(row).toBeVisible();
   await expect(sheet.locator("#thinking-decisions")).toHaveCount(0);
   const picker = sheet.locator("#model-decisions");
-  await expect(picker).toHaveText("Google: Gemini Decision 2 (default)");
+  await expect(picker).toHaveText("Google: Gemini Decision 2");
 
   await picker.click();
   await sheet.getByRole("option", { name: /SubQ Snap 1.3/ }).click();
