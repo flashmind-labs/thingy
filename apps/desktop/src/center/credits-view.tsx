@@ -2,7 +2,6 @@ import { useEffect, useRef } from "react";
 import { providerMark } from "../ui/icons.tsx";
 import {
   asOf,
-  calls,
   charactersLeft,
   charactersUsed,
   chatGptPlanLabel,
@@ -11,7 +10,6 @@ import {
   pillLabel,
   resetName,
   spentLine,
-  tokens,
   WARN_USED,
   type UsagePillState,
   type UsageSection,
@@ -87,19 +85,6 @@ export function CreditsView({ state, open, at, sections, toggle, openUrl }: Prop
         </div>
       </section>}
 
-      {chatgpt && <section className="cr-card">
-        <h5><span><Mark provider="chatgpt" />{chatGptPlanLabel(chatgpt.plan)}</span>{chatgpt.email && <span>{chatgpt.email}</span>}</h5>
-        <div className="cr-row"><span>Today</span><span>{tokens(chatgpt.tokens_today)} tokens · {calls(chatgpt.calls_today)}</span></div>
-        <div className="cr-row"><span>Last 7 days</span><span>{tokens(chatgpt.tokens_week)} tokens · {calls(chatgpt.calls_week)}</span></div>
-        <p className="cr-note">OpenAI does not share remaining plan % with third-party apps.</p>
-        <button
-          type="button"
-          ref={openrouter ? undefined : primaryLink}
-          className="cr-open"
-          onClick={() => openUrl(chatgpt.usage_url)}
-        >Manage ChatGPT usage</button>
-      </section>}
-
       {sections.map(section => <section key={section.title} className={section.title === "Last 24 hours" ? "cr-sec cr-stack" : "cr-sec"} aria-label={section.title}>
         <h6>{section.title}</h6>
         <table>
@@ -113,7 +98,15 @@ export function CreditsView({ state, open, at, sections, toggle, openUrl }: Prop
         </table>
       </section>)}
 
-      {openrouter && <button type="button" ref={primaryLink} className="cr-open" onClick={() => openUrl(CREDITS_PAGE)}>Open OpenRouter credits</button>}
+      {(openrouter || chatgpt) && <div className="cr-acts">
+        {openrouter && <button type="button" ref={primaryLink} className="cr-open" onClick={() => openUrl(CREDITS_PAGE)}>Open OpenRouter credits</button>}
+        {chatgpt && <button
+          type="button"
+          ref={openrouter ? undefined : primaryLink}
+          className="cr-open"
+          onClick={() => openUrl(chatgpt.usage_url)}
+        ><Mark provider="chatgpt" />ChatGPT usage</button>}
+      </div>}
     </div>}
   </>;
 }

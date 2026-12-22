@@ -84,10 +84,9 @@ test("the header shows ElevenLabs characters left with icons and ChatGPT plan in
   const pop = page.getByRole("dialog", { name: "Usage and credits" });
   await expect(pop).toContainText("ElevenLabs · Creator");
   await expect(pop).toContainText("66% used");
-  await expect(pop).toContainText("ChatGPT Pro");
-  await expect(pop).toContainText("person@example.com");
-  await expect(pop).toContainText("4.2k tokens · 3 calls");
-  await pop.getByRole("button", { name: "Manage ChatGPT usage" }).click();
+  await expect(pop).not.toContainText("OpenAI does not share");
+  await expect(pop).not.toContainText("4.2k tokens");
+  await pop.getByRole("button", { name: "ChatGPT usage" }).click();
   await expect.poll(() => page.evaluate(() =>
     window.__navigation.calls().filter(c => c.command === "open_url").map(c => c.args),
   )).toEqual([{ url: "https://chatgpt.com/settings/usage" }]);

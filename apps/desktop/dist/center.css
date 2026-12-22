@@ -920,7 +920,6 @@ button.pv-row .cc-ag { width: 16px; height: 16px; border-radius: 4px; font-size:
 .cr-lim > .bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--fg) 10%, transparent); overflow: hidden }
 .cr-lim .bar i { display: block; height: 100%; border-radius: inherit; background: var(--ok) }
 .cr-lim .bar i.warn { background: var(--warn) }
-.cr-note { margin: 4px 0 0; font-size: 11px; color: var(--muted); line-height: 15px }
 .cr-row { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; font-variant-numeric: tabular-nums }
 .cr-row small { color: var(--muted) }
 .cr-sec { margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--border) }
@@ -936,7 +935,8 @@ button.pv-row .cc-ag { width: 16px; height: 16px; border-radius: 4px; font-size:
 .cr-stack td { padding: 0 }
 .cr-stack td:empty { display: none }
 .cr-stack td:last-of-type { color: var(--muted); font-size: 11.5px; white-space: nowrap }
-.cr-open { display: block; width: 100%; margin-top: 10px; height: 28px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: transparent; color: var(--fg); font: inherit; font-size: 12px; cursor: pointer }
+.cr-acts { display: grid; gap: 6px; margin-top: 2px }
+.cr-open { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 28px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: transparent; color: var(--fg); font: inherit; font-size: 12px; cursor: pointer }
 .cr-open:hover, .cr-open:focus-visible { background: var(--elev) }
 .nt { position: relative; flex: none; margin-left: 10px }
 .nt[hidden] { display: none }
