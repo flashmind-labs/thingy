@@ -83,6 +83,7 @@ fn info(id: Uuid, kind: ChatKind, title: &str) -> ChatInfo {
         members: Vec::new(),
         apps_shared: true,
         bot_id: None,
+        archived: false,
     }
 }
 
@@ -532,4 +533,25 @@ fn tool_details_change_only_when_a_fetch_holds_something_new() {
     chats.forget(id);
     assert!(chats.tool_details(id).labels.is_empty());
     chats.clear();
+}
+
+#[test]
+fn an_archived_chat_stays_in_the_copy_and_an_older_copy_is_read_again() {
+    let dir = dir("archive");
+    let id = Uuid::new_v4();
+    let chats = Chats::load(dir.clone());
+    let mut chat = info(id, ChatKind::Session {}, "Lunch");
+    chat.archived = true;
+    chats.apply(page(3, vec![Update::Chat { update_id: 3, chat }]));
+
+    let reopened = Chats::load(dir.clone());
+    assert_eq!(reopened.last(), 3);
+    assert!(reopened.sessions().unwrap()[0].archived);
+    reopened.set_archived(id, false);
+    assert!(!reopened.sessions().unwrap()[0].archived);
+
+    // A copy written before archiving has no version: the log is read from the start.
+    fs::write(dir.join("index.json"), r#"{"last":3,"chats":[]}"#).unwrap();
+    assert_eq!(Chats::load(dir.clone()).last(), 0);
+    reopened.clear();
 }

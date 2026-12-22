@@ -26,3 +26,9 @@ test("the command key is Control on Windows and Command elsewhere", () => {
   assert.deepEqual(windowCommand(key("k", { metaKey: false, ctrlKey: true }), true, true), { kind: "palette" });
   assert.deepEqual(windowCommand(key("K", { altKey: true, shiftKey: true }), true, false), { kind: "palette" });
 });
+
+test("Cmd+W closes the window and Cmd+Shift+W archives the open chat", () => {
+  assert.deepEqual(windowCommand(key("w"), true, false), { kind: "close" });
+  assert.deepEqual(windowCommand(key("W", { shiftKey: true }), true, false), { kind: "archive" });
+  assert.deepEqual(windowCommand(key("W", { shiftKey: true, metaKey: false, ctrlKey: true }), true, true), { kind: "archive" });
+});

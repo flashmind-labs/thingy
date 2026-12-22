@@ -28,6 +28,8 @@ export interface ChatRow {
   pinned: boolean;
   updated_at: number;
   bot_id?: string | null;
+  /// Closed: left out of the sidebar and recent lists.
+  archived: boolean;
   snippet?: string;
 }
 

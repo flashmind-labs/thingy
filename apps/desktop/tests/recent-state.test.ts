@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { ChatRow } from "../src/bar/core.ts";
 import { type HoldInput, type HoldState, nextChat, nextHold, recentChats } from "../src/bar/recent-state.ts";
 
-const chat = (id: string, updated_at: number, pinned = false): ChatRow => ({ id, title: id, pinned, updated_at });
+const chat = (id: string, updated_at: number, pinned = false): ChatRow => ({ id, title: id, pinned, updated_at, archived: false });
 
 test("recent chats are the latest nine chats, pins aside", () => {
   const rows: ChatRow[] = [
@@ -16,6 +16,7 @@ test("recent chats are the latest nine chats, pins aside", () => {
   assert.equal(rows[0].id, "pinned-old");
   assert.deepEqual(recentChats([chat("a", 1), chat("b", 2)]).map(row => row.id), ["b", "a"]);
   assert.deepEqual(recentChats([]), []);
+  assert.deepEqual(recentChats([chat("a", 1), { ...chat("b", 2), archived: true }]).map(row => row.id), ["a"]);
 });
 
 test("holding the command key alone shows the strip after the wait; anything else hides it", () => {

@@ -165,6 +165,7 @@ pub(crate) async fn refresh_recent(app: AppHandle) {
     match thingy.sessions().await {
         Ok(mut chats) => {
             // The server lists pinned chats first; Recent is by time.
+            chats.retain(|c| !c.archived);
             chats.sort_by_key(|c| Reverse(c.updated_at));
             chats.truncate(RECENT);
             *app.state::<Recent>()

@@ -10,7 +10,7 @@ import { openReport } from "../report/report.ts";
 import { askThingy } from "./center.ts";
 import type { ChatItem, ViewHead } from "./state.ts";
 import { currentLocation, go, goHome } from "./views.ts";
-import { paneOn, chatList, drawSide, reloadGroup, setPinned } from "./sidebar.ts";
+import { paneOn, chatList, drawSide, reloadGroup, setArchived, setPinned } from "./sidebar.ts";
 import { findCachedBot, openBotSheet } from "../lists/bots.ts";
 import { dashboardUpdatedMs } from "../lists/dashboards-state.ts";
 import { deleteDashboardById, findCachedDashboard, reloadOpenDashboard } from "../lists/dashboards.ts";
@@ -54,6 +54,7 @@ export function paneTitle(): ViewHead {
         onClick: () => { openBotSheet(bot); },
       }, "Configure") : null,
       c ? pinButton(c) : null,
+      c ? archiveButton(c) : null,
     ].filter(Boolean);
     return {
       title: c?.title ?? (bot ? `New ${bot.name} chat` : "New chat"),
@@ -113,6 +114,11 @@ export function paneTitle(): ViewHead {
 function pinButton(c: ChatItem) {
   const label = c.pinned ? "Unpin" : "Pin to top";
   return createElement("button", { type: "button", className: c.pinned ? "dbtn quiet pin-btn on" : "dbtn quiet pin-btn", key: "pin", title: label, "aria-label": label, "aria-pressed": c.pinned, onClick: () => { void setPinned(c, !c.pinned); } }, createElement(Icon, { name: "pin", size: 14 }));
+}
+
+function archiveButton(c: ChatItem) {
+  const label = c.archived ? "Restore" : "Archive";
+  return createElement("button", { type: "button", className: "dbtn quiet pin-btn", key: "archive", title: label, "aria-label": label, onClick: () => { void setArchived(c, !c.archived); } }, createElement(Icon, { name: "archive", size: 14 }), c.archived ? " Restore" : null);
 }
 
 // ---------- Handoffs ----------

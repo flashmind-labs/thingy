@@ -214,6 +214,7 @@ fn keep_a_chat(chats: &Chats) -> Uuid {
                     members: Vec::new(),
                     apps_shared: true,
                     bot_id: None,
+                    archived: false,
                 },
             },
             message(

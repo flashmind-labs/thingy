@@ -19,7 +19,7 @@ import { pageHidden } from "../settings/subscription.ts";
 import { windowCommand } from "../ui/windowkeys.ts";
 import { state } from "./state.ts";
 import { currentLocation, go, goHistory, goHome } from "./views.ts";
-import { reloadGroup, paneOn, reloadChats, sidebarChats } from "./sidebar.ts";
+import { reloadGroup, paneOn, reloadChats, archiveOpenChat, sidebarChats } from "./sidebar.ts";
 import { readPending, showPending } from "./pane.ts";
 import { openSettings, closeSettings } from "../settings/sheet.ts";
 import { mountServerConnection } from "../ui/server-connection.tsx";
@@ -51,6 +51,7 @@ document.addEventListener("keydown", e => {
   switch (command.kind) {
     case "history": return goHistory(command.forward);
     case "close": return closeWindow();
+    case "archive": if (!e.repeat && !dialogOpen()) archiveOpenChat(); return;
     case "blocked": return;
     case "palette": return openPalette();
     case "settings": return openSettings();

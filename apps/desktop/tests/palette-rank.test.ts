@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { rank, type Entry, type HitKind, type PaletteIndex } from "../src/center/palette-rank.ts";
 
 function entry(kind: HitKind, title: string, id = title, detail = ""): Entry {
-  return { kind, id, title, detail, updated_at: null, keys: [title.toLowerCase()] };
+  return { kind, id, title, detail, updated_at: null, archived: false, keys: [title.toLowerCase()] };
 }
 
 function index(lists: Partial<PaletteIndex> = {}): PaletteIndex {
@@ -42,4 +42,10 @@ test("the top hit leads when several groups match, and lists once", () => {
   assert.equal(hits[0].top, true);
   assert.equal(hits.filter(h => h.top).length, 1);
   assert.equal(hits.filter(h => h.kind === "setting").length, 1);
+});
+
+test("an archived chat is found, and left out of the recent ones", () => {
+  const chats = [{ ...entry("chat", "old trip"), archived: true }, entry("chat", "lunch")];
+  assert.deepEqual(titles(rank("", index({ chats }))), ["lunch"]);
+  assert.deepEqual(titles(rank("trip", index({ chats }))), ["old trip"]);
 });

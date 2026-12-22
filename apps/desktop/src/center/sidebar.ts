@@ -4,6 +4,7 @@ import { invoke } from "../ui/tauri.ts";
 import { openPalette } from "./palette.ts";
 import { pane } from "../bar/pane.ts";
 import { live, S, type View } from "../bar/core.ts";
+import { nextChat } from "../bar/recent-state.ts";
 import { refreshHints } from "../bar/hints.ts";
 import { confirmSheet, openMenu, renameSheet } from "../ui/menu.ts";
 import { type ChatItem, state, type GroupSlot, type SidebarGroup, groups } from "./state.ts";
@@ -53,8 +54,8 @@ export async function reloadGroup(name: string) {
 /// The ids of the chats the sidebar lists, top to bottom: Pinned, Chats, then Bot chats.
 export function sidebarChats(): string[] {
   if (!state.subscribed) return [];
-  const pinned = chatList.filter(c => c.pinned);
-  const { general, byBot } = splitChatsByBot(chatList.filter(c => !c.pinned));
+  const pinned = openChats().filter(c => c.pinned);
+  const { general, byBot } = splitChatsByBot(openChats().filter(c => !c.pinned));
   const botChats = [...byBot.values()].flat();
   return [...pinned, ...general, ...botChats].map(c => c.id);
 }
@@ -99,6 +100,9 @@ function footer(): SideFooter {
 /// Pinned chats, then the newest of the rest, the open one
 /// highlighted.
 export let chatList: ChatItem[] = [];
+/// The listed chats that are not archived; `chatList` keeps those too, for the
+/// header of an open one.
+const openChats = () => chatList.filter(c => !c.archived);
 let chatFetch: Promise<ChatItem[]> | null = null;
 /// The chats the server last said have a run going on, from any device.
 let serverRunning: string[] = [];
@@ -160,9 +164,36 @@ export async function setPinned(c: ChatItem, pinned: boolean) {
   if (hadFocus) restorePinFocus(c.id);
 }
 
+/// Archives chat `c`, or restores it. Archiving the open chat moves on to the
+/// next one in the sidebar, or to a new chat when it was the only one.
+export async function setArchived(c: ChatItem, archived: boolean) {
+  const open = () => { const on = paneOn(); return on.view === "chat" && on.session === c.id; };
+  const next = nextChat(sidebarChats(), c.id);
+  const leave = archived && open();
+
+  try {
+    await invoke("archive_session", { id: c.id, archived });
+  } catch (e) {
+    confirmSheet({ title: archived ? "Could not archive the chat" : "Could not restore the chat", text: String(e), action: "OK", run: async () => {} });
+    return;
+  }
+
+  // Unless the user went elsewhere while the server answered.
+  if (leave && open()) go({ chat: next ? { session: next } : { session: null, botId: null } });
+  await reloadChats();
+}
+
+/// Archives the chat on screen (⇧⌘W). Nothing for a chat not yet listed.
+export function archiveOpenChat() {
+  const on = paneOn();
+  const c = on.view === "chat" ? chatList.find(row => row.id === on.session) : null;
+  if (c && !c.archived) void setArchived(c, true);
+}
+
 function chatMenu(e: MouseEvent, c: ChatItem) {
   openMenu(e, c.title, [
     { label: c.pinned ? "Unpin" : "Pin to top", on: () => setPinned(c, !c.pinned) },
+    { label: "Archive", on: () => setArchived(c, true) },
     { label: "Rename…", on: () => renameSheet({ title: "Rename chat", value: c.title, run: async title => { await invoke("rename_session", { id: c.id, title }); await reloadChats(); } }) },
     { label: "Delete…", warn: true, on: () => deleteChat(c) },
   ]);
@@ -190,6 +221,7 @@ function chatReact(c: ChatItem) {
   const on = paneOn(), current = on.view === "chat" && on.session === c.id;
   return createElement(SidebarChatRow, { chat: c, current, answering: running().has(c.id),
     open: () => { go({ chat: { session: c.id } }); }, pin: () => { void setPinned(c, !c.pinned); },
+    archive: () => { void setArchived(c, true); },
     menu: event => chatMenu(event, c) });
 }
 
@@ -199,7 +231,7 @@ registerSidebarGroup<ChatItem>("pinned", {
   onTitle: null,
   action: null,
   empty: null,
-  load: async () => state.subscribed ? (await fetchChats()).filter(c => c.pinned) : [],
+  load: async () => state.subscribed ? (await fetchChats()).filter(c => c.pinned && !c.archived) : [],
   render: chatReact,
   key: c => c.id,
 });
@@ -261,10 +293,10 @@ registerSidebarGroup<ChatItem>("chats", {
   order: 3,
   title: "Chats",
   onTitle: () => { go("chats"); },
-  empty: () => (chatList.some(c => !c.bot_id) ? "" : "No chats yet"),
+  empty: () => (openChats().some(c => !c.bot_id) ? "" : "No chats yet"),
   action: { label: "New chat", run: () => { go({ chat: { session: null, botId: null } }); } },
   // Pinned chats show under Pinned; bot chats nest under Bots.
-  load: async () => state.subscribed ? (await fetchChats()).filter(c => !c.pinned && !c.bot_id) : null,
+  load: async () => state.subscribed ? (await fetchChats()).filter(c => !c.pinned && !c.archived && !c.bot_id) : null,
   render: chatReact,
   key: c => c.id,
 });
@@ -319,7 +351,7 @@ function botMenu(e: MouseEvent, bot: Bot) {
 
 function botReact(bot: Bot) {
   const on = paneOn();
-  const { byBot } = splitChatsByBot(chatList.filter(c => !c.pinned));
+  const { byBot } = splitChatsByBot(openChats().filter(c => !c.pinned));
   const chats = byBot.get(bot.id) ?? [];
   const activeChat = on.view === "chat" && chats.some(c => c.id === on.session);
   const currentBot = on.view === "chat" && on.session === null && on.botId === bot.id;
@@ -347,6 +379,7 @@ function botReact(bot: Bot) {
     onMenu: event => botMenu(event, bot),
     onOpenChat: c => { go({ chat: { session: c.id } }); },
     onPinChat: c => { void setPinned(c, !c.pinned); },
+    onArchiveChat: c => { void setArchived(c, true); },
     onChatMenu: (event, c) => chatMenu(event, c),
   });
 }

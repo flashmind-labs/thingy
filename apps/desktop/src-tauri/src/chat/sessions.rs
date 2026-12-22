@@ -13,11 +13,11 @@ use std::collections::HashMap;
 use tauri::{State, WebviewWindow, ipc::Channel};
 use thingy_desktop_core::thingy::{image_uris, uploads};
 use thingy_proto::{
-    ApiError, CancelRun, Chart, ChartRange, ContextUsage, DeleteSession, DeleteTurnsFrom,
-    DropSteer, DropSteerWith, GetContextUsage, GetRouteCard, GetSessionAgents, GetSessionFiles,
-    GetSessionSources, GetShownCard, ListActiveRuns, PinSession, ReasoningLevel, RenameSession,
-    RouteCard, SentFiles, Session, SessionMatch, ShownCard, SteerRun, SteerRunWith, Steered,
-    StockChart, StopAgent, TurnAgent, TurnSources,
+    ApiError, ArchiveSession, CancelRun, Chart, ChartRange, ContextUsage, DeleteSession,
+    DeleteTurnsFrom, DropSteer, DropSteerWith, GetContextUsage, GetRouteCard, GetSessionAgents,
+    GetSessionFiles, GetSessionSources, GetShownCard, ListActiveRuns, PinSession, ReasoningLevel,
+    RenameSession, RouteCard, SentFiles, Session, SessionMatch, ShownCard, SteerRun, SteerRunWith,
+    Steered, StockChart, StopAgent, TurnAgent, TurnSources,
 };
 use uuid::Uuid;
 
@@ -338,6 +338,25 @@ pub async fn rename_session(thingy: Service<'_>, id: String, title: String) -> R
 #[tauri::command]
 pub async fn pin_session(thingy: Service<'_>, id: String, pinned: bool) -> Result<()> {
     thingy.call(PinSession { id, pinned }).await
+}
+
+#[tauri::command]
+pub async fn archive_session(thingy: Service<'_>, id: String, archived: bool) -> Result<()> {
+    let chat = Uuid::parse_str(&id).map_err(|_| DesktopError::BadRequest("not a chat".into()))?;
+    let request = ArchiveSession { id: chat, archived };
+
+    match thingy.call(request).await {
+        Ok(()) => {}
+        Err(e) if unknown_op(&e) => {
+            return Err(DesktopError::BadRequest(
+                "Update your Thingy server to archive chats.".into(),
+            ));
+        }
+        Err(e) => return Err(e),
+    }
+
+    thingy.chats().set_archived(chat, archived);
+    Ok(())
 }
 
 #[tauri::command]

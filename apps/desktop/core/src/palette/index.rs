@@ -118,6 +118,8 @@ pub struct Entry {
     /// When a chat's turns last changed, in milliseconds since the Unix epoch.
     /// `None` for every other kind.
     pub updated_at: Option<i64>,
+    /// An archived chat: found, and left out of the recent ones.
+    pub archived: bool,
     /// The lowercase texts it is found by.
     pub keys: Vec<String>,
 }
@@ -136,6 +138,7 @@ impl Entry {
             title,
             detail,
             updated_at: None,
+            archived: false,
             keys: keys.iter().map(|key| key.to_lowercase()).collect(),
         }
     }
@@ -175,6 +178,7 @@ fn chat_entry(session: &Session) -> Entry {
     let (id, title) = (session.id.clone(), session.title.clone());
     Entry {
         updated_at: Some(session.updated_at),
+        archived: session.archived,
         ..Entry::new(HitKind::Chat, id, title, String::new(), &[&session.title])
     }
 }
@@ -186,6 +190,7 @@ fn text_entry(found: SessionMatch) -> Entry {
     } = found;
     Entry {
         updated_at: Some(session.updated_at),
+        archived: session.archived,
         ..Entry::new(HitKind::Chat, session.id, session.title, snippet, &[])
     }
 }

@@ -9,6 +9,10 @@ function Pin({ id, pinned, toggle }: { id: string; pinned: boolean; toggle(): vo
   return <button type="button" className="pa" data-id={id} aria-label={pinned ? "Unpin" : "Pin to top"} onClick={event => { event.stopPropagation(); toggle(); }}><Icon name="pin" /></button>;
 }
 
+function Archive({ archive }: { archive(): void }) {
+  return <button type="button" className="arc" aria-label="Archive" title="Archive" onClick={event => { event.stopPropagation(); archive(); }}><Icon name="archive" size={13} /></button>;
+}
+
 export function SidebarChatRow({
   chat,
   current,
@@ -17,6 +21,7 @@ export function SidebarChatRow({
   now,
   open,
   pin,
+  archive,
   menu,
 }: {
   chat: ChatItem;
@@ -26,6 +31,7 @@ export function SidebarChatRow({
   now?: number;
   open(): void;
   pin(): void;
+  archive(): void;
   menu(event: MouseEvent): void;
 }) {
   const age = formatSidebarAge(chat.updated_at, now);
@@ -40,6 +46,7 @@ export function SidebarChatRow({
         <span className="tt">{chat.title}</span>
         {!answering && age && <span className="n cc-age">{age}</span>}
       </button>
+      <Archive archive={archive} />
       {answering ? <Spinner dot className="cc-run" label="Answering" title="Answering" /> : <Pin id={chat.id} pinned={chat.pinned} toggle={pin} />}
     </div>
   );
@@ -59,6 +66,7 @@ export function SidebarBotGroup({
   onMenu,
   onOpenChat,
   onPinChat,
+  onArchiveChat,
   onChatMenu,
 }: {
   bot: Bot;
@@ -74,6 +82,7 @@ export function SidebarBotGroup({
   onMenu(event: MouseEvent): void;
   onOpenChat(chat: ChatItem): void;
   onPinChat(chat: ChatItem): void;
+  onArchiveChat(chat: ChatItem): void;
   onChatMenu(event: MouseEvent, chat: ChatItem): void;
 }) {
   return (
@@ -121,6 +130,7 @@ export function SidebarBotGroup({
               now={now}
               open={() => onOpenChat(chat)}
               pin={() => onPinChat(chat)}
+              archive={() => onArchiveChat(chat)}
               menu={event => onChatMenu(event, chat)}
             />
           ))}

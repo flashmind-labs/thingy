@@ -7,7 +7,8 @@ export const RECENT_LIMIT = 9;
 /// The latest chats first, by when they last changed. Pins do not count here,
 /// and live mode's chats are chats like the others.
 export function recentChats(rows: readonly ChatRow[], limit = RECENT_LIMIT): ChatRow[] {
-  return [...rows]
+  return rows
+    .filter(row => !row.archived)
     .sort((a, b) => b.updated_at - a.updated_at)
     .slice(0, limit);
 }

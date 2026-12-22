@@ -53,6 +53,7 @@ export const SHORTCUTS: readonly ShortcutSection[] = [
     { keys: "⌘[", does: "Back" },
     { keys: "⌘]", does: "Forward" },
     { keys: "⌘W", does: "Close the window" },
+    { keys: "⇧⌘W", does: "Archive the open chat", needs: "server" },
     { keys: "⌘M", does: "Memories", needs: "server" },
     { keys: "⇧⌘M", does: "Pick the model", needs: "server" },
     { keys: "⌘J", does: "Routines", needs: "server" },
@@ -77,6 +78,7 @@ export const SHORTCUTS: readonly ShortcutSection[] = [
     { keys: "tab", does: "Actions", needs: "server" },
     { keys: "⌘R", does: "Rename", needs: "server" },
     { keys: "⌘P", does: "Pin", needs: "server" },
+    { keys: "⌘E", does: "Archive or restore a chat", needs: "server" },
     { keys: "⌘⌫", does: "Delete or forget", needs: "server" },
   ] },
   { title: "Sheets and menus", rows: [

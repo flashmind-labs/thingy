@@ -13,6 +13,8 @@ export interface Entry {
   snippet?: string;
   /// When a chat was last active, in ms since the epoch; null for the rest.
   updated_at: number | null;
+  /// An archived chat: found, and left out of the recent ones.
+  archived: boolean;
   /// The lowercase texts it is found by.
   keys: string[];
 }
@@ -95,7 +97,7 @@ function withText(tiers: Hit[][], text: Entry[]) {
 /// and the newest chats.
 export function rank(rawQuery: string, index: PaletteIndex, text: Entry[] = []): Hit[] {
   const query = rawQuery.trim().toLowerCase();
-  if (!query) return [...index.actions, ...index.chats.slice(0, RECENT_CHATS)];
+  if (!query) return [...index.actions, ...index.chats.filter(chat => !chat.archived).slice(0, RECENT_CHATS)];
   const chats = matches(query, index.chats);
   withText(chats, text.filter(entry => entry.kind === "chat"));
   const find = (group: Entry[]) => matches(query, group);

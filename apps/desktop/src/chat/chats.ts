@@ -18,6 +18,8 @@ export interface SessionSummary {
   /// When its turns last changed, in milliseconds since the Unix epoch.
   updated_at: number;
   bot_id?: string | null;
+  /// Closed: left out of the chat lists until restored.
+  archived: boolean;
   snippet?: string;
 }
 
@@ -30,13 +32,14 @@ interface SessionMatch {
 
 /// A chat action, as the row buttons name it.
 export type ChatAction =
-  | "rename" | "delete" | "cancel" | "rename-save" | "delete-yes" | "pin";
+  | "rename" | "delete" | "cancel" | "rename-save" | "delete-yes" | "pin" | "archive";
 
 // Pinned first, then the latest.
 const byRecent = (a: ChatRow, b: ChatRow) => (Number(b.pinned) - Number(a.pinned)) || (b.updated_at - a.updated_at);
 export function rows(sessions: SessionSummary[]) {
-  const all: ChatRow[] = sessions.map(s => ({ id: s.id, title: s.title || "New chat", pinned: s.pinned, updated_at: s.updated_at, bot_id: s.bot_id ?? null, snippet: s.snippet }));
-  return all.sort(byRecent).slice(0, 50);
+  const all: ChatRow[] = sessions.map(s => ({ id: s.id, title: s.title || "New chat", pinned: s.pinned, updated_at: s.updated_at, bot_id: s.bot_id ?? null, archived: Boolean(s.archived), snippet: s.snippet })).sort(byRecent);
+  // Archived chats come last, with their own limit, so they never push others out.
+  return [false, true].flatMap(archived => all.filter(c => c.archived === archived).slice(0, 50));
 }
 
 /// Moves chat `id` to the top of the cached list now, so ⌘K shows it there
@@ -45,7 +48,7 @@ export function touch(id: string, message?: string) {
   const old = S.cache.find(c => c.id === id);
   if (!old && !message) return;
   // A new array: the open list may be drawing the old one.
-  const c = { ...(old ?? { id, title: message!.slice(0, 80), pinned: false, bot_id: S.botId ?? null }), updated_at: Date.now() };
+  const c = { ...(old ?? { id, title: message!.slice(0, 80), pinned: false, bot_id: S.botId ?? null }), updated_at: Date.now(), archived: false };
   S.cache = [c, ...S.cache.filter(x => x.id !== id)].sort(byRecent);
 }
 
@@ -169,6 +172,10 @@ export async function chatAction(a: ChatAction) {
         break;
       case "pin":
         await invoke("pin_session", { id: c.id, pinned: !c.pinned });
+        reload();
+        break;
+      case "archive":
+        await invoke("archive_session", { id: c.id, archived: !c.archived });
         reload();
         break;
     }

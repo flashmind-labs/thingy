@@ -103,6 +103,7 @@ export function chatsKeys(e: KeyboardEvent, cmd: boolean) {
   if (arrowKey(e, S.chats)) { S.chats.mode = "list"; return drawChats(); }
   if (e.key === "Tab" && c) { e.preventDefault(); return chatMode(mode === "actions" ? "list" : "actions"); }
   if (cmd && key === "p" && c) { e.preventDefault(); return chatAction("pin"); }
+  if (cmd && key === "e" && c) { e.preventDefault(); return chatAction("archive"); }
   if (cmd && key === "r" && c) { e.preventDefault(); return chatAction("rename"); }
   if (cmd && e.key === "Backspace" && c) { e.preventDefault(); return chatAction("delete"); }
   if (e.key === "Enter" && c && mode === "list") { e.preventDefault(); return openRow(c); }

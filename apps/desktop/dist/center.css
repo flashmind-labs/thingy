@@ -157,9 +157,13 @@ button.cc-row:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) 
 /* The pin lies over the row's end, so counts line up with the links above; it takes the count's place on hover. */
 .cc-chat .pa { position: absolute; top: 0; right: 0; bottom: 0; display: grid; align-items: center; padding: 0 8px; border: 0; background: transparent; color: var(--muted); opacity: 0 }
 .cc-chat:hover .pa, .cc-chat .pa:focus-visible { opacity: 1 }
-.cc-chat:is(:hover, :focus-within) .open { padding-right: 30px }
 .cc-chat:is(:hover, :focus-within) .open .n { visibility: hidden }
 .cc-chat .pa:hover { color: var(--hot) }
+/* Archive sits left of the pin, and shows with it. */
+.cc-chat .arc { position: absolute; top: 0; right: 28px; bottom: 0; display: grid; align-items: center; padding: 0 4px; border: 0; background: transparent; color: var(--muted); opacity: 0 }
+.cc-chat:hover .arc, .cc-chat .arc:focus-visible { opacity: 1 }
+.cc-chat .arc:hover { color: var(--hot) }
+.cc-chat:is(:hover, :focus-within) .open { padding-right: 54px }
 .cc-grp.pinned .cc-chat .pa { color: var(--hot) }
 
 /* Scroll-position indicator and edge fades for the sidebar Chats list. */

@@ -30,6 +30,7 @@ fn chats_list_newest_first() {
         pinned: id == "old",
         updated_at,
         bot_id: None,
+        archived: false,
     };
     let lists = PaletteLists {
         chats: Some(vec![session("old", 1), session("new", 5)]),

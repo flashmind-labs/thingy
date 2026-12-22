@@ -4,6 +4,7 @@ import { commandKey, WINDOWS } from "./platform.ts";
 export type WindowCommand =
   | { kind: "history"; forward: boolean }
   | { kind: "close" }
+  | { kind: "archive" }
   | { kind: "blocked" }
   | { kind: "palette" | "settings" | "shortcuts" }
   | { kind: "pane"; view: "memories" | "routines" | "skills" };
@@ -15,7 +16,7 @@ export function windowCommand(event: WindowKeyEvent, subscribed: boolean, window
   if (!commandKey(event, windows)) return null;
   const key = event.key.toLowerCase();
   if ((key === "[" || key === "]") && !event.shiftKey) return { kind: "history", forward: key === "]" };
-  if (key === "w" && !event.shiftKey) return { kind: "close" };
+  if (key === "w") return { kind: event.shiftKey ? "archive" : "close" };
   if (key !== "k" && keyHidden(key, subscribed)) return { kind: "blocked" };
 
   switch (key) {

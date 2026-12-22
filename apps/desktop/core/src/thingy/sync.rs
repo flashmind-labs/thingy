@@ -66,9 +66,16 @@ struct Synced {
     details: HashMap<Uuid, ToolDetails>,
 }
 
+/// Raised when `ChatInfo` gains a field the server may already have set: an
+/// older copy is then read again from the start. 1 added `archived`.
+const INDEX_VERSION: u32 = 1;
+
 /// `index.json`: the cursor and the chats, without their messages.
 #[derive(Serialize, Deserialize)]
 struct Index {
+    /// `INDEX_VERSION` when written.
+    #[serde(default)]
+    version: u32,
     last: i64,
     chats: Vec<ChatInfo>,
     /// The alerts the lists leave out, kept so a start with no server
@@ -107,7 +114,11 @@ impl Chats {
             .and_then(|bytes| serde_json::from_slice::<Index>(&bytes).ok());
         if let Some(index) = index {
             synced.ready = index.ready;
-            synced.last = index.last;
+            synced.last = if index.version < INDEX_VERSION {
+                0
+            } else {
+                index.last
+            };
             synced.alerts = index.alerts.into_iter().collect();
 
             for chat in index.chats {
@@ -253,6 +264,7 @@ impl Chats {
         }
 
         let index = Index {
+            version: INDEX_VERSION,
             last: synced.last,
             chats: synced.chats.values().cloned().collect(),
             alerts: synced.alerts.iter().copied().collect(),
@@ -305,6 +317,13 @@ impl Chats {
         synced.details.remove(&id);
     }
 
+    /// Marks a chat archived or not ahead of the log, after doing so here.
+    pub fn set_archived(&self, id: Uuid, archived: bool) {
+        if let Some(chat) = self.synced().chats.get_mut(&id) {
+            chat.archived = archived;
+        }
+    }
+
     /// Leaves `alerts`, the sessions the assistant started on its own that
     /// the user has not replied to, out of `sessions` and `search`. Says
     /// whether that changed what those show.
@@ -348,6 +367,7 @@ impl Chats {
                 pinned: chat.pinned,
                 updated_at: synced.latest(chat.id),
                 bot_id: chat.bot_id.clone(),
+                archived: chat.archived,
             })
             .collect();
         sessions.sort_by_key(|s| (Reverse(s.pinned), Reverse(s.updated_at)));
@@ -406,6 +426,7 @@ impl Chats {
                         pinned: chat.pinned,
                         updated_at: synced.latest(chat.id),
                         bot_id: chat.bot_id.clone(),
+                        archived: chat.archived,
                     },
                     snippet,
                     from_user,
