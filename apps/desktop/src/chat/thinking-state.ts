@@ -53,10 +53,10 @@ export function pickOf(picks: ThinkingPicks, session: string | null, settingsDef
   return overrideOf(picks, session) ?? settingsDefault;
 }
 
-/// `picks` with chat `session` (a new chat when null) set to `pick`; picking
+/// `picks` with chat `session` (a new chat when null) set to `pick`; null or picking
 /// `settingsDefault` clears the override so the chat follows Settings again.
-export function choose(picks: ThinkingPicks, session: string | null, pick: ThinkingLevel, settingsDefault: ThinkingLevel = DEFAULT_THINKING): ThinkingPicks {
-  const level = pick === settingsDefault ? null : pick;
+export function choose(picks: ThinkingPicks, session: string | null, pick: ThinkingLevel | null, settingsDefault: ThinkingLevel = DEFAULT_THINKING): ThinkingPicks {
+  const level = pick === null || pick === settingsDefault ? null : pick;
 
   if (session === null) return { ...picks, fresh: level };
 

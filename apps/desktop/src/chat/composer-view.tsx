@@ -5,7 +5,6 @@ import { ICON } from "../ui/icons.tsx";
 import type { BotColor } from "../lists/bots-state.ts";
 
 const ChatModelPicker = lazy(() => import("./model-view.tsx").then(({ ChatModelPicker }) => ({ default: ChatModelPicker })));
-const ThinkingPicker = lazy(() => import("./thinking-view.tsx").then(({ ThinkingPicker }) => ({ default: ThinkingPicker })));
 
 export interface ChatComposerProps {
   running: boolean;
@@ -77,7 +76,7 @@ export function ChatComposer({
         onKeyDown={onKeyDown}
         onInput={onInput}
       />
-      {showThinking && <Suspense fallback={null}><ChatModelPicker /><ThinkingPicker /></Suspense>}
+      {showThinking && <Suspense fallback={null}><ChatModelPicker /></Suspense>}
       {extra}
       {running ? (
         <button type="button" className="dbtn dstop" id={stopId} aria-label="Stop the reply" onClick={onStop}>

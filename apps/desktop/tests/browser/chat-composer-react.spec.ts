@@ -278,22 +278,29 @@ test("composer defaults thinking to Settings without Auto and switches models ac
   });
   await page.evaluate(() => window.__navigation.open({ chat: { session: null } }));
 
-  // Defaults to Settings' thinking level (Medium) with no Auto option.
-  const picker = page.getByRole("button", { name: "Thinking: Medium" });
-  await expect(picker).toBeVisible();
-  await picker.focus();
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("menuitemradio", { name: /Auto/ })).toHaveCount(0);
-  await page.getByRole("menuitemradio", { name: /High/ }).click();
-  await expect(page.getByRole("button", { name: "Thinking: High" })).toBeVisible();
-
-  // Switch model in the composer for turn 1.
+  // Combined Beep-style picker defaults to Settings' model and thinking level with no Auto option.
   const modelBtn = page.locator("#modelAsk");
-  await expect(modelBtn).toHaveAccessibleName("Model: GPT-6.3 Astra (default)");
+  await expect(modelBtn).toHaveAccessibleName("Model: GPT-6.3 Astra (default), Thinking: Medium (default)");
+  await expect(page.locator("#thinkAsk")).toHaveCount(0);
+
   await modelBtn.click();
-  await page.getByRole("combobox", { name: "Search models" }).fill("sonnet");
-  await page.getByRole("option", { name: /Claude Sonnet 5.6/ }).click();
-  await expect(modelBtn).toHaveAccessibleName("Model: Claude Sonnet 5.6");
+  const dialog = page.getByRole("dialog", { name: "Model and thinking" });
+  await expect(dialog).toBeVisible();
+  const thinkingGroup = dialog.getByRole("radiogroup", { name: "Thinking" });
+  await expect(thinkingGroup.getByRole("radio", { name: /Auto/ })).toHaveCount(0);
+  await expect(thinkingGroup.getByRole("radio", { name: /Default/ })).toHaveAttribute("aria-checked", "true");
+
+  // Picking a thinking level updates it in place without closing the popover.
+  await thinkingGroup.getByRole("radio", { name: "High" }).click();
+  await expect(dialog).toBeVisible();
+  await expect(thinkingGroup.getByRole("radio", { name: "High" })).toHaveAttribute("aria-checked", "true");
+  await expect(modelBtn).toHaveAccessibleName("Model: GPT-6.3 Astra (default), Thinking: High");
+
+  // Search and pick a different model for turn 1 (picking a model closes the popover).
+  await dialog.getByRole("combobox", { name: "Search models" }).fill("sonnet");
+  await dialog.getByRole("option", { name: /Claude Sonnet 5\.6/ }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(modelBtn).toHaveAccessibleName("Model: Claude Sonnet 5.6, Thinking: High");
 
   const sent = () => page.evaluate(() =>
     window.__navigation.calls()
@@ -306,8 +313,8 @@ test("composer defaults thinking to Settings without Auto and switches models ac
 
   // Switch back to default model on turn 2 in the same chat.
   await modelBtn.click();
-  await page.getByRole("option", { name: /Default \(GPT-6\.3 Astra\)/ }).click();
-  await expect(modelBtn).toHaveAccessibleName("Model: GPT-6.3 Astra (default)");
+  await page.getByRole("option", { name: /Default.*GPT-6\.3 Astra/ }).click();
+  await expect(modelBtn).toHaveAccessibleName("Model: GPT-6.3 Astra (default), Thinking: High");
   await page.locator("#ask").fill("Turn two");
   await page.locator("#ask").press("Enter");
   await expect.poll(sent).toEqual([
@@ -315,8 +322,13 @@ test("composer defaults thinking to Settings without Auto and switches models ac
     { thinking: "high", model: null },
   ]);
 
+  // Escape closes the popover without affecting the open chat.
+  await modelBtn.click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
   // A new chat starts back on Settings' default thinking and model.
   await page.evaluate(() => window.__navigation.open({ chat: { session: null } }));
-  await expect(page.getByRole("button", { name: "Thinking: Medium" })).toBeVisible();
-  await expect(modelBtn).toHaveAccessibleName("Model: GPT-6.3 Astra (default)");
+  await expect(modelBtn).toHaveAccessibleName("Model: GPT-6.3 Astra (default), Thinking: Medium (default)");
 });

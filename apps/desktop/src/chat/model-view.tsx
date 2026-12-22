@@ -1,14 +1,17 @@
-// The composer's model picker: lets the user switch models across turns while
-// defaulting to Settings > Models > Chat.
+// The composer's Beep-style combined model and thinking picker: one compact pill
+// opening a two-column popover with searchable single-line models on the left
+// and thinking levels on the right.
 
-import { useEffect } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useStore } from "zustand";
-import { Combo, type ComboAfterPick } from "../settings/combo-view.tsx";
 import { Icon } from "../ui/icons.tsx";
+import { pushLayer } from "../ui/escape.ts";
 import { MAKER_LOGO_SVG } from "../ui/maker-logos.ts";
-import { formatContext, groupHeading, makerLogo, optionKey, optionModel, pricePair, searchModels, seconds, SHOWN, typedModel, type ListedModel, type PickerOption } from "../settings/models-state.ts";
-import { chatModels, defaultChatModel, ensureChatModelsLoaded, setModelPick } from "./model.ts";
-import { modelOverrideOf, shortModelName } from "./model-state.ts";
+import { makerLogo, type ListedModel } from "../settings/models-state.ts";
+import { chatModels, defaultChatModel, defaultChatThinking, ensureChatModelsLoaded, setModelPick } from "./model.ts";
+import { chatModelHeading, chatModelRowKey, chatModelRows, chatModelRowValue, chatModelTooltip, modelOverrideOf, modelPillView, placeModelPicker, shortModelName, type ChatModelRow, type PickerPlacement } from "./model-state.ts";
+import { picks, setPick, shownPick } from "./thinking.ts";
+import { overrideOf, pickLabel, THINKING_PICKS, type ThinkingLevel } from "./thinking-state.ts";
 
 function Badge({ id }: { id: string }) {
   const logo = makerLogo(id);
@@ -16,89 +19,330 @@ function Badge({ id }: { id: string }) {
   return <span className="dvendor" data-logo={logo} aria-hidden="true" dangerouslySetInnerHTML={{ __html: MAKER_LOGO_SVG[logo] }} />;
 }
 
+function Check() {
+  return <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12l5 5 9-10" /></svg>;
+}
+
 function bare(id: string): ListedModel {
   return { id, name: id, context_length: null, input_price: null, output_price: null, images: false, audio: false, suggested: true, first_token_ms: null, reasoning: null };
 }
 
+interface Lit {
+  readonly key: string;
+  readonly by: "keys" | "pointer";
+}
+
+const DEFAULT_WIDTH = 540;
+const DEFAULT_HEIGHT = 360;
+
 export function ChatModelPicker() {
   const state = useStore(chatModels);
+  const picksState = useStore(picks);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [lit, setLit] = useState<Lit | null>(null);
+  const [place, setPlace] = useState<PickerPlacement | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const listId = useId();
+
   useEffect(() => { ensureChatModelsLoaded(); }, []);
 
   const defaultId = defaultChatModel(state.owner);
+  const all = state.owner ? (state.choices ?? state.owner.suggested.map(bare)) : [];
+  const modelOverride = modelOverrideOf(state.picks, state.session);
+  const activeId = modelOverride ?? defaultId ?? "";
+  const isDefaultModel = modelOverride === null || modelOverride === defaultId;
+  const activeListed = all.find(model => model.id === activeId) ?? bare(activeId);
+  const defaultListed = all.find(model => model.id === (defaultId ?? "")) ?? bare(defaultId ?? "");
+
+  const settingsThinking = defaultChatThinking(state.owner);
+  const thinkingOverride = overrideOf(picksState.picks, picksState.session);
+  const activeThinking = shownPick(picksState, settingsThinking);
+  const isDefaultThinking = thinkingOverride === null;
+  const reasons = activeListed.reasoning !== false;
+
+  const { rows, more } = defaultId ? chatModelRows(all, defaultListed, query) : { rows: [] as readonly ChatModelRow[], more: 0 };
+  const highlight = lit === null ? -1 : rows.findIndex(row => chatModelRowKey(row) === lit.key);
+  const previewThinking = (rows[highlight] ?? rows[0])?.thinking ?? null;
+
+  const close = (refocus: "pill" | "ask" | "none") => {
+    setOpen(false);
+    setQuery("");
+    setLit(null);
+    setPlace(null);
+    if (refocus === "pill") button.current?.focus();
+    else if (refocus === "ask") {
+      const ask = document.getElementById("ask");
+      if (ask instanceof HTMLElement) ask.focus();
+      else button.current?.focus();
+    }
+  };
+
+  const openWith = (initialQuery: string) => {
+    setQuery(initialQuery);
+    setLit(null);
+    setPlace(null);
+    setOpen(true);
+  };
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    search.current?.focus();
+  }, [open]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const position = () => {
+      const pill = button.current, box = dialog.current;
+      if (!pill || !box) return;
+      const anchor = pill.getBoundingClientRect();
+      const width = box.offsetWidth || DEFAULT_WIDTH;
+      const height = Math.min(box.offsetHeight || DEFAULT_HEIGHT, DEFAULT_HEIGHT);
+      setPlace(placeModelPicker(
+        { top: anchor.top, left: anchor.left, width: anchor.width, height: anchor.height },
+        { width, height },
+        { width: window.innerWidth, height: window.innerHeight },
+      ));
+    };
+    position();
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
+    return () => {
+      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", position, true);
+    };
+  }, [open, rows.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) close("none");
+    };
+    document.addEventListener("pointerdown", outside);
+    const pop = pushLayer(() => close("pill"));
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      pop();
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || lit?.by !== "keys" || highlight < 0) return;
+    list.current?.querySelector<HTMLElement>(`[data-index="${highlight}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [highlight, lit, open]);
+
   if (!state.owner || !defaultId) return null;
 
-  const override = modelOverrideOf(state.picks, state.session);
-  const activeId = override ?? defaultId;
-  const isDefault = override === null || override === defaultId;
-  const all = state.choices ?? state.owner.suggested.map(bare);
-  const activeListed = all.find(model => model.id === activeId) ?? bare(activeId);
-  const defaultListed = all.find(model => model.id === defaultId) ?? bare(defaultId);
-  const short = shortModelName(activeListed.name);
-  const label = isDefault ? `Model: ${short} (default)` : `Model: ${short}`;
-
-  const search = (query: string) => {
-    const found = searchModels(all, query);
-    const shown = found.slice(0, SHOWN);
-    const options: PickerOption[] = shown.map(model => ({ kind: "listed", model }));
-    const words = query.trim().toLowerCase();
-    const defaultLabel = `Default (${shortModelName(defaultListed.name)})`;
-    if (!words || `${defaultLabel} ${defaultId} ${defaultListed.name}`.toLowerCase().includes(words)) {
-      options.unshift({ kind: "default", model: defaultId, label: defaultLabel });
-    }
-    const typed = typedModel(query);
-    if (typed.ok && !all.some(model => model.id === typed.id)) {
-      options.push({ kind: "typed", id: typed.id });
-    }
-    const note = <>
-      {!options.length && <div className="dcombo-note">No model matches. Type a full id, such as vendor/model, to use it anyway.</div>}
-      {found.length > shown.length && <div className="dcombo-note">{found.length - shown.length} more: keep typing to narrow the list.</div>}
-    </>;
-    return { options, note };
-  };
-
-  const selected = (option: PickerOption): boolean => {
-    switch (option.kind) {
-      case "default": return isDefault;
-      case "listed": return !isDefault && activeId === option.model.id;
-      case "typed": return !isDefault && activeId === option.id;
+  const isSelectedRow = (row: ChatModelRow): boolean => {
+    if (row.thinking !== null) return false;
+    switch (row.kind) {
+      case "default": return isDefaultModel;
+      case "listed": return !isDefaultModel && activeId === row.model.id;
+      case "typed": return !isDefaultModel && activeId === row.id;
     }
   };
 
-  const pick = (option: PickerOption): ComboAfterPick => {
-    setModelPick(optionModel(option));
-    return "close";
+  const pickRow = (row: ChatModelRow) => {
+    setModelPick(chatModelRowValue(row));
+    if (row.thinking !== null) setPick(row.thinking);
+    close("ask");
   };
 
-  return <Combo
-    id="modelAsk"
-    label={label}
-    field={<><Badge id={activeId} /><span className={isDefault ? "dmodel-lbl" : "dmodel-lbl picked"}>{short}</span></>}
-    listLabel="Model for this turn"
-    searchLabel="Search models"
-    placeholder="Search models, or type vendor/model"
-    locked={false}
-    multiple={false}
-    size="dcombo-composer"
-    search={search}
-    optionKey={optionKey}
-    selected={selected}
-    row={option => <Row option={option} />}
-    heading={groupHeading}
-    pick={pick}
-  />;
-}
+  const pickThinkingLevel = (level: ThinkingLevel | null) => {
+    setPick(level);
+  };
 
-function Row({ option }: { option: PickerOption }) {
-  const row = option.kind === "default" ? { badge: option.model, name: option.label, id: option.model, price: "", meta: "" }
-    : option.kind === "typed" ? { badge: option.id, name: `Use ${option.id}`, id: "Not in the list", price: "", meta: "" }
-    : {
-      badge: option.model.id, name: option.model.name, id: option.model.id, price: pricePair(option.model),
-      meta: [formatContext(option.model.context_length), option.model.first_token_ms ? `~${seconds(option.model.first_token_ms)}` : ""].filter(Boolean).join(" · "),
-    };
+  const move = (index: number) => {
+    const row = rows[index];
+    if (row) setLit({ key: chatModelRowKey(row), by: "keys" });
+  };
 
-  return <>
-    <Badge id={row.badge} />
-    <span className="dcombo-name"><b>{row.name}</b><small>{row.id}</small></span>
-    {(row.price || row.meta) && <span className="dcombo-meta"><span>{row.price}</span><small>{row.meta}</small></span>}
-  </>;
+  const onSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    const last = rows.length - 1;
+    switch (event.key) {
+      case "ArrowDown":
+        event.preventDefault();
+        if (last >= 0) move(highlight < 0 ? 0 : Math.min(highlight + 1, last));
+        break;
+      case "ArrowUp":
+        event.preventDefault();
+        if (last >= 0) move(highlight <= 0 ? 0 : highlight - 1);
+        break;
+      case "Home":
+        event.preventDefault();
+        if (last >= 0) move(0);
+        break;
+      case "End":
+        event.preventDefault();
+        if (last >= 0) move(last);
+        break;
+      case "Enter": {
+        if (event.metaKey) return;
+        event.preventDefault();
+        const row = rows[highlight] ?? rows[0];
+        if (row) pickRow(row);
+        break;
+      }
+      case "Escape":
+        event.preventDefault();
+        event.stopPropagation();
+        close("pill");
+        break;
+    }
+  };
+
+  const onDialogKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      close("pill");
+    }
+  };
+
+  const pill = modelPillView(shortModelName(activeListed.name), !isDefaultModel, activeThinking, !isDefaultThinking, reasons);
+  const thinkingChoices = THINKING_PICKS.filter(choice => reasons || choice.pick === "off" || choice.pick === activeThinking);
+  const dialogStyle: CSSProperties | undefined = place
+    ? {
+      top: `${place.top}px`,
+      left: `${place.left}px`,
+      width: `${place.width}px`,
+      ...(place.maxHeight === null ? {} : { "--pick-h": `${place.maxHeight}px` } as CSSProperties),
+    }
+    : undefined;
+
+  return <div className="dmodel" ref={root}>
+    <button
+      ref={button}
+      type="button"
+      id="modelAsk"
+      className="dmodel-pill"
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      aria-label={pill.ariaLabel}
+      title={pill.title}
+      onClick={() => (open ? close("pill") : openWith(""))}
+      onKeyDown={event => {
+        if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          openWith("");
+        } else if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
+          event.preventDefault();
+          openWith(event.key);
+        }
+      }}
+    >
+      <Badge id={activeId} />
+      <span className={pill.modelPicked ? "dmodel-lbl picked" : "dmodel-lbl"}>{pill.modelText}</span>
+      {pill.thinkingText && <small className={pill.thinkingPicked ? "dmodel-tlbl picked" : "dmodel-tlbl"}>{pill.thinkingText}</small>}
+      <Icon name="caretDown" size={12} />
+    </button>
+
+    {open && <div
+      ref={dialog}
+      className="dmodel-pick"
+      role="dialog"
+      aria-label="Model and thinking"
+      style={dialogStyle}
+      data-keeps-escape=""
+      onKeyDown={onDialogKeyDown}
+    >
+      <div className="dmodel-list">
+        <div className="dmodel-find">
+          <input
+            ref={search}
+            type="text"
+            role="combobox"
+            className="dmodel-search"
+            aria-label="Search models"
+            aria-expanded="true"
+            aria-controls={listId}
+            aria-autocomplete="list"
+            aria-activedescendant={highlight >= 0 ? `${listId}-${highlight}` : undefined}
+            placeholder="Search models…"
+            autoComplete="off"
+            spellCheck={false}
+            value={query}
+            onChange={event => { setQuery(event.currentTarget.value); setLit(null); }}
+            onKeyDown={onSearchKeyDown}
+          />
+        </div>
+        <div className="dmodel-rows" role="listbox" id={listId} ref={list} aria-label="Model for this turn">
+          {rows.map((row, index) => {
+            const key = chatModelRowKey(row);
+            const heading = chatModelHeading(rows, index, query);
+            const active = isSelectedRow(row);
+            const hi = index === highlight;
+            const badgeId = row.kind === "default" ? row.model : row.kind === "listed" ? row.model.id : row.id;
+            return <Fragment key={key}>
+              {heading && <div className="dmodel-group" role="presentation">{heading}</div>}
+              <button
+                type="button"
+                id={`${listId}-${index}`}
+                data-index={index}
+                role="option"
+                tabIndex={-1}
+                aria-selected={active}
+                title={chatModelTooltip(row)}
+                className={`dmodel-row${active ? " on" : ""}${hi ? " hi" : ""}`}
+                onMouseMove={event => {
+                  if (index !== highlight && (event.movementX || event.movementY)) setLit({ key, by: "pointer" });
+                }}
+                onMouseDown={event => event.preventDefault()}
+                onClick={() => pickRow(row)}
+              >
+                <Badge id={badgeId} />
+                <span className="dmodel-rlbl">{row.label}</span>
+                {row.note && <small>{row.note}</small>}
+                {active && <span className="dmodel-chk" aria-hidden="true"><Check /></span>}
+              </button>
+            </Fragment>;
+          })}
+          {!rows.length && <p className="dmodel-none" role="status">No model matches. Type vendor/model to use it anyway.</p>}
+          {more > 0 && <p className="dmodel-none" role="status">{more} more: keep typing to narrow.</p>}
+        </div>
+      </div>
+
+      <div className="dmodel-think" role="radiogroup" aria-label="Thinking">
+        <h5>Thinking</h5>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={isDefaultThinking}
+          className={isDefaultThinking ? "on" : ""}
+          onClick={() => pickThinkingLevel(null)}
+        >
+          <span className="dmodel-tl">Default</span>
+          <small>{pickLabel(settingsThinking)}</small>
+          {isDefaultThinking && <span className="dmodel-chk" aria-hidden="true"><Check /></span>}
+        </button>
+        {thinkingChoices.map(choice => {
+          const active = !isDefaultThinking && activeThinking === choice.pick;
+          const preview = previewThinking === choice.pick;
+          return <button
+            key={choice.pick}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            className={active ? "on" : preview ? "hi" : ""}
+            title={choice.hint}
+            onClick={() => pickThinkingLevel(choice.pick)}
+          >
+            <span className="dmodel-tl">{choice.label}</span>
+            {active && <span className="dmodel-chk" aria-hidden="true"><Check /></span>}
+          </button>;
+        })}
+        {!reasons && <p className="dmodel-none">This model does not support thinking.</p>}
+      </div>
+
+      <div className="dmodel-foot" aria-hidden="true">
+        <span><kbd>↑↓</kbd>move</span>
+        <span><kbd>↵</kbd>choose</span>
+        <span><kbd>esc</kbd>close</span>
+      </div>
+    </div>}
+  </div>;
 }

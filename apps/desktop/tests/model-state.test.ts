@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { adoptModel, chooseModel, modelOverrideOf, NO_MODEL_PICKS, parseModelPicks, shortModelName } from "../src/chat/model-state.ts";
+import { adoptModel, chatModelHeading, chatModelRows, chatModelRowValue, chatModelTooltip, chooseModel, modelOverrideOf, modelPillView, NO_MODEL_PICKS, parseModelPicks, placeModelPicker, shortModelName } from "../src/chat/model-state.ts";
+import type { ListedModel } from "../src/settings/models-state.ts";
+
+const sampleModels: ListedModel[] = [
+  { id: "openai/gpt-6.3-astra", name: "OpenAI: GPT-6.3 Astra", context_length: 400_000, input_price: 1.25, output_price: 10, images: true, audio: false, suggested: true, first_token_ms: 400, reasoning: true },
+  { id: "anthropic/claude-sonnet-5-6", name: "Anthropic: Claude Sonnet 5.6", context_length: 200_000, input_price: 2, output_price: 10, images: true, audio: false, suggested: false, first_token_ms: null, reasoning: true },
+  { id: "google/flash-plain", name: "Google: Flash Plain", context_length: 128_000, input_price: 0.1, output_price: 0.4, images: false, audio: false, suggested: false, first_token_ms: 250, reasoning: false },
+];
 
 test("a chat follows Settings' model until switched, and can switch across turns", () => {
   const def = "openai/gpt-6.3-astra";
@@ -34,4 +41,60 @@ test("stored model picks parse safely and shortModelName strips vendor prefixes"
   assert.deepEqual(parseModelPicks("bad json"), NO_MODEL_PICKS);
   assert.equal(shortModelName("OpenAI: GPT-6.3 Astra"), "GPT-6.3 Astra");
   assert.equal(shortModelName("anthropic/claude-sonnet-5.6"), "claude-sonnet-5.6");
+});
+
+test("chatModelRows lists Default first, supports normalized and thinking-level searches, and allows typed ids", () => {
+  const empty = chatModelRows(sampleModels, sampleModels[0], "");
+  assert.equal(empty.rows[0].kind, "default");
+  assert.equal(empty.rows[0].label, "Default");
+  assert.equal(empty.rows[0].note, "GPT-6.3 Astra");
+  assert.equal(chatModelHeading(empty.rows, 1, ""), "Recommended");
+  assert.equal(chatModelHeading(empty.rows, 2, ""), "All models");
+  assert.equal(chatModelRowValue(empty.rows[0]), null);
+  assert.match(chatModelTooltip(empty.rows[1]), /openai\/gpt-6\.3-astra.*in \$1\.25 · out \$10\.00/);
+
+  // Dash/dot normalization: "5.6" matches "claude-sonnet-5-6".
+  const dotted = chatModelRows(sampleModels, sampleModels[0], "sonnet 5.6");
+  assert.equal(dotted.rows.length, 1);
+  assert.equal(dotted.rows[0].label, "Claude Sonnet 5.6");
+
+  // Combined model + thinking search (Beep-style).
+  const leveled = chatModelRows(sampleModels, sampleModels[0], "sonnet high");
+  assert.equal(leveled.rows.length, 1);
+  assert.equal(leveled.rows[0].label, "Claude Sonnet 5.6 · High");
+  assert.equal(leveled.rows[0].thinking, "high");
+
+  // Non-reasoning model is excluded from high thinking search, allowed for off.
+  assert.equal(chatModelRows(sampleModels, sampleModels[0], "flash high").rows.length, 0);
+  const flashOff = chatModelRows(sampleModels, sampleModels[0], "flash off");
+  assert.equal(flashOff.rows.length, 1);
+  assert.equal(flashOff.rows[0].thinking, "off");
+
+  // Unlisted vendor/model can be picked directly.
+  const custom = chatModelRows(sampleModels, sampleModels[0], "acme/custom-1");
+  assert.equal(custom.rows.length, 1);
+  assert.equal(custom.rows[0].kind, "typed");
+  assert.equal(chatModelRowValue(custom.rows[0]), "acme/custom-1");
+});
+
+test("modelPillView and placeModelPicker compute combined label and popover geometry", () => {
+  const defPill = modelPillView("GPT-6.3 Astra", false, "medium", false, true);
+  assert.equal(defPill.ariaLabel, "Model: GPT-6.3 Astra (default), Thinking: Medium (default)");
+  assert.equal(defPill.thinkingText, "Medium");
+  assert.equal(defPill.modelPicked, false);
+  assert.equal(defPill.thinkingPicked, false);
+
+  const pickedPill = modelPillView("Claude Sonnet 5.6", true, "high", true, true);
+  assert.equal(pickedPill.ariaLabel, "Model: Claude Sonnet 5.6, Thinking: High");
+  assert.equal(pickedPill.modelPicked, true);
+  assert.equal(pickedPill.thinkingPicked, true);
+
+  const above = placeModelPicker({ top: 500, left: 600, width: 160, height: 28 }, { width: 540, height: 360 }, { width: 1000, height: 700 });
+  assert.equal(above.top, 500 - 6 - 360);
+  assert.equal(above.left, 600 + 160 - 540);
+  assert.equal(above.maxHeight, null);
+
+  const clamped = placeModelPicker({ top: 100, left: 40, width: 140, height: 28 }, { width: 540, height: 360 }, { width: 800, height: 300 });
+  assert.equal(clamped.left, 8);
+  assert.equal(clamped.maxHeight, 158);
 });

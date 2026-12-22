@@ -1,7 +1,9 @@
-// Per-chat model overrides: a chat follows Settings > Models > Chat by default,
-// or switches to any OpenRouter model across turns.
+// Per-chat model overrides and pure view-model helpers for the Beep-style
+// combined model and thinking picker in the composer.
 
 import { z } from "zod/v4";
+import { formatContext, pricePair, seconds, SHOWN, typedModel, vendorOf, type ListedModel } from "../settings/models-state.ts";
+import { pickLabel, THINKING_PICKS, type ThinkingLevel } from "./thinking-state.ts";
 
 /// Per-chat model overrides, and the one picked for a new chat before its first turn.
 export interface ModelPicks {
@@ -47,11 +49,232 @@ export function parseModelPicks(raw: string | null): ModelPicks {
   }
 }
 
-/// Short display name for the compact composer chip: "OpenAI: GPT-6.3 Astra" -> "GPT-6.3 Astra".
+/// Short display name for the compact composer chip and clean picker rows:
+/// "OpenAI: GPT-6.3 Astra" -> "GPT-6.3 Astra".
 export function shortModelName(name: string): string {
   const colon = name.indexOf(": ");
   if (colon >= 0) return name.slice(colon + 2);
   const slash = name.indexOf("/");
   if (slash >= 0) return name.slice(slash + 1);
   return name;
+}
+
+/// One row of the composer model picker's left column.
+export type ChatModelRow =
+  | { kind: "default"; model: string; label: string; note: string; thinking: ThinkingLevel | null }
+  | { kind: "listed"; model: ListedModel; label: string; note: string; thinking: ThinkingLevel | null }
+  | { kind: "typed"; id: string; label: string; note: string; thinking: ThinkingLevel | null };
+
+/// Search results for the left column: rows to display and how many extra matched.
+export interface ChatModelSearch {
+  readonly rows: readonly ChatModelRow[];
+  readonly more: number;
+}
+
+/// Lowercase text with `-` and `_` normalized to `.`, so `5.5` matches `claude-opus-5-5`.
+const normalizeSearch = (text: string) => text.toLowerCase().replace(/[-_]/g, ".");
+
+const wordsOf = (text: string) => normalizeSearch(text).split(/\s+/).filter(Boolean);
+
+const startsThinking = (word: string, level: { pick: ThinkingLevel; label: string }) =>
+  level.pick.startsWith(word) || level.label.toLowerCase().startsWith(word);
+
+/// Matches `models` against normalized search `words`.
+function filterModels(models: readonly ListedModel[], words: readonly string[]): ListedModel[] {
+  if (!words.length) return [...models];
+  return models.filter(model => {
+    const haystack = normalizeSearch(`${model.id} ${model.name}`);
+    return words.every(word => haystack.includes(word));
+  });
+}
+
+/// Counts how many models share each short name so duplicates get disambiguated with their vendor.
+function shortNameCounts(models: readonly ListedModel[]): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const model of models) {
+    const key = shortModelName(model.name).toLowerCase();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/// Builds the Beep-style single-line rows for `query`: `Default` with the Settings
+/// model right-aligned, then listed models (suggested first), plus a thinking-level
+/// reading (e.g. `sonnet high`) when a search word names a thinking level, and a typed
+/// `vendor/model` fallback when not listed.
+export function chatModelRows(models: readonly ListedModel[], defaultModel: ListedModel, query: string): ChatModelSearch {
+  const trimmed = query.trim();
+  const words = wordsOf(trimmed);
+  const counts = shortNameCounts(models);
+  const defaultShort = shortModelName(defaultModel.name);
+  const defaultText = normalizeSearch(`default ${defaultShort} ${defaultModel.name} ${defaultModel.id}`);
+
+  const makeListed = (model: ListedModel, thinking: ThinkingLevel | null): ChatModelRow => {
+    const short = shortModelName(model.name);
+    const label = thinking ? `${short} · ${pickLabel(thinking)}` : short;
+    const note = (counts.get(short.toLowerCase()) ?? 0) > 1 ? vendorOf(model.id) : "";
+    return { kind: "listed", model, label, note, thinking };
+  };
+
+  const exactFound = filterModels(models, words);
+  const exactShown = exactFound.slice(0, SHOWN);
+  const rows: ChatModelRow[] = exactShown.map(model => makeListed(model, null));
+
+  const defaultMatches = !words.length || words.every(word => defaultText.includes(word));
+  if (defaultMatches) {
+    const defaultRow: ChatModelRow = { kind: "default", model: defaultModel.id, label: "Default", note: defaultShort, thinking: null };
+    if (words.length && rows.length) rows.push(defaultRow);
+    else rows.unshift(defaultRow);
+  }
+
+  let extraMore = exactFound.length - exactShown.length;
+
+  // Support Beep-style combined search such as "sonnet high" or "high".
+  if (words.length > 0) {
+    for (const choice of THINKING_PICKS) {
+      const rest = words.filter(word => !startsThinking(word, choice));
+      if (rest.length === words.length) continue;
+
+      const restMatches = filterModels(models, rest).filter(model => model.reasoning !== false || choice.pick === "off");
+      if (rest.length === 0) {
+        if (defaultModel.reasoning !== false || choice.pick === "off") {
+          rows.push({ kind: "default", model: defaultModel.id, label: `Default · ${choice.label}`, note: defaultShort, thinking: choice.pick });
+        }
+        continue;
+      }
+
+      const cap = Math.max(0, SHOWN - rows.length);
+      const shown = restMatches.slice(0, cap);
+      for (const model of shown) rows.push(makeListed(model, choice.pick));
+      extraMore += Math.max(0, restMatches.length - shown.length);
+    }
+  }
+
+  const typed = typedModel(trimmed);
+  if (typed.ok && !models.some(model => model.id === typed.id)) {
+    rows.push({ kind: "typed", id: typed.id, label: `Use ${typed.id}`, note: "not listed", thinking: null });
+  }
+
+  return { rows, more: extraMore };
+}
+
+/// Stable key for a picker row.
+export function chatModelRowKey(row: ChatModelRow): string {
+  const tail = row.thinking ? `:${row.thinking}` : "";
+  switch (row.kind) {
+    case "default": return `default${tail}`;
+    case "listed": return `m-${row.model.id}${tail}`;
+    case "typed": return `t-${row.id}${tail}`;
+  }
+}
+
+/// The model id picking `row` sets (null clears the override back to Settings' default).
+export function chatModelRowValue(row: ChatModelRow): string | null {
+  switch (row.kind) {
+    case "default": return null;
+    case "listed": return row.model.id;
+    case "typed": return row.id;
+  }
+}
+
+/// Subtle section heading over `rows[index]` when not searching.
+export function chatModelHeading(rows: readonly ChatModelRow[], index: number, query: string): "Recommended" | "All models" | null {
+  const row = rows[index];
+  if (query.trim() || row?.kind !== "listed") return null;
+  const before = rows[index - 1];
+  const group = row.model.suggested;
+  if (before?.kind === "listed" && before.model.suggested === group) return null;
+  return group ? "Recommended" : "All models";
+}
+
+/// Hover tooltip for a model row: full id, price, context and speed without cluttering the row.
+export function chatModelTooltip(row: ChatModelRow): string {
+  switch (row.kind) {
+    case "default": return `Settings default (${row.model})`;
+    case "typed": return `Use custom OpenRouter id ${row.id}`;
+    case "listed": {
+      const details = [
+        row.model.id,
+        pricePair(row.model),
+        formatContext(row.model.context_length),
+        row.model.first_token_ms ? `~${seconds(row.model.first_token_ms)}` : "",
+      ].filter(Boolean);
+      return details.join(" · ");
+    }
+  }
+}
+
+/// Display model for the combined composer pill.
+export interface ModelPillView {
+  readonly modelText: string;
+  readonly modelPicked: boolean;
+  readonly thinkingText: string | null;
+  readonly thinkingPicked: boolean;
+  readonly ariaLabel: string;
+  readonly title: string;
+}
+
+/// Builds the combined pill text and accessible label for the active model and thinking level.
+export function modelPillView(
+  shortName: string,
+  modelOverridden: boolean,
+  thinking: ThinkingLevel,
+  thinkingOverridden: boolean,
+  reasons: boolean,
+): ModelPillView {
+  const showThinking = reasons || thinkingOverridden;
+  const thinkingLabel = pickLabel(thinking);
+  const modelPart = modelOverridden ? `Model: ${shortName}` : `Model: ${shortName} (default)`;
+  const thinkingPart = thinkingOverridden ? `Thinking: ${thinkingLabel}` : `Thinking: ${thinkingLabel} (default)`;
+  return {
+    modelText: shortName,
+    modelPicked: modelOverridden,
+    thinkingText: showThinking ? thinkingLabel : null,
+    thinkingPicked: thinkingOverridden,
+    ariaLabel: showThinking ? `${modelPart}, ${thinkingPart}` : modelPart,
+    title: "Switch model or thinking level for this chat",
+  };
+}
+
+/// A box on screen, in CSS pixels.
+export interface PickerRect {
+  readonly top: number;
+  readonly left: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/// Computed popover coordinates; `maxHeight` is set when clamped to available viewport space.
+export interface PickerPlacement {
+  readonly top: number;
+  readonly left: number;
+  readonly width: number;
+  readonly maxHeight: number | null;
+}
+
+/// Places the popover above `anchor` with right edges aligned when it fits there,
+/// else below, else on the roomier side cut to fit, matching Beep's `placePopover`.
+export function placeModelPicker(
+  anchor: PickerRect,
+  size: { readonly width: number; readonly height: number },
+  view: { readonly width: number; readonly height: number },
+  margin = 8,
+  gap = 6,
+): PickerPlacement {
+  const width = Math.min(size.width, Math.max(0, view.width - 2 * margin));
+  const left = Math.max(margin, Math.min(anchor.left + anchor.width - width, view.width - margin - width));
+  const above = anchor.top - gap - margin;
+  const below = view.height - (anchor.top + anchor.height) - gap - margin;
+  const under = Math.min(view.height - margin, anchor.top + anchor.height + gap);
+  const over = (h: number) => Math.max(margin, anchor.top - gap - h);
+
+  if (size.height <= above) return { top: over(size.height), left, width, maxHeight: null };
+  if (size.height <= below) return { top: under, left, width, maxHeight: null };
+
+  if (above >= below) {
+    const h = Math.max(120, above);
+    return { top: over(h), left, width, maxHeight: h };
+  }
+
+  return { top: under, left, width, maxHeight: Math.max(120, below) };
 }

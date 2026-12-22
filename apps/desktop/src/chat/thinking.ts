@@ -30,8 +30,8 @@ export function thinkingToSend(session: string | null, began: boolean): Thinking
   return override !== null && override === def ? null : override;
 }
 
-/// Fixes `pick` for the open chat, or for the new chat about to begin.
-export function setPick(pick: ThinkingLevel) {
+/// Fixes `pick` for the open chat, or for the new chat about to begin; null follows Settings.
+export function setPick(pick: ThinkingLevel | null) {
   const def = defaultChatThinking(chatModels.getState().owner);
   const now = choose(stored(), S.session, pick, def);
   save(now);
