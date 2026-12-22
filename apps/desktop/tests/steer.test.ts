@@ -7,7 +7,7 @@ import { turnElement, turnsOf, viewOf, type Turn } from "../src/chat/transcript.
 import { body, renderChat } from "../src/chat/chat.ts";
 import { follow, send, startRun, stop, type BarEvent } from "../src/chat/runs.ts";
 import { queued, S } from "../src/bar/core.ts";
-import { popQueued, sendNow } from "../src/chat/queue.ts";
+import { canSteer, popQueued, sendNow } from "../src/chat/queue.ts";
 import { textPrompt } from "../src/chat/queue-state.ts";
 import { attached } from "../src/chat/attach.ts";
 
@@ -268,7 +268,6 @@ test("a server that cannot take a prompt back leaves it to go into the reply", a
   delete answers.drop_steer;
 });
 
-// Last: an older server is remembered for the rest of the run of the app.
 test("a call's result that comes after a prompt sent into the reply finishes the call where it shows", async () => {
   const { turn, emit } = running("Find my employment contract");
   emit({ kind: "tool_started", call_id: "call-1", name: "mac_run_command", description: "Searching Documents", parent: null });
@@ -330,25 +329,6 @@ test("two prompts sent into a reply at once leave no empty turn with a heading",
 });
 
 
-test("with an older server, prompts wait in the queue and go out as one", async () => {
-  const { emit } = running("Find a flight");
-  answers.steer_run = "unsupported";
-  calls.length = 0;
-  await send("Direct only");
-  await settle();
-  await send("Under 300 euros");
-  await settle();
-  assert.equal(calls.filter(call => call.cmd === "steer_run").length, 1, "it asks only once");
-  assert.deepEqual(queued.get(SESSION)?.list, ["Direct only", "Under 300 euros"].map(textPrompt));
-  assert.match(bar.querySelector(".dhints")!.textContent!, /queue/);
-
-  emit({ kind: "finished", status: "completed" });
-  await later();
-  await settle();
-  assert.deepEqual(sent(), ["Direct only\n\nUnder 300 euros"]);
-  delete answers.steer_run;
-});
-
 /// The last prompt sent, with its pictures.
 const lastSent = () => {
   const { message, images } = calls.findLast(call => call.cmd === "send_prompt")!.args as { message: string; images: string[] };
@@ -357,6 +337,7 @@ const lastSent = () => {
 
 test("pictures sent during a reply wait with their words and go out once it ends", async () => {
   const { emit } = running("Find flights");
+  assert.equal(canSteer(), true, "words alone would go into the reply");
   calls.length = 0;
   attached.pics = ["data:fares"];
   await send("Dubai to London is cheaper");
@@ -383,6 +364,7 @@ test("pictures sent during a reply wait with their words and go out once it ends
 
 test("sending a queued picture now stops the reply and sends it", async () => {
   const { turn } = running("Find flights");
+  assert.equal(canSteer(), true, "words alone would go into the reply");
   calls.length = 0;
   attached.pics = ["data:fares"];
   await send("");
@@ -394,4 +376,24 @@ test("sending a queued picture now stops the reply and sends it", async () => {
   assert.deepEqual(lastSent(), { message: "What is this?", images: ["data:fares"] });
   assert.equal(sent().length, 1);
   assert.equal(queued.has(SESSION), false);
+});
+
+// Last: an older server is remembered for the rest of the run of the app.
+test("with an older server, prompts wait in the queue and go out as one", async () => {
+  const { emit } = running("Find a flight");
+  answers.steer_run = "unsupported";
+  calls.length = 0;
+  await send("Direct only");
+  await settle();
+  await send("Under 300 euros");
+  await settle();
+  assert.equal(calls.filter(call => call.cmd === "steer_run").length, 1, "it asks only once");
+  assert.deepEqual(queued.get(SESSION)?.list, ["Direct only", "Under 300 euros"].map(textPrompt));
+  assert.match(bar.querySelector(".dhints")!.textContent!, /queue/);
+
+  emit({ kind: "finished", status: "completed" });
+  await later();
+  await settle();
+  assert.deepEqual(sent(), ["Direct only\n\nUnder 300 euros"]);
+  delete answers.steer_run;
 });
