@@ -187,12 +187,13 @@ pub(crate) fn parse_chatgpt_models(response: &Value) -> Option<Vec<ModelInfo>> {
             if slug.is_empty() {
                 return None;
             }
-            let display = entry
+            let raw_display = entry
                 .get("display_name")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .unwrap_or(slug);
+            let display = readable_model_name(raw_display);
             let context_length = entry
                 .get("context_window")
                 .and_then(Value::as_u64)
@@ -213,6 +214,139 @@ pub(crate) fn parse_chatgpt_models(response: &Value) -> Option<Vec<ModelInfo>> {
         .collect();
 
     Some(models)
+}
+
+/// Known brand and acronym spellings, matching Beep's `display_name`.
+const MODEL_WORDS: &[(&str, &str)] = &[
+    ("claude", "Claude"),
+    ("cli", "CLI"),
+    ("codestral", "Codestral"),
+    ("deepseek", "DeepSeek"),
+    ("fim", "FIM"),
+    ("gemini", "Gemini"),
+    ("glm", "GLM"),
+    ("gpt", "GPT"),
+    ("grok", "Grok"),
+    ("kimi", "Kimi"),
+    ("llama", "Llama"),
+    ("minimax", "MiniMax"),
+    ("mistral", "Mistral"),
+    ("ocr", "OCR"),
+    ("openai", "OpenAI"),
+    ("oss", "OSS"),
+    ("qwen", "Qwen"),
+    ("tts", "TTS"),
+    ("vl", "VL"),
+    ("zai", "Z.ai"),
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NameJoin {
+    Nothing,
+    Version,
+    Date,
+}
+
+impl NameJoin {
+    fn after(part: &str) -> Self {
+        let digits = part.bytes().rev().take_while(u8::is_ascii_digit).count();
+
+        if digits == part.len() && (digits >= 4 || part.starts_with('0')) {
+            return Self::Date;
+        }
+
+        if (1..=2).contains(&digits) && !part[..part.len() - digits].ends_with('.') {
+            return Self::Version;
+        }
+
+        Self::Nothing
+    }
+}
+
+/// Formats a ChatGPT model display name or slug into a readable title like Beep:
+/// `"GPT-6.3-Astra"` -> `"GPT 6.3 Astra"`, `"gpt-6-1-terra"` -> `"GPT 6.1 Terra"`.
+fn readable_model_name(model: &str) -> String {
+    let parts: Vec<&str> = model
+        .split(['-', '_', ' '])
+        .filter(|part| !part.is_empty())
+        .collect();
+
+    let mut words: Vec<String> = Vec::with_capacity(parts.len());
+    let mut joins = NameJoin::Nothing;
+
+    for part in parts {
+        let short_number = part.len() <= 2 && part.bytes().all(|b| b.is_ascii_digit());
+
+        if short_number
+            && joins != NameJoin::Nothing
+            && let Some(last) = words.last_mut()
+        {
+            last.push(match joins {
+                NameJoin::Date => '-',
+                _ => '.',
+            });
+            last.push_str(part);
+            continue;
+        }
+
+        joins = NameJoin::after(part);
+        words.push(format_model_word(part));
+    }
+
+    if words.is_empty() {
+        return model.to_owned();
+    }
+
+    words.join(" ")
+}
+
+fn format_model_word(part: &str) -> String {
+    let lower = part.to_ascii_lowercase();
+
+    if let Some((_, known)) = MODEL_WORDS.iter().find(|(word, _)| *word == lower) {
+        return (*known).to_owned();
+    }
+
+    if let Some((brand, known)) = MODEL_WORDS.iter().find(|(word, _)| lower.starts_with(word))
+        && lower[brand.len()..].starts_with(|c: char| c.is_ascii_digit())
+    {
+        return format!("{known}{}", &part[brand.len()..]);
+    }
+
+    if is_model_size(&lower) {
+        return lower.to_ascii_uppercase();
+    }
+
+    if let Some(letter) = model_letter_version(&lower) {
+        return match letter {
+            'o' => lower,
+            _ => lower.to_ascii_uppercase(),
+        };
+    }
+
+    let mut chars = part.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+fn is_model_size(word: &str) -> bool {
+    let body = word.strip_prefix('a').unwrap_or(word);
+    let Some(number) = body.strip_suffix(['b', 'm', 'k']) else {
+        return false;
+    };
+    number.starts_with(|c: char| c.is_ascii_digit())
+        && number.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+}
+
+fn model_letter_version(word: &str) -> Option<char> {
+    let mut chars = word.chars();
+    let letter = chars.next().filter(char::is_ascii_alphabetic)?;
+    let rest = chars.as_str();
+    (rest.starts_with(|c: char| c.is_ascii_digit())
+        && rest.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
+    .then_some(letter)
 }
 
 #[async_trait]

@@ -280,7 +280,7 @@ test("composer defaults thinking to Settings without Auto and switches models ac
 
   // Combined Beep-style picker defaults to Settings' model and thinking level with no Auto option.
   const modelBtn = page.locator("#modelAsk");
-  await expect(modelBtn).toHaveAccessibleName("Model: GPT-6.3 Astra (default), Thinking: Medium (default)");
+  await expect(modelBtn).toHaveAccessibleName("Model: GPT 6.3 Astra (default), Thinking: Medium (default)");
   await expect(page.locator("#thinkAsk")).toHaveCount(0);
 
   await modelBtn.click();
@@ -294,7 +294,7 @@ test("composer defaults thinking to Settings without Auto and switches models ac
   await thinkingGroup.getByRole("radio", { name: "High" }).click();
   await expect(dialog).toBeVisible();
   await expect(thinkingGroup.getByRole("radio", { name: "High" })).toHaveAttribute("aria-checked", "true");
-  await expect(modelBtn).toHaveAccessibleName("Model: GPT-6.3 Astra (default), Thinking: High");
+  await expect(modelBtn).toHaveAccessibleName("Model: GPT 6.3 Astra (default), Thinking: High");
 
   // Search and pick a different model for turn 1 (picking a model closes the popover).
   await dialog.getByRole("combobox", { name: "Search models" }).fill("sonnet");
@@ -313,8 +313,8 @@ test("composer defaults thinking to Settings without Auto and switches models ac
 
   // Switch back to default model on turn 2 in the same chat.
   await modelBtn.click();
-  await page.getByRole("option", { name: /Default.*GPT-6\.3 Astra/ }).click();
-  await expect(modelBtn).toHaveAccessibleName("Model: GPT-6.3 Astra (default), Thinking: High");
+  await page.getByRole("option", { name: /Default.*GPT 6\.3 Astra/ }).click();
+  await expect(modelBtn).toHaveAccessibleName("Model: GPT 6.3 Astra (default), Thinking: High");
   await page.locator("#ask").fill("Turn two");
   await page.locator("#ask").press("Enter");
   await expect.poll(sent).toEqual([
@@ -330,5 +330,5 @@ test("composer defaults thinking to Settings without Auto and switches models ac
 
   // A new chat starts back on Settings' default thinking and model.
   await page.evaluate(() => window.__navigation.open({ chat: { session: null } }));
-  await expect(modelBtn).toHaveAccessibleName("Model: GPT-6.3 Astra (default), Thinking: Medium (default)");
+  await expect(modelBtn).toHaveAccessibleName("Model: GPT 6.3 Astra (default), Thinking: Medium (default)");
 });

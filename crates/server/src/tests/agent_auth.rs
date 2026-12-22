@@ -160,18 +160,19 @@ fn openrouter_authorize_url_supports_loopback_and_headless_modes() {
 fn parse_chatgpt_models_filters_by_visibility_and_prefixes_openai() {
     let payload = json!({
         "models": [
-            { "slug": "gpt-6.2-sol", "display_name": "GPT-6.2 Sol", "visibility": "list", "context_window": 272000 },
+            { "slug": "gpt-6.3-astra", "display_name": "GPT-6.3-Astra", "visibility": "list", "context_window": 272000 },
             { "slug": "hidden-model", "display_name": "Hidden", "visibility": "hide" },
-            { "slug": "gpt-6.1-sol", "display_name": "GPT-6.1 Sol", "visibility": "list" }
+            { "slug": "gpt-6-1-terra", "visibility": "list" }
         ]
     });
     let models = parse_chatgpt_models(&payload).expect("parsed");
 
     assert_eq!(models.len(), 2);
-    assert_eq!(models[0].id, "openai:gpt-6.2-sol");
-    assert_eq!(models[0].name.as_deref(), Some("ChatGPT: GPT-6.2 Sol"));
+    assert_eq!(models[0].id, "openai:gpt-6.3-astra");
+    assert_eq!(models[0].name.as_deref(), Some("ChatGPT: GPT 6.3 Astra"));
     assert_eq!(models[0].context_length, Some(272000));
-    assert_eq!(models[1].id, "openai:gpt-6.1-sol");
+    assert_eq!(models[1].id, "openai:gpt-6-1-terra");
+    assert_eq!(models[1].name.as_deref(), Some("ChatGPT: GPT 6.1 Terra"));
     assert_eq!(models[1].context_length, None);
 }
 

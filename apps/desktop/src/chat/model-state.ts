@@ -49,15 +49,126 @@ export function parseModelPicks(raw: string | null): ModelPicks {
   }
 }
 
-/// Short display name for the compact composer chip and clean picker rows:
-/// "OpenAI: GPT-6.3 Astra" -> "GPT-6.3 Astra".
+/// Known model brand and acronym spellings, matching Beep's `display_name`.
+const KNOWN_WORDS: Readonly<Record<string, string>> = {
+  claude: "Claude",
+  cli: "CLI",
+  codestral: "Codestral",
+  deepseek: "DeepSeek",
+  fim: "FIM",
+  gemini: "Gemini",
+  glm: "GLM",
+  gpt: "GPT",
+  grok: "Grok",
+  kimi: "Kimi",
+  llama: "Llama",
+  minimax: "MiniMax",
+  mistral: "Mistral",
+  ocr: "OCR",
+  openai: "OpenAI",
+  oss: "OSS",
+  qwen: "Qwen",
+  tts: "TTS",
+  vl: "VL",
+  zai: "Z.ai",
+};
+
+const BRAND_ENTRIES = Object.entries(KNOWN_WORDS);
+
+type JoinKind = "nothing" | "version" | "date";
+
+function joinAfter(part: string): JoinKind {
+  let digits = 0;
+  for (let i = part.length - 1; i >= 0 && part[i] >= "0" && part[i] <= "9"; i--) digits++;
+  if (digits === part.length && (digits >= 4 || part.startsWith("0"))) return "date";
+  if (digits >= 1 && digits <= 2 && !part.slice(0, part.length - digits).endsWith(".")) return "version";
+  return "nothing";
+}
+
+function isSizeToken(lower: string): boolean {
+  const body = lower.startsWith("a") ? lower.slice(1) : lower;
+  if (!/[bmk]$/.test(body)) return false;
+  const num = body.slice(0, -1);
+  return /^[0-9][0-9.]*$/.test(num);
+}
+
+function letterVersionChar(lower: string): string | null {
+  if (lower.length < 2 || !/^[a-z][0-9][0-9.]*$/.test(lower)) return null;
+  return lower[0];
+}
+
+function formatWord(part: string): string {
+  const lower = part.toLowerCase();
+  if (Object.hasOwn(KNOWN_WORDS, lower)) return KNOWN_WORDS[lower];
+
+  for (const [brand, known] of BRAND_ENTRIES) {
+    if (lower.startsWith(brand) && /^[0-9]/.test(lower.slice(brand.length))) {
+      return `${known}${part.slice(brand.length)}`;
+    }
+  }
+
+  if (isSizeToken(lower)) return lower.toUpperCase();
+
+  const letter = letterVersionChar(lower);
+  if (letter !== null) return letter === "o" ? lower : lower.toUpperCase();
+
+  return part.length ? `${part[0].toUpperCase()}${part.slice(1)}` : "";
+}
+
+/// Beep-style human-readable model name: splits `-`/`_`/spaces, joins numeric
+/// versions (`v4-1` -> `V4.1`), keeps dates, and applies brand casing.
+function formatReadableName(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return raw;
+
+  const parenMatch = trimmed.match(/^(.*?)(\s+\([^()]+\))$/);
+  const parenSuffix = parenMatch ? parenMatch[2] : "";
+  const withoutParen = parenMatch ? parenMatch[1].trim() : trimmed;
+
+  const colon = withoutParen.lastIndexOf(":");
+  const variant = colon > 0 && colon < withoutParen.length - 1 ? withoutParen.slice(colon + 1) : null;
+  const base = variant === null ? withoutParen : withoutParen.slice(0, colon);
+
+  const parts = base.split(/[-_\s]+/).filter(Boolean);
+  if (!parts.length) return trimmed;
+
+  const words: string[] = [];
+  let joins: JoinKind = "nothing";
+
+  for (const part of parts) {
+    const shortNumber = part.length <= 2 && /^[0-9]+$/.test(part);
+    if (shortNumber && joins !== "nothing" && words.length > 0) {
+      const sep = joins === "date" ? "-" : ".";
+      words[words.length - 1] = `${words[words.length - 1]}${sep}${part}`;
+      continue;
+    }
+    joins = joinAfter(part);
+    words.push(formatWord(part));
+  }
+
+  const variantSuffix = variant === null ? "" : ` (${formatWord(variant)})`;
+  return `${words.join(" ")}${variantSuffix}${parenSuffix}`;
+}
+
+/// Short human-readable display name for the compact composer chip and picker rows:
+/// "OpenAI: GPT-6.3 Astra" -> "GPT 6.3 Astra", "ChatGPT: GPT-6.3-Astra" -> "GPT 6.3 Astra".
 export function shortModelName(name: string): string {
   const colon = name.indexOf(": ");
-  if (colon >= 0) return name.slice(colon + 2);
-  if (name.startsWith("openai:")) return name.slice("openai:".length);
-  const slash = name.indexOf("/");
-  if (slash >= 0) return name.slice(slash + 1);
-  return name;
+  const stripped = colon >= 0
+    ? name.slice(colon + 2)
+    : name.startsWith("openai:")
+      ? name.slice("openai:".length)
+      : name.includes("/")
+        ? name.slice(name.indexOf("/") + 1)
+        : name;
+  return formatReadableName(stripped);
+}
+
+/// Human-readable vendor label from `model.name`'s `"Vendor: "` prefix, else its id vendor.
+function vendorLabel(model: ListedModel): string {
+  const colon = model.name.indexOf(": ");
+  if (colon > 0) return model.name.slice(0, colon).trim();
+  return formatWord(vendorOf(model.id));
 }
 
 /// One row of the composer model picker's left column.
@@ -84,19 +195,41 @@ const startsThinking = (word: string, level: { pick: ThinkingLevel; label: strin
 function filterModels(models: readonly ListedModel[], words: readonly string[]): ListedModel[] {
   if (!words.length) return [...models];
   return models.filter(model => {
-    const haystack = normalizeSearch(`${model.id} ${model.name}`);
+    const haystack = normalizeSearch(`${model.id} ${model.name} ${shortModelName(model.name)}`);
     return words.every(word => haystack.includes(word));
   });
 }
 
-/// Counts how many models share each short name so duplicates get disambiguated with their vendor.
-function shortNameCounts(models: readonly ListedModel[]): ReadonlyMap<string, number> {
-  const counts = new Map<string, number>();
+/// Groups models sharing a short name so duplicates can be disambiguated cleanly.
+function shortNameGroups(models: readonly ListedModel[]): ReadonlyMap<string, readonly ListedModel[]> {
+  const groups = new Map<string, ListedModel[]>();
   for (const model of models) {
     const key = shortModelName(model.name).toLowerCase();
-    counts.set(key, (counts.get(key) ?? 0) + 1);
+    const list = groups.get(key);
+    if (list) list.push(model);
+    else groups.set(key, [model]);
   }
-  return counts;
+  return groups;
+}
+
+/// Disambiguation note for `model`: when unsearched, headings already separate
+/// ChatGPT plan from OpenRouter, so only same-source name collisions show a vendor;
+/// when searching (no headings), cross-source collisions label "ChatGPT plan" vs "OpenRouter".
+function duplicateNote(model: ListedModel, peers: readonly ListedModel[], searching: boolean): string {
+  const mineIsChatGpt = isChatGptModel(model.id);
+  const relevant = searching ? peers : peers.filter(peer => isChatGptModel(peer.id) === mineIsChatGpt);
+  if (relevant.length <= 1) return "";
+
+  const hasChatGpt = relevant.some(peer => isChatGptModel(peer.id));
+  const hasOpenRouter = relevant.some(peer => !isChatGptModel(peer.id));
+
+  if (hasChatGpt && hasOpenRouter) {
+    if (mineIsChatGpt) return "ChatGPT plan";
+    const openRouterVendors = new Set(relevant.filter(peer => !isChatGptModel(peer.id)).map(vendorLabel));
+    return openRouterVendors.size > 1 ? `${vendorLabel(model)} · OpenRouter` : "OpenRouter";
+  }
+
+  return vendorLabel(model);
 }
 
 /// Builds the Beep-style single-line rows for `query`: `Default` with the Settings
@@ -106,14 +239,16 @@ function shortNameCounts(models: readonly ListedModel[]): ReadonlyMap<string, nu
 export function chatModelRows(models: readonly ListedModel[], defaultModel: ListedModel, query: string): ChatModelSearch {
   const trimmed = query.trim();
   const words = wordsOf(trimmed);
-  const counts = shortNameCounts(models);
+  const searching = words.length > 0;
+  const groups = shortNameGroups(models);
   const defaultShort = shortModelName(defaultModel.name);
   const defaultText = normalizeSearch(`default ${defaultShort} ${defaultModel.name} ${defaultModel.id}`);
 
   const makeListed = (model: ListedModel, thinking: ThinkingLevel | null): ChatModelRow => {
     const short = shortModelName(model.name);
     const label = thinking ? `${short} · ${pickLabel(thinking)}` : short;
-    const note = (counts.get(short.toLowerCase()) ?? 0) > 1 ? vendorOf(model.id) : "";
+    const peers = groups.get(short.toLowerCase()) ?? [];
+    const note = duplicateNote(model, peers, searching);
     return { kind: "listed", model, label, note, thinking };
   };
 
