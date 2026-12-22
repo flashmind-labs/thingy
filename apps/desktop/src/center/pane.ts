@@ -23,6 +23,7 @@ const APPS_TITLE: [string, string] = ["Apps", "What Thingy can use for you"];
 /// Titles of the pane's views; a chat takes its own name.
 const PANE_TITLES: Partial<Record<View, [string, string]>> = {
   chats: ["Chats", "Every chat, from the bar, this window and your phone"],
+  profile: ["Profile", "Your timezone, preferences, places, and people"],
   memories: ["Memories", "What Thingy knows about you"],
   routines: ROUTINES_TITLE,
   rnew: ROUTINES_TITLE,
@@ -115,7 +116,7 @@ function pinButton(c: ChatItem) {
 // ---------- Handoffs ----------
 
 /// What the bar or the tray asks the window to show (`CenterTarget` in center.rs).
-export type CenterTarget = "chats" | "memories" | "routines" | "skills" | "apps" | "settings" | "report"
+export type CenterTarget = "chats" | "profile" | "memories" | "routines" | "skills" | "apps" | "settings" | "report"
   | { chat: { session: string | null } } | { ask: { prompt: string } } | { notice: { session: string | null } };
 
 /// What the bar or tray asked the window to show, taken once.

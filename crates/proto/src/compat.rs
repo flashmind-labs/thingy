@@ -103,6 +103,18 @@ sample_values! {
     ModelUse => [ModelUse::Chat, ModelUse::Voice, ModelUse::Unknown]
     ImprovementStatus => [ImprovementStatus::Queued, ImprovementStatus::Running, ImprovementStatus::Pausing,
         ImprovementStatus::Paused, ImprovementStatus::Completed, ImprovementStatus::Failed, ImprovementStatus::Unknown]
+    ProfileSection => [
+        ProfileSection::About,
+        ProfileSection::Likes,
+        ProfileSection::Dislikes,
+        ProfileSection::Preferences,
+        ProfileSection::CurrentLocation,
+        ProfileSection::PlacesVisited,
+        ProfileSection::Work,
+        ProfileSection::Routines,
+        ProfileSection::Unknown,
+    ]
+    ProfileSource => [ProfileSource::User, ProfileSource::Curated, ProfileSource::Memory, ProfileSource::Unknown]
     MailApp => [MailApp::Gmail, MailApp::Outlook, MailApp::Fastmail, MailApp::Unknown]
     CreditUnit => [CreditUnit::Usd, CreditUnit::Credits, CreditUnit::Unknown]
     FlshSort => [FlshSort::Price, FlshSort::Throughput, FlshSort::Latency]

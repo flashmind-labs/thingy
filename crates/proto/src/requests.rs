@@ -1699,6 +1699,41 @@ requests! {
         #[serde(default)]
         arguments: String,
     } => Call<String>
+    /// The caller's profile: timezone, current location, saved places, curated entries, and people.
+    503 GetUserProfile {} => Call<UserProfile>
+    /// Creates or updates a user-owned profile entry and syncs its backing user memory.
+    504 UpsertProfileEntry {
+        #[serde(default)]
+        id: Option<String>,
+        section: ProfileSection,
+        text: String,
+        #[serde(default)]
+        detail: Option<String>,
+    } => Call<ProfileEntry>
+    /// Deletes a profile entry (or its backing live memory if uncurated).
+    505 DeleteProfileEntry { id: String } => Call<()>
+    /// Creates or updates a person's profile, how they relate to the user, and their relations.
+    506 UpsertPersonProfile {
+        #[serde(default)]
+        id: Option<String>,
+        #[serde(default)]
+        entity_id: Option<Uuid>,
+        name: String,
+        #[serde(default)]
+        relation: String,
+        #[serde(default)]
+        summary: String,
+        #[serde(default)]
+        aliases: Vec<String>,
+        #[serde(default)]
+        facts: Vec<String>,
+        #[serde(default)]
+        relations: Vec<PersonRelation>,
+    } => Call<PersonProfile>
+    /// Deletes a curated or user-owned person profile.
+    507 DeletePersonProfile { id: String } => Call<()>
+    /// Triggers background curation of the user's profile and people profiles.
+    508 CurateUserProfile {} => Call<UserProfile>
 }
 
 #[cfg(test)]

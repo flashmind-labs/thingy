@@ -18,6 +18,7 @@ const MIN_TEXT_QUERY: usize = 2;
 pub enum PaletteAction {
     NewChat,
     AllChats,
+    Profile,
     Memories,
     Routines,
     Skills,
@@ -32,6 +33,7 @@ impl PaletteAction {
             self,
             Self::NewChat
                 | Self::AllChats
+                | Self::Profile
                 | Self::Memories
                 | Self::Routines
                 | Self::Skills
@@ -43,6 +45,7 @@ impl PaletteAction {
         match self {
             Self::NewChat => "New chat",
             Self::AllChats => "All chats",
+            Self::Profile => "Profile",
             Self::Memories => "Memories",
             Self::Routines => "Routines",
             Self::Skills => "Skills",

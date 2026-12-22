@@ -14,6 +14,7 @@ mod mcp;
 mod mcp_config;
 mod memories;
 mod places;
+mod profile;
 mod routines;
 mod runs;
 mod sessions;
@@ -288,6 +289,7 @@ impl User {
             while user.tick(&mut ticks).await {
                 user.curate_if_needed(app.background_generator(user.id()))
                     .await;
+                crate::memory::profile::curator::curate_if_needed(&app, &user).await;
             }
         });
     }

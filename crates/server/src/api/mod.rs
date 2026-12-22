@@ -29,6 +29,7 @@ mod grants;
 mod live;
 mod location;
 mod memories;
+mod profile;
 pub(crate) mod retired;
 mod secrets;
 mod sessions;

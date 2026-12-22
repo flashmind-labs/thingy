@@ -2410,3 +2410,88 @@ body:has(> .server-reconnect) > :is(.cc-set-scrim, .am-scrim) { top: var(--recon
   .server-reconnect .server-name { display: none }
 }
 @media (prefers-reduced-motion: reduce) { .server-reconnect .dspin { animation: none } }
+
+/* ---------- Profile ---------- */
+.pf-page { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden }
+.pf-head { justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap }
+.pf-head-right { display: flex; align-items: center; gap: 8px }
+.pf-count { margin-left: 5px; font-size: 11px; opacity: .75 }
+.pf-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px 24px; display: flex; flex-direction: column; gap: 14px }
+.pf-meta-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; overflow: visible }
+.pf-meta-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap }
+.pf-meta-copy { display: flex; flex-direction: column; gap: 2px }
+.pf-meta-copy b { font-size: 14px; font-weight: 600 }
+.pf-meta-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+.pf-meta-divider { border-top: 1px solid var(--border); padding-top: 10px; display: flex; flex-direction: column; gap: 8px }
+.pf-loc-line { display: flex; align-items: center; gap: 8px; font-size: 13px }
+.pf-places { display: flex; flex-wrap: wrap; gap: 6px }
+.pf-place-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; font-size: 12px; border: 1px solid var(--border); background: var(--elev) }
+.pf-place-pill.here { border-color: var(--accent) }
+.pf-here-dot { font-size: 10px; font-weight: 600; color: var(--accent); text-transform: uppercase; letter-spacing: .04em }
+
+.pf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start }
+.pf-section { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px }
+.pf-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+.pf-sec-head h3 { margin: 0; font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 6px }
+.pf-empty { font-size: 12px; padding: 2px 0 }
+.pf-entries { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px }
+.pf-entry { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--ink) }
+.pf-entry-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 }
+.pf-entry-text { font-size: 13px; line-height: 18px; overflow-wrap: anywhere; user-select: text }
+.pf-entry-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap }
+.pf-detail-pill { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--elev); color: var(--muted) }
+.pf-src { font-size: 11px; color: var(--muted) }
+.pf-entry-acts { display: flex; gap: 2px; opacity: .35; transition: opacity .12s ease }
+.pf-entry:hover .pf-entry-acts, .pf-entry:focus-within .pf-entry-acts { opacity: 1 }
+
+.pf-inline-form { display: flex; flex-direction: column; gap: 6px; width: 100% }
+.pf-inline-form input, .pf-people-bar input, .pf-add-rel input, .pf-add-rel select {
+  padding: 6px 9px; border-radius: var(--radius-sm); border: 1px solid var(--border);
+  background: var(--surface); color: var(--fg); font: inherit; font-size: 13px;
+}
+.pf-inline-acts { display: flex; gap: 6px }
+
+.pf-people-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden }
+.pf-people-bar { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--border) }
+.pf-people-bar input { flex: 1; min-width: 0 }
+.pf-people-split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(210px, 270px) 1fr; overflow: hidden }
+.pf-people-list { border-right: 1px solid var(--border); overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 4px }
+.pf-person-row { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid transparent; background: transparent; color: inherit; cursor: pointer }
+.pf-person-row:hover { background: var(--hover) }
+.pf-person-row.active { background: var(--elev); border-color: var(--border) }
+.pf-person-row-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap }
+.pf-person-row-top b { font-size: 13px; font-weight: 600 }
+.pf-person-row small { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.pf-rel-badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--elev); border: 1px solid var(--border); color: var(--fg); font-weight: 500 }
+.pf-rel-badge.lg { font-size: 12px; padding: 2px 9px }
+
+.pf-person-detail { overflow-y: auto; padding: 14px 16px 24px }
+.pf-detail-card { padding: 16px 18px; display: flex; flex-direction: column; gap: 14px }
+.pf-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap }
+.pf-detail-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+.pf-detail-title h2 { margin: 0; font-size: 17px; font-weight: 600 }
+.pf-detail-acts { display: flex; align-items: center; gap: 6px }
+.pf-summary { margin: 0; font-size: 13px; line-height: 20px; user-select: text }
+.pf-detail-block { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border); padding-top: 12px }
+.pf-detail-block h4 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em }
+.pf-rel-list { display: flex; flex-direction: column; gap: 6px }
+.pf-rel-item { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 13px }
+.pf-pred { color: var(--muted); font-size: 12px }
+.pf-self-ref { font-weight: 500; font-size: 12px }
+.pf-entity-link, .pf-entity-tag { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--elev); color: var(--fg); font-size: 12px }
+.pf-entity-link { cursor: pointer }
+.pf-entity-link:hover { background: var(--hover) }
+.pf-entity-tag small { font-size: 10px; color: var(--muted); text-transform: lowercase }
+.pf-kind-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0 }
+.pf-facts { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; font-size: 13px; line-height: 19px; user-select: text }
+
+.pf-editor { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; max-width: 680px }
+.pf-editor-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+.pf-edit-rels { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-direction: column; gap: 4px }
+.pf-edit-rels li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px; border-radius: var(--radius-sm); background: var(--ink); font-size: 12px }
+.pf-add-rel { display: grid; grid-template-columns: 1fr 1fr auto auto; gap: 6px; align-items: center }
+@media (max-width: 640px) {
+  .pf-people-split { grid-template-columns: 1fr }
+  .pf-people-list { border-right: 0; border-bottom: 1px solid var(--border); max-height: 220px }
+  .pf-editor-grid, .pf-add-rel { grid-template-columns: 1fr }
+}

@@ -283,6 +283,9 @@ pub struct Saved {
     /// The skin, how much the windows show and the sidebar's width.
     #[serde(default)]
     pub appearance: Appearance,
+    /// Whether the user picked a timezone manually in Profile instead of syncing the OS timezone.
+    #[serde(default)]
+    pub timezone_manual: bool,
 }
 
 fn on() -> bool {
@@ -365,6 +368,7 @@ impl Default for Saved {
             show_avatar: true,
             avatar: AvatarSpot::default(),
             appearance: Appearance::default(),
+            timezone_manual: false,
         }
     }
 }

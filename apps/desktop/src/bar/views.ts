@@ -7,6 +7,7 @@ import { openSession } from "../chat/history.ts";
 import { renderLink, renderRevoked } from "./link.ts";
 import { drawDock, loadLiveChats, LV, openLive, renderLive } from "./live.ts";
 import { renderMemories } from "../lists/memories.ts";
+import { renderProfile } from "../lists/profile.ts";
 
 import { renderRoutines } from "../lists/routines.ts";
 import { renderSettings } from "../settings/settings.ts";
@@ -47,6 +48,7 @@ export async function refreshStatus() {
 const NAMED: Record<string, () => unknown> = {
   new: newChat,
   chats: renderChats,
+  profile: renderProfile,
   memories: renderMemories,
   routines: renderRoutines,
   skills: renderSkills,

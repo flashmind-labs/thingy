@@ -94,7 +94,10 @@ pub use merge::{Invite, Inviter, Merge, MergeInto};
 pub use messages::{Role, Step, StepBody, StepThought, StoredBody, StoredMessage, TurnRecord};
 pub use nodes::{NewNode, NodeRow};
 pub use places::{Crossed, NewPlace, NewPlaceRoutine, PlaceRoutine, SavedPlace};
-pub use profile::{ProfileNote, ProfileRead, StoredNote};
+pub use profile::{
+    NewPersonProfile, NewProfileEntry, PersonProfileRow, ProfileCurationState, ProfileEntryRow,
+    ProfileNote, ProfileRead, StoredNote,
+};
 pub use runs::{CreateRun, CutOff, FinishedTurn, RunCheckpoint, RunStatus, SavedTurn, Stranded};
 pub use secrets::{OpenedSecret, SecretAllow, SecretChange, SecretRow};
 pub use sessions::{

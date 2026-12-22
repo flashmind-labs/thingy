@@ -82,12 +82,20 @@ impl Store {
     }
 
     pub(crate) async fn get_timezone(&self, user: &UserKey) -> Result<String> {
+        Ok(self
+            .saved_timezone(user)
+            .await?
+            .unwrap_or_else(|| "UTC".into()))
+    }
+
+    /// The user's explicitly saved timezone, or `None` when none has been recorded yet.
+    pub(crate) async fn saved_timezone(&self, user: &UserKey) -> Result<Option<String>> {
         let timezone: Option<String> = sqlx::query_scalar("SELECT timezone FROM users WHERE id=$1")
             .bind(user.as_ref())
             .fetch_optional(&self.pool)
             .await?
             .flatten();
-        Ok(timezone.unwrap_or_else(|| "UTC".into()))
+        Ok(timezone)
     }
 
     /// The language codes the user picked to speak to Thingy, first one

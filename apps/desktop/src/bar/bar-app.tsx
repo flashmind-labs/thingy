@@ -12,6 +12,7 @@ import { GrantsList, RoutineEditor, RoutinesList } from "../lists/routines-view.
 import { SkillDetail, SkillsList } from "../lists/skills-view.tsx";
 import { SkillEditor } from "../lists/skill-editor.tsx";
 import { MemoriesShell } from "../lists/memories-shell.tsx";
+import { ProfileView } from "../lists/profile-view.tsx";
 import { BotsList } from "../lists/bots-view.tsx";
 import { DashboardView } from "../lists/dashboard-view.tsx";
 import { ChatShell } from "../chat/chat-shell.tsx";
@@ -33,6 +34,7 @@ export type BarPage =
   | { view: "skill"; props: ComponentProps<typeof SkillDetail> }
   | { view: "skill-editor"; props: ComponentProps<typeof SkillEditor> }
   | { view: "memories"; props: ComponentProps<typeof MemoriesShell> }
+  | { view: "profile"; props: ComponentProps<typeof ProfileView> }
   | { view: "bots"; props: ComponentProps<typeof BotsList> }
   | { view: "dashboard"; props: ComponentProps<typeof DashboardView> };
 
@@ -107,6 +109,7 @@ function Page({ page }: { page: BarPage }) {
     case "skill": return <SkillDetail {...page.props} />;
     case "skill-editor": return <SkillEditor key={page.props.skill.id} {...page.props} />;
     case "memories": return <MemoriesShell {...page.props} />;
+    case "profile": return <ProfileView {...page.props} />;
     case "bots": return <BotsList {...page.props} />;
     case "dashboard": return <DashboardView {...page.props} />;
   }

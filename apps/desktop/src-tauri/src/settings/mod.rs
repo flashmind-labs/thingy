@@ -9,6 +9,7 @@ pub(crate) mod grants;
 pub(crate) mod languages;
 pub(crate) mod memories;
 pub(crate) mod models;
+pub(crate) mod profile;
 pub(crate) mod routines;
 pub(crate) mod secrets;
 pub(crate) mod skills;

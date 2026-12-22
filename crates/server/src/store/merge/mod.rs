@@ -107,6 +107,8 @@ const MOVED: &[(&str, &[&str])] = &[
     ("user_integrations", &["provider"]),
     // Saved dashboards move with the account.
     ("dashboards", &[]),
+    // Curated user profile entries move with the account.
+    ("user_profile_entries", &[]),
 ];
 
 /// Characters unambiguous aloud and in any font: no 0/O, 1/I/L or U/V.
@@ -146,6 +148,8 @@ const OWN: &[&str] = &[
     "instructions_versions",
     "flsh_settings",
     "memory_spaces",
+    "person_profiles",
+    "profile_curation",
 ];
 
 impl Store {
@@ -502,6 +506,26 @@ async fn move_settings(tx: &mut PgConnection, source: &str, target: &str) -> Res
     .execute(&mut *tx)
     .await?;
     move_rows(tx, "flsh_settings", &[], source, target).await?;
+    // Curated person profiles: drop source rows whose linked entity already exists on target.
+    sqlx::query(
+        "DELETE FROM person_profiles s WHERE s.user_id=$1 AND s.entity_id IS NOT NULL
+         AND EXISTS (SELECT 1 FROM person_profiles t WHERE t.user_id=$2 AND t.entity_id=s.entity_id)",
+    )
+    .bind(source)
+    .bind(target)
+    .execute(&mut *tx)
+    .await?;
+    move_rows(tx, "person_profiles", &[], source, target).await?;
+    // One row of profile curation state per user: the target's stays when both have one.
+    sqlx::query(
+        "DELETE FROM profile_curation WHERE user_id=$1
+         AND EXISTS (SELECT 1 FROM profile_curation WHERE user_id=$2)",
+    )
+    .bind(source)
+    .bind(target)
+    .execute(&mut *tx)
+    .await?;
+    move_rows(tx, "profile_curation", &[], source, target).await?;
     // A timezone the target never set comes from the source.
     sqlx::query(
         "UPDATE users t SET timezone = s.timezone FROM users s

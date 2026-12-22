@@ -3,6 +3,59 @@
 
 use uuid::Uuid;
 
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::Display,
+    strum::EnumString,
+    strum::AsRefStr,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum ProfileSection {
+    About,
+    Likes,
+    Dislikes,
+    Preferences,
+    CurrentLocation,
+    PlacesVisited,
+    Work,
+    Routines,
+    #[serde(other)]
+    #[strum(disabled)]
+    Unknown,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::Display,
+    strum::EnumString,
+    strum::AsRefStr,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum ProfileSource {
+    User,
+    Curated,
+    Memory,
+    #[serde(other)]
+    #[strum(disabled)]
+    Unknown,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImprovementStatus {
@@ -298,5 +351,83 @@ ffi_structs! {
         /// RFC 3339 timestamps.
         pub created_at: String,
         pub updated_at: String,
+    }
+
+    /// One structured entry in the user's profile (about, likes, dislikes, places, etc.).
+    pub struct ProfileEntry {
+        pub id: String,
+        pub section: ProfileSection,
+        pub text: String,
+        #[serde(default)]
+        pub detail: Option<String>,
+        pub source: ProfileSource,
+        #[serde(default)]
+        pub memory_ids: Vec<String>,
+        pub updated_at: String,
+    }
+
+    /// A relationship connecting a person to another entity (person, place, org, project, pet, thing).
+    pub struct PersonRelation {
+        pub predicate: String,
+        pub target_name: String,
+        pub target_kind: String,
+        #[serde(default)]
+        pub target_entity_id: Option<Uuid>,
+        #[serde(default)]
+        pub memory_id: Option<String>,
+        /// True when the related entity is the subject of the predicate rather than the person.
+        #[serde(default)]
+        pub incoming: bool,
+    }
+
+    /// A profile of a person in the user's life, how they relate, and what they connect to.
+    pub struct PersonProfile {
+        pub id: String,
+        #[serde(default)]
+        pub entity_id: Option<Uuid>,
+        pub name: String,
+        #[serde(default)]
+        pub relation: String,
+        #[serde(default)]
+        pub summary: String,
+        #[serde(default)]
+        pub aliases: Vec<String>,
+        #[serde(default)]
+        pub facts: Vec<String>,
+        #[serde(default)]
+        pub relations: Vec<PersonRelation>,
+        #[serde(default)]
+        pub memory_ids: Vec<String>,
+        pub source: ProfileSource,
+        pub updated_at: String,
+    }
+
+    /// The last reported location fix for the user.
+    pub struct LocationSnapshot {
+        #[serde(default)]
+        pub place: Option<String>,
+        pub latitude: f64,
+        pub longitude: f64,
+        pub timezone: String,
+        pub updated_at: String,
+    }
+
+    /// The user's live profile: timezone, location, saved places, curated profile entries, and people.
+    pub struct UserProfile {
+        pub timezone: String,
+        #[serde(default)]
+        pub timezone_set: bool,
+        #[serde(default)]
+        pub location: Option<LocationSnapshot>,
+        #[serde(default)]
+        pub places: Vec<Place>,
+        #[serde(default)]
+        pub entries: Vec<ProfileEntry>,
+        #[serde(default)]
+        pub people: Vec<PersonProfile>,
+        #[serde(default)]
+        pub last_curated_at: Option<String>,
+        #[serde(default)]
+        pub curating: bool,
     }
 }

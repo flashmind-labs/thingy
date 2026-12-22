@@ -15,6 +15,7 @@ pub enum CenterTarget {
         session: Option<Uuid>,
     },
     Chats,
+    Profile,
     Memories,
     Routines,
     Skills,

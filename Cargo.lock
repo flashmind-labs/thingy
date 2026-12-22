@@ -6222,6 +6222,7 @@ dependencies = [
  "dirs",
  "dispatch2",
  "dpi",
+ "iana-time-zone",
  "iroh",
  "libc",
  "log",

@@ -24,7 +24,7 @@ const GROUPS: Record<HitKind, string> = { action: "Actions", setting: "Settings"
 /// The icon each kind draws with.
 const ICON_OF: Record<HitKind, keyof typeof IC> = { setting: "gear", action: "plus", chat: "chat", memory: "mem", routine: "loop" };
 /// The pane view each action opens.
-const ACTION_VIEWS: Record<string, PaneTarget> = { all_chats: "chats", memories: "memories", routines: "routines", skills: "skills", apps: "apps", settings: "settings" };
+const ACTION_VIEWS: Record<string, PaneTarget> = { all_chats: "chats", profile: "profile", memories: "memories", routines: "routines", skills: "skills", apps: "apps", settings: "settings" };
 
 let deps: PaletteDeps | null = null;
 /// Whether the palette is open, and its search field once drawn.

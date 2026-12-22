@@ -188,6 +188,12 @@ const BOTH: &[&str] = &[
      VALUES ($1, 'composio', E'\\\\x01', '1234')",
     "INSERT INTO dashboards (id, user_id, chat_id, title, source)
      VALUES ('dash-{t}', $1, '{chat}', 'Board {t}', 'root = Stack([Heading(\"Hi\")])')",
+    "INSERT INTO user_profile_entries (id, user_id, section, text, source)
+     VALUES (gen_random_uuid(), $1, 'likes', 'Coffee {t}', 'curated')",
+    "INSERT INTO person_profiles (id, user_id, name, relation, source)
+     VALUES (gen_random_uuid(), $1, 'Person {t}', 'Friend', 'curated')",
+    "INSERT INTO profile_curation (user_id, curated_at, memory_count, observation_count)
+     VALUES ($1, now(), 5, 2)",
 ];
 
 /// Rows only the source has, none clashing with the target's but the one grant.
@@ -242,6 +248,7 @@ const DROPPED: &[(&str, i64)] = &[
     ("places", 1),
     ("plan_usage", 1),
     ("profile_reads", 1),
+    ("profile_curation", 1),
     ("provider_routing", 1),
     ("route_cards", 1),
     ("shown_cards", 1),

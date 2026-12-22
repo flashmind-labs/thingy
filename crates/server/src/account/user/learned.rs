@@ -133,10 +133,40 @@ impl User {
 
     /// The memory profile for a chat's context, `None` when it is empty.
     pub async fn memory_profile(&self) -> Result<Option<String>> {
-        Ok(profile(
+        let mut base = profile(
             &self.store.profile_rows(&self.key).await?,
             self.today().await,
-        ))
+        );
+
+        let people = self.store.list_person_profiles(&self.key).await?;
+        let people_lines: Vec<String> = people
+            .into_iter()
+            .filter(|p| !p.relation.trim().is_empty() || !p.summary.trim().is_empty())
+            .take(8)
+            .map(|p| {
+                let rel = if p.relation.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", p.relation.trim())
+                };
+                let summary = if p.summary.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!(": {}", p.summary.trim())
+                };
+                format!("- {}{rel}{summary}", p.name)
+            })
+            .collect();
+
+        if !people_lines.is_empty() {
+            let block = format!("Key people:\n{}", people_lines.join("\n"));
+            base = Some(match base {
+                Some(existing) => format!("{existing}\n\n{block}"),
+                None => block,
+            });
+        }
+
+        Ok(base)
     }
 
     /// What to tell the model about the languages the user speaks: the ones

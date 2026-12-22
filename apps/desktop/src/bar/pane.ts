@@ -14,6 +14,7 @@ import { mountPane } from "./keys.ts";
 import { renderInvitePhone, renderLink, renderRevoked } from "./link.ts";
 
 import { renderMemories } from "../lists/memories.ts";
+import { renderProfile } from "../lists/profile.ts";
 
 import { renderRoutineEdit, renderRoutines, routineWhen, type Cron } from "../lists/routines.ts";
 import { renderSettings, settingsBack } from "../settings/settings.ts";
@@ -26,7 +27,7 @@ import { setPaneShown } from "../ui/active.ts";
 import { chatAsk } from "../chat/chat-shell.tsx";
 
 /// What the window can open in the pane: a CenterTarget in its JSON form.
-export type PanePage = "chats" | "memories" | "routines" | "skills" | "bots"
+export type PanePage = "chats" | "profile" | "memories" | "routines" | "skills" | "bots"
   | "apps" | "settings" | "link" | "invite" | "revoked";
 
 export type PaneTarget =
@@ -38,6 +39,7 @@ export type PaneTarget =
 /// Pages the window opens in the pane by name.
 const VIEWS: Record<PanePage, () => unknown> = {
   chats: renderChats,
+  profile: renderProfile,
   memories: renderMemories,
   routines: renderRoutines,
   skills: renderSkills,

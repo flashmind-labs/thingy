@@ -1,10 +1,106 @@
-//! State and notes of the one-time profile pass (see `crate::memory::profile`).
+//! State and notes of the one-time profile pass, curated user profile entries, and people profiles.
 
-use super::Store;
-use crate::account::user::UserKey;
+use super::{Store, pg_text};
+use crate::{
+    account::user::UserKey,
+    protocol::{PersonRelation, ProfileSection, ProfileSource},
+};
 use anyhow::Result;
 use chrono::{DateTime, NaiveDate, Utc};
-use sqlx::Row;
+use sqlx::{Row, postgres::PgRow, types::Json};
+use uuid::Uuid;
+
+/// One structured entry in the user's profile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileEntryRow {
+    pub id: Uuid,
+    pub section: ProfileSection,
+    pub text: String,
+    pub detail: Option<String>,
+    pub source: ProfileSource,
+    pub memory_ids: Vec<String>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Values to create or update a user profile entry.
+pub struct NewProfileEntry<'a> {
+    pub id: Option<Uuid>,
+    pub section: ProfileSection,
+    pub text: &'a str,
+    pub detail: Option<&'a str>,
+    pub source: ProfileSource,
+    pub memory_ids: &'a [String],
+}
+
+/// One curated or user-edited profile of a person in the user's life.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PersonProfileRow {
+    pub id: Uuid,
+    pub entity_id: Option<Uuid>,
+    pub name: String,
+    pub relation: String,
+    pub summary: String,
+    pub aliases: Vec<String>,
+    pub facts: Vec<String>,
+    pub relations: Vec<PersonRelation>,
+    pub memory_ids: Vec<String>,
+    pub source: ProfileSource,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Values to create or update a person profile.
+pub struct NewPersonProfile<'a> {
+    pub id: Option<Uuid>,
+    pub entity_id: Option<Uuid>,
+    pub name: &'a str,
+    pub relation: &'a str,
+    pub summary: &'a str,
+    pub aliases: &'a [String],
+    pub facts: &'a [String],
+    pub relations: &'a [PersonRelation],
+    pub memory_ids: &'a [String],
+    pub source: ProfileSource,
+}
+
+/// When the background profile curator last ran for a user and how much input existed then.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProfileCurationState {
+    pub curated_at: Option<DateTime<Utc>>,
+    pub memory_count: i32,
+    pub observation_count: i32,
+}
+
+fn entry_from(row: &PgRow) -> Result<ProfileEntryRow> {
+    let section: String = row.try_get("section")?;
+    let source: String = row.try_get("source")?;
+    Ok(ProfileEntryRow {
+        id: row.try_get("id")?,
+        section: section.parse().unwrap_or(ProfileSection::Unknown),
+        text: row.try_get("text")?,
+        detail: row.try_get("detail")?,
+        source: source.parse().unwrap_or(ProfileSource::Unknown),
+        memory_ids: row.try_get("memory_ids")?,
+        updated_at: row.try_get("updated_at")?,
+    })
+}
+
+fn person_from(row: &PgRow) -> Result<PersonProfileRow> {
+    let source: String = row.try_get("source")?;
+    let Json(relations): Json<Vec<PersonRelation>> = row.try_get("relations")?;
+    Ok(PersonProfileRow {
+        id: row.try_get("id")?,
+        entity_id: row.try_get("entity_id")?,
+        name: row.try_get("name")?,
+        relation: row.try_get("relation")?,
+        summary: row.try_get("summary")?,
+        aliases: row.try_get("aliases")?,
+        facts: row.try_get("facts")?,
+        relations,
+        memory_ids: row.try_get("memory_ids")?,
+        source: source.parse().unwrap_or(ProfileSource::Unknown),
+        updated_at: row.try_get("updated_at")?,
+    })
+}
 
 /// One thing the profile pass noticed about the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,6 +255,303 @@ impl Store {
         )
         .bind(user.as_ref())
         .bind(ids)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn list_profile_entries(
+        &self,
+        user: &UserKey,
+    ) -> Result<Vec<ProfileEntryRow>> {
+        let rows = sqlx::query(
+            "SELECT id, section, text, detail, source, memory_ids, updated_at
+             FROM user_profile_entries
+             WHERE user_id=$1
+             ORDER BY updated_at DESC, id",
+        )
+        .bind(user.as_ref())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(entry_from).collect()
+    }
+
+    pub(crate) async fn get_profile_entry(
+        &self,
+        user: &UserKey,
+        id: Uuid,
+    ) -> Result<Option<ProfileEntryRow>> {
+        let row = sqlx::query(
+            "SELECT id, section, text, detail, source, memory_ids, updated_at
+             FROM user_profile_entries
+             WHERE user_id=$1 AND id=$2",
+        )
+        .bind(user.as_ref())
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.as_ref().map(entry_from).transpose()
+    }
+
+    pub(crate) async fn upsert_profile_entry(
+        &self,
+        user: &UserKey,
+        entry: NewProfileEntry<'_>,
+    ) -> Result<ProfileEntryRow> {
+        let text = pg_text(entry.text);
+        let detail = entry.detail.map(pg_text);
+
+        if let Some(id) = entry.id {
+            let row = sqlx::query(
+                "UPDATE user_profile_entries
+                 SET section=$3, text=$4, detail=$5, source=$6, memory_ids=$7, updated_at=now()
+                 WHERE user_id=$1 AND id=$2
+                 RETURNING id, section, text, detail, source, memory_ids, updated_at",
+            )
+            .bind(user.as_ref())
+            .bind(id)
+            .bind(entry.section.as_ref())
+            .bind(text.as_ref())
+            .bind(detail.as_deref())
+            .bind(entry.source.as_ref())
+            .bind(entry.memory_ids)
+            .fetch_optional(&self.pool)
+            .await?;
+
+            if let Some(row) = row {
+                return entry_from(&row);
+            }
+        }
+
+        let row = sqlx::query(
+            "INSERT INTO user_profile_entries (user_id, section, text, detail, source, memory_ids)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             RETURNING id, section, text, detail, source, memory_ids, updated_at",
+        )
+        .bind(user.as_ref())
+        .bind(entry.section.as_ref())
+        .bind(text.as_ref())
+        .bind(detail.as_deref())
+        .bind(entry.source.as_ref())
+        .bind(entry.memory_ids)
+        .fetch_one(&self.pool)
+        .await?;
+        entry_from(&row)
+    }
+
+    pub(crate) async fn delete_profile_entry(
+        &self,
+        user: &UserKey,
+        id: Uuid,
+    ) -> Result<Option<ProfileEntryRow>> {
+        let row = sqlx::query(
+            "DELETE FROM user_profile_entries
+             WHERE user_id=$1 AND id=$2
+             RETURNING id, section, text, detail, source, memory_ids, updated_at",
+        )
+        .bind(user.as_ref())
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.as_ref().map(entry_from).transpose()
+    }
+
+    pub(crate) async fn list_person_profiles(
+        &self,
+        user: &UserKey,
+    ) -> Result<Vec<PersonProfileRow>> {
+        let rows = sqlx::query(
+            "SELECT id, entity_id, name, relation, summary, aliases, facts, relations, memory_ids, source, updated_at
+             FROM person_profiles
+             WHERE user_id=$1
+             ORDER BY updated_at DESC, id",
+        )
+        .bind(user.as_ref())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(person_from).collect()
+    }
+
+    pub(crate) async fn get_person_profile(
+        &self,
+        user: &UserKey,
+        id: Uuid,
+    ) -> Result<Option<PersonProfileRow>> {
+        let row = sqlx::query(
+            "SELECT id, entity_id, name, relation, summary, aliases, facts, relations, memory_ids, source, updated_at
+             FROM person_profiles
+             WHERE user_id=$1 AND id=$2",
+        )
+        .bind(user.as_ref())
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.as_ref().map(person_from).transpose()
+    }
+
+    pub(crate) async fn person_profile_by_entity(
+        &self,
+        user: &UserKey,
+        entity_id: Uuid,
+    ) -> Result<Option<PersonProfileRow>> {
+        let row = sqlx::query(
+            "SELECT id, entity_id, name, relation, summary, aliases, facts, relations, memory_ids, source, updated_at
+             FROM person_profiles
+             WHERE user_id=$1 AND entity_id=$2",
+        )
+        .bind(user.as_ref())
+        .bind(entity_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.as_ref().map(person_from).transpose()
+    }
+
+    pub(crate) async fn upsert_person_profile(
+        &self,
+        user: &UserKey,
+        person: NewPersonProfile<'_>,
+    ) -> Result<PersonProfileRow> {
+        let name = pg_text(person.name);
+        let relation = pg_text(person.relation);
+        let summary = pg_text(person.summary);
+        let aliases: Vec<String> = person
+            .aliases
+            .iter()
+            .map(|a| pg_text(a).into_owned())
+            .collect();
+        let facts: Vec<String> = person
+            .facts
+            .iter()
+            .map(|f| pg_text(f).into_owned())
+            .collect();
+
+        if let Some(id) = person.id {
+            let row = sqlx::query(
+                "UPDATE person_profiles
+                 SET entity_id=COALESCE($3, entity_id), name=$4, relation=$5, summary=$6,
+                     aliases=$7, facts=$8, relations=$9, memory_ids=$10, source=$11, updated_at=now()
+                 WHERE user_id=$1 AND id=$2
+                 RETURNING id, entity_id, name, relation, summary, aliases, facts, relations, memory_ids, source, updated_at",
+            )
+            .bind(user.as_ref())
+            .bind(id)
+            .bind(person.entity_id)
+            .bind(name.as_ref())
+            .bind(relation.as_ref())
+            .bind(summary.as_ref())
+            .bind(&aliases)
+            .bind(&facts)
+            .bind(Json(person.relations))
+            .bind(person.memory_ids)
+            .bind(person.source.as_ref())
+            .fetch_optional(&self.pool)
+            .await?;
+
+            if let Some(row) = row {
+                return person_from(&row);
+            }
+        }
+
+        if let Some(entity_id) = person.entity_id {
+            let row = sqlx::query(
+                "INSERT INTO person_profiles
+                     (user_id, entity_id, name, relation, summary, aliases, facts, relations, memory_ids, source)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                 ON CONFLICT (user_id, entity_id) WHERE entity_id IS NOT NULL
+                 DO UPDATE SET name=excluded.name, relation=excluded.relation, summary=excluded.summary,
+                     aliases=excluded.aliases, facts=excluded.facts, relations=excluded.relations,
+                     memory_ids=excluded.memory_ids, source=excluded.source, updated_at=now()
+                 RETURNING id, entity_id, name, relation, summary, aliases, facts, relations, memory_ids, source, updated_at",
+            )
+            .bind(user.as_ref())
+            .bind(entity_id)
+            .bind(name.as_ref())
+            .bind(relation.as_ref())
+            .bind(summary.as_ref())
+            .bind(&aliases)
+            .bind(&facts)
+            .bind(Json(person.relations))
+            .bind(person.memory_ids)
+            .bind(person.source.as_ref())
+            .fetch_one(&self.pool)
+            .await?;
+            return person_from(&row);
+        }
+
+        let row = sqlx::query(
+            "INSERT INTO person_profiles
+                 (user_id, entity_id, name, relation, summary, aliases, facts, relations, memory_ids, source)
+             VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9)
+             RETURNING id, entity_id, name, relation, summary, aliases, facts, relations, memory_ids, source, updated_at",
+        )
+        .bind(user.as_ref())
+        .bind(name.as_ref())
+        .bind(relation.as_ref())
+        .bind(summary.as_ref())
+        .bind(&aliases)
+        .bind(&facts)
+        .bind(Json(person.relations))
+        .bind(person.memory_ids)
+        .bind(person.source.as_ref())
+        .fetch_one(&self.pool)
+        .await?;
+        person_from(&row)
+    }
+
+    pub(crate) async fn delete_person_profile(
+        &self,
+        user: &UserKey,
+        id: Uuid,
+    ) -> Result<Option<PersonProfileRow>> {
+        let row = sqlx::query(
+            "DELETE FROM person_profiles
+             WHERE user_id=$1 AND id=$2
+             RETURNING id, entity_id, name, relation, summary, aliases, facts, relations, memory_ids, source, updated_at",
+        )
+        .bind(user.as_ref())
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.as_ref().map(person_from).transpose()
+    }
+
+    pub(crate) async fn profile_curation_state(
+        &self,
+        user: &UserKey,
+    ) -> Result<ProfileCurationState> {
+        let row = sqlx::query(
+            "SELECT curated_at, memory_count, observation_count
+             FROM profile_curation
+             WHERE user_id=$1",
+        )
+        .bind(user.as_ref())
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(row) = row else {
+            return Ok(ProfileCurationState::default());
+        };
+        Ok(ProfileCurationState {
+            curated_at: row.try_get("curated_at")?,
+            memory_count: row.try_get("memory_count")?,
+            observation_count: row.try_get("observation_count")?,
+        })
+    }
+
+    pub(crate) async fn mark_profile_curated(
+        &self,
+        user: &UserKey,
+        memory_count: i32,
+        observation_count: i32,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO profile_curation (user_id, curated_at, memory_count, observation_count)
+             VALUES ($1, now(), $2, $3)
+             ON CONFLICT (user_id) DO UPDATE
+             SET curated_at=now(), memory_count=excluded.memory_count, observation_count=excluded.observation_count",
+        )
+        .bind(user.as_ref())
+        .bind(memory_count)
+        .bind(observation_count)
         .execute(&self.pool)
         .await?;
         Ok(())

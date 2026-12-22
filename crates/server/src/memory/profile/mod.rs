@@ -2,8 +2,10 @@
 //! Notes are stored per finished year, so a cut-short pass resumes; content is never logged.
 
 mod condense;
+pub mod curator;
 mod notes;
 mod source;
+pub mod view;
 use condense::condense;
 use notes::{CONCURRENCY, DOSSIER_SYSTEM, extract, pack, parse_day};
 use source::sources;

@@ -58,7 +58,7 @@ impl Connection {
         self.disconnected.swap(offline, Ordering::Relaxed) != offline
     }
 
-    fn update(&self, app: &AppHandle, thingy: &Thingy, status: Reachability) {
+    fn update(&self, app: &AppHandle, thingy: &Arc<Thingy>, status: Reachability) {
         if !self.changed(status) {
             return;
         }
@@ -68,6 +68,10 @@ impl Connection {
         if status == Reachability::Online {
             thingy.retry_events();
             let _ = app.emit("reconnected", ());
+            let synced = Arc::clone(thingy);
+            tauri::async_runtime::spawn(async move {
+                synced.sync_system_timezone().await;
+            });
         }
     }
 }
@@ -77,6 +81,7 @@ pub(crate) async fn watch(app: AppHandle, thingy: Arc<Thingy>) {
 
     loop {
         thingy.until_linked().await;
+        thingy.sync_system_timezone().await;
 
         tokio::select! {
             () = thingy.until_unlinked() => {}
@@ -88,7 +93,7 @@ pub(crate) async fn watch(app: AppHandle, thingy: Arc<Thingy>) {
     }
 }
 
-async fn monitor(app: &AppHandle, thingy: &Thingy, connection: &Connection) {
+async fn monitor(app: &AppHandle, thingy: &Arc<Thingy>, connection: &Connection) {
     loop {
         let status = Reachability::from(thingy.call_within(Health {}, DEADLINE).await);
 

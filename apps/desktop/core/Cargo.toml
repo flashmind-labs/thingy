@@ -14,6 +14,7 @@ battery = "0.7"
 # Only for the times in the log a problem report reads.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 dirs = "7"
+iana-time-zone = "0.1"
 # Positions and sizes in pixels, the same types Tauri uses.
 dpi = "0.1"
 iroh = { version = "1.4.1", default-features = false, features = ["tls-ring", "fast-apple-datapath"] }

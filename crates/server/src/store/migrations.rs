@@ -593,6 +593,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "dashboards",
         include_str!("../../migrations/0134_dashboards.sql"),
     ),
+    (
+        135,
+        "user profile",
+        include_str!("../../migrations/0135_user_profile.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

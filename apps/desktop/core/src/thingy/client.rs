@@ -28,7 +28,8 @@ use std::{
 use thingy_proto::{
     ApiError, AppEvent, Call, Dictate, Dictation, Duplex, GetFile, ListChats, ListDevices,
     ListSessions, LiveEngine, LiveTalk, LiveTalkEvent, Notice, RemoveDevice, SearchChats,
-    SearchSessions, Session, SessionMatch, Stream, TRANSCRIBE_RATE, Transcribe, Transcription,
+    SearchSessions, Session, SessionMatch, SetTimezone, Stream, TRANSCRIBE_RATE, Transcribe,
+    Transcription,
     client::{Client, Replies, Uplink, refusal},
     desktop::Access,
     follow::{Follow, OnEvent},
@@ -770,6 +771,38 @@ impl Thingy {
 
     pub fn set_live_engine(&self, engine: LiveEngine) {
         self.update_saved(|s| s.live_engine = engine);
+    }
+
+    /// Whether the user overrode their timezone manually instead of following the OS timezone.
+    pub fn timezone_manual(&self) -> bool {
+        self.saved().timezone_manual
+    }
+
+    pub fn set_timezone_manual(&self, manual: bool) {
+        self.update_saved(|s| s.timezone_manual = manual);
+    }
+
+    /// The operating system's current IANA timezone name, if available.
+    pub fn system_timezone() -> Option<String> {
+        iana_time_zone::get_timezone()
+            .ok()
+            .map(|tz| tz.trim().to_owned())
+            .filter(|tz| !tz.is_empty())
+    }
+
+    /// Sends the OS timezone to the server when automatic timezone sync is enabled.
+    pub async fn sync_system_timezone(&self) {
+        if self.timezone_manual() || !self.linked() || !self.has_server() {
+            return;
+        }
+
+        let Some(timezone) = Self::system_timezone() else {
+            return;
+        };
+
+        if let Err(error) = self.call(SetTimezone { timezone }).await {
+            log::debug!("unable to sync system timezone: {error}");
+        }
     }
 
     /// Takes this computer off the account.

@@ -379,6 +379,7 @@ registerSidebarGroup("views", {
   action: null,
   empty: null,
   load: async () => thingyViews([
+    { view: "profile" as const, label: "Profile", svg: IC.user },
     { view: "memories" as const, label: "Memories", svg: IC.mem },
     { view: "routines" as const, label: "Routines", svg: IC.loop },
     { view: "skills" as const, label: "Skills", svg: IC.doc },

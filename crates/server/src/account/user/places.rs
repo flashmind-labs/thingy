@@ -99,6 +99,11 @@ impl User {
         self.store.get_timezone(&self.key).await
     }
 
+    /// The user's explicitly saved timezone, or `None` if never set.
+    pub async fn saved_timezone(&self) -> Result<Option<String>> {
+        self.store.saved_timezone(&self.key).await
+    }
+
     /// Starts tracking a habit and returns its id.
     pub async fn create_habit(&self, name: &str, frequency: &str) -> Result<String> {
         self.store.create_habit(&self.key, name, frequency).await
