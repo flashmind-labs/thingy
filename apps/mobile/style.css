@@ -1792,20 +1792,22 @@ main.cwin > .settings-nav {
   margin-bottom: auto;
 }
 .thread .dstarters {
-  grid-template-columns: 1fr;
-  gap: 0;
-  margin-top: 28px;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 24px;
 }
 .thread .dstarters .dbtn {
-  min-height: 50px;
-  padding: 12px 6px;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  font-size: 16px;
-}
-.thread .dstarters .dbtn + .dbtn {
-  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: flex-start;
+  min-height: 72px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+  font-size: 15px;
+  line-height: 20px;
+  text-align: left;
+  white-space: normal;
 }
 .thread .dstarters .dbtn:active {
   background: var(--elev);
