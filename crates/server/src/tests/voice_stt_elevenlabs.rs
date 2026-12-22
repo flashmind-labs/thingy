@@ -293,3 +293,25 @@ async fn a_language_elevenlabs_refuses_opens_again_without_it() {
     assert!(queries[0].contains("language_code=pes"));
     assert!(!queries[1].contains("language_code"));
 }
+
+#[test]
+fn openrouter_takes_its_own_address_model_name_and_bearer_key() {
+    let relayed = ElevenLabsStt::through_openrouter(
+        SecretString::from(KEY),
+        "scribe_v3_live".into(),
+        SILENCE_SECS,
+    );
+    let request = relayed
+        .request(SILENCE_SECS, &Languages::default())
+        .expect("a request");
+
+    assert_eq!(request.uri().host(), Some("openrouter.ai"));
+    assert_eq!(request.uri().path(), "/api/alpha/realtime");
+    let query = request.uri().query().unwrap_or_default();
+    assert!(
+        query.starts_with("model=elevenlabs%2Fscribe-v3-live&"),
+        "{query}"
+    );
+    assert_eq!(request.headers()["authorization"], format!("Bearer {KEY}"));
+    assert!(!request.headers().contains_key(API_KEY_HEADER));
+}

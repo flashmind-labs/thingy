@@ -35,7 +35,7 @@ test("labels say what is known and nothing else", () => {
   assert.equal(releasedLabel(old), "Mar 2023");
   assert.equal(releasedLabel(quiet), "");
   assert.equal(blockedReason(small), null);
-  assert.equal(blockedReason({ ...live, blocked: "key" }), "Add an ElevenLabs key in Models to use it");
+  assert.equal(blockedReason({ ...live, blocked: "key" }), "Connect OpenRouter or add an ElevenLabs key to use it");
   assert.match(blockedReason(barred) ?? "", /privacy settings/);
 });
 

@@ -2,7 +2,8 @@
 //!
 //! The session connects to `/v1/speech-to-text/realtime` with the key in the
 //! `xi-api-key` header and its options in the query. ElevenLabs opens with
-//! `session_started`; the audio goes up as base64 `input_audio_chunk`
+//! `session_started`; OpenRouter relays the same messages from its own
+//! address, with its key as a bearer token. The audio goes up as base64 `input_audio_chunk`
 //! messages, and `partial_transcript` (words that may still change) and
 //! `committed_transcript` (a settled stretch, cut where the speaker paused)
 //! come back. When the audio ends a last chunk commits the rest.
@@ -32,6 +33,8 @@ use url::Url;
 /// Where ElevenLabs serves its API.
 const ELEVENLABS_URL: &str = "wss://api.elevenlabs.io";
 const API_KEY_HEADER: &str = "xi-api-key";
+/// Where OpenRouter relays ElevenLabs' realtime models, in alpha.
+const OPENROUTER_URL: &str = "wss://openrouter.ai";
 /// How long ElevenLabs may take to open a session.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long ElevenLabs gets to settle the last words after the audio ends.
@@ -51,7 +54,15 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 pub const SILENCE_SECS: f64 = 1.0;
 const SILENCE_RANGE: (f64, f64) = (0.3, 3.0);
 
+/// Who serves the session, and so whose key and address it takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Route {
+    Direct,
+    OpenRouter,
+}
+
 pub struct ElevenLabsStt {
+    route: Route,
     key: SecretString,
     model: String,
     base: Url,
@@ -63,6 +74,7 @@ impl ElevenLabsStt {
     pub fn new(key: SecretString, model: String, silence: f64) -> Self {
         let base = Url::parse(ELEVENLABS_URL).expect("the ElevenLabs URL is valid");
         Self {
+            route: Route::Direct,
             key,
             model,
             base,
@@ -70,10 +82,21 @@ impl ElevenLabsStt {
         }
     }
 
+    /// The same model served by OpenRouter, with its `key`.
+    pub fn through_openrouter(key: SecretString, model: String, silence: f64) -> Self {
+        let base = Url::parse(OPENROUTER_URL).expect("the OpenRouter URL is valid");
+        Self {
+            route: Route::OpenRouter,
+            base,
+            ..Self::new(key, model, silence)
+        }
+    }
+
     /// The same at another address, for tests.
     #[cfg(test)]
     fn at(base: Url, key: SecretString, model: String) -> Self {
         Self {
+            route: Route::Direct,
             key,
             model,
             base,
@@ -82,17 +105,24 @@ impl ElevenLabsStt {
     }
 
     fn request(&self, silence: f64, languages: &Languages) -> Result<Request<()>, SttError> {
-        let url = realtime_url(&self.base, &self.model, silence, languages);
+        let url = realtime_url(self.route, &self.base, &self.model, silence, languages);
         let mut request = url.as_str().into_client_request().map_err(|error| {
             log::warn!("live transcription has a bad ElevenLabs URL: {error}");
             SttError::Provider
         })?;
-        let mut key = HeaderValue::from_str(self.key.expose_secret()).map_err(|_| {
-            log::warn!("elevenlabs_key is not a valid header value");
+        let (header, value) = match self.route {
+            Route::Direct => (API_KEY_HEADER, self.key.expose_secret().to_owned()),
+            Route::OpenRouter => (
+                "authorization",
+                format!("Bearer {}", self.key.expose_secret()),
+            ),
+        };
+        let mut value = HeaderValue::from_str(&value).map_err(|_| {
+            log::warn!("the live transcription key is not a valid header value");
             SttError::Provider
         })?;
-        key.set_sensitive(true);
-        request.headers_mut().insert(API_KEY_HEADER, key);
+        value.set_sensitive(true);
+        request.headers_mut().insert(header, value);
         Ok(request)
     }
 }
@@ -174,13 +204,22 @@ impl ElevenLabsStt {
 /// user's first language is the one expected, and on Scribe v3 the others
 /// are allowed too; without them ElevenLabs guesses, and can hear a quiet
 /// room as some language the user never speaks.
-fn realtime_url(base: &Url, model: &str, silence: f64, languages: &Languages) -> Url {
+fn realtime_url(route: Route, base: &Url, model: &str, silence: f64, languages: &Languages) -> Url {
+    // OpenRouter names `scribe_v3_live` as `elevenlabs/scribe-v3-live`.
+    let (path, parameter, name) = match route {
+        Route::Direct => ("/v1/speech-to-text/realtime", "model_id", model.to_owned()),
+        Route::OpenRouter => (
+            "/api/alpha/realtime",
+            "model",
+            format!("elevenlabs/{}", model.replace('_', "-")),
+        ),
+    };
     let mut url = base.clone();
-    url.set_path("/v1/speech-to-text/realtime");
+    url.set_path(path);
     let mut query = url.query_pairs_mut();
     query
         .clear()
-        .append_pair("model_id", model)
+        .append_pair(parameter, &name)
         .append_pair("audio_format", &format!("pcm_{TRANSCRIBE_RATE}"))
         .append_pair("commit_strategy", "vad")
         .append_pair("vad_silence_threshold_secs", &format!("{silence:.1}"));

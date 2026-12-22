@@ -9,7 +9,10 @@ use crate::{
         ApiError, ServerServiceKey, VoiceJob, VoiceModelBlock, VoiceModelChoice, VoiceModelSetting,
         VoiceModels,
     },
-    voice::{GEORGE, SpeechPick, stt::RealtimeStt, stt::RecordedStt},
+    voice::{
+        GEORGE, SpeechPick,
+        stt::{ElevenLabsStt, RealtimeStt, RecordedStt},
+    },
 };
 use anyhow::Result;
 use chrono::{NaiveDate, NaiveTime};
@@ -31,7 +34,8 @@ const OPENROUTER_API: &str = "https://openrouter.ai/api/v1";
 const LISTED_FOR: Duration = Duration::from_secs(5 * 60);
 const LIST_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The live models' ids. They run on their maker's own API.
+/// The live models' ids. They run on their maker's own API, and ElevenLabs'
+/// also through OpenRouter.
 const LIVE_ELEVENLABS: &str = "live:elevenlabs";
 const LIVE_MISTRAL: &str = "live:mistral";
 
@@ -80,7 +84,7 @@ use Languages::{AtLeast, Exactly, Unsaid};
 
 const FACTS: &[Fact] = &[
     fact(LIVE_ELEVENLABS, AtLeast(90), Some("2026-11-10")),
-    fact(LIVE_MISTRAL, Exactly(46), Some("2026-10-20")),
+    fact(LIVE_MISTRAL, Exactly(46), Some("2026-12-21")),
     fact("inworld/inworld-stt-1.5", Exactly(30), None),
     fact("mistralai/voxtral-small-transcribe-3-1", Exactly(54), None),
     fact("mistralai/voxtral-mini-transcribe-3-1", Exactly(54), None),
@@ -445,6 +449,9 @@ fn config_name(maker: &str, model: &str) -> String {
     match model {
         "scribe_v3_live" => "ElevenLabs: Scribe v3 Live".to_owned(),
         "eleven_v4_turbo" => "ElevenLabs: Eleven v4 Turbo".to_owned(),
+        "voxtral-mini-transcribe-realtime-3-1" => {
+            "Mistral: Voxtral Mini Transcribe Realtime 3.1".to_owned()
+        }
         "voxtral-mini-transcribe-realtime-3-0" => {
             "Mistral: Voxtral Mini Transcribe Realtime 3".to_owned()
         }
@@ -491,11 +498,25 @@ impl App {
             .server_keys
             .key(ServerServiceKey::ElevenLabs)
             .filter(|_| self.voice_input() != Some(VoiceInput::Mistral));
+        // With no ElevenLabs key, a pick of its model goes through OpenRouter.
+        let relayed = self
+            .credits
+            .key()
+            .filter(|_| elevenlabs.is_none())
+            .filter(|_| self.voice_input() == Some(VoiceInput::ElevenLabs));
+        let config = self.voice.config();
+        let realtime: Arc<dyn RealtimeStt> = match relayed {
+            Some(key) => Arc::new(ElevenLabsStt::through_openrouter(
+                key,
+                config.elevenlabs_realtime_model.clone(),
+                config.elevenlabs_silence_secs,
+            )),
+            None => build_realtime(elevenlabs.as_ref(), mistral.as_ref(), config),
+        };
         *self
             .realtime
             .write()
-            .unwrap_or_else(PoisonError::into_inner) =
-            build_realtime(elevenlabs.as_ref(), mistral.as_ref(), self.voice.config());
+            .unwrap_or_else(PoisonError::into_inner) = realtime;
     }
 
     fn use_voice_input(&self, pick: Option<VoiceInput>) {
@@ -525,7 +546,7 @@ impl App {
             .or_else(|| self.default_voice_input())
     }
 
-    /// A live model when the server has its key, else a recorded one on OpenRouter.
+    /// A live model when the server has its maker's key, else a recorded one on OpenRouter.
     fn default_voice_input(&self) -> Option<VoiceInput> {
         let recorded = self
             .voice
@@ -539,12 +560,20 @@ impl App {
             VoiceInput::Recorded(recorded),
         ]
         .into_iter()
-        .find(|input| self.can_hear_with(input))
+        // OpenRouter's live relay is only used when picked: it bills the
+        // whole session, quiet included.
+        .find(|input| match input {
+            VoiceInput::ElevenLabs => self.server_keys.key(ServerServiceKey::ElevenLabs).is_some(),
+            VoiceInput::Mistral | VoiceInput::Recorded(_) => self.can_hear_with(input),
+        })
     }
 
     fn can_hear_with(&self, input: &VoiceInput) -> bool {
         match input {
-            VoiceInput::ElevenLabs => self.server_keys.key(ServerServiceKey::ElevenLabs).is_some(),
+            VoiceInput::ElevenLabs => {
+                self.server_keys.key(ServerServiceKey::ElevenLabs).is_some()
+                    || self.credits.key().is_some()
+            }
             VoiceInput::Mistral => self.server_keys.key(ServerServiceKey::Mistral).is_some(),
             VoiceInput::Recorded(_) => self.credits.key().is_some(),
         }

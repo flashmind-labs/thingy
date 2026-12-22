@@ -87,11 +87,16 @@ async fn picks_are_checked_used_at_once_and_kept() {
     assert_eq!(before.input.model, "elevenlabs/scribe-v3");
     assert!(!before.input.picked);
     assert!(app.realtime_stt().available());
-    let live = &before.input_choices[0];
-    assert_eq!((live.id.as_str(), live.live), (LIVE_ELEVENLABS, true));
-    assert_eq!(live.blocked, Some(VoiceModelBlock::Key));
+    // ElevenLabs' live model can be picked through OpenRouter; Mistral's needs
+    // its own key.
+    let block_of = |id: &str| {
+        let found = before.input_choices.iter().find(|model| model.id == id);
+        found.expect("listed").blocked
+    };
+    assert_eq!(block_of(LIVE_ELEVENLABS), None);
+    assert_eq!(block_of(LIVE_MISTRAL), Some(VoiceModelBlock::Key));
 
-    for refused in ["vendor/private", "vendor/unlisted", LIVE_ELEVENLABS, "x"] {
+    for refused in ["vendor/private", "vendor/unlisted", LIVE_MISTRAL, "x"] {
         let answer = app
             .set_voice_model(&owner, VoiceJob::Input, Some(refused.into()), None)
             .await;
@@ -100,6 +105,13 @@ async fn picks_are_checked_used_at_once_and_kept() {
             "{refused}"
         );
     }
+
+    let relayed = app
+        .set_voice_model(&owner, VoiceJob::Input, Some(LIVE_ELEVENLABS.into()), None)
+        .await
+        .unwrap();
+    assert_eq!(relayed.input.model, LIVE_ELEVENLABS);
+    assert!(app.realtime_stt().available());
 
     let after = app
         .set_voice_model(&owner, VoiceJob::Input, Some("vendor/hears".into()), None)

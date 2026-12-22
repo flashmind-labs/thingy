@@ -31,7 +31,8 @@ provider_key = "sk-or-v1-YOUR-KEY-HERE"
 # Optional: live dictation through ElevenLabs Scribe, or through Mistral
 # when only mistral_key is set. The model is `elevenlabs_realtime_model`
 # in the [voice] table, scribe_v3_live by default, settling words after
-# `elevenlabs_silence_secs` (1.0) of quiet. With the key, ElevenLabs
+# `elevenlabs_silence_secs` (1.0) of quiet. With no ElevenLabs key,
+# Settings > Voice can pick the same model through OpenRouter. With the key, ElevenLabs
 # also speaks live replies and voice notes, with `elevenlabs_speech_model`
 # (eleven_v4_turbo) and `elevenlabs_voice` (a voice id) in [voice].
 # Spoken turns (live mode and voice drive) run on [voice] `turn_model`
