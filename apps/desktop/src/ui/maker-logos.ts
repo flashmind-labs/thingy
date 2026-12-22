@@ -34,6 +34,7 @@ import bytedance from "./brands/bytedance.svg";
 import claude from "./brands/claude.svg";
 import cohere from "./brands/cohere.svg";
 import deepseek from "./brands/deepseek.svg";
+import elevenlabs from "./brands/elevenlabs.svg";
 import gemini from "./brands/gemini.svg";
 import gemma from "./brands/gemma.svg";
 import hunyuan from "./brands/hunyuan.svg";
@@ -66,7 +67,7 @@ import zai from "./brands/zai.svg";
 
 /// Each maker's logo as SVG markup, in its own colours or in the text colour.
 export const MAKER_LOGO_SVG: Readonly<Record<MakerLogo, string>> = {
-  ai2, ai21, aionlabs, arcee, baidu, bytedance, claude, cohere, deepseek, gemini, gemma, hunyuan, ibm, inception, kimi,
+  ai2, ai21, aionlabs, arcee, baidu, bytedance, claude, cohere, deepseek, elevenlabs, gemini, gemma, hunyuan, ibm, inception, kimi,
   ling, liquid, longcat, meta, microsoft, minimax, mistral, morph, nousresearch, nova, nvidia, openai, openrouter,
   perplexity, qwen, reka, relace, sakana, stepfun, upstage, xai, xiaomimimo, zai,
 };

@@ -340,7 +340,7 @@ export function vendorOf(id: string): string {
 
 /// A maker's logo, named for its file in `src/ui/brands/`.
 export type MakerLogo =
-  | "ai2" | "ai21" | "aionlabs" | "arcee" | "baidu" | "bytedance" | "claude" | "cohere" | "deepseek" | "gemini" | "gemma"
+  | "ai2" | "ai21" | "aionlabs" | "arcee" | "baidu" | "bytedance" | "claude" | "cohere" | "deepseek" | "elevenlabs" | "gemini" | "gemma"
   | "hunyuan" | "ibm" | "inception" | "kimi" | "ling" | "liquid" | "longcat" | "meta" | "microsoft" | "minimax" | "mistral"
   | "morph" | "nousresearch" | "nova" | "nvidia" | "openai" | "openrouter" | "perplexity" | "qwen" | "reka" | "relace"
   | "sakana" | "stepfun" | "upstage" | "xai" | "xiaomimimo" | "zai";
@@ -349,7 +349,7 @@ export type MakerLogo =
 const MAKER_LOGOS: Readonly<Record<string, MakerLogo>> = {
   "ai21": "ai21", "aion-labs": "aionlabs", "allenai": "ai2", "amazon": "nova", "anthropic": "claude", "arcee-ai": "arcee",
   "baidu": "baidu", "bytedance": "bytedance", "bytedance-seed": "bytedance", "cohere": "cohere", "deepseek": "deepseek",
-  "google": "gemini", "ibm-granite": "ibm", "inception": "inception", "inclusionai": "ling", "liquid": "liquid",
+  "elevenlabs": "elevenlabs", "google": "gemini", "ibm-granite": "ibm", "inception": "inception", "inclusionai": "ling", "liquid": "liquid",
   "meituan": "longcat", "meta": "meta", "meta-llama": "meta", "microsoft": "microsoft", "minimax": "minimax",
   "mistralai": "mistral", "moonshotai": "kimi", "morph": "morph", "nousresearch": "nousresearch", "nvidia": "nvidia",
   "openai": "openai", "openrouter": "openrouter", "perplexity": "perplexity", "qwen": "qwen", "rekaai": "reka",
