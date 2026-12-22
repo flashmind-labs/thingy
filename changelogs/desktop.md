@@ -7,6 +7,26 @@ Other apps have independent versions and changelogs:
 [node](node.md), [Android](android.md),
 [iOS](ios.md), and [server](server.md).
 
+## [0.1.5] - 2026-12-22
+
+### Added
+
+- Desktop: connect or disconnect ChatGPT plan usage ("Continue with ChatGPT")
+  and OpenRouter via browser OAuth from first-run chat setup or Settings >
+  Models, and switch between ChatGPT plan and OpenRouter models per job or per
+  turn.
+- Desktop: live collapsible organizer activity log in Profile, inline quick notes on People profiles, and Chat shortcuts on Profile and People to update or collapse memories in conversation.
+
+### Changed
+
+- Desktop: the chat composer's model and thinking pickers are combined into a single two-column popover with searchable single-line models on the left, thinking levels on the right, and keyboard hints below.
+
+### Fixed
+
+- Desktop: removed the redundant `Organizing…` label next to the spinning Organize button.
+- Desktop: clicking Retry after a chat refresh now removes the stopped turn and later turns in place instead of keeping the old turn above the new one.
+- Desktop: stopping a reply now releases prompts waiting to steer into it so they send as the next message instead of staying stuck in Sending.
+
 ## [0.1.4] - 2026-12-22
 
 ### Added
