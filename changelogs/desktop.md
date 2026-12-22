@@ -7,6 +7,46 @@ Other apps have independent versions and changelogs:
 [node](node.md), [Android](android.md),
 [iOS](ios.md), and [server](server.md).
 
+## [0.1.3] - 2026-12-22
+
+### Added
+
+- Desktop: shows an OS notification when the assistant is waiting for user
+  input such as a secret or a choice and that chat is not on screen, instead of
+  checking alerts or reading it as a voice note.
+- Desktop: removes delivered OS notifications for a chat or alert when you open
+  or focus it in the app, or answer its prompt, without clicking the banner.
+- Desktop: added an Integrations section inside Settings > Apps to configure a Composio Platform API key, plus live search to connect any Composio app directly under Apps.
+- Desktop: OpenUI blocks support `Image` photos and interactive `Map` + `Pin` views synced with `$state` filters and cards.
+- Desktop: saved OpenUI dashboards appear in a `Dashboards` left-panel group (hidden until one exists), open full-pane, and include a collapsible linked-chat bar to update them in place.
+- Desktop: OpenUI dashboards can load and refresh live read-only data with
+  `Query(...)` and `@Run(...)`.
+- Desktop: top-level Profile view showing and editing your timezone (with automatic OS timezone sync on connect and manual override), current location, saved places, structured profile sections, and profiles of people with their relationships.
+- Desktop: replies in Simple mode now show the collapsible steps toggle so you
+  can list and inspect the commands and tool calls that ran, along with their
+  arguments and output.
+
+### Changed
+
+- Desktop: scheduled routine runs now display a horizontal separator between runs in the chat.
+- Desktop: Composio under Settings > Apps > Integrations always uses your own Platform API key instead of a shared server key.
+- Desktop: saved tool steps for memories, skills, and habits recognize both Markdown and older JSON tool outputs when inferring fallback step labels.
+- Desktop: OpenUI maps now use keyless OpenFreeMap vector tiles via MapLibre GL
+  instead of CARTO raster tiles.
+- Desktop: the dashboard chat drawer now reuses Thingy's chat composer, loads
+  linked chat history, and refines card and drawer layout.
+- Desktop: unpicked model rows in Settings > Models now show `(default)` on
+  their picker button so inherited defaults stand out from explicit picks.
+- Desktop: live voice mode is disabled for now and its controls are hidden from the bar, shortcuts, avatar menu and Voice settings.
+
+### Fixed
+
+- Desktop: a bot the assistant creates, edits or deletes in chat shows up in
+  the sidebar and the Bots page right away, without reopening Bots.
+- Desktop: bar and category chart labels wrap and fit inside their slots without overlapping, and value axes size their margin and tick steps to fit currency labels.
+- Desktop: OpenUI maps now load vector tiles cleanly in the macOS app and use
+  the readable OpenFreeMap Fiord dark basemap instead of a blank dark canvas.
+
 ## [0.1.2] - 2026-12-21
 
 ### Added
