@@ -31,7 +31,7 @@ import { Drawer, Header, Sidebar, type Chat } from "./navigation";
 import { Settings, type Routine, type Model } from "./settings";
 import "./style.css";
 
-import { useThreads, type Message } from "./threads";
+import { stopped, useThreads, type Message } from "./threads";
 import { Decision } from "./decisions";
 import { Composer } from "./composer";
 import { Preview } from "./media";
@@ -40,7 +40,7 @@ import type {
   ProviderAuthStatus,
   ModelProviderAuth,
 } from "../desktop/src/settings/models-state.ts";
-import { Workspace, type Page } from "./workspace";
+import { Confirm, Workspace, type Page } from "./workspace";
 import { Block, Steps } from "./cards";
 
 const clock = new Intl.DateTimeFormat(undefined, {
@@ -633,6 +633,12 @@ function App() {
                 <Welcome bot={bot} suggest={suggest} send={sendCard} />
               ))}
             {messages.map((message, index) => {
+              const stop = stopped(thread, index);
+              const retry =
+                stop?.prompt &&
+                !progress &&
+                !thread.question &&
+                !thread.outbox.length;
               const at = message[2] ?? 0;
               const assets = thread.assets.get(at) ?? [];
               const sources = message[0]
@@ -640,12 +646,46 @@ function App() {
                 : (thread.sources.get(messages[index - 1]?.[2] ?? at) ?? []);
               return (
                 <Fragment key={index}>
-                  <MessageBody
-                    message={message}
-                    streaming={!!progress && index === messages.length - 1}
-                    action={sendCard}
-                    onError={setError}
-                  />
+                  {(!stop || stop.text || message[3].length > 0) && (
+                    <MessageBody
+                      message={
+                        stop
+                          ? [false, stop.text, message[2], message[3]]
+                          : message
+                      }
+                      streaming={!!progress && index === messages.length - 1}
+                      action={sendCard}
+                      onError={setError}
+                    />
+                  )}
+                  {stop && (
+                    <div className="actions stopped">
+                      <small>{stop.reason}</small>
+                      {retry &&
+                        (index < messages.length - 1 ||
+                        thread.assets.has(stop.prompt?.[2] ?? 0) ? (
+                          <>
+                            <small>
+                              Retry sends only the text and replaces this turn
+                              and all later messages.
+                            </small>
+                            <Confirm
+                              label="Retry"
+                              onConfirm={() =>
+                                void threads.rerun(thread, index)
+                              }
+                            />
+                          </>
+                        ) : (
+                          <button
+                            className="dbtn"
+                            onClick={() => void threads.rerun(thread, index)}
+                          >
+                            Retry
+                          </button>
+                        ))}
+                    </div>
+                  )}
                   {assets.map((file) => (
                     <Preview key={file.id} file={file} />
                   ))}
@@ -682,7 +722,13 @@ function App() {
               </aside>
             )}
             {thread.outbox.map((p, i) =>
-              thread.sending === p.request_id ? null : (
+              thread.sending === p.request_id ? null : thread.steering ===
+                p.request_id ? (
+                <div className="queued" key={p.request_id}>
+                  <small>Sending into reply…</small>
+                  <p>{p.message}</p>
+                </div>
+              ) : (
                 <div className="queued" key={p.request_id}>
                   <small>
                     {!progress && !i && p.attempted

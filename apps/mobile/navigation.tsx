@@ -248,6 +248,9 @@ type Actions = {
   deleted: (id: string) => Promise<void>;
   changed: (chat: Chat) => void;
 };
+type SearchMatch = { session: Chat; snippet: string };
+type SearchResult = { term: string; matches: SearchMatch[] | null };
+
 const recentLimit = 10;
 export function Sidebar(p: Actions) {
   const [expanded, expand] = useState(false);
@@ -256,7 +259,31 @@ export function Sidebar(p: Actions) {
   const [selected, select] = useState<Chat | null>(null);
   const bots = p.bots.filter((b) => b.enabled);
   const term = query.trim().toLowerCase();
-  const filtered = p.chats.filter((c) => c.title.toLowerCase().includes(term));
+  const [results, setResults] = useState<SearchResult | null>(null);
+  useEffect(() => {
+    if (!term) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      const matches = await invoke<SearchMatch[]>("search_sessions", {
+        request: { query: term },
+      }).catch(() => null);
+      if (active) setResults({ term, matches });
+    }, 200);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [term, p.chats.length]);
+
+  const searching = term && results?.term !== term;
+  const matches = results?.term === term ? results.matches : null;
+  const snippets = new Map(matches?.map((m) => [m.session.id, m.snippet]));
+  const filtered = [
+    ...(matches ?? []).map((m) => m.session),
+    ...p.chats.filter(
+      (c) => !snippets.has(c.id) && c.title.toLowerCase().includes(term),
+    ),
+  ];
   const pinned = filtered.filter((c) => c.pinned);
   const history = filtered
     .filter((c) => !c.pinned)
@@ -335,6 +362,7 @@ export function Sidebar(p: Actions) {
           placeholder="Search chats"
           value={query}
           onChange={(e) => {
+            if (e.target.value.trim().toLowerCase() !== term) setResults(null);
             search(e.target.value);
             scroll.current?.scrollTo(0, 0);
           }}
@@ -349,6 +377,12 @@ export function Sidebar(p: Actions) {
           Couldn’t load chats. Retry
         </button>
       ) : null}
+      {searching ? (
+        <small role="status">Searching messages…</small>
+      ) : (
+        term &&
+        !matches && <small role="status">Showing title matches only</small>
+      )}
       <div className="side-scroll" ref={scroll}>
         <div id="list">
           {groups.map(({ label, rows }, index) => {
@@ -381,6 +415,7 @@ export function Sidebar(p: Actions) {
                     <ChatRow
                       key={chat.id}
                       chat={chat}
+                      snippet={snippets.get(chat.id) ?? ""}
                       activity={p.activity(chat.id)}
                       bot={p.bots.find((b) => b.id === chat.bot_id) ?? null}
                       busy={p.busy}
@@ -403,7 +438,7 @@ export function Sidebar(p: Actions) {
             deleted={p.deleted}
           />
         )}
-        {p.listState === "ready" && !filtered.length && (
+        {p.listState === "ready" && !searching && !filtered.length && (
           <p className="empty">
             {query ? "No matching chats" : "No chats yet"}
           </p>
@@ -556,6 +591,7 @@ function ChatMenu({
 }
 
 function ChatRow({
+  snippet,
   activity,
   chat,
   bot,
@@ -567,6 +603,7 @@ function ChatRow({
   chat: Chat;
   bot: Bot | null;
   current: boolean;
+  snippet: string;
   activity: string;
   busy: boolean;
   open: Actions["open"];
@@ -619,6 +656,7 @@ function ChatRow({
       >
         <span className="t">
           <span>{chat.title || "Untitled"}</span>
+          {snippet && <small className="search-snippet">{snippet}</small>}
           {bot && <small>{bot.name}</small>}
           {activity && <small className="run-state">{activity}</small>}
         </span>

@@ -1,8 +1,8 @@
 use super::Phone;
 use tauri::State;
 use thingy_proto::{
-    AnswerApproval, AnswerChoice, AnswerSecret, ApprovalDecision, Call, ChoiceAnswer,
-    QueryDashboardTool, SecretAnswer, SecretText,
+    AnswerApproval, AnswerChoice, AnswerSecret, ApiError, ApprovalDecision, Call, ChoiceAnswer,
+    QueryDashboardTool, SecretAnswer, SecretText, SteerRun, Steered,
 };
 use uuid::Uuid;
 
@@ -26,6 +26,7 @@ macro_rules! actions {
 }
 
 reads! {
+    search_sessions:SearchChats,
     alerts_list:ListAlerts,
     provider_auth:GetProviderAuth, routed_models:ListRoutedModels, secret_allows:ListSecretAllows, active_runs:ListActiveRuns, providers:GetProviderRouting,endpoints:ListModelEndpoints,secrets_list:ListSecrets,devices:ListDevices, profile:GetUserProfile, dashboards:ListDashboards,
     graph:ListMemoryGraph, grants:ListGrants, credits:GetCredits, usage:GetUsageDetails,
@@ -35,6 +36,7 @@ reads! {
     search_apps:SearchApps, memory_history:ListMemoryHistory, improvements:ListMemoryImprovements,
 }
 actions! {
+    delete_turns_from:DeleteTurnsFrom,
     alerts_read:ReadAlerts, alerts_dismiss:DismissAlerts,
     disconnect_provider_auth:DisconnectProviderAuth,
     forget_secret_allow:ForgetSecretAllow, set_providers:SetProviderRouting,save_secret:UpdateSecret,add_secret:AddSecret,remove_secret:DeleteSecret,timezone:SetTimezone, stop:CancelRun, remove_device:RemoveDevice, delete_dashboard:DeleteDashboard,
@@ -47,6 +49,21 @@ actions! {
     pause_improvement:PauseMemoryImprovement, set_model:SetOwnerModel, set_thinking:SetJobThinking,
     save_entry:UpsertProfileEntry, delete_entry:DeleteProfileEntry,
     save_person:UpsertPersonProfile, delete_person:DeletePersonProfile,
+}
+
+#[tauri::command]
+pub(super) async fn steer_run(phone: State<'_, Phone>, request: SteerRun) -> tauri::Result<bool> {
+    match phone.current()?.call(&request).await {
+        Ok(Steered::Taken {}) => Ok(true),
+        Ok(Steered::Ended {}) => Ok(false),
+        Err(e)
+            if matches!(e.downcast_ref::<ApiError>(), Some(ApiError::BadRequest { message })
+            if message.starts_with("unknown op") || message == "SteerRun is not a request") =>
+        {
+            Ok(false)
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 #[tauri::command]

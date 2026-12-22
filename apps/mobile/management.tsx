@@ -98,6 +98,15 @@ export function Service({
     [error, fail] = useState("");
   const app = "slug" in item;
   const slug = app ? item.slug : item.id;
+  const [signingIn, setSigningIn] = useState(false);
+  const fastmail = app && item.kind?.[0] === 1;
+  function signIn(add: boolean) {
+    if (signingIn) return;
+    setSigningIn(true);
+    change(() =>
+      invoke("connect_fastmail", { add }).finally(() => setSigningIn(false)),
+    );
+  }
   useEffect(() => {
     if (!open || !item.connected) return;
     let active = true;
@@ -139,6 +148,15 @@ export function Service({
               />
             </div>
           ))}
+          {fastmail && (
+            <button
+              className="dbtn"
+              disabled={signingIn}
+              onClick={() => signIn(true)}
+            >
+              {signingIn ? "Waiting for Fastmail…" : "Add account"}
+            </button>
+          )}
           {app && (
             <Confirm
               label="Disconnect"
@@ -146,8 +164,16 @@ export function Service({
             />
           )}
         </>
-      ) : app && (!item.configured || item.kind?.[0] === 1) ? (
-        <p>Finish setup on desktop.</p>
+      ) : fastmail ? (
+        <button
+          className="dbtn"
+          disabled={signingIn}
+          onClick={() => signIn(false)}
+        >
+          {signingIn ? "Waiting for Fastmail…" : "Connect Fastmail"}
+        </button>
+      ) : app && !item.configured ? (
+        <p>This app needs server setup.</p>
       ) : (
         <button
           className="dbtn"

@@ -127,6 +127,8 @@ for (const browser of [chromium, webkit])
                 case "stop":
                   window.dispatchEvent(new Event("stop"));
                   return;
+                case "steer_run":
+                  return false;
                 case "send": {
                   if (args.message === "Choose") {
                     args.delta.onmessage({
@@ -216,6 +218,7 @@ for (const browser of [chromium, webkit])
         .first()
         .waitFor();
       await page.setViewportSize({ width: 320, height: 740 });
+      await page.locator("dialog#pane-box").waitFor({ state: "attached" });
       assert.ok(
         await page
           .locator(".chat-options")
@@ -304,7 +307,7 @@ for (const browser of [chromium, webkit])
       await composer.fill("Please stop");
       await page.getByRole("button", { name: "Send", exact: true }).click();
       await composer.fill("Keep queued");
-      await page.getByLabel("Queue message").click();
+      await page.getByLabel("Send into reply").click();
       await page.getByLabel("Stop reply").click();
       await page.getByText("Send queued message").waitFor();
       await page.getByText("Keep queued").waitFor();
@@ -664,5 +667,156 @@ for (const browser of [chromium, webkit])
         "Reminder Tell me more",
       );
       await pop.waitFor({ state: "detached" });
+    },
+  );
+
+for (const browser of [chromium, webkit])
+  test(
+    browser.name() +
+      " searches messages, retries a stopped turn and steers its new reply",
+    async (t) => {
+      const instance = await browser.launch();
+      t.after(() => instance.close());
+      const page = await instance.newPage({
+        viewport: { width: 850, height: 800 },
+      });
+      page.setDefaultTimeout(6000);
+      await page.route("https://mobile.test/**", (r) =>
+        r.fulfill({
+          path:
+            "dist/" +
+            (new URL(r.request().url()).pathname.slice(1) || "index.html"),
+        }),
+      );
+      await page.addInitScript(() => {
+        const session = {
+          id: "sample",
+          title: "Shopping",
+          updated_at: 20,
+          pinned: false,
+          bot_id: null,
+        };
+        const prompt = "Find a kettle";
+        let messages = [
+          [true, prompt, 10, []],
+          [false, "Partial reply\n\n_Stopped_", 20, []],
+        ];
+        let finish: (() => void) | null = null;
+        let sends = 0;
+        window.addEventListener("other-device", () => {
+          messages.push([true, "Later message", 25, []]);
+        });
+        Object.assign(window, {
+          __TAURI_INTERNALS__: {
+            transformCallback: () => 1,
+            invoke: async (
+              cmd: string,
+              args: {
+                id: string;
+                request: {
+                  query: string;
+                  timestamp: number;
+                  session_id: string;
+                  run_id: string;
+                  message: string;
+                };
+                message: string;
+                delta: { onmessage: (event: unknown) => void };
+              },
+            ) => {
+              switch (cmd) {
+                case "is_linked":
+                  return true;
+                case "new_id":
+                  return "new";
+                case "models":
+                  return { models: [] };
+                case "suggestions":
+                  return { suggestions: [], personal: false };
+                case "chats":
+                  return [session];
+                case "search_sessions":
+                  return args.request.query === "kettle"
+                    ? [{ session, snippet: prompt }]
+                    : [];
+                case "active_run":
+                  return null;
+                case "history":
+                  return { messages: structuredClone(messages), pending: null };
+                case "delete_turns_from":
+                  if (
+                    args.request.session_id !== session.id ||
+                    args.request.timestamp !== 10
+                  )
+                    throw Error("Wrong turn");
+                  messages = [];
+                  return null;
+                case "send":
+                  if (
+                    ++sends !== 1 ||
+                    args.id !== session.id ||
+                    args.message !== prompt ||
+                    messages.length
+                  )
+                    throw Error("Unexpected send");
+                  args.delta.onmessage({ kind: "started", text: "live" });
+                  args.delta.onmessage({ kind: "text", text: "Checking" });
+                  await new Promise<void>((resolve) => {
+                    finish = resolve;
+                  });
+                  return "completed";
+                case "steer_run":
+                  if (
+                    args.request.run_id !== "live" ||
+                    args.request.message !== "Only blue"
+                  )
+                    throw Error("Wrong steer");
+                  messages = [
+                    [true, prompt, 30, []],
+                    [false, "Checking", 40, []],
+                    [true, "Only blue", 50, []],
+                    [false, "Blue kettle", 60, []],
+                  ];
+                  finish?.();
+                  return true;
+                default:
+                  return [];
+              }
+            },
+          },
+        });
+      });
+      await page.goto("https://mobile.test");
+      await page.getByPlaceholder("Search chats").fill("kettle");
+      await page
+        .locator(".search-snippet")
+        .filter({ hasText: "Find a kettle" })
+        .click();
+      await page.getByText("Partial reply", { exact: true }).waitFor();
+      await page.evaluate(() =>
+        window.dispatchEvent(new Event("other-device")),
+      );
+      await page.getByRole("button", { name: "Retry", exact: true }).click();
+      await page.getByText("Later message", { exact: true }).waitFor();
+      await page.getByText(/Chat changed/).waitFor();
+      await page.getByRole("button", { name: "Retry", exact: true }).click();
+      await page.getByRole("button", { name: "Confirm retry" }).click();
+      await page.getByText("Checking", { exact: true }).waitFor();
+      await page
+        .getByRole("textbox", { name: "Message", exact: true })
+        .fill("Only blue");
+      await page.getByRole("button", { name: "Send into reply" }).click();
+      await page.getByText("Blue kettle", { exact: true }).waitFor();
+      assert.equal(
+        await page
+          .locator(".thread")
+          .getByText("Only blue", { exact: true })
+          .count(),
+        1,
+      );
+      assert.equal(
+        await page.locator(".queued, .stopped, [role=alert]").count(),
+        0,
+      );
     },
   );

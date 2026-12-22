@@ -1,3 +1,4 @@
+import { route } from "../desktop/src/chat/queue-state.ts";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { get, set, del, entries } from "idb-keyval";
 import { useRef, useReducer, useEffect } from "react";
@@ -23,6 +24,43 @@ export type Message = [
   at: number | null,
   steps: Step[],
 ];
+export function stopped(t: Thread, index: number) {
+  const message = t.messages[index];
+  if (!message || message[0]) return null;
+  const text = message[1].trimEnd();
+  for (const reason of ["Stopped", "Cut off by a server restart"]) {
+    const note = "_" + reason + "_";
+    if (!text.endsWith(note)) continue;
+    // A reply may include several assistant entries. Never retry across a routine.
+    let start = index - 1;
+    while (start >= 0) {
+      const row = t.messages[start];
+      if (!row || row[0] || (row[2] !== null && t.scheduled.has(row[2]))) break;
+      start--;
+    }
+    const prompt = t.messages[start];
+    return {
+      reason,
+      text: text.slice(0, -note.length).trimEnd(),
+      start,
+      prompt: prompt?.[0] ? prompt : null,
+    };
+  }
+  return null;
+}
+
+export function canSteer(t: Thread, attached: boolean) {
+  return (
+    route({
+      running: !!t.progress,
+      runId: !!t.runId,
+      approval: !!t.question,
+      steerable: !!t.steer && !t.question,
+      attached,
+    }) === "steer"
+  );
+}
+
 export type Attachment = { name: string; mime: string; data: string };
 export type Asset = { id: string; mime: string; name: string };
 type Approval = Omit<
@@ -30,7 +68,11 @@ type Approval = Omit<
   "query_id"
 >;
 type Waiting = { approval: Approval; query_id: string };
-type History = { messages: Message[]; pending: Waiting | null };
+type History = {
+  messages: Message[];
+  scheduled: number[];
+  pending: Waiting | null;
+};
 type Pending = { session_id: string; pending: Waiting; resolved: boolean };
 export type Question =
   | { kind: "approval"; text: { query_id: string; approval: Approval } }
@@ -77,10 +119,13 @@ type Draft = {
 };
 type Saved = { chat: Chat; draft: Draft };
 export type Thread = Draft & {
+  steer: (() => void) | null;
+  steering: string | null;
   nextRun: string | null;
   sending: string | null;
   chat: Chat;
   messages: Message[];
+  scheduled: Set<number>;
   progress: string | null;
   runId: string | null;
   error: string;
@@ -102,9 +147,12 @@ function create(chat: Chat, draft: Draft): Thread {
   return {
     ...draft,
     chat,
+    steer: null,
+    steering: null,
     nextRun: null,
     sending: null,
     messages: [],
+    scheduled: new Set(),
     progress: null,
     runId: null,
     error: "",
@@ -259,6 +307,7 @@ export function useThreads(
   }
   function applyHistory(t: Thread, history: History) {
     t.messages = history.messages;
+    t.scheduled = new Set(history.scheduled);
     const pending = history.pending;
     if (pending && !completed.has(pending.query_id)) {
       t.question = { kind: "approval", text: pending };
@@ -352,7 +401,7 @@ export function useThreads(
     const delta = new Channel<ReplyUpdate>();
     const at = Date.now();
     const before = t.messages;
-    const turns: Message[] = prompt
+    let turns: Message[] = prompt
       ? [...before, [true, prompt.message, at, []]]
       : before;
     t.messages = turns;
@@ -364,12 +413,54 @@ export function useThreads(
       active = true,
       finished = false,
       proceed = false;
+    let steered = false;
+    let pending: Promise<void> | null = null;
+    // Keep follow-ups in the durable outbox until the running reply takes them.
+    const steer = () => {
+      const run_id = t.runId;
+      if (!run_id || pending || !canSteer(t, false)) return;
+      const next = t.outbox.find((p) => p !== attached);
+      if (!next || next.attempted || next.files.length) return;
+      t.steering = next.request_id;
+      next.attempted = true;
+      void persist(t);
+      pending = invoke<boolean>("steer_run", {
+        request: { run_id, message: next.message },
+      })
+        .then((taken) => {
+          if (!taken) {
+            next.attempted = false;
+            t.steer = null;
+            return;
+          }
+          t.outbox = t.outbox.filter((p) => p !== next);
+          steered = true;
+          turns = [...t.messages, [true, next.message, Date.now(), []]];
+          t.messages = turns;
+          t.steps = [];
+          reply = "";
+        })
+        .catch(() => {
+          t.steer = null;
+          t.error =
+            "Could not confirm the follow-up. Check the chat before retrying.";
+        })
+        .finally(() => {
+          pending = null;
+          t.steering = null;
+          void persist(t);
+          t.steer?.();
+        });
+    };
+    t.steer = steer;
+    if (resume) steer();
     redraw();
     delta.onmessage = (u) => {
       if (!active) return;
       switch (u.kind) {
         case "started":
           t.runId = u.text;
+          steer();
           if (prompt) {
             prompt.run = u.text;
             void persist(t);
@@ -424,6 +515,8 @@ export function useThreads(
         },
         delta,
       });
+      t.steer = null;
+      await pending;
       if (attached) {
         t.outbox = t.outbox.filter((q) => q !== attached);
         void persist(t);
@@ -431,10 +524,23 @@ export function useThreads(
       finished = true;
       proceed = result === "completed" || result === "reconnected";
       if (result !== "waiting") t.question = null;
-      if (resume || result === "reconnected" || !proceed || !reply) {
+      if (steered || resume || result === "reconnected" || !proceed || !reply) {
         t.progress = "Loading reply…";
         redraw();
         await reload(t);
+        // Stop can win before the server saves the prompt.
+        if (
+          result === "cancelled" &&
+          prompt &&
+          !steered &&
+          t.messages.length === before.length
+        ) {
+          t.messages = [
+            ...t.messages,
+            [true, prompt.message, null, []],
+            [false, "_Stopped_", null, []],
+          ];
+        }
       } else {
         t.messages = [...turns, [false, reply, at, t.steps]];
         if (files.length) await reload(t);
@@ -452,7 +558,9 @@ export function useThreads(
       }
       if (result === "waiting") await questions();
     } catch (error) {
-      if (!finished && !reply) t.messages = before;
+      t.steer = null;
+      await pending;
+      if (!finished && !reply && !steered) t.messages = before;
       t.error = String(error);
     } finally {
       active = false;
@@ -500,9 +608,54 @@ export function useThreads(
         updated_at: Date.now(),
       };
     void persist(t);
-    if (!t.progress && !t.question && t.outbox.length === 1)
-      void stream(t, prompt, null);
+    if (t.progress) t.steer?.();
+    else if (!t.question && t.outbox.length === 1) void stream(t, prompt, null);
   }
+  async function rerun(t: Thread, index: number) {
+    if (t.progress || t.question || t.outbox.length) return;
+    const stop = stopped(t, index);
+    if (!stop?.prompt || !stop.prompt[1].trim()) return;
+    const { prompt, start } = stop;
+    const id = t.chat.id;
+    t.progress = "Checking chat…";
+    t.error = "";
+    redraw();
+    try {
+      const [history, active] = await Promise.all([
+        invoke<History>("history", { id }),
+        invoke<ActiveRun | null>("active_run", { request: { session_id: id } }),
+      ]);
+      const saved = history.messages;
+      const expected =
+        prompt[2] === null ? t.messages.slice(0, start) : t.messages;
+      if (
+        active ||
+        history.pending ||
+        t.outbox.length ||
+        saved.length !== expected.length ||
+        saved.some(([mine, text, at], i) => {
+          const row = expected[i];
+          return !row || row[0] !== mine || row[1] !== text || row[2] !== at;
+        })
+      ) {
+        applyHistory(t, history);
+        throw Error("Chat changed. Check the latest messages before retrying.");
+      }
+      if (prompt[2] !== null) {
+        await invoke("delete_turns_from", {
+          request: { session_id: id, timestamp: prompt[2] },
+        });
+      }
+      t.messages = saved.slice(0, start);
+      t.progress = null;
+      submit(t, prompt[1], false);
+    } catch (e) {
+      t.error = String(e);
+      t.progress = null;
+      redraw();
+    }
+  }
+
   async function retry(t: Thread) {
     const prompt = t.outbox[0];
     if (!prompt || t.progress) return;
@@ -550,6 +703,7 @@ export function useThreads(
     open,
     submit,
     retry,
+    rerun,
     answered,
     redraw,
   };

@@ -3,7 +3,10 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{net::Ipv4Addr, time::Duration};
 use tauri::{AppHandle, State, Url};
 use tauri_plugin_opener::OpenerExt;
-use thingy_proto::{FinishProviderAuth, ModelProviderAuth, ProviderAuthStatus, StartProviderAuth};
+use thingy_proto::{
+    AddAppAccount, FinishAppAuth, FinishProviderAuth, ModelProviderAuth, ProviderAuthStatus,
+    StartAppAuth, StartProviderAuth,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -25,12 +28,12 @@ async fn connect(
     provider: ModelProviderAuth,
 ) -> Result<ProviderAuthStatus> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-    let redirect_uri = format!("http://{}/auth/callback", listener.local_addr()?);
+    let redirect = Url::parse(&format!("http://{}/auth/callback", listener.local_addr()?))?;
     let client = phone.current()?;
     let start = client
         .call(&StartProviderAuth {
             provider,
-            redirect_uri,
+            redirect_uri: redirect.to_string(),
         })
         .await?;
     let url = Url::parse(&start.auth_url)?;
@@ -45,24 +48,106 @@ async fn connect(
     );
     app.opener().open_url(start.auth_url, None::<&str>)?;
 
-    let finish = timeout(
-        Duration::from_secs(300),
-        callback(listener, provider, &start.state),
-    )
-    .await
-    .context("Sign-in timed out. Try again.")??;
-    client.call(&finish).await
+    let callback = callback(listener, &redirect, &start.state).await?;
+    client
+        .call(&FinishProviderAuth {
+            provider,
+            code: callback.code,
+            state: start.state,
+            client_id: callback.client_id,
+        })
+        .await
 }
 
-async fn callback(
+#[tauri::command]
+pub(super) async fn connect_fastmail(
+    app: AppHandle,
+    phone: State<'_, Phone>,
+    add: bool,
+) -> tauri::Result<()> {
+    Ok(fastmail(app, &phone, add).await?)
+}
+
+async fn fastmail(app: AppHandle, phone: &Phone, add: bool) -> Result<()> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let redirect = Url::parse(&format!(
+        "http://localhost:{}/callback",
+        listener.local_addr()?.port()
+    ))?;
+    let redirect_uri = redirect.to_string();
+    let client = phone.current()?;
+    let slug = String::from("fastmail");
+    let link = if add {
+        client
+            .call(&AddAppAccount {
+                slug: slug.clone(),
+                redirect_uri,
+            })
+            .await?
+    } else {
+        client
+            .call(&StartAppAuth {
+                slug: slug.clone(),
+                redirect_uri,
+            })
+            .await?
+    };
+
+    let url = Url::parse(&link.url)?;
+    ensure!(
+        url.scheme() == "https"
+            && url
+                .host_str()
+                .is_some_and(|h| h == "fastmail.com" || h.ends_with(".fastmail.com")),
+        "Unexpected Fastmail sign-in address"
+    );
+    let state = url
+        .query_pairs()
+        .find(|(k, v)| k == "state" && !v.is_empty())
+        .context("Missing sign-in state")?
+        .1
+        .into_owned();
+    app.opener().open_url(link.url, None::<&str>)?;
+    let callback = callback(listener, &redirect, &state).await?;
+    client
+        .call(&FinishAppAuth {
+            slug,
+            code: callback.code,
+            state,
+            issuer: callback.issuer,
+        })
+        .await
+}
+
+struct Callback {
+    code: String,
+    client_id: Option<String>,
+    issuer: Option<String>,
+}
+
+async fn callback(listener: TcpListener, redirect: &Url, expected: &str) -> Result<Callback> {
+    timeout(
+        Duration::from_secs(300),
+        wait_for_browser(listener, redirect, expected),
+    )
+    .await
+    .context("Sign-in timed out. Try again.")?
+}
+
+async fn wait_for_browser(
     listener: TcpListener,
-    provider: ModelProviderAuth,
+    redirect: &Url,
     expected: &str,
-) -> Result<FinishProviderAuth> {
-    let host = listener.local_addr()?.to_string();
+) -> Result<Callback> {
+    let host = redirect.authority();
     loop {
         let (mut socket, _) = listener.accept().await?;
-        let Ok(Ok(url)) = timeout(Duration::from_secs(3), request(&mut socket, &host)).await else {
+        let Ok(Ok(url)) = timeout(
+            Duration::from_secs(3),
+            request(&mut socket, host, redirect.path()),
+        )
+        .await
+        else {
             continue;
         };
         let field = |key: &str| {
@@ -83,16 +168,15 @@ async fn callback(
             "HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n{message}"
         );
         let _ = socket.write_all(response.as_bytes()).await;
-        return Ok(FinishProviderAuth {
-            provider,
+        return Ok(Callback {
             code: code.context("Sign-in cancelled")?,
-            state: expected.to_owned(),
+            issuer: field("iss"),
             client_id: field("client_id"),
         });
     }
 }
 
-async fn request(socket: &mut TcpStream, host: &str) -> Result<Url> {
+async fn request(socket: &mut TcpStream, host: &str, path: &str) -> Result<Url> {
     let mut buffer = [0; 8192];
     let mut n = 0;
     loop {
@@ -114,7 +198,7 @@ async fn request(socket: &mut TcpStream, host: &str) -> Result<Url> {
         );
         let target = request.path.context("Missing callback")?;
         ensure!(
-            target.starts_with("/auth/callback?"),
+            target.split_once('?').is_some_and(|(p, _)| p == path),
             "Unexpected callback path"
         );
         return Ok(Url::parse(&format!("http://{host}{target}"))?);

@@ -282,7 +282,8 @@ export function Settings(
       }
     }
     fail("");
-    setLoading(true);
+    // Keep an expanded account panel mounted while its connections refresh.
+    if (tab !== "Apps") setLoading(true);
     void load()
       .catch((e) => {
         if (active) fail(String(e));

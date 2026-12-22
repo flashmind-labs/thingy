@@ -1,3 +1,4 @@
+import { canSteer } from "./threads";
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, Paperclip, Search, Square, Quote, Mic } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
@@ -117,6 +118,7 @@ export function Composer({
     if (!t.runId) return;
     try {
       const id = t.runId;
+      t.steer = null;
       await invoke("stop", { request: { id } });
       if (t.runId !== id || !t.progress) return;
       t.progress = "Stopping…";
@@ -296,7 +298,13 @@ export function Composer({
         <button
           type="submit"
           className="dsend"
-          aria-label={t.progress ? "Queue message" : "Send"}
+          aria-label={
+            canSteer(t, !!t.files.length)
+              ? "Send into reply"
+              : t.progress
+                ? "Queue message"
+                : "Send"
+          }
           disabled={busy || reading || !t.draft.trim()}
         >
           <ArrowUp size={21} />

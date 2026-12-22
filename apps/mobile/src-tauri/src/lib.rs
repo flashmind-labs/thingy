@@ -201,6 +201,7 @@ type MessageRow = (bool, String, Option<i64>, Vec<HistoryTool>);
 #[derive(Default, serde::Serialize)]
 struct History {
     messages: Vec<MessageRow>,
+    scheduled: Vec<i64>,
     pending: Option<Waiting>,
 }
 
@@ -261,6 +262,7 @@ async fn history(phone: State<'_, Phone>, id: Uuid) -> tauri::Result<History> {
 
 fn chat_history(entries: Vec<HistoryEntry>) -> History {
     let mut pending = None;
+    let mut scheduled = Vec::new();
     let messages = entries
         .into_iter()
         .filter_map(|entry| match entry {
@@ -274,6 +276,7 @@ fn chat_history(entries: Vec<HistoryEntry>) -> History {
                 ..
             } => Some((false, content, Some(timestamp), tools)),
             HistoryEntry::Scheduled { label, timestamp } => {
+                scheduled.push(timestamp);
                 Some((false, label, Some(timestamp), vec![]))
             }
             HistoryEntry::Approval { query_id, approval } => {
@@ -282,7 +285,11 @@ fn chat_history(entries: Vec<HistoryEntry>) -> History {
             }
         })
         .collect();
-    History { messages, pending }
+    History {
+        messages,
+        pending,
+        scheduled,
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -514,7 +521,7 @@ async fn send(
                     "completed" if resumed => Ok(TurnResult::Reconnected),
                     "completed" => Ok(TurnResult::Completed),
                     "waiting" => Ok(TurnResult::Waiting),
-                    "cancelled" | "canceled" => Ok(TurnResult::Cancelled),
+                    "cancelled" | "canceled" | "interrupted" => Ok(TurnResult::Cancelled),
                     _ => Err(anyhow::anyhow!(
                         "Reply ended ({status}). Check the chat for details."
                     )
@@ -693,6 +700,10 @@ pub fn run() {
             actions::improvements,
             actions::stop,
             actions::timezone,
+            actions::search_sessions,
+            actions::delete_turns_from,
+            actions::steer_run,
+            providers::connect_fastmail,
             actions::alerts_list,
             actions::alerts_read,
             actions::alerts_dismiss,

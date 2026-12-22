@@ -1537,3 +1537,16 @@ main.cwin > .settings-nav {
     grid-row: 1 / 3;
   }
 }
+.chat-row .search-snippet {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--muted);
+  text-align: left;
+}
+.chat-row:has(.search-snippet) .dchat {
+  height: auto;
+}

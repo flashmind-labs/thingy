@@ -273,14 +273,14 @@ for (const browser of [chromium, webkit]) {
         }),
       );
       await page.addInitScript(() => {
-        let offline = true;
+        let offline = true, accounts = 0;
         new MutationObserver(() => {
           if (document.querySelector(".dconnect"))
             document.body.dataset.setup = "shown";
         }).observe(document, { subtree: true, childList: true });
         Object.assign(window, {
           __TAURI_INTERNALS__: {
-            invoke: async (cmd: string) => {
+            invoke: async (cmd: string, args: { add: boolean }) => {
               switch (cmd) {
                 case "is_linked":
                   return true;
@@ -332,6 +332,14 @@ for (const browser of [chromium, webkit]) {
                       body: "Sample",
                     },
                   ];
+                case "connect_fastmail":
+                  if (args.add !== (accounts > 0)) throw Error("Wrong Fastmail flow");
+                  accounts++;
+                  return null;
+                case "accounts":
+                  return Array.from({length: accounts}, (_,i) => ({id: String(i), address: "account" + i + "@example.org"}));
+                case "permissions":
+                  return {level: [0], tools: []};
                 case "apps":
                   return [
                     {
@@ -343,7 +351,9 @@ for (const browser of [chromium, webkit]) {
                     {
                       name: "Fastmail",
                       slug: "fastmail",
-                      connected: true,
+                      configured: true,
+                      kind: [1],
+                      connected: accounts > 0,
                       logo_url: null,
                     },
                   ];
@@ -506,6 +516,10 @@ for (const browser of [chromium, webkit]) {
         ["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"],
       );
       await page.getByText("SN", { exact: true }).waitFor();
+      await page.getByText("Fastmail", { exact: true }).click();
+      await button("Connect Fastmail").click();
+      await button("Add account").click();
+      await page.getByText("account1@example.org").waitFor();
       await button("Webhooks").click();
       await page.getByText("No webhooks yet.").waitFor();
       await page.setViewportSize({ width: 320, height: 640 });
