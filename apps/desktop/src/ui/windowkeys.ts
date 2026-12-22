@@ -22,7 +22,7 @@ export function windowCommand(event: WindowKeyEvent, subscribed: boolean, window
     case "k": return { kind: "palette" };
     case ",": return { kind: "settings" };
     case "/": return { kind: "shortcuts" };
-    case "m": return { kind: "pane", view: "memories" };
+    case "m": return event.shiftKey ? null : { kind: "pane", view: "memories" };
     case "j": return { kind: "pane", view: "routines" };
     case "l": return { kind: "pane", view: "skills" };
     default: return null;

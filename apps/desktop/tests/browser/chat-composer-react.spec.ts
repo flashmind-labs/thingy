@@ -155,6 +155,20 @@ test("composer defaults thinking to Settings without Auto and switches models ac
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 
+  // ⇧⌘M opens and closes the picker, and leaves the keys in the composer.
+  const shortcut = test.info().project.name === "Windows" ? "Control+Shift+M" : "Meta+Shift+M";
+  await page.locator("#ask").focus();
+  await page.keyboard.press(shortcut);
+  await expect(dialog.getByRole("combobox", { name: "Search models" })).toBeFocused();
+  await page.keyboard.press(shortcut);
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("#ask")).toBeFocused();
+  await page.keyboard.press(shortcut);
+  await page.keyboard.type("sonnet high");
+  await page.keyboard.press("Enter");
+  await expect(modelBtn).toHaveAccessibleName("Model: Claude Sonnet 5.6, Thinking: High");
+  await expect(page.locator("#ask")).toBeFocused();
+
   // A new chat starts back on Settings' default thinking and model.
   await page.evaluate(() => window.__navigation.open({ chat: { session: null } }));
   await expect(modelBtn).toHaveAccessibleName("Model: GPT 6.3 Astra (default), Thinking: Medium (default)");

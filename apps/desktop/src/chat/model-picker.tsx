@@ -5,6 +5,8 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Icon, providerMark } from "../ui/icons.tsx";
 import { pushLayer } from "../ui/escape.ts";
+import { dialogOpen } from "../ui/parts.ts";
+import { commandKey } from "../ui/platform.ts";
 import { Badge } from "../settings/model-badge.tsx";
 import { type ProviderAuthStatus, type ListedModel } from "../settings/models-state.ts";
 import {
@@ -80,7 +82,9 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
   const isDefaultThinking = thinkingOverride === null;
   const reasons = activeListed.reasoning !== false;
 
-  const { rows, more } = defaultId ? chatModelRows(all, defaultListed, query, provider) : { rows: [] as readonly ChatModelRow[], more: 0 };
+  // A search looks in every provider, so typing a name is enough to pick it.
+  const scope = query.trim() ? undefined : provider;
+  const { rows, more } = defaultId ? chatModelRows(all, defaultListed, query, scope) : { rows: [] as readonly ChatModelRow[], more: 0 };
   const highlight = lit === null ? -1 : rows.findIndex(row => chatModelRowKey(row) === lit.key);
   const previewThinking = (rows[highlight] ?? rows[0])?.thinking ?? null;
 
@@ -104,6 +108,20 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
     setPlace(null);
     setOpen(true);
   };
+
+  // ⇧⌘M opens and closes the picker from anywhere the composer shows.
+  useEffect(() => {
+    const shortcut = (event: globalThis.KeyboardEvent) => {
+      if (!commandKey(event) || !event.shiftKey || event.altKey || event.isComposing || event.key.toLowerCase() !== "m") return;
+      if (dialogOpen() || !button.current?.getClientRects().length) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      if (open) close("ask");
+      else openWith("");
+    };
+    document.addEventListener("keydown", shortcut);
+    return () => document.removeEventListener("keydown", shortcut);
+  });
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -139,7 +157,7 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
       if (event.target instanceof Node && !root.current?.contains(event.target)) close("none");
     };
     document.addEventListener("pointerdown", outside);
-    const pop = pushLayer(() => close("pill"));
+    const pop = pushLayer(() => close("ask"));
     return () => {
       document.removeEventListener("pointerdown", outside);
       pop();
@@ -210,7 +228,7 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
       case "Escape":
         event.preventDefault();
         event.stopPropagation();
-        close("pill");
+        close("ask");
         break;
     }
   };
@@ -219,7 +237,7 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      close("pill");
+      close("ask");
     }
   };
 
@@ -308,7 +326,7 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
         <div className="dmodel-rows" role="listbox" id={listId} ref={list} aria-label="Model for this turn">
           {rows.map((row, index) => {
             const key = chatModelRowKey(row);
-            const heading = chatModelHeading(rows, index, query, provider);
+            const heading = chatModelHeading(rows, index, query, scope);
             const active = isSelectedRow(row);
             const hi = index === highlight;
             const badgeId = row.kind === "default" ? row.model : row.kind === "listed" ? row.model.id : row.id;

@@ -220,7 +220,7 @@ document.addEventListener("keydown", e => {
   if (cmd && keyHidden(key, linked)) { e.preventDefault(); return; }
   if (cmd && e.key === ",") { e.preventDefault(); return linked ? toWindow("settings") : renderSettings(); }
   if (cmd && key === "q") { e.preventDefault(); return invoke("quit"); }
-  if (cmd && key === "m") { e.preventDefault(); return linked ? toWindow("memories") : renderMemories(); }
+  if (cmd && !e.shiftKey && key === "m") { e.preventDefault(); return linked ? toWindow("memories") : renderMemories(); }
   if (cmd && key === "j") { e.preventDefault(); return linked ? toWindow("routines") : renderRoutines(); }
   if (cmd && key === "l") { e.preventDefault(); return linked ? toWindow("skills") : renderSkills(); }
 

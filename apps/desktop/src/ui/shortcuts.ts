@@ -54,6 +54,7 @@ export const SHORTCUTS: readonly ShortcutSection[] = [
     { keys: "⌘]", does: "Forward" },
     { keys: "⌘W", does: "Close the window" },
     { keys: "⌘M", does: "Memories", needs: "server" },
+    { keys: "⇧⌘M", does: "Pick the model", needs: "server" },
     { keys: "⌘J", does: "Routines", needs: "server" },
     { keys: "⌘L", does: "Skills", needs: "server" },
   ] },
