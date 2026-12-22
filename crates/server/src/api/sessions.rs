@@ -27,6 +27,17 @@ pub(super) async fn get_session(cx: Cx, GetSession { id }: GetSession) -> Reply<
     Ok(steps::history(&messages))
 }
 
+pub(super) async fn sync_session(cx: Cx, req: SyncSession) -> Reply<SessionPage> {
+    if req.known.len() > 50 {
+        return Err(ApiError::bad_request("Too many turn revisions"));
+    }
+
+    cx.user
+        .sync_session(req)
+        .await?
+        .ok_or(ApiError::NotFound {})
+}
+
 pub(super) async fn get_session_images(
     cx: Cx,
     GetSessionImages { session_id }: GetSessionImages,

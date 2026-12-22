@@ -296,7 +296,8 @@ function App() {
       .catch(() => {});
   }
   async function home(paired: boolean) {
-    const fresh = await threads.restore();
+    const { fresh, cached } = await threads.restore();
+    setItems(cached);
     if (fresh) await open(fresh, true);
     else await start(null);
     if (paired) setLinked(true);
@@ -632,6 +633,18 @@ function App() {
               ) : (
                 <Welcome bot={bot} suggest={suggest} send={sendCard} />
               ))}
+            {thread.page?.more && (
+              <button
+                className="dbtn"
+                disabled={thread.loadingOlder || !!progress}
+                onClick={() => {
+                  follow.current = false;
+                  void threads.older(thread);
+                }}
+              >
+                {thread.loadingOlder ? "Loading…" : "Load older messages"}
+              </button>
+            )}
             {messages.map((message, index) => {
               const stop = stopped(thread, index);
               const retry =

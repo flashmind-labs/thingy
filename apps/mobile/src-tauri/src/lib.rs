@@ -18,8 +18,8 @@ use thingy_proto::{
     DeleteSession, GetEvents, GetSession, HistoryEntry, InviteDevice, ListApps, ListBots,
     ListChats, ListCrons, ListMcpServers, ListMemories, ListSkills, ListWebhooks, McpServer,
     Memory, OpenCronChat, PinSession, Platform, PromptSuggestions, RenameSession, RunEvent,
-    Session, Skill, SuggestPrompts, UpdateBot, UpdateCron, UpdateMemory, UpdateSkill,
-    UpdateWebhook, WebhooksState,
+    Session, Skill, SuggestPrompts, SyncSession, TurnRevision, UpdateBot, UpdateCron, UpdateMemory,
+    UpdateSkill, UpdateWebhook, WebhooksState,
     client::{Client, refusal},
     link::{SignIn, pairing_uri, read_sign_in},
 };
@@ -223,12 +223,15 @@ async fn watch_approvals(
     phone: State<'_, Phone>,
     watcher: State<'_, Mutex<Option<Follow>>>,
     notices: Channel<Option<ApprovalNotice>>,
+    updates: Channel<i64>,
 ) -> tauri::Result<()> {
     let client = phone.current()?;
     let follow = Follow::start(
         client,
         Arc::new(move |event| {
-            if let AppEvent::Notice { notice, .. } = event
+            if let AppEvent::Updated { last } = event {
+                let _ = updates.send(last);
+            } else if let AppEvent::Notice { notice, .. } = event
                 && !notice.group
             {
                 let notice = *notice;
@@ -248,16 +251,68 @@ async fn watch_approvals(
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+struct PageTurn {
+    revision: TurnRevision,
+    history: Option<History>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum HistoryReply {
+    Page { turns: Vec<PageTurn>, more: bool },
+    Legacy(History),
+}
+
 #[tauri::command]
-async fn history(phone: State<'_, Phone>, id: Uuid) -> tauri::Result<History> {
+fn history_scope(phone: State<'_, Phone>) -> tauri::Result<String> {
+    Ok(format!(
+        "{}:{}",
+        phone.key.public(),
+        phone.current()?.base()
+    ))
+}
+
+#[tauri::command]
+async fn history(
+    phone: State<'_, Phone>,
+    id: Uuid,
+    before: Option<i64>,
+    known: Vec<TurnRevision>,
+) -> tauri::Result<HistoryReply> {
+    match phone.read(&SyncSession { id, before, known }).await {
+        Ok(page) => {
+            return Ok(HistoryReply::Page {
+                turns: page
+                    .turns
+                    .into_iter()
+                    .map(|turn| PageTurn {
+                        revision: turn.revision,
+                        history: turn.entries.map(chat_history),
+                    })
+                    .collect(),
+                more: page.more,
+            });
+        }
+        Err(e) => match e.downcast_ref::<ApiError>() {
+            Some(ApiError::NotFound {}) => {
+                return Ok(HistoryReply::Page {
+                    turns: Vec::new(),
+                    more: false,
+                });
+            }
+            Some(ApiError::BadRequest { message }) if message == "SyncSession is not a request" => {
+            }
+            _ => return Err(e.into()),
+        },
+    }
+
     let entries = match phone.read(&GetSession { id: id.to_string() }).await {
         Ok(entries) => entries,
-        Err(e) if matches!(e.downcast_ref::<ApiError>(), Some(ApiError::NotFound {})) => {
-            return Ok(History::default());
-        }
+        Err(e) if matches!(e.downcast_ref::<ApiError>(), Some(ApiError::NotFound {})) => Vec::new(),
         Err(e) => return Err(e.into()),
     };
-    Ok(chat_history(entries))
+    Ok(HistoryReply::Legacy(chat_history(entries)))
 }
 
 fn chat_history(entries: Vec<HistoryEntry>) -> History {
@@ -762,6 +817,7 @@ pub fn run() {
             is_linked,
             connect,
             chats,
+            history_scope,
             history,
             suggestions,
             enable_webhook,

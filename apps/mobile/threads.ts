@@ -1,3 +1,11 @@
+import {
+  fetchPage,
+  flatten,
+  savePage,
+  writeSnapshot,
+  snapshots,
+  type Page,
+} from "./history";
 import { route } from "../desktop/src/chat/queue-state.ts";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { get, set, del, entries } from "idb-keyval";
@@ -68,7 +76,7 @@ type Approval = Omit<
   "query_id"
 >;
 type Waiting = { approval: Approval; query_id: string };
-type History = {
+export type History = {
   messages: Message[];
   scheduled: number[];
   pending: Waiting | null;
@@ -119,6 +127,9 @@ type Draft = {
 };
 type Saved = { chat: Chat; draft: Draft };
 export type Thread = Draft & {
+  page: Page | null;
+  generation: number;
+  loadingOlder: boolean;
   steer: (() => void) | null;
   steering: string | null;
   nextRun: string | null;
@@ -147,6 +158,9 @@ function create(chat: Chat, draft: Draft): Thread {
   return {
     ...draft,
     chat,
+    page: null,
+    generation: 0,
+    loadingOlder: false,
     steer: null,
     steering: null,
     nextRun: null,
@@ -230,7 +244,12 @@ export function useThreads(
     Object.assign(t, changes);
     void persist(t);
   }
+  const scope = useRef("");
   async function restore() {
+    const identity = await invoke<string>("history_scope").catch(() => null);
+    scope.current = typeof identity === "string" ? identity : "";
+    const cached = await snapshots(scope.current);
+
     const rows = await entries<string, Saved>().catch(() => []);
     let fresh: Chat | null = null;
     for (const [k, { chat, draft }] of rows) {
@@ -242,9 +261,10 @@ export function useThreads(
       }
     }
     redraw();
-    return fresh;
+    return { fresh, cached: cached.map((row) => row.chat) };
   }
   function forget(id: string) {
+    writeSnapshot(scope.current, id, null);
     threads.delete(id);
     local.delete(id);
     waiting.delete(id);
@@ -270,6 +290,31 @@ export function useThreads(
     }
     redraw();
   }
+  async function syncActive() {
+    if (document.hidden || !selected.current) return;
+    const t = threads.get(selected.current);
+    if (
+      !t?.page ||
+      t.page.legacy ||
+      t.progress ||
+      t.loadingOlder ||
+      t.page.turns.length > 50
+    )
+      return;
+    const generation = ++t.generation;
+    const page = await fetchPage(t.chat.id, t.page).catch(() => null);
+    if (!page || generation !== t.generation || t.progress) return;
+    const previous = t.page.turns;
+    if (
+      page.more === t.page.more &&
+      previous.length === page.turns.length &&
+      page.turns.every((turn, i) => turn.history === previous[i].history)
+    )
+      return;
+    accept(t, page);
+    void media(t, redraw);
+    redraw();
+  }
   async function questions() {
     void notices.load();
     if (!watching.current) {
@@ -277,9 +322,18 @@ export function useThreads(
       const channel = new Channel<Pending | null>();
       channel.onmessage = (event) =>
         event ? notice(event) : void notices.load();
-      void invoke("watch_approvals", { notices: channel }).catch(() => {
-        watching.current = false;
-      });
+      const updates = new Channel<number>();
+      let last: number | null = null;
+      updates.onmessage = (id) => {
+        if (id === last) return;
+        last = id;
+        void syncActive();
+      };
+      void invoke("watch_approvals", { notices: channel, updates }).catch(
+        () => {
+          watching.current = false;
+        },
+      );
     }
     const id = ++check.current;
     const runs = await invoke<ActiveRun[]>("active_runs", {
@@ -326,10 +380,14 @@ export function useThreads(
       if (!document.hidden && threads.size) void questions();
     }
     const timer = setInterval(visible, 20000);
-    document.addEventListener("visibilitychange", visible);
+    function resume() {
+      visible();
+      void syncActive();
+    }
+    document.addEventListener("visibilitychange", resume);
     return () => {
       clearInterval(timer);
-      document.removeEventListener("visibilitychange", visible);
+      document.removeEventListener("visibilitychange", resume);
     };
   }, []);
   async function open(chat: Chat, fresh = false) {
@@ -341,45 +399,91 @@ export function useThreads(
     }
     t.chat = chat;
     if (!fresh && !t.progress && chat.updated_at !== 0) {
-      let history: History;
-      try {
-        history = await invoke<History>("history", { id: chat.id });
-        if (!t.outbox.length) t.error = "";
-      } catch (error) {
-        if (!local.has(chat.id) && !t.messages.length) throw error;
-        t.error = "Could not refresh chat. " + String(error);
-        return t;
+      if (!t.page && !t.messages.length) {
+        const cached = (await snapshots(scope.current)).find(
+          (row) => row.chat.id === chat.id,
+        );
+        if (cached && !t.progress && !t.messages.length) {
+          t.page = cached;
+          applyHistory(t, flatten(cached));
+        }
       }
-      if (!t.progress) applyHistory(t, history);
-      void media(t, redraw);
-      const pending = waiting.get(chat.id);
-      if (pending) t.question = { kind: "approval", text: pending };
       const current = t;
-      const snapshot = t.messages;
-      void invoke<ActiveRun | null>("active_run", {
-        request: { session_id: chat.id },
-      })
-        .then((run) => {
+      const generation = ++t.generation;
+      async function sync() {
+        try {
+          const page = await fetchPage(chat.id, current.page);
           if (
-            run &&
-            run.status === "running" &&
-            snapshot === current.messages &&
-            !current.progress &&
-            !current.question
-          ) {
-            if (run.scheduled != null)
-              scheduled.set(chat.id, run.scheduled || "Routine");
-            void stream(current, null, run.id);
-          }
+            current.generation !== generation ||
+            current.progress ||
+            threads.get(chat.id) !== current
+          )
+            return;
+          accept(current, page);
+          if (!current.outbox.length) current.error = "";
+          redraw();
+        } catch (error) {
+          if (current.generation !== generation) return;
+          if (!local.has(chat.id) && !current.messages.length) throw error;
+          current.error = "Could not refresh chat. " + String(error);
+          redraw();
+          return;
+        }
+        void media(current, redraw);
+        const pending = waiting.get(chat.id);
+        if (pending) current.question = { kind: "approval", text: pending };
+        const snapshot = current.messages;
+        void invoke<ActiveRun | null>("active_run", {
+          request: { session_id: chat.id },
         })
-        .catch(() => {});
+          .then((run) => {
+            if (
+              run &&
+              run.status === "running" &&
+              snapshot === current.messages &&
+              !current.progress &&
+              !current.question
+            ) {
+              if (run.scheduled != null)
+                scheduled.set(chat.id, run.scheduled || "Routine");
+              void stream(current, null, run.id);
+            }
+          })
+          .catch(() => {});
+      }
+      if (t.messages.length) void sync();
+      else await sync();
     }
     if (t.outbox[0]?.attempted && !t.progress && !t.error)
       t.error = "Delivery unconfirmed. Check the conversation before retrying.";
     return t;
   }
+  function accept(t: Thread, page: Page) {
+    if (threads.get(t.chat.id) !== t) return;
+    t.page = page;
+    applyHistory(t, flatten(page));
+    savePage(scope.current, t.chat, page);
+  }
+  async function older(t: Thread) {
+    if (t.progress || t.loadingOlder || !t.page?.more) return;
+    t.loadingOlder = true;
+    const generation = ++t.generation;
+    redraw();
+    try {
+      const page = await fetchPage(t.chat.id, t.page, true);
+      if (t.generation === generation && !t.progress) {
+        t.page = page;
+        applyHistory(t, flatten(page));
+      }
+    } catch (error) {
+      t.error = String(error);
+    } finally {
+      t.loadingOlder = false;
+      redraw();
+    }
+  }
   async function reload(t: Thread) {
-    applyHistory(t, await invoke<History>("history", { id: t.chat.id }));
+    accept(t, await fetchPage(t.chat.id, t.page));
     void media(t, redraw);
   }
   async function stream(
@@ -388,6 +492,7 @@ export function useThreads(
     resume: string | null,
   ) {
     if (t.progress) return;
+    t.generation++;
     const { chat } = t;
     const attached =
       prompt ??
@@ -544,6 +649,29 @@ export function useThreads(
       } else {
         t.messages = [...turns, [false, reply, at, t.steps]];
         if (files.length) await reload(t);
+        else if (t.page?.legacy) {
+          const legacy = {
+            messages: t.messages,
+            scheduled: Array.from(t.scheduled),
+            pending: null,
+          };
+          t.page = { turns: [], legacy, more: false };
+          savePage(scope.current, t.chat, t.page);
+        } else if (scope.current) {
+          const generation = t.generation;
+          void fetchPage(t.chat.id, t.page)
+            .then((page) => {
+              if (generation === t.generation && !page.legacy) {
+                accept(t, page);
+                redraw();
+              } else if (
+                generation === t.generation &&
+                threads.get(t.chat.id) === t
+              )
+                savePage(scope.current, t.chat, page);
+            })
+            .catch(() => {});
+        }
       }
       const foreground = document.hidden ? null : selected.current;
       if (t.question) {
@@ -617,14 +745,16 @@ export function useThreads(
     if (!stop?.prompt || !stop.prompt[1].trim()) return;
     const { prompt, start } = stop;
     const id = t.chat.id;
+    t.generation++;
     t.progress = "Checking chat…";
     t.error = "";
     redraw();
     try {
-      const [history, active] = await Promise.all([
-        invoke<History>("history", { id }),
+      const [page, active] = await Promise.all([
+        fetchPage(id, t.page),
         invoke<ActiveRun | null>("active_run", { request: { session_id: id } }),
       ]);
+      const history = flatten(page);
       const saved = history.messages;
       const expected =
         prompt[2] === null ? t.messages.slice(0, start) : t.messages;
@@ -638,7 +768,7 @@ export function useThreads(
           return !row || row[0] !== mine || row[1] !== text || row[2] !== at;
         })
       ) {
-        applyHistory(t, history);
+        accept(t, page);
         throw Error("Chat changed. Check the latest messages before retrying.");
       }
       if (prompt[2] !== null) {
@@ -659,6 +789,7 @@ export function useThreads(
   async function retry(t: Thread) {
     const prompt = t.outbox[0];
     if (!prompt || t.progress) return;
+    t.generation++;
     t.progress = "Checking delivery…";
     redraw();
     try {
@@ -700,6 +831,7 @@ export function useThreads(
     change,
     questions,
     forget,
+    older,
     open,
     submit,
     retry,

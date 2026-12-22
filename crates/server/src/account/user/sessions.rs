@@ -5,8 +5,9 @@ use crate::{
     agent::images::Picture,
     app::UserNotice,
     protocol::{
-        FilePart, FileRef, ImageRef, RouteCard, Run, SentFiles, SentImages, Session, ShownCard,
-        ToolArguments, ToolLabel, TurnSources, UpdatePage, Upload, WebSource,
+        FilePart, FileRef, ImageRef, RouteCard, Run, SentFiles, SentImages, Session, SessionPage,
+        ShownCard, SyncSession, ToolArguments, ToolLabel, TurnSources, UpdatePage, Upload,
+        WebSource,
     },
     store::{
         AlertRow, ChatMessageHit, ChatSearchFilter, DeletedTurn, FinishedTurn, FoundSession,
@@ -270,6 +271,14 @@ impl User {
         }
 
         Ok(Some(self.store.chat_messages(session).await?))
+    }
+
+    pub async fn sync_session(&self, req: SyncSession) -> Result<Option<SessionPage>> {
+        if !self.store.owns_session(&self.key, req.id).await? {
+            return Ok(None);
+        }
+
+        Ok(Some(self.store.session_page(self.id(), req).await?))
     }
 
     /// What each tool step of the user's session showed, oldest first; `None` for no such session.

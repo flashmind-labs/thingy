@@ -465,3 +465,71 @@ async fn a_scheduled_run_shows_its_separator_while_running_and_gives_way_on_fini
     store.recover().await.unwrap();
     assert!(store.chat_messages(chat2).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn session_sync_pages_and_only_returns_missing_turns() {
+    use crate::{
+        account::user::User,
+        protocol::SyncSession,
+        store::{TestDb, test_chat, test_turn},
+    };
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let alice = User::for_test(store.clone(), "alice");
+    let bob = User::for_test(store.clone(), "bob");
+    let key = UserKey::for_test("alice");
+    let id = test_chat("sync");
+    let mut request = SyncSession {
+        id,
+        before: None,
+        known: vec![],
+    };
+
+    for n in 1..=51 {
+        test_turn(&store, &key, id, "prompt", n * 1000)
+            .await
+            .unwrap();
+    }
+
+    assert!(bob.sync_session(request.clone()).await.unwrap().is_none());
+    let page = alice.sync_session(request.clone()).await.unwrap().unwrap();
+    assert!(page.more);
+    assert_eq!(page.turns.len(), 50);
+    assert!(
+        page.turns
+            .iter()
+            .all(|t| t.entries.as_ref().unwrap().len() == 2)
+    );
+    let before = page.turns[0].revision.id;
+    request.known = page.turns.into_iter().map(|t| t.revision).collect();
+    let same = alice.sync_session(request.clone()).await.unwrap().unwrap();
+    assert!(same.turns.iter().all(|t| t.entries.is_none()));
+
+    let older = alice
+        .sync_session(SyncSession {
+            id,
+            before: Some(before),
+            known: vec![],
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!older.more);
+    assert_eq!(older.turns.len(), 1);
+    test_turn(&store, &key, id, "new", 52000).await.unwrap();
+    let delta = alice.sync_session(request.clone()).await.unwrap().unwrap();
+    assert!(delta.turns[49].entries.is_some());
+    assert!(delta.turns[..49].iter().all(|t| t.entries.is_none()));
+
+    store
+        .delete_turn(&key, id, 51000, TurnsToDelete::One)
+        .await
+        .unwrap();
+    let deleted = alice.sync_session(request.clone()).await.unwrap().unwrap();
+    assert!(
+        deleted
+            .turns
+            .iter()
+            .all(|t| t.revision != request.known[49])
+    );
+}

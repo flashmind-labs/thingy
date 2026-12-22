@@ -1773,6 +1773,9 @@ requests! {
         #[serde(default)]
         api_key: Option<SecretText>,
     } => Call<ServerKeysStatus>
+    /// The latest page of turns before an exclusive opener id. Send known
+    /// revisions to omit unchanged bodies. The returned list replaces the page.
+    515 SyncSession { id: Uuid, before: Option<i64>, known: Vec<TurnRevision> } => Call<SessionPage>
 }
 
 #[cfg(test)]

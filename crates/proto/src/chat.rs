@@ -464,6 +464,24 @@ ffi_structs! {
         pub shared_at: i64,
     }
 
+    /// The newest message update and the number still present after deletions.
+    pub struct TurnRevision {
+        pub id: i64,
+        pub update_id: i64,
+        pub count: i64,
+    }
+
+    pub struct SyncedTurn {
+        pub revision: TurnRevision,
+        /// Absent only for a revision the client already has.
+        pub entries: Option<Vec<HistoryEntry>>,
+    }
+
+    pub struct SessionPage {
+        pub turns: Vec<SyncedTurn>,
+        pub more: bool,
+    }
+
     /// What a shared link shows: the session's messages as they were shared.
     pub struct SharedSession {
         pub title: String,

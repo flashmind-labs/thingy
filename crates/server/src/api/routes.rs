@@ -27,7 +27,7 @@ use super::{
         get_context_usage, get_file, get_route, get_route_card, get_session, get_session_agents,
         get_session_files, get_session_images, get_session_sources, get_shown_card,
         get_tool_arguments, get_tool_labels, list_chats, list_sessions, pin_session,
-        rename_session, search_chats, search_sessions,
+        rename_session, search_chats, search_sessions, sync_session,
     },
     settings::{
         add_app_account, add_mcp_server, add_mcp_server_with, connect_app, connect_mcp_server,
@@ -69,6 +69,7 @@ pub fn router() -> Router {
         .call(alerts::dismiss_alerts)
         .call(ack_notice)
         .call(get_session)
+        .call(sync_session)
         .call(rename_session)
         .call(delete_session)
         .call(delete_sessions)

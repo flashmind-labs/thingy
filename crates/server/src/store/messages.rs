@@ -5,10 +5,10 @@ use super::{
     updates::{Bumped, Readers, UpdateOp, log_messages},
 };
 use crate::protocol::{
-    Approval, ApprovalField, AutoPick, ChatMessage, ImageRef, MessageBody, ToolArguments,
-    ToolLabel, TurnInfo, TurnThought,
+    Approval, ApprovalField, AutoPick, ChatMessage, ImageRef, MessageBody, SessionPage,
+    SyncSession, SyncedTurn, ToolArguments, ToolLabel, TurnInfo, TurnRevision, TurnThought,
 };
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Utc};
 use flashmind::types::ReasoningLevel;
 use sqlx::{Connection, PgConnection, Row, postgres::PgRow};
@@ -832,6 +832,77 @@ impl Store {
                 })
             })
             .collect()
+    }
+
+    /// Page by whole turns so tools and approvals stay with their reply.
+    /// Only read bodies for revisions missing from the caller's snapshot.
+    pub(crate) async fn session_page(&self, user: &str, req: SyncSession) -> Result<SessionPage> {
+        let mut rows = sqlx::query(
+            "WITH page AS (
+                SELECT id FROM messages WHERE chat_id = $1 AND id < $2
+                AND (turn_id = id OR turn_id IS NULL) ORDER BY id DESC LIMIT 51
+             )
+             SELECT p.id, COALESCE(max(u.update_id), 0), count(*), array_agg(m.id)
+             FROM page p JOIN messages m ON m.chat_id = $1 AND
+                 (m.turn_id = p.id OR (m.turn_id IS NULL AND m.id = p.id))
+             LEFT JOIN updates u ON u.user_id = $3 AND u.message_id = m.id
+             GROUP BY p.id ORDER BY p.id DESC",
+        )
+        .bind(req.id)
+        .bind(req.before.unwrap_or(i64::MAX))
+        .bind(user)
+        .fetch_all(&self.pool)
+        .await?;
+        let more = rows.len() > 50;
+        rows.truncate(50);
+        let mut turns = Vec::new();
+        let mut wanted = Vec::new();
+
+        for row in rows.iter().rev() {
+            let revision = TurnRevision {
+                id: row.try_get(0)?,
+                update_id: row.try_get(1)?,
+                count: row.try_get(2)?,
+            };
+            let known = revision.update_id > 0
+                && req.known.iter().any(|r| {
+                    r.id == revision.id
+                        && r.update_id == revision.update_id
+                        && r.count == revision.count
+                });
+
+            if !known {
+                wanted.extend(row.try_get::<Vec<i64>, _>(3)?);
+            }
+
+            turns.push(SyncedTurn {
+                revision,
+                entries: (!known).then(Vec::new),
+            });
+        }
+
+        let mut groups = HashMap::<i64, Vec<StoredMessage>>::new();
+        for message in self.messages_by_id(&wanted).await? {
+            groups
+                .entry(message.turn_id.unwrap_or(message.id))
+                .or_default()
+                .push(message);
+        }
+
+        for turn in &mut turns {
+            if let Some(entries) = &mut turn.entries {
+                let messages = groups
+                    .get(&turn.revision.id)
+                    .context("Turn removed during sync")?;
+                anyhow::ensure!(
+                    i64::try_from(messages.len())? == turn.revision.count,
+                    "Turn changed during sync"
+                );
+                *entries = crate::agent::steps::history(messages);
+            }
+        }
+
+        Ok(SessionPage { turns, more })
     }
 
     /// Every message of `chat` with pictures, oldest first; the caller checks access.
