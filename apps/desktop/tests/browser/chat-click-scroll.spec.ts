@@ -251,3 +251,46 @@ test("allowing a card at the end of the chat keeps following the reply after it"
   await expect(page.locator("#latest")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+// The Mac app's WebKit can lay a reply out while its old text is gone and the
+// new one is not in yet, which pulls the log up to the reply's start. No test
+// browser does so by itself, so the write here lays it out empty.
+test("a reader inside a reply still arriving stays where they scrolled", async ({ page }) => {
+  const errors = pageErrors(page);
+  await openChat(page, earlier(4));
+  await captureChannel(page, "send_prompt");
+  await page.locator("#ask").fill("Plan a trip");
+  await page.locator("#ask").press("Enter");
+  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "sendChatEvent"))).toBe("function");
+  const arrive = (rows: number) => page.evaluate(html => Reflect.get(window, "sendChatEvent")({ kind: "text", segment: 0, html }), `<table><tbody>${"<tr><td>Row</td></tr>".repeat(rows)}</tbody></table>`);
+  await arrive(100);
+  await settle(page);
+
+  await page.evaluate(() => {
+    const native = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
+    const write = native?.set;
+    if (!native || !write) throw new Error("no innerHTML to wrap");
+    Object.defineProperty(Element.prototype, "innerHTML", { ...native, set(this: Element, html: string) {
+      if (this.classList.contains("dreplytext")) { write.call(this, ""); void document.querySelector("#body")?.scrollTop; }
+      write.call(this, html);
+    } });
+  });
+  await page.locator("#body").evaluate(body => { body.scrollTop -= 900; });
+  await expect(page.locator("#latest")).toBeVisible();
+  const scrolled = await scrollTop(page);
+
+  for (const rows of [101, 102, 103]) {
+    await arrive(rows);
+    await expect(page.locator("#body table").last().locator("tr")).toHaveCount(rows);
+    await settle(page);
+    expect(await scrollTop(page)).toBe(scrolled);
+  }
+  await expect(page.locator("#latest")).toBeVisible();
+
+  // Back at the end, the log follows the reply again.
+  await page.locator("#latest").click();
+  await arrive(140);
+  await settle(page);
+  expect(await gap(page)).toBeLessThan(2);
+  expect(errors).toEqual([]);
+});

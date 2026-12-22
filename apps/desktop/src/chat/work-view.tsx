@@ -146,12 +146,25 @@ function ReplyFace() {
 
 const written = new WeakMap<HTMLElement, string>(), waiting = new WeakMap<HTMLElement, string>();
 
+/// Runs `write`, which replaces what `el` holds, and keeps its log where the
+/// reader left it. When a layout is still due as the old nodes go, WebKit
+/// lays the log out without them and pulls it up to the shorter end. Reading
+/// the scroll first settles that layout; a log pulled up anyway goes back.
+function keepingScroll(el: HTMLElement, write: () => void) {
+  const log = el.closest(".dbody");
+  const top = log?.scrollTop ?? 0;
+
+  write();
+
+  if (log && log.scrollTop < top) log.scrollTop = top;
+}
+
 /// Puts sanitized `html` in `el`, unless it shows it already. While the
 /// user selects in `el` the newest waits until the selection leaves.
 export function showHtml(el: HTMLElement, html: string) {
   if (!selecting(el)) {
     waiting.delete(el);
-    if (written.get(el) !== html) { el.innerHTML = html; written.set(el, html); drawOpenUi(el, answerFromBlock); }
+    if (written.get(el) !== html) keepingScroll(el, () => { el.innerHTML = html; written.set(el, html); drawOpenUi(el, answerFromBlock); });
     return;
   }
 
