@@ -71,3 +71,17 @@ test("the archive icon beside New chat lists archived chats", async ({ page }) =
   await expect(group.getByRole("button", { name: "Chats", exact: true })).toBeVisible();
   await expect(group.locator(".cc-chat")).toHaveText([/Old chat/]);
 });
+
+test("the archive button stays put and the list slides when it switches", async ({ page }) => {
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [{ id: "chat-old", title: "Old chat", pinned: false, updated_at: 1, archived: true }] });
+  const group = page.locator("#side .cc-grp.chats"), toggle = group.getByRole("button", { name: "Archived chats" });
+  await expect(toggle).toBeVisible();
+  await expect(group.locator(".cc-slide-in, .cc-slide-back")).toHaveCount(0);
+  const before = await toggle.boundingBox();
+  await toggle.click();
+  await expect(group.locator(".cc-slide-in .cc-chat")).toHaveText([/Old chat/]);
+  expect(await toggle.boundingBox()).toEqual(before);
+  await toggle.click();
+  await expect(group.locator(".cc-slide-back")).toHaveCount(1);
+  expect(await toggle.boundingBox()).toEqual(before);
+});

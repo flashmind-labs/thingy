@@ -13,6 +13,11 @@ export function SidebarItem({ label, svg, current, shortcut, open }: { label: st
 }
 export function SidebarGroup({ name, group }: { name: string; group: GroupSlot<unknown> }) {
   const items = group.items ?? [], [count, setCount] = useState(40), [height, setHeight] = useState(0), end = useRef<HTMLDivElement>(null), first = useRef<HTMLDivElement>(null);
+  const head = group.head();
+  // Slides only after a switch, never on the first draw.
+  const switched = useRef(false);
+  if (head.back) switched.current = true;
+  const slide = switched.current ? (head.back ? "cc-slide-in" : "cc-slide-back") : "";
   useEffect(() => {
     const el = end.current;
     if (!el || typeof IntersectionObserver === "undefined") { if (typeof IntersectionObserver === "undefined") setCount(items.length); return; }
@@ -25,9 +30,8 @@ export function SidebarGroup({ name, group }: { name: string; group: GroupSlot<u
     }, { root, rootMargin: "800px 0px" });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [count, height, items.length]);
+  }, [count, height, items.length, head.back]);
   const none = group.empty?.() ?? "";
-  const head = group.head();
   if (!items.length && !none && !head.actions.length) return null;
   const rows = <>
     <div ref={first} style={{ display: "contents" }}>{items.slice(0, count).map(item => <Fragment key={group.key(item)}>{group.render(item)}</Fragment>)}</div>
@@ -39,8 +43,10 @@ export function SidebarGroup({ name, group }: { name: string; group: GroupSlot<u
       {head.onTitle ? <button type="button" className="cc-gt" onClick={head.onTitle}>{head.back && "‹ "}{head.title}</button> : head.title}
       {head.actions.length > 0 && <span className="cc-acts">{head.actions.map(action => <button key={action.label} type="button" aria-label={action.label} title={action.label} aria-pressed={action.icon === "archive" ? action.pressed : undefined} onClick={event => { event.stopPropagation(); action.run(); }}>{action.icon === "new" ? <span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: IC.plus }} /> : <Icon name="archive" size={13} />}</button>)}</span>}
     </h3>
-    {!items.length && none && <span className="cc-si none">{none}</span>}
-    {name === "chats" ? <ChatScroll>{rows}</ChatScroll> : rows}
+    <div key={head.title} className={`cc-list ${slide}`}>
+      {!items.length && none && <span className="cc-si none">{none}</span>}
+      {name === "chats" ? <ChatScroll>{rows}</ChatScroll> : rows}
+    </div>
   </div>;
 }
 const VISIBLE_CHATS = 10;

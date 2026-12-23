@@ -299,9 +299,9 @@ function showChats(view: ChatListView) {
 function chatsHead(): GroupHead {
   const archived = chatListView === "archived";
   const archive: HeadAction = { label: "Archived chats", icon: "archive", pressed: archived, run: () => { showChats(archived ? "open" : "archived"); } };
-  if (archived) return { title: "Archived", onTitle: () => { showChats("open"); }, back: true, actions: [archive] };
-
   const newChat: HeadAction = { label: "New chat", icon: "new", pressed: false, run: () => { go({ chat: { session: null, botId: null } }); } };
+  // The same buttons in both views, so the archive button stays under the pointer to go back.
+  if (archived) return { title: "Archived", onTitle: () => { showChats("open"); }, back: true, actions: [archive, newChat] };
   return { title: "Chats", onTitle: () => { go("chats"); }, back: false, actions: [archive, newChat] };
 }
 

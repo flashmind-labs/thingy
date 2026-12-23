@@ -113,6 +113,13 @@ button.cc-row:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) 
 /* Sidebar groups. */
 .cc-grp h3 button { border: 0; background: transparent; color: var(--muted); padding: 0 2px; line-height: 1; display: grid }
 .cc-grp h3 button:hover, .cc-grp h3 button[aria-pressed="true"] { color: var(--fg) }
+.cc-grp .cc-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: inherit; min-width: 0 }
+@media (prefers-reduced-motion: no-preference) {
+  .cc-grp .cc-slide-in { animation: chats-in .18s ease-out }
+  .cc-grp .cc-slide-back { animation: chats-back .18s ease-out }
+}
+@keyframes chats-in { from { opacity: 0; transform: translateX(12px) } }
+@keyframes chats-back { from { opacity: 0; transform: translateX(-12px) } }
 .cc-grp h3 .cc-acts { display: flex; align-items: center; gap: 6px }
 .cc-si .tt { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 .cc-si .pin { color: var(--hot); display: grid }
