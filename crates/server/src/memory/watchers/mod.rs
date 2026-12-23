@@ -1,10 +1,9 @@
-//! Watchers: agents that read a finished conversation or task for memories, skills and improvements.
+//! Watchers: agents that read a finished conversation or task for memories and skills.
 //! Each keeps its own place per chat, so nothing is read twice and restarts resume.
 
 mod config;
 mod gate;
-pub(crate) mod improvement;
-mod memory;
+pub(crate) mod memory;
 pub(crate) mod runner;
 mod skills;
 #[cfg(test)]
@@ -13,7 +12,6 @@ mod transcript;
 pub(crate) mod trigger;
 
 pub use config::{WatcherConfig, WatchersConfig};
-pub use improvement::{Cause, FindingKind, FindingStatus};
 pub use runner::{Hub, Settings, TimingSettings, WatcherSettings, start};
 pub(crate) use trigger::{ChatActivity, WatcherState};
 
@@ -26,7 +24,6 @@ use strum::{EnumString, IntoStaticStr};
 pub enum WatcherKind {
     Memory,
     Skills,
-    Improvement,
 }
 
 impl From<WatcherKind> for AgentName {
@@ -40,5 +37,5 @@ impl From<WatcherKind> for AgentName {
 }
 
 impl WatcherKind {
-    pub const ALL: [WatcherKind; 3] = [Self::Memory, Self::Skills, Self::Improvement];
+    pub const ALL: [WatcherKind; 2] = [Self::Memory, Self::Skills];
 }

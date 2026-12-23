@@ -238,8 +238,6 @@ pub fn router() -> Router {
         .call(super::profile::curate_user_profile)
         .call(list_grants)
         .call(revoke_grant)
-        .call(findings::list_findings)
-        .call(findings::update_finding)
         .call(updates::list_updates)
         .call(updates::dismiss_updates)
         .call(updates::open_update_chat)

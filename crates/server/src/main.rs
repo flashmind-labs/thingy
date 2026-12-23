@@ -700,11 +700,6 @@ fn background_models(config: &Config) -> Vec<BackgroundModel> {
             "Chat review: skills",
             ModelUse::SkillReviewer,
         ),
-        (
-            WatcherKind::Improvement,
-            "Chat review: improvements",
-            ModelUse::ImprovementReviewer,
-        ),
     ] {
         if config.watchers.watcher(kind).enabled {
             models.push(BackgroundModel {

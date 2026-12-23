@@ -22,6 +22,7 @@ pub struct WatchersConfig {
     pub memory: WatcherConfig,
     #[serde(default)]
     pub skills: WatcherConfig,
+    /// The improvement watcher is gone; read so older config files still load.
     #[serde(default)]
     pub improvement: WatcherConfig,
 }
@@ -67,7 +68,6 @@ impl WatchersConfig {
         match kind {
             WatcherKind::Memory => &self.memory,
             WatcherKind::Skills => &self.skills,
-            WatcherKind::Improvement => &self.improvement,
         }
     }
 

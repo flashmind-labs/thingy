@@ -199,7 +199,6 @@ fn built_in(kind: WatcherKind) -> Arc<dyn Watcher> {
     match kind {
         WatcherKind::Memory => Arc::new(super::memory::MemoryWatcher),
         WatcherKind::Skills => Arc::new(super::skills::SkillsWatcher),
-        WatcherKind::Improvement => Arc::new(super::improvement::ImprovementWatcher),
     }
 }
 
@@ -487,7 +486,6 @@ async fn attempt(
     let model_job = match watcher.kind() {
         WatcherKind::Memory => TurnKind::Background,
         WatcherKind::Skills => TurnKind::SkillReviewer,
-        WatcherKind::Improvement => TurnKind::ImprovementReviewer,
     };
     let llm = background_llm(app, model_job, &slot.llm);
     let review = Review {

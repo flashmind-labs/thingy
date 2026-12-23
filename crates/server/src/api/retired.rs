@@ -1,5 +1,6 @@
 //! Fixed replies for apps that still send machine, project, research, coding-agent, chat sharing,
-//! group chat or website sign-in requests to the server.
+//! group chat or website sign-in requests to the server, and for the findings of the
+//! improvement watcher, which is gone.
 
 use super::{
     Reply,
@@ -146,6 +147,8 @@ pub(super) fn routes(router: Router) -> Router {
         .call(gone::<ListLabeledGitItems>)
         .call(gone::<GetAgentThumb>)
         .call(gone::<MirrorImport>)
+        .call(empty::<ListFindings>)
+        .call(no_finding)
         .call(unshared::<ShareSession>)
         .call(unshared::<UnshareSession>)
         .call(unshared::<GetShare>)
@@ -173,6 +176,11 @@ pub(super) fn routes(router: Router) -> Router {
         .call(cancel_work)
         .call(get_codex_login)
         .duplex(attach_terminal)
+}
+
+async fn no_finding(_: Cx, _: UpdateFinding) -> Reply<Finding> {
+    asked::<UpdateFinding>();
+    Err(ApiError::NotFound {})
 }
 
 pub(super) fn refused<T>() -> Reply<T> {

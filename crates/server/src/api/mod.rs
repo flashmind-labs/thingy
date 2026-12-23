@@ -25,7 +25,6 @@ mod credentials;
 mod crons;
 mod dashboards;
 mod devices;
-mod findings;
 mod grants;
 mod live;
 mod location;

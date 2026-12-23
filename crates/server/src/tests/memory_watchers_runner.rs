@@ -102,13 +102,8 @@ async fn one_failing_watcher_leaves_the_others_alone() {
     h.turn(&h.alice, chat, "book padel for tomorrow").await;
     let last = h.turn(&h.alice, chat, "at seven please").await;
     let memory = Stub::new(WatcherKind::Memory, Act::Read);
-    let skills = Stub::new(WatcherKind::Skills, Act::Fail);
-    let improvement = Stub::new(WatcherKind::Improvement, Act::Panic);
-    let mut runner = stub_runner(
-        &h,
-        3,
-        &[memory.clone(), skills.clone(), improvement.clone()],
-    );
+    let skills = Stub::new(WatcherKind::Skills, Act::Panic);
+    let mut runner = stub_runner(&h, 2, &[memory.clone(), skills.clone()]);
 
     // Not quiet yet.
     runner.tick(Utc::now()).await;
@@ -126,13 +121,11 @@ async fn one_failing_watcher_leaves_the_others_alone() {
 
     let states = h.app.store.watcher_states(&[chat]).await.unwrap();
     assert_eq!(states[&(chat, WatcherKind::Memory)].reviewed_seq, last);
-    let failed = &states[&(chat, WatcherKind::Skills)];
-    assert_eq!((failed.reviewed_seq, failed.failures), (0, 1));
     // A panic counts as a failure, and frees its slot.
-    let panicked = &states[&(chat, WatcherKind::Improvement)];
+    let panicked = &states[&(chat, WatcherKind::Skills)];
     assert_eq!((panicked.reviewed_seq, panicked.failures), (0, 1));
     assert!(lock(&runner.busy).is_empty());
-    assert_eq!(runner.limit.available_permits(), 3);
+    assert_eq!(runner.limit.available_permits(), 2);
 
     // The memory watcher has read everything; the failed ones wait.
     runner.tick(now).await;

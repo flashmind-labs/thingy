@@ -62,12 +62,12 @@ provider_key = "sk-or-v1-YOUR-KEY-HERE"
 # memory_model = { model = "openrouter:anthropic/claude-haiku-5.5", thinking = "off" }
 
 # Agents that read admins' chats once they go quiet or a task in them ends:
-# memories, skills, and findings on where Thingy failed (ListFindings).
+# memories and skills.
 # [watchers]
 # model = "openrouter:anthropic/claude-haiku-5.5"
 # quiet_minutes = 30
 # concurrency = 2
-# [watchers.improvement]
+# [watchers.skills]
 # enabled = true
 # model = "openrouter:z-ai/glm-5.3-flash"
 # timeout_secs = 120

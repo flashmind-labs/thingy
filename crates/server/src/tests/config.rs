@@ -81,3 +81,13 @@ fn an_old_login_table_still_loads() {
     assert!(config.has_login());
     assert_eq!(config.instance.owner, None);
 }
+
+#[test]
+fn a_config_naming_the_removed_improvement_watcher_still_loads() {
+    let watchers: WatchersConfig = toml::from_str(
+        "[improvement]\nenabled = true\nmodel = \"openrouter:z-ai/glm-5.3-flash\"\ntimeout_secs = 60",
+    )
+    .unwrap();
+
+    assert!(watchers.memory.enabled);
+}
