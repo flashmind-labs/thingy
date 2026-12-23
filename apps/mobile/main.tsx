@@ -295,17 +295,17 @@ function App() {
   const [finding, setFinding] = useState(false);
   const revision = useRef(0);
   /// The open chat the user marked unread: left so until they open a chat.
-  const held = useRef<string | null>(null);
+  const [held, hold] = useState<string | null>(null);
   useEffect(() => {
     const open = items.find((c) => c.id === chat?.id);
-    if (!open?.unread || held.current === open.id) return;
+    if (!open?.unread || held === open.id) return;
     if (document.visibilityState !== "visible") return;
     setItems((rows) =>
       rows.map((c) => (c.id === open.id ? { ...c, unread: false } : c)),
     );
     // A server too old to know marks nothing unread either.
     void invoke("read_chat", { request: { id: open.id } }).catch(() => {});
-  }, [chat?.id, items]);
+  }, [chat?.id, items, held]);
   const bot = bots.find((b) => b.id === chat?.bot_id) ?? null;
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -421,11 +421,11 @@ function App() {
   async function open(next: Chat, fresh = false) {
     setOpening(!fresh);
     try {
-      held.current = null;
       await threads.open(next, fresh);
       follow.current = true;
       setFinding(false);
       setChat(next);
+      hold(null);
     } finally {
       setOpening(false);
     }
@@ -639,7 +639,7 @@ function App() {
               })
             }
             changed={(next) => {
-              if (next.id === chat.id) held.current = next.unread ? next.id : null;
+              if (next.id === chat.id) hold(next.unread ? next.id : null);
               setItems((rows) =>
                 rows.map((c) => (c.id === next.id ? next : c)),
               );

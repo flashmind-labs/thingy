@@ -369,6 +369,10 @@ for (const browser of [chromium, webkit]) {
                   ];
                 case "webhooks":
                   return { webhooks: [] };
+                case "unread_chat":
+                case "read_chat":
+                  document.body.dataset.marks = (document.body.dataset.marks ?? "") + cmd + ";";
+                  break;
                 case "delete_chat":
                   document.body.dataset.deleted = "yes";
                   break;
@@ -416,8 +420,22 @@ for (const browser of [chromium, webkit]) {
       await button("Rename").click();
       await page.getByLabel("Chat title").fill("Updated");
       await button("Save name").click();
-      await button("Updated").click();
+      const marks = () => page.locator("body").getAttribute("data-marks");
+      await button("Updated").click({ button: "right" });
+      await button("Mark as unread").click();
+      // Opening the chat reads it.
+      await button("Updated, unread").click();
       await page.getByText("A reply").waitFor();
+      await page.waitForFunction(() => document.body.dataset.marks === "unread_chat;read_chat;");
+      // Marking the open chat leaves it unread until a chat is opened.
+      await button("Chats").click();
+      await button("Updated").click({ button: "right" });
+      await button("Mark as unread").click();
+      await button("Updated, unread").waitFor();
+      await page.waitForTimeout(100);
+      assert.equal(await marks(), "unread_chat;read_chat;unread_chat;");
+      await button("Updated, unread").click();
+      await page.waitForFunction(() => document.body.dataset.marks?.endsWith("unread_chat;read_chat;"));
       assert.equal(
         await page
           .locator(".reply p")
