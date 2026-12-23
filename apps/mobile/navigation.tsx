@@ -27,6 +27,7 @@ import {
   Check,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
+import { useHold } from "./hold";
 import { AvatarFace } from "../desktop/src/ui/avatar.tsx";
 import {
   normalizeBotColor,
@@ -681,18 +682,7 @@ function ChatRow({
   open: Actions["open"];
   menu: () => void;
 }) {
-  const press = useRef<{ timer: number; x: number; y: number } | null>(null);
-  const held = useRef(false);
-  function cancel() {
-    if (press.current) window.clearTimeout(press.current.timer);
-    press.current = null;
-  }
-  useEffect(() => cancel, []);
-  function hold() {
-    cancel();
-    held.current = true;
-    menu();
-  }
+  const press = useHold(() => open(chat), menu);
   return (
     <div className="chat-row">
       <button
@@ -703,31 +693,7 @@ function ChatRow({
         aria-current={current}
         disabled={busy}
         aria-haspopup="dialog"
-        onPointerDown={(e) => {
-          held.current = false;
-          cancel();
-          if (e.button !== 0 || !e.isPrimary) return;
-          press.current = {
-            timer: window.setTimeout(hold, 450),
-            x: e.clientX,
-            y: e.clientY,
-          };
-        }}
-        onPointerMove={(e) => {
-          const p = press.current;
-          if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 9) cancel();
-        }}
-        onPointerUp={cancel}
-        onPointerCancel={cancel}
-        onPointerLeave={cancel}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          hold();
-        }}
-        onClick={(e) => {
-          if (!held.current || e.detail === 0) open(chat);
-          held.current = false;
-        }}
+        {...press}
       >
         <span className="t">
           <span>{chat.title || "Untitled"}</span>

@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { AvatarFace } from "../ui/avatar.tsx";
 import { normalizeBotColor, type Bot } from "../lists/bots-state.ts";
 
-type Starter = { title: string; prompt: string };
+export type Starter = { title: string; prompt: string };
 export type Suggestions = { personal: boolean; suggestions: Starter[] };
 
 const STARTERS: readonly Starter[] = [
@@ -13,7 +13,8 @@ const STARTERS: readonly Starter[] = [
 ].map(prompt => ({ title: prompt, prompt }));
 
 /// A new chat's greeting: Thingy's (or a bot's) robot face and starter prompts.
-export function Welcome({ bot = null, send, suggest }: { suggest: (() => Promise<Suggestions>) | null; bot?: Bot | null; send(text: string): void }) {
+/// `starter` draws each prompt's button in place of the plain one.
+export function Welcome({ bot = null, send, suggest, starter = null }: { suggest: (() => Promise<Suggestions>) | null; bot?: Bot | null; send(text: string): void; starter?: ((starter: Starter) => ReactNode) | null }) {
   const [starters, setStarters] = useState(STARTERS);
 
   useEffect(() => {
@@ -54,8 +55,8 @@ export function Welcome({ bot = null, send, suggest }: { suggest: (() => Promise
     <h1>Hi, I am Thingy</h1>
     <p>Ask me anything, or pick one of these to start.</p>
     <div className="dstarters">
-      {(suggest ? starters : STARTERS).map(({ title, prompt }) =>
-        <button type="button" className="dbtn" key={prompt} title={prompt} onClick={() => send(prompt)}>{title}</button>
+      {(suggest ? starters : STARTERS).map(item => starter ? starter(item) :
+        <button type="button" className="dbtn" key={item.prompt} title={item.prompt} onClick={() => send(item.prompt)}>{item.title}</button>
       )}
     </div>
   </div>;

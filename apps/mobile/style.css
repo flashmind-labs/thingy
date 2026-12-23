@@ -691,14 +691,16 @@ dialog#pane-box::backdrop {
 .chat-menu > div {
   padding: 18px 22px max(16px, env(safe-area-inset-bottom));
 }
-.side-content .chat-menu h3 {
+.side-content .chat-menu h3,
+.prompt-sheet h3 {
   margin: 0 0 12px;
   font-size: 16px;
   line-height: 1.4;
   color: var(--fg);
   overflow-wrap: anywhere;
 }
-.side-content .chat-menu button {
+.side-content .chat-menu button,
+.prompt-sheet button {
   width: 100%;
   min-height: 50px;
   border-top: 1px solid var(--border);
@@ -708,8 +710,35 @@ dialog#pane-box::backdrop {
 .side-content .chat-menu .danger {
   color: var(--err);
 }
-.side-content .chat-menu button:last-child {
+.side-content .chat-menu button:last-child,
+.prompt-sheet button:last-child {
   justify-content: center;
+}
+.prompt-sheet:focus {
+  outline: none;
+}
+.prompt-sheet button {
+  display: flex;
+  align-items: center;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font-family: inherit;
+}
+.prompt-sheet button + button,
+.prompt-sheet p + button {
+  border-top: 1px solid var(--border);
+}
+/* A long prompt scrolls, so its buttons stay on the screen. */
+.prompt-sheet p {
+  max-height: 45vh;
+  margin: 0 0 14px;
+  overflow-y: auto;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 24px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .side-scroll,
 .conversation {

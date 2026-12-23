@@ -47,6 +47,7 @@ import { Decision } from "./decisions";
 import { Composer } from "./composer";
 import { PictureViewer } from "./media";
 import { Assets, Replies, SentResults } from "./sent";
+import { StarterButton } from "./starter";
 import { dollars } from "./dollars";
 import { ProviderAccounts } from "../desktop/src/settings/provider-accounts.tsx";
 import type {
@@ -866,7 +867,25 @@ function App() {
               (auth?.needs_setup ? (
                 providers
               ) : (
-                <Welcome bot={bot} suggest={suggest} send={sendCard} />
+                <Welcome
+                  bot={bot}
+                  suggest={suggest}
+                  send={sendCard}
+                  starter={(starter) => (
+                    <StarterButton
+                      key={starter.prompt}
+                      starter={starter}
+                      send={sendCard}
+                      edit={(text) =>
+                        threads.change(thread, {
+                          draft: [thread.draft, text]
+                            .filter(Boolean)
+                            .join("\n"),
+                        })
+                      }
+                    />
+                  )}
+                />
               ))}
             {(hidden > 0 || thread.page?.more) && (
               <button

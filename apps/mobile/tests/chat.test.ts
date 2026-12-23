@@ -299,7 +299,15 @@ for (const browser of [chromium, webkit]) {
                 case "models":
                   return { choices: [] };
                 case "suggestions":
-                  return { personal: false, suggestions: [] };
+                  return {
+                    personal: true,
+                    suggestions: [
+                      {
+                        title: "Plan payments",
+                        prompt: "List the payments due this month, by date.",
+                      },
+                    ],
+                  };
                 case "history":
                   return {pending:null,messages:[
                     [true, "| Column | Value |\n|--|--|\n| **Saved** | " + "x".repeat(160) + " |", 1700000000000, []],
@@ -387,6 +395,32 @@ for (const browser of [chromium, webkit]) {
       await page.getByText("Retry", { exact: true }).click();
       const button = (name: string) =>
         page.getByRole("button", { name, exact: true });
+
+      // Press and hold shows the prompt behind a suggestion, and sends nothing.
+      await button("Plan payments").hover();
+      await page.mouse.down();
+      const sheet = page.getByRole("dialog", { name: "Suggested prompt" });
+      await sheet
+        .getByText("List the payments due this month, by date.")
+        .waitFor();
+      await page.mouse.up();
+      if (process.env.SHOTS)
+        await page.screenshot({
+          path: `${process.env.SHOTS}/${browser.name()}-starter.png`,
+        });
+      await sheet.getByRole("button", { name: "Cancel" }).click();
+      await sheet.waitFor({ state: "detached" });
+      await button("Plan payments").waitFor();
+      await button("Plan payments").click({ button: "right" });
+      await sheet.getByRole("button", { name: "Edit first" }).click();
+      const field = page.getByPlaceholder("Message Thingy");
+      assert.equal(
+        await field.inputValue(),
+        "List the payments due this month, by date.",
+      );
+      await button("Plan payments").waitFor();
+      await field.fill("");
+
       await button("Chats").click();
       const row = button("Sample");
       await row.waitFor();
