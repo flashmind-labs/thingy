@@ -31,7 +31,6 @@ impl From<WatcherKind> for AgentName {
         match kind {
             WatcherKind::Memory => Self::MemoryWatcher,
             WatcherKind::Skills => Self::SkillWatcher,
-            WatcherKind::Improvement => Self::ImprovementWatcher,
         }
     }
 }
