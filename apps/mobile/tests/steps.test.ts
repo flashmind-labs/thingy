@@ -99,7 +99,9 @@ for (const browser of [chromium, webkit]) {
                   ];
                 case "tool_details":
                   return {
-                    labels: { bad: "Checking the folder" },
+                    labels: {
+                      bad: "Checking the folder " + "and more ".repeat(30),
+                    },
                     arguments: { s1: '{"query":"green tea"}' },
                   };
                 case "send": {
@@ -156,6 +158,8 @@ for (const browser of [chromium, webkit]) {
       await steps.getByText("failed", { exact: true }).waitFor();
       assert.equal(await steps.getByText(/hidden|suggest/i).count(), 0);
       const height = (await search.boundingBox())?.height ?? 0;
+      const long = steps.getByRole("button", { name: /the folder/ });
+      assert.equal((await long.boundingBox())?.height, height);
       assert.ok(height >= 44, "a row is " + height + "px tall");
       await search.click();
       const details = page.getByRole("region", { name: "Step details" });

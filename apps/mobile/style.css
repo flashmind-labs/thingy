@@ -1238,6 +1238,16 @@ main.cwin > .settings-nav {
 .phone-steps .dcoderen.tool.row .tt {
   font-size: 14px;
 }
+/* One line each; a tap on the row shows the rest. */
+.phone-steps .dcoderen.tool.row:not(.full) .tt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.phone-steps .dcoderen.tool.row.full {
+  align-items: start;
+  padding-block: 12px;
+}
 .phone-steps .dcoderen.tool.row.full .tt {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
