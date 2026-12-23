@@ -40,8 +40,14 @@ export const isRunning = (routine: Pick<Cron, "chat_id">, running: readonly stri
 /// The chats with a run going on, from any device; empty from a server too old to say.
 const activeRuns = () => invoke<string[] | null>("active_runs").then(runs => runs ?? [], (): string[] => []);
 
+/// Counts reads so an older answer arriving late is dropped.
+let runningReads = 0;
+
 export async function loadRunning() {
-  R.running = await activeRuns();
+  const read = ++runningReads;
+  const runs = await activeRuns();
+  if (read !== runningReads) return;
+  R.running = runs;
   if (S.view === "routines") drawRoutines();
 }
 
