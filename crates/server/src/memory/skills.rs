@@ -66,8 +66,16 @@ pub const BUILTIN_WEB_DASHBOARD: BuiltinSkill = BuiltinSkill {
     desktop_only: true,
 };
 
+/// Teaching a topic step by step.
+pub const BUILTIN_TEACH_ME: BuiltinSkill = BuiltinSkill {
+    name: "teach-me",
+    description: "Teach a topic step by step and check understanding, when the user wants to learn or understand something",
+    body: include_str!("../../prompts/teach-me.md"),
+    desktop_only: false,
+};
+
 /// Every Thingy-controlled built-in skill, in listing order.
-pub const BUILTINS: &[BuiltinSkill] = &[BUILTIN_OPENUI, BUILTIN_WEB_DASHBOARD];
+pub const BUILTINS: &[BuiltinSkill] = &[BUILTIN_OPENUI, BUILTIN_WEB_DASHBOARD, BUILTIN_TEACH_ME];
 
 /// Looks up a built-in skill by name (case-insensitive).
 pub fn builtin(name: &str) -> Option<&'static BuiltinSkill> {

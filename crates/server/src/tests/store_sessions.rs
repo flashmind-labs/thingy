@@ -433,7 +433,11 @@ async fn session_sync_pages_and_only_returns_missing_turns() {
         .unwrap();
     assert!(short.more);
     assert_eq!(
-        short.turns.iter().map(|t| t.revision.clone()).collect::<Vec<_>>(),
+        short
+            .turns
+            .iter()
+            .map(|t| t.revision.clone())
+            .collect::<Vec<_>>(),
         request.known[40..]
     );
 

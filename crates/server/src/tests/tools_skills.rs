@@ -101,3 +101,20 @@ async fn a_folder_skill_is_read_from_its_folder() {
     assert!(viewed.output().contains(&steps), "{}", viewed.output());
     assert!(viewed.output().contains(&folder.display().to_string()));
 }
+
+#[test]
+fn teach_me_is_listed_off_the_desktop_and_can_be_viewed() {
+    let listed = skills::index(skills::INDEX_HEADER, &[], false).expect("listed");
+    assert!(listed.contains("\n- teach-me: "));
+    assert!(!listed.contains("\n- openui: "));
+
+    let cancel = CancellationToken::new();
+    let view = ToolContext::new(
+        "c1",
+        json!({"action": "view", "name": "teach-me"}),
+        None,
+        &cancel,
+    );
+    let viewed = handle_builtin(&view, Action::View, "teach-me").expect("handled");
+    assert!(viewed.output().contains("one idea at a time"));
+}
