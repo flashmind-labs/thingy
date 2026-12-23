@@ -783,6 +783,10 @@ struct UpsertEntryArgs {
 
 #[async_trait]
 impl Tool for UpsertProfileEntryTool {
+    fn concurrent(&self) -> bool {
+        false
+    }
+
     fn name(&self) -> &str {
         "upsert_profile_entry"
     }
@@ -903,6 +907,10 @@ struct RemoveArgs {
 
 #[async_trait]
 impl Tool for RemoveProfileEntryTool {
+    fn concurrent(&self) -> bool {
+        false
+    }
+
     fn name(&self) -> &str {
         "remove_profile_entry"
     }
@@ -997,6 +1005,10 @@ struct UpsertPersonArgs {
 
 #[async_trait]
 impl Tool for UpsertPersonProfileTool {
+    fn concurrent(&self) -> bool {
+        false
+    }
+
     fn name(&self) -> &str {
         "upsert_person_profile"
     }
@@ -1226,6 +1238,10 @@ struct RemovePersonProfileTool {
 
 #[async_trait]
 impl Tool for RemovePersonProfileTool {
+    fn concurrent(&self) -> bool {
+        false
+    }
+
     fn name(&self) -> &str {
         "remove_person_profile"
     }
@@ -1293,6 +1309,10 @@ struct MergeEntitiesArgs {
 
 #[async_trait]
 impl Tool for MergeEntitiesTool {
+    fn concurrent(&self) -> bool {
+        false
+    }
+
     fn name(&self) -> &str {
         "merge_entities"
     }
@@ -1386,6 +1406,10 @@ struct RelabelRelationArgs {
 
 #[async_trait]
 impl Tool for RelabelMemoryRelationTool {
+    fn concurrent(&self) -> bool {
+        false
+    }
+
     fn name(&self) -> &str {
         "relabel_memory_relation"
     }

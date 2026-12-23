@@ -1321,9 +1321,9 @@ checksum = "5905ec755cc8386d7928353e4d356d2be3e89e81e5ca01fe630a1ca4d08dc175"
 
 [[package]]
 name = "flashmind-types"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20379d4d3c94cae80dca964c358f5a41aea07a771d5fe183e474a915a7905c16"
+checksum = "c69386a6b038a81e6249a18d4482e51e75d44e8fd5cf9758cc8a2ca824eb942c"
 dependencies = [
  "anyhow",
  "async-trait",

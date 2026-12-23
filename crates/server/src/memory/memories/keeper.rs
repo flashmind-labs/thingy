@@ -672,6 +672,10 @@ struct RememberTool(Arc<Ledger>);
 
 #[async_trait]
 impl Tool for RememberTool {
+    fn concurrent(&self) -> bool {
+        false
+    }
+
     fn name(&self) -> &str {
         REMEMBER
     }
@@ -836,6 +840,10 @@ struct ForgetTool(Arc<Ledger>);
 
 #[async_trait]
 impl Tool for ForgetTool {
+    fn concurrent(&self) -> bool {
+        false
+    }
+
     fn name(&self) -> &str {
         FORGET
     }

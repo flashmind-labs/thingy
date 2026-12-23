@@ -33,7 +33,7 @@ curve25519-dalek = "5"
 ed25519-dalek = "3"
 bytes = "1"
 chacha20poly1305 = { version = "0.11", optional = true }
-flashmind-types = "0.6"
+flashmind-types = "0.7"
 futures = "0.3"
 http-body-util = { version = "0.1", optional = true }
 # The apps' HTTP over an iroh stream, which reqwest cannot dial.
