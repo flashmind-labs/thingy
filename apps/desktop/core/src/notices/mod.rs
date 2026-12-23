@@ -5,7 +5,7 @@
 pub mod work;
 
 use crate::{center::CenterTarget, chat::alerts::AlertView};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use thingy_proto::Notice;
 use uuid::Uuid;
 
@@ -41,12 +41,21 @@ pub fn waiting_reason(notice: &Notice) -> Option<WaitingReason> {
 }
 
 /// What Allow and Deny on a notice answer.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Ask {
     /// A turn in chat `session` waits on it.
     Turn { session: String, query_id: String },
     /// Background work in chat `session` asked it.
     Work { session: String, query_id: String },
+}
+
+/// What a click or a button on a shown notification acts on. It goes inside
+/// the notification, so an app that started after it was shown can read it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Click {
+    pub session: String,
+    pub target: CenterTarget,
+    pub ask: Option<Ask>,
 }
 
 /// The question `notice` asks, if it asks one.

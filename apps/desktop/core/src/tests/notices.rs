@@ -101,3 +101,21 @@ fn waiting_reason_classifies_chat_prompts_and_skips_other_notices() {
     group.group = true;
     assert_eq!(waiting_reason(&group), None);
 }
+
+#[test]
+fn a_click_survives_the_trip_through_a_notification() {
+    let session = Uuid::new_v4();
+    let click = Click {
+        session: session.to_string(),
+        target: CenterTarget::Chat {
+            session: Some(session),
+        },
+        ask: Some(Ask::Work {
+            session: session.to_string(),
+            query_id: "q".into(),
+        }),
+    };
+    let json = serde_json::to_string(&click).expect("a click serializes");
+
+    assert_eq!(serde_json::from_str::<Click>(&json).ok(), Some(click));
+}

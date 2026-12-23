@@ -448,6 +448,9 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
         }
     }
     let handle = app.handle().clone();
+    // Before anything shows a notice, and early enough for the click that
+    // launched the app.
+    notices::notify::listen(&handle);
     let dir = thingy::identity::data_dir(&handle)?;
     let identity = thingy::identity::load_or_create(&dir.join("identity.key"))?;
     let file = StateFile::new(dir.join("state.json"));
