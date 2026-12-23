@@ -172,9 +172,15 @@ pub(crate) enum ServerHint {
 /// What added servers say of their tools, by the agent's name for each.
 pub(crate) type ServerHints = HashMap<ToolSlug, ServerHint>;
 
-/// Whether `tool` of `app` only reads by its server's word. Only an added server's word counts.
+/// Whether `tool` of `app` only reads by its server's word. The word counts for an added
+/// server and for a tool the catalog does not list; a listed tool keeps its class.
 fn reads_by_hint(app: &ToolApp, tool: &ToolSlug, said: &ServerHints) -> bool {
-    matches!(app, ToolApp::Added { .. }) && said.get(tool) == Some(&ServerHint::ReadOnly)
+    let counts = match app {
+        ToolApp::Added { .. } => true,
+        ToolApp::Catalog(app) => !is_listed(app, tool),
+        ToolApp::Mac => false,
+    };
+    counts && said.get(tool) == Some(&ServerHint::ReadOnly)
 }
 
 /// The app a tool belongs to: a catalog app, or an added server by row name.
@@ -502,9 +508,17 @@ impl Rules {
 }
 
 /// What the phone shows for `app`.
-pub(crate) fn app_permissions(app: &'static CatalogApp, rules: &Rules) -> AppPermissions {
+pub(crate) fn app_permissions(
+    app: &'static CatalogApp,
+    offered: &[ServerTool],
+    rules: &Rules,
+) -> AppPermissions {
+    let unlisted = unlisted_tools(app, offered)
+        .filter(|tool| tool.hint != Some(ServerHint::ReadOnly))
+        .map(|tool| tool.slug.as_ref().to_owned());
     let actions = action_tools(app)
         .into_iter()
+        .chain(unlisted)
         .map(|tool| AppAction {
             label: capitalize(&action_name(&ToolApp::Catalog(app), &tool)),
             allowed: rules.allows(app.slug, &tool),
@@ -538,7 +552,22 @@ pub(crate) fn added_permissions(slug: &str, tools: &[ServerTool], rules: &Rules)
     }
 }
 
-/// The row to save for `app`, keeping only actions it has.
+/// The tools `app` offers that the catalog does not list.
+fn unlisted_tools<'a>(
+    app: &'static CatalogApp,
+    offered: &'a [ServerTool],
+) -> impl Iterator<Item = &'a ServerTool> {
+    offered.iter().filter(|tool| !is_listed(app, &tool.slug))
+}
+
+/// Whether `tool` is one of `app`'s that the catalog does not list, by its name.
+fn is_unlisted_of(app: &CatalogApp, tool: &str) -> bool {
+    app_of_unlisted(tool).is_some_and(|owner| owner.slug == app.slug)
+        && !is_listed(app, &ToolSlug::new(tool))
+}
+
+/// The row to save for `app`, keeping only actions it has. A tool the catalog does not list
+/// is kept by its name, so a save does not depend on Composio answering.
 pub(crate) fn row(
     app: &CatalogApp,
     level: PermissionLevel,
@@ -547,7 +576,7 @@ pub(crate) fn row(
     let known = action_tools(app);
     let mut allowed: Vec<String> = allowed
         .into_iter()
-        .filter(|tool| known.contains(tool))
+        .filter(|tool| known.contains(tool) || is_unlisted_of(app, tool))
         .collect();
     allowed.sort();
     allowed.dedup();
@@ -594,15 +623,25 @@ fn app_tool(rules: &Rules, app: &ToolApp, tool: String, name: String, kind: Tool
     }
 }
 
-/// Every tool of the catalog app `app`, grouped by what it does.
-pub(crate) fn app_tools(app: &'static CatalogApp, rules: &Rules) -> AppTools {
+/// Every tool of the catalog app `app`, grouped by what it does: the catalog's, then the
+/// others of `offered` by what Composio says of them.
+pub(crate) fn app_tools(
+    app: &'static CatalogApp,
+    offered: &[ServerTool],
+    rules: &Rules,
+) -> AppTools {
     let owner = ToolApp::Catalog(app);
+    let unlisted = unlisted_tools(app, offered).map(|tool| {
+        let slug = tool.slug.as_ref().to_owned();
+        app_tool(rules, &owner, slug.clone(), slug, tool.kind())
+    });
     let tools = catalog_tools(app)
         .into_iter()
         .map(|(tool, acts)| {
             let kind = catalog_kind(&tool, acts);
             app_tool(rules, &owner, tool.clone(), tool, kind)
         })
+        .chain(unlisted)
         .collect();
     AppTools {
         level: rules.level(app.slug),

@@ -129,3 +129,26 @@ test("this Mac runs without asking and opens from Apps like an app", async ({ pa
   await expect(settings.locator("#disconnect")).toHaveCount(0);
   expect(await page.evaluate(() => window.__navigation.calls().find(call => call.command === "app_tools")?.args.slug)).toBe("mac");
 });
+
+test("an app with many tools shows them all, with a search and their number", async ({ page }) => {
+  const settings = await openApp(page);
+  await page.evaluate(value => window.__navigation.respond("app_tools", value), { level: "ask", tools: Array.from({ length: 167 }, (_, n) => ({ tool: `T${n}`, name: `T${n}`, label: `Tool number ${n}`, kind: "acts", allowed: false })) });
+  await page.keyboard.press("Escape");
+  await settings.locator("[data-open=fastmail]").click();
+  await expect(settings.locator(".dtool")).toHaveCount(167);
+  await expect(settings.getByText("167", { exact: true })).toBeVisible();
+  await settings.getByRole("searchbox", { name: "Search tools" }).fill("number 166");
+  await expect(settings.locator(".dtool")).toHaveCount(1);
+  await expect(settings.getByText("1 of 167")).toBeVisible();
+  await expect(settings.getByRole("button", { name: "Back to Apps" })).toHaveCount(1);
+});
+
+test("an app's page outside Settings has an arrow back to the apps", async ({ page }) => {
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_apps: [app], list_mcp_servers: [], app_tools: permissions, list_app_accounts: [] });
+  await page.locator("#side").getByRole("button", { name: "Apps", exact: true }).click();
+  await page.locator("[data-open=fastmail]").click();
+  await expect(page.locator("#plist")).toBeVisible();
+  await page.getByRole("button", { name: "Back to Apps" }).click();
+  await expect(page.locator("#plist")).toHaveCount(0);
+  await expect(page.locator("[data-open=fastmail]")).toBeVisible();
+});

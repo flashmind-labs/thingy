@@ -740,10 +740,11 @@ impl App {
 
         dry_run(&mut registry, apps.judge.clone(), blocked);
         // Apps with many tools wait to be loaded, as in a turn; loaded ones are dry too.
-        let groups = Group::catalog_apps()
-            .chain(apps.groups.iter().cloned())
-            .collect();
-        let shelf = Arc::new(Shelf::take(&mut registry, groups, conversation));
+        let shelf = Arc::new(Shelf::take(
+            &mut registry,
+            apps.groups.clone(),
+            conversation,
+        ));
 
         if !shelf.is_empty() {
             registry.register(Arc::new(LoadTools {

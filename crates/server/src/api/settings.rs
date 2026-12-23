@@ -3,9 +3,19 @@
 use super::Reply;
 use crate::app::TurnKind;
 use crate::{
-    agent::compaction, api::router::Cx, apps::catalog_app, apps::custom_mcp::is_custom,
-    apps::email, apps::feeds, apps::permissions, apps::valid_slug, memory::profile, protocol::*,
-    store::Feed, voice::stt::Languages,
+    agent::compaction,
+    api::router::Cx,
+    apps::custom_mcp::is_custom,
+    apps::email,
+    apps::feeds,
+    apps::permissions,
+    apps::permissions::ServerTool,
+    apps::valid_slug,
+    apps::{CatalogApp, catalog_app},
+    memory::profile,
+    protocol::*,
+    store::Feed,
+    voice::stt::Languages,
 };
 use secrecy::SecretString;
 
@@ -306,6 +316,19 @@ fn no_agents() -> Agents {
     }
 }
 
+/// Every tool Composio has for the catalog app `app`; none when it does not answer, so
+/// Settings still shows the catalog's.
+async fn catalog_offers(cx: &Cx, app: &CatalogApp) -> Vec<ServerTool> {
+    if app.kind != (AppKind::Composio {}) {
+        return Vec::new();
+    }
+
+    cx.user
+        .composio_toolkit_tools(app.slug)
+        .await
+        .unwrap_or_default()
+}
+
 pub(super) async fn get_app_permissions(
     cx: Cx,
     GetAppPermissions { slug }: GetAppPermissions,
@@ -313,7 +336,8 @@ pub(super) async fn get_app_permissions(
     let rules = cx.user.app_rules().await?;
 
     if let Some(app) = catalog_app(&slug) {
-        return Ok(permissions::app_permissions(app, &rules));
+        let offered = catalog_offers(&cx, app).await;
+        return Ok(permissions::app_permissions(app, &offered, &rules));
     }
 
     if valid_slug(&slug) {
@@ -425,7 +449,9 @@ pub(super) async fn get_app_tools(cx: Cx, GetAppTools { slug }: GetAppTools) -> 
     }
 
     if let Some(app) = catalog_app(&slug) {
-        return Ok(permissions::app_tools(app, &cx.user.app_rules().await?));
+        let offered = catalog_offers(&cx, app).await;
+        let rules = cx.user.app_rules().await?;
+        return Ok(permissions::app_tools(app, &offered, &rules));
     }
 
     if valid_slug(&slug) {

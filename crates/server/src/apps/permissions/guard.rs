@@ -114,8 +114,8 @@ pub(crate) fn app_call_acts(
 }
 
 /// Whether `tool` is strictly read-only for live dashboard queries: either a catalog app
-/// tool that never acts, or an added MCP/dynamic toolkit tool whose server explicitly marked
-/// it read-only. Acting, conditional (`WhenMoving`), Mac, and unknown tools return `false`.
+/// tool that never acts, or a tool outside the catalog that its server or Composio explicitly
+/// marked read-only. Acting, conditional (`WhenMoving`), Mac, and unknown tools return `false`.
 pub(crate) fn is_strictly_read_only(
     tool: &str,
     hinted: &HashSet<ToolSlug>,
@@ -123,8 +123,8 @@ pub(crate) fn is_strictly_read_only(
 ) -> bool {
     match classify(tool, hinted) {
         Some((ToolApp::Catalog(_), Acts::Never)) => true,
-        Some((app @ ToolApp::Added { .. }, _)) => reads_by_hint(&app, &ToolSlug::new(tool), said),
-        _ => false,
+        Some((app, _)) => reads_by_hint(&app, &ToolSlug::new(tool), said),
+        None => false,
     }
 }
 

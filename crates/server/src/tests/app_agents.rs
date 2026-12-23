@@ -157,6 +157,7 @@ async fn setup() -> Setup {
             output: "{}",
             ran: Arc::new(AtomicUsize::new(0)),
         }),
+        groups: Vec::new(),
         rules: Rules::default(),
         hinted: HashSet::new(),
         said: ServerHints::default(),

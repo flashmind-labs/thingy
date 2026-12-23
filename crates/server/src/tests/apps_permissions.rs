@@ -875,7 +875,7 @@ async fn allowing_a_mail_move_and_a_flag_change_stay_apart() {
 
     // The move can be allowed always from the app's page, and its card still warns of the bin.
     let fastmail = catalog_app("fastmail").unwrap();
-    let actions = app_permissions(fastmail, &Rules::default()).actions;
+    let actions = app_permissions(fastmail, &[], &Rules::default()).actions;
     assert!(actions.iter().any(|action| action.tool == FASTMAIL));
     let (app, _) = lookup(FASTMAIL).unwrap();
     let card = approval_for(&app, FASTMAIL, &moved);
@@ -1185,7 +1185,10 @@ async fn an_added_servers_word_decides_what_its_tool_does() {
         case(search, None, ask, Some("asks"), Some(UNKNOWN)),
         case(search, None, read_only, None, None),
         case(search, None, allow, Some("runs"), None),
-        // Only an added server's word counts: a catalog tool keeps its class.
+        // Composio's word counts for a tool the catalog does not list.
+        case("SLACK_LIST_PINS", reads, ask, Some("runs"), None),
+        case("SLACK_LIST_PINS", None, ask, Some("asks"), Some(UNKNOWN)),
+        // A tool the catalog lists keeps its class.
         case("GMAIL_SEND_EMAIL", reads, ask, Some("asks"), Some(SENDS)),
         case("GMAIL_FETCH_EMAILS", destroys, ask, Some("runs"), None),
     ];
@@ -1258,7 +1261,7 @@ fn kinds(tools: &AppTools) -> Vec<(&str, ToolKind, bool)> {
 #[test]
 fn settings_group_an_apps_tools_by_what_they_do() {
     let gmail = catalog_app("gmail").unwrap();
-    let listed = app_tools(gmail, &Rules::default());
+    let listed = app_tools(gmail, &[], &Rules::default());
     let shown = kinds(&listed);
     assert!(shown.contains(&("GMAIL_FETCH_EMAILS", ToolKind::Reads {}, true)));
     assert!(shown.contains(&("GMAIL_SEND_EMAIL", ToolKind::Destroys {}, false)));
@@ -1277,16 +1280,53 @@ fn settings_group_an_apps_tools_by_what_they_do() {
         PermissionLevel::Ask {},
         vec!["GMAIL_SEND_EMAIL".into(), "GMAIL_FETCH_EMAILS".into()],
     )]);
-    assert!(kinds(&app_tools(gmail, &allowed)).contains(&(
+    assert!(kinds(&app_tools(gmail, &[], &allowed)).contains(&(
         "GMAIL_SEND_EMAIL",
         ToolKind::Destroys {},
         true
     )));
 
-    let fastmail = app_tools(catalog_app("fastmail").unwrap(), &Rules::default());
+    let fastmail = app_tools(catalog_app("fastmail").unwrap(), &[], &Rules::default());
     let fastmail = kinds(&fastmail);
     assert!(fastmail.contains(&("FASTMAIL_DELETE_EMAIL", ToolKind::Destroys {}, false)));
     assert!(fastmail.contains(&("FASTMAIL_READ_EMAIL", ToolKind::Reads {}, true)));
+}
+
+#[test]
+fn a_catalog_apps_other_tools_follow_composios_word() {
+    let slack = catalog_app("slack").unwrap();
+    let tool = |slug: &str, hint| ServerTool {
+        name: slug.to_owned(),
+        slug: ToolSlug::new(slug),
+        hint,
+    };
+    let offered = [
+        tool("SLACK_LIST_PINS", Some(ServerHint::ReadOnly)),
+        tool("SLACK_ADD_BOOKMARK", None),
+        tool("SLACK_DELETE_FILE", Some(ServerHint::Destructive)),
+        // The catalog's own word stands for a tool it lists.
+        tool("SLACK_SEND_MESSAGE", Some(ServerHint::ReadOnly)),
+    ];
+    let listed = app_tools(slack, &offered, &Rules::default());
+    let shown = kinds(&listed);
+    assert_eq!(shown.len(), slack.tools.len() + 3);
+    assert!(shown.contains(&("SLACK_LIST_PINS", ToolKind::Reads {}, true)));
+    assert!(shown.contains(&("SLACK_ADD_BOOKMARK", ToolKind::Acts {}, false)));
+    assert!(shown.contains(&("SLACK_DELETE_FILE", ToolKind::Destroys {}, false)));
+    assert!(shown.contains(&("SLACK_SEND_MESSAGE", ToolKind::Destroys {}, false)));
+
+    let actions = app_permissions(slack, &offered, &Rules::default()).actions;
+    let actions: Vec<&str> = actions.iter().map(|action| action.tool.as_str()).collect();
+    assert!(actions.contains(&"SLACK_ADD_BOOKMARK"));
+    assert!(!actions.contains(&"SLACK_LIST_PINS"));
+
+    // An allow for one of them is saved, and another app's tool is not.
+    let saved = row(
+        slack,
+        PermissionLevel::Ask {},
+        vec!["SLACK_ADD_BOOKMARK".into(), "GMAIL_SEND_EMAIL".into()],
+    );
+    assert_eq!(saved.allowed, ["SLACK_ADD_BOOKMARK"]);
 }
 
 #[test]

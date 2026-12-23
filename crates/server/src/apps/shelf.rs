@@ -8,7 +8,7 @@
 //! wrapped in `<mcp_instructions>` and delivered when the server is loaded (or once in context for
 //! servers whose tools are always offered upfront).
 
-use crate::apps::{CATALOG, CatalogApp, custom_mcp, mcp};
+use crate::apps::{CatalogApp, catalog::PickedTool, custom_mcp, mcp};
 use async_trait::async_trait;
 use flashmind::{
     core::{Conversation, EntryKind},
@@ -19,7 +19,7 @@ use flashmind::{
 };
 use regex::Regex;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{
     collections::HashSet,
     fmt::Write,
@@ -29,8 +29,15 @@ use std::{
 /// The tool that lists and loads the tools of apps that load on demand.
 pub(crate) const NAME: &str = "tools";
 
+/// The tool a spawned agent reaches the rest of a large app's tools with.
+const MORE_NAME: &str = "more_app_tools";
+
 /// An app or added server with more tools than this loads them on demand.
 pub(crate) const ON_DEMAND_ABOVE: usize = 8;
+
+/// A Composio app with more tools than this loads them by name: GitHub alone has hundreds, more
+/// than a model takes in one request. Every one of them can still be loaded.
+const BY_NAME_ABOVE: usize = 60;
 
 /// How many of an added server's tool names its context line shows.
 const SUMMARY_TOOLS: usize = 6;
@@ -61,10 +68,12 @@ pub(crate) struct Group {
 enum Members {
     /// An added server's tools, named `MCP_<SERVER>_<TOOL>`.
     Prefix(String),
-    /// A catalog app's picked tools.
-    Catalog(&'static CatalogApp),
-    /// A dynamically connected Composio toolkit's tools (uppercased slugs).
-    Set(HashSet<String>),
+    /// A Composio app's tools, by their slugs in upper case.
+    Composio {
+        all: HashSet<String>,
+        /// The ones the catalog picks, offered first when the app has too many to load at once.
+        common: &'static [PickedTool],
+    },
     /// Tools always offered, such as Fastmail's: only what its author says is shown.
     Offered,
 }
@@ -115,37 +124,44 @@ impl Group {
             id: slug.to_owned(),
             label: label.to_owned(),
             about: (!about.is_empty()).then_some(about),
-            members: Members::Set(tools),
+            members: Members::Composio {
+                all: tools,
+                common: &[],
+            },
             instructions: None,
         }
     }
 
-    fn catalog(app: &'static CatalogApp) -> Self {
+    /// A connected app of the catalog, with the slugs of every tool it has.
+    pub(crate) fn catalog(app: &'static CatalogApp, tools: HashSet<String>) -> Self {
         Self {
             id: app.slug.to_owned(),
             label: app.name.to_owned(),
             about: Some(app.description.to_owned()),
-            members: Members::Catalog(app),
+            members: Members::Composio {
+                all: tools,
+                common: app.tools,
+            },
             instructions: None,
         }
     }
 
-    /// The catalog apps that load on demand when they have many tools.
-    pub(crate) fn catalog_apps() -> impl Iterator<Item = Self> {
-        CATALOG
-            .iter()
-            .filter(|app| app.tools.len() > ON_DEMAND_ABOVE)
-            .map(Self::catalog)
+    /// Whether `members` tools are too many to send at once, so that the common ones load
+    /// first and any other by its name.
+    fn by_name(&self, members: usize) -> bool {
+        matches!(self.members, Members::Composio { .. }) && members > BY_NAME_ABOVE
+    }
+
+    /// Whether `name` is one of the app's common tools.
+    fn is_common(&self, name: &str) -> bool {
+        matches!(&self.members, Members::Composio { common, .. }
+            if common.iter().any(|tool| tool.slug.eq_ignore_ascii_case(name)))
     }
 
     fn holds(&self, name: &str) -> bool {
         match &self.members {
             Members::Prefix(prefix) => name.starts_with(prefix.as_str()),
-            Members::Catalog(app) => {
-                let slug = name.to_ascii_uppercase();
-                app.tools.iter().any(|tool| tool.slug == slug)
-            }
-            Members::Set(set) => set.contains(&name.to_ascii_uppercase()),
+            Members::Composio { all, .. } => all.contains(&name.to_ascii_uppercase()),
             Members::Offered => false,
         }
     }
@@ -165,7 +181,7 @@ impl Group {
     fn short<'a>(&self, name: &'a str) -> &'a str {
         match &self.members {
             Members::Prefix(prefix) => name.strip_prefix(prefix.as_str()).unwrap_or(name),
-            Members::Catalog(_) | Members::Set(_) | Members::Offered => name,
+            Members::Composio { .. } | Members::Offered => name,
         }
     }
 }
@@ -258,12 +274,14 @@ fn format_instructions(id: &str, label: &str, body: &str) -> String {
 struct Shelved {
     group: Group,
     tools: Vec<Arc<dyn Tool>>,
+    /// Whether its tools load by name, so it stays here with those not loaded yet.
+    by_name: bool,
 }
 
 impl Shelved {
     /// One line for the turn's context: label, id, count and what it covers.
     fn line(&self) -> String {
-        let Shelved { group, tools } = self;
+        let Shelved { group, tools, .. } = self;
         let about = match &group.about {
             Some(about) => about.clone(),
             None => {
@@ -288,6 +306,10 @@ impl Shelved {
             tools.len()
         )
     }
+}
+
+fn tool_names(tools: &[Arc<dyn Tool>]) -> Vec<String> {
+    tools.iter().map(|tool| tool.name().to_owned()).collect()
 }
 
 /// The groups of one turn whose tools are not loaded yet, and the tools loaded during the turn
@@ -315,6 +337,14 @@ enum Loaded {
         names: Vec<String>,
         instructions: Option<String>,
     },
+    /// Some of an app's tools, and the names of the ones still to load.
+    Some {
+        label: String,
+        names: Vec<String>,
+        /// Names asked for that the app does not have or that are loaded already.
+        unknown: Vec<String>,
+        rest: Vec<String>,
+    },
     Already(String),
     Unknown,
 }
@@ -341,6 +371,24 @@ impl Shelf {
                 continue;
             }
 
+            if group.by_name(members.len()) {
+                let tools = members
+                    .into_iter()
+                    .filter(|name| !used.wants(&group, name))
+                    .filter_map(|name| {
+                        let tool = registry.get(name).cloned();
+                        registry.remove(name);
+                        tool
+                    })
+                    .collect();
+                inner.shelved.push(Shelved {
+                    group,
+                    tools,
+                    by_name: true,
+                });
+                continue;
+            }
+
             if used.loaded(&group, &members) {
                 inner.loaded.push(group.label.clone());
 
@@ -362,7 +410,11 @@ impl Shelf {
                     tool
                 })
                 .collect();
-            inner.shelved.push(Shelved { group, tools });
+            inner.shelved.push(Shelved {
+                group,
+                tools,
+                by_name: false,
+            });
         }
 
         Self {
@@ -414,7 +466,9 @@ impl Shelf {
         std::mem::take(&mut self.lock().pending)
     }
 
-    fn load(&self, wanted: &str) -> Loaded {
+    /// Loads the app `wanted`: all its tools, or, when they load by name, `asked` and otherwise
+    /// the common ones.
+    fn load(&self, wanted: &str, asked: &[String]) -> Loaded {
         let mut inner = self.lock();
 
         let Some(at) = inner.shelved.iter().position(|s| s.group.is(wanted)) else {
@@ -428,8 +482,41 @@ impl Shelf {
             };
         };
 
-        let Shelved { group, tools } = inner.shelved.remove(at);
-        let names = tools.iter().map(|tool| tool.name().to_owned()).collect();
+        if inner.shelved[at].by_name {
+            let shelved = &mut inner.shelved[at];
+            let named = |name: &str| asked.iter().any(|ask| ask.eq_ignore_ascii_case(name));
+            let unknown = asked
+                .iter()
+                .filter(|ask| {
+                    !shelved
+                        .tools
+                        .iter()
+                        .any(|tool| tool.name().eq_ignore_ascii_case(ask))
+                })
+                .cloned()
+                .collect();
+            let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut shelved.tools)
+                .into_iter()
+                .partition(|tool| match asked.is_empty() {
+                    true => shelved.group.is_common(tool.name()),
+                    false => named(tool.name()),
+                });
+            let label = shelved.group.label.clone();
+            let names = tool_names(&now);
+            let rest = tool_names(&later);
+            shelved.tools = later;
+            inner.pending.extend(now);
+
+            return Loaded::Some {
+                label,
+                names,
+                unknown,
+                rest,
+            };
+        }
+
+        let Shelved { group, tools, .. } = inner.shelved.remove(at);
+        let names = tool_names(&tools);
         inner.pending.extend(tools);
         inner.loaded.push(group.label.clone());
         Loaded::Now {
@@ -472,6 +559,8 @@ impl Inner {
 struct Used {
     /// What each `load` call asked for.
     asked: Vec<String>,
+    /// The tools a `load` call named.
+    named: HashSet<String>,
     /// The tools it called.
     called: HashSet<String>,
 }
@@ -485,6 +574,7 @@ impl Used {
             .map_or(0, |at| at + 1);
         let mut used = Self {
             asked: Vec::new(),
+            named: HashSet::new(),
             called: HashSet::new(),
         };
 
@@ -506,8 +596,17 @@ impl Used {
                 if let Ok(Args {
                     action: Action::Load,
                     app: Some(app),
+                    tools,
                 }) = serde_json::from_value(call.arguments.clone())
                 {
+                    let named = !tools.is_empty();
+                    used.named
+                        .extend(tools.iter().map(|tool| tool.to_ascii_uppercase()));
+
+                    if named {
+                        continue;
+                    }
+
                     used.asked.push(app);
                 }
             }
@@ -519,6 +618,13 @@ impl Used {
     /// Whether the chat explicitly loaded `group` with the `tools` loader.
     fn asked_for(&self, group: &Group) -> bool {
         self.asked.iter().any(|app| group.is(app))
+    }
+
+    /// Whether the chat has `tool` of `group`, whose tools load by name.
+    fn wants(&self, group: &Group, tool: &str) -> bool {
+        self.called.contains(tool)
+            || self.named.contains(&tool.to_ascii_uppercase())
+            || (group.is_common(tool) && self.asked_for(group))
     }
 
     /// Whether the chat loaded `group` or called one of its `members`, such as a call waiting
@@ -540,6 +646,9 @@ struct Args {
     action: Action,
     #[serde(default)]
     app: Option<String>,
+    /// Which tools of the app to load, when it has many.
+    #[serde(default)]
+    tools: Vec<String>,
 }
 
 /// Lists the apps whose tools load on demand, and loads one.
@@ -557,7 +666,8 @@ impl Tool for LoadTools {
         "Loads the tools of a connected app or added MCP server that the context lists as \
          loading on demand. `load` with the app's id makes all its tools callable from your next \
          step and for the rest of the chat; `list` shows the apps still to load. Load an app \
-         before calling its tools."
+         before calling its tools. An app with very many tools loads its common ones and names \
+         the others: load those with `tools`, as many as you need."
     }
 
     fn parameters(&self) -> Value {
@@ -568,6 +678,12 @@ impl Tool for LoadTools {
                 "app": {
                     "type": "string",
                     "description": "The app's id from the context, for `load`."
+                },
+                "tools": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "For `load`: the names of the tools to load, from the list an \
+                        app with very many tools gave. Leave it out to load the app."
                 }
             },
             "required": ["action"]
@@ -586,7 +702,7 @@ impl Tool for LoadTools {
             }
         };
 
-        let app = match args {
+        let (app, named) = match args {
             Args {
                 action: Action::List,
                 ..
@@ -594,10 +710,55 @@ impl Tool for LoadTools {
             Args { app: None, .. } => {
                 return Ok(ToolResult::failure(id, "Give the app's id to load."));
             }
-            Args { app: Some(app), .. } => app,
+            Args {
+                app: Some(app),
+                tools,
+                ..
+            } => (app, tools),
         };
 
-        Ok(match self.shelf.load(&app) {
+        Ok(match self.shelf.load(&app, &named) {
+            Loaded::Some {
+                label,
+                names,
+                unknown,
+                rest,
+            } => {
+                let mut text = String::new();
+
+                if !names.is_empty() {
+                    let _ = writeln!(
+                        text,
+                        "Loaded {} {label} tools; call them by name from your next step: {}",
+                        names.len(),
+                        names.join(", ")
+                    );
+                }
+
+                if !unknown.is_empty() {
+                    let _ = writeln!(
+                        text,
+                        "Not {label} tools still to load: {}. One loaded earlier can be called.",
+                        unknown.join(", ")
+                    );
+                }
+
+                // The whole list once; a load by name needs it only when a name was wrong.
+                if named.is_empty() || !unknown.is_empty() {
+                    let _ = write!(
+                        text,
+                        "{label} has {} more tools; load any of them with `tools`: {}",
+                        rest.len(),
+                        rest.join(", ")
+                    );
+                }
+
+                if names.is_empty() && !named.is_empty() {
+                    ToolResult::failure(id, text)
+                } else {
+                    ToolResult::success(id, text)
+                }
+            }
             Loaded::Now {
                 id: server_id,
                 label,
@@ -631,6 +792,166 @@ impl Tool for LoadTools {
         match args.get("app").and_then(Value::as_str) {
             Some(app) => format!("Loading {app} tools"),
             None => "Listing app tools".to_owned(),
+        }
+    }
+}
+
+/// The tools of `tools` a spawned agent gets. Its tools are fixed when it starts, so those of
+/// an app that loads by name, past the common ones, go behind one [`MoreTools`].
+pub(crate) fn for_agent(tools: Vec<Arc<dyn Tool>>, groups: &[Group]) -> Vec<Arc<dyn Tool>> {
+    let large: Vec<&Group> = groups
+        .iter()
+        .filter(|group| group.by_name(tools.iter().filter(|tool| group.holds(tool.name())).count()))
+        .collect();
+    let (more, mut offered): (Vec<_>, Vec<_>) = tools.into_iter().partition(|tool| {
+        large
+            .iter()
+            .any(|group| group.holds(tool.name()) && !group.is_common(tool.name()))
+    });
+
+    if more.is_empty() {
+        return offered;
+    }
+
+    let labels: Vec<&str> = large.iter().map(|group| group.label.as_str()).collect();
+    offered.push(Arc::new(MoreTools {
+        description: format!(
+            "Every other tool of {}. `find` lists the tools whose name or description has all \
+             the words of `query`, or every one without it; `describe` gives the arguments of \
+             `tool`; `call` runs `tool` with `arguments`. Describe a tool before you call it.",
+            labels.join(", ")
+        ),
+        tools: more,
+    }));
+    offered
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+enum MoreArgs {
+    Find {
+        #[serde(default)]
+        query: String,
+    },
+    Describe {
+        tool: String,
+    },
+    Call {
+        tool: String,
+        #[serde(default)]
+        arguments: Map<String, Value>,
+    },
+}
+
+/// Finds, describes and runs the app tools a spawned agent was not given one by one. Each
+/// keeps the rules and cards it has.
+struct MoreTools {
+    description: String,
+    tools: Vec<Arc<dyn Tool>>,
+}
+
+impl MoreTools {
+    fn get(&self, name: &str) -> Option<&Arc<dyn Tool>> {
+        self.tools
+            .iter()
+            .find(|tool| tool.name().eq_ignore_ascii_case(name.trim()))
+    }
+
+    fn find(&self, query: &str) -> String {
+        let query = query.to_lowercase();
+        let found: Vec<String> = self
+            .tools
+            .iter()
+            .filter(|tool| {
+                let text = format!("{} {}", tool.name(), tool.description()).to_lowercase();
+                query.split_whitespace().all(|word| text.contains(word))
+            })
+            .map(|tool| tool.name().to_owned())
+            .collect();
+
+        if found.is_empty() {
+            return "No tool matches. Try fewer words.".to_owned();
+        }
+
+        found.join("\n")
+    }
+}
+
+#[async_trait]
+impl Tool for MoreTools {
+    fn name(&self) -> &str {
+        MORE_NAME
+    }
+
+    fn description(&self) -> &str {
+        &self.description
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["find", "describe", "call"]},
+                "query": {"type": "string", "description": "Words to look for, for `find`."},
+                "tool": {"type": "string", "description": "The tool's name, for `describe` and `call`."},
+                "arguments": {"type": "object", "description": "The tool's own arguments, for `call`."}
+            },
+            "required": ["action"]
+        })
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
+        let id = ctx.tool_call_id;
+        let args: MoreArgs = match serde_json::from_value(ctx.args.clone()) {
+            Ok(args) => args,
+            Err(error) => {
+                return Ok(ToolResult::failure(
+                    id,
+                    format!("Invalid arguments: {error}"),
+                ));
+            }
+        };
+        let unknown = |name: &str| {
+            ToolResult::failure(
+                id,
+                format!("No tool `{name}` here. Look for it with `find`."),
+            )
+        };
+
+        match args {
+            MoreArgs::Find { query } => Ok(ToolResult::success(id, self.find(&query))),
+            MoreArgs::Describe { tool } => Ok(match self.get(&tool) {
+                Some(tool) => ToolResult::success(
+                    id,
+                    format!(
+                        "{}: {}\n{}",
+                        tool.name(),
+                        tool.description(),
+                        tool.parameters()
+                    ),
+                ),
+                None => unknown(&tool),
+            }),
+            MoreArgs::Call { tool, arguments } => match self.get(&tool) {
+                Some(tool) => {
+                    let mut ctx = ctx;
+                    ctx.args = Value::Object(arguments);
+                    tool.execute(ctx).await
+                }
+                None => Ok(unknown(&tool)),
+            },
+        }
+    }
+
+    fn humanize(&self, args: &Value) -> String {
+        let called = args
+            .get("tool")
+            .and_then(Value::as_str)
+            .and_then(|name| self.get(name));
+
+        match called {
+            Some(tool) => tool.humanize(args.get("arguments").unwrap_or(&Value::Null)),
+            None => "Finding app tools".to_owned(),
         }
     }
 }

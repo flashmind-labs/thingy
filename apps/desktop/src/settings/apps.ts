@@ -224,6 +224,8 @@ function showView(view: AppsView, id: string | null) {
   at.view = view;
   at.opened(view, id);
 }
+/// The header arrow back to the list of apps, on a page without that breadcrumb.
+const backToApps = () => (hosted() ? null : renderApps);
 /// Settings has its own back link and Esc.
 const backHint = () => (hosted() ? null : hintModel([["esc", "back"]]));
 
@@ -700,7 +702,7 @@ export function drawMcpTools() {
   const actions = { confirming: A.confirmTool, saving: mcpBusy, choose: pick,
     confirm: () => { const perms = A.serverPerms; if (perms && A.confirmTool) void saveServerTools(server, chooseTool(perms, A.confirmTool, "allow")); },
     cancel: () => { A.confirmTool = null; drawMcpTools(); } };
-  current.render(createElement(McpView, { server, tools: A.tools, perms: A.serverPerms, actions, error: A.error, confirming: A.unadd, busy: mcpBusy, toggle,
+  current.render(createElement(McpView, { back: backToApps(), server, tools: A.tools, perms: A.serverPerms, actions, error: A.error, confirming: A.unadd, busy: mcpBusy, toggle,
     refresh: A.refresh.get(server.id) ?? null, refreshTools: () => void refreshServer(server.id),
     waiting: A.waiting === server.id, authEdit: A.authEdit, authError: A.authError,
     saveProxy: (proxy: string | null) => saveProxy(server, proxy),
@@ -883,6 +885,7 @@ function drawPerms() {
   const app = A.open, owner = permsRoot;
   if (!app || !owner || !permsOn(app, owner)) return;
   owner.render(createElement(AppPermissionsView, {
+    back: backToApps(),
     app, tools: A.perms, error: A.error, accountsError: A.accountsError, accounts: A.accounts[app.slug] ?? null,
     connecting: A.connecting === app.slug, busy: A.busy, removing: A.removing, saving: permsBusy || permsPending.has(app.slug),
     retry: () => void renderAppPermissions(app), addAccount: () => void addAccount(app, owner),

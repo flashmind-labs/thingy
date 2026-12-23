@@ -31,8 +31,8 @@ pub(super) const METADATA_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(crate) const TOOLS_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Maximum tools loaded per dynamically connected Composio toolkit.
-const DYNAMIC_TOOLS_LIMIT: usize = 60;
+/// Tools asked for per page, the most Composio gives; every page is read.
+const TOOLS_PAGE: usize = 1000;
 
 /// Connection states Composio reports for accounts that are not usable.
 pub(super) const DEAD_STATES: &[&str] = &["EXPIRED", "REVOKED", "FAILED", "DELETED", "INACTIVE"];
@@ -178,6 +178,8 @@ impl ToolkitDetails {
 pub(super) struct ToolList {
     #[serde(default)]
     pub(super) items: Vec<ToolItem>,
+    #[serde(default)]
+    pub(super) next_cursor: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -215,6 +217,8 @@ impl From<ToolItem> for ComposioToolDef {
 
 /// The Composio account every user shares, with its metadata and tool caches.
 pub struct Composio {
+    /// Where its API is.
+    pub(super) url: String,
     pub(crate) settings: ComposioSettings,
     pub(crate) http: reqwest::Client,
     pub(crate) logos: AsyncMutex<Option<LogoCache>>,
@@ -225,6 +229,7 @@ pub struct Composio {
 impl Composio {
     pub fn new(settings: ComposioSettings) -> Self {
         Self {
+            url: COMPOSIO_URL.to_owned(),
             settings,
             // Panics only as `Client::new` would.
             http: thingy_proto::https::client()
@@ -292,7 +297,7 @@ impl Composio {
 
         let response = self
             .http
-            .get(format!("{COMPOSIO_URL}/tools"))
+            .get(format!("{}/tools", self.url))
             .header("x-api-key", self.settings.key.expose_secret())
             .query(&[
                 ("tool_slugs", slugs.join(",")),
@@ -316,7 +321,7 @@ impl Composio {
     pub(crate) async fn verify_key(&self) -> Result<bool> {
         let response = self
             .http
-            .get(format!("{COMPOSIO_URL}/toolkits"))
+            .get(format!("{}/toolkits", self.url))
             .header("x-api-key", self.settings.key.expose_secret())
             .query(&[("limit", "1")])
             .timeout(METADATA_TIMEOUT)
@@ -355,7 +360,7 @@ impl Composio {
 
         let response = self
             .http
-            .get(format!("{COMPOSIO_URL}/toolkits/{slug}"))
+            .get(format!("{}/toolkits/{slug}", self.url))
             .header("x-api-key", self.settings.key.expose_secret())
             .timeout(METADATA_TIMEOUT)
             .send()
@@ -424,7 +429,7 @@ impl Composio {
 
         let response = self
             .http
-            .get(format!("{COMPOSIO_URL}/toolkits"))
+            .get(format!("{}/toolkits", self.url))
             .header("x-api-key", self.settings.key.expose_secret())
             .query(&params)
             .timeout(TOOLS_TIMEOUT)
@@ -462,55 +467,107 @@ impl Composio {
         Ok(out)
     }
 
-    /// Fetches and caches active (non-deprecated) tools for a dynamically connected toolkit.
+    /// Every current tool of a toolkit, cached for [`TOOLKIT_TOOLS_TTL`]. When Composio fails, the
+    /// last list it gave, or for a catalog app the tools the catalog names.
     pub(crate) async fn toolkit_tools(&self, slug: &str) -> Result<Vec<ComposioToolDef>> {
         if !valid_slug(slug) {
             return Ok(Vec::new());
         }
 
-        if let Some(cached) = self
-            .toolkit_tools
-            .lock()
-            .await
-            .get(slug)
-            .filter(|(at, _)| at.elapsed() < TOOLKIT_TOOLS_TTL)
-            .map(|(_, defs)| defs.clone())
+        let cached = self.toolkit_tools.lock().await.get(slug).cloned();
+
+        if let Some((at, defs)) = &cached
+            && at.elapsed() < TOOLKIT_TOOLS_TTL
         {
-            permissions::register_dynamic_tools(slug, cached.iter().map(|def| def.slug.as_str()));
-            return Ok(cached);
+            return Ok(defs.clone());
         }
 
-        let response = self
-            .http
-            .get(format!("{COMPOSIO_URL}/tools"))
-            .header("x-api-key", self.settings.key.expose_secret())
-            .query(&[
-                ("toolkit_slug", slug.to_owned()),
-                ("limit", DYNAMIC_TOOLS_LIMIT.to_string()),
-            ])
-            .timeout(TOOLS_TIMEOUT)
-            .send()
-            .await
-            .context("request failed")?;
-        let status = response.status();
+        let picked: Vec<&str> = catalog_app(slug)
+            .map(|app| app.tools.iter().map(|tool| tool.slug).collect())
+            .unwrap_or_default();
+        let mut defs = match self.fetch_toolkit_tools(slug).await {
+            Ok(defs) => defs,
+            Err(error) => {
+                log::warn!("apps: unable to list every {slug} tool: {error:#}");
 
-        if !status.is_success() {
-            bail!("Composio returned {status}");
-        }
+                if let Some((_, defs)) = cached {
+                    return Ok(defs);
+                }
 
-        let page: ToolList = response.json().await.context("invalid tool list")?;
-        let defs: Vec<ComposioToolDef> = page
-            .items
+                if picked.is_empty() {
+                    return Err(error);
+                }
+
+                return self.tools(&picked).await;
+            }
+        };
+
+        // Triggers, feeds and prompts count on the catalog's tools, so one the list leaves
+        // out is read by name.
+        let missing: Vec<&str> = picked
             .into_iter()
-            .filter(|item| !item.tags.iter().any(|tag| tag == "deprecated"))
-            .map(ComposioToolDef::from)
+            .filter(|slug| !defs.iter().any(|def| def.slug == *slug))
             .collect();
+
+        match self.tools(&missing).await {
+            Ok(found) => defs.extend(found),
+            Err(error) => log::warn!("apps: unable to read {missing:?}: {error:#}"),
+        }
+
         permissions::register_dynamic_tools(slug, defs.iter().map(|def| def.slug.as_str()));
         self.toolkit_tools
             .lock()
             .await
             .insert(slug.to_owned(), (Instant::now(), defs.clone()));
         Ok(defs)
+    }
+
+    /// Reads every page of a toolkit's tools, leaving out deprecated ones.
+    async fn fetch_toolkit_tools(&self, slug: &str) -> Result<Vec<ComposioToolDef>> {
+        let mut defs = Vec::new();
+        let mut cursor: Option<String> = None;
+
+        loop {
+            let mut query = vec![
+                ("toolkit_slug", slug.to_owned()),
+                ("limit", TOOLS_PAGE.to_string()),
+            ];
+            query.extend(cursor.clone().map(|cursor| ("cursor", cursor)));
+
+            let response = self
+                .http
+                .get(format!("{}/tools", self.url))
+                .header("x-api-key", self.settings.key.expose_secret())
+                .query(&query)
+                .timeout(TOOLS_TIMEOUT)
+                .send()
+                .await
+                .context("request failed")?;
+            let status = response.status();
+
+            if !status.is_success() {
+                bail!("Composio returned {status}");
+            }
+
+            let page: ToolList = response.json().await.context("invalid tool list")?;
+            defs.extend(
+                page.items
+                    .into_iter()
+                    .filter(|item| !item.tags.iter().any(|tag| tag == "deprecated"))
+                    .map(ComposioToolDef::from),
+            );
+            let next = page.next_cursor.filter(|next| !next.is_empty());
+
+            if next.is_none() {
+                return Ok(defs);
+            }
+
+            if next == cursor {
+                bail!("Composio repeated a page of tools");
+            }
+
+            cursor = next;
+        }
     }
 
     pub(super) async fn fetch_logo(&self, slug: &str) -> Result<Option<String>> {

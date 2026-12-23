@@ -26,15 +26,19 @@ use std::{
 /// How long live mode waits for Composio to list the user's connected apps.
 const CONNECTED_WAIT: Duration = Duration::from_millis(1500);
 
+/// How long a turn waits for every app's tools: a first read of the full list, then the
+/// catalog's own when that fails.
+const APP_TOOLS_WAIT: Duration = TOOLS_TIMEOUT.saturating_mul(2);
+
 /// The Composio tools of a user's connected apps.
 #[derive(Default)]
 pub struct AppTools {
     pub tools: Vec<Arc<dyn Tool>>,
     /// Slugs whose Composio tags say they create or destroy something.
     pub(crate) hinted: HashSet<ToolSlug>,
-    /// Read-only / destructive hints for dynamically connected Composio toolkits.
+    /// What Composio says of each tool: that it only reads, or can destroy.
     pub(crate) said: ServerHints,
-    /// Dynamic Composio toolkits (outside `CATALOG`) that load on demand when large.
+    /// Each connected app, whose tools load on demand when it has many.
     pub(crate) groups: Vec<shelf::Group>,
 }
 
@@ -181,35 +185,21 @@ impl User {
         let client = self.client_for(&composio);
         let fetch = async {
             let connected = connected_slugs(&client, self.external_id()).await?;
-            let allowed_connected: Vec<String> = connected
+            let slugs: Vec<String> = connected
                 .into_iter()
                 .filter(|slug| allowed.is_none_or(|set| set.contains(slug.as_str())))
+                .filter(|slug| valid_slug(slug))
                 .collect();
-            let catalog_tool_slugs: Vec<&str> = allowed_connected
+            let dynamic_slugs: Vec<String> = slugs
                 .iter()
-                .filter_map(|slug| catalog_app(slug))
-                .flat_map(|app| app.tools.iter().map(|tool| tool.slug))
-                .collect();
-            let dynamic_slugs: Vec<String> = allowed_connected
-                .iter()
-                .filter(|slug| catalog_app(slug).is_none() && valid_slug(slug))
+                .filter(|slug| catalog_app(slug).is_none())
                 .cloned()
                 .collect();
 
-            let (catalog_defs, dynamic_results, dynamic_meta) = tokio::join!(
-                async {
-                    if catalog_tool_slugs.is_empty() {
-                        Ok(Vec::new())
-                    } else {
-                        composio.tools(&catalog_tool_slugs).await
-                    }
-                },
-                join_all(dynamic_slugs.iter().map(|slug| {
+            let (listed, dynamic_meta) = tokio::join!(
+                join_all(slugs.iter().map(|slug| {
                     let composio = composio.clone();
-                    async move {
-                        let defs = composio.toolkit_tools(slug).await;
-                        (slug.clone(), defs)
-                    }
+                    async move { (slug.clone(), composio.toolkit_tools(slug).await) }
                 })),
                 async {
                     if dynamic_slugs.is_empty() {
@@ -220,11 +210,11 @@ impl User {
                 }
             );
 
-            let mut defs = catalog_defs?;
+            let mut defs = Vec::new();
             let mut said = ServerHints::new();
             let mut groups = Vec::new();
 
-            for (slug, result) in dynamic_results {
+            for (slug, result) in listed {
                 let toolkit_defs = match result {
                     Ok(list) => list,
                     Err(error) => {
@@ -248,6 +238,12 @@ impl User {
                     }
                 }
 
+                if let Some(app) = catalog_app(&slug) {
+                    groups.push(shelf::Group::catalog(app, member_slugs));
+                    defs.extend(toolkit_defs);
+                    continue;
+                }
+
                 let info = dynamic_meta.get(&slug);
                 let label = info
                     .map(|i| i.name.clone())
@@ -265,7 +261,7 @@ impl User {
             Ok::<_, anyhow::Error>((defs, said, groups))
         };
 
-        match tokio::time::timeout(TOOLS_TIMEOUT, fetch).await {
+        match tokio::time::timeout(APP_TOOLS_WAIT, fetch).await {
             Ok(Ok((defs, said, groups))) => AppTools {
                 hinted: defs
                     .iter()
@@ -526,7 +522,7 @@ impl User {
         Ok(out)
     }
 
-    /// Tools of a dynamically connected Composio toolkit, for permissions UI and saving rules.
+    /// Every tool of a Composio toolkit, for permissions UI and saving rules.
     pub(crate) async fn composio_toolkit_tools(
         &self,
         slug: &str,

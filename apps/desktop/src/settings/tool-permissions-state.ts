@@ -51,6 +51,15 @@ export function groupTools(tools: AppTools): ToolGroup[] {
   return ORDER.map(kind => ({ kind, title: TITLES[kind], tools: tools.tools.filter(tool => tool.kind === kind) })).filter(group => group.tools.length > 0);
 }
 
+/// An app with more tools than this shows a search over them.
+export const SEARCH_ABOVE = 10;
+
+/// The tools whose name has every word of `query`; all of them without one.
+export function findTools(tools: AppTools, query: string): AppTools {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return { ...tools, tools: tools.tools.filter(tool => words.every(word => tool.label.toLowerCase().includes(word))) };
+}
+
 /// Whether setting `tool` to `state` needs the user to confirm first: letting
 /// a tool that sends or deletes run without asking.
 export function needsConfirm(tools: AppTools, tool: AppTool, state: ToolState): boolean {

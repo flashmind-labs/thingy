@@ -321,7 +321,8 @@ async fn a_silent_fastmail_holds_up_nothing_else() {
     let accounts = user.app_accounts(FASTMAIL).await.unwrap();
     assert_eq!(accounts.len(), 2);
     let app = crate::apps::catalog_app(FASTMAIL).unwrap();
-    let page = crate::apps::permissions::app_permissions(app, &user.app_rules().await.unwrap());
+    let page =
+        crate::apps::permissions::app_permissions(app, &[], &user.app_rules().await.unwrap());
     assert!(page.actions.iter().any(|a| a.tool == "FASTMAIL_SEND_EMAIL"));
     assert!(
         user.apps()

@@ -732,6 +732,7 @@ impl App {
 
             agents::Toolkit {
                 app_tools: agent_app_tools,
+                groups: composio.groups.clone(),
                 send_file,
                 rules: rules.clone(),
                 hinted: composio.hinted.clone(),
@@ -802,10 +803,7 @@ impl App {
         tools::sessions::scrub(&mut registry, self, &owner, &vault);
         // Apps and added servers with many tools wait as one line of context each until the
         // model loads them; what the chat loaded before stays loaded.
-        let groups = Group::catalog_apps()
-            .chain(composio.groups)
-            .chain(mcp.groups)
-            .collect();
+        let groups: Vec<Group> = composio.groups.into_iter().chain(mcp.groups).collect();
         let shelf = Arc::new(Shelf::take(&mut registry, groups, &conversation));
 
         if !shelf.is_empty() {

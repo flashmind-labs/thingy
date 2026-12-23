@@ -19,6 +19,7 @@ use crate::{
     },
     apps::bound,
     apps::permissions::{self, Asked, Asker, Rules, ServerHints, ToolSlug},
+    apps::shelf,
     config::RoleModel,
     lock,
     protocol::{Approval, ApprovalDecision, Run, RunEvent, SPAWN_AGENT, Steered, agent_step_id},
@@ -185,6 +186,8 @@ impl App {
 pub(super) struct Toolkit {
     /// The turn's app tools before its rules and its bound on calls at once were put on them.
     pub(super) app_tools: Vec<Arc<dyn Tool>>,
+    /// The Composio apps those tools belong to.
+    pub(super) groups: Vec<shelf::Group>,
     pub(super) send_file: Arc<dyn Tool>,
     pub(super) rules: Rules,
     pub(super) hinted: HashSet<ToolSlug>,
@@ -302,13 +305,14 @@ impl Turn {
         });
         let mut app_tools = bound::wrap(toolkit.app_tools.clone());
         app_tools.push(toolkit.send_file.clone());
-        let mut tools = permissions::guard_asking(
+        let tools = permissions::guard_asking(
             app_tools,
             toolkit.rules.clone(),
             &toolkit.hinted,
             &toolkit.said,
             asker,
         );
+        let mut tools = shelf::for_agent(tools, &toolkit.groups);
         tools.extend(toolkit.plain.iter().cloned());
 
         if let Some((key, chrome)) = &toolkit.firecrawl {
@@ -867,13 +871,16 @@ impl Tool for CallBotTool {
             turn: turn.clone(),
             agent: call.to_owned(),
         });
-        let mut scoped_tools = permissions::guard_asking(
+        let mut said = mcp.said;
+        said.extend(composio.said);
+        let scoped_tools = permissions::guard_asking(
             app_tools,
             turn.toolkit.rules.clone(),
             &composio.hinted,
-            &mcp.said,
+            &said,
             asker,
         );
+        let mut scoped_tools = shelf::for_agent(scoped_tools, &composio.groups);
 
         for tool in &turn.toolkit.plain {
             let allow = match tool.name() {

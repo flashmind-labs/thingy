@@ -27,7 +27,8 @@ impl Source {
             Source::Fastmail
         } else if CATALOG
             .iter()
-            .any(|app| app.tools.iter().any(|tool| tool.slug == slug))
+            .filter_map(|app| slug.strip_prefix(&app.slug.to_ascii_uppercase()))
+            .any(|rest| rest.starts_with('_'))
         {
             Source::Composio
         } else {

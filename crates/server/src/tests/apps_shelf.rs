@@ -50,12 +50,125 @@ fn offered() -> ToolRegistry {
 }
 
 fn groups() -> Vec<Group> {
-    Group::catalog_apps()
-        .chain([
-            Group::custom("mcp_telegram", "Telegram"),
-            Group::custom("mcp_notes", "Notes"),
-        ])
-        .collect()
+    vec![
+        app("outlook", Vec::new()),
+        Group::custom("mcp_telegram", "Telegram"),
+        Group::custom("mcp_notes", "Notes"),
+    ]
+}
+
+/// A catalog app with its picked tools and `more`.
+fn app(slug: &str, more: Vec<String>) -> Group {
+    let app = catalog_app(slug).expect("a catalog app");
+    let picked = app.tools.iter().map(|tool| tool.slug.to_owned());
+    Group::catalog(app, picked.chain(more).collect())
+}
+
+/// Slack with its picked tools and 158 others.
+fn slack() -> (Vec<Arc<dyn Tool>>, Group) {
+    let more: Vec<String> = (0..158).map(|n| format!("SLACK_OTHER_{n:03}")).collect();
+    let picked = catalog_app("slack").expect("Slack is in the catalog").tools;
+    let tools = picked
+        .iter()
+        .map(|tool| tool.slug.to_owned())
+        .chain(more.clone())
+        .map(|name| Arc::new(Named(name)) as Arc<dyn Tool>)
+        .collect();
+    (tools, app("slack", more))
+}
+
+fn slack_turn(chat: &Conversation) -> (ToolRegistry, Arc<Shelf>) {
+    let (tools, group) = slack();
+    let mut registry = ToolRegistry::new();
+
+    for tool in tools {
+        registry.register(tool);
+    }
+
+    let shelf = Arc::new(Shelf::take(&mut registry, vec![group], chat));
+    (registry, shelf)
+}
+
+#[tokio::test]
+async fn every_tool_of_a_very_large_app_can_be_loaded() {
+    let (registry, shelf) = slack_turn(&Conversation::new());
+    assert!(registry.list().is_empty());
+    assert!(shelf.context().unwrap().contains("(`slack`, 167 tools)"));
+    let loader = LoadTools {
+        shelf: shelf.clone(),
+    };
+
+    // The common tools load first, and every other one is named.
+    let common = run(&loader, json!({"action": "load", "app": "slack"})).await;
+    assert!(common.is_success(), "{common:?}");
+    assert_eq!(shelf.take_loaded().len(), 9);
+    assert!(common.output().contains("Slack has 158 more tools"));
+    assert!(common.output().contains("SLACK_OTHER_157"));
+
+    let names: Vec<String> = (0..158).map(|n| format!("slack_other_{n:03}")).collect();
+    let rest = run(
+        &loader,
+        json!({"action": "load", "app": "slack", "tools": names}),
+    )
+    .await;
+    assert!(rest.is_success(), "{rest:?}");
+    assert_eq!(shelf.take_loaded().len(), 158);
+
+    let wrong = run(
+        &loader,
+        json!({"action": "load", "app": "slack", "tools": ["SLACK_FAX"]}),
+    )
+    .await;
+    assert!(!wrong.is_success());
+    assert!(wrong.output().contains("SLACK_FAX"), "{wrong:?}");
+}
+
+#[test]
+fn a_chat_keeps_the_tools_it_named_and_can_still_load_the_others() {
+    let load = |args: Value| call(NAME, args);
+    let (registry, shelf) = slack_turn(&chat_with(vec![
+        load(json!({"action": "load", "app": "slack", "tools": ["slack_other_007"]})),
+        call("SLACK_OTHER_009", json!({})),
+    ]));
+    let mut kept = registry.list();
+    kept.sort_unstable();
+    assert_eq!(kept, ["SLACK_OTHER_007", "SLACK_OTHER_009"]);
+    assert!(shelf.context().unwrap().contains("165 tools"));
+
+    let (registry, _) = slack_turn(&chat_with(vec![load(
+        json!({"action": "load", "app": "slack"}),
+    )]));
+    assert_eq!(registry.list().len(), 9);
+}
+
+#[tokio::test]
+async fn a_spawned_agent_reaches_every_tool_of_a_large_app() {
+    let (tools, group) = slack();
+    let offered = for_agent(tools, &[group]);
+    assert_eq!(offered.len(), 10);
+    let more = offered.last().expect("the rest go behind one tool");
+    let cancel = CancellationToken::new();
+    let ask = |args: Value| more.execute(ToolContext::new("call", args, None, &cancel));
+
+    let found = ask(json!({"action": "find"})).await.unwrap();
+    assert_eq!(found.output().lines().count(), 158);
+    let found = ask(json!({"action": "find", "query": "other 042"}))
+        .await
+        .unwrap();
+    assert_eq!(found.output(), "SLACK_OTHER_042");
+    let ran = ask(json!({"action": "call", "tool": "slack_other_042", "arguments": {}}))
+        .await
+        .unwrap();
+    assert_eq!(ran.output(), "ran");
+    let unknown = ask(json!({"action": "describe", "tool": "SLACK_FAX"}))
+        .await
+        .unwrap();
+    assert!(!unknown.is_success());
+
+    // A smaller app's tools are all given one by one.
+    let small = app("outlook", Vec::new());
+    let tools = vec![Arc::new(Named("OUTLOOK_GET_MESSAGE".into())) as Arc<dyn Tool>];
+    assert_eq!(for_agent(tools, &[small]).len(), 1);
 }
 
 fn call(name: &str, arguments: Value) -> ToolCall {

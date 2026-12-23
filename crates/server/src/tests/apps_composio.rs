@@ -92,3 +92,62 @@ async fn user_integrations_store_and_report_status() {
     let status = alice.composio_integration().await.unwrap();
     assert!(!status.configured && !status.user_key && status.last4.is_none());
 }
+
+/// A Composio that gives Slack 1200 tools over two pages, without the ones the catalog picks,
+/// which it only gives by name.
+async fn composio(up: Arc<std::sync::atomic::AtomicBool>) -> Composio {
+    use axum::{Json, Router, extract::Query, http::StatusCode, routing::get};
+    use std::sync::atomic::Ordering;
+
+    let tools = move |Query(query): Query<HashMap<String, String>>| {
+        let up = up.load(Ordering::SeqCst);
+        async move {
+            let item = |slug: String| serde_json::json!({"slug": slug});
+
+            if let Some(slugs) = query.get("tool_slugs") {
+                let items: Vec<Value> = slugs.split(',').map(|s| item(s.to_owned())).collect();
+                return Ok(Json(serde_json::json!({ "items": items })));
+            }
+
+            if !up {
+                return Err(StatusCode::BAD_GATEWAY);
+            }
+
+            let (range, next) = match query.get("cursor") {
+                None => (0..1000, Some("two")),
+                Some(_) => (1000..1200, None),
+            };
+            let items: Vec<Value> = range.map(|n| item(format!("SLACK_T{n}"))).collect();
+            Ok(Json(
+                serde_json::json!({"items": items, "next_cursor": next}),
+            ))
+        }
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let router = Router::new().route("/tools", get(tools));
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    let mut composio = Composio::new(ComposioSettings {
+        key: SecretString::from("ak_test"),
+        callback_url: None,
+    });
+    composio.url = url;
+    composio
+}
+
+#[tokio::test]
+async fn every_page_of_an_apps_tools_is_read() {
+    use std::sync::atomic::AtomicBool;
+
+    let picked = catalog_app("slack").unwrap().tools.len();
+    let up = composio(Arc::new(AtomicBool::new(true))).await;
+    assert_eq!(
+        up.toolkit_tools("slack").await.unwrap().len(),
+        1200 + picked
+    );
+
+    // While the list fails, a catalog app keeps its own tools.
+    let down = composio(Arc::new(AtomicBool::new(false))).await;
+    assert_eq!(down.toolkit_tools("slack").await.unwrap().len(), picked);
+    assert!(down.toolkit_tools("linear").await.is_err());
+}

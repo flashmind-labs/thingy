@@ -3,10 +3,12 @@ import { Spinner } from "../ui/kit.tsx";
 import { AuthFields, ProxyField, RefreshButton, ServerIcon, type Edit, type FormError } from "./apps-list-view.tsx";
 import { MAX_SERVER_NAME, authSummary, joinCommandLine, placeLabel, processLine, type AuthDraft } from "./mcp-add-state.ts";
 import type { McpRefresh, McpServer, McpTools } from "./apps.ts";
-import { ToolList, ToolRow, type ToolActions } from "./app-permissions-view.tsx";
+import { BackToApps, ToolList, ToolRow, type ToolActions } from "./app-permissions-view.tsx";
 import { groupTools, type AppTools } from "./tool-permissions-state.ts";
 
 interface Props {
+  /// Returns to the list of apps; null in Settings, whose breadcrumb does it.
+  back: (() => void) | null;
   server: McpServer; tools: McpTools | null; perms: AppTools | null; error: string; confirming: boolean; busy: boolean; actions: ToolActions;
   /// The server's tools being read again, or why that failed.
   refresh: McpRefresh | null; refreshTools(): void;
@@ -23,7 +25,7 @@ type ListedTool = McpTools["tools"][number];
 const label = (name: string) => name.replace(/[_-]/g, " ").trim().replace(/^./, c => c.toUpperCase());
 export function McpView(p: Props) {
   const tools = p.tools, count = tools?.tools.filter(tool => tool.enabled).length ?? 0;
-  return <><div className="dhead"><ServerIcon server={p.server} /><span className="tt"><b>{p.server.name}</b>{p.refresh?.kind === "failed" ? <small className="derr" role="alert">{p.refresh.message}</small> : <small className="dmono">{p.server.url}</small>}</span><RefreshButton server={p.server} refresh={p.refresh} run={p.refreshTools} /></div><div className="dlist dapps" id="tlist">
+  return <><div className="dhead"><BackToApps back={p.back} /><ServerIcon server={p.server} /><span className="tt"><b>{p.server.name}</b>{p.refresh?.kind === "failed" ? <small className="derr" role="alert">{p.refresh.message}</small> : <small className="dmono">{p.server.url}</small>}</span><RefreshButton server={p.server} refresh={p.refresh} run={p.refreshTools} /></div><div className="dlist dapps" id="tlist">
     <Name p={p} />
     <Connection p={p} />
     {p.server.transport?.kind === "http" && <ProxySettings key={p.server.id} p={p} />}
