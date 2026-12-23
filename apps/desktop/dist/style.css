@@ -131,6 +131,9 @@ kbd { font-family: var(--body); font-size: 11px; line-height: 16px; min-width: 1
 /* Found even with Reduce motion on, which stops most other animation. */
 pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d) { animation: diagram-found 1ms !important }
 @keyframes diagram-found { from { opacity: .99 } }
+/* A visual block still being written shows a label, not its source. */
+.dcoderen.agent.running pre:has(> code:is(.language-mermaid-pending, .language-svg-pending, .language-3d-pending)) > code { display: none }
+.dcoderen.agent.running pre:has(> code:is(.language-mermaid-pending, .language-svg-pending, .language-3d-pending))::before { content: "Generating..."; color: var(--muted) }
 .dok { color: var(--accent); display: grid } .dbad { color: var(--err); display: grid }
 /* A step seen running: it rises in, and when it finishes its spinner fades as the check draws itself. */
 .dstep-in { animation: dstep-in 240ms var(--ease-out) both }

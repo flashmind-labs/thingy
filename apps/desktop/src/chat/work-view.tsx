@@ -22,6 +22,7 @@ import { ChartView } from "./chart-view.tsx";
 import { fileKind, fileSize, GONE, GONE_PIC, loadPic, openViewer, pictures, savePic, saveSentFile, type PicRef, type ProductCard, type SentFile, type SentImage } from "./media.ts";
 import { VOICE_ICON } from "../bar/live.ts";
 import { drawOpenUi, dropOpenUi } from "../ui/openui.tsx";
+import { patchHtml } from "../ui/patch-html.ts";
 import { chatAsk } from "./chat-shell.tsx";
 import { setAsk } from "./queue.ts";
 import { send } from "./runs.ts";
@@ -120,7 +121,7 @@ function WorkFlow({ value }: { value: WorkView }) {
   const writing = value.running && value.live === null && endsInText;
   const lastWork = trailing ? -1 : value.blocks.findLastIndex(block => block.kind === "work");
   return <>{value.blocks.map((block, index) => block.kind === "text"
-    ? <Reply key={block.key} html={block.html} face={block.face} writing={writing && index === value.blocks.length - 1} />
+    ? <Reply key={block.key} html={block.html} face={block.face} writing={writing && index === value.blocks.length - 1} running={value.running && index === value.blocks.length - 1} />
     : <WorkBox key={block.key} box={block.key} work={value} rows={block.rows} heading={index === 0 ? value.heading : null} fold={block.fold} live={index === lastWork ? value.live : null} />)}
     {trailing && <WorkBox key="live" box="live" work={value} rows={NO_ROWS} heading={null} fold={null} live={value.live} />}</>;
 }
@@ -131,7 +132,7 @@ const NO_ROWS: readonly WorkRow[] = [];
 /// in it. Thingy's face sits beside the turn's first text. The text sits
 /// in a block, not a `display: contents` box: WebKit finds no paragraph end
 /// through one, so a triple click ran on into the next blocks.
-const Reply = memo(function Reply({ html, face, writing }: { html: string; face: boolean; writing: boolean }) {
+const Reply = memo(function Reply({ html, face, writing, running }: { html: string; face: boolean; writing: boolean; running: boolean }) {
   const box = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -142,7 +143,7 @@ const Reply = memo(function Reply({ html, face, writing }: { html: string; face:
     return () => { if (element) dropOpenUi(element); };
   }, []);
 
-  return <div className={`dcoderen agent md${writing ? " writing" : ""}`}>{face && <ReplyFace />}<div className="dreplytext" ref={box} /></div>;
+  return <div className={`dcoderen agent md${writing ? " writing" : ""}${running ? " running" : ""}`}>{face && <ReplyFace />}<div className="dreplytext" ref={box} /></div>;
 });
 
 /// Thingy's face beside a reply, still: only the prompt's face moves. The simple look shows it.
@@ -170,7 +171,7 @@ function keepingScroll(el: HTMLElement, write: () => void) {
 export function showHtml(el: HTMLElement, html: string) {
   if (!selecting(el)) {
     waiting.delete(el);
-    if (written.get(el) !== html) keepingScroll(el, () => { el.innerHTML = html; written.set(el, html); drawOpenUi(el, answerFromBlock); });
+    if (written.get(el) !== html) keepingScroll(el, () => { patchHtml(el, html); written.set(el, html); drawOpenUi(el, answerFromBlock); });
     return;
   }
 

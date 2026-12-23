@@ -33,3 +33,17 @@ test("inline SVG drawings and 3D scenes mount sandboxed frames and expand", asyn
   await expect(dialog.locator("iframe")).toHaveAttribute("src", "diagrams/scene3d.html");
   await expect(dialog.locator("iframe")).toHaveAttribute("sandbox", "allow-scripts");
 });
+
+test("a drawing still being written shows Generating, not its source", async ({ page }) => {
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
+  await page.evaluate(() => {
+    const reply = document.createElement("div");
+    reply.id = "half";
+    reply.className = "dcoderen agent md running";
+    reply.innerHTML = '<div class="dreplytext"><pre><code class="language-svg-pending">&lt;svg viewBox="0 0 1 1"&gt;</code></pre></div>';
+    document.body.prepend(reply);
+  });
+
+  await expect(page.locator("#half code")).toBeHidden();
+  expect(await page.locator("#half pre").evaluate(pre => getComputedStyle(pre, "::before").content)).toBe('"Generating..."');
+});
