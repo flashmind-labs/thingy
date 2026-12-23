@@ -17,7 +17,7 @@ import {
   stepLabel,
 } from "../desktop/src/chat/tools.ts";
 import type { AgentRun, Step as Row } from "../desktop/src/ui/turn.ts";
-import { Products } from "./cards";
+import { sentBy } from "./sent";
 import type { Calls, Step } from "./threads";
 
 const text = z.string().nullish().catch(null);
@@ -97,12 +97,14 @@ function row(step: Step, calls: Calls, running: boolean): Row {
     state: step.pending ? (running ? "run" : "stop") : ended,
     agent: agent && agentRun(agent),
     args: call?.args || null,
-    output: step.pending ? null : step.output,
+    // A sent file shows as its card, not as the text behind it.
+    output: step.pending ? null : sentBy(step) ? "" : step.output,
   };
 }
 
-/// The most calls of a reply that show without opening them.
-const FEW = 5;
+/// Quiet on the desktop, which draws what they show. The phone does not yet,
+/// so their rows say that something was shown.
+const UNDRAWN = new Set(["show_cards", "show_chart", "show"]);
 
 /// A turn's tool calls, folded under one line, as the desktop shows them.
 export const Steps = memo(function Steps({
@@ -116,20 +118,15 @@ export const Steps = memo(function Steps({
 }) {
   const [toggled, toggle] = useState(false);
   const rows = steps
-    .filter((step) => !QUIET_TOOLS.has(step.name))
+    .filter((step) => !QUIET_TOOLS.has(step.name) || UNDRAWN.has(step.name))
     .map((step) => ({
       kind: "tool" as const,
       step: row(step, calls, running),
     }));
-  // Few calls show as they are; many fold under one line.
-  const details = localStorage.getItem("details");
-  const shown = details === null ? rows.length <= FEW : details === "full";
-  const open = shown !== toggled;
+  const open = (localStorage.getItem("details") === "full") !== toggled;
   const work = layout(rows, running, open).find((b) => b.kind === "work");
-  // The line that folds a couple of rows says no more than they do.
   const heading =
     work?.fold &&
-    !(open && details === null && rows.length <= FEW) &&
     turnHeading({
       state: "working",
       start: null,
@@ -140,11 +137,6 @@ export const Steps = memo(function Steps({
     });
   return (
     <>
-      {steps
-        .filter((s) => s.success && s.name === "show_products")
-        .map((s) => (
-          <Products group key={s.call_id} source={s.output} />
-        ))}
       {work && rows.length > 0 && (
         <div className="tools dcoderlog phone-steps">
           {heading && (

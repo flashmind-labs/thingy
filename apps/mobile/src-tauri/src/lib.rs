@@ -2,6 +2,7 @@ mod actions;
 mod dashboard;
 #[path = "../../../desktop/core/src/chat/email.rs"]
 mod email;
+mod files;
 mod providers;
 mod steps;
 use anyhow::Context;
@@ -34,8 +35,11 @@ use thingy_proto::{
     Approval, ChoiceAsk, DeviceQuery, HistoryTool, ListOwnerModelChoices, MAX_UPLOAD,
     OwnerModelChoices, ReasoningLevel, SecretAsk, Upload, WebSource,
 };
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
+
+/// How often in a row a reply's connection may drop before it is given up.
+const MAX_DROPS: u32 = 6;
 
 const PLATFORM: Platform = if cfg!(target_os = "ios") {
     Platform::Ios {}
@@ -296,9 +300,9 @@ enum HistoryReply {
 
 #[tauri::command]
 fn history_scope(phone: State<'_, Phone>) -> tauri::Result<String> {
-    // The version drops the copies kept before tool outputs were blanked.
+    // The version drops the copies kept before sent files had their cards.
     Ok(format!(
-        "{}:{}:2",
+        "{}:{}:3",
         phone.key.public(),
         phone.current()?.base()
     ))
@@ -400,6 +404,8 @@ fn chat_history(entries: Vec<HistoryEntry>) -> History {
 enum ReplyUpdate {
     Progress(String),
     Text(String),
+    /// The run failed, and says why. The prompt reached it, so it stays.
+    Failed(String),
     Started(String),
     /// A tool call started; its `Step` follows once it ends.
     Tool {
@@ -465,6 +471,7 @@ enum TurnResult {
     Reconnected,
     Waiting,
     Cancelled,
+    Failed,
 }
 
 #[tauri::command]
@@ -534,14 +541,22 @@ async fn send(
     };
     let mut after = 0;
     let mut resumed = false;
+    let mut drops: u32 = 0;
     let mut thinking = false;
     loop {
         let event = match timeout(Duration::from_secs(90), replies.next()).await {
             Ok(Ok(Some(event))) => event,
             Ok(Err(error)) if !retryable(&error) => return Err(error.into()),
-            _ if !resumed && run.is_some() => {
+            _ if drops < MAX_DROPS && run.is_some() => {
+                drops += 1;
                 resumed = true;
                 progress("Reconnecting…".into())?;
+
+                // The first try is at once; the ones after it wait longer each time.
+                if drops > 1 {
+                    sleep(Duration::from_secs(1 << (drops - 1))).await;
+                }
+
                 client = phone.reconnect(&client)?;
                 let resume = GetEvents {
                     run_id: run.clone().context("Missing run")?,
@@ -551,10 +566,16 @@ async fn send(
                     choices: true,
                     agents: false,
                 };
-                replies = timeout(READ_TIMEOUT, client.stream(&resume))
-                    .await
-                    .context("Could not reconnect to this reply.")??;
-                progress("Waiting for reply…".into())?;
+
+                match timeout(READ_TIMEOUT, client.stream(&resume)).await {
+                    Ok(Ok(stream)) => {
+                        replies = stream;
+                        progress("Waiting for reply…".into())?;
+                    }
+                    Ok(Err(error)) if !retryable(&error) => return Err(error.into()),
+                    _ => {}
+                }
+
                 continue;
             }
             _ => {
@@ -565,6 +586,7 @@ async fn send(
             }
         };
         after = event.seq;
+        drops = 0;
         if !matches!(event.event, RunEvent::ReasoningDelta { .. }) {
             thinking = false
         }
@@ -635,18 +657,21 @@ async fn send(
             RunEvent::Compacted {} => progress("Thinking…".into())?,
 
             RunEvent::TextDelta { delta: text } => delta.send(ReplyUpdate::Text(text))?,
-            RunEvent::Error { message } => return Err(anyhow::anyhow!(message).into()),
+            RunEvent::Error { message } => {
+                delta.send(ReplyUpdate::Failed(message))?;
+                return Ok(TurnResult::Failed);
+            }
             RunEvent::RunFinished { status, .. } => {
-                return match status.as_str() {
-                    "completed" if resumed => Ok(TurnResult::Reconnected),
-                    "completed" => Ok(TurnResult::Completed),
-                    "waiting" => Ok(TurnResult::Waiting),
-                    "cancelled" | "canceled" | "interrupted" => Ok(TurnResult::Cancelled),
-                    _ => Err(anyhow::anyhow!(
-                        "Reply ended ({status}). Check the chat for details."
-                    )
-                    .into()),
-                };
+                return Ok(match status.as_str() {
+                    "completed" if resumed => TurnResult::Reconnected,
+                    "completed" => TurnResult::Completed,
+                    "waiting" => TurnResult::Waiting,
+                    "cancelled" | "canceled" | "interrupted" => TurnResult::Cancelled,
+                    _ => {
+                        delta.send(ReplyUpdate::Failed(format!("Reply ended ({status}).")))?;
+                        TurnResult::Failed
+                    }
+                });
             }
             _ => {}
         }
@@ -823,7 +848,8 @@ pub fn run() {
     let builder = builder
         .plugin(tauri_plugin_barcode_scanner::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(dashboard::init());
+        .plugin(dashboard::init())
+        .plugin(files::init());
     builder
         .setup(|app| {
             app.manage(Mutex::new(None::<Follow>));
@@ -911,6 +937,8 @@ pub fn run() {
             actions::secret_answer,
             actions::save_permissions,
             actions::file_data,
+            files::open_file,
+            files::save_file,
             scan_assistant,
             invite,
             new_id,

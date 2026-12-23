@@ -2,6 +2,7 @@ import { useLayoutEffect, useState } from "react";
 import { turnElement, turnsOf, viewOf, type Turn } from "./transcript.ts";
 import { askText } from "./turns.ts";
 import { focusAsk, scrollDown } from "./chat.ts";
+import { atBottom } from "./logscroll.ts";
 import { drawThrough, earlierPrompts } from "./history.ts";
 import { ICON } from "../ui/icons.tsx";
 import type { ChatBody } from "../ui/turn.ts";
@@ -17,7 +18,7 @@ interface Navigation { latest: boolean; top: number; height: number; many: boole
 const prompted = (body: ChatBody): Turn[] => turnsOf(body).filter(turn => viewOf(turn).prompt !== null);
 
 function readNavigation(body: ChatBody): Navigation {
-  const latest = body.stuck === false, top = body.offsetTop, height = body.clientHeight;
+  const latest = body.stuck === false && !atBottom(body), top = body.offsetTop, height = body.clientHeight;
   const turns = prompted(body).flatMap(turn => { const element = turnElement(turn); return element ? [{ turn, element }] : []; });
   const earlier = earlierPrompts(body), total = earlier.length + turns.length;
   // Under two prompts, or with nothing to scroll, there is nothing to tick.

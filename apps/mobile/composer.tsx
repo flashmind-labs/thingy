@@ -154,7 +154,6 @@ export function Composer({
             }}
           />
           <small>
-            {!find && "Prompts "}
             {matches.length ? index + 1 : 0}/{matches.length}
           </small>
           <button

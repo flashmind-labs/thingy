@@ -328,7 +328,10 @@ export function Sidebar(p: Actions) {
   const matches = results?.term === term ? results.matches : null;
   const snippets = new Map(matches?.map((m) => [m.session.id, m.snippet]));
   const filtered = [
-    ...(matches ?? []).map((m) => m.session),
+    // The list's own copy is newer once a chat found here is changed.
+    ...(matches ?? []).map(
+      (m) => p.chats.find((c) => c.id === m.session.id) ?? m.session,
+    ),
     ...p.chats.filter(
       (c) => !snippets.has(c.id) && c.title.toLowerCase().includes(term),
     ),
@@ -542,7 +545,9 @@ function ChatMenu({
   useEffect(() => {
     ref.current?.showModal();
   }, []);
-  async function apply(action: "rename" | "pin" | "unread" | "archive" | "delete") {
+  async function apply(
+    action: "rename" | "pin" | "unread" | "archive" | "delete",
+  ) {
     if (saving || busy) return;
     save(true);
     try {
@@ -692,7 +697,9 @@ function ChatRow({
     <div className="chat-row">
       <button
         className={chat.unread ? "dchat unread" : "dchat"}
-        aria-label={chat.unread ? `${chat.title || "Untitled"}, unread` : undefined}
+        aria-label={
+          chat.unread ? `${chat.title || "Untitled"}, unread` : undefined
+        }
         aria-current={current}
         disabled={busy}
         aria-haspopup="dialog"

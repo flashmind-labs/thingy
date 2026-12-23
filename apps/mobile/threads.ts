@@ -137,7 +137,7 @@ function uploadsOf(attachments: Attachment[]) {
   };
 }
 
-export type Asset = { id: string; mime: string; name: string };
+export type Asset = { id: string; mime: string; name: string; size?: number };
 type Approval = Omit<
   import("../desktop/src/chat/approvals.ts").Asking,
   "query_id"
@@ -173,7 +173,7 @@ export type Question =
     };
 type ReplyUpdate =
   | Question
-  | { kind: "text" | "progress" | "started"; text: string }
+  | { kind: "text" | "progress" | "started" | "failed"; text: string }
   | {
       kind: "tool";
       text: { name: string; call_id: string; description: string };
@@ -211,6 +211,8 @@ export type Thread = Draft & {
   progress: string | null;
   runId: string | null;
   error: string;
+  /// Why the newest turn did not finish, when its run failed.
+  failure: string;
   question: Question | null;
   steps: Step[];
   calls: Calls;
@@ -247,6 +249,7 @@ function create(chat: Chat, draft: Draft): Thread {
     progress: null,
     runId: null,
     error: "",
+    failure: "",
     question: null,
     steps: [],
     calls: new Map(),
@@ -693,9 +696,11 @@ export function useThreads(
     t.messages = turns;
     t.progress = resume ? "Resuming…" : "Sending…";
     t.error = "";
+    t.failure = "";
     t.runId = resume;
     t.steps = [];
     let reply = "",
+      paused = false,
       active = true,
       finished = false,
       proceed = false;
@@ -775,11 +780,30 @@ export function useThreads(
             ...t.steps,
             { name, call_id, output: "", success: false, pending: true },
           ];
+          paused = true;
           drawReply();
           break;
         }
         case "step": {
           const step = u.text;
+          // A call from before a follow-up ends in the turn that started it.
+          const holds = (row: Message) =>
+            row[3].some((s) => s.pending && s.call_id === step.call_id);
+          if (turns.some(holds)) {
+            turns = turns.map((row): Message =>
+              holds(row)
+                ? [
+                    row[0],
+                    row[1],
+                    row[2],
+                    row[3].map((s) => (s.call_id === step.call_id ? step : s)),
+                  ]
+                : row,
+            );
+            t.messages = turns;
+            drawReply();
+            break;
+          }
           const started = t.steps.some((s) => s.call_id === step.call_id);
           t.steps = started
             ? t.steps.map((s) => (s.call_id === step.call_id ? step : s))
@@ -794,9 +818,15 @@ export function useThreads(
           t.sources.set(at, u.text);
           break;
         case "text":
+          // What it writes after a call is a paragraph of its own.
+          if (paused && reply) reply = reply.trimEnd() + "\n\n";
+          paused = false;
           reply += u.text;
           t.progress = "Replying…";
           drawReply();
+          break;
+        case "failed":
+          t.failure = u.text;
           break;
         case "approval":
           if (!completed.has(u.text.query_id)) t.question = u;
@@ -811,7 +841,7 @@ export function useThreads(
     try {
       const files = prompt?.files ?? [];
       const result = await invoke<
-        "completed" | "reconnected" | "waiting" | "cancelled"
+        "completed" | "reconnected" | "waiting" | "cancelled" | "failed"
       >("send", {
         id: chat.id,
         botId: chat.bot_id,
@@ -838,9 +868,9 @@ export function useThreads(
         t.progress = "Loading reply…";
         redraw();
         await reload(t);
-        // Stop can win before the server saves the prompt.
+        // Stop or a failure can win before the server saves the prompt.
         if (
-          result === "cancelled" &&
+          (result === "cancelled" || result === "failed") &&
           prompt &&
           !steered &&
           t.messages.length === before.length
@@ -848,7 +878,9 @@ export function useThreads(
           t.messages = [
             ...t.messages,
             [true, prompt.message, null, []],
-            [false, "_Stopped_", null, []],
+            ...(result === "cancelled"
+              ? [[false, "_Stopped_", null, []] satisfies Message]
+              : []),
           ];
         }
       } else {

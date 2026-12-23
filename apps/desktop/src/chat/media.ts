@@ -7,6 +7,8 @@ import { $, bar } from "../bar/core.ts";
 import { invoke } from "../ui/tauri.ts";
 import { pushLayer } from "../ui/escape.ts";
 
+export { fileKind, fileSize } from "./file-label.ts";
+
 // ---------- Files ----------
 
 /// A file Thingy sent in the chat (`SentFile`), or one a prompt carried that
@@ -39,18 +41,6 @@ export type PicFile = Omit<SentFile, "size"> & { size?: number };
 
 /// A picture the viewer shows.
 export type ViewerPic = ({ url: string; file?: undefined; saves?: boolean } | { file: PicFile; url?: undefined; saves?: undefined }) & { caption?: string; name?: string };
-
-/// The kind of a file, as its chip says it: PDF, or its extension.
-export function fileKind(f: { name: string; mime?: string }) {
-  if (f.mime === "application/pdf") return "PDF";
-  const dot = f.name.lastIndexOf(".");
-  return dot > 0 ? f.name.slice(dot + 1).toUpperCase() : "";
-}
-export function fileSize(n: number) {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
-}
 
 /// A `show_products` card (`ProductCard`), its fields checked by Rust.
 export interface ProductCard {

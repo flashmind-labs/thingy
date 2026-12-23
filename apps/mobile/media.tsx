@@ -1,4 +1,8 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { Download, ExternalLink, X } from "lucide-react";
+import { usePinchZoom } from "../desktop/src/chat/pinch-zoom.ts";
 import { invoke } from "@tauri-apps/api/core";
 import type { Attachment, Asset } from "./threads";
 
@@ -29,49 +33,77 @@ export async function attachments(input: File[], existing: Attachment[]) {
   return files;
 }
 
-export function Preview({ file }: { file: Asset }) {
-  const [data, show] = useState(""),
-    [error, fail] = useState("");
-  const image = /^image\/(png|jpeg|webp|gif)$/.test(file.mime);
-  const text =
-    file.mime.startsWith("text/") || file.mime === "application/json";
-  async function load() {
-    if (data) {
-      show("");
-      return;
-    }
-    try {
-      const raw = await invoke<string>("file_data", { id: file.id });
-      if (image) show("data:" + file.mime + ";base64," + raw);
-      else
-        show(
-          new TextDecoder().decode(
-            Uint8Array.from(atob(raw), (c) => c.charCodeAt(0)),
-          ),
-        );
-    } catch (e) {
-      fail(String(e));
-    }
+/// A sent picture has no name of its own; Downloads needs one with its type.
+function named(name: string, mime: string) {
+  if (name.includes(".")) return name;
+  return name + "." + mime.replace("image/", "").replace("jpeg", "jpg");
+}
+
+/// A picture over the whole app: two fingers zoom it, and Back, Close or a
+/// tap beside it leaves. `link` is its address on the web.
+export function PictureViewer({
+  src,
+  title,
+  link,
+  file = null,
+  close,
+}: {
+  src: string;
+  title: string;
+  link: string | null;
+  file?: Asset | null;
+  close: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const image = usePinchZoom();
+  const [note, setNote] = useState("");
+  function save(kept: Asset) {
+    const { id, name, mime } = kept;
+    invoke("save_file", { id, name: named(name, mime), mime }).then(
+      () => setNote("Saved to Downloads"),
+      (error) => setNote(String(error)),
+    );
   }
-  return (
-    <div>
-      {image || text ? (
-        <button className="dbtn" onClick={() => void load()}>
-          {data ? "Close" : "Preview"} {file.name}
+  useLayoutEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+  return createPortal(
+    <dialog
+      ref={dialog}
+      className="picture-viewer"
+      aria-label={title}
+      onClose={close}
+      // React passes a portal's taps on to the message around it.
+      onClick={(event) => event.stopPropagation()}
+    >
+      <header>
+        <b role="status">{note || title}</b>
+        {file && (
+          <button aria-label="Save picture" onClick={() => save(file)}>
+            <Download size={20} />
+          </button>
+        )}
+        {link && (
+          <button
+            aria-label="Open in browser"
+            onClick={() => void openUrl(link).catch(() => {})}
+          >
+            <ExternalLink size={20} />
+          </button>
+        )}
+        <button aria-label="Close" onClick={() => dialog.current?.close()}>
+          <X size={22} />
         </button>
-      ) : (
-        <small>
-          {file.name} · {file.mime}
-        </small>
-      )}
-      {data &&
-        (image ? (
-          <img className="preview" alt={file.name} src={data} />
-        ) : (
-          <pre>{data}</pre>
-        ))}
-      {error && <p role="alert">{error}</p>}
-    </div>
+      </header>
+      <div
+        onClick={(event) => {
+          if (event.target === event.currentTarget) dialog.current?.close();
+        }}
+      >
+        <img ref={image} src={src} alt={title} />
+      </div>
+    </dialog>,
+    document.body,
   );
 }
 

@@ -137,8 +137,12 @@ for (const browser of [chromium, webkit]) {
 
       const steps = page.locator(".phone-steps");
       await steps.getByText("Hotel check").waitFor();
-      // A few calls show as they are, with no line to open first.
-      assert.equal(await steps.locator(".dfold").count(), 0);
+      // However few, the calls fold under one line, as on the desktop.
+      const fold = steps.getByText(
+        "Ran 1 command (1 failed), made 1 web request, performed 1 other action",
+      );
+      await fold.waitFor();
+      assert.equal(await steps.getByText("green tea").count(), 0);
       if (process.env.SHOTS) {
         await page.locator("#pane-box[open]").waitFor({ state: "detached" });
         await page.waitForTimeout(500);
@@ -152,6 +156,7 @@ for (const browser of [chromium, webkit]) {
       assert.equal(await sources.locator("button").count(), 4);
       await sources.getByRole("button", { name: "Show 1 more" }).click();
       await sources.getByText("four.example").waitFor();
+      await fold.click();
       const search = steps.getByRole("button", { name: /Searched/ });
       assert.match(await search.innerText(), /green tea/);
       await steps.getByText("the folder").waitFor();
@@ -187,19 +192,14 @@ for (const browser of [chromium, webkit]) {
       await live.locator(".dok").waitFor();
       await page.evaluate(() => window.dispatchEvent(new Event("finish")));
       await page.locator(".work-status").waitFor({ state: "detached" });
-      await live.getByText("fetch emails").waitFor();
+      assert.equal(await live.getByText("fetch emails").count(), 0);
 
-      // Collapsed in the settings, they fold under one line.
-      await page.evaluate(() => localStorage.setItem("details", "simple"));
+      // Expanded in the settings, they show without a tap.
+      await page.evaluate(() => localStorage.setItem("details", "full"));
       await page.reload();
       await page.getByRole("button", { name: "Chats", exact: true }).click();
       await page.locator(".chat-row").getByText("Trip").click();
-      await steps
-        .getByText(
-          "Ran 1 command (1 failed), made 1 web request, performed 1 other action",
-        )
-        .waitFor();
-      assert.equal(await steps.getByText("green tea").count(), 0);
+      await steps.getByText("green tea").waitFor();
       assert.equal(
         await page.evaluate(
           () =>

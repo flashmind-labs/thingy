@@ -26,3 +26,19 @@ fn a_step_blanks_secrets_and_an_agents_result_stays_json() {
     assert_eq!(value["summary"], summary);
     assert!(!blanked.contains("abcdefghijklmnop"), "{blanked}");
 }
+
+#[test]
+fn a_sent_file_keeps_what_its_card_needs_and_no_more() {
+    let output = r#"{"action":"send_file","file":{"id":"f1","name":"Plans.zip","mime":"application/zip","size":2048},"caption":"","token":"abc"}"#;
+    let tool = shown(HistoryTool {
+        name: "send_file".into(),
+        call_id: "c".into(),
+        output: output.into(),
+        success: true,
+    });
+
+    let sent: serde_json::Value = serde_json::from_str(&tool.output).unwrap();
+    assert_eq!(sent["file"]["name"], "Plans.zip");
+    assert_eq!(sent["file"]["size"], 2048);
+    assert!(!tool.output.contains("token"));
+}

@@ -36,10 +36,18 @@ import { Drawer, Header, Sidebar, type Chat } from "./navigation";
 import { Settings, type Routine, type Model } from "./settings";
 import "./style.css";
 
-import { canEdit, stopped, useThreads, type Message } from "./threads";
+import {
+  canEdit,
+  stopped,
+  useThreads,
+  type Message,
+  type Source,
+} from "./threads";
 import { Decision } from "./decisions";
 import { Composer } from "./composer";
-import { Preview } from "./media";
+import { PictureViewer } from "./media";
+import { Assets, Replies, SentResults } from "./sent";
+import { dollars } from "./dollars";
 import { ProviderAccounts } from "../desktop/src/settings/provider-accounts.tsx";
 import type {
   ProviderAuthStatus,
@@ -58,7 +66,7 @@ import {
   releaseClick,
   unfollowEnd,
 } from "../desktop/src/ui/followend.ts";
-import { followsAfterScroll } from "../desktop/src/chat/logscroll.ts";
+import { atBottom, followsAfterScroll } from "../desktop/src/chat/logscroll.ts";
 
 const clock = new Intl.DateTimeFormat(undefined, {
   hour: "numeric",
@@ -118,27 +126,59 @@ function CopyAction({ kind }: { kind: "code" | "reply" }) {
 /// closes when another message takes its place in the chat.
 type Editing = { chat: string; index: number; text: string };
 
-/// A picture in a message; a tap opens it in the browser. One that is not
+/// A picture in a message; a tap opens it over the chat. One that is not
 /// served over HTTPS, or does not load, leaves its description.
 function Picture({ src, alt }: { src?: string | Blob; alt?: string }) {
   const [broken, setBroken] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
   if (typeof src !== "string" || !/^https:\/\//i.test(src) || broken === src)
     return <span>{alt}</span>;
   return (
-    <img
-      src={src}
-      alt={alt ?? ""}
-      onClick={(event) => {
-        if (!event.currentTarget.closest("a"))
-          void openUrl(src).catch(() => {});
-      }}
-      onError={() => setBroken(src)}
-    />
+    <>
+      <img
+        src={src}
+        alt={alt ?? ""}
+        onClick={(event) => {
+          if (!event.currentTarget.closest("a")) setOpen(true);
+        }}
+        onError={() => setBroken(src)}
+      />
+      {open && (
+        <PictureViewer
+          src={src}
+          title={alt || new URL(src).hostname}
+          link={src}
+          close={() => setOpen(false)}
+        />
+      )}
+    </>
   );
 }
 
+/// The sites a reply used, as chips.
+const SourceChips = memo(function SourceChips({
+  sources,
+  open,
+}: {
+  sources: Source[] | null;
+  open: (url: string) => void;
+}) {
+  const shown = (sources ?? [])
+    .filter((s) => /^https?:\/\//i.test(s.url))
+    .map((s) => ({ ...s, site: sourceSite(s.url) }))
+    .filter((s) => s.site);
+  if (!shown.length) return null;
+  return (
+    <div className="dsources" aria-label="Sources">
+      <Sources items={shown} open={open} />
+    </div>
+  );
+});
+
 const MessageBody = memo(function MessageBody({
-  message: [mine, text, at],
+  message: [mine, text, at, steps],
+  sources,
+  openSource,
   chat,
   index,
   editable,
@@ -148,6 +188,9 @@ const MessageBody = memo(function MessageBody({
   onError,
 }: {
   message: Message;
+  /// The pages the reply used; null leaves them out.
+  sources: Source[] | null;
+  openSource: (url: string) => void;
   chat: string;
   index: number;
   editable: boolean;
@@ -203,7 +246,7 @@ const MessageBody = memo(function MessageBody({
               ),
           }}
         >
-          {text}
+          {dollars(text)}
         </Markdown>
       </div>
       {mine ? (
@@ -220,10 +263,14 @@ const MessageBody = memo(function MessageBody({
           <ChatTime at={at} />
         </div>
       ) : (
-        <div className="dreplyacts">
-          <ChatTime at={at} />
-          <CopyAction kind="reply" />
-        </div>
+        <>
+          <SentResults steps={steps} />
+          <SourceChips sources={sources} open={openSource} />
+          <div className="dreplyacts">
+            <ChatTime at={at} />
+            <CopyAction kind="reply" />
+          </div>
+        </>
       )}
     </article>
   );
@@ -297,6 +344,8 @@ function App() {
   // Steps of the running reply that its message does not show yet.
   const drawn = new Set(messages.at(-1)?.[3].map((step) => step.call_id));
   const ownSteps = (thread?.steps ?? []).filter((s) => !drawn.has(s.call_id));
+  /// The prompt a failed turn answers.
+  const failed = messages.findLastIndex((m) => m[0]);
   const draft = thread?.draft ?? "";
   const sendCard = useCallback(
     (text: string) => {
@@ -799,11 +848,10 @@ function App() {
             onScroll={(event) => {
               const el: ChatBody = event.currentTarget;
               seen.current = { chat: chat.id, height: el.scrollHeight };
-              el.stuck = followsAfterScroll(
-                el.stuck !== false,
-                el.top ?? 0,
-                el,
-              );
+              // A finger is never exact: near the end is at the end.
+              el.stuck =
+                atBottom(el) ||
+                followsAfterScroll(el.stuck !== false, el.top ?? 0, el);
               el.top = el.scrollTop;
               setAway(!el.stuck);
               if (el.scrollTop < NEAR_TOP && !el.stuck)
@@ -850,12 +898,20 @@ function App() {
               const rest = open ? messages.slice(index) : [];
               const at = message[2] ?? 0;
               const assets = thread.assets.get(at) ?? [];
+              // A reply's sources are kept with its prompt.
               const sources = message[0]
-                ? []
-                : (thread.sources.get(messages[index - 1]?.[2] ?? at) ?? [])
-                    .filter((s) => /^https?:\/\//i.test(s.url))
-                    .map((s) => ({ ...s, site: sourceSite(s.url) }))
-                    .filter((s) => s.site);
+                ? null
+                : (thread.sources.get(messages[index - 1]?.[2] ?? at) ?? null);
+              const body =
+                !open &&
+                (message[0] || !!(stop ? stop.text : message[1].trim()));
+              // A routine's name heads its run; nobody said it.
+              if (!message[0] && message[2] && thread.scheduled.has(message[2]))
+                return (
+                  <div key={first + index} className="dsystem" role="separator">
+                    {message[1]}
+                  </div>
+                );
               return (
                 <Fragment key={first + index}>
                   {open && (
@@ -879,23 +935,24 @@ function App() {
                       running={!!progress && last}
                     />
                   )}
-                  {!open &&
-                    (message[0] || (stop ? stop.text : message[1].trim())) && (
-                      <MessageBody
-                        chat={chat.id}
-                        index={index}
-                        editable={canEdit(thread, index)}
-                        edit={setEditing}
-                        message={
-                          stop
-                            ? [false, stop.text, message[2], message[3]]
-                            : message
-                        }
-                        streaming={!!progress && last}
-                        action={sendCard}
-                        onError={setError}
-                      />
-                    )}
+                  {body && (
+                    <MessageBody
+                      sources={sources}
+                      openSource={openSource}
+                      chat={chat.id}
+                      index={index}
+                      editable={canEdit(thread, index)}
+                      edit={setEditing}
+                      message={
+                        stop
+                          ? [false, stop.text, message[2], message[3]]
+                          : message
+                      }
+                      streaming={!!progress && last}
+                      action={sendCard}
+                      onError={setError}
+                    />
+                  )}
                   {stop && (
                     <div className="actions stopped">
                       <small>{stop.reason}</small>
@@ -924,13 +981,15 @@ function App() {
                         ))}
                     </div>
                   )}
-                  {assets.map((file) => (
-                    <Preview key={file.id} file={file} />
-                  ))}
-                  {sources.length > 0 && (
-                    <div className="dsources" aria-label="Sources">
-                      <Sources items={sources} open={openSource} />
-                    </div>
+                  {!body && !message[0] && (
+                    <>
+                      <SentResults steps={message[3]} />
+                      <SourceChips sources={sources} open={openSource} />
+                    </>
+                  )}
+                  <Assets assets={assets} mine={message[0]} />
+                  {last && !progress && !message[0] && !thread.question && (
+                    <Replies steps={message[3]} send={sendCard} />
                   )}
                 </Fragment>
               );
@@ -1004,7 +1063,28 @@ function App() {
               />
             )}
             {progress && ownSteps.length > 0 && (
-              <Steps steps={ownSteps} calls={thread.calls} running />
+              <>
+                <Steps steps={ownSteps} calls={thread.calls} running />
+                <SentResults steps={ownSteps} />
+              </>
+            )}
+            {thread.failure && !progress && (
+              <div className="derrcard" role="alert">
+                <b>The turn did not finish</b>
+                <span>{thread.failure}</span>
+                {failed >= 0 && canEdit(thread, failed) && (
+                  <button
+                    className="dbtn"
+                    onClick={() =>
+                      void run(() =>
+                        threads.edit(thread, failed, messages[failed][1]),
+                      )
+                    }
+                  >
+                    Retry
+                  </button>
+                )}
+              </div>
             )}
             {progress && (
               <div role="status" className="work-status">
