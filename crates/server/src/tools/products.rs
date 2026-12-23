@@ -191,7 +191,9 @@ impl Tool for ShowProductsTool {
 
                 let search = search?;
                 let host = public_host(&card.url).unwrap_or_default();
-                search.find_image(&image_query(card), &host).await
+                search
+                    .find_image(&image_query(&card.store, &card.title), &host)
+                    .await
             }
         });
         let previews = futures::future::join_all(previews).await;
@@ -267,20 +269,19 @@ fn card(requested: Requested, dropped: &mut Vec<String>) -> Result<Card, String>
     })
 }
 
-/// Builds an image search query for a product whose page gave no preview photo.
-fn image_query(card: &Card) -> String {
-    let store = card.store.trim();
+/// Builds an image search query for a card whose page gave no preview photo.
+pub(super) fn image_query(site: &str, title: &str) -> String {
+    let site = site.trim();
 
-    if store.is_empty()
-        || card
-            .title
+    if site.is_empty()
+        || title
             .to_ascii_lowercase()
-            .contains(&store.to_ascii_lowercase())
+            .contains(&site.to_ascii_lowercase())
     {
-        return card.title.clone();
+        return title.to_owned();
     }
 
-    format!("{store} {}", card.title)
+    format!("{site} {title}")
 }
 
 /// The host of an http(s) page on a public domain name.

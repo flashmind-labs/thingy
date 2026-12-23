@@ -1,6 +1,7 @@
 use super::{
     image,
-    products::{clip, public_host},
+    products::{clip, image_query, public_host},
+    search::SearchTool,
 };
 use crate::{account::user::User, routines::places::Point};
 use async_trait::async_trait;
@@ -25,6 +26,7 @@ const FRESH_LOCATION_HOURS: i64 = 3;
 /// Shows recommendations as cards under the reply; links, images and times are checked here.
 pub(crate) struct ShowCardsTool {
     pub user: Arc<User>,
+    pub search: Option<Arc<SearchTool>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -285,6 +287,10 @@ impl Tool for ShowCardsTool {
             "additionalProperties": false
         })
     }
+    /// Checking images and reading pages for missing ones takes up to 30 s.
+    fn timeout_secs(&self) -> Option<u64> {
+        Some(60)
+    }
     fn humanize(&self, _args: &Value) -> String {
         "Showing cards…".into()
     }
@@ -349,6 +355,32 @@ impl Tool for ShowCardsTool {
             if let Some(reason) = failure {
                 dropped.push(format!("image of {}: {reason}", card.title));
                 card.image = None;
+            }
+        }
+        // As for product cards: the page's link preview image, else image
+        // search on the same site for a page that blocks direct fetches.
+        let previews = cards.iter().map(|card| {
+            let search = self.search.clone();
+            async move {
+                if card.image.is_some() {
+                    return None;
+                }
+
+                if let Some(found) = image::page_image(&card.url).await {
+                    return Some(found);
+                }
+
+                let host = public_host(&card.url)?;
+                search?
+                    .find_image(&image_query(&card.site, &card.title), &host)
+                    .await
+            }
+        });
+        let previews = futures::future::join_all(previews).await;
+
+        for (card, preview) in cards.iter_mut().zip(previews) {
+            if preview.is_some() {
+                card.image = preview;
             }
         }
 

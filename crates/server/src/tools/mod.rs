@@ -138,7 +138,10 @@ pub fn registry(
     }));
 
     if draws.cards {
-        registry.register(Arc::new(cards::ShowCardsTool { user: user.clone() }));
+        registry.register(Arc::new(cards::ShowCardsTool {
+            user: user.clone(),
+            search: app.search(),
+        }));
     }
 
     registry.register(Arc::new(habits::HabitTool { user: user.clone() }));
