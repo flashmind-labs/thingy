@@ -183,3 +183,25 @@
   --pink: #ff90e8; --yellow: #ffc900; --mint: #c7f9c6; --sky: #bfe0ff; --on-pastel: #161513;
   --radius: 16px; --label-case: uppercase; --label-track: .09em; --label-size: 11px;
 }
+
+/* Classic on the desktop. The phone app shares the skins above and keeps its own values, so
+   these need the `data-app` its pages do not have. Three planes, darkest first: the frame and
+   sidebar (--deep), the page (--ink), and what lies on it (--surface, --elev). */
+:root[data-app="desktop"] { --selected: color-mix(in srgb, var(--fg) 9%, transparent); --hairline: color-mix(in srgb, var(--fg) 9%, transparent);
+  /* One lift for menus, the palette and popovers. */
+  --shadow-float: 0 0 0 1px var(--hairline), 0 2px 6px color-mix(in srgb, var(--shade) 14%, transparent), 0 12px 24px -6px color-mix(in srgb, var(--shade) 22%, transparent), 0 32px 64px -16px color-mix(in srgb, var(--shade) 34%, transparent);
+}
+:root[data-app="desktop"][data-skin|="classic"] {
+  --ink: #171717; --surface: #1f1f1f; --elev: #292929; --border: #2d2d2d; --border-hi: #444; --hover: #ffffff0d;
+  --fg: #ededed; --muted: #a3a3a3; --dim: #858585; --deep: #0e0e0e;
+  --accent: #45b08c; --on-accent: #04140e;
+  --body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", "Segoe UI", "Helvetica Neue", sans-serif;
+  --radius: 12px; --radius-sm: 8px; --radius-lg: 20px; --label-case: none; --label-track: 0;
+  --shadow-card: 0 1px 2px #0000003d, 0 6px 16px -4px #0000003d;
+}
+:root[data-app="desktop"][data-skin="classic-light"] {
+  --ink: #fff; --surface: #fff; --elev: #f1f3f2; --border: #e5e8e6; --border-hi: #c4cbc8; --hover: #17241f0d;
+  --fg: #171b19; --muted: #5f6965; --dim: #67726d; --deep: #f3f5f4;
+  --accent: #167556; --on-accent: #fff; --selected: #17241f12;
+  --shadow-card: 0 1px 2px #17241f0f, 0 6px 16px -4px #17241f14;
+}

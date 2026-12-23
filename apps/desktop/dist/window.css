@@ -1,0 +1,165 @@
+/* The look of the main window, over the shared parts in style.css and center.css. Only
+   center.html loads it: the phone app builds on those two files, and the quick bar on style.css.
+   The page is a rounded sheet on a darker frame that the sidebar is part of. Color marks what
+   acts or is new; what is selected is a neutral tint. Spacing sits on a 4px grid, type is 12, 13
+   and 15 with 20 for a page's title. Movement is transform and opacity only, and never ambient. */
+
+/* ---------- Frame ---------- */
+html, body.cbody { background: var(--deep) }
+.cwin { --side-w: 240px; --glide: cubic-bezier(.22, 1, .36, 1); background: var(--deep) }
+.cwin > .cc-main { margin: 8px 8px 8px 0; border-radius: 14px; background: var(--ink); box-shadow: 0 0 0 1px var(--hairline), var(--shadow-card); overflow: clip }
+.cwin.side-collapsed > .cc-main { margin-left: 0 }
+.cc-main > .cc-top { min-height: 48px; padding: 8px 12px 8px 24px; border-bottom: 0 }
+.cwin.side-collapsed > .cc-main > .cc-top { padding-left: 24px }
+.cc-main > .cc-top h2 { font-family: var(--body); font-size: 13px; font-weight: 600; letter-spacing: -.005em; line-height: 20px; color: var(--fg) }
+.cc-main > .cc-top .chat-title { line-height: 20px }
+/* A list page has its title in its own heading and a new chat its greeting, so the bar above stays empty. */
+.cc-main:has(:is(.dhead > .tt > b, .dwelcome)) > .cc-top > h2 { visibility: hidden }
+.cwin .nt-bell { width: 32px; height: 32px; border: 0; border-radius: var(--radius-sm) }
+.cwin .nt-bell:is(:hover, [aria-expanded="true"]) { background: var(--hover) }
+:root[data-detail="simple"] :is(.cc-side .cc-si kbd, .cc-main > .cc-top small) { display: none }
+
+/* ---------- Sidebar ---------- */
+.cwin > .cc-side { padding: 8px 12px 0; border-right: 0; background: transparent }
+.cwin > .cc-side > .cc-brand { margin-bottom: 0; padding: 4px 4px 12px 8px }
+.cc-side .cc-brand b { font-family: var(--body); font-size: 15px; font-weight: 650; letter-spacing: -.02em; line-height: 20px }
+.cc-side .cc-mark { gap: 8px }
+.cc-side .cc-mark .davatar { width: 24px; height: 24px }
+.cc-side .cc-side-toggle { border-radius: var(--radius-sm); color: var(--dim) }
+.cc-side .cc-side-toggle:hover { background: var(--hover); color: var(--fg) }
+.cc-side .cc-side-list { gap: 20px }
+.cc-side .cc-grp { gap: 1px }
+.cc-side .cc-si { gap: 10px; min-height: 30px; padding: 5px 8px; border-radius: var(--radius-sm); font-size: 13px; line-height: 20px; color: color-mix(in srgb, var(--fg) 74%, var(--deep)); cursor: pointer }
+.cc-side .cc-si svg { width: 16px; height: 16px; color: var(--dim) }
+.cc-side .cc-si:hover { background: var(--hover); color: var(--fg) }
+.cc-side .cc-si.none:hover { background: transparent; color: var(--dim) }
+.cc-side .cc-si:focus-visible, .cc-side .cc-si .open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.cc-side .cc-si:is([aria-current="true"], :has(> .open[aria-current="true"])) { background: var(--selected); color: var(--fg); font-weight: 500 }
+.cc-side .cc-si:is([aria-current="true"], :hover) svg { color: var(--fg) }
+.cc-side .cc-si.cc-chat { padding: 0 }
+.cc-side .cc-si.cc-chat .open { gap: 8px; padding: 5px 8px; border-radius: inherit; cursor: pointer }
+.cc-side .cc-si.cc-chat:is(:hover, :focus-within) .open { padding-right: 54px }
+.cc-side .cc-chat :is(.pa, .arc) svg { width: 14px; height: 14px; color: inherit }
+.cc-side .cc-grp h3 { min-height: 20px; margin-bottom: 4px; padding: 0 8px; font-size: 12px; font-weight: 500; line-height: 20px; letter-spacing: 0; text-transform: none; color: var(--dim) }
+.cc-side .cc-foot { padding: 8px 8px 12px; font-size: 12px; color: var(--dim) }
+/* A new chat is the one raised button; the links under it are plain rows. */
+.cwin:not(.side-collapsed) > .cc-side .cc-nav:not(.views) .cc-si:first-child { min-height: 36px; margin-bottom: 6px; padding: 8px 10px; background: var(--surface); box-shadow: 0 0 0 1px var(--hairline), 0 1px 2px color-mix(in srgb, var(--shade) 16%, transparent); color: var(--fg); font-weight: 500 }
+.cwin:not(.side-collapsed) > .cc-side .cc-nav:not(.views) .cc-si:first-child:hover { background: var(--elev) }
+.cwin:not(.side-collapsed) > .cc-side .cc-nav:not(.views) .cc-si:first-child svg { color: var(--accent) }
+/* A reply not read yet: a dot, and its title in full strength. */
+.cc-side .cc-chat.unread { color: var(--fg) }
+.cc-side .cc-chat.unread .tt { font-weight: 600 }
+.cc-side .cc-chat.unread .open::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent) }
+.cc-side .cc-chat.unread .open .cc-age { color: var(--accent) }
+
+/* ---------- New chat: the greeting, the prompt and the starters as one centred group ---------- */
+#pane-box > .dbar[data-view="chat"]:has(.dwelcome) { --col-l: max(24px, calc((100% - 680px) / 2)); --col-r: var(--col-l) }
+/* The greeting takes no box, so its parts and the prompt share one column: the starters go under the
+   prompt. The auto margins centre the group, a little above the middle. */
+#pane-box .dwelcome { display: contents }
+#pane-box .dwelcome > .davatar { align-self: center; flex: none; width: 56px; height: 56px; margin: auto 0 16px }
+#pane-box .dwelcome > :is(h1, p) { flex: none; padding: 0 24px; text-align: center }
+#pane-box .dwelcome > h1 { margin: 0 0 4px; font: 600 28px/36px var(--display); letter-spacing: -.03em }
+#pane-box .dwelcome > p { margin: 0 0 28px; font-size: 15px; line-height: 24px }
+#pane-box > .dbar[data-view="chat"]:has(.dwelcome) .dinput.dgrow { margin-bottom: 0 }
+#pane-box .dwelcome > .dstarters { order: 3; flex: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; align-self: center; width: auto; max-width: min(520px, calc(100% - 48px)); margin: 16px 0 auto; padding-bottom: 72px }
+#pane-box .dstarters .dbtn { min-height: 34px; padding: 6px 14px; border: 0; border-radius: 999px; background: transparent; box-shadow: inset 0 0 0 1px var(--border); color: var(--muted); font-size: 13px }
+#pane-box .dstarters .dbtn:hover { background: var(--hover); color: var(--fg) }
+
+/* ---------- The prompt: the words on their own line, the controls under them ---------- */
+#pane-box > .dbar:is([data-view="chat"], [data-view="dashboard"]) .dinput.dgrow { flex-wrap: wrap; row-gap: 8px; padding: 14px 10px 10px 14px; border-radius: var(--radius-lg); font-size: 15px; line-height: 24px }
+#pane-box > .dbar:is([data-view="chat"], [data-view="dashboard"]) .dinput.dgrow:focus-within { border-color: var(--border-hi); box-shadow: var(--shadow-card) }
+#pane-box > .dbar:is([data-view="chat"], [data-view="dashboard"]) .dinput.dgrow textarea { flex: 1 1 calc(100% - 48px); min-height: 24px; padding: 0 2px }
+#pane-box > .dbar:is([data-view="chat"], [data-view="dashboard"]) .dinput .davatar { align-self: flex-start; width: 24px; height: 24px; margin: 0 }
+#pane-box .dinput .dmodel { align-self: center; margin: 0 auto 0 -6px }
+#pane-box .dsend, #pane-box .dmic, #pane-box .dmic::after { border-radius: 50% }
+#pane-box .dmic:hover { background: var(--hover) }
+/* Nothing typed: the button waits, without its color. */
+#pane-box .dinput textarea:placeholder-shown ~ .dsend { opacity: 1; background: var(--elev); color: var(--dim) }
+
+/* ---------- Chat ---------- */
+#pane-box .dcoderen.agent.md :is(h1, h2) { margin: 24px 0 8px; font-size: 19px; line-height: 28px; font-weight: 600; letter-spacing: -.02em }
+#pane-box .dcoderen.agent.md :is(h3, h4, h5, h6) { margin: 20px 0 6px; font-size: 16px; line-height: 24px; font-weight: 600; letter-spacing: -.01em }
+#pane-box .dcoderen.agent.md .dreplytext > :first-child { margin-top: 0 }
+#pane-box .dcoderen.agent.md .dreplytext > :is(p, ul, ol) { margin-bottom: 12px }
+#pane-box .dcoderen.agent.md .dreplytext > :last-child { margin-bottom: 0 }
+#pane-box .dcoderen.agent.md li + li { margin-top: 4px }
+#pane-box .dcoderen.agent.md li::marker { color: var(--dim) }
+#pane-box .dcoderen.agent.md .dreplytext > table { width: fit-content; margin: 16px 0; border: 1px solid var(--border); border-radius: var(--radius); font-size: 13.5px; line-height: 20px }
+#pane-box .dcoderen.agent.md .dreplytext > table :is(th, td) { padding: 9px 16px; border: 0; border-top: 1px solid var(--border) }
+#pane-box .dcoderen.agent.md .dreplytext > table thead th { border-top: 0; background: transparent; font-size: 12px }
+#pane-box .dcoderen.agent.md .dreplytext > pre { margin: 12px 0 16px; padding: 12px 14px; border-radius: var(--radius); font-size: 12.5px; line-height: 20px }
+#pane-box .dcoderen.agent.md .dreplytext > blockquote { margin: 12px 0; padding-left: 14px }
+#pane-box .dreplies { gap: 8px }
+#pane-box .dreplies .dbtn { min-height: 32px; padding: 0 14px; border-radius: 999px; background: transparent; font-size: 13px; color: var(--muted) }
+#pane-box .dreplies .dbtn:hover { background: var(--hover); color: var(--fg) }
+/* What waits for an answer is a raised sheet. */
+#pane-box .dcard { border-radius: 16px; box-shadow: var(--shadow-card) }
+#pane-box .dcard .head { padding: 16px 16px 0 }
+#pane-box .dcard .kv { padding: 14px 16px 0; gap: 6px 16px }
+#pane-box .dcard .acts { padding: 16px }
+
+/* ---------- Buttons and switches ---------- */
+.cwin :is(.dbtn, .cc-si, .dmic, .dsend, .cc-side-toggle, .nt-bell, .dchat, .drt, .dmem) { transition: background-color .12s, color .12s, border-color .12s, transform .12s }
+#pane-box .dbtn:not(.pri, .quiet):hover, .cc-set .dbtn:not(.pri, .quiet):hover { background: color-mix(in srgb, var(--fg) 6%, var(--elev)) }
+:is(#pane-box, .cc-set) .dswitch { width: 34px; height: 20px; border-radius: 999px; background: color-mix(in srgb, var(--fg) 20%, transparent); transition: background-color .2s }
+:is(#pane-box, .cc-set) .dswitch::after { width: 16px; height: 16px; background: #fff; box-shadow: 0 1px 2px #0004 }
+:is(#pane-box, .cc-set) .dswitch[aria-checked="true"] { background: var(--accent) }
+:is(#pane-box, .cc-set) .dswitch[aria-checked="true"]::after { transform: translateX(14px); background: #fff }
+
+/* ---------- List pages ---------- */
+#pane-box .dhead { padding: 0 16px 20px; border-bottom: 0 }
+#pane-box .dhead > .tt { line-height: 20px; gap: 2px }
+#pane-box .dhead > .tt > b { font-size: 20px; line-height: 28px; letter-spacing: -.025em }
+#pane-box .dhead > .tt > small { font-size: 13px }
+#pane-box .dhead .dbtn { min-height: 32px; font-size: 13px }
+#pane-box .drt { gap: 14px; padding: 12px; border-radius: var(--radius) }
+#pane-box .drt .ic { width: 36px; height: 36px; border-radius: 10px }
+#pane-box .drt .tt { line-height: 20px }
+#pane-box .drt .tt b { font-weight: 550 }
+#pane-box .dmem { padding: 10px 12px; border-radius: var(--radius) }
+#pane-box .dchat { border-radius: var(--radius) }
+#pane-box .dlist .dsec { padding: 20px 12px 4px; border-top: 0 }
+/* Group labels are quiet words, not capitals; some come from the server in lower case. */
+#pane-box :is(.dlist .dsec, .dsec-title, .pf-sec-head h3, .pf-list-sep, .pf-detail-sec h4), .dmodel-pick :is(.dmodel-group, h5), .cc-set :is(.dsec-title, .dcombo-group, .dhosts-sec th) {
+  font-family: var(--body); font-size: 12px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--dim) }
+#pane-box .dlist .dsec::first-letter { text-transform: uppercase }
+#pane-box :is(.dchat, .dmem, .drt)[aria-selected="true"] { background: var(--selected) }
+#pane-box :is(.dchat, .dmem, .drt):not([aria-selected="true"]):hover { background: var(--hover) }
+#pane-box > .dbar:not([data-view="chat"]) .dhints { border-top: 0; background: transparent; color: var(--dim) }
+/* The simple look leaves shortcuts out of every page, not only the chat. */
+:root[data-detail="simple"] #pane-box :is(.dhead, .dlist, .dinput:not(.dgrow)) kbd,
+:root[data-detail="simple"] #pane-box .dhints:not(:has(.win, .st)) { display: none }
+
+/* ---------- Floating: the palette, menus, notices and Settings share one lift ---------- */
+.cwin > .cc-scrim { background: color-mix(in srgb, var(--shade) 40%, transparent); padding-top: 14vh }
+:root[data-skin="classic-light"] :is(.cwin > .cc-scrim, .cc-set-scrim, .am-scrim) { background: #17241f33 }
+.cwin .cc-pal { width: 620px; border: 0; border-radius: 16px; background: color-mix(in srgb, var(--surface) 88%, transparent); -webkit-backdrop-filter: blur(28px) saturate(1.5); backdrop-filter: blur(28px) saturate(1.5); box-shadow: var(--shadow-float) }
+.cwin .cc-pal .q { gap: 12px; padding: 16px 18px; border-bottom-color: var(--hairline) }
+.cwin .cc-pal .q input { font-size: 17px; letter-spacing: -.01em }
+.cwin .cc-pal .res { max-height: 380px; padding: 8px }
+.cwin .cc-pal h5 { margin: 10px 10px 4px; font-weight: 500; letter-spacing: 0; text-transform: none; font-size: 12px }
+.cwin .cc-pal .it { gap: 12px; min-height: 36px; padding: 7px 10px; border-radius: 10px }
+.cwin .cc-pal .it[aria-selected="true"] { background: var(--selected) }
+.cwin .cc-pal .it[aria-selected="true"] svg { color: var(--fg) }
+.cwin .cc-pal .foot { padding: 10px 18px; border-top-color: var(--hairline) }
+.cbody > .cc-menu { min-width: 180px; padding: 6px; border: 0; border-radius: 12px; background: color-mix(in srgb, var(--surface) 90%, transparent); -webkit-backdrop-filter: blur(24px) saturate(1.5); backdrop-filter: blur(24px) saturate(1.5); box-shadow: var(--shadow-float) }
+.cbody > .cc-menu :is(button, [role="menuitem"], [role="menuitemcheckbox"]) { padding: 6px 10px; border-radius: 7px; font-size: 13px; line-height: 18px }
+.cbody > .cc-menu :is(button, [role="menuitem"], [role="menuitemcheckbox"]):is(:hover, :focus-visible) { background: var(--selected) }
+.cbody .dmodel-pick { transform-origin: bottom left; border: 0; border-radius: 16px; background: color-mix(in srgb, var(--surface) 92%, transparent); box-shadow: var(--shadow-float) }
+.cbody .dmodel-pick :is(.dmodel-rail button[aria-pressed="true"], .dmodel-row.hi, .dmodel-row.on, .dmodel-think button.hi, .dmodel-think button.on) { background: var(--selected); box-shadow: none }
+.am-scrim > .am-sheet { padding: 20px 22px; border: 0; border-radius: 16px; box-shadow: var(--shadow-float) }
+.cwin .nt-pop { border: 0; border-radius: 16px; background: var(--surface); box-shadow: var(--shadow-float) }
+.cc-set-scrim > .cc-set { border: 0; border-radius: 20px; font-family: var(--body); background: var(--ink); box-shadow: var(--shadow-float) }
+.cc-set-scrim > .cc-set .dset-nav { border-right: 0; background: var(--deep) }
+.cc-set .dset-pages button { min-height: 34px; gap: 10px; border-radius: var(--radius-sm); font-size: 13px }
+.cc-set .dset-pages button[aria-current="true"] { background: var(--selected); font-weight: 500 }
+.cc-set .dset-pages button[aria-current="true"] svg { color: var(--fg) }
+.cc-set .dset-top b { font-size: 22px; letter-spacing: -.03em }
+.cc-set .dset-close { border: 0; border-radius: var(--radius-sm) }
+
+@media (prefers-reduced-motion: no-preference) {
+  .cwin .cc-pal { animation: float-in .18s var(--ease-out) }
+  .cc-set-scrim > .cc-set { animation: float-in .22s var(--ease-out) }
+  @keyframes float-in { from { opacity: 0; transform: translateY(6px) scale(.985) } }
+}

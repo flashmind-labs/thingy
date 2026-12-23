@@ -436,8 +436,8 @@ export interface PickerPlacement {
   readonly maxHeight: number | null;
 }
 
-/// Places the popover above `anchor` with right edges aligned when it fits there,
-/// else below, else on the roomier side cut to fit, matching Beep's `placePopover`.
+/// Places the popover above `anchor` with left edges aligned, moved left as far as the view
+/// needs, when it fits there; else below, else on the roomier side cut to fit.
 export function placeModelPicker(
   anchor: PickerRect,
   size: { readonly width: number; readonly height: number },
@@ -446,7 +446,7 @@ export function placeModelPicker(
   gap = 6,
 ): PickerPlacement {
   const width = Math.min(size.width, Math.max(0, view.width - 2 * margin));
-  const left = Math.max(margin, Math.min(anchor.left + anchor.width - width, view.width - margin - width));
+  const left = Math.max(margin, Math.min(anchor.left, view.width - margin - width));
   const above = anchor.top - gap - margin;
   const below = view.height - (anchor.top + anchor.height) - gap - margin;
   const under = Math.min(view.height - margin, anchor.top + anchor.height + gap);

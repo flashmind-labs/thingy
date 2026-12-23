@@ -1264,40 +1264,6 @@ html[data-move=next]::view-transition-new(page) { animation: .2s cubic-bezier(.2
 @keyframes move-in-up { from { transform: translateY(40px); opacity: 0 } }
 @keyframes move-out-up { to { transform: translateY(-40px); opacity: 0 } }
 
-/* Simple, the way the app starts (dist/style.css): a calm frame around the chat. No shortcut
-   keys or dates, compact rows, one plain button for a new chat. Spacing comes from 2, 4, 8, 12,
-   16, 24, 32 and 48, type from 12 and 14; movement is transform and opacity only. */
-:root[data-detail="simple"] { --glide: cubic-bezier(.22, 1, .36, 1) }
-:root[data-detail="simple"] :is(.cc-si kbd, .cc-top small) { display: none }
-:root[data-detail="simple"] .cc-side { padding: 16px 12px 0; border-right: 0; background: var(--deep); box-shadow: inset -1px 0 0 var(--surface) }
-:root[data-detail="simple"] .cc-side > .cc-brand { margin-bottom: 0; padding: 4px 8px 12px }
-:root[data-detail="simple"] .cc-brand b { font-family: var(--body); font-size: 14px; font-weight: 600; letter-spacing: 0; line-height: 20px }
-:root[data-detail="simple"] .cc-mark { gap: 8px }
-:root[data-detail="simple"] .cc-mark .davatar { width: 24px; height: 24px }
-:root[data-detail="simple"] .cc-side-list { gap: 16px }
-:root[data-detail="simple"] .cc-grp { gap: 2px }
-:root[data-detail="simple"] .cc-grp.cc-nav:not(.views) { display: grid; gap: 8px }
-:root[data-detail="simple"] .cc-si { gap: 8px; min-height: 28px; padding: 4px 8px; border-radius: var(--radius-sm); font-size: 14px; line-height: 20px; color: var(--muted); cursor: pointer }
-:root[data-detail="simple"] .cc-si svg { width: 16px; height: 16px }
-:root[data-detail="simple"] .cc-si:hover { color: var(--fg) }
-:root[data-detail="simple"] .cc-si:focus-visible, :root[data-detail="simple"] .cc-si .open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
-:root[data-detail="simple"] .cc-si[aria-current="true"], :root[data-detail="simple"] .cc-si:has(> .open[aria-current="true"]) { background: var(--elev); color: var(--fg) }
-:root[data-detail="simple"] .cc-si.cc-chat { padding: 0 }
-:root[data-detail="simple"] .cc-si.cc-chat .open { gap: 8px; padding: 4px 8px; cursor: pointer }
-/* Room for the pin, 16px wide with 8px either side, so the title ends before it. */
-:root[data-detail="simple"] .cc-si.cc-chat:is(:hover, :focus-within) .open { padding-right: 32px }
-:root[data-detail="simple"] .cc-si.cc-chat .sidebar-icon { display: none }
-/* Search reads as a field, and a new chat is a plain chip at the top. */
-:root[data-detail="simple"] .cwin:not(.side-collapsed) .cc-si.cc-search { min-height: 32px; padding: 4px 12px; border: 1px solid var(--elev) }
-:root[data-detail="simple"] .cwin:not(.side-collapsed) .cc-nav:not(.views) .cc-si:not(.cc-search) { min-height: 36px; padding: 8px 12px; background: var(--elev); color: var(--fg); font-weight: 500 }
-:root[data-detail="simple"] .cwin:not(.side-collapsed) .cc-nav:not(.views) .cc-si:not(.cc-search) svg { color: inherit }
-:root[data-detail="simple"] .cwin:not(.side-collapsed) .cc-nav:not(.views) .cc-si:not(.cc-search):hover { background: var(--hover) }
-:root[data-detail="simple"] .cc-grp h3 { margin-bottom: 4px; padding: 0 8px; font-weight: 500; line-height: 16px }
-:root[data-detail="simple"] .cc-foot { padding: 8px; font-size: 12px }
-:root[data-detail="simple"] .cc-top { min-height: 40px; padding: 8px 24px; border-bottom: 0 }
-:root[data-detail="simple"] .cc-top h2 { font-family: var(--body); font-size: 14px; font-weight: 600; letter-spacing: 0; line-height: 20px; color: var(--fg) }
-:root[data-detail="simple"] .nt-bell { width: 28px; height: 28px; border: 0; border-radius: var(--radius-sm) }
-
 /* Motion */
 :root[data-skin|="motion"] .cwin {
   background: radial-gradient(ellipse at top right, var(--glow-pink), transparent 55%),
@@ -1331,7 +1297,3 @@ html[data-move=next]::view-transition-new(page) { animation: .2s cubic-bezier(.2
 
 /* The section already says what a row is; its icon shows on the collapsed rail only. */
 .cwin:not(.side-collapsed) :is(.cc-chat, .cc-dash) .sidebar-icon { display: none !important }
-
-/* A reply not read yet. */
-.cc-chat.unread { background: color-mix(in srgb, var(--accent) 12%, transparent); }
-.cc-chat.unread .tt { font-weight: 600; color: var(--fg); }
