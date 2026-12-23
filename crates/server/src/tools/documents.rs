@@ -7,7 +7,8 @@ use super::{
     files::{MAX_FILE, clean_name},
     read_file::shown_text,
 };
-use crate::{account::user::User, agent::images::Describer, documents::pdf_part};
+use crate::{account::user::User, agent::images::Describer, documents::pdf_part, protocol::Upload};
+use anyhow::Context;
 use async_trait::async_trait;
 use flashmind::types::{
     ToolRegistry,
@@ -31,6 +32,9 @@ const SNIPPET: usize = 600;
 /// What the tools share.
 struct Library {
     user: Arc<User>,
+    chat: Uuid,
+    /// The files of the turn's message, which the chat keeps only after it.
+    attached: Vec<Upload>,
     /// Gets a file from wherever `index_document` points.
     files: SendFileTool,
     /// Reads scanned pages for an embedding model that takes text only.
@@ -57,9 +61,12 @@ pub(crate) fn register(
     chat: Uuid,
     devices: Arc<Devices>,
     reader: Option<Describer>,
+    attached: Vec<Upload>,
 ) {
     let library = Arc::new(Library {
         user: user.clone(),
+        chat,
+        attached,
         files: SendFileTool::new(user.clone(), chat, devices, None, false),
         reader,
     });
@@ -104,9 +111,10 @@ impl Tool for DocumentTool {
                 json!({
                     "source": {
                         "type": "object",
-                        "description": "The file: exactly one of file_id, path, url, or email_id with blob_id.",
+                        "description": "The file: exactly one of attached, file_id, path, url, or email_id with blob_id.",
                         "properties": {
-                            "file_id": { "type": "string", "description": "Id of a file kept in this chat" },
+                            "attached": { "type": "string", "description": "Name of a file the user sent with a message in this chat" },
+                            "file_id": { "type": "string", "description": "Id of a file a tool result kept in this chat" },
                             "path": { "type": "string", "description": "Path of a file on a device" },
                             "device": { "type": "string", "description": "The device path is on. Default the server" },
                             "url": { "type": "string", "description": "http or https URL" },
@@ -197,6 +205,11 @@ impl Library {
                 };
                 (name.to_owned(), notes.as_bytes().to_vec())
             }
+            (None, Some(source)) if text(source, "attached").is_some() => {
+                let attached = text(source, "attached").unwrap_or_default();
+                let data = self.attached(attached).await?;
+                (given_name.unwrap_or(attached).to_owned(), data)
+            }
             (None, Some(_)) => {
                 let source: Source<'_> = source(&ctx.args).map_err(anyhow::Error::msg)?;
                 let loaded = self
@@ -221,12 +234,25 @@ impl Library {
 
         if indexed.unread > 0 {
             output.push_str(&format!(
-                " {} scanned pages could not be read, so searches will not find them.",
+                " {} pages could not be embedded yet, so this search may miss them; \
+                 searching tries them again.",
                 indexed.unread
             ));
         }
 
         Ok(ToolResult::success(id, output))
+    }
+
+    /// The bytes of the file `name` the user sent, with this message or an earlier one.
+    async fn attached(&self, name: &str) -> anyhow::Result<Vec<u8>> {
+        if let Some(file) = self.attached.iter().find(|file| file.name == name) {
+            return Ok(file.data.clone());
+        }
+
+        self.user
+            .attached_data(self.chat, name)
+            .await?
+            .with_context(|| format!("The user sent no file named {name} in this chat."))
     }
 
     async fn search(&self, ctx: &ToolContext<'_>) -> anyhow::Result<ToolResult> {

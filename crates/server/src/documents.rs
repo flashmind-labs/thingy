@@ -4,6 +4,7 @@
 use anyhow::{Context, Result, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flashmind::types::ContentPart;
+use std::panic::catch_unwind;
 use text_splitter::TextSplitter;
 
 /// The most characters in a piece of a text, about a printed page and well
@@ -38,8 +39,11 @@ impl Kind {
             Self::Pdf => {
                 let count = load(data)?.get_pages().len();
                 // A PDF whose text cannot be read still has its pages.
-                let mut texts =
-                    pdf_extract::extract_text_from_mem_by_pages(data).unwrap_or_default();
+                // The extractor panics on some files it cannot parse.
+                let mut texts = catch_unwind(|| pdf_extract::extract_text_from_mem_by_pages(data))
+                    .ok()
+                    .and_then(Result::ok)
+                    .unwrap_or_default();
                 texts.resize(count, String::new());
                 texts.iter().map(|text| text.trim().to_owned()).collect()
             }

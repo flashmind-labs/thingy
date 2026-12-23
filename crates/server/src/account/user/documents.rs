@@ -11,8 +11,9 @@ use crate::{
     store::{DocumentRow, FoundPage, NewDocument},
 };
 use anyhow::{Context, Result, anyhow};
-use futures::{StreamExt, TryStreamExt, stream};
+use futures::{StreamExt, stream};
 use std::sync::Arc;
+use uuid::Uuid;
 
 /// Pages embedded at once, so a long document does not flood the provider.
 const AT_ONCE: usize = 4;
@@ -21,7 +22,8 @@ const AT_ONCE: usize = 4;
 pub(crate) struct Indexed {
     pub(crate) id: String,
     pub(crate) pages: usize,
-    /// Scanned pages no search can find, having neither text nor a model that reads them.
+    /// Pages not embedded: a scan nothing could read, or a call that failed.
+    /// Searches try them again.
     pub(crate) unread: usize,
 }
 
@@ -85,6 +87,15 @@ impl User {
             .await
     }
 
+    /// The bytes of the file `name` the user attached to an earlier message of `chat`.
+    pub(crate) async fn attached_data(&self, chat: Uuid, name: &str) -> Result<Option<Vec<u8>>> {
+        let Some((id, size)) = self.store.attached_file(&self.key, chat, name).await? else {
+            return Ok(None);
+        };
+        let part = self.file_part(&id, 0, u64::try_from(size)?).await?;
+        Ok(part.map(|part| part.data))
+    }
+
     pub(crate) async fn documents(&self) -> Result<Vec<DocumentRow>> {
         self.store.documents(&self.key).await
     }
@@ -139,11 +150,20 @@ impl User {
                 .iter()
                 .map(|page| self.embed_page(embedder, reader, data.clone(), page))
                 .collect();
-            let done: Vec<bool> = stream::iter(jobs)
-                .buffer_unordered(AT_ONCE)
-                .try_collect()
-                .await?;
-            unread += done.iter().filter(|&&done| !done).count();
+            let done: Vec<Result<bool>> =
+                stream::iter(jobs).buffer_unordered(AT_ONCE).collect().await;
+
+            // One bad page must not keep the rest, or a search, from working.
+            for done in done {
+                match done {
+                    Ok(true) => {}
+                    Ok(false) => unread += 1,
+                    Err(error) => {
+                        log::warn!("unable to embed a document page: {error:#}");
+                        unread += 1;
+                    }
+                }
+            }
         }
 
         Ok(unread)

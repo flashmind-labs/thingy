@@ -77,6 +77,25 @@ impl Store {
         Ok(id)
     }
 
+    /// The id and size of the newest file named `name` that the user sent in `chat`.
+    pub(crate) async fn attached_file(
+        &self,
+        user: &UserKey,
+        chat: Uuid,
+        name: &str,
+    ) -> Result<Option<(String, i64)>> {
+        Ok(sqlx::query_as(
+            "SELECT id, size::bigint FROM files
+             WHERE user_id = $1 AND chat_id = $2 AND name = $3 AND attached
+             ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(user.as_ref())
+        .bind(chat)
+        .bind(name)
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
     /// `user`'s documents, newest first.
     pub(crate) async fn documents(&self, user: &UserKey) -> Result<Vec<DocumentRow>> {
         let rows = sqlx::query(

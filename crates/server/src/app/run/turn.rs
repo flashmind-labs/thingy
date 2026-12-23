@@ -624,6 +624,7 @@ impl App {
                     chat,
                     devices.clone(),
                     self.describer(user, &model, sees_images),
+                    message.files.clone(),
                 );
             }
 

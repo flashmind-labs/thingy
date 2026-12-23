@@ -5,6 +5,7 @@ use crate::{
     memory::memories::embeddings::{
         Embedder, Embedders, EmbeddingModel, PageEmbedding, Side, Style,
     },
+    protocol::Upload,
     store::{TestDb, WORDS, WORDS_32, WordEmbedder},
     tools::devices::{MacAccess, ServerAccess},
 };
@@ -27,6 +28,11 @@ struct Pages(Mutex<Vec<Vec<String>>>);
 impl PageEmbedding for Pages {
     async fn embed_page(&self, page: &[u8]) -> flashmind::memory::Result<Vec<f32>> {
         let texts = crate::documents::Kind::Pdf.pages(page).unwrap();
+
+        if texts.iter().any(|text| text == "refused") {
+            return Err(flashmind::memory::FlashmemError::Memory("no".to_owned()));
+        }
+
         let vector = WordEmbedder { model: &SEES }.embed(&texts.join(" ")).await;
         self.0.lock().unwrap().push(texts);
         vector
@@ -41,7 +47,19 @@ fn tools(user: &Arc<User>, workspace: &std::path::Path) -> ToolRegistry {
         mac: MacAccess::FilesOff,
     };
     let mut registry = ToolRegistry::new();
-    register(&mut registry, user, Uuid::new_v4(), Arc::new(devices), None);
+    let sent = Upload {
+        name: "sent.pdf".to_owned(),
+        mime: "application/pdf".to_owned(),
+        data: pdf(&["warranty lasts two years"]),
+    };
+    register(
+        &mut registry,
+        user,
+        Uuid::new_v4(),
+        Arc::new(devices),
+        None,
+        vec![sent],
+    );
     registry
 }
 
@@ -166,6 +184,73 @@ async fn a_model_that_reads_pdf_is_given_each_page_as_it_is() {
     assert_eq!(given, [vec![String::new()], vec!["total due".to_owned()]]);
     let blank = call(&mine, READ, json!({ "document_id": scan, "page": 2 })).await;
     assert!(blank.output().ends_with("attached."), "{}", blank.output());
+}
+
+#[tokio::test]
+async fn a_page_that_fails_leaves_the_rest_searchable() {
+    let db = TestDb::new().await.unwrap();
+    let embedders = Embedders {
+        models: vec![Embedder {
+            model: &SEES,
+            provider: Arc::new(WordEmbedder { model: &SEES }),
+            pages: Some(Arc::new(Pages::default())),
+        }],
+        default: &SEES,
+        legacy: &SEES,
+    };
+    let user = User::for_test(db.store_with(embedders).await.unwrap(), "alice");
+    let workspace = tempfile::tempdir().unwrap();
+    let mine = tools(&user, workspace.path());
+    std::fs::write(
+        workspace.path().join("a.pdf"),
+        pdf(&["refused", "total due"]),
+    )
+    .unwrap();
+
+    let indexed = call(&mine, INDEX, json!({ "source": { "path": "a.pdf" } })).await;
+    assert!(
+        indexed.output().contains("1 pages could not"),
+        "{}",
+        indexed.output()
+    );
+
+    let found = call(&mine, SEARCH, json!({ "query": "total due" })).await;
+    assert!(
+        found.output().contains("a.pdf, page 2"),
+        "{}",
+        found.output()
+    );
+}
+
+#[tokio::test]
+async fn a_file_sent_with_the_message_is_indexed_by_name() {
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let workspace = tempfile::tempdir().unwrap();
+    let mine = tools(&user, workspace.path());
+
+    indexed_id(
+        &call(
+            &mine,
+            INDEX,
+            json!({ "source": { "attached": "sent.pdf" } }),
+        )
+        .await,
+    );
+    let found = call(&mine, SEARCH, json!({ "query": "warranty years" })).await;
+    assert!(
+        found.output().contains("sent.pdf, page 1"),
+        "{}",
+        found.output()
+    );
+
+    let gone = call(
+        &mine,
+        INDEX,
+        json!({ "source": { "attached": "other.pdf" } }),
+    )
+    .await;
+    assert!(!gone.is_success(), "{}", gone.output());
 }
 
 #[test]
