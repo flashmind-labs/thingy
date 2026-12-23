@@ -17,7 +17,7 @@ use super::{super::Store, USER, history::HISTORY_OF};
 use crate::{
     account::user::UserKey,
     memory::memories::{
-        embeddings::{Embedders, EmbeddingModel},
+        embeddings::{Embedder, Embedders, EmbeddingModel},
         routed_embedding,
     },
     protocol::{EmbeddingModelChoice, EmbeddingMove, EmbeddingSettings},
@@ -153,6 +153,12 @@ impl Spaces {
             model: inner.embedders.models[at].model,
             store: inner.stores[at].clone(),
         })
+    }
+
+    /// What embeds with model `id`, if the server has it.
+    fn embedder(&self, id: &str) -> Option<Embedder> {
+        let inner = self.inner.read().unwrap_or_else(PoisonError::into_inner);
+        inner.embedders.get(id).cloned()
     }
 
     /// The store of model `id`.
@@ -309,6 +315,15 @@ impl Store {
             Some(space) => Ok(Some(space)),
             None => self.memories.space(&row.model).map(Some),
         }
+    }
+
+    /// What `user`'s documents are embedded with: the model their memories are
+    /// in now, so one setting decides both. `None` with no embedding provider.
+    pub(crate) async fn embedder(&self, user: &UserKey) -> Result<Option<Embedder>> {
+        let Some(space) = self.memory_space(user).await? else {
+            return Ok(None);
+        };
+        Ok(self.memories.embedder(space.model.id))
     }
 
     /// The model `user`'s memories should be in: their pick, else the default.

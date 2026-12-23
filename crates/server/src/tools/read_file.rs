@@ -32,7 +32,7 @@ impl ReadFileTool {
         let description = format!(
             "Read a file on a device. Text comes back as text (the first {MAX_TEXT_CHARS} \
              characters); any other file, such as a PDF or a picture, is kept with this chat and \
-             its file_id comes back, for send_file. {} To list or search folders, use \
+             its file_id comes back, for send_file or index_document. {} To list or search folders, use \
              run_command.",
             devices.describe(
                 "read",

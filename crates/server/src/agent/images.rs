@@ -198,6 +198,14 @@ impl Describer {
         Ok(point_in(&text, size))
     }
 
+    /// What a scanned PDF page says and shows, so a text model can find it.
+    pub(crate) async fn transcribe(&self, page: &ContentPart) -> Result<String> {
+        let prompt = "This is one page of the user's document. Copy out all of its text, \
+             then describe in one line any picture, chart or table."
+            .to_owned();
+        self.ask(page, prompt, 4000).await
+    }
+
     async fn describe(&self, image: &ContentPart, prompt: String) -> Result<String> {
         self.ask(image, prompt, 1500).await
     }

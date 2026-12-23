@@ -69,6 +69,10 @@ const PARTS: &[Part] = &[
         text: include_str!("../../../prompts/assistant/files.md"),
     },
     Part {
+        when: |offer| offer.has("search_documents"),
+        text: include_str!("../../../prompts/assistant/documents.md"),
+    },
+    Part {
         when: |offer| offer.has("run_command"),
         text: include_str!("../../../prompts/assistant/commands.md"),
     },

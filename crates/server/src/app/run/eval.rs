@@ -172,6 +172,8 @@ impl Judge {
 fn server_tool_reads(tool: &str, args: &Value) -> Option<bool> {
     const READS: &[&str] = &[
         "get_time",
+        tools::documents::SEARCH,
+        tools::documents::READ,
         "chat_search",
         "chat_read",
         "get_location",

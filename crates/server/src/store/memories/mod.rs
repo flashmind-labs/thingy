@@ -24,7 +24,7 @@ use super::{
     MEMORY_CATEGORIES, MemoryKind, MemoryRef, MemoryRow, Origin, Store, UNFILED, Validity,
     format_date, format_time, merge_refs, pg_text,
 };
-use crate::memory::memories::embeddings::{Embedder, Embedders, EmbeddingModel, Thresholds};
+use crate::memory::memories::embeddings::{Embedder, Embedders, EmbeddingModel, Style, Thresholds};
 use crate::{
     account::user::UserKey,
     protocol::{Memory, MemorySource},
@@ -136,6 +136,8 @@ pub const WORDS: EmbeddingModel = EmbeddingModel {
         recallable: 0.22,
     },
     batches: true,
+    style: Style::Plain,
+    reads_pdf: false,
 };
 
 /// `WORDS` half as wide under another name, so tests can move memories between them.
@@ -160,6 +162,7 @@ impl WordEmbedder {
                 .map(|&model| Embedder {
                     model,
                     provider: Arc::new(WordEmbedder { model }),
+                    pages: None,
                 })
                 .collect(),
             default,

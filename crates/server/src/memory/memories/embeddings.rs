@@ -69,6 +69,76 @@ pub struct EmbeddingModel {
     /// Takes several texts per call. With zero data retention on, OpenRouter
     /// refuses batches for some models, so those are sent one text at a time.
     pub batches: bool,
+    /// How the model wants a document and a search for it written.
+    pub style: Style,
+    /// Takes a PDF page itself as a document, through OpenRouter.
+    pub reads_pdf: bool,
+}
+
+/// The retrieval instructions each maker asks for. Documents only: memory
+/// texts and their thresholds are tuned without them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Style {
+    /// Gemini takes the task in the text; it has no `task_type`.
+    Gemini,
+    /// Qwen instructs the query and leaves the document as it is.
+    Qwen,
+    /// Voyage's prompts for retrieval.
+    Voyage,
+    /// Cohere takes the side as `input_type`.
+    Cohere,
+    /// OpenAI takes text as it is.
+    Plain,
+}
+
+impl Style {
+    /// `query` as a search for documents.
+    pub fn query(self, query: &str) -> String {
+        match self {
+            Self::Gemini => format!("task: search result | query: {query}"),
+            Self::Qwen => format!(
+                "Instruct: Given a search query, retrieve passages of the user's documents \
+                 that answer it\nQuery:{query}"
+            ),
+            Self::Voyage => {
+                format!("Represent the query for retrieving supporting documents: {query}")
+            }
+            Self::Cohere | Self::Plain => query.to_owned(),
+        }
+    }
+
+    /// `text` of the document `title` as something to find.
+    pub fn document(self, title: &str, text: &str) -> String {
+        match self {
+            Self::Gemini => format!("title: {title} | text: {text}"),
+            Self::Voyage => {
+                format!("Represent the document for retrieval: {title}\n\n{text}")
+            }
+            Self::Qwen | Self::Cohere | Self::Plain => format!("{title}\n\n{text}"),
+        }
+    }
+
+    /// The `input_type` the side goes out with, for a model that takes one.
+    pub fn input_type(self, side: Side) -> Option<&'static str> {
+        match (self, side) {
+            (Self::Cohere, Side::Query) => Some("search_query"),
+            (Self::Cohere, Side::Document) => Some("search_document"),
+            _ => None,
+        }
+    }
+}
+
+/// Which side of a document search a text is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Query,
+    Document,
+}
+
+/// Embeds one PDF page as it is, for a model that reads PDF.
+#[async_trait]
+pub trait PageEmbedding: Send + Sync {
+    async fn embed_page(&self, pdf: &[u8]) -> flashmind::memory::Result<Vec<f32>>;
 }
 
 impl EmbeddingModel {
@@ -99,6 +169,8 @@ pub const GEMINI_EMBEDDING_2: EmbeddingModel = EmbeddingModel {
         recallable: 0.58,
     },
     batches: false,
+    style: Style::Gemini,
+    reads_pdf: true,
 };
 
 pub const TEXT_EMBEDDING_3_SMALL: EmbeddingModel = EmbeddingModel {
@@ -114,6 +186,8 @@ pub const TEXT_EMBEDDING_3_SMALL: EmbeddingModel = EmbeddingModel {
         recallable: 0.22,
     },
     batches: true,
+    style: Style::Plain,
+    reads_pdf: false,
 };
 
 pub const TEXT_EMBEDDING_3_LARGE: EmbeddingModel = EmbeddingModel {
@@ -129,6 +203,8 @@ pub const TEXT_EMBEDDING_3_LARGE: EmbeddingModel = EmbeddingModel {
         recallable: 0.21,
     },
     batches: true,
+    style: Style::Plain,
+    reads_pdf: false,
 };
 
 pub const VOYAGE_4_LARGE: EmbeddingModel = EmbeddingModel {
@@ -146,6 +222,8 @@ pub const VOYAGE_4_LARGE: EmbeddingModel = EmbeddingModel {
         recallable: 0.24,
     },
     batches: true,
+    style: Style::Voyage,
+    reads_pdf: false,
 };
 
 pub const EMBED_5_PRO: EmbeddingModel = EmbeddingModel {
@@ -161,6 +239,8 @@ pub const EMBED_5_PRO: EmbeddingModel = EmbeddingModel {
         recallable: 0.50,
     },
     batches: true,
+    style: Style::Cohere,
+    reads_pdf: false,
 };
 
 pub const QWEN3_EMBEDDING_8B: EmbeddingModel = EmbeddingModel {
@@ -176,6 +256,8 @@ pub const QWEN3_EMBEDDING_8B: EmbeddingModel = EmbeddingModel {
         recallable: 0.41,
     },
     batches: true,
+    style: Style::Qwen,
+    reads_pdf: false,
 };
 
 /// Every model a user can pick, the default first.
@@ -193,6 +275,8 @@ pub const MODELS: [&EmbeddingModel; 6] = [
 pub struct Embedder {
     pub model: &'static EmbeddingModel,
     pub provider: Arc<dyn EmbeddingProvider>,
+    /// Set when the model reads PDF and is reached through OpenRouter.
+    pub pages: Option<Arc<dyn PageEmbedding>>,
 }
 
 /// The models this server can embed with, its default and the model of
@@ -259,6 +343,7 @@ impl Embedders {
         let mut models = Vec::new();
 
         for model in MODELS {
+            let mut pages: Option<Arc<dyn PageEmbedding>> = None;
             let inner: Arc<dyn EmbeddingProvider> = match (
                 model.id.strip_prefix("openai/"),
                 &settings.openai_key,
@@ -269,16 +354,25 @@ impl Embedders {
                     name.to_owned(),
                     None,
                 )?),
-                (_, _, Some(provider_key)) => Arc::new(RoutedEmbedding::new(
-                    SecretString::from(provider_key),
-                    model,
-                    settings.routing_for(model.id),
-                )?),
+                (_, _, Some(provider_key)) => {
+                    let routed = Arc::new(RoutedEmbedding::new(
+                        SecretString::from(provider_key),
+                        model,
+                        settings.routing_for(model.id),
+                    )?);
+
+                    if model.reads_pdf {
+                        pages = Some(routed.clone());
+                    }
+
+                    routed
+                }
                 _ => continue,
             };
             models.push(Embedder {
                 model,
                 provider: Arc::new(Labelled { inner, model }),
+                pages,
             });
         }
 

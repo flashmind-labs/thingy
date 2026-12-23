@@ -15,7 +15,9 @@ mod contacts;
 pub(crate) mod dashboard_query;
 pub(crate) mod dashboards;
 pub(crate) mod described;
+
 pub(crate) mod devices;
+pub(crate) mod documents;
 pub mod fetch;
 pub(crate) mod file;
 pub(crate) mod files;

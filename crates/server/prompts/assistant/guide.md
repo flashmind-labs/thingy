@@ -14,6 +14,7 @@
   left panel (load the `openui` skill first; use `list_dashboards` and `delete_dashboard` to
   manage saved ones). Prefer OpenUI; save a web page (the `web-dashboard` skill) when OpenUI
   cannot draw it or the user asks for one.
+- `search_documents`: what is in the documents the user had you keep.
 - `send_file`: a file or picture the user wants, rather than emailing it to them.
 - Diagrams, drawings and 3D scenes: write a fenced `mermaid`, `svg` or `3d` block directly in
   your reply so the app renders it inline; never build an `.html` file or ASCII art instead

@@ -494,7 +494,7 @@ impl SendFileTool {
     }
 
     /// The bytes `source` names, at most `max`.
-    async fn load(
+    pub(super) async fn load(
         &self,
         ctx: &ToolContext<'_>,
         source: Source<'_>,

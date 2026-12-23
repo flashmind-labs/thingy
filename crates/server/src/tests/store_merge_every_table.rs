@@ -79,6 +79,8 @@ async fn every_table_with_an_owner_is_merged() {
 const BOTH: &[&str] = &[
     "INSERT INTO app_notices (user_id, notice, reach) VALUES ($1, decode('80', 'hex'), 'everyone')",
     "INSERT INTO actions (user_id, description) VALUES ($1, 'action {t}')",
+    "INSERT INTO documents (id, user_id, name, mime, data)
+     VALUES ('document-{t}', $1, 'a.txt', 'text/plain', decode('00', 'hex'))",
     "INSERT INTO files (id, user_id, name, mime, data)
      VALUES ('file-{t}', $1, 'a.png', 'image/png', decode('00', 'hex'))",
     "INSERT INTO agent_images (user_id, key, file_id, machine_id, session)

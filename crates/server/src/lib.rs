@@ -7,6 +7,7 @@ pub mod api;
 pub mod app;
 pub mod apps;
 pub mod config;
+mod documents;
 pub mod memory;
 pub mod push;
 pub mod reports;

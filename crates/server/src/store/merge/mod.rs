@@ -58,6 +58,7 @@ mod summed;
 const MOVED: &[(&str, &[&str])] = &[
     ("runs", &["request_id"]),
     ("files", &[]),
+    ("documents", &[]),
     ("route_cards", &["call_id"]),
     ("shown_cards", &["call_id"]),
     ("model_calls", &[]),

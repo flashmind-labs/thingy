@@ -5,13 +5,14 @@
 //! The embedding trait names no user, so the store's memory calls run
 //! inside [`embedding_for`], which says whose they are.
 
-use super::embeddings::EmbeddingModel;
+use super::embeddings::{EmbeddingModel, PageEmbedding};
 use crate::agent::metering::current_work;
 use crate::{
     agent::{metering::CallUsage, routing},
     store::Store,
 };
 use async_trait::async_trait;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use flashmind::{
     memory::{EmbeddingProvider, FlashmemError},
     types::{ProviderPreferences, TokenUsage},
@@ -29,6 +30,16 @@ const TRIES: u32 = 3;
 tokio::task_local! {
     /// Whose memories the embedding calls in this task are for.
     static EMBEDDING_FOR: Caller;
+    /// The `input_type` the calls in this task go out with.
+    static INPUT_TYPE: &'static str;
+}
+
+/// Runs `work` with its embedding calls sent as `input_type`, when there is one.
+pub(crate) async fn as_input<F: Future>(input_type: Option<&'static str>, work: F) -> F::Output {
+    match input_type {
+        Some(input_type) => INPUT_TYPE.scope(input_type, work).await,
+        None => work.await,
+    }
 }
 
 /// The user embedding calls are for, and the store their routing and
@@ -148,6 +159,41 @@ impl RoutedEmbedding {
         ))
     }
 
+    /// The vectors of `input`, which holds `count` things to embed.
+    async fn call(&self, input: Value, count: usize) -> flashmind::memory::Result<Vec<Vec<f32>>> {
+        let caller = EMBEDDING_FOR.try_with(Caller::clone).ok();
+        let routing = self.routing(caller.as_ref()).await;
+        let mut body = request_body(
+            self.model.id,
+            &[],
+            &routing,
+            caller.as_ref().map(|caller| caller.user.as_str()),
+        );
+        body["input"] = input;
+
+        if let Ok(input_type) = INPUT_TYPE.try_with(|input_type| *input_type) {
+            body["input_type"] = json!(input_type);
+        }
+
+        let mut reply = self.send(&body).await?;
+
+        self.record(caller, &reply);
+
+        if reply.data.len() != count {
+            return Err(FlashmemError::Memory(format!(
+                "OpenRouter returned {} embeddings for {count} inputs",
+                reply.data.len(),
+            )));
+        }
+
+        reply.data.sort_by_key(|vector| vector.index);
+        Ok(reply
+            .data
+            .into_iter()
+            .map(|vector| vector.embedding)
+            .collect())
+    }
+
     /// Keeps the call for `caller` with the provider that served it.
     fn record(&self, caller: Option<Caller>, reply: &Reply) {
         let Some(Caller { user, store }) = caller else {
@@ -235,6 +281,20 @@ struct Usage {
 }
 
 #[async_trait]
+impl PageEmbedding for RoutedEmbedding {
+    async fn embed_page(&self, pdf: &[u8]) -> flashmind::memory::Result<Vec<f32>> {
+        // OpenRouter takes a PDF only as a `data:` URL in an `image_url` part.
+        let url = format!("data:application/pdf;base64,{}", STANDARD.encode(pdf));
+        let input = json!([{ "content": [{ "type": "image_url", "image_url": { "url": url } }] }]);
+
+        self.call(input, 1)
+            .await?
+            .pop()
+            .ok_or_else(|| FlashmemError::Memory("OpenRouter returned no embedding".to_owned()))
+    }
+}
+
+#[async_trait]
 impl EmbeddingProvider for RoutedEmbedding {
     async fn embed(&self, text: &str) -> flashmind::memory::Result<Vec<f32>> {
         self.embed_batch(&[text])
@@ -245,32 +305,7 @@ impl EmbeddingProvider for RoutedEmbedding {
     }
 
     async fn embed_batch(&self, texts: &[&str]) -> flashmind::memory::Result<Vec<Vec<f32>>> {
-        let caller = EMBEDDING_FOR.try_with(Caller::clone).ok();
-        let routing = self.routing(caller.as_ref()).await;
-        let body = request_body(
-            self.model.id,
-            texts,
-            &routing,
-            caller.as_ref().map(|caller| caller.user.as_str()),
-        );
-        let mut reply = self.send(&body).await?;
-
-        self.record(caller, &reply);
-
-        if reply.data.len() != texts.len() {
-            return Err(FlashmemError::Memory(format!(
-                "OpenRouter returned {} embeddings for {} texts",
-                reply.data.len(),
-                texts.len()
-            )));
-        }
-
-        reply.data.sort_by_key(|vector| vector.index);
-        Ok(reply
-            .data
-            .into_iter()
-            .map(|vector| vector.embedding)
-            .collect())
+        self.call(json!(texts), texts.len()).await
     }
 
     fn dimensions(&self) -> usize {

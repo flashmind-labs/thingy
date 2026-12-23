@@ -616,6 +616,17 @@ impl App {
 
         let saves_free = permissions::mac_saves_free(&rules);
         if allow_builtin(BotTool::Files) {
+            if self.store.has_embedders() {
+                let sees_images = self.provider.capabilities(&model).await.images;
+                tools::documents::register(
+                    &mut registry,
+                    user,
+                    chat,
+                    devices.clone(),
+                    self.describer(user, &model, sees_images),
+                );
+            }
+
             registry.register(Arc::new(tools::ReadFileTool::new(
                 user.clone(),
                 chat,
