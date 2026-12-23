@@ -41,3 +41,16 @@ test("a stale running-chat read cannot replace a newer status", async ({ page })
   await expect(row.locator(".cc-run")).toHaveCount(0);
   await expect(row.getByRole("button", { name: "Pin to top" })).toBeVisible();
 });
+
+test("the archive icon beside New chat lists archived chats", async ({ page }) => {
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [{ id: "chat-one", title: "Example chat", pinned: false, updated_at: 2 }, { id: "chat-old", title: "Old chat", pinned: true, updated_at: 1, archived: true }] });
+  const group = page.locator("#side .cc-grp.chats");
+  await expect(group.locator(".cc-chat")).toHaveText([/Example chat/]);
+  await page.screenshot({ path: "../../../../docs/mocks/sidebar-chats.png", clip: { x: 0, y: 0, width: 280, height: 420 } });
+  await group.getByRole("button", { name: "Archived chats" }).click();
+  await expect(group.locator(".cc-chat")).toHaveText([/Old chat/]);
+  await expect(group.getByRole("button", { name: "Restore" })).toHaveCount(1);
+  await page.screenshot({ path: "../../../../docs/mocks/sidebar-archived.png", clip: { x: 0, y: 0, width: 280, height: 420 } });
+  await group.getByRole("button", { name: "‹ Archived" }).click();
+  await expect(group.locator(".cc-chat")).toHaveText([/Example chat/]);
+});

@@ -112,7 +112,8 @@ button.cc-row:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) 
 
 /* Sidebar groups. */
 .cc-grp h3 button { border: 0; background: transparent; color: var(--muted); padding: 0 2px; line-height: 1; display: grid }
-.cc-grp h3 button:hover { color: var(--fg) }
+.cc-grp h3 button:hover, .cc-grp h3 button[aria-pressed="true"] { color: var(--fg) }
+.cc-grp h3 .cc-acts { display: flex; align-items: center; gap: 6px }
 .cc-si .tt { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 .cc-si .pin { color: var(--hot); display: grid }
 .cc-si.more { color: var(--muted); font-size: 12px }

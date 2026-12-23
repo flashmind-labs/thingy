@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, Fragment, type ReactNode } from "react";
 import { AvatarFace } from "../ui/avatar.tsx";
-import { IC } from "../ui/icons.tsx";
+import { IC, Icon } from "../ui/icons.tsx";
 import { WINDOWS, commandKey } from "../ui/platform.ts";
 import type { GroupSlot } from "./state.ts";
 import { scrollEdges, type ScrollEdges } from "./sidebar-scroll-state.ts";
@@ -27,15 +27,18 @@ export function SidebarGroup({ name, group }: { name: string; group: GroupSlot<u
     return () => observer.disconnect();
   }, [count, height, items.length]);
   const none = group.empty?.() ?? "";
-  const action = group.action;
-  if (!items.length && !none) return null;
+  const head = group.head();
+  if (!items.length && !none && !head.actions.length) return null;
   const rows = <>
     <div ref={first} style={{ display: "contents" }}>{items.slice(0, count).map(item => <Fragment key={group.key(item)}>{group.render(item)}</Fragment>)}</div>
     {count < items.length && <div ref={end} style={{ height: height ? `${(items.length - count) * height}px` : undefined }} />}
   </>;
 
   return <div className={`cc-grp ${name}${name === "views" ? " cc-nav" : ""}`}>
-    <h3>{group.onTitle ? <button type="button" className="cc-gt" onClick={group.onTitle}>{group.title}</button> : group.title}{action && <button type="button" aria-label={action.label} onClick={event => { event.stopPropagation(); action.run(); }} dangerouslySetInnerHTML={{ __html: IC.plus }} />}</h3>
+    <h3>
+      {head.onTitle ? <button type="button" className="cc-gt" onClick={head.onTitle}>{head.back && "‹ "}{head.title}</button> : head.title}
+      {head.actions.length > 0 && <span className="cc-acts">{head.actions.map(action => <button key={action.label} type="button" aria-label={action.label} title={action.label} aria-pressed={action.icon === "archive" ? action.pressed : undefined} onClick={event => { event.stopPropagation(); action.run(); }}>{action.icon === "new" ? <span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: IC.plus }} /> : <Icon name="archive" size={13} />}</button>)}</span>}
+    </h3>
     {!items.length && none && <span className="cc-si none">{none}</span>}
     {name === "chats" ? <ChatScroll>{rows}</ChatScroll> : rows}
   </div>;

@@ -7,7 +7,8 @@ import { live, S, type View } from "../bar/core.ts";
 import { nextChat } from "../bar/recent-state.ts";
 import { refreshHints } from "../bar/hints.ts";
 import { confirmSheet, openMenu, renameSheet } from "../ui/menu.ts";
-import { type ChatItem, state, type GroupSlot, type SidebarGroup, groups } from "./state.ts";
+import { type ChatItem, type GroupHead, type HeadAction, state, type GroupSlot, type SidebarGroup, groups } from "./state.ts";
+import { type ChatListView, leftArchived, listedChats } from "./sidebar-chats-state.ts";
 import { currentLocation, go, goHome, drawTop } from "./views.ts";
 import { thingyViews } from "../settings/subscription.ts";
 import { assistantFooter, signedOutFooter } from "../settings/server-state.ts";
@@ -181,6 +182,9 @@ export async function setArchived(c: ChatItem, archived: boolean) {
   // Unless the user went elsewhere while the server answered.
   if (leave && open()) go({ chat: next ? { session: next } : { session: null, botId: null } });
   await reloadChats();
+
+  const view = archived ? chatListView : leftArchived(chatList, chatListView);
+  if (view !== chatListView) showChats(view);
 }
 
 /// Archives the chat on screen (⇧⌘W). Nothing for a chat not yet listed.
@@ -193,7 +197,7 @@ export function archiveOpenChat() {
 function chatMenu(e: MouseEvent, c: ChatItem) {
   openMenu(e, c.title, [
     { label: c.pinned ? "Unpin" : "Pin to top", on: () => setPinned(c, !c.pinned) },
-    { label: "Archive", on: () => setArchived(c, true) },
+    { label: c.archived ? "Restore" : "Archive", on: () => setArchived(c, !c.archived) },
     { label: "Rename…", on: () => renameSheet({ title: "Rename chat", value: c.title, run: async title => { await invoke("rename_session", { id: c.id, title }); await reloadChats(); } }) },
     { label: "Delete…", warn: true, on: () => deleteChat(c) },
   ]);
@@ -221,15 +225,13 @@ function chatReact(c: ChatItem) {
   const on = paneOn(), current = on.view === "chat" && on.session === c.id;
   return createElement(SidebarChatRow, { chat: c, current, answering: running().has(c.id),
     open: () => { go({ chat: { session: c.id } }); }, pin: () => { void setPinned(c, !c.pinned); },
-    archive: () => { void setArchived(c, true); },
+    archive: () => { void setArchived(c, !c.archived); },
     menu: event => chatMenu(event, c) });
 }
 
 registerSidebarGroup<ChatItem>("pinned", {
   order: 2,
-  title: "Pinned",
-  onTitle: null,
-  action: null,
+  head: () => ({ title: "Pinned", onTitle: null, back: false, actions: [] }),
   empty: null,
   load: async () => state.subscribed ? (await fetchChats()).filter(c => c.pinned && !c.archived) : [],
   render: chatReact,
@@ -277,9 +279,7 @@ function dashboardReact(d: Dashboard): ReactNode {
 
 registerSidebarGroup<Dashboard>("dashboards", {
   order: 2,
-  title: "Dashboards",
-  onTitle: null,
-  action: null,
+  head: () => ({ title: "Dashboards", onTitle: null, back: false, actions: [] }),
   // Hidden completely until the agent has created at least one dashboard.
   empty: null,
   load: async () => state.subscribed ? loadDashboardsCache() : [],
@@ -289,14 +289,30 @@ registerSidebarGroup<Dashboard>("dashboards", {
 
 onDashboardsChanged(() => { void reloadGroup("dashboards"); });
 
+let chatListView: ChatListView = "open";
+
+function showChats(view: ChatListView) {
+  chatListView = view;
+  void reloadGroup("chats");
+}
+
+function chatsHead(): GroupHead {
+  const archived = chatListView === "archived";
+  const archive: HeadAction = { label: "Archived chats", icon: "archive", pressed: archived, run: () => { showChats(archived ? "open" : "archived"); } };
+  if (archived) return { title: "Archived", onTitle: () => { showChats("open"); }, back: true, actions: [archive] };
+
+  const newChat: HeadAction = { label: "New chat", icon: "new", pressed: false, run: () => { go({ chat: { session: null, botId: null } }); } };
+  return { title: "Chats", onTitle: () => { go("chats"); }, back: false, actions: [archive, newChat] };
+}
+
 registerSidebarGroup<ChatItem>("chats", {
   order: 3,
-  title: "Chats",
-  onTitle: () => { go("chats"); },
-  empty: () => (openChats().some(c => !c.bot_id) ? "" : "No chats yet"),
-  action: { label: "New chat", run: () => { go({ chat: { session: null, botId: null } }); } },
-  // Pinned chats show under Pinned; bot chats nest under Bots.
-  load: async () => state.subscribed ? (await fetchChats()).filter(c => !c.pinned && !c.archived && !c.bot_id) : null,
+  head: chatsHead,
+  empty: () => {
+    if (chatListView === "archived") return "No archived chats";
+    return openChats().some(c => !c.bot_id) ? "" : "No chats yet";
+  },
+  load: async () => state.subscribed ? listedChats(await fetchChats(), chatListView) : null,
   render: chatReact,
   key: c => c.id,
 });
@@ -384,23 +400,25 @@ function botReact(bot: Bot) {
   });
 }
 
+const newBot: HeadAction = {
+  label: "New bot",
+  icon: "new",
+  pressed: false,
+  run: () => {
+    openBotSheet(null, {
+      onSaved: bot => {
+        expandedBots.add(bot.id);
+        saveExpandedBots();
+        go({ chat: { session: null, botId: bot.id } });
+      },
+    });
+  },
+};
+
 registerSidebarGroup<Bot>("bots", {
   order: 4,
-  title: "Bots",
-  onTitle: () => { go("bots"); },
+  head: () => ({ title: "Bots", onTitle: () => { go("bots"); }, back: false, actions: [newBot] }),
   empty: () => (state.subscribed ? "No bots yet" : ""),
-  action: {
-    label: "New bot",
-    run: () => {
-      openBotSheet(null, {
-        onSaved: bot => {
-          expandedBots.add(bot.id);
-          saveExpandedBots();
-          go({ chat: { session: null, botId: bot.id } });
-        },
-      });
-    },
-  },
   load: async () => state.subscribed ? loadBotsCache() : null,
   render: botReact,
   key: b => b.id,
@@ -411,9 +429,7 @@ setInterval(() => { if (!document.hidden && state.subscribed) drawSide(); }, 60_
 
 registerSidebarGroup("views", {
   order: 6,
-  title: "Thingy",
-  onTitle: null,
-  action: null,
+  head: () => ({ title: "Thingy", onTitle: null, back: false, actions: [] }),
   empty: null,
   load: async () => thingyViews([
     { view: "profile" as const, label: "Profile", svg: IC.user },

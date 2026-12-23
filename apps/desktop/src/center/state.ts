@@ -17,15 +17,29 @@ export const state = {
   subscribed: false,
 };
 
+/// A button at the right of a group's heading.
+export interface HeadAction {
+  label: string;
+  icon: "new" | "archive";
+  pressed: boolean;
+  run(): void;
+}
+
+export interface GroupHead {
+  title: string;
+  onTitle: (() => void) | null;
+  /// Whether the title leads back from a sub-list.
+  back: boolean;
+  actions: HeadAction[];
+}
+
 /// A sidebar group.
 export interface SidebarGroup<T> {
   order: number;
-  title: string;
+  head(): GroupHead;
   load(): Promise<T[] | null>;
   key(item: T): string;
   render(item: T): ReactNode;
-  onTitle: (() => void) | null;
-  action: { label: string; run(): void } | null;
   /// What an empty group says; nothing leaves it out.
   empty: (() => string) | null;
 }
