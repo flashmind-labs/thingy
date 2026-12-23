@@ -490,3 +490,7 @@ impl LlmProvider for MultiProvider {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/agent_provider_compaction.rs"]
+mod compaction_tests;

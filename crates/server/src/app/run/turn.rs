@@ -106,16 +106,6 @@ impl App {
             .and_then(|id| self.models.find(id))
             .cloned();
         let answer = message.answer.as_ref();
-        // The model runs on the context, which may be compacted. The apps
-        // read the turn's steps, saved as messages when it ends.
-        let stored_context = user.context(chat).await?;
-        let mut conversation =
-            stored_context.map_or_else(Conversation::new, |context| context.conversation);
-        drop_follow_ups(&mut conversation);
-        // A routine runs without the chat's history; its turn joins the context once it ends.
-        let mut chat_context = (is_cron && answer.is_none())
-            .then(|| mem::replace(&mut conversation, Conversation::new()));
-
         // Spoken turns, and turns resuming one, run on the fast voice model.
         let kind = self
             .turn_kind(user, chat, message.is_spoken(), resuming)
@@ -168,18 +158,21 @@ impl App {
                 .unwrap_or_else(|| self.model_for(kind))
         };
         // A chat whose compaction after its last turn did not happen, or whose model
-        // now has a smaller window, is compacted before the prompt is built.
-        let compacting = self.compact_if_over(user, chat, &model);
-        if cancel.run_until_cancelled(compacting).await == Some(true)
-            && let Some(compacted) = user.context(chat).await?
-        {
-            let mut compacted = compacted.conversation;
-            drop_follow_ups(&mut compacted);
-            match &mut chat_context {
-                Some(set_aside) => *set_aside = compacted,
-                None => conversation = compacted,
-            }
-        }
+        // now has a smaller window, is compacted before the prompt is built. The context
+        // is read after, as a compaction already under way is waited for.
+        cancel
+            .run_until_cancelled(self.compact_if_over(user, chat, &model))
+            .await;
+        // The model runs on the context, which may be compacted. The apps
+        // read the turn's steps, saved as messages when it ends.
+        let stored_context = user.context(chat).await?;
+        let mut conversation =
+            stored_context.map_or_else(Conversation::new, |context| context.conversation);
+        drop_follow_ups(&mut conversation);
+        // A routine runs without the chat's history; its turn joins the context once it ends.
+        let chat_context = (is_cron && answer.is_none())
+            .then(|| mem::replace(&mut conversation, Conversation::new()));
+
         let thinking = message
             .thinking
             .or_else(|| resumed.as_ref().and_then(|turn| turn.thinking))

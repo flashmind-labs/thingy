@@ -1,7 +1,8 @@
 use super::*;
 use crate::account::user::{User, UserKey};
 use crate::agent::models::ModelChoices;
-use crate::app::{App, ServerTools};
+use crate::app::{App, Draws, Message, ServerTools};
+use crate::protocol::DeviceKind;
 use crate::store::{CreateRun, FinishedTurn, RunStatus, TestDb, test_chat, test_steps};
 use async_trait::async_trait;
 use flashmind::{
@@ -11,8 +12,13 @@ use flashmind::{
     },
 };
 use std::sync::Arc;
+use uuid::Uuid;
 
-struct SummaryStub;
+/// Answers every call with a summary, keeping what each was asked.
+#[derive(Default)]
+struct SummaryStub {
+    asked: std::sync::Mutex<Vec<String>>,
+}
 
 #[async_trait]
 impl LlmProvider for SummaryStub {
@@ -22,7 +28,13 @@ impl LlmProvider for SummaryStub {
     fn provider(&self) -> Provider {
         Provider::OpenAi
     }
-    fn complete(&self, _: CompletionRequest) -> CompletionStream {
+    fn complete(&self, request: CompletionRequest) -> CompletionStream {
+        let messages: Vec<_> = request
+            .messages
+            .iter()
+            .map(|message| message.content.as_str())
+            .collect();
+        self.asked.lock().unwrap().push(messages.join("\n"));
         Box::pin(async_stream::stream! {
             yield Ok(StreamEvent::ContentDelta("## Goal\nPlan a trip.".into()));
             yield Ok(StreamEvent::Finished(FinishReason::Stop));
@@ -78,7 +90,10 @@ async fn save_chat(store: &Store, name: &str, chat: &Conversation, tokens: u32) 
 }
 
 async fn app(store: &Store) -> (Arc<App>, Arc<User>) {
-    let provider = Arc::new(SummaryStub);
+    app_on(store, Arc::new(SummaryStub::default())).await
+}
+
+async fn app_on(store: &Store, provider: Arc<SummaryStub>) -> (Arc<App>, Arc<User>) {
     let model: Model = "openai:test".parse().unwrap();
     let choices = ModelChoices::resolve(provider.as_ref(), model.clone(), Vec::new()).await;
     let app = App::new(
@@ -213,7 +228,7 @@ async fn compaction_waits_until_the_memory_keeper_read_the_turns() {
         .unwrap();
 
     assert!(
-        !compact(&store, &SummaryStub, &model, &session, 102_400)
+        !compact(&store, &SummaryStub::default(), &model, &session, 102_400)
             .await
             .unwrap()
     );
@@ -233,7 +248,7 @@ async fn compaction_waits_until_the_memory_keeper_read_the_turns() {
         .await
         .unwrap();
     assert!(
-        compact(&store, &SummaryStub, &model, &session, 102_400)
+        compact(&store, &SummaryStub::default(), &model, &session, 102_400)
             .await
             .unwrap()
     );
@@ -317,4 +332,50 @@ async fn compaction_follows_each_users_settings() {
     assert!(app.compact_if_over(&user, medium.id, &model).await);
     // A user the server does not know gets the defaults.
     assert_eq!(store.compaction_settings("nobody").await.unwrap(), DEFAULTS);
+}
+
+#[tokio::test]
+async fn a_turn_on_a_chat_over_its_limit_is_asked_with_the_summary() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let provider = Arc::new(SummaryStub::default());
+    let (app, user) = app_on(&store, provider.clone()).await;
+    let long = save(&store, "long", 150_000).await;
+
+    let message = Message {
+        session_id: long.id,
+        request_id: Uuid::new_v4(),
+        message: "What next?".into(),
+        bot_id: None,
+        cron_id: None,
+        scheduled: None,
+        always_sent: false,
+        forget_prior: false,
+        woken: None,
+        images: Vec::new(),
+        files: Vec::new(),
+        voice: None,
+        spoken: false,
+        screen: None,
+        answer: None,
+        model: None,
+        thinking: None,
+        origin: DeviceKind::Desktop {},
+        platform: None,
+        draws: Draws::default(),
+        handed: None,
+        resumed: false,
+    };
+    let CreateRun::Created(run) = app.submit(&user, message).await.unwrap() else {
+        panic!("the run was not created");
+    };
+    let live = app.live(&run.id).await.unwrap();
+    live.done.cancelled().await;
+
+    let asked = provider.asked.lock().unwrap().clone();
+    let turn = asked
+        .iter()
+        .find(|prompt| prompt.contains("What next?") && !prompt.contains("turn 0 "))
+        .expect("the turn was asked without the old history");
+    assert!(turn.contains("Plan a trip."), "{turn}");
 }

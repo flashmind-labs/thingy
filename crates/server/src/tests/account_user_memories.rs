@@ -1036,3 +1036,27 @@ async fn a_memory_the_model_fails_on_is_not_tried_again() {
     assert_eq!(jobs.len(), 1);
     assert_eq!(jobs[0].batches, 1);
 }
+
+// Runs at every start, so it must finish, reviewed facts included.
+#[tokio::test]
+async fn a_model_change_rebuilds_observation_vectors_once() {
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let sister = user.add_memory(fact("Ana sister")).await.unwrap();
+    let job = user.add_memory(fact("Ana works at Acme")).await.unwrap();
+    assert_eq!(index(&user, vec![sibling(&sister)]).await.unwrap(), 1);
+    assert_eq!(index(&user, vec![employer(&job, 1)]).await.unwrap(), 1);
+    sqlx::query("UPDATE memory_observations SET reviewed = true WHERE memory_id = $1")
+        .bind(&job)
+        .execute(user.store.pool())
+        .await
+        .unwrap();
+    user.set_embedding_model(Some(crate::store::WORDS_32.id))
+        .await
+        .unwrap();
+    while user.move_memories(10).await.unwrap() != Moved::Done {}
+
+    let refreshed = user.store.refresh_observations(&user.key).await.unwrap();
+    assert_eq!(refreshed, 2);
+    assert_eq!(user.store.refresh_observations(&user.key).await.unwrap(), 0);
+}
