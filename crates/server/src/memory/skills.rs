@@ -69,7 +69,7 @@ pub const BUILTIN_WEB_DASHBOARD: BuiltinSkill = BuiltinSkill {
 /// Teaching a topic step by step.
 pub const BUILTIN_TEACH_ME: BuiltinSkill = BuiltinSkill {
     name: "teach-me",
-    description: "Teach a topic step by step and check understanding, when the user wants to learn or understand something",
+    description: "Teach a topic step by step and check understanding, only when the user asks to be taught or to study it, not for a plain question",
     body: include_str!("../../prompts/teach-me.md"),
     desktop_only: false,
 };
