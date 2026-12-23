@@ -304,7 +304,6 @@ async fn main() -> Result<()> {
     }
 
     admin::serve(app.clone(), admin::default_path(Path::new(&config_path)))?;
-    thingy_server::agent::compaction::start(app.clone());
     thingy_server::agent::titles::start(app.clone());
     thingy_server::memory::memories::start_purge(app.clone());
     thingy_server::memory::memories::moves::start_moves(app.clone());

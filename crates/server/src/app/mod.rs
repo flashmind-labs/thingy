@@ -164,6 +164,15 @@ pub struct App {
     background_models: Vec<BackgroundModel>,
     /// One lock per chat, so its memory captures run in order.
     captures: Mutex<HashMap<Uuid, Arc<AsyncMutex<()>>>>,
+    /// One lock per chat, so it is compacted once at a time.
+    compactions: Mutex<HashMap<Uuid, Arc<AsyncMutex<()>>>>,
+}
+
+/// The lock `locks` keeps for `chat`; locks nobody holds are dropped.
+fn chat_lock(locks: &Mutex<HashMap<Uuid, Arc<AsyncMutex<()>>>>, chat: Uuid) -> Arc<AsyncMutex<()>> {
+    let mut locks = crate::lock(locks);
+    locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+    locks.entry(chat).or_default().clone()
 }
 
 /// Optional server-credentialed tools and single-user settings, as `App::new` takes them.
@@ -392,6 +401,7 @@ impl App {
             memory_model,
             background_models,
             captures: Mutex::default(),
+            compactions: Mutex::default(),
         })
     }
 
@@ -585,15 +595,6 @@ impl App {
         })
     }
 
-    /// Summarizes sessions that are long and have gone quiet.
-    pub async fn compact_idle_sessions(&self) {
-        for_job(
-            TurnKind::Helpers.into(),
-            compaction::compact_idle(&self.store, self.summarizer()),
-        )
-        .await;
-    }
-
     /// How full the context of `user`'s chat `session` is; `None` when they
     /// have no such chat.
     pub async fn context_usage(
@@ -614,45 +615,97 @@ impl App {
             .map(Some)
     }
 
-    /// Compacts `session` in the background when its last prompt on `model` hit its
-    /// user's limit, unless they turned auto-compact off.
+    /// [`App::compact_if_over`] in the background, after a turn. `keeps_memory` is false
+    /// for a turn the memory keeper must not read.
     pub(super) fn compact_after_turn(
         self: &Arc<Self>,
-        session: SessionRef,
+        user: &Arc<User>,
+        chat: Uuid,
         model: Model,
-        prompt_tokens: u32,
+        keeps_memory: bool,
     ) {
-        let app = self.clone();
+        let (app, user) = (self.clone(), user.clone());
         tokio::spawn(async move {
-            let settings = match app.store.compaction_settings(&session.user).await {
-                Ok(settings) => settings,
-                Err(error) => {
-                    log::warn!(
-                        "reading compaction settings failed: {error:#}; session={}",
-                        session.id
-                    );
-                    return;
-                }
-            };
-            let window = app.provider.context_window(&model).await;
-            let Some(limit) = compaction::compact_at(window, &settings) else {
-                return;
-            };
-
-            if prompt_tokens < limit {
-                return;
+            if keeps_memory {
+                app.compact_if_over(&user, chat, &model).await;
+            } else {
+                let session = SessionRef {
+                    user: user.id().to_owned(),
+                    id: chat,
+                };
+                app.compact_read(&session, &model).await;
             }
-
-            let summary = app.model_for(TurnKind::Helpers);
-            let compacting = compaction::compact_session(
-                &app.store,
-                app.provider.as_ref(),
-                &summary,
-                &session,
-                limit,
-            );
-            for_job(TurnKind::Helpers.into(), compacting).await;
         });
+    }
+
+    /// Compacts `user`'s chat `chat` when its last prompt is over their limit on `model`,
+    /// the memory keeper first reading the turns it has not. Returns whether it compacted.
+    pub(crate) async fn compact_if_over(
+        self: &Arc<Self>,
+        user: &Arc<User>,
+        chat: Uuid,
+        model: &Model,
+    ) -> bool {
+        let session = SessionRef {
+            user: user.id().to_owned(),
+            id: chat,
+        };
+
+        if self.over_limit(&session, model).await.is_none() {
+            return false;
+        }
+
+        match compaction::waits_for_keeper(&self.store, &session).await {
+            Ok(true) => self.catch_up_keeper(user, &session).await,
+            Ok(false) => {}
+            Err(error) => {
+                log::warn!("unable to check what the memory keeper read: {error:#}; session={chat}")
+            }
+        }
+
+        self.compact_read(&session, model).await
+    }
+
+    /// Compacts `session` if it is over its limit and the memory keeper has read it.
+    async fn compact_read(&self, session: &SessionRef, model: &Model) -> bool {
+        let lock = chat_lock(&self.compactions, session.id);
+        let _one_at_a_time = lock.lock().await;
+        // Read under the lock: the compaction before this one resets the count.
+        let Some(limit) = self.over_limit(session, model).await else {
+            return false;
+        };
+        let summary = self.model_for(TurnKind::Helpers);
+        let compacting = compaction::compact_session(
+            &self.store,
+            self.provider.as_ref(),
+            &summary,
+            session,
+            limit,
+        );
+        for_job(TurnKind::Helpers.into(), compacting).await
+    }
+
+    /// The limit `session`'s last prompt is at or over, unless auto-compact is off.
+    async fn over_limit(&self, session: &SessionRef, model: &Model) -> Option<u32> {
+        let read = async {
+            anyhow::Ok((
+                self.store.compaction_settings(&session.user).await?,
+                self.store.context_tokens(session.id).await?,
+            ))
+        };
+        let (settings, tokens) = match read.await {
+            Ok(read) => read,
+            Err(error) => {
+                log::warn!(
+                    "reading what compaction needs failed: {error:#}; session={}",
+                    session.id
+                );
+                return None;
+            }
+        };
+        let window = self.provider.context_window(model).await;
+
+        compaction::compact_at(window, &settings).filter(|&limit| tokens >= Some(limit))
     }
 
     /// Retitles, one time each, sessions that have gone quiet.
@@ -707,7 +760,6 @@ impl App {
             provider: self.provider.as_ref(),
             models: &self.models,
             default: &self.llm.model,
-            summary: Some(self.model_for(TurnKind::Helpers)),
         }
     }
 

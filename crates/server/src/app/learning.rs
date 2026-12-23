@@ -1,10 +1,9 @@
 //! What the server adds to a turn after the model: Jev's scores and server-made calls.
 
-use super::{App, TurnKind};
+use super::{App, TurnKind, chat_lock};
 use crate::agent::metering::{as_agent, for_job};
 use crate::protocol::AgentName;
 use crate::{
-    AsyncMutex,
     account::user::User,
     agent::decision::Criteria,
     agent::followups,
@@ -39,6 +38,10 @@ data at their request; or a correction or a request to forget",
     no: "Small talk, thanks, pure questions about the world, conversions, translations, one-off tasks \
 that say nothing about the user, or facts already remembered",
 };
+
+/// Jev score below which a turn is not worth a memory keeper run of its own. Low on
+/// purpose: a wasted run costs less than a fact missed.
+pub(super) const MEMORY_WORTH: f64 = 0.15;
 
 /// Jev score above which the user corrected the approach, reviewing skills at once.
 pub(super) const CORRECTION_THRESHOLD: f64 = 0.7;
@@ -183,6 +186,13 @@ impl App {
     }
 }
 
+impl TurnScores {
+    /// Whether the memory keeper should read the turn now; also when nothing scored it.
+    pub(super) fn worth_keeping(memory: Option<f64>, corrected: bool) -> bool {
+        corrected || memory.is_none_or(|probability| probability >= MEMORY_WORTH)
+    }
+}
+
 /// One capture: the chat the memory keeper reads and where it came from.
 pub(crate) struct Capture {
     pub(crate) chat: Uuid,
@@ -212,21 +222,63 @@ impl App {
         let app = self.clone();
         let user = user.clone();
         tokio::spawn(async move {
-            let lock = app.capture_lock(capture.chat);
-            let _in_order = lock.lock().await;
-            // Waits for a free slot rather than drop the turn.
-            let Ok(_held) = app
-                .subagents
-                .hold(Pool::Memory, user.id(), &CancellationToken::new())
-                .await
-            else {
-                return;
+            let session = SessionRef {
+                user: user.id().to_owned(),
+                id: capture.chat,
             };
+            app.keep(&user, capture).await;
 
-            if let Err(error) = app.capture(&user, capture).await {
-                log::warn!("memory keeper failed: {error:#}; user={user}");
-            }
+            // A compaction may have been waiting for these turns to be read.
+            let model = app
+                .summarizer()
+                .model_for(&app.store, &session)
+                .await
+                .clone();
+            app.compact_read(&session, &model).await;
         });
+    }
+
+    /// Runs the memory keeper now on the turns of `session` it has not read, such as
+    /// the ones it skipped.
+    pub(super) async fn catch_up_keeper(self: &Arc<Self>, user: &Arc<User>, session: &SessionRef) {
+        let read = async {
+            anyhow::Ok((
+                self.store.session_context(session).await?,
+                self.store.memory_watermark(session).await?,
+            ))
+        };
+
+        match read.await {
+            Ok((Some(context), Some(watermark))) => {
+                let capture = Capture {
+                    chat: session.id,
+                    conversation: context.conversation,
+                    started: watermark,
+                    descriptions: HashMap::new(),
+                    live: Vec::new(),
+                };
+                self.keep(user, capture).await;
+            }
+            Ok(_) => {}
+            Err(error) => log::warn!("unable to read for the memory keeper: {error:#}"),
+        }
+    }
+
+    async fn keep(&self, user: &Arc<User>, capture: Capture) {
+        let lock = chat_lock(&self.captures, capture.chat);
+        let _in_order = lock.lock().await;
+        // Waits for a free slot rather than drop the turn.
+        let Ok(_held) = self
+            .subagents
+            .hold(Pool::Memory, user.id(), &CancellationToken::new())
+            .await
+        else {
+            return;
+        };
+
+        if let Err(error) = self.capture(user, capture).await {
+            log::warn!("memory keeper failed: {error:#}; user={user}");
+        }
     }
 
     /// Moves a chat's watermark to `to` without storing anything, for a turn that must not
@@ -238,19 +290,13 @@ impl App {
             id: chat,
         };
         tokio::spawn(async move {
-            let lock = app.capture_lock(chat);
+            let lock = chat_lock(&app.captures, chat);
             let _in_order = lock.lock().await;
 
             if let Err(error) = app.store.advance_memory_watermark(&session, to).await {
                 log::warn!("unable to move the memory watermark: {error:#}");
             }
         });
-    }
-
-    fn capture_lock(&self, chat: Uuid) -> Arc<AsyncMutex<()>> {
-        let mut locks = crate::lock(&self.captures);
-        locks.retain(|_, lock| Arc::strong_count(lock) > 1);
-        locks.entry(chat).or_default().clone()
     }
 
     async fn capture(&self, user: &Arc<User>, capture: Capture) -> anyhow::Result<()> {

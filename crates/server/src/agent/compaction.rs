@@ -3,7 +3,6 @@
 use crate::{
     agent::metering,
     agent::models::ModelChoices,
-    app::App,
     apps::permissions,
     protocol::{CompactionSettings, ContextUsage},
     store::{SessionRef, Store},
@@ -18,10 +17,8 @@ use flashmind::{
     core::{CompactionOverride, Conversation, EntryKind, agent::DEFAULT_RESERVE_TOKENS},
     types::{LlmProvider, Model},
 };
-use std::{ops::RangeInclusive, sync::Arc, time::Duration};
+use std::ops::RangeInclusive;
 
-/// How long a session over `compact_at` must be idle before the sweep compacts it.
-pub const IDLE_BEFORE_COMPACT: Duration = Duration::from_secs(15 * 60);
 /// What a user who never changed them gets: 80% of the window, at most 250k.
 pub const DEFAULTS: CompactionSettings = CompactionSettings {
     enabled: true,
@@ -40,27 +37,12 @@ const KEEP_RECENT_TOKENS: u32 = 20_000;
 const TRIM_OVER_CHARS: usize = 2000;
 /// Rough size of a token, to tell whether trimming was enough.
 const CHARS_PER_TOKEN: usize = 3;
-const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
-/// Checks for sessions to compact every minute.
-pub fn start(app: Arc<App>) {
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(SWEEP_EVERY);
-
-        loop {
-            interval.tick().await;
-            app.compact_idle_sessions().await;
-        }
-    });
-}
-
-/// Writes the summaries on each chat's last model, or on `summary` when the owner
-/// picked one; `default` covers sessions without one.
+/// The models a chat's context is measured by; `default` covers sessions without one.
 pub struct Summarizer<'a> {
     pub provider: &'a dyn LlmProvider,
     pub models: &'a ModelChoices,
     pub default: &'a Model,
-    pub summary: Option<Model>,
 }
 
 impl Summarizer<'_> {
@@ -77,18 +59,6 @@ impl Summarizer<'_> {
                 self.default
             }
         }
-    }
-
-    /// The smallest window of any model that can be summarized, where every
-    /// user's `compact_at` is lowest.
-    async fn smallest_window(&self) -> u32 {
-        let mut smallest = window_or_default(self.provider.context_window(self.default).await);
-
-        for model in self.models.all() {
-            smallest = smallest.min(window_or_default(self.provider.context_window(model).await));
-        }
-
-        smallest
     }
 }
 
@@ -165,44 +135,6 @@ pub async fn usage(
     })
 }
 
-/// Compacts every idle session over its model's `compact_at`.
-pub async fn compact_idle(store: &Store, summarizer: Summarizer<'_>) {
-    let window = summarizer.smallest_window().await;
-    let floor = SweepFloor {
-        window,
-        reply_room: reply_room(window),
-    };
-    let sessions = match store.sessions_to_compact(floor, IDLE_BEFORE_COMPACT).await {
-        Ok(sessions) => sessions,
-        Err(error) => {
-            log::warn!("unable to list sessions to compact: {error}");
-            return;
-        }
-    };
-
-    for quiet in sessions {
-        let model = summarizer.model_for(store, &quiet.session).await;
-        let window = summarizer.provider.context_window(model).await;
-        let Some(limit) = compact_at(window, &quiet.settings) else {
-            continue;
-        };
-
-        if quiet.context_tokens < limit {
-            continue;
-        }
-
-        let summary = summarizer.summary.as_ref().unwrap_or(model);
-        compact_session(store, summarizer.provider, summary, &quiet.session, limit).await;
-    }
-}
-
-/// The lowest `compact_at` of any model, for each user's settings to cut
-/// down to: the smallest window and the room the agent keeps for a reply there.
-pub struct SweepFloor {
-    pub window: u32,
-    pub reply_room: u32,
-}
-
 /// Compacts one session and logs how it went.
 pub async fn compact_session(
     store: &Store,
@@ -210,12 +142,32 @@ pub async fn compact_session(
     model: &Model,
     session: &SessionRef,
     limit: u32,
-) {
+) -> bool {
     match compact(store, provider, model, session, limit).await {
-        Ok(true) => log::info!("session compacted; session={}", session.id),
-        Ok(false) => {}
-        Err(error) => log::warn!("compaction failed: {error}; session={}", session.id),
+        Ok(true) => {
+            log::info!("session compacted; session={}", session.id);
+            true
+        }
+        Ok(false) => false,
+        Err(error) => {
+            log::warn!("compaction failed: {error}; session={}", session.id);
+            false
+        }
     }
+}
+
+/// Whether compaction has to wait for the memory keeper to read older turns.
+pub(crate) async fn waits_for_keeper(store: &Store, session: &SessionRef) -> Result<bool> {
+    let Some(context) = store.session_context(session).await? else {
+        return Ok(false);
+    };
+    let watermark = store.memory_watermark(session).await?;
+
+    Ok(unread_outside_recent(
+        &context.conversation,
+        watermark,
+        KEEP_RECENT_TOKENS,
+    ))
 }
 
 /// Returns whether the session's context was replaced.
@@ -235,7 +187,7 @@ async fn compact(
     }
 
     // The memory keeper reads turns in full, so none it has not read yet is trimmed or
-    // summarized; a later sweep compacts once it has.
+    // summarized; it is run first, and compaction follows once it has read them.
     let watermark = store.memory_watermark(session).await?;
 
     if unread_outside_recent(&before.conversation, watermark, KEEP_RECENT_TOKENS) {
@@ -273,9 +225,9 @@ async fn compact(
     );
     let summary = metering::as_agent(AgentName::Compaction, summarizing).await?;
     // With nothing old enough to summarize, saving still resets the token
-    // count, so the session is not picked again until a new turn measures
-    // it, and keeps whatever tool output was trimmed above. A run that
-    // started meanwhile changed the context; the next idle sweep retries.
+    // count, so the session is not compacted again until a new turn measures
+    // it, and keeps whatever tool output was trimmed above. A turn saved
+    // meanwhile changed the context; its own compaction retries.
     let saved = store.save_compacted(session, &before, &context).await?;
     let compacted = saved && summary.is_some();
 

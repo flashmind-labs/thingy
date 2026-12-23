@@ -49,3 +49,12 @@ fn a_quiet_pass_keeps_its_calls_but_not_its_text() {
         ]
     );
 }
+
+#[test]
+fn the_keeper_skips_only_turns_scored_clearly_not_worth_remembering() {
+    assert!(!TurnScores::worth_keeping(Some(MEMORY_WORTH - 0.01), false));
+    assert!(TurnScores::worth_keeping(Some(MEMORY_WORTH), false));
+    // No score, or a correction: it runs.
+    assert!(TurnScores::worth_keeping(None, false));
+    assert!(TurnScores::worth_keeping(Some(0.0), true));
+}

@@ -5,11 +5,7 @@ use super::{
     chats::{SESSION_TITLE, delete_chat, touch},
     updates::{Bumped, Readers, UpdateOp, log_chat, log_messages},
 };
-use crate::{
-    account::user::UserKey,
-    agent::compaction::SweepFloor,
-    protocol::{CompactionSettings, Session},
-};
+use crate::{account::user::UserKey, protocol::Session};
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
 use flashmind::core::{Conversation, ConversationEntry, EntryKind};
@@ -86,15 +82,6 @@ pub enum TitleSource {
     Provisional,
     /// The whole chat: kept, whatever is said next.
     WholeChat,
-}
-
-/// A quiet session and how big its last prompt was.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct QuietSession {
-    pub session: SessionRef,
-    pub context_tokens: u32,
-    /// When its user's chats compact on their own; never off here.
-    pub settings: CompactionSettings,
 }
 
 /// A session's model context plus the stored text it came from, for change checks on write.
@@ -1025,41 +1012,6 @@ impl Store {
         Ok(tokens
             .filter(|tokens| *tokens > 0)
             .map(|tokens| u32::try_from(tokens).unwrap_or(u32::MAX)))
-    }
-
-    /// Sessions idle for `idle`, with no run, of users who leave auto-compact on, whose
-    /// last prompt reached the lowest limit their settings give on any model (`floor`).
-    pub async fn sessions_to_compact(
-        &self,
-        floor: SweepFloor,
-        idle: Duration,
-    ) -> Result<Vec<QuietSession>> {
-        let rows = sqlx::query(
-            "SELECT m.user_id, c.id, s.context_tokens, u.auto_compact, u.compact_percent, u.compact_cap
-             FROM sessions s
-             JOIN chats c ON c.id = s.chat_id
-             JOIN chat_members m ON m.chat_id = c.id
-             JOIN users u ON u.id = m.user_id
-             WHERE s.context_tokens >= LEAST(u.compact_cap::bigint, $1 * u.compact_percent / 100, $3)
-               AND u.auto_compact
-               AND c.updated_at <= now() - make_interval(secs => $2)
-               AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.chat_id = c.id AND r.status = 'running')",
-        )
-        .bind(i64::from(floor.window))
-        .bind(idle.as_secs_f64())
-        .bind(i64::from(floor.reply_room))
-        .fetch_all(&self.pool)
-        .await?;
-        rows.iter()
-            .map(|row| {
-                let tokens: i64 = row.try_get(2)?;
-                Ok(QuietSession {
-                    session: session_ref(row)?,
-                    context_tokens: u32::try_from(tokens).unwrap_or(u32::MAX),
-                    settings: super::location::compaction_settings(row, 3)?,
-                })
-            })
-            .collect()
     }
 }
 

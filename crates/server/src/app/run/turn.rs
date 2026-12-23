@@ -7,8 +7,8 @@ use super::{
         desktop::{self, MacSession},
         device::Parked,
         learning::{
-            Capture, ServerCall, TurnState, add_server_calls, drop_follow_ups, drop_text_since,
-            earlier_turns,
+            Capture, ServerCall, TurnScores, TurnState, add_server_calls, drop_follow_ups,
+            drop_text_since, earlier_turns,
         },
         memory_context,
     },
@@ -113,7 +113,7 @@ impl App {
             stored_context.map_or_else(Conversation::new, |context| context.conversation);
         drop_follow_ups(&mut conversation);
         // A routine runs without the chat's history; its turn joins the context once it ends.
-        let chat_context = (is_cron && answer.is_none())
+        let mut chat_context = (is_cron && answer.is_none())
             .then(|| mem::replace(&mut conversation, Conversation::new()));
 
         // Spoken turns, and turns resuming one, run on the fast voice model.
@@ -167,6 +167,19 @@ impl App {
                 .or(bot_model)
                 .unwrap_or_else(|| self.model_for(kind))
         };
+        // A chat whose compaction after its last turn did not happen, or whose model
+        // now has a smaller window, is compacted before the prompt is built.
+        let compacting = self.compact_if_over(user, chat, &model);
+        if cancel.run_until_cancelled(compacting).await == Some(true)
+            && let Some(compacted) = user.context(chat).await?
+        {
+            let mut compacted = compacted.conversation;
+            drop_follow_ups(&mut compacted);
+            match &mut chat_context {
+                Some(set_aside) => *set_aside = compacted,
+                None => conversation = compacted,
+            }
+        }
         let thinking = message
             .thinking
             .or_else(|| resumed.as_ref().and_then(|turn| turn.thinking))
@@ -1383,8 +1396,9 @@ impl App {
         }
 
         // Memory is kept by a background agent that reads the chat once the turn ends; a routine's turn only when the
-        // user answered it, and never a turn on untrusted text. A turn that did not complete is
-        // stored by the next capture of the chat.
+        // user answered it, and never a turn on untrusted text. A turn that did not complete, or
+        // that scored as not worth remembering, is read by the next capture of the chat.
+        let mut capture = None;
         let mut memory_score = None;
         // Whether the user corrected the last turn's approach, worth a skill review now.
         let mut corrected = false;
@@ -1420,16 +1434,13 @@ impl App {
                         permissions::shorten(steps, 600)
                     ))
                 });
-            self.capture_memories(
-                user,
-                Capture {
-                    chat,
-                    conversation: conversation.clone(),
-                    started: turn_from,
-                    descriptions: live.tool_descriptions(),
-                    live: handed.into_iter().collect(),
-                },
-            );
+            capture = Some(Capture {
+                chat,
+                conversation: conversation.clone(),
+                started: turn_from,
+                descriptions: live.tool_descriptions(),
+                live: handed.into_iter().collect(),
+            });
         }
 
         if status == RunStatus::Completed && !background {
@@ -1509,6 +1520,20 @@ impl App {
                         }],
                     );
                 }
+            }
+        }
+
+        if let Some(capture) = capture {
+            let run_it =
+                TurnScores::worth_keeping(memory_score, corrected) || !capture.live.is_empty();
+            log::info!(
+                "memory keeper {}; score={memory_score:?} run_id={}",
+                if run_it { "runs" } else { "skipped" },
+                run.id
+            );
+
+            if run_it {
+                self.capture_memories(user, capture);
             }
         }
 
@@ -1695,7 +1720,8 @@ impl App {
 
         let turn = FinishedTurn {
             context: stored.as_ref().unwrap_or(&conversation),
-            prompt_tokens: stored.is_none().then_some(prompt_tokens),
+            // Zero means no call measured it, which must not hide the last count.
+            prompt_tokens: (stored.is_none() && prompt_tokens > 0).then_some(prompt_tokens),
             steps: &saved.steps,
             stands_alone: completed_cron,
             bump: !silent,
@@ -1799,14 +1825,8 @@ impl App {
             self.count_for_skills(user, chat, calls, corrected);
         }
 
-        self.compact_after_turn(
-            SessionRef {
-                user: user.id().to_owned(),
-                id: chat,
-            },
-            model.clone(),
-            prompt_tokens,
-        );
+        // The keeper must not read a turn on untrusted text before the skip above lands.
+        self.compact_after_turn(user, chat, model.clone(), keeps_memory);
         log::info!(
             "turn timing; run_id={} status={} model={model} {timer}",
             run.id,

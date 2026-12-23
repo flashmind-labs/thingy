@@ -1,12 +1,16 @@
 use super::*;
 use crate::account::user::{User, UserKey};
+use crate::agent::models::ModelChoices;
+use crate::app::{App, ServerTools};
 use crate::store::{CreateRun, FinishedTurn, RunStatus, TestDb, test_chat, test_steps};
 use async_trait::async_trait;
 use flashmind::{
     core::{Conversation, ConversationEntry},
-    types::{CompletionRequest, CompletionStream, FinishReason, Provider, StreamEvent},
+    types::{
+        AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, Provider, StreamEvent,
+    },
 };
-use uuid::Uuid;
+use std::sync::Arc;
 
 struct SummaryStub;
 
@@ -73,68 +77,73 @@ async fn save_chat(store: &Store, name: &str, chat: &Conversation, tokens: u32) 
     }
 }
 
-async fn make_idle(store: &Store, session: Uuid) {
-    sqlx::query("UPDATE chats SET updated_at='2000-01-01T00:00:00Z' WHERE id=$1")
-        .bind(session)
-        .execute(store.pool())
-        .await
-        .unwrap();
+async fn app(store: &Store) -> (Arc<App>, Arc<User>) {
+    let provider = Arc::new(SummaryStub);
+    let model: Model = "openai:test".parse().unwrap();
+    let choices = ModelChoices::resolve(provider.as_ref(), model.clone(), Vec::new()).await;
+    let app = App::new(
+        store.clone(),
+        provider,
+        AgentLlmConfig::new(model),
+        ServerTools::default(),
+        choices,
+    );
+    (app, User::for_test(store.clone(), "alice"))
+}
+
+async fn compacted(store: &Store, session: &SessionRef) -> bool {
+    let context = store.session_context(session).await.unwrap().unwrap();
+    context
+        .conversation
+        .entries()
+        .iter()
+        .any(|entry| entry.is_summary())
 }
 
 #[tokio::test]
-async fn compacts_only_long_idle_sessions_and_keeps_the_messages() {
+async fn compacts_a_chat_over_its_limit_and_keeps_the_messages() {
     let db = TestDb::new().await.unwrap();
     let store = db.store().await.unwrap();
     let model: Model = "openai:test".parse().unwrap();
-    let models = ModelChoices::only(model.clone());
-    let stub = SummaryStub;
-    let summarizer = || Summarizer {
-        provider: &stub,
-        models: &models,
-        default: &model,
-        summary: None,
-    };
+    let (app, user) = app(&store).await;
+    let long = save(&store, "long", 150_000).await;
+    let short = save(&store, "short", 50_000).await;
 
-    let long_idle = save(&store, "long-idle", 150_000).await;
-    let long_active = save(&store, "long-active", 150_000).await;
-    let short_idle = save(&store, "short-idle", 50_000).await;
-    make_idle(&store, long_idle.id).await;
-    make_idle(&store, short_idle.id).await;
+    assert!(app.compact_if_over(&user, long.id, &model).await);
+    assert!(!app.compact_if_over(&user, short.id, &model).await);
 
-    compact_idle(&store, summarizer()).await;
-
-    let context = |s: SessionRef| {
-        let store = store.clone();
-        async move {
-            User::for_test(store.clone(), &s.user)
-                .context(s.id)
-                .await
-                .unwrap()
-                .unwrap()
-                .conversation
-        }
-    };
-    let compacted = context(long_idle.clone()).await;
-    assert!(compacted.entries().iter().any(|e| e.is_summary()));
-    assert!(compacted.entries().len() < long_chat().entries().len());
+    let context = store.session_context(&long).await.unwrap().unwrap();
+    let entries = context.conversation.entries();
+    assert!(entries.iter().any(|entry| entry.is_summary()));
     // The two newest turns are kept verbatim after the summary.
-    assert_eq!(compacted.entries().last().unwrap().content(), "reply 3");
+    assert_eq!(entries.last().unwrap().content(), "reply 3");
+    assert!(!compacted(&store, &short).await);
 
     // The apps still get every message.
-    let messages = store.chat_messages(long_idle.id).await.unwrap();
+    let messages = store.chat_messages(long.id).await.unwrap();
     assert_eq!(messages.len(), test_steps(&long_chat()).len());
+    // Compacting resets the token count, so it is not done twice.
+    assert!(!app.compact_if_over(&user, long.id, &model).await);
+}
 
-    for untouched in [long_active, short_idle] {
-        let context = context(untouched).await;
-        assert!(!context.entries().iter().any(|e| e.is_summary()));
-    }
-
-    // Compacting resets the token count, so the next sweep leaves it alone.
-    let picked = store
-        .sessions_to_compact(default_floor(), IDLE_BEFORE_COMPACT)
+#[tokio::test]
+async fn the_memory_keeper_reads_skipped_turns_before_they_are_compacted() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let model: Model = "openai:test".parse().unwrap();
+    let (app, user) = app(&store).await;
+    let chat = long_chat();
+    let session = save_chat(&store, "skipped", &chat, 150_000).await;
+    let read_to = chat.entries()[2].timestamp;
+    store
+        .advance_memory_watermark(&session, read_to)
         .await
         .unwrap();
-    assert!(picked.is_empty());
+
+    assert!(app.compact_if_over(&user, session.id, &model).await);
+    assert!(compacted(&store, &session).await);
+    let watermark = store.memory_watermark(&session).await.unwrap().unwrap();
+    assert!(watermark > chat.entries().last().unwrap().timestamp);
 }
 
 #[tokio::test]
@@ -230,13 +239,6 @@ async fn compaction_waits_until_the_memory_keeper_read_the_turns() {
     );
 }
 
-fn default_floor() -> SweepFloor {
-    SweepFloor {
-        window: DEFAULT_WINDOW,
-        reply_room: reply_room(DEFAULT_WINDOW),
-    }
-}
-
 fn settings(enabled: bool, percent: u8, cap_tokens: u32) -> CompactionSettings {
     CompactionSettings {
         enabled,
@@ -290,41 +292,29 @@ fn compact_at_follows_the_users_settings() {
 }
 
 #[tokio::test]
-async fn the_sweep_follows_each_users_settings() {
+async fn compaction_follows_each_users_settings() {
     let db = TestDb::new().await.unwrap();
     let store = db.store().await.unwrap();
+    let model: Model = "openai:test".parse().unwrap();
+    let (app, user) = app(&store).await;
     let alice = UserKey::for_test("alice");
-
     let medium = save(&store, "medium", 80_000).await;
-    make_idle(&store, medium.id).await;
+
     // 80k is under the default 102k on a 128k window.
-    let picked = store
-        .sessions_to_compact(default_floor(), IDLE_BEFORE_COMPACT)
+    assert!(!app.compact_if_over(&user, medium.id, &model).await);
+
+    // Off: not even over the limit.
+    store
+        .set_compaction_settings(&alice, &settings(false, 50, 250_000))
         .await
         .unwrap();
-    assert!(picked.is_empty());
+    assert!(!app.compact_if_over(&user, medium.id, &model).await);
 
     // At 50% it is over the 64k limit.
     let half = settings(true, 50, 250_000);
     store.set_compaction_settings(&alice, &half).await.unwrap();
     assert_eq!(store.compaction_settings("alice").await.unwrap(), half);
-    let picked = store
-        .sessions_to_compact(default_floor(), IDLE_BEFORE_COMPACT)
-        .await
-        .unwrap();
-    assert_eq!(picked.len(), 1);
-    assert_eq!(picked[0].settings, half);
-
-    // Off: never picked.
-    store
-        .set_compaction_settings(&alice, &settings(false, 50, 250_000))
-        .await
-        .unwrap();
-    let picked = store
-        .sessions_to_compact(default_floor(), IDLE_BEFORE_COMPACT)
-        .await
-        .unwrap();
-    assert!(picked.is_empty());
+    assert!(app.compact_if_over(&user, medium.id, &model).await);
     // A user the server does not know gets the defaults.
     assert_eq!(store.compaction_settings("nobody").await.unwrap(), DEFAULTS);
 }
