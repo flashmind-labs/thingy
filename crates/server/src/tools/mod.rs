@@ -41,6 +41,7 @@ pub(crate) mod server_shell;
 pub(crate) mod sessions;
 pub(crate) mod shell;
 pub(crate) mod show;
+pub(crate) mod skill_folder;
 pub(crate) mod skills;
 pub(crate) mod stocks;
 pub(crate) mod suggest;
@@ -93,6 +94,7 @@ pub fn registry(
     registry.register(Arc::new(skills::SkillTool {
         store: app.store.clone(),
         owner: user.skill_owner(),
+        folders: skill_folder::ROOT.into(),
     }));
     registry.register(time_tool());
     registry.register(js_tool());

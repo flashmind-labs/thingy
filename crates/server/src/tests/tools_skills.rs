@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::TestDb;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
@@ -58,4 +59,45 @@ fn the_web_dashboard_skill_tells_how_a_page_gets_its_data() {
     );
     let viewed = handle_builtin(&view, Action::View, "web-dashboard").expect("handled");
     assert!(viewed.output().contains("thingy.data("));
+}
+
+#[tokio::test]
+async fn a_folder_skill_is_read_from_its_folder() {
+    let db = TestDb::new().await.expect("a database");
+    let store = db.store().await.expect("a store");
+    let owner = UserKey::for_test("alice");
+    let new = NewSkill {
+        name: "pdf",
+        description: "PDFs",
+        body: "pointer",
+        by_user: true,
+    };
+    let id = store
+        .create_skill(&owner, new)
+        .await
+        .expect("saved")
+        .expect("new");
+    let root = tempfile::tempdir().expect("a folder");
+    let folder = skill_folder::installed(root.path(), id);
+    std::fs::create_dir_all(&folder).expect("made");
+    let steps = format!("First step.\n{}", "x".repeat(skills::BODY_MAX));
+    let file = format!("---\nname: pdf\n---\n{steps}");
+    std::fs::write(folder.join("SKILL.md"), file).expect("written");
+    let tool = SkillTool {
+        store,
+        owner,
+        folders: root.path().to_owned(),
+    };
+    let cancel = CancellationToken::new();
+    let call = ToolContext::new(
+        "c1",
+        json!({"action": "view", "name": "pdf"}),
+        None,
+        &cancel,
+    );
+
+    let viewed = tool.execute(call).await.expect("ran");
+
+    assert!(viewed.output().contains(&steps), "{}", viewed.output());
+    assert!(viewed.output().contains(&folder.display().to_string()));
 }

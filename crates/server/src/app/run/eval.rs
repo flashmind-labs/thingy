@@ -658,6 +658,7 @@ impl App {
             store: self.store.clone(),
             owner: user.skill_owner(),
             approved: None,
+            folders: None,
         }));
         registry.register(Arc::new(mcp_servers::ListMcpServersTool {
             user: user.clone(),

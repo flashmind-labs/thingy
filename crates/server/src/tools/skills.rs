@@ -1,6 +1,9 @@
 //! `skill`: loads, creates and updates the user's skills.
 
-use super::memory::{arg, opt_arg, reply};
+use super::{
+    memory::{arg, opt_arg, reply},
+    skill_folder,
+};
 use crate::{
     account::user::UserKey,
     memory::skills,
@@ -10,6 +13,7 @@ use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use flashmind::types::tool::{Tool, ToolContext, ToolResult};
 use serde_json::{Value, json};
+use std::{fmt::Write, path::PathBuf};
 
 pub(crate) const NAME: &str = "skill";
 
@@ -35,6 +39,8 @@ enum Action {
 pub(crate) struct SkillTool {
     pub store: Store,
     pub owner: UserKey,
+    /// Where skills installed as folders are.
+    pub folders: PathBuf,
 }
 
 #[async_trait]
@@ -137,14 +143,26 @@ impl SkillTool {
     async fn view(&self, ctx: &ToolContext<'_>, name: &str) -> Result<ToolResult> {
         match self.store.use_skill(&self.owner, name).await? {
             Some(skill) => {
-                let text = if skill.description.trim().is_empty() {
-                    format!("# {}\n\n{}", skill.name, skill.body)
+                let folder = skill_folder::installed(&self.folders, skill.id);
+                // A folder's own file holds its steps, however long they are.
+                let steps = skill_folder::steps(&folder).await;
+                let body = steps.as_deref().unwrap_or(&skill.body);
+                let mut text = if skill.description.trim().is_empty() {
+                    format!("# {}\n\n{body}", skill.name)
                 } else {
-                    format!(
-                        "# {}\n\n{}\n\n{}",
-                        skill.name, skill.description, skill.body
-                    )
+                    format!("# {}\n\n{}\n\n{body}", skill.name, skill.description)
                 };
+
+                if folder.is_dir() {
+                    let _ = write!(
+                        text,
+                        "\n\nThis skill's files are in {} on the server. Its paths are relative \
+                         to that folder: read them and run its scripts there with run_command \
+                         on the server.",
+                        folder.display()
+                    );
+                }
+
                 reply(ctx, text)
             }
             None => Ok(ToolResult::failure(

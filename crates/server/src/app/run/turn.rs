@@ -387,6 +387,7 @@ impl App {
                 store: self.store.clone(),
                 owner: user.skill_owner(),
                 approved: allowed_once.clone(),
+                folders: tools::server_shell::available().then(|| tools::skill_folder::ROOT.into()),
             }));
         }
 

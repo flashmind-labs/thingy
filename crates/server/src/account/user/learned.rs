@@ -13,6 +13,7 @@ use crate::{
         SpeakingLanguages,
     },
     store::{Fact, MEMORY_CATEGORIES, MemoryRow, Noted, SkillPatch, SkillRow},
+    tools::skill_folder,
     voice::stt::{Languages, SPEAKING_CHOICES},
 };
 use anyhow::Result;
@@ -20,6 +21,7 @@ use flashmind::llm::openrouter::JevUsage;
 use flashmind::types::TokenUsage;
 use futures::{StreamExt, stream};
 use std::fmt::Write;
+use std::path::Path;
 use uuid::Uuid;
 use whatlang::Lang;
 
@@ -394,7 +396,13 @@ impl User {
     }
 
     pub async fn delete_skill(&self, id: Uuid) -> Result<bool> {
-        self.store.delete_skill(&self.key, id).await
+        let deleted = self.store.delete_skill(&self.key, id).await?;
+
+        if deleted {
+            skill_folder::remove(Path::new(skill_folder::ROOT), id).await;
+        }
+
+        Ok(deleted)
     }
 
     /// Puts back the version before the skill's last change.
