@@ -11,7 +11,8 @@ const WIDTH: usize = 200;
 
 /// Tags that mark a string as HTML rather than text that happens to hold a `<`.
 const HTML_TAGS: &[&str] = &[
-    "<html", "<body", "<div", "<table", "<td", "<p>", "<p ", "<br", "<span",
+    "<html", "<body", "<div", "<table", "<td", "<p>", "<p ", "<br", "<span", "<a href=", "<ul>",
+    "<ul ", "<ol>", "<ol ", "<li>", "<li ", "<h1", "<h2", "<h3",
 ];
 
 /// Wraps each tool so the HTML in its successful results becomes Markdown.

@@ -19,3 +19,13 @@ fn outlook_body_becomes_markdown() {
     assert!(!content.contains("margin"));
     assert_eq!(converted["value"][0]["subject"], "Arrival");
 }
+
+#[test]
+fn fragments_become_markdown() {
+    let link = convert_output(r#"<a href="https://example.com/a">Open</a>"#).unwrap();
+    assert!(link.contains("[Open][1]"));
+    assert!(link.contains("[1]: https://example.com/a"));
+    assert_eq!(convert_output("<ul><li>One</li></ul>").unwrap(), "* One");
+    assert_eq!(convert_output("<h2>News</h2>").unwrap(), "## News");
+    assert_eq!(convert_output("write to <ana@example.com>, a < b"), None);
+}
