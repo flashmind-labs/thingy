@@ -73,17 +73,18 @@ function Prompt({
       }}
     >
       <div>
-        <h3>{title}</h3>
-        {prompt !== title && <p>{prompt}</p>}
-        <button onClick={() => use(send)}>
-          <ArrowUp size={18} />
-          Send
-        </button>
-        <button onClick={() => use(edit)}>
-          <Pencil size={18} />
-          Edit first
-        </button>
-        <button onClick={close}>Cancel</button>
+        {prompt !== title && <h3>{title}</h3>}
+        <p>{prompt}</p>
+        <div className="acts">
+          <button className="dbtn" onClick={() => use(edit)}>
+            <Pencil size={17} />
+            Edit
+          </button>
+          <button className="dbtn pri" onClick={() => use(send)}>
+            <ArrowUp size={18} />
+            Send
+          </button>
+        </div>
       </div>
     </dialog>,
     document.body,

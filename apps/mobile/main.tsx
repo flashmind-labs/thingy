@@ -18,7 +18,7 @@ import {
   normalizeBotColor,
   type Bot,
 } from "../desktop/src/lists/bots-state.ts";
-import { Check, ChevronLeft, Copy, Pencil } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Copy, Pencil } from "lucide-react";
 import {
   editConsequence,
   PromptEditorView,
@@ -837,10 +837,15 @@ function App() {
               .map((c) => (
                 <button
                   key={c.id}
-                  className="dbtn attention"
+                  className="attention"
                   onClick={() => void run(() => open(c))}
                 >
-                  {c.title} needs your input
+                  <i />
+                  <span>
+                    <b>{c.title || "Untitled"}</b>
+                    <small>Needs your input</small>
+                  </span>
+                  <ChevronRight size={18} />
                 </button>
               ))}
           <section

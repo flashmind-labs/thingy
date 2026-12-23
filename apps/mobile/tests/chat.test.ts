@@ -404,15 +404,22 @@ for (const browser of [chromium, webkit]) {
         .getByText("List the payments due this month, by date.")
         .waitFor();
       await page.mouse.up();
+      // The same press must not select the words of the sheet under it.
+      assert.equal(
+        await sheet
+          .locator("p")
+          .evaluate((el) => getComputedStyle(el).userSelect),
+        "none",
+      );
       if (process.env.SHOTS)
         await page.screenshot({
           path: `${process.env.SHOTS}/${browser.name()}-starter.png`,
         });
-      await sheet.getByRole("button", { name: "Cancel" }).click();
+      await page.mouse.click(200, 40);
       await sheet.waitFor({ state: "detached" });
       await button("Plan payments").waitFor();
       await button("Plan payments").click({ button: "right" });
-      await sheet.getByRole("button", { name: "Edit first" }).click();
+      await sheet.getByRole("button", { name: "Edit" }).click();
       const field = page.getByPlaceholder("Message Thingy");
       assert.equal(
         await field.inputValue(),
