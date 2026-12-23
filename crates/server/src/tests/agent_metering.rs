@@ -175,3 +175,40 @@ async fn a_charged_call_also_counts_for_its_chat() {
     assert_eq!(usage.background.map(|b| b.calls), Some(1));
     assert_eq!(usage.last_turn.map(|t| t.calls), Some(2));
 }
+
+#[tokio::test]
+async fn a_call_is_kept_with_its_agent_across_tasks() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let metered: Arc<dyn LlmProvider> =
+        Arc::new(Metered::new(Arc::new(UsageStub), store.clone()).await);
+
+    // An agent runs in a task of its own, which takes the caller's work along.
+    let work = as_agent(
+        AgentName::MemoryKeeper,
+        for_job(ModelUse::Background, async { current_work() }),
+    )
+    .await;
+    let agent = ForJob::new(metered, work);
+    tokio::spawn(async move { agent.complete(request(Some("alice"))).count().await })
+        .await
+        .unwrap();
+
+    let mut row = None;
+
+    for _ in 0..100 {
+        row = sqlx::query("SELECT agent, job FROM model_calls")
+            .fetch_optional(store.pool())
+            .await
+            .unwrap();
+        if row.is_some() {
+            break;
+        }
+
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let row = row.expect("the call was saved");
+    assert_eq!(row.get::<String, _>("agent"), "memory_keeper");
+    assert_eq!(row.get::<String, _>("job"), "background");
+}

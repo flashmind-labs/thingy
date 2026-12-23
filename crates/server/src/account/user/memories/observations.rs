@@ -1,5 +1,6 @@
 //! A keeper can edit one inspected memory. A background run can only annotate its batch.
 use super::User;
+use crate::protocol::{AgentAction, AgentName};
 use crate::{app::App, memory::memories::graph::Batch};
 use crate::{
     memory::memories::graph::Observation,
@@ -107,6 +108,22 @@ impl User {
             .await
     }
 
+    /// Keeps that the relation indexer saved `count` memories.
+    pub(super) async fn note_indexed(&self, count: usize) {
+        if count == 0 {
+            return;
+        }
+
+        let detail = format!("{count} indexed");
+        self.note(
+            AgentName::RelationIndexer,
+            AgentAction::RelationsIndexed,
+            None,
+            Some(&detail),
+        )
+        .await;
+    }
+
     async fn annotate_batch(
         &self,
         app: &App,
@@ -125,6 +142,8 @@ impl User {
             .await?;
         if saved.is_empty() {
             result?;
+        } else {
+            self.note_indexed(saved.len()).await;
         }
         Ok(saved)
     }

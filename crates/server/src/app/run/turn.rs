@@ -19,8 +19,9 @@ use super::{
     steer::{self, Pass, Taken},
 };
 use crate::account::user::Recall;
-use crate::agent::metering::{ForJob, for_job};
+use crate::agent::metering::{ForJob, Work, as_agent, for_job};
 use crate::app::{TurnKind, terminals::ChatKey};
+use crate::protocol::AgentName;
 use crate::{
     account::user::User,
     agent::compaction,
@@ -929,7 +930,11 @@ impl App {
                 compaction::DEFAULTS
             });
         let window = self.provider.context_window(&model).await;
-        let provider = Arc::new(ForJob::new(self.provider.clone(), kind.into()));
+        let work = Work {
+            job: Some(kind.into()),
+            agent: Some(AgentName::ChatTurn),
+        };
+        let provider = Arc::new(ForJob::new(self.provider.clone(), work));
         let mut agent = Agent::builder(provider)
             .llm(llm)
             .tools(registry)
@@ -1480,17 +1485,14 @@ impl App {
                 // Follow-ups are written only with Jev set up.
                 let follow_up = async {
                     self.decision()?;
-                    for_job(
-                        TurnKind::Helpers.into(),
-                        followups::write(
-                            generator,
-                            follow_up,
-                            kind,
-                            &exchange.latest.reply,
-                            scores.follow_up,
-                        ),
-                    )
-                    .await
+                    let writing = followups::write(
+                        generator,
+                        follow_up,
+                        kind,
+                        &exchange.latest.reply,
+                        scores.follow_up,
+                    );
+                    as_agent(AgentName::Other, for_job(TurnKind::Helpers.into(), writing)).await
                 };
                 memory_score = scores.memory;
                 corrected = scores.corrected;

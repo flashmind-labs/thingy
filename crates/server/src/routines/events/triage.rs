@@ -6,7 +6,8 @@ use super::{
     EventApp,
     pipeline::{self, Settings},
 };
-use crate::agent::metering::for_job;
+use crate::agent::metering::{as_agent, for_job};
+use crate::protocol::{AgentAction, AgentName};
 use crate::{
     account::user::User,
     agent::subagents::{Decision, Failure, Kind, Spec},
@@ -249,11 +250,11 @@ pub(crate) fn urgent_looking(rows: &[EventRow]) -> Vec<EventRow> {
 /// Triages `rows`, already moved to triaging, and acts on the decision as a sub-agent task.
 pub(crate) async fn run(app: Arc<App>, user: Arc<User>, rows: Vec<EventRow>, settings: Settings) {
     let spec = spec(&app, &user, &rows, &settings.triage).await;
-    let decided = for_job(
+    let deciding = for_job(
         TurnKind::EventTriage.into(),
         app.subagents.run(user.id(), spec),
-    )
-    .await;
+    );
+    let decided = as_agent(AgentName::EventTriage, deciding).await;
 
     if let Err(error) = settle(&app, &user, &rows, decided, &settings).await {
         log::warn!("events: unable to settle a triage: {error:#}; user={user}");
@@ -304,10 +305,15 @@ pub(crate) async fn settle(
                 reason: why,
                 refs: &refs,
             };
-            (
-                user.log_triage(&entry, &ids).await?,
-                *urgency == Urgency::Now,
+            let id = user.log_triage(&entry, &ids).await?;
+            user.note(
+                AgentName::EventTriage,
+                AgentAction::EventInformed,
+                None,
+                Some(summary),
             )
+            .await;
+            (id, *urgency == Urgency::Now)
         }
         Triage::Ignore { reason } => {
             let entry = NewTriage {
@@ -317,7 +323,15 @@ pub(crate) async fn settle(
                 reason,
                 refs: &[],
             };
-            (user.log_triage(&entry, &ids).await?, false)
+            let id = user.log_triage(&entry, &ids).await?;
+            user.note(
+                AgentName::EventTriage,
+                AgentAction::EventIgnored,
+                None,
+                Some(reason),
+            )
+            .await;
+            (id, false)
         }
     };
     let wake_left = wanted_wake && app.events.take_wake(user.id());

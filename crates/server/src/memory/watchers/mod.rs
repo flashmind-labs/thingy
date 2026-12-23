@@ -17,6 +17,7 @@ pub use improvement::{Cause, FindingKind, FindingStatus};
 pub use runner::{Hub, Settings, TimingSettings, WatcherSettings, start};
 pub(crate) use trigger::{ChatActivity, WatcherState};
 
+use crate::protocol::AgentName;
 use strum::{EnumString, IntoStaticStr};
 
 /// Each watcher, by the name its place is kept under.
@@ -26,6 +27,16 @@ pub enum WatcherKind {
     Memory,
     Skills,
     Improvement,
+}
+
+impl From<WatcherKind> for AgentName {
+    fn from(kind: WatcherKind) -> Self {
+        match kind {
+            WatcherKind::Memory => Self::MemoryWatcher,
+            WatcherKind::Skills => Self::SkillWatcher,
+            WatcherKind::Improvement => Self::ImprovementWatcher,
+        }
+    }
 }
 
 impl WatcherKind {

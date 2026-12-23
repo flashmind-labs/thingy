@@ -3,7 +3,9 @@
 use super::App;
 use crate::{
     account::user::User,
+    agent::metering::as_agent,
     memory::skills::{self, REVIEW_TOOL_CALLS, REVIEW_TURNS},
+    protocol::AgentName,
     store::Review,
 };
 use chrono::Utc;
@@ -48,12 +50,16 @@ impl App {
             let transcript = skills::transcript(read);
             let generator = app.generator(user.id());
             let owner = user.skill_owner();
-            match skills::review(&app.store, generator, &owner, &transcript).await {
-                Ok(done) => log::info!(
-                    "skill review: created {:?}, updated {:?}; user={user} chat={chat}",
-                    done.created,
-                    done.updated
-                ),
+            let reviewing = skills::review(&app.store, generator, &owner, &transcript);
+            match as_agent(AgentName::SkillReview, reviewing).await {
+                Ok(done) => {
+                    done.note(&user, AgentName::SkillReview, chat).await;
+                    log::info!(
+                        "skill review: created {:?}, updated {:?}; user={user} chat={chat}",
+                        done.created,
+                        done.updated
+                    );
+                }
                 Err(error) => log::warn!("skill review failed: {error:#}; user={user}"),
             }
         });

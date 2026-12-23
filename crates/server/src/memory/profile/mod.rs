@@ -6,6 +6,7 @@ pub mod curator;
 mod notes;
 mod source;
 pub mod view;
+use crate::{agent::metering::as_agent, protocol::AgentName};
 use condense::condense;
 use notes::{CONCURRENCY, DOSSIER_SYSTEM, extract, pack, parse_day};
 use source::sources;
@@ -160,7 +161,8 @@ async fn read(app: Arc<App>, user: Arc<User>, source: Source, claim: Claim) {
         return;
     }
 
-    match condense(generator, &user, source).await {
+    let condensing = condense(generator, &user, source);
+    match as_agent(AgentName::ProfileCurator, condensing).await {
         Ok(learned) => notify(&user, source, &summary, learned),
         Err(error) => log::warn!("profile: condensing stopped: {error:#}; user={user}"),
     }
@@ -180,7 +182,8 @@ fn due(state: &ProfileRead, now: DateTime<Utc>) -> bool {
 
 /// Condenses the notes not condensed yet, logging the outcome.
 async fn condense_left(generator: Generator<'_>, user: &User, source: Source) {
-    match condense(generator, user, source).await {
+    let condensing = condense(generator, user, source);
+    match as_agent(AgentName::ProfileCurator, condensing).await {
         Ok(0) => {}
         Ok(learned) => log::info!("profile: condensed; user={user} learned={learned}"),
         Err(error) => log::warn!("profile: condensing stopped: {error:#}; user={user}"),

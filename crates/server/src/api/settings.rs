@@ -91,6 +91,19 @@ pub(super) async fn get_usage_details(
     Ok(cx.app.usage_details(&cx.user, session_id).await?)
 }
 
+/// The caller's model use per agent.
+pub(super) async fn get_agent_metrics(cx: Cx, _: GetAgentMetrics) -> Reply<AgentMetrics> {
+    Ok(cx.app.store.agent_metrics(cx.user.id()).await?)
+}
+
+/// What background agents changed for the caller.
+pub(super) async fn list_agent_log(
+    cx: Cx,
+    ListAgentLog { before }: ListAgentLog,
+) -> Reply<AgentLogPage> {
+    Ok(cx.app.store.agent_log(cx.user.id(), before).await?)
+}
+
 /// The OpenRouter models the owner may pick.
 pub(super) async fn list_owner_model_choices(
     cx: Cx,

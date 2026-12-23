@@ -40,7 +40,8 @@ pub use notice::{Answer, Draws, Message, Reach, UserNotice};
 pub(crate) use owner_models::openrouter_model;
 pub use voice::LiveTranscription;
 
-use crate::agent::metering::for_job;
+use crate::agent::metering::{as_agent, for_job};
+use crate::protocol::AgentName;
 use crate::{
     AsyncMutex,
     account::credentials::CredentialKey,
@@ -658,6 +659,7 @@ impl App {
     pub async fn retitle_idle_sessions(&self) {
         let llm = self.llm_for(TurnKind::Helpers);
         let retitling = titles::retitle_idle(&self.store, self.provider.as_ref(), &llm);
+        let retitling = as_agent(AgentName::ChatTitler, retitling);
         let retitled = for_job(TurnKind::Helpers.into(), retitling).await;
 
         for session in retitled {
@@ -671,6 +673,7 @@ impl App {
     pub async fn name_routines(&self) {
         let llm = self.llm_for(TurnKind::Helpers);
         let naming = titles::name_pending_routines(&self.store, self.provider.as_ref(), &llm);
+        let naming = as_agent(AgentName::ChatTitler, naming);
         let named = for_job(TurnKind::Helpers.into(), naming).await;
 
         if named > 0 {
@@ -682,11 +685,11 @@ impl App {
     pub(crate) async fn suggest_routine_name(&self, user: &str, task: &str) -> Result<String> {
         let llm = self.llm_for(TurnKind::Helpers);
         let generator = self.generator_on(user, &llm);
-        for_job(
+        let naming = for_job(
             TurnKind::Helpers.into(),
             titles::name_routine(&generator, task),
-        )
-        .await
+        );
+        as_agent(AgentName::ChatTitler, naming).await
     }
 
     /// Jev, when the server has an OpenRouter key.

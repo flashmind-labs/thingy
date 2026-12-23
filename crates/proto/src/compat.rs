@@ -101,6 +101,8 @@ sample_values! {
     CreditScope => [CreditScope::Account, CreditScope::ApiKey, CreditScope::Budget, CreditScope::Unknown]
     LiveEngine => [LiveEngine::ElevenLabs, LiveEngine::OpenaiRealtime, LiveEngine::Unknown]
     ModelUse => [ModelUse::Chat, ModelUse::Voice, ModelUse::Unknown]
+    AgentName => [AgentName::ChatTurn, AgentName::MemoryKeeper, AgentName::Unknown]
+    AgentAction => [AgentAction::MemoryAdded, AgentAction::ChatTitled, AgentAction::Unknown]
     ModelProviderAuth => [ModelProviderAuth::ChatGpt, ModelProviderAuth::OpenRouter, ModelProviderAuth::Unknown]
     OpenRouterAuthSource => [OpenRouterAuthSource::None, OpenRouterAuthSource::Oauth, OpenRouterAuthSource::Config, OpenRouterAuthSource::Unknown]
     ServerServiceKey => [ServerServiceKey::Firecrawl, ServerServiceKey::ElevenLabs, ServerServiceKey::Mistral, ServerServiceKey::OpenAi, ServerServiceKey::Unknown]

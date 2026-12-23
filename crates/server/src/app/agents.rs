@@ -8,7 +8,8 @@
 
 use super::TurnKind;
 use super::{App, device::Parked};
-use crate::agent::metering::for_job;
+use crate::agent::metering::{as_agent, for_job};
+use crate::protocol::AgentName;
 use crate::{
     account::user::User,
     agent::{
@@ -692,9 +693,12 @@ impl SpawnAgentTool {
             }),
             gate: None,
         };
-        let running = for_job(
-            TurnKind::SubAgents.into(),
-            turn.app.subagents.run_or_reply(turn.user.id(), spec),
+        let running = as_agent(
+            AgentName::SubAgent,
+            for_job(
+                TurnKind::SubAgents.into(),
+                turn.app.subagents.run_or_reply(turn.user.id(), spec),
+            ),
         );
         tokio::pin!(running);
         let mut heartbeat = tokio::time::interval(HEARTBEAT);
@@ -950,9 +954,12 @@ impl Tool for CallBotTool {
             }),
             gate: None,
         };
-        let running_fut = for_job(
-            TurnKind::SubAgents.into(),
-            turn.app.subagents.run_or_reply(turn.user.id(), spec),
+        let running_fut = as_agent(
+            AgentName::SubAgent,
+            for_job(
+                TurnKind::SubAgents.into(),
+                turn.app.subagents.run_or_reply(turn.user.id(), spec),
+            ),
         );
         tokio::pin!(running_fut);
         let mut heartbeat = tokio::time::interval(HEARTBEAT);

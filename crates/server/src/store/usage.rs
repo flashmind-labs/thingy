@@ -4,9 +4,12 @@
 use super::Store;
 use crate::{
     agent::metering::{CallUsage, Charge},
-    protocol::{HostCalls, ModelServed, UsageTotals},
+    protocol::{
+        AgentMetrics, AgentName, AgentUsage, HostCalls, ModelServed, ModelUse, UsageTotals,
+    },
 };
 use anyhow::Result;
+use serde::{Deserialize, de::value::StringDeserializer};
 use uuid::Uuid;
 
 /// Tracked ChatGPT plan usage (`openai:*` models) in Thingy.
@@ -78,8 +81,8 @@ impl Store {
         };
         sqlx::query(
             "INSERT INTO model_calls (user_id, chat_id, run_id, model, response_model, provider,
-                 prompt_tokens, completion_tokens, cost, job)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                 prompt_tokens, completion_tokens, cost, job, agent, cached_tokens)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
         )
         .bind(user)
         .bind(chat)
@@ -91,9 +94,52 @@ impl Store {
         .bind(i64::from(usage.completion_tokens))
         .bind(call.cost)
         .bind(call.job.map(Into::<&'static str>::into))
+        .bind(Into::<&'static str>::into(
+            call.agent.unwrap_or(AgentName::Other),
+        ))
+        .bind(i64::from(usage.cache_read_tokens))
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// What each agent used for `user` over the last 24 hours, 7 days and 30 days.
+    pub(crate) async fn agent_metrics(&self, user: &str) -> Result<AgentMetrics> {
+        Ok(AgentMetrics {
+            day: self.agent_usage(user, 24).await?,
+            week: self.agent_usage(user, 7 * 24).await?,
+            month: self.agent_usage(user, 30 * 24).await?,
+        })
+    }
+
+    /// The last `hours` of `user`'s calls, the costliest agent first. Calls
+    /// with no agent recorded are summed by job.
+    async fn agent_usage(&self, user: &str, hours: i32) -> Result<Vec<AgentUsage>> {
+        type Row = (Option<String>, Option<String>, i64, i64, i64, i64, f64);
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT agent, CASE WHEN agent IS NULL THEN job END AS old_job, count(*)::bigint,
+                 COALESCE(sum(prompt_tokens), 0)::bigint, COALESCE(sum(cached_tokens), 0)::bigint,
+                 COALESCE(sum(completion_tokens), 0)::bigint, COALESCE(sum(cost), 0)::float8
+             FROM model_calls
+             WHERE user_id = $1 AND created_at > now() - make_interval(hours => $2)
+             GROUP BY agent, old_job
+             ORDER BY 7 DESC, 4 DESC, agent, old_job",
+        )
+        .bind(user)
+        .bind(hours)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .filter_map(|(agent, job, calls, prompt, cached, completion, cost)| {
+                Some(AgentUsage {
+                    agent: agent.map(|name| name.parse().unwrap_or(AgentName::Unknown)),
+                    job: job.map(job_named),
+                    totals: totals((calls, prompt, cached, 0, completion, None, cost))?,
+                })
+            })
+            .collect())
     }
 
     /// Adds one model call to the usage of the chat turn or chat upkeep in `charge`.
@@ -257,6 +303,12 @@ impl Store {
             calls_week: u32::try_from(calls_week).unwrap_or(u32::MAX),
         })
     }
+}
+
+/// The job stored as `name`.
+fn job_named(name: String) -> ModelUse {
+    ModelUse::deserialize(StringDeserializer::<serde::de::value::Error>::new(name))
+        .unwrap_or(ModelUse::Unknown)
 }
 
 /// Output tokens spent reasoning; `None` for none, which is also what a

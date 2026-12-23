@@ -1,6 +1,8 @@
 //! One user's memories.
 
 use super::User;
+use crate::agent::metering::as_agent;
+use crate::protocol::{AgentAction, AgentName};
 use crate::{
     memory::memories::embeddings::Cut,
     memory::memories::{
@@ -502,9 +504,8 @@ impl User {
             }
 
             let system = format!("{}\n{LEARN_RULES}", reading.kind.intro());
-            let answer = generator
-                .text(&system, reading_prompt(&known, reading))
-                .await?;
+            let asking = generator.text(&system, reading_prompt(&known, reading));
+            let answer = as_agent(AgentName::FeedLearner, asking).await?;
             let ops = parse_learn_ops(&answer)?;
             anyhow::Ok(
                 self.apply_all(
@@ -522,6 +523,8 @@ impl User {
             self.id(),
             tokio::time::timeout(READING_LEARN_TIMEOUT, attempt).await,
         );
+        self.note_learned(AgentName::FeedLearner, None, &learned)
+            .await;
         log::debug!(
             "memory {} learning took {:.1}s; id={}",
             reading.kind.source().as_ref(),
@@ -779,13 +782,16 @@ impl User {
             parse_curation(&answer)
         };
         // An empty, cut off or unreadable answer is asked for once more.
-        let curation = match attempt().await {
-            Ok(curation) => curation,
-            Err(error) => {
-                log::info!("memory curation retried: {error}; user={self}");
-                attempt().await?
+        let asking = async {
+            match attempt().await {
+                Ok(curation) => Ok(curation),
+                Err(error) => {
+                    log::info!("memory curation retried: {error}; user={self}");
+                    attempt().await
+                }
             }
         };
+        let curation = as_agent(AgentName::MemoryCuration, asking).await?;
         let by_id: HashMap<&str, &MemoryRow> = rows.iter().map(|r| (r.id.as_str(), r)).collect();
         let ops = curation
             .ops
@@ -896,6 +902,17 @@ impl User {
             for row in rows.iter().filter(|row| row.core != core.contains(&row.id)) {
                 changed += usize::from(self.store.set_core(&self.key, &row.id, !row.core).await?);
             }
+        }
+
+        if changed > 0 {
+            let detail = format!("{changed} changed");
+            self.note(
+                AgentName::MemoryCuration,
+                AgentAction::MemoriesCurated,
+                None,
+                Some(&detail),
+            )
+            .await;
         }
 
         Ok(changed)

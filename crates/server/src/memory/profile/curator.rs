@@ -1,10 +1,11 @@
 //! Background agent that curates the user's profile (about, likes, dislikes, places, work,
 //! routines) and profiles of people in their life with their relations to other entities.
 
+use crate::protocol::{AgentAction, AgentName};
 use crate::{
     account::user::User,
     agent::{
-        metering::for_job,
+        metering::{as_agent, for_job},
         subagents::{Ended, Pool, Spec, Watch},
     },
     app::{App, TurnKind},
@@ -392,11 +393,11 @@ async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Resu
         }),
     };
 
-    let result = for_job(
+    let curating = for_job(
         TurnKind::Background.into(),
         app.subagents.run_or_reply(user.id(), spec),
-    )
-    .await;
+    );
+    let result = as_agent(AgentName::ProfileCurator, curating).await;
 
     // Record watermark only when curation succeeded or persisted entries/people; never mark
     // an empty failed run as curated.
@@ -419,6 +420,16 @@ async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Resu
         ),
         Err(error) => format!("Stopped early: {error}"),
     };
+
+    if final_entries != entries || final_people != people {
+        user.note(
+            AgentName::ProfileCurator,
+            AgentAction::ProfileUpdated,
+            None,
+            Some(&summary),
+        )
+        .await;
+    }
 
     record_event(
         user.id(),

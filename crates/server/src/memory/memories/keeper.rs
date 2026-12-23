@@ -3,6 +3,7 @@
 //! Memory text is never logged.
 
 use super::{Hit, did::redact, embeddings::Cut, when::local_instant};
+use crate::protocol::{AgentAction, AgentName};
 use crate::{
     account::user::User,
     agent::subagents::Kind,
@@ -25,6 +26,7 @@ use flashmind::{
 use serde_json::{Value, json};
 use std::{collections::HashMap, fmt::Write, sync::Arc, time::Duration};
 use strum::VariantNames;
+use uuid::Uuid;
 
 pub(crate) const INSTRUCTIONS: &str = "You keep the memory of Thingy, a personal assistant. After the user chats with Thingy you read the new part of that chat and store everything in it worth recalling later, as small separate memories, using your tools.
 
@@ -427,6 +429,16 @@ struct Ledger {
     session_id: String,
 }
 
+impl Ledger {
+    /// Keeps a change to a memory, against the chat being read.
+    async fn note(&self, action: AgentAction, content: &str) {
+        let chat = Uuid::parse_str(&self.session_id).ok();
+        self.user
+            .note(AgentName::MemoryKeeper, action, chat, Some(content))
+            .await;
+    }
+}
+
 /// The keeper's tools on `user`'s memories, reading `view` of chat `session_id`.
 pub(crate) fn tools(user: &Arc<User>, session_id: &str, view: Arc<ChatView>) -> Vec<Arc<dyn Tool>> {
     let ledger = Arc::new(Ledger {
@@ -445,7 +457,10 @@ pub(crate) fn tools(user: &Arc<User>, session_id: &str, view: Arc<ChatView>) -> 
         Arc::new(RememberTool(ledger.clone())),
         Arc::new(ForgetTool(ledger)),
     ];
-    tools.extend(super::graph::keeper_tools(user));
+    tools.extend(super::graph::keeper_tools(
+        user,
+        Uuid::parse_str(session_id).ok(),
+    ));
     tools
 }
 
@@ -739,6 +754,7 @@ impl RememberTool {
                 .replace_memory_because(old, fact.clone(), reason)
                 .await?
             {
+                ledger.note(AgentAction::MemoryUpdated, &text).await;
                 return Ok(format!("Replaced memory {old}."));
             }
 
@@ -750,6 +766,7 @@ impl RememberTool {
         // The same thing done again is a new record, at its own hour.
         if kind.is_record() {
             let id = ledger.user.add_memory(fact).await?;
+            ledger.note(AgentAction::MemoryAdded, &text).await;
             return Ok(format!("Stored memory {id}."));
         }
 
@@ -763,6 +780,12 @@ impl RememberTool {
         }
 
         let remembered = ledger.user.remember(fact).await?;
+        let action = if remembered.replaced {
+            AgentAction::MemoryUpdated
+        } else {
+            AgentAction::MemoryAdded
+        };
+        ledger.note(action, &text).await;
 
         if remembered.replaced {
             return Ok(format!("Already known: {}.", remembered.id));
@@ -851,11 +874,19 @@ impl Tool for ForgetTool {
             ));
         };
 
+        let known = ledger.user.memories_by_ids(&[id.to_owned()]).await?;
+
         if !ledger.user.retract_memory(id, reason).await? {
             return Ok(ToolResult::failure(
                 ctx.tool_call_id,
                 format!("{id} is not one of the user's memories"),
             ));
+        }
+
+        if let Some(row) = known.first() {
+            ledger
+                .note(AgentAction::MemoryForgotten, &row.content)
+                .await;
         }
 
         Ok(ToolResult::success(

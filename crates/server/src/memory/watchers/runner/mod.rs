@@ -5,7 +5,7 @@ use super::{
     transcript::{BUDGET, Transcript, transcript},
     trigger::{self, Cause, MAX_FAILURES, Timing},
 };
-use crate::agent::metering::for_job;
+use crate::agent::metering::{as_agent, for_job};
 use crate::{
     account::user::User,
     app::{App, TurnKind},
@@ -500,7 +500,8 @@ async fn attempt(
             ..app.generator_on(user.id(), &llm)
         },
     };
-    for_job(model_job.into(), watcher.review(&review)).await?;
+    let reviewing = for_job(model_job.into(), watcher.review(&review));
+    as_agent(watcher.kind().into(), reviewing).await?;
     Ok(transcript.last_seq)
 }
 

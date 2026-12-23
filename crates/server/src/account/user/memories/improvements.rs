@@ -199,6 +199,7 @@ impl User {
             .save_observations(&self.key, edits, ObservationWrite::Improve(&mut next))
             .await?;
         *job = next;
+        self.note_indexed(saved.len()).await;
         Ok(saved.len())
     }
 }

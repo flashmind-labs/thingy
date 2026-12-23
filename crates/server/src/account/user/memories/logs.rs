@@ -3,9 +3,10 @@
 
 use super::super::User;
 use crate::{
+    agent::metering::as_agent,
     memory::memories::{LOG_MERGE_SYSTEM, clip, local_hour, log_merge_prompt},
     memory::starters::Generator,
-    protocol::MemorySource,
+    protocol::{AgentAction, AgentName, MemorySource},
     store::{Fact, MemoryKind, MemoryRow, Origin, Scope, merge_refs},
 };
 use anyhow::{Result, bail};
@@ -116,9 +117,8 @@ impl User {
             .iter()
             .map(|row| format!("{} {}", local_hour(row.at, zone), clip(&row.content, 300)))
             .collect();
-        let answer = generator
-            .text(LOG_MERGE_SYSTEM, log_merge_prompt(day, &lines))
-            .await?;
+        let asking = generator.text(LOG_MERGE_SYSTEM, log_merge_prompt(day, &lines));
+        let answer = as_agent(AgentName::LogMerger, asking).await?;
         let summary = clip(answer.trim().trim_matches('"').trim(), MAX_SUMMARY_CHARS);
 
         if summary.is_empty() {
@@ -150,6 +150,14 @@ impl User {
         for row in logs {
             self.store.set_merged(&self.key, &row.id, &id).await?;
         }
+
+        self.note(
+            AgentName::LogMerger,
+            AgentAction::LogsMerged,
+            Some(chat),
+            Some(&summary),
+        )
+        .await;
 
         Ok(())
     }

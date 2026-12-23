@@ -1,5 +1,6 @@
 //! Shared annotation tools. The offline agent never gets access to the user's other memories.
 use super::{Batch, Entity, MAX_ALIASES, MAX_ENTITY, MAX_KNOWN, MAX_NEW, MAX_TOPIC, Observation};
+use crate::protocol::{AgentAction, AgentName};
 use crate::{account::user::User, lock, memory::memories::did::redact, store::Fact};
 use anyhow::{Context, Result, ensure};
 use async_trait::async_trait;
@@ -10,6 +11,7 @@ use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
 };
+use uuid::Uuid;
 
 const MAX_ID: usize = 100;
 const MAX_DETAIL: usize = 1000;
@@ -19,6 +21,8 @@ enum Access {
     Batch(Arc<Batch>),
     Keeper {
         user: Arc<User>,
+        /// The chat the keeper is reading, for the agent log.
+        chat: Option<Uuid>,
         inspected: Mutex<HashMap<String, Batch>>,
     },
 }
@@ -37,10 +41,11 @@ struct MemoryTool {
     op: Operation,
 }
 
-pub(crate) fn keeper_tools(user: &Arc<User>) -> Vec<Arc<dyn Tool>> {
+pub(crate) fn keeper_tools(user: &Arc<User>, chat: Option<Uuid>) -> Vec<Arc<dyn Tool>> {
     tools(
         Access::Keeper {
             user: user.clone(),
+            chat,
             inspected: Mutex::default(),
         },
         &[
@@ -56,6 +61,7 @@ pub(crate) fn relation_tools(user: &Arc<User>) -> Vec<Arc<dyn Tool>> {
     tools(
         Access::Keeper {
             user: user.clone(),
+            chat: None,
             inspected: Mutex::default(),
         },
         &[Operation::Inspect, Operation::Observe, Operation::Relate],
@@ -217,7 +223,12 @@ impl MemoryTool {
             }
             Operation::Skip => None,
             Operation::Inspect | Operation::Refine => {
-                let Access::Keeper { user, inspected } = self.access.as_ref() else {
+                let Access::Keeper {
+                    user,
+                    chat,
+                    inspected,
+                } = self.access.as_ref()
+                else {
                     anyhow::bail!("keeper only")
                 };
 
@@ -266,6 +277,13 @@ impl MemoryTool {
                         .await?,
                     "memory no longer exists"
                 );
+                user.note(
+                    AgentName::MemoryKeeper,
+                    AgentAction::MemoryUpdated,
+                    *chat,
+                    Some(&revised),
+                )
+                .await;
                 return Ok("Updated. Inspect again before adding a topic or relation.".into());
             }
         };
@@ -275,7 +293,9 @@ impl MemoryTool {
                 batch.edit(&id, item)?;
                 Ok("Recorded.".into())
             }
-            Access::Keeper { user, inspected } => {
+            Access::Keeper {
+                user, inspected, ..
+            } => {
                 let batch = {
                     let mut open = lock(inspected);
                     open.get(&id)

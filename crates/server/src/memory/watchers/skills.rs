@@ -4,7 +4,7 @@ use super::{
     WatcherKind, gate,
     runner::{Review, Watcher},
 };
-use crate::{memory::skills, store::StoredMessage};
+use crate::{memory::skills, protocol::AgentName, store::StoredMessage};
 use anyhow::Result;
 use async_trait::async_trait;
 
@@ -35,6 +35,8 @@ impl Watcher for SkillsWatcher {
             &review.transcript.text,
         )
         .await?;
+
+        done.note(user, AgentName::SkillWatcher, review.chat).await;
 
         if !done.created.is_empty() || !done.updated.is_empty() {
             log::info!(

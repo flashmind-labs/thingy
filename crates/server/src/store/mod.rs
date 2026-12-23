@@ -20,6 +20,7 @@ use std::{
 use tokio::sync::Notify;
 
 mod actions;
+mod agent_log;
 mod alerts;
 mod app_notices;
 mod apps;
@@ -70,6 +71,7 @@ mod watchers;
 mod webhooks;
 
 pub use actions::ActionRow;
+pub(crate) use agent_log::Noted;
 pub use alerts::AlertRow;
 pub use app_notices::{EVENTS_CHANNEL, LoggedNotice};
 pub(crate) use apps::AppPermissionRow;

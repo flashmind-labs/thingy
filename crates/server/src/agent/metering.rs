@@ -2,7 +2,10 @@
 //! and against the chat it worked for when it ran inside one's work.
 
 use super::forward::forward_llm;
-use crate::{protocol::ModelUse, store::Store};
+use crate::{
+    protocol::{AgentName, ModelUse},
+    store::Store,
+};
 use flashmind::types::{
     CompletionRequest, CompletionStream, LlmProvider, ModelInfo, ModelPricing, StreamEvent,
     TokenUsage,
@@ -30,40 +33,59 @@ pub fn billed_user() -> Option<String> {
 tokio::task_local! {
     /// The chat a call works for, when it runs inside its turn or its upkeep.
     static CHARGED_TO: Charge;
-    /// The job a call does, kept with it in `model_calls`.
-    static JOB: ModelUse;
+    /// What a call does and which agent makes it, kept with it in `model_calls`.
+    static WORK: Work;
+}
+
+/// What a task's model calls are done for, and by which agent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Work {
+    pub job: Option<ModelUse>,
+    pub agent: Option<AgentName>,
 }
 
 /// Runs `work` with its model calls kept as done for `job`. Agents it starts
 /// and calls routed later keep it; other tasks it spawns do not.
 pub async fn for_job<F: Future>(job: ModelUse, work: F) -> F::Output {
-    JOB.scope(job, work).await
+    let scope = Work {
+        job: Some(job),
+        ..current_work()
+    };
+
+    WORK.scope(scope, work).await
 }
 
-/// The job the calls of this task do, when one is set.
-pub fn current_job() -> Option<ModelUse> {
-    JOB.try_with(|job| *job).ok()
+/// Runs `work` with its model calls kept as made by `agent`, as `for_job` does for the job.
+pub async fn as_agent<F: Future>(agent: AgentName, work: F) -> F::Output {
+    let scope = Work {
+        agent: Some(agent),
+        ..current_work()
+    };
+
+    WORK.scope(scope, work).await
 }
 
-/// Calls `call` with `job` set, for a call made after its task's scope ended,
+/// The job and agent of this task's calls.
+pub fn current_work() -> Work {
+    WORK.try_with(|work| *work).unwrap_or_default()
+}
+
+/// Calls `call` within `work`, for a call made after its task's scope ended,
 /// such as from a stream or another task.
-pub fn with_job<T>(job: Option<ModelUse>, call: impl FnOnce() -> T) -> T {
-    match job {
-        Some(job) => JOB.sync_scope(job, call),
-        None => call(),
-    }
+pub fn with_work<T>(work: Work, call: impl FnOnce() -> T) -> T {
+    WORK.sync_scope(work, call)
 }
 
-/// A provider whose calls are kept as done for one job, for agents that run
+/// A provider whose calls are kept as one piece of work, for agents that run
 /// in tasks of their own.
 pub struct ForJob {
     inner: Arc<dyn LlmProvider>,
-    job: ModelUse,
+    work: Work,
 }
 
 impl ForJob {
-    pub fn new(inner: Arc<dyn LlmProvider>, job: ModelUse) -> Self {
-        Self { inner, job }
+    pub fn new(inner: Arc<dyn LlmProvider>, work: Work) -> Self {
+        Self { inner, work }
     }
 }
 
@@ -73,7 +95,7 @@ forward_llm!(ForJob {
     }
 
     fn complete(&self, request: CompletionRequest) -> CompletionStream {
-        JOB.sync_scope(self.job, || self.inner.complete(request))
+        WORK.sync_scope(self.work, || self.inner.complete(request))
     }
 });
 
@@ -135,6 +157,8 @@ pub struct CallUsage {
     pub charge: Option<Charge>,
     /// The job it did, when its task set one.
     pub job: Option<ModelUse>,
+    /// The agent that made it, when its task set one.
+    pub agent: Option<AgentName>,
 }
 
 /// A provider that saves the usage each completion reports.
@@ -191,7 +215,7 @@ forward_llm!(Metered {
         };
         let model = request.model.to_string();
         let charge = CHARGED_TO.try_with(Charge::clone).ok();
-        let job = current_job();
+        let Work { job, agent } = current_work();
         let pricing = {
             let prices = self
                 .prices
@@ -225,6 +249,7 @@ forward_llm!(Metered {
                         cost,
                         charge: charge.clone(),
                         job,
+                        agent,
                     };
                     log_call(&user, &call);
                     let store = store.clone();

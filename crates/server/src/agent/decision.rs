@@ -179,7 +179,7 @@ impl DecisionTool {
         state: &str,
         instructions: &str,
         options: &[(&'static str, &str)],
-    ) -> Result<&'static str> {
+    ) -> Result<(&'static str, JevResponse)> {
         let question = JevQuestion::Choice {
             instructions: instructions.into(),
             criteria: options
@@ -191,11 +191,12 @@ impl DecisionTool {
         let response = self.provider.decide(self.request(state, questions)).await?;
         let picked = choice(&response, "choice")
             .ok_or_else(|| anyhow::anyhow!("Decision model made no choice"))?;
-        options
+        let picked = options
             .iter()
             .map(|(key, _)| *key)
             .find(|key| *key == picked)
-            .ok_or_else(|| anyhow::anyhow!("Decision model chose an unknown option: {picked}"))
+            .ok_or_else(|| anyhow::anyhow!("Decision model chose an unknown option: {picked}"))?;
+        Ok((picked, response))
     }
 
     /// Decision model's pick for each of `questions`, in one request; unanswered or unknown picks are missing.
@@ -204,7 +205,7 @@ impl DecisionTool {
         state: &str,
         questions: &[(&str, &str)],
         options: &[(&'static str, &str)],
-    ) -> Result<BTreeMap<String, &'static str>> {
+    ) -> Result<(BTreeMap<String, &'static str>, JevResponse)> {
         let criteria: BTreeMap<String, String> = options
             .iter()
             .map(|(key, fits)| ((*key).to_owned(), (*fits).to_owned()))
@@ -220,7 +221,7 @@ impl DecisionTool {
             })
             .collect();
         let response = self.provider.decide(self.request(state, asked)).await?;
-        Ok(questions
+        let picks = questions
             .iter()
             .filter_map(|(key, _)| {
                 let picked = choice(&response, key)?;
@@ -230,7 +231,8 @@ impl DecisionTool {
                     .find(|o| *o == picked)?;
                 Some(((*key).to_owned(), option))
             })
-            .collect())
+            .collect();
+        Ok((picks, response))
     }
 
     async fn judge(

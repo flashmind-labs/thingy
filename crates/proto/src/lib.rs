@@ -23,6 +23,7 @@ pub mod link;
 #[cfg(feature = "logging")]
 pub mod logging;
 mod machines;
+mod metrics;
 pub mod names;
 pub mod node;
 mod projects;
@@ -40,6 +41,7 @@ pub use chat::*;
 pub use error::*;
 pub use flashmind_types::ReasoningLevel;
 pub use machines::*;
+pub use metrics::*;
 pub use projects::*;
 pub use requests::*;
 pub use secret::SecretText;

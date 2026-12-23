@@ -6,6 +6,7 @@
 //! inside [`embedding_for`], which says whose they are.
 
 use super::embeddings::EmbeddingModel;
+use crate::agent::metering::current_work;
 use crate::{
     agent::{metering::CallUsage, routing},
     store::Store,
@@ -168,6 +169,7 @@ impl RoutedEmbedding {
             },
             charge: None,
             job: None,
+            agent: current_work().agent,
         };
         log::info!(
             "embedding call served; provider={} model={} user={user}",

@@ -8,6 +8,10 @@ use crate::{
         RoutineName, SessionRef, Store, StoredBody, StoredMessage, TitleSource, UnnamedRoutine,
     },
 };
+use crate::{
+    protocol::{AgentAction, AgentName},
+    store::Noted,
+};
 use anyhow::{Result, bail};
 use flashmind::types::{AgentLlmConfig, LlmProvider};
 use std::{sync::Arc, time::Duration};
@@ -75,7 +79,12 @@ pub async fn name_first(
             .set_generated_title(session, &title, TitleSource::Provisional)
             .await
         {
-            Ok(titled) => titled,
+            Ok(titled) => {
+                if titled {
+                    note_titled(store, session, &title).await;
+                }
+                titled
+            }
             Err(error) => {
                 log::warn!("unable to save title: {error}; session={}", session.id);
                 false
@@ -143,9 +152,25 @@ async fn retitle(store: &Store, generator: Generator<'_>, session: &SessionRef) 
         ask(&generator, format!("Chat:\n{text}")),
     )
     .await?;
-    store
+    let titled = store
         .set_generated_title(session, &title, TitleSource::WholeChat)
-        .await
+        .await?;
+
+    if titled {
+        note_titled(store, session, &title).await;
+    }
+
+    Ok(titled)
+}
+
+async fn note_titled(store: &Store, session: &SessionRef, title: &str) {
+    let noted = Noted {
+        agent: AgentName::ChatTitler,
+        action: AgentAction::ChatTitled,
+        chat: Some(session.id),
+        detail: Some(title),
+    };
+    store.note(&session.user, noted).await;
 }
 
 /// A name for a routine that does `task`.
@@ -210,7 +235,20 @@ async fn name_one(
     };
 
     match name {
-        Ok(name) => store.set_generated_routine_label(target(), &name).await,
+        Ok(name) => {
+            let named = store.set_generated_routine_label(target(), &name).await?;
+
+            if named {
+                let noted = Noted {
+                    agent: AgentName::ChatTitler,
+                    action: AgentAction::RoutineNamed,
+                    chat: routine.chat,
+                    detail: Some(&name),
+                };
+                store.note(&routine.user, noted).await;
+            }
+            Ok(named)
+        }
         Err(error) => {
             store.routine_label_failed(target()).await?;
             Err(error)

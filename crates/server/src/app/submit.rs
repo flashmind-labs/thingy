@@ -1,7 +1,8 @@
 //! Submitting a message to a user's chat, live runs and shutdown.
 
 use super::{App, Draws, Message, STOPPING_WAIT, TurnKind, UserNotice};
-use crate::agent::metering::for_job;
+use crate::agent::metering::{as_agent, for_job};
+use crate::protocol::AgentName;
 use crate::{
     account::user::User,
     agent::live::LiveRun,
@@ -127,6 +128,7 @@ impl App {
                         let generator = app.generator_at(&session.user, &llm);
 
                         let naming = titles::name_first(&app.store, generator, &session, &text);
+                        let naming = as_agent(AgentName::ChatTitler, naming);
 
                         if for_job(TurnKind::Helpers.into(), naming).await {
                             // Nobody listening just means no phone is online.
@@ -148,6 +150,8 @@ impl App {
                 };
                 let is_cron = message.cron_id.is_some();
                 let respond = app.respond(&user, &run, message, &live);
+                // Boxed: the turn's future is too large to nest on the stack.
+                let respond = as_agent(AgentName::ChatTurn, Box::pin(respond));
                 let turn = async move {
                     match charge {
                         Some(charge) => charged_to(charge, respond).await,

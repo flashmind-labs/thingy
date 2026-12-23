@@ -171,6 +171,7 @@ const BOTH: &[&str] = &[
     "INSERT INTO route_cards (user_id, call_id, chat_id, card) VALUES ($1, 'card', '{chat}', '[]')",
     "INSERT INTO shown_cards (user_id, call_id, chat_id, card) VALUES ($1, 'card', '{chat}', '{}')",
     "INSERT INTO model_calls (user_id, chat_id, run_id, model, provider) VALUES ($1, '{chat}', 'run', 'm', 'P')",
+    "INSERT INTO agent_log (user_id, agent, action) VALUES ($1, 'other', 'chat_titled')",
     "INSERT INTO provider_routing (user_id, model, routing) VALUES ($1, 'vendor/model', '{}')",
     "INSERT INTO shares (token, user_id, title, conversation, chat_id)
      VALUES ('share-{t}', $1, '', '', '{chat}')",

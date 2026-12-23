@@ -1828,4 +1828,9 @@ requests! {
     /// what was saved; empty text removes them. `BadRequest` over
     /// `MAX_CUSTOM_INSTRUCTIONS_BYTES`.
     525 SetCustomInstructions { text: String } => Call<String>
+    /// The caller's model use per agent.
+    526 GetAgentMetrics {} => Call<AgentMetrics>
+    /// What background agents changed for the caller in the last 7 days,
+    /// newest first; `before` is `AgentLogPage::next`.
+    527 ListAgentLog { #[serde(default)] before: Option<i64> } => Call<AgentLogPage>
 }

@@ -3,6 +3,7 @@
 use super::{
     CONCURRENCY, DOSSIER_SYSTEM, Source, notes::complete_items, pack, parse_day, read_reference,
 };
+use crate::protocol::{AgentAction, AgentName};
 use crate::{
     account::user::User,
     memory::memories::clip,
@@ -141,7 +142,16 @@ pub(super) async fn condense(
         };
 
         match user.remember(fact).await {
-            Ok(_) => saved += 1,
+            Ok(remembered) => {
+                let action = if remembered.replaced {
+                    AgentAction::MemoryUpdated
+                } else {
+                    AgentAction::MemoryAdded
+                };
+                user.note(AgentName::ProfileCurator, action, None, Some(content))
+                    .await;
+                saved += 1;
+            }
             Err(error) => log::debug!("profile: a fact was not saved: {error:#}"),
         }
     }

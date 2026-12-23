@@ -4,6 +4,7 @@ use super::{
     WatcherKind, gate,
     runner::{Review, Watcher},
 };
+use crate::protocol::{AgentAction, AgentName};
 use crate::{
     memory::memories::clip,
     memory::starters::unfence,
@@ -355,6 +356,13 @@ impl Watcher for ImprovementWatcher {
                 last_seq: finding.last_seq,
             };
             store.record_finding(&new, &seen, now).await?;
+            user.note(
+                AgentName::ImprovementWatcher,
+                AgentAction::FindingRecorded,
+                Some(review.chat),
+                Some(&finding.summary),
+            )
+            .await;
         }
 
         if !findings.is_empty() {

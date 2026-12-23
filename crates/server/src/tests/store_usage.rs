@@ -19,6 +19,7 @@ fn call(prompt: u32, cached: u32, completion: u32, cost: f64, charge: &Charge) -
         cost,
         charge: Some(charge.clone()),
         job: None,
+        agent: None,
     }
 }
 

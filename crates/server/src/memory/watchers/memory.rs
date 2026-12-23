@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     memory::memories::{Hit, LEARN_RULES, clip, days, parse_learn_ops},
-    protocol::MemorySource,
+    protocol::{AgentName, MemorySource},
     store::{NodeRow, Scope},
 };
 use anyhow::Result;
@@ -74,6 +74,8 @@ impl Watcher for MemoryWatcher {
                 &[],
                 &resolve,
             )
+            .await;
+        user.note_learned(AgentName::MemoryWatcher, Some(review.chat), &learned)
             .await;
         if !learned.is_empty() {
             log::info!(

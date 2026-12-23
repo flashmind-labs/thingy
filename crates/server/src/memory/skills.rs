@@ -1,6 +1,10 @@
 //! Skills: how a user wants a recurring task done, learned from their chats.
 
 use crate::{
+    account::user::User,
+    protocol::{AgentAction, AgentName},
+};
+use crate::{
     account::user::UserKey,
     memory::memories::clip,
     memory::starters::Generator,
@@ -10,6 +14,7 @@ use anyhow::{Context, Result};
 use flashmind::core::{ConversationEntry, EntryKind};
 use serde::Deserialize;
 use std::fmt::Write;
+use uuid::Uuid;
 
 /// A chat is reviewed after this many turns since its last review.
 pub const REVIEW_TURNS: i32 = 8;
@@ -234,6 +239,18 @@ pub fn valid(name: &str, description: &str, body: &str) -> bool {
 pub struct Reviewed {
     pub created: Vec<String>,
     pub updated: Vec<String>,
+}
+
+impl Reviewed {
+    /// Keeps each skill `agent` wrote after reading `chat`.
+    pub(crate) async fn note(&self, user: &User, agent: AgentName, chat: Uuid) {
+        let created = self.created.iter().map(|n| (AgentAction::SkillCreated, n));
+        let updated = self.updated.iter().map(|n| (AgentAction::SkillUpdated, n));
+
+        for (action, name) in created.chain(updated) {
+            user.note(agent, action, Some(chat), Some(name)).await;
+        }
+    }
 }
 
 /// Reviews `transcript` for `owner` and applies what it asks for.

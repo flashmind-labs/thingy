@@ -2,21 +2,82 @@
 
 use super::{User, UserKey};
 use crate::{
+    agent::metering::CallUsage,
     memory::memories::{
-        FILE_CONCURRENCY, FILE_QUESTION, FILING, MAX_FILED, file_question_for, languages, profile,
+        Change, FILE_CONCURRENCY, FILE_QUESTION, FILING, Learned, MAX_FILED, file_question_for,
+        languages, profile,
     },
     memory::starters::background_paused,
-    protocol::{CompactionSettings, LanguageChoice, Memory, SpeakingLanguages},
-    store::{Fact, MEMORY_CATEGORIES, MemoryRow, SkillPatch, SkillRow},
+    protocol::{
+        AgentAction, AgentName, CompactionSettings, LanguageChoice, Memory, ModelUse,
+        SpeakingLanguages,
+    },
+    store::{Fact, MEMORY_CATEGORIES, MemoryRow, Noted, SkillPatch, SkillRow},
     voice::stt::{Languages, SPEAKING_CHOICES},
 };
 use anyhow::Result;
+use flashmind::llm::openrouter::JevUsage;
+use flashmind::types::TokenUsage;
 use futures::{StreamExt, stream};
 use std::fmt::Write;
 use uuid::Uuid;
 use whatlang::Lang;
 
 impl User {
+    /// Keeps a change an agent made, for Settings > Usage.
+    pub(crate) async fn note(
+        &self,
+        agent: AgentName,
+        action: AgentAction,
+        chat: Option<Uuid>,
+        detail: Option<&str>,
+    ) {
+        let noted = Noted {
+            agent,
+            action,
+            chat,
+            detail,
+        };
+        self.store.note(self.key.as_ref(), noted).await;
+    }
+
+    /// Keeps each change `agent` made to memories.
+    pub(crate) async fn note_learned(
+        &self,
+        agent: AgentName,
+        chat: Option<Uuid>,
+        learned: &[Learned],
+    ) {
+        for change in learned {
+            let action = match change.change {
+                Change::Stored => AgentAction::MemoryAdded,
+                Change::Updated => AgentAction::MemoryUpdated,
+                Change::Forgotten => AgentAction::MemoryForgotten,
+            };
+            self.note(agent, action, chat, Some(&change.content)).await;
+        }
+    }
+
+    /// Keeps what one request to the decision model used to file memories.
+    async fn count_filing(&self, model: &str, usage: &JevUsage) {
+        let call = CallUsage {
+            model: model.to_owned(),
+            tokens: TokenUsage {
+                prompt_tokens: usage.input_tokens,
+                completion_tokens: usage.output_tokens,
+                ..TokenUsage::default()
+            },
+            cost: usage.cost.unwrap_or_default(),
+            charge: None,
+            job: Some(ModelUse::Decisions),
+            agent: Some(AgentName::CategoryFiler),
+        };
+
+        if let Err(error) = self.store.add_model_call(self.key.as_ref(), &call).await {
+            log::warn!("unable to save the model call: {error}; user={self}");
+        }
+    }
+
     /// Stores a new memory, filed by Jev unless it has a category, and returns its id.
     pub async fn add_memory(&self, fact: Fact<'_>) -> Result<String> {
         let fact = Fact {
@@ -77,7 +138,10 @@ impl User {
             .map(|(key, question)| (key.as_str(), question.as_str()))
             .collect();
         match decision.choose_each(&state, &questions, &FILING).await {
-            Ok(filed) => keys.iter().map(|key| filed.get(key).copied()).collect(),
+            Ok((filed, response)) => {
+                self.count_filing(&response.model, &response.usage).await;
+                keys.iter().map(|key| filed.get(key).copied()).collect()
+            }
             Err(error) => {
                 log::warn!("unable to file memories: {error}; user={self}");
                 vec![None; contents.len()]
@@ -90,7 +154,10 @@ impl User {
         let decision = self.decision()?;
 
         match decision.choose(content, FILE_QUESTION, &FILING).await {
-            Ok(category) => Some(category),
+            Ok((category, response)) => {
+                self.count_filing(&response.model, &response.usage).await;
+                Some(category)
+            }
             Err(error) => {
                 log::warn!("unable to file a memory: {error}; user={self}");
                 None
@@ -121,6 +188,17 @@ impl User {
 
         for (id, category) in filed {
             changed += usize::from(self.store.set_category(&self.key, &id, category).await?);
+        }
+
+        if changed > 0 {
+            let detail = format!("{changed} filed");
+            self.note(
+                AgentName::CategoryFiler,
+                AgentAction::MemoriesFiled,
+                None,
+                Some(&detail),
+            )
+            .await;
         }
 
         Ok(changed)

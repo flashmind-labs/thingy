@@ -8,6 +8,10 @@ use crate::{
     protocol::{CompactionSettings, ContextUsage},
     store::{SessionRef, Store},
 };
+use crate::{
+    protocol::{AgentAction, AgentName},
+    store::Noted,
+};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use flashmind::{
@@ -252,23 +256,44 @@ async fn compact(
             "compaction: dropped {dropped} chars of tool output; session={}",
             session.id
         );
-        return store.save_compacted(session, &before, &context).await;
+        let saved = store.save_compacted(session, &before, &context).await?;
+
+        if saved {
+            note_compacted(store, session).await;
+        }
+        return Ok(saved);
     }
 
-    let summary = metering::billed_to(
+    let summarizing = metering::billed_to(
         &session.user,
         metering::charged_to(
             metering::Charge::background(session.id),
             context.compact_with_llm_keeping_tokens(provider, model, KEEP_RECENT_TOKENS),
         ),
-    )
-    .await?;
+    );
+    let summary = metering::as_agent(AgentName::Compaction, summarizing).await?;
     // With nothing old enough to summarize, saving still resets the token
     // count, so the session is not picked again until a new turn measures
     // it, and keeps whatever tool output was trimmed above. A run that
     // started meanwhile changed the context; the next idle sweep retries.
     let saved = store.save_compacted(session, &before, &context).await?;
-    Ok(saved && summary.is_some())
+    let compacted = saved && summary.is_some();
+
+    if compacted {
+        note_compacted(store, session).await;
+    }
+
+    Ok(compacted)
+}
+
+async fn note_compacted(store: &Store, session: &SessionRef) {
+    let noted = Noted {
+        agent: AgentName::Compaction,
+        action: AgentAction::ChatCompacted,
+        chat: Some(session.id),
+        detail: None,
+    };
+    store.note(&session.user, noted).await;
 }
 
 /// Stubs long tool output older than the last `keep_recent_tokens`; returns the characters dropped.

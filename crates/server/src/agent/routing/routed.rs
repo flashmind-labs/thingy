@@ -5,7 +5,7 @@ use super::resolve;
 use crate::{
     agent::{
         forward::forward_llm,
-        metering::{billed_user, current_job, with_job},
+        metering::{billed_user, current_work, with_work},
     },
     store::Store,
 };
@@ -43,7 +43,7 @@ forward_llm!(Routed {
         let store = self.store.clone();
         let defaults = self.defaults.clone();
         let user = request.user.clone().or_else(billed_user);
-        let job = current_job();
+        let work = current_work();
 
         Box::pin(async_stream::stream! {
             if request.model.provider == Provider::OpenAi {
@@ -58,7 +58,7 @@ forward_llm!(Routed {
                 )
                 .await;
             }
-            let mut stream = with_job(job, || inner.complete(request));
+            let mut stream = with_work(work, || inner.complete(request));
 
             while let Some(event) = stream.next().await {
                 yield event;
