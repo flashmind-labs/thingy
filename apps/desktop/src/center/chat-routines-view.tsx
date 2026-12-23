@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
-import { Icon } from "../ui/icons.tsx";
+import { useEffect, useRef, type Ref } from "react";
+import { Icon, type IconName } from "../ui/icons.tsx";
 import { isRunning, routineWhen, type Cron } from "../lists/routines.ts";
 import { nextRunText, type ChatRoutinesPill } from "./chat-routines-state.ts";
 
@@ -52,6 +52,7 @@ export function ChatRoutinesView({ pill, routines, open, busyId, running, confir
           return <div key={routine.id} className={`rt-item${routine.enabled ? "" : " paused"}`}>
             <div className="rt-head">
               <b title={routine.label}>{routine.label}</b>
+              {active && <span className="rt-tag">Running</span>}
               {!routine.enabled && <span className="rt-tag">Paused</span>}
             </div>
             <div className="rt-meta">
@@ -64,10 +65,10 @@ export function ChatRoutinesView({ pill, routines, open, busyId, running, confir
                 <button type="button" className="dbtn warn" disabled={busy} onClick={() => act("confirm-delete", routine)}>Delete routine</button>
                 <button type="button" className="dbtn quiet" disabled={busy} onClick={() => act("cancel-delete", routine)}>Cancel</button>
               </> : <>
-                <button ref={index === 0 ? firstButton : undefined} type="button" className="dbtn" disabled={busy || active} onClick={() => act("run", routine)}>{active ? "Running…" : "Run now"}</button>
-                <button type="button" className="dbtn quiet" disabled={busy} onClick={() => act("toggle", routine)}>{routine.enabled ? "Pause" : "Resume"}</button>
-                <button type="button" className="dbtn quiet" disabled={busy} onClick={() => act("edit", routine)}>Edit</button>
-                <button type="button" className="dbtn quiet warn" disabled={busy} onClick={() => act("delete", routine)}>Delete</button>
+                <IconAction ref={index === 0 ? firstButton : undefined} icon="play" label={active ? "Running…" : "Run now"} disabled={busy || active} onClick={() => act("run", routine)} />
+                <IconAction icon={routine.enabled ? "pause" : "loop"} label={routine.enabled ? "Pause" : "Resume"} disabled={busy} onClick={() => act("toggle", routine)} />
+                <IconAction icon="edit" label="Edit" disabled={busy} onClick={() => act("edit", routine)} />
+                <IconAction icon="remove" label="Delete" warn disabled={busy} onClick={() => act("delete", routine)} />
               </>}
             </div>
           </div>;
@@ -76,4 +77,17 @@ export function ChatRoutinesView({ pill, routines, open, busyId, running, confir
       {error && <div className="rt-err" role="alert">{error}</div>}
     </div>}
   </>;
+}
+
+interface IconActionProps {
+  ref?: Ref<HTMLButtonElement>;
+  icon: IconName;
+  label: string;
+  warn?: boolean;
+  disabled: boolean;
+  onClick(): void;
+}
+
+function IconAction({ ref, icon, label, warn = false, disabled, onClick }: IconActionProps) {
+  return <button ref={ref} type="button" className={`dbtn quiet rt-icon${warn ? " warn" : ""}`} title={label} aria-label={label} disabled={disabled} onClick={onClick}><Icon name={icon} size={14} /></button>;
 }

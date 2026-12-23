@@ -915,6 +915,7 @@ button.pv-row .cc-ag { width: 16px; height: 16px; border-radius: 4px; font-size:
 .rt-prompt { margin: 2px 0 0; font-size: 12px; line-height: 17px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
 .rt-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px }
 .rt-acts .dbtn { height: 26px; padding: 0 9px; font-size: 12px }
+.rt-acts .rt-icon { width: 28px; height: 28px; padding: 0; justify-content: center }
 .rt-err { margin-top: 8px; font-size: 11.5px; color: var(--err) }
 .cr { position: relative; flex: none; margin-left: 10px }
 .cr[hidden] { display: none }
