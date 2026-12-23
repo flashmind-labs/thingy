@@ -130,6 +130,8 @@ export interface PendingApproval {
   grant?: boolean;
   /// Only Allow and Deny: a grant, or an install.
   once?: boolean;
+  /// The server's copy of the chat listed it, so one without it says it was answered.
+  listed: boolean;
 }
 export interface LiveEntry {
   run: LiveRun | null;

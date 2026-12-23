@@ -14,12 +14,14 @@ export { forRoutine, onlyOnce, type ApprovalField, type Asking, type Decision } 
 /// Turn approvals answered in this window.
 export const answeredTurns = new AnsweredIds();
 
-export function approvalCard(id: string | null, turn: Turn, { query_id, app, action, fields, arguments: args }: Asking) {
+/// Draws a waiting question into `turn`. `listed` says that it came with the
+/// server's copy of the chat, rather than from a run followed here.
+export function approvalCard(id: string | null, turn: Turn, { query_id, app, action, fields, arguments: args }: Asking, listed = false) {
   if (answeredTurns.has(query_id)) return;
   const grant = forRoutine(action), once = onlyOnce(action);
   setView(turn, { approval: { app, action, fields, arguments: args ?? "", once, answer: decision => void answer(decision) }, answered: null });
   const e = entry(id);
-  e.approval = { queryId: query_id, turn, grant, once };
+  e.approval = { queryId: query_id, turn, grant, once, listed };
   e.body ??= turn.body;
   if (id === S.session) refreshHints();
 }
@@ -54,6 +56,20 @@ export function deniedByMessage(id: string | null) {
   e.approval = null;
   answeredTurns.mark(pending.queryId, id);
   approvalNotice(pending.turn, DENIED_BY_MESSAGE);
+  if (id === S.session) refreshHints();
+}
+
+/// Takes chat `id`'s card away when `waiting`, the questions the server now
+/// lists there, no longer holds it: another device answered it, or its work
+/// stopped. The turn is ready for the run the answer let go on.
+export function dropAnsweredCard(id: string, waiting: ReadonlySet<string>) {
+  const e = live.get(id), pending = e?.approval;
+  if (!e || !pending?.listed || waiting.has(pending.queryId)) return;
+  e.approval = null;
+  answeredTurns.mark(pending.queryId, id);
+  approvalNotice(pending.turn, "Answered on another device");
+  turnState(pending.turn).done = false;
+  if (!e.run) live.delete(id);
   if (id === S.session) refreshHints();
 }
 

@@ -5,7 +5,7 @@ import { savedCard } from "./shown-state.ts";
 import { turnAt } from "./jump-state.ts";
 import { askText, drawWork, failed, makeTurn, newTurn, suggestions, toolOutput } from "./turns.ts";
 import { mergeSteps, savedSteps, type SavedStep } from "./turn-steps-state.ts";
-import { answeredTurns, approvalCard } from "./approval-cards.ts";
+import { answeredTurns, approvalCard, dropAnsweredCard } from "./approval-cards.ts";
 import { body, drawLatest, forgetChat, newChat, renderChat, scrollDown } from "./chat.ts";
 import { sendQueued } from "./queue.ts";
 import { markSeen } from "./chats.ts";
@@ -205,7 +205,7 @@ export function refreshSession(id: string): Promise<void> {
 
   const current: Refresh = { id, dirty: false, pending: Promise.resolve() };
   refreshing.set(b, current);
-  const active = () => refreshing.get(b) === current && S.session === id && S.view === "chat" && !live.has(id) && body() === b;
+  const active = () => refreshing.get(b) === current && S.session === id && S.view === "chat" && !live.get(id)?.run && body() === b;
   current.pending = (async () => {
     do {
       current.dirty = false;
@@ -234,8 +234,10 @@ const snapshots = new WeakMap<ChatBody, { id: string; contents: string; revision
 const NEAR_TOP = 1500;
 
 export function drawHistory(id: string, turns: HistoryTurn[]) {
+  const waiting = turns.flatMap(t => t.role === "approval" ? [t.query_id] : []);
+  dropAnsweredCard(id, new Set(waiting));
   // Approvals answered here stay gone until the server stops listing them.
-  const asking = new Set(answeredTurns.keep(id, turns.flatMap(t => t.role === "approval" ? [t.query_id] : []), q => q));
+  const asking = new Set(answeredTurns.keep(id, waiting, q => q));
   turns = turns.filter(t => t.role !== "approval" || asking.has(t.query_id));
   const b = body()!, revision = transcriptRevision(b), contents = JSON.stringify(turns);
   const previous = snapshots.get(b);
@@ -336,7 +338,7 @@ function buildTurns(id: string, b: ChatBody, turns: HistoryTurn[]) {
       if (t.stopped) stoppedRow(turn, stoppedSaid[t.stopped]);
     } else if (t.role === "approval") {
       turn ??= drawTurn("");
-      approvalCard(id, turn, t);
+      approvalCard(id, turn, t, true);
       last = null;
     }
   }
