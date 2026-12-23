@@ -1786,10 +1786,34 @@ main.cwin > .settings-nav {
   width: 44px;
   height: 44px;
 }
-.thread .dreplies .dbtn {
+/* Follow-ups are a quiet list: the row is the finger's reach, the text stays plain. */
+.thread .dreplies {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 0;
+}
+.thread .dreplies button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   min-height: 44px;
+  padding: 10px 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+  font: 400 15px/21px var(--body);
   text-align: left;
-  white-space: normal;
+}
+.thread .dreplies button + button {
+  border-top: 1px solid var(--border);
+}
+.thread .dreplies button:active {
+  color: var(--fg);
+}
+.thread .dreplies svg {
+  flex: none;
+  opacity: 0.7;
 }
 .thread .derrcard .dbtn {
   justify-self: start;

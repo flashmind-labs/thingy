@@ -108,7 +108,11 @@ for (const browser of [chromium, webkit]) {
                             ],
                           }),
                           step("suggest_replies", "r", {
-                            replies: ["Open the first one"],
+                            replies: [
+                              "Open the first one",
+                              "How can I pinpoint where queueing occurs?",
+                              "Compare the three plans side by side and say which one fits",
+                            ],
                           }),
                         ],
                       ],

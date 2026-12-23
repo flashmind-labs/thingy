@@ -1,7 +1,7 @@
 // What a turn sent besides its text: files, pictures and product cards.
 import { memo, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Download, FileText } from "lucide-react";
+import { CornerDownRight, Download, FileText } from "lucide-react";
 import { z } from "zod";
 import { fileKind, fileSize } from "../desktop/src/chat/file-label.ts";
 import { Products } from "./cards";
@@ -214,7 +214,7 @@ export const SentResults = memo(function SentResults({
 });
 
 const suggested = z.object({ replies: z.array(z.string()) });
-/// The follow-ups a turn suggests, as buttons that send them.
+/// The follow-ups a turn suggests, as rows that send them.
 export function Replies({
   steps,
   send,
@@ -233,7 +233,8 @@ export function Replies({
   return (
     <div className="dreplies">
       {replies.slice(0, 4).map((reply) => (
-        <button className="dbtn" key={reply} onClick={() => send(reply)}>
+        <button key={reply} onClick={() => send(reply)}>
+          <CornerDownRight size={15} aria-hidden="true" />
           {reply}
         </button>
       ))}
