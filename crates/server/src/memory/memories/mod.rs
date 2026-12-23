@@ -63,7 +63,9 @@ pub(crate) const FILE_SWEEP: Duration = Duration::from_secs(60 * 60);
 /// How often each user's memories are checked for curation needs.
 pub(crate) const CURATE_SWEEP: Duration = Duration::from_secs(12 * 60 * 60);
 /// How often each user's finished task logs are merged into summaries.
-pub(crate) const LOG_MERGE_SWEEP: Duration = Duration::from_secs(60 * 60);
+pub(crate) const LOG_MERGE_SWEEP: Duration = Duration::from_secs(24 * 60 * 60);
+/// When to look again after a pass was skipped because background calls are paused.
+pub(crate) const LOG_MERGE_PAUSED: Duration = Duration::from_secs(60 * 60);
 /// How long a chat's logs of a day stay unchanged before the task is taken as over.
 pub(crate) const LOG_IDLE: Duration = Duration::from_secs(3 * 60 * 60);
 /// How recent a chat's logs must be for the sweep to merge them; `thingy-admin merge-logs`

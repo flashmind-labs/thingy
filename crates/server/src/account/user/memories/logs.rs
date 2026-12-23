@@ -14,7 +14,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use std::{collections::BTreeMap, time::Duration};
 use uuid::Uuid;
 
-/// Most log memories one summary is written from; the rest wait for the next pass.
+/// Most log memories one summary is written from; more get summaries of their own.
 const MAX_MERGED: usize = 60;
 /// Longest summary kept, in characters.
 const MAX_SUMMARY_CHARS: usize = 600;
@@ -87,17 +87,20 @@ impl User {
             }
 
             logs.sort_by_key(|row| row.at);
-            logs.truncate(MAX_MERGED);
             merged.clusters += 1;
-            merged.logs += logs.len();
 
-            let Merge::Apply(generator) = merge else {
-                continue;
-            };
+            // All in this pass: the next one is a day away, maybe past `within`.
+            for part in logs.chunks(MAX_MERGED).filter(|part| part.len() >= 2) {
+                merged.logs += part.len();
 
-            match self.summarize_logs(generator, chat, day, &logs).await {
-                Ok(()) => merged.summaries += 1,
-                Err(error) => log::info!("memory log merge skipped: {error}; user={self}"),
+                let Merge::Apply(generator) = merge else {
+                    continue;
+                };
+
+                match self.summarize_logs(generator, chat, day, part).await {
+                    Ok(()) => merged.summaries += 1,
+                    Err(error) => log::info!("memory log merge skipped: {error}; user={self}"),
+                }
             }
         }
 

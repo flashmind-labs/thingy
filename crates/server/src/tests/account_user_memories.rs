@@ -280,6 +280,38 @@ async fn logs_stay_out_of_automatic_recall_but_the_memory_tool_finds_them() {
     );
 }
 
+// The pass runs once a day, so it must not leave logs for the next one.
+#[tokio::test]
+async fn one_merge_pass_takes_every_log_of_a_long_day() {
+    let db = TestDb::new().await.unwrap();
+    let alice = User::for_test(db.store().await.unwrap(), "alice");
+    let chat = Uuid::new_v4();
+
+    for step in 0..62 {
+        let content = format!("Thingy archived invoice {step}.");
+        alice
+            .store
+            .add_memory(&alice.key, learned(&content, chat, MemoryKind::Action))
+            .await
+            .unwrap();
+    }
+
+    let answer = Answer("2026-03-14: Thingy archived the invoices.".into());
+    let llm = llm();
+    let generator = Generator {
+        provider: &answer,
+        llm: &llm,
+        user: "alice",
+        reasoning: flashmind::types::ReasoningLevel::Low,
+    };
+    let merged = alice
+        .merge_logs(Merge::Apply(generator), std::time::Duration::ZERO, None)
+        .await
+        .unwrap();
+
+    assert_eq!((merged.logs, merged.summaries), (62, 2));
+}
+
 #[tokio::test]
 async fn a_replaced_memory_is_kept_as_hidden_history() {
     let db = TestDb::new().await.unwrap();
