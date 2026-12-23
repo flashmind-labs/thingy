@@ -16,8 +16,6 @@ pub(crate) struct Offer<'a> {
     pub(crate) secrets: bool,
     /// The custom bot running this turn, when the chat belongs to a bot.
     pub(crate) bot: Option<&'a BotRow>,
-    /// What the user wrote for the assistant in Settings; empty for none.
-    pub(crate) instructions: &'a str,
 }
 
 impl Offer<'_> {
@@ -166,10 +164,6 @@ const NO_SAVED_SECRETS: &str = "No saved secret is available to commands now. Wh
 const NO_SECRETS: &str = "This app cannot show a card for a password or code, so when a \
     command asks for one, tell the user to run that step themselves in a terminal.";
 
-/// Heads the user's own instructions.
-const USER_INSTRUCTIONS: &str = "## User instructions\n\nThe user wrote these in Settings. \
-    Follow them. Where they set a length, format or tone, they win over the rules above.";
-
 /// The system prompt for what `offer` offers. The same offer gives the same text, so the
 /// prompt stays cacheable.
 pub(crate) fn system_prompt(offer: &Offer<'_>) -> String {
@@ -186,15 +180,21 @@ pub(crate) fn system_prompt(offer: &Offer<'_>) -> String {
             .map(|part| keep_offered(part.text, offer)),
     );
 
-    // After the reply length, which the user's own rules override.
-    if !offer.instructions.is_empty() {
-        parts.push(Cow::Owned(format!(
-            "{USER_INSTRUCTIONS}\n\n{}",
-            offer.instructions
-        )));
+    parts.join("\n\n")
+}
+
+/// Heads the user's own instructions.
+const USER_INSTRUCTIONS: &str = "## User instructions\n\nThe user wrote these in Settings. \
+    Follow them. Where they set a length, format, tone or language, they win over the rules \
+    above, except a bot's own instructions.";
+
+/// `prompt` with the user's own instructions as its last section, when they wrote any.
+pub(crate) fn with_instructions(prompt: String, instructions: &str) -> String {
+    if instructions.is_empty() {
+        return prompt;
     }
 
-    parts.join("\n\n")
+    format!("{prompt}\n\n{USER_INSTRUCTIONS}\n\n{instructions}")
 }
 
 fn bot_identity(bot: &BotRow) -> String {

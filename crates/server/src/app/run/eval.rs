@@ -8,7 +8,7 @@ use super::{
     super::{App, context::ContextInput, learning::drop_follow_ups, memory_context},
     IDLE_TIMEOUT, MAX_CONTINUES, MAX_RUN, TOOL_IDLE_TIMEOUT, failure_message, prompt,
     steer::{self, Pass},
-    turn::{recall_for, saved_memories, with_languages},
+    turn::{recall_for, saved_memories, with_user_lines},
 };
 use crate::{
     account::user::User,
@@ -484,9 +484,8 @@ impl App {
             server: tools::server_shell::available(),
             secrets: false,
             bot: None,
-            instructions: "",
         });
-        conversation.set_system(with_languages(user, prompt).await);
+        conversation.set_system(with_user_lines(user, prompt).await);
         let can_map = gates::MAP_TOOLS.iter().any(|tool| registry.contains(tool));
         let can_schedule = gates::SCHEDULE_TOOLS
             .iter()

@@ -22,10 +22,11 @@ use thingy_server::{
     app::{App, Reach, ServerTools, UserNotice},
     protocol::{
         ApiError, AppEvent, CancelRun, Chat, CreateCron, DeletePlace, DeviceKind, Event,
-        ExistingSessions, GetAgents, GetEvents, GetRun, GetSession, GetSessionAgents,
-        GetSessionFiles, GetUpdates, Health, HistoryEntry, InviteDevice, LinkDevice, ListCrons,
-        ListDevices, ListPlaces, ListSessions, MemorySource, MessageBody, Notice, PeekInvite,
-        RemoveDevice, RunEvent, Session, SetAgents, SpokenTurns, Update, UpdateLocation,
+        ExistingSessions, GetAgents, GetCustomInstructions, GetEvents, GetRun, GetSession,
+        GetSessionAgents, GetSessionFiles, GetUpdates, Health, HistoryEntry, InviteDevice,
+        LinkDevice, ListCrons, ListDevices, ListPlaces, ListSessions,
+        MAX_CUSTOM_INSTRUCTIONS_BYTES, MemorySource, MessageBody, Notice, PeekInvite, RemoveDevice,
+        RunEvent, Session, SetAgents, SetCustomInstructions, SpokenTurns, Update, UpdateLocation,
         UpdatePlace, Upload,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
@@ -53,6 +54,8 @@ struct ProviderStub {
     tools: Mutex<Vec<String>>,
     /// The user messages the last chat turn sent the model.
     asked: Mutex<Vec<String>>,
+    /// The system prompt of the last chat turn.
+    system: Mutex<String>,
 }
 
 #[async_trait]
@@ -85,6 +88,7 @@ impl LlmProvider for ProviderStub {
 
         self.calls.fetch_add(1, Ordering::SeqCst);
         *self.tools.lock().unwrap() = request.tools.iter().map(|t| t.name.clone()).collect();
+        *self.system.lock().unwrap() = request.messages[0].content.to_string();
         *self.asked.lock().unwrap() = request
             .messages
             .iter()
@@ -154,6 +158,7 @@ impl Harness {
             calls: AtomicUsize::new(0),
             tools: Mutex::default(),
             asked: Mutex::default(),
+            system: Mutex::default(),
         });
         let app = App::new(
             store,
@@ -299,6 +304,55 @@ async fn started(replies: &mut Replies<Event>) -> String {
         Some(RunEvent::RunStarted { run_id, .. }) => run_id,
         other => panic!("expected RunStarted, got {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn saved_instructions_reach_the_next_turns_system_prompt() {
+    let h = Harness::new().await;
+    let c = h.client().await;
+    let set = |text: String| SetCustomInstructions { text };
+
+    let saved = c.call(&set("  Call me Sam.\n".into())).await.unwrap();
+    assert_eq!(saved, "Call me Sam.");
+
+    let long = "a".repeat(MAX_CUSTOM_INSTRUCTIONS_BYTES + 1);
+    let refused = c.call(&set(long)).await.unwrap_err();
+    assert!(matches!(api_error(refused), ApiError::BadRequest { .. }));
+    assert_eq!(
+        c.call(&GetCustomInstructions {}).await.unwrap(),
+        "Call me Sam."
+    );
+
+    let chat = Chat {
+        session_id: Uuid::new_v4(),
+        request_id: Uuid::new_v4(),
+        message: "Remember I prefer tea".into(),
+        images: Vec::new(),
+        model: None,
+        thinking: None,
+        platform: None,
+        files: Vec::new(),
+        research: false,
+        voice: None,
+        spoken: false,
+        screen: None,
+        progress: false,
+        secrets: false,
+        choices: false,
+        agents: false,
+        thinking_pick: None,
+        model_pick: None,
+        bot_id: None,
+    };
+    let mut replies = c.stream(&chat).await.unwrap();
+    drain(&mut replies).await;
+    assert!(
+        h.provider
+            .system
+            .lock()
+            .unwrap()
+            .ends_with("\n\nCall me Sam.")
+    );
 }
 
 #[tokio::test]

@@ -424,7 +424,8 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dform.dsecret-add { padding: clamp(16px, 2vw, 24px); gap: 18px; grid-template-columns: minmax(0, 1fr) }
 .dsecrets + .dsecret-add { margin-top: 22px }
 .dinstructions p { margin: 0 }
-.dinstructions textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 260px; padding: 12px; border: 1px solid var(--line, var(--border)); border-radius: 8px; background: var(--ink); color: inherit; font-size: 13px; line-height: 1.6 }
+.dinstructions textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 260px; padding: 12px; border: 1px solid var(--line, var(--border)); border-radius: 8px; background: var(--surface); color: var(--fg); font-size: 13px; line-height: 1.6; outline: 0 }
+.dinstructions textarea:focus { border-color: var(--accent) }
 #set-secrets .dfield { gap: 6px; grid-template-columns: minmax(0, 1fr); font-size: 13px; font-weight: 550; color: var(--fg) }
 #set-secrets .dfield small { font-weight: 400; line-height: 17px }
 .dsecret-input { position: relative; display: flex }

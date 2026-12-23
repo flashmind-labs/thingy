@@ -805,19 +805,14 @@ impl App {
             }
             access
         });
-        let instructions = user.custom_instructions().await.unwrap_or_else(|error| {
-            log::warn!("unable to read the user's instructions: {error}; user={user}");
-            String::new()
-        });
         let prompt = prompt::system_prompt(&prompt::Offer {
             tool: &|name| registry.contains(name),
             mac: mac_offer.filter(|access| access.any()),
             server: allow_builtin(BotTool::Shell) && server == tools::ServerAccess::Runs,
             secrets: allow_builtin(BotTool::Shell) && secrets_offered && !untrusted,
             bot: bot.as_ref(),
-            instructions: &instructions,
         });
-        conversation.set_system(with_languages(user, prompt).await);
+        conversation.set_system(with_user_lines(user, prompt).await);
 
         let turn_label = if is_cron {
             "routine"
@@ -2079,8 +2074,21 @@ impl App {
     }
 }
 
+/// `prompt` with the lines about this user: their languages, then their instructions.
+pub(super) async fn with_user_lines(user: &User, prompt: String) -> String {
+    let prompt = with_languages(user, prompt).await;
+
+    match user.custom_instructions().await {
+        Ok(instructions) => prompt::with_instructions(prompt, &instructions),
+        Err(error) => {
+            log::warn!("unable to read the user's instructions: {error}; user={user}");
+            prompt
+        }
+    }
+}
+
 /// The system prompt with the languages the user speaks, when known.
-pub(super) async fn with_languages(user: &User, prompt: String) -> String {
+async fn with_languages(user: &User, prompt: String) -> String {
     match user.spoken_languages().await {
         Ok(Some(languages)) => format!("{prompt}\n\n{}", languages_line(&languages)),
         Ok(None) => prompt,
