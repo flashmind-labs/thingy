@@ -190,6 +190,8 @@
 :root[data-app="desktop"] { --selected: color-mix(in srgb, var(--fg) 9%, transparent); --hairline: color-mix(in srgb, var(--fg) 9%, transparent);
   /* What the page sits on: the sidebar and the window around it. */
   --frame: var(--deep); --knob: var(--on-accent);
+  /* What floats over the page, and the curve the greeting and dialogs settle with. */
+  --raised: var(--surface); --glide: cubic-bezier(.22, 1, .36, 1);
   /* One lift for menus, the palette and popovers. */
   --shadow-float: 0 0 0 1px var(--hairline), 0 2px 6px color-mix(in srgb, var(--shade) 14%, transparent), 0 12px 24px -6px color-mix(in srgb, var(--shade) 22%, transparent), 0 32px 64px -16px color-mix(in srgb, var(--shade) 34%, transparent);
 }
@@ -211,3 +213,5 @@
 :root[data-app="desktop"]:is([data-skin="paper"], [data-skin="solarized"], [data-skin="warm"], [data-skin="motion"]) { --frame: color-mix(in srgb, var(--fg) 5%, var(--ink)) }
 /* High contrast keeps its edges. */
 :root[data-app="desktop"][data-skin="mono"] { --hairline: var(--border); --selected: var(--elev) }
+/* Dark themes whose --surface is the page's own color. */
+:root[data-app="desktop"]:is([data-skin="github"], [data-skin="geist"], [data-skin="mono"]) { --raised: var(--elev) }
