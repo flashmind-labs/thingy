@@ -1,0 +1,54 @@
+// A turn's tool calls as their rows show them, on the desktop and the phone.
+import type { Step } from "../ui/turn.ts";
+import type { ToolKind } from "./turn-format.ts";
+import { stepKind } from "./turn-steps-state.ts";
+import { DESCRIBED, doneLabel, stepDetail, toolLabel } from "./tools.ts";
+
+export interface WorkStep { key: string; kind: ToolKind; verb: string; target: string; label: string; state: "run" | "ok" | "bad" | "stop"; agent: WorkAgent | null; details: StepDetails | null }
+/// What a call was called with and returned, shown when its row opens.
+export interface StepDetails { args: string | null; output: string | null }
+/// An agent's step opens to its own calls and its report. `stop` stops it
+/// while it runs, and is `null` once it ended.
+export interface WorkAgent { title: string; task: string; model: string | null; ms: number | null; began: number | null; steps: WorkStep[]; summary: string | null; stop: (() => void) | null }
+/// Calls of one tool that read the same, one after another, as one row
+/// that counts them and opens to each. `failed` counts the calls that failed.
+export interface WorkStepGroup { key: string; kind: ToolKind; label: string; count: number; failed: number; state: WorkStep["state"]; steps: WorkStep[] }
+/// Stops the agent of a call, by the call's id; `null` where agents cannot be stopped.
+export type StopAgent = ((id: string) => void) | null;
+
+/// A tool's stable, typed row; React updates its status in place. An
+/// agent's row holds its own calls' rows, and `stop` stops it.
+export function stepRow(step: Step, index: number, stop: StopAgent): WorkStep {
+  const done = (text: string) => step.state === "ok" || step.state === "bad" ? doneLabel(text) : text;
+  const label = done(step.label);
+  // The row says what the call was about; a row of repeated calls keeps the
+  // tool's words. A described tool's own words say it already, except
+  // memory's (which name only the action) or a saved step with no stored label.
+  const generic = step.label === toolLabel(step.name);
+  const detail = DESCRIBED.has(step.name) && step.name !== "memory" && !generic ? null : stepDetail(step.name, step.args);
+  const shown = detail === null ? label : done(detail);
+  const [, verb = shown, target = ""] = /^(\S+)\s+([\s\S]*)$/.exec(shown) ?? [];
+  const key = step.id || `step:${index}`;
+  const agent: WorkAgent | null = step.agent && {
+    title: step.agent.title,
+    task: step.agent.task,
+    model: step.agent.model,
+    ms: step.agent.ms,
+    began: step.agent.began,
+    steps: step.agent.steps.map((call, at) => ({ ...stepRow(call, at, stop), key: call.id || `${key}:${at}` })),
+    summary: step.agent.summary,
+    stop: stop && step.state === "run" && step.id ? () => stop(step.id) : null,
+  };
+  const details = agent ? null : { args: step.args, output: step.output };
+  return { key, kind: stepKind(step.name), verb, target, label, state: step.state, agent, details };
+}
+
+/// Repeated calls of one tool as one row: running while one runs, stopped
+/// when one stopped, failed only when every one failed.
+export function stepsRow(steps: readonly Step[], index: number, stop: StopAgent): WorkStepGroup {
+  const rows = steps.map((step, at) => ({ ...stepRow(step, index, stop), key: step.id || `step:${index}:${at}` }));
+  const first = rows[0];
+  const failed = rows.filter(row => row.state === "bad").length;
+  const state = rows.some(row => row.state === "run") ? "run" : rows.some(row => row.state === "stop") ? "stop" : failed === rows.length ? "bad" : "ok";
+  return { key: `steps:${first.key}`, kind: first.kind, label: first.label, count: rows.length, failed, state, steps: rows };
+}

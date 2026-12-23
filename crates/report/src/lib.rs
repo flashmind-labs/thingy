@@ -2,6 +2,7 @@
 //! machine's share, and the signed zip sent to the server.
 
 mod bundle;
+mod details;
 mod issue;
 mod period;
 mod redact;
@@ -12,6 +13,7 @@ pub use bundle::{
     BundleError, Draft, DraftFile, FileEntry, MachineEntry, Manifest, Sender, draft, read_manifest,
     zip,
 };
+pub use details::{DETAIL_MAX, arguments_detail, blanked_json, detail};
 pub use issue::{Issue, IssueError, LABEL, REPO, find_gh, gh_signed_in, issue, open_issue};
 pub use period::Period;
 pub use redact::{RedactError, redact};

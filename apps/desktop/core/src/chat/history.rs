@@ -17,11 +17,10 @@ use thingy_proto::{
     Chart, GetSession, GetSessionImages, GetToolArguments, GetToolLabels, HistoryEntry, ImageRef,
     SPAWN_AGENT, SentImages,
 };
+use thingy_report::RedactError;
 use tokio::join;
 use uuid::Uuid;
 
-/// The most of a tool call's output or arguments a step's details carry.
-pub const DETAIL_MAX: usize = 8 * 1024;
 /// The server saves follow-up replies as this tool's result.
 pub const SUGGEST_REPLIES: &str = "suggest_replies";
 /// Its result names a file Thingy sent, which shows as a card, or lists the
@@ -476,79 +475,23 @@ pub fn tool_step(name: &str, call_id: &str, output: &str, success: bool) -> Tool
     }
 }
 
-/// A call's arguments as a step's details show them: still JSON, each text
-/// with its secrets blanked and the value of a secret-named key blanked
-/// whole, then cut to `DETAIL_MAX` bytes. Arguments that are not JSON, as
-/// when the server cut them short, go through `detail`.
+/// A call's arguments as a step's details show them. Empty when the
+/// secrets could not be checked.
 pub fn arguments_detail(arguments: &str) -> String {
-    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(arguments) else {
-        return detail(arguments);
-    };
-
-    if !blank_secrets(&mut value) {
-        return String::new();
-    }
-
-    let text = value.to_string();
-    text[..text.floor_char_boundary(DETAIL_MAX)].to_owned()
+    shown(thingy_report::arguments_detail(arguments))
 }
 
-/// Blanks the secrets in `value`, in place. False when they could not be checked.
-fn blank_secrets(value: &mut serde_json::Value) -> bool {
-    use serde_json::Value;
-
-    match value {
-        Value::String(text) => match thingy_report::redact(text) {
-            Ok(redacted) => {
-                *text = redacted;
-                true
-            }
-            Err(e) => {
-                log::warn!("a tool step's arguments were left out: {e}");
-                false
-            }
-        },
-        Value::Array(items) => items.iter_mut().all(blank_secrets),
-        Value::Object(fields) => fields.iter_mut().all(|(key, value)| {
-            if secret_key(key) && !value.is_null() {
-                *value = Value::String("[redacted]".to_owned());
-                return true;
-            }
-
-            blank_secrets(value)
-        }),
-        Value::Null | Value::Bool(_) | Value::Number(_) => true,
-    }
-}
-
-/// Whether an argument named `key` holds a secret, such as `password` or `api_key`.
-fn secret_key(key: &str) -> bool {
-    const SECRET_KEYS: [&str; 10] = [
-        "password",
-        "passwd",
-        "secret",
-        "token",
-        "api_key",
-        "apikey",
-        "private_key",
-        "authorization",
-        "cookie",
-        "otp",
-    ];
-    let key = key.to_ascii_lowercase();
-    SECRET_KEYS.iter().any(|name| key.contains(name))
-}
-
-/// `text` as a step's details show it: secrets blanked, then cut to
-/// `DETAIL_MAX` bytes. Empty when the secrets could not be checked.
+/// `text` as a step's details show it. Empty when the secrets could not be
+/// checked.
 pub fn detail(text: &str) -> String {
-    match thingy_report::redact(text) {
-        Ok(text) => text[..text.floor_char_boundary(DETAIL_MAX)].to_owned(),
-        Err(e) => {
-            log::warn!("a tool step's details were left out: {e}");
-            String::new()
-        }
-    }
+    shown(thingy_report::detail(text))
+}
+
+fn shown(detail: std::result::Result<String, RedactError>) -> String {
+    detail.unwrap_or_else(|e| {
+        log::warn!("a tool step's details were left out: {e}");
+        String::new()
+    })
 }
 
 #[derive(Deserialize)]

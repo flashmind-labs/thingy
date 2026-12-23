@@ -1,19 +1,19 @@
 // A chat's turns: the prompt, the work before the answer, the answer and
 // what tools sent under it.
 import { turnState } from "./turn-state.ts";
-import { appendTurn, createTurn, setView, turnsOf, viewOf, type Sent, type SentItem, type Turn, type WorkBlock, type WorkRow, type WorkAgent, type WorkStep, type WorkStepGroup, type WorkThought, type WorkView } from "./transcript.ts";
-import { endThinking, layout, liveLine, stepKind, think, write } from "./turn-steps-state.ts";
+import { appendTurn, createTurn, setView, turnsOf, viewOf, type Sent, type SentItem, type Turn, type WorkBlock, type WorkRow, type WorkThought, type WorkView } from "./transcript.ts";
+import { endThinking, layout, liveLine, think, write } from "./turn-steps-state.ts";
 import type { AskFile } from "./attach.ts";
 import { type Chart } from "./charts.ts";
 import type { AnsweredChoice } from "./choice-cards-state.ts";
 
 import { picMime, type PicRef, type ProductCard, type SentFile, type SentImage } from "./media.ts";
-import { DESCRIBED, doneLabel, stepDetail, toolLabel } from "./tools.ts";
+import { stepRow, stepsRow } from "./step-rows-state.ts";
 import { endLive, trackLive } from "./thoughtlive.ts";
 import { turnHeading } from "./turn-heading-view.tsx";
 import { linkified } from "../ui/format.ts";
 import { refreshStatus } from "../bar/views.ts";
-import type { ChatBody, Step, TurnThought } from "../ui/turn.ts";
+import type { ChatBody, TurnThought } from "../ui/turn.ts";
 import { body } from "./chat.ts";
 import { send, stopAgent } from "./runs.ts";
 import { invoke } from "../ui/tauri.ts";
@@ -79,43 +79,6 @@ async function drawPrompt(turn: Turn, text: string) {
   if (typeof html === "string" && html && askText(turn) === text) setView(turn, { prompt: html });
 }
 
-/// A tool's stable, typed row; React updates its status in place. An
-/// agent's row of `turn` holds its own calls' rows.
-function stepRow(step: Step, index: number, turn: Turn): WorkStep {
-  const done = (text: string) => step.state === "ok" || step.state === "bad" ? doneLabel(text) : text;
-  const label = done(step.label);
-  // The row says what the call was about; a row of repeated calls keeps the
-  // tool's words. A described tool's own words say it already, except
-  // memory's (which name only the action) or a saved step with no stored label.
-  const generic = step.label === toolLabel(step.name);
-  const detail = DESCRIBED.has(step.name) && step.name !== "memory" && !generic ? null : stepDetail(step.name, step.args);
-  const shown = detail === null ? label : done(detail);
-  const [, verb = shown, target = ""] = /^(\S+)\s+([\s\S]*)$/.exec(shown) ?? [];
-  const key = step.id || `step:${index}`;
-  const agent: WorkAgent | null = step.agent && {
-    title: step.agent.title,
-    task: step.agent.task,
-    model: step.agent.model,
-    ms: step.agent.ms,
-    began: step.agent.began,
-    steps: step.agent.steps.map((call, at) => ({ ...stepRow(call, at, turn), key: call.id || `${key}:${at}` })),
-    summary: step.agent.summary,
-    stop: step.state === "run" && step.id ? () => stopAgent(turn, step.id) : null,
-  };
-  const details = agent ? null : { args: step.args, output: step.output };
-  return { key, kind: stepKind(step.name), verb, target, label, state: step.state, agent, details };
-}
-
-/// Repeated calls of one tool as one row: running while one runs, stopped
-/// when one stopped, failed only when every one failed.
-function stepsRow(steps: readonly Step[], index: number, turn: Turn): WorkStepGroup {
-  const rows = steps.map((step, at) => ({ ...stepRow(step, index, turn), key: step.id || `step:${index}:${at}` }));
-  const first = rows[0];
-  const failed = rows.filter(row => row.state === "bad").length;
-  const state = rows.some(row => row.state === "run") ? "run" : rows.some(row => row.state === "stop") ? "stop" : failed === rows.length ? "bad" : "ok";
-  return { key: `steps:${first.key}`, kind: first.kind, label: first.label, count: rows.length, failed, state, steps: rows };
-}
-
 /// Turns drawn so far, so each turn's thoughts have their own keys.
 let turnCount = 0;
 
@@ -127,6 +90,7 @@ export function drawWork(turn: Turn) {
   const data = turnState(turn), view = viewOf(turn);
   const key = view.work?.key ?? String(++turnCount);
   const running = !data.done, steps = data.steps;
+  const stop = (id: string) => stopAgent(turn, id);
   const firstText = steps.findIndex(step => step.kind === "text");
   const laid = layout(steps, running, !data.folded, data.toggled);
   const drawn = new Set(laid.flatMap(block => block.kind === "work" ? block.rows.map(row => row.index) : []));
@@ -136,10 +100,10 @@ export function drawWork(turn: Turn) {
     ? { kind: "text", key: block.key, html: block.html, face: block.index === firstText }
     : { kind: "work", key: block.key, fold: block.fold && turnHeading({ state: "working", start: null, ms: null, stats: block.fold.summary, turn: `${key}:${block.key}`, opened: block.fold.opened }), rows: block.rows.map((row): WorkRow => {
       switch (row.kind) {
-        case "tool": return { kind: "tool", step: stepRow(row.step, row.index, turn) };
-        case "tools": return { kind: "tools", group: stepsRow(row.steps, row.index, turn) };
+        case "tool": return { kind: "tool", step: stepRow(row.step, row.index, stop) };
+        case "tools": return { kind: "tools", group: stepsRow(row.steps, row.index, stop) };
         case "agents": {
-          const steps = row.steps.map((step, at) => ({ ...stepRow(step, row.index, turn), key: step.id || `step:${row.index}:${at}` }));
+          const steps = row.steps.map((step, at) => ({ ...stepRow(step, row.index, stop), key: step.id || `step:${row.index}:${at}` }));
           return { kind: "agents", key: `agents:${steps[0].key}`, steps };
         }
         case "thinking": return { kind: "thinking", thought: thoughtRow(row.thought, `chat:${key}:${row.index}`, row.index, running) };

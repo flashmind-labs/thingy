@@ -1,0 +1,179 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { chromium, webkit } from "playwright";
+
+for (const browser of [chromium, webkit]) {
+  test(
+    browser.name() + " shows a turn's tool calls live and saved",
+    async (t) => {
+      const instance = await browser.launch();
+      t.after(() => instance.close());
+      const page = await instance.newPage({
+        viewport: { width: 390, height: 780 },
+      });
+      page.setDefaultTimeout(6000);
+      await page.route("https://mobile.test/**", (r) =>
+        r.fulfill({
+          path:
+            "dist/" +
+            (new URL(r.request().url()).pathname.slice(1) || "index.html"),
+        }),
+      );
+      await page.addInitScript(() => {
+        localStorage.setItem("appearance", "dark");
+        const step = (name: string, call_id: string, output = "") => ({
+          name,
+          call_id,
+          output,
+          success: call_id !== "bad",
+        });
+        const agent = {
+          type: "agent",
+          task: "Compare three hotels",
+          title: "Hotel check",
+          status: "done",
+          ms: 9000,
+          summary: "The second one is best",
+          steps: [{ name: "web_search", state: "done", output: "ok" }],
+        };
+        const on = (name: string) =>
+          new Promise<void>((resolve) =>
+            window.addEventListener(name, () => resolve(), { once: true }),
+          );
+        Object.assign(window, {
+          __TAURI_INTERNALS__: {
+            transformCallback: () => 1,
+            invoke: async (
+              cmd: string,
+              args: { delta: { onmessage: (event: unknown) => void } },
+            ) => {
+              switch (cmd) {
+                case "is_linked":
+                  return true;
+                case "new_id":
+                  return "draft";
+                case "models":
+                  return { models: [] };
+                case "suggestions":
+                  return { suggestions: [], personal: false };
+                case "active_run":
+                  return null;
+                case "chats":
+                  return [
+                    {
+                      id: "a",
+                      title: "Trip",
+                      updated_at: 20,
+                      pinned: false,
+                      bot_id: null,
+                    },
+                  ];
+                case "history":
+                  return {
+                    messages: [
+                      [true, "Plan a trip", 10, []],
+                      [
+                        false,
+                        "Here is a plan",
+                        11,
+                        [
+                          step("web_search", "s1", '{"results":2}'),
+                          step("run_command", "bad", "exit 1"),
+                          step("suggest_replies", "quiet", "hidden"),
+                          step("spawn_agent", "ag", JSON.stringify(agent)),
+                        ],
+                      ],
+                    ],
+                    scheduled: [],
+                    pending: null,
+                  };
+                case "tool_details":
+                  return {
+                    labels: { bad: "Checking the folder" },
+                    arguments: { s1: '{"query":"green tea"}' },
+                  };
+                case "send": {
+                  const emit = args.delta.onmessage;
+                  emit({ kind: "started", text: "run" });
+                  emit({ kind: "text", text: "Let me look." });
+                  emit({
+                    kind: "tool",
+                    text: {
+                      name: "GMAIL_FETCH_EMAILS",
+                      call_id: "live",
+                      description: "",
+                    },
+                  });
+                  await on("result");
+                  emit({
+                    kind: "step",
+                    text: step("GMAIL_FETCH_EMAILS", "live", "three emails"),
+                  });
+                  await on("finish");
+                  return "completed";
+                }
+                default:
+                  return [];
+              }
+            },
+          },
+        });
+      });
+      await page.goto("https://mobile.test");
+      await page.getByRole("button", { name: "Chats", exact: true }).click();
+      await page.locator(".chat-row").getByText("Trip").click();
+
+      const steps = page.locator(".phone-steps");
+      await steps
+        .getByText(
+          "Ran 1 command (1 failed), made 1 web request, performed 1 other action",
+        )
+        .waitFor();
+      await steps.getByText("Hotel check").waitFor();
+      assert.equal(await steps.getByText("green tea").count(), 0);
+      await steps.locator(".dfold button").click();
+      const search = steps.getByRole("button", { name: /Searched/ });
+      assert.match(await search.innerText(), /green tea/);
+      await steps.getByText("the folder").waitFor();
+      await steps.getByText("failed", { exact: true }).waitFor();
+      assert.equal(await steps.getByText(/hidden|suggest/i).count(), 0);
+      const height = (await search.boundingBox())?.height ?? 0;
+      assert.ok(height >= 44, "a row is " + height + "px tall");
+      await search.click();
+      const details = page.getByRole("region", { name: "Step details" });
+      assert.match(await details.innerText(), /query[^]*green tea[^]*results/);
+      if (process.env.SHOTS)
+        await page.screenshot({
+          path: process.env.SHOTS + "/saved-" + browser.name() + ".png",
+        });
+
+      // A call shows while it runs, also after the reply has text.
+      await page
+        .getByRole("textbox", { name: "Message", exact: true })
+        .fill("Any mail?");
+      await page.getByRole("button", { name: "Send", exact: true }).click();
+      const live = steps.last();
+      await live.getByText("fetch emails").waitFor();
+      await live.locator(".dspin").waitFor();
+      await page.getByText("Let me look.").waitFor();
+      if (process.env.SHOTS)
+        await page.screenshot({
+          path: process.env.SHOTS + "/live-" + browser.name() + ".png",
+        });
+      await page.evaluate(() => window.dispatchEvent(new Event("result")));
+      await live.locator(".dspin").waitFor({ state: "detached" });
+      await live.locator(".dok").waitFor();
+      await page.evaluate(() => window.dispatchEvent(new Event("finish")));
+      await page.locator(".work-status").waitFor({ state: "detached" });
+      await live.getByText("Used 1 app tool").waitFor();
+      assert.equal(
+        await page.evaluate(
+          () =>
+            document.documentElement.scrollWidth <=
+            document.documentElement.clientWidth,
+        ),
+        true,
+      );
+    },
+  );
+}

@@ -13,7 +13,7 @@ import type { BackgroundQuestions } from "./background-view.tsx";
 import type { Chart } from "./charts.ts";
 import type { WebSource } from "./history.ts";
 import type { PicRef, SentCards, SentFile, SentImage } from "./media.ts";
-import type { ToolKind } from "./turn-format.ts";
+import type { WorkStep, WorkStepGroup } from "./step-rows-state.ts";
 import type { LiveLine } from "./turn-steps-state.ts";
 import type { TurnHeading } from "./turn-heading-view.tsx";
 import type { ChatBody } from "../ui/turn.ts";
@@ -27,18 +27,9 @@ export interface Turn {
   readonly body: ChatBody;
 }
 
-export interface WorkStep { key: string; kind: ToolKind; verb: string; target: string; label: string; state: "run" | "ok" | "bad" | "stop"; agent: WorkAgent | null; details: StepDetails | null }
-/// What a call was called with and returned, shown when its row opens.
-export interface StepDetails { args: string | null; output: string | null }
-/// An agent's step opens to its own calls and its report. `stop` stops it
-/// while it runs, and is `null` once it ended.
-export interface WorkAgent { title: string; task: string; model: string | null; ms: number | null; began: number | null; steps: WorkStep[]; summary: string | null; stop: (() => void) | null }
 /// A thought of the turn; `index` is its place in the turn's steps.
 export interface WorkThought { key: string; index: number; text: string; ms: number | null; live: boolean; open: boolean; folding: boolean }
 export type WorkLive = LiveLine;
-/// Calls of one tool that read the same, one after another, as one row
-/// that counts them and opens to each. `failed` counts the calls that failed.
-export interface WorkStepGroup { key: string; kind: ToolKind; label: string; count: number; failed: number; state: WorkStep["state"]; steps: WorkStep[] }
 export type WorkRow = { kind: "thinking"; thought: WorkThought } | { kind: "agents"; key: string; steps: WorkStep[] } | { kind: "tool"; step: WorkStep } | { kind: "tools"; group: WorkStepGroup };
 /// A box of thoughts and tool calls, or a text the turn wrote between them.
 /// `face` marks the turn's first text, which Thingy's face sits beside; a

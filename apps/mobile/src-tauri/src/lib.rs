@@ -3,6 +3,7 @@ mod dashboard;
 #[path = "../../../desktop/core/src/chat/email.rs"]
 mod email;
 mod providers;
+mod steps;
 use anyhow::Context;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use iroh::{EndpointId, SecretKey};
@@ -358,7 +359,10 @@ fn chat_history(entries: Vec<HistoryEntry>) -> History {
                 timestamp,
                 tools,
                 ..
-            } => Some((false, content, Some(timestamp), tools)),
+            } => {
+                let tools = tools.into_iter().map(steps::shown).collect();
+                Some((false, content, Some(timestamp), tools))
+            }
             HistoryEntry::Scheduled { label, timestamp } => {
                 scheduled.push(timestamp);
                 Some((false, label, Some(timestamp), vec![]))
@@ -382,6 +386,12 @@ enum ReplyUpdate {
     Progress(String),
     Text(String),
     Started(String),
+    /// A tool call started; its `Step` follows once it ends.
+    Tool {
+        name: String,
+        call_id: String,
+        description: String,
+    },
     Step(HistoryTool),
     Sources(Vec<WebSource>),
     Approval {
@@ -554,24 +564,33 @@ async fn send(
                 progress("Thinking…".into())?;
             }
             RunEvent::ToolStarted {
-                name, description, ..
-            } => progress(if description.trim().is_empty() {
-                format!("Using {name}…")
-            } else {
-                description
-            })?,
+                name,
+                call_id,
+                description,
+            } => {
+                delta.send(ReplyUpdate::Tool {
+                    name: name.clone(),
+                    call_id,
+                    description: description.clone(),
+                })?;
+                progress(if description.trim().is_empty() {
+                    format!("Using {name}…")
+                } else {
+                    description
+                })?;
+            }
             RunEvent::ToolResult {
                 name,
                 call_id,
                 output,
                 success,
             } => {
-                delta.send(ReplyUpdate::Step(HistoryTool {
+                delta.send(ReplyUpdate::Step(steps::shown(HistoryTool {
                     name,
                     call_id,
                     output,
                     success,
-                }))?;
+                })))?;
                 progress("Reviewing results…".into())?;
             }
             RunEvent::Sources { sources } => delta.send(ReplyUpdate::Sources(sources))?,
@@ -871,6 +890,7 @@ pub fn run() {
             chats,
             history_scope,
             history,
+            steps::tool_details,
             suggestions,
             enable_webhook,
             bots,

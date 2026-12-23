@@ -18,11 +18,18 @@ export default defineConfig({
         if (importer?.endsWith("/ui/openui.tsx") && source === "./tauri.ts")
           return resolve("openui-bridge.ts");
         if (
+          source === "../ui/active.ts" &&
+          importer?.endsWith("/chat/turn-heading-view.tsx")
+        )
+          return resolve("active-bridge.ts");
+        if (
           source === "../ui/tauri.ts" &&
           importer &&
-          ["/settings/providers-view.tsx", "/settings/secrets-view.tsx", "/settings/model-badge.tsx"].some(
-            (view) => importer.endsWith(view),
-          )
+          [
+            "/settings/providers-view.tsx",
+            "/settings/secrets-view.tsx",
+            "/settings/model-badge.tsx",
+          ].some((view) => importer.endsWith(view))
         )
           return resolve("settings-bridge.ts");
       },

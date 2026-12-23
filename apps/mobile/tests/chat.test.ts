@@ -110,7 +110,7 @@ for (const browser of [chromium, webkit]) {
                 linked =
                   args.address === "iroh:example" &&
                   args.code === (browserMode() ? "ABCDE54321" : "ABCDE12345");
-              if (cmd === "history") return {messages:[[false, "Hello", 1700000000000]],pending:null};
+              if (cmd === "history") return {messages:[[false, "Hello", 1700000000000, []]],pending:null};
               if (cmd === "send") {
                 if (args.botId === "helper") {
                   args.delta.onmessage({ kind: "text", text: "From Guide" });
@@ -302,8 +302,8 @@ for (const browser of [chromium, webkit]) {
                   return { personal: false, suggestions: [] };
                 case "history":
                   return {pending:null,messages:[
-                    [true, "| Column | Value |\n|--|--|\n| **Saved** | " + "x".repeat(160) + " |", 1700000000000],
-                    [false, "A **reply**", 1700000000000],
+                    [true, "| Column | Value |\n|--|--|\n| **Saved** | " + "x".repeat(160) + " |", 1700000000000, []],
+                    [false, "A **reply**", 1700000000000, []],
                   ]};
                 case "memories":
                   return Array.from({ length: 607 }, (_, id) => ({

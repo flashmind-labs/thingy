@@ -30,7 +30,18 @@ export type Step = {
   call_id: string;
   output: string;
   success: boolean;
+  /// It started and has no result yet.
+  pending?: true;
 };
+/// What a chat's tool calls showed while they ran and were called with, by
+/// call id; `args` is null until the server lists them.
+export type Calls = ReadonlyMap<string, { label: string; args: string | null }>;
+type ToolDetails = {
+  labels: Record<string, string>;
+  arguments: Record<string, string>;
+};
+/// The messages a chat draws when it opens, and adds as the reader scrolls up.
+const DRAWN = 100;
 export type Source = { title: string; url: string };
 export type Message = [
   mine: boolean,
@@ -87,7 +98,9 @@ export function savedPrompt(
   const later = shown.slice(index).filter((row) => row[0]);
   const lost = later[0]?.[2] === null;
   const expected = lost ? later.slice(1) : later;
-  const kept = saved.filter((row) => row[0]).slice(-expected.length || Infinity);
+  const kept = saved
+    .filter((row) => row[0])
+    .slice(-expected.length || Infinity);
   if (
     kept.length !== expected.length ||
     kept.some((row, i) => row[1] !== expected[i]?.[1])
@@ -161,6 +174,10 @@ export type Question =
 type ReplyUpdate =
   | Question
   | { kind: "text" | "progress" | "started"; text: string }
+  | {
+      kind: "tool";
+      text: { name: string; call_id: string; description: string };
+    }
   | { kind: "step"; text: Step }
   | { kind: "sources"; text: Source[] };
 type Prompt = {
@@ -196,6 +213,12 @@ export type Thread = Draft & {
   error: string;
   question: Question | null;
   steps: Step[];
+  calls: Calls;
+  /// How many of the oldest messages held are not drawn yet.
+  hidden: number;
+  /// The number of the oldest message held. It goes down as older ones
+  /// come in front, so each message keeps its own.
+  first: number;
   sources: Map<number, Source[]>;
   assets: Map<number, Asset[]>;
   savingError: boolean;
@@ -226,13 +249,42 @@ function create(chat: Chat, draft: Draft): Thread {
     error: "",
     question: null,
     steps: [],
+    calls: new Map(),
+    hidden: 0,
+    first: 0,
     sources: new Map(),
     assets: new Map(),
     savingError: false,
   };
 }
 
+/// Reads what the chat's tool calls showed and were called with. The rows
+/// show without them until then.
+async function toolDetails(t: Thread, redraw: () => void) {
+  const unknown = (step: Step) => t.calls.get(step.call_id)?.args == null;
+  if (!t.messages.some((m) => m[3].some(unknown))) return;
+  const got = await invoke<ToolDetails | null>("tool_details", {
+    id: t.chat.id,
+  }).catch(() => null);
+  if (!got?.labels || !got.arguments) return;
+  const calls = new Map(t.calls);
+  const ids = new Set([
+    ...Object.keys(got.labels),
+    ...Object.keys(got.arguments),
+  ]);
+  for (const id of ids) {
+    const known = calls.get(id);
+    calls.set(id, {
+      label: got.labels[id] ?? known?.label ?? "",
+      args: got.arguments[id] ?? known?.args ?? null,
+    });
+  }
+  t.calls = calls;
+  redraw();
+}
+
 async function media(t: Thread, redraw: () => void) {
+  void toolDetails(t, redraw);
   const request = { session_id: t.chat.id };
   const [files, images, sources] = await Promise.all([
     invoke<{ message: number; files: Asset[] }[]>("session_files", {
@@ -406,13 +458,7 @@ export function useThreads(
   async function syncActive() {
     if (document.hidden || !selected.current) return;
     const t = threads.get(selected.current);
-    if (
-      !t?.page ||
-      t.page.legacy ||
-      t.progress ||
-      t.loadingOlder
-    )
-      return;
+    if (!t?.page || t.page.legacy || t.progress || t.loadingOlder) return;
     const generation = ++t.generation;
     const page = await fetchPage(t.chat.id, t.page).catch(() => {
       failed();
@@ -476,7 +522,9 @@ export function useThreads(
     redraw();
   }
   function applyHistory(t: Thread, history: History) {
+    const drawn = Math.max(DRAWN, t.messages.length - t.hidden);
     t.messages = history.messages;
+    t.hidden = Math.max(0, t.messages.length - drawn);
     t.scheduled = new Set(history.scheduled);
     const pending = history.pending;
     if (pending && !completed.has(pending.query_id)) {
@@ -578,7 +626,13 @@ export function useThreads(
     applyHistory(t, flatten(page));
     savePage(scope.current, t.chat, page);
   }
+  /// Shows older messages: those held and not drawn yet, else the page before.
   async function older(t: Thread) {
+    if (t.hidden) {
+      t.hidden = Math.max(0, t.hidden - DRAWN);
+      redraw();
+      return;
+    }
     if (t.progress || t.loadingOlder || !t.page?.more) return;
     t.loadingOlder = true;
     const generation = ++t.generation;
@@ -586,8 +640,13 @@ export function useThreads(
     try {
       const page = await fetchPage(t.chat.id, t.page, true);
       if (t.generation === generation && !t.progress) {
+        const held = t.messages.length;
         t.page = page;
         applyHistory(t, flatten(page));
+        const added = t.messages.length - held;
+        t.hidden = Math.max(0, added - DRAWN);
+        t.first -= added;
+        void toolDetails(t, redraw);
       }
     } catch (error) {
       t.error = String(error);
@@ -683,6 +742,10 @@ export function useThreads(
     t.steer = steer;
     if (resume) steer();
     redraw();
+    // Until the reply has text, its steps show on their own.
+    function drawReply() {
+      if (reply) t.messages = [...turns, [false, reply, at, t.steps]];
+    }
     delta.onmessage = (u) => {
       if (!active) return;
       switch (u.kind) {
@@ -694,9 +757,28 @@ export function useThreads(
             void persist(t);
           }
           break;
-        case "step":
-          t.steps = [...t.steps, u.text];
+        case "tool": {
+          const { name, call_id, description } = u.text;
+          t.calls = new Map(t.calls).set(call_id, {
+            label: description,
+            args: t.calls.get(call_id)?.args ?? null,
+          });
+          t.steps = [
+            ...t.steps,
+            { name, call_id, output: "", success: false, pending: true },
+          ];
+          drawReply();
           break;
+        }
+        case "step": {
+          const step = u.text;
+          const started = t.steps.some((s) => s.call_id === step.call_id);
+          t.steps = started
+            ? t.steps.map((s) => (s.call_id === step.call_id ? step : s))
+            : [...t.steps, step];
+          drawReply();
+          break;
+        }
         case "progress":
           t.progress = u.text;
           break;
@@ -706,7 +788,7 @@ export function useThreads(
         case "text":
           reply += u.text;
           t.progress = "Replying…";
-          t.messages = [...turns, [false, reply, at, t.steps]];
+          drawReply();
           break;
         case "approval":
           if (!completed.has(u.text.query_id)) t.question = u;
@@ -762,7 +844,8 @@ export function useThreads(
           ];
         }
       } else {
-        t.messages = [...turns, [false, reply, at, t.steps]];
+        drawReply();
+        if (!files.length) void toolDetails(t, redraw);
         if (files.length) await reload(t);
         else if (t.page?.legacy) {
           const legacy = {

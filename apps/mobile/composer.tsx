@@ -83,7 +83,9 @@ export function Composer({
   const target = matches[index];
   useEffect(() => {
     if (target === undefined) return;
-    const row = document.querySelectorAll(".thread > article")[target];
+    const row = document.querySelector(
+      `.thread > article[data-index="${target}"]`,
+    );
     row?.scrollIntoView({ block: "center" });
     row?.classList.add("found");
     return () => row?.classList.remove("found");

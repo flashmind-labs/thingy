@@ -3,6 +3,7 @@ import {
   memo,
   useState,
   useEffect,
+  useLayoutEffect,
   useRef,
   useCallback,
 } from "react";
@@ -45,7 +46,8 @@ import type {
   ModelProviderAuth,
 } from "../desktop/src/settings/models-state.ts";
 import { Confirm, Workspace, type Page } from "./workspace";
-import { Block, Steps } from "./cards";
+import { Block } from "./cards";
+import { Steps } from "./steps";
 
 const clock = new Intl.DateTimeFormat(undefined, {
   hour: "numeric",
@@ -106,7 +108,7 @@ function CopyAction({ kind }: { kind: "code" | "reply" }) {
 type Editing = { chat: string; index: number; text: string };
 
 const MessageBody = memo(function MessageBody({
-  message: [mine, text, at, steps],
+  message: [mine, text, at],
   chat,
   index,
   editable,
@@ -125,9 +127,11 @@ const MessageBody = memo(function MessageBody({
   onError: (message: string) => void;
 }) {
   return (
-    <article className={mine ? "dcoderen user md" : "dcoderen agent md reply"}>
+    <article
+      data-index={index}
+      className={mine ? "dcoderen user md" : "dcoderen agent md reply"}
+    >
       {mine && <b>You</b>}
-      {!!steps?.length && <Steps steps={steps} />}
       <div className={mine ? "said" : "dreplytext"}>
         <Markdown
           remarkPlugins={
@@ -199,6 +203,8 @@ type Panel =
   | { kind: "workspace"; page: Page }
   | { kind: "settings"; page: "bots" | "create" | "routine" }
   | { kind: "invite"; invitation: Invitation };
+/// How near the top of the log, in pixels, older messages load, as in Beep.
+const NEAR_TOP = 900;
 function suggest() {
   return invoke<Suggestions>("suggestions");
 }
@@ -258,6 +264,9 @@ function App() {
   const thread = chat ? threads.threads.get(chat.id) : null;
   const messages = thread?.messages ?? [];
   const progress = thread?.progress ?? null;
+  // Steps of the running reply that its message does not show yet.
+  const drawn = new Set(messages.at(-1)?.[3].map((step) => step.call_id));
+  const ownSteps = (thread?.steps ?? []).filter((s) => !drawn.has(s.call_id));
   const draft = thread?.draft ?? "";
   const sendCard = useCallback(
     (text: string) => {
@@ -267,6 +276,10 @@ function App() {
   );
   const conversation = useRef<HTMLDivElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
+  const log = useRef<HTMLElement>(null);
+  /// The log as last seen, to keep the reader's place when older messages
+  /// come in above it.
+  const seen = useRef({ chat: "", height: 0 });
   const follow = useRef(true);
   const [unlinked, setUnlinked] = useState(false);
   const [listState, setListState] = useState<"loading" | "ready" | "offline">(
@@ -363,6 +376,15 @@ function App() {
   useEffect(() => {
     if (follow.current) bottom.current?.scrollIntoView();
   }, [messages, progress]);
+  const hidden = thread?.hidden ?? 0;
+  const first = thread?.first ?? 0;
+  useLayoutEffect(() => {
+    const el = log.current;
+    if (!el || !chat) return;
+    if (seen.current.chat === chat.id && !follow.current)
+      el.scrollTop += el.scrollHeight - seen.current.height;
+    seen.current = { chat: chat.id, height: el.scrollHeight };
+  }, [chat?.id, hidden, first]);
   const hasMessages = messages.length > 0;
   useEffect(() => {
     const view = window.visualViewport;
@@ -604,7 +626,15 @@ function App() {
           <Header
             title={chat.title || bot?.name || "Thingy"}
             bot={bot}
-            find={messages.length ? () => setFinding((on) => !on) : null}
+            find={
+              messages.length
+                ? () => {
+                    // Find looks through every message held, so all are drawn.
+                    thread.hidden = 0;
+                    setFinding((on) => !on);
+                  }
+                : null
+            }
             busy={busy}
             show={() => setDrawer(true)}
             start={() => void run(() => start(null))}
@@ -680,10 +710,14 @@ function App() {
               ))}
           <section
             className="thread"
+            ref={log}
             onScroll={(event) => {
               const el = event.currentTarget;
+              seen.current = { chat: chat.id, height: el.scrollHeight };
               follow.current =
                 el.scrollHeight - el.scrollTop - el.clientHeight < 70;
+              if (el.scrollTop < NEAR_TOP && !follow.current)
+                void threads.older(thread);
             }}
           >
             {messages.length === 0 &&
@@ -696,10 +730,10 @@ function App() {
               ) : (
                 <Welcome bot={bot} suggest={suggest} send={sendCard} />
               ))}
-            {thread.page?.more && (
+            {(hidden > 0 || thread.page?.more) && (
               <button
                 className="dbtn"
-                disabled={thread.loadingOlder || !!progress}
+                disabled={thread.loadingOlder || (!hidden && !!progress)}
                 onClick={() => {
                   follow.current = false;
                   void threads.older(thread);
@@ -709,6 +743,8 @@ function App() {
               </button>
             )}
             {messages.map((message, index) => {
+              if (index < hidden) return null;
+              const last = index === messages.length - 1;
               const stop = stopped(thread, index);
               const retry =
                 stop?.prompt &&
@@ -727,7 +763,7 @@ function App() {
                 ? []
                 : (thread.sources.get(messages[index - 1]?.[2] ?? at) ?? []);
               return (
-                <Fragment key={index}>
+                <Fragment key={first + index}>
                   {open && (
                     <PromptEditorView
                       sent={message[1]}
@@ -742,7 +778,14 @@ function App() {
                       cancel={() => setEditing(null)}
                     />
                   )}
-                  {!open && (!stop || stop.text || message[3].length > 0) && (
+                  {message[3].length > 0 && (
+                    <Steps
+                      steps={message[3]}
+                      calls={thread.calls}
+                      running={!!progress && last}
+                    />
+                  )}
+                  {!open && (stop ? stop.text : message[1].trim()) && (
                     <MessageBody
                       chat={chat.id}
                       index={index}
@@ -753,7 +796,7 @@ function App() {
                           ? [false, stop.text, message[2], message[3]]
                           : message
                       }
-                      streaming={!!progress && index === messages.length - 1}
+                      streaming={!!progress && last}
                       action={sendCard}
                       onError={setError}
                     />
@@ -879,7 +922,9 @@ function App() {
                 }
               />
             )}
-            {progress && messages.at(-1)?.[0] && <Steps steps={thread.steps} />}
+            {progress && ownSteps.length > 0 && (
+              <Steps steps={ownSteps} calls={thread.calls} running />
+            )}
             {progress && (
               <div role="status" className="work-status">
                 {threads.scheduled.has(chat.id) &&

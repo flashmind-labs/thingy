@@ -2,7 +2,6 @@ import { isValidElement, type ReactNode } from "react";
 import { OpenUiBlock } from "../desktop/src/ui/openui.tsx";
 import { z } from "zod";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import type { Step } from "./threads";
 
 const amount = z.union([z.number(), z.string()]).nullish();
 const product = z.object({
@@ -34,7 +33,13 @@ function products(source: string, group: boolean) {
     return [];
   }
 }
-function Products({ source, group }: { source: string; group: boolean }) {
+export function Products({
+  source,
+  group,
+}: {
+  source: string;
+  group: boolean;
+}) {
   const items = products(source, group);
   if (!items.length) return null;
   return (
@@ -75,35 +80,6 @@ function Products({ source, group }: { source: string; group: boolean }) {
       ))}
     </div>
   );
-}
-
-export function Steps({ steps }: { steps: Step[] }) {
-  return steps.length ? (
-    <>
-      {" "}
-      {steps
-        .filter((s) => s.success && s.name === "show_products")
-        .map((s) => (
-          <Products group key={s.call_id} source={s.output} />
-        ))}
-      <details
-        className="steps"
-        open={localStorage.getItem("details") === "full"}
-      >
-        <summary>
-          {steps.length} {steps.length === 1 ? "step" : "steps"}
-        </summary>
-        {steps.map((step) => (
-          <details key={step.call_id}>
-            <summary>
-              {step.name} · {step.success ? "Done" : "Failed"}
-            </summary>
-            <pre>{step.output}</pre>
-          </details>
-        ))}
-      </details>
-    </>
-  ) : null;
 }
 
 export function Block({

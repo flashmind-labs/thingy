@@ -56,28 +56,10 @@ fn a_spawned_agent_shows_its_task_end_and_calls_with_the_files_it_sent() {
 }
 
 #[test]
-fn details_blank_secrets_and_stay_short() {
+fn a_step_blanks_the_secrets_of_its_output() {
     let step = tool_step("web_search", "c1", "token=abcdef0123456789abcdef", true);
     assert!(!step.output.contains("abcdef0123456789"), "{}", step.output);
     assert!(step.output.contains("[redacted]"));
-
-    let long = "é".repeat(DETAIL_MAX);
-    let shown = detail(&long);
-    assert!(shown.len() <= DETAIL_MAX);
-    assert!(shown.chars().all(|c| c == 'é'));
-}
-
-#[test]
-fn arguments_stay_json_with_their_secrets_blanked() {
-    let shown = arguments_detail(
-        r#"{"query":"tea","password":"hunter2hunter2","nested":{"note":"Bearer abcdefghijklmnop"},"n":3}"#,
-    );
-    let value: serde_json::Value = serde_json::from_str(&shown).expect("still JSON");
-    assert_eq!(value["query"], "tea");
-    assert_eq!(value["password"], "[redacted]");
-    assert!(!shown.contains("abcdefghijklmnop"), "{shown}");
-    assert_eq!(value["n"], 3);
-    assert_eq!(arguments_detail(r#"{"query":"#), r#"{"query":"#);
 }
 
 #[test]

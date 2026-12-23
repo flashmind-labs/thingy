@@ -157,6 +157,8 @@ main small {
   gap: 14px;
   user-select: none;
   overflow-wrap: anywhere;
+  /* The app keeps the reader's place itself; WebKit cannot. */
+  overflow-anchor: none;
 }
 .thread > * {
   flex-shrink: 0;
@@ -1173,6 +1175,59 @@ main.cwin > .settings-nav {
   background: var(--surface);
   border-radius: var(--radius);
   overflow-wrap: anywhere;
+}
+/* Tool rows, as on the desktop, with room for a finger. */
+.thread .phone-steps {
+  min-width: 0;
+  gap: 0;
+}
+.phone-steps .dcoderturn .hd,
+.phone-steps .dcoderen.tool.row,
+.phone-steps .dtrun > button {
+  min-height: 44px;
+  font-size: 14px;
+}
+.phone-steps .dcoderturn .hd {
+  display: flex;
+  align-items: center;
+  white-space: normal;
+}
+.phone-steps .dcoderturn .hd > span:first-child {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.phone-steps .dcoderen.tool.row {
+  margin-inline: 0;
+  padding-inline: 0;
+  cursor: pointer;
+}
+.phone-steps .dtrun {
+  margin-inline: 0;
+}
+.phone-steps .dtrun > button {
+  padding-inline: 0;
+}
+.phone-steps :is(.dtrun, .dcoderen.tool) + :is(.dtrun, .dcoderen.tool) {
+  margin-top: 0;
+}
+.phone-steps .dcoderen.tool.row .vb,
+.phone-steps .dcoderen.tool.row .tt {
+  font-size: 14px;
+}
+.phone-steps .dcoderen.tool.row.full .tt {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.phone-steps .dstepd,
+.phone-steps .dstepd :is(dt, dd, pre) {
+  font-size: 13px;
+}
+.phone-steps .dstepd {
+  user-select: text;
+}
+.phone-steps .dstepd button {
+  min-width: 44px;
+  min-height: 44px;
 }
 .thread .steps {
   font-size: 14px;

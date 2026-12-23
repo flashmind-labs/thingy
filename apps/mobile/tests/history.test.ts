@@ -155,8 +155,40 @@ for (const browser of [chromium, webkit]) {
       }
       await page.goto("https://mobile.test");
       await open();
-      await page.getByText("Load older messages").click();
+      // A page holds 150 messages here: the newest 100 are drawn, and the
+      // rest, then the page before, come as the reader nears the top.
+      assert.equal(await page.locator(".thread > article").count(), 100);
+      for (const count of [150, 153]) {
+        // The place of one message, read as the log moves and again after.
+        const before = await page.evaluate(() => {
+          const log = document.querySelector(".thread");
+          const mark = log?.querySelectorAll("article")[3];
+          if (!log || !mark) throw Error("No messages");
+          log.scrollTop = 600;
+          return {
+            text: mark.querySelector(".said, .dreplytext")?.textContent,
+            top: mark.getBoundingClientRect().top,
+          };
+        });
+        await page.waitForFunction(
+          (n) => document.querySelectorAll(".thread > article").length === n,
+          count,
+        );
+        const after = await page.evaluate(
+          (text) =>
+            Array.from(document.querySelectorAll(".thread > article"))
+              .find(
+                (el) =>
+                  el.querySelector(".said, .dreplytext")?.textContent === text,
+              )
+              ?.getBoundingClientRect().top,
+          before.text,
+        );
+        const moved = (after ?? Infinity) - before.top;
+        assert.ok(Math.abs(moved) < 2, "moved by " + moved);
+      }
       await page.getByText("Question 1", { exact: true }).waitFor();
+      assert.equal(await page.getByText("Load older messages").count(), 0);
       // A live refresh of more than 50 turns runs and keeps the older one.
       await page.evaluate(() => {
         localStorage.removeItem("known");

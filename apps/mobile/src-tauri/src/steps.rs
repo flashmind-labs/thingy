@@ -1,0 +1,71 @@
+//! A chat's tool calls as the phone shows them, with their secrets blanked.
+
+use super::Phone;
+use std::collections::HashMap;
+use tauri::State;
+use thingy_proto::{GetToolArguments, GetToolLabels, HistoryTool, SPAWN_AGENT};
+use thingy_report::{RedactError, arguments_detail, blanked_json, detail};
+use tokio::join;
+use uuid::Uuid;
+
+/// Its result draws product cards, so it stays whole.
+const SHOW_PRODUCTS: &str = "show_products";
+
+/// `tool` with the secrets in its output blanked, cut short as the desktop
+/// cuts it. An agent's result stays whole JSON, for its card.
+pub(super) fn shown(mut tool: HistoryTool) -> HistoryTool {
+    if tool.name == SHOW_PRODUCTS {
+        return tool;
+    }
+
+    let agent = (tool.name == SPAWN_AGENT)
+        .then(|| serde_json::from_str(&tool.output).ok())
+        .flatten();
+    tool.output = checked(match agent {
+        Some(value) => blanked_json(value).map(|value| value.to_string()),
+        None => detail(&tool.output),
+    });
+    tool
+}
+
+/// Empty when the secrets could not be checked.
+fn checked(text: Result<String, RedactError>) -> String {
+    text.unwrap_or_else(|e| {
+        log::warn!("a tool step's details were left out: {e}");
+        String::new()
+    })
+}
+
+/// What a chat's tool calls showed while they ran and were called with, by
+/// call id.
+#[derive(serde::Serialize)]
+pub(super) struct ToolDetails {
+    labels: HashMap<String, String>,
+    arguments: HashMap<String, String>,
+}
+
+/// The details of every tool call of chat `id`. Empty from a server that
+/// does not keep them, and the steps then show without them.
+#[tauri::command]
+pub(super) async fn tool_details(phone: State<'_, Phone>, id: Uuid) -> tauri::Result<ToolDetails> {
+    let labels = GetToolLabels { session_id: id };
+    let arguments = GetToolArguments { session_id: id };
+    let (labels, arguments) = join!(phone.read(&labels), phone.read(&arguments));
+
+    Ok(ToolDetails {
+        labels: labels
+            .unwrap_or_default()
+            .into_iter()
+            .map(|label| (label.call_id, label.description))
+            .collect(),
+        arguments: arguments
+            .unwrap_or_default()
+            .into_iter()
+            .map(|call| (call.call_id, checked(arguments_detail(&call.arguments))))
+            .collect(),
+    })
+}
+
+#[cfg(test)]
+#[path = "tests/steps.rs"]
+mod tests;
