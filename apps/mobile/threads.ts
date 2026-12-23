@@ -349,11 +349,33 @@ type ActiveRun = {
   status: string;
   scheduled: string | null;
 };
+/// Runs `work` one at a time. Calls that come while it runs make it run once
+/// more after, so none is lost and none piles up.
+function onceAtATime(work: () => Promise<void>) {
+  let busy = false;
+  let again = false;
+  return async () => {
+    again = true;
+    if (busy) return;
+    busy = true;
+    try {
+      while (again) {
+        again = false;
+        await work();
+      }
+    } finally {
+      busy = false;
+    }
+  };
+}
+
 export function useThreads(
   refresh: () => Promise<void>,
   currentId: string | null,
   /// Called after a read failed: the server may have removed this device.
   failed: () => void,
+  /// Reads the list of chats again, without saying that it loads.
+  relist: () => Promise<void>,
 ) {
   const notices = useNotifications();
   const selected = useRef(currentId);
@@ -449,6 +471,8 @@ export function useThreads(
   }
   const watching = useRef(false);
   const completed = useRef(new Set<string>()).current;
+  /// Runs followed to their end, which the server may list a moment longer.
+  const ended = useRef(new Set<string>()).current;
   function notice({ session_id: id, pending, resolved: done }: Pending) {
     const t = threads.get(id);
     if (done) {
@@ -500,7 +524,7 @@ export function useThreads(
       updates.onmessage = (id) => {
         if (id === last) return;
         last = id;
-        void syncActive();
+        void caughtUp();
       };
       void invoke("watch_approvals", { notices: channel, updates }).catch(
         () => {
@@ -508,6 +532,21 @@ export function useThreads(
         },
       );
     }
+    await activeRuns();
+  }
+  /// After another device wrote: its messages, then the reply it runs, as it
+  /// streams, then the list of chats.
+  const caughtUp = useRef(
+    onceAtATime(async () => {
+      if (document.hidden) return;
+      await syncActive();
+      if (!threads.get(selected.current ?? "")?.progress) await activeRuns();
+      await relist();
+      // A running reply writes often; what comes meanwhile is read together.
+      await new Promise((done) => setTimeout(done, 200));
+    }),
+  ).current;
+  async function activeRuns() {
     const id = ++check.current;
     const runs = await invoke<ActiveRun[]>("active_runs", {
       request: {},
@@ -518,18 +557,19 @@ export function useThreads(
     scheduled.clear();
     for (const run of runs) {
       running.add(run.session_id);
-      if (run.scheduled != null) {
+      if (run.scheduled != null)
         scheduled.set(run.session_id, run.scheduled || "Routine");
-        const t = threads.get(run.session_id);
-        if (
-          t &&
-          selected.current === run.session_id &&
-          !t.progress &&
-          !t.question &&
-          run.status === "running"
-        )
-          void stream(t, null, run.id);
-      }
+      const t = threads.get(run.session_id);
+      // Whichever device started it, the open chat shows it as it goes.
+      if (
+        t &&
+        selected.current === run.session_id &&
+        !t.progress &&
+        !t.question &&
+        run.status === "running" &&
+        !ended.has(run.id)
+      )
+        void stream(t, null, run.id);
     }
     redraw();
   }
@@ -864,6 +904,7 @@ export function useThreads(
         void persist(t);
       }
       finished = true;
+      if (t.runId && result !== "waiting") ended.add(t.runId);
       proceed = result === "completed" || result === "reconnected";
       if (result !== "waiting") t.question = null;
       if (steered || resume || result === "reconnected" || !proceed || !reply) {

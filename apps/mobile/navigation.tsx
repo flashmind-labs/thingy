@@ -9,11 +9,9 @@ import {
   Menu,
   UserRound,
   LayoutDashboard,
-  SlidersHorizontal,
   ChevronRight,
   Plus,
   Search,
-  ScanLine,
   RefreshCw,
   Pin,
   Trash2,
@@ -24,10 +22,10 @@ import {
   X,
   SquarePen,
   Pencil,
-  Check,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { useHold } from "./hold";
+import { Row, Sheet } from "./ui";
 import { AvatarFace } from "../desktop/src/ui/avatar.tsx";
 import {
   normalizeBotColor,
@@ -98,7 +96,7 @@ export function Drawer({
         event.touches.length !== 1 ||
         !(target instanceof Element) ||
         target.closest(
-          "input,textarea,select,pre,table,.katex,a,.bot-strip,dialog.chat-menu,.nt,.dmodel-pick",
+          "input,textarea,select,pre,table,.katex,a,.bot-strip,dialog.sheet,.nt,.dmodel-pick",
         ) ||
         document.querySelector(".chat-menu[open]")
       )
@@ -258,7 +256,7 @@ export function Header({
 }
 
 type Actions = {
-  workspace: (page: import("./workspace").Page) => void;
+  workspace: (page: import("./workspace").WorkPage) => void;
   listState: "loading" | "ready" | "offline";
   opening: boolean;
   chats: Chat[];
@@ -269,8 +267,7 @@ type Actions = {
   open: (chat: Chat) => void;
   start: (bot: Bot | null) => void;
   close: () => void;
-  settings: (page: "bots" | "create") => void;
-  link: () => void;
+  newBot: () => void;
   refresh: () => void;
   deleted: (id: string) => Promise<void>;
   changed: (chat: Chat) => void;
@@ -282,7 +279,7 @@ const recentLimit = 10;
 const workspacePages = [
   { page: "Profile", Icon: UserRound },
   { page: "Dashboards", Icon: LayoutDashboard },
-  { page: "Preferences", Icon: SlidersHorizontal },
+  { page: "Settings", Icon: Settings2 },
 ] as const;
 
 const time = new Intl.DateTimeFormat(undefined, {
@@ -399,11 +396,7 @@ export function Sidebar(p: Actions) {
             <span>{b.name}</span>
           </button>
         ))}
-        <button
-          className="bot-add"
-          disabled={p.busy}
-          onClick={() => p.settings("create")}
-        >
+        <button className="bot-add" disabled={p.busy} onClick={p.newBot}>
           <Plus size={16} />
           New bot
         </button>
@@ -510,16 +503,6 @@ export function Sidebar(p: Actions) {
             </button>
           ))}
         </div>
-        <div className="side-actions">
-          <button disabled={p.busy} onClick={() => p.settings("bots")}>
-            <Settings2 size={18} />
-            Bots & settings
-          </button>
-          <button disabled={p.busy} onClick={p.link}>
-            <ScanLine size={18} />
-            Link a device
-          </button>
-        </div>
       </footer>
     </div>
   );
@@ -538,14 +521,10 @@ function ChatMenu({
   changed: Actions["changed"];
   deleted: Actions["deleted"];
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
   const [mode, setMode] = useState<"actions" | "rename" | "delete">("actions");
   const [title, edit] = useState(chat.title);
   const [saving, save] = useState(false);
   const [error, fail] = useState("");
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
   async function apply(
     action: "rename" | "pin" | "unread" | "archive" | "delete",
   ) {
@@ -576,90 +555,96 @@ function ChatMenu({
       save(false);
     }
   }
+  const act = (
+    label: string,
+    Icon: typeof Pin,
+    open: () => void,
+    danger = false,
+  ) => (
+    <Row
+      title={label}
+      icon={<Icon size={20} />}
+      busy={saving}
+      leads={false}
+      danger={danger}
+      open={open}
+    />
+  );
   return (
-    <dialog
-      className="chat-menu"
-      aria-label="Chat actions"
-      ref={ref}
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!saving) close();
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !saving) close();
-      }}
+    <Sheet
+      label="Chat actions"
+      title={mode === "delete" ? "Delete this chat?" : chat.title || "Untitled"}
+      busy={saving}
+      close={close}
     >
-      <div>
-        <h3>{chat.title || "Untitled"}</h3>
-        {mode === "actions" && (
-          <>
-            <button disabled={saving} onClick={() => setMode("rename")}>
-              <Pencil size={18} />
-              Rename
-            </button>
-            <button disabled={saving} onClick={() => void apply("pin")}>
-              <Pin size={18} />
-              {chat.pinned ? "Unpin" : "Pin"}
-            </button>
-            <button disabled={saving} onClick={() => void apply("unread")}>
-              {chat.unread ? <MailOpen size={18} /> : <Mail size={18} />}
-              {chat.unread ? "Mark as read" : "Mark as unread"}
-            </button>
-            <button disabled={saving} onClick={() => void apply("archive")}>
-              <Archive size={18} />
-              {chat.archived ? "Restore" : "Archive"}
-            </button>
+      {mode === "actions" && (
+        <div className="rows">
+          {act("Rename", Pencil, () => setMode("rename"))}
+          {act(chat.pinned ? "Unpin" : "Pin", Pin, () => void apply("pin"))}
+          {act(
+            chat.unread ? "Mark as read" : "Mark as unread",
+            chat.unread ? MailOpen : Mail,
+            () => void apply("unread"),
+          )}
+          {act(
+            chat.archived ? "Restore" : "Archive",
+            Archive,
+            () => void apply("archive"),
+          )}
+          {act("Delete", Trash2, () => setMode("delete"), true)}
+        </div>
+      )}
+      {mode === "rename" && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (title.trim()) void apply("rename");
+          }}
+        >
+          <input
+            aria-label="Chat title"
+            autoFocus
+            value={title}
+            onChange={(e) => edit(e.target.value)}
+          />
+          <div className="acts">
             <button
-              className="danger"
+              type="button"
+              className="dbtn"
               disabled={saving}
-              onClick={() => setMode("delete")}
+              onClick={close}
             >
-              <Trash2 size={18} />
-              Delete
+              Cancel
             </button>
-          </>
-        )}
-        {mode === "rename" && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (title.trim()) void apply("rename");
-            }}
-          >
-            <input
-              aria-label="Chat title"
-              autoFocus
-              value={title}
-              onChange={(e) => edit(e.target.value)}
-            />
-            <button disabled={saving || !title.trim()}>
-              <Check size={18} />
+            <button className="dbtn pri" disabled={saving || !title.trim()}>
               Save name
             </button>
-          </form>
-        )}
-        {mode === "delete" && (
-          <>
-            <p>Delete this chat and all its messages? This cannot be undone.</p>
+          </div>
+        </form>
+      )}
+      {mode === "delete" && (
+        <>
+          <p>All its messages go too. This cannot be undone.</p>
+          <div className="acts">
+            <button className="dbtn" disabled={saving} onClick={close}>
+              Cancel
+            </button>
             <button
-              className="danger"
+              className="dbtn stop"
               disabled={saving}
               onClick={() => void apply("delete")}
             >
               Delete permanently
             </button>
-          </>
-        )}
-        {error && (
-          <p role="alert" className="derr">
-            {error}
-          </p>
-        )}
-        <button disabled={saving} onClick={close}>
-          Cancel
-        </button>
-      </div>
-    </dialog>
+          </div>
+        </>
+      )}
+      {error && (
+        <p role="alert" className="derr">
+          {error}
+        </p>
+      )}
+    </Sheet>
   );
 }
 

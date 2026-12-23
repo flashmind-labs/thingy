@@ -131,10 +131,12 @@ main .dchat .t span {
   display: none;
 }
 .empty,
-.pair,
-main small {
+.pair {
   color: var(--muted);
   text-align: center;
+}
+main small {
+  color: var(--muted);
 }
 .pair {
   padding: 24px 12px;
@@ -505,8 +507,7 @@ dialog#pane-box::backdrop {
     justify-content: center;
   }
 }
-.side-content .davatar,
-.mobile-settings .davatar {
+.side-content .davatar {
   width: 26px;
   height: 26px;
 }
@@ -587,65 +588,6 @@ dialog#pane-box::backdrop {
   border-radius: 20px;
   max-width: 56%;
 }
-.mobile-settings [aria-pressed="true"] {
-  color: var(--ink);
-  background: var(--fg);
-}
-.mobile-settings {
-  padding: 2px 6px 22px;
-  overflow-wrap: anywhere;
-}
-.mobile-settings .dbtn {
-  min-height: 42px;
-  padding: 6px 12px;
-  margin: 3px;
-  font-size: 15px;
-}
-.mobile-settings article,
-.mobile-settings details {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  padding: 14px;
-  margin: 10px 0;
-  border-radius: var(--radius);
-}
-.mobile-settings h3,
-.mobile-settings label.choice {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  min-height: 42px;
-}
-.mobile-settings p {
-  line-height: 1.55;
-  white-space: pre-wrap;
-  margin: 8px 0;
-}
-.mobile-settings label {
-  display: block;
-  margin: 10px 0;
-}
-.mobile-settings :is(input:not([type="checkbox"]), select, textarea),
-.chat-menu input {
-  width: 100%;
-  min-width: 0;
-  background: var(--ink);
-  color: var(--fg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 10px;
-  margin: 6px 0;
-  font: inherit;
-  font-size: 16px;
-}
-.mobile-settings textarea {
-  min-height: 114px;
-}
-.mobile-settings input[type="checkbox"] {
-  width: 20px;
-  height: 20px;
-  appearance: auto;
-}
 
 /* Only messages and fields select. Sheets open outside the root, so the body
    counts too, with the root's weight. */
@@ -675,76 +617,6 @@ dialog#pane-box::backdrop {
   justify-items: center;
   gap: 12px;
 }
-.chat-menu {
-  position: fixed;
-  inset: auto 0 0;
-  margin: 0 auto;
-  width: min(100%, 440px);
-  max-width: 100%;
-  padding: 0;
-  background: var(--surface);
-  color: var(--fg);
-  border: 1px solid var(--border);
-  border-radius: 22px 22px 0 0;
-}
-.chat-menu::backdrop {
-  background: #0008;
-}
-.chat-menu > div {
-  padding: 18px 22px max(16px, env(safe-area-inset-bottom));
-}
-.side-content .chat-menu h3 {
-  margin: 0 0 12px;
-  font-size: 16px;
-  line-height: 1.4;
-  color: var(--fg);
-  overflow-wrap: anywhere;
-}
-.side-content .chat-menu button {
-  width: 100%;
-  min-height: 50px;
-  border-top: 1px solid var(--border);
-  font-size: 16px;
-  gap: 14px;
-}
-.side-content .chat-menu .danger {
-  color: var(--err);
-}
-.side-content .chat-menu button:last-child {
-  justify-content: center;
-}
-.prompt-sheet:focus {
-  outline: none;
-}
-.prompt-sheet h3 {
-  margin: 0 0 8px;
-  color: var(--muted);
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 20px;
-}
-/* A long prompt scrolls, so its buttons stay on the screen. */
-.prompt-sheet p {
-  max-height: 45vh;
-  margin: 0 0 20px;
-  overflow-y: auto;
-  font-size: 17px;
-  line-height: 25px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.prompt-sheet .acts {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-.prompt-sheet .dbtn {
-  justify-content: center;
-  gap: 8px;
-  min-height: 48px;
-  border-radius: 24px;
-  font-size: 16px;
-}
 .side-scroll,
 .conversation {
   touch-action: pan-y;
@@ -760,119 +632,6 @@ dialog#pane-box::backdrop {
     transform: translate3d(var(--swipe), 0, 0);
     transition: none;
   }
-}
-.settings-title {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: center;
-  min-height: 50px;
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 8px;
-}
-.settings-title button {
-  display: inline-flex;
-  align-items: center;
-  justify-self: start;
-  justify-content: center;
-  min-height: 44px;
-  min-width: 44px;
-  border: 0;
-  font: inherit;
-  font-weight: 600;
-  background: none;
-  color: var(--fg);
-  gap: 3px;
-  padding: 0 6px;
-}
-.settings-title h1 {
-  font-size: 20px;
-  letter-spacing: -0.03em;
-}
-.settings-title button:last-child {
-  justify-self: end;
-}
-.settings-title .dbtn.pri {
-  color: var(--ok);
-  background: none;
-}
-main.cwin:has(.settings-nav) {
-  gap: 8px;
-  padding-bottom: max(6px, env(safe-area-inset-bottom));
-}
-main.cwin > .settings-nav {
-  width: min(calc(100% + 24px), 740px);
-  align-self: center;
-  margin-inline: 0;
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  border-top: 1px solid var(--border);
-  padding-top: 6px;
-  flex-shrink: 0;
-}
-.settings-nav button {
-  background: none;
-  border: 0;
-  color: var(--muted);
-  padding: 3px 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  font: 600 clamp(10px, 2.85vw, 13px)/1.3 var(--body);
-  min-height: 58px;
-}
-.settings-nav span {
-  display: grid;
-  place-items: center;
-  min-height: 32px;
-  width: min(90%, 54px);
-  border-radius: 18px;
-}
-.settings-nav [aria-current="page"] {
-  color: var(--fg);
-}
-.settings-nav [aria-current="page"] span {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-  color: var(--ok);
-}
-[data-skin="classic-light"] .settings-nav [aria-current="page"] span {
-  color: var(--accent);
-}
-.settings-nav button:active span {
-  background: var(--elev);
-}
-.mobile-settings {
-  padding: 0 1px 16px;
-  scrollbar-width: none;
-  line-height: 1.45;
-}
-.bot-intro {
-  min-height: 94%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  padding: 24px 12px;
-}
-.bot-intro h2 {
-  margin: 18px 0 0;
-  font: 750 24px/1.3 var(--display);
-  letter-spacing: -0.03em;
-}
-.bot-intro p {
-  max-width: 320px;
-  color: var(--muted);
-  font-size: 16px;
-  margin: 10px auto 22px;
-}
-.bot-intro .dbtn.pri {
-  min-height: 48px;
-  justify-content: center;
-  padding: 0 26px;
-  gap: 7px;
-  border-radius: 26px;
-  font-weight: 650;
 }
 .bot-trio {
   display: flex;
@@ -892,180 +651,9 @@ main.cwin > .settings-nav {
 .bot-trio .davatar:last-child {
   transform: rotate(12deg);
 }
-.mobile-settings article,
-.mobile-settings details,
-.app-group {
-  border-radius: 18px;
-  padding: 12px 16px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  margin: 8px 0 12px;
-  position: relative;
-}
-.mobile-settings article:has(.status-switch) > h3 {
-  padding-right: 60px;
-}
-.mobile-settings h3 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 650;
-  line-height: 1.35;
-}
-.mobile-settings article p,
-.mobile-settings details p {
-  font-size: 15px;
-  color: var(--muted);
-}
-.mobile-settings article details {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-}
-.mobile-settings summary {
-  font-weight: 550;
-  min-height: 42px;
-  line-height: 42px;
-  color: var(--link);
-}
-.mobile-settings article details[open] p {
-  color: var(--fg);
-}
-.mobile-settings .skill-description {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.status-switch {
-  position: absolute;
-  top: 10px;
-  right: 14px;
-  width: 46px;
-  height: 46px;
-  display: grid;
-  align-items: center;
-  background: none;
-  border: 0;
-  padding: 0;
-}
-.status-switch span {
-  width: 46px;
-  height: 27px;
-  border-radius: 16px;
-  background: var(--border-hi);
-  display: flex;
-  align-items: center;
-  padding: 3px;
-}
-.status-switch span:after {
-  content: "";
-  height: 21px;
-  width: 21px;
-  background: white;
-  border-radius: 50%;
-  box-shadow: 0 1px 4px #0003;
-}
-.status-switch[aria-checked="true"] span {
-  background: var(--accent);
-  justify-content: flex-end;
-}
-.app-group > h3,
-.memory-count,
-.memory-row small {
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 600;
-}
-.setting-row,
-.memory-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 54px;
-}
-.setting-row b,
-.setting-row h3,
-.memory-row > span {
-  flex: 1;
-}
-.setting-row button {
-  color: var(--fg);
-  background: none;
-  border: none;
-  width: 44px;
-  height: 44px;
-}
-.setting-row + .setting-row {
-  border-top: 1px solid var(--border);
-}
-.setting-row .connected {
-  color: var(--ok);
-}
-.mobile-settings .bot-card .davatar {
-  width: 40px;
-  height: 40px;
-}
-.memory-row {
-  width: 100%;
-  text-align: left;
-  background: none;
-  border: none;
-  border-bottom: 1px solid var(--border);
-  font: inherit;
-  color: var(--fg);
-  padding: 12px 2px;
-}
-.memory-row svg {
-  color: var(--muted);
-}
-.memory-row > span > span {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  margin-top: 3px;
-}
-.memory-row:active {
-  background: var(--surface);
-}
-.memory-editor textarea {
-  min-height: 38dvh;
-}
-.mobile-settings .more {
-  width: 100%;
-  justify-content: center;
-  margin: 10px 0;
-}
 .bot-colors {
   display: grid;
   grid-template-columns: repeat(6, 1fr);
-}
-.mobile-settings .bot-colors .dbtn {
-  padding: 0;
-  justify-content: center;
-  margin: 2px;
-  min-width: 0;
-}
-.mobile-settings.bot-editor
-  :is(input:not([type="checkbox"]), textarea, select) {
-  background: var(--surface);
-  border-radius: 14px;
-  padding: 13px;
-}
-.mobile-settings.bot-editor .choice {
-  margin: 0;
-  padding: 8px 4px;
-  border-bottom: 1px solid var(--border);
-  min-height: 50px;
-}
-.mobile-settings.bot-editor .choice input {
-  margin-left: auto;
-  order: 2;
-  accent-color: var(--accent);
-}
-.bot-editor h3 {
-  margin-top: 16px;
 }
 .service-icon {
   display: grid;
@@ -1088,9 +676,6 @@ main.cwin > .settings-nav {
 .service-icon svg {
   width: 32px;
   height: 32px;
-}
-.app-group .setting-row {
-  min-height: 60px;
 }
 .service-icon[data-service="notion"] svg {
   fill: var(--fg);
@@ -1234,9 +819,7 @@ main.cwin > .settings-nav {
   opacity: 0;
 }
 .thread .queued,
-.decision,
-.thread .steps,
-.extra-card {
+.thread .steps {
   min-width: 0;
   padding: 12px;
   border: 1px solid var(--border);
@@ -1322,36 +905,25 @@ main.cwin > .settings-nav {
   font-size: 14px;
   color: var(--muted);
 }
-.steps summary,
-.decision summary {
+.steps summary {
   padding: 7px 0;
 }
-.thread :is(.steps, .decision) pre {
+.thread .steps pre {
   white-space: pre-wrap;
   max-height: 40vh;
   overflow: auto;
 }
-.decision p,
 .queued p {
   white-space: pre-wrap;
   margin: 6px 0;
 }
-.actions,
-.decision form,
-.extra-card form {
+.actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
 }
-.decision form,
-.extra-card form {
-  flex-direction: column;
-  align-items: stretch;
-}
-.actions button,
-.decision button,
-.extra-card button {
+.actions button {
   font: inherit;
   font-size: 14px;
   color: var(--fg);
@@ -1363,19 +935,6 @@ main.cwin > .settings-nav {
   overflow-wrap: anywhere;
   white-space: normal;
 }
-.decision .choice {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 0;
-}
-.decision small,
-.extra-card small {
-  display: block;
-  color: var(--muted);
-}
-.decision input:not([type="checkbox"], [type="radio"]),
-.extra-card :is(input:not([type="checkbox"]), textarea, select),
 .finder input {
   padding: 10px;
   min-width: 0;
@@ -1413,8 +972,7 @@ main.cwin > .settings-nav {
   max-width: 100%;
   overflow: auto;
 }
-.workspace-links,
-.page-links {
+.workspace-links {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -1455,13 +1013,6 @@ main.cwin > .settings-nav {
 .profile-host textarea {
   font-size: 16px;
 }
-.page-links .dbtn {
-  width: 100%;
-  justify-content: flex-start;
-}
-.mobile-settings .extra-card {
-  margin-block: 10px;
-}
 .conversation > .attention {
   display: grid;
   grid-template-columns: 8px minmax(0, 1fr) auto;
@@ -1501,35 +1052,6 @@ main.cwin > .settings-nav {
 .attention svg {
   color: var(--muted);
 }
-.app-group > details {
-  border: none;
-  border-top: 1px solid var(--border);
-  padding: 0;
-  margin: 0;
-}
-.app-group > details summary {
-  list-style: none;
-  color: var(--fg);
-}
-.app-group > details summary::-webkit-details-marker {
-  display: none;
-}
-.app-group .setting-row::after {
-  content: "";
-  width: 7px;
-  height: 7px;
-  transform: rotate(45deg);
-  border-right: 1px solid var(--muted);
-  border-top: 1px solid var(--muted);
-  margin-right: 5px;
-}
-.app-group details[open] .setting-row::after {
-  transform: rotate(135deg);
-}
-.extra-card input[type="checkbox"] {
-  width: auto;
-  margin-right: 8px;
-}
 .product-list {
   display: flex;
   gap: 12px;
@@ -1564,12 +1086,6 @@ main.cwin > .settings-nav {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.mobile-settings .dhosts {
-  grid-template-columns: minmax(0, 1fr);
-}
-.mobile-settings .dhosts-scroll {
-  overflow: auto;
-}
 @media (max-width: 360px) {
   .chat-options {
     gap: 2px;
@@ -1578,34 +1094,6 @@ main.cwin > .settings-nav {
     min-width: 0;
     padding-inline: 3px;
   }
-}
-.decision:has(.dcard) {
-  border: 0;
-  padding: 0;
-  background: none;
-  margin: 12px 0;
-}
-.decision .dcard {
-  max-width: 100%;
-  margin: 0;
-}
-.decision .dcard .kv {
-  grid-template-columns: minmax(0, 30%) minmax(0, 1fr);
-}
-.decision .dcard .kv span:nth-child(odd) {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.decision .dcard .acts .dbtn {
-  min-height: 44px;
-  white-space: normal;
-  flex: auto;
-}
-.decision iframe {
-  width: 100%;
-  height: 45vh;
-  border: none;
-  background: white;
 }
 
 .chat-options .dmodel {
@@ -2185,32 +1673,11 @@ main.cwin > .settings-nav {
 .side-content .workspace-links svg {
   color: var(--muted);
 }
-.side-actions {
-  display: flex;
-}
-.side-content .side-actions button {
-  flex: 1 1 auto;
-  width: auto;
-  justify-content: center;
-  font-size: 14px;
-  white-space: nowrap;
-  color: var(--muted);
-}
-.mobile-settings .bot-card > .dbtn {
-  margin: 10px 0 4px;
-  border-radius: 22px;
-  padding-inline: 18px;
-}
 @media (min-width: 700px) {
   .side-content .bot-strip {
     margin-inline: 0;
     padding-inline: 0;
   }
-}
-.side-content .side-actions button {
-  min-width: 0;
-  padding: 0 4px;
-  gap: 6px;
 }
 .chat-options .dmodel-pick button small {
   justify-self: start;
@@ -2244,9 +1711,6 @@ main.cwin > .settings-nav {
   .side-content .workspace-links button {
     min-height: 52px;
   }
-  .side-content .side-actions button {
-    min-height: 38px;
-  }
   .thread .dwelcome :is(.davatar, p) {
     display: none;
   }
@@ -2255,33 +1719,12 @@ main.cwin > .settings-nav {
   }
 }
 @media (max-width: 360px) {
-  .side-content .workspace-links button,
-  .side-content .side-actions button {
+  .side-content .workspace-links button {
     font-size: 12px;
   }
   .side-content .workspace-links {
     gap: 0;
   }
-}
-
-/* The whole dashboard card is the button that opens it. */
-.mobile-settings .dashboard-card > button {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  width: 100%;
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  user-select: none;
-}
-.mobile-settings .dashboard-card > button > span {
-  color: var(--muted);
 }
 .picture-viewer {
   width: 100vw;
@@ -2336,4 +1779,804 @@ main.cwin > .settings-nav {
   touch-action: none;
   transform-origin: 0 0;
   user-select: none;
+}
+
+/* What waits for the user in a chat: an approval, a question or a secret. */
+.decision {
+  min-width: 0;
+  margin: 4px 0 0;
+  padding: 0;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+.decision .ask-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 100%;
+  margin: 0;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: var(--surface);
+  font-size: 16px;
+  line-height: 23px;
+}
+.ask-card .head {
+  padding: 0;
+  gap: 12px;
+}
+.ask-app {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--elev);
+  color: var(--muted);
+  font: 650 17px/1 var(--body);
+}
+.ask-card .head b {
+  display: block;
+  font-size: 17px;
+  line-height: 23px;
+  font-weight: 650;
+}
+.ask-card .head b::first-letter {
+  text-transform: uppercase;
+}
+.ask-card .head small,
+.ask-card small {
+  display: block;
+  font-size: 14px;
+  line-height: 19px;
+  color: var(--muted);
+}
+.ask-note {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--warn, #e0a83c) 12%, transparent);
+  font-size: 14px;
+  line-height: 20px;
+}
+.ask-note svg {
+  margin-top: 2px;
+  color: var(--warn, #e0a83c);
+}
+/* Each fact is its name over its value, so a long path has the whole width. */
+.ask-card .kv {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  font-size: 16px;
+  line-height: 23px;
+}
+.ask-card .kv span:nth-child(odd) {
+  max-width: none;
+  font-size: 13px;
+  line-height: 18px;
+}
+.ask-card .kv span:nth-child(even) {
+  max-height: 160px;
+}
+.ask-card .kv span:nth-child(even):not(:last-child) {
+  margin-bottom: 12px;
+}
+.ask-card .ditems,
+.ask-card .dparams {
+  margin: 0;
+}
+.ask-card .ditems .mn {
+  font-size: 15px;
+  line-height: 20px;
+}
+.ask-card .ditems :is(.sc, .dt) {
+  font-size: 13px;
+  line-height: 18px;
+}
+.ask-card .ditems :is(li, .dopen) {
+  min-height: 44px;
+  align-content: center;
+}
+.ask-card .dpager .dbtn {
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+.ask-card .dparams {
+  font-size: 14px;
+  line-height: 20px;
+}
+.ask-card .dparams > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 44px;
+  margin-block: -8px;
+  list-style: none;
+}
+.ask-card .dparams > summary::-webkit-details-marker {
+  display: none;
+}
+.ask-card .dparams > summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin-right: 3px;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg) translate(-2px, -2px);
+}
+.ask-card .dparams[open] > summary::after {
+  transform: rotate(-135deg) translate(-2px, -2px);
+}
+.ask-card .dparams > ul {
+  border-radius: 12px;
+}
+.ask-card .dbtn,
+.ask-card .acts .dbtn.warn {
+  justify-content: center;
+  min-height: 48px;
+  margin: 0;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 24px;
+  background: var(--elev);
+  color: var(--fg);
+  font-size: 16px;
+  font-weight: 550;
+}
+.ask-card .dbtn.pri {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 650;
+}
+/* The answer for this once is the pair of buttons; wider ones sit under it. */
+.ask-card .acts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  padding: 0;
+}
+.ask-card .acts [data-d="deny"] {
+  grid-area: 1 / 1;
+}
+.ask-card .acts [data-d="allow"] {
+  grid-area: 1 / 2;
+}
+.ask-card .acts :is([data-d="session"], [data-d="always"]) {
+  grid-column: 1 / -1;
+  min-height: 44px;
+  background: none;
+  color: var(--muted);
+  font-size: 15px;
+}
+.ask-card .acts [data-d="session"] {
+  margin-top: 2px;
+}
+.ask-card .acts [data-d="always"] {
+  margin-top: -10px;
+}
+.ask-card h3 {
+  margin: 0;
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 650;
+}
+.ask-card p {
+  margin: 0;
+}
+.ask-options {
+  display: grid;
+}
+.ask-options .choice {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 52px;
+  padding: 8px 0;
+}
+.ask-options .choice + .choice {
+  border-top: 1px solid var(--border);
+}
+.ask-options .choice span {
+  flex: 1;
+  min-width: 0;
+}
+.ask-card input:not([type="checkbox"], [type="radio"]) {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--ink);
+  color: var(--fg);
+  font: inherit;
+}
+.ask-card pre {
+  max-height: 40vh;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border-radius: 12px;
+  background: var(--ink);
+  font: 13px/19px var(--mono);
+  white-space: pre-wrap;
+}
+.ask-acts {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 10px;
+}
+.decision iframe {
+  width: 100%;
+  height: 45vh;
+  border: none;
+  background: white;
+}
+/* Ticks and dots drawn alike on every phone. */
+main input:is([type="checkbox"], [type="radio"]) {
+  appearance: none;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  border: 1.5px solid var(--border-hi);
+  border-radius: 8px;
+  background: none;
+}
+main input[type="radio"] {
+  border-radius: 50%;
+}
+main input:is([type="checkbox"], [type="radio"]):checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+main input[type="checkbox"]:checked::after {
+  content: "";
+  width: 6px;
+  height: 11px;
+  margin-top: -3px;
+  border: solid var(--on-accent);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+main input[type="radio"]:checked::after {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--on-accent);
+}
+/* The folded tools are one quiet line; a tap says the rest. */
+.phone-steps .dcoderturn .hd > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thread .phone-steps {
+  margin-block: -4px -14px;
+}
+
+/* Screens over the chat. Everything there is a group of rows, a field or a button. */
+.page-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 48px;
+}
+.page-head h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding-left: 4px;
+  overflow: hidden;
+  font: 650 20px/26px var(--body);
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-head button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--fg);
+}
+.page-head button:active {
+  background: var(--surface);
+}
+.page-head button:first-child {
+  margin-left: -12px;
+}
+.page-head button:last-child:not(:first-child) {
+  margin-right: -10px;
+}
+main .page {
+  padding-block: 4px 28px;
+  scrollbar-width: none;
+  font-size: 16px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+main .page > .filter {
+  margin: 0 0 20px;
+  border-radius: 24px;
+}
+.page form > .filter {
+  margin: 0 0 20px;
+  border-radius: 24px;
+}
+.page-foot {
+  display: grid;
+  gap: 8px;
+  flex: none;
+}
+.group {
+  margin-bottom: 24px;
+}
+.group > h2 {
+  margin: 0 0 8px;
+  padding-inline: 16px;
+  color: var(--muted);
+  font: 550 14px/20px var(--body);
+}
+.group > h2::first-letter {
+  text-transform: uppercase;
+}
+.rows {
+  overflow: hidden;
+  border-radius: 20px;
+  background: var(--surface);
+}
+[data-skin$="light"] .rows {
+  box-shadow: 0 0 0 1px var(--border);
+}
+.group-note {
+  margin: 8px 0 0;
+  padding-inline: 16px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 20px;
+}
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+/* The line between rows starts where their words do. */
+.rows > * + *::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  right: 0;
+  left: 16px;
+  height: 1px;
+  background: var(--border);
+}
+.rows > * {
+  position: relative;
+}
+.row-main {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 1;
+  min-width: 0;
+  min-height: 56px;
+  padding: 10px 16px;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: 400 16px/22px var(--body);
+  text-align: left;
+}
+button.row-main:active {
+  background: var(--elev);
+}
+.row-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  color: var(--muted);
+}
+.row-icon .davatar {
+  width: 32px;
+  height: 32px;
+}
+.row-text {
+  flex: 1;
+  min-width: 0;
+}
+.row-text b {
+  display: block;
+  font-weight: 450;
+}
+.row-text :is(b, small) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.row-text small {
+  margin-top: 1px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 19px;
+  -webkit-line-clamp: 2;
+}
+.row-value {
+  max-width: 55%;
+  overflow: hidden;
+  color: var(--muted);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row-arrow {
+  flex: none;
+  margin-right: -4px;
+  color: var(--dim);
+}
+.row.danger :is(.row-main, .row-icon) {
+  color: var(--err);
+}
+.row-end {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 48px;
+  height: 48px;
+  margin-right: 6px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: 550 15px/20px var(--body);
+}
+.row-end[aria-label^="Confirm"] {
+  color: var(--err);
+}
+.pick select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  font-size: 16px;
+}
+.pick:has(select:disabled) {
+  opacity: 0.5;
+}
+.switch {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 70px;
+  height: 56px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.switch span {
+  display: flex;
+  align-items: center;
+  width: 46px;
+  height: 28px;
+  padding: 3px;
+  border-radius: 14px;
+  background: var(--border-hi);
+  transition: background-color 0.15s;
+}
+.switch span::after {
+  content: "";
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px #0004;
+  transition: transform 0.15s;
+}
+.switch[aria-checked="true"] span {
+  background: var(--accent);
+}
+.switch[aria-checked="true"] span::after {
+  transform: translateX(18px);
+}
+.field {
+  display: block;
+  margin-bottom: 20px;
+}
+.field > span {
+  display: block;
+  margin-bottom: 8px;
+  padding-inline: 16px;
+  color: var(--muted);
+  font: 550 14px/20px var(--body);
+}
+.field > span::first-letter {
+  text-transform: uppercase;
+}
+.field > small {
+  display: block;
+  margin-top: 6px;
+  padding-inline: 16px;
+  font-size: 14px;
+  line-height: 20px;
+}
+.field :is(input, textarea),
+.sheet input {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  padding: 13px 16px;
+  border: 1px solid transparent;
+  border-radius: 16px;
+  outline: 0;
+  background: var(--surface);
+  color: var(--fg);
+  font: 400 16px/24px var(--body);
+}
+[data-skin$="light"] .field :is(input, textarea) {
+  border-color: var(--border);
+}
+.sheet input {
+  margin-bottom: 16px;
+  background: var(--ink);
+}
+.field :is(input, textarea):focus,
+.sheet input:focus {
+  border-color: var(--accent);
+}
+.field textarea {
+  min-height: 128px;
+  field-sizing: content;
+  resize: none;
+}
+.row.entry {
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 56px;
+  padding: 6px 16px;
+}
+.entry input {
+  min-width: 0;
+  min-height: 44px;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--muted);
+  font: 400 16px/22px var(--body);
+  text-align: right;
+}
+.entry .mono {
+  font-family: var(--mono);
+}
+.days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  padding: 10px 14px;
+}
+.days button {
+  aspect-ratio: 1;
+  max-height: 44px;
+  justify-self: center;
+  width: 100%;
+  max-width: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--elev);
+  color: var(--fg);
+  font: 550 15px/1 var(--body);
+}
+.days [aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.prose {
+  margin: 0;
+  padding: 14px 16px;
+  font: inherit;
+  white-space: pre-wrap;
+}
+.page-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 80%;
+  padding: 24px;
+  color: var(--muted);
+  text-align: center;
+}
+.page-empty h2 {
+  margin: 18px 0 0;
+  color: var(--fg);
+  font: 650 20px/28px var(--body);
+}
+.page-empty p {
+  max-width: 300px;
+  margin: 8px 0 22px;
+}
+.page-error {
+  padding: 24px 16px;
+  text-align: center;
+}
+.service-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0 24px;
+  color: var(--muted);
+}
+.service-head p {
+  margin: 0;
+}
+.service-head .service-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 18px;
+  font-size: 24px;
+}
+.service-head .service-icon svg {
+  width: 52px;
+  height: 52px;
+}
+.row-icon .service-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+.row-icon .service-icon svg {
+  width: 26px;
+  height: 26px;
+}
+.add-server h2 {
+  margin: 28px 0 16px;
+  padding-inline: 16px;
+  font: 650 17px/24px var(--body);
+}
+.bot-colors {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 0 24px;
+}
+.bot-colors button {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  background: none;
+}
+.bot-colors [aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--surface);
+}
+.bot-colors .davatar {
+  width: 36px;
+  height: 36px;
+}
+/* One button, everywhere on the phone. */
+:is(.page, .page-foot, .sheet, .startup) .dbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  margin: 0;
+  padding: 0 22px;
+  border: 0;
+  border-radius: 24px;
+  background: var(--elev);
+  color: var(--fg);
+  font: 550 16px/22px var(--body);
+}
+:is(.page, .page-foot, .sheet) .dbtn.pri {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 650;
+}
+.sheet .dbtn.stop {
+  background: var(--err);
+  color: var(--ink);
+  font-weight: 650;
+}
+.page .dbtn.wide {
+  width: 100%;
+  margin-bottom: 24px;
+}
+.sheet {
+  position: fixed;
+  inset: auto 0 0;
+  width: min(100%, 480px);
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 28px 28px 0 0;
+  outline: 0;
+  background: var(--surface);
+  color: var(--fg);
+  font: 400 16px/23px var(--body);
+}
+.sheet::backdrop {
+  background: #0009;
+}
+.sheet > div {
+  padding: 24px 20px max(20px, env(safe-area-inset-bottom));
+}
+.sheet h2 {
+  margin: 0 0 14px;
+  font: 650 18px/24px var(--body);
+  overflow-wrap: anywhere;
+}
+/* A long text scrolls, so the buttons under it stay on the screen. */
+.sheet p {
+  max-height: 45vh;
+  margin: 0 0 22px;
+  overflow-y: auto;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sheet .prompt {
+  color: var(--fg);
+  font-size: 17px;
+  line-height: 25px;
+}
+.sheet .acts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.sheet .acts .dbtn {
+  padding: 0 8px;
+}
+.sheet .rows {
+  margin: 0 -8px;
+  background: none;
+  box-shadow: none;
+}
+.sheet .row-main {
+  padding-inline: 8px;
+}
+.sheet .rows > * + *::before {
+  left: 8px;
+  right: 8px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sheet[open] {
+    animation: sheet-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+}
+@keyframes sheet-in {
+  from {
+    transform: translateY(40%);
+    opacity: 0;
+  }
 }

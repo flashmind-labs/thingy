@@ -18,7 +18,7 @@ import {
   normalizeBotColor,
   type Bot,
 } from "../desktop/src/lists/bots-state.ts";
-import { Check, ChevronLeft, ChevronRight, Copy, Pencil } from "lucide-react";
+import { Check, ChevronRight, Copy, Pencil } from "lucide-react";
 import {
   editConsequence,
   PromptEditorView,
@@ -33,7 +33,11 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { Setup, LinkDevice, invite, type Invitation } from "./pairing";
 import { Notifications } from "./notifications";
 import { Drawer, Header, Sidebar, type Chat } from "./navigation";
-import { Settings, type Routine, type Model } from "./settings";
+import { Settings } from "./settings";
+import type { Routine } from "./routines";
+import { routineWhen } from "../desktop/src/lists/schedule-state.ts";
+import type { ListedModel as Model } from "../desktop/src/settings/models-state.ts";
+import { Page, Sheet } from "./ui";
 import "./style.css";
 
 import {
@@ -54,7 +58,7 @@ import type {
   ProviderAuthStatus,
   ModelProviderAuth,
 } from "../desktop/src/settings/models-state.ts";
-import { Confirm, Workspace, type Page } from "./workspace";
+import { Workspace, type ListPage, type WorkPage } from "./workspace";
 import { Block } from "./cards";
 import { Steps } from "./steps";
 import { Sources } from "../desktop/src/chat/sources-view.tsx";
@@ -278,9 +282,51 @@ const MessageBody = memo(function MessageBody({
 });
 
 type Panel =
-  | { kind: "workspace"; page: Page }
-  | { kind: "settings"; page: "bots" | "create" | "routine" }
+  | { kind: "workspace"; page: WorkPage; from: "chat" | "settings" }
+  | {
+      kind: "list";
+      page: ListPage;
+      /** What the screen opens on, in place of its list. */
+      at: "new" | "routine" | null;
+      from: "chat" | "settings";
+    }
   | { kind: "invite"; invitation: Invitation };
+/// Retry for a turn that others follow: they go, so it asks first.
+function RetryOver({ retry }: { retry: () => void }) {
+  const [asked, ask] = useState(false);
+  return (
+    <>
+      <button className="dbtn" onClick={() => ask(true)}>
+        Retry
+      </button>
+      {asked && (
+        <Sheet label="Retry?" close={() => ask(false)}>
+          <p>
+            Retry sends only the text and replaces this turn and all later
+            messages.
+          </p>
+          <div className="acts">
+            <button className="dbtn" onClick={() => ask(false)}>
+              Cancel
+            </button>
+            <button
+              className="dbtn pri"
+              onClick={() => {
+                ask(false);
+                retry();
+              }}
+            >
+              Confirm retry
+            </button>
+          </div>
+        </Sheet>
+      )}
+    </>
+  );
+}
+
+const isList = (page: WorkPage | ListPage): page is ListPage =>
+  ["Bots", "Memories", "Routines", "Skills", "Apps", "Webhooks"].includes(page);
 /// How near the top of the log, in pixels, older messages load, as in Beep.
 const NEAR_TOP = 900;
 function suggest() {
@@ -338,7 +384,12 @@ function App() {
   const [linked, setLinked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const threads = useThreads(refresh, chat?.id ?? null, () => void removed());
+  const threads = useThreads(
+    refresh,
+    chat?.id ?? null,
+    () => void removed(),
+    relist,
+  );
   const thread = chat ? threads.threads.get(chat.id) : null;
   const messages = thread?.messages ?? [];
   const progress = thread?.progress ?? null;
@@ -435,6 +486,11 @@ function App() {
     setChat(null);
     setUnlinked(true);
     setError("This device was removed from the account.");
+  }
+  async function relist() {
+    const current = revision.current;
+    const chats = await invoke<Chat[] | null>("chats").catch(() => null);
+    if (chats && current === revision.current) setItems(chats);
   }
   async function refresh() {
     const current = ++revision.current;
@@ -569,6 +625,24 @@ function App() {
       }
     });
   }
+  /// Goes back from a panel to where it was opened.
+  function leave() {
+    setError("");
+    setPanel(
+      panel && panel.kind !== "invite" && panel.from === "settings"
+        ? { kind: "workspace", page: "Settings", from: "chat" }
+        : null,
+    );
+  }
+  /// Opens a screen of Settings.
+  function visit(page: WorkPage | ListPage) {
+    setError("");
+    setPanel(
+      isList(page)
+        ? { kind: "list", page, at: null, from: "settings" }
+        : { kind: "workspace", page, from: "settings" },
+    );
+  }
   function link() {
     void run(async () => {
       const invitation = await invite();
@@ -606,11 +680,11 @@ function App() {
           providers={providers}
           run={run}
           busy={busy}
+          key={panel.page}
           page={panel.page}
-          exit={() => {
-            setPanel(null);
-            setError("");
-          }}
+          back={leave}
+          show={visit}
+          link={link}
           open={async (id, title, text) => {
             const next = items.find((c) => c.id === id) ?? {
               id: id ?? (await invoke<string>("new_id")),
@@ -634,36 +708,22 @@ function App() {
   if (panel)
     return (
       <main className="cwin">
-        {panel.kind === "invite" && (
-          <header className="cc-brand">
-            <button
-              disabled={busy}
-              onClick={() => {
-                setPanel(null);
-                setError("");
-              }}
-            >
-              <ChevronLeft size={20} />
-              Back
-            </button>
-            <b>Link a device</b>
-          </header>
-        )}
         {error && (
           <aside role="alert" className="derr">
             {error}
           </aside>
         )}
         {panel.kind === "invite" ? (
-          <LinkDevice invitation={panel.invitation} again={link} />
+          <Page title="Link a device" back={leave} busy={busy}>
+            <LinkDevice invitation={panel.invitation} again={link} />
+          </Page>
         ) : (
           <Settings
-            exit={() => {
-              setPanel(null);
-              setError("");
-            }}
-            routineId={panel.page === "routine" ? (routine?.id ?? null) : null}
-            initiallyCreating={panel.page === "create"}
+            key={panel.page}
+            page={panel.page}
+            back={leave}
+            routine={panel.at === "routine" ? (routine?.id ?? null) : null}
+            creating={panel.at === "new"}
             bots={bots}
             models={models}
             busy={busy}
@@ -676,7 +736,17 @@ function App() {
               if (chat.bot_id && !next.some((b) => b.id === chat.bot_id))
                 setChat({ ...chat, bot_id: null });
             }}
-            open={open}
+            openChat={(id, title, bot_id) =>
+              open({
+                id,
+                title,
+                bot_id,
+                pinned: false,
+                archived: false,
+                unread: false,
+                updated_at: 0,
+              })
+            }
             start={start}
           />
         )}
@@ -701,7 +771,7 @@ function App() {
             workspace={(page) => {
               close();
               setError("");
-              setPanel({ kind: "workspace", page });
+              setPanel({ kind: "workspace", page, from: "chat" });
             }}
             listState={listState}
             opening={opening}
@@ -736,12 +806,11 @@ function App() {
             close={close}
             open={(next) => void run(() => open(next))}
             start={(b) => void run(() => start(b))}
-            settings={(page) => {
+            newBot={() => {
               close();
               setError("");
-              setPanel({ kind: "settings", page });
+              setPanel({ kind: "list", page: "Bots", at: "new", from: "chat" });
             }}
-            link={link}
             refresh={() =>
               void run(async () => {
                 await refresh();
@@ -802,10 +871,18 @@ function App() {
           {routine && (
             <button
               className="dbtn routine-link"
-              onClick={() => setPanel({ kind: "settings", page: "routine" })}
+              aria-label={"Manage routine " + routine.label}
+              onClick={() =>
+                setPanel({
+                  kind: "list",
+                  page: "Routines",
+                  at: "routine",
+                  from: "chat",
+                })
+              }
             >
-              {routine.label} · {routine.enabled ? routine.schedule : "Paused"}{" "}
-              · Manage routine
+              {routine.label} ·{" "}
+              {routine.enabled ? routineWhen(routine.schedule) : "Paused"}
             </button>
           )}
           {listState === "loading" && !progress && items.length === 0 && (
@@ -983,18 +1060,9 @@ function App() {
                       {retry &&
                         (index < messages.length - 1 ||
                         thread.assets.has(stop.prompt?.[2] ?? 0) ? (
-                          <>
-                            <small>
-                              Retry sends only the text and replaces this turn
-                              and all later messages.
-                            </small>
-                            <Confirm
-                              label="Retry"
-                              onConfirm={() =>
-                                void threads.rerun(thread, index)
-                              }
-                            />
-                          </>
+                          <RetryOver
+                            retry={() => void threads.rerun(thread, index)}
+                          />
                         ) : (
                           <button
                             className="dbtn"

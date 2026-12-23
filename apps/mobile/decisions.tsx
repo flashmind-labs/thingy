@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { TriangleAlert } from "lucide-react";
 import {
   ApprovalActions,
   ApprovalFields,
@@ -58,6 +59,7 @@ export function Decision({
         const { ask, run_id: runId } = q.text;
         return (
           <form
+            className="ask-card"
             onSubmit={(e) => {
               e.preventDefault();
               const text = String(
@@ -75,27 +77,29 @@ export function Decision({
             }}
           >
             <h3>{ask.question}</h3>
-            {ask.options.map((o, i) => (
-              <label className="choice" key={i}>
-                <input
-                  type={ask.multi_select ? "checkbox" : "radio"}
-                  checked={selected.includes(i)}
-                  onChange={(e) =>
-                    pick(
-                      !ask.multi_select
-                        ? [i]
-                        : e.target.checked
-                          ? [...selected, i]
-                          : selected.filter((n) => n !== i),
-                    )
-                  }
-                />
-                <span>
-                  {o.label}
-                  <small>{o.description}</small>
-                </span>
-              </label>
-            ))}
+            <div className="ask-options">
+              {ask.options.map((o, i) => (
+                <label className="choice" key={i}>
+                  <input
+                    type={ask.multi_select ? "checkbox" : "radio"}
+                    checked={selected.includes(i)}
+                    onChange={(e) =>
+                      pick(
+                        !ask.multi_select
+                          ? [i]
+                          : e.target.checked
+                            ? [...selected, i]
+                            : selected.filter((n) => n !== i),
+                      )
+                    }
+                  />
+                  <span>
+                    {o.label}
+                    {o.description && <small>{o.description}</small>}
+                  </span>
+                </label>
+              ))}
+            </div>
             <input name="answer" placeholder="Or write an answer" />
             <button className="dbtn pri">Submit answer</button>
           </form>
@@ -110,6 +114,7 @@ export function Decision({
           );
         return (
           <form
+            className="ask-card"
             autoComplete="off"
             onSubmit={(e) => {
               e.preventDefault();
@@ -121,27 +126,34 @@ export function Decision({
               }
             }}
           >
-            <h3>{ask.prompt}</h3>
-            <small>
-              {ask.session} {ask.cwd}
-            </small>
+            <div className="ask-title">
+              <h3>{ask.prompt}</h3>
+              <small>
+                {ask.session} {ask.cwd}
+              </small>
+            </div>
             <pre>{ask.command}</pre>
             {server ? (
-              <>
-                <input
-                  type="password"
-                  autoComplete="off"
-                  required
-                  aria-label="Secret"
-                />
-                <button>Send privately to server</button>
-              </>
+              <input
+                type="password"
+                autoComplete="off"
+                required
+                aria-label="Secret"
+                placeholder="Secret"
+              />
             ) : (
               <p>Enter this on your Mac. The value stays on that device.</p>
             )}
-            <button type="button" onClick={() => submit(null)}>
-              Cancel
-            </button>
+            <div className="ask-acts">
+              <button
+                type="button"
+                className="dbtn"
+                onClick={() => submit(null)}
+              >
+                Cancel
+              </button>
+              {server && <button className="dbtn pri">Send privately</button>}
+            </div>
           </form>
         );
       }
@@ -212,15 +224,27 @@ function ApprovalCard({
       </section>
     );
   }
+  // The server's caution is a note over the card's facts, not one of them.
+  const caution = request.fields.find((f) => f.label === "Warning");
+  const facts = request.fields.filter((f) => f !== caution);
   return (
-    <div className="dcard">
+    <div className="dcard ask-card">
       <div className="head">
+        <span className="ask-app" aria-hidden="true">
+          {Array.from(request.app)[0]?.toUpperCase()}
+        </span>
         <div className="dcol">
           <b>{request.action}?</b>
           <small>{request.app} asks first</small>
         </div>
       </div>
-      <ApprovalFields fields={request.fields} openReader={read} />
+      {caution && (
+        <p className="ask-note">
+          <TriangleAlert size={16} aria-label="Warning" />
+          {caution.value}
+        </p>
+      )}
+      <ApprovalFields fields={facts} openReader={read} />
       <AllParameters json={request.arguments} />
       <ApprovalActions
         once={onlyOnce(request.action)}

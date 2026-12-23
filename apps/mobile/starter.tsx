@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useState } from "react";
 import { ArrowUp, Pencil } from "lucide-react";
 import type { Starter } from "../desktop/src/chat/welcome-content.tsx";
 import { useHold } from "./hold";
+import { Sheet } from "./ui";
 
 /// A suggestion on the start screen: a tap sends its prompt, and a press and
 /// hold shows the whole prompt first.
@@ -48,45 +48,27 @@ function Prompt({
   edit: (text: string) => void;
   close: () => void;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-    // The sheet takes the focus, so no button looks picked.
-    ref.current?.focus();
-  }, []);
   function use(action: (text: string) => void) {
     close();
     action(prompt);
   }
-  return createPortal(
-    <dialog
-      className="chat-menu prompt-sheet"
-      aria-label="Suggested prompt"
-      ref={ref}
-      tabIndex={-1}
-      onCancel={(e) => {
-        e.preventDefault();
-        close();
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) close();
-      }}
+  return (
+    <Sheet
+      label="Suggested prompt"
+      title={prompt === title ? "" : title}
+      close={close}
     >
-      <div>
-        {prompt !== title && <h3>{title}</h3>}
-        <p>{prompt}</p>
-        <div className="acts">
-          <button className="dbtn" onClick={() => use(edit)}>
-            <Pencil size={17} />
-            Edit
-          </button>
-          <button className="dbtn pri" onClick={() => use(send)}>
-            <ArrowUp size={18} />
-            Send
-          </button>
-        </div>
+      <p className="prompt">{prompt}</p>
+      <div className="acts">
+        <button className="dbtn" onClick={() => use(edit)}>
+          <Pencil size={17} />
+          Edit
+        </button>
+        <button className="dbtn pri" onClick={() => use(send)}>
+          <ArrowUp size={18} />
+          Send
+        </button>
       </div>
-    </dialog>,
-    document.body,
+    </Sheet>
   );
 }

@@ -22,7 +22,7 @@ import { normalizeThinking } from "../desktop/src/chat/thinking-state.ts";
 import { withQuote, quoteBlock } from "../desktop/src/chat/quote-state.ts";
 import { attachments } from "./media";
 import { Recorder } from "./dictation";
-import type { Model } from "./settings";
+import type { ListedModel as Model } from "../desktop/src/settings/models-state.ts";
 import type { Thread, useThreads } from "./threads";
 
 export function Composer({

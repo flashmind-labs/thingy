@@ -295,7 +295,7 @@ for (const browser of [chromium, webkit])
         .first()
         .waitFor();
       assert.equal(await composer.inputValue(), "Other draft");
-      await page.getByText(/Manage routine/).waitFor();
+      await page.getByRole("button", { name: /Manage routine/ }).waitFor();
       await composer.fill("Choose");
       await page.getByRole("button", { name: "Send", exact: true }).click();
       await page.getByLabel("Monday").check();
@@ -311,7 +311,7 @@ for (const browser of [chromium, webkit])
       await page.getByLabel("Stop reply").click();
       await page.getByText("Send queued message").waitFor();
       await page.getByText("Keep queued").waitFor();
-      await page.getByText("Preferences", { exact: true }).click();
+      await page.getByText("Settings", { exact: true }).click();
       await page.getByText("Secrets", { exact: true }).click();
       await page.getByText("EXAMPLE_KEY", { exact: true }).waitFor();
       await page.getByRole("button", { name: "Back" }).click();
@@ -320,7 +320,9 @@ for (const browser of [chromium, webkit])
       await page.locator(".pf-page").waitFor();
       await page.getByRole("button", { name: "Back" }).click();
       await page.getByText("Dashboards", { exact: true }).click();
-      await page.getByRole("button", { name: /Metrics/ }).click({ button: "right" });
+      await page
+        .getByRole("button", { name: /Metrics/ })
+        .click({ button: "right" });
       await page.getByRole("button", { name: "Delete dashboard" }).waitFor();
       await page.getByRole("button", { name: "Cancel" }).click();
       await page.getByRole("button", { name: /Metrics/ }).click();
@@ -717,11 +719,14 @@ for (const [browser, withFile] of [
         .getByRole("textbox", { name: "Message", exact: true })
         .fill("Only blue");
       if (withFile) {
-        await page.locator('input[type="file"]').first().setInputFiles({
-          name: "blue.txt",
-          mimeType: "text/plain",
-          buffer: Buffer.from("blue"),
-        });
+        await page
+          .locator('input[type="file"]')
+          .first()
+          .setInputFiles({
+            name: "blue.txt",
+            mimeType: "text/plain",
+            buffer: Buffer.from("blue"),
+          });
         await page.getByRole("button", { name: /blue\.txt/ }).waitFor();
       }
       await page.getByRole("button", { name: "Send into reply" }).click();

@@ -1,6 +1,26 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronLeft } from "lucide-react";
+import {
+  Activity,
+  Blocks,
+  Bot as BotIcon,
+  BookOpen,
+  Brain,
+  CalendarClock,
+  ChartNoAxesColumn,
+  Cpu,
+  KeyRound,
+  LayoutDashboard,
+  MessageCircle,
+  MonitorSmartphone,
+  Plug,
+  ScanLine,
+  Search,
+  ShieldCheck,
+  Trash2,
+  Waypoints,
+  Webhook,
+} from "lucide-react";
 import {
   buildPersonChatPrompt,
   buildProfileChatPrompt,
@@ -15,12 +35,17 @@ import type { Dashboard } from "../desktop/src/lists/dashboards-state.ts";
 import { THEME_TOKENS } from "../desktop/src/lists/dashboard-page-state.ts";
 import { OpenUiBlock } from "../desktop/src/ui/openui.tsx";
 import { THINKING_PICKS } from "../desktop/src/chat/thinking-state.ts";
-import type { Model } from "./settings";
-
+import {
+  MODEL_USES,
+  type ListedModel,
+} from "../desktop/src/settings/models-state.ts";
 import { HostsPerModel } from "../desktop/src/settings/providers-view.tsx";
 import type { RoutedModels } from "../desktop/src/settings/providers-state.ts";
 import { SecretsView } from "../desktop/src/settings/secrets-view.tsx";
 import type { Secret } from "../desktop/src/settings/secrets-state.ts";
+import { useHold } from "./hold";
+import { call, Loaded, useRead, type Screen } from "./read";
+import { Confirm, Empty, Group, Page, Pick, Row, Sheet, Switch } from "./ui";
 
 type Allow = { name: string; host: string };
 function Secrets({
@@ -38,141 +63,146 @@ function Secrets({
   );
   return <SecretsView secrets={rows} update={update} />;
 }
-export type Page =
+/// The screens drawn here.
+export type WorkPage =
+  | "Settings"
   | "Providers"
   | "Secrets"
   | "Profile"
   | "Dashboards"
-  | "Preferences"
   | "Models"
   | "Usage"
   | "Devices"
   | "Diagnostics"
   | "Memory connections"
   | "Grants";
-type Work = { run: (fn: () => Promise<void>) => Promise<void>; busy: boolean };
-type Props = Work & {
+/// The lists the assistant works from, which have screens of their own.
+export type ListPage =
+  "Bots" | "Memories" | "Routines" | "Skills" | "Apps" | "Webhooks";
+type Props = Screen & {
   providers: ReactNode;
-  page: Page;
-  exit: () => void;
+  /** Opens a screen over this one. */
+  show: (page: WorkPage | ListPage) => void;
+  link: () => void;
   open: (id: string | null, title: string, text: string) => Promise<void>;
 };
-export function call<T>(cmd: string, request: object = {}) {
-  return invoke<T>(cmd, { request });
-}
 
-export function Data<T>({
-  cmd,
-  render,
-}: {
-  cmd: string;
-  render: (data: T, refresh: () => void) => ReactNode;
-}) {
-  const [state, set] = useState<{ data: T } | { error: string } | null>(null);
-  const [revision, tick] = useState(0);
-  useEffect(() => {
-    let active = true;
-    call<T>(cmd).then(
-      (data) => {
-        if (active) set({ data });
-      },
-      (e) => {
-        if (active) set({ error: String(e) });
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [cmd, revision]);
-  const refresh = () => tick((n) => n + 1);
-  if (!state) return <p role="status">Loading…</p>;
-  if ("error" in state)
-    return (
-      <p role="alert">
-        {state.error}{" "}
-        <button className="dbtn" onClick={refresh}>
-          Retry
-        </button>
-      </p>
-    );
-  return render(state.data, refresh);
-}
-
-export function Confirm({
-  label,
-  onConfirm,
-}: {
+const hub: readonly {
   label: string;
-  onConfirm: () => void;
-}) {
-  const [asked, ask] = useState(false);
-  return asked ? (
-    <div className="actions">
-      <button type="button" onClick={() => ask(false)}>
-        Cancel
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          ask(false);
-          onConfirm();
-        }}
-      >
-        Confirm {label.toLowerCase()}
-      </button>
-    </div>
-  ) : (
-    <button className="dbtn" type="button" onClick={() => ask(true)}>
-      {label}
-    </button>
-  );
-}
+  rows: readonly {
+    page: WorkPage | ListPage;
+    Icon: typeof Brain;
+  }[];
+}[] = [
+  {
+    label: "Assistant",
+    rows: [
+      { page: "Bots", Icon: BotIcon },
+      { page: "Memories", Icon: Brain },
+      { page: "Memory connections", Icon: Waypoints },
+      { page: "Routines", Icon: CalendarClock },
+      { page: "Skills", Icon: BookOpen },
+    ],
+  },
+  {
+    label: "Connections",
+    rows: [
+      { page: "Apps", Icon: Blocks },
+      { page: "Webhooks", Icon: Webhook },
+      { page: "Secrets", Icon: KeyRound },
+      { page: "Grants", Icon: ShieldCheck },
+    ],
+  },
+  {
+    label: "Models",
+    rows: [
+      { page: "Models", Icon: Cpu },
+      { page: "Providers", Icon: Plug },
+      { page: "Usage", Icon: ChartNoAxesColumn },
+    ],
+  },
+];
 
-/// A saved dashboard: a tap opens it, holding it offers to delete it.
-function DashboardCard({
-  dashboard,
-  onOpen,
-  onDelete,
-}: {
-  dashboard: Dashboard;
-  onOpen: () => void;
-  onDelete: () => void;
-}) {
-  const [held, hold] = useState(false);
+function SettingsHub(p: Props) {
+  const [, redraw] = useState(0);
+  const saved = (key: string, unset: string) =>
+    localStorage.getItem(key) ?? unset;
+  function save(key: string, value: string) {
+    localStorage.setItem(key, value);
+    redraw((n) => n + 1);
+  }
+  const notify = saved("notify", "on") !== "off";
   return (
-    <article className="dashboard-card">
-      <button
-        type="button"
-        onClick={() => (held ? hold(false) : onOpen())}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          hold(true);
-        }}
-      >
-        <strong>{dashboard.title}</strong>
-        {dashboard.description && <span>{dashboard.description}</span>}
-      </button>
-      {held && (
-        <div className="actions">
-          <button type="button" onClick={() => hold(false)}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              hold(false);
-              onDelete();
-            }}
-          >
-            Delete dashboard
-          </button>
-        </div>
-      )}
-    </article>
+    <Page title="Settings" back={p.back} busy={p.busy}>
+      {hub.map(({ label, rows }) => (
+        <Group key={label} label={label}>
+          {rows.map(({ page, Icon }) => (
+            <Row
+              key={page}
+              title={page}
+              icon={<Icon size={20} />}
+              open={() => p.show(page)}
+            />
+          ))}
+        </Group>
+      ))}
+      <Group label="This phone">
+        <Pick
+          label="Appearance"
+          value={saved("appearance", "system")}
+          options={[
+            ["system", "System"],
+            ["dark", "Dark"],
+            ["light", "Light"],
+          ]}
+          change={(value) => {
+            save("appearance", value);
+            window.dispatchEvent(new Event("appearance"));
+          }}
+        />
+        <Pick
+          label="Tool details"
+          value={saved("details", "simple")}
+          options={[
+            ["simple", "Collapsed"],
+            ["full", "Expanded"],
+          ]}
+          change={(value) => save("details", value)}
+        />
+        <Row
+          title="Notify me about other chats"
+          end={
+            <Switch
+              label="Notify me about other chats"
+              on={notify}
+              change={() => save("notify", notify ? "off" : "on")}
+            />
+          }
+        />
+      </Group>
+      <Group label="Devices">
+        <Row
+          title="Devices"
+          icon={<MonitorSmartphone size={20} />}
+          open={() => p.show("Devices")}
+        />
+        <Row
+          title="Link a device"
+          icon={<ScanLine size={20} />}
+          busy={p.busy}
+          open={p.link}
+        />
+        <Row
+          title="Diagnostics"
+          icon={<Activity size={20} />}
+          open={() => p.show("Diagnostics")}
+        />
+      </Group>
+    </Page>
   );
 }
 
-function Profile({ run, busy, open }: Props) {
+function Profile({ run, busy, open, back }: Props) {
   const [tab, select] = useState<ProfileTab>("you"),
     [search, find] = useState(""),
     [person, choose] = useState<string | null>(null);
@@ -200,49 +230,51 @@ function Profile({ run, busy, open }: Props) {
     return result;
   }
   return (
-    <ProfileView
-      data={data}
-      busy={busy}
-      loaded={!!data || !!error}
-      error={error}
-      tab={tab}
-      onTab={select}
-      peopleQuery={search}
-      onPeopleQuery={find}
-      selectedPersonId={person}
-      onSelectPerson={choose}
-      onSetTimezone={(timezone) =>
-        void save("timezone", { timezone: timezone ?? zone })
-      }
-      onChatProfile={() =>
-        void run(() => open(null, "Profile", buildProfileChatPrompt()))
-      }
-      onChatPerson={(person) =>
-        void run(() => open(null, person.name, buildPersonChatPrompt(person)))
-      }
-      onSavePersonNotes={async (
-        { id, entity_id, name, relation, summary, aliases, relations },
-        facts,
-      ) =>
-        (await save<PersonProfile>("save_person", {
-          id,
-          entity_id,
-          name,
-          relation,
-          summary,
-          aliases,
-          relations,
+    <Page title="Profile" back={back} busy={busy} className="profile-host">
+      <ProfileView
+        data={data}
+        busy={busy}
+        loaded={!!data || !!error}
+        error={error}
+        tab={tab}
+        onTab={select}
+        peopleQuery={search}
+        onPeopleQuery={find}
+        selectedPersonId={person}
+        onSelectPerson={choose}
+        onSetTimezone={(timezone) =>
+          void save("timezone", { timezone: timezone ?? zone })
+        }
+        onChatProfile={() =>
+          void run(() => open(null, "Profile", buildProfileChatPrompt()))
+        }
+        onChatPerson={(person) =>
+          void run(() => open(null, person.name, buildPersonChatPrompt(person)))
+        }
+        onSavePersonNotes={async (
+          { id, entity_id, name, relation, summary, aliases, relations },
           facts,
-        })) !== null
-      }
-      onCurate={() => void save("curate", {})}
-      onSaveEntry={async (id, section, text, detail) =>
-        (await save("save_entry", { id, section, text, detail })) !== null
-      }
-      onDeleteEntry={(id) => void save("delete_entry", { id })}
-      onSavePerson={(draft) => save<PersonProfile>("save_person", draft)}
-      onDeletePerson={(id) => void save("delete_person", { id })}
-    />
+        ) =>
+          (await save<PersonProfile>("save_person", {
+            id,
+            entity_id,
+            name,
+            relation,
+            summary,
+            aliases,
+            relations,
+            facts,
+          })) !== null
+        }
+        onCurate={() => void save("curate", {})}
+        onSaveEntry={async (id, section, text, detail) =>
+          (await save("save_entry", { id, section, text, detail })) !== null
+        }
+        onDeleteEntry={(id) => void save("delete_entry", { id })}
+        onSavePerson={(draft) => save<PersonProfile>("save_person", draft)}
+        onDeletePerson={(id) => void save("delete_person", { id })}
+      />
+    </Page>
   );
 }
 
@@ -287,74 +319,224 @@ const money = (n: number | null) =>
         currency: "USD",
       }).format(n);
 
-function Models({ run }: Work) {
+function Models(p: Props) {
+  const owner = useRead(() => call<Owner>("owner_models"));
+  const catalog = useRead(() =>
+    call<{ models: ListedModel[]; decision_models: ListedModel[] }>("models"),
+  );
+  function set(cmd: string, request: object) {
+    void p.run(async () => {
+      await call(cmd, request);
+      await owner.reload();
+    });
+  }
   return (
-    <Data<Owner>
-      cmd="owner_models"
-      render={(owner, refresh) => (
-        <Data<{ models: Model[]; decision_models: Model[] }>
-          cmd="models"
-          render={(catalog) => (
-            <>
-              {owner.jobs.map(({ job, setting }) => (
-                <article key={job} className="extra-card">
-                  <h3>{job.replaceAll("_", " ")}</h3>
-                  <label>
-                    Model
-                    <select
-                      disabled={!owner.can_change}
-                      value={setting.picked ? setting.model : ""}
-                      onChange={(e) => {
-                        const model = e.target.value || null;
-                        void run(async () => {
-                          await call("set_model", { kind: job, model });
-                          refresh();
-                        });
-                      }}
+    <Page title="Models" back={p.back} busy={p.busy}>
+      {p.providers}
+      <Loaded from={owner}>
+        {({ can_change, jobs }) => (
+          <Loaded from={catalog}>
+            {({ models, decision_models }) => (
+              <>
+                {jobs.map(({ job, setting }) => {
+                  const use = MODEL_USES.find((u) => u.use === job);
+                  const known = job === "decisions" ? decision_models : models;
+                  const name = known.find((m) => m.id === setting.model)?.name;
+                  return (
+                    <Group
+                      key={job}
+                      label={use?.title ?? job.replaceAll("_", " ")}
+                      note={use?.about ?? ""}
                     >
-                      <option value="">
-                        Default · {setting.picked ? "Inherit" : setting.model}
-                      </option>
-                      {(job === "decisions"
-                        ? catalog.decision_models
-                        : catalog.models
-                      ).map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  {job !== "decisions" && (
-                    <label>
-                      Thinking
-                      <select
-                        disabled={!owner.can_change}
-                        value={setting.thinking ?? ""}
-                        onChange={(e) => {
-                          const thinking = e.target.value || null;
-                          void run(async () => {
-                            await call("set_thinking", { kind: job, thinking });
-                            refresh();
-                          });
-                        }}
-                      >
-                        <option value="">Default</option>
-                        {THINKING_PICKS.map((l) => (
-                          <option key={l.pick} value={l.pick}>
-                            {l.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                </article>
+                      <Pick
+                        label="Model"
+                        value={setting.picked ? setting.model : ""}
+                        options={[
+                          [
+                            "",
+                            setting.picked
+                              ? "Default"
+                              : "Default (" + (name ?? setting.model) + ")",
+                          ],
+                          ...known.map((m) => [m.id, m.name] as const),
+                        ]}
+                        busy={!can_change || p.busy}
+                        change={(model) =>
+                          set("set_model", { kind: job, model: model || null })
+                        }
+                      />
+                      {job !== "decisions" && (
+                        <Pick
+                          label="Thinking"
+                          value={setting.thinking ?? ""}
+                          options={[
+                            ["", "Default"],
+                            ...THINKING_PICKS.map(
+                              (l) => [l.pick, l.label] as const,
+                            ),
+                          ]}
+                          busy={!can_change || p.busy}
+                          change={(thinking) =>
+                            set("set_thinking", {
+                              kind: job,
+                              thinking: thinking || null,
+                            })
+                          }
+                        />
+                      )}
+                    </Group>
+                  );
+                })}
+              </>
+            )}
+          </Loaded>
+        )}
+      </Loaded>
+    </Page>
+  );
+}
+
+function Providers(p: Props) {
+  const routed = useRead(() => call<RoutedModels>("routed_models"));
+  return (
+    <Page title="Providers" back={p.back} busy={p.busy}>
+      <Loaded from={routed}>{(data) => <HostsPerModel routed={data} />}</Loaded>
+    </Page>
+  );
+}
+
+function SecretsPage(p: Props) {
+  const secrets = useRead(async () => {
+    const [initial, allows] = await Promise.all([
+      call<Omit<Secret, "always">[]>("secrets_list"),
+      call<Allow[]>("secret_allows"),
+    ]);
+    return { initial, allows };
+  });
+  return (
+    <Page title="Secrets" back={p.back} busy={p.busy} className="secrets-host">
+      <Loaded from={secrets}>{(data) => <Secrets {...data} />}</Loaded>
+    </Page>
+  );
+}
+
+function DevicesPage(p: Props) {
+  const devices = useRead(() => call<Devices[]>("devices"));
+  return (
+    <Page title="Devices" back={p.back} busy={p.busy}>
+      <Loaded from={devices}>
+        {(rows) => (
+          <Group>
+            {rows.map((d) =>
+              d.this_device || d.primary ? (
+                <Row
+                  key={d.id}
+                  title={d.name}
+                  value={d.this_device ? "This device" : "Primary"}
+                />
+              ) : (
+                <Confirm
+                  key={d.id}
+                  label={"Unlink " + d.name}
+                  text="It is signed out, and drops its copy of your chats."
+                  danger
+                  busy={p.busy}
+                  confirm={() =>
+                    void p.run(async () => {
+                      await call("remove_device", { id: d.id });
+                      await devices.reload();
+                    })
+                  }
+                />
+              ),
+            )}
+          </Group>
+        )}
+      </Loaded>
+      <Group>
+        <Row
+          title="Link a device"
+          icon={<ScanLine size={20} />}
+          busy={p.busy}
+          open={p.link}
+        />
+      </Group>
+    </Page>
+  );
+}
+
+const periods: readonly (readonly [keyof Totals["account"], string])[] = [
+  ["today", "Today"],
+  ["week", "This week"],
+  ["month", "This month"],
+  ["total", "All time"],
+];
+function Usage(p: Props) {
+  const balance = useRead(() => call<Balance>("credits"));
+  const totals = useRead(() => call<Totals>("usage"));
+  return (
+    <Page title="Usage" back={p.back} busy={p.busy}>
+      <Loaded from={balance}>
+        {(b) => (
+          <Group label="Credits">
+            <Row title="Remaining" value={money(b.remaining)} />
+            <Row title="Used" value={money(b.used)} />
+          </Group>
+        )}
+      </Loaded>
+      <Loaded from={totals}>
+        {({ account }) => (
+          <Group label="Spending">
+            {periods.map(([period, name]) => (
+              <Row key={period} title={name} value={money(account[period])} />
+            ))}
+          </Group>
+        )}
+      </Loaded>
+    </Page>
+  );
+}
+
+function Grants(p: Props) {
+  const grants = useRead(() => call<Grant[]>("grants"));
+  return (
+    <Page title="Grants" back={p.back} busy={p.busy}>
+      <Loaded from={grants}>
+        {(rows) =>
+          rows.length ? (
+            <>
+              {rows.map((g) => (
+                <Group key={g.id} label={g.routine}>
+                  <Row
+                    title={g.action.replace(/ for a routine$/, "")}
+                    detail={g.app}
+                  />
+                  {g.fields.map((f, i) => (
+                    <Row key={i} title={f.value} detail={f.label} />
+                  ))}
+                  <Confirm
+                    label="Revoke grant"
+                    text="The routine asks before each of these again."
+                    danger
+                    busy={p.busy}
+                    confirm={() =>
+                      void p.run(async () => {
+                        await call("revoke", { id: g.id });
+                        await grants.reload();
+                      })
+                    }
+                  />
+                </Group>
               ))}
             </>
-          )}
-        />
-      )}
-    />
+          ) : (
+            <Empty title="No grants yet" icon={<ShieldCheck size={40} />}>
+              <p>Thingy asks in a chat when a routine needs one.</p>
+            </Empty>
+          )
+        }
+      </Loaded>
+    </Page>
   );
 }
 
@@ -375,318 +557,216 @@ function openPage({ id, title }: Dashboard) {
   return invoke<void>("open_dashboard_page", { id, title, theme });
 }
 
-function SettingsPage(p: Props & { select: (page: Page) => void }) {
-  const { run, page } = p;
-  const [query, filter] = useState("");
-  const [dashboard, show] = useState<Dashboard | null>(null);
-  function remove(cmd: string, id: string, refresh: () => void) {
-    void run(async () => {
-      await call(cmd, { id });
-      refresh();
-    });
+/// A saved dashboard: a tap opens it, holding it offers to delete it.
+function DashboardRow({
+  dashboard: d,
+  busy,
+  open,
+  remove,
+}: {
+  dashboard: Dashboard;
+  busy: boolean;
+  open: () => void;
+  remove: () => void;
+}) {
+  const [held, hold] = useState(false);
+  const press = useHold(open, () => hold(true));
+  return (
+    <div className="row">
+      <button type="button" className="row-main" disabled={busy} {...press}>
+        <span className="row-icon">
+          <LayoutDashboard size={20} />
+        </span>
+        <span className="row-text">
+          <b>{d.title}</b>
+          {d.description && <small>{d.description}</small>}
+        </span>
+      </button>
+      {held && (
+        <Sheet label={d.title} close={() => hold(false)}>
+          <p>Deleting a dashboard cannot be undone.</p>
+          <div className="acts">
+            <button className="dbtn" onClick={() => hold(false)}>
+              Cancel
+            </button>
+            <button
+              className="dbtn stop"
+              onClick={() => {
+                hold(false);
+                remove();
+              }}
+            >
+              <Trash2 size={18} />
+              Delete dashboard
+            </button>
+          </div>
+        </Sheet>
+      )}
+    </div>
+  );
+}
+
+function Dashboards(p: Props) {
+  const [shown, show] = useState<Dashboard | null>(null);
+  const list = useRead(() => call<Dashboard[]>("dashboards"));
+  if (shown) {
+    const d = shown;
+    const open = (text: string) =>
+      void p.run(() => p.open(d.chat_id, d.title, text));
+    return (
+      <Page
+        title={d.title}
+        back={() => show(null)}
+        busy={p.busy}
+        action={
+          <button aria-label="Open chat" onClick={() => open("")}>
+            <MessageCircle size={22} />
+          </button>
+        }
+      >
+        {opensPage(d) ? (
+          <Empty title={d.title} icon={<LayoutDashboard size={40} />}>
+            <button
+              className="dbtn pri"
+              onClick={() => void p.run(() => openPage(d))}
+            >
+              Open page
+            </button>
+          </Empty>
+        ) : (
+          <OpenUiBlock
+            source={d.source}
+            streaming={false}
+            onAction={(text) =>
+              open('[Dashboard "' + d.title + '" (id: ' + d.id + ")] " + text)
+            }
+          />
+        )}
+      </Page>
+    );
   }
-  switch (page) {
-    case "Providers":
-      return (
-        <Data<RoutedModels>
-          cmd="routed_models"
-          render={(routed) => <HostsPerModel routed={routed} />}
-        />
-      );
-    case "Secrets":
-      return (
-        <Data<Omit<Secret, "always">[]>
-          cmd="secrets_list"
-          render={(initial) => (
-            <Data<Allow[]>
-              cmd="secret_allows"
-              render={(allows) => <Secrets initial={initial} allows={allows} />}
-            />
-          )}
-        />
-      );
-    case "Profile":
-      return <Profile {...p} />;
-    case "Models":
-      return (
-        <>
-          {p.providers}
-          <Models {...p} />
-        </>
-      );
-    case "Diagnostics":
-      return <Diagnostics />;
-    case "Devices":
-      return (
-        <Data<Devices[]>
-          cmd="devices"
-          render={(devices, refresh) => (
-            <>
-              {devices.map((d) => (
-                <article key={d.id}>
-                  <h3>{d.name}</h3>
-                  {d.this_device ? (
-                    "This device"
-                  ) : d.primary ? (
-                    "Primary"
-                  ) : (
-                    <Confirm
-                      label="Unlink device"
-                      onConfirm={() => remove("remove_device", d.id, refresh)}
-                    />
-                  )}
-                </article>
-              ))}
-              <button className="dbtn" onClick={refresh}>
-                Check connection
-              </button>
-            </>
-          )}
-        />
-      );
-    case "Usage":
-      return (
-        <>
-          <Data<Balance>
-            cmd="credits"
-            render={(b) => (
-              <article>
-                <h3>Credits</h3>
-                <p>Remaining {money(b.remaining)}</p>
-                <p>Used {money(b.used)}</p>
-              </article>
-            )}
-          />
-          <Data<Totals>
-            cmd="usage"
-            render={(u) => (
-              <article>
-                <h3>Spending</h3>
-                {Object.entries(u.account).map(([period, n]) => (
-                  <p key={period}>
-                    {period} · {money(n)}
-                  </p>
-                ))}
-              </article>
-            )}
-          />
-        </>
-      );
-    case "Grants":
-      return (
-        <Data<Grant[]>
-          cmd="grants"
-          render={(rows, refresh) =>
-            rows.length ? (
-              rows.map((g) => (
-                <article key={g.id}>
-                  <h3>{g.routine}</h3>
-                  <p>
-                    {g.app} · {g.action}
-                  </p>
-                  {g.fields.map((f, i) => (
-                    <p key={i}>
-                      {f.label} · {f.value}
-                    </p>
-                  ))}
-                  <Confirm
-                    label="Revoke grant"
-                    onConfirm={() => remove("revoke", g.id, refresh)}
-                  />
-                </article>
-              ))
-            ) : (
-              <p>No grants yet.</p>
-            )
-          }
-        />
-      );
-    case "Dashboards": {
-      if (dashboard) {
-        const d = dashboard;
-        const open = (text: string) =>
-          void run(() => p.open(d.chat_id, d.title, text));
-        return (
-          <>
-            <div className="actions">
-              <button onClick={() => show(null)}>All dashboards</button>
-              <button onClick={() => open("")}>Open chat</button>
-            </div>
-            <h2>{d.title}</h2>
-            {opensPage(d) ? (
-              <button onClick={() => void run(() => openPage(d))}>
-                Open page
-              </button>
-            ) : (
-              <OpenUiBlock
-                source={d.source}
-                streaming={false}
-                onAction={(text) =>
-                  open(
-                    '[Dashboard "' + d.title + '" (id: ' + d.id + ")] " + text,
-                  )
-                }
-              />
-            )}
-          </>
-        );
-      }
-      return (
-        <Data<Dashboard[]>
-          cmd="dashboards"
-          render={(rows, refresh) =>
-            rows.length ? (
-              rows.map((d) => (
-                <DashboardCard
+  return (
+    <Page title="Dashboards" back={p.back} busy={p.busy}>
+      <Loaded from={list}>
+        {(rows) =>
+          rows.length ? (
+            <Group note="Press and hold a dashboard to delete it.">
+              {rows.map((d) => (
+                <DashboardRow
                   key={d.id}
                   dashboard={d}
-                  onOpen={() => {
+                  busy={p.busy}
+                  open={() => {
                     show(d);
-                    if (opensPage(d)) void run(() => openPage(d));
+                    if (opensPage(d)) void p.run(() => openPage(d));
                   }}
-                  onDelete={() => remove("delete_dashboard", d.id, refresh)}
+                  remove={() =>
+                    void p.run(async () => {
+                      await call("delete_dashboard", { id: d.id });
+                      await list.reload();
+                    })
+                  }
                 />
-              ))
-            ) : (
-              <p>Ask Thingy in chat to create a dashboard.</p>
-            )
-          }
-        />
-      );
-    }
-    case "Memory connections":
-      return (
-        <Data<Link[]>
-          cmd="graph"
-          render={(rows, refresh) => (
-            <div className="extra-card">
+              ))}
+            </Group>
+          ) : (
+            <Empty
+              title="No dashboards yet"
+              icon={<LayoutDashboard size={40} />}
+            >
+              <p>Ask Thingy in a chat to make one.</p>
+            </Empty>
+          )
+        }
+      </Loaded>
+    </Page>
+  );
+}
+
+function Connections(p: Props) {
+  const [query, filter] = useState("");
+  const links = useRead(() => call<Link[]>("graph"));
+  return (
+    <Page title="Memory connections" back={p.back} busy={p.busy}>
+      <Loaded from={links}>
+        {(rows) => (
+          <>
+            <label className="filter">
+              <Search size={18} />
               <input
                 type="search"
                 placeholder="Find a connection"
                 value={query}
                 onChange={(e) => filter(e.target.value)}
               />
+            </label>
+            <Group>
               {rows
-                .filter(
-                  (l) =>
-                    l.subject &&
-                    l.object &&
-                    [l.subject.name, l.predicate, l.object.name]
-                      .join(" ")
-                      .toLowerCase()
-                      .includes(query.toLowerCase()),
+                .flatMap((l) =>
+                  l.subject && l.object
+                    ? [
+                        {
+                          id: l.id,
+                          from: l.subject.name,
+                          to:
+                            l.predicate.replaceAll("_", " ") +
+                            " " +
+                            l.object.name,
+                        },
+                      ]
+                    : [],
                 )
+                .filter((l) =>
+                  (l.from + " " + l.to)
+                    .toLowerCase()
+                    .includes(query.trim().toLowerCase()),
+                )
+                .slice(0, 200)
                 .map((l) => (
-                  <article key={l.id}>
-                    <button onClick={() => filter(l.subject?.name ?? "")}>
-                      {l.subject?.name}
-                    </button>{" "}
-                    {l.predicate}{" "}
-                    <button onClick={() => filter(l.object?.name ?? "")}>
-                      {l.object?.name}
-                    </button>
-                  </article>
+                  <Row
+                    key={l.id}
+                    title={l.from}
+                    detail={l.to}
+                    leads={false}
+                    open={() => filter(l.from)}
+                  />
                 ))}
-              <button onClick={refresh}>Refresh</button>
-            </div>
-          )}
-        />
-      );
-    case "Preferences":
-      return (
-        <>
-          <article className="extra-card">
-            <label>
-              Appearance
-              <select
-                defaultValue={localStorage.getItem("appearance") ?? "system"}
-                onChange={(e) => {
-                  localStorage.setItem("appearance", e.target.value);
-                  window.dispatchEvent(new Event("appearance"));
-                }}
-              >
-                <option value="system">System</option>
-                <option value="dark">Dark</option>
-                <option value="light">Light</option>
-              </select>
-            </label>
-            <label>
-              Tool details
-              <select
-                defaultValue={localStorage.getItem("details") ?? "simple"}
-                onChange={(e) =>
-                  localStorage.setItem("details", e.target.value)
-                }
-              >
-                <option value="simple">Collapsed</option>
-                <option value="full">Expanded</option>
-              </select>
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                defaultChecked={localStorage.getItem("notify") !== "off"}
-                onChange={(e) =>
-                  localStorage.setItem(
-                    "notify",
-                    e.target.checked ? "on" : "off",
-                  )
-                }
-              />{" "}
-              Notify me about other chats
-            </label>
-          </article>
-          <div className="page-links">
-            {(
-              [
-                "Models",
-                "Providers",
-                "Secrets",
-                "Usage",
-                "Devices",
-                "Diagnostics",
-                "Grants",
-                "Memory connections",
-              ] as const
-            ).map((name) => (
-              <button
-                className="dbtn"
-                key={name}
-                onClick={() => p.select(name)}
-              >
-                {name}
-              </button>
-            ))}
-          </div>
-        </>
-      );
-  }
-}
-
-export function Workspace(p: Props) {
-  const [page, select] = useState(p.page);
-  return (
-    <>
-      <header className="settings-title">
-        <button
-          disabled={p.busy}
-          onClick={() => (page === p.page ? p.exit() : select(p.page))}
-        >
-          <ChevronLeft />
-          Back
-        </button>
-        <h1>{page}</h1>
-      </header>
-      <section
-        className={page === "Profile" ? "profile-host" : "mobile-settings"}
-      >
-        <SettingsPage {...p} page={page} select={select} key={page} />
-      </section>
-    </>
+            </Group>
+          </>
+        )}
+      </Loaded>
+    </Page>
   );
 }
 
-function Diagnostics() {
+export function Workspace({ page, ...p }: Props & { page: WorkPage }) {
+  switch (page) {
+    case "Settings":
+      return <SettingsHub {...p} />;
+    case "Providers":
+      return <Providers {...p} />;
+    case "Secrets":
+      return <SecretsPage {...p} />;
+    case "Profile":
+      return <Profile {...p} />;
+    case "Models":
+      return <Models {...p} />;
+    case "Diagnostics":
+      return <Diagnostics {...p} />;
+    case "Devices":
+      return <DevicesPage {...p} />;
+    case "Usage":
+      return <Usage {...p} />;
+    case "Grants":
+      return <Grants {...p} />;
+    case "Dashboards":
+      return <Dashboards {...p} />;
+    case "Memory connections":
+      return <Connections {...p} />;
+  }
+}
+
+function Diagnostics(p: Props) {
   const [status, setStatus] = useState(""),
     [copy, setCopy] = useState("");
   const [attempt, check] = useState(0);
@@ -718,17 +798,25 @@ function Diagnostics() {
     status,
   ].join("\n");
   return (
-    <article className="extra-card">
-      <h3>Connection check</h3>
-      <pre>{summary}</pre>
-      <p role="status">{status ? copy : "Checking…"}</p>
-      <div className="actions">
-        <button disabled={!status} onClick={() => check((n) => n + 1)}>
-          Check again
-        </button>
-        <button
-          disabled={!status}
-          onClick={async () => {
+    <Page title="Diagnostics" back={p.back} busy={p.busy}>
+      <Group label="Connection check">
+        <pre className="prose">{summary}</pre>
+      </Group>
+      <p className="group-note" role="status">
+        {status ? copy : "Checking…"}
+      </p>
+      <Group>
+        <Row
+          title="Check again"
+          busy={!status}
+          leads={false}
+          open={() => check((n) => n + 1)}
+        />
+        <Row
+          title="Copy diagnostics"
+          busy={!status}
+          leads={false}
+          open={async () => {
             try {
               await navigator.clipboard.writeText(summary);
               setCopy("Copied");
@@ -736,10 +824,8 @@ function Diagnostics() {
               setCopy("Could not copy diagnostics");
             }
           }}
-        >
-          Copy diagnostics
-        </button>
-      </div>
-    </article>
+        />
+      </Group>
+    </Page>
   );
 }
