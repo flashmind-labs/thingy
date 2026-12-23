@@ -152,7 +152,7 @@ html, body.cbody { background: var(--frame) }
 .cbody > .cc-menu { min-width: 180px; padding: 6px; border: 0; border-radius: 12px; background: var(--raised); box-shadow: var(--shadow-float) }
 .cbody > .cc-menu :is(button, [role="menuitem"], [role="menuitemcheckbox"]) { padding: 6px 10px; border-radius: 7px; font-size: 13px; line-height: 18px }
 .cbody > .cc-menu :is(button, [role="menuitem"], [role="menuitemcheckbox"]):is(:hover, :focus-visible) { background: var(--selected) }
-.cbody .dmodel-pick { -webkit-backdrop-filter: none; backdrop-filter: none; transform-origin: bottom left; border: 0; border-radius: 16px; background: var(--raised); box-shadow: var(--shadow-float) }
+:root .cbody .dmodel-pick { -webkit-backdrop-filter: none; backdrop-filter: none; transform-origin: bottom left; border: 0; border-radius: 16px; background: var(--raised); box-shadow: var(--shadow-float) }
 .cbody .dmodel-pick :is(.dmodel-rail button[aria-pressed="true"], .dmodel-row.hi, .dmodel-row.on, .dmodel-think button.hi, .dmodel-think button.on) { background: var(--selected); box-shadow: none }
 .am-scrim > .am-sheet { padding: 20px 22px; border: 0; border-radius: 16px; box-shadow: var(--shadow-float) }
 .cwin .nt-pop { border: 0; border-radius: 16px; background: var(--surface); box-shadow: var(--shadow-float) }

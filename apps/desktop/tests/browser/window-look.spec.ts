@@ -22,8 +22,11 @@ test("a new chat's prompt sits between the greeting and the starters", async ({ 
 
 test("the model menu opens over the page, not over the sidebar", async ({ page }) => {
   await openDesktop(page, { status: linked, ...models }, "simple");
+  await page.evaluate(() => { document.documentElement.dataset.skin = "classic-light"; });
   await page.locator(".dmodel-pill").click();
   await expect(page.locator(".dmodel-pick")).toBeVisible();
+  // Solid, so the page does not show through it.
+  await expect(page.locator(".dmodel-pick")).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await expect.poll(async () => {
     const menu = await page.locator(".dmodel-pick").boundingBox(), side = await page.locator("#side").boundingBox();
     return menu !== null && side !== null && menu.x >= side.x + side.width;
