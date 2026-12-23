@@ -8,9 +8,6 @@ use sqlx::{PgConnection, Row, postgres::PgRow};
 use std::time::Duration;
 use uuid::Uuid;
 
-/// The most skills one user keeps.
-pub const SKILL_LIMIT: i64 = 100;
-
 /// Versions kept per skill for undo.
 const VERSIONS_KEPT: i64 = 10;
 
@@ -178,21 +175,9 @@ impl Store {
         .collect()
     }
 
-    /// Adds a learned skill; `None` when the name is taken or at `SKILL_LIMIT`.
+    /// Adds a learned skill; `None` when the name is taken.
     pub async fn create_skill(&self, owner: &UserKey, skill: NewSkill<'_>) -> Result<Option<Uuid>> {
         let mut tx = self.pool.begin().await?;
-        let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM skills
-             WHERE user_id = $1",
-        )
-        .bind(owner.as_ref())
-        .fetch_one(&mut *tx)
-        .await?;
-
-        if count >= SKILL_LIMIT {
-            return Ok(None);
-        }
-
         let id = Uuid::new_v4();
         let added = sqlx::query(
             "INSERT INTO skills (id, user_id, name, description, body, by_user)

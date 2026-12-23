@@ -111,7 +111,7 @@ pub use sessions::{
     ChatMessageHit, ChatSearchFilter, DeletedTurn, FoundSession, Listing, RoutineTitle, SessionRef,
     StoredContext, TitleSource, TurnsToDelete,
 };
-pub use skills::{NewSkill, Review, SKILL_LIMIT, SkillPatch, SkillRow};
+pub use skills::{NewSkill, Review, SkillPatch, SkillRow};
 pub use test_db::{TestDb, TestTurn, test_chat, test_steps, test_turn, test_turn_with};
 pub use updates::{Bumped, UpdateHub, start_pruning};
 pub use user_keys::{Account, AccountKey, LinkKey, LiveKey, NewKey, SignIn};

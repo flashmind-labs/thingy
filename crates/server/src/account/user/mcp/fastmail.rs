@@ -5,8 +5,8 @@ use crate::{
     apps::{
         internal,
         mcp::{
-            FASTMAIL, FastmailAccount, MAX_FASTMAIL_ACCOUNTS, check_redirect, fastmail_name,
-            identity_address, is_fastmail, pick_account, preset, register_client,
+            FASTMAIL, FastmailAccount, check_redirect, fastmail_name, identity_address,
+            is_fastmail, pick_account, preset, register_client,
         },
     },
     protocol::ApiError,
@@ -122,14 +122,10 @@ impl User {
         let accounts = fastmail_rows(&rows);
         let name = if add || accounts.is_empty() {
             // The first slot without a working login; a half-finished one is reused.
-            (1..=MAX_FASTMAIL_ACCOUNTS)
+            (1..)
                 .map(fastmail_name)
                 .find(|name| !accounts.iter().any(|account| &account.name == name))
-                .ok_or_else(|| {
-                    ApiError::bad_request(format!(
-                        "You can connect up to {MAX_FASTMAIL_ACCOUNTS} Fastmail accounts."
-                    ))
-                })?
+                .ok_or(ApiError::Internal {})?
         } else {
             accounts[0].name.clone()
         };

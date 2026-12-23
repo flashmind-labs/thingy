@@ -99,7 +99,7 @@ impl Store {
 
     /// The user's grants in force, newest first.
     pub(crate) async fn live_grants(&self, user: &UserKey) -> Result<Vec<GrantRow>> {
-        let rows = sqlx::query(&format!("{LIVE} ORDER BY g.created_at DESC LIMIT 200"))
+        let rows = sqlx::query(&format!("{LIVE} ORDER BY g.created_at DESC"))
             .bind(user.as_ref())
             .fetch_all(&self.pool)
             .await?;

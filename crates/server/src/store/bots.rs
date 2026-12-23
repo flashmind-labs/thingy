@@ -9,8 +9,6 @@ use std::collections::BTreeSet;
 use strum::{AsRefStr, EnumString};
 use uuid::Uuid;
 
-/// Maximum bots per user.
-pub(crate) const MAX_BOTS: i64 = 50;
 const MAX_NAME_CHARS: usize = 80;
 const MAX_DESCRIPTION_CHARS: usize = 300;
 const MAX_INSTRUCTIONS_CHARS: usize = 8000;
@@ -285,15 +283,6 @@ impl Store {
         let apps = normalize_slugs(new.apps);
         let mcp_servers = normalize_slugs(new.mcp_servers);
         let builtin_tools = normalize_builtin_tools(new.builtin_tools)?;
-
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM bots WHERE user_id = $1")
-            .bind(user.as_ref())
-            .fetch_one(&self.pool)
-            .await?;
-
-        if count >= MAX_BOTS {
-            bail!("at most {MAX_BOTS} bots can be created");
-        }
 
         let dup: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM bots WHERE user_id = $1 AND lower(name) = lower($2))",

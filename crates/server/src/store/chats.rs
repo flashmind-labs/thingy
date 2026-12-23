@@ -151,6 +151,18 @@ impl Store {
         .await?)
     }
 
+    /// Whether `chat` exists and is not a session of `user`, so no run of theirs can start in it.
+    pub(crate) async fn is_anothers_chat(&self, user: &str, chat: Uuid) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM chats c WHERE c.id = $1 AND NOT (c.kind = 'session'
+             AND EXISTS(SELECT 1 FROM chat_members m WHERE m.chat_id = c.id AND m.user_id = $2)))",
+        )
+        .bind(chat)
+        .bind(user)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
     /// Whether `chat` is a session `user` owns.
     pub(crate) async fn owns_session(&self, user: &UserKey, chat: Uuid) -> Result<bool> {
         Ok(sqlx::query_scalar(

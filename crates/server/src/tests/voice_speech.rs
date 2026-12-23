@@ -88,15 +88,15 @@ pub(super) async fn refuses_bad_audio_before_calling() {
     let mut text = wav(vec![1; 10]);
     text.mime = "text/plain".into();
     assert!(matches!(
-        voice.transcribe("u1", &text).await,
+        voice.transcribe(&text).await,
         Err(VoiceError::BadAudio)
     ));
     assert!(matches!(
-        voice.transcribe("u1", &wav(Vec::new())).await,
+        voice.transcribe(&wav(Vec::new())).await,
         Err(VoiceError::BadAudio)
     ));
     assert!(matches!(
-        voice.transcribe("u1", &wav(vec![0; MAX_VOICE + 1])).await,
+        voice.transcribe(&wav(vec![0; MAX_VOICE + 1])).await,
         Err(VoiceError::BadAudio)
     ));
     assert!(stub.asked().is_empty());
@@ -105,7 +105,7 @@ pub(super) async fn refuses_bad_audio_before_calling() {
 #[tokio::test]
 pub(super) async fn a_failed_or_silent_transcription_says_only_what_happened() {
     let voice = Voice::new(Arc::new(Stub::default()), None, VoiceConfig::default());
-    let failed = voice.transcribe("u1", &wav(vec![1])).await;
+    let failed = voice.transcribe(&wav(vec![1])).await;
     assert!(matches!(failed, Err(VoiceError::Provider)));
     assert!(
         !failed
@@ -118,23 +118,17 @@ pub(super) async fn a_failed_or_silent_transcription_says_only_what_happened() {
         ..Stub::default()
     };
     let voice = Voice::new(Arc::new(silent), None, VoiceConfig::default());
-    let heard = voice.transcribe("u1", &wav(vec![1])).await;
+    let heard = voice.transcribe(&wav(vec![1])).await;
     assert!(matches!(heard, Err(VoiceError::Silent)));
 }
 
 #[tokio::test]
-pub(super) async fn a_user_is_limited_but_others_are_not() {
+pub(super) async fn voice_notes_have_no_limit_in_a_row() {
     let voice = Voice::new(Arc::new(Stub::default()), None, VoiceConfig::default());
 
-    for _ in 0..RATE_CALLS {
-        voice.speak("u1", "hi").await.expect("within the limit");
+    for _ in 0..100 {
+        voice.speak("hi").await.expect("spoken");
     }
-
-    assert!(matches!(
-        voice.speak("u1", "hi").await,
-        Err(VoiceError::RateLimited)
-    ));
-    voice.speak("u2", "hi").await.expect("another user");
 }
 
 #[test]

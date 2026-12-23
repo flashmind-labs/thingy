@@ -1,8 +1,9 @@
 use crate::{
+    account::user::User,
     agent::models::ModelChoices,
     app::{App, Draws, Message, ServerTools},
     protocol::{DeviceKind, RunEvent, WebSource},
-    store::{Account, StoredBody, TestDb},
+    store::{Account, CreateRun, StoredBody, TestDb},
     tools::search::SearchTool,
 };
 use async_trait::async_trait;
@@ -20,7 +21,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
     sync::Semaphore,
-    time::timeout,
+    time::{sleep, timeout},
 };
 use uuid::Uuid;
 
@@ -1584,4 +1585,179 @@ async fn a_reply_that_repeats_itself_is_not_cut_off() {
         .into_iter()
         .any(|event| matches!(&event.event, RunEvent::Error { .. }));
     assert!(!stopped, "a repeating reply runs to its end");
+}
+
+/// Replies once `gate` lets it.
+struct GatedReply {
+    gate: Arc<Semaphore>,
+}
+
+#[async_trait]
+impl LlmProvider for GatedReply {
+    fn name(&self) -> &str {
+        "test"
+    }
+    fn provider(&self) -> Provider {
+        Provider::OpenAi
+    }
+    fn complete(&self, _request: CompletionRequest) -> CompletionStream {
+        let gate = self.gate.clone();
+        Box::pin(async_stream::stream! {
+            let _permit = gate.acquire().await;
+            yield Ok(StreamEvent::ContentDelta("Done.".into()));
+            yield Ok(StreamEvent::Finished(FinishReason::Stop));
+        })
+    }
+}
+
+/// Alice's app with a routine set to run in a chat, whose replies wait for `gate`.
+async fn routine_behind(
+    gate: Arc<Semaphore>,
+) -> (TestDb, Arc<App>, Arc<User>, Uuid, flashmind::cron::CronJob) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let db = TestDb::new().await.expect("a test database");
+    let store = db.store().await.expect("a store");
+    let provider = Arc::new(GatedReply { gate });
+    let model = "openai:test".parse().expect("a model name");
+    let models = ModelChoices::resolve(provider.as_ref(), model, Vec::new()).await;
+    let app = App::new(
+        store.clone(),
+        provider,
+        AgentLlmConfig::new("openai:test".parse().expect("a model name")),
+        ServerTools::default(),
+        models,
+    );
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+    let id = user
+        .create_cron("Check", "0 9 * * *", "Check docs")
+        .await
+        .expect("routine created");
+    let id: Uuid = id.parse().expect("a routine id");
+    let chat = Uuid::new_v4();
+    let chat = store
+        .claim_cron_session(id, chat)
+        .await
+        .expect("claimed")
+        .unwrap_or(chat);
+    let job = store
+        .cron_job(id, None)
+        .await
+        .expect("read")
+        .expect("there");
+    (db, app, user, chat, job)
+}
+
+/// Gives a routine's run time to start, and checks that it waits instead.
+async fn started_waiting<T>(waiting: &tokio::task::JoinHandle<T>) {
+    sleep(Duration::from_millis(500)).await;
+    assert!(!waiting.is_finished(), "the routine waits for its chat");
+}
+
+#[tokio::test]
+async fn a_routine_waits_until_its_busy_chat_is_free() {
+    use crate::routines::cron::{WhenBusy, run_job};
+
+    let gate = Arc::new(Semaphore::new(0));
+    let (_db, app, user, chat, job) = routine_behind(gate.clone()).await;
+    let CreateRun::Created(_) = app.submit(&user, message(chat)).await.expect("submitted") else {
+        panic!("the chat was free");
+    };
+    let waiting = tokio::spawn({
+        let (app, user, job) = (app.clone(), user.clone(), job.clone());
+        async move { run_job(&app, &user, &job, WhenBusy::Wait).await }
+    });
+    started_waiting(&waiting).await;
+
+    gate.add_permits(1);
+    let run = timeout(Duration::from_secs(30), waiting)
+        .await
+        .expect("the routine starts once the chat is free")
+        .expect("no panic")
+        .expect("submitted");
+    assert!(run.is_some(), "the run is not skipped");
+}
+
+#[tokio::test]
+async fn a_routine_deleted_while_it_waits_does_not_run() {
+    use crate::routines::cron::{WhenBusy, run_job};
+
+    let gate = Arc::new(Semaphore::new(0));
+    let (_db, app, user, chat, job) = routine_behind(gate.clone()).await;
+    let CreateRun::Created(_) = app.submit(&user, message(chat)).await.expect("submitted") else {
+        panic!("the chat was free");
+    };
+    let waiting = tokio::spawn({
+        let (app, user, job) = (app.clone(), user.clone(), job.clone());
+        async move { run_job(&app, &user, &job, WhenBusy::Wait).await }
+    });
+    started_waiting(&waiting).await;
+
+    assert!(
+        user.delete_cron(&job.id.to_string())
+            .await
+            .expect("deleted")
+    );
+    gate.add_permits(1);
+    let run = timeout(Duration::from_secs(30), waiting)
+        .await
+        .expect("the wait ends")
+        .expect("no panic")
+        .expect("no error");
+    assert!(run.is_none(), "a deleted routine stays quiet");
+}
+
+#[tokio::test]
+async fn any_number_of_chats_run_at_once() {
+    let gate = Arc::new(Semaphore::new(0));
+    let (_db, app, user, _chat, _job) = routine_behind(gate.clone()).await;
+    let mut runs = Vec::new();
+
+    for at in 0..40 {
+        let created = app
+            .submit(&user, message(Uuid::new_v4()))
+            .await
+            .expect("submitted");
+        let CreateRun::Created(run) = created else {
+            panic!("run {at} was refused");
+        };
+        runs.push(run);
+    }
+
+    assert_eq!(user.active_runs().await.expect("runs").len(), 40);
+    gate.add_permits(1);
+
+    for run in runs {
+        if let Some(live) = app.live(&run.id).await {
+            timeout(Duration::from_secs(30), live.done.cancelled())
+                .await
+                .expect("every run ends");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_message_may_be_long() {
+    let gate = Arc::new(Semaphore::new(1));
+    let (_db, app, user, chat, _job) = routine_behind(gate).await;
+    let pasted = "a pasted log line\n".repeat(120_000);
+    let long = Message {
+        message: pasted.clone(),
+        ..message(chat)
+    };
+    finished(&app, app.submit(&user, long).await.expect("submitted")).await;
+
+    let messages = user
+        .session_messages(chat)
+        .await
+        .expect("messages")
+        .expect("chat exists");
+    assert!(
+        messages
+            .iter()
+            .any(|m| format!("{:?}", m.body).len() >= pasted.len()),
+        "the whole message is kept"
+    );
 }

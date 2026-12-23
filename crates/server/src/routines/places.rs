@@ -10,6 +10,7 @@ use crate::{
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
+use futures::future::join_all;
 use std::{fmt, str::FromStr, sync::Arc};
 use strum::ParseError;
 use uuid::Uuid;
@@ -259,12 +260,12 @@ fn spawn_routines(app: &Arc<App>, user: &Arc<User>, crossing: Crossed) {
 pub async fn start_routines(app: &Arc<App>, user: &Arc<User>, crossing: &Crossed) -> Result<usize> {
     let now = Utc::now();
     let today = start_of_day(now, &user.get_timezone().await?);
-    let mut started = 0;
-
-    for routine in user
+    let routines = user
         .place_routines(crossing.place.id, crossing.event)
-        .await?
-    {
+        .await?;
+
+    // All at once, so one that waits for its busy chat does not hold up the others.
+    let started = join_all(routines.into_iter().map(|routine| async move {
         let since = (routine.trigger.repeat == PlaceRepeat::Daily).then_some(today);
         // One routine that fails leaves the others to start.
         let result: Result<bool> = async {
@@ -292,14 +293,20 @@ pub async fn start_routines(app: &Arc<App>, user: &Arc<User>, crossing: &Crossed
         .await;
 
         match result {
-            Ok(true) => started += 1,
-            Ok(false) => {}
-            Err(error) => log::warn!(
-                "places: unable to start a routine: {error:#}; job_id={} user={user}",
-                routine.job.id
-            ),
+            Ok(started) => started,
+            Err(error) => {
+                log::warn!(
+                    "places: unable to start a routine: {error:#}; job_id={} user={user}",
+                    routine.job.id
+                );
+                false
+            }
         }
-    }
+    }))
+    .await
+    .into_iter()
+    .filter(|started| *started)
+    .count();
 
     Ok(started)
 }

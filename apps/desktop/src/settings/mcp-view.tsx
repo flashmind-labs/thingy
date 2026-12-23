@@ -139,7 +139,7 @@ function Grouped({ tools, perms, p }: { tools: McpTools; perms: AppTools; p: Pro
 
 function Row({ tool, p }: { tool: ListedTool; p: Props }) {
   const name = label(tool.name);
-  return <div className={`daction${tool.usable ? "" : " off"}`} title={tool.description || undefined}><span>{name}{!tool.usable && <small>Too large for Thingy to use</small>}</span><Switch tool={tool} p={p} /></div>;
+  return <div className={`daction${tool.usable ? "" : " off"}`} title={tool.description || undefined}><span>{name}{!tool.usable && <small>Same name as another tool</small>}</span><Switch tool={tool} p={p} /></div>;
 }
 
 function Switch({ tool, p }: { tool: ListedTool; p: Props }) {

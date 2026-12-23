@@ -423,14 +423,6 @@ impl Store {
             return Ok(CreateRun::Conflict);
         }
 
-        let active: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runs WHERE status='running'")
-            .fetch_one(&mut *tx)
-            .await?;
-        if active >= 16 {
-            tx.rollback().await?;
-            return Ok(CreateRun::Conflict);
-        }
-
         let run = Run {
             id: Uuid::new_v4().to_string(),
             session_id: chat.to_string(),

@@ -38,7 +38,7 @@ pub(super) async fn say(cx: Cx, Say { text }: Say) -> Reply<VoiceNote> {
         )));
     }
 
-    cx.app.say(&cx.user, &text).await
+    cx.app.say(&text).await
 }
 
 pub(super) async fn filler(cx: Cx, Filler { step, said, still }: Filler) -> Reply<VoiceNote> {
@@ -46,9 +46,7 @@ pub(super) async fn filler(cx: Cx, Filler { step, said, still }: Filler) -> Repl
         return Err(ApiError::bad_request("too long"));
     }
 
-    cx.app
-        .say(&cx.user, &filler::line(&step, &said, still))
-        .await
+    cx.app.say(&filler::line(&step, &said, still)).await
 }
 
 pub(super) async fn check_utterance(

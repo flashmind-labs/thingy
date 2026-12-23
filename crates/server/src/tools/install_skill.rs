@@ -147,7 +147,7 @@ impl Tool for InstallSkillTool {
 
         Ok(match self.save(&skill).await? {
             Some(_) => saved(id, &skill),
-            None => full(id, &skill),
+            None => name_taken(id, &skill),
         })
     }
 }
@@ -236,7 +236,7 @@ impl InstallSkillTool {
         }
 
         let Some(row) = self.save(&skill).await? else {
-            return Ok(full(id, &skill));
+            return Ok(name_taken(id, &skill));
         };
 
         if let Err(error) = fs::rename(staged, skill_folder::installed(root, row)).await {
@@ -278,13 +278,12 @@ fn saved(id: &str, skill: &Parsed) -> ToolResult {
     )
 }
 
-fn full(id: &str, skill: &Parsed) -> ToolResult {
+fn name_taken(id: &str, skill: &Parsed) -> ToolResult {
     ToolResult::failure(
         id,
         format!(
-            "Not installed: the user has a skill called \"{}\" already, or {} skills.",
-            skill.name,
-            crate::store::SKILL_LIMIT
+            "Not installed: the user has a skill called \"{}\" already.",
+            skill.name
         ),
     )
 }

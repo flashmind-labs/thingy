@@ -31,6 +31,7 @@ pub(crate) const NAME: &str = "skill";
 )]
 #[strum(serialize_all = "snake_case")]
 enum Action {
+    List,
     View,
     Create,
     Update,
@@ -50,7 +51,8 @@ impl Tool for SkillTool {
     }
     fn description(&self) -> &str {
         "Skills: built-in Thingy guides and how the user likes recurring tasks done. `view` loads \
-         any skill the context lists, by name: load it before starting a task it covers. `create` \
+         any skill the context lists, by name: load it before starting a task it covers. `list` \
+         says when each of the user's skills applies, for those the context only names. `create` \
          saves a new user skill when the user asks to keep a way of doing something: a short \
          name, a one-line description of when it applies, and the steps as the body. `update` \
          rewrites an existing user skill by name with the full new body. Built-in skills are \
@@ -58,16 +60,17 @@ impl Tool for SkillTool {
     }
     fn parameters(&self) -> Value {
         let properties = json!({
-            "action": {"type": "string", "enum": ["view", "create", "update"]},
-            "name": {"type": "string", "description": "The skill's name as listed, or a new one's."},
+            "action": {"type": "string", "enum": ["list", "view", "create", "update"]},
+            "name": {"type": "string", "description": "view, create, update: the skill's name as listed, or a new one's."},
             "description": {"type": "string", "description": format!("create, update: when it applies, at most {} characters.", skills::DESCRIPTION_MAX)},
             "body": {"type": "string", "description": "create, update: the steps and preferences, in Markdown."}
         });
 
-        json!({"type": "object", "properties": properties, "required": ["action", "name"], "additionalProperties": false})
+        json!({"type": "object", "properties": properties, "required": ["action"], "additionalProperties": false})
     }
     fn humanize(&self, args: &Value) -> String {
         let verb = match action(args) {
+            Ok(Action::List) => return "Listing the skills".to_owned(),
             Ok(Action::Create) => "Saving",
             Ok(Action::Update) => "Updating",
             _ => "Loading",
@@ -83,17 +86,19 @@ impl Tool for SkillTool {
             Ok(action) => action,
             Err(error) => return Ok(ToolResult::failure(ctx.tool_call_id, error.to_string())),
         };
+
+        if action == Action::List {
+            return self.list(&ctx).await;
+        }
+
         let name = arg(&ctx.args, "name")?.trim();
 
-        match action {
-            Action::View | Action::Create | Action::Update => {
-                if let Some(result) = handle_builtin(&ctx, action, name) {
-                    return Ok(result);
-                }
-            }
+        if let Some(result) = handle_builtin(&ctx, action, name) {
+            return Ok(result);
         }
 
         match action {
+            Action::List => self.list(&ctx).await,
             Action::View => self.view(&ctx, name).await,
             Action::Create => self.create(&ctx, name).await,
             Action::Update => self.update(&ctx, name).await,
@@ -106,6 +111,7 @@ fn handle_builtin(ctx: &ToolContext<'_>, action: Action, name: &str) -> Option<T
     let builtin = skills::builtin(name)?;
 
     Some(match action {
+        Action::List => return None,
         Action::View => ToolResult::success(
             ctx.tool_call_id,
             format!(
@@ -136,10 +142,18 @@ fn action(args: &Value) -> Result<Action> {
         return Ok(Action::View);
     };
     name.parse()
-        .map_err(|_| anyhow!("unknown action {name:?}; use view, create or update"))
+        .map_err(|_| anyhow!("unknown action {name:?}; use list, view, create or update"))
 }
 
 impl SkillTool {
+    async fn list(&self, ctx: &ToolContext<'_>) -> Result<ToolResult> {
+        let owned = self.store.visible_skills(&self.owner).await?;
+        reply(
+            ctx,
+            skills::list(&owned).unwrap_or_else(|| "The user has no skills yet.".to_owned()),
+        )
+    }
+
     async fn view(&self, ctx: &ToolContext<'_>, name: &str) -> Result<ToolResult> {
         match self.store.use_skill(&self.owner, name).await? {
             Some(skill) => {
@@ -191,11 +205,7 @@ impl SkillTool {
             Some(id) => reply(ctx, format!("Created skill \"{name}\" ({id}).")),
             None => Ok(ToolResult::failure(
                 ctx.tool_call_id,
-                format!(
-                    "Not saved: a skill called \"{name}\" exists (update it instead), or the user \
-                     has {} skills already.",
-                    crate::store::SKILL_LIMIT
-                ),
+                format!("Not saved: a skill called \"{name}\" exists; update it instead."),
             )),
         }
     }

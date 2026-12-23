@@ -26,8 +26,9 @@ pub const NAME_MAX: usize = 60;
 pub const DESCRIPTION_MAX: usize = 200;
 pub const BODY_MAX: usize = 6000;
 
-/// The most skills the context lists.
-const INDEX_MAX: usize = 30;
+/// The skills the context describes. The rest it only names, and the `skill` tool's `list`
+/// tells when they apply.
+const DESCRIBED_MAX: usize = 30;
 
 /// The most of the transcript a review reads, from its end.
 const TRANSCRIPT_MAX: usize = 40_000;
@@ -88,7 +89,8 @@ pub fn builtin(name: &str) -> Option<&'static BuiltinSkill> {
 const REVIEW_SYSTEM: &str = include_str!("../../prompts/skill_review.md");
 
 /// The skill list for the context: built-in skills first, then the user's
-/// enabled skills (most recently used first); `None` when empty.
+/// enabled skills (most recently used first), each named and the first `DESCRIBED_MAX`
+/// described; `None` when empty.
 pub fn index(header: &str, skills: &[SkillRow], include_desktop_builtins: bool) -> Option<String> {
     let mut text = String::from(header);
     let mut any = false;
@@ -101,16 +103,43 @@ pub fn index(header: &str, skills: &[SkillRow], include_desktop_builtins: bool) 
         any = true;
     }
 
-    for skill in skills
-        .iter()
-        .filter(|skill| skill.enabled && builtin(&skill.name).is_none())
-        .take(INDEX_MAX)
-    {
-        let _ = write!(text, "\n- {}: {}", skill.name, skill.description);
+    let mut named = Vec::new();
+
+    for (at, skill) in own(skills).enumerate() {
+        if at < DESCRIBED_MAX {
+            let _ = write!(text, "\n- {}: {}", skill.name, skill.description);
+        } else {
+            named.push(skill.name.as_str());
+        }
+
         any = true;
     }
 
+    if !named.is_empty() {
+        let _ = write!(
+            text,
+            "\nMore skills, by name only; `skill` list says when each applies: {}",
+            named.join(", ")
+        );
+    }
+
     any.then_some(text)
+}
+
+/// The user's enabled skills; a built-in one wins over theirs of the same name.
+fn own(skills: &[SkillRow]) -> impl Iterator<Item = &SkillRow> {
+    skills
+        .iter()
+        .filter(|skill| skill.enabled && builtin(&skill.name).is_none())
+}
+
+/// Every enabled skill of the user with when it applies; `None` without any.
+pub fn list(skills: &[SkillRow]) -> Option<String> {
+    let lines: Vec<String> = own(skills)
+        .map(|skill| format!("- {}: {}", skill.name, skill.description))
+        .collect();
+
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// The turns a review reads, written out; keeps the end when long.

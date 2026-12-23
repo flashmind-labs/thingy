@@ -13,7 +13,7 @@ use serde::Deserialize;
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Arc, Mutex, PoisonError, RwLock},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use thiserror::Error;
 use tokio::{sync::Semaphore, time::timeout};
@@ -30,19 +30,11 @@ pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long the rewrite may take before the plain text is spoken.
 pub(super) const REWRITE_TIMEOUT: Duration = Duration::from_secs(12);
 
-/// Calls one user may make within `RATE_WINDOW`.
-pub(super) const RATE_CALLS: usize = 40;
-
-/// Live lines one user may speak within `RATE_WINDOW`; cached lines are free.
-pub(super) const LIVE_CALLS: usize = 400;
-
 /// Lines kept spoken, so a repeated one costs nothing.
 pub(super) const CACHE_LINES: usize = 256;
 
 /// Most audio the cache holds in all.
 pub(super) const CACHE_BYTES: usize = 32 * 1024 * 1024;
-
-pub(super) const RATE_WINDOW: Duration = Duration::from_secs(10 * 60);
 
 /// Longest audio a note may come back as, so the reply fits a frame.
 pub(super) const MAX_SPEECH: usize = 4 * 1024 * 1024;
@@ -170,8 +162,6 @@ pub(super) fn openrouter(name: &str) -> Model {
 /// Why a voice call failed. Only the kind reaches the client.
 #[derive(Debug, Error)]
 pub enum VoiceError {
-    #[error("too many voice notes, try again in a few minutes")]
-    RateLimited,
     #[error("voice notes are busy")]
     Busy,
     #[error("the recording is not audio Thingy can read")]
@@ -214,10 +204,6 @@ pub struct Voice {
     /// The owner's picks, over every model the config names.
     picks: RwLock<VoicePicks>,
     pub(super) permits: Semaphore,
-    /// When each user's recent calls were made, oldest first.
-    pub(super) calls: Mutex<HashMap<String, VecDeque<Instant>>>,
-    /// The same for live mode's lines.
-    pub(super) live_calls: Mutex<HashMap<String, VecDeque<Instant>>>,
     /// Live mode's lines, spoken before.
     pub(super) said: Mutex<Said>,
 }
@@ -268,8 +254,6 @@ impl Voice {
             config,
             picks: RwLock::default(),
             permits: Semaphore::new(MAX_CALLS),
-            calls: Mutex::default(),
-            live_calls: Mutex::default(),
             said: Mutex::default(),
         }
     }
@@ -328,13 +312,12 @@ impl Voice {
     }
 
     /// `text` spoken, as MP3.
-    pub async fn speak(&self, user: &str, text: &str) -> Result<Vec<u8>, VoiceError> {
-        count(&self.calls, user, RATE_CALLS)?;
+    pub async fn speak(&self, text: &str) -> Result<Vec<u8>, VoiceError> {
         self.synthesize(self.speaking(), text).await
     }
 
-    /// A live mode line as MP3; cached lines count against nothing.
-    pub async fn say(&self, user: &str, text: &str) -> Result<Arc<Vec<u8>>, VoiceError> {
+    /// A live mode line as MP3; a cached line is not made again.
+    pub async fn say(&self, text: &str) -> Result<Arc<Vec<u8>>, VoiceError> {
         let speaking = self.speaking();
         // The same words in another voice are another line.
         let line = format!("{}\n{}\n{text}", speaking.model, speaking.voice);
@@ -347,7 +330,6 @@ impl Voice {
             return Ok(audio);
         }
 
-        count(&self.live_calls, user, LIVE_CALLS)?;
         let audio = Arc::new(self.synthesize(speaking, text).await?);
         self.said
             .lock()
@@ -441,9 +423,8 @@ impl Voice {
     }
 
     /// What was said in `audio`.
-    pub async fn transcribe(&self, user: &str, audio: &Upload) -> Result<String, VoiceError> {
+    pub async fn transcribe(&self, audio: &Upload) -> Result<String, VoiceError> {
         let media_type = voice_type(audio)?;
-        count(&self.calls, user, RATE_CALLS)?;
         let picked = self
             .picks
             .read()
@@ -533,35 +514,6 @@ impl Voice {
             _ => Err(VoiceError::Busy),
         }
     }
-}
-
-/// Counts a call against `user`, refusing one past `limit` within `RATE_WINDOW`.
-pub(super) fn count(
-    calls: &Mutex<HashMap<String, VecDeque<Instant>>>,
-    user: &str,
-    limit: usize,
-) -> Result<(), VoiceError> {
-    let mut calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
-    let now = Instant::now();
-    // Users whose calls all aged out are dropped, so the map stays small.
-    calls.retain(|_, times| {
-        while times
-            .front()
-            .is_some_and(|at| now.duration_since(*at) >= RATE_WINDOW)
-        {
-            times.pop_front();
-        }
-
-        !times.is_empty()
-    });
-    let times = calls.entry(user.to_owned()).or_default();
-
-    if times.len() >= limit {
-        return Err(VoiceError::RateLimited);
-    }
-
-    times.push_back(now);
-    Ok(())
 }
 
 /// Logs a provider failure without its body, which can echo the request.

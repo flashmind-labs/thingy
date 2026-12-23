@@ -5,9 +5,9 @@ use crate::{
     app::{Reach, UserNotice},
     apps::{
         custom_mcp::{
-            self, Auth, LIMITS, MAX_LABEL, MAX_SERVERS, MAX_URL, Offered, Outcome, Target,
-            Transport, check_url, choose, config_of, enabled_names, host_of, icon, info, is_custom,
-            is_http, recheck, refused, register, server_name, server_tools, tool_list,
+            self, Auth, LIMITS, MAX_LABEL, MAX_URL, Offered, Outcome, Target, Transport, check_url,
+            choose, config_of, enabled_names, host_of, icon, info, is_custom, is_http, recheck,
+            refused, register, server_name, server_tools, tool_list,
         },
         internal,
         mcp::{check_redirect, lost_login},
@@ -132,12 +132,6 @@ impl User {
         if rows.iter().any(|row| row.name == name) {
             return Err(ApiError::bad_request(format!(
                 "You already have a server called {label}."
-            )));
-        }
-
-        if rows.iter().filter(|row| row.custom.is_some()).count() >= MAX_SERVERS {
-            return Err(ApiError::bad_request(format!(
-                "You can add up to {MAX_SERVERS} servers."
             )));
         }
 
@@ -461,7 +455,7 @@ impl User {
             .await
             .map_err(|error| ApiError::bad_request(error.to_string()))?;
         let host = host_of(&custom.url);
-        let permit = LIMITS.begin(&host, self.id()).map_err(|_| {
+        let permit = LIMITS.begin(&host).map_err(|_| {
             ApiError::bad_request(format!("{} is busy. Try again in a moment.", custom.label))
         })?;
         let registry = self.custom_registry().await;
@@ -582,7 +576,7 @@ impl User {
         let busy =
             || ApiError::bad_request(format!("{} is busy. Try again in a moment.", custom.label));
         let host = host_of(&custom.url);
-        let permit = LIMITS.begin(&host, self.id()).map_err(|_| busy())?;
+        let permit = LIMITS.begin(&host).map_err(|_| busy())?;
         let registry = self.custom_registry().await;
         let row = self.custom_row(name).await?;
         let config = config_of(&row, &custom);
@@ -680,7 +674,7 @@ impl User {
                 recheck(url)
                     .await
                     .map_err(|error| ApiError::bad_request(error.to_string()))?;
-                let permit = LIMITS.begin(&host_of(url), self.id()).map_err(|_| {
+                let permit = LIMITS.begin(&host_of(url)).map_err(|_| {
                     ApiError::bad_request(format!(
                         "{} is busy. Try again in a moment.",
                         custom.label

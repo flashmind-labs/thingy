@@ -1,4 +1,4 @@
-//! Per-user limits on events taken in, triage runs and agent wakes. Times are passed in for tests.
+//! Per-user limits on triage runs and agent wakes; past them events wait, and none is dropped. Times are passed in for tests.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -11,8 +11,6 @@ const SPAN: Duration = Duration::from_secs(60 * 60);
 /// How many of something fit in an hour.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
-    /// Events a user's accounts may store per hour; the rest are dropped.
-    pub events_per_hour: usize,
     /// Agent wakes per hour; past it events wait for the next wake.
     pub wakes_per_hour: usize,
     /// Triage runs per hour; past it events wait for the next run.
@@ -52,7 +50,6 @@ impl Window {
 #[derive(Debug)]
 pub struct RateLimiter {
     limits: Limits,
-    events: HashMap<String, Window>,
     wakes: HashMap<String, Window>,
     triages: HashMap<String, Window>,
 }
@@ -61,25 +58,8 @@ impl RateLimiter {
     pub fn new(limits: Limits) -> Self {
         Self {
             limits,
-            events: HashMap::new(),
             wakes: HashMap::new(),
             triages: HashMap::new(),
-        }
-    }
-
-    /// Whether `user` may store one more event at `now`, counting it if so.
-    pub fn take_event(&mut self, user: &str, now: Instant) -> bool {
-        let max = self.limits.events_per_hour;
-        self.events
-            .entry(user.to_owned())
-            .or_default()
-            .take(now, max)
-    }
-
-    /// Uncounts an event that was not stored, such as a duplicate.
-    pub fn give_back_event(&mut self, user: &str) {
-        if let Some(window) = self.events.get_mut(user) {
-            window.give_back();
         }
     }
 

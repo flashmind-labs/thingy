@@ -93,7 +93,7 @@ impl Store {
         let rows = sqlx::query(&format!(
             "SELECT {COLUMNS} FROM crons
              WHERE group_id IS NULL AND (($1::text IS NULL AND place_id IS NULL) OR user_id=$1)
-             ORDER BY created_at DESC LIMIT 500"
+             ORDER BY created_at DESC"
         ))
         .bind(user)
         .fetch_all(&self.pool)
@@ -106,7 +106,7 @@ impl Store {
         let rows = sqlx::query(&format!(
             "SELECT {COLUMNS}, armed_at FROM crons
              WHERE enabled AND NOT run_once AND group_id IS NULL AND place_id IS NULL
-             ORDER BY created_at DESC LIMIT 500"
+             ORDER BY created_at DESC"
         ))
         .fetch_all(&self.pool)
         .await?;

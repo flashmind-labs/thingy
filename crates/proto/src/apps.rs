@@ -49,8 +49,8 @@ ffi_structs! {
         pub description: String,
         /// Whether the agent gets it.
         pub enabled: bool,
-        /// False when Thingy cannot use it, such as a schema too large to send
-        /// the model. It stays off.
+        /// False when Thingy cannot use it: an earlier tool of the server has
+        /// the same name once written for the model. It stays off.
         pub usable: bool,
     }
 

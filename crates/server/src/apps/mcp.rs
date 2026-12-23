@@ -30,9 +30,6 @@ use tokio::time::timeout;
 
 pub const FASTMAIL: &str = "fastmail";
 
-/// Most Fastmail accounts one user may connect.
-pub(crate) const MAX_FASTMAIL_ACCOUNTS: usize = 5;
-
 /// The argument that picks the Fastmail account when there are several.
 const ACCOUNT: &str = "account";
 
@@ -42,7 +39,7 @@ pub(crate) fn is_fastmail(name: &str) -> bool {
         || name
             .strip_prefix("fastmail-")
             .and_then(|n| n.parse::<usize>().ok())
-            .is_some_and(|n| (2..=MAX_FASTMAIL_ACCOUNTS).contains(&n))
+            .is_some_and(|n| n >= 2)
 }
 
 /// The server name of the `n`th Fastmail account slot, counting from 1.

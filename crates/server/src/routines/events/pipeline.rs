@@ -74,7 +74,6 @@ impl Default for Settings {
             batch_window: Duration::from_secs(90),
             tick: Duration::from_secs(10),
             limits: Limits {
-                events_per_hour: 200,
                 wakes_per_hour: 6,
                 triages_per_hour: 30,
             },
@@ -212,8 +211,6 @@ pub enum Accepted {
     Unsubscribed,
     /// Too old to be news.
     Stale,
-    /// Past the user's hourly limit.
-    Limited,
 }
 
 /// Stores `event` for `user` unless dropped, and queues the user's next wake.
@@ -226,21 +223,7 @@ pub async fn accept(app: &App, user: &User, event: AppEvent) -> Result<Accepted>
         return Ok(Accepted::Stale);
     }
 
-    let now = Instant::now();
-
-    if !lock(&app.events.limiter).take_event(user.id(), now) {
-        log::warn!("events: hourly limit reached, event dropped; user={user}");
-        return Ok(Accepted::Limited);
-    }
-    // Only a stored event counts: a duplicate, or one the store failed on,
-    // gives its place back.
-    let stored = user.store_event(&event).await;
-
-    if !matches!(stored, Ok(Some(_))) {
-        lock(&app.events.limiter).give_back_event(user.id());
-    }
-
-    let Some(id) = stored? else {
+    let Some(id) = user.store_event(&event).await? else {
         return Ok(Accepted::Duplicate);
     };
     log::info!(
@@ -249,7 +232,7 @@ pub async fn accept(app: &App, user: &User, event: AppEvent) -> Result<Accepted>
         event.kind.as_ref(),
         event.source.as_ref()
     );
-    app.events.mark_pending(user.id(), now);
+    app.events.mark_pending_now(user.id());
     Ok(Accepted::Stored(id))
 }
 

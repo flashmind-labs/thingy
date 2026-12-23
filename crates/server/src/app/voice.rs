@@ -100,7 +100,7 @@ impl App {
             return Err(ApiError::bad_request("nothing to say"));
         }
 
-        let audio = self.voice.speak(user.id(), &text).await.map_err(refused)?;
+        let audio = self.voice.speak(&text).await.map_err(refused)?;
         Ok(VoiceNote {
             text,
             audio: Upload {
@@ -112,14 +112,14 @@ impl App {
     }
 
     /// A line of live mode spoken as it is.
-    pub async fn say(&self, user: &User, text: &str) -> Result<VoiceNote, ApiError> {
+    pub async fn say(&self, text: &str) -> Result<VoiceNote, ApiError> {
         let text = text.trim();
 
         if text.is_empty() {
             return Err(ApiError::bad_request("nothing to say"));
         }
 
-        let audio = self.voice.say(user.id(), text).await.map_err(refused)?;
+        let audio = self.voice.say(text).await.map_err(refused)?;
         Ok(VoiceNote {
             text: text.to_owned(),
             audio: Upload {
@@ -131,11 +131,8 @@ impl App {
     }
 
     /// What the user said in `audio`.
-    pub async fn transcribe(&self, user: &User, audio: &Upload) -> Result<String, ApiError> {
-        self.voice
-            .transcribe(user.id(), audio)
-            .await
-            .map_err(refused)
+    pub async fn transcribe(&self, audio: &Upload) -> Result<String, ApiError> {
+        self.voice.transcribe(audio).await.map_err(refused)
     }
 }
 
@@ -228,9 +225,7 @@ impl App {
 /// What the app is told about a failed voice call.
 fn refused(error: VoiceError) -> ApiError {
     match error {
-        VoiceError::RateLimited | VoiceError::BadAudio | VoiceError::Silent => {
-            ApiError::bad_request(error.to_string())
-        }
+        VoiceError::BadAudio | VoiceError::Silent => ApiError::bad_request(error.to_string()),
         VoiceError::Busy | VoiceError::Provider => ApiError::Internal {},
     }
 }

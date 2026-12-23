@@ -1,4 +1,4 @@
-use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
+use std::{collections::HashMap, path::Path, sync::Arc};
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -186,9 +186,6 @@ pub enum WhenBusy {
     GiveUp,
 }
 
-/// How long a routine waits for its chat: a run lasts 15 minutes at most.
-const BUSY_WAIT: Duration = Duration::from_secs(16 * 60);
-
 /// Starts a run for `job`, when due or run early by the user.
 pub async fn run_job(
     app: &Arc<App>,
@@ -201,6 +198,12 @@ pub async fn run_job(
     }
 
     submit(app, user, job, &job.task, busy).await
+}
+
+/// Whether `job` is still saved and turned on.
+async fn is_on(app: &App, job: &CronJob) -> Result<bool> {
+    let saved = app.store.cron_job(job.id, None).await?;
+    Ok(saved.is_some_and(|job| job.enabled))
 }
 
 /// Wakes the agent with `task` as `job`'s run.
@@ -271,14 +274,28 @@ pub(crate) async fn submit(
     };
 
     let mut result = app.submit(user, msg()).await;
+
     // The chat is busy with another run, maybe this routine's last one.
     // Waiting keeps the notice in its chat, where a run in a new chat would
     // leave it with nothing around it, and runs of one routine one at a time.
-    if busy == WhenBusy::Wait
-        && matches!(result, Ok(CreateRun::Conflict))
-        && app.run_ended(user, chat, BUSY_WAIT).await?
-    {
-        result = app.submit(user, msg()).await;
+    if busy == WhenBusy::Wait && matches!(result, Ok(CreateRun::Conflict)) {
+        log::info!("cron run waits for its chat; job_id={}", job.id);
+        // A reminder that runs once is deleted before it starts, so only a
+        // routine still there now can be ended or paused during the wait.
+        let listed = is_on(app, job).await?;
+
+        while matches!(result, Ok(CreateRun::Conflict))
+            && !app.store.is_anothers_chat(user.id(), chat).await?
+        {
+            app.wait_for_run(user, chat).await?;
+
+            if listed && !is_on(app, job).await? {
+                log::info!("cron run dropped, its routine is off; job_id={}", job.id);
+                return Ok(None);
+            }
+
+            result = app.submit(user, msg()).await;
+        }
     }
 
     match result {

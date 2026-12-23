@@ -22,8 +22,8 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
     };
     let untyped = req.message.trim().is_empty();
 
-    if (untyped && req.voice.is_none()) || req.message.len() > 32768 {
-        return Err(ApiError::bad_request("message must be 1-32768 bytes"));
+    if untyped && req.voice.is_none() {
+        return Err(ApiError::bad_request("the message is empty"));
     }
 
     check_images(&req.images)?;
@@ -68,7 +68,7 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
             None => {}
         }
 
-        let said = cx.app.transcribe(&cx.user, voice).await?;
+        let said = cx.app.transcribe(voice).await?;
         req.message = spoken_message(&req.message, &said);
     }
 
@@ -129,10 +129,6 @@ pub(super) async fn speak_notice(
     cx: Cx,
     SpeakNotice { title, body }: SpeakNotice,
 ) -> Reply<VoiceNote> {
-    if title.len() + body.len() > 32768 {
-        return Err(ApiError::bad_request("a notice is at most 32768 bytes"));
-    }
-
     if title.trim().is_empty() && body.trim().is_empty() {
         return Err(ApiError::bad_request("nothing to say"));
     }
@@ -233,8 +229,8 @@ pub(super) async fn steer_run_with(cx: Cx, req: SteerRunWith) -> Reply<Steered> 
 }
 
 async fn steer(cx: &Cx, run_id: &str, message: SteerMessage) -> Reply<Steered> {
-    if message.text.trim().is_empty() || message.text.len() > 32768 {
-        return Err(ApiError::bad_request("message must be 1-32768 bytes"));
+    if message.text.trim().is_empty() {
+        return Err(ApiError::bad_request("the message is empty"));
     }
 
     let Some(live) = owned_live(cx, run_id).await? else {

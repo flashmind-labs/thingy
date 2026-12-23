@@ -2,7 +2,6 @@ use super::*;
 
 fn limiter() -> RateLimiter {
     RateLimiter::new(Limits {
-        events_per_hour: 3,
         wakes_per_hour: 2,
         triages_per_hour: 1,
     })
@@ -26,12 +25,6 @@ fn what_did_not_happen_is_given_back() {
     let mut limiter = limiter();
     let now = Instant::now();
 
-    for _ in 0..3 {
-        assert!(limiter.take_event("alice", now));
-        limiter.give_back_event("alice");
-    }
-
-    assert!(limiter.take_event("alice", now), "duplicates do not count");
     assert!(limiter.take_wake("alice", now));
     assert!(limiter.take_wake("alice", now));
     limiter.give_back_wake("alice");
@@ -47,16 +40,7 @@ fn each_user_and_each_limit_counts_on_its_own() {
     let mut limiter = limiter();
     let now = Instant::now();
 
-    for _ in 0..3 {
-        assert!(limiter.take_event("alice", now));
-    }
-
-    assert!(!limiter.take_event("alice", now));
-    assert!(limiter.take_event("bob", now));
-    assert!(
-        limiter.take_wake("alice", now),
-        "events do not use up wakes"
-    );
+    assert!(limiter.take_wake("alice", now));
     assert!(limiter.take_triage("alice", now));
     assert!(!limiter.take_triage("alice", now));
     assert!(limiter.take_triage("bob", now));

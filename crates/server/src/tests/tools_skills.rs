@@ -118,3 +118,55 @@ fn teach_me_is_listed_off_the_desktop_and_can_be_viewed() {
     let viewed = handle_builtin(&view, Action::View, "teach-me").expect("handled");
     assert!(viewed.output().contains("one idea at a time"));
 }
+
+#[tokio::test]
+async fn skills_past_the_described_ones_are_named_and_listed_on_demand() {
+    let db = crate::store::TestDb::new().await.expect("test database");
+    let store = db.store().await.expect("store opens");
+    let owner = crate::account::user::User::for_test(store.clone(), "alice").skill_owner();
+
+    for at in 0..35 {
+        store
+            .create_skill(
+                &owner,
+                NewSkill {
+                    name: &format!("skill-{at}"),
+                    description: &format!("applies to case {at}."),
+                    body: "Do it.",
+                    by_user: true,
+                },
+            )
+            .await
+            .expect("saved")
+            .expect("room for it");
+    }
+
+    let owned = store.visible_skills(&owner).await.expect("skills");
+    let index = skills::index("Skills:", &owned, false).expect("an index");
+    assert_eq!(index.matches("applies to case").count(), 30);
+
+    for at in 0..35 {
+        assert!(
+            index.contains(&format!("skill-{at}")),
+            "skill-{at} is named"
+        );
+    }
+
+    let cancel = CancellationToken::new();
+    let root = tempfile::tempdir().expect("a folder");
+    let tool = SkillTool {
+        store,
+        owner,
+        folders: root.path().to_owned(),
+    };
+    let listed = tool
+        .execute(ToolContext::new(
+            "c1",
+            json!({"action": "list"}),
+            None,
+            &cancel,
+        ))
+        .await
+        .expect("listed");
+    assert_eq!(listed.output().matches("applies to case").count(), 35);
+}

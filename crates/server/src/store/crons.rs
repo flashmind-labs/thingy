@@ -106,7 +106,7 @@ impl Store {
     pub(crate) async fn list_crons(&self, user: &UserKey) -> Result<Vec<Cron>> {
         let rows = sqlx::query(
             "SELECT id, label, prompt, schedule, enabled, created_at, run_once, last_run_at, chat_id, bot_id
-             FROM crons WHERE user_id=$1 AND group_id IS NULL ORDER BY created_at DESC LIMIT 100",
+             FROM crons WHERE user_id=$1 AND group_id IS NULL ORDER BY created_at DESC",
         )
         .bind(user.as_ref())
         .fetch_all(&self.pool)

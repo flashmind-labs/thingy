@@ -22,6 +22,9 @@ use std::{
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
+/// How long a prompt that waits for its chat pauses while the last run there is being saved.
+const BUSY_RETRY: Duration = Duration::from_secs(1);
+
 impl App {
     pub async fn submit(self: &Arc<Self>, user: &Arc<User>, message: Message) -> Result<CreateRun> {
         // Serialize registration with cancellation so a newly created run can always be stopped.
@@ -275,19 +278,20 @@ impl App {
         self.runs.lock().await.get(id).cloned()
     }
 
-    /// Waits up to `limit` for `chat`'s run to be saved; `false` when one is still going.
-    pub(crate) async fn run_ended(&self, user: &User, chat: Uuid, limit: Duration) -> Result<bool> {
-        let Some(run) = user.active_run(chat).await? else {
-            return Ok(true);
+    /// Waits for the run going on in `chat` to be saved, however long it takes. A run no
+    /// longer live is being saved now, so it waits only [`BUSY_RETRY`].
+    pub(crate) async fn wait_for_run(&self, user: &User, chat: Uuid) -> Result<()> {
+        let live = match user.active_run(chat).await? {
+            Some(run) => self.live(&run.id).await,
+            None => None,
         };
-        // Gone from the live runs means it is saved or being saved now.
-        if let Some(live) = self.live(&run.id).await
-            && timeout(limit, live.done.cancelled()).await.is_err()
-        {
-            return Ok(false);
+
+        match live {
+            Some(live) => live.done.cancelled().await,
+            None => sleep(BUSY_RETRY).await,
         }
 
-        Ok(true)
+        Ok(())
     }
 
     /// Stops the run and returns once it is saved, so the next message can follow at once.

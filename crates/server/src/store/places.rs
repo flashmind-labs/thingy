@@ -112,7 +112,7 @@ impl Store {
     /// The user's places, by name.
     pub(crate) async fn list_places(&self, user: &UserKey) -> Result<Vec<SavedPlace>> {
         let rows = sqlx::query(&format!(
-            "SELECT {PLACE_COLUMNS} FROM places WHERE user_id=$1 ORDER BY lower(name) LIMIT 200"
+            "SELECT {PLACE_COLUMNS} FROM places WHERE user_id=$1 ORDER BY lower(name)"
         ))
         .bind(user.as_ref())
         .fetch_all(&self.pool)

@@ -93,22 +93,18 @@ pub(crate) const PREFIX: &str = "mcp_";
 const MAX_SLUG: usize = 16;
 /// Longest name a model provider takes for a tool.
 const MAX_TOOL_NAME: usize = 64;
-/// Longest tool description and schema kept.
+/// Longest tool description and schema the model gets; longer ones are shortened.
 const MAX_DESCRIPTION: usize = 1000;
 const MAX_SCHEMA_BYTES: usize = 8 * 1024;
+/// Longest description of one field in a schema being shortened, in characters.
+const SHORT_PROSE: usize = 120;
+/// Levels of fields a schema keeps once cutting its prose is not enough.
+const SHALLOW_DEPTH: usize = 4;
 /// Longest result a custom tool hands the model.
 const MAX_OUTPUT_BYTES: usize = 32 * 1024;
 /// Longest name and URL a user may give.
 pub(crate) const MAX_LABEL: usize = 60;
 pub(crate) const MAX_URL: usize = 2000;
-/// Most servers one user may add.
-pub(crate) const MAX_SERVERS: usize = 10;
-
-/// Calls one host takes per second from all users together, and at once.
-const HOST_CALLS_PER_SECOND: u32 = 5;
-const HOST_IN_FLIGHT: u32 = 8;
-/// Calls one user makes to one host per minute.
-const USER_CALLS_PER_MINUTE: u32 = 20;
 /// How long a host that said it is overloaded is left alone.
 const PAUSE_ON_LIMIT: Duration = Duration::from_secs(60);
 /// Failures in a row that make a host rest, and for how long.
@@ -121,7 +117,7 @@ const IDLE: Duration = Duration::from_secs(5 * 60);
 /// How long the check of a token a server may have refused waits.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Limits shared by every user, since the limit is the host's.
+/// Shared by every user, since the limit is the host's.
 pub(crate) static LIMITS: LazyLock<Limits> = LazyLock::new(Limits::default);
 
 /// `mcp_` plus the lowercased label with non-alphanumerics as `-` (no `_`, so tool names split back).
@@ -148,29 +144,15 @@ pub(crate) fn is_custom(name: &str) -> bool {
     name.starts_with(PREFIX)
 }
 
-/// Why a call was not made.
+/// A call that was not made: the host is resting after saying it was overloaded or failing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Refused {
-    /// The host is resting after saying it was overloaded or failing.
-    Paused,
-    /// All users together reached the host's limit.
-    HostBusy,
-    /// This user reached their own limit on the host.
-    UserLimit,
-}
+pub(crate) struct Paused;
 
-impl Refused {
+impl Paused {
     fn message(self, server: &str) -> String {
-        match self {
-            Refused::Paused => format!(
-                "{server} is limiting requests right now. Tell the user to try again in a few minutes."
-            ),
-            Refused::HostBusy => format!("{server} is busy. Try again in a moment."),
-            Refused::UserLimit => format!(
-                "Too many calls to {server} in the last minute. Wait before calling it again, \
-                 and use the results already in the chat."
-            ),
-        }
+        format!(
+            "{server} is limiting requests right now. Tell the user to try again in a few minutes."
+        )
     }
 }
 
@@ -185,41 +167,21 @@ pub(crate) enum Outcome {
 
 #[derive(Default)]
 struct HostState {
-    second: Option<Instant>,
-    calls_this_second: u32,
-    in_flight: u32,
     paused_until: Option<Instant>,
     failures: u32,
     checked_at: Option<Instant>,
 }
 
-#[derive(Default)]
-struct UserWindow {
-    minute: Option<Instant>,
-    calls: u32,
-}
-
-/// Call limits per host and per user on a host.
+/// Which hosts are resting. Thingy sets no limit of its own on calls.
 #[derive(Default)]
 pub(crate) struct Limits {
     hosts: Mutex<HashMap<String, HostState>>,
-    users: Mutex<HashMap<(String, String), UserWindow>>,
 }
 
-/// A call under way; the host's in-flight count drops when it goes.
+/// A call under way.
 pub(crate) struct Permit<'a> {
     limits: &'a Limits,
     host: String,
-}
-
-impl Drop for Permit<'_> {
-    fn drop(&mut self) {
-        if let Ok(mut hosts) = self.limits.hosts.lock()
-            && let Some(state) = hosts.get_mut(&self.host)
-        {
-            state.in_flight = state.in_flight.saturating_sub(1);
-        }
-    }
 }
 
 impl Permit<'_> {
@@ -230,49 +192,23 @@ impl Permit<'_> {
 }
 
 impl Limits {
-    /// Takes a call slot for `user` on `host`, or says why not.
-    pub(crate) fn begin(&self, host: &str, user: &str) -> Result<Permit<'_>, Refused> {
-        self.begin_at(host, user, Instant::now())
+    /// Lets a call to `host` go unless the host is resting.
+    pub(crate) fn begin(&self, host: &str) -> Result<Permit<'_>, Paused> {
+        self.begin_at(host, Instant::now())
     }
 
-    fn begin_at(&self, host: &str, user: &str, now: Instant) -> Result<Permit<'_>, Refused> {
-        let mut hosts = self.hosts.lock().map_err(|_| Refused::HostBusy)?;
-        let state = hosts.entry(host.to_owned()).or_default();
+    fn begin_at(&self, host: &str, now: Instant) -> Result<Permit<'_>, Paused> {
+        let resting = self.hosts.lock().is_ok_and(|hosts| {
+            hosts
+                .get(host)
+                .and_then(|state| state.paused_until)
+                .is_some_and(|until| now < until)
+        });
 
-        if state.paused_until.is_some_and(|until| now < until) {
-            return Err(Refused::Paused);
+        if resting {
+            return Err(Paused);
         }
 
-        if state
-            .second
-            .is_none_or(|start| now.duration_since(start) >= Duration::from_secs(1))
-        {
-            state.second = Some(now);
-            state.calls_this_second = 0;
-        }
-
-        if state.calls_this_second >= HOST_CALLS_PER_SECOND || state.in_flight >= HOST_IN_FLIGHT {
-            return Err(Refused::HostBusy);
-        }
-
-        let mut users = self.users.lock().map_err(|_| Refused::HostBusy)?;
-        let window = users.entry((host.to_owned(), user.to_owned())).or_default();
-
-        if window
-            .minute
-            .is_none_or(|start| now.duration_since(start) >= Duration::from_secs(60))
-        {
-            window.minute = Some(now);
-            window.calls = 0;
-        }
-
-        if window.calls >= USER_CALLS_PER_MINUTE {
-            return Err(Refused::UserLimit);
-        }
-
-        window.calls += 1;
-        state.calls_this_second += 1;
-        state.in_flight += 1;
         Ok(Permit {
             limits: self,
             host: host.to_owned(),
@@ -656,15 +592,161 @@ pub(crate) fn tool_name(name: &str, tool: &str) -> String {
     out
 }
 
-/// Whether each tool's schema fits and its agent name is not taken by an earlier one.
+/// `schema` in at most `MAX_SCHEMA_BYTES`, so a tool with a large one is kept. It loses the
+/// least it can: long prose first, then all prose, then nested fields, then optional ones.
+fn fitted(schema: &Value) -> Value {
+    if fits(schema) {
+        return schema.clone();
+    }
+
+    let mut short = schema.clone();
+
+    for prose in [SHORT_PROSE, 0] {
+        cut_prose(&mut short, prose);
+
+        if fits(&short) {
+            return short;
+        }
+    }
+
+    for depth in (1..=SHALLOW_DEPTH).rev() {
+        let mut shallow = outline(schema, depth);
+        note_shortened(&mut shallow);
+
+        if fits(&shallow) {
+            return shallow;
+        }
+    }
+
+    let mut required = outline(schema, 1);
+    keep_required(&mut required);
+    note_shortened(&mut required);
+
+    if fits(&required) {
+        return required;
+    }
+
+    let mut open = json!({"type": "object"});
+    note_shortened(&mut open);
+    open
+}
+
+fn fits(schema: &Value) -> bool {
+    serde_json::to_vec(schema).is_ok_and(|bytes| bytes.len() <= MAX_SCHEMA_BYTES)
+}
+
+/// Tells the model that fields are missing from `schema`.
+fn note_shortened(schema: &mut Value) {
+    schema["description"] = json!(
+        "Shortened: some fields are not described here. The server checks the arguments and \
+         says what is wrong."
+    );
+}
+
+/// Drops the parts of `schema` that only explain it, and cuts descriptions to `most` characters.
+fn cut_prose(schema: &mut Value, most: usize) {
+    let Value::Object(fields) = schema else {
+        return;
+    };
+
+    for key in [
+        "title",
+        "examples",
+        "example",
+        "$comment",
+        "markdownDescription",
+    ] {
+        fields.remove(key);
+    }
+
+    if let Some(Value::String(text)) = fields.get_mut("description") {
+        *text = text.chars().take(most).collect();
+
+        if text.is_empty() {
+            fields.remove("description");
+        }
+    }
+
+    for (key, value) in fields.iter_mut() {
+        match (key.as_str(), value) {
+            // The keys of these are names the server chose, not schema words.
+            (
+                "properties" | "patternProperties" | "$defs" | "definitions" | "dependentSchemas",
+                Value::Object(named),
+            ) => named.values_mut().for_each(|value| cut_prose(value, most)),
+            ("anyOf" | "oneOf" | "allOf" | "prefixItems" | "items", Value::Array(all)) => {
+                all.iter_mut().for_each(|value| cut_prose(value, most));
+            }
+            (
+                "items"
+                | "additionalProperties"
+                | "not"
+                | "if"
+                | "then"
+                | "else"
+                | "contains"
+                | "propertyNames",
+                value,
+            ) => cut_prose(value, most),
+            _ => {}
+        }
+    }
+}
+
+/// The names, types and choices in `schema`, `depth` levels of fields down. What it leaves out
+/// is left open, never refused, so no call the server takes is ruled out.
+fn outline(schema: &Value, depth: usize) -> Value {
+    let mut out = serde_json::Map::new();
+
+    for key in ["type", "enum", "const"] {
+        if let Some(value) = schema.get(key) {
+            out.insert(key.to_owned(), value.clone());
+        }
+    }
+
+    if depth == 0 {
+        out.remove("enum");
+        return Value::Object(out);
+    }
+
+    if let Some(Value::Object(fields)) = schema.get("properties") {
+        let fields: serde_json::Map<String, Value> = fields
+            .iter()
+            .map(|(name, field)| (name.clone(), outline(field, depth - 1)))
+            .collect();
+        out.insert("properties".to_owned(), Value::Object(fields));
+    }
+
+    if let Some(required) = schema.get("required") {
+        out.insert("required".to_owned(), required.clone());
+    }
+
+    if let Some(items @ Value::Object(_)) = schema.get("items") {
+        out.insert("items".to_owned(), outline(items, depth - 1));
+    }
+
+    Value::Object(out)
+}
+
+/// Leaves only the required fields in `schema`.
+fn keep_required(schema: &mut Value) {
+    let required: HashSet<String> = schema["required"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|name| name.as_str().map(str::to_owned))
+        .collect();
+
+    if let Some(Value::Object(fields)) = schema.get_mut("properties") {
+        fields.retain(|name, _| required.contains(name));
+    }
+}
+
+/// Whether each tool's agent name is not taken by an earlier one.
 fn usable(server: &str, defs: &[McpToolDef]) -> Vec<bool> {
     let mut seen = HashSet::new();
     defs.iter()
-        .map(|def| {
-            let fits = serde_json::to_vec(&def.input_schema)
-                .is_ok_and(|schema| schema.len() <= MAX_SCHEMA_BYTES);
-            fits && seen.insert(tool_name(server, &def.name))
-        })
+        .map(|def| seen.insert(tool_name(server, &def.name)))
         .collect()
 }
 
@@ -798,7 +880,7 @@ pub(crate) fn custom_tools(
                     description_of(def),
                     custom.label
                 ),
-                schema: def.input_schema.clone(),
+                schema: fitted(&def.input_schema),
                 off: custom.tools_off.clone(),
             }));
         }
@@ -993,16 +1075,16 @@ impl Tool for CustomTool {
             return Ok(ToolResult::failure(ctx.tool_call_id, error.to_string()));
         }
 
-        let permit = match LIMITS.begin(&self.host, &self.user) {
+        let permit = match LIMITS.begin(&self.host) {
             Ok(permit) => permit,
-            Err(refused) => {
+            Err(paused) => {
                 log::info!(
-                    "mcp: call refused; server={server} host={} reason={refused:?}",
+                    "mcp: call not made, the host is resting; server={server} host={}",
                     self.host
                 );
                 return Ok(ToolResult::failure(
                     ctx.tool_call_id,
-                    refused.message(&self.label),
+                    paused.message(&self.label),
                 ));
             }
         };
