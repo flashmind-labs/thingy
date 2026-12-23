@@ -46,11 +46,28 @@ test("the archive icon beside New chat lists archived chats", async ({ page }) =
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [{ id: "chat-one", title: "Example chat", pinned: false, updated_at: 2 }, { id: "chat-old", title: "Old chat", pinned: true, updated_at: 1, archived: true }] });
   const group = page.locator("#side .cc-grp.chats");
   await expect(group.locator(".cc-chat")).toHaveText([/Example chat/]);
-  await page.screenshot({ path: "../../../../docs/mocks/sidebar-chats.png", clip: { x: 0, y: 0, width: 280, height: 420 } });
   await group.getByRole("button", { name: "Archived chats" }).click();
   await expect(group.locator(".cc-chat")).toHaveText([/Old chat/]);
   await expect(group.getByRole("button", { name: "Restore" })).toHaveCount(1);
-  await page.screenshot({ path: "../../../../docs/mocks/sidebar-archived.png", clip: { x: 0, y: 0, width: 280, height: 420 } });
   await group.getByRole("button", { name: "‹ Archived" }).click();
   await expect(group.locator(".cc-chat")).toHaveText([/Example chat/]);
+
+  // Restoring the last archived chat returns to the open list.
+  await page.evaluate(() => {
+    const invoke = window.__TAURI__.core.invoke;
+    let restored = false;
+    window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
+      if (command === "archive_session" && args?.archived === false) {
+        restored = true;
+        window.__navigation.emit("sessions-changed", null);
+      }
+      if (command === "list_sessions" && restored) return [{ id: "chat-old", title: "Old chat", pinned: false, updated_at: 1 }] as T;
+      return invoke<T>(command, args);
+    };
+  });
+  await group.getByRole("button", { name: "Archived chats" }).click();
+  await group.locator(".cc-chat").hover();
+  await group.getByRole("button", { name: "Restore" }).click();
+  await expect(group.getByRole("button", { name: "Chats", exact: true })).toBeVisible();
+  await expect(group.locator(".cc-chat")).toHaveText([/Old chat/]);
 });

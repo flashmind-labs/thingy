@@ -183,7 +183,7 @@ export async function setArchived(c: ChatItem, archived: boolean) {
   if (leave && open()) go({ chat: next ? { session: next } : { session: null, botId: null } });
   await reloadChats();
 
-  const view = archived ? chatListView : leftArchived(chatList, chatListView);
+  const view = archived ? chatListView : leftArchived(await fetchChats(), chatListView);
   if (view !== chatListView) showChats(view);
 }
 
