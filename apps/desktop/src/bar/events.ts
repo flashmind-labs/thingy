@@ -1,4 +1,5 @@
 import { turnState } from "../chat/turn-state.ts";
+import { loadRunning } from "../lists/routines.ts";
 import "./keys.ts";
 
 import { approvalNotice, answeredTurns } from "../chat/approval-cards.ts";
@@ -59,6 +60,8 @@ window.addEventListener("focus", () => { markSeen(S.cache); reloadChats(); });
 listen<string | null>("sessions-changed", e => {
   refreshShown(e.payload);
   reloadChats();
+  // A run started or ended: Routines offers Run now accordingly.
+  if (S.view === "routines") void loadRunning();
 });
 // Tool labels and arguments that arrived after the chat was drawn.
 listen<string>("chat-details", e => refreshShown(e.payload));

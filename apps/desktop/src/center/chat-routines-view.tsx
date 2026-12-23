@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Icon } from "../ui/icons.tsx";
-import { routineWhen, type Cron } from "../lists/routines.ts";
+import { isRunning, routineWhen, type Cron } from "../lists/routines.ts";
 import { nextRunText, type ChatRoutinesPill } from "./chat-routines-state.ts";
 
 type Shown = Extract<ChatRoutinesPill, { kind: "shown" }>;
@@ -12,6 +12,7 @@ interface Props {
   routines: readonly Cron[];
   open: boolean;
   busyId: string | null;
+  running: readonly string[];
   confirmId: string | null;
   error: string;
   toggle(): void;
@@ -20,7 +21,7 @@ interface Props {
 
 /// The chat header's routine pill and, open, its popover showing each routine
 /// attached to the open chat with quick actions.
-export function ChatRoutinesView({ pill, routines, open, busyId, confirmId, error, toggle, act }: Props) {
+export function ChatRoutinesView({ pill, routines, open, busyId, running, confirmId, error, toggle, act }: Props) {
   const firstButton = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (open) firstButton.current?.focus(); }, [open]);
 
@@ -44,6 +45,7 @@ export function ChatRoutinesView({ pill, routines, open, busyId, confirmId, erro
       <div className="rt-list">
         {routines.map((routine, index) => {
           const busy = busyId === routine.id;
+          const active = isRunning(routine, running);
           const confirming = confirmId === routine.id;
           const next = nextRunText(routine);
           const when = routineWhen(routine.schedule);
@@ -62,7 +64,7 @@ export function ChatRoutinesView({ pill, routines, open, busyId, confirmId, erro
                 <button type="button" className="dbtn warn" disabled={busy} onClick={() => act("confirm-delete", routine)}>Delete routine</button>
                 <button type="button" className="dbtn quiet" disabled={busy} onClick={() => act("cancel-delete", routine)}>Cancel</button>
               </> : <>
-                <button ref={index === 0 ? firstButton : undefined} type="button" className="dbtn" disabled={busy} onClick={() => act("run", routine)}>Run now</button>
+                <button ref={index === 0 ? firstButton : undefined} type="button" className="dbtn" disabled={busy || active} onClick={() => act("run", routine)}>{active ? "Running…" : "Run now"}</button>
                 <button type="button" className="dbtn quiet" disabled={busy} onClick={() => act("toggle", routine)}>{routine.enabled ? "Pause" : "Resume"}</button>
                 <button type="button" className="dbtn quiet" disabled={busy} onClick={() => act("edit", routine)}>Edit</button>
                 <button type="button" className="dbtn quiet warn" disabled={busy} onClick={() => act("delete", routine)}>Delete</button>

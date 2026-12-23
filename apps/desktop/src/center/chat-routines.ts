@@ -16,6 +16,7 @@ import { ChatRoutinesView, type ChatRoutineAction } from "./chat-routines-view.t
 export function mountChatRoutines() {
   let session: string | null = null;
   let routines: Cron[] = [];
+  let running: string[] = [];
   let open = false;
   let busyId: string | null = null;
   let confirmId: string | null = null;
@@ -36,7 +37,7 @@ export function mountChatRoutines() {
 
     placeWindowParts({
       routines: pill.kind === "shown"
-        ? createElement(ChatRoutinesView, { pill, routines, open, busyId, confirmId, error, toggle: () => toggle(!open), act })
+        ? createElement(ChatRoutinesView, { pill, routines, open, busyId, running, confirmId, error, toggle: () => toggle(!open), act })
         : null,
     });
   };
@@ -47,7 +48,9 @@ export function mountChatRoutines() {
 
     if (id !== null) {
       try {
-        const list = await invoke<Cron[]>("list_crons");
+        const [list, runs] = await Promise.all([invoke<Cron[]>("list_crons"), pane.activeRuns()]);
+        if (read !== reads) return;
+        running = runs;
         const normalized = list.map(c => ({ ...c, chat_id: c.chat_id ?? null }));
         next = routinesForChat(normalized, id);
       } catch (e) {
@@ -112,8 +115,8 @@ export function mountChatRoutines() {
         routines = routines.filter(r => r.id !== routine.id);
         confirmId = null;
       } else {
-        toggle(false);
         const target = await invoke<string>("run_cron", { id: routine.id });
+        toggle(false);
         if (target === session) void pane.watchRun(target, routine.label);
         void load();
       }
@@ -130,6 +133,7 @@ export function mountChatRoutines() {
     if (next === session) return;
     session = next;
     routines = [];
+    running = [];
     open = false;
     confirmId = null;
     error = "";

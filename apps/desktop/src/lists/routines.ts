@@ -31,7 +31,19 @@ export interface Cron {
 type RoutineMode = "list" | "actions" | "delete";
 export type RoutineAction = RoutineMode | "new" | "grants" | "open" | "edit" | "toggle" | "delete-yes" | "run";
 
-export const R: ListState<Cron> & { mode: RoutineMode } = { list: [], sel: 0, mode: "list", error: "", loaded: false };
+export const R: ListState<Cron> & { mode: RoutineMode; running: readonly string[] } = { list: [], sel: 0, mode: "list", error: "", loaded: false, running: [] };
+
+/// Whether `routine` cannot run now: its chat has a run going on, and a chat takes one at a time.
+export const isRunning = (routine: Pick<Cron, "chat_id">, running: readonly string[]) =>
+  routine.chat_id !== null && running.includes(routine.chat_id);
+
+/// The chats with a run going on, from any device; empty from a server too old to say.
+const activeRuns = () => invoke<string[] | null>("active_runs").then(runs => runs ?? [], (): string[] => []);
+
+export async function loadRunning() {
+  R.running = await activeRuns();
+  if (S.view === "routines") drawRoutines();
+}
 
 /// How the form repeats a routine; place is a routine a place starts, which
 /// the form leaves as it is.
@@ -125,6 +137,7 @@ export async function loadRoutines() {
   // The header's Grants count; a failure leaves it out.
   invoke<Grant[]>("list_grants").then(list => { GR.list = list; GR.loaded = true; if (S.view === "routines") drawRoutines(); }).catch(() => {});
   void loadBotsCache().then(() => { if (S.view === "routines") drawRoutines(); });
+  void loadRunning();
   await loadList(R, "list_crons");
   R.list = R.list.map(c => ({ ...c, chat_id: c.chat_id ?? null, bot_id: c.bot_id ?? null }));
   if (S.view === "routines") drawRoutines();
@@ -140,7 +153,7 @@ export function drawRoutines() {
   const keys = R.loaded && !R.list.length ? [["⌘N", "new routine"], ["esc", "back"]] : R.mode === "actions"
     ? [["⌘E", "edit"], ["tab", "hide actions"], ["esc", "back"]] : [["↑↓", "move"], [ICON.ret, "open chat"], ["space", "on or off"], ["tab", "actions"], ["⌘N", "new routine"], ["⌘G", "grants"], ["esc", "back"]];
   const root = routinePage();
-  flushSync(() => root.show({ view: "routines", props: { list: R.list, bots: cachedBots(), selected: R.sel, mode: R.mode, loaded: R.loaded, error: R.error, summary: sum, grants: GR.list.length, hints: hintModel(keys),
+  flushSync(() => root.show({ view: "routines", props: { list: R.list, running: R.running, bots: cachedBots(), selected: R.sel, mode: R.mode, loaded: R.loaded, error: R.error, summary: sum, grants: GR.list.length, hints: hintModel(keys),
     act: routineAct, pick: pickRoutine, menu: routineMenu } }));
 }
 
@@ -151,7 +164,9 @@ function routineMenu(e: MouseEvent, index: number) {
   if (!c) return;
   openMenu(e, c.label, [
     { label: "Open chat", on: () => void routineAction("open") },
-    { label: "Run now", on: () => void routineAction("run") },
+    isRunning(c, R.running)
+      ? { label: "Running…", disabled: true, on: () => {} }
+      : { label: "Run now", on: () => void routineAction("run") },
     { label: "Edit", on: () => void routineAction("edit") },
     { label: c.enabled ? "Pause" : "Resume", on: () => void routineAction("toggle") },
     {
@@ -205,6 +220,8 @@ export async function routineAction(a: RoutineAction) {
       c.chat_id = session;
       return openRecent(session);
     } else if (a === "run") {
+      if (isRunning(c, R.running)) return;
+
       const session = await invoke<string>("run_cron", { id: c.id });
       c.chat_id = session;
       return openRecent(session);

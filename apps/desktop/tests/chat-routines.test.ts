@@ -2,7 +2,7 @@ import "./bar-env.ts";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { routinesForChat } from "../src/center/chat-routines-state.ts";
-import type { Cron } from "../src/lists/routines.ts";
+import { isRunning, type Cron } from "../src/lists/routines.ts";
 
 const cron = (over: Partial<Cron> = {}): Cron => ({
   id: "r1",
@@ -32,5 +32,13 @@ describe("chat routines header state", () => {
       routinesForChat(list, "chat-1").map(c => c.id),
       ["active-new", "active-old", "paused"],
     );
+  });
+});
+
+describe("a routine's run", () => {
+  it("is running while its chat has a run", () => {
+    assert.equal(isRunning(cron(), ["chat-1"]), true);
+    assert.equal(isRunning(cron(), ["chat-2"]), false);
+    assert.equal(isRunning(cron({ chat_id: null }), ["chat-1"]), false);
   });
 });
