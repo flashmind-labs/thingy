@@ -73,6 +73,9 @@ fn usage(tokens: u32) -> StreamEvent {
 fn call(name: &str, arguments: Value, tokens: u32) -> CompletionStream {
     let name = name.to_owned();
     Box::pin(async_stream::stream! {
+        // A real model waits on the network. Without a pause, this one never
+        // lets the run that watches it cancel the agent.
+        tokio::task::yield_now().await;
         yield Ok(StreamEvent::ToolCallStart { index: 0, id: Uuid::new_v4().to_string(), name });
         yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments: arguments.to_string() });
         yield Ok(usage(tokens));
