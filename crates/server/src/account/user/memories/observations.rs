@@ -56,6 +56,7 @@ impl User {
         if saved.is_empty() {
             return Err(conflict());
         }
+        self.store.stale_profile_curation(&self.key).await?;
 
         Ok(observation.map(|o| o.link(request.id.clone(), scope)))
     }
@@ -66,9 +67,16 @@ impl User {
         previous: &str,
         predicate: &str,
     ) -> Result<bool> {
-        self.store
+        let relabeled = self
+            .store
             .relabel_memory(&self.key, id, previous, predicate)
-            .await
+            .await?;
+
+        if relabeled {
+            self.store.stale_profile_curation(&self.key).await?;
+        }
+
+        Ok(relabeled)
     }
 
     pub(crate) async fn merge_entities(&self, source: Uuid, target: Uuid) -> Result<bool> {
@@ -76,6 +84,7 @@ impl User {
 
         if merged {
             self.remap_person_entity(source, target).await?;
+            self.store.stale_profile_curation(&self.key).await?;
         }
 
         Ok(merged)
@@ -179,6 +188,7 @@ impl User {
             saved.len() == 1,
             "memory changed or disappeared, inspect it again"
         );
+        self.store.stale_profile_curation(&self.key).await?;
         Ok(entities)
     }
 }

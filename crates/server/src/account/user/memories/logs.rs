@@ -10,7 +10,7 @@ use crate::{
     store::{Fact, MemoryKind, MemoryRow, Origin, Scope, merge_refs},
 };
 use anyhow::{Result, bail};
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{NaiveDate, Utc};
 use std::{collections::BTreeMap, time::Duration};
 use uuid::Uuid;
 
@@ -73,7 +73,8 @@ impl User {
         let mut merged = Merged::default();
 
         for ((chat, day), mut logs) in clusters {
-            let newest = logs.iter().filter_map(changed_at).max();
+            // For a log, when the keeper stored it.
+            let newest = logs.iter().filter_map(MemoryRow::changed_at).max();
 
             let Some(newest) = newest else {
                 continue;
@@ -164,11 +165,4 @@ impl User {
 
         Ok(())
     }
-}
-
-/// When `row` was last changed, which for a log is when the keeper stored it.
-fn changed_at(row: &MemoryRow) -> Option<DateTime<Utc>> {
-    chrono::NaiveDateTime::parse_from_str(&row.updated_at, "%Y-%m-%d %H:%M:%S")
-        .ok()
-        .map(|time| time.and_utc())
 }

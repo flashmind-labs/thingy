@@ -26,7 +26,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use async_trait::async_trait;
-use chrono::{Duration as ChronoDuration, Utc};
+use chrono::Utc;
 use flashmind::{
     core::CancellationToken,
     types::tool::{Tool, ToolContext, ToolResult},
@@ -55,9 +55,7 @@ const MAX_MEMORIES_IN_PROMPT: usize = 160;
 const MAX_MEMORY_CHARS_IN_PROMPT: usize = 220;
 const MAX_LINKS_IN_PROMPT: usize = 120;
 const MAX_MANUAL_INDEX_BATCHES: usize = 8;
-const MAX_SWEEP_INDEX_BATCHES: usize = 2;
 const MAX_ACTIVITY_EVENTS: usize = 80;
-const REFRESH_AFTER: ChronoDuration = ChronoDuration::hours(24);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CurateMode {
@@ -191,11 +189,14 @@ async fn needs_curation(user: &User) -> Result<bool> {
         return Ok(true);
     };
 
-    if mem_count != state.memory_count || obs_count != state.observation_count {
-        return Ok(true);
-    }
+    // An edit keeps the counts, as does one memory added for one removed.
+    let edited = rows.iter().any(|row| {
+        row.scope == Scope::User
+            && !row.kind.is_log()
+            && row.changed_at().is_some_and(|at| at > curated_at)
+    });
 
-    Ok(Utc::now() - curated_at >= REFRESH_AFTER)
+    Ok(edited || mem_count != state.memory_count || obs_count != state.observation_count)
 }
 
 async fn index_pending_relations(app: &Arc<App>, user: &Arc<User>, max_batches: usize) -> usize {
@@ -232,8 +233,9 @@ async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Resu
         },
     );
 
-    // Stage 1: tidy overlapping user memories (on manual trigger) and index pending relations
-    // so the profile curator sees an up-to-date memory graph.
+    // Stage 1, on manual trigger: tidy overlapping user memories and index pending relations
+    // so the profile curator sees an up-to-date memory graph. A sweep leaves indexing to
+    // the pass that follows each write.
     if mode == CurateMode::Manual {
         record_event(user.id(), "index", "Checking user memories for duplicates");
         match user
@@ -254,16 +256,6 @@ async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Resu
         let indexed = index_pending_relations(app, user, MAX_MANUAL_INDEX_BATCHES).await;
         if indexed > 0 {
             log::info!("profile pre-curation indexed {indexed} memory relations; user={user}");
-            record_event(
-                user.id(),
-                "index",
-                format!("Indexed {indexed} new memory relations"),
-            );
-        }
-    } else if !background_paused() {
-        let indexed = index_pending_relations(app, user, MAX_SWEEP_INDEX_BATCHES).await;
-        if indexed > 0 {
-            log::info!("profile sweep indexed {indexed} memory relations; user={user}");
             record_event(
                 user.id(),
                 "index",
@@ -1469,3 +1461,7 @@ impl RelabelMemoryRelationTool {
         ))
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/memory_profile_curator.rs"]
+mod tests;

@@ -619,6 +619,15 @@ impl Store {
         })
     }
 
+    /// Makes the next sweep curate again, for a change to relations that keeps their count.
+    pub(crate) async fn stale_profile_curation(&self, user: &UserKey) -> Result<()> {
+        sqlx::query("UPDATE profile_curation SET observation_count = -1 WHERE user_id = $1")
+            .bind(user.as_ref())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     pub(crate) async fn mark_profile_curated(
         &self,
         user: &UserKey,
