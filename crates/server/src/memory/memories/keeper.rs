@@ -780,12 +780,10 @@ impl RememberTool {
         }
 
         let remembered = ledger.user.remember(fact).await?;
-        let action = if remembered.replaced {
-            AgentAction::MemoryUpdated
-        } else {
-            AgentAction::MemoryAdded
-        };
-        ledger.note(action, &text).await;
+        // `replaced` here is the same text stored again, so nothing to note.
+        if !remembered.replaced {
+            ledger.note(AgentAction::MemoryAdded, &text).await;
+        }
 
         if remembered.replaced {
             return Ok(format!("Already known: {}.", remembered.id));
@@ -874,7 +872,12 @@ impl Tool for ForgetTool {
             ));
         };
 
-        let known = ledger.user.memories_by_ids(&[id.to_owned()]).await?;
+        // Read for the log only, so a failure here does not stop the forget.
+        let known = ledger
+            .user
+            .memories_by_ids(&[id.to_owned()])
+            .await
+            .unwrap_or_default();
 
         if !ledger.user.retract_memory(id, reason).await? {
             return Ok(ToolResult::failure(

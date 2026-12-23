@@ -374,6 +374,13 @@ async fn fall_back(
         refs: &refs,
     };
     user.log_triage(&entry, &ids).await?;
+    user.note(
+        AgentName::EventTriage,
+        AgentAction::TriageFailed,
+        None,
+        Some(&reason),
+    )
+    .await;
     log::warn!(
         "events: {reason}; user={user} events={} urgent_looking={}",
         ids.len(),

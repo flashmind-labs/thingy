@@ -93,7 +93,8 @@ fn stored_id(result: &ToolResult) -> String {
 #[tokio::test]
 async fn remembers_replaces_and_forgets_keeping_history() {
     let db = TestDb::new().await.expect("test database");
-    let user = User::for_test(db.store().await.expect("store"), "alice");
+    let store = db.store().await.expect("store");
+    let user = User::for_test(store.clone(), "alice");
     let tools = keeper_tools(&user);
     let (remember, forget) = (named(&tools, REMEMBER), named(&tools, FORGET));
 
@@ -171,6 +172,16 @@ async fn remembers_replaces_and_forgets_keeping_history() {
             .any(|old| old.forgotten.as_deref() == Some("Ana moved back")
                 && old.row.content == "Ana, the user's sister, moved to Lisbon.")
     );
+
+    // Each write the keeper made is kept for Settings, newest first.
+    let log = store.agent_log("alice", None).await.unwrap().entries;
+    let actions: Vec<_> = log.iter().map(|entry| entry.action).collect();
+    assert_eq!(
+        actions.last(),
+        Some(&crate::protocol::AgentAction::MemoryAdded)
+    );
+    assert!(actions.contains(&crate::protocol::AgentAction::MemoryUpdated));
+    assert!(actions.contains(&crate::protocol::AgentAction::MemoryForgotten));
 }
 
 #[tokio::test]

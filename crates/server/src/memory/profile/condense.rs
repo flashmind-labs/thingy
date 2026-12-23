@@ -143,13 +143,11 @@ pub(super) async fn condense(
 
         match user.remember(fact).await {
             Ok(remembered) => {
-                let action = if remembered.replaced {
-                    AgentAction::MemoryUpdated
-                } else {
-                    AgentAction::MemoryAdded
-                };
-                user.note(AgentName::ProfileCurator, action, None, Some(content))
-                    .await;
+                if !remembered.replaced {
+                    let action = AgentAction::MemoryAdded;
+                    user.note(AgentName::ProfileCurator, action, None, Some(content))
+                        .await;
+                }
                 saved += 1;
             }
             Err(error) => log::debug!("profile: a fact was not saved: {error:#}"),
