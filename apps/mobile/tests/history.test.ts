@@ -382,23 +382,23 @@ for (const browser of [chromium, webkit]) {
       assert.ok((await kept()).includes("chat/b"));
       assert.ok(!(await kept()).includes("recent"));
 
-      // The 51st chat, and one past 8 MB, push the oldest out.
-      const full = Array.from({ length: 50 }, (_, i) => ({
+      // Any number of chats stays; one past 256 MiB pushes the oldest out.
+      const many = Array.from({ length: 300 }, (_, i) => ({
         id: "x" + i,
         size: 1,
       }));
-      await seed([["index", { scope: "test", rows: full }]]);
+      await seed([["index", { scope: "test", rows: many }]]);
       await show("waiting");
       await openOther("Send the report");
       await until(async () => (await index())[0] === "b");
-      assert.equal((await index()).length, 50);
-      assert.ok(!(await index()).includes("x49"));
+      assert.equal((await index()).length, 301);
 
-      const big = { id: "big", size: 8 * 1024 * 1024 };
-      await seed([["index", { scope: "test", rows: [big] }]]);
+      const big = { id: "big", size: 256 * 1024 * 1024 };
+      const small = { id: "small", size: 1 };
+      await seed([["index", { scope: "test", rows: [small, big] }]]);
       await show("waiting");
       await openOther("Send the report");
-      await until(async () => (await index()).join() === "b");
+      await until(async () => (await index()).join() === "b,small");
 
       // Another account sees none of it.
       await show("other");

@@ -7,8 +7,10 @@ import type { History } from "./threads";
 const maxItems = 100;
 /// The turns a chat opens on, and those each older page adds.
 const PAGE_TURNS = 10;
-const maxChats = 50;
-const maxBytes = 8 * 1024 * 1024;
+/// A chat is read whole when it opens, so one stays small.
+const maxChatBytes = 8 * 1024 * 1024;
+/// All chats together. The ones opened longest ago go first.
+const maxBytes = 256 * 1024 * 1024;
 const store = createStore("chat-history-v1", "snapshots");
 const revision = z.object({ id: z.int(), update_id: z.int(), count: z.int() });
 const savedHistory = z.object({
@@ -137,7 +139,7 @@ function recent(chat: Chat, page: Page): Snapshot | null {
       pending: null,
       scheduled: page.legacy.scheduled.filter((at) => dates.has(at)),
     };
-    return messages.length && bytes(row) < maxBytes ? row : null;
+    return messages.length && bytes(row) < maxChatBytes ? row : null;
   }
   let count = 0;
   let size = bytes(row);
@@ -151,7 +153,7 @@ function recent(chat: Chat, page: Page): Snapshot | null {
     };
     count += history.messages.length;
     size += bytes(turn) + 1;
-    if (count > maxItems || size >= maxBytes || row.turns.length >= 50) {
+    if (count > maxItems || size >= maxChatBytes || row.turns.length >= 50) {
       row.more = true;
       break;
     }
@@ -261,9 +263,7 @@ export function writeSnapshot(scope: string, id: string, row: Snapshot | null) {
     } else os.delete(chatKey(id));
 
     let size = 0;
-    const end = rows.findIndex(
-      (r, i) => i >= maxChats || (size += r.size) > maxBytes,
-    );
+    const end = rows.findIndex((r) => (size += r.size) > maxBytes);
     if (end >= 0)
       for (const gone of rows.splice(end)) os.delete(chatKey(gone.id));
     os.put({ scope, rows }, "index");

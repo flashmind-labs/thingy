@@ -415,13 +415,15 @@ export function useThreads(
     saveChats(at, chats);
     const shown = new Set(chats.map((c) => c.id));
     const missing = (await snapshotIds(at)).filter((id) => !shown.has(id));
-    if (!missing.length) return;
-    const kept = await invoke<string[]>("existing_sessions", {
-      request: { ids: missing },
-    }).catch(() => null);
-    if (!Array.isArray(kept)) return;
-    for (const id of missing)
-      if (!kept.includes(id)) writeSnapshot(at, id, null);
+    // The server takes at most 1000 ids at once.
+    for (let i = 0; i < missing.length; i += 1000) {
+      const ids = missing.slice(i, i + 1000);
+      const kept = await invoke<string[]>("existing_sessions", {
+        request: { ids },
+      }).catch(() => null);
+      if (!Array.isArray(kept)) return;
+      for (const id of ids) if (!kept.includes(id)) writeSnapshot(at, id, null);
+    }
   }
   /// Drops every chat and draft kept on this device.
   async function wipe() {
