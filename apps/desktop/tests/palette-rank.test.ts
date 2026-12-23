@@ -24,12 +24,22 @@ test("nothing typed lists every action, then the newest chats", () => {
   assert.deepEqual(titles(hits), ["Home", "Settings", "chat 0", "chat 1", "chat 2", "chat 3", "chat 4"]);
 });
 
-test("a title match beats a chat found only by its text", () => {
-  const chats = [entry("chat", "Groceries", "a"), entry("chat", "Trip plan", "b")];
-  const text = [entry("chat", "Groceries", "a", "...trip...")];
+test("chats go newest first, found by title or by text", () => {
+  const at = (chat: Entry, updated_at: number) => ({ ...chat, updated_at });
+  const chats = [at(entry("chat", "Groceries", "new"), 30), at(entry("chat", "Trip plan", "old"), 10)];
+  const text = [at(entry("chat", "Hotel", "older", "...trip..."), 5), at(entry("chat", "Groceries", "new", "...trip..."), 30)];
   const hits = rank("trip", index({ chats }), text);
-  assert.deepEqual(hits.map(h => h.id), ["b", "a"]);
-  assert.equal(hits[1].detail, "...trip...");
+  assert.deepEqual(hits.map(h => h.id), ["new", "old", "older"]);
+  assert.equal(hits[0].detail, "...trip...");
+});
+
+test("a chat found by title stays in a long list of newer ones found by text", () => {
+  const chats = [{ ...entry("chat", "My trip", "old"), updated_at: 1 }];
+  const text = Array.from({ length: 12 }, (_, i) => ({ ...entry("chat", `chat ${i}`), updated_at: 100 + i }));
+  const hits = rank("trip", index({ chats }), text);
+  assert.equal(hits.length, 8);
+  assert.equal(hits[0].id, "chat 11");
+  assert.equal(hits.at(-1)?.id, "old");
 });
 
 test("the top hit leads when several groups match, and lists once", () => {

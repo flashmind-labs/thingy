@@ -1,5 +1,5 @@
 // Ranks what was typed against the palette's index, in memory: a tier per
-// match, the best few of each group, and one top hit. The app builds the
+// match, the best few of each group, chats newest first, and one top hit. The app builds the
 // index (palette/index.rs), so a keystroke never leaves this window.
 
 export type HitKind = "action" | "setting" | "chat" | "memory" | "routine";
@@ -24,6 +24,10 @@ export interface Hit extends Entry {
   /// The one best hit, listed first under Top hit.
   top?: boolean;
 }
+
+/// Names a hit among the others. Settings of one page share its id, so the
+/// title tells them apart.
+export function hitKey(hit: Entry): string { return `${hit.kind}:${hit.id}:${hit.title}`; }
 
 /// Everything the palette finds, a list per group (Index).
 export interface PaletteIndex {
@@ -102,22 +106,29 @@ export function rank(rawQuery: string, index: PaletteIndex, text: Entry[] = []):
   withText(chats, text.filter(entry => entry.kind === "chat"));
   const find = (group: Entry[]) => matches(query, group);
   const groups = [find(index.actions), find(index.settings), chats, find(index.memories), find(index.routines)];
-  const shown = groups.map(tiers => tiers.flat().slice(0, PER_GROUP));
-  const top = topGroup(groups, shown);
-  const out: Hit[] = top < 0 ? [] : [{ ...shown[top][0], top: true }];
-  shown.forEach((hits, i) => out.push(...(i === top ? hits.slice(1) : hits)));
-  return out;
+  const top = topHit(groups);
+  const shown = groups.map(tiers => newestFirst(tiers.map(hits => hits.filter(hit => hit !== top))));
+  return [...top ? [{ ...top, top: true }] : [], ...shown.flat()];
 }
 
-/// The group of the top hit, -1 for none: the best hit that starts with what
-/// was typed, when hits come from more than one group.
-function topGroup(groups: Hit[][][], shown: Hit[][]): number {
-  if (shown.filter(hits => hits.length).length < 2) return -1;
+/// The hits a group shows. Chats go newest first, however they matched; the
+/// ones found by title are still the last to be left out of a long list.
+/// The rest have no time and stay by tier.
+function newestFirst(tiers: Hit[][]): Hit[] {
+  const byTime = (a: Hit, b: Hit) => (b.updated_at ?? 0) - (a.updated_at ?? 0);
+  const titled = tiers.slice(0, TEXT).flat(), text = [...tiers[TEXT]].sort(byTime);
+  return [...titled, ...text].slice(0, PER_GROUP).sort(byTime);
+}
+
+/// The best hit that starts with what was typed, when hits come from more
+/// than one group; the newest of the chats that do.
+function topHit(groups: Hit[][][]): Hit | null {
+  if (groups.filter(tiers => tiers.some(hits => hits.length)).length < 2) return null;
 
   for (const kind of TOP_ORDER) {
-    const at = groups.findIndex((tiers, i) => tiers[PREFIX].length && shown[i][0].kind === kind);
-    if (at >= 0) return at;
+    const best = groups.map(tiers => tiers[PREFIX][0]).find(hit => hit?.kind === kind);
+    if (best) return best;
   }
 
-  return -1;
+  return null;
 }

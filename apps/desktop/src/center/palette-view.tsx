@@ -1,5 +1,5 @@
 import { Fragment, useLayoutEffect, useRef, type RefObject } from "react";
-import type { Hit } from "./palette-rank.ts";
+import { hitKey, type Hit } from "./palette-rank.ts";
 import { formatAgo } from "../ui/format.ts";
 import { useDialogRef } from "../ui/parts.ts";
 
@@ -32,7 +32,7 @@ export function PaletteView({ input, hits, selected, query, subscribed, searchIc
       const detail = hit.detail && hit.kind !== "memory" && hit.kind !== "action" ? hit.detail : null;
       const side = hit.updated_at !== null ? formatAgo(hit.updated_at, "chat") : hit.kind === "memory" ? hit.detail : null;
       const multi = query.trim().split(/\s+/u).length > 1;
-      return <Fragment key={`${hit.kind}:${hit.id}`}>{title !== previous && <h5>{title}</h5>}<button ref={i === selected ? active : null} type="button" className="it" tabIndex={-1} role="option" aria-selected={i === selected} id={`pal-opt-${i}`} onMouseMove={e => { if (e.movementX || e.movementY) hover(i); }} onClick={() => choose(hit)}>
+      return <Fragment key={hitKey(hit)}>{title !== previous && <h5>{title}</h5>}<button ref={i === selected ? active : null} type="button" className="it" tabIndex={-1} role="option" aria-selected={i === selected} id={`pal-opt-${i}`} onMouseMove={e => { if (e.movementX || e.movementY) hover(i); }} onClick={() => choose(hit)}>
         <span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: icon(hit) }} />
         <span className="t"><span><Marked text={hit.title} query={query} /></span>{detail && <small style={multi ? { whiteSpace: "normal" } : undefined}><Marked text={detail} query={query} /></small>}{hit.snippet && <small style={multi ? { whiteSpace: "normal" } : undefined}><Marked text={hit.snippet} query={query} /></small>}</span>{side && <span className="w">{side}</span>}
       </button></Fragment>;

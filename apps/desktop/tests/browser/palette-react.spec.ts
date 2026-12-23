@@ -38,3 +38,18 @@ test("palette search shows when each chat was last active", async ({ page }) => 
   await expect(options.nth(1).locator(".w")).toHaveText("12 min ago");
   await dialog.screenshot({ path: "test-results/palette-chat-time.png" });
 });
+
+// Settings of one page share its id; rows that shared a key stayed behind.
+test("rows of an earlier query go, and the top hit comes first", async ({ page }) => {
+  const entry = (kind: string, id: string, title: string, updated_at: number | null = null) => ({ kind, id, title, detail: "", updated_at, archived: false, keys: [title.toLowerCase()] });
+  const settings = ["Launch at login", "Global shortcut", "Language", "Dragging"].map(title => entry("setting", "general", title));
+  const index = { actions: [], settings, chats: [entry("chat", "one", "GrapheneOS options", 1)], memories: [entry("memory", "m", "Uses graphene")], routines: [] };
+  await openDesktop(page, { center_palette_index: index, center_find_text: [entry("chat", "two", "Boot layer", 2)] });
+  await page.getByRole("button", { name: /^Search/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Search" }), options = dialog.getByRole("option");
+  await dialog.getByRole("combobox").pressSequentially("graphene");
+  await expect(options).toHaveCount(3);
+  await expect(dialog.locator("h5")).toHaveText(["Top hit", "Chats", "Memories"]);
+  await expect(options.first()).toContainText("GrapheneOS options");
+  await expect(options.first()).toHaveAttribute("aria-selected", "true");
+});

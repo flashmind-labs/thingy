@@ -7,7 +7,7 @@ import { pushLayer } from "../ui/escape.ts";
 // routines. The window holds the index, so a keystroke waits on nothing.
 import { invoke, listen } from "../ui/tauri.ts";
 import type { PaneTarget } from "../bar/pane.ts";
-import { rank, type Entry, type Hit, type HitKind, type PaletteIndex } from "./palette-rank.ts";
+import { hitKey, rank, type Entry, type Hit, type HitKind, type PaletteIndex } from "./palette-rank.ts";
 import { PaletteSearch } from "./palette-search.ts";
 import { state } from "./state.ts";
 import { IC } from "../ui/icons.tsx";
@@ -67,10 +67,11 @@ export function openPalette() {
   searching = new PaletteSearch<Entry>(
     query => invoke<Entry[]>("center_find_text", { query }),
     (q, text) => {
-      // A redraw of the same query keeps the row the user is on.
-      const on = q === drawnQuery ? hits[sel] : undefined;
+      // A redraw of the same query keeps the row the user moved to; until
+      // they move, it is the first, whatever comes in above.
+      const on = q === drawnQuery && sel > 0 ? hits[sel] : undefined;
       hits = rank(q, index, text);
-      sel = on ? Math.max(0, hits.findIndex(h => h.kind === on.kind && h.id === on.id)) : 0;
+      sel = on ? Math.max(0, hits.findIndex(h => hitKey(h) === hitKey(on))) : 0;
       drawnQuery = q;
       draw(q.trim());
     },
