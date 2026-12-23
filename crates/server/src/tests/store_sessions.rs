@@ -542,7 +542,10 @@ async fn idle_chats_are_archived_unless_something_keeps_them() {
     let alice = UserKey::for_test("alice");
     let [idle, pinned, unread, running] = ["idle", "pinned", "unread", "running"].map(test_chat);
 
-    for chat in [idle, pinned, unread] {
+    let [routine, webhook, alert, asking] =
+        ["routine", "webhook", "alert", "asking"].map(test_chat);
+
+    for chat in [idle, pinned, unread, routine, webhook, alert, asking] {
         test_turn(&store, &alice, chat, "hi", 1000).await.unwrap();
         store.read_session(&alice, chat).await.unwrap();
     }
@@ -553,6 +556,33 @@ async fn idle_chats_are_archived_unless_something_keeps_them() {
         .execute(&store.pool)
         .await
         .unwrap();
+    for (chat, keeps) in [
+        (
+            routine,
+            "INSERT INTO crons (user_id, id, label, prompt, schedule, chat_id)
+             VALUES ('alice', 'c', 'Brief', 'Brief me', '0 8 * * *', $1)",
+        ),
+        (
+            webhook,
+            "INSERT INTO webhooks (id, user_id, name, token, chat_id)
+             VALUES ('w', 'alice', 'Hook', 't', $1::uuid::text)",
+        ),
+        (
+            alert,
+            "INSERT INTO chat_alerts (chat_id, source, text) VALUES ($1, 'mail', 'New')",
+        ),
+        (
+            asking,
+            "INSERT INTO messages (chat_id, role, content) VALUES ($1, 'approval', '{}')",
+        ),
+    ] {
+        sqlx::query(keeps)
+            .bind(chat)
+            .execute(&store.pool)
+            .await
+            .unwrap();
+    }
+
     let run = store
         .create_prompt_run(&alice, running, "req", "hi")
         .await
