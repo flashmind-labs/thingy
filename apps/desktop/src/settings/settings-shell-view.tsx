@@ -10,7 +10,7 @@ interface NavigationProps {
 }
 const pageIcons: Record<SettingsPage, IconName> = {
   general: "gear", computer: "laptop", voice: "microphone", appearance: "contrast",
-  models: "paneModel", instructions: "edit", apps: "app", secrets: "key", webhooks: "webhook", devices: "tabMachines",
+  models: "paneModel", instructions: "edit", apps: "app", secrets: "key", webhooks: "webhook", usage: "usage", devices: "tabMachines",
 };
 
 function revealCurrent(button: HTMLButtonElement | null) {

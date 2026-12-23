@@ -19,11 +19,14 @@ import type { Secret } from "./secrets-state.ts";
 import { InstructionsView } from "./instructions-view.tsx";
 import { WebhooksView } from "./webhooks-view.tsx";
 import type { WebhooksState } from "./webhooks-state.ts";
+import { UsageView } from "./usage-view.tsx";
+import { NEW_USAGE, withOlder, type AgentLogPage, type AgentMetrics, type Loaded, type Period, type UsageState } from "./usage-state.ts";
 import { SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading } from "./settings-shell-view.tsx";
 import type { PanePage } from "../bar/pane.ts";
 
 import { A, type App, appsIn, appsOut, type AppsView, loadApps, type McpServer, renderAppPermissions, renderApps, renderMcpServer, THIS_MAC } from "./apps.ts";
 import { toWindow } from "../chat/chat.ts";
+import { openSession } from "../chat/history.ts";
 import { refreshChatModels, syncModelChoices, syncOwnerModels, syncProviderAuth } from "../chat/model.ts";
 import { bar, type LinkState, S, windowHooks } from "../bar/core.ts";
 import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
@@ -153,7 +156,9 @@ export const SET: {
   webhooks: WebhooksState | null;
   /// The user's saved instructions; null until the server answered or on older servers.
   instructions: string | null;
-} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, voiceModels: null, speaking: null, compaction: null, embedding: null, secrets: null, webhooks: null, instructions: null };
+  /// What the agents used and changed.
+  usage: UsageState;
+} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, voiceModels: null, speaking: null, compaction: null, embedding: null, secrets: null, webhooks: null, instructions: null, usage: NEW_USAGE };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
@@ -272,6 +277,7 @@ function loadServerParts(alive: () => boolean) {
       if (SET.root) return drawSheet();
       redrawSettings();
     });
+  readUsage(alive);
   if (S.live) {
     invoke<LiveEngineInfo[]>("live_engines").then(e => { SET.engines = e; }, () => { SET.engines ??= []; })
       .then(() => { if (alive()) redrawSettings(); });
@@ -466,6 +472,7 @@ function settingsSections(linked: boolean, sheet: boolean): [SettingsPage, React
   out.push(["apps", sheet ? host("apps") : sec("apps", "Apps")]);
   if (SET.secrets) out.push(["secrets", sec("secrets", "Secrets")]);
   if (SET.webhooks) out.push(["webhooks", sec("webhooks", "Webhooks")]);
+  out.push(["usage", sec("usage", "Usage")]);
   out.push(server);
   return out;
 }
@@ -512,7 +519,7 @@ function setAway(view: PanePage, inBar: () => unknown) {
 const generalPending = new Set<string>();
 
 /// What a Settings section shows, drawn fresh from the module state on each render.
-type LocalView = "general" | "computer" | "voice" | "appearance" | "models" | "instructions" | "devices" | "apps" | "secrets" | "webhooks";
+type LocalView = "general" | "computer" | "voice" | "appearance" | "models" | "instructions" | "devices" | "apps" | "secrets" | "webhooks" | "usage";
 /// Settings' Change beside the assistant, where the window can show the connect screen: the
 /// bar has none.
 function connectChange(): (() => void) | null {
@@ -578,6 +585,7 @@ function localView(kind: LocalView): ReactNode {
     case "secrets": return SET.secrets ? createElement(SecretsView, { secrets: SET.secrets, update: editSecrets }) : null;
     case "instructions": return SET.instructions !== null ? createElement(InstructionsView, { saved: SET.instructions, update: keepInstructions }) : null;
     case "webhooks": return SET.webhooks ? createElement(WebhooksView, { state: SET.webhooks, update: editWebhooks }) : null;
+    case "usage": return createElement(UsageView, { state: SET.usage, pick: pickPeriod, openChat: openLoggedChat, older: () => void readOlder() });
 
   }
 }
@@ -698,6 +706,53 @@ function editWebhooks(edit: (state: WebhooksState) => WebhooksState) {
   webhooksRead.cancel();
   SET.webhooks = edit(SET.webhooks);
   redrawSettings();
+}
+
+// Each read of the log drops the older pages asked for before it.
+const metricsRead = latest();
+const logRead = latest();
+function readUsage(alive: () => boolean) {
+  SET.usage = { ...SET.usage, more: false };
+  const shown = () => { if (alive()) redrawSettings(); };
+  void readPart(metricsRead, invoke<AgentMetrics | null>("agent_metrics"), metrics => { SET.usage = { ...SET.usage, metrics }; }).then(shown);
+  void readPart(logRead, invoke<AgentLogPage | null>("agent_log", { before: null }), log => { SET.usage = { ...SET.usage, log }; }).then(shown);
+}
+
+/// Keeps what `answer` says, unless a newer read started.
+async function readPart<T>(read: ReturnType<typeof latest>, answer: Promise<T | null>, keep: (part: Loaded<T>) => void) {
+  try {
+    const value = await read.run(answer);
+    if (value === STALE) return;
+    keep(value === null ? { kind: "old-server" } : { kind: "ready", value });
+  } catch (error) { keep({ kind: "failed", error: String(error) }); }
+}
+
+function pickPeriod(period: Period) {
+  SET.usage = { ...SET.usage, period };
+  redrawSettings();
+}
+
+async function readOlder() {
+  const { log, more } = SET.usage;
+  if (more || log.kind !== "ready" || log.value.next === null) return;
+  SET.usage = { ...SET.usage, more: true };
+  redrawSettings();
+  try {
+    const older = await logRead.run(invoke<AgentLogPage | null>("agent_log", { before: log.value.next }));
+    if (older === STALE) return;
+    if (older) SET.usage = { ...SET.usage, log: { kind: "ready", value: withOlder(log.value, older) } };
+  } catch (error) { console.warn(error); }
+  SET.usage = { ...SET.usage, more: false };
+  redrawSettings();
+}
+
+/// Closes the sheet and opens the chat a log line names.
+function openLoggedChat(id: string) {
+  if (SET.root && windowHooks) {
+    windowHooks.settingsAway(null);
+    return windowHooks.openChat(id);
+  }
+  void openSession(id);
 }
 
 // A pick makes a list of models read before or during it stale.

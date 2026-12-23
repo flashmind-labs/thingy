@@ -319,6 +319,8 @@ pub fn run() {
             settings::models::owner_models,
             settings::models::credits,
             settings::models::usage_details,
+            settings::usage::agent_metrics,
+            settings::usage::agent_log,
             settings::models::owner_model_choices,
             settings::models::test_owner_model,
             settings::models::set_owner_model,

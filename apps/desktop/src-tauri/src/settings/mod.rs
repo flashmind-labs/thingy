@@ -15,4 +15,5 @@ pub(crate) mod profile;
 pub(crate) mod routines;
 pub(crate) mod secrets;
 pub(crate) mod skills;
+pub(crate) mod usage;
 pub(crate) mod webhooks;

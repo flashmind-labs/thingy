@@ -632,6 +632,13 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dhosts-tbl td:has(.dhosts-why) { white-space: normal }
 .dhosts-tbl td:last-child, .dhosts-tbl th:last-child { width: 1%; padding-right: 0 }
 .dhosts-tbl tr.out > :not(:last-child) { color: var(--muted) }
+.dusage { overflow-x: auto }
+.dusage .dhosts-tbl td { font-variant-numeric: tabular-nums }
+.dlog { list-style: none; margin: 0; padding: 0; font-size: 13px; line-height: 19px }
+.dlog li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere }
+.dlog time, .dlog small { color: var(--muted); font-size: 12px }
+.dlog small { grid-column: 1 / -1; -webkit-user-select: text; user-select: text }
+.dlog-chat { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-align: left; cursor: pointer }
 .dhosts-sec th { padding-top: 14px; border-bottom: 0; color: var(--muted); font-size: 11.5px; letter-spacing: .04em; text-transform: uppercase; font-weight: 500 }
 .dhosts-rank { display: inline-flex; width: 20px; height: 20px; margin-right: 8px; border-radius: 6px; align-items: center; justify-content: center; background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); font-size: 12px }
 .dhosts-drag { margin-right: 4px; padding: 0 2px; border: 0; background: none; color: var(--muted); cursor: grab; font: inherit }

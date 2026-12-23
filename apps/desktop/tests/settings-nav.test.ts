@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { FIRST_PAGE, fitPath, openSub, parsePath, parseSub, pathKey, recallPath, rememberPath, selectPage, type SettingsPage } from "../src/settings/settings-nav.ts";
 
-const ALL: SettingsPage[] = ["general", "computer", "voice", "appearance", "models", "apps", "secrets", "devices"];
+const ALL: SettingsPage[] = ["general", "computer", "voice", "appearance", "models", "apps", "secrets", "usage", "devices"];
 
 test("a kept page that makes no sense opens General, or its page", () => {
   assert.equal(parsePath("nonsense"), null);
