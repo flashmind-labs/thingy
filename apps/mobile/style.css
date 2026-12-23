@@ -1180,6 +1180,17 @@ main.cwin > .settings-nav {
 .thread .phone-steps {
   min-width: 0;
   gap: 0;
+  margin-block: -8px -16px;
+}
+.thread .phone-steps:has(> :is(.dteam, .dstepd):last-child) {
+  margin-bottom: -4px;
+}
+.phone-steps .dteam {
+  margin-block: 4px;
+}
+.phone-steps .dcoderturn {
+  padding-bottom: 0;
+  border-bottom: 0;
 }
 .phone-steps .dcoderturn .hd,
 .phone-steps .dcoderen.tool.row,
@@ -1655,14 +1666,49 @@ main.cwin > .settings-nav {
 }
 .thread {
   gap: 18px;
-  padding-block: 6px 10px;
+  padding-block: 14px 22px;
   scrollbar-width: none;
+  /* Text fades out under the header and the composer. */
+  mask-image: linear-gradient(
+    transparent,
+    #000 14px,
+    #000 calc(100% - 22px),
+    transparent
+  );
 }
+/* The bubble holds only the words; its time and edit button sit under it. */
 .thread .dcoderen.user {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
   max-width: 84%;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.thread .dcoderen.user .said {
+  max-width: 100%;
   padding: 10px 15px;
   border-radius: 20px 20px 6px 20px;
   background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+}
+.thread .dcoderen.user .promptacts {
+  min-height: 24px;
+  margin: 2px 4px -8px 0;
+}
+.thread .dsources {
+  margin-top: -10px;
+}
+/* A finger's reach around a small chip. */
+.thread .dsrc {
+  position: relative;
+  height: 30px;
+  font-size: 13px;
+}
+.thread .dsrc::after {
+  content: "";
+  position: absolute;
+  inset: -7px 0;
 }
 .thread .user time.dmessage-time {
   margin-top: 0;
@@ -1966,7 +2012,10 @@ main.cwin > .settings-nav {
   box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .thread .dcoderen.user.found {
-  border-radius: 20px 20px 6px 20px;
+  background: none;
+  box-shadow: none;
+}
+.thread .dcoderen.user.found .said {
   box-shadow: 0 0 0 2px var(--accent);
 }
 /* A short screen, or the keyboard is open. */

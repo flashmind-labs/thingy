@@ -1,3 +1,4 @@
+import { sourceSite } from "../ui/format.ts";
 import { turnState } from "./turn-state.ts";
 import { batchViews, placeTurns, prependTurns, setView, shownTurn, transcriptRevision, turnElement, turnsOf, viewOf, type Turn } from "./transcript.ts";
 import { savedCard } from "./shown-state.ts";
@@ -478,11 +479,6 @@ function loadAgents(id: string, b: ChatBody) {
 /// server from before source chips lists none.
 export function loadSources(id: string, b: ChatBody) {
   return eachTurn(id, b, invoke<{ message: number; sources: WebSource[] }[]>("session_sources", { id }), (turn, { sources }) => sourceRow(turn, sources));
-}
-
-/// The site a source is on, without "www.".
-export function sourceSite(url: string) {
-  try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return ""; }
 }
 
 /// The web pages a reply used, as chips under it: the site's initial and name.

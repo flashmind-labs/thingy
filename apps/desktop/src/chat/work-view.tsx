@@ -16,6 +16,7 @@ import { attachLive } from "./thoughtlive.ts";
 import { AgentTurnHeading, Since, tickClocks, type TurnHeading } from "./turn-heading-view.tsx";
 import { RouteView } from "./route-view.tsx";
 import { ShownView } from "./shown-view.tsx";
+import { Sources } from "./sources-view.tsx";
 import { AgentsCard, WorkStepRow, WorkStepsRow } from "./step-rows.tsx";
 import { ChartView } from "./chart-view.tsx";
 import { fileKind, fileSize, GONE, GONE_PIC, loadPic, openViewer, pictures, savePic, saveSentFile, type PicRef, type ProductCard, type SentFile, type SentImage } from "./media.ts";
@@ -28,7 +29,7 @@ import { PromptEditor } from "./prompt-editor.tsx";
 import type { AskFile } from "./attach.ts";
 import { destination, phaseNotice } from "./secret-cards-state.ts";
 import { answeredChoice, answerLine, typed, type AnsweredChoice } from "./choice-cards-state.ts";
-import { placeTurnElement, setView, type ApprovalView, type ChoiceView, type SecretView, type WorkRow, type ReplyActions, type Sent, type SentItem, type Source, type StoppedView, type TranscriptState, type Turn, type TurnView, type WorkLive, type WorkThought, type WorkView } from "./transcript.ts";
+import { placeTurnElement, setView, type ApprovalView, type ChoiceView, type SecretView, type WorkRow, type ReplyActions, type Sent, type SentItem, type StoppedView, type TranscriptState, type Turn, type TurnView, type WorkLive, type WorkThought, type WorkView } from "./transcript.ts";
 
 
 // A chat's transcript as React draws it: one list of turns, each drawn from
@@ -53,7 +54,7 @@ const TurnRow = memo(function TurnRow({ view, locked }: { view: TurnView; locked
     {view.at !== null && <MessageTime at={view.at} />}
     {view.work && <WorkFlow value={view.work} />}
     {view.sent && <SentBox sent={view.sent} />}
-    {view.sources.length > 0 && <div className="dsources" aria-label="Sources"><Sources items={view.sources} /></div>}
+    {view.sources.length > 0 && <div className="dsources" aria-label="Sources"><Sources items={view.sources} open={url => void invoke("open_url", { url }).catch(() => {})} /></div>}
     {view.approval && <div className="dcard"><Approval value={view.approval} /></div>}
     {view.answered !== null && <div className="dmuted">{view.answered}</div>}
     {view.secret && <SecretCard value={view.secret} />}
@@ -343,11 +344,6 @@ const FileChip = memo(function FileChip({ file }: { file: AskFile }) {
 });
 const Files = memo(function Files({ files }: { files: readonly AskFile[] }) {
   return <>{files.map((file, i) => <FileChip key={i} file={file} />)}</>;
-});
-const Sources = memo(function Sources({ items }: { items: readonly Source[] }) {
-  const [open, setOpen] = useState(false);
-  const shown = open ? items : items.slice(0, 3), more = items.length - shown.length;
-  return <>{shown.map((source, i) => <button key={`${source.url}:${i}`} className="dsrc" data-i={i} title={source.title || source.url} onClick={() => void invoke("open_url", { url: source.url }).catch(() => {})}><i>{source.site[0].toUpperCase()}</i><span>{source.site}</span></button>)}{more > 0 && <button className="dsrc more" aria-label={`Show ${more} more sources`} onClick={() => setOpen(true)}>+{more}</button>}</>;
 });
 const ReplyActionsView = memo(function ReplyActionsView({ value }: { value: ReplyActions }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");

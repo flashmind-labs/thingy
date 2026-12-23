@@ -115,3 +115,8 @@ export function bytes(n: number) {
 export function money(usd: number) {
   return `$${(Number.isFinite(usd) ? usd : 0).toFixed(2)}`;
 }
+
+/// The site a source is on, without "www.".
+export function sourceSite(url: string) {
+  try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return ""; }
+}

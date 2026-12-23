@@ -87,6 +87,16 @@ for (const browser of [chromium, webkit]) {
                     scheduled: [],
                     pending: null,
                   };
+                case "sources":
+                  return [
+                    {
+                      message: 10,
+                      sources: ["one", "two", "three", "four"].map((s) => ({
+                        title: s,
+                        url: "https://www." + s + ".example/page",
+                      })),
+                    },
+                  ];
                 case "tool_details":
                   return {
                     labels: { bad: "Checking the folder" },
@@ -131,6 +141,19 @@ for (const browser of [chromium, webkit]) {
         .waitFor();
       await steps.getByText("Hotel check").waitFor();
       assert.equal(await steps.getByText("green tea").count(), 0);
+      if (process.env.SHOTS) {
+        await page.locator("#pane-box[open]").waitFor({ state: "detached" });
+        await page.waitForTimeout(500);
+        await page.screenshot({
+          path: process.env.SHOTS + "/folded-" + browser.name() + ".png",
+        });
+      }
+      // Sources are chips, three of them until asked for more.
+      const sources = page.getByLabel("Sources", { exact: true });
+      await sources.getByText("one.example", { exact: true }).waitFor();
+      assert.equal(await sources.locator("button").count(), 4);
+      await sources.getByRole("button", { name: "Show 1 more" }).click();
+      await sources.getByText("four.example").waitFor();
       await steps.locator(".dfold button").click();
       const search = steps.getByRole("button", { name: /Searched/ });
       assert.match(await search.innerText(), /green tea/);

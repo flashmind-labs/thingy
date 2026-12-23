@@ -48,6 +48,8 @@ import type {
 import { Confirm, Workspace, type Page } from "./workspace";
 import { Block } from "./cards";
 import { Steps } from "./steps";
+import { Sources } from "../desktop/src/chat/sources-view.tsx";
+import { sourceSite } from "../desktop/src/ui/format.ts";
 
 const clock = new Intl.DateTimeFormat(undefined, {
   hour: "numeric",
@@ -274,6 +276,9 @@ function App() {
     },
     [thread],
   );
+  const openSource = useCallback((url: string) => {
+    void openUrl(url).catch(() => setError("Could not open source"));
+  }, []);
   const conversation = useRef<HTMLDivElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const log = useRef<HTMLElement>(null);
@@ -761,7 +766,10 @@ function App() {
               const assets = thread.assets.get(at) ?? [];
               const sources = message[0]
                 ? []
-                : (thread.sources.get(messages[index - 1]?.[2] ?? at) ?? []);
+                : (thread.sources.get(messages[index - 1]?.[2] ?? at) ?? [])
+                    .filter((s) => /^https?:\/\//i.test(s.url))
+                    .map((s) => ({ ...s, site: sourceSite(s.url) }))
+                    .filter((s) => s.site);
               return (
                 <Fragment key={first + index}>
                   {open && (
@@ -834,23 +842,9 @@ function App() {
                     <Preview key={file.id} file={file} />
                   ))}
                   {sources.length > 0 && (
-                    <details className="steps">
-                      <summary>Sources</summary>
-                      {sources.map((s) => (
-                        <button
-                          key={s.url}
-                          className="dbtn"
-                          onClick={() => {
-                            if (/^https?:\/\//i.test(s.url))
-                              void openUrl(s.url).catch(() =>
-                                setError("Could not open source"),
-                              );
-                          }}
-                        >
-                          {s.title || s.url}
-                        </button>
-                      ))}
-                    </details>
+                    <div className="dsources" aria-label="Sources">
+                      <Sources items={sources} open={openSource} />
+                    </div>
                   )}
                 </Fragment>
               );

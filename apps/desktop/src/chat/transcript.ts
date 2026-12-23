@@ -11,7 +11,7 @@ import type { ApprovalField, Decision } from "./approval-cards.ts";
 import type { AskFile } from "./attach.ts";
 import type { BackgroundQuestions } from "./background-view.tsx";
 import type { Chart } from "./charts.ts";
-import type { WebSource } from "./history.ts";
+import type { Source } from "./sources-view.tsx";
 import type { PicRef, SentCards, SentFile, SentImage } from "./media.ts";
 import type { WorkStep, WorkStepGroup } from "./step-rows-state.ts";
 import type { LiveLine } from "./turn-steps-state.ts";
@@ -38,7 +38,6 @@ export type WorkBlock = { kind: "work"; key: string; fold: TurnHeading | null; r
 /// What the turn did, in order, with its toggles. `key` names the turn; the
 /// heading heads the first box and the live line ends the last.
 export interface WorkView { key: string; heading: TurnHeading | null; blocks: WorkBlock[]; live: WorkLive | null; running: boolean; toggleThought(index: number, open: boolean): void; toggleSteps(box: string): void; touched(key: string): void }
-export type Source = WebSource & { site: string };
 export interface ReplyActions { at: number | null; copy: boolean; agent: string | null }
 export interface ApprovalView { app: string; action: string; fields: ApprovalField[]; arguments: string; once: boolean; answer: (decision: Decision) => void }
 /// A command asking for a secret: its card while it asks, then what became
