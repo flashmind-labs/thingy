@@ -933,7 +933,7 @@ async fn manual_improvement_resumes_across_visits_and_counts_committed_results()
         ],
     )
     .await;
-    user.improve_next(&app, false).await.unwrap();
+    user.improve_next(&app).await.unwrap();
     assert_eq!(user.memory_improvements().await.unwrap()[0].batches, 0);
     user.review_memory(&ReviewMemory {
         id: extra.clone(),
@@ -947,7 +947,7 @@ async fn manual_improvement_resumes_across_visits_and_counts_committed_results()
     drop(user);
 
     let user = User::for_test(store, "alice");
-    user.improve_next(&app, false).await.unwrap();
+    user.improve_next(&app).await.unwrap();
     let report = &user.memory_improvements().await.unwrap()[0];
     assert_eq!(report.id, run.id);
     assert_eq!(report.status, Status::Completed);
@@ -969,7 +969,7 @@ async fn manual_improvement_resumes_across_visits_and_counts_committed_results()
         .await
         .unwrap();
     let app = index_app(&user, vec![("skip_memory", json!({"id":job}))]).await;
-    user.improve_next(&app, false).await.unwrap();
+    user.improve_next(&app).await.unwrap();
     assert_eq!(user.memory_improvements().await.unwrap()[0].skipped, 1);
     assert_eq!(user.memory_graph().await.unwrap().len(), 2);
 }
@@ -1003,4 +1003,36 @@ async fn keyword_search_finds_an_exact_name_the_vector_misses() {
     let found = alice.prompt_memories(&recall(message)).await.unwrap();
     let ids: Vec<&str> = found.iter().map(|found| found.row.id.as_str()).collect();
     assert_eq!(ids, [id.as_str()]);
+}
+
+#[tokio::test]
+async fn a_written_memory_is_indexed_once() {
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let sister = user.add_memory(fact("Ana sister")).await.unwrap();
+    let app = index_app(&user, vec![sibling(&sister)]).await;
+
+    let keeper = user.hold_indexing();
+    user.improve_next(&app).await.unwrap();
+    assert!(user.memory_graph().await.unwrap().is_empty());
+
+    drop(keeper);
+    user.improve_next(&app).await.unwrap();
+    assert_eq!(user.memory_graph().await.unwrap().len(), 1);
+}
+
+// No timer picks it up again, so a fact the model cannot annotate costs one run.
+#[tokio::test]
+async fn a_memory_the_model_fails_on_is_not_tried_again() {
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    user.add_memory(fact("Tea with milk")).await.unwrap();
+    let app = index_app(&user, Vec::new()).await;
+
+    user.improve_next(&app).await.unwrap();
+    user.improve_next(&app).await.unwrap();
+
+    let jobs = user.memory_improvements().await.unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].batches, 1);
 }

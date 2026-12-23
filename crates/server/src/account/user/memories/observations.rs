@@ -88,7 +88,10 @@ impl User {
             return Ok(refreshed);
         }
 
-        let saved = self.automatic_improvement(app, rows).await?;
+        let saved = self
+            .automatic_improvement(app, rows)
+            .await?
+            .unwrap_or_default();
         Ok(refreshed + saved)
     }
 

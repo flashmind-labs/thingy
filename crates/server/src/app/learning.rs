@@ -267,6 +267,8 @@ impl App {
     async fn keep(&self, user: &Arc<User>, capture: Capture) {
         let lock = chat_lock(&self.captures, capture.chat);
         let _in_order = lock.lock().await;
+        // The keeper annotates what it stores; what it left is indexed once it is done.
+        let _hold = user.hold_indexing();
         // Waits for a free slot rather than drop the turn.
         let Ok(_held) = self
             .subagents

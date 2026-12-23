@@ -1,17 +1,69 @@
 //! One worker per user. Manual passes keep going between visits and resume after restart.
+//! Between them it indexes each written memory once.
 use super::User;
 use crate::{
     app::App,
     lock,
-    memory::memories::graph::{self, Batch},
+    memory::{
+        memories::graph::{self, Batch},
+        starters::background_paused,
+    },
     protocol::{ApiError, ImprovementStatus as Status, MemoryImprovement},
     store::{Improvement, MAX_MEMORY_ROWS, MemoryRow, ObservationWrite},
 };
 use anyhow::{Context, Result};
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::Arc,
+};
 use uuid::Uuid;
 
+/// Most memories one indexing batch reads.
+const BATCH: usize = 16;
+
+/// What waits to be indexed. Not kept across restarts.
+#[derive(Default)]
+pub(crate) struct IndexQueue {
+    /// Memories written and not yet tried.
+    written: BTreeSet<String>,
+    /// Memory keeper runs under way, which index what they write themselves.
+    holds: usize,
+    /// The embedding model may have changed, so stored vectors need rebuilding.
+    stale: bool,
+}
+
+impl IndexQueue {
+    fn waiting(&self) -> bool {
+        self.stale || (self.holds == 0 && !self.written.is_empty())
+    }
+}
+
+/// Holds indexing back until dropped.
+pub(crate) struct IndexHold(Arc<User>);
+
+impl Drop for IndexHold {
+    fn drop(&mut self) {
+        lock(&self.0.index_queue).holds -= 1;
+        self.0.improvement_ready.notify_one();
+    }
+}
+
 impl User {
+    pub(crate) fn queue_indexing(&self, id: &str) {
+        lock(&self.index_queue).written.insert(id.to_owned());
+        self.improvement_ready.notify_one();
+    }
+
+    pub(crate) fn hold_indexing(self: &Arc<Self>) -> IndexHold {
+        lock(&self.index_queue).holds += 1;
+        IndexHold(self.clone())
+    }
+
+    pub(crate) fn refresh_index(&self) {
+        lock(&self.index_queue).stale = true;
+        self.improvement_ready.notify_one();
+    }
+
     pub(crate) async fn memory_improvements(&self) -> Result<Vec<MemoryImprovement>> {
         let mut reports: Vec<_> = self
             .store
@@ -56,6 +108,10 @@ impl User {
             return Err(conflict());
         }
 
+        // The job covers these, with the lookups the user asked for.
+        lock(&self.index_queue)
+            .written
+            .retain(|id| !job.pending.contains(id));
         self.improvement_ready.notify_one();
         Ok(job.report)
     }
@@ -74,14 +130,18 @@ impl User {
         Ok(report)
     }
 
-    pub(crate) async fn improve_next(&self, app: &App, automatic: bool) -> Result<()> {
+    /// Does one step of the active job, or else of what was written since.
+    pub(crate) async fn improve_next(&self, app: &App) -> Result<()> {
         let active = self
             .store
             .improvements(&self.key)
             .await?
             .into_iter()
             .find(Improvement::active);
-        if let Some(mut job) = active {
+        let Some(mut job) = active else {
+            return self.index_queued(app).await;
+        };
+        {
             if job.report.status == Status::Pausing {
                 job.report.status = Status::Paused;
                 return self.store.checkpoint_improvement(&self.key, &mut job).await;
@@ -107,9 +167,64 @@ impl User {
                     .await?;
                 self.improvement_ready.notify_one();
             }
-        } else if automatic {
-            self.index_observations(app).await?;
         }
+
+        // The job may just have ended, with writes waiting for it.
+        if lock(&self.index_queue).waiting() {
+            self.improvement_ready.notify_one();
+        }
+
+        Ok(())
+    }
+
+    /// Indexes one batch of written memories. A memory the model fails on is not
+    /// queued again, so it costs one run.
+    async fn index_queued(&self, app: &App) -> Result<()> {
+        if std::mem::take(&mut lock(&self.index_queue).stale) {
+            while self.store.refresh_observations(&self.key).await? > 0 {}
+        }
+
+        if background_paused() {
+            return Ok(());
+        }
+
+        let ids: Vec<String> = {
+            let mut queue = lock(&self.index_queue);
+
+            if queue.holds > 0 {
+                return Ok(());
+            }
+
+            std::iter::from_fn(|| queue.written.pop_first())
+                .take(BATCH)
+                .collect()
+        };
+
+        if !ids.is_empty() {
+            let mut rows = self.store.unindexed(&self.key, &ids).await?;
+
+            // One scope per call; the others go back.
+            if let Some(scope) = rows.first().map(|row| row.scope.clone()) {
+                let (batch, later): (Vec<_>, Vec<_>) =
+                    rows.into_iter().partition(|row| row.scope == scope);
+                lock(&self.index_queue)
+                    .written
+                    .extend(later.into_iter().map(|row| row.id));
+                rows = batch;
+
+                let ids: Vec<_> = rows.iter().map(|row| row.id.clone()).collect();
+
+                if self.automatic_improvement(app, rows).await?.is_none() {
+                    // A job started meanwhile; it runs first.
+                    lock(&self.index_queue).written.extend(ids);
+                }
+            }
+        }
+
+        if lock(&self.index_queue).waiting() {
+            self.improvement_ready.notify_one();
+        }
+
         Ok(())
     }
 
@@ -117,12 +232,12 @@ impl User {
         &self,
         app: &App,
         rows: Vec<MemoryRow>,
-    ) -> Result<usize> {
+    ) -> Result<Option<usize>> {
         let job = Improvement::new(rows.iter().map(|row| row.id.clone()).collect(), true, false)?;
         if !self.store.queue_improvement(&self.key, &job).await? {
-            return Ok(0);
+            return Ok(None);
         }
-        self.improve_batch(app, job, rows).await
+        self.improve_batch(app, job, rows).await.map(Some)
     }
 
     async fn improve_batch(

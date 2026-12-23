@@ -26,6 +26,7 @@ use std::{collections::HashMap, time::Instant};
 use uuid::Uuid;
 
 mod improvements;
+pub(crate) use improvements::IndexQueue;
 mod logs;
 mod observations;
 pub(crate) use logs::{Merge, Merged};
@@ -408,7 +409,9 @@ impl User {
             category: self.category_of(&fact).await,
             ..fact
         };
-        self.store.replace_memory(&self.key, id, fact, None).await
+        let replaced = self.store.replace_memory(&self.key, id, fact, None).await?;
+        self.queue_indexing(id);
+        Ok(replaced)
     }
 
     /// `replace_memory` that keeps why the memory changed with what it said before.
@@ -422,7 +425,12 @@ impl User {
             category: self.category_of(&fact).await,
             ..fact
         };
-        self.store.replace_memory(&self.key, id, fact, reason).await
+        let replaced = self
+            .store
+            .replace_memory(&self.key, id, fact, reason)
+            .await?;
+        self.queue_indexing(id);
+        Ok(replaced)
     }
 
     /// Marks the memory `id` no longer true, keeping it as history with `reason`; returns whether it existed.
@@ -818,7 +826,8 @@ impl User {
                     });
                     // Save the new facts first, so an interrupted split keeps the original.
                     for content in contents.iter().skip(1) {
-                        self.store
+                        let added = self
+                            .store
                             .add_memory(
                                 &self.key,
                                 Fact {
@@ -834,6 +843,7 @@ impl User {
                                 },
                             )
                             .await?;
+                        self.queue_indexing(&added);
                         changed += 1;
                     }
 
@@ -850,6 +860,7 @@ impl User {
                     };
                     // No combined history, so deleting one split fact leaves no trace of it.
                     changed += usize::from(self.store.update_memory(&self.key, &id, fact).await?);
+                    self.queue_indexing(&id);
                 }
                 // Kept as history, so curation never loses what Thingy knew.
                 Step::Forget(id) => {

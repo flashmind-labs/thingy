@@ -43,7 +43,7 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     fmt,
     sync::{Arc, Mutex, PoisonError, RwLock, Weak},
-    time::{Duration, Instant},
+    time::Instant,
 };
 use tokio::{
     sync::{Notify, OnceCell, broadcast},
@@ -106,6 +106,7 @@ pub struct User {
     /// Feeds being synced, so two syncs never read the same feed at once.
     syncing: Mutex<HashSet<Feed>>,
     improvement_ready: Notify,
+    index_queue: Mutex<memories::IndexQueue>,
     improvement_batch: Mutex<Option<(uuid::Uuid, Weak<crate::memory::memories::graph::Batch>)>>,
     /// Ends the background loops `start` began, once the account is gone.
     stopped: CancellationToken,
@@ -144,6 +145,7 @@ impl User {
             starter_refreshes: Mutex::default(),
             syncing: Mutex::new(HashSet::new()),
             improvement_ready: Notify::new(),
+            index_queue: Mutex::default(),
             improvement_batch: Mutex::default(),
             stopped: CancellationToken::new(),
         })
@@ -249,17 +251,17 @@ impl User {
 
         let (graph_app, user) = (app.clone(), self.clone());
         tokio::spawn(async move {
-            let mut ticks = interval(Duration::from_secs(300));
-            ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+            // Once at start: a job a restart cut off, and vectors of an older model.
+            user.refresh_index();
 
-            loop {
-                let automatic = tokio::select! {
-                    _ = user.stopped.cancelled() => break,
-                    _ = user.improvement_ready.notified() => false,
-                    _ = ticks.tick() => !background_paused(),
-                };
-                if let Err(error) = user.improve_next(&graph_app, automatic).await {
+            while !user.stopped.is_cancelled() {
+                if let Err(error) = user.improve_next(&graph_app).await {
                     log::warn!("unable to index memory relationships: {error}; user={user}");
+                }
+
+                tokio::select! {
+                    _ = user.stopped.cancelled() => break,
+                    _ = user.improvement_ready.notified() => {}
                 }
             }
         });

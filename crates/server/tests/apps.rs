@@ -67,11 +67,12 @@ impl LlmProvider for ProviderStub {
         Provider::OpenAi
     }
     fn complete(&self, request: CompletionRequest) -> CompletionStream {
-        // Memory keeping and chat titles run in the background; they are not counted.
+        // Memory keeping, indexing and chat titles run in the background; they are not counted.
         let system = &request.messages[0].content;
 
         if system.starts_with("You keep the long-term memory")
             || system.starts_with("You keep the memory")
+            || system.contains("Index the supplied facts")
         {
             return Box::pin(async_stream::stream! {
                 yield Ok(StreamEvent::ContentDelta(r#"{"ops":[]}"#.into()));

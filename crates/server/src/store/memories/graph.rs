@@ -45,6 +45,17 @@ pub(in crate::store) async fn init_graph(pool: &PgPool) -> Result<()> {
     Ok(())
 }
 
+/// Which facts to read for indexing.
+#[derive(Clone, Copy)]
+enum Pending<'a> {
+    /// The newest without a vector of the current model.
+    Newest,
+    /// Those of these ids that have no annotation.
+    Written(&'a [String]),
+    /// Annotated ones whose vector is of another model.
+    Stale,
+}
+
 pub(crate) enum ObservationWrite<'a> {
     Index,
     Replace,
@@ -71,10 +82,36 @@ impl Store {
         &self,
         user: &UserKey,
     ) -> Result<(usize, Vec<MemoryRow>)> {
+        self.observations_due(user, Pending::Newest).await
+    }
+
+    /// The facts among `ids` that nothing annotated yet, of any scope.
+    pub(crate) async fn unindexed(&self, user: &UserKey, ids: &[String]) -> Result<Vec<MemoryRow>> {
+        let Some(space) = self.memory_space(user).await? else {
+            return Ok(Vec::new());
+        };
+        self.pending_observations(user, space.model, Pending::Written(ids))
+            .await
+    }
+
+    /// Rebuilds one batch of vectors left in another model; returns how many.
+    pub(crate) async fn refresh_observations(&self, user: &UserKey) -> Result<usize> {
+        Ok(self.observations_due(user, Pending::Stale).await?.0)
+    }
+
+    async fn observations_due(
+        &self,
+        user: &UserKey,
+        which: Pending<'_>,
+    ) -> Result<(usize, Vec<MemoryRow>)> {
         let Some(space) = self.memory_space(user).await? else {
             return Ok((0, Vec::new()));
         };
-        let rows = self.pending_observations(user, space.model).await?;
+        let mut rows = self.pending_observations(user, space.model, which).await?;
+        // One scope per call.
+        if let Some(scope) = rows.first().map(|row| row.scope.clone()) {
+            rows.retain(|row| row.scope == scope);
+        }
         let Some(first) = rows.first() else {
             return Ok((0, Vec::new()));
         };
@@ -113,7 +150,13 @@ impl Store {
         &self,
         user: &UserKey,
         model: &EmbeddingModel,
+        which: Pending<'_>,
     ) -> Result<Vec<MemoryRow>> {
+        let (only, stale) = match which {
+            Pending::Newest => (None, false),
+            Pending::Written(ids) => (Some(ids), false),
+            Pending::Stale => (None, true),
+        };
         let ids: Vec<String> = sqlx::query_scalar(
             "SELECT m.id FROM memories m
              JOIN memory_meta u ON u.memory_id=m.id AND u.key='user' AND u.value=$1
@@ -121,20 +164,20 @@ impl Store {
              LEFT JOIN memory_observations o ON o.memory_id=m.id
              WHERE k.value NOT IN ('action','event')
                AND (o.memory_id IS NULL OR (o.model <> $2 AND o.embedding IS NOT NULL))
+               AND ($3::text[] IS NULL OR (m.id = ANY($3) AND o.memory_id IS NULL))
+               AND (NOT $4 OR o.memory_id IS NOT NULL)
                AND (m.expires_at IS NULL OR m.expires_at > extract(epoch FROM now()))
              ORDER BY m.created_at DESC, m.id LIMIT 16",
         )
         .bind(user.as_ref())
         .bind(model.id)
+        .bind(only)
+        .bind(stale)
         .fetch_all(&self.pool)
         .await?;
         let mut rows = self.memories_by_ids(user, &ids).await?;
         rows.sort_by_key(|row| ids.iter().position(|id| id == &row.id));
-        let Some(first) = rows.first() else {
-            return Ok(Vec::new());
-        };
-        let scope = first.scope.clone();
-        rows.retain(|row| row.scope == scope && !row.kind.is_log());
+        rows.retain(|row| !row.kind.is_log());
         Ok(rows)
     }
 

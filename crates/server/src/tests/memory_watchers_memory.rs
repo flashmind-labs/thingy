@@ -63,7 +63,13 @@ A conversation",
     assert_eq!(scope_of("Lives on Mars."), Some(Scope::User));
     let states = h.app.store.watcher_states(&[chat]).await.unwrap();
     assert!(states[&(chat, WatcherKind::Memory)].reviewed_seq > 0);
-    let prompt = h.model.prompts().pop().unwrap_or_default();
+    // The memories it wrote are indexed in the background, so it is not the last prompt.
+    let prompts = h.model.prompts();
+    let prompt = prompts
+        .iter()
+        .find(|prompt| prompt.contains("User: run just test"))
+        .cloned()
+        .unwrap_or_default();
     assert!(prompt.contains("The user's machines:\n(none)"));
     assert!(prompt.contains("User: run just test"));
 }

@@ -78,6 +78,7 @@ async fn move_user(user: &User) {
             }
             Ok(Moved::Done) => {
                 log::info!("memories: move done, {moved} embedded; user={user}");
+                user.refresh_index();
                 return;
             }
             Ok(Moved::Idle) => return,

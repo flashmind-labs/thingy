@@ -84,7 +84,9 @@ impl User {
             category: self.category_of(&fact).await,
             ..fact
         };
-        self.store.add_memory(&self.key, fact).await
+        let id = self.store.add_memory(&self.key, fact).await?;
+        self.queue_indexing(&id);
+        Ok(id)
     }
 
     /// Replaces a memory's text and refiles it; a stated memory stays stated. Whether it exists.
@@ -93,15 +95,20 @@ impl User {
             category: self.category_of(&fact).await,
             ..fact
         };
-        self.store.update_memory(&self.key, id, fact).await
+        let updated = self.store.update_memory(&self.key, id, fact).await?;
+        self.queue_indexing(id);
+        Ok(updated)
     }
 
     /// Replaces a memory's text from the Memories screen; it then counts as stated by the user.
     pub async fn edit_memory(&self, id: &str, content: &str) -> Result<bool> {
         let category = self.file(content).await;
-        self.store
+        let edited = self
+            .store
             .edit_memory(&self.key, id, content, category)
-            .await
+            .await?;
+        self.queue_indexing(id);
+        Ok(edited)
     }
 
     /// The category `fact` came with, or else Jev's.
