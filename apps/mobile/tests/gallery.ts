@@ -1,7 +1,8 @@
-// Draws the phone's screens with made-up data, to look at: node tests/gallery.ts <folder> [name...]
+// Draws the phone's screens with made-up data, to look at:
+// node tests/gallery.ts <folder> [name,name] [dark-411|light-411|dark-884]
 import { chromium, type Page } from "playwright";
 
-const [folder, ...only] = process.argv.slice(2);
+const [folder, only = "", look = "dark-411"] = process.argv.slice(2);
 if (!folder) throw Error("Give a folder for the pictures.");
 
 type Shot = {
@@ -18,18 +19,84 @@ const shots: Shot[] = [
   { name: "secret", chat: "secret" },
   { name: "tools", chat: "tools" },
   { name: "home" },
+  { name: "chats", steps: chats },
   {
-    name: "chats",
-    steps: async (page) => tap(page, "Chats"),
+    name: "chat-menu",
+    steps: async (page) => {
+      await chats(page);
+      await page.locator(".chat-row .dchat").first().click({ button: "right" });
+    },
+  },
+  { name: "settings", steps: settings },
+  ...[
+    "Bots",
+    "Memories",
+    "Memory connections",
+    "Routines",
+    "Skills",
+    "Apps",
+    "Webhooks",
+    "Secrets",
+    "Grants",
+    "Models",
+    "Providers",
+    "Usage",
+    "Devices",
+    "Diagnostics",
+  ].map((name) => ({ name, steps: (page: Page) => settings(page, name) })),
+  ...(
+    [
+      ["bot", "Bots", "Planner"],
+      ["memory", "Memories", /window seats/],
+      ["routine", "Routines", /Morning briefing/],
+      ["skill", "Skills", /Weekly report/],
+      ["app", "Apps", /Calendar/],
+      ["webhook", "Webhooks", /Deploys/],
+      ["app-add", "Apps", "Add app"],
+      ["routine-new", "Routines", "New routine"],
+    ] as const
+  ).map(([name, list, row]) => ({
+    name,
+    steps: async (page: Page) => {
+      await settings(page, list);
+      await tap(page, row);
+    },
+  })),
+  {
+    name: "Profile",
+    steps: async (page) => {
+      await chats(page);
+      await tap(page, "Profile");
+    },
+  },
+  {
+    name: "Dashboards",
+    steps: async (page) => {
+      await chats(page);
+      await tap(page, "Dashboards");
+    },
   },
 ];
+async function chats(page: Page) {
+  const button = page.getByRole("button", { name: "Chats", exact: true });
+  if (await button.isVisible()) await button.click();
+}
+async function settings(page: Page, name = "") {
+  await chats(page);
+  await tap(page, "Settings");
+  if (name)
+    await page.getByRole("button", { name, exact: true }).first().click();
+}
 
 const browser = await chromium.launch();
-for (const theme of ["dark", "light"])
-  for (const width of [411, 884])
+const [theme, size] = look.split("-");
+const width = Number(size);
+const names = only.split(",").filter(Boolean);
+{
+  {
     await Promise.all(
       shots
-        .filter((s) => !only.length || only.includes(s.name))
+        .filter((s) => !names.length || names.includes(s.name))
         .map(async (shot) => {
           const page = await browser.newPage({
             viewport: { width, height: 900 },
@@ -141,12 +208,27 @@ for (const theme of ["dark", "light"])
                             id: "planner",
                             name: "Planner",
                             description: "Plans trips",
+                            instructions: "Plan trips by train where you can.",
+                            model: null,
+                            apps: ["notion"],
+                            mcp_servers: [],
+                            builtin_tools: ["memory"],
                             avatar_color: "sky",
                             enabled: true,
                           },
                         ];
                       case "models":
-                        return { models: [], decision_models: [] };
+                        return {
+                          models: [
+                            {
+                              id: "example/fast",
+                              name: "Example Fast",
+                              reasoning: true,
+                              suggested: true,
+                            },
+                          ],
+                          decision_models: [],
+                        };
                       case "chats":
                         return [
                           "Organizing the garden documents",
@@ -204,6 +286,197 @@ for (const theme of ["dark", "light"])
                           kind === "secret" ? asked.secret : asked.choice,
                         );
                         return new Promise(() => {});
+                      case "memories":
+                        return [
+                          "Prefers window seats on long trains",
+                          "Works from home on Fridays",
+                          "Ana is a colleague who runs the garden project",
+                        ].map((content, i) => ({
+                          id: "m" + i,
+                          category: ["preference", "work", "people"][i],
+                          content,
+                        }));
+                      case "graph":
+                        return [
+                          ["Ana", "works_on", "Garden project"],
+                          ["Garden project", "is_in", "Lisbon"],
+                        ].map(([a, predicate, b], i) => ({
+                          id: "g" + i,
+                          subject: { name: a },
+                          predicate,
+                          object: { name: b },
+                        }));
+                      case "improvements":
+                        return [{ id: "i", status: "running", relations: 4 }];
+                      case "routines":
+                        return [
+                          ["Morning briefing", "0 9 * * *", true],
+                          ["Weekly budget", "30 18 * * 5", true],
+                          ["Water the plants", "arrive:home:daily", false],
+                        ].map(([label, schedule, enabled], i) => ({
+                          id: "r" + i,
+                          label,
+                          schedule,
+                          enabled,
+                          prompt:
+                            "Summarise my calendar, the weather and any message that needs an answer.",
+                          bot_id: i ? null : "planner",
+                          chat_id: null,
+                        }));
+                      case "skills":
+                        return [
+                          ["Weekly report", "How to write the Friday report"],
+                          ["Trip notes", "What to collect before a trip"],
+                        ].map(([name, description], i) => ({
+                          id: "s" + i,
+                          name,
+                          description,
+                          enabled: !i,
+                          body: "Collect the numbers first.\nThen write one page.",
+                        }));
+                      case "apps":
+                        return [
+                          ["Calendar", "googlecalendar", true],
+                          ["Fastmail", "fastmail", false],
+                          ["Notion", "notion", true],
+                        ].map(([name, slug, connected], i) => ({
+                          name,
+                          slug,
+                          connected,
+                          configured: true,
+                          kind: [i === 1 ? 1 : 0],
+                          logo_url: null,
+                        }));
+                      case "mcps":
+                        return [
+                          {
+                            name: "Team notes",
+                            id: "notes",
+                            icon_url: null,
+                            connected: true,
+                            transport: { kind: "http", proxy: null },
+                          },
+                        ];
+                      case "permissions":
+                        return {
+                          level: [0],
+                          tools: [
+                            ["Create an event", 1],
+                            ["Delete an event", 2],
+                            ["List events", 0],
+                          ].map(([label, kind]) => ({
+                            tool: label,
+                            label,
+                            kind: [kind],
+                            allowed: kind === 1,
+                          })),
+                        };
+                      case "webhooks":
+                        return {
+                          webhooks: [
+                            {
+                              id: "h",
+                              name: "Deploys",
+                              enabled: true,
+                              prompt: "Say what changed.",
+                              bot_id: null,
+                              chat_id: "c1",
+                              url: "https://thingy.example/hooks/deploys",
+                              has_secret: true,
+                            },
+                          ],
+                        };
+                      case "secrets_list":
+                        return [
+                          {
+                            name: "EXAMPLE_KEY",
+                            hosts: ["api.example.org"],
+                            unreadable: false,
+                            updated_at: now,
+                          },
+                        ];
+                      case "grants":
+                        return [
+                          {
+                            id: "g",
+                            routine: "Weekly budget",
+                            app: "Mail",
+                            action: "send an email for a routine",
+                            fields: [{ label: "To", value: "ana@example.org" }],
+                          },
+                        ];
+                      case "owner_models":
+                        return {
+                          can_change: true,
+                          jobs: ["chat", "routines", "decisions"].map(
+                            (job) => ({
+                              job,
+                              setting: {
+                                model: "example/fast",
+                                picked: job === "chat",
+                                thinking: null,
+                              },
+                            }),
+                          ),
+                        };
+                      case "provider_auth":
+                        return {
+                          can_change: true,
+                          needs_setup: false,
+                          chatgpt_connected: true,
+                        };
+                      case "routed_models":
+                        return { uses: [], served: [] };
+                      case "credits":
+                        return { remaining: 12.3, used: 4 };
+                      case "usage":
+                        return {
+                          account: { today: 1, week: 2, month: 3, total: 40 },
+                        };
+                      case "devices":
+                        return [
+                          ["Phone", true, false],
+                          ["Laptop", false, true],
+                          ["Old phone", false, false],
+                        ].map(([name, this_device, primary], i) => ({
+                          id: "d" + i,
+                          name,
+                          this_device,
+                          primary,
+                        }));
+                      case "dashboards":
+                        return [
+                          {
+                            id: "d1",
+                            title: "Budget",
+                            description: "This month by category",
+                            source: 'root = Heading("Budget")',
+                            chat_id: null,
+                          },
+                        ];
+                      case "profile":
+                        return {
+                          timezone: "UTC",
+                          timezone_set: true,
+                          places: [],
+                          people: [],
+                          entries: [
+                            ["about", "Lives near the river", ""],
+                            ["work", "Designs gardens", "Since 2019"],
+                            ["likes", "Long train trips", ""],
+                          ].map(([section, text, detail], i) => ({
+                            id: "e" + i,
+                            section,
+                            text,
+                            detail,
+                            sources: [],
+                            updated_at: now,
+                          })),
+                          curating: false,
+                          last_curated_at: null,
+                          location: null,
+                          activity: [],
+                        };
                       default:
                         return [];
                     }
@@ -241,4 +514,6 @@ for (const theme of ["dark", "light"])
           await page.close();
         }),
     );
+  }
+}
 await browser.close();

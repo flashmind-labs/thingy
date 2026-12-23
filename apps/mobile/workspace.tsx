@@ -332,7 +332,6 @@ function Models(p: Props) {
   }
   return (
     <Page title="Models" back={p.back} busy={p.busy}>
-      {p.providers}
       <Loaded from={owner}>
         {({ can_change, jobs }) => (
           <Loaded from={catalog}>
@@ -400,6 +399,7 @@ function Providers(p: Props) {
   const routed = useRead(() => call<RoutedModels>("routed_models"));
   return (
     <Page title="Providers" back={p.back} busy={p.busy}>
+      {p.providers}
       <Loaded from={routed}>{(data) => <HostsPerModel routed={data} />}</Loaded>
     </Page>
   );

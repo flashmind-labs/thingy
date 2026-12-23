@@ -2580,3 +2580,176 @@ button.row-main:active {
     opacity: 0;
   }
 }
+
+/* Parts shared with the desktop, in the phone's sizes. */
+.page .dsec-title {
+  margin: 0 0 8px;
+  padding-inline: 16px;
+  color: var(--muted);
+  font: 550 14px/20px var(--body);
+  letter-spacing: 0;
+  text-transform: none;
+}
+.page .dproviders {
+  overflow: hidden;
+  margin-bottom: 24px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--surface);
+}
+.page .dprovider {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 16px;
+}
+.page .dprovider + .dprovider {
+  border-top: 1px solid var(--border);
+}
+.page .dprovider .djob-k {
+  font: 500 17px/23px var(--body);
+}
+.page .dprovider :is(.djob-about, .djob-h),
+.page .djob-note {
+  font-size: 14px;
+  line-height: 20px;
+}
+.page .djob-note {
+  padding: 0 16px 16px;
+}
+.page .dprovider .dbtn {
+  width: 100%;
+}
+.page .dproviders .dlink {
+  font: inherit;
+}
+.secrets-host .dsecret-intro {
+  margin: 0 0 24px;
+  padding: 0 16px;
+}
+.secrets-host .dsecret-intro p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 22px;
+}
+.secrets-host .dsecret-intro svg {
+  display: none;
+}
+.page .dcard.dsecret {
+  margin-bottom: 12px;
+  padding: 16px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--surface);
+}
+.page .dsecret .head {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 4px 12px;
+  padding: 0;
+}
+.page .dsecret .head .tt b {
+  font-size: 16px;
+  line-height: 22px;
+}
+.page .dsecret .head .tt small,
+.page .dsecret .kv {
+  font-size: 14px;
+  line-height: 20px;
+}
+.page .dsecret-actions {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 12px;
+}
+.page .dsecret .kv {
+  padding: 12px 0 0 36px;
+}
+.page :is(.dsecret, .dsecret-add) .dbtn {
+  min-height: 48px;
+  padding: 0 16px;
+  background: var(--elev);
+  font-size: 16px;
+}
+.page .dsecret-add .dbtn.pri {
+  background: var(--accent);
+}
+.page .dsecret-actions .dbtn.warn {
+  color: var(--err);
+}
+.page .dsecret-add {
+  margin: 28px 0 0;
+  padding: 0;
+}
+.page .dsecret-add h3 {
+  margin: 0 0 16px;
+  padding-inline: 16px;
+  font: 650 17px/24px var(--body);
+}
+.page :is(.dsecret-add, .dsecret) .dfield > span:first-child {
+  padding-inline: 16px;
+  color: var(--muted);
+  font: 550 14px/20px var(--body);
+}
+.page :is(.dsecret-add, .dsecret) .dfield :is(input, textarea) {
+  min-height: 52px;
+  border-color: transparent;
+  border-radius: 16px;
+  background: var(--surface);
+  font-size: 16px;
+}
+.page .dsecret .dfield :is(input, textarea) {
+  background: var(--ink);
+}
+.page .dsecret-add small {
+  font-size: 14px;
+  line-height: 20px;
+}
+.page .dsecret-add .dfield > small,
+.page .dsecret-footer small {
+  padding-inline: 16px;
+}
+.page .dsecret-footer .dbtn {
+  width: 100%;
+}
+.page .dsecret-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  border: 0;
+}
+main .page.profile-host {
+  padding-block: 0;
+  overflow: hidden;
+}
+.profile-host .pf-head {
+  flex-wrap: nowrap;
+  padding: 4px 0 12px;
+  border: 0;
+}
+.profile-host .pf-head .dbtn {
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: 15px;
+}
+.profile-host :is(.pf-tabs, .seg) button {
+  min-height: 40px;
+  padding-inline: 14px;
+  font-size: 15px;
+}
+.profile-host .pf-card {
+  border: 0;
+  border-radius: 20px;
+}
+.profile-host .pf-add-sections {
+  gap: 8px;
+}
+.profile-host .pf-add-sections button {
+  min-height: 40px;
+  padding-inline: 14px;
+  font-size: 14px;
+}
