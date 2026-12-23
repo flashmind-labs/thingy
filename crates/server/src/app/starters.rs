@@ -15,7 +15,7 @@ impl App {
     pub async fn suggest_prompts(&self, user: &User, refresh: bool) -> PromptSuggestions {
         let here = user.get_location().await.ok().flatten();
         // Past the limit a refresh gets the cached set.
-        let refresh = refresh && user.may_refresh_starters();
+        let refresh = refresh && user.may_refresh_starters().await;
 
         if !refresh && let Some(cached) = user.cached_starters(here.as_ref()).await {
             return cached;

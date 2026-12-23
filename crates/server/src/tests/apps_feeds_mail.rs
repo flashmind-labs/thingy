@@ -72,7 +72,7 @@ fn parses_outlook_page() {
 }
 
 #[test]
-fn bulk_mail_is_from_an_automated_sender_with_a_way_to_leave() {
+fn bulk_mail_is_from_a_marketing_sender_with_a_way_to_leave() {
     let email = |from: &str, body: &str| Email {
         id: "m".into(),
         received: Utc::now(),
@@ -85,7 +85,7 @@ fn bulk_mail_is_from_an_automated_sender_with_a_way_to_leave() {
         body: body.into(),
     };
     let footer = "This week's offers.\nUnsubscribe here";
-    assert!(is_bulk(&email("Shop <no-reply@shop.example>", footer)));
+    assert!(is_bulk(&email("Shop <weekly-offers@shop.example>", footer)));
     assert!(is_bulk(&email(
         "news@paper.example",
         "Para darse de baja, pulse aquí"
@@ -95,11 +95,13 @@ fn bulk_mail_is_from_an_automated_sender_with_a_way_to_leave() {
         footer
     )));
 
-    // A person, and an alert with no list to leave, still reach triage.
+    // A person, and an alert from a no-reply sender, still reach triage.
     assert!(!is_bulk(&email("Ana <ana@example.com>", footer)));
+    let alert = "Your flight was moved.
+Unsubscribe from alerts";
     assert!(!is_bulk(&email(
-        "Bank <noreply@bank.example>",
-        "A payment was refused."
+        "Airline <no-reply@airline.example>",
+        alert
     )));
     assert!(!is_bulk(&email("Newson <j.newson@example.com>", footer)));
 }

@@ -23,7 +23,7 @@ ALTER TABLE profile_curation
     ADD COLUMN failed_at TIMESTAMPTZ,
     ADD COLUMN relation_changes INTEGER NOT NULL DEFAULT 0;
 
--- Each agent wake and triage run of the last hour, for the hourly limits.
+-- Each agent wake, triage run and starters refresh of the last hour, for their limits.
 CREATE TABLE event_agent_runs (
     id BIGSERIAL PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users (id) ON UPDATE CASCADE ON DELETE CASCADE,

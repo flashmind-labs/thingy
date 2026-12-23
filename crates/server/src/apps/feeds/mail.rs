@@ -424,10 +424,9 @@ impl<'a> Source<'a> {
     }
 }
 
-/// Words in a sender's address of mail nobody wrote in person.
-const BULK_SENDERS: [&str; 10] = [
-    "noreply",
-    "donotreply",
+/// Words in a sender's address that only marketing uses. A no-reply sender is not enough: banks,
+/// airlines and shops send alerts from one, so that mail goes on to be judged by what it says.
+const BULK_SENDERS: [&str; 8] = [
     "newsletter",
     "newsletters",
     "news",
@@ -450,7 +449,7 @@ const UNSUBSCRIBE: [&str; 9] = [
     "abbestellen",
 ];
 
-/// Whether `from` is an automated sender, such as `News <no-reply@example.com>`.
+/// Whether `from` is a marketing sender, such as `Shop <offers@example.com>`.
 fn bulk_sender(from: &str) -> bool {
     let address = from
         .rsplit_once('<')
@@ -459,16 +458,13 @@ fn bulk_sender(from: &str) -> bool {
     let local = address
         .split_once('@')
         .map_or(address.as_str(), |(local, _)| local);
-    let joined = local.replace(['-', '_', '.'], "");
 
-    joined.contains("noreply")
-        || joined.contains("donotreply")
-        || local
-            .split(|c: char| !c.is_alphanumeric())
-            .any(|word| BULK_SENDERS.contains(&word))
+    local
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| BULK_SENDERS.contains(&word))
 }
 
-/// Whether `email`, with its whole body, came from an automated sender and says how to leave its
+/// Whether `email`, with its whole body, came from a marketing sender and says how to leave its
 /// list. For Fastmail and Outlook, which do not file such mail as Gmail does.
 fn is_bulk(email: &Email) -> bool {
     let body = email.body.to_lowercase();

@@ -17,6 +17,7 @@ pub(crate) mod triage;
 pub(crate) mod triggers;
 pub(crate) mod update_chat;
 
+pub(crate) use limit::LimitedRun;
 pub use limit::Limits;
 pub use model::{AppEvent, DedupeKey, EventApp, EventKind, Source, Topic};
 pub use pipeline::{Accepted, Hub, Settings, accept, start, submit};

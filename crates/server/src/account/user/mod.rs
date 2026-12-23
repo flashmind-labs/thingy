@@ -41,10 +41,9 @@ use chrono::{NaiveDate, Utc};
 use chrono_tz::Tz;
 use flashmind::{core::CancellationToken, tools::mcp::McpRegistry};
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet},
     fmt,
     sync::{Arc, Mutex, PoisonError, RwLock, Weak},
-    time::Instant,
 };
 use tokio::{
     sync::{Notify, OnceCell, broadcast},
@@ -102,8 +101,6 @@ pub struct User {
     pub(crate) notifications: broadcast::Sender<UserNotice>,
     /// Suggested prompts, kept for 12 hours.
     pub(crate) starters: AsyncMutex<Option<Cached>>,
-    /// When the user last asked for new starters, oldest first.
-    starter_refreshes: Mutex<VecDeque<Instant>>,
     /// Feeds being synced, so two syncs never read the same feed at once.
     syncing: Mutex<HashSet<Feed>>,
     improvement_ready: Notify,
@@ -143,7 +140,6 @@ impl User {
             mcp_flows: Mutex::default(),
             notifications: shared.notifications.clone(),
             starters: AsyncMutex::new(None),
-            starter_refreshes: Mutex::default(),
             syncing: Mutex::new(HashSet::new()),
             improvement_ready: Notify::new(),
             index_queue: Mutex::default(),

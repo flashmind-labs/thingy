@@ -495,3 +495,21 @@ async fn a_notified_wake_is_an_alert_until_the_user_replies() {
     alice.dismiss_alerts(&[chat]).await.unwrap();
     assert!(listed(alice.sessions().await.unwrap()));
 }
+
+#[tokio::test]
+async fn a_trigger_on_one_users_channel_never_reaches_another() {
+    let h = Harness::new().await;
+    let ana = "Ana <ana@example.com>";
+
+    // Bob's own Composio project names alice: nothing is stored for either.
+    let forged = gmail_trigger(h.alice.external_id(), "m1", ana, "Lunch");
+    events::deliver(&h.app, &h.bob, &forged).await;
+    // His own mail, sent after it, does come through.
+    let own = gmail_trigger(h.bob.external_id(), "m2", ana, "Lunch");
+    events::deliver(&h.app, &h.bob, &own).await;
+    events_in(&h.bob, EventState::Triaged, 1).await;
+
+    let since = Utc::now() - chrono::Duration::hours(1);
+    assert_eq!(h.bob.recent_events(since, 10).await.unwrap().len(), 1);
+    assert!(h.alice.recent_events(since, 10).await.unwrap().is_empty());
+}

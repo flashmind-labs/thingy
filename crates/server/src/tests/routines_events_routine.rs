@@ -249,9 +249,15 @@ async fn hourly_limits_outlive_a_restart() {
         assert!(limit::take(&first, alice.id(), LimitedRun::Wake).await);
     }
 
+    for _ in 0..crate::memory::starters::STARTER_REFRESHES {
+        assert!(alice.may_refresh_starters().await);
+    }
+
     first.shutdown().await;
     let second = app(store.clone(), Arc::default()).await;
     assert!(!limit::take(&second, alice.id(), LimitedRun::Wake).await);
+    let again = User::for_test(store.clone(), alice.id());
+    assert!(!again.may_refresh_starters().await);
     // Each kind counts on its own, and one that did not start is free again.
     assert!(limit::take(&second, alice.id(), LimitedRun::Triage).await);
     limit::give_back(&second, alice.id(), LimitedRun::Wake).await;

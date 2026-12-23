@@ -135,12 +135,13 @@ impl Store {
         Ok(routines)
     }
 
-    /// Counts one `run` for `user` unless `max` started within the last hour; whether it did.
-    pub(crate) async fn take_event_run(
+    /// Counts one `run` for `user` unless `max` started within `span`, an hour at most; whether it did.
+    pub(crate) async fn take_limited_run(
         &self,
         user: &str,
         run: LimitedRun,
         max: usize,
+        span: Duration,
     ) -> Result<bool> {
         let mut tx = self.pool.begin().await?;
         // Two at once would each see room for the last one.
@@ -158,11 +159,13 @@ impl Store {
         let taken = sqlx::query(
             "INSERT INTO event_agent_runs (user_id, kind)
              SELECT $1, $2 WHERE
-                 (SELECT COUNT(*) FROM event_agent_runs WHERE user_id=$1 AND kind=$2) < $3",
+                 (SELECT COUNT(*) FROM event_agent_runs WHERE user_id=$1 AND kind=$2
+                    AND started_at > now() - make_interval(secs => $4)) < $3",
         )
         .bind(user)
         .bind(run.as_ref())
         .bind(i64::try_from(max)?)
+        .bind(span.as_secs_f64())
         .execute(&mut *tx)
         .await?
         .rows_affected();
@@ -171,7 +174,7 @@ impl Store {
     }
 
     /// Uncounts `user`'s newest `run`, which did not start.
-    pub(crate) async fn give_back_event_run(&self, user: &str, run: LimitedRun) -> Result<()> {
+    pub(crate) async fn give_back_limited_run(&self, user: &str, run: LimitedRun) -> Result<()> {
         sqlx::query(
             "DELETE FROM event_agent_runs WHERE id = (
                  SELECT id FROM event_agent_runs WHERE user_id=$1 AND kind=$2

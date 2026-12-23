@@ -7,10 +7,11 @@ use crate::{
         StarterContext, TIMEOUT, fallback,
     },
     protocol::{PromptSuggestion, PromptSuggestions},
+    routines::events::LimitedRun,
     store::Location,
 };
 use chrono::Utc;
-use std::{sync::PoisonError, time::Instant};
+use std::time::Instant;
 
 impl User {
     /// Drops the cached starters, so the next ones see what just changed.
@@ -34,27 +35,21 @@ impl User {
         }
     }
 
-    /// Counts a request for new starters; false past `STARTER_REFRESHES` per window.
-    pub fn may_refresh_starters(&self) -> bool {
-        let mut refreshes = self
-            .starter_refreshes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let now = Instant::now();
-
-        while refreshes
-            .front()
-            .is_some_and(|at| now.duration_since(*at) >= STARTER_REFRESH_WINDOW)
-        {
-            refreshes.pop_front();
-        }
-
-        if refreshes.len() >= STARTER_REFRESHES {
-            return false;
-        }
-
-        refreshes.push_back(now);
-        true
+    /// Counts a request for new starters; false past `STARTER_REFRESHES` per window. The count
+    /// is in the store, so a restart keeps it.
+    pub async fn may_refresh_starters(&self) -> bool {
+        self.store
+            .take_limited_run(
+                self.id(),
+                LimitedRun::StarterRefresh,
+                STARTER_REFRESHES,
+                STARTER_REFRESH_WINDOW,
+            )
+            .await
+            .unwrap_or_else(|error| {
+                log::warn!("unable to count a starters refresh: {error:#}; user={self}");
+                false
+            })
     }
 
     /// The cached starters, if they still fit a phone at `here`.
