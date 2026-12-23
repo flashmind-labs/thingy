@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { ChatRow } from "../src/bar/core.ts";
 import { type HoldInput, type HoldState, nextChat, nextHold, recentChats } from "../src/bar/recent-state.ts";
 
-const chat = (id: string, updated_at: number, pinned = false): ChatRow => ({ id, title: id, pinned, updated_at, archived: false });
+const chat = (id: string, updated_at: number, pinned = false): ChatRow => ({ id, title: id, pinned, updated_at, archived: false, unread: false });
 
 test("recent chats are the latest nine chats, pins aside", () => {
   const rows: ChatRow[] = [

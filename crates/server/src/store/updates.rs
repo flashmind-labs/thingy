@@ -3,6 +3,7 @@
 
 use super::Store;
 use anyhow::Result;
+use chrono::Utc;
 use sqlx::{PgConnection, Row, postgres::PgRow};
 use std::{
     collections::HashMap,
@@ -17,6 +18,8 @@ const TOMBSTONE_KEEP: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// How often old tombstones are dropped.
 const PRUNE_EVERY: Duration = Duration::from_secs(60 * 60);
+/// A chat nothing happened in for this long is archived.
+const IDLE_CHAT: Duration = Duration::from_secs(72 * 60 * 60);
 
 /// Drops tombstones past `TOMBSTONE_KEEP`, ended grants and old notices, once an hour.
 pub fn start_pruning(store: Store) {
@@ -30,6 +33,12 @@ pub fn start_pruning(store: Store) {
                 Ok(0) => {}
                 Ok(users) => log::info!("pruned old tombstones of {users} user(s)"),
                 Err(error) => log::warn!("unable to prune tombstones: {error}"),
+            }
+
+            match store.archive_idle(Utc::now() - IDLE_CHAT).await {
+                Ok(0) => {}
+                Ok(chats) => log::info!("archived {chats} idle chat(s)"),
+                Err(error) => log::warn!("unable to archive idle chats: {error:#}"),
             }
 
             match store.prune_grants().await {

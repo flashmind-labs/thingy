@@ -30,6 +30,8 @@ export interface ChatRow {
   bot_id?: string | null;
   /// Closed: left out of the sidebar and recent lists.
   archived: boolean;
+  /// Thingy replied since it was last read.
+  unread: boolean;
   snippet?: string;
 }
 

@@ -1331,3 +1331,7 @@ html[data-move=next]::view-transition-new(page) { animation: .2s cubic-bezier(.2
 
 /* The section already says what a row is; its icon shows on the collapsed rail only. */
 .cwin:not(.side-collapsed) :is(.cc-chat, .cc-dash) .sidebar-icon { display: none !important }
+
+/* A reply not read yet. */
+.cc-chat.unread { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.cc-chat.unread .tt { font-weight: 600; color: var(--fg); }

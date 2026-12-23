@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { leftArchived, listedChats } from "../src/center/sidebar-chats-state.ts";
 
 const chat = (id: string, more: { pinned?: boolean; archived?: boolean; bot_id?: string } = {}) =>
-  ({ id, title: id, updated_at: 0, pinned: false, archived: false, bot_id: null, ...more });
+  ({ id, title: id, updated_at: 0, pinned: false, archived: false, unread: false, bot_id: null, ...more });
 
 const rows = [
   chat("plain"),

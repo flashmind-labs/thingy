@@ -7,6 +7,8 @@ import { ICON } from "../ui/icons.tsx";
 import type { ChatBody } from "../ui/turn.ts";
 
 const NAVIGATION_CHANGED = "chat-navigation-changed";
+/// How far above the end of the transcript the top of "Latest" sits, in pixels.
+const LATEST_RISE = 44;
 export function updateChatNavigation(body: ChatBody) { body.dispatchEvent(new window.Event(NAVIGATION_CHANGED)); }
 interface Tick { key: string; title: string; top: number; active: boolean; turn: HTMLElement | null; earlier: number | null }
 interface Navigation { latest: boolean; top: number; height: number; many: boolean; ticks: Tick[] }
@@ -43,8 +45,11 @@ export function ChatNavigation({ body }: { body: ChatBody }) {
     let frame = 0;
     const schedule = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; const next = readNavigation(body); setNavigation(previous => sameNavigation(previous, next) ? previous : next); }); };
     body.addEventListener(NAVIGATION_CHANGED, schedule);
+    // A taller prompt shrinks the transcript, and the button under it moves too.
+    const resize = new ResizeObserver(schedule);
+    resize.observe(body);
     schedule();
-    return () => { body.removeEventListener(NAVIGATION_CHANGED, schedule); if (frame) cancelAnimationFrame(frame); };
+    return () => { resize.disconnect(); body.removeEventListener(NAVIGATION_CHANGED, schedule); if (frame) cancelAnimationFrame(frame); };
   }, [body]);
   if (!navigation) return null;
   const jump = (tick: Tick) => {
@@ -55,5 +60,5 @@ export function ChatNavigation({ body }: { body: ChatBody }) {
     } else if (tick.turn) body.scrollTo({ top: tick.turn.offsetTop - body.offsetTop - 6, behavior: "smooth" });
     focusAsk();
   };
-  return <>{navigation.latest && <button className="dbtn dlatest" id="latest" onClick={() => { scrollDown(); updateChatNavigation(body); focusAsk(); }}><span className="down" dangerouslySetInnerHTML={{ __html: ICON.chev }} />Latest</button>}{!!navigation.ticks.length && <div className={`dmap${navigation.many ? " many" : ""}`} id="map" aria-label="Prompts in this chat" style={{ top: navigation.top, height: navigation.height }}>{navigation.ticks.map(tick => <button className={`tk${tick.active ? " on" : ""}`} key={tick.key} style={{ top: `${tick.top}%` }} aria-label={tick.title} onClick={() => jump(tick)}><i /><span className="tip">{tick.title}</span></button>)}</div>}</>;
+  return <>{navigation.latest && <button className="dbtn dlatest" id="latest" style={{ top: navigation.top + navigation.height - LATEST_RISE }} onClick={() => { scrollDown(); updateChatNavigation(body); focusAsk(); }}><span className="down" dangerouslySetInnerHTML={{ __html: ICON.chev }} />Latest</button>}{!!navigation.ticks.length && <div className={`dmap${navigation.many ? " many" : ""}`} id="map" aria-label="Prompts in this chat" style={{ top: navigation.top, height: navigation.height }}>{navigation.ticks.map(tick => <button className={`tk${tick.active ? " on" : ""}`} key={tick.key} style={{ top: `${tick.top}%` }} aria-label={tick.title} onClick={() => jump(tick)}><i /><span className="tip">{tick.title}</span></button>)}</div>}</>;
 }

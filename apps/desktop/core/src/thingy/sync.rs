@@ -324,6 +324,13 @@ impl Chats {
         }
     }
 
+    /// Marks a chat read ahead of the log, after doing so on the server.
+    pub fn set_read(&self, id: Uuid) {
+        if let Some(chat) = self.synced().chats.get_mut(&id) {
+            chat.unread = false;
+        }
+    }
+
     /// Leaves `alerts`, the sessions the assistant started on its own that
     /// the user has not replied to, out of `sessions` and `search`. Says
     /// whether that changed what those show.
@@ -368,6 +375,7 @@ impl Chats {
                 updated_at: synced.latest(chat.id),
                 bot_id: chat.bot_id.clone(),
                 archived: chat.archived,
+                unread: chat.unread,
             })
             .collect();
         sessions.sort_by_key(|s| (Reverse(s.pinned), Reverse(s.updated_at)));
@@ -427,6 +435,7 @@ impl Chats {
                         updated_at: synced.latest(chat.id),
                         bot_id: chat.bot_id.clone(),
                         archived: chat.archived,
+                        unread: chat.unread,
                     },
                     snippet,
                     from_user,

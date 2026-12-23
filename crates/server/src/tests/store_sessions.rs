@@ -531,3 +531,51 @@ async fn a_routine_run_leaves_its_chat_archived() {
     assert!(matches!(run, CreateRun::Created(_)));
     assert!(store.sessions(&alice).await.unwrap()[0].archived);
 }
+
+#[tokio::test]
+async fn idle_chats_are_archived_unless_something_keeps_them() {
+    use crate::store::{CreateRun, TestDb, test_chat, test_turn};
+    use chrono::{Duration, Utc};
+
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let alice = UserKey::for_test("alice");
+    let [idle, pinned, unread, running] = ["idle", "pinned", "unread", "running"].map(test_chat);
+
+    for chat in [idle, pinned, unread] {
+        test_turn(&store, &alice, chat, "hi", 1000).await.unwrap();
+        store.read_session(&alice, chat).await.unwrap();
+    }
+
+    store.pin_session(&alice, pinned, true).await.unwrap();
+    sqlx::query("UPDATE chat_members SET unread = TRUE WHERE chat_id = $1")
+        .bind(unread)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let run = store
+        .create_prompt_run(&alice, running, "req", "hi")
+        .await
+        .unwrap();
+    assert!(matches!(run, CreateRun::Created(_)));
+
+    let past = Utc::now() - Duration::hours(1);
+    assert_eq!(store.archive_idle(past).await.unwrap(), 0);
+
+    let later = Utc::now() + Duration::hours(1);
+    assert_eq!(store.archive_idle(later).await.unwrap(), 1);
+    let archived: Vec<String> = store
+        .sessions(&alice)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|session| session.archived)
+        .map(|session| session.id)
+        .collect();
+    assert_eq!(archived, [idle.to_string()]);
+
+    // A restored chat is not idle from before it was restored.
+    let cutoff = Utc::now();
+    store.archive_session(&alice, idle, false).await.unwrap();
+    assert_eq!(store.archive_idle(cutoff).await.unwrap(), 0);
+}

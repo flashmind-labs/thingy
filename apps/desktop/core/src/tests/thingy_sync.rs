@@ -84,6 +84,7 @@ fn info(id: Uuid, kind: ChatKind, title: &str) -> ChatInfo {
         apps_shared: true,
         bot_id: None,
         archived: false,
+        unread: false,
     }
 }
 

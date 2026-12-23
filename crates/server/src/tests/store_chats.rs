@@ -149,6 +149,13 @@ async fn a_rebuild_continues_across_pages_below_the_reset_threshold() {
         .unwrap();
         let newest = store.last_update(alice.as_ref()).await.unwrap();
 
+        // A chat logged again keeps one row, so ids have gaps.
+        let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM updates WHERE user_id = $1")
+            .bind(alice.as_ref())
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+
         // Both a new device and a stale cache must finish the rebuild.
         for start in [0, before] {
             let mut cursor = start;
@@ -180,7 +187,7 @@ async fn a_rebuild_continues_across_pages_below_the_reset_threshold() {
             }
 
             assert!(finished, "the rebuild must finish");
-            assert_eq!(seen.len() as i64, newest);
+            assert_eq!(seen.len() as i64, kept);
             assert_eq!(cursor, newest);
             let tail = store.updates_page(&alice, cursor).await.unwrap();
             assert!(!tail.reset && !tail.more && tail.updates.is_empty());

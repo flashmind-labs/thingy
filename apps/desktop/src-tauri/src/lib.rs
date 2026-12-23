@@ -224,6 +224,7 @@ pub fn run() {
             chat::sessions::session_tool_arguments,
             chat::sessions::pin_session,
             chat::sessions::archive_session,
+            chat::sessions::read_session,
             chat::sessions::rename_session,
             chat::sessions::rerun_prompt,
             chat::sessions::route_card,

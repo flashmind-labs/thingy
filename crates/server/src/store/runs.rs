@@ -454,6 +454,19 @@ impl Store {
         .execute(&mut *tx)
         .await?
         .rows_affected();
+        // Writing in a chat reads it.
+        let read = inserted == 1
+            && matches!(opener, RunOpener::Prompt(_))
+            && sqlx::query(
+                "UPDATE chat_members SET unread = FALSE
+                 WHERE chat_id = $1 AND user_id = $2 AND unread",
+            )
+            .bind(chat)
+            .bind(user)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+                > 0;
         // A message the user sends brings an archived chat back to the lists.
         // Routine runs, and runs that only resume the chat, leave it archived.
         let restored = inserted == 1
@@ -470,12 +483,12 @@ impl Store {
                 > 0;
         // A new session shows up in the user's list right away, titled by
         // this first message.
-        let mut bumped = if inserted == 1 && (session == SessionChat::New || bot_bound || restored)
-        {
-            log_chat(&mut tx, chat, UpdateOp::Chat, Readers::User(user)).await?
-        } else {
-            Vec::new()
-        };
+        let mut bumped =
+            if inserted == 1 && (session == SessionChat::New || bot_bound || restored || read) {
+                log_chat(&mut tx, chat, UpdateOp::Chat, Readers::User(user)).await?
+            } else {
+                Vec::new()
+            };
         // Every device shows the prompt or routine separator until the turn replaces it.
         if inserted == 1 {
             match opener {
@@ -569,6 +582,29 @@ impl Store {
                 .await?
                 .flatten();
         let mut was_user_prompt = false;
+
+        // A quiet routine run or a stop by the user is nothing new to read. Logged
+        // before the turn, so a client still gets the chat ahead of its messages.
+        let replied = turn
+            .as_ref()
+            .is_some_and(|turn| turn.bump && !turn.steps.is_empty());
+
+        if replied && status != RunStatus::Cancelled {
+            let marked = sqlx::query(
+                "UPDATE chat_members SET unread = TRUE
+                 WHERE chat_id = $1 AND user_id = $2 AND NOT unread",
+            )
+            .bind(chat)
+            .bind(user.as_ref())
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+
+            if marked > 0 {
+                let readers = Readers::User(user.as_ref());
+                bumped.extend(log_chat(&mut tx, chat, UpdateOp::Chat, readers).await?);
+            }
+        }
 
         if let Some(prompt) = prompt {
             let dropped = drop_prompt(&mut tx, chat, prompt).await?;

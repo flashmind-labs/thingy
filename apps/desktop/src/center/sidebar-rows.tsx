@@ -36,13 +36,15 @@ export function SidebarChatRow({
   menu(event: MouseEvent): void;
 }) {
   const age = formatSidebarAge(chat.updated_at, now);
+  // The open chat is being read.
+  const unread = chat.unread && !current;
   return (
     <div
-      className={`cc-si cc-chat${nested ? " cc-bot-chat" : ""}`}
+      className={`cc-si cc-chat${nested ? " cc-bot-chat" : ""}${unread ? " unread" : ""}`}
       onClick={open}
       onContextMenu={event => menu(event.nativeEvent)}
     >
-      <button type="button" className="open" title={chat.title} aria-label={chat.title} aria-current={current ? "true" : undefined}>
+      <button type="button" className="open" title={chat.title} aria-label={unread ? `${chat.title}, unread` : chat.title} aria-current={current ? "true" : undefined}>
         <span className="sidebar-icon" style={{ display: "contents" }}><Icon name="chat" /></span>
         <span className="tt">{chat.title}</span>
         {!answering && age && <span className="n cc-age">{age}</span>}

@@ -7,6 +7,7 @@ import { mergeSteps, savedSteps, type SavedStep } from "./turn-steps-state.ts";
 import { answeredTurns, approvalCard } from "./approval-cards.ts";
 import { body, drawLatest, forgetChat, newChat, renderChat, scrollDown } from "./chat.ts";
 import { sendQueued } from "./queue.ts";
+import { markSeen } from "./chats.ts";
 import { watchRun } from "./runs.ts";
 import type { Asking } from "./approval-cards.ts";
 import type { ToolOutput } from "./turns.ts";
@@ -150,6 +151,7 @@ export async function openSession(id: string): Promise<boolean> {
   const running = live.get(id)?.run;
   if (!running) forgetChat(id);
   renderChat();
+  markSeen(S.cache);
 
   if (running) {
     // renderChat put the kept body back where the reader left it.

@@ -174,8 +174,9 @@ fn is_summary(kind: &EntryKind) -> bool {
     matches!(kind, EntryKind::Developer { tag, .. } if tag.as_deref() == Some("summary"))
 }
 
-/// Session id, title, pinned, updated_at, bot_id and archived columns, reading `chats c` and `chat_members m`.
-const SESSION_COLUMNS: &str = "c.id, {title}, m.pinned, c.updated_at, c.bot_id, m.archived";
+/// Session id, title, pinned, updated_at, bot_id, archived and unread columns, reading `chats c` and `chat_members m`.
+const SESSION_COLUMNS: &str =
+    "c.id, {title}, m.pinned, c.updated_at, c.bot_id, m.archived, m.unread";
 
 /// Listed once a turn is saved or its first run is going, so it shows everywhere at once.
 const SHOWN: &str = "(EXISTS (SELECT 1 FROM sessions s WHERE s.chat_id = c.id)
@@ -204,7 +205,7 @@ fn session_columns() -> String {
     SESSION_COLUMNS.replace("{title}", SESSION_TITLE)
 }
 
-/// A session from the columns id, title, pinned, updated_at, bot_id and archived.
+/// A session from the columns id, title, pinned, updated_at, bot_id, archived and unread.
 fn session(r: &PgRow) -> Result<Session> {
     Ok(Session {
         id: r.try_get::<Uuid, _>(0)?.to_string(),
@@ -213,6 +214,7 @@ fn session(r: &PgRow) -> Result<Session> {
         updated_at: r.try_get::<DateTime<Utc>, _>(3)?.timestamp_millis(),
         bot_id: r.try_get(4)?,
         archived: r.try_get(5)?,
+        unread: r.try_get(6)?,
     })
 }
 
@@ -317,8 +319,8 @@ impl Store {
             .map(|r| {
                 Ok(FoundSession {
                     session: session(r)?,
-                    text: r.try_get(6)?,
-                    from_user: r.try_get(7)?,
+                    text: r.try_get(7)?,
+                    from_user: r.try_get(8)?,
                 })
             })
             .collect()
@@ -765,7 +767,7 @@ impl Store {
 
         let mut tx = self.pool.begin().await?;
         let changed =
-            sqlx::query("UPDATE chat_members SET pinned = $3 WHERE chat_id = $1 AND user_id = $2")
+            sqlx::query("UPDATE chat_members SET pinned = $3, kept_at = now() WHERE chat_id = $1 AND user_id = $2")
                 .bind(chat)
                 .bind(user.as_ref())
                 .bind(pinned)
@@ -795,7 +797,7 @@ impl Store {
         }
 
         let mut tx = self.pool.begin().await?;
-        sqlx::query("UPDATE chat_members SET archived = $3 WHERE chat_id = $1 AND user_id = $2")
+        sqlx::query("UPDATE chat_members SET archived = $3, kept_at = now() WHERE chat_id = $1 AND user_id = $2")
             .bind(chat)
             .bind(user.as_ref())
             .bind(archived)
@@ -805,6 +807,85 @@ impl Store {
         tx.commit().await?;
         self.announce(&bumped);
         Ok(true)
+    }
+
+    /// Clears the unread mark of `chat`; `false` when the user has no such chat.
+    pub(crate) async fn read_session(&self, user: &UserKey, chat: Uuid) -> Result<bool> {
+        if !self.owns_session(user, chat).await? {
+            return Ok(false);
+        }
+
+        let mut tx = self.pool.begin().await?;
+        let read = sqlx::query(
+            "UPDATE chat_members SET unread = FALSE, kept_at = now()
+             WHERE chat_id = $1 AND user_id = $2 AND unread",
+        )
+        .bind(chat)
+        .bind(user.as_ref())
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+
+        if read == 0 {
+            return Ok(true);
+        }
+
+        let bumped = log_chat(&mut tx, chat, UpdateOp::Chat, Readers::User(user.as_ref())).await?;
+        tx.commit().await?;
+        self.announce(&bumped);
+        Ok(true)
+    }
+
+    /// Archives every chat idle since before `cutoff` and returns how many. Kept: pinned or
+    /// unread chats, alerts, and chats with a routine, a run or a card still asking.
+    pub(crate) async fn archive_idle(&self, cutoff: DateTime<Utc>) -> Result<usize> {
+        const IDLE: &str = "c.id = m.chat_id AND c.kind = 'session'
+            AND NOT m.archived AND NOT m.pinned AND NOT m.unread
+            AND greatest(c.updated_at, m.kept_at) < $1
+            AND NOT EXISTS (SELECT 1 FROM chat_alerts a WHERE a.chat_id = c.id)
+            AND NOT EXISTS (SELECT 1 FROM crons r WHERE r.chat_id = c.id)
+            AND NOT EXISTS (SELECT 1 FROM webhooks w WHERE w.chat_id = c.id::text)
+            AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.chat_id = c.id
+                AND (r.status = 'running' OR r.resume_after IS NOT NULL))
+            AND NOT EXISTS (SELECT 1 FROM messages a
+                WHERE a.chat_id = c.id AND a.role = 'approval')";
+
+        let idle = sqlx::query(&format!(
+            "SELECT m.chat_id, m.user_id FROM chat_members m, chats c WHERE {IDLE}"
+        ))
+        .bind(cutoff)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut archived = 0;
+
+        // One transaction each, so no sweep holds several users' update counters at once.
+        for row in idle {
+            let chat: Uuid = row.try_get(0)?;
+            let user: String = row.try_get(1)?;
+            let mut tx = self.pool.begin().await?;
+            // Checked again: the chat may have woken since it was listed.
+            let updated = sqlx::query(&format!(
+                "UPDATE chat_members m SET archived = TRUE FROM chats c
+                 WHERE {IDLE} AND m.chat_id = $2 AND m.user_id = $3"
+            ))
+            .bind(cutoff)
+            .bind(chat)
+            .bind(&user)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+
+            if updated == 0 {
+                continue;
+            }
+
+            let bumped = log_chat(&mut tx, chat, UpdateOp::Chat, Readers::User(&user)).await?;
+            tx.commit().await?;
+            self.announce(&bumped);
+            archived += 1;
+        }
+
+        Ok(archived)
     }
 
     /// Restores the chat of run `run_id`, for a message sent into it.

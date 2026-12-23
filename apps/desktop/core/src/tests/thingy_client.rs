@@ -215,6 +215,7 @@ fn keep_a_chat(chats: &Chats) -> Uuid {
                     apps_shared: true,
                     bot_id: None,
                     archived: false,
+                    unread: false,
                 },
             },
             message(

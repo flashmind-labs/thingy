@@ -633,6 +633,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "agent metrics",
         include_str!("../../migrations/0143_agent_metrics.sql"),
     ),
+    (
+        144,
+        "chat_unread",
+        include_str!("../../migrations/0144_chat_unread.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

@@ -4,7 +4,7 @@ import "./keys.ts";
 import { approvalNotice, answeredTurns } from "../chat/approval-cards.ts";
 import { renderChat } from "../chat/chat.ts";
 import { watchRun } from "../chat/runs.ts";
-import { loadChats } from "../chat/chats.ts";
+import { loadChats, markSeen } from "../chat/chats.ts";
 import { copy } from "../ui/parts.ts";
 import { bar, here, live, type LinkState, PANE, S } from "./core.ts";
 import { learnedHotkey, refreshHints } from "./hints.ts";
@@ -52,6 +52,9 @@ function refreshShown(id: string | null) {
   if (current?.run) current.refreshAfter = true;
   else refreshSession(id).then(() => watchRun(id));
 }
+
+// A reply that came while the window was away is read on coming back to it.
+window.addEventListener("focus", () => { markSeen(S.cache); reloadChats(); });
 
 listen<string | null>("sessions-changed", e => {
   refreshShown(e.payload);

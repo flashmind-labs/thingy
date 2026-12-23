@@ -31,6 +31,7 @@ fn chats_list_newest_first() {
         updated_at,
         bot_id: None,
         archived: false,
+        unread: false,
     };
     let lists = PaletteLists {
         chats: Some(vec![session("old", 1), session("new", 5)]),

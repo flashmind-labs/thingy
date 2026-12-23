@@ -15,9 +15,9 @@ use thingy_desktop_core::thingy::{image_uris, uploads};
 use thingy_proto::{
     ApiError, ArchiveSession, CancelRun, Chart, ChartRange, ContextUsage, DeleteSession,
     DeleteTurnsFrom, DropSteer, DropSteerWith, GetContextUsage, GetRouteCard, GetSessionAgents,
-    GetSessionFiles, GetSessionSources, GetShownCard, ListActiveRuns, PinSession, ReasoningLevel,
-    RenameSession, RouteCard, SentFiles, Session, SessionMatch, ShownCard, SteerRun, SteerRunWith,
-    Steered, StockChart, StopAgent, TurnAgent, TurnSources,
+    GetSessionFiles, GetSessionSources, GetShownCard, ListActiveRuns, PinSession, ReadSession,
+    ReasoningLevel, RenameSession, RouteCard, SentFiles, Session, SessionMatch, ShownCard,
+    SteerRun, SteerRunWith, Steered, StockChart, StopAgent, TurnAgent, TurnSources,
 };
 use uuid::Uuid;
 
@@ -356,6 +356,20 @@ pub async fn archive_session(thingy: Service<'_>, id: String, archived: bool) ->
     }
 
     thingy.chats().set_archived(chat, archived);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn read_session(thingy: Service<'_>, id: String) -> Result<()> {
+    let chat = Uuid::parse_str(&id).map_err(|_| DesktopError::BadRequest("not a chat".into()))?;
+
+    match thingy.call(ReadSession { id: chat }).await {
+        Ok(()) => thingy.chats().set_read(chat),
+        // A server too old to know marks nothing unread either.
+        Err(e) if unknown_op(&e) => {}
+        Err(e) => return Err(e),
+    }
+
     Ok(())
 }
 

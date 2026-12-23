@@ -288,3 +288,7 @@ pub(super) async fn archive_session(
 ) -> Reply<()> {
     found(cx.user.archive_session(id, archived).await?)
 }
+
+pub(super) async fn read_session(cx: Cx, ReadSession { id }: ReadSession) -> Reply<()> {
+    found(cx.user.read_session(id).await?)
+}

@@ -1833,4 +1833,6 @@ requests! {
     /// What background agents changed for the caller in the last 7 days,
     /// newest first; `before` is `AgentLogPage::next`.
     527 ListAgentLog { #[serde(default)] before: Option<i64> } => Call<AgentLogPage>
+    /// Says the caller has read chat `id`, which clears `Session::unread`.
+    528 ReadSession { id: Uuid } => Call<()>
 }

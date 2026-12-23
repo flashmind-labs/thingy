@@ -460,6 +460,9 @@ ffi_structs! {
         /// `false` from a server before archiving.
         #[serde(default)]
         pub archived: bool,
+        /// Thingy replied since the caller last read it.
+        #[serde(default)]
+        pub unread: bool,
     }
 
     /// A shared copy of a session. Sharing was removed; released apps still read it.
@@ -534,6 +537,9 @@ ffi_structs! {
         /// Closed by the caller: left out of the lists until restored.
         #[serde(default)]
         pub archived: bool,
+        /// Thingy replied since the caller last read it.
+        #[serde(default)]
+        pub unread: bool,
     }
 
     /// One step of a chat: a message, a tool call, an approval card.

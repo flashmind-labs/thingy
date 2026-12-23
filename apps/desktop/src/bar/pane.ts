@@ -6,7 +6,7 @@ import { renderApps } from "../settings/apps.ts";
 import { body, focusAsk, newChat, renderChat } from "../chat/chat.ts";
 import { grow } from "../chat/ask-height.ts";
 import { send, watchRun } from "../chat/runs.ts";
-import { renderChats, rows, type SessionSummary } from "../chat/chats.ts";
+import { renderChats, markSeen, rows, type SessionSummary } from "../chat/chats.ts";
 import { changeListeners, type ChatRow, connectWindow, current, live, type PaneNow, S } from "./core.ts";
 import { refreshHints } from "./hints.ts";
 import { openSession } from "../chat/history.ts";
@@ -143,7 +143,7 @@ export const pane = {
   /// Chats, newest first, pinned ones as the bar lists them.
   async chatRows(): Promise<ChatRow[]> {
     await start();
-    return rows(await invoke<SessionSummary[]>("list_sessions"));
+    return markSeen(rows(await invoke<SessionSummary[]>("list_sessions")));
   },
   /// The chats a reply streams into here.
   running(): string[] {
