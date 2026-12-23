@@ -1,6 +1,6 @@
 //! A chat's tool calls as the phone shows them, with their secrets blanked.
 
-use super::Phone;
+use super::{Phone, retryable};
 use std::collections::HashMap;
 use tauri::State;
 use thingy_proto::{GetToolArguments, GetToolLabels, HistoryTool, SPAWN_AGENT};
@@ -44,6 +44,15 @@ pub(super) struct ToolDetails {
     arguments: HashMap<String, String>,
 }
 
+/// What the server kept: nothing when it refuses, as one from before these
+/// requests does. A lost connection stays an error, so the phone asks again.
+fn kept<T: Default>(answer: anyhow::Result<T>) -> anyhow::Result<T> {
+    match answer {
+        Err(e) if !retryable(&e) => Ok(T::default()),
+        answer => answer,
+    }
+}
+
 /// The details of every tool call of chat `id`. Empty from a server that
 /// does not keep them, and the steps then show without them.
 #[tauri::command]
@@ -53,13 +62,11 @@ pub(super) async fn tool_details(phone: State<'_, Phone>, id: Uuid) -> tauri::Re
     let (labels, arguments) = join!(phone.read(&labels), phone.read(&arguments));
 
     Ok(ToolDetails {
-        labels: labels
-            .unwrap_or_default()
+        labels: kept(labels)?
             .into_iter()
             .map(|label| (label.call_id, label.description))
             .collect(),
-        arguments: arguments
-            .unwrap_or_default()
+        arguments: kept(arguments)?
             .into_iter()
             .map(|call| (call.call_id, checked(arguments_detail(&call.arguments))))
             .collect(),

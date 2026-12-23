@@ -296,8 +296,9 @@ enum HistoryReply {
 
 #[tauri::command]
 fn history_scope(phone: State<'_, Phone>) -> tauri::Result<String> {
+    // The version drops the copies kept before tool outputs were blanked.
     Ok(format!(
-        "{}:{}",
+        "{}:{}:2",
         phone.key.public(),
         phone.current()?.base()
     ))

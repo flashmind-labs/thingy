@@ -279,6 +279,13 @@ async function toolDetails(t: Thread, redraw: () => void) {
       args: got.arguments[id] ?? known?.args ?? null,
     });
   }
+  // One the server kept nothing for is not asked about again.
+  for (const message of t.messages)
+    for (const { call_id: id, pending } of message[3]) {
+      const known = calls.get(id);
+      if (!pending && known?.args == null)
+        calls.set(id, { label: known?.label ?? "", args: "" });
+    }
   t.calls = calls;
   redraw();
 }

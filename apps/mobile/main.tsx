@@ -785,22 +785,23 @@ function App() {
                       running={!!progress && last}
                     />
                   )}
-                  {!open && (stop ? stop.text : message[1].trim()) && (
-                    <MessageBody
-                      chat={chat.id}
-                      index={index}
-                      editable={canEdit(thread, index)}
-                      edit={setEditing}
-                      message={
-                        stop
-                          ? [false, stop.text, message[2], message[3]]
-                          : message
-                      }
-                      streaming={!!progress && last}
-                      action={sendCard}
-                      onError={setError}
-                    />
-                  )}
+                  {!open &&
+                    (message[0] || (stop ? stop.text : message[1].trim())) && (
+                      <MessageBody
+                        chat={chat.id}
+                        index={index}
+                        editable={canEdit(thread, index)}
+                        edit={setEditing}
+                        message={
+                          stop
+                            ? [false, stop.text, message[2], message[3]]
+                            : message
+                        }
+                        streaming={!!progress && last}
+                        action={sendCard}
+                        onError={setError}
+                      />
+                    )}
                   {stop && (
                     <div className="actions stopped">
                       <small>{stop.reason}</small>
