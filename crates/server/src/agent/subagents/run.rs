@@ -11,13 +11,11 @@ use flashmind::{
     types::{AgentEvent, ToolRegistry},
 };
 use std::sync::{Arc, Mutex};
-use tokio::{sync::mpsc, time::sleep};
+use tokio::sync::mpsc;
 
 /// Why a run ended without a decision.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Failure {
-    #[error("ran out of time")]
-    TimedOut,
     #[error("used {used} tokens, over its budget of {budget}")]
     OverBudget { used: u64, budget: u64 },
     #[error("ended without a decision")]
@@ -150,10 +148,6 @@ impl Subagents {
             .system_prompt(kind.instructions)
             .llm(llm)
             .tools(registry);
-        let builder = match kind.max_turns {
-            Some(turns) => builder.max_iterations(turns),
-            None => builder,
-        };
         let spawned = manager.spawn(builder).await;
         let handle = match spawned.and_then(|id| manager.conversation(id)) {
             Ok(handle) => handle,
@@ -188,19 +182,11 @@ impl Subagents {
         let mut received = events.lock().await;
         let mut decided = None;
         let mut used: u64 = 0;
-        let deadline = async {
-            match kind.time_limit {
-                Some(limit) => sleep(limit).await,
-                None => std::future::pending().await,
-            }
-        };
-        tokio::pin!(deadline);
         let ended = loop {
             // Biased so the events a run sent before it ended are read
             // before its end: a run over budget fails even if it finished.
             tokio::select! {
                 biased;
-                _ = &mut deadline => break Err(Failure::TimedOut),
                 _ = self.stop.cancelled() => break Err(Failure::Cancelled),
                 _ = watch.cancel.cancelled() => break Err(Failure::Cancelled),
                 event = received.recv() => {

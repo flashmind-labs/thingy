@@ -24,7 +24,7 @@ use flashmind::{
     },
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, fmt::Write, sync::Arc, time::Duration};
+use std::{collections::HashMap, fmt::Write, sync::Arc};
 use strum::VariantNames;
 use uuid::Uuid;
 
@@ -66,9 +66,7 @@ Rules:
 pub(crate) static KIND: Kind = Kind {
     name: "memory_keeper",
     instructions: INSTRUCTIONS,
-    max_turns: None,
     max_tokens: None,
-    time_limit: Some(Duration::from_secs(300)),
 };
 
 pub(crate) const REMEMBER: &str = "remember";

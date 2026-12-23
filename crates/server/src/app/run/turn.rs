@@ -12,8 +12,7 @@ use super::{
         },
         memory_context,
     },
-    IDLE_TIMEOUT, MAX_CONTINUES, MAX_RUN, MEMORY_RECALL_TIMEOUT, RESUMED, SCHEDULED_TASK_CHARS,
-    TOOL_IDLE_TIMEOUT,
+    IDLE_TIMEOUT, MEMORY_RECALL_TIMEOUT, RESUMED, SCHEDULED_TASK_CHARS, TOOL_IDLE_TIMEOUT,
     attached::{self, Reader, Reading},
     failure_on, gave_up, keep_stopped, languages_line, linked, prompt, recover, register_web_tools,
     steer::{self, Pass, Taken},
@@ -70,7 +69,7 @@ use std::{
     },
     time::SystemTime,
 };
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, timeout};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -1019,14 +1018,10 @@ impl App {
             RunStatus::Waiting
         } else {
             timer.prepared();
-            let hard_stop = sleep(MAX_RUN);
-            tokio::pin!(hard_stop);
-
             let mut input = input;
             // A finished reply is checked once; one that stopped partway is rechecked after each
-            // pass, up to `MAX_CONTINUES` times.
+            // pass until it is done.
             let mut checks_left = 1;
-            let mut continues = 0;
             // Where the reply stood at the last check, so the next one reads
             // only what the agent wrote since.
             let mut checked_to = 0;
@@ -1076,7 +1071,6 @@ impl App {
                         let event = tokio::select! {
                             biased;
                             _ = cancel.cancelled() => break self.stopped(),
-                            _ = &mut hard_stop => { cancel.cancel(); break RunStatus::TimedOut; },
                             event = timeout(
                                 if tools_running > 0 || compacting { TOOL_IDLE_TIMEOUT } else { IDLE_TIMEOUT },
                                 stream.next(),
@@ -1309,8 +1303,7 @@ impl App {
                     quiet_since = Some(Utc::now());
                 }
 
-                if verdict.unfinished() && continues < MAX_CONTINUES {
-                    continues += 1;
+                if verdict.unfinished() {
                     checks_left = 1;
                 }
 

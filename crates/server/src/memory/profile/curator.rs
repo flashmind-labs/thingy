@@ -37,11 +37,10 @@ use std::{
     collections::{HashMap, HashSet},
     fmt::Write,
     sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
-    time::{Duration, Instant},
+    time::Instant,
 };
 use uuid::Uuid;
 
-const CURATOR_TIMEOUT: Duration = Duration::from_secs(240);
 const MAX_TEXT: usize = 400;
 const MAX_DETAIL: usize = 120;
 const MAX_NAME: usize = 120;
@@ -365,9 +364,7 @@ async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Resu
     static KIND: crate::agent::subagents::Kind = crate::agent::subagents::Kind {
         name: "profile_curator",
         instructions: CURATOR_INSTRUCTIONS,
-        max_turns: Some(48),
         max_tokens: Some(1_500_000),
-        time_limit: Some(CURATOR_TIMEOUT),
     };
 
     let spec: Spec<()> = Spec {

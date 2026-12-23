@@ -16,7 +16,6 @@ use std::{
     collections::HashMap,
     future::Future,
     sync::{Arc, Mutex},
-    time::Duration,
 };
 use tokio::{sync::Notify, task::JoinSet};
 
@@ -58,12 +57,8 @@ pub struct Kind {
     pub name: &'static str,
     /// Its system prompt.
     pub instructions: &'static str,
-    /// Model calls one run may make; `None` sets no limit.
-    pub max_turns: Option<usize>,
     /// Prompt and completion tokens one run may use, summed over its calls; `None` sets no limit.
     pub max_tokens: Option<u64>,
-    /// The longest one run may take; `None` sets no limit.
-    pub time_limit: Option<Duration>,
 }
 
 /// One run of a kind, ending in one of `decisions`.

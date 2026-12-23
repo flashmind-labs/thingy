@@ -10,15 +10,12 @@ use flashmind::types::{
     tool::{Tool, ToolContext, ToolResult},
 };
 use serde_json::{Value, json};
-use std::time::Duration;
 use uuid::Uuid;
 
 const KIND: Kind = Kind {
     name: "test",
     instructions: "You pick a colour.",
-    max_turns: Some(3),
     max_tokens: Some(1000),
-    time_limit: Some(Duration::from_secs(10)),
 };
 
 /// How the fake model behaves.
@@ -153,7 +150,7 @@ async fn a_run_returns_the_decision_it_called() {
 }
 
 #[tokio::test]
-async fn a_run_stops_at_its_token_budget_and_turn_limit() {
+async fn a_run_stops_at_its_token_budget() {
     assert!(matches!(
         run(Script::Expensive).await,
         Err(Failure::OverBudget { budget: 1000, .. })

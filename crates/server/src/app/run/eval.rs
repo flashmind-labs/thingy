@@ -6,7 +6,7 @@
 
 use super::{
     super::{App, context::ContextInput, learning::drop_follow_ups, memory_context},
-    IDLE_TIMEOUT, MAX_CONTINUES, MAX_RUN, TOOL_IDLE_TIMEOUT, failure_message, prompt,
+    IDLE_TIMEOUT, TOOL_IDLE_TIMEOUT, failure_message, prompt,
     steer::{self, Pass},
     turn::{recall_for, saved_memories, with_user_lines},
 };
@@ -46,10 +46,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tokio::{
-    sync::mpsc::UnboundedSender,
-    time::{timeout, timeout_at},
-};
+use tokio::{sync::mpsc::UnboundedSender, time::timeout_at};
 use uuid::Uuid;
 
 /// What the desktop app draws under a reply; the eval runs as a desktop turn.
@@ -60,9 +57,6 @@ const DRAWS: Draws = Draws {
     secrets: false,
     choices: true,
 };
-
-/// How long past [`MAX_RUN`] a run may take to wrap up before it is dropped.
-const BACKSTOP: Duration = Duration::from_secs(60);
 
 /// The longest a call's arguments run in the report's list of calls.
 const SHORT_ARGS: usize = 160;
@@ -350,16 +344,7 @@ impl App {
         let (user, conversation, apps) = (&user, &conversation, &apps);
         let one = |model: Model| async move {
             let run = self.eval_one(user, conversation, apps, &model, request, seen, events);
-            // A backstop: a run's own deadline keeps what it did by then.
-            let run = match timeout(MAX_RUN + BACKSTOP, run).await {
-                Ok(run) => run,
-                Err(_) => ModelRun {
-                    model: model.to_string(),
-                    end: End::TimedOut,
-                    elapsed: MAX_RUN,
-                    ..ModelRun::default()
-                },
-            };
+            let run = run.await;
             let _ = events.send(done(&run));
             run
         };
@@ -548,9 +533,7 @@ impl App {
             context: None,
             parts: None,
         };
-        let deadline = tokio::time::Instant::now() + MAX_RUN;
         let mut checks_left = 1;
-        let mut continues = 0;
         let mut checked_to = 0;
 
         loop {
@@ -575,7 +558,6 @@ impl App {
                 );
                 tokio::pin!(stream);
                 let limits = Limits {
-                    deadline,
                     max_calls: request.max_calls,
                 };
                 follow(stream, &cancel, limits, &blocked, events, out).await
@@ -619,8 +601,7 @@ impl App {
                 return Ok(());
             };
 
-            if verdict.unfinished() && continues < MAX_CONTINUES {
-                continues += 1;
+            if verdict.unfinished() {
                 checks_left = 1;
             }
 
@@ -772,9 +753,8 @@ impl App {
     }
 }
 
-/// When a run stops: at `deadline`, or after `max_calls` tool calls in all when set.
+/// When a run stops: after `max_calls` tool calls in all when set.
 struct Limits {
-    deadline: tokio::time::Instant,
     max_calls: Option<usize>,
 }
 
@@ -788,10 +768,7 @@ async fn follow(
     events: &Events,
     out: &mut ModelRun,
 ) -> End {
-    let Limits {
-        deadline,
-        max_calls,
-    } = limits;
+    let Limits { max_calls } = limits;
     let mut tools_running = 0usize;
     let mut after_tool = false;
 
@@ -801,7 +778,7 @@ async fn follow(
         } else {
             IDLE_TIMEOUT
         };
-        let until = deadline.min(tokio::time::Instant::now() + idle);
+        let until = tokio::time::Instant::now() + idle;
         let event = match timeout_at(until, stream.next()).await {
             Ok(Some(Pass::Agent(event))) => event,
             Ok(Some(Pass::Steered(_) | Pass::Compacting | Pass::Checkpoint(_))) => continue,

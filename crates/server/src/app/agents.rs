@@ -46,9 +46,7 @@ use uuid::Uuid;
 const KIND: Kind = Kind {
     name: "chat_agent",
     instructions: include_str!("../../prompts/agent.md"),
-    max_turns: None,
     max_tokens: None,
-    time_limit: None,
 };
 
 /// How often a running agent tells the turn it is still working, so a long model call or a
@@ -735,9 +733,7 @@ const BOT_KIND: Kind = Kind {
     instructions: "You are a custom bot delegated a task by Thingy. Follow the bot persona \
         and instructions in your context strictly. Use only the tools given to you, claim an \
         action only after a tool confirms it, and return a clear, concise result.",
-    max_turns: None,
     max_tokens: None,
-    time_limit: None,
 };
 
 /// Delegates a task to one of the user's enabled custom bots with that bot's scoped tools.

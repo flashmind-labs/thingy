@@ -25,11 +25,6 @@ use flashmind::{
 use std::{sync::Arc, time::Duration};
 use tokio::sync::RwLock;
 
-/// The longest any run may take.
-const MAX_RUN: Duration = Duration::from_secs(15 * 60);
-/// How many times a reply that stopped partway through the task is sent back to continue.
-const MAX_CONTINUES: usize = 6;
-
 /// How long a run may go without a single event from the model or a tool.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 /// The idle limit while a tool runs: crawls poll quietly for up to two minutes.
