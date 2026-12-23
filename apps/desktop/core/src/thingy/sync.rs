@@ -324,10 +324,10 @@ impl Chats {
         }
     }
 
-    /// Marks a chat read ahead of the log, after doing so on the server.
-    pub fn set_read(&self, id: Uuid) {
+    /// Marks a chat read or unread ahead of the log, after doing so on the server.
+    pub fn set_unread(&self, id: Uuid, unread: bool) {
         if let Some(chat) = self.synced().chats.get_mut(&id) {
-            chat.unread = false;
+            chat.unread = unread;
         }
     }
 

@@ -535,6 +535,19 @@ dialog#pane-box::backdrop {
   max-width: 100%;
   white-space: nowrap;
 }
+.chat-row .dchat.unread .t > span:first-child {
+  font-weight: 600;
+}
+.chat-row .dchat.unread .t > span:first-child::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: middle;
+}
 .chat-options {
   display: flex;
   align-items: center;

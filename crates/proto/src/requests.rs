@@ -1837,4 +1837,6 @@ requests! {
     527 ListAgentLog { #[serde(default)] before: Option<i64> } => Call<AgentLogPage>
     /// Says the caller has read chat `id`, which clears `Session::unread`.
     528 ReadSession { id: Uuid } => Call<()>
+    /// Marks chat `id` unread for the caller, which sets `Session::unread`.
+    529 UnreadSession { id: Uuid } => Call<()>
 }

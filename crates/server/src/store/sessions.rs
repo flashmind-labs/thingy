@@ -798,22 +798,32 @@ impl Store {
 
     /// Clears the unread mark of `chat`; `false` when the user has no such chat.
     pub(crate) async fn read_session(&self, user: &UserKey, chat: Uuid) -> Result<bool> {
+        self.mark_session(user, chat, false).await
+    }
+
+    /// Marks `chat` unread; `false` when the user has no such chat.
+    pub(crate) async fn unread_session(&self, user: &UserKey, chat: Uuid) -> Result<bool> {
+        self.mark_session(user, chat, true).await
+    }
+
+    async fn mark_session(&self, user: &UserKey, chat: Uuid, unread: bool) -> Result<bool> {
         if !self.owns_session(user, chat).await? {
             return Ok(false);
         }
 
         let mut tx = self.pool.begin().await?;
-        let read = sqlx::query(
-            "UPDATE chat_members SET unread = FALSE, kept_at = now()
-             WHERE chat_id = $1 AND user_id = $2 AND unread",
+        let marked = sqlx::query(
+            "UPDATE chat_members SET unread = $3, kept_at = now()
+             WHERE chat_id = $1 AND user_id = $2 AND unread <> $3",
         )
         .bind(chat)
         .bind(user.as_ref())
+        .bind(unread)
         .execute(&mut *tx)
         .await?
         .rows_affected();
 
-        if read == 0 {
+        if marked == 0 {
             return Ok(true);
         }
 

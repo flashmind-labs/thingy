@@ -187,6 +187,22 @@ export async function setArchived(c: ChatItem, archived: boolean) {
   if (view !== chatListView) showChats(view);
 }
 
+/// Marks chat `c` unread, or read. Marking the open chat unread leaves it, as
+/// a chat on screen counts as read.
+async function setUnread(c: ChatItem, unread: boolean) {
+  const on = paneOn();
+  if (unread && on.view === "chat" && on.session === c.id) go({ chat: { session: null, botId: null } });
+
+  try {
+    await invoke(unread ? "unread_session" : "read_session", { id: c.id });
+  } catch (e) {
+    confirmSheet({ title: unread ? "Could not mark the chat unread" : "Could not mark the chat read", text: String(e), action: "OK", run: async () => {} });
+    return;
+  }
+
+  await reloadChats();
+}
+
 /// Archives the chat on screen (⇧⌘W). Nothing for a chat not yet listed.
 export function archiveOpenChat() {
   const on = paneOn();
@@ -197,6 +213,7 @@ export function archiveOpenChat() {
 function chatMenu(e: MouseEvent, c: ChatItem) {
   openMenu(e, c.title, [
     { label: c.pinned ? "Unpin" : "Pin to top", on: () => setPinned(c, !c.pinned) },
+    { label: c.unread ? "Mark as read" : "Mark as unread", on: () => setUnread(c, !c.unread) },
     { label: c.archived ? "Restore" : "Archive", on: () => setArchived(c, !c.archived) },
     { label: "Rename…", on: () => renameSheet({ title: "Rename chat", value: c.title, run: async title => { await invoke("rename_session", { id: c.id, title }); await reloadChats(); } }) },
     { label: "Delete…", warn: true, on: () => deleteChat(c) },

@@ -35,7 +35,7 @@ interface SessionMatch {
 
 /// A chat action, as the row buttons name it.
 export type ChatAction =
-  | "rename" | "delete" | "cancel" | "rename-save" | "delete-yes" | "pin" | "archive";
+  | "rename" | "delete" | "cancel" | "rename-save" | "delete-yes" | "pin" | "archive" | "unread";
 
 // Pinned first, then the latest.
 const byRecent = (a: ChatRow, b: ChatRow) => (Number(b.pinned) - Number(a.pinned)) || (b.updated_at - a.updated_at);
@@ -184,6 +184,10 @@ export async function chatAction(a: ChatAction) {
         break;
       case "pin":
         await invoke("pin_session", { id: c.id, pinned: !c.pinned });
+        reload();
+        break;
+      case "unread":
+        await invoke(c.unread ? "read_session" : "unread_session", { id: c.id });
         reload();
         break;
       case "archive":

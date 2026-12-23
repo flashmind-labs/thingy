@@ -28,6 +28,7 @@ use super::{
         get_session_agents, get_session_files, get_session_images, get_session_sources,
         get_shown_card, get_tool_arguments, get_tool_labels, list_chats, list_sessions,
         pin_session, read_session, rename_session, search_chats, search_sessions, sync_session,
+        unread_session,
     },
     settings::{
         add_app_account, add_mcp_server, add_mcp_server_with, connect_app, connect_mcp_server,
@@ -80,6 +81,7 @@ pub fn router() -> Router {
         .call(pin_session)
         .call(archive_session)
         .call(read_session)
+        .call(unread_session)
         .call(list_memories)
         .call(delete_memory)
         .call(update_memory)

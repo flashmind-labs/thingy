@@ -19,6 +19,8 @@ import {
   Trash2,
   Settings2,
   Archive,
+  Mail,
+  MailOpen,
   X,
   SquarePen,
   Pencil,
@@ -39,6 +41,7 @@ export type Chat = {
   bot_id: string | null;
   /** Closed: left out of the list, found by searching. */
   archived: boolean;
+  unread: boolean;
 };
 
 export function Drawer({
@@ -539,13 +542,18 @@ function ChatMenu({
   useEffect(() => {
     ref.current?.showModal();
   }, []);
-  async function apply(action: "rename" | "pin" | "archive" | "delete") {
+  async function apply(action: "rename" | "pin" | "unread" | "archive" | "delete") {
     if (saving || busy) return;
     save(true);
     try {
       if (action === "delete") {
         await invoke("delete_chat", { request: { id: chat.id } });
         await deleted(chat.id);
+      } else if (action === "unread") {
+        const unread = !chat.unread;
+        const command = unread ? "unread_chat" : "read_chat";
+        await invoke(command, { request: { id: chat.id } });
+        changed({ ...chat, unread });
       } else {
         const [command, patch] =
           action === "pin"
@@ -586,6 +594,10 @@ function ChatMenu({
             <button disabled={saving} onClick={() => void apply("pin")}>
               <Pin size={18} />
               {chat.pinned ? "Unpin" : "Pin"}
+            </button>
+            <button disabled={saving} onClick={() => void apply("unread")}>
+              {chat.unread ? <MailOpen size={18} /> : <Mail size={18} />}
+              {chat.unread ? "Mark as read" : "Mark as unread"}
             </button>
             <button disabled={saving} onClick={() => void apply("archive")}>
               <Archive size={18} />
@@ -679,7 +691,8 @@ function ChatRow({
   return (
     <div className="chat-row">
       <button
-        className="dchat"
+        className={chat.unread ? "dchat unread" : "dchat"}
+        aria-label={chat.unread ? `${chat.title || "Untitled"}, unread` : undefined}
         aria-current={current}
         disabled={busy}
         aria-haspopup="dialog"

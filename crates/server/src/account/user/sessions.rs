@@ -155,6 +155,13 @@ impl User {
         Ok(found)
     }
 
+    /// Marks a chat unread; `false` when the user has no such chat.
+    pub async fn unread_session(&self, session_id: Uuid) -> Result<bool> {
+        let found = self.store.unread_session(&self.key, session_id).await?;
+        self.changed("");
+        Ok(found)
+    }
+
     /// Restores the chat of run `run_id` if it was archived.
     pub async fn restore_run_chat(&self, run_id: &str) -> Result<()> {
         self.store.restore_run_chat(&self.key, run_id).await?;

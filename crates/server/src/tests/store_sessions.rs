@@ -563,6 +563,25 @@ async fn a_routine_run_leaves_its_chat_archived() {
 }
 
 #[tokio::test]
+async fn a_chat_can_be_marked_unread_again_by_its_owner_only() {
+    use crate::store::{TestDb, test_chat, test_turn};
+
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let alice = UserKey::for_test("alice");
+    let bob = UserKey::for_test("bob");
+    let chat = test_chat("kept");
+
+    test_turn(&store, &alice, chat, "hi", 1000).await.unwrap();
+    store.read_session(&alice, chat).await.unwrap();
+
+    assert!(!store.unread_session(&bob, chat).await.unwrap());
+    assert!(!store.sessions(&alice).await.unwrap()[0].unread);
+    assert!(store.unread_session(&alice, chat).await.unwrap());
+    assert!(store.sessions(&alice).await.unwrap()[0].unread);
+}
+
+#[tokio::test]
 async fn idle_chats_are_archived_unless_something_keeps_them() {
     use crate::store::{CreateRun, TestDb, test_chat, test_turn};
     use chrono::{Duration, Utc};

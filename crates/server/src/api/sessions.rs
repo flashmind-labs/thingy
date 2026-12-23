@@ -292,3 +292,7 @@ pub(super) async fn archive_session(
 pub(super) async fn read_session(cx: Cx, ReadSession { id }: ReadSession) -> Reply<()> {
     found(cx.user.read_session(id).await?)
 }
+
+pub(super) async fn unread_session(cx: Cx, UnreadSession { id }: UnreadSession) -> Reply<()> {
+    found(cx.user.unread_session(id).await?)
+}

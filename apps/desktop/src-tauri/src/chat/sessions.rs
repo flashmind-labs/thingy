@@ -17,7 +17,7 @@ use thingy_proto::{
     DeleteTurnsFrom, DropSteer, DropSteerWith, GetContextUsage, GetRouteCard, GetSessionAgents,
     GetSessionFiles, GetSessionSources, GetShownCard, ListActiveRuns, PinSession, ReadSession,
     ReasoningLevel, RenameSession, RouteCard, SentFiles, Session, SessionMatch, ShownCard,
-    SteerRun, SteerRunWith, Steered, StockChart, StopAgent, TurnAgent, TurnSources,
+    SteerRun, SteerRunWith, Steered, StockChart, StopAgent, TurnAgent, TurnSources, UnreadSession,
 };
 use uuid::Uuid;
 
@@ -364,12 +364,30 @@ pub async fn read_session(thingy: Service<'_>, id: String) -> Result<()> {
     let chat = Uuid::parse_str(&id).map_err(|_| DesktopError::BadRequest("not a chat".into()))?;
 
     match thingy.call(ReadSession { id: chat }).await {
-        Ok(()) => thingy.chats().set_read(chat),
+        Ok(()) => thingy.chats().set_unread(chat, false),
         // A server too old to know marks nothing unread either.
         Err(e) if unknown_op(&e) => {}
         Err(e) => return Err(e),
     }
 
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn unread_session(thingy: Service<'_>, id: String) -> Result<()> {
+    let chat = Uuid::parse_str(&id).map_err(|_| DesktopError::BadRequest("not a chat".into()))?;
+
+    match thingy.call(UnreadSession { id: chat }).await {
+        Ok(()) => {}
+        Err(e) if unknown_op(&e) => {
+            return Err(DesktopError::BadRequest(
+                "Update your Thingy server to mark chats unread.".into(),
+            ));
+        }
+        Err(e) => return Err(e),
+    }
+
+    thingy.chats().set_unread(chat, true);
     Ok(())
 }
 

@@ -333,6 +333,7 @@ export function Settings(
       bot_id,
       pinned: false,
       archived: false,
+      unread: false,
       updated_at: 0,
     });
   }
