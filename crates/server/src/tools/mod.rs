@@ -36,6 +36,7 @@ mod products;
 mod progress;
 pub(crate) mod read_file;
 mod route;
+mod routines;
 pub mod search;
 pub(crate) mod server_shell;
 pub(crate) mod sessions;
@@ -157,6 +158,8 @@ pub fn registry(
         }));
     }
 
+    registry.register(Arc::new(routines::EventRoutineTool { user: user.clone() }));
+    registry.register(Arc::new(routines::RoutineCheckTool { user: user.clone() }));
     registry.register(Arc::new(progress::TaskProgressTool));
 
     if draws.charts {

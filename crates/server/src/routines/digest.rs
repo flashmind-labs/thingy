@@ -70,12 +70,12 @@ pub(crate) async fn offer(user: &User) {
     }
 }
 
-/// Starts the digest run for `job`, or `None` when no mailbox is connected.
+/// Starts the digest run for `job`, or `None` when no mailbox is connected or no mail waits.
 pub(crate) async fn run(
     app: &Arc<App>,
     user: &Arc<User>,
     job: &CronJob,
-    busy: cron::WhenBusy,
+    start: cron::Start,
 ) -> Result<Option<Run>> {
     let mailboxes: Vec<Mailbox> = user
         .feeds()
@@ -148,7 +148,13 @@ pub(crate) async fn run(
         report.emails.iter().filter(|email| email.flagged).count()
     );
 
-    let run = cron::submit(app, user, job, &prompt(job, &report), busy).await?;
+    // Nothing to write about. A mailbox that could not be read is still told.
+    if start != cron::Start::Asked && report.is_empty() {
+        cron::skipped(app, job).await;
+        return Ok(None);
+    }
+
+    let run = cron::submit(app, user, job, prompt(job, &report).as_str().into(), start).await?;
     // The run has started, so a failure here must not report the routine as
     // failed; the emails stay flagged for the next digest.
     for (mailbox, ids) in handled {
@@ -173,6 +179,11 @@ struct Report {
 }
 
 impl Report {
+    /// Whether every mailbox was read and none has mail to tell about.
+    fn is_empty(&self) -> bool {
+        self.emails.is_empty() && self.failed.is_empty()
+    }
+
     /// Newest first, keeping every flagged email and at most `MAX_EMAILS` in all otherwise.
     fn trim(&mut self) {
         self.emails

@@ -11,7 +11,7 @@ use crate::{
     app::{App, TurnKind},
     lock,
     memory::starters::Generator,
-    store::{StoredBody, StoredMessage},
+    store::{SessionRef, StoredBody, StoredMessage},
 };
 use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
@@ -46,8 +46,9 @@ const MAX_MESSAGES: i64 = 400;
 pub(crate) trait Watcher: Send + Sync {
     fn kind(&self) -> WatcherKind;
 
-    /// Whether the new `messages` are worth a review; if not they are marked read.
-    fn worth_reading(&self, _messages: &[StoredMessage]) -> bool {
+    /// Whether the new `messages` are worth a review; if not they are marked read. The memory
+    /// keeper has read the chat up to `kept`.
+    fn worth_reading(&self, _messages: &[StoredMessage], _kept: Option<DateTime<Utc>>) -> bool {
         true
     }
 
@@ -467,7 +468,13 @@ async fn attempt(
         return Ok(job.upto);
     }
 
-    if !watcher.worth_reading(&messages) {
+    let session = SessionRef {
+        user: job.user.clone(),
+        id: job.chat,
+    };
+    let kept = app.store.memory_watermark(&session).await?;
+
+    if !watcher.worth_reading(&messages, kept) {
         return Ok(messages.last().map_or(job.upto, |message| message.id));
     }
 

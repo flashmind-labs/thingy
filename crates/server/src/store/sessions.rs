@@ -500,7 +500,8 @@ impl Store {
     ) -> Result<bool> {
         let mut tx = self.pool.begin().await?;
         let stored = sqlx::query(
-            "UPDATE chats SET title = $2, titled_at = now(), title_settled = $3
+            "UPDATE chats SET title = $2, titled_at = now(), title_settled = $3, title_tries = 0,
+                 title_tried_at = NULL
              WHERE id = $1 AND kind = 'session' AND NOT title_manual AND title_routine IS NULL",
         )
         .bind(session.id)
@@ -564,7 +565,19 @@ impl Store {
         .await?)
     }
 
+    /// Counts a failed try at a title of `session`, so the next one waits longer.
+    pub(crate) async fn title_failed(&self, session: &SessionRef) -> Result<()> {
+        sqlx::query(
+            "UPDATE chats SET title_tries = title_tries + 1, title_tried_at = now() WHERE id = $1",
+        )
+        .bind(session.id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Sessions not yet titled from the whole chat and changed since any title, idle for `idle`, with no run; ones untouched for a day are skipped.
+    /// After a failed try the wait is `idle`, doubling with each failure, or until the chat changes.
     pub async fn sessions_to_title(&self, idle: Duration) -> Result<Vec<SessionRef>> {
         let rows = sqlx::query(
             "SELECT m.user_id, c.id FROM chats c
@@ -577,6 +590,9 @@ impl Store {
                AND NOT c.title_settled
                AND NOT c.title_manual
                AND c.title_routine IS NULL
+               AND (c.title_tried_at IS NULL OR c.title_tried_at < c.updated_at
+                    OR c.title_tried_at <= now() - make_interval(
+                        secs => $1 * power(2, LEAST(GREATEST(c.title_tries - 1, 0), 10))))
                AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.chat_id = c.id AND r.status = 'running')
              LIMIT 20",
         )

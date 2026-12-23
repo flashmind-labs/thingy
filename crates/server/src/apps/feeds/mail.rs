@@ -424,6 +424,57 @@ impl<'a> Source<'a> {
     }
 }
 
+/// Words in a sender's address of mail nobody wrote in person.
+const BULK_SENDERS: [&str; 10] = [
+    "noreply",
+    "donotreply",
+    "newsletter",
+    "newsletters",
+    "news",
+    "marketing",
+    "promo",
+    "promotions",
+    "offers",
+    "deals",
+];
+/// How the link that leaves a mailing list reads, in the languages the server's users get mail in.
+const UNSUBSCRIBE: [&str; 9] = [
+    "unsubscribe",
+    "opt out",
+    "darse de baja",
+    "cancelar suscripci",
+    "cancelar la suscripci",
+    "désabonner",
+    "désinscrire",
+    "abmelden",
+    "abbestellen",
+];
+
+/// Whether `from` is an automated sender, such as `News <no-reply@example.com>`.
+fn bulk_sender(from: &str) -> bool {
+    let address = from
+        .rsplit_once('<')
+        .map_or(from, |(_, address)| address)
+        .to_lowercase();
+    let local = address
+        .split_once('@')
+        .map_or(address.as_str(), |(local, _)| local);
+    let joined = local.replace(['-', '_', '.'], "");
+
+    joined.contains("noreply")
+        || joined.contains("donotreply")
+        || local
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| BULK_SENDERS.contains(&word))
+}
+
+/// Whether `email`, with its whole body, came from an automated sender and says how to leave its
+/// list. For Fastmail and Outlook, which do not file such mail as Gmail does.
+fn is_bulk(email: &Email) -> bool {
+    let body = email.body.to_lowercase();
+    bulk_sender(&email.from) && UNSUBSCRIBE.iter().any(|words| body.contains(words))
+}
+
 /// Whether Composio refused a response for its size (only the message says so).
 fn too_large(error: &anyhow::Error) -> bool {
     error.to_string().contains(" returned 413")
@@ -504,11 +555,12 @@ pub(crate) async fn sync(
         .try_filter(move |email| future::ready(seen.insert(email.id.clone())))
         .zip(ticks)
         .map(|(email, ())| email)
-        .map_ok(|email| score(decision, &source, &today, email, digest).map(Ok))
+        .map_ok(|email| score(decision, &source, user, mailbox, &today, email, digest).map(Ok))
         .try_buffer_unordered(CONCURRENCY)
         .boxed();
     let mut outcome = Outcome::default();
-    let generator = app.generator(user.id());
+    let llm = app.background_llm();
+    let generator = app.generator_at(user.id(), &llm);
 
     while let Some((email, scores)) = scored.try_next().await? {
         // Left unseen, so the next run tries it again.
@@ -571,12 +623,8 @@ pub(crate) async fn worth_reading(
     today: &str,
     email: &Email,
 ) -> Result<f64> {
-    memory_probability(decision, &jev_state(today, email)).await
-}
-
-async fn memory_probability(decision: &DecisionTool, state: &str) -> Result<f64> {
     decision
-        .probability_with(state, EMAIL_QUESTION, &EMAIL_CRITERIA)
+        .probability_with(&jev_state(today, email), EMAIL_QUESTION, &EMAIL_CRITERIA)
         .await
 }
 
@@ -590,31 +638,58 @@ pub(crate) fn worth_learning(probability: f64) -> bool {
     probability >= MEMORY_THRESHOLD
 }
 
-/// Fetches the body and asks Jev whether it teaches a lasting fact and needs attention.
+const MEMORY: &str = "memory";
+const ATTENTION: &str = "attention";
+
+/// Fetches the body and asks Jev, in one request, whether it teaches a lasting fact and needs
+/// attention. What event triage already decided about the attention is not asked again.
 async fn score(
     decision: &DecisionTool,
     source: &Source<'_>,
+    user: &User,
+    mailbox: Mailbox,
     today: &str,
     mut email: Email,
     digest: bool,
 ) -> (Email, Scores) {
     source.fill_body(&mut email).await;
     let state = jev_state(today, &email);
-    let memory = memory_probability(decision, &state);
     let recent = Utc::now() - Days::days(ATTENTION_DAYS);
-    let attention = async {
-        if !digest || email.sent || email.received < recent {
-            return None;
-        }
-
-        decision
-            .probability_with(&state, ATTENTION_QUESTION, &ATTENTION_CRITERIA)
+    let wanted = digest && !email.sent && email.received >= recent;
+    let decided = match wanted {
+        true => user
+            .mail_verdict(mailbox.into(), &email.id)
             .await
-            .inspect_err(|error| log::debug!("mail: attention not scored: {error:#}"))
+            .inspect_err(|error| log::debug!("mail: triage not read: {error:#}"))
             .ok()
+            .flatten()
+            .map(|needed| if needed { 1.0 } else { 0.0 }),
+        false => None,
     };
-    let (memory, attention) = futures::join!(memory, attention);
-    (email, Scores { memory, attention })
+    let mut questions = vec![(MEMORY, EMAIL_QUESTION, &EMAIL_CRITERIA)];
+
+    if wanted && decided.is_none() {
+        questions.push((ATTENTION, ATTENTION_QUESTION, &ATTENTION_CRITERIA));
+    }
+
+    let (memory, asked) = match decision.probabilities(&state, &questions).await {
+        Ok(answers) => (
+            answers
+                .get(MEMORY)
+                .copied()
+                .context("Decision model gave no probability"),
+            answers.get(ATTENTION).copied(),
+        ),
+        Err(error) => (Err(error), None),
+    };
+
+    (
+        email,
+        Scores {
+            memory,
+            attention: decided.or(asked),
+        },
+    )
 }
 
 /// Unread emails of `mailbox` received after `after`, not sent by the user.
@@ -626,6 +701,15 @@ pub(crate) async fn unread_after(
     let source = Source::new(user, mailbox).await?;
     let mut unread = source.list(after, Listing::Unread).await?;
     unread.retain(|email| !email.sent);
+
+    if mailbox != Mailbox::Gmail {
+        for email in unread.iter_mut().filter(|email| bulk_sender(&email.from)) {
+            // The end of the body, where the link is, is not in Fastmail's preview.
+            source.fill_body(email).await;
+            email.bulk = is_bulk(email);
+        }
+    }
+
     Ok(unread)
 }
 

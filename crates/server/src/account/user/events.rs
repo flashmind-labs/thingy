@@ -3,10 +3,10 @@
 use super::User;
 use crate::{
     protocol::Session,
-    routines::events::{AppEvent, Topic},
+    routines::events::{AppEvent, EventApp, Topic},
     store::{
-        EventRow, EventState, NewTriage, RecentEvent, TriageRow, TriggerRow, UpdateChat,
-        UpdateChatSeed, UpdateDetail, UpdateRow,
+        EventRoutine, EventRow, EventState, NewTriage, RecentEvent, TriageRow, TriggerRow,
+        UpdateChat, UpdateChatSeed, UpdateDetail, UpdateRow,
     },
 };
 use anyhow::Result;
@@ -35,6 +35,16 @@ impl User {
     /// Stores `event`; `None` when the same happening came before.
     pub(crate) async fn store_event(&self, event: &AppEvent) -> Result<Option<i64>> {
         self.store.insert_event(&self.key, event).await
+    }
+
+    /// The enabled routines that start on an app event.
+    pub(crate) async fn event_routines(&self) -> Result<Vec<EventRoutine>> {
+        self.store.event_routines(&self.key).await
+    }
+
+    /// Whether triage found that email `message` needs the user; `None` when it did not decide.
+    pub(crate) async fn mail_verdict(&self, app: EventApp, message: &str) -> Result<Option<bool>> {
+        self.store.mail_verdict(&self.key, app, message).await
     }
 
     pub async fn events_in(

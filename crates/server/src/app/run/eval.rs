@@ -986,6 +986,7 @@ fn eval_message(chat: Uuid, prompt: &str) -> Message {
         handed: None,
         screen: None,
         resumed: false,
+        untrusted: false,
     }
 }
 

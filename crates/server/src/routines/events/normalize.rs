@@ -301,11 +301,6 @@ pub fn from_email(mailbox: Mailbox, email: &Email) -> Option<AppEvent> {
         return None;
     }
 
-    let app = match mailbox {
-        Mailbox::Gmail => EventApp::Gmail,
-        Mailbox::Outlook => EventApp::Outlook,
-        Mailbox::Fastmail => EventApp::Fastmail,
-    };
     let raw = json!({
         "id": email.id,
         "from": email.from,
@@ -313,7 +308,7 @@ pub fn from_email(mailbox: Mailbox, email: &Email) -> Option<AppEvent> {
         "received": email.received.to_rfc3339(),
     });
     Some(mail_event(MailFields {
-        app,
+        app: mailbox.into(),
         id: &email.id,
         thread: email.thread.as_deref(),
         from: if email.from.is_empty() {

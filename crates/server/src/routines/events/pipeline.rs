@@ -2,8 +2,10 @@
 
 use super::{
     AppEvent, EventApp,
-    limit::{Limits, RateLimiter},
-    poll, triage, triggers,
+    limit::{self, LimitedRun, Limits},
+    poll,
+    realtime::{self, Listener},
+    triage, triggers,
 };
 use crate::{
     account::user::User,
@@ -23,10 +25,7 @@ use serde_json::Value;
 use std::{
     collections::HashMap,
     fmt::Write,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::{
@@ -100,9 +99,9 @@ pub struct Hub {
     stop: CancellationToken,
     /// Users with stored events waiting for a wake, and since when.
     pending: Mutex<HashMap<String, Instant>>,
-    limiter: Mutex<RateLimiter>,
-    /// Set while the realtime channel is subscribed.
-    realtime: AtomicBool,
+    limits: Mutex<Limits>,
+    /// Each user's realtime channel, by user id.
+    listeners: Mutex<HashMap<String, Listener>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -114,8 +113,8 @@ impl Default for Hub {
             receiver: Mutex::new(Some(receiver)),
             stop: CancellationToken::new(),
             pending: Mutex::default(),
-            limiter: Mutex::new(RateLimiter::new(Settings::default().limits)),
-            realtime: AtomicBool::new(false),
+            limits: Mutex::new(Settings::default().limits),
+            listeners: Mutex::default(),
             tasks: Mutex::default(),
         }
     }
@@ -129,20 +128,38 @@ impl Hub {
         for task in lock(&self.tasks).drain(..) {
             task.abort();
         }
+
+        lock(&self.listeners).clear();
     }
 
-    pub(crate) fn realtime_up(&self) -> bool {
-        self.realtime.load(Ordering::Relaxed)
+    /// Whether `user`'s realtime channel is subscribed, so their triggers arrive.
+    pub(crate) fn realtime_up(&self, user: &str) -> bool {
+        lock(&self.listeners).get(user).is_some_and(Listener::up)
     }
 
-    /// Whether `user` may wake the main agent now, counting it if so.
-    pub(super) fn take_wake(&self, user: &str) -> bool {
-        lock(&self.limiter).take_wake(user, Instant::now())
+    pub(super) fn limits(&self) -> Limits {
+        *lock(&self.limits)
     }
 
-    /// Uncounts a wake taken for `user` that started no run.
-    pub(super) fn give_back_wake(&self, user: &str) {
-        lock(&self.limiter).give_back_wake(user);
+    /// Keeps `user`'s channel open with their Composio key as it is now, closing one with an older key.
+    async fn listen(&self, app: &Arc<App>, user: &Arc<User>) {
+        let composio = user.composio_instance().await;
+        let mut listeners = lock(&self.listeners);
+
+        match composio {
+            None => {
+                listeners.remove(user.id());
+            }
+            Some(composio) => {
+                if !listeners
+                    .get(user.id())
+                    .is_some_and(|listener| listener.uses(&composio))
+                {
+                    let listener = realtime::listen(app, user, composio);
+                    listeners.insert(user.id().to_owned(), listener);
+                }
+            }
+        }
     }
 
     /// Queues `user`'s next triage, counting the wait from now.
@@ -176,7 +193,7 @@ pub fn start(app: &Arc<App>, settings: Settings) {
     let Some(receiver) = lock(&hub.receiver).take() else {
         return;
     };
-    *lock(&hub.limiter) = RateLimiter::new(settings.limits);
+    *lock(&hub.limits) = settings.limits;
     let tasks = vec![
         tokio::spawn(work(app.clone(), receiver, settings.clone())),
         tokio::spawn(sweep(app.clone(), settings.clone())),
@@ -276,30 +293,44 @@ async fn flush(app: &Arc<App>, settings: &Settings) {
         let Some(user) = app.user(&id) else { continue };
         // Kept waiting; it goes out with whatever comes next.
         if !app.subagents.has_room(Pool::Triage, &id)
-            || !lock(&app.events.limiter).take_triage(&id, now)
+            || !limit::take(app, &id, LimitedRun::Triage).await
         {
             app.events.mark_pending(&id, now);
             continue;
         }
 
         match start_triage(app, &user, settings).await {
-            Ok(Batch::More) => app.events.mark_pending(&id, now),
-            Ok(Batch::Done) => {}
+            Ok(Started::Triage(Batch::More)) => app.events.mark_pending(&id, now),
+            Ok(Started::Triage(Batch::Done)) => {}
+            Ok(Started::Nothing(left)) => {
+                limit::give_back(app, &id, LimitedRun::Triage).await;
+
+                if matches!(left, Batch::More) {
+                    app.events.mark_pending(&id, now);
+                }
+            }
             Err(error) => {
                 log::warn!("events: unable to start a triage: {error:#}; user={user}");
+                limit::give_back(app, &id, LimitedRun::Triage).await;
                 app.events.mark_pending(&id, now);
             }
         }
     }
 }
 
+/// What [`start_triage`] did, with whether events are left for another.
+enum Started {
+    Triage(Batch),
+    Nothing(Batch),
+}
+
 /// Moves a batch of `user`'s pending events to triaging and starts a triage run.
-async fn start_triage(app: &Arc<App>, user: &Arc<User>, settings: &Settings) -> Result<Batch> {
+async fn start_triage(app: &Arc<App>, user: &Arc<User>, settings: &Settings) -> Result<Started> {
     let rows = user
         .events_in(EventState::Pending, Duration::ZERO, settings.max_batch)
         .await?;
     if rows.is_empty() {
-        return Ok(Batch::Done);
+        return Ok(Started::Nothing(Batch::Done));
     }
 
     let ids: Vec<i64> = rows.iter().map(|row| row.id).collect();
@@ -310,11 +341,15 @@ async fn start_triage(app: &Arc<App>, user: &Arc<User>, settings: &Settings) -> 
     if app.subagents.spawn(Pool::Triage, user.id(), work).is_err() {
         user.move_events(&ids, EventState::Triaging, EventState::Pending, None)
             .await?;
-        return Ok(Batch::More);
+        return Ok(Started::Nothing(Batch::More));
     }
 
     let full = i64::try_from(rows.len()).is_ok_and(|n| n >= settings.max_batch);
-    Ok(if full { Batch::More } else { Batch::Done })
+    Ok(Started::Triage(if full {
+        Batch::More
+    } else {
+        Batch::Done
+    }))
 }
 
 /// Whether events of the same state are left after a wake.
@@ -480,6 +515,7 @@ async fn sweep(app: Arc<App>, settings: Settings) {
             _ = ticks.tick() => {}
         }
         let users: Vec<Arc<User>> = app.users();
+        lock(&app.events.listeners).retain(|id, _| users.iter().any(|user| user.id() == id));
         let sweeping = stream::iter(users).for_each_concurrent(SWEEP_CONCURRENCY, |user| {
             let (app, settings) = (&app, &settings);
             async move {
@@ -499,6 +535,8 @@ async fn sweep(app: Arc<App>, settings: Settings) {
 
 async fn sweep_user(app: &Arc<App>, user: &Arc<User>, settings: &Settings) {
     if settings.poll {
+        app.events.listen(app, user).await;
+
         if let Err(error) = triggers::sync_user(user).await {
             log::warn!("events: unable to set up triggers: {error:#}; user={user}");
         }
@@ -525,7 +563,7 @@ async fn sweep_user(app: &Arc<App>, user: &Arc<User>, settings: &Settings) {
         .await
     {
         Ok(rows) if !rows.is_empty() => {
-            if lock(&app.events.limiter).take_wake(user.id(), Instant::now())
+            if limit::take(app, user.id(), LimitedRun::Wake).await
                 && let Err(error) =
                     wake_batch(app, user, EventState::Held, Rule::Digest, settings).await
             {

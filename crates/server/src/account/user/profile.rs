@@ -90,13 +90,13 @@ impl User {
             .await
     }
 
-    pub(crate) async fn save_profile_curation_activity(
+    pub(crate) async fn profile_curation_failed(
         &self,
         activity: &[crate::protocol::ProfileActivityEvent],
         summary: Option<&str>,
     ) -> Result<()> {
         self.store
-            .save_profile_curation_activity(&self.key, activity, summary)
+            .profile_curation_failed(&self.key, activity, summary)
             .await
     }
 

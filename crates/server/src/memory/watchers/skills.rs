@@ -7,6 +7,7 @@ use super::{
 use crate::{memory::skills, protocol::AgentName, store::StoredMessage};
 use anyhow::Result;
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 
 pub(crate) struct SkillsWatcher;
 
@@ -17,7 +18,7 @@ impl Watcher for SkillsWatcher {
     }
 
     /// Only a stretch where Thingy did real work can hold steps worth keeping.
-    fn worth_reading(&self, messages: &[StoredMessage]) -> bool {
+    fn worth_reading(&self, messages: &[StoredMessage], _kept: Option<DateTime<Utc>>) -> bool {
         gate::busy(messages)
     }
 

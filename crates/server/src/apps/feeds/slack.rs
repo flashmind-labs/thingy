@@ -243,7 +243,8 @@ pub(crate) async fn sync(app: &App, decision: &DecisionTool, user: &User) -> Res
     let mut scored = stream::iter(windows)
         .map(|window| score(decision, &names, &today, window))
         .buffered(CONCURRENCY);
-    let generator = app.generator(user.id());
+    let llm = app.background_llm();
+    let generator = app.generator_at(user.id(), &llm);
 
     while let Some((window, score)) = scored.next().await {
         let probability = score.context("Jev failed")?;

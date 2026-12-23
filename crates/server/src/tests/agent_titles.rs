@@ -452,3 +452,54 @@ async fn a_typed_routine_name_is_never_replaced() {
     assert_eq!(name_routines(&store, Some("Plant care")).await, 0);
     assert_eq!(routine_label(&store, typed).await, "Plants");
 }
+
+#[tokio::test]
+async fn a_failed_title_waits_longer_each_time() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let llm = AgentLlmConfig::new("openai:test".parse().expect("a model name"));
+    let trip = SessionRef {
+        user: "alice".into(),
+        id: test_chat("trip"),
+    };
+    test_turn(
+        &store,
+        &UserKey::for_test("alice"),
+        trip.id,
+        "Plan a trip to Lisbon",
+        1000,
+    )
+    .await
+    .unwrap();
+    set_updated(&store, trip.id, "2 hours").await;
+    let tried = async |ago: &str| {
+        sqlx::query("UPDATE chats SET title_tried_at = now() - $1::interval WHERE id = $2")
+            .bind(ago)
+            .bind(trip.id)
+            .execute(store.pool())
+            .await
+            .unwrap();
+    };
+    let waiting = async || {
+        store
+            .sessions_to_title(IDLE_BEFORE_RETITLE)
+            .await
+            .unwrap()
+            .is_empty()
+    };
+
+    assert!(retitle_idle(&store, &Names(None), &llm).await.is_empty());
+    assert!(waiting().await, "not asked again on the next check");
+    tried("11 minutes").await;
+    assert!(!waiting().await);
+
+    // The second failure waits 20 minutes, the first waited 10.
+    assert!(retitle_idle(&store, &Names(None), &llm).await.is_empty());
+    tried("11 minutes").await;
+    assert!(waiting().await);
+    tried("21 minutes").await;
+    assert_eq!(
+        retitle_idle(&store, &Names(Some("Lisbon trip")), &llm).await,
+        vec![trip.clone()]
+    );
+}

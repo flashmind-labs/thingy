@@ -197,6 +197,7 @@ const BOTH: &[&str] = &[
      VALUES (gen_random_uuid(), $1, 'Person {t}', 'Friend', 'curated')",
     "INSERT INTO profile_curation (user_id, curated_at, memory_count, observation_count)
      VALUES ($1, now(), 5, 2)",
+    "INSERT INTO event_agent_runs (user_id, kind) VALUES ($1, 'wake')",
 ];
 
 /// Rows only the source has, none clashing with the target's but the one grant.

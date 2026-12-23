@@ -12,6 +12,7 @@ mod transcript;
 pub(crate) mod trigger;
 
 pub use config::{WatcherConfig, WatchersConfig};
+pub(crate) use memory::parse_scope;
 pub use runner::{Hub, Settings, TimingSettings, WatcherSettings, start};
 pub(crate) use trigger::{ChatActivity, WatcherState};
 

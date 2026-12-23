@@ -290,6 +290,7 @@ mod mac_access {
             },
             handed: None,
             resumed: false,
+            untrusted: false,
         }
     }
 
@@ -585,6 +586,7 @@ mod telegram_on_demand {
             draws: Draws::default(),
             handed: None,
             resumed: false,
+            untrusted: false,
         }
     }
 

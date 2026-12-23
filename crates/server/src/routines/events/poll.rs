@@ -138,7 +138,7 @@ async fn sources(app: &App, user: &User, topics: &Topics) -> Vec<PollSource> {
         return sources;
     }
 
-    let realtime = app.events.realtime_up();
+    let realtime = app.events.realtime_up(user.id());
 
     for feed in user.feeds().await {
         let source = match feed {

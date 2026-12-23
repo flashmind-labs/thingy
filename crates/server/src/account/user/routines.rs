@@ -3,6 +3,7 @@
 use super::User;
 use crate::{
     protocol::Cron,
+    routines::source_check::{CheckState, SourceCheck},
     store::{CronRun, GrantRow, NewGrant},
 };
 use anyhow::Result;
@@ -70,6 +71,25 @@ impl User {
     /// One of the user's jobs as the scheduler sees it.
     pub async fn cron_job(&self, id: Uuid) -> Result<Option<CronJob>> {
         self.store.cron_job(id, Some(self.key.as_ref())).await
+    }
+
+    /// The read routine `id` makes before its agent starts, if it has one.
+    pub(crate) async fn source_check(&self, id: Uuid) -> Result<Option<CheckState>> {
+        self.store.source_check(&self.key, id).await
+    }
+
+    /// Sets or clears the read of routine `id`; false when the user has no such scheduled routine.
+    pub(crate) async fn set_source_check(
+        &self,
+        id: Uuid,
+        check: Option<&SourceCheck>,
+    ) -> Result<bool> {
+        self.store.set_source_check(&self.key, id, check).await
+    }
+
+    /// Keeps the hash of what routine `id` read for the run that just started.
+    pub(crate) async fn source_seen(&self, id: Uuid, seen: &str) -> Result<()> {
+        self.store.source_seen(&self.key, id, seen).await
     }
 
     /// Deletes a job; `false` when the user has no such job.

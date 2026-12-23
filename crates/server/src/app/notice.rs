@@ -115,6 +115,8 @@ pub struct Message {
     /// Picks up a turn a server restart cut off, from its saved history:
     /// `message` is what that run was started with.
     pub resumed: bool,
+    /// Carries outside text, such as the events that started a routine, so the run only reads.
+    pub untrusted: bool,
 }
 
 impl Message {

@@ -89,6 +89,7 @@ pub use dashboards::{DashboardQuery, DashboardRow, SaveDashboard};
 pub use devices::{PushDevice, PushService, PushToken};
 pub use digest::AttentionItem;
 pub use documents::{DocumentRow, FoundPage, NewDocument};
+pub(crate) use events::EventRoutine;
 pub use events::{EventRow, EventState, NewTriage, RecentEvent, TriageRow, TriggerRow, UpdateRow};
 pub use feeds::Feed;
 pub use files::{NewAttachment, NewFile, NewPicture, PicturesOf};

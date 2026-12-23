@@ -4,7 +4,11 @@ pub mod mail;
 pub mod slack;
 
 use crate::{
-    account::user::User, agent::decision::DecisionTool, app::App, routines::digest, store::Feed,
+    account::user::User,
+    agent::{decision::DecisionTool, metering::for_job},
+    app::{App, TurnKind},
+    routines::digest,
+    store::Feed,
 };
 use futures::future::join_all;
 use std::{sync::Arc, time::Duration};
@@ -63,14 +67,17 @@ async fn sync_feed(app: &App, decision: &DecisionTool, user: &User, feed: Feed, 
     }
 
     log::info!("feeds: syncing {slug}; user={user}");
-    let outcome = match feed {
-        Feed::Mail(mailbox) => mail::sync(app, decision, user, mailbox)
-            .await
-            .map(|outcome| outcome.to_string()),
-        Feed::Slack => slack::sync(app, decision, user)
-            .await
-            .map(|outcome| outcome.to_string()),
+    let syncing = async {
+        match feed {
+            Feed::Mail(mailbox) => mail::sync(app, decision, user, mailbox)
+                .await
+                .map(|outcome| outcome.to_string()),
+            Feed::Slack => slack::sync(app, decision, user)
+                .await
+                .map(|outcome| outcome.to_string()),
+        }
     };
+    let outcome = for_job(TurnKind::Background.into(), syncing).await;
 
     match outcome {
         Ok(outcome) => {

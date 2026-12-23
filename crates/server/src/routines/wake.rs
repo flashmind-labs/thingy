@@ -343,6 +343,7 @@ async fn wake_target(
         draws: Draws::default(),
         handed: None,
         resumed: false,
+        untrusted: false,
         voice: None,
         spoken: false,
         screen: None,

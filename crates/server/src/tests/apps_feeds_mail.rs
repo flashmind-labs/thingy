@@ -70,3 +70,36 @@ fn parses_outlook_page() {
     assert_eq!(second.body, "Booked");
     assert_eq!(page.next.as_deref(), Some("next"));
 }
+
+#[test]
+fn bulk_mail_is_from_an_automated_sender_with_a_way_to_leave() {
+    let email = |from: &str, body: &str| Email {
+        id: "m".into(),
+        received: Utc::now(),
+        from: from.into(),
+        to: String::new(),
+        subject: String::new(),
+        sent: false,
+        bulk: false,
+        thread: None,
+        body: body.into(),
+    };
+    let footer = "This week's offers.\nUnsubscribe here";
+    assert!(is_bulk(&email("Shop <no-reply@shop.example>", footer)));
+    assert!(is_bulk(&email(
+        "news@paper.example",
+        "Para darse de baja, pulse aquí"
+    )));
+    assert!(is_bulk(&email(
+        "Shop <hello.newsletter@shop.example>",
+        footer
+    )));
+
+    // A person, and an alert with no list to leave, still reach triage.
+    assert!(!is_bulk(&email("Ana <ana@example.com>", footer)));
+    assert!(!is_bulk(&email(
+        "Bank <noreply@bank.example>",
+        "A payment was refused."
+    )));
+    assert!(!is_bulk(&email("Newson <j.newson@example.com>", footer)));
+}

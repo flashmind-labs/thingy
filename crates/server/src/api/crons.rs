@@ -65,7 +65,7 @@ pub(super) async fn update_cron(cx: Cx, req: UpdateCron) -> Reply<()> {
 pub(super) async fn run_cron(cx: Cx, RunCron { id }: RunCron) -> Reply<String> {
     let uuid = id.parse().map_err(|_| ApiError::NotFound {})?;
     let job = cx.user.cron_job(uuid).await?.ok_or(ApiError::NotFound {})?;
-    let run = cron::run_job(&cx.app, &cx.user, &job, cron::WhenBusy::GiveUp)
+    let run = cron::run_job(&cx.app, &cx.user, &job, cron::Start::Asked)
         .await?
         .ok_or_else(|| ApiError::Conflict {
             message: "the routine's chat is busy".into(),

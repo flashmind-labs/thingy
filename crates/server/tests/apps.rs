@@ -829,7 +829,7 @@ async fn a_routine_runs_without_its_chats_history_and_replies_in_it() {
         created_at: Utc::now(),
         last_run: None,
     };
-    let run = cron::run_job(&h.app, &user, &job, cron::WhenBusy::Wait)
+    let run = cron::run_job(&h.app, &user, &job, cron::Start::Due)
         .await
         .unwrap()
         .expect("a run starts");
@@ -953,7 +953,7 @@ async fn a_quiet_routine_keeps_its_separator_and_output_without_bumping_the_chat
     let listed_before = listed(user.sessions().await.unwrap(), &session.to_string()).unwrap();
 
     let job = watch(&h, "Check whether Sam replied.", Some(session)).await;
-    let run = cron::run_job(&h.app, &user, &job, cron::WhenBusy::Wait)
+    let run = cron::run_job(&h.app, &user, &job, cron::Start::Due)
         .await
         .unwrap()
         .expect("a run starts");
@@ -984,7 +984,7 @@ async fn a_quiet_routine_keeps_its_separator_and_output_without_bumping_the_chat
 
     // A standalone routine also keeps its run in its chat.
     let loose = watch(&h, "Check whether Sam replied.", None).await;
-    let run = cron::run_job(&h.app, &user, &loose, cron::WhenBusy::Wait)
+    let run = cron::run_job(&h.app, &user, &loose, cron::Start::Due)
         .await
         .unwrap()
         .expect("a run starts");
@@ -1040,7 +1040,7 @@ async fn a_routine_waits_for_its_busy_chat_instead_of_opening_another() {
 
     // Run now from the app: nothing starts, and no other chat opens.
     let chats = user.sessions().await.unwrap().len();
-    let none = cron::run_job(&h.app, &user, &job, cron::WhenBusy::GiveUp)
+    let none = cron::run_job(&h.app, &user, &job, cron::Start::Asked)
         .await
         .unwrap();
     assert!(none.is_none());
@@ -1049,7 +1049,7 @@ async fn a_routine_waits_for_its_busy_chat_instead_of_opening_another() {
     // The scheduler waits for the chat and runs there once it is free.
     let scheduled = {
         let (app, user, job) = (h.app.clone(), user.clone(), job.clone());
-        tokio::spawn(async move { cron::run_job(&app, &user, &job, cron::WhenBusy::Wait).await })
+        tokio::spawn(async move { cron::run_job(&app, &user, &job, cron::Start::Due).await })
     };
     c.call(&CancelRun { id: slow_run }).await.unwrap();
     let run = timeout(Duration::from_secs(20), scheduled)

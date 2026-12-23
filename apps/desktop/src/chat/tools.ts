@@ -66,6 +66,8 @@ export const TOOL_LABELS: Record<string, string> = {
   place_list: "Checking your places",
   place_delete: "Forgetting a place",
   place_routine: "Setting up a place routine",
+  event_routine: "Setting up an event routine",
+  routine_check: "Setting what a routine checks first",
   event_topics: "Checking which updates you get",
   hold_events: "Holding updates for later",
   recent_events: "Checking recent updates",

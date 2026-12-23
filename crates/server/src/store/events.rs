@@ -1,12 +1,16 @@
 //! Account events, per-user topics, Composio triggers and poll cursors.
 
-use super::Store;
+use super::{
+    Store,
+    cron_jobs::{COLUMNS, job_from},
+};
 use crate::{
     account::user::UserKey,
-    routines::events::{AppEvent, EventApp, EventKind, Topic, Urgency, Verdict},
+    routines::events::{AppEvent, EventApp, EventKind, Topic, Urgency, Verdict, limit::LimitedRun},
 };
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
+use flashmind::cron::CronJob;
 use serde_json::Value;
 use sqlx::{Row, postgres::PgRow};
 use std::{collections::HashMap, str::FromStr, time::Duration};
@@ -98,7 +102,110 @@ pub struct TriggerRow {
     pub trigger_id: String,
 }
 
+/// A routine that starts on events of `topic`.
+#[derive(Debug, Clone)]
+pub(crate) struct EventRoutine {
+    pub job: CronJob,
+    pub topic: Topic,
+}
+
 impl Store {
+    /// The user's enabled routines that start on an app event.
+    pub(crate) async fn event_routines(&self, user: &UserKey) -> Result<Vec<EventRoutine>> {
+        let rows = sqlx::query(&format!(
+            "SELECT {COLUMNS}, event_topic FROM crons
+             WHERE user_id=$1 AND event_topic IS NOT NULL AND enabled ORDER BY created_at"
+        ))
+        .bind(user.as_ref())
+        .fetch_all(&self.pool)
+        .await?;
+        let mut routines = Vec::new();
+
+        for row in &rows {
+            let topic: String = row.try_get("event_topic")?;
+            // A topic a later version dropped is ignored.
+            if let Ok(topic) = Topic::from_str(&topic) {
+                routines.push(EventRoutine {
+                    job: job_from(row)?,
+                    topic,
+                });
+            }
+        }
+
+        Ok(routines)
+    }
+
+    /// Counts one `run` for `user` unless `max` started within the last hour; whether it did.
+    pub(crate) async fn take_event_run(
+        &self,
+        user: &str,
+        run: LimitedRun,
+        max: usize,
+    ) -> Result<bool> {
+        let mut tx = self.pool.begin().await?;
+        // Two at once would each see room for the last one.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("event_agent_runs:{user}"))
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "DELETE FROM event_agent_runs
+             WHERE user_id=$1 AND started_at <= now() - interval '1 hour'",
+        )
+        .bind(user)
+        .execute(&mut *tx)
+        .await?;
+        let taken = sqlx::query(
+            "INSERT INTO event_agent_runs (user_id, kind)
+             SELECT $1, $2 WHERE
+                 (SELECT COUNT(*) FROM event_agent_runs WHERE user_id=$1 AND kind=$2) < $3",
+        )
+        .bind(user)
+        .bind(run.as_ref())
+        .bind(i64::try_from(max)?)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        Ok(taken > 0)
+    }
+
+    /// Uncounts `user`'s newest `run`, which did not start.
+    pub(crate) async fn give_back_event_run(&self, user: &str, run: LimitedRun) -> Result<()> {
+        sqlx::query(
+            "DELETE FROM event_agent_runs WHERE id = (
+                 SELECT id FROM event_agent_runs WHERE user_id=$1 AND kind=$2
+                 ORDER BY started_at DESC, id DESC LIMIT 1)",
+        )
+        .bind(user)
+        .bind(run.as_ref())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Whether triage found that email `message` needs the user; `None` when it did not decide.
+    pub(crate) async fn mail_verdict(
+        &self,
+        user: &UserKey,
+        app: EventApp,
+        message: &str,
+    ) -> Result<Option<bool>> {
+        Ok(sqlx::query_scalar(
+            "SELECT t.decision = $4 AND e.id = ANY(t.refs)
+             FROM app_events e JOIN event_triage t ON t.id = e.triage_id
+             WHERE e.user_id=$1 AND e.app=$2 AND e.ids->>'message_id' = $3 AND t.decision <> $5
+             ORDER BY e.id DESC LIMIT 1",
+        )
+        .bind(user.as_ref())
+        .bind(app.as_ref())
+        .bind(message)
+        .bind(Verdict::Inform.as_ref())
+        .bind(Verdict::Failed.as_ref())
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
     /// Stores `event` and returns its id; `None` for a duplicate.
     pub(crate) async fn insert_event(
         &self,

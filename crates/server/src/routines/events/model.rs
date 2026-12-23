@@ -1,5 +1,6 @@
 //! The one shape every account event takes, whichever way it arrived.
 
+use crate::apps::feeds::mail::Mailbox;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::fmt;
@@ -43,6 +44,16 @@ impl EventApp {
             EventApp::GoogleCalendar => "Google Calendar",
             EventApp::Github => "GitHub",
             EventApp::Webhook => "Webhook",
+        }
+    }
+}
+
+impl From<Mailbox> for EventApp {
+    fn from(mailbox: Mailbox) -> Self {
+        match mailbox {
+            Mailbox::Gmail => Self::Gmail,
+            Mailbox::Outlook => Self::Outlook,
+            Mailbox::Fastmail => Self::Fastmail,
         }
     }
 }

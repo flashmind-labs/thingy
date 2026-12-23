@@ -2,7 +2,7 @@ import { answers, calls } from "./bar-env.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { S } from "../src/bar/core.ts";
-import { GR, R, grantKeys, pickGrant, routineKeys, type Cron, type Grant } from "../src/lists/routines.ts";
+import { GR, R, grantKeys, pickGrant, routineFields, routineKeys, routineWhen, type Cron, type Grant } from "../src/lists/routines.ts";
 
 const grant = (id: string): Grant => ({ id, routine_id: id, routine: id, app: "gmail", action: "Send email", fields: [], per_run: 1, expires_at: 0, created_at: 0, last_used_at: null });
 
@@ -28,4 +28,11 @@ test("Enter in the routines list opens the routine's dedicated chat", async () =
   await new Promise(r => setImmediate(r));
   assert.deepEqual(calls.filter(c => c.cmd === "open_cron_chat").map(c => c.args), [{ id: "r2" }]);
   assert.equal(routine.chat_id, "chat-evening");
+});
+
+test("an event routine says what starts it and keeps its schedule in the form", () => {
+  assert.equal(routineWhen("event:mail"), "On new mail");
+  assert.equal(routineWhen("event:calendar_upcoming"), "Before a calendar event");
+  assert.equal(routineWhen("event:something_new"), "On an app event");
+  assert.deepEqual(routineFields("event:mail"), { repeat: "place" });
 });

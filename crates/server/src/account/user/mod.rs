@@ -23,8 +23,8 @@ mod starters;
 
 use crate::{
     AsyncMutex,
-    agent::decision::DecisionTool,
-    app::{App, UserNotice},
+    agent::{decision::DecisionTool, metering::for_job},
+    app::{App, TurnKind, UserNotice},
     apps::feeds::{self, SYNC_SWEEP},
     apps::{
         Composio,
@@ -279,12 +279,11 @@ impl User {
                     continue;
                 }
 
-                let generator = merge_app.background_generator(user.id());
+                let llm = merge_app.background_llm();
+                let generator = merge_app.generator_at(user.id(), &llm);
+                let merging = user.merge_logs(Merge::Apply(generator), LOG_IDLE, Some(LOG_SWEPT));
 
-                match user
-                    .merge_logs(Merge::Apply(generator), LOG_IDLE, Some(LOG_SWEPT))
-                    .await
-                {
+                match for_job(TurnKind::Background.into(), merging).await {
                     Ok(Merged { summaries: 0, .. }) => {}
                     Ok(merged) => log::info!(
                         "merged {} memory logs into {} summaries; user={user}",
@@ -302,8 +301,9 @@ impl User {
             ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
             while user.tick(&mut ticks).await {
-                user.curate_if_needed(app.background_generator(user.id()))
-                    .await;
+                let llm = app.background_llm();
+                let curating = user.curate_if_needed(app.generator_at(user.id(), &llm));
+                for_job(TurnKind::Background.into(), curating).await;
                 crate::memory::profile::curator::curate_if_needed(&app, &user).await;
             }
         });

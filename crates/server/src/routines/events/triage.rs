@@ -3,8 +3,10 @@
 //! When triage fails, events that look urgent by kind wake the agent raw; the rest are dropped.
 
 use super::{
-    EventApp,
+    EventApp, gate,
+    limit::{self, LimitedRun},
     pipeline::{self, Settings},
+    routine,
 };
 use crate::agent::metering::{as_agent, for_job};
 use crate::protocol::{AgentAction, AgentName};
@@ -243,7 +245,20 @@ pub(crate) fn urgent_looking(rows: &[EventRow]) -> Vec<EventRow> {
 }
 
 /// Triages `rows`, already moved to triaging, and acts on the decision as a sub-agent task.
+/// The agent sees only what no routine took and one small model call found worth it.
 pub(crate) async fn run(app: Arc<App>, user: Arc<User>, rows: Vec<EventRow>, settings: Settings) {
+    let rows = routine::start(&app, &user, rows).await;
+    let rows = match rows.is_empty() {
+        true => rows,
+        false => gate::worth_triage(&user, rows).await,
+    };
+
+    // No agent ran, so it does not count against the hourly limit.
+    if rows.is_empty() {
+        limit::give_back(&app, user.id(), LimitedRun::Triage).await;
+        return;
+    }
+
     let spec = spec(&app, &user, &rows, &settings.triage).await;
     let deciding = for_job(
         TurnKind::EventTriage.into(),
@@ -329,7 +344,7 @@ pub(crate) async fn settle(
             (id, false)
         }
     };
-    let wake_left = wanted_wake && app.events.take_wake(user.id());
+    let wake_left = wanted_wake && limit::take(app, user.id(), LimitedRun::Wake).await;
     let routed = route(&triage, wake_left);
     log::info!(
         "events: triaged; user={user} triage_id={new} events={} route={routed:?}",
@@ -340,7 +355,7 @@ pub(crate) async fn settle(
         let woke = wake_informed(app, user, rows).await;
 
         if !matches!(woke, Ok(true)) {
-            app.events.give_back_wake(user.id());
+            limit::give_back(app, user.id(), LimitedRun::Wake).await;
         }
 
         woke?;
@@ -386,7 +401,7 @@ async fn fall_back(
         return Ok(());
     }
 
-    if !app.events.take_wake(user.id()) {
+    if !limit::take(app, user.id(), LimitedRun::Wake).await {
         log::warn!("events: no wake left for a failed triage; dropped; user={user}");
         return Ok(());
     }

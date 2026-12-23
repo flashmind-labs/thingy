@@ -245,6 +245,7 @@ impl App {
                 handed: None,
                 screen: None,
                 resumed: true,
+                untrusted: false,
             };
 
             match self.submit(&user, message).await {

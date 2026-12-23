@@ -42,7 +42,7 @@ Write it in the language and script of the task: do not translate or translitera
 Sentence case, no quotes, no trailing punctuation, no emoji, and leave out the schedule and words like \"routine\" or \"reminder\".";
 /// How much of a routine's task its naming reads.
 const MAX_TASK_CHARS: usize = 2_000;
-/// How long a routine whose naming failed waits for another try.
+/// How long a routine whose naming failed waits for another try, doubling with each failure.
 pub const ROUTINE_RETRY_AFTER: Duration = Duration::from_secs(10 * 60);
 
 /// Checks for sessions to retitle and routines to name every 30 seconds; the first check,
@@ -123,7 +123,16 @@ pub async fn retitle_idle(
         match retitle(store, generator, &session).await {
             Ok(true) => retitled.push(session),
             Ok(false) => {}
-            Err(error) => log::warn!("retitle failed: {error}; session={}", session.id),
+            Err(error) => {
+                log::warn!("retitle failed: {error}; session={}", session.id);
+
+                if let Err(error) = store.title_failed(&session).await {
+                    log::warn!(
+                        "unable to count a failed title: {error}; session={}",
+                        session.id
+                    );
+                }
+            }
         }
     }
 

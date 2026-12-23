@@ -122,6 +122,7 @@ fn message(session_id: Uuid) -> Message {
         },
         handed: None,
         resumed: false,
+        untrusted: false,
     }
 }
 
@@ -1658,7 +1659,7 @@ async fn started_waiting<T>(waiting: &tokio::task::JoinHandle<T>) {
 
 #[tokio::test]
 async fn a_routine_waits_until_its_busy_chat_is_free() {
-    use crate::routines::cron::{WhenBusy, run_job};
+    use crate::routines::cron::{Start, run_job};
 
     let gate = Arc::new(Semaphore::new(0));
     let (_db, app, user, chat, job) = routine_behind(gate.clone()).await;
@@ -1667,7 +1668,7 @@ async fn a_routine_waits_until_its_busy_chat_is_free() {
     };
     let waiting = tokio::spawn({
         let (app, user, job) = (app.clone(), user.clone(), job.clone());
-        async move { run_job(&app, &user, &job, WhenBusy::Wait).await }
+        async move { run_job(&app, &user, &job, Start::Due).await }
     });
     started_waiting(&waiting).await;
 
@@ -1682,7 +1683,7 @@ async fn a_routine_waits_until_its_busy_chat_is_free() {
 
 #[tokio::test]
 async fn a_routine_deleted_while_it_waits_does_not_run() {
-    use crate::routines::cron::{WhenBusy, run_job};
+    use crate::routines::cron::{Start, run_job};
 
     let gate = Arc::new(Semaphore::new(0));
     let (_db, app, user, chat, job) = routine_behind(gate.clone()).await;
@@ -1691,7 +1692,7 @@ async fn a_routine_deleted_while_it_waits_does_not_run() {
     };
     let waiting = tokio::spawn({
         let (app, user, job) = (app.clone(), user.clone(), job.clone());
-        async move { run_job(&app, &user, &job, WhenBusy::Wait).await }
+        async move { run_job(&app, &user, &job, Start::Due).await }
     });
     started_waiting(&waiting).await;
 

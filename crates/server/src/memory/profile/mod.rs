@@ -6,7 +6,10 @@ pub mod curator;
 mod notes;
 mod source;
 pub mod view;
-use crate::{agent::metering::as_agent, protocol::AgentName};
+use crate::{
+    agent::metering::{as_agent, for_job},
+    protocol::AgentName,
+};
 use condense::condense;
 use notes::{CONCURRENCY, DOSSIER_SYSTEM, extract, pack, parse_day};
 use source::sources;
@@ -14,7 +17,7 @@ pub use source::{Calendar, Source};
 
 use crate::{
     account::user::User,
-    app::{App, Reach, UserNotice},
+    app::{App, Reach, TurnKind, UserNotice},
     memory::starters::{Generator, background_paused},
     protocol::{MemoryRead, Notice},
     store::{MemoryRow, ProfileRead, READ_PREFIX},
@@ -87,7 +90,8 @@ pub fn spawn(app: &Arc<App>, user: &Arc<User>, slugs: &[String]) {
         let Some(claim) = Claim::take(user, source) else {
             continue;
         };
-        tokio::spawn(read(app.clone(), user.clone(), source, claim));
+        let reading = read(app.clone(), user.clone(), source, claim);
+        tokio::spawn(for_job(TurnKind::Background.into(), reading));
     }
 }
 
@@ -100,7 +104,8 @@ pub async fn reread(app: &Arc<App>, user: &Arc<User>, slugs: &[String]) -> Resul
             continue;
         };
         user.reset_profile_read(source.key()).await?;
-        tokio::spawn(read(app.clone(), user.clone(), source, claim));
+        let reading = read(app.clone(), user.clone(), source, claim);
+        tokio::spawn(for_job(TurnKind::Background.into(), reading));
         started.push(source);
     }
 
@@ -108,7 +113,8 @@ pub async fn reread(app: &Arc<App>, user: &Arc<User>, slugs: &[String]) -> Resul
 }
 
 async fn read(app: Arc<App>, user: Arc<User>, source: Source, claim: Claim) {
-    let generator = app.background_generator(user.id());
+    let llm = app.background_llm();
+    let generator = app.generator_at(user.id(), &llm);
     let state = match user.profile_read(source.key()).await {
         Ok(state) => state,
         Err(error) => {

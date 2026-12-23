@@ -284,11 +284,15 @@ pub async fn start_routines(app: &Arc<App>, user: &Arc<User>, crossing: &Crossed
                 user.delete_cron(&routine.job.id.to_string()).await?;
             }
 
-            Ok(
-                cron::submit(app, user, &routine.job, &task, cron::WhenBusy::Wait)
-                    .await?
-                    .is_some(),
+            Ok(cron::submit(
+                app,
+                user,
+                &routine.job,
+                task.as_str().into(),
+                cron::Start::Due,
             )
+            .await?
+            .is_some())
         }
         .await;
 

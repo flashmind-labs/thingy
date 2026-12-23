@@ -1,12 +1,16 @@
-//! The `crons` table as flashmind cron jobs; `user: None` sees all scheduled jobs except place-started routines.
+//! The `crons` table as flashmind cron jobs; `user: None` sees all scheduled jobs except place and event routines.
 //! Reminders left from group chats (`group_id` set) are never read.
 
 use super::{LabelSource, Store, sessions::follow_routine_label};
+use crate::{
+    account::user::UserKey,
+    routines::source_check::{CheckState, SourceCheck},
+};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use flashmind::cron::{CronJob, JobSchedule};
 use serde_json::json;
-use sqlx::{Row, postgres::PgRow};
+use sqlx::{Row, postgres::PgRow, types::Json};
 use uuid::Uuid;
 
 pub(super) const COLUMNS: &str = "id, user_id, label, prompt, schedule, enabled, run_once, created_at, \
@@ -92,7 +96,7 @@ impl Store {
     pub(crate) async fn cron_jobs(&self, user: Option<&str>) -> Result<Vec<CronJob>> {
         let rows = sqlx::query(&format!(
             "SELECT {COLUMNS} FROM crons
-             WHERE group_id IS NULL AND (($1::text IS NULL AND place_id IS NULL) OR user_id=$1)
+             WHERE group_id IS NULL AND (($1::text IS NULL AND place_id IS NULL AND event_topic IS NULL) OR user_id=$1)
              ORDER BY created_at DESC"
         ))
         .bind(user)
@@ -106,6 +110,7 @@ impl Store {
         let rows = sqlx::query(&format!(
             "SELECT {COLUMNS}, armed_at FROM crons
              WHERE enabled AND NOT run_once AND group_id IS NULL AND place_id IS NULL
+               AND event_topic IS NULL
              ORDER BY created_at DESC"
         ))
         .fetch_all(&self.pool)
@@ -155,6 +160,9 @@ impl Store {
                      THEN 'pending' ELSE crons.label_source END,
                  label_tried_at=CASE WHEN crons.label_source <> 'typed' AND crons.prompt <> $4
                      THEN NULL ELSE crons.label_tried_at END,
+                 label_tries=CASE WHEN crons.label_source <> 'typed' AND crons.prompt <> $4
+                     THEN 0 ELSE crons.label_tries END,
+                 source_seen=CASE WHEN crons.prompt <> $4 THEN NULL ELSE crons.source_seen END,
                  prompt=$4, schedule=$5, enabled=$6, run_once=$7, last_run_at=$9,
                  armed_at=CASE WHEN (NOT crons.enabled AND $6) OR crons.schedule IS DISTINCT FROM $5
                      THEN now() ELSE crons.armed_at END,
@@ -221,5 +229,65 @@ impl Store {
         .await?
         .rows_affected();
         Ok(deleted > 0)
+    }
+
+    /// The read routine `id` makes before its agent starts, if it has one.
+    pub(crate) async fn source_check(
+        &self,
+        user: &UserKey,
+        id: Uuid,
+    ) -> Result<Option<CheckState>> {
+        let row = sqlx::query(
+            "SELECT source_check, source_seen, source_run_at FROM crons
+             WHERE user_id=$1 AND id=$2 AND source_check IS NOT NULL",
+        )
+        .bind(user.as_ref())
+        .bind(id.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(|row| {
+            let Json(check) = row.try_get("source_check")?;
+            Ok(CheckState {
+                check,
+                seen: row.try_get("source_seen")?,
+                run_at: row.try_get("source_run_at")?,
+            })
+        })
+        .transpose()
+    }
+
+    /// Sets or clears the read of routine `id`; false when the user has no such scheduled routine.
+    pub(crate) async fn set_source_check(
+        &self,
+        user: &UserKey,
+        id: Uuid,
+        check: Option<&SourceCheck>,
+    ) -> Result<bool> {
+        let set = sqlx::query(
+            "UPDATE crons SET source_check=$3, source_seen=NULL, source_run_at=NULL
+             WHERE user_id=$1 AND id=$2 AND group_id IS NULL AND NOT run_once AND kind=$4
+               AND place_id IS NULL AND event_topic IS NULL",
+        )
+        .bind(user.as_ref())
+        .bind(id.to_string())
+        .bind(check.map(Json))
+        .bind(PROMPT_KIND)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        Ok(set > 0)
+    }
+
+    /// Keeps `seen`, the hash of what routine `id` read, for the run that just started.
+    pub(crate) async fn source_seen(&self, user: &UserKey, id: Uuid, seen: &str) -> Result<()> {
+        sqlx::query(
+            "UPDATE crons SET source_seen=$3, source_run_at=now() WHERE user_id=$1 AND id=$2",
+        )
+        .bind(user.as_ref())
+        .bind(id.to_string())
+        .bind(seen)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 }

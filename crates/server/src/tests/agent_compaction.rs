@@ -365,6 +365,7 @@ async fn a_turn_on_a_chat_over_its_limit_is_asked_with_the_summary() {
         draws: Draws::default(),
         handed: None,
         resumed: false,
+        untrusted: false,
     };
     let CreateRun::Created(run) = app.submit(&user, message).await.unwrap() else {
         panic!("the run was not created");

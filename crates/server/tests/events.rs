@@ -358,7 +358,7 @@ async fn an_ignore_is_logged_and_a_later_waits_for_the_next_wake() {
 
     // Lunch mail is ignored: logged, no chat.
     let payload = gmail_trigger(alice.external_id(), "m1", "Ana <ana@example.com>", "Lunch");
-    events::deliver(&h.app, &payload).await;
+    events::deliver(&h.app, &h.alice, &payload).await;
     let ids = events_in(alice, EventState::Triaged, 1).await;
     triaged(&h, alice).await;
     assert_eq!(
@@ -380,7 +380,7 @@ async fn an_ignore_is_logged_and_a_later_waits_for_the_next_wake() {
         "News <news@example.com>",
         "Newsletter: this week",
     );
-    events::deliver(&h.app, &payload).await;
+    events::deliver(&h.app, &h.alice, &payload).await;
     let ids = events_in(alice, EventState::Triaged, 2).await;
     triaged(&h, alice).await;
     let newsletter = *ids.iter().max().unwrap();
@@ -421,7 +421,7 @@ async fn a_failed_triage_passes_on_only_urgent_looking_events() {
 
     // Mail the triage stub chokes on looks routine: logged and dropped.
     let payload = gmail_trigger(alice.external_id(), "m3", "Ana <ana@example.com>", "BROKEN");
-    events::deliver(&h.app, &payload).await;
+    events::deliver(&h.app, &h.alice, &payload).await;
     let ids = events_in(alice, EventState::Triaged, 1).await;
     triaged(&h, alice).await;
     assert_eq!(

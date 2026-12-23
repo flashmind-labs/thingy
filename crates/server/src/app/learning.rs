@@ -41,7 +41,7 @@ that say nothing about the user, or facts already remembered",
 
 /// Jev score below which a turn is not worth a memory keeper run of its own. Low on
 /// purpose: a wasted run costs less than a fact missed.
-pub(super) const MEMORY_WORTH: f64 = 0.15;
+pub(crate) const MEMORY_WORTH: f64 = 0.15;
 
 /// Jev score above which the user corrected the approach, reviewing skills at once.
 pub(super) const CORRECTION_THRESHOLD: f64 = 0.7;

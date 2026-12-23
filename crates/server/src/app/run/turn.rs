@@ -123,9 +123,7 @@ impl App {
         // The user's Mac, when one is linked now and they let the assistant use it.
         // External event wakes stay off the Mac; user-created routines may use Mac
         // commands and files (not screen control) within the user's Mac access settings.
-        let linked_mac = message
-            .woken
-            .is_none()
+        let linked_mac = (message.woken.is_none() && !message.untrusted)
             .then(|| self.mac_of(user.id()))
             .flatten()
             .filter(|mac| mac.access.any());
@@ -251,10 +249,11 @@ impl App {
         }
         // A turn woken by account events reads text anyone can send, so it
         // only reads: below, no app tool that acts.
-        let untrusted = message
-            .woken
-            .as_ref()
-            .is_some_and(|woken| woken.rule.untrusted());
+        let untrusted = message.untrusted
+            || message
+                .woken
+                .as_ref()
+                .is_some_and(|woken| woken.rule.untrusted());
         // Nor does it change routines: a routine's run is trusted, so one made here would act on the text.
         if untrusted {
             cron::remove_changing_tools(&mut registry);

@@ -5,4 +5,5 @@ pub mod cron;
 pub mod digest;
 pub mod events;
 pub mod places;
+pub(crate) mod source_check;
 pub mod wake;

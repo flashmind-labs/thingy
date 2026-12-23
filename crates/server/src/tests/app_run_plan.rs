@@ -46,6 +46,7 @@ mod linked {
             draws: Draws::default(),
             handed: None,
             resumed: false,
+            untrusted: false,
         }
     }
 

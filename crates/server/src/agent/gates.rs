@@ -9,7 +9,13 @@ const THRESHOLD: f64 = 0.6;
 /// The tools that put a destination on the map.
 pub const MAP_TOOLS: &[&str] = &["open_maps"];
 /// The tools that make Thingy do something later.
-pub const SCHEDULE_TOOLS: &[&str] = &["cron_create", "cron_edit", "schedule_once", "place_routine"];
+pub const SCHEDULE_TOOLS: &[&str] = &[
+    "cron_create",
+    "cron_edit",
+    "schedule_once",
+    "place_routine",
+    "event_routine",
+];
 
 /// A tool call the turn made.
 #[derive(Debug, Clone, PartialEq, Eq)]

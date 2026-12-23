@@ -1,16 +1,17 @@
 //! The memory watcher: stores, updates or forgets memories from a finished conversation. Memory text is never logged.
 
 use super::{
-    WatcherKind,
+    WatcherKind, gate,
     runner::{Review, Watcher},
 };
 use crate::{
     memory::memories::{Hit, LEARN_RULES, clip, days, parse_learn_ops},
     protocol::{AgentName, MemorySource},
-    store::{NodeRow, Scope},
+    store::{NodeRow, Scope, StoredMessage},
 };
 use anyhow::Result;
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use iroh::EndpointId;
 use std::fmt::Write;
 
@@ -40,6 +41,11 @@ pub(crate) struct MemoryWatcher;
 impl Watcher for MemoryWatcher {
     fn kind(&self) -> WatcherKind {
         WatcherKind::Memory
+    }
+
+    /// Only what the keeper missed: a turn it failed on, or one nothing scored.
+    fn worth_reading(&self, messages: &[StoredMessage], kept: Option<DateTime<Utc>>) -> bool {
+        gate::unkept(messages, kept)
     }
 
     async fn review(&self, review: &Review<'_>) -> Result<()> {
@@ -154,7 +160,7 @@ fn scope_name(scope: &Scope, machines: &[NodeRow]) -> String {
 }
 
 /// The scope the model named; a machine is named by its name.
-fn parse_scope(text: &str, machines: &[NodeRow]) -> Option<Scope> {
+pub(crate) fn parse_scope(text: &str, machines: &[NodeRow]) -> Option<Scope> {
     let text = text.trim();
 
     if text.eq_ignore_ascii_case("user") {

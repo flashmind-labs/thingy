@@ -20,13 +20,13 @@ use crate::{
     },
     protocol::{MemoryLink, PersonRelation, ProfileActivityEvent, ProfileSection, ProfileSource},
     store::{
-        Location, MemoryRow, NewPersonProfile, NewProfileEntry, PersonProfileRow, ProfileEntryRow,
-        SavedPlace, Scope,
+        Location, MemoryRow, NewPersonProfile, NewProfileEntry, PersonProfileRow,
+        ProfileCurationState, ProfileEntryRow, SavedPlace, Scope,
     },
 };
 use anyhow::{Context, Result, ensure};
 use async_trait::async_trait;
-use chrono::Utc;
+use chrono::{DateTime, TimeDelta, Utc};
 use flashmind::{
     core::CancellationToken,
     types::tool::{Tool, ToolContext, ToolResult},
@@ -165,37 +165,62 @@ pub async fn curate_if_needed(app: &Arc<App>, user: &Arc<User>) {
     }
 }
 
+/// Changes to memories and relations since the last curation that make the profile due.
+const PROFILE_CHANGES: usize = 5;
+/// Fewer changes than that are curated once the profile is this old.
+const PROFILE_STALE: TimeDelta = TimeDelta::days(7);
+
 async fn needs_curation(user: &User) -> Result<bool> {
     let (state, rows, audit) = tokio::try_join!(
         user.profile_curation_state(),
         user.memory_rows(),
         user.memory_audit()
     )?;
-    let mem_count = i32::try_from(
-        rows.iter()
-            .filter(|row| row.scope == Scope::User && !row.kind.is_log())
-            .count(),
-    )
-    .unwrap_or(i32::MAX);
-    let obs_count = i32::try_from(audit.links.iter().filter(|l| l.scope.is_empty()).count())
-        .unwrap_or(i32::MAX);
+    let changed_at: Vec<Option<DateTime<Utc>>> = rows
+        .iter()
+        .filter(|row| row.scope == Scope::User && !row.kind.is_log())
+        .map(MemoryRow::changed_at)
+        .collect();
+    let relations = audit.links.iter().filter(|l| l.scope.is_empty()).count();
 
-    if mem_count == 0 && obs_count == 0 {
-        return Ok(false);
+    Ok(due(&state, &changed_at, relations, Utc::now()))
+}
+
+/// Whether the profile needs curating at `now`: `memories` holds when each of the user's
+/// memories last changed. Every count lives in the store, so a restart loses none.
+fn due(
+    state: &ProfileCurationState,
+    memories: &[Option<DateTime<Utc>>],
+    relations: usize,
+    now: DateTime<Utc>,
+) -> bool {
+    if memories.is_empty() && relations == 0 {
+        return false;
+    }
+
+    let changed_since =
+        |since: DateTime<Utc>| memories.iter().flatten().filter(|at| **at > since).count();
+
+    // The same input would likely fail again.
+    if let Some(failed_at) = state.failed_at
+        && changed_since(failed_at) == 0
+    {
+        return false;
     }
 
     let Some(curated_at) = state.curated_at else {
-        return Ok(true);
+        return true;
     };
 
-    // An edit keeps the counts, as does one memory added for one removed.
-    let edited = rows.iter().any(|row| {
-        row.scope == Scope::User
-            && !row.kind.is_log()
-            && row.changed_at().is_some_and(|at| at > curated_at)
-    });
+    // A removed memory leaves no row, so it shows only in the count.
+    let moved = |now: usize, then: i32| now.abs_diff(usize::try_from(then).unwrap_or(0));
+    let edits = usize::try_from(state.relation_changes).unwrap_or(0);
+    let changes = changed_since(curated_at)
+        .max(moved(memories.len(), state.memory_count))
+        .max(moved(relations, state.observation_count))
+        .max(edits);
 
-    Ok(edited || mem_count != state.memory_count || obs_count != state.observation_count)
+    changes >= PROFILE_CHANGES || (changes > 0 && now - curated_at >= PROFILE_STALE)
 }
 
 async fn index_pending_relations(app: &Arc<App>, user: &Arc<User>, max_batches: usize) -> usize {
@@ -237,10 +262,9 @@ async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Resu
     // the pass that follows each write.
     if mode == CurateMode::Manual {
         record_event(user.id(), "index", "Checking user memories for duplicates");
-        match user
-            .curate_scope(app.background_generator(user.id()), &Scope::User)
-            .await
-        {
+        let llm = app.background_llm();
+        let curating = user.curate_scope(app.generator_at(user.id(), &llm), &Scope::User);
+        match for_job(TurnKind::Background.into(), curating).await {
             Ok(0) => {}
             Ok(changed) => record_event(
                 user.id(),
@@ -459,9 +483,7 @@ async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Resu
             final_people.len()
         );
     } else {
-        let _ = user
-            .save_profile_curation_activity(&events, Some(&summary))
-            .await;
+        let _ = user.profile_curation_failed(&events, Some(&summary)).await;
         result?;
     }
     Ok(())

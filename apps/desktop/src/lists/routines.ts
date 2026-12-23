@@ -17,7 +17,7 @@ export interface Cron {
   id: string;
   label: string;
   prompt: string;
-  /// RFC 3339 for a one-off, `arrive:` or `leave:` for a place, else cron.
+  /// RFC 3339 for a one-off, `arrive:` or `leave:` for a place, `event:` for an app event, else cron.
   schedule: string;
   enabled: boolean;
   created_at: string;
@@ -108,11 +108,29 @@ function cronParts(s: string) {
 
 const PLACE_LIMIT: Record<string, string> = { daily: " · once a day at most", once: " · next time only" };
 
+/// What starts a routine with an `event:<topic>` schedule.
+const EVENT_WHEN: Record<string, string> = {
+  mail: "On new mail",
+  calendar_changes: "On a calendar change",
+  calendar_upcoming: "Before a calendar event",
+  github_reviews: "On a GitHub review request",
+  github_mentions: "On a GitHub mention",
+  github_assigned: "On a GitHub assignment",
+  github_pull_requests: "On pull request activity",
+  github_ci: "On a failed GitHub build",
+  github_activity: "On GitHub comments",
+  github_other: "On other GitHub activity",
+  webhooks: "On a webhook",
+};
+
 /// Reads the cron shapes the form writes as words, the same as the phone. Anything else shows as written.
 export function routineWhen(s: string) {
   const place = /^(arrive|leave):[^:]+(?::(daily|once))?$/.exec(s);
   if (place) return (place[1] === "arrive" ? "When you arrive at a saved place" : "When you leave a saved place")
     + (PLACE_LIMIT[place[2]] ?? "");
+
+  const topic = /^event:(.+)$/.exec(s);
+  if (topic) return EVENT_WHEN[topic[1]] ?? "On an app event";
 
   if (/^\d{4}-\d\d-\d\dT/.test(s)) {
     const at = new Date(s);
@@ -286,7 +304,7 @@ export function renderRoutineNew(edit: Cron | null = null, fields: Partial<Routi
 /// The form fields for `schedule`, the shapes routineSchedule writes read
 /// back. A place trigger stays as it is, anything else shows as cron.
 export function routineFields(schedule: string): Partial<RoutineForm> {
-  if (/^(arrive|leave):/.test(schedule)) return { repeat: "place" };
+  if (/^(arrive|leave|event):/.test(schedule)) return { repeat: "place" };
 
   if (/^\d{4}-\d\d-\d\dT/.test(schedule)) {
     const at = new Date(schedule);

@@ -68,6 +68,10 @@ pub struct ProfileCurationState {
     pub curated_at: Option<DateTime<Utc>>,
     pub memory_count: i32,
     pub observation_count: i32,
+    /// Edits to memory relations since the last curation.
+    pub relation_changes: i32,
+    /// When curation last failed, `None` once one succeeds.
+    pub failed_at: Option<DateTime<Utc>>,
     pub activity: Vec<ProfileActivityEvent>,
     pub summary: Option<String>,
 }
@@ -597,7 +601,8 @@ impl Store {
         user: &UserKey,
     ) -> Result<ProfileCurationState> {
         let row = sqlx::query(
-            "SELECT curated_at, memory_count, observation_count, activity, summary
+            "SELECT curated_at, memory_count, observation_count, relation_changes, failed_at,
+                 activity, summary
              FROM profile_curation
              WHERE user_id=$1",
         )
@@ -614,14 +619,16 @@ impl Store {
             curated_at: row.try_get("curated_at")?,
             memory_count: row.try_get("memory_count")?,
             observation_count: row.try_get("observation_count")?,
+            relation_changes: row.try_get("relation_changes")?,
+            failed_at: row.try_get("failed_at")?,
             activity,
             summary,
         })
     }
 
-    /// Makes the next sweep curate again, for a change to relations that keeps their count.
+    /// Counts an edit to relations, which may keep their number, toward the next curation.
     pub(crate) async fn stale_profile_curation(&self, user: &UserKey) -> Result<()> {
-        sqlx::query("UPDATE profile_curation SET observation_count = -1 WHERE user_id = $1")
+        sqlx::query("UPDATE profile_curation SET relation_changes = relation_changes + 1 WHERE user_id = $1")
             .bind(user.as_ref())
             .execute(&self.pool)
             .await?;
@@ -644,6 +651,8 @@ impl Store {
              SET curated_at=now(),
                  memory_count=excluded.memory_count,
                  observation_count=excluded.observation_count,
+                 relation_changes=0,
+                 failed_at=NULL,
                  activity=excluded.activity,
                  summary=excluded.summary",
         )
@@ -657,8 +666,8 @@ impl Store {
         Ok(())
     }
 
-    /// Saves the latest organizer run's activity log and summary without advancing `curated_at`.
-    pub(crate) async fn save_profile_curation_activity(
+    /// Records a failed organizer run with its activity log and summary; `curated_at` stays.
+    pub(crate) async fn profile_curation_failed(
         &self,
         user: &UserKey,
         activity: &[ProfileActivityEvent],
@@ -666,10 +675,11 @@ impl Store {
     ) -> Result<()> {
         let summary = summary.map(pg_text).unwrap_or_default();
         sqlx::query(
-            "INSERT INTO profile_curation (user_id, activity, summary)
-             VALUES ($1, $2, $3)
+            "INSERT INTO profile_curation (user_id, activity, summary, failed_at)
+             VALUES ($1, $2, $3, now())
              ON CONFLICT (user_id) DO UPDATE
-             SET activity=excluded.activity,
+             SET failed_at=now(),
+                 activity=excluded.activity,
                  summary=excluded.summary",
         )
         .bind(user.as_ref())

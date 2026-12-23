@@ -11,6 +11,7 @@ mod credits;
 pub(crate) mod desktop;
 mod device;
 mod learning;
+pub(crate) use learning::MEMORY_WORTH;
 mod live_talk;
 mod maker_icons;
 pub(crate) mod memory_context;
@@ -804,12 +805,10 @@ impl App {
         }
     }
 
-    /// [`Self::generator`] without thinking, for background memory passes nobody waits on.
-    pub fn background_generator<'a>(&'a self, user: &'a str) -> Generator<'a> {
-        Generator {
-            reasoning: ReasoningLevel::Off,
-            ..self.generator(user)
-        }
+    /// The model settings of background memory passes nobody waits on: the owner's
+    /// Background pick, else the config's `memory_model`.
+    pub(crate) fn background_llm(&self) -> AgentLlmConfig {
+        self.llm_for(TurnKind::Background)
     }
 }
 

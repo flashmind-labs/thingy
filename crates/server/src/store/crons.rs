@@ -1,7 +1,7 @@
 //! The user's routines as the phone lists and edits them.
 
 use super::{
-    Store,
+    RunStatus, Store,
     chats::{SessionChat, ensure_session},
     cron_jobs::task_label,
     format_time, pg_text,
@@ -11,7 +11,10 @@ use super::{
 use crate::{
     account::user::UserKey,
     protocol::Cron,
-    routines::places::{PlaceRepeat, PlaceTrigger},
+    routines::{
+        events::EventTrigger,
+        places::{PlaceRepeat, PlaceTrigger},
+    },
 };
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
@@ -89,6 +92,10 @@ fn check_prompt(prompt: &str) -> Result<()> {
 fn check_schedule(schedule: &str) -> Result<()> {
     if !within(schedule, 100) {
         bail!("cron schedule must be 1-100 characters");
+    }
+
+    if EventTrigger::claims(schedule) && schedule.parse::<EventTrigger>().is_err() {
+        bail!("an event schedule is event:<topic>, with a topic event_topics lists");
     }
 
     Ok(())
@@ -313,12 +320,13 @@ impl Store {
         Ok(changed > 0)
     }
 
-    /// Routines waiting for a name that were not tried in the last `wait`, oldest first.
+    /// Routines waiting for a name, oldest first. A failed one waits `wait`, doubling with each failure.
     pub(crate) async fn routines_to_name(&self, wait: Duration) -> Result<Vec<UnnamedRoutine>> {
         let rows = sqlx::query(
             "SELECT user_id, id, prompt, chat_id FROM crons
              WHERE label_source = 'pending' AND group_id IS NULL AND btrim(prompt) <> ''
-               AND (label_tried_at IS NULL OR label_tried_at < now() - $1 * interval '1 second')
+               AND (label_tried_at IS NULL OR label_tried_at < now() - $1
+                    * power(2, LEAST(GREATEST(label_tries - 1, 0), 10)) * interval '1 second')
              ORDER BY created_at LIMIT 20",
         )
         .bind(wait.as_secs_f64())
@@ -346,7 +354,7 @@ impl Store {
         check_label(label)?;
         let mut tx = self.pool.begin().await?;
         let changed = sqlx::query(
-            "UPDATE crons SET label=$1, label_source='generated', label_tried_at=now()
+            "UPDATE crons SET label=$1, label_source='generated', label_tried_at=now(), label_tries=0
              WHERE user_id=$2 AND id=$3 AND prompt=$4 AND label_source <> 'typed'",
         )
         .bind(label)
@@ -376,7 +384,7 @@ impl Store {
     pub(crate) async fn routine_label_failed(&self, routine: RoutineName<'_>) -> Result<()> {
         let mut tx = self.pool.begin().await?;
         let changed = sqlx::query(
-            "UPDATE crons SET label=$1, label_tried_at=now()
+            "UPDATE crons SET label=$1, label_tried_at=now(), label_tries=label_tries+1
              WHERE user_id=$2 AND id=$3 AND prompt=$4 AND label_source = 'pending'",
         )
         .bind(task_label(routine.prompt))
@@ -593,6 +601,25 @@ impl Store {
         .bind(pg_text(note))
         .execute(&self.pool)
         .await?;
+
+        // A run that broke off told nothing, so the next one must read the same source again.
+        if [
+            RunStatus::Failed,
+            RunStatus::Interrupted,
+            RunStatus::Cancelled,
+        ]
+        .iter()
+        .any(|ended| ended.as_ref() == status)
+        {
+            sqlx::query(
+                "UPDATE crons c SET source_seen=NULL FROM cron_runs r
+                 WHERE r.id=$1 AND c.user_id=r.user_id AND c.id=r.cron_id",
+            )
+            .bind(run_id)
+            .execute(&self.pool)
+            .await?;
+        }
+
         Ok(())
     }
 

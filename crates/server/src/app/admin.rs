@@ -250,8 +250,9 @@ async fn split_memories(app: &Arc<App>, id: &str) -> Result<Vec<String>> {
     let Some(user) = app.users().into_iter().find(|user| user.id() == id) else {
         return Ok(vec!["no such user".to_owned()]);
     };
+    let llm = app.background_llm();
     let changed = user
-        .split_existing_memories(app.background_generator(user.id()))
+        .split_existing_memories(app.generator_at(user.id(), &llm))
         .await?;
     Ok(vec![format!("split memories: {changed} changes")])
 }
@@ -260,8 +261,9 @@ async fn tidy_memories(app: &Arc<App>, id: &str) -> Result<Vec<String>> {
     let Some(user) = app.users().into_iter().find(|user| user.id() == id) else {
         return Ok(vec!["no such user".to_owned()]);
     };
+    let llm = app.background_llm();
     let changed = user
-        .tidy_memories(app.background_generator(user.id()))
+        .tidy_memories(app.generator_at(user.id(), &llm))
         .await?;
     Ok(vec![format!("tidied memories: {changed} changes")])
 }
@@ -272,8 +274,9 @@ async fn merge_logs(app: &Arc<App>, id: &str, apply: bool) -> Result<Vec<String>
     let Some(user) = app.users().into_iter().find(|user| user.id() == id) else {
         return Ok(vec!["no such user".to_owned()]);
     };
+    let llm = app.background_llm();
     let merge = match apply {
-        true => Merge::Apply(app.background_generator(user.id())),
+        true => Merge::Apply(app.generator_at(user.id(), &llm)),
         false => Merge::DryRun,
     };
     let merged = user.merge_logs(merge, LOG_IDLE, None).await?;

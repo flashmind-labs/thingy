@@ -22,7 +22,7 @@ use crate::{
     account::user::User,
     app::{App, Draws, Message},
     protocol::{DeviceKind, Run},
-    routines::digest,
+    routines::{digest, source_check},
     store::{ArmedCronJob, CreateRun, RoutineTitle, SessionRef, Store, decode_schedule},
 };
 
@@ -136,6 +136,8 @@ pub const CHANGING_TOOLS: &[&str] = &[
     "cron_delete",
     "schedule_once",
     "place_routine",
+    "event_routine",
+    "routine_check",
 ];
 
 /// Takes [`CHANGING_TOOLS`] out of `registry`.
@@ -177,27 +179,73 @@ pub fn legacy_scheduled_label(content: &str) -> Option<&str> {
     Some(label)
 }
 
-/// What a routine's run does when its chat is busy with another run.
+/// Why a routine starts now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WhenBusy {
-    /// Waits for that run to end, then starts in the chat.
-    Wait,
-    /// Starts nothing, as when the user asks for a run now.
-    GiveUp,
+pub enum Start {
+    /// Its time or its event came: it waits for its chat when that is busy.
+    Due,
+    /// Its time passed while the server was away.
+    Missed,
+    /// The user asked for a run now, so it runs even with nothing new to read.
+    Asked,
 }
 
-/// Starts a run for `job`, when due or run early by the user.
+/// Starts a run for `job`, when due or run early by the user. `None` when nothing started:
+/// its chat is busy, or there was nothing new for it to read.
 pub async fn run_job(
     app: &Arc<App>,
     user: &Arc<User>,
     job: &CronJob,
-    busy: WhenBusy,
+    start: Start,
 ) -> Result<Option<Run>> {
     if digest::is_digest(job) {
-        return digest::run(app, user, job, busy).await;
+        return digest::run(app, user, job, start).await;
     }
 
-    submit(app, user, job, &job.task, busy).await
+    let reading = source_check::read(user, job.id).await;
+
+    if start != Start::Asked && reading.unchanged() {
+        log::info!(
+            "cron run skipped, its source is unchanged; job_id={}",
+            job.id
+        );
+        skipped(app, job).await;
+        return Ok(None);
+    }
+
+    let run = submit(app, user, job, job.task.as_str().into(), start).await?;
+
+    if run.is_some() {
+        reading.started(user, job.id).await;
+    }
+
+    Ok(run)
+}
+
+/// Records that `job` came up at its time and had nothing to do, so it is not caught up later.
+pub(crate) async fn skipped(app: &App, job: &CronJob) {
+    if let Err(error) = app.store.record_cron_run(job.id, Some(Utc::now())).await {
+        log::warn!(
+            "unable to record a skipped cron run: {error:#}; job_id={}",
+            job.id
+        );
+    }
+}
+
+/// What a routine's run is told to do.
+pub(crate) struct Task<'a> {
+    pub text: &'a str,
+    /// Holds outside text, such as the events that started the routine, so the run only reads.
+    pub outside: bool,
+}
+
+impl<'a> From<&'a str> for Task<'a> {
+    fn from(text: &'a str) -> Self {
+        Self {
+            text,
+            outside: false,
+        }
+    }
 }
 
 /// Whether `job` is still saved and turned on.
@@ -211,8 +259,8 @@ pub(crate) async fn submit(
     app: &Arc<App>,
     user: &Arc<User>,
     job: &CronJob,
-    task: &str,
-    busy: WhenBusy,
+    task: Task<'_>,
+    start: Start,
 ) -> Result<Option<Run>> {
     let label = job
         .metadata
@@ -251,7 +299,7 @@ pub(crate) async fn submit(
     let msg = || Message {
         session_id: chat,
         request_id: Uuid::new_v4(),
-        message: task.to_owned(),
+        message: task.text.to_owned(),
         bot_id: bot_id.clone(),
         cron_id: Some(job.id.to_string()),
         scheduled: Some(label.to_owned()),
@@ -268,6 +316,7 @@ pub(crate) async fn submit(
         draws: Draws::default(),
         handed: None,
         resumed: false,
+        untrusted: task.outside,
         voice: None,
         spoken: false,
         screen: None,
@@ -278,7 +327,7 @@ pub(crate) async fn submit(
     // The chat is busy with another run, maybe this routine's last one.
     // Waiting keeps the notice in its chat, where a run in a new chat would
     // leave it with nothing around it, and runs of one routine one at a time.
-    if busy == WhenBusy::Wait && matches!(result, Ok(CreateRun::Conflict)) {
+    if start == Start::Due && matches!(result, Ok(CreateRun::Conflict)) {
         log::info!("cron run waits for its chat; job_id={}", job.id);
         // A reminder that runs once is deleted before it starts, so only a
         // routine still there now can be ended or paused during the wait.
@@ -421,7 +470,7 @@ impl CronHandler for ThingyCronHandler {
             return Ok(None);
         };
 
-        let run = run_job(&self.app, &user, job, WhenBusy::Wait).await?;
+        let run = run_job(&self.app, &user, job, Start::Due).await?;
         Ok(run.map(|run| run.id))
     }
 }
@@ -538,7 +587,7 @@ pub(crate) async fn catch_up_missed(app: &Arc<App>, now: DateTime<Utc>) -> usize
             missed
         );
 
-        match run_job(app, &user, &job, WhenBusy::GiveUp).await {
+        match run_job(app, &user, &job, Start::Missed).await {
             Ok(Some(_)) => {
                 started += 1;
 
@@ -867,7 +916,9 @@ const CRON_CREATE: &str = "Create a repeating routine. The schedule is a POSIX 5
      default (`chat: \"current\"`) it attaches to this chat so updates appear here; pass \
      `chat: \"new\"` for an unrelated standalone routine that should have its own chat. Each \
      run starts fresh and sees only the task, so write it as a complete note to yourself: what \
-     to do, what to tell the user and when to stay quiet.";
+     to do, what to tell the user and when to stay quiet. To wait for new mail, a calendar change \
+     or GitHub activity use event_routine instead. When it watches one source in a connected app, \
+     set routine_check on it, so it runs only when that source changed.";
 /// `schedule_once`, likewise.
 const SCHEDULE_ONCE: &str = "Schedule a one-time task, such as a reminder, at a date and time. \
      A time without an offset is the user's local time; give an offset for a time elsewhere. By \
