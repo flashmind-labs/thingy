@@ -75,3 +75,25 @@ fn without_a_usable_saved_frame_the_window_opens_at_the_default() {
         None
     );
 }
+
+#[test]
+fn a_window_whose_screen_is_gone_keeps_its_size() {
+    let size = |saved| {
+        let size = opening_size(saved);
+        (size.width, size.height)
+    };
+
+    assert_eq!(
+        size(frame_at(4000.0, 100.0, 1434.0, 935.0)),
+        (1434.0, 935.0)
+    );
+    assert_eq!(size(None), (OPEN_WIDTH, OPEN_HEIGHT));
+    assert_eq!(
+        size(frame_at(0.0, 0.0, 700.0, 935.0)),
+        (OPEN_WIDTH, OPEN_HEIGHT)
+    );
+    assert_eq!(
+        size(frame_at(0.0, 0.0, f64::INFINITY, 935.0)),
+        (OPEN_WIDTH, OPEN_HEIGHT)
+    );
+}

@@ -104,14 +104,14 @@ fn build<R: Runtime>(app: &AppHandle<R>) -> Result<(), CommandError> {
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true);
     }
-    let saved = app
+    let last = app
         .try_state::<Arc<Thingy>>()
-        .and_then(|thingy| restore(thingy.window_frame(), &screens(app)));
-    builder = match saved {
+        .and_then(|thingy| thingy.window_frame());
+    builder = match restore(last, &screens(app)) {
         Some(saved) => builder
             .position(saved.x, saved.y)
             .inner_size(saved.width, saved.height),
-        None => match frame(app, SHARE, LogicalSize::new(OPEN_WIDTH, OPEN_HEIGHT)) {
+        None => match frame(app, SHARE, opening_size(last)) {
             Some((position, size)) => builder
                 .position(position.x, position.y)
                 .inner_size(size.width, size.height),
@@ -181,12 +181,30 @@ pub(crate) fn restore(saved: Option<WindowFrame>, screens: &[Area]) -> Option<Wi
     on_screen.then_some(saved)
 }
 
+/// The size the window opens at where its saved place is gone, such as on a
+/// screen no longer connected: the one it had, else the default.
+pub(crate) fn opening_size(saved: Option<WindowFrame>) -> LogicalSize<f64> {
+    saved
+        .filter(|saved| saved.width.is_finite() && saved.height.is_finite())
+        .filter(|saved| saved.width >= MIN_WIDTH && saved.height >= MIN_HEIGHT)
+        .map_or(LogicalSize::new(OPEN_WIDTH, OPEN_HEIGHT), |saved| {
+            LogicalSize::new(saved.width, saved.height)
+        })
+}
+
+/// Whether `window` is maximized, a state its frame does not bring back.
+/// macOS has no such state: it says so of any window that fills the screen,
+/// also one the user sized or tiled there, and its frame is all there is.
+fn maximized<R: Runtime>(window: &Window<R>) -> tauri::Result<bool> {
+    Ok(!cfg!(target_os = "macos") && window.is_maximized()?)
+}
+
 /// Where `window` is now, unless it is hidden, minimized, maximized or
 /// full screen, which the next launch should not open at.
 fn current_frame<R: Runtime>(window: &Window<R>) -> Option<WindowFrame> {
     let normal = window.is_visible().ok()?
         && !window.is_minimized().ok()?
-        && !window.is_maximized().ok()?
+        && !maximized(window).ok()?
         && !window.is_fullscreen().ok()?;
 
     if !normal {
