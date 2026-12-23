@@ -60,6 +60,7 @@ impl<T> Delivered<T> {
         id
     }
 
+    #[cfg(not(target_os = "macos"))]
     fn forget(&mut self, session: &str, id: u64) -> Option<T> {
         let entries = self.by_session.get_mut(session)?;
         let pos = entries.iter().position(|(entry_id, _)| *entry_id == id)?;
