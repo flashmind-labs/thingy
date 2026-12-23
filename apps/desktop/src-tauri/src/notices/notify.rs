@@ -343,6 +343,7 @@ mod mac {
     use std::{sync::Once, thread, time::Duration};
     use tauri::AppHandle;
     use thingy_desktop_core::notices::Click;
+    use uuid::Uuid;
 
     /// The `userInfo` key that holds a notification's `Click`.
     const CLICK: &str = "thingy";
@@ -360,8 +361,7 @@ mod mac {
         // SAFETY: `NSObjectProtocol` has no safety requirements.
         unsafe impl NSObjectProtocol for Delegate {}
 
-        // SAFETY: the signatures are those of the protocol. `didDismissAlert`
-        // is the private method that reports the close button.
+        // SAFETY: the signatures are those of the protocol.
         unsafe impl NSUserNotificationCenterDelegate for Delegate {
             #[unsafe(method(userNotificationCenter:didActivateNotification:))]
             fn activated(
@@ -386,7 +386,10 @@ mod mac {
 
                 center.removeDeliveredNotification(notification);
             }
+        }
 
+        impl Delegate {
+            // Private, so not in the protocol: it reports the close button.
             #[unsafe(method(userNotificationCenter:didDismissAlert:))]
             fn dismissed(
                 &self,
@@ -422,6 +425,8 @@ mod mac {
     pub(super) fn show(app: &AppHandle, title: &str, body: &str, click: Option<&Click>) {
         listen(app);
         let notification = NSUserNotification::new();
+        // Without one, notices with the same text replace each other.
+        notification.setIdentifier(Some(&NSString::from_str(&Uuid::new_v4().to_string())));
         notification.setTitle(Some(&NSString::from_str(title)));
         notification.setInformativeText(Some(&NSString::from_str(body)));
         notification.setHasActionButton(false);
@@ -512,6 +517,12 @@ mod mac {
                 center.removeDeliveredNotification(&item);
             }
         }
+    }
+
+    /// Registering the class checks its methods against the protocol.
+    #[cfg(test)]
+    pub(super) fn register_delegate() {
+        let _ = <Delegate as objc2::ClassType>::class();
     }
 
     /// Notifications come from Thingy; from Terminal in development, where
