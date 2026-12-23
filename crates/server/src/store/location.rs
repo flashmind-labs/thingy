@@ -123,6 +123,26 @@ impl Store {
         Ok(())
     }
 
+    /// What `user` wrote for the assistant; empty for none or an unknown user.
+    pub(crate) async fn custom_instructions(&self, user: &UserKey) -> Result<String> {
+        let text: Option<String> =
+            sqlx::query_scalar("SELECT custom_instructions FROM users WHERE id=$1")
+                .bind(user.as_ref())
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(text.unwrap_or_default())
+    }
+
+    /// Saves what `user` wrote for the assistant; empty for none.
+    pub(crate) async fn set_custom_instructions(&self, user: &UserKey, text: &str) -> Result<()> {
+        sqlx::query("UPDATE users SET custom_instructions=$2 WHERE id=$1")
+            .bind(user.as_ref())
+            .bind(text)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     /// When `user`'s chats compact on their own; the defaults for an unknown user.
     pub(crate) async fn compaction_settings(&self, user: &str) -> Result<CompactionSettings> {
         let row =

@@ -16,6 +16,7 @@ import { MOVE_POLL_MS, pickerLocked, type EmbeddingSettings } from "./embedding-
 import { type MacAccess } from "./mac-settings-state.ts";
 import { SecretsView } from "./secrets-view.tsx";
 import type { Secret } from "./secrets-state.ts";
+import { InstructionsView } from "./instructions-view.tsx";
 import { WebhooksView } from "./webhooks-view.tsx";
 import type { WebhooksState } from "./webhooks-state.ts";
 import { SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading } from "./settings-shell-view.tsx";
@@ -150,7 +151,9 @@ export const SET: {
   secrets: Secret[] | null;
   /// Inbound webhooks and the server's public URL; null until the server answered or on older servers.
   webhooks: WebhooksState | null;
-} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, voiceModels: null, speaking: null, compaction: null, embedding: null, secrets: null, webhooks: null };
+  /// The user's saved instructions; null until the server answered or on older servers.
+  instructions: string | null;
+} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, voiceModels: null, speaking: null, compaction: null, embedding: null, secrets: null, webhooks: null, instructions: null };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
@@ -240,6 +243,17 @@ function loadServerParts(alive: () => boolean) {
   secretsRead.run(invoke<Secret[] | null>("list_secrets")).then(list => {
     if (list === STALE) return false;
     SET.secrets = list;
+    return true;
+  }, e => { console.warn(e); return true; })
+    .then(current => {
+      if (!alive() || !current) return;
+      // The page comes or goes with the answer.
+      if (SET.root) return drawSheet();
+      redrawSettings();
+    });
+  instructionsRead.run(invoke<string | null>("custom_instructions")).then(text => {
+    if (text === STALE) return false;
+    SET.instructions = text;
     return true;
   }, e => { console.warn(e); return true; })
     .then(current => {
@@ -448,6 +462,7 @@ function settingsSections(linked: boolean, sheet: boolean): [SettingsPage, React
   const server: [SettingsPage, ReactElement] = ["devices", sec("devices", "Thingy server")];
   if (!linked) return S.server ? [...out, server] : out;
   if (SET.models) out.push(["models", sec("models", "Models")]);
+  if (SET.instructions !== null) out.push(["instructions", sec("instructions", "Instructions")]);
   out.push(["apps", sheet ? host("apps") : sec("apps", "Apps")]);
   if (SET.secrets) out.push(["secrets", sec("secrets", "Secrets")]);
   if (SET.webhooks) out.push(["webhooks", sec("webhooks", "Webhooks")]);
@@ -497,7 +512,7 @@ function setAway(view: PanePage, inBar: () => unknown) {
 const generalPending = new Set<string>();
 
 /// What a Settings section shows, drawn fresh from the module state on each render.
-type LocalView = "general" | "computer" | "voice" | "appearance" | "models" | "devices" | "apps" | "secrets" | "webhooks";
+type LocalView = "general" | "computer" | "voice" | "appearance" | "models" | "instructions" | "devices" | "apps" | "secrets" | "webhooks";
 /// Settings' Change beside the assistant, where the window can show the connect screen: the
 /// bar has none.
 function connectChange(): (() => void) | null {
@@ -561,6 +576,7 @@ function localView(kind: LocalView): ReactNode {
     }) : null;
     case "apps": return createElement(AppsOverview, { apps: A.apps, servers: A.servers, open: () => setAway("apps", renderApps) });
     case "secrets": return SET.secrets ? createElement(SecretsView, { secrets: SET.secrets, update: editSecrets }) : null;
+    case "instructions": return SET.instructions !== null ? createElement(InstructionsView, { saved: SET.instructions, update: keepInstructions }) : null;
     case "webhooks": return SET.webhooks ? createElement(WebhooksView, { state: SET.webhooks, update: editWebhooks }) : null;
 
   }
@@ -666,6 +682,13 @@ function editSecrets(edit: (list: Secret[]) => Secret[]) {
   if (!SET.secrets) return;
   secretsRead.cancel();
   SET.secrets = edit(SET.secrets);
+  redrawSettings();
+}
+
+const instructionsRead = latest();
+function keepInstructions(saved: string) {
+  instructionsRead.cancel();
+  SET.instructions = saved;
   redrawSettings();
 }
 

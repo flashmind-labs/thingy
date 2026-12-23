@@ -254,6 +254,21 @@ impl User {
         Ok(())
     }
 
+    /// What the user wrote for the assistant in Settings; empty for none.
+    pub async fn custom_instructions(&self) -> Result<String> {
+        self.store.custom_instructions(&self.key).await
+    }
+
+    /// Saves what the user wrote for the assistant; empty for none.
+    pub async fn set_custom_instructions(&self, text: &str) -> Result<()> {
+        self.store.set_custom_instructions(&self.key, text).await?;
+        log::info!(
+            "the user changed their instructions; user={self} bytes={}",
+            text.len()
+        );
+        Ok(())
+    }
+
     /// Saves when the user's chats compact on their own.
     pub async fn set_compaction_settings(&self, settings: &CompactionSettings) -> Result<()> {
         self.store

@@ -220,6 +220,26 @@ pub(super) async fn set_speaking_languages(
     Ok(cx.user.speaking_languages().await?)
 }
 
+/// What the caller wrote for the assistant.
+pub(super) async fn get_custom_instructions(cx: Cx, _: GetCustomInstructions) -> Reply<String> {
+    Ok(cx.user.custom_instructions().await?)
+}
+
+/// Saves what the caller wrote for the assistant; empty text removes it.
+pub(super) async fn set_custom_instructions(
+    cx: Cx,
+    SetCustomInstructions { text }: SetCustomInstructions,
+) -> Reply<String> {
+    let text = text.trim();
+
+    if text.len() > MAX_CUSTOM_INSTRUCTIONS_BYTES {
+        return Err(ApiError::bad_request("Instructions must be at most 16 KB."));
+    }
+
+    cx.user.set_custom_instructions(text).await?;
+    Ok(cx.user.custom_instructions().await?)
+}
+
 /// When the caller's chats compact on their own.
 pub(super) async fn get_compaction_settings(
     cx: Cx,

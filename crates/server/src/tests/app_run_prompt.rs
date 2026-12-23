@@ -8,6 +8,7 @@ fn render(tools: &[&str], mac: Option<Access>) -> String {
         server: tools.contains(&"run_command"),
         secrets: false,
         bot: None,
+        instructions: "",
     })
 }
 
@@ -77,6 +78,7 @@ fn custom_bot_prompt_replaces_thingy_identity_and_scopes_tools() {
         server: false,
         secrets: false,
         bot: Some(&bot),
+        instructions: "",
     });
 
     assert!(prompt.contains("You are Release Scout"));
@@ -84,4 +86,25 @@ fn custom_bot_prompt_replaces_thingy_identity_and_scopes_tools() {
     assert!(!prompt.contains("You are Thingy"));
     assert!(prompt.contains("- `web_search`"));
     assert!(!prompt.contains("- `memory`:"));
+}
+
+#[test]
+fn the_users_instructions_come_last_and_only_when_written() {
+    let offer = |instructions| {
+        system_prompt(&Offer {
+            tool: &|_| false,
+            mac: None,
+            server: false,
+            secrets: false,
+            bot: None,
+            instructions,
+        })
+    };
+
+    let without = offer("");
+    let with = offer("Always answer in haiku.");
+
+    assert!(!without.contains("## User instructions"));
+    assert!(with.starts_with(&without));
+    assert!(with.ends_with("\n\nAlways answer in haiku."));
 }

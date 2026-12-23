@@ -3,6 +3,9 @@
 use crate::ReasoningLevel;
 use std::time::SystemTime;
 
+/// The longest custom instructions the server takes, in bytes of UTF-8.
+pub const MAX_CUSTOM_INSTRUCTIONS_BYTES: usize = 16 * 1024;
+
 ffi_structs! {
     /// The models the caller can pick from and the one their turns use.
     pub struct Models {

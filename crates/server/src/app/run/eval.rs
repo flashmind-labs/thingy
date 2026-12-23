@@ -484,6 +484,7 @@ impl App {
             server: tools::server_shell::available(),
             secrets: false,
             bot: None,
+            instructions: "",
         });
         conversation.set_system(with_languages(user, prompt).await);
         let can_map = gates::MAP_TOOLS.iter().any(|tool| registry.contains(tool));

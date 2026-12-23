@@ -1820,4 +1820,12 @@ requests! {
     /// to leave it out of its chat lists. A message the user sends in it
     /// restores it; a routine run does not.
     523 ArchiveSession { id: Uuid, archived: bool } => Call<()>
+    /// The caller's own instructions for the assistant; empty when none are
+    /// saved. Servers from before it do not answer it, and the app shows no
+    /// instructions page.
+    524 GetCustomInstructions {} => Call<String>
+    /// Saves `text` as the caller's instructions, trimmed, and answers with
+    /// what was saved; empty text removes them. `BadRequest` over
+    /// `MAX_CUSTOM_INSTRUCTIONS_BYTES`.
+    525 SetCustomInstructions { text: String } => Call<String>
 }

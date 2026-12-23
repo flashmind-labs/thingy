@@ -8,6 +8,7 @@ const SETTINGS_PAGES = [
   ["voice", "Voice"],
   ["appearance", "Appearance"],
   ["models", "Models"],
+  ["instructions", "Instructions"],
   ["apps", "Apps"],
   ["secrets", "Secrets"],
   ["webhooks", "Webhooks"],

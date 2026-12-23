@@ -805,12 +805,17 @@ impl App {
             }
             access
         });
+        let instructions = user.custom_instructions().await.unwrap_or_else(|error| {
+            log::warn!("unable to read the user's instructions: {error}; user={user}");
+            String::new()
+        });
         let prompt = prompt::system_prompt(&prompt::Offer {
             tool: &|name| registry.contains(name),
             mac: mac_offer.filter(|access| access.any()),
             server: allow_builtin(BotTool::Shell) && server == tools::ServerAccess::Runs,
             secrets: allow_builtin(BotTool::Shell) && secrets_offered && !untrusted,
             bot: bot.as_ref(),
+            instructions: &instructions,
         });
         conversation.set_system(with_languages(user, prompt).await);
 

@@ -7,6 +7,7 @@ pub(crate) mod bots;
 pub(crate) mod dashboard_pages;
 pub(crate) mod dashboards;
 pub(crate) mod grants;
+pub(crate) mod instructions;
 pub(crate) mod languages;
 pub(crate) mod memories;
 pub(crate) mod models;
