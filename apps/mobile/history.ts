@@ -5,6 +5,8 @@ import type { Chat } from "./navigation";
 import type { History } from "./threads";
 
 const maxItems = 100;
+/// The turns a chat opens on, and those each older page adds.
+const PAGE_TURNS = 10;
 const maxChats = 50;
 const maxBytes = 8 * 1024 * 1024;
 const store = createStore("chat-history-v1", "snapshots");
@@ -84,6 +86,7 @@ export async function fetchPage(
     id,
     before,
     known: known.map((t) => t.revision),
+    turns: PAGE_TURNS,
   });
   if ("messages" in reply) return { turns: [], legacy: reply, more: false };
   let turns: Turn[] = [];

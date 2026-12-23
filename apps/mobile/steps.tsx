@@ -101,6 +101,9 @@ function row(step: Step, calls: Calls, running: boolean): Row {
   };
 }
 
+/// The most calls of a reply that show without opening them.
+const FEW = 5;
+
 /// A turn's tool calls, folded under one line, as the desktop shows them.
 export const Steps = memo(function Steps({
   steps,
@@ -112,16 +115,21 @@ export const Steps = memo(function Steps({
   running: boolean;
 }) {
   const [toggled, toggle] = useState(false);
-  const open = (localStorage.getItem("details") === "full") !== toggled;
   const rows = steps
     .filter((step) => !QUIET_TOOLS.has(step.name))
     .map((step) => ({
       kind: "tool" as const,
       step: row(step, calls, running),
     }));
+  // Few calls show as they are; many fold under one line.
+  const details = localStorage.getItem("details");
+  const shown = details === null ? rows.length <= FEW : details === "full";
+  const open = shown !== toggled;
   const work = layout(rows, running, open).find((b) => b.kind === "work");
+  // The line that folds a couple of rows says no more than they do.
   const heading =
     work?.fold &&
+    !(open && details === null && rows.length <= FEW) &&
     turnHeading({
       state: "working",
       start: null,

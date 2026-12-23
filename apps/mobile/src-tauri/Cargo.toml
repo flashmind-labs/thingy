@@ -39,3 +39,8 @@ mime_guess = "2"
 
 [profile.dev]
 debug = false
+opt-level = 1
+
+# The secret check reads every tool output: slow without this on a phone.
+[profile.dev.package."*"]
+opt-level = 3

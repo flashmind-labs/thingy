@@ -374,6 +374,7 @@ async fn session_sync_pages_and_only_returns_missing_turns() {
         id,
         before: None,
         known: vec![],
+        turns: None,
     };
 
     for n in 1..=51 {
@@ -401,12 +402,41 @@ async fn session_sync_pages_and_only_returns_missing_turns() {
             id,
             before: Some(before),
             known: vec![],
+            turns: None,
         })
         .await
         .unwrap()
         .unwrap();
     assert!(!older.more);
     assert_eq!(older.turns.len(), 1);
+
+    let short = alice
+        .sync_session(SyncSession {
+            id,
+            before: Some(before),
+            known: vec![],
+            turns: Some(0),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(short.turns.len(), 1);
+    let short = alice
+        .sync_session(SyncSession {
+            id,
+            before: None,
+            known: vec![],
+            turns: Some(10),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(short.more);
+    assert_eq!(
+        short.turns.iter().map(|t| t.revision.clone()).collect::<Vec<_>>(),
+        request.known[40..]
+    );
+
     test_turn(&store, &key, id, "new", 52000).await.unwrap();
     let delta = alice.sync_session(request.clone()).await.unwrap().unwrap();
     assert!(delta.turns[49].entries.is_some());

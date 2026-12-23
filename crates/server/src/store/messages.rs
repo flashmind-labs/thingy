@@ -119,6 +119,8 @@ pub enum StepBody {
 }
 
 /// What a tool step keeps when its output could not be saved.
+/// The most turns a `SyncSession` page holds.
+const PAGE_TURNS: u32 = 50;
 const UNSAVED_OUTPUT: &str = "(The output could not be saved.)";
 
 impl Step {
@@ -837,10 +839,12 @@ impl Store {
     /// Page by whole turns so tools and approvals stay with their reply.
     /// Only read bodies for revisions missing from the caller's snapshot.
     pub(crate) async fn session_page(&self, user: &str, req: SyncSession) -> Result<SessionPage> {
+        let limit = req.turns.unwrap_or(PAGE_TURNS).clamp(1, PAGE_TURNS);
+
         let mut rows = sqlx::query(
             "WITH page AS (
                 SELECT id FROM messages WHERE chat_id = $1 AND id < $2
-                AND (turn_id = id OR turn_id IS NULL) ORDER BY id DESC LIMIT 51
+                AND (turn_id = id OR turn_id IS NULL) ORDER BY id DESC LIMIT $4
              )
              SELECT p.id, COALESCE(max(u.update_id), 0), count(*), array_agg(m.id)
              FROM page p JOIN messages m ON m.chat_id = $1 AND
@@ -851,10 +855,12 @@ impl Store {
         .bind(req.id)
         .bind(req.before.unwrap_or(i64::MAX))
         .bind(user)
+        .bind(i64::from(limit) + 1)
         .fetch_all(&self.pool)
         .await?;
-        let more = rows.len() > 50;
-        rows.truncate(50);
+        let limit = usize::try_from(limit)?;
+        let more = rows.len() > limit;
+        rows.truncate(limit);
         let mut turns = Vec::new();
         let mut wanted = Vec::new();
 

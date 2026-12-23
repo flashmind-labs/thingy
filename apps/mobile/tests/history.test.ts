@@ -31,6 +31,7 @@ for (const browser of [chromium, webkit]) {
                 id: string;
                 before: number | null;
                 known: { id: number }[];
+                turns: number;
               },
             ) => {
               const mode = localStorage.getItem("mode");
@@ -130,15 +131,25 @@ for (const browser of [chromium, webkit]) {
                             pending: null,
                           },
                   });
-                  if (args.before !== null)
-                    return { turns: [turn(args.before - 1)], more: false };
+                  if (args.before !== null) {
+                    const from = Math.max(1, args.before - args.turns);
+                    return {
+                      turns: Array.from(
+                        { length: args.before - from },
+                        (_, i) => turn(from + i),
+                      ),
+                      more: from > 1,
+                    };
+                  }
                   localStorage.setItem("known", String(args.known.length));
                   return {
                     more: true,
                     turns:
                       mode === "changed"
                         ? [turn(49, true), turn(51), turn(52)]
-                        : Array.from({ length: 50 }, (_, i) => turn(i + 2)),
+                        : Array.from({ length: args.turns }, (_, i) =>
+                            turn(52 - args.turns + i),
+                          ),
                   };
                 }
                 default:
@@ -153,18 +164,27 @@ for (const browser of [chromium, webkit]) {
         await page.locator(".chat-row").getByText("Sample chat").click();
         await page.getByText("Reply 51", { exact: true }).waitFor();
       }
+      /// Scrolls up until every message kept here is drawn.
+      async function all() {
+        for (let i = 0; i < 6; i++) {
+          await page.evaluate((top) => {
+            document.querySelector(".thread")?.scrollTo(0, top);
+          }, 300 + i);
+          await page.waitForTimeout(80);
+        }
+      }
       await page.goto("https://mobile.test");
       await open();
-      // A page holds 150 messages here: the newest 100 are drawn, and the
-      // rest, then the page before, come as the reader nears the top.
-      assert.equal(await page.locator(".thread > article").count(), 100);
-      for (const count of [150, 153]) {
+      // The newest ten turns hold 30 messages here, 20 of them drawn. The
+      // rest, then the pages before, come as the reader nears the top.
+      assert.equal(await page.locator(".thread > article").count(), 20);
+      for (const count of [30, 50, 60, 80, 90, 110, 120, 140, 150, 153]) {
         // The place of one message, read as the log moves and again after.
         const before = await page.evaluate(() => {
           const log = document.querySelector(".thread");
           const mark = log?.querySelectorAll("article")[3];
           if (!log || !mark) throw Error("No messages");
-          log.scrollTop = 600;
+          log.scrollTop = 400;
           return {
             text: mark.querySelector(".said, .dreplytext")?.textContent,
             top: mark.getBoundingClientRect().top,
@@ -203,6 +223,7 @@ for (const browser of [chromium, webkit]) {
       await page.evaluate(() => localStorage.setItem("mode", "offline"));
       await page.reload();
       await open();
+      await all();
       assert.equal(await page.getByText(/^Question \d+$/).count(), 33);
       assert.equal(
         await page.getByText("Question 1", { exact: true }).count(),
@@ -212,6 +233,7 @@ for (const browser of [chromium, webkit]) {
       await page.reload();
       await open();
       await page.getByText("Edited 49").waitFor();
+      await all();
       // Turns older than the server's newest page stay.
       assert.equal(
         await page.getByText("Question 30", { exact: true }).count(),

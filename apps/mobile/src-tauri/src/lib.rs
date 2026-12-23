@@ -310,19 +310,33 @@ async fn history(
     id: Uuid,
     before: Option<i64>,
     known: Vec<TurnRevision>,
+    turns: u32,
 ) -> tauri::Result<HistoryReply> {
-    match phone.read(&SyncSession { id, before, known }).await {
+    let request = SyncSession {
+        id,
+        before,
+        known,
+        turns: Some(turns),
+    };
+
+    match phone.read(&request).await {
         Ok(page) => {
+            // A server from before `turns` sends more; only the newest are kept.
+            let extra = page
+                .turns
+                .len()
+                .saturating_sub(usize::try_from(turns).unwrap_or(usize::MAX));
             return Ok(HistoryReply::Page {
                 turns: page
                     .turns
                     .into_iter()
+                    .skip(extra)
                     .map(|turn| PageTurn {
                         revision: turn.revision,
                         history: turn.entries.map(chat_history),
                     })
                     .collect(),
-                more: page.more,
+                more: page.more || extra > 0,
             });
         }
         Err(e) => match e.downcast_ref::<ApiError>() {

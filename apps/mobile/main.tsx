@@ -386,10 +386,14 @@ function App() {
   useLayoutEffect(() => {
     const el = log.current;
     if (!el || !chat) return;
-    if (seen.current.chat === chat.id && !follow.current)
+    if (follow.current) bottom.current?.scrollIntoView();
+    else if (seen.current.chat === chat.id)
       el.scrollTop += el.scrollHeight - seen.current.height;
     seen.current = { chat: chat.id, height: el.scrollHeight };
-  }, [chat?.id, hidden, first]);
+    // A few short turns may not fill the screen, so there is nothing to scroll.
+    if (thread && messages.length && el.scrollHeight <= el.clientHeight)
+      void threads.older(thread);
+  }, [chat?.id, hidden, first, messages.length > 0]);
   const hasMessages = messages.length > 0;
   useEffect(() => {
     const view = window.visualViewport;

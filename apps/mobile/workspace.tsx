@@ -613,11 +613,14 @@ function SettingsPage(p: Props & { select: (page: Page) => void }) {
             <label>
               Tool details
               <select
-                defaultValue={localStorage.getItem("details") ?? "simple"}
+                defaultValue={localStorage.getItem("details") ?? "auto"}
                 onChange={(e) =>
-                  localStorage.setItem("details", e.target.value)
+                  e.target.value === "auto"
+                    ? localStorage.removeItem("details")
+                    : localStorage.setItem("details", e.target.value)
                 }
               >
+                <option value="auto">Automatic</option>
                 <option value="simple">Collapsed</option>
                 <option value="full">Expanded</option>
               </select>

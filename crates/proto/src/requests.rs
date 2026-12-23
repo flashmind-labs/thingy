@@ -1780,7 +1780,9 @@ requests! {
     } => Call<ServerKeysStatus>
     /// The latest page of turns before an exclusive opener id. Send known
     /// revisions to omit unchanged bodies. The returned list replaces the page.
-    515 SyncSession { id: Uuid, before: Option<i64>, known: Vec<TurnRevision> } => Call<SessionPage>
+    /// `turns` is the most turns the page holds, 50 at most and without it;
+    /// servers from before it always send up to 50.
+    515 SyncSession { id: Uuid, before: Option<i64>, known: Vec<TurnRevision>, #[serde(default)] turns: Option<u32> } => Call<SessionPage>
     /// `SteerRun` for a message with `images` and `files`, as `Chat` takes
     /// them: the model reads them with it, and the chat keeps them with it.
     /// `id`, which the app picks, names the message for `DropSteerWith`.

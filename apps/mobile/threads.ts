@@ -41,7 +41,7 @@ type ToolDetails = {
   arguments: Record<string, string>;
 };
 /// The messages a chat draws when it opens, and adds as the reader scrolls up.
-const DRAWN = 100;
+const DRAWN = 20;
 export type Source = { title: string; url: string };
 export type Message = [
   mine: boolean,
@@ -653,6 +653,7 @@ export function useThreads(
         const added = t.messages.length - held;
         t.hidden = Math.max(0, added - DRAWN);
         t.first -= added;
+        savePage(scope.current, t.chat, page);
         void toolDetails(t, redraw);
       }
     } catch (error) {
