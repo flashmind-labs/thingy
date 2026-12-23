@@ -160,6 +160,16 @@ main small {
   /* The app keeps the reader's place itself; WebKit cannot. */
   overflow-anchor: none;
 }
+.latest-spot {
+  position: relative;
+  flex: none;
+  height: 0;
+}
+.latest-spot .dlatest {
+  bottom: 10px;
+  min-height: 40px;
+  padding-inline: 14px;
+}
 .thread > * {
   flex-shrink: 0;
 }

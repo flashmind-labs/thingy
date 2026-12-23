@@ -584,15 +584,12 @@ async fn send(
                 description,
             } => {
                 delta.send(ReplyUpdate::Tool {
-                    name: name.clone(),
+                    name,
                     call_id,
-                    description: description.clone(),
+                    description,
                 })?;
-                progress(if description.trim().is_empty() {
-                    format!("Using {name}…")
-                } else {
-                    description
-                })?;
+                // The call's own row says what it does.
+                progress("Working…".into())?;
             }
             RunEvent::ToolResult {
                 name,

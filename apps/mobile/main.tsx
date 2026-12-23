@@ -50,6 +50,15 @@ import { Block } from "./cards";
 import { Steps } from "./steps";
 import { Sources } from "../desktop/src/chat/sources-view.tsx";
 import { sourceSite } from "../desktop/src/ui/format.ts";
+import { ICONS } from "../desktop/src/ui/icons.tsx";
+import type { ChatBody } from "../desktop/src/ui/turn.ts";
+import {
+  followEnd,
+  moveLog,
+  releaseClick,
+  unfollowEnd,
+} from "../desktop/src/ui/followend.ts";
+import { followsAfterScroll } from "../desktop/src/chat/logscroll.ts";
 
 const clock = new Intl.DateTimeFormat(undefined, {
   hour: "numeric",
@@ -109,6 +118,25 @@ function CopyAction({ kind }: { kind: "code" | "reply" }) {
 /// closes when another message takes its place in the chat.
 type Editing = { chat: string; index: number; text: string };
 
+/// A picture in a message; a tap opens it in the browser. One that is not
+/// served over HTTPS, or does not load, leaves its description.
+function Picture({ src, alt }: { src?: string | Blob; alt?: string }) {
+  const [broken, setBroken] = useState<string | null>(null);
+  if (typeof src !== "string" || !/^https:\/\//i.test(src) || broken === src)
+    return <span>{alt}</span>;
+  return (
+    <img
+      src={src}
+      alt={alt ?? ""}
+      onClick={(event) => {
+        if (!event.currentTarget.closest("a"))
+          void openUrl(src).catch(() => {});
+      }}
+      onError={() => setBroken(src)}
+    />
+  );
+}
+
 const MessageBody = memo(function MessageBody({
   message: [mine, text, at],
   chat,
@@ -156,7 +184,7 @@ const MessageBody = memo(function MessageBody({
                 </div>
               </>
             ),
-            img: ({ alt }) => <span>{alt}</span>,
+            img: Picture,
             a: ({ href, children }) =>
               href && /^https?:\/\//i.test(href) ? (
                 <a
@@ -280,12 +308,38 @@ function App() {
     void openUrl(url).catch(() => setError("Could not open source"));
   }, []);
   const conversation = useRef<HTMLDivElement>(null);
-  const bottom = useRef<HTMLDivElement>(null);
-  const log = useRef<HTMLElement>(null);
+  const log = useRef<ChatBody>(null);
   /// The log as last seen, to keep the reader's place when older messages
   /// come in above it.
   const seen = useRef({ chat: "", height: 0 });
-  const follow = useRef(true);
+  /// Whether the reader scrolled up, so the log does not follow new text.
+  const [away, setAway] = useState(false);
+  const streaming = useRef(false);
+  useLayoutEffect(() => {
+    streaming.current = !!progress;
+  });
+  const showLog = useCallback((el: ChatBody) => {
+    log.current = el;
+    followEnd(el, {
+      streaming: () => streaming.current,
+      leftEnd: () => setAway(true),
+    });
+    setAway(false);
+
+    return () => {
+      unfollowEnd(el);
+      log.current = null;
+    };
+  }, []);
+  function toEnd() {
+    setAway(false);
+    const el = log.current;
+    if (!el) return;
+
+    releaseClick(el);
+    el.stuck = true;
+    moveLog(el, el.scrollHeight);
+  }
   const [unlinked, setUnlinked] = useState(false);
   const [listState, setListState] = useState<"loading" | "ready" | "offline">(
     "loading",
@@ -390,17 +444,21 @@ function App() {
     const timer = window.setTimeout(() => setLinked(false), 2200);
     return () => window.clearTimeout(timer);
   }, [linked]);
-  useEffect(() => {
-    if (follow.current) bottom.current?.scrollIntoView();
-  }, [messages, progress]);
+  // What the user sends comes into view, wherever they were reading.
+  const sent = thread?.outbox.at(-1)?.request_id ?? null;
+  useLayoutEffect(() => {
+    if (sent) toEnd();
+  }, [sent]);
   const hidden = thread?.hidden ?? 0;
   const first = thread?.first ?? 0;
   useLayoutEffect(() => {
     const el = log.current;
     if (!el || !chat) return;
-    if (follow.current) bottom.current?.scrollIntoView();
-    else if (seen.current.chat === chat.id)
-      el.scrollTop += el.scrollHeight - seen.current.height;
+    if (el.stuck !== false) moveLog(el, el.scrollHeight);
+    else if (seen.current.chat === chat.id) {
+      releaseClick(el);
+      moveLog(el, el.scrollTop + el.scrollHeight - seen.current.height);
+    }
     seen.current = { chat: chat.id, height: el.scrollHeight };
     // A few short turns may not fill the screen, so there is nothing to scroll.
     if (thread && messages.length && el.scrollHeight <= el.clientHeight)
@@ -413,7 +471,8 @@ function App() {
 
     // The keyboard shrinks the chat, so the newest message slides out of view.
     function stay() {
-      if (follow.current) bottom.current?.scrollIntoView();
+      const el = log.current;
+      if (el && el.stuck !== false) moveLog(el, el.scrollHeight);
     }
     view.addEventListener("resize", stay);
     return () => view.removeEventListener("resize", stay);
@@ -422,7 +481,7 @@ function App() {
     setOpening(!fresh);
     try {
       await threads.open(next, fresh);
-      follow.current = true;
+      toEnd();
       setFinding(false);
       setChat(next);
       hold(null);
@@ -736,13 +795,18 @@ function App() {
               ))}
           <section
             className="thread"
-            ref={log}
+            ref={showLog}
             onScroll={(event) => {
-              const el = event.currentTarget;
+              const el: ChatBody = event.currentTarget;
               seen.current = { chat: chat.id, height: el.scrollHeight };
-              follow.current =
-                el.scrollHeight - el.scrollTop - el.clientHeight < 70;
-              if (el.scrollTop < NEAR_TOP && !follow.current)
+              el.stuck = followsAfterScroll(
+                el.stuck !== false,
+                el.top ?? 0,
+                el,
+              );
+              el.top = el.scrollTop;
+              setAway(!el.stuck);
+              if (el.scrollTop < NEAR_TOP && !el.stuck)
                 void threads.older(thread);
             }}
           >
@@ -761,7 +825,8 @@ function App() {
                 className="dbtn"
                 disabled={thread.loadingOlder || (!hidden && !!progress)}
                 onClick={() => {
-                  follow.current = false;
+                  if (log.current) log.current.stuck = false;
+                  setAway(true);
                   void threads.older(thread);
                 }}
               >
@@ -953,8 +1018,15 @@ function App() {
                 Loading chat…
               </div>
             )}
-            <div ref={bottom} />
           </section>
+          {away && (
+            <div className="latest-spot">
+              <button className="dbtn dlatest" onClick={toEnd}>
+                <span className="down">{ICONS.chev}</span>
+                Latest
+              </button>
+            </div>
+          )}
           <Composer
             auth={auth}
             key={chat.id}

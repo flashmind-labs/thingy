@@ -141,3 +141,108 @@ test("a reader inside a reply still arriving stays where they scrolled", async (
   expect(await gap(page)).toBeLessThan(2);
   expect(errors).toEqual([]);
 });
+
+/// A reply with two pictures that take a moment to arrive, `lines` paragraphs after them.
+const pictured = (lines: number) => `<p>How it works.</p><p><img src="https://pictures.example/one.svg" alt="One"></p><p><img src="https://pictures.example/two.svg" alt="Two"></p>${"<p>It sprays ink onto a belt.</p>".repeat(lines)}`;
+
+async function slowPictures(page: Page, wait: number) {
+  await page.route("https://pictures.example/**", async route => {
+    await new Promise(resolve => setTimeout(resolve, wait));
+    await route.fulfill({ contentType: "image/svg+xml", headers: { "cache-control": "max-age=3600" }, body: '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="450"><rect width="800" height="450" fill="teal"/></svg>' });
+  });
+}
+
+/// Every picture drawn, and the frames after it.
+async function picturesDrawn(page: Page) {
+  await expect.poll(() => page.locator("#body .reply img, #body img").evaluateAll(all => all.length > 0 && all.every(img => img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0))).toBe(true);
+  await settle(page);
+}
+
+test("a chat whose pictures arrive late opens at its end", async ({ page }) => {
+  await slowPictures(page, 300);
+  await openChat(page, [...earlier(4), asked("How does it work?"), { role: "assistant", steps: [{ kind: "text", html: pictured(3) }], replies: [], model: "" }]);
+  await picturesDrawn(page);
+  expect(await gap(page)).toBeLessThan(2);
+  await expect(page.locator("#latest")).toHaveCount(0);
+});
+
+test("a reply with pictures keeps the chat at its end while its text arrives", async ({ page }) => {
+  await slowPictures(page, 40);
+  await openChat(page, earlier(4));
+  await captureChannel(page, "send_prompt");
+  await page.locator("#ask").fill("How does it work?");
+  await page.locator("#ask").press("Enter");
+  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "sendChatEvent"))).toBe("function");
+
+  for (let lines = 0; lines < 12; lines++) {
+    await page.evaluate(html => Reflect.get(window, "sendChatEvent")({ kind: "text", segment: 0, html }), pictured(lines));
+    await page.waitForTimeout(lines % 3 ? 30 : 200);
+  }
+  await picturesDrawn(page);
+  expect(await gap(page)).toBeLessThan(2);
+  await expect(page.locator("#latest")).toHaveCount(0);
+});
+
+test("Latest goes to the end of a reply whose pictures are redrawn", async ({ page }) => {
+  await slowPictures(page, 40);
+  await openChat(page, earlier(4));
+  await captureChannel(page, "send_prompt");
+  await page.locator("#ask").fill("How does it work?");
+  await page.locator("#ask").press("Enter");
+  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "sendChatEvent"))).toBe("function");
+  const arrive = (lines: number) => page.evaluate(html => Reflect.get(window, "sendChatEvent")({ kind: "text", segment: 0, html }), pictured(lines));
+  await arrive(3);
+  await picturesDrawn(page);
+  await page.locator("#body").evaluate(body => { body.scrollTop -= 500; });
+  await expect(page.locator("#latest")).toBeVisible();
+  const scrolled = await scrollTop(page);
+
+  await arrive(4);
+  await picturesDrawn(page);
+  expect(await scrollTop(page)).toBe(scrolled);
+
+  await page.locator("#latest").click();
+  await arrive(5);
+  await picturesDrawn(page);
+  expect(await gap(page)).toBeLessThan(2);
+  await expect(page.locator("#latest")).toHaveCount(0);
+});
+
+// Each new text makes the reply's pictures again. One the browser still has
+// gets its size back before the next frame, after the log went to the shorter
+// end, and that scroll read as the reader's.
+test("a picture made again in one frame does not take the chat off its end", async ({ page }) => {
+  await openChat(page, earlier(4));
+  await captureChannel(page, "send_prompt");
+  await page.locator("#ask").fill("How does it work?");
+  await page.locator("#ask").press("Enter");
+  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "sendChatEvent"))).toBe("function");
+  await page.evaluate(() => {
+    const native = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
+    const write = native?.set;
+    if (!native || !write) throw new Error("no innerHTML to wrap");
+    Object.defineProperty(Element.prototype, "innerHTML", { ...native, set(this: Element, html: string) {
+      write.call(this, html);
+      const picture = this.querySelector<HTMLElement>(".picture");
+      const sized = new MessageChannel();
+      sized.port1.onmessage = () => { if (picture) picture.style.height = "500px"; };
+      sized.port2.postMessage(null);
+    } });
+  });
+  const arrive = (lines: number) => page.evaluate(html => Reflect.get(window, "sendChatEvent")({ kind: "text", segment: 0, html }), `<div class="picture"></div>${"<p>It sprays ink onto a belt.</p>".repeat(lines)}`);
+
+  for (let lines = 1; lines < 9; lines++) {
+    await arrive(lines);
+    await settle(page);
+    expect(await gap(page)).toBeLessThan(2);
+  }
+  await expect(page.locator("#latest")).toHaveCount(0);
+
+  // Latest takes the log back to its end, and it stays there as more arrives.
+  await page.locator("#body").evaluate(body => { body.scrollTop -= 300; });
+  await page.locator("#latest").click();
+  await arrive(9);
+  await settle(page);
+  expect(await gap(page)).toBeLessThan(2);
+  await expect(page.locator("#latest")).toHaveCount(0);
+});

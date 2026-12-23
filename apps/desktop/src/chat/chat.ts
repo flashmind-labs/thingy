@@ -14,7 +14,7 @@ import { renderLink } from "../bar/link.ts";
 import { currentChatHints, refreshHints } from "../bar/hints.ts";
 import { LV, takeDraft, VN, type LiveView } from "../bar/live.ts";
 import { followsAfterScroll, returnScroll } from "./logscroll.ts";
-import { followEnd, releaseClick, unfollowEnd } from "../ui/followend.ts";
+import { followEnd, moveLog, releaseClick, unfollowEnd } from "../ui/followend.ts";
 import { invoke } from "../ui/tauri.ts";
 import type { ChatBody } from "../ui/turn.ts";
 import { grow } from "./ask-height.ts";
@@ -68,9 +68,8 @@ export function renderChat() {
   drawQueue();
   const b = body()!;
   // A chat put back goes where the reader left it if they had scrolled up, else to its end.
-  if (kept) b.scrollTop = returnScroll(b, b.top ?? 0);
-  let top = b.scrollTop;
-  b.onscroll = () => { b.stuck = followsAfterScroll(b.stuck !== false, top, b); top = b.top = b.scrollTop; drawLatest(); };
+  moveLog(b, kept ? returnScroll(b, b.top ?? 0) : b.scrollTop);
+  b.onscroll = () => { b.stuck = followsAfterScroll(b.stuck !== false, b.top ?? 0, b); b.top = b.scrollTop; drawLatest(); };
   followEnd(b, { streaming: () => !!here()?.run, leftEnd: drawLatest });
   drawLatest();
   drawQueue();
@@ -91,7 +90,7 @@ export function renderChat() {
 
 export function focusAsk() { chatAsk.current?.focus(); }
 export function body() { return $<ChatBody>("#body"); }
-export function scrollDown() { const b = body(); if (b) { releaseClick(b); b.stuck = true; b.scrollTop = b.scrollHeight; } }
+export function scrollDown() { const b = body(); if (b) { releaseClick(b); b.stuck = true; moveLog(b, b.scrollHeight); } }
 /// Follows a streaming reply down, unless the user scrolled up to read.
 export function keepDown() { if (body()?.stuck !== false) scrollDown(); }
 

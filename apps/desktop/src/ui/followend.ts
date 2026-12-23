@@ -21,6 +21,13 @@ interface Reveal { until: number; frame: number; scrollTop: number }
 interface Follow { resize: ResizeObserver; changes: MutationObserver; hold: Hold | null; reveal: Reveal | null; off: () => void }
 const followed = new WeakMap<ChatBody, Follow>();
 
+/// Scrolls a log to `to` and notes where that left it, so the scroll it fires
+/// is not read as the reader's, even when the log grew again before then.
+export function moveLog(box: ChatBody, to: number) {
+  box.scrollTop = to;
+  box.top = box.scrollTop;
+}
+
 // Display-contents hosts have no size of their own, so observe their boxes.
 function boxes(parent: Element): HTMLElement[] {
   return [...parent.children].flatMap(child => child instanceof HTMLElement
@@ -46,7 +53,7 @@ export function followEnd(box: ChatBody, hooks: EndHooks) {
   if (followed.has(box)) return;
   const resize = frameResize(() => {
     const follow = followed.get(box);
-    if (box.isConnected && box.stuck !== false && !follow?.hold && !follow?.reveal) box.scrollTop = box.scrollHeight;
+    if (box.isConnected && box.stuck !== false && !follow?.hold && !follow?.reveal) moveLog(box, box.scrollHeight);
   });
   let observed = new Set<HTMLElement>();
   const update = () => {
@@ -66,8 +73,8 @@ export function followEnd(box: ChatBody, hooks: EndHooks) {
     if (!box.isConnected || box.stuck === false || follow?.hold?.element.isConnected) return;
 
     // A reveal only undoes the pull, and goes on scrolling from there.
-    if (follow?.reveal) { if (box.scrollTop < follow.reveal.scrollTop) box.scrollTop = follow.reveal.scrollTop; return; }
-    box.scrollTop = box.scrollHeight;
+    if (follow?.reveal) { if (box.scrollTop < follow.reveal.scrollTop) moveLog(box, follow.reveal.scrollTop); return; }
+    moveLog(box, box.scrollHeight);
   });
   changes.observe(box, { childList: true, subtree: true });
   const follow: Follow = { resize, changes, hold: null, reveal: null, off: holdClicks(box, hooks) };
@@ -111,10 +118,10 @@ function reveal(box: ChatBody) {
 
     const end = box.scrollHeight - box.clientHeight;
     const gap = end - box.scrollTop;
-    if (gap > 0) box.scrollTop += Math.max(1, Math.ceil(gap * REVEAL_STEP));
+    if (gap > 0) moveLog(box, box.scrollTop + Math.max(1, Math.ceil(gap * REVEAL_STEP)));
     current.scrollTop = box.scrollTop;
 
-    if (performance.now() > current.until && box.scrollHeight - box.scrollTop - box.clientHeight <= END_SLACK) { box.scrollTop = box.scrollHeight; follow.reveal = null; return; }
+    if (performance.now() > current.until && box.scrollHeight - box.scrollTop - box.clientHeight <= END_SLACK) { moveLog(box, box.scrollHeight); follow.reveal = null; return; }
     current.frame = requestAnimationFrame(step);
   };
   follow.reveal = current;
@@ -148,7 +155,7 @@ function holdClicks(box: ChatBody, hooks: EndHooks): () => void {
       if (!element.isConnected || !box.isConnected || performance.now() > hold.until || (hold.scrollTop !== null && scrolledAway(box, hold.scrollTop))) { follow.hold = null; return; }
 
       const moved = element.getBoundingClientRect().top - hold.top;
-      if (moved !== 0) box.scrollTop += moved;
+      if (moved !== 0) moveLog(box, box.scrollTop + moved);
       hold.scrollTop = box.scrollTop;
 
       if (box.stuck !== false && !hooks.streaming() && box.scrollHeight - box.scrollTop - box.clientHeight > END_SLACK) {
