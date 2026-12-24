@@ -135,9 +135,6 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dcoderen.agent.running pre:has(> code:is(.language-mermaid-pending, .language-svg-pending, .language-3d-pending)) > code { display: none }
 .dcoderen.agent.running pre:has(> code:is(.language-mermaid-pending, .language-svg-pending, .language-3d-pending))::before { content: "Generating..."; color: var(--muted) }
 .dok { color: var(--accent); display: grid } .dbad { color: var(--err); display: grid }
-/* A step seen running: it rises in, and when it finishes its spinner fades as the check draws itself. */
-.dstep-in { animation: dstep-in 240ms var(--ease-out) both }
-@keyframes dstep-in { from { opacity: 0; transform: translateY(6px) } }
 .dok.drawn > * { grid-area: 1 / 1; place-self: center }
 /* The ring is the spinner it took over from, not one that shows work still running. */
 .dok.drawn .dring { display: grid; animation: dring-out 220ms var(--ease-out) forwards }
@@ -159,11 +156,6 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dbtn { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 11px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--elev);
   color: var(--fg); font-size: 12.5px; font-weight: 500 }
 .dbtn:hover { border-color: var(--border-hi) }
-/* Presses: down at once (90ms), back on a soft spring (420ms). Colours change in 150ms. */
-:is(.dbtn, .dsend, .dmic, .cc-si, .cc-side-toggle, .conversation-choice, .chat-find button, .dprogress-collapse, .dquote-copy) {
-  transition: transform 420ms var(--ease-spring-soft), background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease, filter 150ms ease }
-:is(.dbtn, .dsend, .dmic, .cc-si, .cc-side-toggle, .conversation-choice, .chat-find button, .dprogress-collapse, .dquote-copy):active:not(:disabled) { transform: scale(.97); transition-duration: 90ms; transition-timing-function: var(--ease-out) }
-@media (prefers-reduced-motion: reduce) { :is(.dbtn, .dsend, .dmic, .cc-si, .cc-side-toggle, .conversation-choice, .chat-find button, .dprogress-collapse, .dquote-copy):active:not(:disabled) { transform: none } }
 .dbody math { font-size: 1.1em }
 .dbody math[display="block"] { font-size: 1.3em; margin: 16px 0; padding: 2px 0; overflow-x: auto }
 .dreplies { display: flex; flex-wrap: wrap; gap: 6px }
@@ -1425,13 +1417,10 @@ button.dachip:hover { border-color: var(--border-hi) }
 /* The prompt is a bubble on the right, so it stands apart from the reply; its "You" label is for screen readers. */
 .dcoderen.user { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; align-self: flex-end; max-width: 78%; padding: 8px 13px; border-radius: 16px 16px 5px 16px;
   background: color-mix(in srgb, var(--accent) 22%, transparent); font-size: 13.5px; line-height: 20px }
-/* A prompt sent just now pops up from the composer, from its bottom right corner. */
-.dcoderen.user.fresh { transform-origin: 100% 100%; animation: dsent 380ms var(--ease-out) both }
-@keyframes dsent { from { opacity: 0; transform: translateY(10px) scale(.94) } }
 .dcoderen.user b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
 .dcoderen.user a { color: var(--accent); overflow-wrap: anywhere }
 /* Edit sits beside the bubble, out of its flow, and shows while the pointer is on the message. */
-.dprompt-edit-open { position: absolute; right: 100%; bottom: 2px; padding: 8px; opacity: 0; -webkit-user-select: none; user-select: none; transition: opacity .2s var(--glide) }
+.dprompt-edit-open { position: absolute; right: 100%; bottom: 2px; padding: 8px; opacity: 0; -webkit-user-select: none; user-select: none }
 .dcoderen.user:hover > .dprompt-edit-open, .dprompt-edit-open:focus-visible { opacity: 1 }
 .dcoderen.user.dprompt-edit { width: 100%; gap: 8px; white-space: normal }
 .dprompt-edit textarea { width: 100%; max-height: 320px; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--fg); font: inherit; -webkit-user-select: text; user-select: text }
@@ -2236,8 +2225,7 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .dbar[data-mode="window"][data-view="chat"] .dthumbs { order: 1; padding: 0 var(--col-r) 8px var(--col-l) }
 .dbar[data-mode="window"][data-view="chat"] .dlatest { left: calc(var(--col-l) + (100% - var(--col-l) - var(--col-r)) / 2) }
 .dbar[data-mode="window"]:is([data-view="chat"], [data-view="dashboard"]) .dinput.dgrow { order: 2; align-items: flex-end; gap: 8px; margin: 0 var(--col-r) 24px var(--col-l); padding: 6px 6px 6px 8px; border: 1px solid var(--border);
-  border-radius: var(--radius-lg); background: var(--surface); font-size: 14px; line-height: 20px; box-shadow: var(--shadow-card);
-  transition: border-color .3s var(--glide), box-shadow .3s var(--glide) }
+  border-radius: var(--radius-lg); background: var(--surface); font-size: 14px; line-height: 20px; box-shadow: var(--shadow-card) }
 .dbar[data-mode="window"][data-view="dashboard"] .dinput.dgrow { order: 0; margin: 0 }
 .dbar[data-mode="window"]:is([data-view="chat"], [data-view="dashboard"]) .dinput.dgrow:focus-within { border-color: color-mix(in srgb, var(--accent) 70%, var(--border)); box-shadow: var(--halo), var(--shadow-card) }
 /* While a reply runs, a light circles the window's prompt: a 1px ring masked to its border, the gradient
@@ -2304,16 +2292,11 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .dstarters .dbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 .dbar:has(.dwelcome) .dbody, .dbar:has(.dwelcome) .dinput .davatar { display: none }
 .dbar:not([data-mode="window"]) :is(.dwelcome, .dsend) { display: none }
-/* The greeting and each new turn settle into place. */
-@keyframes drise { from { opacity: 0; transform: translateY(12px) } }
 @keyframes dpop { from { opacity: 0; transform: scale(.9) } }
-.dwelcome .davatar { animation: dpop .5s var(--glide) both }
-.dwelcome :is(h1, p, .dstarters) { animation: drise .5s var(--glide) both }
-.dwelcome p { animation-delay: 60ms } .dwelcome .dstarters { animation-delay: 120ms }
 
 /* The connect screen: over the whole window until the app has its assistant. */
 .dconnect { position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; overflow-y: auto; padding: 32px 24px; background: var(--ink); color: var(--fg) }
-.dconnect-in { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; max-width: 400px; text-align: center; animation: drise .5s var(--glide) both }
+.dconnect-in { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; max-width: 400px; text-align: center }
 .dconnect .davatar { width: 64px; height: 64px; margin-bottom: 8px }
 .dconnect h1 { margin: 0; font: 600 24px/32px var(--display); letter-spacing: -.01em; text-wrap: balance }
 .dconnect p { margin: 0; font-size: 14px; line-height: 20px; color: var(--muted); text-wrap: pretty }
@@ -2352,7 +2335,7 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 /* Keep the time visible while the reply actions appear on hover or focus. */
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dreplyacts { margin-top: -2px }
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dreplyacts:not(:has(.dmessage-time)) { height: 0 }
-:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dreplyacts > :not(.dmessage-time) { opacity: 0; transition: opacity .2s var(--glide) }
+:root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dreplyacts > :not(.dmessage-time) { opacity: 0 }
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dreplyacts .dcopy { align-self: flex-start; padding: 2px 6px }
 /* After sources or follow-up suggestions, Copy keeps its own row a little below the chips. */
 :root[data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] :is(.dsources, .dreplies) + .dreplyacts { height: auto; margin-top: 2px }
@@ -2591,7 +2574,7 @@ body:has(> .server-reconnect) > :is(.cc-set-scrim, .am-scrim) { top: var(--recon
 .pf-sec-add:hover { background: var(--hover); color: var(--fg) }
 
 .pf-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column }
-.pf-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 8px; margin: 0 -8px; border-radius: var(--radius-sm); border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); transition: background-color 120ms ease }
+.pf-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 8px; margin: 0 -8px; border-radius: var(--radius-sm); border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent) }
 .pf-row:last-child { border-bottom-color: transparent }
 .pf-row:hover { background: var(--hover) }
 .pf-row-main { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 8px; min-width: 0; flex: 1 }
@@ -2599,7 +2582,7 @@ body:has(> .server-reconnect) > :is(.cc-set-scrim, .am-scrim) { top: var(--recon
 .pf-detail-pill { font-size: 11.5px; padding: 1px 7px; border-radius: 999px; background: var(--elev); color: var(--muted); white-space: nowrap }
 .pf-pinned { font-size: 10.5px; padding: 1px 6px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border)); color: var(--accent); white-space: nowrap }
 
-.pf-row-acts { display: inline-flex; align-items: center; gap: 2px; opacity: 0; flex-shrink: 0; transition: opacity 120ms ease }
+.pf-row-acts { display: inline-flex; align-items: center; gap: 2px; opacity: 0; flex-shrink: 0 }
 .pf-row:hover .pf-row-acts, .pf-row:focus-within .pf-row-acts,
 .pf-tag:hover .pf-row-acts, .pf-tag:focus-within .pf-row-acts { opacity: 1 }
 .pf-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); cursor: pointer }
@@ -2607,7 +2590,7 @@ body:has(> .server-reconnect) > :is(.cc-set-scrim, .am-scrim) { top: var(--recon
 .pf-icon-btn.danger:hover { color: var(--err) }
 
 .pf-tag-cloud { display: flex; flex-wrap: wrap; gap: 7px; padding-top: 4px }
-.pf-tag { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; padding: 5px 10px 5px 11px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); font-size: 13px; line-height: 18px; transition: border-color 120ms ease, background-color 120ms ease }
+.pf-tag { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; padding: 5px 10px 5px 11px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); font-size: 13px; line-height: 18px }
 .pf-tag:hover { border-color: var(--border-hi); background: var(--elev) }
 .pf-tag-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); flex-shrink: 0 }
 .pf-tag.tone-like .pf-tag-dot { background: var(--accent) }

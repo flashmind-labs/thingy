@@ -51,7 +51,7 @@ export function Combo<T>(p: ComboProps<T>) {
   const listId = useId();
   const panel = useRef<HTMLDivElement>(null);
   const place = usePlacement(open, button, panel);
-  const { options, note } = p.search(query);
+  const { options, note } = open ? p.search(query) : EMPTY_RESULTS;
 
   const close = (refocus: boolean) => {
     setOpen(false);
@@ -123,7 +123,7 @@ export function Combo<T>(p: ComboProps<T>) {
           return <div key={p.optionKey(option)} role="presentation">
             {heading && <div className="dcombo-group" role="presentation">{heading}</div>}
             <div id={`${listId}-${index}`} data-index={index} role="option" aria-selected={selected} aria-disabled={disabled || undefined} className={`dcombo-row${index === active ? " on" : ""}`}
-              onPointerMove={() => setActive(index)} onPointerDown={event => event.preventDefault()} onClick={() => { setActive(index); choose(option); }}>
+              onPointerMove={() => { if (index !== active) setActive(index); }} onPointerDown={event => event.preventDefault()} onClick={() => { setActive(index); choose(option); }}>
               <span className="dcombo-check">{selected && <Icon name="check" size={12} />}</span>
               {p.row(option)}
             </div>
@@ -135,10 +135,21 @@ export function Combo<T>(p: ComboProps<T>) {
   </div>;
 }
 
+const EMPTY_RESULTS: ComboResults<never> = { options: [], note: null };
+
 /// The gap kept between a panel and the window's edges.
 const EDGE = 8;
 /// Below this much room under the field, a panel opens above it when there is more there.
 const ROOM_BELOW = 260;
+
+function samePlacement(a: CSSProperties | undefined, b: CSSProperties): boolean {
+  return a !== undefined
+    && a.top === b.top
+    && a.bottom === b.bottom
+    && a.left === b.left
+    && a.minWidth === b.minWidth
+    && a.maxHeight === b.maxHeight;
+}
 
 /// Where an open panel sits: fixed to the window under its field (above it when there
 /// is no room below), its right edge on the field's, moved in to stay inside the window,
@@ -153,7 +164,8 @@ function usePlacement(open: boolean, field: RefObject<HTMLButtonElement | null>,
       if (!rect) return;
       // The panel's own width from the stylesheet, at least the field's.
       const width = Math.max(panel.current?.offsetWidth ?? 0, rect.width);
-      setPlace(placement(rect, width, window.innerWidth, window.innerHeight));
+      const next = placement(rect, width, window.innerWidth, window.innerHeight);
+      setPlace(prev => (samePlacement(prev, next) ? prev : next));
     };
     follow();
     window.addEventListener("resize", follow);
