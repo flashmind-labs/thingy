@@ -11,6 +11,8 @@ export interface TurnState {
   cutShort: boolean;
   /// The boxes the reader opened, by key, which stay open as the turn goes on.
   openBoxes: Set<string>;
+  /// A prompt sent from here that the server has not taken yet.
+  unsent: boolean;
   done: boolean;
   user: boolean | null;
   failed: boolean;
@@ -28,7 +30,7 @@ const states = new WeakMap<Turn, TurnState>();
 export function turnState(turn: Turn): TurnState {
   let current = states.get(turn);
   if (!current) {
-    current = { messageAt: null, question: null, steps: [], cutShort: false, openBoxes: new Set(), done: false, user: null, failed: false, stopped: false, started: null, agent: null, status: null, begun: null, ended: null, holdups: noHoldups() };
+    current = { messageAt: null, question: null, steps: [], cutShort: false, openBoxes: new Set(), unsent: false, done: false, user: null, failed: false, stopped: false, started: null, agent: null, status: null, begun: null, ended: null, holdups: noHoldups() };
     states.set(turn, current);
   }
   return current;

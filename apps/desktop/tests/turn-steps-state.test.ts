@@ -192,6 +192,7 @@ test("a running turn's line says what holds it up, each from its own start", () 
   holdups = heldUp(holdups, { kind: "connection", reach: "lost" }, 7000);
   holdups = heldUp(holdups, { kind: "connection", reach: "lost" }, 9000);
   assert.deepEqual(liveLine(steps, holdups, 0), { kind: "unreachable", start: 7000, doing: null });
+  assert.deepEqual(liveLine([], holdups, 0, true), { kind: "unsent", start: 7000, doing: null }, "a prompt the server has not taken");
 
   holdups = heldUp(holdups, { kind: "connection", reach: "back" }, 10000);
   assert.deepEqual(liveLine(steps, holdups, 0), { kind: "compacting", start: 6000, doing: null });

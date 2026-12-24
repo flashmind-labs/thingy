@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
 
-test("a disconnect dims the whole window and recovery preserves the chat draft", async ({ page }) => {
+test("a disconnect shows a bar over a window that stays usable, and recovery preserves the chat draft", async ({ page }) => {
   await openDesktop(page);
   const draft = page.locator("#ask");
   await draft.fill("Keep these words");
@@ -10,9 +10,7 @@ test("a disconnect dims the whole window and recovery preserves the chat draft",
   await expect(banner.getByRole("alert")).toContainText("Disconnected");
   expect(await banner.evaluate(node => {
     const rect = node.getBoundingClientRect();
-    const shade = getComputedStyle(node, "::after");
-    return rect.top === 0 && rect.width === innerWidth && shade.backdropFilter.includes("grayscale")
-      && parseFloat(shade.top) === rect.height && parseFloat(shade.height) === innerHeight - rect.height;
+    return rect.top === 0 && rect.width === innerWidth && getComputedStyle(node, "::after").content === "none";
   })).toBe(true);
   await banner.getByRole("button", { name: "Retry now" }).click();
   expect(await page.evaluate(() => window.__navigation.calls().filter(call =>
@@ -34,4 +32,36 @@ test("windows opened offline show retries immediately, including the quick bar",
   await expect(retry).toBeInViewport();
   await page.evaluate(() => window.__navigation.emit("server-reconnecting", false));
   await expect(retry).toHaveCount(0);
+});
+
+test("messages sent while disconnected wait and go out on reconnecting", async ({ page }) => {
+  await openDesktop(page, { steer_run: "taken" });
+  await page.evaluate(() => {
+    window.__navigation.hold("send_prompt");
+    window.__navigation.emit("server-reconnecting", true);
+  });
+  const ask = page.locator("#ask");
+  await ask.fill("First");
+  await page.locator("#sendAsk").click();
+  await expect(page.getByText("Not sent yet, goes out once reconnected")).toBeVisible();
+  await ask.fill("Second");
+  await ask.press("Enter");
+  await expect(page.locator("#queue")).toContainText("once reconnected");
+
+  // The native side holds the first prompt and sends it itself; its run then starts.
+  await page.evaluate(() => {
+    const sent = window.__navigation.calls().find(call => call.command === "send_prompt");
+    const channel = sent?.args.onEvent as { onmessage(event: unknown): void };
+    channel.onmessage({ kind: "started", run_id: "run-1", session_id: sent?.args.session });
+  });
+  await expect(page.getByText("Not sent yet")).toHaveCount(0);
+  const steers = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "steer_run").map(call => call.args.message));
+  expect(await steers()).toEqual([]);
+
+  await page.evaluate(() => {
+    window.__navigation.emit("server-reconnecting", false);
+    window.__navigation.emit("reconnected", null);
+  });
+  await expect.poll(steers).toEqual(["Second"]);
+  await expect(page.locator("#queue")).toHaveCount(0);
 });

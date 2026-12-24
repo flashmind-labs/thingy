@@ -29,6 +29,7 @@ import { changesBots } from "../lists/bots-state.ts";
 import { refreshDashboards } from "../lists/dashboards.ts";
 import { canSteer, enqueue, releaseSending, sendQueued, setAsk, steer, steerQueued } from "./queue.ts";
 import { attachmentsWait, carries, deniesCard, promptText, route, type QueuedPrompt } from "./queue-state.ts";
+import { useReconnecting } from "../ui/server-connection.tsx";
 import { cancelDictation } from "./dictation.ts";
 import { modelToSend } from "./model.ts";
 import { thinkingToSend } from "./thinking.ts";
@@ -69,6 +70,8 @@ function holdupEvent(ev: BarEvent): HoldupEvent | null {
     case "compacted":
     case "connection":
       return ev;
+    case "started":
+      return { kind: "connection", reach: "back" };
     case "text":
     case "reasoning":
     case "tool_started":
@@ -217,6 +220,8 @@ export function follow(id: string | null, first: Turn) {
   channel.onmessage = ev => {
     // A stopped turn only needs its run's id, to stop it.
     if (turnState(turn).stopped) return ev.kind === "started" && turnState(turn).started?.(ev.run_id);
+    // Whatever the server says, it has the prompt; `connection` comes from the app itself.
+    if (ev.kind !== "connection") turnState(turn).unsent = false;
     // Batched text goes first when anything else comes, so steps keep
     // their order; thoughts batch with each other.
     if (frame && (ev.kind === "text" ? text !== null && text.segment !== ev.segment : ev.kind !== "reasoning" || text !== null)) flush();
@@ -411,6 +416,8 @@ export async function sendPrompt(prompt: QueuedPrompt) {
 
   const turn = newTurn(message, pics.map(url => ({ url })), [...files]);
   turnState(turn).user = true;
+  turnState(turn).unsent = true;
+  if (useReconnecting.getState()) turnState(turn).holdups = heldUp(noHoldups(), { kind: "connection", reach: "lost" }, Date.now());
   startRun(id, turn, null);
   touch(id, message);
   refreshHints();
@@ -456,6 +463,16 @@ export async function watchRun(id: string | null, scheduledHint: string | null =
     watching.delete(id);
   }
 }
+
+// Every running turn says when the server is lost, before its own stream notices.
+useReconnecting.subscribe(lost => {
+  for (const { run } of live.values()) {
+    if (!run) continue;
+    const data = turnState(run.turn);
+    data.holdups = heldUp(data.holdups, { kind: "connection", reach: lost ? "lost" : "back" }, Date.now());
+    drawWork(run.turn);
+  }
+});
 
 /// Follows run `runId` into `turn`: one an answer given in the orb resumed,
 /// or one another device started.

@@ -21,8 +21,8 @@ export type SavedStep<T> =
 
 /// What the line under a running turn says it is doing: the model thinking,
 /// tools working, the chat's older messages being summarized, or the server
-/// out of reach while the app keeps trying it.
-export type LiveKind = "thinking" | "working" | "compacting" | "unreachable";
+/// out of reach while the app keeps trying it, with the prompt taken or not.
+export type LiveKind = "thinking" | "working" | "compacting" | "unreachable" | "unsent";
 /// `doing` is what the thought being written says now, for `thinking`.
 export interface LiveLine { kind: LiveKind; start: number | null; doing: string | null }
 
@@ -54,8 +54,8 @@ export function heldUp(holdups: Holdups, event: HoldupEvent, now: number): Holdu
 /// The line under a running turn that started at `begun`, `null` while
 /// the text it writes last says it is alive. A server out of reach shows
 /// over everything, then summarizing, each with its own clock.
-export function liveLine(steps: readonly TurnStep[], holdups: Holdups, begun: number | null): LiveLine | null {
-  if (holdups.unreachable !== null) return { kind: "unreachable", start: holdups.unreachable, doing: null };
+export function liveLine(steps: readonly TurnStep[], holdups: Holdups, begun: number | null, unsent = false): LiveLine | null {
+  if (holdups.unreachable !== null) return { kind: unsent ? "unsent" : "unreachable", start: holdups.unreachable, doing: null };
   if (holdups.compacting !== null) return { kind: "compacting", start: holdups.compacting, doing: null };
   const last = steps.at(-1);
   if (last?.kind === "text") return null;

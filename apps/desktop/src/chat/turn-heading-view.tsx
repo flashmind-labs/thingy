@@ -69,6 +69,7 @@ const LIVE_LEADS: Record<LiveKind, string> = {
   working: "Working",
   compacting: "Compacting the chat",
   unreachable: "Can't reach Thingy's server, retrying",
+  unsent: "Not sent yet, goes out once reconnected",
 };
 /// The line under a running turn, its text swept by a highlight.
 export function LiveLineView({ value }: { value: LiveLine }) {

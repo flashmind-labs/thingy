@@ -13,6 +13,7 @@ import { drawQueue } from "./chat.ts";
 import { grow } from "./ask-height.ts";
 import { sendPrompt, steered, stop } from "./runs.ts";
 import { MESSAGE_LIMITS, reattach } from "./attach.ts";
+import { useReconnecting } from "../ui/server-connection.tsx";
 import { invoke, listen } from "../ui/tauri.ts";
 import { notice } from "./media.ts";
 import { carries, drain, goesIn, promptText, settle, stillTakingBack, takeMessage, takeSteer, type ChatQueue, type DropOutcome, type QueuedPrompt, type Steerable, type SteerOutcome, type TakeBack } from "./queue-state.ts";
@@ -23,6 +24,10 @@ import { carries, drain, goesIn, promptText, settle, stillTakingBack, takeMessag
 let steerable: Steerable = "all";
 export const canSteer = () => steerable;
 for (const name of ["link-state", "reconnected"]) void listen(name, () => { steerable = "all"; });
+// What was typed into running replies while the server was out of reach.
+void listen("reconnected", () => {
+  for (const [id, { run }] of live) if (run?.id) steerQueued(id, run.id);
+});
 
 /// Empties the prompt, or sets it to `text`, and sizes it to match.
 export function setAsk(text: string) {
@@ -65,10 +70,11 @@ export function queueIn(id: string, prompt: QueuedPrompt) {
 
 /// Sends `prompt` into the open chat's running reply. It shows as sending
 /// until the reply takes it, then as the user's message before the rest of
-/// the reply. One the reply does not take goes in the queue.
+/// the reply. One the reply does not take goes in the queue, as does one
+/// typed while the server is out of reach.
 export async function steer(prompt: QueuedPrompt) {
   const id = S.session, runId = here()?.run?.id;
-  if (!id || !runId || !goesIn(steerable, carries(prompt))) return enqueue(prompt);
+  if (!id || !runId || useReconnecting.getState() || !goesIn(steerable, carries(prompt))) return enqueue(prompt);
   setAsk("");
   await steerInto(id, runId, prompt);
 }
@@ -79,7 +85,7 @@ export async function steer(prompt: QueuedPrompt) {
 /// not take, one message at a time; a held queue waits for the user.
 export function steerQueued(id: string | null, runId: string) {
   const q = queued.get(id);
-  if (!id || !q || drain(q, { running: true, runId: true, approval: false, steerable }) !== "steer") return;
+  if (!id || !q || useReconnecting.getState() || drain(q, { running: true, runId: true, approval: false, steerable }) !== "steer") return;
   void steerInto(id, runId, takeSteer(q.list, steerable, MESSAGE_LIMITS));
 }
 

@@ -120,7 +120,7 @@ export function drawWork(turn: Turn) {
     // A turn that ended having done nothing, such as one a second prompt sent into the run cut at once, has nothing to head, as when read back.
     heading: running || steps.length ? turnHeading({ state: running ? "working" : "done", start: null, ms, stats: "", turn: null, opened: false }) : null,
     blocks,
-    live: running ? liveLine(steps, data.holdups, data.begun) : null,
+    live: running ? liveLine(steps, data.holdups, data.begun, data.unsent) : null,
     running,
     toggleThought: (index, open) => {
       const thought = thoughtAt(index);
