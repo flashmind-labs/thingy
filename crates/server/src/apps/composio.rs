@@ -25,7 +25,7 @@ pub(super) const COMPOSIO_URL: &str = "https://backend.composio.dev/api/v3.1";
 
 pub(super) const LOGO_TTL: Duration = Duration::from_secs(60 * 60);
 
-const TOOLKIT_TOOLS_TTL: Duration = Duration::from_secs(10 * 60);
+const TOOLKIT_TOOLS_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub(super) const METADATA_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -470,13 +470,27 @@ impl Composio {
     /// Every current tool of a toolkit, cached for [`TOOLKIT_TOOLS_TTL`]. When Composio fails, the
     /// last list it gave, or for a catalog app the tools the catalog names.
     pub(crate) async fn toolkit_tools(&self, slug: &str) -> Result<Vec<ComposioToolDef>> {
+        self.fetch_and_cache_toolkit_tools(slug, false).await
+    }
+
+    /// Re-fetches a toolkit's tools from Composio, bypassing the cache TTL.
+    pub(crate) async fn refresh_toolkit_tools(&self, slug: &str) -> Result<Vec<ComposioToolDef>> {
+        self.fetch_and_cache_toolkit_tools(slug, true).await
+    }
+
+    async fn fetch_and_cache_toolkit_tools(
+        &self,
+        slug: &str,
+        force: bool,
+    ) -> Result<Vec<ComposioToolDef>> {
         if !valid_slug(slug) {
             return Ok(Vec::new());
         }
 
         let cached = self.toolkit_tools.lock().await.get(slug).cloned();
 
-        if let Some((at, defs)) = &cached
+        if !force
+            && let Some((at, defs)) = &cached
             && at.elapsed() < TOOLKIT_TOOLS_TTL
         {
             return Ok(defs.clone());

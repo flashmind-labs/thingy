@@ -39,8 +39,8 @@ use super::{
         get_provider_routing, get_server_keys, get_speaking_languages, get_usage_details,
         get_voice_models, list_agent_log, list_app_accounts, list_apps, list_mcp_servers,
         list_mcp_tools, list_model_endpoints, list_owner_model_choices, list_routed_models,
-        read_email, remove_app_account, remove_mcp_server, rename_mcp_server, search_apps,
-        set_agents, set_app_permissions, set_auto_model, set_compaction_settings,
+        read_email, refresh_app_tools, remove_app_account, remove_mcp_server, rename_mcp_server,
+        search_apps, set_agents, set_app_permissions, set_auto_model, set_compaction_settings,
         set_composio_integration, set_custom_instructions, set_job_thinking, set_mcp_auth,
         set_mcp_proxy, set_mcp_tool, set_model, set_owner_model, set_provider_routing,
         set_server_key, set_speaking_languages, set_thinking, set_voice_model, start_app_auth,
@@ -121,6 +121,7 @@ pub fn router() -> Router {
         .call(get_app_permissions)
         .call(set_app_permissions)
         .call(get_app_tools)
+        .call(refresh_app_tools)
         .call(answer_approval)
         .call(get_models)
         .call(set_model)

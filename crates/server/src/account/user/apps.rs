@@ -426,6 +426,7 @@ impl User {
                     connected,
                     configured,
                     kind: app.kind,
+                    tool_count: None,
                 }
             })
             .collect();
@@ -457,8 +458,43 @@ impl User {
                     connected: true,
                     configured: true,
                     kind: AppKind::Composio {},
+                    tool_count: None,
                 });
             }
+        }
+
+        // Populate tool counts for connected apps in parallel (Composio tool lists are cached 24h).
+        let counts = join_all(out.iter().map(|app| async move {
+            if !app.connected {
+                return None;
+            }
+
+            match app.kind {
+                AppKind::Composio {} => {
+                    let offered = self.composio_toolkit_tools(&app.slug).await.ok();
+
+                    if let Some(cat) = catalog_app(&app.slug) {
+                        Some(permissions::app_tool_count(
+                            cat,
+                            offered.as_deref().unwrap_or(&[]),
+                        ))
+                    } else {
+                        offered.map(|tools| u32::try_from(tools.len()).unwrap_or(u32::MAX))
+                    }
+                }
+                AppKind::Fastmail {} => {
+                    catalog_app(&app.slug).map(|cat| permissions::app_tool_count(cat, &[]))
+                }
+                AppKind::Telegram {} => {
+                    let offered = self.telegram_server_tools().await.unwrap_or_default();
+                    catalog_app(&app.slug).map(|cat| permissions::app_tool_count(cat, &offered))
+                }
+            }
+        }))
+        .await;
+
+        for (app, count) in out.iter_mut().zip(counts) {
+            app.tool_count = count;
         }
 
         Ok(out)
@@ -512,6 +548,7 @@ impl User {
                 connected: connected_mcp.contains(fm.slug),
                 configured: true,
                 kind: fm.kind,
+                tool_count: None,
             });
         }
 
@@ -530,6 +567,7 @@ impl User {
                 connected: connected_mcp.contains(tg.slug),
                 configured: telegram::available(),
                 kind: tg.kind,
+                tool_count: None,
             });
         }
 
@@ -549,6 +587,7 @@ impl User {
                 connected: is_connected,
                 configured: true,
                 kind: AppKind::Composio {},
+                tool_count: None,
             });
         }
 
@@ -560,6 +599,22 @@ impl User {
         &self,
         slug: &str,
     ) -> Result<Vec<ServerTool>, ApiError> {
+        self.fetch_composio_toolkit_tools(slug, false).await
+    }
+
+    /// Re-fetches a Composio toolkit's tools, bypassing the cache TTL.
+    pub(crate) async fn refresh_composio_toolkit_tools(
+        &self,
+        slug: &str,
+    ) -> Result<Vec<ServerTool>, ApiError> {
+        self.fetch_composio_toolkit_tools(slug, true).await
+    }
+
+    async fn fetch_composio_toolkit_tools(
+        &self,
+        slug: &str,
+        force: bool,
+    ) -> Result<Vec<ServerTool>, ApiError> {
         if !valid_slug(slug) {
             return Err(ApiError::NotFound {});
         }
@@ -567,10 +622,12 @@ impl User {
         let Some(composio) = self.composio_instance().await else {
             return Err(ApiError::NotFound {});
         };
-        let defs = composio
-            .toolkit_tools(slug)
-            .await
-            .map_err(internal("list toolkit tools"))?;
+        let defs = if force {
+            composio.refresh_toolkit_tools(slug).await
+        } else {
+            composio.toolkit_tools(slug).await
+        }
+        .map_err(internal("list toolkit tools"))?;
 
         if defs.is_empty() {
             return Err(ApiError::NotFound {});

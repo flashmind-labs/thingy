@@ -9,7 +9,7 @@ test("a token typed into the add form is sent once and not kept", async ({ page 
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: /^Apps/ }).click();
-  await settings.getByRole("button", { name: "Add custom app" }).click();
+  await settings.getByRole("button", { name: "New connection" }).click();
   await settings.getByRole("textbox", { name: "Name" }).fill("My notes");
   await settings.getByRole("textbox", { name: "Server URL" }).fill("https://example.test/mcp");
   await settings.getByRole("combobox", { name: "Auth" }).selectOption("bearer");
@@ -18,7 +18,7 @@ test("a token typed into the add form is sent once and not kept", async ({ page 
   await token.fill(" secret-token ");
   await token.press("Enter");
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server_with").map(call => call.args))).toEqual([{ name: "My notes", transport: { kind: "http", url: "https://example.test/mcp", auth: { kind: "bearer", token: "secret-token" } } }]);
-  await settings.getByRole("button", { name: "Add custom app" }).click();
+  await settings.getByRole("button", { name: "New connection" }).click();
   await expect(settings.getByRole("combobox", { name: "Auth" })).toHaveValue("none");
   await settings.getByRole("combobox", { name: "Auth" }).selectOption("bearer");
   await expect(settings.locator("#mtoken")).toHaveValue("");
@@ -56,7 +56,7 @@ test("custom headers and basic auth are sent with their values, then forgotten",
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: /^Apps/ }).click();
-  await settings.getByRole("button", { name: "Add custom app" }).click();
+  await settings.getByRole("button", { name: "New connection" }).click();
   await settings.getByRole("textbox", { name: "Server URL" }).fill("https://notes.example.com/mcp");
   const auth = settings.getByRole("combobox", { name: "Auth" });
   await auth.selectOption("headers");
@@ -69,7 +69,7 @@ test("custom headers and basic auth are sent with their values, then forgotten",
   await settings.getByRole("button", { name: /Add server/ }).click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server_with").map(call => call.args))).toEqual([{ name: "Notes", transport: { kind: "http", url: "https://notes.example.com/mcp", auth: { kind: "headers", headers: [{ name: "X-API-Key", value: "k1" }, { name: "X-Org", value: "org" }] } } }]);
 
-  await settings.getByRole("button", { name: "Add custom app" }).click();
+  await settings.getByRole("button", { name: "New connection" }).click();
   await settings.getByRole("textbox", { name: "Server URL" }).fill("https://wiki.example.com/mcp");
   await settings.getByRole("combobox", { name: "Auth" }).selectOption("basic");
   await settings.getByRole("button", { name: /Add server/ }).click();
@@ -87,7 +87,7 @@ test("a command server is split into its words and runs on this Mac unless moved
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: /^Apps/ }).click();
-  await settings.getByRole("button", { name: "Add custom app" }).click();
+  await settings.getByRole("button", { name: "New connection" }).click();
   await settings.getByRole("radio", { name: "Command (stdio)" }).click();
   const line = settings.getByRole("textbox", { name: "Command" });
   await expect(line).toBeFocused();
@@ -151,4 +151,23 @@ test("Composio integration saves and removes a personal API key and enables app 
   await settings.getByRole("button", { name: "Remove key" }).click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_composio_integration").map(call => call.args))).toEqual([{ apiKey: "ak_test_key_9z1a" }, { apiKey: null }]);
   await expect(row.getByRole("button", { name: "Configure" })).toBeVisible();
+});
+
+test("connected apps show tool counts and refresh in place like MCP servers", async ({ page }) => {
+  const gmail = { slug: "gmail", name: "Gmail", description: "Read, search and send email", logo_url: null, connected: true, configured: true, kind: "composio", tool_count: 5 };
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [gmail], list_mcp_servers: [] });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+
+  const row = settings.locator("[data-open=gmail]");
+  await expect(row.getByText("5 tools")).toBeVisible();
+  await expect(settings.getByRole("button", { name: "Refresh all" })).toBeVisible();
+
+  await page.evaluate(() => {
+    window.__navigation.respond("refresh_app_tools", { level: "ask", tools: Array.from({ length: 8 }, (_, i) => ({ tool: `t${i}`, name: `t${i}`, label: `T${i}`, kind: "reads", allowed: true })) });
+  });
+  await row.getByRole("button", { name: "Refresh tools" }).click();
+  await expect(row.getByText("8 tools")).toBeVisible();
+  expect(await page.evaluate(() => window.__navigation.calls().filter(call => call.command === "refresh_app_tools").map(call => call.args))).toEqual([{ slug: "gmail" }]);
 });

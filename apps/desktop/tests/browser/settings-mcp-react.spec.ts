@@ -33,7 +33,7 @@ test("MCP tools update in place, turn on without a cap and remove", async ({ pag
   await expect(settings.getByText("Thingy stops using this server")).toBeVisible();
   await settings.getByRole("button", { name: "Remove", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "remove_mcp_server" && call.args.id === "notes"))).toBe(true);
-  await expect(settings.getByRole("button", { name: "Add custom app" })).toBeVisible();
+  await expect(settings.getByRole("button", { name: "New connection" })).toBeVisible();
 });
 
 test("a Connect that fails says so on the app's row", async ({ page }) => {

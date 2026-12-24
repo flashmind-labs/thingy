@@ -25,7 +25,7 @@ type ListedTool = McpTools["tools"][number];
 const label = (name: string) => name.replace(/[_-]/g, " ").trim().replace(/^./, c => c.toUpperCase());
 export function McpView(p: Props) {
   const tools = p.tools, count = tools?.tools.filter(tool => tool.enabled).length ?? 0;
-  return <><div className="dhead"><BackToApps back={p.back} /><ServerIcon server={p.server} /><span className="tt"><b>{p.server.name}</b>{p.refresh?.kind === "failed" ? <small className="derr" role="alert">{p.refresh.message}</small> : <small className="dmono">{p.server.url}</small>}</span><RefreshButton server={p.server} refresh={p.refresh} run={p.refreshTools} /></div><div className="dlist dapps" id="tlist">
+  return <><div className="dhead"><BackToApps back={p.back} /><ServerIcon server={p.server} /><span className="tt"><b>{p.server.name}</b>{p.refresh?.kind === "failed" ? <small className="derr" role="alert">{p.refresh.message}</small> : <small className="dmono">{p.server.url}</small>}</span><RefreshButton name={p.server.name} refresh={p.refresh} run={p.refreshTools} /></div><div className="dlist dapps" id="tlist">
     <Name p={p} />
     <Connection p={p} />
     {p.server.transport?.kind === "http" && <ProxySettings key={p.server.id} p={p} />}

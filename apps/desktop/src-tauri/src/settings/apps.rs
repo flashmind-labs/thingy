@@ -118,6 +118,12 @@ pub async fn app_tools(thingy: Service<'_>, slug: String) -> Result<ToolsView> {
     thingy.app_tools(slug).await
 }
 
+/// Re-fetches the tool list for an app, bypassing server caches.
+#[tauri::command]
+pub async fn refresh_app_tools(thingy: Service<'_>, slug: String) -> Result<ToolsView> {
+    thingy.refresh_app_tools(slug).await
+}
+
 /// `level` is `ask`, `allow` or `read`; `allowed` names the actions that
 /// skip asking under `ask`.
 #[tauri::command]

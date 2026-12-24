@@ -7,6 +7,7 @@ import { Icon } from "../ui/icons.tsx";
 import { plural } from "../ui/format.ts";
 import { MAC } from "./app-permissions-view.tsx";
 import type { AddFields, App, AppAccount, ComposioIntegration, ConnectError, McpRefresh, McpServer, TelegramLogin } from "./apps.ts";
+import { appRefreshKey } from "./apps.ts";
 import { AUTH_CHOICES, addRow, availableSuggestedApps, chooseAuth, editRow, parseAuthChoice, removeRow, serverIcon, serverSubtitle, type AddDraft, type AuthDraft, type FormField, type PairRow, type SuggestedApp } from "./mcp-add-state.ts";
 
 /// A mistake shown on the field it belongs to; `form` is one the server sent back.
@@ -21,8 +22,8 @@ interface Props {
   servers: McpServer[] | null; waiting: string | null; busy: string | null; adding: boolean; addError: FormError; draft: AddDraft; fields: AddFields;
   /// Takes the add form as typed; `redraw` when a choice or a row changed rather than text.
   changeDraft(edit: Edit<AddDraft>, redraw: boolean): void;
-  /// Servers whose tools are being read again, or failed to be, by id.
-  refresh: ReadonlyMap<string, McpRefresh>; refreshServer(id: string): void; refreshAll(): void;
+  /// Apps and servers whose tools are being read again, or failed to be, by key.
+  refresh: ReadonlyMap<string, McpRefresh>; refreshApp(slug: string): void; refreshServer(id: string): void; refreshAll(): void;
   add(): void; startAdd(): void; cancelAdd(): void; cancelServer(): void; connectServer(id: string): void; removeServer(id: string): void; openServer(id: string): void;
   connectApp(slug: string): void; connectSuggested(slug: string): void; openApp(slug: string): void; cancelApp(): void;
   /// This Mac, when the app runs on one.
@@ -99,12 +100,14 @@ export function TelegramLoginForm({ login, change, submit, cancel }: { login: Te
 
 function AppRow({ app, p }: { app: App; p: Props }) {
   const accounts = p.accounts[app.slug], accountLine = accounts?.length ? accounts.map(a => a.address ?? `${app.name} account`).join(", ") : null;
-  const open = () => p.openApp(app.slug), failed = p.connecting !== app.slug && p.connectError?.slug === app.slug ? p.connectError.message : null;
+  const open = () => p.openApp(app.slug);
+  const refresh = p.refresh.get(appRefreshKey(app.slug)) ?? null;
+  const failed = p.connecting !== app.slug && p.connectError?.slug === app.slug ? p.connectError.message : refresh?.kind === "failed" ? refresh.message : null;
   const showTgForm = app.kind === "telegram" && p.telegramLogin !== null;
   return <>
     <div className={`dappr${app.connected ? " on" : ""}`} data-open={app.connected ? app.slug : undefined} role={app.connected ? "button" : undefined} tabIndex={app.connected ? 0 : undefined} onClick={app.connected ? open : undefined} onKeyDown={app.connected ? e => openOnKey(e, open) : undefined}>
       <Logo app={app} /><span className="tt"><b>{app.name}</b>{failed ? <small className="derr" role="alert">{failed}</small> : <small>{app.connected && accountLine || app.description}</small>}</span>
-      {p.connecting === app.slug ? <Waiting cancel={p.cancelApp} /> : app.connected ? <><span className="dtag">Connected</span><Chevron /></> : !app.configured ? <span className="dmuted">Unavailable</span> : showTgForm ? null : <button className="dbtn pri" disabled={!!p.connecting} onClick={() => p.connectApp(app.slug)}>Connect</button>}
+      {p.connecting === app.slug ? <Waiting cancel={p.cancelApp} /> : app.connected ? <>{app.tool_count != null ? <span className="dtag ok">{plural(app.tool_count, "tool", "tools")}</span> : <span className="dtag">Connected</span>}<RefreshButton name={app.name} refresh={refresh} run={() => p.refreshApp(app.slug)} /><Chevron /></> : !app.configured ? <span className="dmuted">Unavailable</span> : showTgForm ? null : <button className="dbtn pri" disabled={!!p.connecting} onClick={() => p.connectApp(app.slug)}>Connect</button>}
     </div>
     {showTgForm && p.telegramLogin && <TelegramLoginForm login={p.telegramLogin} change={p.changeTelegramLogin} submit={p.submitTelegramLogin} cancel={p.cancelTelegramLogin} />}
   </>;
@@ -125,13 +128,13 @@ function ServerRow({ server, p }: { server: McpServer; p: Props }) {
   const refresh = p.refresh.get(server.id) ?? null, failed = refresh?.kind === "failed" ? refresh.message : null;
   return <div className={`dappr${openable ? " on" : ""}`} data-mopen={openable ? server.id : undefined} role={openable ? "button" : undefined} tabIndex={openable ? 0 : undefined} onClick={openable ? open : undefined} onKeyDown={openable ? e => openOnKey(e, open) : undefined}>
     <ServerIcon server={server} /><span className="tt"><b>{server.name}</b>{failed ? <small className="derr" role="alert">{failed}</small> : <small className={server.transport?.kind === "stdio" ? "dmono" : undefined}>{serverSubtitle(server)}</small>}</span>
-    {p.waiting === server.id ? <Waiting cancel={p.cancelServer} /> : p.busy === server.id ? <span className="dmuted"><Spinner /></span> : server.connected ? <><span className="dtag ok">{plural(server.tools.length, "tool", "tools")}</span><RefreshButton server={server} refresh={refresh} run={p.refreshServer} /><Chevron /></> : <><span className="dtag ask">{server.sign_in ? "Sign-in expired" : "Not connected"}</span><button className="dbtn pri" disabled={!!p.busy} onClick={() => p.connectServer(server.id)}>{server.sign_in ? "Sign in" : "Retry"}</button><button className="dbtn quiet warn" disabled={!!p.busy} onClick={() => p.removeServer(server.id)}>Remove</button></>}
+    {p.waiting === server.id ? <Waiting cancel={p.cancelServer} /> : p.busy === server.id ? <span className="dmuted"><Spinner /></span> : server.connected ? <><span className="dtag ok">{plural(server.tools.length, "tool", "tools")}</span><RefreshButton name={server.name} refresh={refresh} run={() => p.refreshServer(server.id)} /><Chevron /></> : <><span className="dtag ask">{server.sign_in ? "Sign-in expired" : "Not connected"}</span><button className="dbtn pri" disabled={!!p.busy} onClick={() => p.connectServer(server.id)}>{server.sign_in ? "Sign in" : "Retry"}</button><button className="dbtn quiet warn" disabled={!!p.busy} onClick={() => p.removeServer(server.id)}>Remove</button></>}
   </div>;
 }
-/// Reads a server's tools again; a spinner while it does.
-export function RefreshButton({ server, refresh, run }: { server: McpServer; refresh: McpRefresh | null; run(id: string): void }) {
+/// Reads an app's or server's tools again; a spinner while it does.
+export function RefreshButton({ name, refresh, run }: { name: string; refresh: McpRefresh | null; run(): void }) {
   const busy = refresh?.kind === "busy";
-  return <button type="button" className="dbtn quiet small" aria-label="Refresh tools" title={`Read ${server.name}'s tools again`} aria-busy={busy} disabled={busy} onClick={e => { e.stopPropagation(); run(server.id); }} onKeyDown={e => e.stopPropagation()}>{busy ? <Spinner /> : <Icon name="sync" size={13} />}</button>;
+  return <button type="button" className="dbtn quiet small" aria-label="Refresh tools" title={`Read ${name}'s tools again`} aria-busy={busy} disabled={busy} onClick={e => { e.stopPropagation(); run(); }} onKeyDown={e => e.stopPropagation()}>{busy ? <Spinner /> : <Icon name="sync" size={13} />}</button>;
 }
 export function ProxyField({ value, busy, change }: { value: string; busy: boolean; change(value: string): void }) {
   return <label className="dfield"><span>Proxy URL (optional)</span>
@@ -192,9 +195,12 @@ function PairRows({ rows, title, what, placeholder, add, prefix, error, busy, ch
     <div><button type="button" className="dbtn quiet small" disabled={busy} onClick={() => change(addRow, true)}>{add}</button></div>
   </div>;
 }
-function ConnectedHeader({ servers, p }: { servers: readonly McpServer[]; p: Props }) {
-  const connected = servers.filter(server => server.connected), busy = connected.some(server => p.refresh.get(server.id)?.kind === "busy");
-  return <div className="dsec dsplit dservers"><span>Connected</span>{connected.length > 0 && <button type="button" className="dbtn quiet small" disabled={busy} onClick={p.refreshAll}>{busy ? <Spinner /> : <Icon name="sync" size={12} />}Refresh all</button>}</div>;
+function ConnectedHeader({ apps, servers, p }: { apps: readonly App[]; servers: readonly McpServer[]; p: Props }) {
+  const connectedServers = servers.filter(server => server.connected);
+  const hasAny = apps.length > 0 || connectedServers.length > 0;
+  const busy = apps.some(app => p.refresh.get(appRefreshKey(app.slug))?.kind === "busy")
+    || connectedServers.some(server => p.refresh.get(server.id)?.kind === "busy");
+  return <div className="dsec dsplit dservers"><span>Connected</span>{hasAny && <button type="button" className="dbtn quiet small" disabled={busy} onClick={p.refreshAll}>{busy ? <Spinner /> : <Icon name="sync" size={12} />}Refresh all</button>}</div>;
 }
 function ComposioIntegrationRow({ p }: { p: Props }) {
   const [failedLogo, setFailedLogo] = useState(false);
@@ -205,7 +211,6 @@ function ComposioIntegrationRow({ p }: { p: Props }) {
     : "Add your Composio Platform API key to connect 500+ apps";
 
   return <>
-    <div className="dsec">Integrations</div>
     <div className="dappr" data-integration="composio">
       {!failedLogo
         ? <img className="dalogo" src="https://composio.dev/favicon.ico" alt="" onError={() => setFailedLogo(true)} />
@@ -248,7 +253,10 @@ export function AppsListView(p: Props) {
   const shownMore = searching ? (p.searchResults ?? []) : moreApps;
   const hasMore = shownMore.length > 0 || suggested.length > 0 || p.servers !== null || !!p.composio?.configured;
   return <div className="dlist dapps" id="alist">{p.error ? <div className="derr dpad">{p.error}</div> : !p.apps && <div className="dmuted dpad"><Spinner /></div>}
-    {hasConnected && <><ConnectedHeader servers={servers} p={p} />{connectedApps.map(app => <AppRow key={app.slug} app={app} p={p} />)}{connectedServers.map(server => <ServerRow key={server.id} server={server} p={p} />)}{disconnectedServers.map(server => <ServerRow key={server.id} server={server} p={p} />)}</>}
+    {(p.composio || p.servers) && <div className="dsec dsplit dservers"><span>{p.composio ? "Integrations" : ""}</span>{p.servers && !p.adding && <button type="button" className="dbtn quiet small" onClick={p.startAdd}><Icon name="add" size={12} />New connection</button>}</div>}
+    {p.servers && p.adding && <AddServer p={p} />}
+    <ComposioIntegrationRow p={p} />
+    {hasConnected && <><ConnectedHeader apps={connectedApps} servers={servers} p={p} />{connectedApps.map(app => <AppRow key={app.slug} app={app} p={p} />)}{connectedServers.map(server => <ServerRow key={server.id} server={server} p={p} />)}{disconnectedServers.map(server => <ServerRow key={server.id} server={server} p={p} />)}</>}
     {hasMore && <>
       <div className="dsec">{hasConnected ? "More apps" : "Available"}</div>
       {p.composio?.configured && <div className="dpad"><label className="dfield"><input id="app-search" type="search" aria-label="Search apps" autoComplete="off" spellCheck={false} placeholder="Search apps (Gmail, Outlook, Slack, Linear, Notion…)" value={p.appQuery} onChange={e => p.changeAppQuery(e.currentTarget.value)} /></label></div>}
@@ -257,10 +265,9 @@ export function AppsListView(p: Props) {
       {searching && !p.searching && !p.searchError && p.searchResults && p.searchResults.length === 0 && <div className="dmuted dpad">No apps found for &ldquo;{p.appQuery.trim()}&rdquo;.</div>}
       {shownMore.map(app => <AppRow key={app.slug} app={app} p={p} />)}
       {!searching && suggested.map(app => <SuggestedAppRow key={app.slug} app={app} p={p} />)}
-      {p.composio && !p.composio.configured && <div className="dmuted dpad dblock">Configure Composio under Integrations below to connect Gmail, Calendar, Slack, Linear and 500+ apps.</div>}
-      {p.servers && <>{p.adding ? <AddServer p={p} /> : <div className="dpad"><button className="dbtn" onClick={p.startAdd}>Add custom app</button></div>}<div className="dmuted dpad dblock">Tools an app marks as read only run without asking; the rest ask first.</div></>}
+      {p.composio && !p.composio.configured && <div className="dmuted dpad dblock">Configure Composio under Integrations above to connect Gmail, Calendar, Slack, Linear and 500+ apps.</div>}
+      {p.servers && <div className="dmuted dpad dblock">Tools an app marks as read only run without asking; the rest ask first.</div>}
     </>}
-    <ComposioIntegrationRow p={p} />
     {p.mac && p.apps && <><div className="dsec">This Mac</div><div className="dappr on" data-open={p.mac.slug} role="button" tabIndex={0} onClick={() => p.openApp(MAC)} onKeyDown={e => openOnKey(e, () => p.openApp(MAC))}><span className="dalogo"><Icon name="laptop" size={16} /></span><span className="tt"><b>{p.mac.name}</b><small>{p.mac.description}</small></span><Chevron /></div></>}
   </div>;
 }

@@ -25,9 +25,10 @@ use thingy_proto::{
     AddAppAccount, AddMcpServer, AddMcpServerWith, AppIntegration, AppKind, AppPermissions,
     AppTools, ComposioIntegration, ConnectApp, ConnectLink, ConnectMcpServer, FinishAppAuth,
     FinishMcpAuth, GetAppPermissions, GetAppTools, GetComposioIntegration, ListApps, McpAuth,
-    McpCallback, McpConnect, McpServer, McpTransport, PermissionLevel, SearchApps, SecretText,
-    SetAppPermissions, SetComposioIntegration, SetMcpAuth, StartAppAuth, StartTelegramAuth,
-    SubmitTelegramCode, SubmitTelegramPassword, TelegramAuthStep, ToolKind, mcp_callback,
+    McpCallback, McpConnect, McpServer, McpTransport, PermissionLevel, RefreshAppTools, SearchApps,
+    SecretText, SetAppPermissions, SetComposioIntegration, SetMcpAuth, StartAppAuth,
+    StartTelegramAuth, SubmitTelegramCode, SubmitTelegramPassword, TelegramAuthStep, ToolKind,
+    mcp_callback,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -84,6 +85,7 @@ pub struct AppView {
     /// False when the server lacks what the app needs to connect.
     pub configured: bool,
     pub kind: Kind,
+    pub tool_count: Option<u32>,
 }
 
 impl From<AppIntegration> for AppView {
@@ -96,6 +98,7 @@ impl From<AppIntegration> for AppView {
             connected: app.connected,
             configured: app.configured,
             kind: app.kind.into(),
+            tool_count: app.tool_count,
         }
     }
 }
@@ -453,6 +456,15 @@ impl Thingy {
     /// Every tool of an app, an added server (by id) or this Mac (`mac`).
     pub async fn app_tools(&self, slug: String) -> Result<ToolsView> {
         Ok(self.call(GetAppTools { slug }).await?.into())
+    }
+
+    /// Re-fetches the tool list for app `slug`, bypassing server caches.
+    /// Falls back to `GetAppTools` on servers that do not yet support `RefreshAppTools`.
+    pub async fn refresh_app_tools(&self, slug: String) -> Result<ToolsView> {
+        match known(self.call(RefreshAppTools { slug: slug.clone() }).await)? {
+            Some(tools) => Ok(tools.into()),
+            None => self.app_tools(slug).await,
+        }
     }
 
     /// `level` is `ask`, `allow` or `read`; `allowed` names the actions that

@@ -467,6 +467,44 @@ pub(super) async fn get_app_tools(cx: Cx, GetAppTools { slug }: GetAppTools) -> 
     Err(ApiError::NotFound {})
 }
 
+pub(super) async fn refresh_app_tools(
+    cx: Cx,
+    RefreshAppTools { slug }: RefreshAppTools,
+) -> Reply<AppTools> {
+    if slug == permissions::MAC_APP {
+        return Ok(permissions::mac_tools(&cx.user.app_rules().await?));
+    }
+
+    if is_custom(&slug) {
+        let _ = cx.user.reconnect_custom_mcp(&slug, None).await?;
+        let tools = cx.user.server_tools(&slug).await?;
+        let rules = cx.user.app_rules().await?;
+        return Ok(permissions::added_tools(
+            &slug.to_ascii_lowercase(),
+            &tools,
+            &rules,
+        ));
+    }
+
+    if let Some(app) = catalog_app(&slug) {
+        let offered = match app.kind {
+            AppKind::Composio {} => cx.user.refresh_composio_toolkit_tools(app.slug).await?,
+            AppKind::Telegram {} => cx.user.telegram_server_tools().await.unwrap_or_default(),
+            AppKind::Fastmail {} => Vec::new(),
+        };
+        let rules = cx.user.app_rules().await?;
+        return Ok(permissions::app_tools(app, &offered, &rules));
+    }
+
+    if valid_slug(&slug) {
+        let tools = cx.user.refresh_composio_toolkit_tools(&slug).await?;
+        let rules = cx.user.app_rules().await?;
+        return Ok(permissions::added_tools(&slug, &tools, &rules));
+    }
+
+    Err(ApiError::NotFound {})
+}
+
 pub(super) async fn start_app_auth(
     cx: Cx,
     StartAppAuth { slug, redirect_uri }: StartAppAuth,

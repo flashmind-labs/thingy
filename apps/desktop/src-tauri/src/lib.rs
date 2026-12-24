@@ -276,6 +276,7 @@ pub fn run_with(context: tauri::Context) {
             settings::apps::list_apps,
             settings::apps::list_mcp_servers,
             settings::apps::list_mcp_tools,
+            settings::apps::refresh_app_tools,
             settings::apps::remove_app_account,
             settings::apps::remove_mcp_server,
             settings::apps::rename_mcp_server,

@@ -1866,4 +1866,9 @@ requests! {
         account_id: String,
         password: SecretText,
     } => Call<TelegramAuthStep>
+    /// Re-fetches the tool list for app `slug` (bypassing caches) and returns
+    /// its updated tools and permissions.
+    533 RefreshAppTools {
+        slug: String,
+    } => Call<AppTools>
 }

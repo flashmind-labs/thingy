@@ -26,6 +26,8 @@ export interface App {
   /// How it signs in: on a page the server hands out, through a
   /// redirect to this Mac, or in-app with phone and code.
   kind: "composio" | "fastmail" | "telegram";
+  /// Number of tools this app offers when connected; null/undefined when not connected or from an older server.
+  tool_count?: number | null;
 }
 
 /// The next step of a Telegram sign-in returned by the server.
@@ -448,7 +450,7 @@ export function drawApps() {
     cancelAdd: cancelServerAdd,
     cancelServer: () => { A.waiting = null; drawApps(); },
     connectServer: (id: string) => void serverAction("connect", id), removeServer: (id: string) => void serverAction("remove", id),
-    refresh: A.refresh, refreshServer: (id: string) => void refreshServer(id), refreshAll: () => void refreshAllServers(),
+    refresh: A.refresh, refreshApp: (slug: string) => void refreshApp(slug), refreshServer: (id: string) => void refreshServer(id), refreshAll: () => void refreshAllServers(),
     openServer: (id: string) => void renderMcpServer(A.servers?.find(server => server.id === id)),
     connectApp: (slug: string) => void connectApp(A.apps?.find(app => app.slug === slug) ?? A.searchResults?.find(app => app.slug === slug)),
     connectSuggested: (slug: string) => { const app = SUGGESTED_APPS.find(item => item.slug === slug); if (app) void connectSuggestedApp(app); },
@@ -578,14 +580,42 @@ export async function refreshServer(id: string) {
   if (viewIs("apps")) await loadApps();
 }
 
-/// Reads every connected server's tools again, one at a time so one host is not asked at once.
-export async function refreshAllServers() {
-  const ids = (A.servers ?? []).filter(server => server.connected && A.refresh.get(server.id)?.kind !== "busy").map(server => server.id);
-  if (!ids.length) return;
-  for (const id of ids) A.refresh.set(id, { kind: "busy" });
+/// Key in `A.refresh` for a built-in/Composio app, separate from MCP server ids.
+export const appRefreshKey = (slug: string) => `app:${slug}`;
+
+/// Re-fetches app `slug`'s tools, bypassing server caches.
+export async function refreshApp(slug: string) {
+  const key = appRefreshKey(slug);
+  if (A.refresh.get(key)?.kind === "busy") return;
+  A.refresh.set(key, { kind: "busy" });
   drawRefresh();
-  for (const id of ids) { await readToolsAgain(id); drawRefresh(); }
+  await readAppToolsAgain(slug);
+  drawRefresh();
+}
+
+/// Reads every connected app's and server's tools again, one at a time so one host is not asked at once.
+export async function refreshAllServers() {
+  const appSlugs = (A.apps ?? []).filter(app => app.connected && A.refresh.get(appRefreshKey(app.slug))?.kind !== "busy").map(app => app.slug);
+  const serverIds = (A.servers ?? []).filter(server => server.connected && A.refresh.get(server.id)?.kind !== "busy").map(server => server.id);
+  if (!appSlugs.length && !serverIds.length) return;
+  for (const slug of appSlugs) A.refresh.set(appRefreshKey(slug), { kind: "busy" });
+  for (const id of serverIds) A.refresh.set(id, { kind: "busy" });
+  drawRefresh();
+  for (const slug of appSlugs) { await readAppToolsAgain(slug); drawRefresh(); }
+  for (const id of serverIds) { await readToolsAgain(id); drawRefresh(); }
   if (viewIs("apps")) await loadApps();
+}
+
+async function readAppToolsAgain(slug: string) {
+  const key = appRefreshKey(slug);
+  try {
+    const tools = await invoke<AppTools>("refresh_app_tools", { slug });
+    A.refresh.delete(key);
+    A.apps = A.apps?.map(item => item.slug === slug ? { ...item, tool_count: tools.tools.length } : item) ?? null;
+    if (A.open?.slug === slug) { A.perms = tools; drawPerms(); }
+  } catch (error) {
+    A.refresh.set(key, { kind: "failed", message: refreshFailure(error) });
+  }
 }
 
 async function readToolsAgain(id: string) {

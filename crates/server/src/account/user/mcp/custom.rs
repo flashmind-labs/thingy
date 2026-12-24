@@ -6,8 +6,8 @@ use crate::{
     apps::{
         custom_mcp::{
             self, Auth, LIMITS, MAX_LABEL, MAX_URL, Offered, Outcome, Target, Transport, check_url,
-            choose, config_of, enabled_names, host_of, icon, info, is_custom, is_http, recheck,
-            refused, register, server_name, server_tools, tool_list,
+            choose, config_of, enabled_names, host_of, icon, info, is_custom, is_http, ready,
+            recheck, refused, register, server_name, server_tools, tool_list,
         },
         internal,
         mcp::{check_redirect, lost_login},
@@ -415,6 +415,74 @@ impl User {
         // Drops the old connection, so the next one starts from the saved login.
         self.close_custom(id).await;
         self.connect_custom(id, custom, &redirect_uri).await
+    }
+
+    /// Re-fetches the tool list of every connected custom MCP server in the background,
+    /// without starting any interactive browser sign-in.
+    pub(crate) async fn refresh_custom_mcp_tools(&self) {
+        let rows = match self.mcp_servers().await {
+            Ok(rows) => rows,
+            Err(error) => {
+                log::warn!("mcp: periodic tool refresh unable to list servers: {error:#}");
+                return;
+            }
+        };
+
+        for row in rows {
+            if !ready(&row) {
+                continue;
+            }
+
+            let Some(custom) = row.custom.as_ref() else {
+                continue;
+            };
+
+            if matches!(
+                &custom.transport,
+                Transport::Stdio(stdio) if stdio.place == (McpPlace::Mac {})
+            ) && self.desktops.of_user(self.id()).is_none()
+            {
+                continue;
+            }
+
+            self.close_custom(&row.name).await;
+
+            if let Some(target) = Target::of(&row.name, &custom.transport, &custom.url) {
+                if let Err(error) = self.connect_direct(&row.name, custom, &target).await {
+                    log::warn!(
+                        "mcp: periodic tool refresh failed; server={} error={error:?}",
+                        row.name
+                    );
+                }
+                continue;
+            }
+
+            let registry = self.custom_registry().await;
+            let config = config_of(&row, custom);
+
+            if let Err(error) = register(registry, &config).await {
+                log::warn!(
+                    "mcp: periodic tool refresh unable to register; server={} error={error:#}",
+                    row.name
+                );
+                continue;
+            }
+
+            let with_token = custom.transport.bearer().is_some();
+            let connected = registry.connect(config).await;
+            registry.drain_pending_ops();
+
+            if let Err(error) = connected {
+                log::warn!(
+                    "mcp: periodic tool refresh failed; server={} error={error:#}",
+                    row.name
+                );
+
+                if !with_token && lost_login(&error) {
+                    self.drop_lost_custom_login(&row.name).await;
+                }
+            }
+        }
     }
 
     /// Finishes the sign-in `state` names, which this user started.

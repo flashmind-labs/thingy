@@ -112,6 +112,9 @@ pub(crate) fn identity_address(value: &Value) -> Option<String> {
 
 pub(crate) const KEEP_ALIVE: Duration = Duration::from_secs(6 * 60 * 60);
 
+/// How often connected custom MCP servers refresh their cached tool lists.
+pub(crate) const TOOLS_REFRESH_SWEEP: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// Timeout for one Fastmail request, under flashmind's 30 second connect timeout.
 pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(20);
 

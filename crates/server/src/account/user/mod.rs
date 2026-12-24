@@ -28,7 +28,7 @@ use crate::{
     apps::feeds::{self, SYNC_SWEEP},
     apps::{
         Composio,
-        mcp::{KEEP_ALIVE, McpSlot},
+        mcp::{KEEP_ALIVE, McpSlot, TOOLS_REFRESH_SWEEP},
     },
     memory::memories::{
         CURATE_SWEEP, FILE_SWEEP, LOG_IDLE, LOG_MERGE_PAUSED, LOG_MERGE_SWEEP, LOG_SWEPT,
@@ -209,7 +209,7 @@ impl User {
         }
     }
 
-    /// Starts the MCP keep-alive, the hourly feed sync and memory filing,
+    /// Starts the MCP keep-alive, daily MCP tool refresh, the hourly feed sync and memory filing,
     /// memory curation every 12 hours and the daily memory log merge.
     pub fn start(self: &Arc<Self>, app: &Arc<App>) {
         let user = self.clone();
@@ -220,6 +220,16 @@ impl User {
 
             while user.tick(&mut ticks).await {
                 user.keep_mcp_alive().await;
+            }
+        });
+
+        let user = self.clone();
+        tokio::spawn(async move {
+            let mut ticks = interval(TOOLS_REFRESH_SWEEP);
+            ticks.tick().await;
+
+            while user.tick(&mut ticks).await {
+                user.refresh_custom_mcp_tools().await;
             }
         });
 

@@ -649,6 +649,12 @@ pub(crate) fn app_tools(
     }
 }
 
+/// Number of tools a catalog app offers (its catalog tools plus any extra offered tools).
+pub(crate) fn app_tool_count(app: &'static CatalogApp, offered: &[ServerTool]) -> u32 {
+    let count = catalog_tools(app).len() + unlisted_tools(app, offered).count();
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
 /// One tool of an added server: its own name, the agent's, and what the server says of it.
 pub(crate) struct ServerTool {
     pub(crate) name: String,

@@ -302,6 +302,10 @@ ffi_structs! {
         /// cannot be connected from the phone.
         pub configured: bool,
         pub kind: AppKind,
+        /// Number of tools this app offers when connected; `None` when not
+        /// connected or from a server that does not report it.
+        #[serde(default)]
+        pub tool_count: Option<u32>,
     }
 
     pub struct ConnectLink {
