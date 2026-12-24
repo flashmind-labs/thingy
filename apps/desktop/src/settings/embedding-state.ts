@@ -8,6 +8,8 @@ export interface EmbeddingModelChoice {
   dimensions: number;
   /// USD per million input tokens.
   usd_per_million: number;
+  /// The server calls its maker with the maker's own key, not OpenRouter.
+  direct: boolean;
 }
 
 /// Memories moving to another model, or stopped by an error (EmbeddingMove).
@@ -42,6 +44,12 @@ export const MOVE_POLL_MS = 2_000;
 /// The model's name, or its id when the server does not list it.
 export function modelLabel(settings: EmbeddingSettings, id: string): string {
   return settings.models.find(model => model.id === id)?.label ?? id;
+}
+
+/// Who serves the model `id`: its maker, on the maker's own key, else OpenRouter.
+export function embeddingProvider(settings: EmbeddingSettings, id: string): "Google" | "OpenAI" | "OpenRouter" {
+  if (!settings.models.find(model => model.id === id)?.direct) return "OpenRouter";
+  return id.startsWith("google/") ? "Google" : "OpenAI";
 }
 
 /// A model's price and width, such as "$0.20 per 1M tokens · 3,072 dimensions".

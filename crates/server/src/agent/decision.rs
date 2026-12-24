@@ -1,8 +1,12 @@
-//! Server-only OpenRouter decision calls. The key and upstream error bodies never reach clients.
+//! Server-only decision calls, through OpenRouter or straight to Google. The keys and
+//! upstream error bodies never reach clients.
 use anyhow::{Result, ensure};
 use async_trait::async_trait;
 use flashmind::{
-    llm::{JevQuestion, JevRequest, JevResponse, OpenRouterProvider},
+    llm::{
+        JevQuestion, JevRequest, JevResponse, OpenRouterProvider,
+        decisions::{DecisionApi, DecisionProvider, NativeDecisionProvider},
+    },
     types::{
         LlmError, LlmErrorKind,
         tool::{Tool, ToolContext, ToolResult},
@@ -13,17 +17,91 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
+    fmt,
+    str::FromStr,
     sync::{PoisonError, RwLock},
     time::{Duration, Instant},
 };
 
 /// Default OpenRouter decision model when neither config nor owner pick overrides it.
 pub const DEFAULT_DECISION_MODEL: &str = "google/gemini-decision-2";
+/// Google's own name for the decision model its key runs with no pick.
+pub const GOOGLE_DECISION_MODEL: &str = "gemini-decision-2";
+/// What the id of a decision model Google serves directly starts with.
+const GOOGLE_PREFIX: &str = "google:";
 
 const MAX_STATE_BYTES: usize = 20_000;
 const MAX_QUESTIONS: usize = 16;
 const MAX_ID_BYTES: usize = 64;
+const MAX_MODEL_ID_BYTES: usize = 200;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(25);
+
+/// A decision model and who serves it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DecisionModel {
+    /// Written `vendor/model`, `~vendor/model` or a bare `jev-*` alias.
+    OpenRouter(String),
+    /// Written `google:<model>`, on the server's own Google key.
+    Google(String),
+}
+
+/// `0` names no decision model.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "\"{0}\" is not a decision model id, such as {DEFAULT_DECISION_MODEL} or {GOOGLE_PREFIX}{GOOGLE_DECISION_MODEL}"
+)]
+pub struct NotADecisionModel(String);
+
+impl FromStr for DecisionModel {
+    type Err = NotADecisionModel;
+
+    fn from_str(id: &str) -> Result<Self, Self::Err> {
+        let id = id.trim();
+        let id = id.strip_prefix("openrouter:").unwrap_or(id);
+        let refused = || NotADecisionModel(id.to_owned());
+
+        if id.is_empty() || id.len() > MAX_MODEL_ID_BYTES || id.contains(char::is_whitespace) {
+            return Err(refused());
+        }
+
+        if let Some(model) = id.strip_prefix(GOOGLE_PREFIX) {
+            return if model.is_empty() || model.contains('/') {
+                Err(refused())
+            } else {
+                Ok(Self::Google(model.to_owned()))
+            };
+        }
+
+        let alias = id.strip_prefix("jev-").is_some_and(|rest| !rest.is_empty());
+        let listed = id
+            .strip_prefix('~')
+            .unwrap_or(id)
+            .split_once('/')
+            .is_some_and(|(vendor, model)| !vendor.is_empty() && !model.is_empty());
+
+        if alias || listed {
+            Ok(Self::OpenRouter(id.to_owned()))
+        } else {
+            Err(refused())
+        }
+    }
+}
+
+impl fmt::Display for DecisionModel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OpenRouter(id) => f.write_str(id),
+            Self::Google(model) => write!(f, "{GOOGLE_PREFIX}{model}"),
+        }
+    }
+}
+
+/// The keys decisions can run on.
+#[derive(Default)]
+pub struct DecisionKeys {
+    pub openrouter: Option<SecretString>,
+    pub google: Option<SecretString>,
+}
 
 /// What counts as a yes and as a no for a yes/no question.
 pub struct Criteria {
@@ -31,11 +109,12 @@ pub struct Criteria {
     pub no: &'static str,
 }
 
-/// Holds the key only inside the provider, which has no `Debug` and never logs it.
+/// Holds the keys only inside the providers, which have no `Debug` and never log them.
 pub struct DecisionTool {
-    provider: OpenRouterProvider,
-    default_model: String,
-    picked: RwLock<Option<String>>,
+    openrouter: Option<OpenRouterProvider>,
+    google: Option<NativeDecisionProvider>,
+    default_model: DecisionModel,
+    picked: RwLock<Option<DecisionModel>>,
 }
 
 #[derive(Deserialize)]
@@ -46,53 +125,129 @@ struct DecisionArgs {
 }
 
 impl DecisionTool {
+    /// Decisions on an OpenRouter key alone.
     pub fn new(key: SecretString) -> Result<Self> {
-        let raw = key.expose_secret();
-        ensure!(
-            !raw.is_empty() && !raw.chars().any(char::is_whitespace),
-            "invalid OpenRouter key"
-        );
-        let provider = OpenRouterProvider::new(raw.to_owned()).with_app_name("Thingy".into());
         Ok(Self {
-            provider,
-            default_model: DEFAULT_DECISION_MODEL.to_owned(),
+            openrouter: Some(openrouter(&key)?),
+            google: None,
+            default_model: DecisionModel::OpenRouter(DEFAULT_DECISION_MODEL.to_owned()),
             picked: RwLock::new(None),
         })
     }
 
-    /// Sets the server's default decision model (used when the owner has not picked one).
-    pub fn with_default_model(mut self, model: impl Into<String>) -> Self {
-        self.default_model = model.into();
-        self
+    /// Decisions on whichever `keys` the server has; `None` with neither. With no pick
+    /// they run on `configured` when its provider is connected, else on OpenRouter's
+    /// default, else on Google's.
+    pub fn connect(keys: &DecisionKeys, configured: Option<&str>) -> Result<Option<Self>> {
+        if keys.openrouter.is_none() && keys.google.is_none() {
+            return Ok(None);
+        }
+
+        let google = keys
+            .google
+            .as_ref()
+            .map(|key| {
+                NativeDecisionProvider::new(DecisionApi::Gemini, key.expose_secret().to_owned())
+            })
+            .transpose()?;
+        let mut tool = Self {
+            openrouter: keys.openrouter.as_ref().map(openrouter).transpose()?,
+            default_model: if keys.openrouter.is_some() {
+                DecisionModel::OpenRouter(DEFAULT_DECISION_MODEL.to_owned())
+            } else {
+                DecisionModel::Google(GOOGLE_DECISION_MODEL.to_owned())
+            },
+            google,
+            picked: RwLock::new(None),
+        };
+
+        match configured.map(str::parse::<DecisionModel>) {
+            Some(Ok(model)) if tool.serves(&model) => tool.default_model = model,
+            Some(Ok(model)) => log::warn!("nothing connected serves decision_model {model}"),
+            Some(Err(error)) => log::warn!("ignoring decision_model: {error}"),
+            None => {}
+        }
+
+        Ok(Some(tool))
     }
 
-    /// The server's default decision model id.
-    pub fn default_model(&self) -> &str {
+    /// Whether the provider of `model` is connected.
+    pub fn serves(&self, model: &DecisionModel) -> bool {
+        match model {
+            DecisionModel::OpenRouter(_) => self.on_openrouter(),
+            DecisionModel::Google(_) => self.on_google(),
+        }
+    }
+
+    /// Whether decisions can run on OpenRouter.
+    pub fn on_openrouter(&self) -> bool {
+        self.openrouter.is_some()
+    }
+
+    /// Whether decisions can run on the server's own Google key.
+    pub fn on_google(&self) -> bool {
+        self.google.is_some()
+    }
+
+    /// The server's default decision model.
+    pub fn default_model(&self) -> &DecisionModel {
         &self.default_model
     }
 
     /// The decision model currently in use: the owner's pick, else the server default.
-    pub fn model(&self) -> String {
+    pub fn model(&self) -> DecisionModel {
         self.picked().unwrap_or_else(|| self.default_model.clone())
     }
 
-    /// The owner's picked decision model id, if any.
-    pub fn picked(&self) -> Option<String> {
+    /// The owner's picked decision model, if any; one whose provider is gone does not count.
+    pub fn picked(&self) -> Option<DecisionModel> {
         self.picked
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+            .filter(|model| self.serves(model))
     }
 
     /// Updates the owner's picked decision model; `None` falls back to `default_model`.
-    pub fn set_picked(&self, model: Option<String>) {
+    pub fn set_picked(&self, model: Option<DecisionModel>) {
         *self.picked.write().unwrap_or_else(PoisonError::into_inner) = model;
+    }
+
+    /// Asks `model` the `questions` about `state`.
+    async fn ask(
+        &self,
+        model: DecisionModel,
+        state: &str,
+        questions: BTreeMap<String, JevQuestion>,
+    ) -> Result<JevResponse> {
+        let request = |model| JevRequest {
+            model,
+            state: state.into(),
+            questions,
+        };
+
+        match (model, &self.openrouter, &self.google) {
+            (DecisionModel::OpenRouter(id), Some(provider), _) => {
+                provider.decide(request(id)).await
+            }
+            (DecisionModel::Google(id), _, Some(provider)) => provider.decide(request(id)).await,
+            (DecisionModel::OpenRouter(_), None, _) => Err(LlmError::new(
+                LlmErrorKind::Other,
+                "OpenRouter is not connected".to_owned(),
+            )
+            .into()),
+            (DecisionModel::Google(_), _, None) => Err(LlmError::new(
+                LlmErrorKind::Other,
+                "the server has no Google key".to_owned(),
+            )
+            .into()),
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn with_system_one_url(self, url: String) -> Self {
         Self {
-            provider: self.provider.with_system_one_url(url),
+            openrouter: self.openrouter.map(|p| p.with_system_one_url(url)),
             ..self
         }
     }
@@ -100,13 +255,21 @@ impl DecisionTool {
     #[cfg(test)]
     pub(crate) fn with_decisions_url(self, url: String) -> Self {
         Self {
-            provider: self.provider.with_decisions_url(url),
+            openrouter: self.openrouter.map(|p| p.with_decisions_url(url)),
+            ..self
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_google_url(self, url: String) -> Self {
+        Self {
+            google: self.google.map(|p| p.with_endpoint(url)),
             ..self
         }
     }
 
     /// Sends a minimal yes/no probe to `model` and returns elapsed latency or a client-safe error.
-    pub async fn probe(&self, model: &str) -> Result<Duration, String> {
+    pub async fn probe(&self, model: &DecisionModel) -> Result<Duration, String> {
         let questions = BTreeMap::from([(
             "ok".to_owned(),
             JevQuestion::Noul {
@@ -114,14 +277,10 @@ impl DecisionTool {
                 criteria: None,
             },
         )]);
-        let req = JevRequest {
-            model: model.to_owned(),
-            state: "ping".into(),
-            questions,
-        };
         let started = Instant::now();
 
-        match tokio::time::timeout(PROBE_TIMEOUT, self.provider.decide(req)).await {
+        match tokio::time::timeout(PROBE_TIMEOUT, self.ask(model.clone(), "ping", questions)).await
+        {
             Ok(Ok(_)) => Ok(started.elapsed()),
             Ok(Err(error)) => Err(describe(error)),
             Err(_) => Err(format!(
@@ -165,7 +324,7 @@ impl DecisionTool {
                 ((*key).to_owned(), question)
             })
             .collect();
-        let response = self.provider.decide(self.request(state, asked)).await?;
+        let response = self.judge_all(state, asked).await?;
         Ok(response
             .answers
             .iter()
@@ -188,7 +347,7 @@ impl DecisionTool {
                 .collect(),
         };
         let questions = BTreeMap::from([("choice".to_owned(), question)]);
-        let response = self.provider.decide(self.request(state, questions)).await?;
+        let response = self.judge_all(state, questions).await?;
         let picked = choice(&response, "choice")
             .ok_or_else(|| anyhow::anyhow!("Decision model made no choice"))?;
         let picked = options
@@ -220,7 +379,7 @@ impl DecisionTool {
                 ((*key).to_owned(), question)
             })
             .collect();
-        let response = self.provider.decide(self.request(state, asked)).await?;
+        let response = self.judge_all(state, asked).await?;
         let picks = questions
             .iter()
             .filter_map(|(key, _)| {
@@ -246,7 +405,7 @@ impl DecisionTool {
             criteria,
         };
         let questions = BTreeMap::from([("yes".to_owned(), question)]);
-        let response = self.provider.decide(self.request(state, questions)).await?;
+        let response = self.judge_all(state, questions).await?;
         response
             .answers
             .get("yes")
@@ -255,19 +414,33 @@ impl DecisionTool {
     }
 
     async fn decide(&self, args: &Value) -> Result<Value, String> {
-        let request = parse(args, self.model())?;
-        let response = self.provider.decide(request).await.map_err(describe)?;
+        let args = parse(args)?;
+        let response = self
+            .ask(self.model(), args.state.trim(), args.questions)
+            .await
+            .map_err(describe)?;
         Ok(json!({"answers": response.answers}))
     }
 
-    /// A request for `questions` about `state`, cut to what the decision model takes.
-    fn request(&self, state: &str, questions: BTreeMap<String, JevQuestion>) -> JevRequest {
-        JevRequest {
-            model: self.model(),
-            state: state[..state.floor_char_boundary(MAX_STATE_BYTES)].into(),
-            questions,
-        }
+    /// Asks the model in use `questions` about `state`, cut to what it takes.
+    async fn judge_all(
+        &self,
+        state: &str,
+        questions: BTreeMap<String, JevQuestion>,
+    ) -> Result<JevResponse> {
+        let state = &state[..state.floor_char_boundary(MAX_STATE_BYTES)];
+        self.ask(self.model(), state, questions).await
     }
+}
+
+/// OpenRouter's decisions on `key`.
+fn openrouter(key: &SecretString) -> Result<OpenRouterProvider> {
+    let raw = key.expose_secret();
+    ensure!(
+        !raw.is_empty() && !raw.chars().any(char::is_whitespace),
+        "invalid OpenRouter key"
+    );
+    Ok(OpenRouterProvider::new(raw.to_owned()).with_app_name("Thingy".into()))
 }
 
 /// The option the decision model picked for the choice question `key`.
@@ -289,7 +462,7 @@ fn describe(error: anyhow::Error) -> String {
     }
 }
 
-fn parse(args: &Value, model: String) -> Result<JevRequest, String> {
+fn parse(args: &Value) -> Result<DecisionArgs, String> {
     let args = DecisionArgs::deserialize(args).map_err(|e| format!("Invalid decision: {e}"))?;
     let state = args.state.trim();
 
@@ -313,11 +486,7 @@ fn parse(args: &Value, model: String) -> Result<JevRequest, String> {
         ));
     }
 
-    Ok(JevRequest {
-        model,
-        state: state.into(),
-        questions: args.questions,
-    })
+    Ok(args)
 }
 
 #[async_trait]

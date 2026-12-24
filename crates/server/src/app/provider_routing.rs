@@ -61,8 +61,7 @@ impl App {
         for config in &self.background_models {
             let model = TurnKind::try_from(config.job)
                 .ok()
-                .and_then(|kind| self.job_pick(kind))
-                .unwrap_or_else(|| config.model.clone());
+                .map_or_else(|| config.model.clone(), |kind| self.model_for(kind));
             uses.push((
                 ModelPurpose::Background,
                 config.label.to_owned(),
@@ -107,16 +106,27 @@ impl App {
                     .find(|choice| choice.id == id)
                     .map_or_else(|| id.to_owned(), |choice| choice.label.clone())
             };
-            routed.push(RoutedModel {
-                purpose: ModelPurpose::Embeddings,
-                label: "Memory search".to_owned(),
-                name: label_of(&embeddings.current),
-                model: embeddings.current.clone(),
-                tools: false,
-            });
+            // A model on its maker's own key takes no OpenRouter routing.
+            let routes = |id: &str| {
+                embeddings
+                    .models
+                    .iter()
+                    .any(|choice| choice.id == id && !choice.direct)
+            };
+
+            if routes(&embeddings.current) {
+                routed.push(RoutedModel {
+                    purpose: ModelPurpose::Embeddings,
+                    label: "Memory search".to_owned(),
+                    name: label_of(&embeddings.current),
+                    model: embeddings.current.clone(),
+                    tools: false,
+                });
+            }
 
             if let Some(moving) = &embeddings.moving
                 && moving.to != embeddings.current
+                && routes(&moving.to)
             {
                 routed.push(RoutedModel {
                     purpose: ModelPurpose::Embeddings,

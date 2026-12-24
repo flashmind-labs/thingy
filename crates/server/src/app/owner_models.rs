@@ -8,7 +8,10 @@ use super::{
 use crate::{
     AsyncMutex,
     account::user::User,
-    agent::models::per_million,
+    agent::{
+        decision::{DecisionModel, GOOGLE_DECISION_MODEL, NotADecisionModel},
+        models::per_million,
+    },
     protocol::{
         ApiError, JobModel, ModelChoiceInfo, ModelSetting, ModelTest, ModelUse, OwnerModelChoices,
         OwnerModels,
@@ -493,39 +496,26 @@ pub(crate) fn openrouter_model(id: &str) -> Result<Model, ApiError> {
         .map_err(|_| ApiError::bad_request(format!("\"{id}\" is not an OpenRouter model id")))
 }
 
-/// The OpenRouter decision model id `id` names: `vendor/model`, `~vendor/model`,
-/// or a bare `jev-*` alias.
-pub(crate) fn openrouter_decision_model(id: &str) -> Result<String, ApiError> {
-    let id = id.trim();
-    let id = id.strip_prefix("openrouter:").unwrap_or(id);
+/// The decision model `id` names, or why it names none.
+fn decision_model(id: &str) -> Result<DecisionModel, ApiError> {
+    id.parse()
+        .map_err(|error: NotADecisionModel| ApiError::bad_request(error.to_string()))
+}
 
-    if id.is_empty() || id.len() > 200 || id.contains(char::is_whitespace) {
-        return Err(ApiError::bad_request(format!(
-            "\"{id}\" is not an OpenRouter decision model id, such as {}",
-            SUGGESTED_DECISIONS[0]
-        )));
-    }
-
-    if id.starts_with("jev-") && id.len() > 4 {
-        return Ok(id.to_owned());
-    }
-
-    let trimmed = id.strip_prefix('~').unwrap_or(id);
-    let Some((vendor, model)) = trimmed.split_once('/') else {
-        return Err(ApiError::bad_request(format!(
-            "\"{id}\" is not an OpenRouter decision model id, such as {}",
-            SUGGESTED_DECISIONS[0]
-        )));
-    };
-
-    if vendor.is_empty() || model.is_empty() {
-        return Err(ApiError::bad_request(format!(
-            "\"{id}\" is not an OpenRouter decision model id, such as {}",
-            SUGGESTED_DECISIONS[0]
-        )));
-    }
-
-    Ok(id.to_owned())
+/// The decision models Google serves on the server's own key, at its list price.
+fn google_decision_choices() -> Vec<ModelChoiceInfo> {
+    vec![ModelChoiceInfo {
+        id: DecisionModel::Google(GOOGLE_DECISION_MODEL.to_owned()).to_string(),
+        name: "Google: Gemini Decision 2 (your Google key)".to_owned(),
+        context_length: Some(262_144),
+        input_price: Some(0.10),
+        output_price: Some(0.0),
+        images: true,
+        audio: true,
+        suggested: true,
+        first_token_ms: None,
+        reasoning: Some(false),
+    }]
 }
 
 impl App {
@@ -549,7 +539,7 @@ impl App {
         if let Some(decision) = self.decision()
             && let Some(id) = self.store.decision_model().await?
         {
-            match openrouter_decision_model(&id) {
+            match decision_model(&id) {
                 Ok(model) => decision.set_picked(Some(model)),
                 Err(error) => log::warn!("ignoring the saved decision model {id:?}: {error}"),
             }
@@ -628,8 +618,8 @@ impl App {
                 job: ModelUse::Decisions,
                 follows: None,
                 setting: ModelSetting {
-                    model: decision.model(),
-                    default: decision.default_model().to_owned(),
+                    model: decision.model().to_string(),
+                    default: decision.default_model().to_string(),
                     picked: decision.picked().is_some(),
                     thinking: None,
                     default_thinking: None,
@@ -716,19 +706,25 @@ impl App {
     /// The OpenRouter models the owner may pick; none when the provider lists nothing.
     pub async fn owner_model_choices(&self) -> OwnerModelChoices {
         let (listed, decisions) = tokio::join!(self.catalog.models(self, false), async {
-            if self.decision().is_some() {
-                self.catalog.decision_models(false).await
+            let decision = self.decision()?;
+            let mut choices = if decision.on_google() {
+                google_decision_choices()
             } else {
-                None
+                Vec::new()
+            };
+
+            if decision.on_openrouter()
+                && let Some(listed) = self.catalog.decision_models(false).await
+            {
+                choices.extend(listed.iter().cloned());
             }
+
+            Some(choices)
         });
 
         OwnerModelChoices {
             models: listed.as_deref().map(model_choices).unwrap_or_default(),
-            decision_models: decisions
-                .as_deref()
-                .map(|list| list.to_vec())
-                .unwrap_or_default(),
+            decision_models: decisions.unwrap_or_default(),
         }
     }
 
@@ -749,11 +745,26 @@ impl App {
                     "decision models are not configured on this server",
                 ));
             };
-            let picked = model.map(openrouter_decision_model).transpose()?;
+            let picked = model.map(decision_model).transpose()?;
+
+            if let Some(model) = &picked
+                && !decision.serves(model)
+            {
+                return Err(ApiError::bad_request(match model {
+                    DecisionModel::OpenRouter(_) => {
+                        "OpenRouter is not connected. Connect OpenRouter in Settings > Models first."
+                    }
+                    DecisionModel::Google(_) => {
+                        "There is no Google key. Add one in Settings > Models first."
+                    }
+                }));
+            }
+
+            let id = picked.as_ref().map(ToString::to_string);
             self.store
-                .set_decision_model(picked.as_deref(), user.id())
+                .set_decision_model(id.as_deref(), user.id())
                 .await?;
-            log::info!("owner picked a decision model; user={user} model={picked:?}");
+            log::info!("owner picked a decision model; user={user} model={id:?}");
             decision.set_picked(picked);
             return Ok(self.owner_models(user).await?);
         }
@@ -778,8 +789,14 @@ impl App {
     /// nothing lets it through, and a turn on it says what went wrong.
     async fn check_listed(&self, model: &Model) -> Result<(), ApiError> {
         if !self.provider_supports(model) {
+            let kept_off = self
+                .provider_auth
+                .as_ref()
+                .is_some_and(|auth| auth.multi.has_openrouter());
             let msg = if model.provider == Provider::OpenAi {
                 "ChatGPT is not connected. Connect ChatGPT in Settings > Models first."
+            } else if kept_off {
+                "OpenRouter is turned off for chat. Allow it in Settings > Models first."
             } else {
                 "OpenRouter is not connected. Connect OpenRouter in Settings > Models first."
             };
@@ -833,7 +850,7 @@ impl App {
                     "decision models are not configured on this server",
                 ));
             };
-            let id = openrouter_decision_model(model)?;
+            let id = decision_model(model)?;
             let started = Instant::now();
             let tried = decision.probe(&id).await;
             let total_ms = millis(started.elapsed());

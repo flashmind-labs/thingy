@@ -361,6 +361,7 @@ pub fn run_with(context: tauri::Context) {
             settings::models::provider_auth,
             settings::models::connect_provider_auth,
             settings::models::disconnect_provider_auth,
+            settings::models::set_openrouter_chat,
             settings::models::server_keys,
             settings::models::set_server_key,
             settings::models::maker_icon,

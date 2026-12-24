@@ -1,4 +1,4 @@
-//! Server-wide optional service API keys (Firecrawl, ElevenLabs, Mistral, OpenAI)
+//! Server-wide optional service API keys (Firecrawl, ElevenLabs, Mistral, OpenAI, Google)
 //! stored sealed in Postgres `server_settings`, overriding `config.toml` and hot-swapping live.
 
 use super::App;
@@ -29,11 +29,12 @@ use thingy_projects::credentials::last4;
 const MAX_KEY_LEN: usize = 4096;
 
 /// All configurable server service keys in display order.
-pub const ALL_SERVER_KEYS: [ServerServiceKey; 4] = [
+pub const ALL_SERVER_KEYS: [ServerServiceKey; 5] = [
     ServerServiceKey::Firecrawl,
     ServerServiceKey::ElevenLabs,
     ServerServiceKey::Mistral,
     ServerServiceKey::OpenAi,
+    ServerServiceKey::Google,
 ];
 
 /// Initial optional service keys read from `config.toml`.
@@ -43,6 +44,7 @@ pub struct ConfigServiceKeys {
     pub elevenlabs: Option<SecretString>,
     pub mistral: Option<SecretString>,
     pub openai: Option<SecretString>,
+    pub google: Option<SecretString>,
 }
 
 impl ConfigServiceKeys {
@@ -52,6 +54,7 @@ impl ConfigServiceKeys {
             ServerServiceKey::ElevenLabs => self.elevenlabs.as_ref(),
             ServerServiceKey::Mistral => self.mistral.as_ref(),
             ServerServiceKey::OpenAi => self.openai.as_ref(),
+            ServerServiceKey::Google => self.google.as_ref(),
             ServerServiceKey::Unknown => None,
         }
     }
@@ -255,6 +258,7 @@ fn service_name(service: ServerServiceKey) -> &'static str {
         ServerServiceKey::ElevenLabs => "service:elevenlabs",
         ServerServiceKey::Mistral => "service:mistral",
         ServerServiceKey::OpenAi => "service:openai",
+        ServerServiceKey::Google => "service:google",
         ServerServiceKey::Unknown => "service:unknown",
     }
 }
@@ -311,7 +315,7 @@ fn clean_key(raw: &SecretString) -> Result<SecretString, ApiError> {
 }
 
 impl App {
-    /// Status of all configurable server API keys (Firecrawl, ElevenLabs, Mistral, OpenAI).
+    /// Status of all configurable server API keys (Firecrawl, ElevenLabs, Mistral, OpenAI, Google).
     pub async fn server_keys_status(&self, user: &User) -> Result<ServerKeysStatus> {
         let can_change = self.is_owner(user).await?;
         Ok(ServerKeysStatus {
@@ -408,6 +412,10 @@ impl App {
                     .key(ServerServiceKey::OpenAi)
                     .map(|k| k.expose_secret().to_owned());
                 self.apply_openai_embedder_key(openai).await?;
+            }
+            ServerServiceKey::Google => {
+                let google = self.server_keys.key(ServerServiceKey::Google);
+                self.apply_google_key(google).await?;
             }
             ServerServiceKey::Unknown => {}
         }

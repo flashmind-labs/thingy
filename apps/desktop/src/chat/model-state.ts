@@ -20,10 +20,10 @@ export function providerOfModel(id: string): ModelPickerProvider {
   return isChatGptModel(id) ? "chat_gpt" : "open_router";
 }
 
-/// Providers shown in the model picker's left rail, enabled when connected or present in `models`.
+/// Providers shown in the model picker's left rail, enabled when chats can run on them or present in `models`.
 export function providerRailItems(providerAuth: ProviderAuthStatus | null, models: readonly ListedModel[]): readonly ProviderRailItem[] {
   const hasChatGpt = providerAuth ? providerAuth.chatgpt_connected : models.some(model => isChatGptModel(model.id));
-  const hasOpenRouter = providerAuth ? providerAuth.openrouter_connected : models.some(model => !isChatGptModel(model.id));
+  const hasOpenRouter = providerAuth ? providerAuth.openrouter_connected && providerAuth.openrouter_chat !== false : models.some(model => !isChatGptModel(model.id));
   return [
     { id: "chat_gpt", label: "ChatGPT", enabled: hasChatGpt },
     { id: "open_router", label: "OpenRouter", enabled: hasOpenRouter },

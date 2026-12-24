@@ -20,7 +20,8 @@ use axum::{
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::Utc;
 use flashmind::llm::responses::AccessTokenSource;
-use flashmind::types::{LlmProvider, Provider};
+use flashmind::types::{CompletionRequest, LlmProvider, Message, Provider};
+use futures::StreamExt;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
@@ -648,6 +649,7 @@ async fn openrouter_config_can_disconnect_and_reauth_via_oauth_and_server_keys_o
             elevenlabs: None,
             mistral: None,
             openai: None,
+            google: None,
         },
     ));
     let app = crate::app::App::new(
@@ -883,4 +885,113 @@ fn rsa_jwk_components(spki_der: &[u8]) -> (String, String) {
         e = &e[1..];
     }
     (URL_SAFE_NO_PAD.encode(n), URL_SAFE_NO_PAD.encode(e))
+}
+
+#[tokio::test]
+async fn a_google_key_serves_decisions_and_embeddings_and_openrouter_can_be_kept_off_chat() {
+    let Ok(db) = TestDb::new().await else {
+        return;
+    };
+    let store = db
+        .store_with(Embedders::empty())
+        .await
+        .expect("store opens without embedders");
+    let multi = Arc::new(MultiProvider::default());
+    let runtime = Arc::new(crate::app::ProviderAuthRuntime::new(
+        multi.clone(),
+        false,
+        Default::default(),
+        None,
+        crate::memory::memories::embeddings::EmbedderConfig::default(),
+        None,
+    ));
+    let owner_key = iroh::SecretKey::from_bytes(&[11u8; 32]).public();
+    store
+        .claim_instance("owner-google", &owner_key)
+        .await
+        .expect("claim owner");
+    let llm =
+        flashmind::types::AgentLlmConfig::new("openrouter:openai/gpt-6.3-astra".parse().unwrap());
+    let app = crate::app::App::new(
+        store.clone(),
+        multi.clone(),
+        llm.clone(),
+        crate::app::ServerTools {
+            provider_auth: Some(runtime),
+            ..Default::default()
+        },
+        crate::agent::models::ModelChoices::resolve(multi.as_ref(), llm.model, Vec::new()).await,
+    );
+    let owner = crate::account::user::User::for_test(store.clone(), "owner-google");
+    let guest = crate::account::user::User::for_test(store.clone(), "guest-google");
+
+    // The key alone turns on decisions and embeddings, and no chat model.
+    let google = crate::protocol::ServerServiceKey::Google;
+    app.set_server_key(&owner, google, Some(SecretString::from("google-key")))
+        .await
+        .expect("save the Google key");
+    let decision = app.decision().expect("decisions on Google");
+    assert_eq!(decision.model().to_string(), "google:gemini-decision-2");
+    assert!(store.has_embedders());
+    assert!(!multi.has_openrouter() && !multi.has_chatgpt());
+    let choices = app.owner_model_choices().await;
+    assert!(choices.models.is_empty());
+    assert_eq!(choices.decision_models[0].id, "google:gemini-decision-2");
+
+    // Only a connected provider's decision model can be picked.
+    let decisions = crate::protocol::ModelUse::Decisions;
+    app.set_owner_model(&owner, decisions, Some("google:gemini-decision-2"))
+        .await
+        .expect("pick Google's");
+    assert!(
+        app.set_owner_model(&owner, decisions, Some("google/gemini-decision-2"))
+            .await
+            .is_err()
+    );
+
+    // OpenRouter stays on for chat until ChatGPT can answer in its place.
+    multi.set_openrouter(Some(Arc::new(
+        flashmind::llm::openrouter::OpenRouterProvider::new("sk-or".to_owned()),
+    )));
+    assert!(matches!(
+        app.set_openrouter_chat(&guest, false).await,
+        Err(crate::protocol::ApiError::Unauthorized {})
+    ));
+    assert!(app.set_openrouter_chat(&owner, false).await.is_err());
+    assert!(multi.chats_on_openrouter() && store.openrouter_chat().await.unwrap());
+
+    store
+        .set_openrouter_chat(false, "owner-google")
+        .await
+        .expect("save the switch");
+    assert!(!store.openrouter_chat().await.unwrap());
+    multi.set_openrouter_chat(false);
+    assert!(multi.has_openrouter() && !multi.chats_on_openrouter());
+    let status = app.provider_auth_status(&owner).await.expect("status");
+    assert!(status.openrouter_connected);
+    assert_eq!(status.openrouter_chat, Some(false));
+    let refused = multi
+        .complete(CompletionRequest::new(
+            "openrouter:openai/gpt-6.3-astra".parse().unwrap(),
+            vec![Message::user("hi")],
+        ))
+        .next()
+        .await
+        .expect("an answer")
+        .expect_err("chat stays off OpenRouter");
+    assert!(refused.to_string().contains("turned off for chat"));
+
+    let status = app
+        .set_openrouter_chat(&owner, true)
+        .await
+        .expect("allow it again");
+    assert_eq!(status.openrouter_chat, Some(true));
+    assert!(store.openrouter_chat().await.unwrap());
+
+    // Without the key, both stop.
+    app.set_server_key(&owner, google, None)
+        .await
+        .expect("remove the Google key");
+    assert!(app.decision().is_none());
+    assert!(!store.has_embedders());
 }

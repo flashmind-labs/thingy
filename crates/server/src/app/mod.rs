@@ -746,7 +746,7 @@ impl App {
         as_agent(AgentName::ChatTitler, naming).await
     }
 
-    /// Jev, when the server has an OpenRouter key.
+    /// The decision model, when the server has an OpenRouter or Google key.
     pub fn decision(&self) -> Option<Arc<DecisionTool>> {
         self.tools
             .decision

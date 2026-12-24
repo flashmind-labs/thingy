@@ -6,7 +6,7 @@
 //! vectors; `Thresholds` holds cosines and `EmbeddingModel::score` turns one into
 //! a store score.
 
-use super::routed_embedding::RoutedEmbedding;
+use super::{google_embedding::GoogleEmbedding, routed_embedding::RoutedEmbedding};
 use crate::config::Config;
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
@@ -71,7 +71,7 @@ pub struct EmbeddingModel {
     pub batches: bool,
     /// How the model wants a document and a search for it written.
     pub style: Style,
-    /// Takes a PDF page itself as a document, through OpenRouter.
+    /// Takes a PDF page itself as a document, through OpenRouter or Google.
     pub reads_pdf: bool,
 }
 
@@ -275,8 +275,10 @@ pub const MODELS: [&EmbeddingModel; 6] = [
 pub struct Embedder {
     pub model: &'static EmbeddingModel,
     pub provider: Arc<dyn EmbeddingProvider>,
-    /// Set when the model reads PDF and is reached through OpenRouter.
+    /// Set when the model reads PDF and is reached through OpenRouter or Google.
     pub pages: Option<Arc<dyn PageEmbedding>>,
+    /// Reached with its maker's own key, not OpenRouter's.
+    pub direct: bool,
 }
 
 /// The models this server can embed with, its default and the model of
@@ -293,6 +295,7 @@ pub struct Embedders {
 #[derive(Clone, Default)]
 pub struct EmbedderConfig {
     pub openai_key: Option<String>,
+    pub google_key: Option<SecretString>,
     pub embedding_model: Option<String>,
     pub routing: ProviderPreferences,
     pub model_routing: HashMap<Model, ProviderPreferences>,
@@ -302,6 +305,7 @@ impl EmbedderConfig {
     pub fn from_config(config: &Config) -> Self {
         Self {
             openai_key: config.openai_key.clone(),
+            google_key: config.google_key.clone(),
             embedding_model: config.embedding_model.clone(),
             routing: config.routing.clone(),
             model_routing: config.model_routing(),
@@ -318,7 +322,7 @@ impl EmbedderConfig {
 
 impl Embedders {
     /// No embedding providers configured yet (keyword/recency recall only until
-    /// OpenRouter or an OpenAI API key is connected).
+    /// OpenRouter, a Google key or an OpenAI key is connected).
     pub fn empty() -> Self {
         Self {
             models: Vec::new(),
@@ -328,8 +332,9 @@ impl Embedders {
     }
 
     /// Every model the config has a key for: OpenAI's through OpenAI when
-    /// `openai_key` is set, every model through OpenRouter with `provider_key`.
-    /// Returns an empty set when neither key is set so the server can run
+    /// `openai_key` is set, Gemini's through Google when `google_key` is, every
+    /// other through OpenRouter with `provider_key`.
+    /// Returns an empty set when no key is set so the server can run
     /// with ChatGPT OAuth alone until OpenRouter is connected.
     pub fn from_config(config: &Config) -> Result<Self> {
         Self::from_settings(
@@ -343,62 +348,83 @@ impl Embedders {
         let mut models = Vec::new();
 
         for model in MODELS {
+            let openai = model
+                .id
+                .strip_prefix("openai/")
+                .zip(settings.openai_key.as_ref());
+            let google = settings
+                .google_key
+                .as_ref()
+                .and_then(|key| GoogleEmbedding::new(key.clone(), model));
             let mut pages: Option<Arc<dyn PageEmbedding>> = None;
-            let inner: Arc<dyn EmbeddingProvider> = match (
-                model.id.strip_prefix("openai/"),
-                &settings.openai_key,
-                openrouter_key,
-            ) {
-                (Some(name), Some(openai_key), _) => Arc::new(OpenAIEmbedding::new(
-                    Some(openai_key.clone()),
+            let mut direct = true;
+
+            let inner: Arc<dyn EmbeddingProvider> = if let Some((name, key)) = openai {
+                Arc::new(OpenAIEmbedding::new(
+                    Some(key.clone()),
                     name.to_owned(),
                     None,
-                )?),
-                (_, _, Some(provider_key)) => {
-                    let routed = Arc::new(RoutedEmbedding::new(
-                        SecretString::from(provider_key),
-                        model,
-                        settings.routing_for(model.id),
-                    )?);
+                )?)
+            } else if let Some(google) = google {
+                let google = Arc::new(google);
 
-                    if model.reads_pdf {
-                        pages = Some(routed.clone());
-                    }
-
-                    routed
+                if model.reads_pdf {
+                    pages = Some(google.clone());
                 }
-                _ => continue,
+
+                google
+            } else if let Some(key) = openrouter_key {
+                let routed = Arc::new(RoutedEmbedding::new(
+                    SecretString::from(key),
+                    model,
+                    settings.routing_for(model.id),
+                )?);
+                direct = false;
+
+                if model.reads_pdf {
+                    pages = Some(routed.clone());
+                }
+
+                routed
+            } else {
+                continue;
             };
             models.push(Embedder {
                 model,
                 provider: Arc::new(Labelled { inner, model }),
                 pages,
+                direct,
             });
         }
 
-        if models.is_empty() {
-            if let Some(id) = &settings.embedding_model
-                && !MODELS.iter().any(|model| model.id == id)
-            {
-                let known: Vec<&str> = MODELS.iter().map(|model| model.id).collect();
-                bail!("embedding_model {id} is not one of {}", known.join(", "));
-            }
-
-            return Ok(Self::empty());
+        if let Some(id) = &settings.embedding_model
+            && !MODELS.iter().any(|model| model.id == id)
+        {
+            let known: Vec<&str> = MODELS.iter().map(|model| model.id).collect();
+            bail!("embedding_model {id} is not one of {}", known.join(", "));
         }
 
-        let default = match &settings.embedding_model {
-            Some(id) => id.as_str(),
-            None if openrouter_key.is_some() => DEFAULT_MODEL,
-            None => LEGACY_MODEL,
+        // A model the config names but no key serves gives way to one that is served, so
+        // connecting or disconnecting a provider never leaves a server that cannot start.
+        let served = |id: &str| models.iter().find(|e| e.model.id == id);
+        let configured = settings.embedding_model.as_deref();
+        let default = configured
+            .and_then(served)
+            .or_else(|| served(DEFAULT_MODEL))
+            .or_else(|| served(LEGACY_MODEL))
+            .or_else(|| models.first());
+        let Some(default) = default else {
+            return Ok(Self::empty());
         };
-        let Some(default) = models.iter().find(|e| e.model.id == default) else {
-            let known: Vec<&str> = MODELS.iter().map(|model| model.id).collect();
-            bail!(
-                "embedding_model {default} is not one of {} with a key in the config",
-                known.join(", ")
+
+        if let Some(id) = configured
+            && id != default.model.id
+        {
+            log::warn!(
+                "nothing connected embeds with {id}; using {}",
+                default.model.id
             );
-        };
+        }
 
         Ok(Self {
             default: default.model,

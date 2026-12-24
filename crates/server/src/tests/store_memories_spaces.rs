@@ -276,6 +276,7 @@ async fn a_failed_move_waits_for_a_retry_or_a_switch_back() {
     embedders.models.push(Embedder {
         model: &WORDS_32,
         provider: Arc::new(Refusing),
+        direct: false,
         pages: None,
     });
     let store = db.store_with(embedders).await.unwrap();

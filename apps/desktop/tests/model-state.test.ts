@@ -99,7 +99,7 @@ test("provider rail filters model rows by provider and selects initial tab from 
   assert.equal(providerOfModel("openai:gpt-6.2-sol"), "chat_gpt");
   assert.equal(providerOfModel("openai/gpt-6.3-astra"), "open_router");
 
-  const rail = providerRailItems({
+  const connected = {
     can_change: true,
     needs_setup: false,
     chatgpt_connected: true,
@@ -107,9 +107,12 @@ test("provider rail filters model rows by provider and selects initial tab from 
     chatgpt_plan: "pro",
     chatgpt_usage_url: "https://chatgpt.com/settings/usage",
     openrouter_connected: true,
-    openrouter_source: "oauth",
+    openrouter_source: "oauth" as const,
     embeddings_enabled: true,
-  }, all);
+    openrouter_chat: true,
+  };
+  const rail = providerRailItems(connected, all);
+  assert.equal(providerRailItems({ ...connected, openrouter_chat: false }, all)[1].enabled, false);
   assert.deepEqual(rail, [
     { id: "chat_gpt", label: "ChatGPT", enabled: true },
     { id: "open_router", label: "OpenRouter", enabled: true },

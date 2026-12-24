@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { ThinkingLevel } from "../src/chat/thinking-state.ts";
-import { defaultLabel, isCurrent, optionModel, pickerOptions, typedModel, thinkingChoices, thinkingLabel, type ListedModel, type OwnerModels } from "../src/settings/models-state.ts";
+import { defaultLabel, groupHeading, isCurrent, makerLogo, optionModel, pickerOptions, providerLabel, typedModel, thinkingChoices, thinkingLabel, type ListedModel, type OwnerModels } from "../src/settings/models-state.ts";
 
 const models = (picked: string | null): OwnerModels => ({
   can_change: true,
@@ -19,6 +19,9 @@ test("a typed id is an OpenRouter vendor/model or ChatGPT openai:slug id, and de
   assert.equal(typedModel("openai:gpt-6.2-sol", true).ok, false);
   assert.deepEqual(typedModel("~typesafe/jev-latest", true), { ok: true, id: "~typesafe/jev-latest" });
   assert.deepEqual(typedModel("jev-1.16", true), { ok: true, id: "jev-1.16" });
+  assert.deepEqual(typedModel("google:gemini-decision-2", true), { ok: true, id: "google:gemini-decision-2" });
+  assert.equal(typedModel("google:gemini-decision-2").ok, false);
+  assert.equal(typedModel("google:", true).ok, false);
   for (const bad of ["", "model", "vendor/", "vendor/a b", "openai:", "openai:a b"]) assert.equal(typedModel(bad).ok, false, bad);
 });
 
@@ -83,4 +86,12 @@ test("a job's thinking offers its default and only the levels its model supports
   assert.deepEqual(thinkingChoices(jobs, "sub_agents", thinks).map(choice => choice.pick), ["default", "off", "high"]);
   assert.equal(thinkingLabel(jobs, "sub_agents"), "High");
   assert.equal(thinkingLabel(jobs, "helpers"), "Low (default)");
+});
+
+test("a decision model on the Google key is told apart from the same one on OpenRouter", () => {
+  const options = [listed("google:gemini-decision-2", "Google: Gemini Decision 2 (your Google key)", { suggested: true }), listed("google/gemini-decision-2", "Google: Gemini Decision 2", { suggested: true })]
+    .map(model => ({ kind: "listed" as const, model }));
+  assert.deepEqual(options.map((_, index) => groupHeading(options, index, "")), ["Google key", "Recommended"]);
+  assert.deepEqual(options.map(({ model }) => providerLabel(model.id)), ["Google", "OpenRouter"]);
+  assert.equal(makerLogo("google:gemini-decision-2"), "gemini");
 });

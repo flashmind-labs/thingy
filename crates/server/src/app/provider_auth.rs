@@ -1,5 +1,6 @@
 //! Server-side OAuth management for ChatGPT plan usage and OpenRouter PKCE:
-//! start, finish, disconnect, live hot-swap, and ChatGPT-only default model selection.
+//! start, finish, disconnect, live hot-swap, ChatGPT-only default model selection, and
+//! whether chat models may run on OpenRouter.
 
 use super::App;
 use crate::{
@@ -11,12 +12,13 @@ use crate::{
             openrouter, random_state,
         },
         cache_session::SharedCacheSessions,
-        decision::DecisionTool,
+        decision::{DecisionKeys, DecisionTool},
         provider::{CHATGPT_MODEL_PREFIX, MultiProvider},
     },
     memory::memories::embeddings::{EmbedderConfig, Embedders},
     protocol::{
         ApiError, ModelProviderAuth, OpenRouterAuthSource, ProviderAuthStart, ProviderAuthStatus,
+        ServerServiceKey,
     },
 };
 use anyhow::Result;
@@ -132,6 +134,22 @@ impl ProviderAuthRuntime {
             .clone()
     }
 
+    fn openrouter_key(&self) -> Option<SecretString> {
+        self.openrouter_key
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn embedder_config_mut(&self, change: impl FnOnce(&mut EmbedderConfig)) {
+        change(
+            &mut self
+                .embedder_config
+                .write()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+    }
+
     fn set_chatgpt_default_model(&self, model: Option<Model>) {
         *self
             .chatgpt_default_model
@@ -141,12 +159,12 @@ impl ProviderAuthRuntime {
 }
 
 impl App {
-    /// Whether this server is currently running with ChatGPT plan usage only
-    /// (no OpenRouter provider connected).
+    /// Whether chat models can only run on the ChatGPT plan: OpenRouter is not
+    /// connected, or the owner keeps them off it.
     pub(super) fn chatgpt_only(&self) -> bool {
         self.provider_auth
             .as_ref()
-            .is_some_and(|auth| auth.multi.has_chatgpt() && !auth.multi.has_openrouter())
+            .is_some_and(|auth| auth.multi.has_chatgpt() && !auth.multi.chats_on_openrouter())
     }
 
     /// The default ChatGPT model discovered from `/v1/models`, if any.
@@ -198,6 +216,7 @@ impl App {
                 openrouter_connected: true,
                 openrouter_source: OpenRouterAuthSource::Config,
                 embeddings_enabled: self.store.has_embedders(),
+                openrouter_chat: None,
             });
         };
 
@@ -226,6 +245,7 @@ impl App {
             openrouter_connected,
             openrouter_source,
             embeddings_enabled: self.store.has_embedders(),
+            openrouter_chat: Some(runtime.multi.openrouter_chat()),
         })
     }
 
@@ -484,7 +504,8 @@ impl App {
         }
     }
 
-    /// Hot-swaps OpenRouter provider, credits, Jev decision tool, and embeddings.
+    /// Hot-swaps the OpenRouter provider and credits, and what decisions and embeddings
+    /// run on. `runtime.openrouter_key` already holds `api_key`.
     async fn apply_openrouter_key(
         &self,
         runtime: &ProviderAuthRuntime,
@@ -503,36 +524,46 @@ impl App {
         runtime.multi.set_openrouter(openrouter_provider);
         self.credits.set_key(api_key.clone()).await;
 
-        let new_decision = match &api_key {
-            Some(key) => {
-                let mut tool = DecisionTool::new(key.clone())?;
-                if let Some(default_model) = runtime.decision_default_model.as_deref() {
-                    tool = tool.with_default_model(default_model);
-                }
-                if let Some(saved) = self.store.decision_model().await?
-                    && let Ok(parsed) = super::owner_models::openrouter_decision_model(&saved)
-                {
-                    tool.set_picked(Some(parsed));
-                }
-                Some(Arc::new(tool))
-            }
-            None => None,
+        self.rebuild_decision(runtime).await?;
+        self.rebuild_embedders(runtime).await?;
+        self.catalog.clear().await;
+        self.voice_catalog.clear().await;
+        Ok(())
+    }
+
+    /// Builds the decision tool again from the keys connected now, with the owner's pick.
+    async fn rebuild_decision(&self, runtime: &ProviderAuthRuntime) -> Result<()> {
+        let keys = DecisionKeys {
+            openrouter: runtime.openrouter_key(),
+            google: self.server_keys.key(ServerServiceKey::Google),
         };
+        let tool = DecisionTool::connect(&keys, runtime.decision_default_model.as_deref())?;
+
+        if let Some(tool) = &tool
+            && let Some(saved) = self.store.decision_model().await?
+        {
+            tool.set_picked(saved.parse().ok());
+        }
+
         *self
             .tools
             .decision
             .write()
-            .unwrap_or_else(PoisonError::into_inner) = new_decision;
+            .unwrap_or_else(PoisonError::into_inner) = tool.map(Arc::new);
+        Ok(())
+    }
 
-        let embedder_config = runtime
+    /// Builds the embedders again from the keys connected now, and moves or heals the
+    /// memories they change.
+    async fn rebuild_embedders(&self, runtime: &ProviderAuthRuntime) -> Result<()> {
+        let config = runtime
             .embedder_config
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        let embedders = Embedders::from_settings(
-            &embedder_config,
-            api_key.as_ref().map(|k| k.expose_secret()),
-        )?;
+        let openrouter_key = runtime.openrouter_key();
+        let embedders =
+            Embedders::from_settings(&config, openrouter_key.as_ref().map(|k| k.expose_secret()))?;
         let embedders_enabled = !embedders.is_empty();
         self.store.set_embedders(embedders).await?;
 
@@ -551,8 +582,6 @@ impl App {
             }
         }
 
-        self.catalog.clear().await;
-        self.voice_catalog.clear().await;
         Ok(())
     }
 
@@ -562,39 +591,50 @@ impl App {
             return Ok(());
         };
 
-        let config = {
-            let mut guard = runtime
-                .embedder_config
-                .write()
-                .unwrap_or_else(PoisonError::into_inner);
-            guard.openai_key = openai_key;
-            guard.clone()
-        };
-        let openrouter_key = runtime
-            .openrouter_key
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        let embedders =
-            Embedders::from_settings(&config, openrouter_key.as_ref().map(|k| k.expose_secret()))?;
-        let embedders_enabled = !embedders.is_empty();
-        self.store.set_embedders(embedders).await?;
+        runtime.embedder_config_mut(|config| config.openai_key = openai_key);
+        self.rebuild_embedders(runtime).await
+    }
 
-        if embedders_enabled {
-            for user in self.users() {
-                let _ = user.reconcile_memory_space().await;
-                let user_clone = user.clone();
-                tokio::spawn(async move {
-                    while let Ok(count) = user_clone.heal_memory_vectors(64).await {
-                        if count == 0 {
-                            break;
-                        }
-                    }
-                });
-            }
+    /// Updates the Google key live: decisions and Gemini embeddings run on it.
+    pub(super) async fn apply_google_key(&self, google_key: Option<SecretString>) -> Result<()> {
+        let Some(runtime) = &self.provider_auth else {
+            return Ok(());
+        };
+
+        runtime.embedder_config_mut(|config| config.google_key = google_key);
+        self.rebuild_decision(runtime).await?;
+        self.rebuild_embedders(runtime).await
+    }
+
+    /// The owner lets chat models run on OpenRouter, or keeps them off it. Turning it
+    /// off needs ChatGPT, or nothing could answer.
+    pub async fn set_openrouter_chat(
+        &self,
+        user: &User,
+        allowed: bool,
+    ) -> Result<ProviderAuthStatus, ApiError> {
+        if !self.is_owner(user).await? {
+            return Err(ApiError::Unauthorized {});
         }
 
-        Ok(())
+        let Some(runtime) = &self.provider_auth else {
+            return Err(ApiError::bad_request(
+                "OAuth provider setup is not enabled on this server",
+            ));
+        };
+
+        if !allowed && !runtime.multi.has_chatgpt() {
+            return Err(ApiError::bad_request(
+                "Connect ChatGPT first: without OpenRouter nothing else can answer chats.",
+            ));
+        }
+
+        self.store.set_openrouter_chat(allowed, user.id()).await?;
+        runtime.multi.set_openrouter_chat(allowed);
+        self.catalog.clear().await;
+        self.refresh_chatgpt_default_model().await;
+        log::info!("owner changed OpenRouter for chat; user={user} allowed={allowed}");
+        Ok(self.provider_auth_status(user).await?)
     }
 
     /// Returns whether `model` can be served by the currently connected providers.
@@ -604,7 +644,7 @@ impl App {
         };
         match model.provider {
             Provider::OpenAi => runtime.multi.has_chatgpt(),
-            _ => runtime.multi.has_openrouter(),
+            _ => runtime.multi.chats_on_openrouter(),
         }
     }
 }

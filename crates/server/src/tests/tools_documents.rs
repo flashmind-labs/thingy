@@ -167,6 +167,7 @@ async fn a_model_that_reads_pdf_is_given_each_page_as_it_is() {
         models: vec![Embedder {
             model: &SEES,
             provider: Arc::new(WordEmbedder { model: &SEES }),
+            direct: false,
             pages: Some(pages.clone()),
         }],
         default: &SEES,
@@ -193,6 +194,7 @@ async fn a_page_that_fails_leaves_the_rest_searchable() {
         models: vec![Embedder {
             model: &SEES,
             provider: Arc::new(WordEmbedder { model: &SEES }),
+            direct: false,
             pages: Some(Arc::new(Pages::default())),
         }],
         default: &SEES,

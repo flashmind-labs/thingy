@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { litModel, moveView, pickerLocked, pickFor, type EmbeddingSettings } from "../src/settings/embedding-state.ts";
 
-const GEMINI = { id: "google/gemini-embedding-2", label: "Gemini Embedding 2", dimensions: 3072, usd_per_million: 0.2 };
-const SMALL = { id: "openai/text-embedding-3-small", label: "OpenAI text-embedding-3-small", dimensions: 1536, usd_per_million: 0.02 };
+const GEMINI = { id: "google/gemini-embedding-2", label: "Gemini Embedding 2", dimensions: 3072, usd_per_million: 0.2, direct: false };
+const SMALL = { id: "openai/text-embedding-3-small", label: "OpenAI text-embedding-3-small", dimensions: 1536, usd_per_million: 0.02, direct: false };
 const SETTLED: EmbeddingSettings = { models: [GEMINI, SMALL], default: GEMINI.id, picked: null, current: GEMINI.id, moving: null };
 
 test("the default is sent as no pick, any other model by its id", () => {

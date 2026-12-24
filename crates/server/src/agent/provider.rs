@@ -14,7 +14,10 @@ use futures::stream;
 use secrecy::ExposeSecret;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{
+    Arc, PoisonError, RwLock,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 const CHATGPT_MODELS_URL: &str = "https://api.openai.com/v1/models";
@@ -32,6 +35,8 @@ struct ChatGptSlot {
 /// Dispatches requests to the live OpenRouter and/or ChatGPT providers.
 pub struct MultiProvider {
     openrouter: RwLock<Option<Arc<dyn LlmProvider>>>,
+    /// Whether completions may run on OpenRouter; speech may either way.
+    openrouter_chat: AtomicBool,
     chatgpt: RwLock<Option<ChatGptSlot>>,
     chatgpt_windows: RwLock<HashMap<String, u32>>,
     http: reqwest::Client,
@@ -58,6 +63,7 @@ impl MultiProvider {
             .unwrap_or_default();
         Self {
             openrouter: RwLock::new(openrouter),
+            openrouter_chat: AtomicBool::new(true),
             chatgpt: RwLock::new(chatgpt),
             chatgpt_windows: RwLock::default(),
             http,
@@ -90,6 +96,21 @@ impl MultiProvider {
             .is_some()
     }
 
+    /// Lets completions run on OpenRouter, or keeps them off it.
+    pub fn set_openrouter_chat(&self, allowed: bool) {
+        self.openrouter_chat.store(allowed, Ordering::Relaxed);
+    }
+
+    /// Whether the owner lets completions run on OpenRouter, connected or not.
+    pub fn openrouter_chat(&self) -> bool {
+        self.openrouter_chat.load(Ordering::Relaxed)
+    }
+
+    /// Whether completions can run on OpenRouter: it is connected and allowed.
+    pub fn chats_on_openrouter(&self) -> bool {
+        self.has_openrouter() && self.openrouter_chat()
+    }
+
     pub fn has_chatgpt(&self) -> bool {
         self.chatgpt
             .read()
@@ -110,6 +131,11 @@ impl MultiProvider {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// OpenRouter for completions; `None` while the owner keeps them off it.
+    fn openrouter_for_chat(&self) -> Option<Arc<dyn LlmProvider>> {
+        self.openrouter().filter(|_| self.openrouter_chat())
     }
 
     fn chatgpt(&self) -> Option<ChatGptSlot> {
@@ -352,7 +378,7 @@ fn model_letter_version(word: &str) -> Option<char> {
 #[async_trait]
 impl LlmProvider for MultiProvider {
     fn name(&self) -> &str {
-        if self.has_openrouter() {
+        if self.chats_on_openrouter() {
             "openrouter"
         } else if self.has_chatgpt() {
             "openai"
@@ -362,7 +388,7 @@ impl LlmProvider for MultiProvider {
     }
 
     fn provider(&self) -> Provider {
-        if self.has_openrouter() {
+        if self.chats_on_openrouter() {
             Provider::OpenRouter
         } else {
             Provider::OpenAi
@@ -409,7 +435,7 @@ impl LlmProvider for MultiProvider {
     }
 
     async fn list_models(&self) -> Option<Vec<ModelInfo>> {
-        let openrouter = self.openrouter();
+        let openrouter = self.openrouter_for_chat();
         let chatgpt = self.chatgpt();
 
         let (or_models, cg_models) = tokio::join!(
@@ -448,8 +474,13 @@ impl LlmProvider for MultiProvider {
                     ))
                 })),
             },
-            _ => match self.openrouter() {
+            _ => match self.openrouter_for_chat() {
                 Some(provider) => provider.complete(request),
+                None if self.has_openrouter() => Box::pin(stream::once(async {
+                    Err(anyhow!(
+                        "OpenRouter is turned off for chat. Pick a ChatGPT model, or allow OpenRouter in Settings > Models."
+                    ))
+                })),
                 None => Box::pin(stream::once(async {
                     Err(anyhow!(
                         "OpenRouter is not connected. Connect OpenRouter or ChatGPT in Settings > Models."

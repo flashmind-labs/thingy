@@ -12,8 +12,8 @@ use thingy_proto::{
     GetOwnerModels, GetProviderAuth, GetServerKeys, GetUsageDetails, GetVoiceModels,
     ListOwnerModelChoices, ModelProviderAuth, ModelTest, ModelUse, OwnerModelChoices, OwnerModels,
     ProviderAuthStatus, ReasoningLevel, Say, SecretText, ServerKeysStatus, ServerServiceKey,
-    SetJobThinking, SetOwnerModel, SetServerKey, SetVoiceModel, StartProviderAuth, TestOwnerModel,
-    UsageDetails, VoiceJob, VoiceModels,
+    SetJobThinking, SetOpenRouterChat, SetOwnerModel, SetServerKey, SetVoiceModel,
+    StartProviderAuth, TestOwnerModel, UsageDetails, VoiceJob, VoiceModels,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -243,7 +243,20 @@ impl Thingy {
         }
     }
 
-    /// Status of configurable server API keys (Firecrawl, ElevenLabs, Mistral, OpenAI);
+    /// Lets chat models run on OpenRouter, or keeps them off it.
+    pub async fn set_openrouter_chat(&self, allowed: bool) -> Result<ProviderAuthStatus> {
+        match self.call(SetOpenRouterChat { allowed }).await {
+            Err(DesktopError::Api(ApiError::BadRequest { message })) => {
+                Err(DesktopError::BadRequest(message))
+            }
+            Err(DesktopError::Api(ApiError::Unauthorized {})) => Err(DesktopError::BadRequest(
+                "Only the assistant's owner can change what chat runs on.".to_owned(),
+            )),
+            answer => answer,
+        }
+    }
+
+    /// Status of configurable server API keys (Firecrawl, ElevenLabs, Mistral, OpenAI, Google);
     /// `None` from a server too old to say.
     pub async fn server_keys(&self) -> Result<Option<ServerKeysStatus>> {
         known(self.call(GetServerKeys {}).await)

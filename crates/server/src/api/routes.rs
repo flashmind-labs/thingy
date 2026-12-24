@@ -42,10 +42,10 @@ use super::{
         read_email, refresh_app_tools, remove_app_account, remove_mcp_server, rename_mcp_server,
         search_apps, set_agents, set_app_permissions, set_auto_model, set_compaction_settings,
         set_composio_integration, set_custom_instructions, set_job_thinking, set_mcp_auth,
-        set_mcp_proxy, set_mcp_tool, set_model, set_owner_model, set_provider_routing,
-        set_server_key, set_speaking_languages, set_thinking, set_voice_model, start_app_auth,
-        start_provider_auth, start_telegram_auth, submit_telegram_code, submit_telegram_password,
-        test_owner_model,
+        set_mcp_proxy, set_mcp_tool, set_model, set_openrouter_chat, set_owner_model,
+        set_provider_routing, set_server_key, set_speaking_languages, set_thinking,
+        set_voice_model, start_app_auth, start_provider_auth, start_telegram_auth,
+        submit_telegram_code, submit_telegram_password, test_owner_model,
     },
     *,
 };
@@ -135,6 +135,7 @@ pub fn router() -> Router {
         .call(start_provider_auth)
         .call(finish_provider_auth)
         .call(disconnect_provider_auth)
+        .call(set_openrouter_chat)
         .call(get_server_keys)
         .call(set_server_key)
         .call(get_voice_models)

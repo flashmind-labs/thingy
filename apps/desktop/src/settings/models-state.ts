@@ -128,10 +128,12 @@ export interface ProviderAuthStatus {
   openrouter_connected: boolean;
   openrouter_source: OpenRouterAuthSource;
   embeddings_enabled: boolean;
+  /// Whether chat and the other jobs on a chat model may run on OpenRouter; null from an older server.
+  openrouter_chat: boolean | null;
 }
 
 /// Optional server API key managed from Settings > Models (ServerServiceKey).
-export type ServerServiceKey = "firecrawl" | "eleven_labs" | "mistral" | "open_ai";
+export type ServerServiceKey = "firecrawl" | "eleven_labs" | "mistral" | "open_ai" | "google";
 
 /// Where an active server API key came from (ServerKeySource).
 export type ServerKeySource = "none" | "saved" | "config" | "unknown";
@@ -150,18 +152,38 @@ export interface ServerKeysStatus {
   keys: ServerServiceKeyStatus[];
 }
 
+/// How to get a key: the page that makes one, and what to do there in order.
+export interface KeyGuide {
+  url: string;
+  open: string;
+  steps: readonly string[];
+}
+
 export interface ServerKeyMeta {
   service: ServerServiceKey;
   name: string;
   about: string;
   placeholder: string;
+  /// Null for a key that needs no explaining.
+  guide: KeyGuide | null;
 }
 
+const GOOGLE_KEY_GUIDE: KeyGuide = {
+  url: "https://aistudio.google.com/apikey",
+  open: "Open Google AI Studio",
+  steps: [
+    "Claim your monthly credits",
+    "Copy your API key",
+    "Paste it here",
+  ],
+};
+
 export const SERVER_KEY_META: readonly ServerKeyMeta[] = [
-  { service: "firecrawl", name: "Firecrawl", about: "Web search, page reading, and site extraction", placeholder: "fc-…" },
-  { service: "eleven_labs", name: "ElevenLabs", about: "Live dictation (Scribe) and spoken replies", placeholder: "sk_…" },
-  { service: "mistral", name: "Mistral", about: "Voice note transcription and fallback live dictation", placeholder: "Mistral API key" },
-  { service: "open_ai", name: "OpenAI", about: "Direct memory embeddings with OpenAI models", placeholder: "sk-…" },
+  { service: "firecrawl", name: "Firecrawl", about: "Web search, page reading, and site extraction", placeholder: "fc-…", guide: null },
+  { service: "eleven_labs", name: "ElevenLabs", about: "Live dictation (Scribe) and spoken replies", placeholder: "sk_…", guide: null },
+  { service: "mistral", name: "Mistral", about: "Voice note transcription and fallback live dictation", placeholder: "Mistral API key", guide: null },
+  { service: "open_ai", name: "OpenAI", about: "Direct memory embeddings with OpenAI models", placeholder: "sk-…", guide: null },
+  { service: "google", name: "Google AI", about: "Decisions and memory search", placeholder: "Gemini API key", guide: GOOGLE_KEY_GUIDE },
 ];
 
 /// Whether `id` is a ChatGPT plan model (`openai:<slug>`).
@@ -169,9 +191,16 @@ export function isChatGptModel(id: string): boolean {
   return id.startsWith("openai:");
 }
 
-/// Who serves `id`: the connected ChatGPT plan for `openai:` ids, else OpenRouter.
-export function providerLabel(id: string): "ChatGPT" | "OpenRouter" {
-  return isChatGptModel(id) ? "ChatGPT" : "OpenRouter";
+/// Whether `id` is a decision model on the server's own Google key (`google:<model>`).
+export function isGoogleKeyModel(id: string): boolean {
+  return id.startsWith("google:");
+}
+
+/// Who serves `id`: the connected ChatGPT plan for `openai:` ids, the server's Google
+/// key for `google:` ones, else OpenRouter.
+export function providerLabel(id: string): "ChatGPT" | "Google" | "OpenRouter" {
+  if (isChatGptModel(id)) return "ChatGPT";
+  return isGoogleKeyModel(id) ? "Google" : "OpenRouter";
 }
 
 /// A model id typed in: an OpenRouter `vendor/model` or ChatGPT `openai:<slug>` id, or why it is not one.
@@ -185,6 +214,7 @@ export function typedModel(text: string, allowDecision = false): TypedModel {
     if (!slug || /\s/.test(slug)) return { ok: false, error: `"${raw}" is not a valid ChatGPT model id, such as openai:gpt-6.2-sol.` };
     return { ok: true, id: raw };
   }
+  if (allowDecision && /^google:[^\s/]+$/.test(raw)) return { ok: true, id: raw };
   const id = raw.replace(/^openrouter:/, "");
   if (allowDecision && /^jev-\S+$/.test(id)) return { ok: true, id };
   const body = allowDecision && id.startsWith("~") ? id.slice(1) : id;
@@ -323,23 +353,30 @@ export function pricePair(model: ListedModel): string {
   return `in ${formatPrice(model.input_price)} · out ${formatPrice(model.output_price)}`;
 }
 
+/// A group of a picker's models.
+export type ModelGroup = "ChatGPT plan" | "Google key" | "Recommended" | "All models";
+
 /// The heading over `options[index]` when the list is not searched: "ChatGPT plan"
-/// over ChatGPT models, "Recommended" over the first recommended OpenRouter model,
+/// over ChatGPT models, "Google key" over those on the server's own, "Recommended" over the first recommended OpenRouter model,
 /// and "All models" over the rest.
-export function groupHeading(options: readonly PickerOption[], index: number, query: string): "ChatGPT plan" | "Recommended" | "All models" | null {
+export function groupHeading(options: readonly PickerOption[], index: number, query: string): ModelGroup | null {
   const option = options[index];
   if (query.trim() || option?.kind !== "listed") return null;
-  const groupOf = (m: ListedModel): "ChatGPT plan" | "Recommended" | "All models" =>
-    isChatGptModel(m.id) ? "ChatGPT plan" : m.suggested ? "Recommended" : "All models";
+  const groupOf = (m: ListedModel): ModelGroup => {
+    if (isChatGptModel(m.id)) return "ChatGPT plan";
+    if (isGoogleKeyModel(m.id)) return "Google key";
+    return m.suggested ? "Recommended" : "All models";
+  };
   const group = groupOf(option.model);
   const before = options[index - 1];
   if (before?.kind === "listed" && groupOf(before.model) === group) return null;
   return group;
 }
 
-/// Who makes `id`, from its `vendor/` part or `openai:` prefix.
+/// Who makes `id`, from its `vendor/` part or `openai:` or `google:` prefix.
 export function vendorOf(id: string): string {
-  if (id.startsWith("openai:")) return "openai";
+  if (isChatGptModel(id)) return "openai";
+  if (isGoogleKeyModel(id)) return "google";
   return id.replace(/^~/, "").split("/")[0] ?? id;
 }
 

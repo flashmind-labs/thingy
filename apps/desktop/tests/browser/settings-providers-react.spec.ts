@@ -10,7 +10,7 @@ const routing = (model: string, r = server) => ({ model, routing: r, server: r, 
 const endpoint = (provider: string, quantization: string, zdr: boolean, input_price: number, tools = true) =>
   ({ provider, tag: `${provider.toLowerCase()}/${quantization}`, quantization, tools, zdr, input_price, output_price: input_price * 4, uptime: 99.5, context_length: 131_072 });
 const endpoints = [endpoint("Alpha", "fp8", true, 0.3), endpoint("Beta", "fp4", true, 0.1), endpoint("Gamma", "unknown", true, 0.2), endpoint("Delta", "fp8", false, 0.15), endpoint("Echo", "fp8", true, 0.12), endpoint("Fox", "fp8", true, 0.11, false)];
-const embedding = { models: [{ id: "google/gemini-embedding-2", label: "Gemini Embedding 2", dimensions: 3072, usd_per_million: 0.2 }], default: "google/gemini-embedding-2", picked: null, current: "google/gemini-embedding-2", moving: null };
+const embedding = { models: [{ id: "google/gemini-embedding-2", label: "Gemini Embedding 2", dimensions: 3072, usd_per_million: 0.2, direct: false }], default: "google/gemini-embedding-2", picked: null, current: "google/gemini-embedding-2", moving: null };
 const routed = {
   uses: [
     { purpose: "chat", label: "Chat", model: "vendor/chat-model", name: "Vendor Chat", tools: true },

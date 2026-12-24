@@ -15,6 +15,7 @@ pub(crate) use prompts::{
 pub use prompts::{Reading, ReadingKind};
 
 pub mod embeddings;
+mod google_embedding;
 pub(crate) mod graph;
 pub mod moves;
 mod needs;

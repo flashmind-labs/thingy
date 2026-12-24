@@ -213,7 +213,15 @@ pub(super) async fn disconnect_provider_auth(
     cx.app.disconnect_provider_auth(&cx.user, provider).await
 }
 
-/// Configurable server API keys (Firecrawl, ElevenLabs, Mistral, OpenAI).
+/// The owner lets chat models run on OpenRouter, or keeps them off it.
+pub(super) async fn set_openrouter_chat(
+    cx: Cx,
+    SetOpenRouterChat { allowed }: SetOpenRouterChat,
+) -> Reply<ProviderAuthStatus> {
+    cx.app.set_openrouter_chat(&cx.user, allowed).await
+}
+
+/// Configurable server API keys (Firecrawl, ElevenLabs, Mistral, OpenAI, Google).
 pub(super) async fn get_server_keys(cx: Cx, _: GetServerKeys) -> Reply<ServerKeysStatus> {
     Ok(cx.app.server_keys_status(&cx.user).await?)
 }

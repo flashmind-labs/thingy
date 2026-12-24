@@ -24,7 +24,7 @@ use thingy_server::{
             openrouter, random_state,
         },
         cache_session::SharedCacheSessions,
-        decision::DecisionTool,
+        decision::{DecisionKeys, DecisionTool},
         metering::Metered,
         models::ModelChoices,
         provider::MultiProvider,
@@ -160,6 +160,7 @@ async fn main() -> Result<()> {
                 elevenlabs: config.elevenlabs_key.clone(),
                 mistral: config.mistral_key.clone(),
                 openai: config.openai_key.as_deref().map(SecretString::from),
+                google: config.google_key.clone(),
             },
         )
         .await,
@@ -167,12 +168,14 @@ async fn main() -> Result<()> {
     let firecrawl_key = server_keys.key(ServerServiceKey::Firecrawl);
     let elevenlabs_key = server_keys.key(ServerServiceKey::ElevenLabs);
     let mistral_key = server_keys.key(ServerServiceKey::Mistral);
+    let google_key = server_keys.key(ServerServiceKey::Google);
     let openai_key = server_keys
         .key(ServerServiceKey::OpenAi)
         .map(|k| k.expose_secret().to_owned());
 
     let mut embedder_config = EmbedderConfig::from_config(&config);
     embedder_config.openai_key = openai_key;
+    embedder_config.google_key = google_key.clone();
     let embedders = Embedders::from_settings(
         &embedder_config,
         openrouter_key.as_ref().map(|k| k.expose_secret()),
@@ -198,6 +201,7 @@ async fn main() -> Result<()> {
         ))
     });
     let multi = Arc::new(MultiProvider::new(openrouter_provider, chatgpt_tokens));
+    multi.set_openrouter_chat(store.openrouter_chat().await?);
     let provider_auth = Arc::new(ProviderAuthRuntime::with_openrouter_state(
         multi.clone(),
         openrouter_config_present,
@@ -224,16 +228,14 @@ async fn main() -> Result<()> {
         .as_ref()
         .map(|key| SearchTool::new(key.expose_secret().to_owned()).map(Arc::new))
         .transpose()?;
-    let decision = match &openrouter_key {
-        Some(key) => {
-            let mut tool = DecisionTool::new(key.clone())?;
-            if let Some(model) = config.decision_model.as_deref() {
-                tool = tool.with_default_model(model);
-            }
-            Some(Arc::new(tool))
-        }
-        None => None,
-    };
+    let decision = DecisionTool::connect(
+        &DecisionKeys {
+            openrouter: openrouter_key.clone(),
+            google: google_key,
+        },
+        config.decision_model.as_deref(),
+    )?
+    .map(Arc::new);
     let vision_model = config
         .vision_model
         .as_deref()

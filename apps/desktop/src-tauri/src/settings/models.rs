@@ -215,6 +215,12 @@ pub async fn disconnect_provider_auth(
     thingy.disconnect_provider_auth(provider).await
 }
 
+/// Lets chat models run on OpenRouter, or keeps them off it.
+#[tauri::command]
+pub async fn set_openrouter_chat(thingy: Service<'_>, allowed: bool) -> Result<ProviderAuthStatus> {
+    thingy.set_openrouter_chat(allowed).await
+}
+
 /// Status of configurable server API keys; `None` from an older server.
 #[tauri::command]
 pub async fn server_keys(thingy: Service<'_>) -> Result<Option<ServerKeysStatus>> {

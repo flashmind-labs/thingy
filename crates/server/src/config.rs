@@ -59,8 +59,9 @@ pub struct Config {
     /// Removed Auto routing table, kept so old configs load.
     #[serde(default, rename = "auto_models")]
     _auto_models: Option<IgnoredAny>,
-    /// OpenRouter decision model id used for gates, memory scoring, filing and
-    /// feeds unless the owner picks another; defaults to `google/gemini-decision-2`.
+    /// Decision model used for gates, memory scoring, filing and feeds unless
+    /// the owner picks another: an OpenRouter id, by default
+    /// `google/gemini-decision-2`, or `google:<model>` for Google with `google_key`.
     #[serde(default)]
     pub decision_model: Option<String>,
     /// Removed per-prompt agents, kept so old configs load.
@@ -92,6 +93,10 @@ pub struct Config {
     /// OpenAI key for memory embeddings with OpenAI's models. Without it they
     /// go through OpenRouter.
     pub openai_key: Option<String>,
+    /// Gemini API key, such as one paid from Google AI Pro credits. Serves
+    /// decisions and Gemini memory embeddings only, never chat.
+    #[serde(default)]
+    pub google_key: Option<SecretString>,
     /// The OpenRouter id of the model memories are embedded with, unless a
     /// user picks another: `google/gemini-embedding-2` when unset, or
     /// `openai/text-embedding-3-small` with only an `openai_key`.

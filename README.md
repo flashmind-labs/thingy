@@ -67,6 +67,7 @@ code from an app that is already linked.
 | `composio_key`       | Composio apps such as Gmail  |
 | `firecrawl_key`      | Web search                   |
 | `elevenlabs_key`     | Dictation and spoken replies |
+| `google_key`         | Decisions and memory search  |
 
 `config.example.toml` documents every setting.
 

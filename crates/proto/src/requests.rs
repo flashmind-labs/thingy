@@ -1779,7 +1779,7 @@ requests! {
     512 DisconnectProviderAuth {
         provider: ModelProviderAuth,
     } => Call<ProviderAuthStatus>
-    /// Configurable server API keys (Firecrawl, ElevenLabs, Mistral, OpenAI).
+    /// Configurable server API keys (Firecrawl, ElevenLabs, Mistral, OpenAI, Google).
     513 GetServerKeys {} => Call<ServerKeysStatus>
     /// Saves or clears a configurable server API key and activates it live. Owner only.
     514 SetServerKey {
@@ -1871,4 +1871,8 @@ requests! {
     533 RefreshAppTools {
         slug: String,
     } => Call<AppTools>
+    /// Lets chat and the other jobs on a chat model use OpenRouter, or keeps
+    /// them off it; decisions, embeddings and voice may use it either way.
+    /// `BadRequest` when turning it off with no ChatGPT connected. Owner only.
+    534 SetOpenRouterChat { allowed: bool } => Call<ProviderAuthStatus>
 }

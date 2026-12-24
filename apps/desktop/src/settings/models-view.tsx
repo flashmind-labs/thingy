@@ -6,8 +6,8 @@ import { lastHost, type ProviderRoutingSettings, type RoutedModels } from "./pro
 import { invoke } from "../ui/tauri.ts";
 import { Badge } from "./model-badge.tsx";
 import { CAP_CHOICES, compactionNote, parseCap, parsePercent, PERCENT_CHOICES, withChoice, type CompactionSettings, type Parsed } from "./compaction-state.ts";
-import { litModel, modelFacts, moveView, pickerLocked, pickFor, type EmbeddingSettings } from "./embedding-state.ts";
-import { currentModel, defaultLabel, isChatGptModel, picksThinking, providerLabel, type JobThinking, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, testLine, SERVER_KEY_META, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
+import { embeddingProvider, litModel, modelFacts, moveView, pickerLocked, pickFor, type EmbeddingSettings } from "./embedding-state.ts";
+import { currentModel, defaultLabel, isChatGptModel, isGoogleKeyModel, picksThinking, providerLabel, type JobThinking, type KeyGuide, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, testLine, SERVER_KEY_META, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
 
 /// A job's thinking menu, loaded on its own, as react-aria needs a DOM.
 const JobThinkingMenu = lazy(() => import("./job-thinking-view.tsx").then(({ JobThinkingMenu }) => ({ default: JobThinkingMenu })));
@@ -67,7 +67,9 @@ interface ModelsViewProps {
   connectProvider(provider: ModelProviderAuth): void;
   /// Disconnects ChatGPT or OpenRouter OAuth from the server.
   disconnectProvider(provider: ModelProviderAuth): void;
-  /// Configurable server API keys (Firecrawl, ElevenLabs, Mistral, OpenAI); null from an older server.
+  /// Lets chat models run on OpenRouter, or keeps them off it.
+  allowOpenRouterChat(allowed: boolean): void;
+  /// Configurable server API keys (Firecrawl, ElevenLabs, Mistral, OpenAI, Google); null from an older server.
   serverKeys: ServerKeysStatus | null;
   /// Which server key save/remove call is in flight, if any.
   serverKeyBusy: ServerServiceKey | null;
@@ -86,7 +88,7 @@ export function ModelsView(p: ModelsViewProps) {
   return <>
     <div className="dmuted dmodels-intro">Connect ChatGPT or OpenRouter, choose which model does each job, and control routing.</div>
     {!p.models.can_change && <div className="dmuted">Only the assistant's owner can change its models or providers.</div>}
-    {p.providerAuth && <ProviderAccounts openUsage={url => void invoke("open_url", { url })} status={p.providerAuth} busy={p.providerAuthBusy} error={p.providerAuthError} connect={p.connectProvider} disconnect={p.disconnectProvider} />}
+    {p.providerAuth && <ProviderAccounts openUsage={url => void invoke("open_url", { url })} status={p.providerAuth} busy={p.providerAuthBusy} error={p.providerAuthError} connect={p.connectProvider} disconnect={p.disconnectProvider} allowChat={p.allowOpenRouterChat} />}
     {p.serverKeys && <ServiceKeys status={p.serverKeys} busy={p.serverKeyBusy} error={p.serverKeyError} save={p.setServerKey} />}
     <h3 className="dsec-title">What each job uses</h3>
     <div className="djobs-box"><div className="djobs">
@@ -99,7 +101,7 @@ export function ModelsView(p: ModelsViewProps) {
             <div className="djob-k">{title}</div>
             <div className="djob-about">{about}</div>
             <div className="djob-h">{use === "decisions"
-              ? "OpenRouter Decisions API"
+              ? (isGoogleKeyModel(model) ? "Google, on your own key" : "OpenRouter Decisions API")
               : isChatGptModel(model)
                 ? <>Using ChatGPT plan · <button type="button" className="dlink" onClick={() => void invoke("open_url", { url: usageUrl })}>Manage usage</button></>
                 : servedBy(routed, model, use === "chat" ? "Last reply" : "Last call")}</div>
@@ -125,7 +127,7 @@ export function ModelsView(p: ModelsViewProps) {
 
 /// Connected model providers: ChatGPT plan usage (SIWC) and OpenRouter OAuth PKCE.
 
-/// Configurable server-wide API keys: Firecrawl, ElevenLabs, Mistral, and OpenAI.
+/// Configurable server-wide API keys: Firecrawl, ElevenLabs, Mistral, OpenAI and Google.
 function ServiceKeys(p: {
   status: ServerKeysStatus;
   busy: ServerServiceKey | null;
@@ -177,6 +179,7 @@ function ServiceKeys(p: {
               <button type="button" className="dbtn quiet small" id={`key-${meta.service}-remove`} disabled={p.busy !== null} onClick={() => void p.save(meta.service, null)}>{isBusy ? "Removing…" : "Disconnect"}</button>
             </> : <button type="button" className="dbtn small" id={`key-${meta.service}-add`} disabled={p.busy !== null} onClick={() => startEdit(meta.service)}>Add key</button>}
           </div>}
+          {p.status.can_change && isEditing && meta.guide && <KeySteps guide={meta.guide} />}
           {p.status.can_change && isEditing && <form className="dkey-edit" onSubmit={event => { event.preventDefault(); void submit(meta.service); }}>
             <input
               type="password"
@@ -201,6 +204,14 @@ function ServiceKeys(p: {
   </>;
 }
 
+
+/// How to get a key, step by step, with a button to the page that makes one.
+function KeySteps({ guide }: { guide: KeyGuide }) {
+  return <div className="dkey-steps">
+    <ol>{guide.steps.map(step => <li key={step}>{step}</li>)}</ol>
+    <button type="button" className="dbtn small" onClick={() => void invoke("open_url", { url: guide.url })}>{guide.open}</button>
+  </div>;
+}
 
 /// The jobs and their models, read again when a pick changes one. A server too old
 /// to list them but with provider routing gets the chat model alone; one too old for
@@ -240,7 +251,7 @@ function MemorySearch(p: { settings: EmbeddingSettings; routed: RoutedModels | n
       <div className="djob-text">
         <div className="djob-k">Memory search</div>
         <div className="djob-about">Finds memories by meaning</div>
-        <div className="djob-h">Connect OpenRouter to enable vector search; keyword and recency recall is active.</div>
+        <div className="djob-h">Connect OpenRouter or add a Google AI key to enable vector search; keyword and recency recall is active.</div>
       </div>
     </div>;
   }
@@ -260,7 +271,7 @@ function MemorySearch(p: { settings: EmbeddingSettings; routed: RoutedModels | n
       onChange={e => { const id = e.currentTarget.value; if (id !== lit) p.pick(pickFor(s, id)); }}>
       {s.models.map(model => <option key={model.id} value={model.id}>{model.label}{model.id === s.default ? " (server default)" : ""}</option>)}
     </select>
-    <div className="djob-via">{providerLabel(s.current)}</div>
+    <div className="djob-via">{embeddingProvider(s, s.current)}</div>
     {chosen && <div className="dmuted djob-facts djob-note">{modelFacts(chosen)}</div>}
     {view.kind === "moving" && <div className="dmuted djob-note" role="status" id="embeddingMove">{view.line}…</div>}
     {view.kind === "failed" && <>

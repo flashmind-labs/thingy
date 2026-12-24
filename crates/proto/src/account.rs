@@ -427,6 +427,9 @@ ffi_structs! {
         pub dimensions: u32,
         /// USD per million input tokens.
         pub usd_per_million: f64,
+        /// The server calls its maker with the maker's own key, not OpenRouter.
+        #[serde(default)]
+        pub direct: bool,
     }
 
     /// The caller's memories moving to another embedding model. Recall
@@ -450,7 +453,8 @@ ffi_structs! {
     pub struct OwnerModelChoices {
         /// The suggested ones first, fastest first, then the rest by name.
         pub models: Vec<ModelChoiceInfo>,
-        /// OpenRouter decision models (`output_modalities=decisions`), suggested first.
+        /// OpenRouter decision models (`output_modalities=decisions`), suggested first, after
+        /// Google's own as `google:<model>` when the server has a Google key.
         #[serde(default)]
         pub decision_models: Vec<ModelChoiceInfo>,
     }
@@ -829,6 +833,10 @@ wire_structs! {
         /// Whether vector memory embeddings are active.
         #[serde(default)]
         pub embeddings_enabled: bool,
+        /// Whether chat and the other jobs on a chat model may run on OpenRouter;
+        /// `None` from a server from before `SetOpenRouterChat`.
+        #[serde(default)]
+        pub openrouter_chat: Option<bool>,
     }
 
     /// The browser authorization URL and state for a desktop OAuth flow.
@@ -954,6 +962,8 @@ pub enum ServerServiceKey {
     ElevenLabs,
     Mistral,
     OpenAi,
+    /// A Gemini API key, for decisions and embeddings only.
+    Google,
     #[serde(other)]
     Unknown,
 }

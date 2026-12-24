@@ -578,6 +578,7 @@ function localView(kind: LocalView): ReactNode {
       providerAuth: SET.providerAuth, providerAuthBusy, providerAuthError,
       connectProvider: (provider: ModelProviderAuth) => void runProviderAuth("connect_provider_auth", provider),
       disconnectProvider: (provider: ModelProviderAuth) => void runProviderAuth("disconnect_provider_auth", provider),
+      allowOpenRouterChat: (allowed: boolean) => void changeProviders("open_router", "set_openrouter_chat", { allowed }),
       serverKeys: SET.serverKeys, serverKeyBusy, serverKeyError,
       setServerKey: (service: ServerServiceKey, apiKey: string | null) => saveServerKey(service, apiKey),
     }) : null;
@@ -824,27 +825,20 @@ async function pickVoiceModel(job: VoiceJob, model: string | null, voice: string
 
 let providerAuthBusy: ModelProviderAuth | null = null, providerAuthError: string | null = null;
 async function runProviderAuth(command: "connect_provider_auth" | "disconnect_provider_auth", provider: ModelProviderAuth) {
+  await changeProviders(provider, command, { provider });
+}
+
+/// Runs `command`, which changes what `provider` serves and answers with the new status.
+async function changeProviders(provider: ModelProviderAuth, command: "connect_provider_auth" | "disconnect_provider_auth" | "set_openrouter_chat", args: Record<string, unknown>) {
   if (providerAuthBusy !== null) return;
   providerAuthBusy = provider;
   providerAuthError = null;
   redrawSettings();
   try {
-    const status = await invoke<ProviderAuthStatus>(command, { provider }, 310_000);
+    const status = await invoke<ProviderAuthStatus>(command, args, 310_000);
     SET.providerAuth = status;
     syncProviderAuth(status);
-    // Refresh models, choices and embeddings right after provider changes.
-    const [models, choices, embedding] = await Promise.all([
-      invoke<OwnerModels | null>("owner_models").catch(() => null),
-      invoke<OwnerModelChoices | null>("owner_model_choices").catch(() => null),
-      invoke<EmbeddingSettings | null>("embedding_settings").catch(() => null),
-    ]);
-    if (models) { SET.models = models; syncOwnerModels(models); }
-    if (choices) {
-      SET.modelChoices = choices.models;
-      SET.decisionChoices = choices.decision_models ?? null;
-      syncModelChoices(SET.modelChoices, SET.decisionChoices);
-    }
-    if (embedding) SET.embedding = embedding;
+    await readServedModels();
     refreshChatModels();
     readVoiceModels(setShown);
     window.dispatchEvent(new CustomEvent("thingy:credits-refresh"));
@@ -856,6 +850,22 @@ async function runProviderAuth(command: "connect_provider_auth" | "disconnect_pr
   }
 }
 
+/// Reads the models, their choices and the embeddings again, after what serves them changed.
+async function readServedModels() {
+  const [models, choices, embedding] = await Promise.all([
+    invoke<OwnerModels | null>("owner_models").catch(() => null),
+    invoke<OwnerModelChoices | null>("owner_model_choices").catch(() => null),
+    invoke<EmbeddingSettings | null>("embedding_settings").catch(() => null),
+  ]);
+  if (models) { SET.models = models; syncOwnerModels(models); }
+  if (choices) {
+    SET.modelChoices = choices.models;
+    SET.decisionChoices = choices.decision_models ?? null;
+    syncModelChoices(SET.modelChoices, SET.decisionChoices);
+  }
+  if (embedding) SET.embedding = embedding;
+}
+
 let serverKeyBusy: ServerServiceKey | null = null, serverKeyError: string | null = null;
 async function saveServerKey(service: ServerServiceKey, apiKey: string | null): Promise<boolean> {
   if (serverKeyBusy !== null) return false;
@@ -864,11 +874,10 @@ async function saveServerKey(service: ServerServiceKey, apiKey: string | null): 
   redrawSettings();
   try {
     SET.serverKeys = await invoke<ServerKeysStatus>("set_server_key", { service, apiKey });
-    const [embedding, auth] = await Promise.all([
-      invoke<EmbeddingSettings | null>("embedding_settings").catch(() => null),
+    const [auth] = await Promise.all([
       invoke<ProviderAuthStatus | null>("provider_auth").catch(() => null),
+      readServedModels(),
     ]);
-    if (embedding) SET.embedding = embedding;
     if (auth) { SET.providerAuth = auth; syncProviderAuth(auth); }
     readVoiceModels(setShown);
     window.dispatchEvent(new CustomEvent("thingy:credits-refresh"));

@@ -163,6 +163,7 @@ impl WordEmbedder {
                     model,
                     provider: Arc::new(WordEmbedder { model }),
                     pages: None,
+                    direct: false,
                 })
                 .collect(),
             default,

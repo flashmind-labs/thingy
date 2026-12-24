@@ -204,6 +204,7 @@ impl Spaces {
                 label: e.model.label.to_owned(),
                 dimensions: e.model.dimensions,
                 usd_per_million: e.model.usd_per_million,
+                direct: e.direct,
             })
             .collect();
         (choices, inner.embedders.default.id.to_owned())

@@ -31,6 +31,8 @@ const OPENROUTER_KEY: &str = "openrouter_key";
 /// The `server_settings` key set when the owner explicitly disconnected a
 /// `config.toml` `provider_key` so it stays disconnected across restarts.
 const OPENROUTER_CONFIG_DISABLED: &str = "openrouter_config_disabled";
+/// The `server_settings` key set while the owner keeps chat models off OpenRouter.
+const OPENROUTER_CHAT_OFF: &str = "openrouter_chat_off";
 
 fn service_key_name(service: crate::protocol::ServerServiceKey) -> Option<&'static str> {
     match service {
@@ -38,6 +40,7 @@ fn service_key_name(service: crate::protocol::ServerServiceKey) -> Option<&'stat
         crate::protocol::ServerServiceKey::ElevenLabs => Some("service_key_elevenlabs"),
         crate::protocol::ServerServiceKey::Mistral => Some("service_key_mistral"),
         crate::protocol::ServerServiceKey::OpenAi => Some("service_key_openai"),
+        crate::protocol::ServerServiceKey::Google => Some("service_key_google"),
         crate::protocol::ServerServiceKey::Unknown => None,
     }
 }
@@ -52,6 +55,7 @@ fn service_key_disabled_name(service: crate::protocol::ServerServiceKey) -> Opti
         }
         crate::protocol::ServerServiceKey::Mistral => Some("service_key_mistral_config_disabled"),
         crate::protocol::ServerServiceKey::OpenAi => Some("service_key_openai_config_disabled"),
+        crate::protocol::ServerServiceKey::Google => Some("service_key_google_config_disabled"),
         crate::protocol::ServerServiceKey::Unknown => None,
     }
 }
@@ -181,7 +185,7 @@ impl Store {
         self.set_owner_setting(PUBLIC_URL, url, by).await
     }
 
-    /// The decision model the owner picked, as an OpenRouter decision model id.
+    /// The decision model the owner picked, as `DecisionModel` writes it.
     pub(crate) async fn decision_model(&self) -> Result<Option<String>> {
         self.owner_setting(DECISION_MODEL).await
     }
@@ -273,6 +277,17 @@ impl Store {
     /// Marks or clears the `config.toml` OpenRouter disconnected override.
     pub async fn set_openrouter_config_disabled(&self, disabled: bool, by: &str) -> Result<()> {
         self.set_owner_setting(OPENROUTER_CONFIG_DISABLED, disabled.then_some("1"), by)
+            .await
+    }
+
+    /// Whether the owner lets chat models run on OpenRouter; they may until told otherwise.
+    pub async fn openrouter_chat(&self) -> Result<bool> {
+        Ok(self.owner_setting(OPENROUTER_CHAT_OFF).await?.as_deref() != Some("1"))
+    }
+
+    /// Lets chat models run on OpenRouter or not, by account `by`.
+    pub async fn set_openrouter_chat(&self, allowed: bool, by: &str) -> Result<()> {
+        self.set_owner_setting(OPENROUTER_CHAT_OFF, (!allowed).then_some("1"), by)
             .await
     }
 

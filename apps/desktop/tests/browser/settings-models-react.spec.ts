@@ -137,8 +137,8 @@ test("Auto-compact turns off and picks when, with what it gives on the chat mode
   await expect(sheet.locator("#compact-percent-50")).toHaveCount(0);
 });
 
-const gemini = { id: "google/gemini-embedding-2", label: "Gemini Embedding 2", dimensions: 3072, usd_per_million: 0.2 };
-const small = { id: "openai/text-embedding-3-small", label: "OpenAI text-embedding-3-small", dimensions: 1536, usd_per_million: 0.02 };
+const gemini = { id: "google/gemini-embedding-2", label: "Gemini Embedding 2", dimensions: 3072, usd_per_million: 0.2, direct: false };
+const small = { id: "openai/text-embedding-3-small", label: "OpenAI text-embedding-3-small", dimensions: 1536, usd_per_million: 0.02, direct: false };
 const embedding = (moving: { to: string; done: number; total: number; error: string | null } | null, current = gemini.id, picked: string | null = null) =>
   ({ models: [gemini, small], default: gemini.id, picked, current, moving });
 
@@ -182,6 +182,7 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
     openrouter_connected: true,
     openrouter_source: "config",
     embeddings_enabled: true,
+    openrouter_chat: true,
   };
   const disconnectedAuth = { ...providerAuth, needs_setup: true, openrouter_connected: false, openrouter_source: "none", embeddings_enabled: false };
   const serverKeys = {
@@ -235,4 +236,46 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
     window.__navigation.calls().filter(c => c.command === "set_server_key").map(c => c.args),
   )).toEqual([{ service: "eleven_labs", apiKey: "xi-secret-test" }]);
   await expect(elRow).toContainText("Saved on server");
+});
+
+test("the owner keeps chat off OpenRouter only with ChatGPT connected, and adds a Google AI key", async ({ page }) => {
+  const auth = {
+    can_change: true, needs_setup: false, chatgpt_connected: false, chatgpt_email: null, chatgpt_plan: null,
+    chatgpt_usage_url: "https://chatgpt.com/settings/usage", openrouter_connected: true, openrouter_source: "oauth",
+    embeddings_enabled: true, openrouter_chat: true,
+  };
+  const google = (configured: boolean) => ({ can_change: true, keys: [{ service: "google", configured, source: configured ? "saved" : "none", last4: configured ? "1234" : null }] });
+  await openDesktop(page, {
+    status: linked, settings, list_devices: { devices: [], server: "answered" },
+    owner_models: owner, owner_model_choices: choices,
+    provider_auth: auth, connect_provider_auth: { ...auth, chatgpt_connected: true },
+    set_openrouter_chat: { ...auth, chatgpt_connected: true, openrouter_chat: false },
+    server_keys: google(false), set_server_key: google(true),
+  });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Settings" });
+  await sheet.getByRole("button", { name: /^Models/ }).click();
+
+  const chat = sheet.getByRole("switch", { name: "Use OpenRouter for chat" });
+  await expect(chat).toBeChecked();
+  await expect(chat).toBeDisabled();
+  await sheet.getByRole("button", { name: "Continue with ChatGPT" }).click();
+  await expect(chat).toBeEnabled();
+  await chat.click();
+  await expect(chat).not.toBeChecked();
+
+  if (shots) await sheet.screenshot({ path: `${shots}/openrouter-chat.png` });
+  const row = sheet.getByRole("group", { name: "Google AI", exact: true });
+  await row.getByRole("button", { name: "Add key" }).click();
+  await expect(row.getByRole("listitem")).toHaveCount(3);
+  await row.getByRole("button", { name: "Open Google AI Studio" }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "open_url").map(c => c.args))).toEqual([{ url: "https://aistudio.google.com/apikey" }]);
+  if (shots) await row.screenshot({ path: `${shots}/google-key-steps.png` });
+  await row.getByLabel("Google AI API key").fill("gemini-test-key");
+  await row.getByRole("button", { name: "Save" }).click();
+  await expect(row).toContainText("Saved on server");
+  if (shots) await sheet.screenshot({ path: `${shots}/models-google-key.png` });
+
+  const sent = await page.evaluate(() => window.__navigation.calls().filter(c => c.command === "set_openrouter_chat" || c.command === "set_server_key").map(c => c.args));
+  expect(sent).toEqual([{ allowed: false }, { service: "google", apiKey: "gemini-test-key" }]);
 });
