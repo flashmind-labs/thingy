@@ -114,12 +114,6 @@ button.cc-row:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) 
 .cc-grp h3 button { border: 0; background: transparent; color: var(--muted); padding: 0 2px; line-height: 1; display: grid }
 .cc-grp h3 button:hover, .cc-grp h3 button[aria-pressed="true"] { color: var(--fg) }
 .cc-grp .cc-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: inherit; min-width: 0 }
-@media (prefers-reduced-motion: no-preference) {
-  .cc-grp .cc-slide-in { animation: chats-in .18s ease-out }
-  .cc-grp .cc-slide-back { animation: chats-back .18s ease-out }
-}
-@keyframes chats-in { from { opacity: 0; transform: translateX(12px) } }
-@keyframes chats-back { from { opacity: 0; transform: translateX(-12px) } }
 .cc-grp h3 .cc-acts { display: flex; align-items: center; gap: 6px }
 .cc-si .tt { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 .cc-si .pin { color: var(--hot); display: grid }
@@ -223,7 +217,7 @@ button.cc-row:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) 
 /* Desktop settings */
 .cc-set-scrim {
   position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
-  background: color-mix(in srgb, var(--shade) 45%, transparent); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px)
+  background: color-mix(in srgb, var(--shade) 45%, transparent)
 }
 .cc-set {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Rubik, var(--body);
@@ -285,11 +279,6 @@ button.cc-row:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) 
 .cc-set .dbtn { border-radius: 8px; cursor: pointer }
 .cc-set .dbtn:not(.small, .dico) { min-height: 32px }
 .cc-set .dfield :is(input, select, textarea):focus { box-shadow: var(--halo) }
-@media (prefers-reduced-motion: no-preference) {
-  .dset-pages button, .dset-close, .dappearance button { transition: color .14s, background-color .14s, border-color .14s }
-  .cc-set .dset-page > section { animation: settings-in .18s var(--ease-out) }
-  @keyframes settings-in { from { opacity: .35 } }
-}
 /* The breadcrumb names the page, so its section title does not repeat it. */
 .cc-set .dset-page > section > .dsec.flat:first-child { display: none }
 .cc-set #alist > .dsec { padding: 18px 0 8px; font-size: 15px; letter-spacing: -.02em; text-transform: none; color: var(--fg) }
@@ -1212,20 +1201,13 @@ button.pv-row .cc-ag { width: 16px; height: 16px; border-radius: 4px; font-size:
 /* A thin gap sets Settings apart from the pages. */
 :root .cwin.side-collapsed .cc-side .cc-grp.views .cc-si:not(:only-child):last-child { margin-top: 8px }
 :root .cwin.side-collapsed .cc-side :is(.cc-si, .cc-side-toggle) { display: grid; place-items: center; width: 32px; height: 32px; min-height: 0; padding: 0; border: 0; border-radius: var(--radius-sm);
-  background: transparent; color: var(--muted); font-weight: 400; box-sizing: border-box; transition: background-color .15s, color .15s }
+  background: transparent; color: var(--muted); font-weight: 400; box-sizing: border-box }
 :root .cwin.side-collapsed .cc-side :is(.cc-si, .cc-side-toggle) svg { width: 18px; height: 18px; color: inherit }
 :root .cwin.side-collapsed .cc-side :is(.cc-si, .cc-side-toggle):hover { background: var(--hover); color: var(--fg) }
 :root .cwin.side-collapsed .cc-side .cc-si[aria-current="true"] { background: var(--elev); color: var(--fg) }
 :root .cwin.side-collapsed .cc-side :is(.cc-si, .cc-side-toggle):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
 /* The title clears the traffic lights, which reach past the rail. */
 .cwin.side-collapsed .cc-top { padding-left: 36px }
-/* A toggle swaps the width at once and fades the sidebar's contents in: transform and opacity
-   only, so the page lays out once. */
-.cwin[data-side-moved].side-collapsed > .cc-side > :not(.cc-head, .cc-tip) { animation: rail-in .18s cubic-bezier(.2, 0, 0, 1) both }
-.cwin[data-side-moved]:not(.side-collapsed) > .cc-side > :not(.cc-head, .cc-tip) { animation: side-in .2s cubic-bezier(.2, 0, 0, 1) both }
-@keyframes rail-in { from { opacity: 0; transform: translateX(6px) } }
-@keyframes side-in { from { opacity: 0; transform: translateX(-8px) } }
-@media (prefers-reduced-motion: reduce) { .cwin[data-side-moved] > .cc-side > * { animation: none } }
 /* The rail's labels: a tip beside the item, with its shortcut. */
 .cc-tip { position: fixed; z-index: 40; transform: translateY(-50%); display: flex; align-items: center; gap: 8px; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm);
   background: var(--surface); color: var(--fg); font-size: 12px; line-height: 16px; white-space: nowrap; pointer-events: none; box-shadow: 0 4px 12px color-mix(in srgb, var(--shade) 30%, transparent) }
@@ -1256,14 +1238,6 @@ button.pv-row .cc-ag { width: 16px; height: 16px; border-radius: 4px; font-size:
    are captured: a captured page is painted again before the first frame, and a heavy
    session stalls there. The next conversation still slides in as a captured page. */
 :root { view-transition-name: none }
-html[data-move=next] .cc-main { view-transition-name: page }
-html[data-move] .ag-head { view-transition-name: board-hero }
-::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: .2s; animation-timing-function: cubic-bezier(.2, 0, 0, 1) }
-::view-transition-old(board-hero), ::view-transition-new(board-hero) { height: 100%; object-fit: cover; object-position: left top }
-html[data-move=next]::view-transition-old(page) { animation: .2s cubic-bezier(.2, 0, 0, 1) both move-out-up }
-html[data-move=next]::view-transition-new(page) { animation: .2s cubic-bezier(.2, 0, 0, 1) both move-in-up }
-@keyframes move-in-up { from { transform: translateY(40px); opacity: 0 } }
-@keyframes move-out-up { to { transform: translateY(-40px); opacity: 0 } }
 
 /* Motion */
 :root[data-skin|="motion"] .cwin {

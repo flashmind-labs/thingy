@@ -12,6 +12,8 @@ import {
   NO_MODEL_PICKS,
   providerOfModel,
   providerRailItems,
+  samePickerPlacement,
+  shortModelName,
 } from "../src/chat/model-state.ts";
 import type { ListedModel } from "../src/settings/models-state.ts";
 
@@ -129,4 +131,15 @@ test("provider rail filters model rows by provider and selects initial tab from 
   // Typed model only appears in the matching provider tab.
   assert.equal(chatModelRows(all, sampleModels[0], "openai:gpt-7", "chat_gpt").rows.length, 1);
   assert.equal(chatModelRows(all, sampleModels[0], "openai:gpt-7", "open_router").rows.length, 0);
+});
+
+test("samePickerPlacement detects identical geometry and shortModelName stays consistent across cached calls", () => {
+  const a = { top: 100, left: 20, width: 680, maxHeight: null };
+  assert.equal(samePickerPlacement(null, a), false);
+  assert.equal(samePickerPlacement(a, { ...a }), true);
+  assert.equal(samePickerPlacement(a, { ...a, top: 101 }), false);
+  assert.equal(samePickerPlacement(a, { ...a, maxHeight: 300 }), false);
+
+  assert.equal(shortModelName("OpenAI: GPT-6.3 Astra"), "GPT 6.3 Astra");
+  assert.equal(shortModelName("OpenAI: GPT-6.3 Astra"), "GPT 6.3 Astra");
 });

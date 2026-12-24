@@ -2,7 +2,7 @@
 // compact pill opening a three-column popover with providers on the left,
 // searchable single-line models in the middle and thinking levels on the right.
 
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Icon, providerMark } from "../ui/icons.tsx";
 import { pushLayer } from "../ui/escape.ts";
 import { dialogOpen } from "../ui/parts.ts";
@@ -19,6 +19,7 @@ import {
   modelPillView,
   placeModelPicker,
   providerRailItems,
+  samePickerPlacement,
   shortModelName,
   type ChatModelRow,
   type ModelPickerProvider,
@@ -72,10 +73,10 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
 
   const activeId = modelOverride ?? defaultId ?? "";
   const isDefaultModel = modelOverride === null || modelOverride === defaultId;
-  const activeListed = all.find(model => model.id === activeId) ?? bare(activeId);
-  const defaultListed = all.find(model => model.id === (defaultId ?? "")) ?? bare(defaultId ?? "");
+  const activeListed = useMemo(() => all.find(model => model.id === activeId) ?? bare(activeId), [all, activeId]);
+  const defaultListed = useMemo(() => all.find(model => model.id === (defaultId ?? "")) ?? bare(defaultId ?? ""), [all, defaultId]);
 
-  const rail = providerRailItems(providerAuth, all);
+  const rail = useMemo(() => providerRailItems(providerAuth, all), [providerAuth, all]);
   const activeProviderLabel = rail.find(item => item.id === provider)?.label ?? "Model";
 
   const activeThinking = thinkingOverride ?? settingsThinking;
@@ -84,9 +85,23 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
 
   // A search looks in every provider, so typing a name is enough to pick it.
   const scope = query.trim() ? undefined : provider;
-  const { rows, more } = defaultId ? chatModelRows(all, defaultListed, query, scope) : { rows: [] as readonly ChatModelRow[], more: 0 };
+  const { rows, more } = useMemo(
+    () => (open && defaultId ? chatModelRows(all, defaultListed, query, scope) : { rows: [] as readonly ChatModelRow[], more: 0 }),
+    [open, defaultId, all, defaultListed, query, scope],
+  );
   const highlight = lit === null ? -1 : rows.findIndex(row => chatModelRowKey(row) === lit.key);
   const previewThinking = (rows[highlight] ?? rows[0])?.thinking ?? null;
+
+  const initialPlace = (): PickerPlacement | null => {
+    const pill = button.current;
+    if (!pill) return null;
+    const anchor = pill.getBoundingClientRect();
+    return placeModelPicker(
+      { top: anchor.top, left: anchor.left, width: anchor.width, height: anchor.height },
+      { width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT },
+      { width: window.innerWidth, height: window.innerHeight },
+    );
+  };
 
   const close = (refocus: "pill" | "ask" | "none") => {
     setOpen(false);
@@ -105,8 +120,14 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
     setProvider(initialPickerProvider(activeId, rail));
     setQuery(initialQuery);
     setLit(null);
-    setPlace(null);
+    setPlace(initialPlace());
     setOpen(true);
+  };
+
+  const toggleShortcut = useRef<() => void>(() => {});
+  toggleShortcut.current = () => {
+    if (open) close("ask");
+    else openWith("");
   };
 
   // ⇧⌘M opens and closes the picker from anywhere the composer shows.
@@ -116,12 +137,11 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
       if (dialogOpen() || !button.current?.getClientRects().length) return;
       event.preventDefault();
       if (event.repeat) return;
-      if (open) close("ask");
-      else openWith("");
+      toggleShortcut.current();
     };
     document.addEventListener("keydown", shortcut);
     return () => document.removeEventListener("keydown", shortcut);
-  });
+  }, []);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -136,11 +156,12 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
       const anchor = pill.getBoundingClientRect();
       const width = box.offsetWidth || DEFAULT_WIDTH;
       const height = Math.min(box.offsetHeight || DEFAULT_HEIGHT, DEFAULT_HEIGHT);
-      setPlace(placeModelPicker(
+      const next = placeModelPicker(
         { top: anchor.top, left: anchor.left, width: anchor.width, height: anchor.height },
         { width, height },
         { width: window.innerWidth, height: window.innerHeight },
-      ));
+      );
+      setPlace(prev => (samePickerPlacement(prev, next) ? prev : next));
     };
     position();
     window.addEventListener("resize", position);

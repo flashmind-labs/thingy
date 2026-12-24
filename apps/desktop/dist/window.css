@@ -106,9 +106,8 @@ html, body.cbody { background: var(--frame) }
 #pane-box .dcard .acts { padding: 16px }
 
 /* ---------- Buttons and switches ---------- */
-.cwin :is(.dbtn, .cc-si, .dmic, .dsend, .cc-side-toggle, .nt-bell, .dchat, .drt, .dmem) { transition: background-color .12s, color .12s, border-color .12s, transform .12s }
 #pane-box .dbtn:not(.pri, .quiet):hover, .cc-set .dbtn:not(.pri, .quiet):hover { background: color-mix(in srgb, var(--fg) 6%, var(--elev)) }
-:is(#pane-box, .cc-set) .dswitch { width: 34px; height: 20px; border-radius: 999px; background: color-mix(in srgb, var(--fg) 20%, transparent); transition: background-color .2s }
+:is(#pane-box, .cc-set) .dswitch { width: 34px; height: 20px; border-radius: 999px; background: color-mix(in srgb, var(--fg) 20%, transparent); transition: background-color 60ms }
 :is(#pane-box, .cc-set) .dswitch::after { width: 16px; height: 16px; background: #fff; box-shadow: 0 1px 2px #0004 }
 :is(#pane-box, .cc-set) .dswitch[aria-checked="true"] { background: var(--accent) }
 :is(#pane-box, .cc-set) .dswitch[aria-checked="true"]::after { transform: translateX(14px); background: var(--knob) }
@@ -163,9 +162,3 @@ html, body.cbody { background: var(--frame) }
 .cc-set .dset-pages button[aria-current="true"] svg { color: var(--fg) }
 .cc-set .dset-top b { font-size: 22px; letter-spacing: -.03em }
 .cc-set .dset-close { border: 0; border-radius: var(--radius-sm) }
-
-@media (prefers-reduced-motion: no-preference) {
-  .cwin .cc-pal { animation: float-in .18s var(--ease-out) }
-  .cc-set-scrim > .cc-set { animation: float-in .22s var(--ease-out) }
-  @keyframes float-in { from { opacity: 0; transform: translateY(6px) scale(.985) } }
-}

@@ -182,9 +182,14 @@ function formatReadableName(raw: string): string {
   return `${words.join(" ")}${variantSuffix}${parenSuffix}`;
 }
 
+const shortNameCache = new Map<string, string>();
+
 /// Short human-readable display name for the compact composer chip and picker rows:
 /// "OpenAI: GPT-6.3 Astra" -> "GPT 6.3 Astra", "ChatGPT: GPT-6.3-Astra" -> "GPT 6.3 Astra".
 export function shortModelName(name: string): string {
+  const cached = shortNameCache.get(name);
+  if (cached !== undefined) return cached;
+
   const colon = name.indexOf(": ");
   const stripped = colon >= 0
     ? name.slice(colon + 2)
@@ -193,7 +198,10 @@ export function shortModelName(name: string): string {
       : name.includes("/")
         ? name.slice(name.indexOf("/") + 1)
         : name;
-  return formatReadableName(stripped);
+  const formatted = formatReadableName(stripped);
+  if (shortNameCache.size >= 4096) shortNameCache.clear();
+  shortNameCache.set(name, formatted);
+  return formatted;
 }
 
 /// Human-readable vendor label from `model.name`'s `"Vendor: "` prefix, else its id vendor.
@@ -434,6 +442,11 @@ export interface PickerPlacement {
   readonly left: number;
   readonly width: number;
   readonly maxHeight: number | null;
+}
+
+/// Whether two computed placements have identical coordinates and height clamp.
+export function samePickerPlacement(a: PickerPlacement | null, b: PickerPlacement): boolean {
+  return a !== null && a.top === b.top && a.left === b.left && a.width === b.width && a.maxHeight === b.maxHeight;
 }
 
 /// Places the popover above `anchor` with left edges aligned, moved left as far as the view
