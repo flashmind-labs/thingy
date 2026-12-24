@@ -124,7 +124,11 @@ export const Steps = memo(function Steps({
       step: row(step, calls, running),
     }));
   const open = (localStorage.getItem("details") === "full") !== toggled;
-  const work = layout(rows, running, open).find((b) => b.kind === "work");
+  const work = layout(
+    rows,
+    running ? "running" : "finished",
+    new Set(open ? ["start"] : []),
+  ).find((b) => b.kind === "work");
   const heading =
     work?.fold &&
     turnHeading({

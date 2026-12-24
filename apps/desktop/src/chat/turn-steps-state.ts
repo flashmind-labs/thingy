@@ -197,16 +197,18 @@ export function mergeSteps(shown: readonly TurnStep[], fresh: readonly TurnStep[
   });
 }
 
-/// How a turn ended, as far as folding its steps goes.
+/// How a turn ended, as far as its reply goes.
 export interface TurnEnd { stopped: boolean; failed: boolean; status: string | null }
 
-/// Whether a turn that is done folds its steps under its heading: only a
-/// reply that finished does. One stopped, failed or cut off keeps showing
-/// every step as it was when it ended.
-export function foldsWhenDone(end: TurnEnd): boolean {
-  if (end.stopped || end.failed) return false;
-  return end.status === null || end.status === "completed" || end.status === "waiting";
+/// Whether a turn that is done was cut short: stopped, failed or ended any
+/// way but with a finished reply.
+export function wasCutShort(end: TurnEnd): boolean {
+  if (end.stopped || end.failed) return true;
+  return end.status !== null && end.status !== "completed" && end.status !== "waiting";
 }
+
+/// Where a turn is, as far as what its folded steps keep in view goes.
+export type TurnPhase = "running" | "finished" | "cut_short";
 
 /// A row of a work box: a thought or a tool call, by its place in the steps.
 /// Calls of one tool that read the same, one after another, share a row
@@ -255,14 +257,13 @@ export type TurnBlock =
 
 /// The blocks of a turn. Each run of thoughts and calls between two texts
 /// is a box that folds under one line, as a coding agent's log does. Boxes
-/// start folded, or open in a turn that is `open`, as one cut short is;
-/// `toggled` holds the keys of the boxes the reader opened or folded since.
-/// An open box shows every step. Folded, it keeps in view
-/// the calls of agents, the turn's latest call while the turn runs or when
-/// it failed, and its thoughts when it has nothing else to hide. The
+/// start folded; `openBoxes` holds the keys of the ones the reader opened.
+/// An open box shows every step. Folded, it keeps in view the calls of
+/// agents, the turn's latest call unless the turn finished and the call
+/// worked, and its thoughts when it has nothing else to hide. The
 /// thought being written never shows folded, as the live line says it, so
 /// it is hidden under its box's line, which opens to it.
-export function layout(steps: readonly TurnStep[], running: boolean, open: boolean, toggled: ReadonlySet<string> = new Set()): TurnBlock[] {
+export function layout(steps: readonly TurnStep[], phase: TurnPhase, openBoxes: ReadonlySet<string> = new Set()): TurnBlock[] {
   const latest = steps.findLastIndex(step => step.kind === "tool");
   const blocks: TurnBlock[] = [];
   // Texts are named by their count, so a thought the server's copy lacks
@@ -281,15 +282,15 @@ export function layout(steps: readonly TurnStep[], running: boolean, open: boole
     const kept = (index: number) => {
       const step = steps[index];
       if (step.kind !== "tool") return false;
-      return step.step.agent !== null || (index === latest && (running || step.step.state === "bad"));
+      return step.step.agent !== null || (index === latest && (phase !== "finished" || step.step.state === "bad"));
     };
     const live = (index: number) => {
       const step = steps[index];
-      return running && step.kind === "thinking" && step.thought.ms === null && index === steps.length - 1;
+      return phase === "running" && step.kind === "thinking" && step.thought.ms === null && index === steps.length - 1;
     };
     const thinking = each.at.some(live);
     const hides = thinking || each.at.some(index => steps[index].kind === "tool" && !kept(index));
-    const opened = open !== toggled.has(each.key);
+    const opened = openBoxes.has(each.key);
     const shown = opened ? each.at : each.at.filter(index => kept(index) || (!hides && steps[index].kind === "thinking" && !live(index)));
     const rows: WorkRowAt[] = [];
 

@@ -87,7 +87,7 @@ const stoppedSaid: Record<StoppedWhy, string> = { stopped: "Stopped", cut_off: "
 /// One message of a chat, as `open_session` lists it (`Turn`).
 export type HistoryTurn =
   | { role: "user"; text: string; html: string; at: number; images: ImageRef[]; model: string; thinking: string }
-  /// `cut_short`: it ended before its reply did, so its steps show unfolded.
+  /// `cut_short`: it ended before its reply did, so its last call stays in view.
   /// `stopped`: the user stopped it or a restart cut it off.
   | { role: "assistant"; at: number | null; steps: ReplyStep[]; replies: string[]; model: string; cut_short: boolean; stopped: StoppedWhy | null }
   | { role: "scheduled"; label: string }
@@ -331,7 +331,7 @@ function buildTurns(id: string, b: ChatBody, turns: HistoryTurn[]) {
       for (const x of t.steps) if (x.kind === "tool") for (const call of [x, ...x.agent?.steps ?? []]) toolOutput(turn, call, savedCard(call));
       last = t.replies.length ? { turn, replies: t.replies } : null;
       turnState(turn).done = true;
-      turnState(turn).folded = t.cut_short !== true;
+      turnState(turn).cutShort = t.cut_short === true;
 
       drawWork(turn);
       replyActs(turn, t.at);

@@ -92,7 +92,7 @@ export function drawWork(turn: Turn) {
   const running = !data.done, steps = data.steps;
   const stop = (id: string) => stopAgent(turn, id);
   const firstText = steps.findIndex(step => step.kind === "text");
-  const laid = layout(steps, running, !data.folded, data.toggled);
+  const laid = layout(steps, running ? "running" : data.cutShort ? "cut_short" : "finished", data.openBoxes);
   const drawn = new Set(laid.flatMap(block => block.kind === "work" ? block.rows.map(row => row.index) : []));
   // A thought written while folded away never showed open, so it does not fold once it ends.
   for (const [index, step] of steps.entries()) if (step.kind === "thinking" && !drawn.has(index)) step.thought.ended = true;
@@ -130,7 +130,7 @@ export function drawWork(turn: Turn) {
       drawWork(turn);
     },
     toggleSteps: box => {
-      if (!data.toggled.delete(box)) data.toggled.add(box);
+      if (!data.openBoxes.delete(box)) data.openBoxes.add(box);
       drawWork(turn);
     },
     touched: thoughtKey => {

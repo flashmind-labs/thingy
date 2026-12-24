@@ -16,7 +16,7 @@ import { paneShown } from "../ui/active.ts";
 import { Channel, emit, invoke } from "../ui/tauri.ts";
 import { body, drawQueue, forgetChat, keepDown, retireFinished, scrollDown } from "./chat.ts";
 import { addThought, drawWork, endThought, failed, newTurn, removeChatSuggestions, setChatText, suggestions, toolOutput, turnIn, type ToolOutput } from "./turns.ts";
-import { endAgent, nameAgent, endTool, findCall, foldsWhenDone, giveArguments, heldUp, noHoldups, startAgentCall, startTool, stopTools, type HoldupEvent } from "./turn-steps-state.ts";
+import { endAgent, nameAgent, endTool, findCall, giveArguments, heldUp, noHoldups, startAgentCall, startTool, stopTools, wasCutShort, type HoldupEvent } from "./turn-steps-state.ts";
 import type { Step } from "../ui/turn.ts";
 import { approvalCard, deniedByMessage, dropAgentCard, type Asking } from "./approval-cards.ts";
 import { dropSecretCard, secretCard } from "./secret-cards.ts";
@@ -95,7 +95,7 @@ export function finish(id: string | null, turn: Turn) {
     drawWork(earlier);
   }
 
-  turnState(turn).folded = foldsWhenDone(turnState(turn));
+  turnState(turn).cutShort = wasCutShort(turnState(turn));
   drawWork(turn);
   replyActs(turn, turnState(turn).ended);
   if (turnState(turn).user) loadTurnAgent(id, turn);
@@ -192,8 +192,8 @@ export function follow(id: string | null, first: Turn) {
     turnState(was).done = true;
     turnState(was).ended = Date.now();
     endThought(was);
-    // Cut short by the message sent into it: its steps stay as they showed.
-    turnState(was).folded = false;
+    // Cut short by the message sent into it.
+    turnState(was).cutShort = true;
     drawWork(was);
     replyActs(was, turnState(was).ended);
 

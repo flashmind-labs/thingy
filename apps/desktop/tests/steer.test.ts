@@ -136,23 +136,26 @@ test("stopping by hand releases a prompt waiting to steer and sends it next", as
   delete answers.drop_steer;
 });
 
-test("a stopped reply keeps what it showed: its steps, open, and its text", async () => {
+test("a stopped reply shows only its last tool call, the rest folded, and its text", async () => {
   const { turn, emit } = running("Check the weather");
   emit({ kind: "reasoning", delta: "Looking it up" });
   emit({ kind: "tool_started", call_id: "call-1", name: "web_search", description: "Searching", parent: null });
   emit({ kind: "tool_result", call_id: "call-1", name: "web_search", success: true } as BarEvent);
+  emit({ kind: "tool_started", call_id: "call-2", name: "memory", description: "Checking the city", parent: null });
+  emit({ kind: "tool_result", call_id: "call-2", name: "memory", success: true } as BarEvent);
   emit({ kind: "text", segment: 0, html: "<p>So far it looks</p>" });
   stop();
   runFrames();
   const element = turnElement(turn)!;
-  assert.match(element.querySelector(".dcoderturn button")?.textContent ?? "", /Made 1 web request/);
+  assert.match(element.querySelector(".dcoderturn button")?.textContent ?? "", /Made 1 web request, used 1 other tool/);
   assert.match(element.textContent ?? "", /So far it looks/);
   assert.match(element.querySelector(".dstopped")?.textContent ?? "", /Stopped/);
-  // Its steps start open, and fold like a finished turn's.
-  assert.ok(element.querySelector(".tool.step"), "the steps still show");
-  assert.match(element.textContent ?? "", /Looking it up/);
+  // Only its last call shows, until the reader opens the rest.
+  assert.equal(element.querySelectorAll(".tool.step").length, 1);
+  assert.doesNotMatch(element.textContent ?? "", /Looking it up/);
   (element.querySelector(".dcoderturn button") as HTMLButtonElement).click();
-  assert.equal(turnElement(turn)!.querySelector(".tool.step"), null, "the steps fold");
+  assert.equal(turnElement(turn)!.querySelectorAll(".tool.step").length, 2, "the steps open");
+  assert.match(turnElement(turn)!.textContent ?? "", /Looking it up/);
 });
 
 /// A prompt sent into the running reply that the server holds until `answer`.

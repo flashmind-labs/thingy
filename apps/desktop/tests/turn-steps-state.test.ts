@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { nameAgent, endAgent, endTool, foldsWhenDone, heldUp, layout, liveLine, noHoldups, replyHtml, savedSteps, startAgentCall, startTool, stopTools, think, toolSteps, write, type TurnBlock, type TurnStep } from "../src/chat/turn-steps-state.ts";
+import { nameAgent, endAgent, endTool, heldUp, layout, liveLine, noHoldups, replyHtml, savedSteps, startAgentCall, startTool, stopTools, think, toolSteps, wasCutShort, write, type TurnBlock, type TurnStep } from "../src/chat/turn-steps-state.ts";
 
 const run = (task: string) => ({ title: task, task, model: null, ms: null, began: null, summary: null, steps: [] });
 const tool = (id: string) => ({ id, name: "search_mail", label: "Search mail", state: "run" as const, agent: null, args: null, output: null });
@@ -37,7 +37,7 @@ test("a live turn keeps each step where it happened", () => {
 });
 
 test("a folded finished turn shows its texts, each run of steps under its line", () => {
-  assert.deepEqual(shown(layout(streamed(), false, false)), [
+  assert.deepEqual(shown(layout(streamed(), "finished")), [
     // A box with no call to hide shows its thought as it is.
     "start: thinking First look.",
     "text <p>Progress so far.</p>",
@@ -56,7 +56,7 @@ test("a finished turn keeps its failed last call in view, and counts the failure
   startTool(steps, tool("b"), 5000);
   endTool(steps, "b", false, "");
   write(steps, 1, "<p>It failed.</p>", 6000);
-  assert.deepEqual(shown(layout(steps, false, false)), [
+  assert.deepEqual(shown(layout(steps, "finished")), [
     "start [Thought for 1s · Used 1 tool (1 failed)]: ",
     "text <p>Trying again.</p>",
     // Nothing else to hide: its thought shows as it is.
@@ -76,17 +76,17 @@ test("a running turn folds its steps, keeping the call running now", () => {
   think(steps, "Three.", 4000);
   startTool(steps, tool("c"), 5000);
   const every = "thinking One., tool a, thinking Two., tool b, thinking Three., tool c";
-  assert.deepEqual(shown(layout(steps, true, false)), ["start [Thought for 3s · Used 3 tools (1 failed)]: tool c"]);
+  assert.deepEqual(shown(layout(steps, "running")), ["start [Thought for 3s · Used 3 tools (1 failed)]: tool c"]);
   assert.deepEqual(toolSteps(steps).map(step => step.state), ["ok", "bad", "run"]);
   // Opened by the reader, it shows every step where it ran, and stays open.
-  assert.deepEqual(shown(layout(steps, true, false, new Set(["start"]))), [`start [Thought for 3s · Used 3 tools (1 failed), open]: ${every}`]);
+  assert.deepEqual(shown(layout(steps, "running", new Set(["start"]))), [`start [Thought for 3s · Used 3 tools (1 failed), open]: ${every}`]);
 
   write(steps, 0, "<p>Done.</p>", 6000);
-  assert.deepEqual(shown(layout(steps, true, false)), ["start [Thought for 3s · Used 3 tools (1 failed)]: tool c", "text <p>Done.</p>"]);
-  assert.deepEqual(shown(layout(steps, false, false)), ["start [Thought for 3s · Used 3 tools (1 failed)]: ", "text <p>Done.</p>"]);
-  // A turn cut short starts with every step open, under the line that folds them.
-  assert.deepEqual(shown(layout(steps, false, true)), [`start [Thought for 3s · Used 3 tools (1 failed), open]: ${every}`, "text <p>Done.</p>"]);
-  assert.deepEqual(shown(layout(steps, false, true, new Set(["start"]))), ["start [Thought for 3s · Used 3 tools (1 failed)]: ", "text <p>Done.</p>"]);
+  assert.deepEqual(shown(layout(steps, "running")), ["start [Thought for 3s · Used 3 tools (1 failed)]: tool c", "text <p>Done.</p>"]);
+  assert.deepEqual(shown(layout(steps, "finished")), ["start [Thought for 3s · Used 3 tools (1 failed)]: ", "text <p>Done.</p>"]);
+  // A turn cut short folds too, keeping only its last call, until the reader opens it.
+  assert.deepEqual(shown(layout(steps, "cut_short")), ["start [Thought for 3s · Used 3 tools (1 failed)]: tool c", "text <p>Done.</p>"]);
+  assert.deepEqual(shown(layout(steps, "cut_short", new Set(["start"]))), [`start [Thought for 3s · Used 3 tools (1 failed), open]: ${every}`, "text <p>Done.</p>"]);
 });
 
 test("calls still running when the turn ends did not finish", () => {
@@ -123,7 +123,7 @@ test("repeated calls of one tool share a row that counts them", () => {
   think(steps, "Again.", 3000);
   startTool(steps, move("later"), 4000);
 
-  const box = layout(steps, true, true)[0];
+  const box = layout(steps, "running", new Set(["start"]))[0];
   if (box.kind !== "work") throw new Error("the turn starts with its work");
   const rows = box.rows;
   assert.deepEqual(shown([{ kind: "work", key: "start", fold: null, rows }]), [
@@ -149,7 +149,7 @@ test("an agent's calls go inside its step, which keeps its own row and ends with
 
   // Two agents on the same task still draw a row each, and a call of an
   // agent not shown goes after the turn's steps.
-  assert.deepEqual(shown(layout(steps, true, false)), ["start: agents a1 a2, tool gone::c1"]);
+  assert.deepEqual(shown(layout(steps, "running")), ["start: agents a1 a2, tool gone::c1"]);
   const [first, second] = toolSteps(steps);
   assert.deepEqual(first.agent?.steps.map(call => call.id), ["a1::c1"]);
   assert.deepEqual(second.agent?.steps.map(call => call.id), ["a2::c1"]);
@@ -167,16 +167,15 @@ test("an agent's calls go inside its step, which keeps its own row and ends with
   assert.equal(second.agent?.steps[0].state, "stop");
 });
 
-test("a turn cut short keeps its steps open as they showed", () => {
-  // Stopped, failed, or ended any way but done: what showed stays.
-  assert.equal(foldsWhenDone({ stopped: true, failed: false, status: null }), false);
-  assert.equal(foldsWhenDone({ stopped: false, failed: true, status: "failed" }), false);
-  assert.equal(foldsWhenDone({ stopped: false, failed: false, status: "cancelled" }), false);
-  assert.equal(foldsWhenDone({ stopped: false, failed: false, status: "interrupted" }), false);
-  // A finished reply folds its steps under the heading.
-  assert.equal(foldsWhenDone({ stopped: false, failed: false, status: "completed" }), true);
-  assert.equal(foldsWhenDone({ stopped: false, failed: false, status: "waiting" }), true);
-  assert.equal(foldsWhenDone({ stopped: false, failed: false, status: null }), true);
+test("a turn was cut short unless its reply finished", () => {
+  // Stopped, failed, or ended any way but done.
+  assert.equal(wasCutShort({ stopped: true, failed: false, status: null }), true);
+  assert.equal(wasCutShort({ stopped: false, failed: true, status: "failed" }), true);
+  assert.equal(wasCutShort({ stopped: false, failed: false, status: "cancelled" }), true);
+  assert.equal(wasCutShort({ stopped: false, failed: false, status: "interrupted" }), true);
+  assert.equal(wasCutShort({ stopped: false, failed: false, status: "completed" }), false);
+  assert.equal(wasCutShort({ stopped: false, failed: false, status: "waiting" }), false);
+  assert.equal(wasCutShort({ stopped: false, failed: false, status: null }), false);
 });
 
 test("a running turn's line says what holds it up, each from its own start", () => {
@@ -205,7 +204,7 @@ test("agents spawned one after another share a card, and take the model they are
   const steps: TurnStep[] = [];
   for (const id of ["a1", "a2"]) startTool(steps, { id, name: "spawn_agent", label: "Agent: Inbox", state: "run", agent: run("Inbox"), args: null, output: null }, 0);
   nameAgent(steps, "a2", "openai/model", "Read the inbox.");
-  assert.deepEqual(shown(layout(steps, true, false)), ["start: agents a1 a2"]);
+  assert.deepEqual(shown(layout(steps, "running")), ["start: agents a1 a2"]);
   const [first, second] = toolSteps(steps);
   assert.deepEqual([first.agent?.model, second.agent?.model, second.agent?.task], [null, "openai/model", "Read the inbox."]);
   // An older server's record names no model: what was seen live stays.
