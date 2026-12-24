@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight, ChevronsUpDown } from "lucide-react";
+import { useBackHandler } from "./back";
 
 /// A screen over the chat: its header, what it lists, and the one button that
 /// finishes it.
@@ -21,6 +22,7 @@ export function Page({
   className?: string;
   children: ReactNode;
 }) {
+  useBackHandler(!busy, back);
   return (
     <>
       <header className="page-head">
@@ -266,6 +268,7 @@ export function Sheet({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  useBackHandler(!busy, close);
   useEffect(() => {
     ref.current?.showModal();
     // The sheet takes the focus, so no button looks picked.

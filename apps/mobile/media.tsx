@@ -4,6 +4,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { Download, ExternalLink, X } from "lucide-react";
 import { usePinchZoom } from "../desktop/src/chat/pinch-zoom.ts";
 import { invoke } from "@tauri-apps/api/core";
+import { useBackHandler } from "./back";
 import type { Attachment, Asset } from "./threads";
 
 export async function attachments(input: File[], existing: Attachment[]) {
@@ -55,6 +56,7 @@ export function PictureViewer({
   close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  useBackHandler(true, close);
   const image = usePinchZoom();
   const [note, setNote] = useState("");
   function save(kept: Asset) {

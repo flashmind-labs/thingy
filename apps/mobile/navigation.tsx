@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { useHold } from "./hold";
+import { useBackHandler } from "./back";
 import { Row, Sheet } from "./ui";
 import { AvatarFace } from "../desktop/src/ui/avatar.tsx";
 import {
@@ -58,6 +59,7 @@ export function Drawer({
 }) {
   const canStart = useEffectEvent(() => newChat !== null);
   const startFresh = useEffectEvent(() => newChat?.());
+  useBackHandler(visible, close);
   const dialog = useRef<HTMLDialogElement>(null);
   const [wide, setWide] = useState(
     () => matchMedia("(min-width: 700px)").matches,
@@ -103,6 +105,9 @@ export function Drawer({
         return;
       const conversation = target.closest<HTMLElement>(".conversation");
       if (!visible && !conversation) return;
+      // Leave Android's system back-gesture edge zones alone when the drawer is closed.
+      if (!visible && (touch.clientX < 28 || touch.clientX > window.innerWidth - 28))
+        return;
       drag = {
         x: touch.clientX,
         y: touch.clientY,
