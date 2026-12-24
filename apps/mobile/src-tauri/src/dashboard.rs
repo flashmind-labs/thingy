@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use tauri::{AppHandle, Wry, plugin::TauriPlugin};
+use tauri::{AppHandle, Wry, ipc::Channel, plugin::TauriPlugin};
 use url::Url;
 
 /// The script a page loads as `thingy.js`, served from the app and not from the folder.
@@ -69,13 +69,14 @@ pub(super) async fn open_dashboard_page(
     id: String,
     title: String,
     theme: Theme,
+    chat: Channel<()>,
 ) -> tauri::Result<()> {
     #[cfg(target_os = "android")]
-    return Ok(native::open(app, id, title, theme).await?);
+    return Ok(native::open(app, id, title, theme, chat).await?);
 
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (app, id, title, theme);
+        let _ = (app, id, title, theme, chat);
         Err(anyhow::anyhow!("Web page dashboards do not open on this device").into())
     }
 }
@@ -115,6 +116,8 @@ mod native {
         id: Uuid,
         dashboard: String,
         theme: Theme,
+        /// Told when the user asks for the dashboard's chat.
+        chat: Channel<()>,
     }
 
     /// What the WebView reports.
@@ -123,6 +126,7 @@ mod native {
     enum Event {
         File { request: u32, path: String },
         Message { data: String },
+        Chat {},
     }
 
     pub(super) fn register(
@@ -139,6 +143,7 @@ mod native {
         dashboard: String,
         title: String,
         theme: Theme,
+        chat: Channel<()>,
     ) -> anyhow::Result<()> {
         let dark = theme.dark;
         let page = Arc::new(Page {
@@ -146,6 +151,7 @@ mod native {
             id: Uuid::new_v4(),
             dashboard,
             theme,
+            chat,
         });
         let id = page.id;
         let opened = page.clone();
@@ -181,6 +187,7 @@ mod native {
 
         async fn handle(&self, event: Event) -> anyhow::Result<()> {
             match event {
+                Event::Chat {} => Ok(self.chat.send(())?),
                 Event::File { request, path } => {
                     let (status, mime, data) = self.file(&path).await;
                     let data = STANDARD.encode(data);

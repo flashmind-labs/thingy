@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   Activity,
   Blocks,
@@ -545,7 +545,7 @@ const opensPage = (dashboard: Dashboard) =>
   dashboard.format === "html" && /Android/.test(navigator.userAgent);
 
 /// Shows the page of `dashboard` over the app, in the app's colors.
-function openPage({ id, title }: Dashboard) {
+function openPage({ id, title }: Dashboard, openChat: () => void) {
   const style = getComputedStyle(document.documentElement);
   const tokens = Object.fromEntries(
     THEME_TOKENS.map((name) => [
@@ -554,7 +554,9 @@ function openPage({ id, title }: Dashboard) {
     ]),
   );
   const theme = { dark: style.colorScheme === "dark", tokens };
-  return invoke<void>("open_dashboard_page", { id, title, theme });
+  const chat = new Channel<null>();
+  chat.onmessage = openChat;
+  return invoke<void>("open_dashboard_page", { id, title, theme, chat });
 }
 
 /// A saved dashboard: a tap opens it, holding it offers to delete it.
@@ -624,24 +626,13 @@ function Dashboards(p: Props) {
           </button>
         }
       >
-        {opensPage(d) ? (
-          <Empty title={d.title} icon={<LayoutDashboard size={40} />}>
-            <button
-              className="dbtn pri"
-              onClick={() => void p.run(() => openPage(d))}
-            >
-              Open page
-            </button>
-          </Empty>
-        ) : (
-          <OpenUiBlock
-            source={d.source}
-            streaming={false}
-            onAction={(text) =>
-              open('[Dashboard "' + d.title + '" (id: ' + d.id + ")] " + text)
-            }
-          />
-        )}
+        <OpenUiBlock
+          source={d.source}
+          streaming={false}
+          onAction={(text) =>
+            open('[Dashboard "' + d.title + '" (id: ' + d.id + ")] " + text)
+          }
+        />
       </Page>
     );
   }
@@ -657,8 +648,16 @@ function Dashboards(p: Props) {
                   dashboard={d}
                   busy={p.busy}
                   open={() => {
-                    show(d);
-                    if (opensPage(d)) void p.run(() => openPage(d));
+                    // A web page covers the app itself: closing it returns here.
+                    if (opensPage(d))
+                      void p.run(() =>
+                        openPage(
+                          d,
+                          () =>
+                            void p.run(() => p.open(d.chat_id, d.title, "")),
+                        ),
+                      );
+                    else show(d);
                   }}
                   remove={() =>
                     void p.run(async () => {

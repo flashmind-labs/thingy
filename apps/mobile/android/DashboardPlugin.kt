@@ -213,6 +213,13 @@ private class DashboardPage(private val activity: Activity, args: OpenArgs) {
       text = "Close"
       setOnClickListener { close() }
     }
+    val chat = Button(activity, null, android.R.attr.borderlessButtonStyle).apply {
+      text = "Chat"
+      setOnClickListener {
+        events.send(JSObject().apply { put("event", "chat") })
+        close()
+      }
+    }
     val name = TextView(activity).apply {
       text = title
       textSize = 16f
@@ -222,6 +229,7 @@ private class DashboardPage(private val activity: Activity, args: OpenArgs) {
       gravity = Gravity.CENTER_VERTICAL
       addView(close, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
       addView(name, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+      addView(chat, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
     }
     val root = LinearLayout(activity).apply {
       orientation = LinearLayout.VERTICAL
