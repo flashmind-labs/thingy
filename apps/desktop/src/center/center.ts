@@ -29,8 +29,11 @@ import { toggleShortcuts } from "../ui/shortcutsheet.tsx";
 import { guardClicks } from "../ui/clickguard.ts";
 import { dialogOpen } from "../ui/parts.ts";
 import { AMBIENT_MS, ambient } from "../ui/active.ts";
+import { MOBILE } from "../ui/platform.ts";
+import { initMobileBack } from "./mobile-back.ts";
 import { closeConnect, onConnected, openConnect } from "../connect/connect.ts";
 
+if (MOBILE) document.documentElement.dataset.mobile = "1";
 followSkin();
 guardClicks();
 mountServerConnection();
@@ -38,8 +41,9 @@ mountNotices();
 mountCredits();
 mountContext();
 mountChatRoutines();
-mountMacAccess();
+if (!MOBILE) mountMacAccess();
 initPalette({ go, ask: askThingy, settings: openSettings });
+initMobileBack();
 
 // ---------- Keys ----------
 

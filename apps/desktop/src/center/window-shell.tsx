@@ -10,10 +10,24 @@ export type ShellPart = "sidebar" | "title" | "date" | "context" | "tools" | "ro
 interface Shell {
   /// Whether the pane shows; false before the first page.
   shown: boolean;
+  /// Whether the mobile slide-over sidebar drawer is open.
+  drawerOpen: boolean;
   parts: Partial<Record<ShellPart, ReactNode>>;
 }
 
-export const shell = createStore<Shell>(() => ({ shown: false, parts: { title: "Thingy" } }));
+export const shell = createStore<Shell>(() => ({ shown: false, drawerOpen: false, parts: { title: "Thingy" } }));
+
+export function toggleDrawer() {
+  shell.setState(s => ({ drawerOpen: !s.drawerOpen }));
+}
+
+export function closeDrawer() {
+  if (shell.getState().drawerOpen) shell.setState({ drawerOpen: false });
+}
+
+export function isDrawerOpen(): boolean {
+  return shell.getState().drawerOpen;
+}
 
 /// The window's elements other modules work in.
 type Host = "side" | "pane-box" | "routines" | "credits" | "bell";
@@ -42,12 +56,18 @@ export function windowHost(name: Host): HTMLElement {
 }
 
 export function CenterWindow() {
-  const { shown, parts } = useStore(shell);
+  const { shown, drawerOpen, parts } = useStore(shell);
   return <>
-    <aside className="cc-side" id="side" ref={refs.side}>{parts.sidebar}</aside>
+    <div className="cc-drawer-scrim" hidden={!drawerOpen} onClick={closeDrawer} />
+    <aside className={`cc-side${drawerOpen ? " drawer-open" : ""}`} id="side" ref={refs.side}>{parts.sidebar}</aside>
     <SideGrip />
     <div className="cc-main" id="main">
       <div className="cc-top" data-tauri-drag-region="">
+        <button type="button" className="cc-menu-btn" aria-label="Menu" aria-expanded={drawerOpen} onClick={toggleDrawer}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" />
+          </svg>
+        </button>
         <h2 data-tauri-drag-region="" id="title">{parts.title}</h2>
         <small id="date" data-tauri-drag-region="">{parts.date}</small>
         <span id="context" hidden={!parts.context}>{parts.context}</span>

@@ -2,13 +2,13 @@
 //! The tray's menu handler hears every menu's events, so it opens the sheet
 //! for this item too.
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "android", target_os = "ios")))]
 use crate::tray::REPORT;
 use tauri::App;
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "android", target_os = "ios")))]
 use tauri::menu::{HELP_SUBMENU_ID, Menu, MenuItem, Submenu};
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "android", target_os = "ios")))]
 pub(crate) fn install(app: &App) -> tauri::Result<()> {
     let handle = app.handle();
     let menu = Menu::default(handle)?;
@@ -27,5 +27,10 @@ pub(crate) fn install(app: &App) -> tauri::Result<()> {
 #[cfg(target_os = "windows")]
 pub(crate) fn install(app: &App) -> tauri::Result<()> {
     app.remove_menu()?;
+    Ok(())
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) fn install(_app: &App) -> tauri::Result<()> {
     Ok(())
 }

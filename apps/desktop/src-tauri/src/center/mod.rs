@@ -5,7 +5,52 @@ pub(crate) mod app_menu;
 pub(crate) mod shown;
 pub(crate) mod targets;
 pub(crate) use thingy_desktop_core::center::view_cache;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) mod window;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+#[allow(dead_code)]
+pub(crate) mod window {
+    use crate::error::{CommandError, Result};
+    use tauri::{AppHandle, Runtime, Window, WindowEvent};
+
+    pub const LABEL: &str = "center";
+
+    #[derive(Default)]
+    pub(crate) struct OnScreen;
+
+    #[derive(Default)]
+    pub(crate) struct FrameSave;
+
+    pub fn open<R: Runtime>(_app: &AppHandle<R>) -> Result<(), CommandError> {
+        Ok(())
+    }
+
+    pub(crate) fn hide_on_close<R: Runtime>(_window: &Window<R>) -> bool {
+        false
+    }
+
+    pub(crate) fn save_main_frame<R: Runtime>(_app: &AppHandle<R>) {}
+
+    pub(crate) fn is_center(label: &str) -> bool {
+        label == LABEL
+    }
+
+    pub(crate) fn closed<R: Runtime>(_app: &AppHandle<R>, _label: &str) {}
+
+    pub(crate) fn on_window_event<R: Runtime>(_window: &Window<R>, _event: &WindowEvent) {}
+
+    pub(crate) fn forget<R: Runtime>(_app: &AppHandle<R>, _label: &str) {}
+
+    #[tauri::command]
+    pub fn center_close_window(_window: Window) -> Result<(), CommandError> {
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub fn open_center(_app: AppHandle) -> Result<(), CommandError> {
+        Ok(())
+    }
+}
 
 pub(crate) use shown::{Seen, Showing, Shown, on_screen, remember_for};
 pub(crate) use targets::{CenterTarget, Pending, open_on};

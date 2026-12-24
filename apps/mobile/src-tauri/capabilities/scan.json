@@ -1,6 +1,6 @@
 {
   "identifier": "scan",
-  "windows": ["main"],
+  "windows": ["center"],
   "platforms": ["android", "iOS"],
   "permissions": ["barcode-scanner:allow-scan", "barcode-scanner:allow-cancel", "barcode-scanner:allow-request-permissions"]
 }

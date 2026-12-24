@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use battery::{
     Manager as BatteryManager, State,
     units::{energy::joule, power::watt},
@@ -66,6 +67,7 @@ pub enum Context {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 #[strum(serialize_all = "snake_case")]
 enum PowerSource {
     Battery,
@@ -273,6 +275,7 @@ fn is_webview(name: &str) -> bool {
         || name.eq_ignore_ascii_case("msedgewebview2.exe")
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn record_battery() -> PowerSource {
     let batteries = BatteryManager::new().and_then(|manager| manager.batteries());
     let Ok(batteries) = batteries else {
@@ -317,6 +320,12 @@ fn record_battery() -> PowerSource {
     } else {
         PowerSource::External
     }
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn record_battery() -> PowerSource {
+    metrics::gauge!("thingy_desktop_battery_available").set(0.0);
+    PowerSource::Unknown
 }
 
 #[cfg(test)]

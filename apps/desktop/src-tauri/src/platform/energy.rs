@@ -1,7 +1,11 @@
 //! Resource sampling for battery profiling, done by the core
 //! (`platform::energy`), with how the windows are in use.
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use tauri::AppHandle;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri::{AppHandle, Manager};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use thingy_desktop_core::platform::energy::{self, Context};
 
 pub(crate) struct Sampling(tauri::async_runtime::JoinHandle<()>);
@@ -18,11 +22,18 @@ impl Drop for Sampling {
     }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) fn start(app: AppHandle) -> Option<Sampling> {
     let sampling = energy::sampling(move || context(&app))?;
     Some(Sampling(tauri::async_runtime::spawn(sampling)))
 }
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) fn start(_app: AppHandle) -> Option<Sampling> {
+    None
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn context(app: &AppHandle) -> Context {
     let mut visible = false;
 

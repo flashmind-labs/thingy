@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use std::{mem, time::Duration};
 use thingy_proto::{
     ActiveRun, AnswerApproval, ApiError, Chart, Chat, DeleteTurnsFrom, DeviceAnswer, DeviceQuery,
-    DeviceResult, Event, GetEvents, GetSession, HistoryEntry, MAX_UPLOAD, Platform, ReasoningLevel,
+    DeviceResult, Event, GetEvents, GetSession, HistoryEntry, MAX_UPLOAD, ReasoningLevel,
     Run, RunEvent, Upload, WebSource, agent_of_step, client::Replies,
 };
 use thingy_proto::{
@@ -410,7 +410,7 @@ impl Thingy {
             thinking: None,
             thinking_pick: sent.thinking,
             model_pick: sent.model,
-            platform: Some(Platform::Macos {}),
+            platform: Some(crate::link::current_platform()),
             files,
             research: false,
             voice: sent.voice,

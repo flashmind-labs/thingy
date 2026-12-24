@@ -15,7 +15,8 @@ import { drawSide, reloadChats } from "./sidebar.ts";
 import { PageTiming, pageName } from "./page-timing.ts";
 import { windowHistory } from "./window-router.ts";
 import { placeWindowParts } from "./window-root.ts";
-import { shell, windowHost } from "./window-shell.tsx";
+import { closeDrawer, shell, windowHost } from "./window-shell.tsx";
+import { syncMobileBack } from "./mobile-back.ts";
 
 let currentPage: Location | null = null;
 /// Set while ⌘[ or ⌘] moves, so the move is not a new visit.
@@ -50,6 +51,7 @@ export function goHistory(forward: boolean): boolean {
 
 /// Shows `target` in the pane.
 export function go(target: PaneTarget): boolean {
+  closeDrawer();
   // A link to a page only an account has lands on the page that signs in.
   if (pageHidden(target, state.subscribed)) return goHome();
 
@@ -71,6 +73,7 @@ export function go(target: PaneTarget): boolean {
   shownChanged();
   drawTop();
   drawSide();
+  syncMobileBack();
   if (previous && JSON.stringify(previous) !== JSON.stringify(next)) fadeIn(windowHost("pane-box"));
   void Promise.resolve(mounted).then(() => afterMount(pageName(S.view))).catch(e => console.warn("opening a page:", e));
   return true;

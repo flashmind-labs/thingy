@@ -83,7 +83,11 @@ pub fn computer_name() -> String {
         .map(|name| name.trim().to_owned())
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "Mac".into());
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "android")]
+    let mut name = String::from("Android");
+    #[cfg(target_os = "ios")]
+    let mut name = String::from("iPhone");
+    #[cfg(not(any(target_os = "macos", target_os = "android", target_os = "ios")))]
     let mut name = std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| "Computer".into());

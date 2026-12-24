@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "windows": ["center"],
+  "platforms": ["android", "iOS"],
+  "permissions": ["core:default", "notification:default"]
+}

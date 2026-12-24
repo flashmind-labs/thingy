@@ -1,8 +1,14 @@
 //! Open files, folders and web links with the operating system.
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) fn open(target: impl AsRef<std::ffi::OsStr>) -> crate::error::Result<()> {
     open::that_detached(target).map_err(anyhow::Error::from)?;
     Ok(())
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) fn open(_target: impl AsRef<std::ffi::OsStr>) -> crate::error::Result<()> {
+    Err(anyhow::anyhow!("opening local files is not supported on mobile").into())
 }
 
 pub(crate) fn reveal(path: &std::path::Path) -> crate::error::Result<()> {

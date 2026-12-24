@@ -44,14 +44,35 @@ export function layerTakes(event: Pick<KeyboardEvent, "key" | "isComposing" | "t
 }
 
 const stack = new LayerStack();
+const changeListeners = new Set<() => void>();
+const notifyChange = () => { for (const cb of changeListeners) cb(); };
 
 /// Opens a layer that Escape closes before anything under it; call the
 /// returned function when it closes.
 export function pushLayer(handler: EscapeHandler): () => void {
-  return stack.push(handler);
+  const remove = stack.push(handler);
+  notifyChange();
+  return () => {
+    remove();
+    notifyChange();
+  };
 }
 
 export const layerOpen = () => stack.size > 0;
+
+/// Invokes the topmost layer as if Escape was pressed; false when no layer is open.
+export function popTopLayer(): boolean {
+  const top = stack.top();
+  if (!top) return false;
+  top(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+  return true;
+}
+
+/// Subscribes to layer stack pushes and pops.
+export function onLayerChange(cb: () => void): () => void {
+  changeListeners.add(cb);
+  return () => { changeListeners.delete(cb); };
+}
 
 if (typeof document !== "undefined") {
   document.addEventListener("keydown", event => {

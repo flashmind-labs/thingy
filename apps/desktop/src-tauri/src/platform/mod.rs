@@ -7,11 +7,24 @@ mod open;
 pub(crate) use open::{open, reveal};
 
 pub(crate) mod logfile;
-#[cfg(unix)]
+#[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
 pub(crate) use thingy_desktop_core::platform::login_path;
 pub(crate) mod metrics;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "android", target_os = "ios")))]
 pub(crate) mod update;
 #[cfg(target_os = "macos")]
 #[path = "update_macos.rs"]
 pub(crate) mod update;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) mod update {
+    use tauri::AppHandle;
+
+    #[derive(Default)]
+    pub struct Updates;
+
+    pub async fn follow(_app: AppHandle) {}
+    pub fn install(_app: &AppHandle) {}
+    pub fn relaunching(_app: &AppHandle) -> bool {
+        false
+    }
+}

@@ -31,10 +31,26 @@ pub fn server_choice(
     })
 }
 
-/// A client for the server at `address` that signs with this computer's key
-/// and names the app as a Mac app at `version`.
+/// The platform this build runs on.
+pub fn current_platform() -> Platform {
+    #[cfg(target_os = "android")]
+    {
+        Platform::Android {}
+    }
+    #[cfg(target_os = "ios")]
+    {
+        Platform::Ios {}
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        Platform::Macos {}
+    }
+}
+
+/// A client for the server at `address` that signs with this device's key
+/// and names the app at `version`.
 pub fn client_at(address: &str, identity: &Identity, version: &str) -> anyhow::Result<Client> {
-    Ok(Client::new(address, secret_key(identity))?.with_app(Platform::Macos {}, version))
+    Ok(Client::new(address, secret_key(identity))?.with_app(current_platform(), version))
 }
 
 /// The server's chats, newest first as it lists them; the sessions alone

@@ -16,7 +16,10 @@ use crate::{
 use serde::Serialize;
 use std::{path::Path, sync::Arc};
 use tauri::{AppHandle, Emitter, Manager, State};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri_plugin_autostart::ManagerExt;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use tauri_plugin_opener::OpenerExt;
 use thingy_desktop_core::desktop::{background::Setting as Background, privacy::Shield};
 use thingy_proto::{
     LiveEngine,
@@ -79,7 +82,12 @@ pub fn start_over(
     thingy.chats().clear();
     views.clear();
     identity::forget(&app)?;
-    app.restart()
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    app.restart();
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    app.exit(0);
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -113,10 +121,14 @@ pub struct Settings {
 
 #[tauri::command]
 pub fn settings(app: AppHandle, thingy: Service<'_>) -> Settings {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let autostart = app.autolaunch().is_enabled().unwrap_or(false);
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let autostart = false;
     Settings {
         name: identity::computer_name(),
         version: app.package_info().version.to_string(),
-        autostart: app.autolaunch().is_enabled().unwrap_or(false),
+        autostart,
         notice_voice: thingy.notice_voice(),
         send_on_pause: thingy.send_on_pause(),
         pause_length: thingy.pause_length(),
@@ -173,13 +185,21 @@ pub fn set_notice_voice(thingy: Service<'_>, choice: NoticeVoice) {
 
 #[tauri::command]
 pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<()> {
-    let manager = app.autolaunch();
-    let result = if enabled {
-        manager.enable()
-    } else {
-        manager.disable()
-    };
-    result.map_err(|e| DesktopError::Other(e.into()))
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let manager = app.autolaunch();
+        let result = if enabled {
+            manager.enable()
+        } else {
+            manager.disable()
+        };
+        result.map_err(|e| DesktopError::Other(e.into()))
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = (app, enabled);
+        Ok(())
+    }
 }
 
 /// The app has no menu bar of its own, so the bar handles ⌘Q.
@@ -190,8 +210,18 @@ pub fn quit(app: AppHandle) {
 
 /// Opens a link from a reply in the browser, never in the bar.
 #[tauri::command]
-pub fn open_url(url: String) -> Result<()> {
-    thingy_desktop_core::platform::open_url(&url)
+pub fn open_url(app: AppHandle, url: String) -> Result<()> {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let _ = app;
+        thingy_desktop_core::platform::open_url(&url)
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        app.opener()
+            .open_url(&url, None::<&str>)
+            .map_err(|e| DesktopError::Other(e.into()))
+    }
 }
 
 /// Shows the app's log folder in Finder, for the tray's Show log.

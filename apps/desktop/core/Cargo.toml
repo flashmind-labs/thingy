@@ -10,7 +10,6 @@ mime_guess = "2"
 ammonia = "4"
 anyhow = "1"
 base64 = "0.23"
-battery = "0.7"
 # Only for the times in the log a problem report reads.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 dirs = "7"
@@ -52,6 +51,9 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
 # Killing a timed-out command's process group.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+battery = "0.7"
 
 # The assistant using this Mac (screenshots, the accessibility tree, the
 # mouse and keyboard), and live voice and the avatar.

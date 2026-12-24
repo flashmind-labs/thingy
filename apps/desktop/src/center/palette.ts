@@ -9,6 +9,7 @@ import { invoke, listen } from "../ui/tauri.ts";
 import type { PaneTarget } from "../bar/pane.ts";
 import { hitKey, rank, type Entry, type Hit, type HitKind, type PaletteIndex } from "./palette-rank.ts";
 import { PaletteSearch } from "./palette-search.ts";
+import { closeDrawer } from "./window-shell.tsx";
 import { state } from "./state.ts";
 import { IC } from "../ui/icons.tsx";
 
@@ -57,6 +58,7 @@ let leave: (() => void) | null = null;
 
 export function openPalette() {
   if (!deps) return;
+  closeDrawer();
   if (open) return field.current?.focus();
   open = true;
   leave = pushLayer(() => close());

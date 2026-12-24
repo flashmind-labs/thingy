@@ -20,6 +20,7 @@ use std::sync::Arc;
 #[cfg(target_os = "macos")]
 use tauri::ActivationPolicy;
 use tauri::{App, AppHandle, Manager, RunEvent, WindowEvent};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_deep_link::DeepLinkExt;
 use thingy::{Thingy, state::StateFile};
@@ -28,14 +29,22 @@ use thingy_desktop_core::thingy::{Chats, Setup};
 use voice::Voice;
 
 /// Passed to Thingy when it starts as a login item, so it stays in the tray.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const LOGIN_ARG: &str = "--login";
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn run() {
+    run_with(tauri::generate_context!());
+}
+
+pub fn run_with(context: tauri::Context) {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
     let _log = platform::logfile::start();
     log::info!("Thingy {} starting", env!("CARGO_PKG_VERSION"));
-    let context = tauri::generate_context!();
     // SAFETY: nothing else runs yet; Tauri starts its threads below.
-    #[cfg(unix)]
+    #[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
     if let Some(refresh) = unsafe { platform::login_path::adopt(&context.config().identifier) } {
         std::thread::spawn(move || refresh.run());
     }
@@ -52,13 +61,18 @@ pub fn run() {
     } else {
         builder.plugin(tauri_plugin_sparkle_updater::init())
     };
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "android", target_os = "ios")))]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder.plugin(tauri_plugin_autostart::init(
+        MacosLauncher::LaunchAgent,
+        Some(vec![LOGIN_ARG]),
+    ));
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let builder = builder
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_barcode_scanner::init());
     builder
-        .plugin(tauri_plugin_autostart::init(
-            MacosLauncher::LaunchAgent,
-            Some(vec![LOGIN_ARG]),
-        ))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
         .manage(Arc::new(chat::clipboard::ImageClipboard::default()))
@@ -411,6 +425,7 @@ fn hide_windows(app: &AppHandle) {
     // Where the main window is, for the next launch, before it hides.
     center::window::save_main_frame(app);
 
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     for (label, window) in app.webview_windows() {
         if let Err(e) = window.hide() {
             log::debug!("hiding {label} to quit: {e}");
@@ -461,6 +476,8 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     // launched the app.
     notices::notify::listen(&handle);
     let dir = thingy::identity::data_dir(&handle)?;
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    migrate_legacy_mobile(&dir);
     let identity = thingy::identity::load_or_create(&dir.join("identity.key"))?;
     let file = StateFile::new(dir.join("state.json"));
     let chats = Chats::load(dir.join("sync"));
@@ -569,25 +586,28 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     center::app_menu::install(app)?;
     tray::install(app, &thingy)?;
 
-    let as_login_item = std::env::args().any(|arg| arg == LOGIN_ARG);
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let as_login_item = std::env::args().any(|arg| arg == LOGIN_ARG);
 
-    if !as_login_item {
-        // Opened by the user, not as a login item: show the window.
-        if let Err(e) = center::open(&handle) {
-            log::warn!("opening the window at launch: {e}");
+        if !as_login_item {
+            // Opened by the user, not as a login item: show the window.
+            if let Err(e) = center::open(&handle) {
+                log::warn!("opening the window at launch: {e}");
+            }
         }
-    }
 
-    // The bar is made after the main window, so its hidden page does not load
-    // ahead of the chat, and zooms as it loads.
-    let bar = app
-        .config()
-        .app
-        .windows
-        .iter()
-        .find(|window| window.label == bar::LABEL)
-        .ok_or_else(|| anyhow::anyhow!("bar window config missing"))?;
-    navigation::guard(tauri::WebviewWindowBuilder::from_config(app, bar)?).build()?;
+        // The bar is made after the main window, so its hidden page does not load
+        // ahead of the chat, and zooms as it loads.
+        let bar = app
+            .config()
+            .app
+            .windows
+            .iter()
+            .find(|window| window.label == bar::LABEL)
+            .ok_or_else(|| anyhow::anyhow!("bar window config missing"))?;
+        navigation::guard(tauri::WebviewWindowBuilder::from_config(app, bar)?).build()?;
+    }
 
     // A sign-in link that started Thingy may show the bar, so it waits for it.
     if let Ok(Some(urls)) = app.deep_link().get_current() {
@@ -596,12 +616,51 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
         }
     }
 
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     refresh_login_item(&handle);
     Ok(())
 }
 
+/// Migrates a legacy mobile pairing (`identity` + `assistant`) into
+/// `identity.key` + `state.json` so paired devices stay connected.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn migrate_legacy_mobile(dir: &std::path::Path) {
+    let key_dst = dir.join("identity.key");
+    let key_src = dir.join("identity");
+    if !key_dst.exists() && key_src.exists() {
+        if let Err(e) = std::fs::copy(&key_src, &key_dst) {
+            log::warn!("migrating legacy mobile identity: {e}");
+        }
+    }
+
+    let state_dst = dir.join("state.json");
+    let assistant_src = dir.join("assistant");
+    if !state_dst.exists() && assistant_src.exists() {
+        if let Ok(raw) = std::fs::read_to_string(&assistant_src) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                let addr_str = if trimmed.starts_with("iroh:")
+                    || trimmed.starts_with("http://")
+                    || trimmed.starts_with("https://")
+                {
+                    trimmed.to_owned()
+                } else {
+                    format!("iroh:{trimmed}")
+                };
+                if let Ok(address) = addr_str.parse() {
+                    let mut saved = thingy::state::Saved::default();
+                    saved.link = thingy::state::LinkState::Linked;
+                    saved.assistant = Some(address);
+                    StateFile::new(state_dst).save(&saved);
+                }
+            }
+        }
+    }
+}
+
 /// Login items made before they carried `LOGIN_ARG` open the window at
 /// login; enabling again rewrites them with it.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn refresh_login_item(app: &AppHandle) {
     let manager = app.autolaunch();
 

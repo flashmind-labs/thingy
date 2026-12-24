@@ -287,17 +287,20 @@ mod other {
 
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let entry_id = lock(&DELIVERED).record(&notice.session_id, Shown { id, target });
-        let session = notice.session_id.clone();
-        let shown = app
+        let builder = app
             .notification()
             .builder()
             .id(id)
             .title(&notice.title)
-            .body(&notice.body)
-            .on_close(move || {
+            .body(&notice.body);
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let builder = {
+            let session = notice.session_id.clone();
+            builder.on_close(move || {
                 lock(&DELIVERED).forget(&session, entry_id);
             })
-            .show();
+        };
+        let shown = builder.show();
 
         if let Err(e) = shown {
             lock(&DELIVERED).forget(&notice.session_id, entry_id);

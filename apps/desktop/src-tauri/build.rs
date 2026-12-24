@@ -1,7 +1,10 @@
 fn main() {
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS");
+    if target_os.as_deref() == Ok("macos") {
         println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Frameworks");
     }
 
-    tauri_build::build();
+    if !matches!(target_os.as_deref(), Ok("android" | "ios")) {
+        tauri_build::build();
+    }
 }

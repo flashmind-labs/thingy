@@ -1,6 +1,6 @@
 {
   "identifier": "links",
-  "windows": ["main"],
+  "windows": ["center"],
   "platforms": ["android", "iOS"],
   "permissions": [
     {

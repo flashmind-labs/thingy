@@ -44,6 +44,7 @@ export class WindowHistory {
   }
   back() { return this.step(false); }
   forward() { return this.step(true); }
+  canGoBack(): boolean { return this.index > 0; }
   private step(forward: boolean): Location | null {
     if (forward ? this.index >= this.entries.length - 1 : this.index <= 0) return null;
     if (forward) this.history.forward(); else this.history.back();

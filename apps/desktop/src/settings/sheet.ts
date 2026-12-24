@@ -15,6 +15,17 @@ import { flushSync } from "react-dom";
 /// Settings as a sheet over the window: a dimmed backdrop and a centered sheet
 /// with its sections on the left.
 let settingsOpen: { scrim: HTMLElement; keys: (e: KeyboardEvent) => void; back: HTMLElement | null; render(content: ReactNode): void; dispose(): void } | null = null;
+const settingsListeners = new Set<() => void>();
+const notifySettings = () => { for (const cb of settingsListeners) cb(); };
+
+export function settingsIsOpen(): boolean {
+  return settingsOpen !== null;
+}
+
+export function onSettingsChange(cb: () => void): () => void {
+  settingsListeners.add(cb);
+  return () => { settingsListeners.delete(cb); };
+}
 const settingsTiming = new PageTiming(() => performance.now(), callback => { requestAnimationFrame(callback); }, () => !document.hidden, (page, ms) => { if (settingsOpen) { recordTiming("page", page, ms); perfOpened("settings", ms); } });
 
 export function openSettings(section?: string) {
@@ -44,6 +55,7 @@ export function openSettings(section?: string) {
   };
   window.addEventListener("keydown", keys, true);
   settingsOpen = { scrim, keys, back, render, dispose };
+  notifySettings();
   sheet.focus();
   pane.settings(sheet, section).then(() => { afterMount(); }).catch(e => console.warn("settings:", e));
 }
@@ -52,6 +64,7 @@ export function closeSettings() {
   if (!settingsOpen) return;
   const { keys, back, dispose } = settingsOpen;
   settingsOpen = null;
+  notifySettings();
   perfLayer("settings", false);
   settingsClosed();
   window.removeEventListener("keydown", keys, true);
