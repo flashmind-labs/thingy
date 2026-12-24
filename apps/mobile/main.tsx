@@ -48,7 +48,7 @@ import {
   type Source,
 } from "./threads";
 import { Decision } from "./decisions";
-import { Composer } from "./composer";
+import { Composer, type ModelDefaults } from "./composer";
 import { PictureViewer } from "./media";
 import { Assets, Replies, SentResults } from "./sent";
 import { StarterButton } from "./starter";
@@ -292,6 +292,22 @@ type Panel =
     }
   | { kind: "invite"; invitation: Invitation };
 /// Retry for a turn that others follow: they go, so it asks first.
+const MODELS = "models";
+
+/// The models as last read, so the composer names the right one at once.
+function savedModels(): { models: Model[]; defaults: ModelDefaults | null } {
+  try {
+    const saved = JSON.parse(localStorage.getItem(MODELS) ?? "null");
+    return {
+      models: Array.isArray(saved?.models) ? saved.models : [],
+      defaults:
+        typeof saved?.defaults?.model === "string" ? saved.defaults : null,
+    };
+  } catch {
+    return { models: [], defaults: null };
+  }
+}
+
 function RetryOver({ retry }: { retry: () => void }) {
   const [asked, ask] = useState(false);
   return (
@@ -378,7 +394,12 @@ function App() {
       />
     </div>
   );
-  const [models, setModels] = useState<Model[]>([]);
+  const [models, setModels] = useState(() => savedModels().models);
+  const [defaults, setDefaults] = useState(() => savedModels().defaults);
+  useEffect(() => {
+    if (!models.length && !defaults) return;
+    localStorage.setItem(MODELS, JSON.stringify({ models, defaults }));
+  }, [models, defaults]);
 
   const [items, setItems] = useState<Chat[]>([]);
   const [linked, setLinked] = useState(false);
@@ -478,6 +499,9 @@ function App() {
     if (gone !== true) return;
     revision.current++;
     await threads.wipe();
+    localStorage.removeItem(MODELS);
+    setModels([]);
+    setDefaults(null);
     setItems([]);
     setBots([]);
     setRoutines([]);
@@ -492,44 +516,106 @@ function App() {
     const chats = await invoke<Chat[] | null>("chats").catch(() => null);
     if (chats && current === revision.current) setItems(chats);
   }
+  /// The next try after a read that failed, and how many failed in a row.
+  const retry = useRef({ timer: 0, failed: 0 });
+  function retryLater() {
+    window.clearTimeout(retry.current.timer);
+    const wait = Math.min(2000 * 2 ** retry.current.failed++, 30_000);
+    retry.current.timer = window.setTimeout(() => {
+      if (!document.hidden) void refresh();
+    }, wait);
+  }
   async function refresh() {
     const current = ++revision.current;
-    setListState("loading");
-    try {
-      const chats = await invoke<Chat[] | null>("chats");
-      if (current !== revision.current) return;
-      if (!chats) {
-        setListState("offline");
-        return;
-      }
-      setItems(chats);
-      setListState("ready");
-      void threads.listed(chats);
-    } catch {
-      if (current === revision.current) setListState("offline");
+    window.clearTimeout(retry.current.timer);
+    setListState((state) => (state === "offline" ? state : "loading"));
+    const chats = await invoke<Chat[] | null>("chats").catch(() => null);
+    if (current !== revision.current) return;
+    if (!chats) {
+      setListState("offline");
+      retryLater();
       await removed();
       return;
     }
+    setItems(chats);
+    setListState("ready");
+    void threads.listed(chats);
     void threads.questions();
-    void invoke<ProviderAuthStatus>("provider_auth", { request: {} })
-      .then((value) => {
-        if (
-          current === revision.current &&
-          typeof value?.can_change === "boolean"
-        )
-          setAuth(value);
-      })
-      .catch(() => {});
-    void invoke<Routine[]>("routines")
-      .then((data) => setRoutines(data ?? []))
-      .catch(() => {});
-    void invoke<Bot[]>("bots")
-      .then(setBots)
-      .catch(() => {});
-    void invoke<{ models: Model[]; choices?: Model[] }>("models")
-      .then((m) => setModels(m.models ?? m.choices ?? []))
-      .catch(() => {});
+
+    const read = await Promise.all([
+      invoke<ProviderAuthStatus>("provider_auth", { request: {} })
+        .then((value) => {
+          if (
+            current === revision.current &&
+            typeof value?.can_change === "boolean"
+          )
+            setAuth(value);
+          return true;
+        })
+        .catch(() => false),
+      invoke<Routine[]>("routines")
+        .then((data) => {
+          setRoutines(data ?? []);
+          return true;
+        })
+        .catch(() => false),
+      invoke<Bot[]>("bots")
+        .then((data) => {
+          setBots(data);
+          return true;
+        })
+        .catch(() => false),
+      invoke<{ models: Model[]; choices?: Model[] }>("models")
+        .then((m) => {
+          setModels(m.models ?? m.choices ?? []);
+          return true;
+        })
+        .catch(() => false),
+      readDefaults(),
+    ]);
+    if (current !== revision.current) return;
+    if (read.every(Boolean)) retry.current.failed = 0;
+    // A server too old to know one of these never answers it.
+    else if (retry.current.failed < 5) retryLater();
   }
+  /// The model and thinking a chat starts with. False when it was not read.
+  async function readDefaults() {
+    try {
+      const owner = await invoke<{
+        chat: ModelDefaults;
+        jobs: { job: string; setting: ModelDefaults }[];
+      }>("owner_models", { request: {} });
+      if (owner?.chat)
+        setDefaults(
+          owner.jobs.find((job) => job.job === "chat")?.setting ?? owner.chat,
+        );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  // They change in Settings and with the connected providers.
+  const atChat = panel === null;
+  useEffect(() => {
+    if (atChat && auth) void readDefaults();
+  }, [atChat, auth?.chatgpt_connected, auth?.openrouter_connected]);
+  // Back in the app or on the network: what failed is read again at once.
+  const again = useRef(() => {});
+  again.current = () => {
+    if (document.hidden || !retry.current.failed) return;
+    retry.current.failed = 0;
+    void refresh();
+  };
+  useEffect(() => {
+    const now = () => again.current();
+    document.addEventListener("visibilitychange", now);
+    window.addEventListener("online", now);
+    return () => {
+      document.removeEventListener("visibilitychange", now);
+      window.removeEventListener("online", now);
+      window.clearTimeout(retry.current.timer);
+    };
+  }, []);
   async function home(paired: boolean) {
     const { fresh, cached } = await threads.restore();
     setItems(cached);
@@ -1206,6 +1292,7 @@ function App() {
             threads={threads}
             bot={bot}
             models={models}
+            defaults={defaults}
             busy={busy}
             finding={finding}
             closeFind={() => setFinding(false)}

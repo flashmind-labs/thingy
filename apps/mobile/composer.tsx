@@ -25,12 +25,19 @@ import { Recorder } from "./dictation";
 import type { ListedModel as Model } from "../desktop/src/settings/models-state.ts";
 import type { Thread, useThreads } from "./threads";
 
+export type ModelDefaults = {
+  model: string;
+  thinking: string | null;
+  default_thinking: string | null;
+};
+
 export function Composer({
   auth,
   t,
   threads,
   bot,
   models,
+  defaults,
   busy,
   finding,
   closeFind,
@@ -39,35 +46,15 @@ export function Composer({
   threads: ReturnType<typeof useThreads>;
   bot: Bot | null;
   models: Model[];
+  defaults: ModelDefaults | null;
   auth: ProviderAuthStatus | null;
   busy: boolean;
   finding: boolean;
   closeFind: () => void;
 }) {
-  type Defaults = {
-    model: string;
-    thinking: string | null;
-    default_thinking: string | null;
-  };
-
-  const [defaults, setDefaults] = useState<Defaults | null>(null);
-  useEffect(() => {
-    let active = true;
-    void invoke<{ chat: Defaults; jobs: { job: string; setting: Defaults }[] }>(
-      "owner_models",
-      { request: {} },
-    )
-      .then((owner) => {
-        if (active && owner?.chat)
-          setDefaults(
-            owner.jobs.find((job) => job.job === "chat")?.setting ?? owner.chat,
-          );
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [auth?.chatgpt_connected, auth?.openrouter_connected]);
+  /// Null until the server said it: a made-up name would pass for a model of
+  /// OpenRouter.
+  const defaultId = bot?.model || defaults?.model || null;
   const field = useRef<HTMLTextAreaElement>(null);
   const [find, search] = useState("");
   const [index, select] = useState(0);
@@ -259,23 +246,27 @@ export function Composer({
                   }}
                 />
               </label>
-              <ModelPicker
-                providerAuth={auth}
-                openUsage={(url) => {
-                  if (url.startsWith("https://")) void openUrl(url);
-                }}
-                all={models}
-                defaultId={bot?.model || defaults?.model || "Default model"}
-                modelOverride={t.model || null}
-                thinkingOverride={t.thinking}
-                settingsThinking={normalizeThinking(
-                  defaults?.thinking ?? defaults?.default_thinking ?? null,
-                )}
-                setModelPick={(model) =>
-                  threads.change(t, { model: model ?? "" })
-                }
-                setPick={(thinking) => threads.change(t, { thinking })}
-              />
+              {defaultId ? (
+                <ModelPicker
+                  providerAuth={auth}
+                  openUsage={(url) => {
+                    if (url.startsWith("https://")) void openUrl(url);
+                  }}
+                  all={models}
+                  defaultId={defaultId}
+                  modelOverride={t.model || null}
+                  thinkingOverride={t.thinking}
+                  settingsThinking={normalizeThinking(
+                    defaults?.thinking ?? defaults?.default_thinking ?? null,
+                  )}
+                  setModelPick={(model) =>
+                    threads.change(t, { model: model ?? "" })
+                  }
+                  setPick={(thinking) => threads.change(t, { thinking })}
+                />
+              ) : (
+                <div className="dmodel" />
+              )}
               <button
                 type="button"
                 className="dictate"

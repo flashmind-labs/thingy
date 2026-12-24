@@ -54,6 +54,15 @@ for (const browser of [chromium, webkit])
                     pinned: false,
                     bot_id: null,
                   }));
+                case "owner_models":
+                  return {
+                    chat: {
+                      model: "example/other",
+                      thinking: null,
+                      default_thinking: "low",
+                    },
+                    jobs: [],
+                  };
                 case "models":
                   return {
                     models: [

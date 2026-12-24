@@ -19,6 +19,13 @@ const shots: Shot[] = [
   { name: "secret", chat: "secret" },
   { name: "tools", chat: "tools" },
   { name: "home" },
+  {
+    name: "picker",
+    steps: async (page) => {
+      await page.locator(".dmodel-pill").click();
+      await page.locator(".dmodel-pick").waitFor();
+    },
+  },
   { name: "chats", steps: chats },
   {
     name: "chat-menu",
@@ -407,6 +414,7 @@ const names = only.split(",").filter(Boolean);
                         ];
                       case "owner_models":
                         return {
+                          chat: { model: "example/fast", thinking: "low" },
                           can_change: true,
                           jobs: ["chat", "routines", "decisions"].map(
                             (job) => ({
