@@ -186,3 +186,29 @@ html[data-mobile="1"] .cwin > .cc-main {
   border-radius: 0;
   box-shadow: none;
 }
+
+/* A held suggestion's prompt: a sheet from the bottom edge, dragged down to dismiss. */
+html[data-mobile="1"] .dstarters .dbtn { transition: transform 160ms var(--ease), background 160ms ease; -webkit-tap-highlight-color: transparent }
+html[data-mobile="1"] .dstarters .dbtn:active { transform: scale(.96); background: var(--hover) }
+.am-scrim.dpsheet-scrim { z-index: 45; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 0; overflow: hidden; background: rgb(0 0 0 / .45); touch-action: none;
+  -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; animation: dpfade 220ms ease both; transition: opacity 220ms ease }
+.dpsheet-scrim[data-leaving] { opacity: 0 }
+.dpsheet { box-sizing: border-box; width: 100%; max-width: 560px; border-radius: 28px 28px 0 0; background: var(--surface); color: var(--fg); outline: 0;
+  transform: translateY(var(--drag, 0px)); transition: transform 260ms var(--ease-sheet); animation: dprise 320ms var(--ease-sheet) }
+.dpsheet.dragging { transition: none }
+.dpsheet-scrim[data-leaving] .dpsheet { transform: translateY(100%); transition: transform 220ms cubic-bezier(.4, 0, 1, 1) }
+.dpsheet .in { padding: 0 24px max(24px, calc(env(safe-area-inset-bottom) + 12px)); touch-action: none }
+.dpsheet .grab { display: grid; place-items: center; height: 28px }
+.dpsheet .grab::before { content: ""; width: 32px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--muted) 45%, transparent) }
+.dpsheet h2 { margin: 4px 0 6px; font: 500 14px/20px var(--body); letter-spacing: 0; color: var(--muted) }
+.dpsheet p { margin: 4px 0 24px; max-height: 50dvh; overflow: hidden; font-size: 18px; line-height: 27px; white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: pretty }
+.dpsheet p.long { overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y }
+.dpsheet h2 + p { margin-top: 0 }
+.dpsheet .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px }
+.dpsheet .acts button { all: unset; box-sizing: border-box; height: 52px; border-radius: 26px; background: var(--elev); color: var(--fg); font: 600 16px/52px var(--body); text-align: center; transition: transform 160ms var(--ease), opacity 160ms ease }
+.dpsheet .acts button.pri { background: var(--accent); color: var(--on-accent) }
+.dpsheet .acts button:active { transform: scale(.97); opacity: .85 }
+.dpsheet .acts button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+@keyframes dpfade { from { opacity: 0 } }
+@keyframes dprise { from { transform: translateY(100%) } }
+@media (prefers-reduced-motion: reduce) { .dpsheet, .dpsheet-scrim { animation: none !important; transition: none !important } }
