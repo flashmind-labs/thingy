@@ -46,7 +46,7 @@ for (const browser of [chromium, webkit]) {
                 value: string;
                 delta: {
                   onmessage: (update: {
-                    kind: "progress" | "text";
+                    kind: "waiting" | "text";
                     text: string;
                   }) => void;
                 };
@@ -122,8 +122,8 @@ for (const browser of [chromium, webkit]) {
                   return "completed";
                 }
                 args.delta.onmessage({
-                  kind: "progress",
-                  text: "Checking calendar…",
+                  kind: "waiting",
+                  text: "Checking calendar",
                 });
                 await new Promise<void>((resolve) =>
                   window.addEventListener("continue-reply", () => resolve(), {
@@ -207,7 +207,7 @@ for (const browser of [chromium, webkit]) {
       await sidebar.waitFor({ state: "hidden" });
       assert.equal(await page.locator("textarea").inputValue(), prompt);
       await page.getByRole("button", { name: "Send" }).click();
-      await page.getByText("Checking calendar…").waitFor();
+      await page.getByText("Checking calendar").waitFor();
       const bubble = page.locator(".user.md .said");
       for (const selector of [
         "strong",
@@ -252,7 +252,7 @@ for (const browser of [chromium, webkit]) {
         await page.evaluate(() => sessionStorage.getItem("copied")),
         "It works",
       );
-      assert.equal(await page.getByText("Checking calendar…").count(), 0);
+      assert.equal(await page.getByText("Checking calendar").count(), 0);
       await page.getByRole("button", { name: "Chats" }).click();
       await sidebar.getByRole("button", { name: "New chat" }).click();
       await page.locator("textarea").waitFor();

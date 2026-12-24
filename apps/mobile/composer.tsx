@@ -23,7 +23,7 @@ import { withQuote, quoteBlock } from "../desktop/src/chat/quote-state.ts";
 import { attachments } from "./media";
 import { Recorder } from "./dictation";
 import type { ListedModel as Model } from "../desktop/src/settings/models-state.ts";
-import type { Thread, useThreads } from "./threads";
+import { phase, type Thread, type useThreads } from "./threads";
 
 export type ModelDefaults = {
   model: string;
@@ -113,7 +113,7 @@ export function Composer({
       t.steer = null;
       await invoke("stop", { request: { id } });
       if (t.runId !== id || !t.progress) return;
-      t.progress = "Stopping…";
+      phase(t, "Stopping");
       threads.redraw();
     } catch (e) {
       fail(String(e));

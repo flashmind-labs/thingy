@@ -16,6 +16,17 @@ import { EDIT_LOCKED } from "../desktop/src/chat/prompt-editor-view.tsx";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { get, set, del, delMany, entries, keys } from "idb-keyval";
 import { useRef, useReducer, useEffect } from "react";
+import {
+  endTool,
+  heldUp,
+  liveLine,
+  noHoldups,
+  startTool,
+  think,
+  write,
+  type LiveLine,
+  type TurnStep,
+} from "../desktop/src/chat/turn-steps-state.ts";
 import type { ThinkingLevel } from "../desktop/src/chat/thinking-state.ts";
 import { useNotifications } from "./notifications";
 import {
@@ -173,7 +184,11 @@ export type Question =
     };
 type ReplyUpdate =
   | Question
-  | { kind: "text" | "progress" | "started" | "failed"; text: string }
+  | {
+      kind: "text" | "waiting" | "thinking" | "started" | "failed";
+      text: string;
+    }
+  | { kind: "compacting" | "unreachable"; text: boolean }
   | {
       kind: "tool";
       text: { name: string; call_id: string; description: string };
@@ -209,6 +224,8 @@ export type Thread = Draft & {
   messages: Message[];
   scheduled: Set<number>;
   progress: string | null;
+  /// The line under the running reply; null while its text says it is alive.
+  live: LiveLine | null;
   runId: string | null;
   error: string;
   /// Why the newest turn did not finish, when its run failed.
@@ -247,6 +264,7 @@ function create(chat: Chat, draft: Draft): Thread {
     messages: [],
     scheduled: new Set(),
     progress: null,
+    live: null,
     runId: null,
     error: "",
     failure: "",
@@ -349,6 +367,11 @@ type ActiveRun = {
   status: string;
   scheduled: string | null;
 };
+/// What the chat does besides a reply, or null once it is done.
+export function phase(t: Thread, doing: string | null) {
+  t.progress = doing;
+  t.live = doing === null ? null : { kind: "working", start: null, doing };
+}
 /// Runs `work` one at a time. Calls that come while it runs make it run once
 /// more after, so none is lost and none piles up.
 function onceAtATime(work: () => Promise<void>) {
@@ -737,6 +760,13 @@ export function useThreads(
       : before;
     t.messages = turns;
     t.progress = resume ? "Resuming…" : "Sending…";
+    // The same steps and line as the desktop's running turn.
+    const work: TurnStep[] = [];
+    let holdups = noHoldups();
+    const alive = () => {
+      t.live = liveLine(work, holdups, at);
+    };
+    alive();
     t.error = "";
     t.failure = "";
     t.runId = resume;
@@ -803,7 +833,29 @@ export function useThreads(
     }
     delta.onmessage = (u) => {
       if (!active) return;
+      const now = Date.now();
       switch (u.kind) {
+        case "compacting":
+          holdups = heldUp(
+            holdups,
+            { kind: u.text ? "compacting" : "compacted" },
+            now,
+          );
+          break;
+        case "unreachable":
+          holdups = heldUp(
+            holdups,
+            { kind: "connection", reach: u.text ? "lost" : "back" },
+            now,
+          );
+          break;
+        default:
+          holdups = heldUp(holdups, { kind: "progress" }, now);
+      }
+      switch (u.kind) {
+        case "thinking":
+          think(work, u.text, now);
+          break;
         case "started":
           t.runId = u.text;
           steer();
@@ -822,12 +874,26 @@ export function useThreads(
             ...t.steps,
             { name, call_id, output: "", success: false, pending: true },
           ];
+          startTool(
+            work,
+            {
+              id: call_id,
+              name,
+              label: description,
+              state: "run",
+              agent: null,
+              args: null,
+              output: null,
+            },
+            now,
+          );
           paused = true;
           drawReply();
           break;
         }
         case "step": {
           const step = u.text;
+          endTool(work, step.call_id, step.success, "");
           // A call from before a follow-up ends in the turn that started it.
           const holds = (row: Message) =>
             row[3].some((s) => s.pending && s.call_id === step.call_id);
@@ -853,9 +919,6 @@ export function useThreads(
           drawReply();
           break;
         }
-        case "progress":
-          t.progress = u.text;
-          break;
         case "sources":
           t.sources.set(at, u.text);
           break;
@@ -864,7 +927,7 @@ export function useThreads(
           if (paused && reply) reply = reply.trimEnd() + "\n\n";
           paused = false;
           reply += u.text;
-          t.progress = "Replying…";
+          if (work.at(-1)?.kind !== "text") write(work, work.length, "", now);
           drawReply();
           break;
         case "failed":
@@ -878,6 +941,9 @@ export function useThreads(
           t.question = u;
           break;
       }
+      alive();
+      if (u.kind === "waiting")
+        t.live = { kind: "working", start: at, doing: u.text };
       redraw();
     };
     try {
@@ -974,6 +1040,7 @@ export function useThreads(
     } finally {
       active = false;
       t.progress = null;
+      t.live = null;
       t.runId = null;
       t.sending = null;
       redraw();
@@ -1033,7 +1100,7 @@ export function useThreads(
     const { prompt, start } = stop;
     const id = t.chat.id;
     t.generation++;
-    t.progress = "Checking chat…";
+    phase(t, "Checking chat");
     t.error = "";
     redraw();
     try {
@@ -1064,11 +1131,11 @@ export function useThreads(
         });
       }
       t.messages = saved.slice(0, start);
-      t.progress = null;
+      phase(t, null);
       submit(t, prompt[1], false);
     } catch (e) {
       t.error = String(e);
-      t.progress = null;
+      phase(t, null);
       redraw();
     }
   }
@@ -1081,7 +1148,7 @@ export function useThreads(
     const id = t.chat.id;
     const request = { session_id: id };
     t.generation++;
-    t.progress = "Checking chat…";
+    phase(t, "Checking chat");
     t.error = "";
     redraw();
 
@@ -1105,10 +1172,10 @@ export function useThreads(
           request: { session_id: id, timestamp: at },
         });
       t.messages = t.messages.slice(0, index);
-      t.progress = null;
+      phase(t, null);
       submit(t, text, false, files);
     } catch (error) {
-      t.progress = null;
+      phase(t, null);
       redraw();
       throw error;
     }
@@ -1118,14 +1185,14 @@ export function useThreads(
     const prompt = t.outbox[0];
     if (!prompt || t.progress) return;
     t.generation++;
-    t.progress = "Checking delivery…";
+    phase(t, "Checking delivery");
     redraw();
     try {
       await reload(t);
       const run = await invoke<{ id: string } | null>("active_run", {
         request: { session_id: t.chat.id },
       });
-      t.progress = null;
+      phase(t, null);
       if (run) {
         await stream(t, null, run.id);
         return;
@@ -1133,7 +1200,7 @@ export function useThreads(
       await stream(t, prompt, null);
     } catch (e) {
       t.error = String(e);
-      t.progress = null;
+      phase(t, null);
       redraw();
     }
   }

@@ -178,7 +178,7 @@ for (const browser of [chromium, webkit])
                   if (!sessionStorage.getItem("first")) {
                     sessionStorage.setItem("first", JSON.stringify(request));
                     active = true;
-                    emit({ kind: "progress", text: "Waiting on network" });
+                    emit({ kind: "waiting", text: "Waiting on network" });
                     await new Promise<void>((resolve) =>
                       window.addEventListener("fail", () => resolve(), {
                         once: true,

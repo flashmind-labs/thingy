@@ -1,6 +1,7 @@
 // Parts a turn's rows share in a Thingy chat and a coding agent's log: the
 // heading, a step's mark and a running clock.
 import { memo, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { LiveKind, LiveLine } from "./turn-steps-state.ts";
 import { clock, duration, heading, type TurnState } from "./turn-format.ts";
 import { Icon } from "../ui/icons.tsx";
 import { Spinner, spinPhase } from "../ui/kit.tsx";
@@ -61,6 +62,18 @@ export function Since({ start, className, title }: { start: number; className?: 
   useSyncExternalStore(subscribeSecond, shown, shown);
   useLayoutEffect(tickClocks);
   return <span ref={node => { el.current = node; return placeClock(node); }} className={className} data-since={start} title={title}>{duration(Date.now() - start)}</span>;
+}
+
+const LIVE_LEADS: Record<LiveKind, string> = {
+  thinking: "Thinking",
+  working: "Working",
+  compacting: "Compacting the chat",
+  unreachable: "Can't reach Thingy's server, retrying",
+};
+/// The line under a running turn, its text swept by a highlight.
+export function LiveLineView({ value }: { value: LiveLine }) {
+  const lead = value.doing ?? LIVE_LEADS[value.kind];
+  return <div className="dthink dlive live"><span className="lb" title={lead}>{lead}</span>{value.start !== null && <Since className="since" start={value.start} />}</div>;
 }
 
 // One timer serves every clock, and stops while none is in the page or the

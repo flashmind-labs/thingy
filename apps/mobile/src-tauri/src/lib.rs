@@ -402,7 +402,14 @@ fn chat_history(entries: Vec<HistoryEntry>) -> History {
 #[derive(serde::Serialize)]
 #[serde(tag = "kind", content = "text", rename_all = "snake_case")]
 enum ReplyUpdate {
-    Progress(String),
+    /// The reply waits on something the phone does not show.
+    Waiting(String),
+    /// More of the thought the model is writing.
+    Thinking(String),
+    /// The server summarizes the chat's older messages, or is done with it.
+    Compacting(bool),
+    /// The server is out of reach, or back.
+    Unreachable(bool),
     Text(String),
     /// The run failed, and says why. The prompt reached it, so it stays.
     Failed(String),
@@ -483,7 +490,6 @@ async fn send(
     options: TurnOptions,
     delta: Channel<ReplyUpdate>,
 ) -> tauri::Result<TurnResult> {
-    let progress = |label: String| delta.send(ReplyUpdate::Progress(label));
     if options.images.len() > 8 {
         return Err(anyhow::anyhow!("Attach up to eight images").into());
     }
@@ -531,7 +537,7 @@ async fn send(
             Ok(Ok(stream)) => stream,
             Ok(Err(error)) if !retryable(&error) => return Err(error.into()),
             _ => {
-                progress("Reconnecting…".into())?;
+                delta.send(ReplyUpdate::Unreachable(true))?;
                 client = phone.reconnect(&client)?;
                 timeout(READ_TIMEOUT, client.stream(&request))
                     .await
@@ -542,7 +548,6 @@ async fn send(
     let mut after = 0;
     let mut resumed = false;
     let mut drops: u32 = 0;
-    let mut thinking = false;
     loop {
         let event = match timeout(Duration::from_secs(90), replies.next()).await {
             Ok(Ok(Some(event))) => event,
@@ -550,7 +555,7 @@ async fn send(
             _ if drops < MAX_DROPS && run.is_some() => {
                 drops += 1;
                 resumed = true;
-                progress("Reconnecting…".into())?;
+                delta.send(ReplyUpdate::Unreachable(true))?;
 
                 // The first try is at once; the ones after it wait longer each time.
                 if drops > 1 {
@@ -570,7 +575,7 @@ async fn send(
                 match timeout(READ_TIMEOUT, client.stream(&resume)).await {
                     Ok(Ok(stream)) => {
                         replies = stream;
-                        progress("Waiting for reply…".into())?;
+                        delta.send(ReplyUpdate::Unreachable(false))?;
                     }
                     Ok(Err(error)) if !retryable(&error) => return Err(error.into()),
                     _ => {}
@@ -587,18 +592,13 @@ async fn send(
         };
         after = event.seq;
         drops = 0;
-        if !matches!(event.event, RunEvent::ReasoningDelta { .. }) {
-            thinking = false
-        }
         match event.event {
             RunEvent::RunStarted { run_id, .. } => {
                 delta.send(ReplyUpdate::Started(run_id.clone()))?;
                 run = Some(run_id);
-                progress("Thinking…".into())?;
             }
-            RunEvent::ReasoningDelta { .. } if !thinking => {
-                thinking = true;
-                progress("Thinking…".into())?;
+            RunEvent::ReasoningDelta { delta: thought } => {
+                delta.send(ReplyUpdate::Thinking(thought))?
             }
             RunEvent::ToolStarted {
                 name,
@@ -610,8 +610,6 @@ async fn send(
                     call_id,
                     description,
                 })?;
-                // The call's own row says what it does.
-                progress("Working…".into())?;
             }
             RunEvent::ToolResult {
                 name,
@@ -625,7 +623,6 @@ async fn send(
                     output,
                     success,
                 })))?;
-                progress("Reviewing results…".into())?;
             }
             RunEvent::Sources { sources } => delta.send(ReplyUpdate::Sources(sources))?,
             RunEvent::DeviceQuery { query_id, query } => {
@@ -645,16 +642,15 @@ async fn send(
                         ask,
                     })?,
                     _ => {
-                        progress("Waiting for desktop…".into())?;
+                        delta.send(ReplyUpdate::Waiting("Waiting for the desktop".into()))?;
                         continue;
                     }
                 }
-                progress("Waiting for your answer…".into())?;
             }
             // Not asked for.
             RunEvent::AgentStarted { .. } => {}
-            RunEvent::Compacting {} => progress("Summarizing conversation…".into())?,
-            RunEvent::Compacted {} => progress("Thinking…".into())?,
+            RunEvent::Compacting {} => delta.send(ReplyUpdate::Compacting(true))?,
+            RunEvent::Compacted {} => delta.send(ReplyUpdate::Compacting(false))?,
 
             RunEvent::TextDelta { delta: text } => delta.send(ReplyUpdate::Text(text))?,
             RunEvent::Error { message } => {

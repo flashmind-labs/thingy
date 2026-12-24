@@ -48,6 +48,7 @@ import {
   type Source,
 } from "./threads";
 import { Decision } from "./decisions";
+import { LiveLineView } from "../desktop/src/chat/turn-heading-view.tsx";
 import { Composer, type ModelDefaults } from "./composer";
 import { PictureViewer } from "./media";
 import { Assets, Replies, SentResults } from "./sent";
@@ -1264,11 +1265,14 @@ function App() {
                 )}
               </div>
             )}
-            {progress && (
-              <div role="status" className="work-status">
-                {threads.scheduled.has(chat.id) &&
-                  threads.scheduled.get(chat.id) + " · "}
-                {progress}
+            {progress && thread.live && !thread.question && (
+              <div className="live-line">
+                {threads.scheduled.has(chat.id) && (
+                  <span className="live-of">
+                    {threads.scheduled.get(chat.id)}
+                  </span>
+                )}
+                <LiveLineView value={thread.live} />
               </div>
             )}
             {opening && (

@@ -690,6 +690,27 @@ dialog#pane-box::backdrop {
   padding: 10px 4px;
   overflow-wrap: anywhere;
 }
+/* The line under a running reply: the desktop's, at the phone's text size. */
+.live-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 4px;
+}
+.live-line .live-of {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  color: var(--muted);
+}
+.live-line .dlive,
+.live-line .dlive .lb {
+  font-size: 14px;
+}
 .work-status::before {
   content: "";
   width: 13px;

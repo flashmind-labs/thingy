@@ -107,7 +107,13 @@ for (const browser of [chromium, webkit]) {
                 case "send": {
                   const emit = args.delta.onmessage;
                   emit({ kind: "started", text: "run" });
+                  await on("think");
+                  emit({ kind: "thinking", text: "**Reading the inbox**\n" });
+                  await on("lose");
+                  emit({ kind: "unreachable", text: true });
+                  await on("write");
                   emit({ kind: "text", text: "Let me look." });
+                  await on("call");
                   emit({
                     kind: "tool",
                     text: {
@@ -179,6 +185,29 @@ for (const browser of [chromium, webkit]) {
         .getByRole("textbox", { name: "Message", exact: true })
         .fill("Any mail?");
       await page.getByRole("button", { name: "Send", exact: true }).click();
+      // The line under the reply is the desktop's: swept, with the time so far.
+      const line = page.locator(".live-line .dlive.live .lb");
+      const go = (event: string) =>
+        page.evaluate((name) => window.dispatchEvent(new Event(name)), event);
+      await line.getByText("Thinking", { exact: true }).waitFor();
+      assert.match(
+        await line.evaluate((el) => getComputedStyle(el).animationName),
+        /dthinksweep/,
+      );
+      await page.locator(".live-line .since").waitFor();
+      if (process.env.SHOTS)
+        await page.screenshot({
+          path: process.env.SHOTS + "/thinking-" + browser.name() + ".png",
+        });
+      await go("think");
+      await line.getByText("Reading the inbox", { exact: true }).waitFor();
+      await go("lose");
+      await line.getByText(/^Can't reach/).waitFor();
+      await go("write");
+      await page.getByText("Let me look.").waitFor();
+      assert.equal(await line.count(), 0);
+      await go("call");
+      await line.getByText("Working", { exact: true }).waitFor();
       const live = steps.last();
       await live.getByText("fetch emails").waitFor();
       await live.locator(".dspin").waitFor();
@@ -190,8 +219,9 @@ for (const browser of [chromium, webkit]) {
       await page.evaluate(() => window.dispatchEvent(new Event("result")));
       await live.locator(".dspin").waitFor({ state: "detached" });
       await live.locator(".dok").waitFor();
+      await line.getByText("Thinking", { exact: true }).waitFor();
       await page.evaluate(() => window.dispatchEvent(new Event("finish")));
-      await page.locator(".work-status").waitFor({ state: "detached" });
+      await line.waitFor({ state: "detached" });
       assert.equal(await live.getByText("fetch emails").count(), 0);
 
       // Expanded in the settings, they show without a tap.

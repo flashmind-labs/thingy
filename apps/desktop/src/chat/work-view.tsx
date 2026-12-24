@@ -13,7 +13,7 @@ import { writeClipboard } from "../ui/parts.ts";
 import { liveText } from "./karaoke.ts";
 import { clock, thoughtLabel } from "./turn-format.ts";
 import { attachLive } from "./thoughtlive.ts";
-import { AgentTurnHeading, Since, tickClocks, type TurnHeading } from "./turn-heading-view.tsx";
+import { AgentTurnHeading, LiveLineView, tickClocks, type TurnHeading } from "./turn-heading-view.tsx";
 import { RouteView } from "./route-view.tsx";
 import { ShownView } from "./shown-view.tsx";
 import { Sources } from "./sources-view.tsx";
@@ -30,7 +30,7 @@ import { PromptEditor } from "./prompt-editor.tsx";
 import type { AskFile } from "./attach.ts";
 import { destination, phaseNotice } from "./secret-cards-state.ts";
 import { answeredChoice, answerLine, typed, type AnsweredChoice } from "./choice-cards-state.ts";
-import { placeTurnElement, setView, type ApprovalView, type ChoiceView, type SecretView, type WorkRow, type ReplyActions, type Sent, type SentItem, type StoppedView, type TranscriptState, type Turn, type TurnView, type WorkLive, type WorkThought, type WorkView } from "./transcript.ts";
+import { placeTurnElement, setView, type ApprovalView, type ChoiceView, type SecretView, type WorkLive, type WorkRow, type ReplyActions, type Sent, type SentItem, type StoppedView, type TranscriptState, type Turn, type TurnView, type WorkThought, type WorkView } from "./transcript.ts";
 
 
 // A chat's transcript as React draws it: one list of turns, each drawn from
@@ -221,7 +221,7 @@ function WorkBox({ work, box: name, ...value }: WorkBoxValue & { work: WorkView;
         case "tools": return <WorkStepsRow key={row.group.key} group={row.group} />;
       }
     })}
-    {shown.live && <LiveLine value={shown.live} />}
+    {shown.live && <LiveLineView value={shown.live} />}
   </div>;
 }
 
@@ -454,14 +454,4 @@ function Thought({ value, onToggle }: { value: WorkThought; onToggle(open: boole
   const open = value.open && !(value.folding && folded);
   const text = value.live || value.folding ? liveText(value.text) : value.text;
   return <div ref={box} className={`dthink dstep${value.live ? " live" : ""}${open ? " open" : ""}`} data-folding={value.folding ? "" : undefined}><button data-thought={value.key} data-reveal="" aria-expanded={open} onClick={() => onToggle(!open)}><span className="lb">{thoughtLabel(value.ms)}</span><span className="cv" dangerouslySetInnerHTML={{ __html: ICON.chev }} /></button><div className="bd"><div>{value.live || value.folding ? <div className="tx"><div ref={ended} className={`kk${value.folding ? " ended" : ""}`} data-kk={value.live ? value.key : undefined}>{text}</div></div> : <div className="tx md">{text.split("\n").map((line, index) => <Fragment key={index}>{index > 0 && <br />}{line}</Fragment>)}</div>}</div></div></div>;
-}
-const LIVE_LEADS: Record<WorkLive["kind"], string> = {
-  thinking: "Thinking",
-  working: "Working",
-  compacting: "Compacting the chat",
-  unreachable: "Can't reach Thingy's server, retrying",
-};
-function LiveLine({ value }: { value: WorkLive }) {
-  const lead = value.doing ?? LIVE_LEADS[value.kind];
-  return <div className="dthink dlive live"><span className="lb" title={lead}>{lead}</span>{value.start !== null && <Since className="since" start={value.start} />}</div>;
 }
