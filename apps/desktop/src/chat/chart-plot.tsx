@@ -1,5 +1,5 @@
 import { Fragment, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { CHART_COLORS, CHART_H, CHART_LABEL_LINE_H, chartTime, chartValue, nearest, plotScale, shownSeries, type Chart, type TextMeasure } from "./charts.ts";
+import { chartColor, CHART_H, CHART_LABEL_LINE_H, chartTime, chartValue, nearest, plotScale, shownSeries, type Chart, type TextMeasure } from "./charts.ts";
 
 const fallbackMeasure: TextMeasure = text => text.length * 6.2;
 
@@ -73,11 +73,11 @@ const PlotGeometry = memo(function PlotGeometry({ chart: c, shown, geometry: g, 
     {shown.map(({ s, i }, k) => {
       if (c.kind === "bar") {
         const slot = g.plotW / Math.max(1, c.categories.length), bw = slot * .7 / Math.max(1, shown.length);
-        return <Fragment key={i}>{s.points.map((p, j) => <rect key={j} x={g.X(p.x) - slot * .35 + k * bw} y={g.Y(Math.max(p.y, 0))} width={Math.max(1, bw - 2)} height={Math.max(1, g.Y(Math.min(p.y, 0)) - g.Y(Math.max(p.y, 0)))} rx={2.5} fill={CHART_COLORS[i]} />)}</Fragment>;
+        return <Fragment key={i}>{s.points.map((p, j) => <rect key={j} x={g.X(p.x) - slot * .35 + k * bw} y={g.Y(Math.max(p.y, 0))} width={Math.max(1, bw - 2)} height={Math.max(1, g.Y(Math.min(p.y, 0)) - g.Y(Math.max(p.y, 0)))} rx={2.5} fill={chartColor(i)} />)}</Fragment>;
       }
       const d = s.points.map((p, j) => `${j ? "L" : "M"}${g.X(p.x).toFixed(1)},${g.Y(p.y).toFixed(1)}`).join("");
       const first = s.points[0], last = s.points.at(-1), id = `${gradient}-${i}`;
-      return <Fragment key={i}>{c.kind === "area" && shown.length === 1 && first && last && <><defs><linearGradient id={id} x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor={CHART_COLORS[i]} stopOpacity=".35" /><stop offset="1" stopColor={CHART_COLORS[i]} stopOpacity="0" /></linearGradient></defs><path d={`${d}L${g.X(last.x)},${g.plotH}L${g.X(first.x)},${g.plotH}Z`} fill={`url(#${id})`} /></>}<path d={d} fill="none" stroke={CHART_COLORS[i]} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" /></Fragment>;
+      return <Fragment key={i}>{c.kind === "area" && shown.length === 1 && first && last && <><defs><linearGradient id={id} x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor={chartColor(i)} stopOpacity=".35" /><stop offset="1" stopColor={chartColor(i)} stopOpacity="0" /></linearGradient></defs><path d={`${d}L${g.X(last.x)},${g.plotH}L${g.X(first.x)},${g.plotH}Z`} fill={`url(#${id})`} /></>}<path d={d} fill="none" stroke={chartColor(i)} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" /></Fragment>;
     })}
     {c.x === "category" ? categoryAxis.labels.map(label => <text key={label.index} x={label.x} y={labelY} className="ax" textAnchor="middle">{label.lines.length === 1 ? label.lines[0] : label.lines.map((line, lineIndex) => <tspan key={lineIndex} x={label.x} dy={lineIndex === 0 ? 0 : CHART_LABEL_LINE_H}>{line}</tspan>)}</text>) : Array.from({ length: count }, (_, i) => { const x = g.x0 + g.span * i / (count - 1); return <text key={i} x={g.X(x)} y={labelY} className="ax" textAnchor={i === 0 ? "start" : i === count - 1 ? "end" : "middle"}>{chartTime(x, g.span)}</text>; })}
   </>;
@@ -89,7 +89,7 @@ function hitsAt({ chart: c, shown, geometry: g, hover }: PlotProps & { hover: nu
 }
 function HoverMarks(p: PlotProps & { hover: number | null }) {
   const hits = hitsAt(p), g = p.geometry;
-  return <g className="hov">{p.chart.kind !== "bar" && hits.length > 0 && <><line x1={g.X(hits[0].p.x)} x2={g.X(hits[0].p.x)} y1={0} y2={g.plotH} className="cross" />{hits.map(({ i, p: point }) => <circle key={i} cx={g.X(point.x)} cy={g.Y(point.y)} r="3.5" fill={CHART_COLORS[i]} stroke="#121916" strokeWidth="2" />)}</>}</g>;
+  return <g className="hov">{p.chart.kind !== "bar" && hits.length > 0 && <><line x1={g.X(hits[0].p.x)} x2={g.X(hits[0].p.x)} y1={0} y2={g.plotH} className="cross" />{hits.map(({ i, p: point }) => <circle key={i} cx={g.X(point.x)} cy={g.Y(point.y)} r="3.5" fill={chartColor(i)} stroke="#121916" strokeWidth="2" />)}</>}</g>;
 }
 function Tooltip(p: PlotProps & { hover: number | null }) {
   const ref = useRef<HTMLDivElement>(null), hits = hitsAt(p), g = p.geometry;

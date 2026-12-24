@@ -2097,6 +2097,38 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
 .oui-bar-prev { position: absolute; inset: 0; transform-origin: left center; border-radius: 999px; background: color-mix(in srgb, var(--muted) 34%, transparent) }
 .oui-bar-curr { --tone: var(--accent); position: absolute; inset: 2px 0; transform-origin: left center; border-radius: 999px; background: var(--tone); transition: transform .3s var(--ease) }
 .oui-bar-num { color: var(--muted); text-align: right; white-space: nowrap }
+.oui-chart.dchart { gap: 10px; padding: 14px }
+.oui-chart-empty { display: grid; place-items: center; min-height: 150px; font-size: 12.5px; color: var(--muted) }
+.oui-lines-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-weight: 400; letter-spacing: normal; text-transform: none; color: var(--fg) }
+.oui-lines-legend span { display: inline-flex; align-items: center; gap: 6px }
+.oui-lines-legend i { width: 10px; height: 3px; border-radius: 2px }
+.oui-split { width: 100%; container-type: inline-size }
+.oui-split-areas { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-items: start }
+@container (min-width: 520px) {
+  .oui-split-areas { gap: 14px }
+  .oui-split-areas.ratio-even { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .oui-split-areas.ratio-wide { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) }
+  .oui-split-areas.ratio-widest { grid-template-columns: minmax(0, 3fr) minmax(0, 1fr) }
+}
+.oui-section { display: flex; flex-direction: column; gap: 8px }
+.oui-section > [hidden] { display: none }
+.oui-section-head { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0; border: 0; background: none; font: 600 13.5px/1.3 var(--display); color: var(--fg); text-align: left; cursor: pointer }
+.oui-section-head svg { flex: none; color: var(--muted); transition: transform .15s var(--ease) }
+.oui-section-head[aria-expanded="true"] svg { transform: rotate(90deg) }
+.oui-section-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-sm) }
+:is(.dcoderen.agent.md .oui-timeline, .oui-timeline) { list-style: none; margin: 0; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev) }
+.oui-event { --tone: var(--muted) }
+:is(.dcoderen.agent.md .oui-event, .oui-event) { position: relative; display: flex; flex-direction: column; gap: 1px; margin: 0; padding: 0 0 14px 20px }
+:is(.dcoderen.agent.md .oui-event, .oui-event):last-child { padding-bottom: 0 }
+.oui-event::before { content: ""; position: absolute; left: 0; top: 4px; width: 9px; height: 9px; border-radius: 50%; background: var(--tone) }
+.oui-event:not(:last-child)::after { content: ""; position: absolute; left: 4px; top: 17px; bottom: 0; width: 1px; background: color-mix(in srgb, var(--fg) 18%, transparent) }
+.oui-event.tone-ok { --tone: var(--ok) }
+.oui-event.tone-warn { --tone: var(--warn) }
+.oui-event.tone-err { --tone: var(--err) }
+.oui-event.tone-accent { --tone: var(--accent) }
+.oui-event-time { font-size: 12px; line-height: 1.4; color: var(--muted); font-variant-numeric: tabular-nums }
+.oui-event-title { font-size: 13.5px; font-weight: 500; line-height: 1.3; color: var(--fg) }
+.oui-event-detail { font-size: 12.5px; line-height: 1.4; color: var(--muted) }
 .oui-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px }
 .oui-btn { min-height: 32px; padding: 0 15px; border-radius: 999px; font-size: 13px; cursor: pointer; -webkit-user-select: none; user-select: none }
 .oui-btn:disabled { cursor: default }

@@ -166,3 +166,77 @@ test("openui product rows show thumbnails, prices and badges, open links on clic
   await expect(ready.getByRole("button", { name: /Unsafe Item/ })).toHaveCount(0);
   await expect(ready).toContainText("Unsafe Item");
 });
+
+const layouts = [
+  "root = Stack([split, more])",
+  'split = Split([price, week], [plan], "2:1")',
+  'price = LineChart("ACME price", [Line("ACME", [{time: 1767225600000, value: 10}, {time: 1767312000000, value: 14}, {time: 1767398400000, value: 12}])], "EUR")',
+  'week = LineChart("Rain", [Line("Porto", [3, 8, 5]), Line("Lisbon", [1, 2, 6])], "mm", ["Mon", "Tue", "Wed"])',
+  'plan = Timeline([Event("Fri 09:10", "Fly to Lisbon", "Gate B4", "ok"), Event("Sun 18:00", "Fly home")])',
+  'more = Section("Passenger", [form], false)',
+  'form = Form("seat", [Input("row", "Row", "", "", true)], "Choose")',
+].join("\n");
+
+test("openui split puts its sidebar beside the content, and under it when narrow", async ({ page }) => {
+  await openReply(page, layouts);
+  const ready = page.locator('.oui-block[data-openui="ready"]');
+  const [main, side] = [ready.locator(".oui-split-areas > div").first(), ready.locator(".oui-split-areas > div").last()];
+  const boxes = async () => {
+    const [a, b] = [await main.boundingBox(), await side.boundingBox()];
+    if (!a || !b) throw new Error("The split is not drawn");
+    return { a, b };
+  };
+
+  const wide = await boxes();
+  expect(wide.b.x).toBeGreaterThan(wide.a.x + wide.a.width);
+  expect(wide.a.width / wide.b.width).toBeCloseTo(2, 1);
+
+  // The reply's own width decides, not the window's.
+  await ready.evaluate(el => { el.style.width = "360px"; });
+  await expect.poll(async () => { const { a, b } = await boxes(); return b.y >= a.y + a.height && b.x === a.x; }).toBe(true);
+  // A chart measures its new width on the next frame.
+  await expect.poll(() => ready.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+});
+
+test("openui line charts plot times and labels, name their lines, and wait for data", async ({ page }) => {
+  await openReply(page, [...layouts.split("\n").slice(1), "root = Stack([split, more, empty])", 'empty = LineChart("Later", [Line("None", [])])'].join("\n"));
+  const ready = page.locator('.oui-block[data-openui="ready"]');
+
+  const price = ready.getByRole("img", { name: "ACME price" });
+  await expect(price.locator('path[fill="none"]')).toHaveCount(1);
+  await price.hover();
+  await expect(price.locator(".tipc")).toContainText("14");
+
+  const week = ready.getByRole("img", { name: "Rain" });
+  await expect(week.locator('path[fill="none"]')).toHaveCount(2);
+  await expect(week).toContainText("Tue");
+  await expect(ready.locator(".oui-lines-legend")).toContainText("Lisbon");
+  await expect(ready).toContainText("No data yet");
+  expect(await ready.innerHTML()).not.toContain("NaN");
+});
+
+test("openui timelines list events in order, and a folded section keeps its form", async ({ page }) => {
+  await openReply(page, layouts);
+  const ready = page.locator('.oui-block[data-openui="ready"]');
+  await expect(ready.locator(".oui-timeline").getByRole("listitem")).toContainText(["Fly to Lisbon", "Fly home"]);
+  const dot = (index: number) => ready.locator(".oui-event").nth(index).evaluate(el => getComputedStyle(el, "::before").backgroundColor);
+  expect(await dot(0)).not.toEqual(await dot(1));
+
+  const head = ready.getByRole("button", { name: "Passenger" });
+  await expect(head).toHaveAttribute("aria-expanded", "false");
+  await expect(ready.getByLabel("Row")).toBeHidden();
+  await head.click();
+  await ready.getByLabel("Row").fill("12");
+  await head.click();
+  await expect(ready.getByLabel("Row")).toBeHidden();
+  await head.press("Enter");
+  await expect(ready.getByLabel("Row")).toHaveValue("12");
+});
+
+test("an openui form unfolds the section that holds a field it still needs", async ({ page }) => {
+  await openReply(page, ["root = Stack([form])", 'form = Form("trip", [Section("Passenger", [Input("name", "Name", "", "", true)], false)], "Book")'].join("\n"));
+  const ready = page.locator('.oui-block[data-openui="ready"]');
+  await expect(ready.getByLabel("Name")).toBeHidden();
+  await ready.getByRole("button", { name: "Book" }).click();
+  await expect(ready.getByLabel("Name")).toBeVisible();
+});

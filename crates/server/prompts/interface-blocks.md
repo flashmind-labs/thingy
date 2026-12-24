@@ -14,6 +14,8 @@ position, never by name; trailing `?` ones can be left out. Values: "strings", n
 
 - `Stack(children: any[], direction?: "column" | "row", gap?: "s" | "m" | "l")`: Layout, a column unless direction is "row"
 - `Grid(children: any[], columns?: number)`: Side by side, 1 to 4 columns
+- `Split(main: any[], side: any[], ratio?: "1:1" | "2:1" | "3:1")`: Main content with a sidebar, one column when narrow; ratio is "2:1" unless given
+- `Section(title: string, children: any[], open?: boolean)`: A group the user can fold; open unless open is false
 - `Card(children: any[])`: A group that belongs together
 - `Divider()`
 - `Tabs(tabs: Tab[])`: Views to switch between
@@ -31,6 +33,10 @@ position, never by name; trailing `?` ones can be left out. Values: "strings", n
 - `Table(columns: string[], rows: (string | number | Badge)[][])`
 - `BarChart(title: string, bars: Bar[])`
 - `Bar(label: string, value: number, after?: number | Tone, tone?: Tone)`: Bar(label, value, tone), or Bar(label, before, after, tone) to compare
+- `LineChart(title: string, lines: Line[], unit?: string, labels?: string[])`: Values over time; unit is a currency code, "%" or a word, labels name plain-number points
+- `Line(name: string, points: any[])`: points are numbers, or {time, value} with time in ms or as an ISO date
+- `Timeline(events: Event[])`: Events in the order given, for a trip, an agenda or a delivery
+- `Event(time: string, title: string, detail?: string, tone?: Tone)`: time is shown as written
 - `Map(pins: Pin[], selected?: $binding<string>, title?: string, height?: number)`: Interactive map of Pin markers; bind selected to a $variable to sync with cards
 - `Pin(label: string, lat: number, lng: number, detail?: string, tone?: Tone, id?: string | number)`: A map marker; clicking sets Map's selected binding to id (or label)
 - `Actions(buttons: (Button | Link)[])`: A row of buttons
@@ -106,7 +112,7 @@ Live data: `data = Query("tool_name", {arg: value}, {default: []}, refreshSecond
 fresh read-only JSON when a block opens, when any `$var` in its args changes, on
 `@Run(data)` in a `Button`, or every `refreshSeconds`. Available query tools:
 - `fetch_json`: `{url: "https://..."}` public HTTPS JSON GET (no auth headers, public internet only).
-- `stock_quote`: `{symbol: "AAPL", range?: "1d"}` (`last`, `previous`, `change`, `change_pct`, `currency`, `points`).
+- `stock_quote`: `{symbol: "AAPL", range?: "1d"}` (`last`, `previous`, `change`, `change_pct`, `currency`, `points` for `Line`).
 - `list_routines`: `{}` -> `{routines: [...]}`.
 - `list_places`: `{}` -> `{places: [...]}` with `latitude`/`longitude` for `Map` pins.
 - Any connected app or custom MCP tool marked read-only (writes and unknown tools are blocked).

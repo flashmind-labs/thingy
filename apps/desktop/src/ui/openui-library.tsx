@@ -6,6 +6,9 @@
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { action, createLibrary, defineComponent, reactive, tagSchemaId, useFormName, useIsStreaming, useStateField, useTriggerAction, FormNameContext } from "@openuidev/react-lang";
 import { z } from "zod/v4";
+import { ChartPlot } from "../chat/chart-plot.tsx";
+import { chartColor, type Chart } from "../chat/charts.ts";
+import { linePlot } from "./openui-lines.ts";
 import { OpenUiMap, type MapPin } from "./openui-map.tsx";
 
 export { Renderer } from "@openuidev/react-lang";
@@ -80,6 +83,47 @@ const Grid = defineComponent({
     const columns = props.columns && props.columns >= 1 && props.columns <= 4 ? Math.round(props.columns) : null;
     const style: CSSProperties | undefined = columns ? { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` } : undefined;
     return <div className="oui-grid" style={style}>{renderNode(props.children)}</div>;
+  },
+});
+
+const SPLIT_RATIO = { "1:1": "even", "2:1": "wide", "3:1": "widest" } as const;
+
+const Split = defineComponent({
+  name: "Split",
+  description: "Main content with a sidebar, one column when narrow; ratio is \"2:1\" unless given",
+  props: z.object({ main: z.array(z.any()), side: z.array(z.any()), ratio: z.enum(["1:1", "2:1", "3:1"]).optional() }),
+  component: ({ props, renderNode }) => (
+    // The outer element is the container whose width decides between one column and two.
+    <div className="oui-split">
+      <div className={`oui-split-areas ratio-${SPLIT_RATIO[props.ratio ?? "2:1"]}`}>
+        <div className="oui-stack dir-column gap-m">{renderNode(props.main)}</div>
+        <div className="oui-stack dir-column gap-m">{renderNode(props.side)}</div>
+      </div>
+    </div>
+  ),
+});
+
+const Section = defineComponent({
+  name: "Section",
+  description: "A group the user can fold; open unless open is false",
+  props: z.object({ title: z.string(), children: z.array(z.any()), open: z.boolean().optional() }),
+  component: ({ props, renderNode }) => {
+    const [picked, setPicked] = useState<boolean | null>(null), body = useId();
+    const open = picked ?? props.open ?? true;
+
+    return (
+      <section className="oui-section">
+        <button type="button" className="oui-section-head" aria-expanded={open} aria-controls={body} onClick={() => setPicked(!open)}>
+          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+            <path d="M6 4L10 8L6 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          {props.title}
+        </button>
+        {/* A folded section stays mounted, so a form keeps and sends its fields. One that a form
+            will not send as it is unfolds, since the browser cannot point at a hidden field. */}
+        <div id={body} className="oui-stack dir-column gap-m" hidden={!open} onInvalidCapture={() => setPicked(true)}>{renderNode(props.children)}</div>
+      </section>
+    );
   },
 });
 
@@ -433,6 +477,62 @@ const BarChart = defineComponent({
   },
 });
 
+const Line = defineComponent({
+  name: "Line",
+  description: "points are numbers, or {time, value} with time in ms or as an ISO date",
+  props: z.object({ name: z.string(), points: z.array(z.any()) }),
+  component: () => null,
+});
+
+const ALL_LINES: ReadonlySet<number> = new Set();
+
+const LineChart = defineComponent({
+  name: "LineChart",
+  description: "Values over time; unit is a currency code, \"%\" or a word, labels name plain-number points",
+  props: z.object({ title: z.string(), lines: z.array(Line.ref), unit: z.string().optional(), labels: z.array(z.string()).optional() }),
+  component: ({ props }) => {
+    const chart = useMemo<Chart | null>(() => {
+      const plot = linePlot(props.lines.map(({ props: line }) => ({ name: line.name, points: line.points })), props.labels ?? []);
+      if (!plot) return null;
+      return { ...plot, title: props.title, kind: plot.series.length === 1 ? "area" : "line", unit: props.unit ?? "", stock: null, source: "" };
+    }, [props.title, props.lines, props.unit, props.labels]);
+
+    return (
+      <div className="oui-chart dchart">
+        <div className="oui-chart-head">
+          <span>{props.title}</span>
+          {chart && chart.series.length > 1 && (
+            <span className="oui-lines-legend">
+              {chart.series.map((line, index) => <span key={index}><i style={{ background: chartColor(index) }} />{line.name}</span>)}
+            </span>
+          )}
+        </div>
+        {chart ? <ChartPlot chart={chart} off={ALL_LINES} waiting={false} /> : <div className="oui-chart-empty">No data yet</div>}
+      </div>
+    );
+  },
+});
+
+const TimelineEvent = defineComponent({
+  name: "Event",
+  description: "time is shown as written",
+  props: z.object({ time: z.string(), title: z.string(), detail: z.string().optional(), tone: Tone.optional() }),
+  component: ({ props }) => (
+    <li className={`oui-event${toneClass(props.tone)}`}>
+      <span className="oui-event-time">{props.time}</span>
+      <span className="oui-event-title">{props.title}</span>
+      {props.detail && <span className="oui-event-detail">{props.detail}</span>}
+    </li>
+  ),
+});
+
+const Timeline = defineComponent({
+  name: "Timeline",
+  description: "Events in the order given, for a trip, an agenda or a delivery",
+  props: z.object({ events: z.array(TimelineEvent.ref) }),
+  component: ({ props, renderNode }) => <ol className="oui-timeline">{renderNode(props.events)}</ol>,
+});
+
 // ---------- Actions ----------
 
 const BUTTON_LOOK = { primary: "dbtn pri", secondary: "dbtn", quiet: "dbtn quiet", danger: "dbtn warn" } as const;
@@ -709,5 +809,5 @@ const Choice = defineComponent({
 export const thingyLibrary = createLibrary({
   id: "thingy",
   root: "Stack",
-  components: [Stack, Grid, Card, Divider, Tabs, Tab, Heading, Text, ImageView, Badge, Callout, Stat, List, Row, ProductRow, KV, Table, BarChart, Bar, MapView, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice],
+  components: [Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, ImageView, Badge, Callout, Stat, List, Row, ProductRow, KV, Table, BarChart, Bar, LineChart, Line, Timeline, TimelineEvent, MapView, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice],
 });

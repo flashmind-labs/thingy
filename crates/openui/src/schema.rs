@@ -24,6 +24,8 @@ use strum::{AsRefStr, Display, EnumString, IntoStaticStr, VariantArray};
 pub enum Component {
     Stack,
     Grid,
+    Split,
+    Section,
     Card,
     Divider,
     Tabs,
@@ -43,6 +45,10 @@ pub enum Component {
     Table,
     BarChart,
     Bar,
+    LineChart,
+    Line,
+    Timeline,
+    Event,
     Map,
     Pin,
     Actions,
@@ -139,6 +145,16 @@ impl Component {
                 param("children", true, ANY_LIST),
                 param("columns", false, Shape::Num)
             ],
+            Split => params![
+                param("main", true, ANY_LIST),
+                param("side", true, ANY_LIST),
+                param("ratio", false, Shape::Enum(&["1:1", "2:1", "3:1"])),
+            ],
+            Section => params![
+                param("title", true, Shape::Str),
+                param("children", true, ANY_LIST),
+                param("open", false, Shape::Bool),
+            ],
             Card => params![param("children", true, ANY_LIST)],
             Divider => params![],
             Tabs => params![param("tabs", true, Shape::List(&Shape::Components(&[Tab])))],
@@ -208,6 +224,27 @@ impl Component {
                 param("label", true, Shape::Str),
                 param("value", true, Shape::Num),
                 param("after", false, Shape::Union),
+                param("tone", false, TONE),
+            ],
+            LineChart => params![
+                param("title", true, Shape::Str),
+                param("lines", true, Shape::List(&Shape::Components(&[Line]))),
+                param("unit", false, Shape::Str),
+                param("labels", false, STR_LIST),
+            ],
+            Line => params![
+                param("name", true, Shape::Str),
+                param("points", true, ANY_LIST)
+            ],
+            Timeline => params![param(
+                "events",
+                true,
+                Shape::List(&Shape::Components(&[Event]))
+            )],
+            Event => params![
+                param("time", true, Shape::Str),
+                param("title", true, Shape::Str),
+                param("detail", false, Shape::Str),
                 param("tone", false, TONE),
             ],
             Map => params![

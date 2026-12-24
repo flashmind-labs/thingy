@@ -33,6 +33,8 @@ export interface Chart {
 
 /// Chart dimensions and colors shared with the React plot.
 export const CHART_COLORS = ["#3B9B7A", "#F07A6A", "#8FB3E8", "#E8C46A"];
+/// The color of a chart's series; the colors repeat after the last one.
+export const chartColor = (index: number): string => CHART_COLORS[index % CHART_COLORS.length] ?? "currentColor";
 export const CHART_RANGES = [["1d", "1D"], ["5d", "5D"], ["1mo", "1M"], ["6mo", "6M"], ["ytd", "YTD"], ["1y", "1Y"], ["5y", "5Y"], ["max", "Max"]];
 export const CHART_H = 150, CHART_PAD = { top: 8, right: 52, bottom: 20 };
 export const CHART_LABEL_LINE_H = 13;

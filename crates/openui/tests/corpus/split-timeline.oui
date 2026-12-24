@@ -1,0 +1,9 @@
+root = Stack([split, more])
+$sym = "ACME"
+quote = Query("stock_quote", {symbol: $sym}, {points: [], currency: "EUR"})
+prices = [{d: "2026-05-01", p: 10}, {d: "2026-05-02", p: 12}]
+split = Split([chart, own], [plan], "3:1")
+chart = LineChart($sym + " price", [Line($sym, quote.points)], quote.currency)
+own = LineChart("Own", [Line("A", @Each(prices, "x", {time: x.d, value: x.p})), Line("B", [1, 2])], "%", ["Mon", "Tue"])
+plan = Timeline([Event("Fri 09:10", "Fly to Lisbon", "Gate B4", "ok"), Event("Sun", "Fly home")])
+more = Section("Details", [Text("Folded")], false)

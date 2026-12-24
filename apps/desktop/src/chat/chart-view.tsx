@@ -1,6 +1,6 @@
 import { ChartPlot } from "./chart-plot.tsx";
 import { useEffect, useState } from "react";
-import { chartValue, CHART_COLORS, CHART_RANGES, type Chart } from "./charts.ts";
+import { chartValue, chartColor, CHART_RANGES, type Chart } from "./charts.ts";
 import { invoke } from "../ui/tauri.ts";
 import { latest, STALE } from "../ui/active.ts";
 
@@ -29,5 +29,5 @@ export function ChartView({ initial }: { initial: Chart }) {
   const selectedRange = pending ?? stock?.range;
   return <><div className="ch"><span className="tt"><b>{stock && !many ? stock.symbol : chart.title}</b>{stock ? <small>{many ? "Change over the range, in %" : [stock.name, stock.exchange, stock.currency].filter(Boolean).join(" · ")}</small> : chart.unit && <small>{chart.unit}</small>}</span>{stock && !many && <span className="px"><b>{chartValue({ unit: stock.currency }, stock.last)}</b><small className={change >= 0 ? "up" : "down"}>{chartValue({ unit: stock.currency }, change, true)} ({pct > 0 ? "+" : ""}{pct.toFixed(2)}%) {CHART_RANGES.find(([range]) => range === stock.range)?.[1] ?? ""}</small></span>}</div>
     <ChartPlot chart={chart} off={off} waiting={pending !== null} /><div className="derr">{error}</div>
-    {(stock && !many || many || chart.source) && <div className="foot">{stock && !many && <span className="ranges">{CHART_RANGES.map(([range, label]) => <button type="button" key={range} data-range={range} aria-pressed={range === selectedRange} onClick={event => { event.stopPropagation(); void chooseRange(range); }}>{label}</button>)}</span>}{many && <span className="legend">{chart.series.map((series, index) => <button type="button" key={index} data-series={index} aria-pressed={!off.has(index)} onClick={event => { event.stopPropagation(); toggle(index); }}><i style={{ background: CHART_COLORS[index] }} />{series.name}</button>)}</span>}{chart.source && <span className="src">{chart.source}</span>}</div>}</>;
+    {(stock && !many || many || chart.source) && <div className="foot">{stock && !many && <span className="ranges">{CHART_RANGES.map(([range, label]) => <button type="button" key={range} data-range={range} aria-pressed={range === selectedRange} onClick={event => { event.stopPropagation(); void chooseRange(range); }}>{label}</button>)}</span>}{many && <span className="legend">{chart.series.map((series, index) => <button type="button" key={index} data-series={index} aria-pressed={!off.has(index)} onClick={event => { event.stopPropagation(); toggle(index); }}><i style={{ background: chartColor(index) }} />{series.name}</button>)}</span>}{chart.source && <span className="src">{chart.source}</span>}</div>}</>;
 }

@@ -108,7 +108,7 @@ Live data: \`data = Query("tool_name", {arg: value}, {default: []}, refreshSecon
 fresh read-only JSON when a block opens, when any \`$var\` in its args changes, on
 \`@Run(data)\` in a \`Button\`, or every \`refreshSeconds\`. Available query tools:
 - \`fetch_json\`: \`{url: "https://..."}\` public HTTPS JSON GET (no auth headers, public internet only).
-- \`stock_quote\`: \`{symbol: "AAPL", range?: "1d"}\` (\`last\`, \`previous\`, \`change\`, \`change_pct\`, \`currency\`, \`points\`).
+- \`stock_quote\`: \`{symbol: "AAPL", range?: "1d"}\` (\`last\`, \`previous\`, \`change\`, \`change_pct\`, \`currency\`, \`points\` for \`Line\`).
 - \`list_routines\`: \`{}\` -> \`{routines: [...]}\`.
 - \`list_places\`: \`{}\` -> \`{places: [...]}\` with \`latitude\`/\`longitude\` for \`Map\` pins.
 - Any connected app or custom MCP tool marked read-only (writes and unknown tools are blocked).
