@@ -383,7 +383,9 @@ pub fn run_with(context: tauri::Context) {
         .run(|app, event| {
             match event {
                 // Closing the last window leaves Thingy in the menu bar; only
-                // Quit (an exit with a code) ends it.
+                // Quit (an exit with a code) ends it. Mobile has no menu bar
+                // and must let Android/iOS tear down and recreate the Activity.
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 RunEvent::ExitRequested {
                     code: None, api, ..
                 } => {
