@@ -145,7 +145,11 @@ requests! {
     /// "Shinjuku, Tokyo, Japan", when it has one.
     21 UpdateLocation { latitude: f64, longitude: f64, accuracy: f64, timezone: String, place: Option<String> } => Call<()>
     /// The curated apps the assistant can use, with this user's connection state.
-    28 ListApps {} => Call<Vec<AppIntegration>>
+    /// `telegram` asks for `AppKind::Telegram`, which older apps cannot read.
+    28 ListApps {
+        #[serde(default)]
+        telegram: bool,
+    } => Call<Vec<AppIntegration>>
     /// Starts OAuth for an app; open the returned URL in a browser.
     29 ConnectApp { slug: String } => Call<ConnectLink>
     30 DisconnectApp { slug: String } => Call<()>
@@ -1695,7 +1699,12 @@ requests! {
     495 DeleteBot { id: String } => Call<()>
     /// Searches available Composio apps (or popular ones when `query` is empty),
     /// with whether the caller has each connected.
-    496 SearchApps { query: String } => Call<Vec<AppIntegration>>
+    /// `telegram` asks for `AppKind::Telegram`, which older apps cannot read.
+    496 SearchApps {
+        query: String,
+        #[serde(default)]
+        telegram: bool,
+    } => Call<Vec<AppIntegration>>
     /// Whether Composio Platform is configured for this account (user key or server key).
     497 GetComposioIntegration {} => Call<ComposioIntegration>
     /// Saves or clears the caller's own Composio Platform API key. Validates the key live
@@ -1839,4 +1848,22 @@ requests! {
     528 ReadSession { id: Uuid } => Call<()>
     /// Marks chat `id` unread for the caller, which sets `Session::unread`.
     529 UnreadSession { id: Uuid } => Call<()>
+    /// Starts a Telegram sign-in by requesting a login code for `phone`.
+    /// `add` signs in another account alongside existing ones.
+    530 StartTelegramAuth {
+        phone: String,
+        #[serde(default)]
+        add: bool,
+    } => Call<TelegramAuthStep>
+    /// Submits the login code Telegram sent for `account_id`.
+    531 SubmitTelegramCode {
+        account_id: String,
+        code: String,
+    } => Call<TelegramAuthStep>
+    /// Submits the two-factor password for `account_id` after `SubmitTelegramCode`
+    /// returns `TelegramAuthStep::Password`.
+    532 SubmitTelegramPassword {
+        account_id: String,
+        password: SecretText,
+    } => Call<TelegramAuthStep>
 }

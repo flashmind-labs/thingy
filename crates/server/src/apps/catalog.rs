@@ -231,6 +231,13 @@ pub(crate) const CATALOG: &[CatalogApp] = &[
         kind: AppKind::Fastmail {},
         tools: &[],
     },
+    CatalogApp {
+        slug: "telegram",
+        name: "Telegram",
+        description: "Read and send messages",
+        kind: AppKind::Telegram {},
+        tools: &[],
+    },
 ];
 
 pub(crate) fn catalog_app(slug: &str) -> Option<&'static CatalogApp> {

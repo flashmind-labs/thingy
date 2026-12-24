@@ -6,7 +6,7 @@ import { useLayoutEffect, useState, type KeyboardEvent } from "react";
 import { Icon } from "../ui/icons.tsx";
 import { plural } from "../ui/format.ts";
 import { MAC } from "./app-permissions-view.tsx";
-import type { AddFields, App, AppAccount, ComposioIntegration, ConnectError, McpRefresh, McpServer } from "./apps.ts";
+import type { AddFields, App, AppAccount, ComposioIntegration, ConnectError, McpRefresh, McpServer, TelegramLogin } from "./apps.ts";
 import { AUTH_CHOICES, addRow, availableSuggestedApps, chooseAuth, editRow, parseAuthChoice, removeRow, serverIcon, serverSubtitle, type AddDraft, type AuthDraft, type FormField, type PairRow, type SuggestedApp } from "./mcp-add-state.ts";
 
 /// A mistake shown on the field it belongs to; `form` is one the server sent back.
@@ -44,6 +44,10 @@ interface Props {
   searching: boolean;
   searchError: string;
   changeAppQuery(query: string): void;
+  telegramLogin: TelegramLogin | null;
+  changeTelegramLogin(edit: Edit<TelegramLogin>): void;
+  submitTelegramLogin(): void;
+  cancelTelegramLogin(): void;
 }
 function Logo({ app }: { app: App }) {
   const [failed, setFailed] = useState<string | null>(null), url = appLogo(app);
@@ -57,13 +61,53 @@ export function ServerIcon({ server }: { server: McpServer }) {
 function Chevron() { return <span className="dmuted"><Icon name="chev" /></span>; }
 function Waiting({ cancel }: { cancel: () => void }) { return <><span className="dmuted"><Spinner /> Waiting for browser…</span><button className="dbtn quiet" onClick={e => { e.stopPropagation(); cancel(); }}>Cancel</button></>; }
 function openOnKey(event: KeyboardEvent<HTMLElement>, action: () => void) { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); action(); } }
+export function TelegramLoginForm({ login, change, submit, cancel }: { login: TelegramLogin; change(edit: Edit<TelegramLogin>): void; submit(): void; cancel(): void }) {
+  return <form className="dform dmcp" data-telegram-login={login.stage} onSubmit={e => { e.preventDefault(); submit(); }}>
+    {login.stage === "phone" && <label className={`dfield${login.error ? " err" : ""}`}>
+      <span>{login.error || "Telegram phone number"}</span>
+      <input id="tg-phone" type="tel" autoComplete="tel" spellCheck={false} maxLength={32}
+        placeholder="+15550001111" value={login.phone} disabled={login.busy} autoFocus
+        onChange={e => { const phone = e.currentTarget.value; change(l => ({ ...l, phone, error: "" })); }}
+        onKeyDown={e => { if (e.key === "Escape") cancel(); }} />
+      <small className="note">Include your country code. Telegram will send a login code to your app.</small>
+    </label>}
+    {login.stage === "code" && <label className={`dfield${login.error ? " err" : ""}`}>
+      <span>{login.error || `Login code sent to ${login.phone}`}</span>
+      <input id="tg-code" type="text" inputMode="numeric" autoComplete="one-time-code" spellCheck={false} maxLength={16}
+        placeholder="12345" value={login.code} disabled={login.busy} autoFocus
+        onChange={e => { const code = e.currentTarget.value; change(l => ({ ...l, code, error: "" })); }}
+        onKeyDown={e => { if (e.key === "Escape") cancel(); }} />
+    </label>}
+    {login.stage === "password" && <label className={`dfield${login.error ? " err" : ""}`}>
+      <span>{login.error || "Two-factor password"}</span>
+      <input id="tg-password" type="password" autoComplete="current-password" spellCheck={false} maxLength={256}
+        placeholder="Enter 2FA password" value={login.password} disabled={login.busy} autoFocus
+        onChange={e => { const password = e.currentTarget.value; change(l => ({ ...l, password, error: "" })); }}
+        onKeyDown={e => { if (e.key === "Escape") cancel(); }} />
+      {login.hint && <small className="note">Hint: {login.hint}</small>}
+    </label>}
+    <div className="dline">
+      {login.busy
+        ? <span className="dmuted"><Spinner /> {login.stage === "phone" ? "Sending code…" : "Signing in…"}</span>
+        : <>
+            <button type="submit" className="dbtn pri">{login.stage === "phone" ? "Send code" : "Sign in"}</button>
+            <button type="button" className="dbtn quiet" onClick={cancel}>Cancel</button>
+          </>}
+    </div>
+  </form>;
+}
+
 function AppRow({ app, p }: { app: App; p: Props }) {
   const accounts = p.accounts[app.slug], accountLine = accounts?.length ? accounts.map(a => a.address ?? `${app.name} account`).join(", ") : null;
   const open = () => p.openApp(app.slug), failed = p.connecting !== app.slug && p.connectError?.slug === app.slug ? p.connectError.message : null;
-  return <div className={`dappr${app.connected ? " on" : ""}`} data-open={app.connected ? app.slug : undefined} role={app.connected ? "button" : undefined} tabIndex={app.connected ? 0 : undefined} onClick={app.connected ? open : undefined} onKeyDown={app.connected ? e => openOnKey(e, open) : undefined}>
-    <Logo app={app} /><span className="tt"><b>{app.name}</b>{failed ? <small className="derr" role="alert">{failed}</small> : <small>{app.connected && accountLine || app.description}</small>}</span>
-    {p.connecting === app.slug ? <Waiting cancel={p.cancelApp} /> : app.connected ? <><span className="dtag">Connected</span><Chevron /></> : !app.configured ? <span className="dmuted">Unavailable</span> : <button className="dbtn pri" disabled={!!p.connecting} onClick={() => p.connectApp(app.slug)}>Connect</button>}
-  </div>;
+  const showTgForm = app.kind === "telegram" && p.telegramLogin !== null;
+  return <>
+    <div className={`dappr${app.connected ? " on" : ""}`} data-open={app.connected ? app.slug : undefined} role={app.connected ? "button" : undefined} tabIndex={app.connected ? 0 : undefined} onClick={app.connected ? open : undefined} onKeyDown={app.connected ? e => openOnKey(e, open) : undefined}>
+      <Logo app={app} /><span className="tt"><b>{app.name}</b>{failed ? <small className="derr" role="alert">{failed}</small> : <small>{app.connected && accountLine || app.description}</small>}</span>
+      {p.connecting === app.slug ? <Waiting cancel={p.cancelApp} /> : app.connected ? <><span className="dtag">Connected</span><Chevron /></> : !app.configured ? <span className="dmuted">Unavailable</span> : showTgForm ? null : <button className="dbtn pri" disabled={!!p.connecting} onClick={() => p.connectApp(app.slug)}>Connect</button>}
+    </div>
+    {showTgForm && p.telegramLogin && <TelegramLoginForm login={p.telegramLogin} change={p.changeTelegramLogin} submit={p.submitTelegramLogin} cancel={p.cancelTelegramLogin} />}
+  </>;
 }
 function SuggestedAppRow({ app, p }: { app: SuggestedApp; p: Props }) {
   const [failedLogo, setFailedLogo] = useState<string | null>(null);

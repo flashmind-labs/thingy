@@ -12,7 +12,7 @@ use thingy_desktop_core::{
 use thingy_proto::{
     AppAccount, ComposioIntegration, DisconnectApp, ListAppAccounts, ListMcpServers, ListMcpTools,
     McpAuth, McpSecretPair, McpServer, McpTools, McpTransport, RemoveAppAccount, RemoveMcpServer,
-    RenameMcpServer, SecretText, SetMcpProxy, SetMcpTool,
+    RenameMcpServer, SecretText, SetMcpProxy, SetMcpTool, TelegramAuthStep,
 };
 
 use thingy_desktop_core::settings::apps::{AppView, Kind, PermissionsView, SignIn, ToolsView};
@@ -76,6 +76,35 @@ pub async fn list_app_accounts(thingy: Service<'_>, slug: String) -> Result<Vec<
 #[tauri::command]
 pub async fn remove_app_account(thingy: Service<'_>, slug: String, id: String) -> Result<()> {
     thingy.call(RemoveAppAccount { slug, id }).await
+}
+
+#[tauri::command]
+pub async fn start_telegram_auth(
+    thingy: Service<'_>,
+    phone: String,
+    add: Option<bool>,
+) -> Result<TelegramAuthStep> {
+    thingy
+        .start_telegram_auth(phone, add.unwrap_or(false))
+        .await
+}
+
+#[tauri::command]
+pub async fn submit_telegram_code(
+    thingy: Service<'_>,
+    account_id: String,
+    code: String,
+) -> Result<TelegramAuthStep> {
+    thingy.submit_telegram_code(account_id, code).await
+}
+
+#[tauri::command]
+pub async fn submit_telegram_password(
+    thingy: Service<'_>,
+    account_id: String,
+    password: String,
+) -> Result<TelegramAuthStep> {
+    thingy.submit_telegram_password(account_id, password).await
 }
 
 #[tauri::command]

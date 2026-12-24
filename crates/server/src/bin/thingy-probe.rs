@@ -31,7 +31,7 @@ async fn main() -> Result<()> {
         ("sessions", []) => show(c.call(&ListSessions {}).await?),
         ("memories", []) => show(c.call(&ListMemories {}).await?),
         ("crons", []) => show(c.call(&ListCrons {}).await?),
-        ("apps", []) => show(c.call(&ListApps {}).await?),
+        ("apps", []) => show(c.call(&ListApps { telegram: true }).await?),
         ("notifications", []) => {
             let mut events = c.events(None).await?;
 

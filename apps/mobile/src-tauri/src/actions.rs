@@ -44,6 +44,8 @@ actions! {
     run_routine:RunCron, delete_routine:DeleteCron, revoke:RevokeGrant,
     create_hook:CreateWebhook, update_hook:UpdateWebhook, delete_hook:DeleteWebhook,
     connect_app:ConnectApp, disconnect_app:DisconnectApp, remove_account:RemoveAppAccount,
+    start_telegram_auth:StartTelegramAuth, submit_telegram_code:SubmitTelegramCode,
+    submit_telegram_password:SubmitTelegramPassword,
     add_server:AddMcpServer, connect_server:ConnectMcpServer, remove_server:RemoveMcpServer,
     rename_server:RenameMcpServer, curate:CurateUserProfile, improve:StartMemoryImprovement,
     pause_improvement:PauseMemoryImprovement, set_model:SetOwnerModel, set_thinking:SetJobThinking,

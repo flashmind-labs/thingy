@@ -5,7 +5,7 @@ use crate::{
     apps::permissions::{self, ServerHints, ServerTool, ToolSlug},
     apps::{
         CATALOG, Composio, ComposioSettings, TOOLS_TIMEOUT, catalog_app, connect_url,
-        connected_slugs, custom_mcp, internal, mcp_app, shelf, tool_hint, valid_slug,
+        connected_slugs, custom_mcp, internal, mcp_app, shelf, telegram, tool_hint, valid_slug,
     },
     protocol::{ApiError, AppAccount, AppIntegration, AppKind, ComposioIntegration, ConnectLink},
     store::Feed,
@@ -376,6 +376,13 @@ impl User {
 
     /// The app catalog plus any dynamically connected Composio apps.
     pub async fn apps(&self) -> Result<Vec<AppIntegration>, ApiError> {
+        self.apps_for(true).await
+    }
+
+    /// The app catalog plus any dynamically connected Composio apps.
+    /// When `include_telegram` is false, `AppKind::Telegram` is omitted so older clients do not
+    /// fail to decode an unknown enum variant.
+    pub async fn apps_for(&self, include_telegram: bool) -> Result<Vec<AppIntegration>, ApiError> {
         // A Composio failure marks its apps unavailable instead of failing the list.
         let composio = self.composio_instance().await;
         let (connected, logos) = match &composio {
@@ -402,10 +409,14 @@ impl User {
             .map_err(internal("list MCP servers"))?;
         let mut out: Vec<AppIntegration> = CATALOG
             .iter()
+            .filter(|app| include_telegram || app.kind != (AppKind::Telegram {}))
             .map(|app| {
                 let (configured, connected) = match app.kind {
                     AppKind::Composio {} => (composio_ok, connected.contains(app.slug)),
                     AppKind::Fastmail {} => (true, connected_mcp.contains(app.slug)),
+                    AppKind::Telegram {} => {
+                        (telegram::available(), connected_mcp.contains(app.slug))
+                    }
                 };
                 AppIntegration {
                     slug: app.slug.to_owned(),
@@ -453,8 +464,12 @@ impl User {
         Ok(out)
     }
 
-    /// Searches available Composio apps (or popular ones when `query` is empty) plus Fastmail.
-    pub async fn search_apps(&self, query: &str) -> Result<Vec<AppIntegration>, ApiError> {
+    /// Searches available Composio apps (or popular ones when `query` is empty) plus Fastmail and Telegram.
+    pub async fn search_apps(
+        &self,
+        query: &str,
+        include_telegram: bool,
+    ) -> Result<Vec<AppIntegration>, ApiError> {
         let trimmed = query.trim();
         let connected_mcp = self
             .mcp_connected()
@@ -480,7 +495,7 @@ impl User {
             None => (HashSet::new(), Vec::new()),
         };
 
-        let mut out = Vec::with_capacity(found.len() + 1);
+        let mut out = Vec::with_capacity(found.len() + 2);
         let q_lower = trimmed.to_ascii_lowercase();
 
         if (q_lower.is_empty()
@@ -497,6 +512,24 @@ impl User {
                 connected: connected_mcp.contains(fm.slug),
                 configured: true,
                 kind: fm.kind,
+            });
+        }
+
+        if include_telegram
+            && (q_lower.is_empty()
+                || "telegram".contains(&q_lower)
+                || "messages".contains(&q_lower)
+                || "chat".contains(&q_lower))
+            && let Some(tg) = catalog_app(telegram::TELEGRAM)
+        {
+            out.push(AppIntegration {
+                slug: tg.slug.to_owned(),
+                name: tg.name.to_owned(),
+                description: tg.description.to_owned(),
+                logo_url: None,
+                connected: connected_mcp.contains(tg.slug),
+                configured: telegram::available(),
+                kind: tg.kind,
             });
         }
 
@@ -579,8 +612,22 @@ impl User {
         Ok(ConnectLink { url })
     }
 
-    /// The connected accounts of an MCP app, the default first.
+    /// The connected accounts of a multi-account app (Fastmail or Telegram), the default first.
     pub async fn app_accounts(&self, slug: &str) -> Result<Vec<AppAccount>, ApiError> {
+        if slug == telegram::TELEGRAM {
+            let accounts = self
+                .telegram_accounts()
+                .await
+                .map_err(internal("list Telegram accounts"))?;
+            return Ok(accounts
+                .into_iter()
+                .map(|account| AppAccount {
+                    id: account.name,
+                    address: account.label,
+                })
+                .collect());
+        }
+
         mcp_app(slug)?;
         let accounts = self
             .list_fastmail_accounts()
@@ -595,8 +642,12 @@ impl User {
             .collect())
     }
 
-    /// Disconnects one account of an MCP app.
+    /// Disconnects one account of a multi-account app (Fastmail or Telegram).
     pub async fn remove_app_account(&self, slug: &str, id: &str) -> Result<(), ApiError> {
+        if slug == telegram::TELEGRAM {
+            return self.remove_telegram_account(id).await;
+        }
+
         mcp_app(slug)?;
         self.remove_fastmail_account(id).await
     }
@@ -621,6 +672,18 @@ impl User {
                 .remove_fastmail()
                 .await
                 .map_err(internal("remove MCP server"))?;
+            return if removed {
+                Ok(())
+            } else {
+                Err(ApiError::NotFound {})
+            };
+        }
+
+        if catalog_app(slug).is_some_and(|app| app.kind == (AppKind::Telegram {})) {
+            let removed = self
+                .remove_telegram()
+                .await
+                .map_err(internal("remove Telegram accounts"))?;
             return if removed {
                 Ok(())
             } else {
@@ -659,6 +722,12 @@ impl User {
         if slug == "fastmail" {
             return Err(ApiError::bad_request(
                 "Fastmail connects through StartAppAuth with a localhost redirect.",
+            ));
+        }
+
+        if slug == telegram::TELEGRAM {
+            return Err(ApiError::bad_request(
+                "Telegram connects through Settings > Apps with your phone number and login code.",
             ));
         }
 

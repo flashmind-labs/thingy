@@ -23,10 +23,41 @@ export interface App {
   connected: boolean;
   /// False when the server lacks what the app needs to connect.
   configured: boolean;
-  /// How it signs in: on a page the server hands out, or through a
-  /// redirect to this Mac.
-  kind: "composio" | "fastmail";
+  /// How it signs in: on a page the server hands out, through a
+  /// redirect to this Mac, or in-app with phone and code.
+  kind: "composio" | "fastmail" | "telegram";
 }
+
+/// The next step of a Telegram sign-in returned by the server.
+export type TelegramAuthStep =
+  | { kind: "code"; account_id: string; phone: string }
+  | { kind: "password"; account_id: string; hint: string | null }
+  | { kind: "connected"; account: AppAccount };
+
+/// In-app Telegram sign-in form state.
+export interface TelegramLogin {
+  stage: "phone" | "code" | "password";
+  add: boolean;
+  accountId: string | null;
+  phone: string;
+  code: string;
+  password: string;
+  hint: string | null;
+  busy: boolean;
+  error: string;
+}
+
+const emptyTelegramLogin = (add: boolean): TelegramLogin => ({
+  stage: "phone",
+  add,
+  accountId: null,
+  phone: "",
+  code: "",
+  password: "",
+  hint: null,
+  busy: false,
+  error: "",
+});
 
 /// One account of an app that connects several, such as Fastmail.
 export interface AppAccount {
@@ -167,6 +198,8 @@ interface AppsState {
   searchResults: App[] | null;
   searching: boolean;
   searchError: string;
+  /// In-app Telegram sign-in form when connecting or adding a Telegram account.
+  telegramLogin: TelegramLogin | null;
 }
 
 /// The Apps view: every app, the one being connected and the one whose
@@ -176,7 +209,8 @@ export const A: AppsState = { apps: null, error: "", connecting: null, connectEr
   server: null, tools: null, serverPerms: null, unadd: false, authEdit: null, authError: null, nameEdit: null, nameError: null,
   accounts: {}, removing: null, accountsError: "",
   composio: null, composioOpen: false, composioKey: "", composioBusy: false, composioError: "",
-  appQuery: "", searchResults: null, searching: false, searchError: "" };
+  appQuery: "", searchResults: null, searching: false, searchError: "",
+  telegramLogin: null };
 
 /// Stops waiting for a browser sign-in.
 const cancelSignIn = () => invoke("cancel_app_sign_in").catch(() => {});
@@ -287,16 +321,16 @@ export async function loadApps() {
     A.error = String(error);
   }
 
-  const fastmail = (A.apps ?? []).filter(app => app.kind === "fastmail");
+  const multiAccount = (A.apps ?? []).filter(app => app.kind === "fastmail" || app.kind === "telegram");
   const [servers, composio, ...accounts] = await Promise.all([
     invoke<McpServer[] | null>("list_mcp_servers").catch(() => A.servers),
     invoke<ComposioIntegration | null>("get_composio_integration").catch(() => A.composio),
-    ...fastmail.map(app => app.connected ? invoke<AppAccount[] | null>("list_app_accounts", { slug: app.slug }).catch(() => null) : Promise.resolve([])),
+    ...multiAccount.map(app => app.connected ? invoke<AppAccount[] | null>("list_app_accounts", { slug: app.slug }).catch(() => null) : Promise.resolve([])),
   ]);
   if (version !== appsReadVersion) return;
   A.servers = servers;
   if (composio) A.composio = composio;
-  fastmail.forEach((app, index) => { const rows = accounts[index]; if (rows) A.accounts[app.slug] = rows; else delete A.accounts[app.slug]; });
+  multiAccount.forEach((app, index) => { const rows = accounts[index]; if (rows) A.accounts[app.slug] = rows; else delete A.accounts[app.slug]; });
   if (A.waiting && A.servers?.find(server => server.id === A.waiting)?.connected) A.waiting = null;
   if (A.connecting && A.apps?.find(app => app.slug === A.connecting)?.connected) stopConnecting();
   if (viewIs("apps")) drawApps();
@@ -436,6 +470,10 @@ export function drawApps() {
     searching: A.searching,
     searchError: A.searchError,
     changeAppQuery,
+    telegramLogin: A.telegramLogin,
+    changeTelegramLogin,
+    submitTelegramLogin: () => void submitTelegramLogin(null),
+    cancelTelegramLogin: () => { A.telegramLogin = null; drawApps(); },
   }));
 }
 export function hostOf(url: string) {
@@ -619,6 +657,13 @@ export function connectFailure(app: App, error: unknown): string {
 
 async function connectApp(app: App | undefined) {
   if (!app || A.connecting) return;
+  if (app.kind === "telegram") {
+    A.telegramLogin = emptyTelegramLogin(false);
+    A.connectError = null;
+    A.error = "";
+    drawApps();
+    return;
+  }
   const version = ++appConnectionVersion;
   A.connecting = app.slug;
   A.connectError = null;
@@ -635,6 +680,95 @@ async function connectApp(app: App | undefined) {
     if (Date.now() > until || !viewIs("apps")) return stopConnecting();
     loadApps();
   }, 3000);
+}
+
+function changeTelegramLogin(edit: Edit<TelegramLogin>) {
+  if (!A.telegramLogin) return;
+  A.telegramLogin = edit(A.telegramLogin);
+  if (viewIs("apps")) drawApps();
+  if (viewIs("appperms")) drawPerms();
+}
+
+async function submitTelegramLogin(owner: typeof permsRoot) {
+  const login = A.telegramLogin;
+  if (!login || login.busy) return;
+  const redraw = () => {
+    if (owner && A.open) drawPerms();
+    else if (viewIs("apps")) drawApps();
+  };
+
+  if (login.stage === "phone") {
+    const phone = login.phone.trim();
+    if (!phone) {
+      A.telegramLogin = { ...login, error: "Enter your phone number in international format, e.g. +15550001111." };
+      redraw();
+      return;
+    }
+    A.telegramLogin = { ...login, busy: true, error: "" };
+    redraw();
+    try {
+      const step = await invoke<TelegramAuthStep>("start_telegram_auth", { phone, add: login.add });
+      if (A.telegramLogin !== null) applyTelegramStep(step, owner);
+    } catch (error) {
+      if (A.telegramLogin !== null) A.telegramLogin = { ...A.telegramLogin, busy: false, error: String(error) };
+      redraw();
+    }
+    return;
+  }
+
+  if (login.stage === "code") {
+    const code = login.code.trim();
+    if (!code || !login.accountId) {
+      A.telegramLogin = { ...login, error: "Enter the login code Telegram sent you." };
+      redraw();
+      return;
+    }
+    A.telegramLogin = { ...login, busy: true, error: "" };
+    redraw();
+    try {
+      const step = await invoke<TelegramAuthStep>("submit_telegram_code", { accountId: login.accountId, code });
+      if (A.telegramLogin !== null) applyTelegramStep(step, owner);
+    } catch (error) {
+      if (A.telegramLogin !== null) A.telegramLogin = { ...A.telegramLogin, busy: false, error: String(error) };
+      redraw();
+    }
+    return;
+  }
+
+  if (!login.password || !login.accountId) {
+    A.telegramLogin = { ...login, error: "Enter your two-factor password." };
+    redraw();
+    return;
+  }
+  A.telegramLogin = { ...login, busy: true, error: "" };
+  redraw();
+  try {
+    const step = await invoke<TelegramAuthStep>("submit_telegram_password", { accountId: login.accountId, password: login.password });
+    if (A.telegramLogin !== null) applyTelegramStep(step, owner);
+  } catch (error) {
+    if (A.telegramLogin !== null) A.telegramLogin = { ...A.telegramLogin, busy: false, error: String(error) };
+    redraw();
+  }
+}
+
+function applyTelegramStep(step: TelegramAuthStep, owner: typeof permsRoot) {
+  const current = A.telegramLogin;
+  if (!current) return;
+  if (step.kind === "code") {
+    A.telegramLogin = { ...current, stage: "code", accountId: step.account_id, phone: step.phone, code: "", busy: false, error: "" };
+  } else if (step.kind === "password") {
+    A.telegramLogin = { ...current, stage: "password", accountId: step.account_id, password: "", hint: step.hint, busy: false, error: "" };
+  } else {
+    A.telegramLogin = null;
+    if (owner && A.open && permsOn(A.open, owner)) {
+      void loadPageAccounts(A.open, owner);
+      void loadApps();
+    } else {
+      void loadApps();
+    }
+  }
+  if (owner && A.open) drawPerms();
+  else if (viewIs("apps")) drawApps();
 }
 
 function stopConnecting() {
@@ -838,12 +972,12 @@ export async function renderAppPermissions(app: App | undefined) {
   if (!app) return;
   disposeMcp(); disposePerms(); disposeApps();
   showView("appperms", app.slug);
-  Object.assign(A, { open: app, perms: null, confirmTool: null, removing: null, error: "", accountsError: "" });
+  Object.assign(A, { open: app, perms: null, confirmTool: null, removing: null, error: "", accountsError: "", telegramLogin: null });
   permsBusy = false;
   permsRoot = mountView("appperms");
   const owner = permsRoot, version = permsVersions.get(app.slug) ?? 0;
   drawPerms();
-  if (app.kind === "fastmail") void loadPageAccounts(app, owner);
+  if (app.kind === "fastmail" || app.kind === "telegram") void loadPageAccounts(app, owner);
   try {
     const tools = await readTools(app.slug);
     if (permsOn(app, owner) && (permsVersions.get(app.slug) ?? 0) === version) A.perms = tools;
@@ -858,6 +992,12 @@ async function loadPageAccounts(app: App, owner: typeof permsRoot) {
   if (permsOn(app, owner)) drawPerms();
 }
 async function addAccount(app: App, owner: typeof permsRoot) {
+  if (app.kind === "telegram") {
+    A.telegramLogin = emptyTelegramLogin(true);
+    A.error = "";
+    drawPerms();
+    return;
+  }
   if (A.connecting) return;
   const version = ++accountSignInVersion;
   A.connecting = app.slug; A.error = ""; drawPerms();
@@ -904,6 +1044,10 @@ function drawPerms() {
     },
     confirm: () => { const tools = A.perms; if (tools && A.confirmTool) void savePermissions(app, owner, chooseTool(tools, A.confirmTool, "allow")); },
     cancel: () => { A.confirmTool = null; drawPerms(); },
+    telegramLogin: app.kind === "telegram" ? A.telegramLogin : null,
+    changeTelegramLogin,
+    submitTelegramLogin: () => void submitTelegramLogin(owner),
+    cancelTelegramLogin: () => { A.telegramLogin = null; drawPerms(); },
   }));
 }
 async function disconnectApp(app: App, owner: typeof permsRoot) {

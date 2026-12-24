@@ -720,7 +720,7 @@ async fn models(phone: State<'_, Phone>) -> tauri::Result<OwnerModelChoices> {
 
 #[tauri::command]
 async fn apps(phone: State<'_, Phone>) -> tauri::Result<Vec<AppIntegration>> {
-    Ok(phone.read(&ListApps {}).await?)
+    Ok(phone.read(&ListApps { telegram: true }).await?)
 }
 
 #[tauri::command]
@@ -912,6 +912,9 @@ pub fn run() {
             actions::connect_app,
             actions::disconnect_app,
             actions::remove_account,
+            actions::start_telegram_auth,
+            actions::submit_telegram_code,
+            actions::submit_telegram_password,
             actions::add_server,
             actions::connect_server,
             actions::remove_server,

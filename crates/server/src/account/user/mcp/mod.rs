@@ -2,6 +2,7 @@
 
 mod custom;
 mod fastmail;
+mod telegram;
 
 use super::User;
 use crate::{
@@ -16,6 +17,10 @@ use crate::{
         },
         permissions::ServerHints,
         shelf::Group,
+        telegram::{
+            TELEGRAM, accounts_from_rows as telegram_rows, cached_config as telegram_cached_config,
+            telegram_tools,
+        },
     },
     protocol::{McpServer, Notice},
     store::McpServerRow,
@@ -130,18 +135,24 @@ impl User {
 
     /// Slugs of the catalog apps the user has credentials for, not servers they added.
     pub async fn mcp_connected(&self) -> Result<HashSet<String>> {
-        Ok(self
-            .connected_servers()
-            .await?
-            .into_iter()
-            .map(|name| {
-                if is_fastmail(&name) {
+        let rows = self.mcp_servers().await?;
+        let mut slugs: HashSet<String> = rows
+            .iter()
+            .filter(|row| row.credentials.is_some() && preset(&row.name).is_some())
+            .map(|row| {
+                if is_fastmail(&row.name) {
                     FASTMAIL.to_owned()
                 } else {
-                    name
+                    row.name.clone()
                 }
             })
-            .collect())
+            .collect();
+
+        if !telegram_rows(&rows).is_empty() {
+            slugs.insert(TELEGRAM.to_owned());
+        }
+
+        Ok(slugs)
     }
 
     /// Catalog servers with credentials, one per Fastmail account.
@@ -203,6 +214,22 @@ impl User {
             groups.push(Group::fastmail().said(said.as_deref()));
         }
 
+        let allow_telegram = allowed_apps.is_none_or(|set| set.contains(TELEGRAM));
+
+        if allow_telegram {
+            let tg_accounts = telegram_rows(&rows);
+
+            if !tg_accounts.is_empty()
+                && let Some(config) = telegram_cached_config(&rows)
+            {
+                let (tg_tools, tg_hints) =
+                    telegram_tools(&self.direct_mcp, &tg_accounts, &config.cached_tools);
+                tools.extend(tg_tools);
+                said.extend(tg_hints);
+                groups.push(Group::telegram().said(config.instructions.as_deref()));
+            }
+        }
+
         let custom_rows: Vec<_> = rows
             .into_iter()
             .filter(|row| {
@@ -220,7 +247,7 @@ impl User {
             };
             let (custom, hints) = custom_tools(&reach, &self.me, self.id(), &custom_rows);
             tools.extend(custom);
-            said = hints;
+            said.extend(hints);
             groups.extend(custom_rows.iter().filter_map(|row| {
                 let group = Group::custom(&row.name, &row.custom.as_ref()?.label);
                 Some(group.said(offered(row).instructions.as_deref()))

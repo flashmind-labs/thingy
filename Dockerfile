@@ -27,9 +27,12 @@ FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 FROM oven/bun:1.5.0-slim AS bun
 
 FROM ubuntu:26.04
+ARG TARGETARCH
+ARG TGCLI_VERSION=v0.4.4
 # The tools server_run_command offers: a shell with the usual tools, Node,
-# uv and Bun (for npx, uvx and bunx MCP servers) and agent-browser with
-# Chrome for Testing. tini reaps what commands leave behind.
+# uv and Bun (for npx, uvx and bunx MCP servers), tgcli/tgcli-mcp (for the
+# official Telegram app) and agent-browser with Chrome for Testing. tini reaps
+# what commands leave behind.
 RUN export DEBIAN_FRONTEND=noninteractive \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -38,6 +41,12 @@ RUN export DEBIAN_FRONTEND=noninteractive \
         libnss3 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libxkbcommon0 \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir /data
+RUN arch="${TARGETARCH:-$(dpkg --print-architecture)}" \
+    && curl -fsSL "https://github.com/dgrr/tgcli/releases/download/${TGCLI_VERSION}/tgcli-linux-${arch}" -o /usr/local/bin/tgcli \
+    && curl -fsSL "https://github.com/dgrr/tgcli/releases/download/${TGCLI_VERSION}/tgcli-mcp-linux-${arch}" -o /usr/local/bin/tgcli-mcp \
+    && chmod +x /usr/local/bin/tgcli /usr/local/bin/tgcli-mcp \
+    && tgcli --version \
+    && tgcli-mcp --version
 COPY --from=node /usr/local/bin/node /usr/local/bin/
 COPY --from=uv /uv /uvx /usr/local/bin/
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/

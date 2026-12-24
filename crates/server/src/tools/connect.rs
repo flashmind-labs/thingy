@@ -168,7 +168,7 @@ impl Tool for ConnectAppTool {
             ));
         }
 
-        let several = kind == (AppKind::Fastmail {});
+        let several = matches!(kind, AppKind::Fastmail {} | AppKind::Telegram {});
         let add = args.add && connected && several;
 
         if connected && !add {
@@ -185,6 +185,18 @@ impl Tool for ConnectAppTool {
 
         let result = match kind {
             AppKind::Fastmail {} => self.sign_in_on_mac(&ctx, &slug, &name, add).await,
+            AppKind::Telegram {} => ToolResult::success(
+                id,
+                format!(
+                    "{name} signs in with your phone number and login code under Settings > Apps. \
+                     Tell the user in one line to {} under Settings > Apps.",
+                    if add {
+                        "add another Telegram account"
+                    } else {
+                        "connect Telegram"
+                    }
+                ),
+            ),
             AppKind::Composio {} => self.open_page(&ctx, &slug, &name).await,
         };
         Ok(result)

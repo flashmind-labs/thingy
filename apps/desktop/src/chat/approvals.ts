@@ -117,7 +117,7 @@ export interface AppLogo {
 }
 
 /// Logos the app ships for apps whose own logo is missing or unreadable on a dark background.
-const BUNDLED_LOGOS: Readonly<Record<string, string>> = { fastmail: "fastmail.svg", github: "github.svg" };
+const BUNDLED_LOGOS: Readonly<Record<string, string>> = { fastmail: "fastmail.svg", github: "github.svg", telegram: "telegram.svg" };
 
 /// The logo to show for an app: a bundled one when the app ships it, else the app's own.
 export function appLogo(app: Pick<AppLogo, "slug" | "logo_url">): string | null {

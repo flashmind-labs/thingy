@@ -313,6 +313,27 @@ impl Sample for McpProcess {
     }
 }
 
+impl Sample for TelegramAuthStep {
+    fn samples() -> Vec<Self> {
+        vec![
+            TelegramAuthStep::Code {
+                account_id: "telegram-1".to_owned(),
+                phone: "+15550001111".to_owned(),
+            },
+            TelegramAuthStep::Password {
+                account_id: "telegram-1".to_owned(),
+                hint: Some("pet".to_owned()),
+            },
+            TelegramAuthStep::Connected {
+                account: AppAccount {
+                    id: "telegram-1".to_owned(),
+                    address: Some("+15550001111".to_owned()),
+                },
+            },
+        ]
+    }
+}
+
 impl Sample for LinkOffer {
     fn samples() -> Vec<Self> {
         let device = SecretKey::from_bytes(&[3; 32]);

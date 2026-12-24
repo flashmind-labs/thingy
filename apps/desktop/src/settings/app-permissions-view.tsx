@@ -3,7 +3,8 @@ import { Spinner } from "../ui/kit.tsx";
 import { Icon } from "../ui/icons.tsx";
 import { appLogo } from "../chat/approvals.ts";
 import { useRef, useState, type ReactNode } from "react";
-import type { App, AppAccount, Level } from "./apps.ts";
+import type { App, AppAccount, Level, TelegramLogin } from "./apps.ts";
+import { TelegramLoginForm, type Edit } from "./apps-list-view.tsx";
 import { SEARCH_ABOVE, findTools, groupTools, stateOf, type AppTool, type AppTools, type ToolState } from "./tool-permissions-state.ts";
 
 /// What each tool page does with one tool: set it, and confirm or cancel letting one that sends or deletes run.
@@ -17,6 +18,10 @@ interface Props extends ToolActions {
   app: App; tools: AppTools | null; error: string; accountsError: string; accounts: AppAccount[] | null;
   connecting: boolean; busy: string | null; removing: string | null;
   retry(): void; addAccount(): void; cancelSignIn(): void; confirmAccount(id: string): void; cancelAccount(): void; removeAccount(id: string): void; disconnect(): void; setLevel(level: Level): void;
+  telegramLogin?: TelegramLogin | null;
+  changeTelegramLogin?: (edit: Edit<TelegramLogin>) => void;
+  submitTelegramLogin?: () => void;
+  cancelTelegramLogin?: () => void;
 }
 /// The Mac's slug, which has no accounts to disconnect.
 export const MAC = "mac";
@@ -70,8 +75,10 @@ export function AppPermissionsView(p: Props) {
     {p.accountsError && <><div className="dsec">Accounts</div><div className="daction"><span className="derr">{app.name} accounts did not load: {p.accountsError}</span></div></>}
     {(p.error || p.accountsError) && <div className="dpad"><button className="dbtn" onClick={p.retry}>Retry</button></div>}
     {!!accounts?.length && <><div className="dsec">Accounts</div>{accounts.map((account, index) => <div className="daction" key={account.id}><span>{account.address ?? `${app.name} account`}{index === 0 && accounts.length > 1 && <> <small className="dmuted dinline">Default</small></>}</span>{p.busy === `account:${account.id}` ? <span className="dmuted"><Spinner /></span> : p.removing === account.id ? <><span className="dmuted">{accounts.length === 1 ? `Disconnects ${app.name}` : "Thingy stops using this account"}</span><button className="dbtn quiet" onClick={p.cancelAccount}>Cancel</button><button className="dbtn warn" onClick={() => p.removeAccount(account.id)}>Remove</button></> : <button className="dbtn quiet warn" onClick={() => p.confirmAccount(account.id)}>Remove</button>}</div>)}
-      {p.connecting ? <div className="dpad dline"><span className="dmuted"><Spinner /> Waiting for browser…</span><button className="dbtn quiet" onClick={p.cancelSignIn}>Cancel</button></div> : <div className="dpad"><button className="dbtn" onClick={p.addAccount}>Add another account</button></div>}
-      <div className="dmuted dpad dblock">Thingy uses the first account unless you name another, like "check my work inbox". To add a different account, sign out of {app.name} in the browser first.</div></>}
+      {p.telegramLogin && p.changeTelegramLogin && p.submitTelegramLogin && p.cancelTelegramLogin
+        ? <TelegramLoginForm login={p.telegramLogin} change={p.changeTelegramLogin} submit={p.submitTelegramLogin} cancel={p.cancelTelegramLogin} />
+        : p.connecting ? <div className="dpad dline"><span className="dmuted"><Spinner /> Waiting for browser…</span><button className="dbtn quiet" onClick={p.cancelSignIn}>Cancel</button></div> : <div className="dpad"><button className="dbtn" onClick={p.addAccount}>Add another account</button></div>}
+      <div className="dmuted dpad dblock">{app.kind === "telegram" ? "Thingy uses the first account unless you name another. Each Telegram account keeps its own session on your server." : `Thingy uses the first account unless you name another, like "check my work inbox". To add a different account, sign out of ${app.name} in the browser first.`}</div></>}
     {tools && <><div className="dsec">When Thingy acts {mac ? "on this Mac" : `in ${app.name}`}</div>{(mac ? macLevels : levels).map(([level, title, detail]) => <button className="dlevel" role="radio" aria-checked={tools.level === level} disabled={p.saving} key={level} onClick={() => p.setLevel(level)}><span className="dradio" /><span className="tt"><b>{title}</b><small>{detail}</small></span></button>)}
       <AppToolList key={app.slug} tools={tools} p={p} />
       <div className="dmuted dpad dblock">{mac ? "Before Thingy sends, pays, deletes or enters a password on this Mac, it asks you in the chat." : "Tools that only read run without asking. Choose Allow to let one run without asking, or Always allow this tool on its card in the chat."}</div></>}

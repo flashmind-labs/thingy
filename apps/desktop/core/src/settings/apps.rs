@@ -26,7 +26,8 @@ use thingy_proto::{
     AppTools, ComposioIntegration, ConnectApp, ConnectLink, ConnectMcpServer, FinishAppAuth,
     FinishMcpAuth, GetAppPermissions, GetAppTools, GetComposioIntegration, ListApps, McpAuth,
     McpCallback, McpConnect, McpServer, McpTransport, PermissionLevel, SearchApps, SecretText,
-    SetAppPermissions, SetComposioIntegration, SetMcpAuth, StartAppAuth, ToolKind, mcp_callback,
+    SetAppPermissions, SetComposioIntegration, SetMcpAuth, StartAppAuth, StartTelegramAuth,
+    SubmitTelegramCode, SubmitTelegramPassword, TelegramAuthStep, ToolKind, mcp_callback,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -58,6 +59,8 @@ pub enum Kind {
     Composio,
     /// Through a redirect to this Mac.
     Fastmail,
+    /// In-app phone, code and optional 2FA password.
+    Telegram,
 }
 
 impl From<AppKind> for Kind {
@@ -65,6 +68,7 @@ impl From<AppKind> for Kind {
         match kind {
             AppKind::Composio {} => Self::Composio,
             AppKind::Fastmail {} => Self::Fastmail,
+            AppKind::Telegram {} => Self::Telegram,
         }
     }
 }
@@ -204,6 +208,12 @@ impl SignIn {
         if kind == Kind::Composio {
             let ConnectLink { url } = self.thingy.call(ConnectApp { slug }).await?;
             return open_url(&url);
+        }
+
+        if kind == Kind::Telegram {
+            return Err(DesktopError::BadRequest(
+                "Telegram signs in with phone and code in Settings > Apps.".into(),
+            ));
         }
 
         self.sign_in(slug, add).await
@@ -384,13 +394,42 @@ fn replace(slot: &Mutex<Option<AbortHandle>>, task: Option<AbortHandle>) {
 
 impl Thingy {
     pub async fn list_apps(&self) -> Result<Vec<AppView>> {
-        let apps = self.call(ListApps {}).await?;
+        let apps = self.call(ListApps { telegram: true }).await?;
         Ok(apps.into_iter().map(AppView::from).collect())
     }
 
     pub async fn search_apps(&self, query: String) -> Result<Vec<AppView>> {
-        let apps = self.call(SearchApps { query }).await?;
+        let apps = self
+            .call(SearchApps {
+                query,
+                telegram: true,
+            })
+            .await?;
         Ok(apps.into_iter().map(AppView::from).collect())
+    }
+
+    pub async fn start_telegram_auth(&self, phone: String, add: bool) -> Result<TelegramAuthStep> {
+        self.call(StartTelegramAuth { phone, add }).await
+    }
+
+    pub async fn submit_telegram_code(
+        &self,
+        account_id: String,
+        code: String,
+    ) -> Result<TelegramAuthStep> {
+        self.call(SubmitTelegramCode { account_id, code }).await
+    }
+
+    pub async fn submit_telegram_password(
+        &self,
+        account_id: String,
+        password: String,
+    ) -> Result<TelegramAuthStep> {
+        self.call(SubmitTelegramPassword {
+            account_id,
+            password: SecretText::new(password),
+        })
+        .await
     }
 
     pub async fn composio_integration(&self) -> Result<ComposioIntegration> {

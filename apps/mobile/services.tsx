@@ -18,6 +18,17 @@ type Tools = {
   }[];
 };
 type Account = { id: string; address: string | null };
+type TelegramStep =
+  | { kind: "code"; account_id: string; phone: string }
+  | { kind: "password"; account_id: string; hint: string | null }
+  | { kind: "connected"; account: Account };
+type TelegramLogin = {
+  stage: "phone" | "code" | "password";
+  add: boolean;
+  accountId: string | null;
+  phone: string;
+  hint: string | null;
+};
 type View = { kind: "list" } | { kind: "add" } | { kind: "open"; id: string };
 
 const idOf = (item: Service) => ("slug" in item ? item.slug : item.id);
@@ -141,13 +152,75 @@ function ServicePage({
   const app = "slug" in item;
   const slug = idOf(item);
   const fastmail = app && item.kind?.[0] === 1;
+  const telegram = app && item.kind?.[0] === 2;
   const [signingIn, setSigningIn] = useState(false);
+  const [tgLogin, setTgLogin] = useState<TelegramLogin | null>(null);
   function signIn(add: boolean) {
     if (signingIn) return;
     setSigningIn(true);
     change(() =>
       invoke("connect_fastmail", { add }).finally(() => setSigningIn(false)),
     );
+  }
+  function startTelegram(add: boolean) {
+    setTgLogin({ stage: "phone", add, accountId: null, phone: "", hint: null });
+  }
+  function submitTelegram(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!tgLogin) return;
+    const data = new FormData(e.currentTarget);
+    const apply = (step: TelegramStep) => {
+      if (step.kind === "code") {
+        setTgLogin({
+          ...tgLogin,
+          stage: "code",
+          accountId: step.account_id,
+          phone: step.phone,
+        });
+      } else if (step.kind === "password") {
+        setTgLogin({
+          ...tgLogin,
+          stage: "password",
+          accountId: step.account_id,
+          hint: step.hint,
+        });
+      } else {
+        setTgLogin(null);
+      }
+    };
+    if (tgLogin.stage === "phone") {
+      const phone = String(data.get("phone") ?? "").trim();
+      void p.run(async () =>
+        apply(
+          await call<TelegramStep>("start_telegram_auth", {
+            phone,
+            add: tgLogin.add,
+          }),
+        ),
+      );
+    } else if (tgLogin.stage === "code" && tgLogin.accountId) {
+      const code = String(data.get("code") ?? "").trim();
+      const account_id = tgLogin.accountId;
+      change(async () =>
+        apply(
+          await call<TelegramStep>("submit_telegram_code", {
+            account_id,
+            code,
+          }),
+        ),
+      );
+    } else if (tgLogin.stage === "password" && tgLogin.accountId) {
+      const password = String(data.get("password") ?? "");
+      const account_id = tgLogin.accountId;
+      change(async () =>
+        apply(
+          await call<TelegramStep>("submit_telegram_password", {
+            account_id,
+            password,
+          }),
+        ),
+      );
+    }
   }
   const connect = () =>
     change(async () =>
@@ -172,20 +245,61 @@ function ServicePage({
               ? "This app needs server setup."
               : "Not connected"}
         </p>
-        {!item.connected && (!app || item.configured) && (
+        {!item.connected && (!app || item.configured) && !tgLogin && (
           <button
             className="dbtn pri"
             disabled={p.busy || signingIn}
-            onClick={() => (fastmail ? signIn(false) : connect())}
+            onClick={() =>
+              fastmail
+                ? signIn(false)
+                : telegram
+                  ? startTelegram(false)
+                  : connect()
+            }
           >
-            {!fastmail
-              ? "Connect"
-              : signingIn
+            {fastmail
+              ? signingIn
                 ? "Waiting for Fastmail…"
-                : "Connect Fastmail"}
+                : "Connect Fastmail"
+              : telegram
+                ? "Connect Telegram"
+                : "Connect"}
           </button>
         )}
       </div>
+      {tgLogin && (
+        <form onSubmit={submitTelegram} className="add-server">
+          {tgLogin.stage === "phone" && (
+            <Field label="Phone number" hint="International format, e.g. +15550001111.">
+              <input name="phone" type="tel" autoComplete="tel" required />
+            </Field>
+          )}
+          {tgLogin.stage === "code" && (
+            <Field label={`Login code sent to ${tgLogin.phone}`}>
+              <input name="code" inputMode="numeric" autoComplete="one-time-code" required />
+            </Field>
+          )}
+          {tgLogin.stage === "password" && (
+            <Field
+              label="Two-factor password"
+              hint={tgLogin.hint ? `Hint: ${tgLogin.hint}` : undefined}
+            >
+              <input name="password" type="password" autoComplete="current-password" required />
+            </Field>
+          )}
+          <button className="dbtn pri wide" disabled={p.busy}>
+            {tgLogin.stage === "phone" ? "Send code" : "Sign in"}
+          </button>
+          <button
+            type="button"
+            className="dbtn wide"
+            disabled={p.busy}
+            onClick={() => setTgLogin(null)}
+          >
+            Cancel
+          </button>
+        </form>
+      )}
       {item.connected && (
         <Connected
           key={String(item.connected)}
@@ -199,7 +313,12 @@ function ServicePage({
                   label: signingIn ? "Waiting for Fastmail…" : "Add account",
                   start: () => signIn(true),
                 }
-              : null
+              : telegram
+                ? {
+                    label: "Add account",
+                    start: () => startTelegram(true),
+                  }
+                : null
           }
         />
       )}
@@ -424,7 +543,9 @@ function Add({
   function search(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const query = new FormData(e.currentTarget).get("query");
-    void p.run(async () => find(await call<App[]>("search_apps", { query })));
+    void p.run(async () =>
+      find(await call<App[]>("search_apps", { query, telegram: true })),
+    );
   }
   function add(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();

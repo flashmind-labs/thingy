@@ -21,5 +21,6 @@ pub(crate) mod kept;
 pub(crate) mod markdown;
 pub mod mcp;
 pub(crate) mod shelf;
+pub mod telegram;
 
 use crate::apps::permissions::Acts;

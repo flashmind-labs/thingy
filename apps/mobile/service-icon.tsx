@@ -15,7 +15,7 @@ import github from "../desktop/dist/github.svg";
 
 /// An app the server can connect.
 export type App = {
-  kind: [0 | 1];
+  kind: [0 | 1 | 2];
   configured: boolean;
   logo_url: string | null;
   name: string;

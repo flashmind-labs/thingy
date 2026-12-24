@@ -44,7 +44,8 @@ use super::{
         set_composio_integration, set_custom_instructions, set_job_thinking, set_mcp_auth,
         set_mcp_proxy, set_mcp_tool, set_model, set_owner_model, set_provider_routing,
         set_server_key, set_speaking_languages, set_thinking, set_voice_model, start_app_auth,
-        start_provider_auth, test_owner_model,
+        start_provider_auth, start_telegram_auth, submit_telegram_code, submit_telegram_password,
+        test_owner_model,
     },
     *,
 };
@@ -110,6 +111,9 @@ pub fn router() -> Router {
         .call(disconnect_app)
         .call(start_app_auth)
         .call(finish_app_auth)
+        .call(start_telegram_auth)
+        .call(submit_telegram_code)
+        .call(submit_telegram_password)
         .call(list_app_accounts)
         .call(add_app_account)
         .call(remove_app_account)

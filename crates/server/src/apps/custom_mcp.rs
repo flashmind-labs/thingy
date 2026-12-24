@@ -823,7 +823,7 @@ fn description_of(def: &McpToolDef) -> String {
 
 /// What a server says of `def`, where that changes how Thingy treats the tool. It comes from the
 /// tool's annotations, never its name. Destroying wins, so a tool said to do both asks.
-fn hint_of(def: &McpToolDef) -> Option<ServerHint> {
+pub(crate) fn hint_of(def: &McpToolDef) -> Option<ServerHint> {
     let said = &def.annotations;
 
     if said.destructive_hint == Some(true) {

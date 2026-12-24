@@ -19,8 +19,11 @@ use crate::{
 };
 use secrecy::SecretString;
 
-pub(super) async fn list_apps(cx: Cx, _: ListApps) -> Reply<Vec<AppIntegration>> {
-    let apps = cx.user.apps().await?;
+pub(super) async fn list_apps(
+    cx: Cx,
+    ListApps { telegram }: ListApps,
+) -> Reply<Vec<AppIntegration>> {
+    let apps = cx.user.apps_for(telegram).await?;
     // The first moment the server sees a mailbox or Slack connected through OAuth.
     let feeds: Vec<Feed> = apps
         .iter()
@@ -42,9 +45,9 @@ pub(super) async fn list_apps(cx: Cx, _: ListApps) -> Reply<Vec<AppIntegration>>
 
 pub(super) async fn search_apps(
     cx: Cx,
-    SearchApps { query }: SearchApps,
+    SearchApps { query, telegram }: SearchApps,
 ) -> Reply<Vec<AppIntegration>> {
-    cx.user.search_apps(&query).await
+    cx.user.search_apps(&query, telegram).await
 }
 
 pub(super) async fn get_composio_integration(
@@ -316,17 +319,18 @@ fn no_agents() -> Agents {
     }
 }
 
-/// Every tool Composio has for the catalog app `app`; none when it does not answer, so
+/// Every tool offered for the catalog app `app`; none when it does not answer, so
 /// Settings still shows the catalog's.
 async fn catalog_offers(cx: &Cx, app: &CatalogApp) -> Vec<ServerTool> {
-    if app.kind != (AppKind::Composio {}) {
-        return Vec::new();
+    match app.kind {
+        AppKind::Composio {} => cx
+            .user
+            .composio_toolkit_tools(app.slug)
+            .await
+            .unwrap_or_default(),
+        AppKind::Telegram {} => cx.user.telegram_server_tools().await.unwrap_or_default(),
+        AppKind::Fastmail {} => Vec::new(),
     }
-
-    cx.user
-        .composio_toolkit_tools(app.slug)
-        .await
-        .unwrap_or_default()
 }
 
 pub(super) async fn get_app_permissions(
@@ -468,6 +472,32 @@ pub(super) async fn start_app_auth(
     StartAppAuth { slug, redirect_uri }: StartAppAuth,
 ) -> Reply<ConnectLink> {
     cx.user.start_app_auth(&slug, &redirect_uri, false).await
+}
+
+pub(super) async fn start_telegram_auth(
+    cx: Cx,
+    StartTelegramAuth { phone, add }: StartTelegramAuth,
+) -> Reply<TelegramAuthStep> {
+    cx.user.start_telegram_auth(&phone, add).await
+}
+
+pub(super) async fn submit_telegram_code(
+    cx: Cx,
+    SubmitTelegramCode { account_id, code }: SubmitTelegramCode,
+) -> Reply<TelegramAuthStep> {
+    cx.user.submit_telegram_code(&account_id, &code).await
+}
+
+pub(super) async fn submit_telegram_password(
+    cx: Cx,
+    SubmitTelegramPassword {
+        account_id,
+        password,
+    }: SubmitTelegramPassword,
+) -> Reply<TelegramAuthStep> {
+    cx.user
+        .submit_telegram_password(&account_id, password)
+        .await
 }
 
 pub(super) async fn list_app_accounts(

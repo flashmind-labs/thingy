@@ -263,12 +263,30 @@ ffi_structs! {
 
 ffi_enum! {
     /// Who provides an app connection: `Composio` apps are connected per user
-    /// through OAuth, `Fastmail` is set up on the server with an API token.
+    /// through OAuth, `Fastmail` signs in with OAuth on localhost, and `Telegram`
+    /// signs in on the server with phone, code and optional 2FA password.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum AppKind {
         0 Composio {}
         1 Fastmail {}
+        2 Telegram {}
     }
+}
+
+/// The next step of a Telegram sign-in.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TelegramAuthStep {
+    /// Telegram sent a login code to `phone`; send it with `SubmitTelegramCode`.
+    Code { account_id: String, phone: String },
+    /// The account has two-factor authentication; send the password with `SubmitTelegramPassword`.
+    Password {
+        account_id: String,
+        #[serde(default)]
+        hint: Option<String>,
+    },
+    /// Sign-in finished and the account is connected.
+    Connected { account: AppAccount },
 }
 
 ffi_structs! {

@@ -8,7 +8,7 @@
 //! wrapped in `<mcp_instructions>` and delivered when the server is loaded (or once in context for
 //! servers whose tools are always offered upfront).
 
-use crate::apps::{CatalogApp, catalog::PickedTool, custom_mcp, mcp};
+use crate::apps::{CatalogApp, catalog::PickedTool, custom_mcp, mcp, telegram};
 use async_trait::async_trait;
 use flashmind::{
     core::{Conversation, EntryKind},
@@ -97,6 +97,17 @@ impl Group {
             label: mcp::display_name(mcp::FASTMAIL).to_owned(),
             about: None,
             members: Members::Offered,
+            instructions: None,
+        }
+    }
+
+    /// Telegram, whose tools load on demand with `tgcli-mcp`'s instructions.
+    pub(crate) fn telegram() -> Self {
+        Self {
+            id: telegram::TELEGRAM.to_owned(),
+            label: "Telegram".to_owned(),
+            about: Some("Read and send messages".to_owned()),
+            members: Members::Prefix(custom_mcp::tool_name(telegram::TELEGRAM, "")),
             instructions: None,
         }
     }
