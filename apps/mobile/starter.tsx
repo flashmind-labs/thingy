@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ArrowUp, Pencil } from "lucide-react";
 import type { Starter } from "../desktop/src/chat/welcome-content.tsx";
-import { useHold } from "./hold";
+import { useHold } from "../desktop/src/ui/hold.ts";
 import { Sheet } from "./ui";
 
 /// A suggestion on the start screen: a tap sends its prompt, and a press and

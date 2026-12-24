@@ -2325,11 +2325,16 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
   white-space: normal; cursor: pointer }
 .dstarters .dbtn:hover { background: var(--elev) }
 .dstarters .dbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
-/* The whole prompt a suggestion sends, over it. */
-.dprompttip { box-sizing: border-box; max-width: 360px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--fg);
+.dstarters .dbtn { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none }
+/* The whole prompt a suggestion sends, over it: a peek, or a card with its actions. */
+.dprompt-peek { box-sizing: border-box; max-width: 360px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--fg);
   font-size: 13px; line-height: 18px; text-align: left; box-shadow: 0 4px 12px color-mix(in srgb, var(--shade) 30%, transparent); outline: 0 }
-.dprompttip .hint { color: var(--muted); font-size: 11px; line-height: 16px }
-.dprompttip p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere }
+.dprompt-peek p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere }
+.dprompt-peek .hint { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; line-height: 16px }
+.dprompt-card { min-width: 220px; max-height: 60vh; overflow: auto; padding: 12px; -webkit-user-select: none; user-select: none }
+.dprompt-card [role="dialog"] { outline: 0 }
+.dprompt-card .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px }
+@media (pointer: coarse) { .dprompt-card { font-size: 15px; line-height: 21px } .dprompt-card .acts .dbtn { min-height: 44px; padding: 0 18px } }
 .dbar:has(.dwelcome) .dbody, .dbar:has(.dwelcome) .dinput .davatar { display: none }
 .dbar:not([data-mode="window"]) :is(.dwelcome, .dsend) { display: none }
 @keyframes dpop { from { opacity: 0; transform: scale(.9) } }

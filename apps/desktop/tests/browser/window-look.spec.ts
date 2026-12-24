@@ -10,6 +10,8 @@ const models = {
 
 test("a new chat's prompt sits between the greeting and the starters", async ({ page }) => {
   await openDesktop(page, { status: linked, suggest_prompts: { personal: true, suggestions: [{ title: "Plan a hike", prompt: "Plan a hike" }] } }, "simple");
+  // The starters draw again once their prompt view has loaded.
+  await expect(page.locator(".dstarters [aria-haspopup]")).toHaveCount(4);
   const greeting = await page.locator(".dwelcome h1").boundingBox();
   const prompt = await page.locator(".dinput.dgrow").boundingBox();
   const starter = await page.getByRole("button", { name: "Plan a hike" }).boundingBox();

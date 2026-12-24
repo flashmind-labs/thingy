@@ -24,9 +24,6 @@ export const nativeEvent = (name: string, payload?: unknown) => {
 g.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
 g.MutationObserver = class { observe() {} };
 g.HTMLTextAreaElement = class { get value() { return ""; } set value(_v: string) {} };
-// React Aria reads both at load.
-g.screen = {};
-g.HTMLElement = class { focus() {} };
 async function listen(name: string, receive: (event: { payload: unknown }) => void) {
   let listeners = nativeListeners.get(name);
   if (!listeners) nativeListeners.set(name, listeners = new Set());

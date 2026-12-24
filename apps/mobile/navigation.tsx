@@ -24,7 +24,7 @@ import {
   Pencil,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import { useHold } from "./hold";
+import { useHold } from "../desktop/src/ui/hold.ts";
 import { useBackHandler } from "./back";
 import { Row, Sheet } from "./ui";
 import { AvatarFace } from "../desktop/src/ui/avatar.tsx";

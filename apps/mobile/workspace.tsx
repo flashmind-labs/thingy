@@ -43,7 +43,7 @@ import { HostsPerModel } from "../desktop/src/settings/providers-view.tsx";
 import type { RoutedModels } from "../desktop/src/settings/providers-state.ts";
 import { SecretsView } from "../desktop/src/settings/secrets-view.tsx";
 import type { Secret } from "../desktop/src/settings/secrets-state.ts";
-import { useHold } from "./hold";
+import { useHold } from "../desktop/src/ui/hold.ts";
 import { call, Loaded, useRead, type Screen } from "./read";
 import { Confirm, Empty, Group, Page, Pick, Row, Sheet, Switch } from "./ui";
 
