@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Button, Tooltip, TooltipTrigger } from "react-aria-components";
 import { useStore } from "zustand";
 import { S } from "../bar/core.ts";
 import { invoke } from "../ui/tauri.ts";
@@ -7,7 +8,7 @@ import { type Bot } from "../lists/bots-state.ts";
 import { chatModels, ensureChatModelsLoaded, refreshChatModels, syncProviderAuth } from "./model.ts";
 import type { ModelProviderAuth, ProviderAuthStatus } from "../settings/models-state.ts";
 
-import { Welcome as WelcomeContent, type Suggestions } from "./welcome-content.tsx";
+import { Welcome as WelcomeContent, type Starter, type Suggestions } from "./welcome-content.tsx";
 export type { Suggestions } from "./welcome-content.tsx";
 
 /// A new chat's greeting: Thingy's (or a bot's) robot face and starter prompts,
@@ -57,5 +58,19 @@ export function Welcome({ bot = null, send, suggest }: { suggest: (() => Promise
     </div>;
   }
 
-  return <WelcomeContent bot={bot} send={send} suggest={suggest} />;
+  return <WelcomeContent bot={bot} send={send} suggest={suggest} starter={starter => <StarterButton key={starter.prompt} starter={starter} send={send} />} />;
+}
+
+/// A suggestion on the start screen: a click sends its prompt. Pointing at it,
+/// focusing it or right clicking it shows the whole prompt first.
+function StarterButton({ starter: { title, prompt }, send }: { starter: Starter; send(text: string): void }) {
+  const [shown, show] = useState(false);
+
+  return <TooltipTrigger delay={300} isOpen={shown} onOpenChange={show}>
+    <Button className="dbtn" onPress={() => send(prompt)} onContextMenu={event => { event.preventDefault(); show(true); }}>{title}</Button>
+    <Tooltip className="dprompttip" placement="top" offset={8} containerPadding={12}>
+      <span className="hint">Sends</span>
+      <p>{prompt}</p>
+    </Tooltip>
+  </TooltipTrigger>;
 }

@@ -56,7 +56,7 @@ export function Welcome({ bot = null, send, suggest, starter = null }: { suggest
     <p>Ask me anything, or pick one of these to start.</p>
     <div className="dstarters">
       {(suggest ? starters : STARTERS).map(item => starter ? starter(item) :
-        <button type="button" className="dbtn" key={item.prompt} title={item.prompt} onClick={() => send(item.prompt)}>{item.title}</button>
+        <button type="button" className="dbtn" key={item.prompt} onClick={() => send(item.prompt)}>{item.title}</button>
       )}
     </div>
   </div>;
