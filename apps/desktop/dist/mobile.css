@@ -118,20 +118,26 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
-    row-gap: 4px;
+    row-gap: 6px;
     margin: 0 var(--col-r) 10px var(--col-l);
-    padding: 8px 8px 8px 12px;
-    border-radius: 22px;
+    padding: 10px 10px 8px 14px;
+    border-radius: 20px;
     font-size: 15px;
     line-height: 22px;
   }
   #pane-box > .dbar:is([data-view="chat"], [data-view="dashboard"]) .dinput.dgrow textarea {
-    flex: 1 1 140px;
-    min-height: 22px;
-    padding: 4px 2px;
+    flex: 1 0 100%;
+    min-height: 24px;
+    padding: 2px 2px 4px;
   }
   #pane-box .dinput .dmodel {
     margin: 0 auto 0 0;
+  }
+  #pane-box .dinput .dmic {
+    margin-left: auto;
+  }
+  #pane-box .dinput .dmodel ~ .dmic {
+    margin-left: 0;
   }
   #pane-box .dwelcome > h1 { font-size: 24px; line-height: 30px }
   #pane-box .dwelcome > p { margin-bottom: 20px; font-size: 14px }
