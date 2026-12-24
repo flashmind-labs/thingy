@@ -21,6 +21,12 @@
   inset: 0;
   z-index: 39;
   background: color-mix(in srgb, var(--shade) 62%, transparent);
+  transition: opacity 200ms cubic-bezier(.2, .8, .2, 1);
+}
+.cc-drawer-scrim.dragging {
+  display: block;
+  transition: none;
+  opacity: var(--slide, 0);
 }
 
 @media (max-width: 720px), (hover: none) and (pointer: coarse) {
@@ -53,13 +59,25 @@
     width: min(304px, 84vw);
     z-index: 40;
     transform: translateX(-100%);
-    transition: transform 180ms cubic-bezier(.2, .8, .2, 1);
+    transition: transform 200ms cubic-bezier(.2, .8, .2, 1);
     background: var(--frame);
     border-right: 1px solid var(--border);
     padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
     box-shadow: 0 18px 48px color-mix(in srgb, var(--shade) 70%, transparent);
   }
   .cwin > .cc-side.drawer-open { transform: translateX(0) }
+  .cwin > .cc-side.dragging {
+    transition: none;
+    transform: translateX(calc((var(--slide, 0) - 1) * 100%));
+  }
+
+  #pane-box {
+    transition: transform 200ms cubic-bezier(.2, .8, .2, 1);
+  }
+  #pane-box.swiping {
+    transition: none;
+    transform: translateX(var(--swipe, 0px));
+  }
 
   .cc-side .cc-si { min-height: 38px; padding: 8px 10px; font-size: 14px }
   .cc-side .cc-si.cc-chat .open { padding: 8px 10px; font-size: 14px }
@@ -95,6 +113,25 @@
   #pane-box > .dbar[data-view="chat"]:has(.dwelcome) {
     --col-l: 16px;
     --col-r: 16px;
+  }
+  #pane-box > .dbar:is([data-view="chat"], [data-view="dashboard"]) .dinput.dgrow {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    row-gap: 4px;
+    margin: 0 var(--col-r) 10px var(--col-l);
+    padding: 8px 8px 8px 12px;
+    border-radius: 22px;
+    font-size: 15px;
+    line-height: 22px;
+  }
+  #pane-box > .dbar:is([data-view="chat"], [data-view="dashboard"]) .dinput.dgrow textarea {
+    flex: 1 1 140px;
+    min-height: 22px;
+    padding: 4px 2px;
+  }
+  #pane-box .dinput .dmodel {
+    margin: 0 auto 0 0;
   }
   #pane-box .dwelcome > h1 { font-size: 24px; line-height: 30px }
   #pane-box .dwelcome > p { margin-bottom: 20px; font-size: 14px }

@@ -17,6 +17,10 @@ interface Shell {
 
 export const shell = createStore<Shell>(() => ({ shown: false, drawerOpen: false, parts: { title: "Thingy" } }));
 
+export function openDrawer() {
+  if (!shell.getState().drawerOpen) shell.setState({ drawerOpen: true });
+}
+
 export function toggleDrawer() {
   shell.setState(s => ({ drawerOpen: !s.drawerOpen }));
 }

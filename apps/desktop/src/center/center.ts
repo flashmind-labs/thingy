@@ -31,6 +31,7 @@ import { dialogOpen } from "../ui/parts.ts";
 import { AMBIENT_MS, ambient } from "../ui/active.ts";
 import { MOBILE } from "../ui/platform.ts";
 import { initMobileBack } from "./mobile-back.ts";
+import { initMobileSwipe } from "./mobile-swipe.ts";
 import { closeConnect, onConnected, openConnect } from "../connect/connect.ts";
 
 if (MOBILE) document.documentElement.dataset.mobile = "1";
@@ -44,6 +45,7 @@ mountChatRoutines();
 if (!MOBILE) mountMacAccess();
 initPalette({ go, ask: askThingy, settings: openSettings });
 initMobileBack();
+initMobileSwipe();
 
 // ---------- Keys ----------
 
