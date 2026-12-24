@@ -19,52 +19,59 @@
   display: none;
   position: fixed;
   inset: 0;
-  z-index: 29;
-  background: color-mix(in srgb, var(--shade) 55%, transparent);
+  z-index: 39;
+  background: color-mix(in srgb, var(--shade) 62%, transparent);
 }
 
 @media (max-width: 720px), (hover: none) and (pointer: coarse) {
-  html[data-mobile="1"] .cwin,
-  .cwin {
+  html .cwin,
+  html[data-mobile="1"] .cwin {
     grid-template-columns: minmax(0, 1fr);
     height: 100dvh;
+    background: var(--ink);
+  }
+
+  .cwin > .cc-main {
+    margin: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: var(--ink);
   }
 
   .cc-menu-btn { display: inline-flex }
   .cc-drawer-scrim:not([hidden]) { display: block }
 
-  .cc-side-grip,
+  .cc-grip,
   .cc-head,
   .cc-side-toggle,
   .cc-si kbd,
   .cc-pal kbd { display: none }
 
-  .cc-side {
+  .cwin > .cc-side {
     position: fixed;
     inset: 0 auto 0 0;
     width: min(304px, 84vw);
-    z-index: 30;
+    z-index: 40;
     transform: translateX(-100%);
     transition: transform 180ms cubic-bezier(.2, .8, .2, 1);
-    background: var(--ink);
+    background: var(--frame);
     border-right: 1px solid var(--border);
-    padding-top: max(12px, env(safe-area-inset-top));
-    padding-bottom: max(12px, env(safe-area-inset-bottom));
-    box-shadow: 0 18px 48px color-mix(in srgb, var(--shade) 65%, transparent);
+    padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+    box-shadow: 0 18px 48px color-mix(in srgb, var(--shade) 70%, transparent);
   }
-  .cc-side.drawer-open { transform: translateX(0) }
+  .cwin > .cc-side.drawer-open { transform: translateX(0) }
 
-  .cc-si { padding: 9px 10px; font-size: 14px }
-  .cc-chat .open { padding: 9px 10px; font-size: 14px }
+  .cc-side .cc-si { min-height: 38px; padding: 8px 10px; font-size: 14px }
+  .cc-side .cc-si.cc-chat .open { padding: 8px 10px; font-size: 14px }
 
-  .cc-top {
-    padding: max(8px, env(safe-area-inset-top)) 12px 8px;
+  .cc-main > .cc-top {
+    padding: max(6px, env(safe-area-inset-top)) 12px 6px;
     min-height: 48px;
     gap: 8px;
   }
-  .cc-top h2 { font-size: 17px }
-  .cc-top .chat-title-input { width: min(260px, 55vw) }
-  .cc-top small { display: none }
+  .cc-main > .cc-top h2 { font-size: 16px }
+  .cc-main > .cc-top .chat-title-input { width: min(240px, 52vw) }
+  .cc-main > .cc-top small { display: none }
 
   .cc-view {
     padding: 12px 12px max(16px, env(safe-area-inset-bottom));
@@ -74,9 +81,21 @@
     padding-bottom: max(8px, env(safe-area-inset-bottom));
   }
 
-  /* Bar chat composer safe-area bottom inset on mobile */
-  #pane-box > .dbar {
+  /* Chat & welcome spacing tailored for phone screens */
+  #pane-box > .dbar[data-view="chat"] {
+    --col-l: 14px;
+    --col-r: 14px;
     padding-bottom: env(safe-area-inset-bottom);
+  }
+  #pane-box > .dbar[data-view="chat"]:has(.dwelcome) {
+    --col-l: 16px;
+    --col-r: 16px;
+  }
+  #pane-box .dwelcome > h1 { font-size: 24px; line-height: 30px }
+  #pane-box .dwelcome > p { margin-bottom: 20px; font-size: 14px }
+  #pane-box .dwelcome > .dstarters {
+    max-width: calc(100% - 24px);
+    padding-bottom: 20px;
   }
 
   /* Full-screen touch-friendly Settings sheet */
@@ -108,15 +127,14 @@
 
 /* Explicit mobile flag overrides even on wide/unfolded foldables */
 html[data-mobile="1"] .cc-head,
+html[data-mobile="1"] .cc-grip,
 html[data-mobile="1"] .cc-si kbd,
 html[data-mobile="1"] .cc-pal kbd { display: none }
 
 html[data-mobile="1"] .cwin { height: 100dvh }
 
-html[data-mobile="1"] .cc-top {
-  padding-top: max(8px, env(safe-area-inset-top));
-}
-
-html[data-mobile="1"] #pane-box > .dbar {
-  padding-bottom: env(safe-area-inset-bottom);
+html[data-mobile="1"] .cwin > .cc-main {
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
