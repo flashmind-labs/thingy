@@ -35,8 +35,9 @@ const UV_HOME: &str = "/data/workspace/.uv";
 const BUN_HOME: &str = "/data/workspace/.bun";
 /// The home folder commands see.
 const HOME: &str = "/root";
-/// The browser `agent-browser` drives: Chrome for Testing.
-const BROWSER: &str = "/usr/bin/chromium";
+/// The engine `agent-browser` drives unless a command names another: it takes
+/// far less memory than Chrome, which stays installed for `--engine chrome`.
+const BROWSER_ENGINE: &str = "lightpanda";
 /// The shell: a login bash, so `/etc/profile.d` puts the npm prefix on PATH.
 const SHELL: [&str; 2] = ["/bin/bash", "-lc"];
 /// What the shell runs: change to the folder, then the command, both given
@@ -74,7 +75,8 @@ pub(crate) fn command_env() -> Vec<(&'static str, String)> {
         ("NO_COLOR", "1".to_owned()),
         ("DEBIAN_FRONTEND", "noninteractive".to_owned()),
         ("NPM_CONFIG_PREFIX", NPM_PREFIX.to_owned()),
-        ("AGENT_BROWSER_EXECUTABLE_PATH", BROWSER.to_owned()),
+        ("AGENT_BROWSER_ENGINE", BROWSER_ENGINE.to_owned()),
+        ("LIGHTPANDA_DISABLE_TELEMETRY", "true".to_owned()),
         ("UV_TOOL_DIR", format!("{UV_HOME}/tools")),
         ("UV_TOOL_BIN_DIR", format!("{UV_HOME}/bin")),
         ("UV_PYTHON_INSTALL_DIR", format!("{UV_HOME}/python")),

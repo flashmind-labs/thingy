@@ -29,7 +29,8 @@ FROM oven/bun:1.5.0-slim AS bun
 FROM ubuntu:26.04
 # The tools server_run_command offers: a shell with the usual tools, Node,
 # uv and Bun (for npx, uvx and bunx MCP servers) and agent-browser with
-# Chrome for Testing. tini reaps what commands leave behind.
+# Lightpanda, plus Chrome for Testing for what Lightpanda cannot do. tini
+# reaps what commands leave behind.
 RUN export DEBIAN_FRONTEND=noninteractive \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -53,6 +54,15 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && rm -rf /var/lib/apt/lists/* \
     && agent-browser --version \
     && printf '%s\n' 'PATH="/data/workspace/.npm-global/bin:/data/workspace/.uv/bin:/data/workspace/.bun/bin:$PATH"' > /etc/profile.d/thingy.sh
+RUN case "$(uname -m)" in \
+        x86_64) sum=72b2d02b9deddbd168e9aef5ee57636fd016585413d26f6d5846d48944343e82 ;; \
+        aarch64) sum=3e48324f29e8894e37794f32d6169b8f5a69bbbeda4744389f8511f0ce6c1260 ;; \
+        *) echo "no Lightpanda build for $(uname -m)" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL -o /usr/local/bin/lightpanda "https://github.com/lightpanda-io/browser/releases/download/1.0.10/lightpanda-$(uname -m)-linux" \
+    && echo "$sum  /usr/local/bin/lightpanda" | sha256sum -c - \
+    && chmod +x /usr/local/bin/lightpanda \
+    && lightpanda version
 COPY --from=build /usr/local/bin/thingy-server /usr/local/bin/thingy-admin /usr/local/bin/
 COPY deploy/entrypoint.sh /usr/local/bin/thingy-entrypoint
 # Runs the server as root: it owns this container and its commands may
