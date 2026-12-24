@@ -176,7 +176,7 @@ button.cc-row:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) 
 .cc-chat-scroll-wrap[data-bottom="more"] .cc-chat-scroll { mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 16px), transparent 100%) }
 .cc-chat-scroll-wrap[data-top="away"][data-bottom="more"] .cc-chat-scroll { mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 16px), transparent 100%) }
 /* On the Chats heading's line, left of its add button, so showing it never moves the list. */
-.cc-scroll-top { position: absolute; right: 32px; bottom: calc(100% + 2px); display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font: inherit; font-size: 11px; line-height: 16px; cursor: pointer }
+.cc-scroll-top { position: absolute; left: 50%; bottom: calc(100% + 2px); transform: translateX(-50%); white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font: inherit; font-size: 11px; line-height: 16px; cursor: pointer }
 .cc-scroll-top:hover, .cc-scroll-top:focus-visible { color: var(--fg); background: var(--elev) }
 
 /* Sidebar Bots group with nested bot chats. */
