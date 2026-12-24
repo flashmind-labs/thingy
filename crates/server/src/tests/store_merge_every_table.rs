@@ -198,6 +198,8 @@ const BOTH: &[&str] = &[
     "INSERT INTO profile_curation (user_id, curated_at, memory_count, observation_count)
      VALUES ($1, now(), 5, 2)",
     "INSERT INTO event_agent_runs (user_id, kind) VALUES ($1, 'wake')",
+    "INSERT INTO mail_thread_chats (user_id, app, thread_id, chat_id)
+     VALUES ($1, 'gmail', 'same', '{chat}')",
 ];
 
 /// Rows only the source has, none clashing with the target's but the one grant.
@@ -246,6 +248,7 @@ const DROPPED: &[(&str, i64)] = &[
     ("locations", 1),
     ("mail_seen", 1),
     ("mail_sync", 1),
+    ("mail_thread_chats", 1),
     ("mcp_servers", 1),
     ("memory_curation", 1),
     ("memory_spaces", 1),

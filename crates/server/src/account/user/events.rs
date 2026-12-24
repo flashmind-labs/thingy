@@ -3,7 +3,7 @@
 use super::User;
 use crate::{
     protocol::Session,
-    routines::events::{AppEvent, EventApp, Topic},
+    routines::events::{AppEvent, EventApp, MailThread, Topic},
     store::{
         EventRoutine, EventRow, EventState, NewTriage, RecentEvent, TriageRow, TriggerRow,
         UpdateChat, UpdateChatSeed, UpdateDetail, UpdateRow,
@@ -119,6 +119,16 @@ impl User {
         }
 
         Ok(opened)
+    }
+
+    /// The chat that covers mail `thread` and can take a turn about it now.
+    pub(crate) async fn mail_thread_chat(&self, thread: &MailThread) -> Result<Option<Uuid>> {
+        self.store.mail_thread_chat(&self.key, thread).await
+    }
+
+    /// Makes `chat` the one that covers each of `threads` that has none.
+    pub(crate) async fn link_mail_threads(&self, chat: Uuid, threads: &[MailThread]) -> Result<()> {
+        self.store.link_mail_threads(&self.key, chat, threads).await
     }
 
     /// The session `chat` as the apps list it; `None` when not the user's.

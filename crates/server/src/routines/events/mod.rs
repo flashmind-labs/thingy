@@ -19,7 +19,7 @@ pub(crate) mod update_chat;
 
 pub(crate) use limit::LimitedRun;
 pub use limit::Limits;
-pub use model::{AppEvent, DedupeKey, EventApp, EventKind, Source, Topic};
+pub use model::{AppEvent, DedupeKey, EventApp, EventKind, MailThread, Source, ThreadId, Topic};
 pub use pipeline::{Accepted, Hub, Settings, accept, start, submit};
 pub use realtime::deliver;
 pub use routine::EventTrigger;

@@ -648,6 +648,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "event driven agents",
         include_str!("../../migrations/0146_event_driven_agents.sql"),
     ),
+    (
+        147,
+        "mail thread chats",
+        include_str!("../../migrations/0147_mail_thread_chats.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

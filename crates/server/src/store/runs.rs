@@ -132,6 +132,8 @@ fn run_with_scheduled(row: &PgRow) -> Result<Run> {
 /// The temporary opening row a run shows in the chat while it runs, until `finish` replaces it.
 enum RunOpener<'a> {
     None,
+    /// An event started it, so nothing shows and an alert stays one.
+    Event,
     Prompt(&'a str),
     Scheduled(&'a str),
 }
@@ -305,6 +307,19 @@ impl Store {
             .await
     }
 
+    /// Starts a run an event woke in session `chat`, as `create_run_for_bot` does.
+    pub(crate) async fn create_event_run_for_bot(
+        &self,
+        user: &UserKey,
+        chat: Uuid,
+        request: &str,
+        message: &str,
+        bot_id: Option<&str>,
+    ) -> Result<CreateRun> {
+        self.start_run(user, chat, request, message, RunOpener::Event, bot_id)
+            .await
+    }
+
     /// Starts a run for prompt `message` as `create_run` does, and shows the
     /// prompt in the chat in the same transaction, before any model call.
     #[cfg(test)]
@@ -429,7 +444,7 @@ impl Store {
             status: "running".into(),
             scheduled: match opener {
                 RunOpener::Scheduled(label) => Some(label.to_owned()),
-                RunOpener::None | RunOpener::Prompt(_) => None,
+                RunOpener::None | RunOpener::Event | RunOpener::Prompt(_) => None,
             },
         };
         // A concurrent run for the same request or session wins the race
@@ -484,7 +499,7 @@ impl Store {
         // Every device shows the prompt or routine separator until the turn replaces it.
         if inserted == 1 {
             match opener {
-                RunOpener::None => {}
+                RunOpener::None | RunOpener::Event => {}
                 RunOpener::Prompt(text) => {
                     bumped.extend(show_opener(&mut tx, Some(user), &run, Role::User, text).await?);
                 }
@@ -494,7 +509,7 @@ impl Store {
             }
         }
         // A reply in an alert makes it a normal chat.
-        if inserted == 1 && session == SessionChat::Owned {
+        if inserted == 1 && session == SessionChat::Owned && !matches!(opener, RunOpener::Event) {
             clear_alert(&mut tx, chat).await?;
         }
 

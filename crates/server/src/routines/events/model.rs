@@ -241,6 +241,29 @@ impl fmt::Display for DedupeKey {
     }
 }
 
+/// A mail app's own id for a conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ThreadId(String);
+
+impl From<&str> for ThreadId {
+    fn from(id: &str) -> Self {
+        Self(id.to_owned())
+    }
+}
+
+impl AsRef<str> for ThreadId {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A mail conversation in one of the user's apps.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MailThread {
+    pub app: EventApp,
+    pub id: ThreadId,
+}
+
 /// One thing that happened in a user's account.
 #[derive(Debug, Clone)]
 pub struct AppEvent {

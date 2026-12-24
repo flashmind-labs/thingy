@@ -31,6 +31,19 @@ impl User {
             .await
     }
 
+    /// Starts a run an event woke in `chat`.
+    pub async fn create_event_run_for_bot(
+        &self,
+        session: Uuid,
+        request: &str,
+        message: &str,
+        bot_id: Option<&str>,
+    ) -> Result<CreateRun> {
+        self.store
+            .create_event_run_for_bot(&self.key, session, request, message, bot_id)
+            .await
+    }
+
     /// Starts a run for prompt `message` as `create_run` does, showing the
     /// prompt on every device at once.
     pub async fn create_prompt_run(

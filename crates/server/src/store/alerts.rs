@@ -73,6 +73,21 @@ impl Store {
         Ok(())
     }
 
+    /// Makes alert `chat` new again, saying `text`; a chat that is no alert stays a normal one.
+    pub(crate) async fn renew_alert(&self, user: &UserKey, chat: Uuid, text: &str) -> Result<()> {
+        sqlx::query(
+            "UPDATE chat_alerts a SET text = $3, read = FALSE, created_at = now()
+             FROM chat_members m
+             WHERE m.chat_id = a.chat_id AND m.user_id = $1 AND a.chat_id = $2",
+        )
+        .bind(user.as_ref())
+        .bind(chat)
+        .bind(text)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// The user's alerts, newest first.
     pub(crate) async fn alerts(&self, user: &UserKey) -> Result<Vec<AlertRow>> {
         let rows = sqlx::query(

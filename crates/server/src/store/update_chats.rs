@@ -1,4 +1,4 @@
-//! The chat about one kept triage update, made on first open.
+//! The chat about one kept triage update, made on first open, and the chat about each mail thread.
 
 use super::{
     Store,
@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     account::user::UserKey,
-    routines::events::Verdict,
+    routines::events::{MailThread, Verdict},
     store::{EventRow, TriageRow},
 };
 use anyhow::{Result, bail};
@@ -35,6 +35,23 @@ pub struct UpdateEvent {
     pub raw: Value,
 }
 
+impl UpdateDetail {
+    /// The mail threads its events are in, that of the newest event first.
+    pub(crate) fn mail_threads(&self) -> Vec<MailThread> {
+        let mut threads = Vec::new();
+
+        for event in self.events.iter().rev() {
+            if let Some(thread) = event.row.mail_thread()
+                && !threads.contains(&thread)
+            {
+                threads.push(thread);
+            }
+        }
+
+        threads
+    }
+}
+
 /// What a new update chat starts with.
 pub(crate) struct UpdateChatSeed<'a> {
     pub(crate) title: &'a str,
@@ -52,6 +69,51 @@ pub(crate) struct UpdateChat {
 }
 
 impl Store {
+    /// The chat of `user` that covers `thread`; `None` too while a card there waits for the
+    /// user, as another turn would close it.
+    pub(crate) async fn mail_thread_chat(
+        &self,
+        user: &UserKey,
+        thread: &MailThread,
+    ) -> Result<Option<Uuid>> {
+        Ok(sqlx::query_scalar(
+            "SELECT t.chat_id FROM mail_thread_chats t
+             JOIN chats c ON c.id = t.chat_id AND c.kind = 'session'
+             JOIN chat_members m ON m.chat_id = t.chat_id AND m.user_id = t.user_id
+             WHERE t.user_id = $1 AND t.app = $2 AND t.thread_id = $3
+               AND NOT EXISTS (SELECT 1 FROM messages a
+                   WHERE a.chat_id = t.chat_id AND a.role = 'approval')",
+        )
+        .bind(user.as_ref())
+        .bind(thread.app.as_ref())
+        .bind(thread.id.as_ref())
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    /// Makes `chat` the one that covers each of `threads` that has none.
+    pub(crate) async fn link_mail_threads(
+        &self,
+        user: &UserKey,
+        chat: Uuid,
+        threads: &[MailThread],
+    ) -> Result<()> {
+        for thread in threads {
+            sqlx::query(
+                "INSERT INTO mail_thread_chats (user_id, app, thread_id, chat_id)
+                 VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+            )
+            .bind(user.as_ref())
+            .bind(thread.app.as_ref())
+            .bind(thread.id.as_ref())
+            .bind(chat)
+            .execute(&self.pool)
+            .await?;
+        }
+
+        Ok(())
+    }
+
     /// Update `id` of `user` with its events; `None` when not theirs or not passed on.
     pub(crate) async fn update_detail(
         &self,

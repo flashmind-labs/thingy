@@ -68,6 +68,13 @@ impl User {
         Ok(())
     }
 
+    /// Makes `chat` new again when it is an alert, saying `text`, and tells the apps.
+    pub(crate) async fn renew_alert(&self, chat: Uuid, text: &str) -> Result<()> {
+        self.store.renew_alert(&self.key, chat, text).await?;
+        self.changed("");
+        Ok(())
+    }
+
     pub async fn read_alerts(&self, ids: &[Uuid]) -> Result<()> {
         self.store.read_alerts(&self.key, ids).await?;
         // Other devices' badges follow.

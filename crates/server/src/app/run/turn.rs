@@ -1040,8 +1040,9 @@ impl App {
             let mut quiet_since = None;
 
             // A routine's turn joins its chat only once it ends.
-            let mut checkpoints = chat_context
-                .is_none()
+            // Nor does an event's turn in a chat that was there before.
+            let joined = message.woken.as_ref().is_some_and(|woken| woken.joined);
+            let mut checkpoints = (chat_context.is_none() && !joined)
                 .then(|| recover::Checkpoints::new(turn_started, model.to_string()));
 
             loop {
@@ -1344,6 +1345,11 @@ impl App {
         // but skip push notifications and leave the chat's list position alone.
         let quiet = is_cron && status == RunStatus::Completed && !notify.load(Ordering::SeqCst);
         let used_grant = !used.is_empty();
+        // An event the user is not told about leaves no trace in a chat they already had.
+        let left_out = message
+            .woken
+            .as_ref()
+            .is_some_and(|woken| woken.leaves_no_trace(status, notify.load(Ordering::SeqCst)));
         let silent = quiet && !used_grant;
         let completed_cron = is_cron && status == RunStatus::Completed;
         let sources = (!sources.is_empty()).then(|| sources.to_wire());
@@ -1414,7 +1420,10 @@ impl App {
 
         // A routine waiting on the user is stored once they answer it.
         if !keeps_memory && status != RunStatus::Waiting {
-            self.skip_capture(user, chat, Utc::now());
+            // A turn the chat does not keep leaves nothing to skip.
+            if !left_out {
+                self.skip_capture(user, chat, Utc::now());
+            }
         } else if status == RunStatus::Completed {
             // What live mode did on the Mac before it handed the request on.
             let handed = message
@@ -1728,7 +1737,9 @@ impl App {
             },
             thoughts: &saved.thoughts,
         };
-        let finished = user.finish(run, Some(turn), status).await?;
+        let finished = user
+            .finish(run, (!left_out).then_some(turn), status)
+            .await?;
 
         if is_cron {
             let notified = status == RunStatus::Completed && (!quiet || used_grant);
@@ -1845,8 +1856,7 @@ impl App {
 
         if let Some(woken) = &message.woken {
             let finished = wake::Finished {
-                label: &woken.label,
-                rule: woken.rule,
+                woken,
                 status,
                 notified: notify.load(Ordering::SeqCst),
                 reply: &reply,

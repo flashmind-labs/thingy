@@ -84,6 +84,14 @@ impl App {
                 message.bot_id.as_deref(),
             )
             .await?
+        } else if message.woken.is_some() {
+            user.create_event_run_for_bot(
+                message.session_id,
+                &message.request(),
+                &message.message,
+                message.bot_id.as_deref(),
+            )
+            .await?
         } else {
             user.create_run_for_bot(
                 message.session_id,
@@ -293,6 +301,12 @@ impl App {
         }
 
         Ok(())
+    }
+
+    /// Whether no run is going, its chat kept or deleted.
+    #[cfg(test)]
+    pub(crate) async fn is_idle(&self) -> bool {
+        self.runs.lock().await.is_empty()
     }
 
     /// Stops the run and returns once it is saved, so the next message can follow at once.

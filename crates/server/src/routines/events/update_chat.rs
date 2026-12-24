@@ -27,10 +27,12 @@ pub async fn open(user: &User, id: i64) -> Result<Option<Uuid>> {
         conversation: &conversation,
         message: &message,
     };
-    Ok(user
-        .open_update_chat(id, &seed)
-        .await?
-        .map(|opened| opened.chat))
+    let Some(opened) = user.open_update_chat(id, &seed).await? else {
+        return Ok(None);
+    };
+    user.link_mail_threads(opened.chat, &detail.mail_threads())
+        .await?;
+    Ok(Some(opened.chat))
 }
 
 /// What the agent reads: the update and its events, the user opening it, and Thingy's `message`.

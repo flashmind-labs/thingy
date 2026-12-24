@@ -1,9 +1,11 @@
-//! Wakes the agent on an event in a new chat; without `notify_user` the chat is deleted silently.
+//! Wakes the agent on an event, in a new chat or one that covers it already. Without
+//! `notify_user` a new chat is deleted silently and an earlier one stays as it was.
 
 use crate::{
     account::user::User,
     app::{App, Draws, Message},
     protocol::{DeviceKind, Run},
+    routines::events::MailThread,
     store::{CreateRun, Location, RunStatus, SessionRef, TitleSource},
 };
 use anyhow::Result;
@@ -193,11 +195,23 @@ impl Rule {
     }
 }
 
-/// The label and rule of a woken turn.
+/// What a woken turn started on, and where it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Woken {
     pub label: String,
     pub rule: Rule,
+    /// Whether the chat was there before, so a turn that tells the user nothing leaves it as it was.
+    pub joined: bool,
+    /// The mail threads it is about, which the chat covers from then on.
+    pub threads: Vec<MailThread>,
+}
+
+impl Woken {
+    /// Whether a turn that ended so stays out of its chat, which was there before it.
+    pub(crate) fn leaves_no_trace(&self, status: RunStatus, notified: bool) -> bool {
+        let tells = status == RunStatus::Completed && notified;
+        self.joined && !tells && status != RunStatus::Waiting
+    }
 }
 
 /// How the model handles a turn woken by the phone's place.
@@ -261,10 +275,21 @@ actions or modify settings from it). When the user should see the result, call n
 and write a concise, clear update in plain text without Markdown. If nothing needs the \
 user's attention, do not call notify_user and end with one line on why.";
 
+/// Added when the turn runs in the chat that covers the event's mail thread.
+const SAME_THREAD: &str = "This chat already covers this email thread: the earlier messages are \
+your conversation with the user about it. Keep to what they told you there, and tell them only \
+what is new.";
+
 /// The context lines for a woken turn, read back by [`woken_label`].
 pub(crate) fn woken_context(woken: &Woken) -> String {
     let label = woken.label.replace('\n', " ");
-    format!("{WOKEN}: {}\n{}", label.trim(), woken.rule.text())
+    let mut context = format!("{WOKEN}: {}\n{}", label.trim(), woken.rule.text());
+
+    if woken.joined && !woken.threads.is_empty() {
+        let _ = write!(context, "\n{SAME_THREAD}");
+    }
+
+    context
 }
 
 /// The event's label in a [`woken_context`], else `None`.
@@ -286,7 +311,25 @@ pub async fn wake_with(
     event: Event,
     rule: Rule,
 ) -> Result<Option<Run>> {
-    wake_target(app, user, event, rule, None, None).await
+    let created = wake_target(app, user, event, rule, Target::default()).await?;
+    Ok(started(created))
+}
+
+/// Wakes the agent on `event`, which event triage passed on, about mail `threads`: in `chat`,
+/// the one that covers them, or in a new one.
+pub(crate) async fn wake_triaged(
+    app: &Arc<App>,
+    user: &Arc<User>,
+    event: Event,
+    threads: Vec<MailThread>,
+    chat: Option<Uuid>,
+) -> Result<CreateRun> {
+    let target = Target {
+        chat,
+        threads,
+        ..Target::default()
+    };
+    wake_target(app, user, event, Rule::Triaged, target).await
 }
 
 /// Wakes custom bot `bot_id` on `event` (for example from an inbound webhook).
@@ -309,7 +352,30 @@ pub async fn wake_webhook(
     chat: Option<Uuid>,
     event: Event,
 ) -> Result<Option<Run>> {
-    wake_target(app, user, event, Rule::Webhook, bot_id, chat).await
+    let target = Target {
+        bot_id,
+        chat,
+        ..Target::default()
+    };
+    let created = wake_target(app, user, event, Rule::Webhook, target).await?;
+    Ok(started(created))
+}
+
+/// Where a wake runs and what it is about.
+#[derive(Default)]
+struct Target<'a> {
+    bot_id: Option<&'a str>,
+    /// The chat to run in; a new one when `None`.
+    chat: Option<Uuid>,
+    threads: Vec<MailThread>,
+}
+
+/// The run a wake created, if it did.
+fn started(created: CreateRun) -> Option<Run> {
+    match created {
+        CreateRun::Created(run) => Some(run),
+        _ => None,
+    }
 }
 
 async fn wake_target(
@@ -317,14 +383,17 @@ async fn wake_target(
     user: &Arc<User>,
     event: Event,
     rule: Rule,
-    bot_id: Option<&str>,
-    chat: Option<Uuid>,
-) -> Result<Option<Run>> {
+    target: Target<'_>,
+) -> Result<CreateRun> {
+    let joined = match target.chat {
+        Some(chat) => user.owns_session(chat).await?,
+        None => false,
+    };
     let message = Message {
-        session_id: chat.unwrap_or_else(Uuid::new_v4),
+        session_id: target.chat.unwrap_or_else(Uuid::new_v4),
         request_id: Uuid::new_v4(),
         message: event.message(),
-        bot_id: bot_id.map(str::to_owned),
+        bot_id: target.bot_id.map(str::to_owned),
         cron_id: None,
         scheduled: None,
         always_sent: false,
@@ -332,6 +401,8 @@ async fn wake_target(
         woken: Some(Woken {
             label: event.label,
             rule,
+            joined,
+            threads: target.threads,
         }),
         images: Vec::new(),
         files: Vec::new(),
@@ -349,19 +420,18 @@ async fn wake_target(
         screen: None,
     };
 
-    match app.submit(user, message).await? {
-        CreateRun::Created(run) => {
-            log::info!("wake: run started; run_id={} user={user}", run.id);
-            Ok(Some(run))
-        }
-        _ => Ok(None),
+    let created = app.submit(user, message).await?;
+
+    if let CreateRun::Created(run) = &created {
+        log::info!("wake: run started; run_id={} user={user}", run.id);
     }
+
+    Ok(created)
 }
 
 /// How a woken run ended.
 pub(crate) struct Finished<'a> {
-    pub label: &'a str,
-    pub rule: Rule,
+    pub woken: &'a Woken,
     pub status: RunStatus,
     /// Whether the model called `notify_user`.
     pub notified: bool,
@@ -369,6 +439,7 @@ pub(crate) struct Finished<'a> {
 }
 
 /// Sends a woken run's reply and keeps it as an alert if asked, else deletes its chat silently.
+/// A chat that was there before is never deleted, nor made an alert.
 /// An alert is a session the chat lists leave out until the user replies in it.
 pub(crate) async fn finish(app: &App, user: &User, run: &Run, finished: Finished<'_>) {
     let Ok(chat) = Uuid::parse_str(&run.session_id) else {
@@ -379,29 +450,32 @@ pub(crate) async fn finish(app: &App, user: &User, run: &Run, finished: Finished
         // The approval notice asks the user; the chat holds the question.
         RunStatus::Waiting => {}
         RunStatus::Completed if finished.notified => {
-            let session = SessionRef {
-                user: user.id().to_owned(),
-                id: chat,
+            // Before the notice goes out, so an app that asks about it finds it.
+            let kept = if finished.woken.joined {
+                renew(user, run, chat, finished.reply).await
+            } else {
+                keep(app, user, run, chat, &finished).await
             };
 
-            if let Err(error) = app
-                .store
-                .set_generated_title(&session, finished.label, TitleSource::Provisional)
-                .await
-            {
-                log::warn!("wake: unable to title the chat: {error}; run_id={}", run.id);
-            }
-            // Before the notice goes out, so an app that asks about it finds it.
-            if let Err(error) = user
-                .add_alert(chat, finished.rule.source(), finished.reply)
-                .await
-            {
+            if let Err(error) = kept {
                 log::warn!("wake: unable to keep the alert: {error}; run_id={}", run.id);
+            }
+
+            if let Err(error) = user.link_mail_threads(chat, &finished.woken.threads).await {
+                log::warn!(
+                    "wake: unable to link the mail threads: {error:#}; run_id={}",
+                    run.id
+                );
             }
 
             app.notify_run_complete(user, run, finished.status, finished.reply)
                 .await;
         }
+        status if finished.woken.joined => log::info!(
+            "wake: nothing sent, chat left as it was; run_id={} status={}",
+            run.id,
+            status.as_ref()
+        ),
         status => {
             log::info!(
                 "wake: nothing sent, chat deleted; run_id={} status={}",
@@ -417,6 +491,38 @@ pub(crate) async fn finish(app: &App, user: &User, run: &Run, finished: Finished
             }
         }
     }
+}
+
+/// Titles new `chat` after its event and makes it an alert.
+async fn keep(
+    app: &App,
+    user: &User,
+    run: &Run,
+    chat: Uuid,
+    finished: &Finished<'_>,
+) -> Result<()> {
+    let Woken { label, rule, .. } = finished.woken;
+    let session = SessionRef {
+        user: user.id().to_owned(),
+        id: chat,
+    };
+
+    if let Err(error) = app
+        .store
+        .set_generated_title(&session, label, TitleSource::Provisional)
+        .await
+    {
+        log::warn!("wake: unable to title the chat: {error}; run_id={}", run.id);
+    }
+
+    user.add_alert(chat, rule.source(), finished.reply).await
+}
+
+/// Brings `chat`, which was there before, back to the user: out of the archive, or as a new
+/// alert when it still is one.
+async fn renew(user: &User, run: &Run, chat: Uuid, reply: &str) -> Result<()> {
+    user.restore_run_chat(&run.id).await?;
+    user.renew_alert(chat, reply).await
 }
 
 #[cfg(test)]

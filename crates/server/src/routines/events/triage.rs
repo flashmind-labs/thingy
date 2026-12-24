@@ -18,7 +18,7 @@ use crate::{
     apps::permissions,
     config::RoleModel,
     routines::wake::{self, Event, Rule},
-    store::{EventRow, EventState, NewTriage, TriageRow, UpdateRow},
+    store::{CreateRun, EventRow, EventState, NewTriage, TriageRow, UpdateRow},
     tools::recall_tool,
 };
 use anyhow::Result;
@@ -28,6 +28,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{fmt::Write, sync::Arc, time::Duration};
 use strum::{EnumString, IntoStaticStr};
+use uuid::Uuid;
 
 /// The triage agent and its limits.
 pub(crate) const KIND: Kind = Kind {
@@ -352,13 +353,23 @@ pub(crate) async fn settle(
     );
 
     if routed == Route::Wake {
-        let woke = wake_informed(app, user, rows).await;
-
-        if !matches!(woke, Ok(true)) {
-            limit::give_back(app, user.id(), LimitedRun::Wake).await;
+        match wake_informed(app, user, rows).await {
+            Ok(Woke::Started) => {}
+            Ok(Woke::Busy(chat)) => {
+                // Off the triage's path: the chat may be busy for a while.
+                tokio::spawn(wake_once_free(
+                    app.clone(),
+                    user.clone(),
+                    rows.to_vec(),
+                    chat,
+                ));
+            }
+            Ok(Woke::Nothing) => limit::give_back(app, user.id(), LimitedRun::Wake).await,
+            Err(error) => {
+                limit::give_back(app, user.id(), LimitedRun::Wake).await;
+                return Err(error);
+            }
         }
-
-        woke?;
     }
 
     Ok(())
@@ -418,8 +429,41 @@ async fn fall_back(
     .map(drop)
 }
 
-/// Wakes the main agent with every undelivered inform, newest first; whether a run started.
-async fn wake_informed(app: &Arc<App>, user: &Arc<User>, rows: &[EventRow]) -> Result<bool> {
+/// What [`wake_informed`] did.
+enum Woke {
+    Started,
+    Nothing,
+    /// The chat that covers the mail thread has a run going.
+    Busy(Uuid),
+}
+
+/// Waits for `chat` to be free, then wakes the main agent on what is still undelivered.
+async fn wake_once_free(app: Arc<App>, user: Arc<User>, rows: Vec<EventRow>, mut chat: Uuid) {
+    log::info!("events: a wake waits for its chat; user={user}");
+
+    let woke = loop {
+        if let Err(error) = app.wait_for_run(&user, chat).await {
+            break Err(error);
+        }
+
+        match wake_informed(&app, &user, &rows).await {
+            Ok(Woke::Busy(busy)) => chat = busy,
+            woke => break woke,
+        }
+    };
+
+    match woke {
+        Ok(Woke::Started) => return,
+        Ok(_) => {}
+        Err(error) => log::warn!("events: unable to wake a busy chat: {error:#}; user={user}"),
+    }
+
+    limit::give_back(&app, user.id(), LimitedRun::Wake).await;
+}
+
+/// Wakes the main agent with every undelivered inform, newest first: in the chat that covers
+/// the newest one's mail thread, else in a new one.
+async fn wake_informed(app: &Arc<App>, user: &Arc<User>, rows: &[EventRow]) -> Result<Woke> {
     let informs = user
         .undelivered_informs(Utc::now() - FOLD_WITHIN, MAX_FOLDED)
         .await?;
@@ -428,7 +472,7 @@ async fn wake_informed(app: &Arc<App>, user: &Arc<User>, rows: &[EventRow]) -> R
         .rev()
         .find(|row| row.urgency == Some(Urgency::Now))
     else {
-        return Ok(false);
+        return Ok(Woke::Nothing);
     };
     let earlier: Vec<&TriageRow> = informs.iter().filter(|row| row.id != newest.id).collect();
     let read_only = match user.app_rules().await {
@@ -446,8 +490,23 @@ async fn wake_informed(app: &Arc<App>, user: &Arc<User>, rows: &[EventRow]) -> R
         description: describe_inform(newest, &earlier, rows, &read_only),
         data: Value::Null,
     };
-    let Some(run) = wake::wake_with(app, user, event, Rule::Triaged).await? else {
-        return Ok(false);
+    // Read by its refs: the inform can be from an earlier batch than `rows`.
+    let threads = user
+        .update_detail(newest.id)
+        .await?
+        .map(|detail| detail.mail_threads())
+        .unwrap_or_default();
+    let chat = match threads.first() {
+        Some(thread) => user.mail_thread_chat(thread).await?,
+        None => None,
+    };
+    let run = match (
+        wake::wake_triaged(app, user, event, threads, chat).await?,
+        chat,
+    ) {
+        (CreateRun::Created(run), _) => run,
+        (CreateRun::Conflict, Some(chat)) => return Ok(Woke::Busy(chat)),
+        _ => return Ok(Woke::Nothing),
     };
     let ids: Vec<i64> = informs.iter().map(|row| row.id).collect();
     user.mark_delivered(&ids, Some(&run.id)).await?;
@@ -456,7 +515,7 @@ async fn wake_informed(app: &Arc<App>, user: &Arc<User>, rows: &[EventRow]) -> R
         run.id,
         ids.len()
     );
-    Ok(true)
+    Ok(Woke::Started)
 }
 
 /// A triage wake's message: summary, reason, covered events with ids, and earlier informs.

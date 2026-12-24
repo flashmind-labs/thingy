@@ -6,7 +6,9 @@ use super::{
 };
 use crate::{
     account::user::UserKey,
-    routines::events::{AppEvent, EventApp, EventKind, Topic, Urgency, Verdict, limit::LimitedRun},
+    routines::events::{
+        AppEvent, EventApp, EventKind, MailThread, Topic, Urgency, Verdict, limit::LimitedRun,
+    },
 };
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -47,6 +49,21 @@ pub struct EventRow {
     pub ids: Value,
     pub occurred: DateTime<Utc>,
     pub state: EventState,
+}
+
+impl EventRow {
+    /// The mail thread it is new mail in, when its app says.
+    pub(crate) fn mail_thread(&self) -> Option<MailThread> {
+        if self.kind != EventKind::NewMail {
+            return None;
+        }
+
+        let id = self.ids["thread_id"].as_str().filter(|id| !id.is_empty())?;
+        Some(MailThread {
+            app: self.app,
+            id: id.into(),
+        })
+    }
 }
 
 /// A triage decision as the log keeps it.
