@@ -206,7 +206,7 @@ function Editor(
           {when.repeat === "place" && r ? (
             <Row
               title={routineWhen(r.schedule)}
-              detail="Change the place in a chat."
+              detail="Change what starts it in a chat."
             />
           ) : (
             <Pick
