@@ -63,6 +63,11 @@
 
   .cc-side .cc-si { min-height: 38px; padding: 8px 10px; font-size: 14px }
   .cc-side .cc-si.cc-chat .open { padding: 8px 10px; font-size: 14px }
+  .cc-side-bottom { padding-top: 8px }
+  .cc-side-bottom .cc-grp.views > h3 { display: none }
+  .cc-side-bottom .cc-grp.views .cc-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px }
+  .cc-side-bottom .cc-grp.views .cc-si { min-height: 34px; padding: 6px 8px; font-size: 13px }
+  .cc-side-bottom .cc-foot { padding: 6px 8px 2px }
 
   .cc-main > .cc-top {
     padding: max(6px, env(safe-area-inset-top)) 12px 6px;

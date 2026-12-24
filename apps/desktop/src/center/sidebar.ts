@@ -78,6 +78,7 @@ export function drawSide() {
   }
 
   const side: ReactNode[] = [];
+  let shortcuts: ReactNode = null;
 
   for (const [name, g] of [...groups].sort((a, b) => a[1].order - b[1].order)) {
     // Rows that fill in once the server answers, never an empty sidebar.
@@ -85,11 +86,15 @@ export function drawSide() {
       side.push(createElement("div", { className: "cc-grp", key: name }, createElement("h3", null, "Chats"), ...[70, 55, 62].map((width, index) => createElement("div", { className: "cc-skel", style: { width: `${width}%` }, key: index }))));
     }
 
-    if (g.items != null) side.push(createElement(SidebarGroupView, { key: name, name, group: g }));
+    if (g.items != null) {
+      const node = createElement(SidebarGroupView, { key: name, name, group: g });
+      if (name === "views") shortcuts = node;
+      else side.push(node);
+    }
   }
 
   const signIn = () => { if (S.signedOut) openSettings("devices"); else goHome(); };
-  placeWindowParts({ sidebar: createElement(SidebarShell, { host: windowHost("side"), links, groups: side, footer: footer(), signIn }) });
+  placeWindowParts({ sidebar: createElement(SidebarShell, { host: windowHost("side"), links, groups: side, shortcuts, footer: footer(), signIn }) });
   if (currentLocation()) drawTop();
 }
 

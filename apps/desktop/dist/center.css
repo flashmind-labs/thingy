@@ -9,6 +9,8 @@ html, body.cbody { background: var(--ink) }
 .cc-comp input::placeholder { color: var(--dim) }
 .cc-side { display: flex; flex-direction: column; padding: 10px 8px 0; min-width: 0; border-right: 1px solid var(--border); background: color-mix(in srgb, var(--ink) 55%, transparent); overflow: hidden; min-height: 0 }
 .cc-side-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding-bottom: 10px; overflow-y: auto; scrollbar-width: none }
+.cc-side-bottom { flex: none; display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid var(--border) }
+.cc-side-bottom .cc-foot { margin-top: 0 }
 .cc-chat-scroll { display: grid; grid-template-columns: minmax(0, 1fr); gap: inherit; overflow-y: auto; scrollbar-width: none }
 .cc-brand { display: flex; align-items: center; gap: 10px; padding: 0 6px }
 .cc-brand b { font-family: var(--display); font-weight: 800; font-size: 18px; letter-spacing: -0.03em }
@@ -1194,7 +1196,8 @@ button.pv-row .cc-ag { width: 16px; height: 16px; border-radius: 4px; font-size:
 :root .cwin.side-collapsed > .cc-side { padding: 0 10px; align-items: center }
 :root .cwin.side-collapsed > .cc-side > .cc-head { align-self: stretch }
 :root .cwin.side-collapsed > .cc-side > .cc-brand { justify-content: center; margin: 0 0 12px; padding: 0 }
-:root .cwin.side-collapsed .cc-side-list { gap: 0; width: 32px; padding-bottom: 12px; overflow: visible }
+:root .cwin.side-collapsed .cc-side-list { gap: 0; width: 32px; padding-bottom: 0; overflow: visible }
+:root .cwin.side-collapsed .cc-side-bottom { width: 32px; padding: 0 0 12px; border-top: 0; margin-top: auto }
 :root .cwin.side-collapsed .cc-side .cc-grp { display: flex; flex-direction: column; gap: 4px }
 :root .cwin.side-collapsed .cc-side :is(.cc-grp.pinned, .cc-grp.chats, .cc-grp:has(> .cc-skel)) { display: none }
 :root .cwin.side-collapsed .cc-side .cc-grp.views { margin-top: auto }
