@@ -3,6 +3,7 @@
 //! `/data/workspace/telegram2`, ...) and its own supervised `tgcli-mcp` process.
 
 use crate::{
+    AsyncMutex,
     apps::{
         custom_mcp::{self, Direct, Target, transport::Stdio},
         kept,
@@ -23,7 +24,7 @@ use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     process::Stdio as ProcessStdio,
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 use tokio::{io::AsyncWriteExt, process::Command, time::timeout};
@@ -35,6 +36,15 @@ const ACCOUNT: &str = "account";
 
 /// Timeout for one `tgcli auth ...` CLI step.
 const AUTH_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Timeout for downloading a `tgcli` or `tgcli-mcp` release binary.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Base URL for downloading `tgcli` and `tgcli-mcp` binaries on demand.
+const RELEASE_DOWNLOAD_BASE: &str = "https://github.com/dgrr/tgcli/releases/latest/download";
+
+/// Serializes on-demand downloads of `tgcli` and `tgcli-mcp`.
+static INSTALL_LOCK: OnceLock<AsyncMutex<()>> = OnceLock::new();
 
 /// MCP tools from `tgcli-mcp` that only exist for manual chat login and are
 /// replaced by the Settings > Apps login flow.
@@ -82,18 +92,137 @@ pub(crate) fn store_dir(offset: usize) -> PathBuf {
     base_dir().join(format!("{TELEGRAM}{offset}"))
 }
 
-fn cli_binary() -> String {
-    std::env::var("THINGY_TGCLI_BIN")
+/// Directory where on-demand `tgcli` and `tgcli-mcp` binaries are stored.
+fn bin_dir() -> PathBuf {
+    base_dir().join(".tgcli-bin")
+}
+
+fn resolve_binary(env_var: &str, name: &str) -> String {
+    if let Ok(path) = std::env::var(env_var)
+        && !path.trim().is_empty()
+    {
+        return path;
+    }
+
+    let local = bin_dir().join(name);
+
+    if local.is_file() {
+        return local.to_string_lossy().into_owned();
+    }
+
+    name.to_owned()
+}
+
+fn binary_present(env_var: &str, name: &str) -> bool {
+    if std::env::var(env_var)
         .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "tgcli".to_owned())
+        .is_some_and(|path| !path.trim().is_empty())
+    {
+        return true;
+    }
+
+    if bin_dir().join(name).is_file() {
+        return true;
+    }
+
+    server_shell::command_env()
+        .into_iter()
+        .find_map(|(key, value)| (key == "PATH").then_some(value))
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(name).is_file()))
+}
+
+fn cli_binary() -> String {
+    resolve_binary("THINGY_TGCLI_BIN", "tgcli")
 }
 
 fn mcp_binary() -> String {
-    std::env::var("THINGY_TGCLI_MCP_BIN")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "tgcli-mcp".to_owned())
+    resolve_binary("THINGY_TGCLI_MCP_BIN", "tgcli-mcp")
+}
+
+fn release_platform() -> Result<(&'static str, &'static str)> {
+    let os = match std::env::consts::OS {
+        "linux" => "linux",
+        "macos" => "darwin",
+        other => bail!("Telegram binaries are not available for OS {other}."),
+    };
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        other => bail!("Telegram binaries are not available for architecture {other}."),
+    };
+    Ok((os, arch))
+}
+
+/// Ensures `tgcli` and `tgcli-mcp` are available, downloading them from GitHub releases
+/// into `<workspace>/.tgcli-bin` if they are not already installed.
+pub(crate) async fn ensure_installed() -> Result<()> {
+    if binary_present("THINGY_TGCLI_BIN", "tgcli")
+        && binary_present("THINGY_TGCLI_MCP_BIN", "tgcli-mcp")
+    {
+        return Ok(());
+    }
+
+    let _guard = INSTALL_LOCK
+        .get_or_init(|| AsyncMutex::new(()))
+        .lock()
+        .await;
+
+    let need_cli = !binary_present("THINGY_TGCLI_BIN", "tgcli");
+    let need_mcp = !binary_present("THINGY_TGCLI_MCP_BIN", "tgcli-mcp");
+
+    if !need_cli && !need_mcp {
+        return Ok(());
+    }
+
+    let (os, arch) = release_platform()?;
+    let dir = bin_dir();
+    std::fs::create_dir_all(&dir).with_context(|| format!("could not create {}", dir.display()))?;
+    let http = thingy_proto::https::client()
+        .timeout(DOWNLOAD_TIMEOUT)
+        .build()
+        .context("could not build HTTP client for tgcli download")?;
+
+    for (name, needed) in [("tgcli", need_cli), ("tgcli-mcp", need_mcp)] {
+        if !needed {
+            continue;
+        }
+
+        let url = format!("{RELEASE_DOWNLOAD_BASE}/{name}-{os}-{arch}");
+        log::info!("telegram: downloading {name} from {url}");
+        download_binary(&http, &url, &dir.join(name)).await?;
+    }
+
+    Ok(())
+}
+
+async fn download_binary(http: &reqwest::Client, url: &str, dest: &Path) -> Result<()> {
+    let response = http
+        .get(url)
+        .send()
+        .await
+        .with_context(|| format!("could not download {url}"))?
+        .error_for_status()
+        .with_context(|| format!("download failed for {url}"))?;
+    let bytes = response
+        .bytes()
+        .await
+        .with_context(|| format!("could not read response from {url}"))?;
+    let tmp = dest.with_extension("part");
+    tokio::fs::write(&tmp, &bytes)
+        .await
+        .with_context(|| format!("could not write {}", tmp.display()))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))
+            .with_context(|| format!("could not chmod {}", tmp.display()))?;
+    }
+
+    tokio::fs::rename(&tmp, dest)
+        .await
+        .with_context(|| format!("could not install {}", dest.display()))?;
+    Ok(())
 }
 
 /// The `Direct` stdio target for `tgcli-mcp --store <store_dir> --human`.
@@ -325,6 +454,14 @@ impl Tool for TelegramTool {
         } else {
             String::new()
         };
+        if let Err(error) = ensure_installed().await {
+            log::warn!("telegram: unable to install tgcli-mcp: {error:#}");
+            return Ok(ToolResult::failure(
+                ctx.tool_call_id,
+                format!("{from}Could not download Telegram support: {error}"),
+            ));
+        }
+
         let target = target(&account.store_dir);
 
         match self

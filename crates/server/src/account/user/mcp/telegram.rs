@@ -66,6 +66,10 @@ impl User {
         // If reusing a half-finished slot, ensure no stale MCP child holds its DB.
         self.direct_mcp.close(&account_id).await;
 
+        telegram::ensure_installed().await.map_err(|error| {
+            ApiError::bad_request(format!("Could not install Telegram support: {error}"))
+        })?;
+
         cli_auth_start(&dir, phone)
             .await
             .map_err(|error| ApiError::bad_request(error.to_string()))?;
@@ -157,6 +161,9 @@ impl User {
                 .and_then(|row| row.address)
         });
         let label = format_label(user, phone.as_deref());
+        telegram::ensure_installed().await.map_err(|error| {
+            ApiError::bad_request(format!("Could not install Telegram support: {error}"))
+        })?;
         let offered = self
             .direct_mcp
             .connect(account_id, &target(dir), None)

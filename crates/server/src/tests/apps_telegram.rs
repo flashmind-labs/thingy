@@ -143,3 +143,10 @@ fn format_label_combines_user_and_phone() {
     );
     assert_eq!(format_label(None, None), None);
 }
+
+#[test]
+fn release_platform_maps_linux_and_macos() {
+    let (os, arch) = release_platform().expect("supported test platform");
+    assert!(matches!(os, "linux" | "darwin"));
+    assert!(matches!(arch, "amd64" | "arm64"));
+}
