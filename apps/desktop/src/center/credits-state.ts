@@ -30,6 +30,7 @@ export interface Credits {
   total: number | null;
   elevenlabs?: ElevenLabsCredits | null;
   chatgpt?: ChatGptPlanSummary | null;
+  google_usage_url?: string | null;
 }
 
 /// The pill hides without a balance: no key on the server, a server too old
@@ -45,6 +46,7 @@ export interface UsagePillState {
   openrouter: ShownBalance | null;
   elevenlabs: ElevenLabsCredits | null;
   chatgpt: ChatGptPlanSummary | null;
+  googleUsageUrl: string | null;
   visible: boolean;
   ariaLabel: string;
   dialogLabel: string;
@@ -55,6 +57,7 @@ export const EMPTY_PILL: UsagePillState = {
   openrouter: null,
   elevenlabs: null,
   chatgpt: null,
+  googleUsageUrl: null,
   visible: false,
   ariaLabel: "",
   dialogLabel: "Usage and credits",
@@ -87,16 +90,18 @@ export function usagePillState(credits: Credits | null): UsagePillState {
   const openrouter = shown.kind === "shown" ? shown : null;
   const elevenlabs = validElevenLabs(credits.elevenlabs ?? null);
   const chatgpt = credits.chatgpt ?? null;
-  const visible = openrouter !== null || elevenlabs !== null || chatgpt !== null;
+  const googleUsageUrl = credits.google_usage_url?.trim() || null;
+  const visible = openrouter !== null || elevenlabs !== null || chatgpt !== null || googleUsageUrl !== null;
   if (!visible) return EMPTY_PILL;
 
   const parts: string[] = [];
   if (openrouter) parts.push(pillLabel(openrouter));
   if (elevenlabs) parts.push(`ElevenLabs: ${charactersLeft(elevenlabs)} left`);
   if (!openrouter && !elevenlabs && chatgpt) parts.push(chatGptPlanLabel(chatgpt.plan));
+  if (!openrouter && !elevenlabs && !chatgpt && googleUsageUrl) parts.push("Google AI");
 
-  const dialogLabel = openrouter && !elevenlabs && !chatgpt ? "OpenRouter credits" : "Usage and credits";
-  return { openrouter, elevenlabs, chatgpt, visible, ariaLabel: parts.join(" · "), dialogLabel };
+  const dialogLabel = openrouter && !elevenlabs && !chatgpt && !googleUsageUrl ? "OpenRouter credits" : "Usage and credits";
+  return { openrouter, elevenlabs, chatgpt, googleUsageUrl, visible, ariaLabel: parts.join(" · "), dialogLabel };
 }
 
 function validElevenLabs(value: ElevenLabsCredits | null): ElevenLabsCredits | null {

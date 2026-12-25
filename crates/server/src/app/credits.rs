@@ -7,7 +7,10 @@ use crate::{
     AsyncMutex,
     account::user::User,
     agent::auth::chatgpt,
-    protocol::{AccountSpend, ChatGptPlanSummary, Credits, ElevenLabsCredits, UsageDetails},
+    protocol::{
+        AccountSpend, ChatGptPlanSummary, Credits, ElevenLabsCredits, ServerServiceKey,
+        UsageDetails,
+    },
 };
 use reqwest::{Client, StatusCode};
 use secrecy::{ExposeSecret, SecretString};
@@ -26,6 +29,8 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 
 const OPENROUTER_API: &str = "https://openrouter.ai/api/v1";
 const ELEVENLABS_API: &str = "https://api.elevenlabs.io";
+/// Where the desktop's Google AI usage link opens when a Google key is configured.
+const GOOGLE_USAGE_URL: &str = "https://aistudio.google.com/spend";
 /// How long an ElevenLabs subscription reading is kept before re-reading.
 const ELEVENLABS_FRESH_FOR: Duration = Duration::from_secs(60);
 
@@ -198,6 +203,7 @@ fn unknown() -> Credits {
         total: None,
         elevenlabs: None,
         chatgpt: None,
+        google_usage_url: None,
     }
 }
 
@@ -234,6 +240,7 @@ impl From<&AccountCredits> for Credits {
             total: Some(account.total_credits),
             elevenlabs: None,
             chatgpt: None,
+            google_usage_url: None,
         }
     }
 }
@@ -261,6 +268,7 @@ impl From<&KeyInfo> for Credits {
             total: key.limit,
             elevenlabs: None,
             chatgpt: None,
+            google_usage_url: None,
         }
     }
 }
@@ -419,6 +427,10 @@ impl App {
                 calls_today: usage.calls_today,
                 calls_week: usage.calls_week,
             });
+        }
+
+        if self.server_keys.key(ServerServiceKey::Google).is_some() {
+            credits.google_usage_url = Some(GOOGLE_USAGE_URL.to_owned());
         }
 
         credits

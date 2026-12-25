@@ -343,5 +343,22 @@ mod details {
                 (None, None, None)
             );
         }
+
+        assert_eq!(app.credits(&alice).await.google_usage_url, None);
+        app.set_server_key(
+            &alice,
+            ServerServiceKey::Google,
+            Some(SecretString::from("AIza-test-key")),
+        )
+        .await
+        .expect("set google key");
+        assert_eq!(
+            app.credits(&alice).await.google_usage_url.as_deref(),
+            Some(GOOGLE_USAGE_URL)
+        );
+        app.set_server_key(&alice, ServerServiceKey::Google, None)
+            .await
+            .expect("clear google key");
+        assert_eq!(app.credits(&alice).await.google_usage_url, None);
     }
 }

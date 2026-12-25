@@ -177,6 +177,9 @@ ffi_structs! {
         /// Connected ChatGPT plan info and Thingy's tracked token usage, when connected.
         #[serde(default)]
         pub chatgpt: Option<ChatGptPlanSummary>,
+        /// Google AI Studio billing/usage URL, when a Google AI key is configured.
+        #[serde(default)]
+        pub google_usage_url: Option<String>,
     }
 
     /// What is left of the server's ElevenLabs subscription characters.

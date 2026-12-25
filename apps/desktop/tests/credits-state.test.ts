@@ -86,4 +86,9 @@ test("usagePillState combines OpenRouter, ElevenLabs and ChatGPT cleanly", () =>
   const chatGptOnly = usagePillState({ remaining: null, used: null, total: null, chatgpt: cg });
   assert.equal(chatGptOnly.visible, true);
   assert.equal(chatGptOnly.ariaLabel, "ChatGPT Pro");
+
+  const googleOnly = usagePillState({ remaining: null, used: null, total: null, google_usage_url: "https://aistudio.google.com/spend" });
+  assert.equal(googleOnly.visible, true);
+  assert.equal(googleOnly.ariaLabel, "Google AI");
+  assert.equal(googleOnly.googleUsageUrl, "https://aistudio.google.com/spend");
 });

@@ -24,7 +24,7 @@ interface Props {
   openUrl(url: string): void;
 }
 
-function Mark({ provider }: { provider: "openrouter" | "elevenlabs" | "chatgpt" }) {
+function Mark({ provider }: { provider: "openrouter" | "elevenlabs" | "chatgpt" | "google" }) {
   const svg = providerMark(provider);
   return svg ? <span className="cr-mk">{svg}</span> : null;
 }
@@ -37,7 +37,7 @@ export function CreditsView({ state, open, at, sections, toggle, openUrl }: Prop
   // Opened, the primary action link takes focus: Enter opens the page, Esc closes.
   useEffect(() => { if (open) primaryLink.current?.focus(); }, [open]);
 
-  const { openrouter, elevenlabs, chatgpt } = state;
+  const { openrouter, elevenlabs, chatgpt, googleUsageUrl } = state;
   const elUsed = elevenlabs ? charactersUsed(elevenlabs) : 0;
   const elTier = elevenlabs?.tier ? elevenlabs.tier.charAt(0).toUpperCase() + elevenlabs.tier.slice(1) : "";
   const spent = openrouter ? spentLine(openrouter) : "";
@@ -63,6 +63,10 @@ export function CreditsView({ state, open, at, sections, toggle, openUrl }: Prop
         <Mark provider="chatgpt" />
         <span><b>{chatGptPlanLabel(chatgpt.plan)}</b></span>
       </span>}
+      {!openrouter && !elevenlabs && !chatgpt && googleUsageUrl && <span className="cr-item" title="Google AI usage">
+        <Mark provider="google" />
+        <span><b>Google AI</b></span>
+      </span>}
     </button>
 
     {open && <div className="cr-pop" role="dialog" aria-label={state.dialogLabel}>
@@ -85,7 +89,7 @@ export function CreditsView({ state, open, at, sections, toggle, openUrl }: Prop
         </div>
       </section>}
 
-      {(openrouter || chatgpt) && <div className="cr-acts">
+      {(openrouter || chatgpt || googleUsageUrl) && <div className="cr-acts">
         {openrouter && <button type="button" ref={primaryLink} className="cr-open" onClick={() => openUrl(CREDITS_PAGE)}>Open OpenRouter credits</button>}
         {chatgpt && <button
           type="button"
@@ -93,6 +97,12 @@ export function CreditsView({ state, open, at, sections, toggle, openUrl }: Prop
           className="cr-open"
           onClick={() => openUrl(chatgpt.usage_url)}
         ><Mark provider="chatgpt" />ChatGPT usage</button>}
+        {googleUsageUrl && <button
+          type="button"
+          ref={openrouter || chatgpt ? undefined : primaryLink}
+          className="cr-open"
+          onClick={() => openUrl(googleUsageUrl)}
+        ><Mark provider="google" />Google AI usage</button>}
       </div>}
 
       {sections.map(section => <section key={section.title} className={section.title === "Last 24 hours" ? "cr-sec cr-stack" : "cr-sec"} aria-label={section.title}>

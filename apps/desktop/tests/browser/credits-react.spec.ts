@@ -23,3 +23,35 @@ test("the header shows what is left of the OpenRouter credits, with cents when o
   await expect(pop).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test("the popover shows ChatGPT and Google AI usage buttons that open their billing pages", async ({ page }) => {
+  await openDesktop(page, {
+    credits: {
+      remaining: 23.4,
+      used: 76.6,
+      total: 100,
+      chatgpt: {
+        connected: true,
+        plan: "pro",
+        email: "person@example.com",
+        tokens_today: 0,
+        tokens_week: 0,
+        calls_today: 0,
+        calls_week: 0,
+        usage_url: "https://chatgpt.com/settings/usage",
+      },
+      google_usage_url: "https://aistudio.google.com/spend",
+    },
+  });
+
+  await page.locator(".cr-pill").click();
+  const pop = page.getByRole("dialog", { name: "Usage and credits" });
+  await pop.getByRole("button", { name: "ChatGPT usage" }).click();
+  await pop.getByRole("button", { name: "Google AI usage" }).click();
+  await expect.poll(() => page.evaluate(() =>
+    window.__navigation.calls().filter(c => c.command === "open_url").map(c => c.args),
+  )).toEqual([
+    { url: "https://chatgpt.com/settings/usage" },
+    { url: "https://aistudio.google.com/spend" },
+  ]);
+});
