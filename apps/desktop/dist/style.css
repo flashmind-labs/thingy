@@ -2004,8 +2004,10 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .chat-find .chat-find-regex[aria-pressed="true"]{background:var(--hover, #414141);color:var(--accent);box-shadow:inset 0 0 0 1px currentColor}
 .chat-find.invalid{border-color:var(--err, #eb5757);outline-color:var(--err, #eb5757)}
 .chat-find.invalid output{color:var(--err, #eb5757)}
-mark.chat-match{background:#665218;color:inherit;border-radius:2px}
-mark.chat-match.current{background:#f0c14b;color:#181818}
+/* Room for the bar, so it does not cover a match at the top of the chat. */
+.dbar[data-mode][data-view="chat"] .chat-find-layer + .dbody{padding-top:48px}
+::highlight(chat-match){background-color:#665218;color:#fff}
+::highlight(chat-match-current){background-color:#f0c14b;color:#181818}
 
 /* Nested Markdown lists must size to the message column. */
 .dcoderen.md :is(ul, ol) { display: block; min-width: 0; padding-left: 20px }

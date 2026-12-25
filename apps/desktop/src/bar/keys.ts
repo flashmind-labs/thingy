@@ -197,10 +197,7 @@ document.addEventListener("keydown", e => {
       e.preventDefault();
       openChatFind({
         body,
-        sources: () => [{ key: "chat", root: body }],
-        reveal: () => body,
-        watch: () => () => {},
-        prepare: async () => { drawThrough(body, -1); },
+        prepare: () => { drawThrough(body, -1); },
       });
       return;
     }

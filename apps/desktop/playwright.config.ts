@@ -16,7 +16,7 @@ export default defineConfig({
   projects: [
     { name: "macOS", use: { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36" } },
     // The Mac app's web view is WebKit; specs that depend on it run here too.
-    { name: "WebKit", testMatch: /(chat-attach|chat-files|reader-shadow|chat-click-scroll|sidebar-wheel|server-connection|settings-mcp-react|settings-local-react|settings-secrets-react|window-look)\.spec\.ts/, use: { browserName: "webkit", userAgent: undefined, launchOptions: {} } },
+    { name: "WebKit", testMatch: /(chat-attach|find|chat-files|reader-shadow|chat-click-scroll|sidebar-wheel|server-connection|settings-mcp-react|settings-local-react|settings-secrets-react|window-look)\.spec\.ts/, use: { browserName: "webkit", userAgent: undefined, launchOptions: {} } },
     { name: "Windows", use: { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36" } },
   ],
 });
