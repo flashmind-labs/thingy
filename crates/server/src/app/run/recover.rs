@@ -15,7 +15,10 @@ use crate::{
 };
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use flashmind::core::{Conversation, ConversationEntry, EntryKind};
+use flashmind::{
+    core::{Conversation, ConversationEntry, EntryKind},
+    types::ReasoningLevel,
+};
 use std::{sync::Arc, time::Duration};
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -27,15 +30,21 @@ const SAVE_WAIT: Duration = Duration::from_secs(5);
 pub(super) struct Checkpoints {
     started: DateTime<Utc>,
     model: String,
+    thinking: Option<ReasoningLevel>,
     /// The last checkpoint saved, so an unchanged one is not written again.
     last: String,
 }
 
 impl Checkpoints {
-    pub(super) fn new(started: DateTime<Utc>, model: String) -> Self {
+    pub(super) fn new(
+        started: DateTime<Utc>,
+        model: String,
+        thinking: Option<ReasoningLevel>,
+    ) -> Self {
         Self {
             started,
             model,
+            thinking,
             last: String::new(),
         }
     }
@@ -47,6 +56,11 @@ impl Checkpoints {
             started: self.started,
             model: self.model.clone(),
             whole: snapshot.whole,
+            thinking: self.thinking,
+            attachments_left_out: snapshot.entries.iter().any(|entry| {
+                entry.timestamp >= self.started
+                    && matches!(&entry.kind, EntryKind::User { parts: Some(_), .. })
+            }),
             entries: kept(snapshot.entries),
         };
         let raw = match serde_json::to_string(&checkpoint) {
@@ -89,11 +103,33 @@ fn kept(entries: Vec<ConversationEntry>) -> Vec<ConversationEntry> {
     kept.entries().to_vec()
 }
 
+/// Marks `run`, saved as cut off by a restart, to be picked up on the next
+/// start, unless it was picked up too often in a row; `reset` starts that
+/// count over. A failure is logged: the turn stays cut off.
+pub(super) async fn mark(user: &User, run: &Run, reset: bool) {
+    match user.mark_cut_off(run, reset).await {
+        Ok(true) => {}
+        Ok(false) => log::warn!(
+            "a cut off run was picked up too often in a row, not again; run_id={}",
+            run.id
+        ),
+        Err(error) => log::warn!(
+            "unable to mark the run to pick up: {error:#}; run_id={}",
+            run.id
+        ),
+    }
+}
+
+/// What a turn picked up after a crash is told about what its messages came with.
+const ATTACHMENTS_LOST: &str = "The pictures, files or page that came with the user's last \
+                                messages were lost in the server restart. If you need one, read \
+                                the page again or ask the user to send it again.";
+
 impl App {
     /// Saves the turns the last server left running as cut off by a restart,
     /// with the prompt and the steps they had saved, then ends any run left.
-    /// Called once on start, before the apps connect. They are not picked up
-    /// on their own: a call may have run that no checkpoint recorded.
+    /// Called once on start, before the apps connect. The chat turns are then
+    /// picked up with `resume_cut_off`.
     pub async fn recover(self: &Arc<Self>) -> Result<()> {
         for stranded in self.store.stranded().await? {
             if let Err(error) = self.save_stranded(&stranded).await {
@@ -117,6 +153,7 @@ impl App {
             .context(chat)
             .await?
             .map_or_else(Conversation::new, |context| context.conversation);
+        let mut thinking = None;
         let (started, model) = match (&stranded.checkpoint, &stranded.prompt) {
             (Some(checkpoint), _) => {
                 if checkpoint.whole {
@@ -127,6 +164,7 @@ impl App {
                     context.add(entry.clone());
                 }
 
+                thinking = checkpoint.thinking;
                 (checkpoint.started, checkpoint.model.clone())
             }
             // It died before its first checkpoint: the prompt is the turn,
@@ -137,10 +175,23 @@ impl App {
                 context.add(asked);
                 (*sent_at, String::new())
             }
+            // An answer to a card, or a pick-up. The calls the answer allowed
+            // may have run, so they are closed below as cut off: left open,
+            // the card would run them again.
+            (None, None) if stranded.chat_turn => (Utc::now(), String::new()),
             (None, None) => return Ok(()),
         };
 
         let failed = keep_stopped(&mut context, String::new(), String::new(), true);
+
+        if stranded
+            .checkpoint
+            .as_ref()
+            .is_some_and(|checkpoint| checkpoint.attachments_left_out)
+        {
+            context.add(ConversationEntry::system_message(ATTACHMENTS_LOST));
+        }
+
         let mut turns = TurnsByTime::new();
 
         if let Some(asked) = context
@@ -152,6 +203,7 @@ impl App {
                 asked.timestamp.timestamp_millis(),
                 TurnRecord {
                     model,
+                    auto_thinking: thinking,
                     ..TurnRecord::default()
                 },
             );
@@ -176,6 +228,12 @@ impl App {
         };
         user.finish(&stranded.run, Some(turn), RunStatus::Interrupted)
             .await?;
+
+        if stranded.chat_turn {
+            // It may be what took the server down, so it always counts.
+            mark(&user, &stranded.run, false).await;
+        }
+
         log::info!(
             "saved a turn the last server left running; run_id={}",
             stranded.run.id

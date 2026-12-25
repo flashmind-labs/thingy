@@ -537,16 +537,7 @@ async fn a_turn_a_restart_cut_off_is_picked_up_once() {
         turns: Mutex::new(Vec::new()),
     });
     let after = app_on(db.store().await.expect("a store"), answers.clone()).await;
-    let too_old = after
-        .resume_cut_off(Duration::ZERO)
-        .await
-        .expect("cut off runs read");
-    assert!(too_old.is_empty(), "a run older than the limit stays put");
-
-    let resumed = after
-        .resume_cut_off(Duration::from_secs(30 * 60))
-        .await
-        .expect("cut off runs read");
+    let resumed = after.resume_cut_off().await.expect("cut off runs read");
     let [resumed] = resumed.as_slice() else {
         panic!("one run is picked up: {resumed:?}");
     };
@@ -556,10 +547,7 @@ async fn a_turn_a_restart_cut_off_is_picked_up_once() {
         .await
         .expect("the pick-up finishes");
 
-    let again = after
-        .resume_cut_off(Duration::from_secs(30 * 60))
-        .await
-        .expect("cut off runs read");
+    let again = after.resume_cut_off().await.expect("cut off runs read");
     assert!(again.is_empty(), "a run is picked up only once");
 
     let turns = answers
@@ -934,6 +922,180 @@ async fn a_turn_the_server_died_in_before_the_model_answered_keeps_its_prompt() 
 }
 
 #[tokio::test]
+async fn a_turn_the_server_died_in_is_picked_up_from_its_finished_steps() {
+    let db = TestDb::new().await.expect("a test database");
+    let (_dead, user, chat, _run) = crash_at(&db, HangsAt::AfterTool, 2).await;
+    let answers = Arc::new(Answers {
+        go: Arc::new(Semaphore::new(100)),
+        turns: Mutex::new(Vec::new()),
+    });
+    let after = app_on(db.store().await.expect("a store"), answers.clone()).await;
+
+    let resumed = after.resume_cut_off().await.expect("cut off runs read");
+    let [resumed] = resumed.as_slice() else {
+        panic!("one run is picked up: {resumed:?}");
+    };
+
+    if let Some(live) = after.live(&resumed.id).await {
+        timeout(Duration::from_secs(30), live.done.cancelled())
+            .await
+            .expect("the pick-up finishes");
+    }
+
+    let ended = user
+        .run(&resumed.id)
+        .await
+        .expect("run read")
+        .expect("the run");
+    assert_eq!(ended.status, "completed");
+    let turns = answers
+        .turns
+        .lock()
+        .expect("the turns are available")
+        .clone();
+    let [sent] = turns.as_slice() else {
+        panic!("one turn ran: {turns:?}");
+    };
+    assert!(
+        sent.contains("42") && sent.contains(super::RESUMED),
+        "the pick-up reads the finished call: {sent}"
+    );
+    let prompts = shown(&user, chat)
+        .await
+        .iter()
+        .filter(|body| matches!(body, StoredBody::User { .. }))
+        .count();
+    assert_eq!(prompts, 1, "the pick-up adds no prompt");
+}
+
+#[tokio::test]
+async fn a_turn_that_keeps_taking_the_server_down_is_picked_up_three_times() {
+    let db = TestDb::new().await.expect("a test database");
+    let (_dead, user, chat, _run) = crash_at(&db, HangsAt::FirstCall, 1).await;
+
+    // Each pick-up finishes a call before the server dies again: a crash counts anyway.
+    for pickup in 1..=3 {
+        let provider = Crashes::new(HangsAt::AfterTool);
+        let app = app_on(db.store().await.expect("a store"), provider.clone()).await;
+        app.recover().await.expect("recovered");
+        let resumed = app.resume_cut_off().await.expect("cut off runs read");
+        assert_eq!(resumed.len(), 1, "pick-up {pickup}");
+        timeout(Duration::from_secs(30), provider.asked.acquire_many(2))
+            .await
+            .expect("the model is asked")
+            .expect("the permits")
+            .forget();
+        std::mem::forget(app);
+    }
+
+    let last = app_on(
+        db.store().await.expect("a store"),
+        Arc::new(Thinks::default()),
+    )
+    .await;
+    last.recover().await.expect("recovered");
+    let resumed = last.resume_cut_off().await.expect("cut off runs read");
+    assert!(resumed.is_empty(), "it is not picked up a fourth time");
+    assert!(user.active_run(chat).await.expect("runs read").is_none());
+}
+
+/// Marks a run in `chat` cut off by a clean stop, with its turn saved.
+async fn cut_cleanly(
+    user: &crate::account::user::User,
+    run: &crate::protocol::Run,
+    reset: bool,
+) -> bool {
+    user.finish(run, None, crate::store::RunStatus::Interrupted)
+        .await
+        .expect("finished");
+    user.mark_cut_off(run, reset).await.expect("marked")
+}
+
+#[tokio::test]
+async fn a_pick_up_cut_off_again_is_picked_up_and_progress_starts_its_count_over() {
+    let db = TestDb::new().await.expect("a test database");
+    let store = db.store().await.expect("a store");
+    let app = app_on(store.clone(), Arc::new(Thinks::default())).await;
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+    let chat = Uuid::new_v4();
+    let start = |n: usize| {
+        let user = user.clone();
+        async move {
+            let created = user
+                .create_run(chat, &format!("req-{n}"), "hi")
+                .await
+                .expect("created");
+            let crate::store::CreateRun::Created(run) = created else {
+                panic!("the run was not created");
+            };
+            run
+        }
+    };
+    let mut run = start(0).await;
+
+    // The third pick-up got a call done, so three more follow it.
+    for pickup in 1..=6 {
+        assert!(
+            cut_cleanly(&user, &run, pickup == 4).await,
+            "pick-up {pickup}"
+        );
+        let cut = store.cut_off().await.expect("cut off runs read");
+        let [cut] = cut.as_slice() else {
+            panic!("one run waits: {cut:?}");
+        };
+        run = start(pickup).await;
+        store.picked_up(cut, &run).await.expect("recorded");
+        assert!(store.cut_off().await.expect("read").is_empty());
+    }
+
+    assert!(!cut_cleanly(&user, &run, false).await);
+    assert!(store.cut_off().await.expect("read").is_empty());
+}
+
+#[tokio::test]
+async fn a_cut_off_turn_its_chat_went_on_from_is_not_picked_up() {
+    let db = TestDb::new().await.expect("a test database");
+    let (app, user, chat, _run) = crash_at(&db, HangsAt::FirstCall, 1).await;
+
+    run_to_end(&app, &user, message(chat)).await;
+
+    let resumed = app.resume_cut_off().await.expect("cut off runs read");
+    assert!(resumed.is_empty(), "{resumed:?}");
+}
+
+#[tokio::test]
+async fn a_routine_the_server_died_in_is_not_picked_up() {
+    let db = TestDb::new().await.expect("a test database");
+    let app = app_on(
+        db.store().await.expect("a store"),
+        Arc::new(Thinks::default()),
+    )
+    .await;
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+
+    let routine = user
+        .create_scheduled_run_for_bot(Uuid::new_v4(), "req-1", "brief me", "Brief", None)
+        .await
+        .expect("created");
+    let event = user
+        .create_event_run_for_bot(Uuid::new_v4(), "req-2", "new mail", None)
+        .await
+        .expect("created");
+    assert!(matches!(routine, crate::store::CreateRun::Created(_)));
+    assert!(matches!(event, crate::store::CreateRun::Created(_)));
+
+    app.recover().await.expect("recovered");
+    let resumed = app.resume_cut_off().await.expect("cut off runs read");
+    assert!(resumed.is_empty(), "{resumed:?}");
+}
+
+#[tokio::test]
 async fn a_prompt_whose_first_model_call_fails_is_kept() {
     let db = TestDb::new().await.expect("a test database");
     let store = db.store().await.expect("a store");
@@ -1147,6 +1309,47 @@ async fn a_message_sent_while_a_card_waits_denies_its_call_and_goes_on() {
             .await
             .expect("checked")
             .is_none()
+    );
+}
+
+#[tokio::test]
+async fn an_allowed_call_the_server_died_in_is_not_run_again() {
+    let db = TestDb::new().await.expect("a test database");
+    let (_dead, user, chat, _model) = waiting_on_a_card(&db).await;
+    // The answer's run, on a server that died while the allowed call ran.
+    let started = user
+        .create_run_for_bot(chat, "req-answer", "allow", None)
+        .await
+        .expect("created");
+    assert!(matches!(started, crate::store::CreateRun::Created(_)));
+
+    let model = Arc::new(AddsServer {
+        seen: Mutex::new(Vec::new()),
+    });
+    let after = app_on(db.store().await.expect("a store"), model.clone()).await;
+    after.recover().await.expect("recovered");
+    let resumed = after.resume_cut_off().await.expect("cut off runs read");
+    let [resumed] = resumed.as_slice() else {
+        panic!("one run is picked up: {resumed:?}");
+    };
+    finished(&after, crate::store::CreateRun::Created(resumed.clone())).await;
+
+    let results = results_of(&user, chat, "call-add").await;
+    let [result] = results.as_slice() else {
+        panic!("the call has one result: {results:?}");
+    };
+    assert!(result.contains("may have partly run"), "{result}");
+    assert!(
+        !shown(&user, chat)
+            .await
+            .iter()
+            .any(|body| matches!(body, StoredBody::Approval { .. })),
+        "the card is gone"
+    );
+    let seen = model.seen.lock().expect("the model is available").clone();
+    assert!(
+        seen.iter().flatten().any(|(_, text)| text == result),
+        "the model reads that it may have run"
     );
 }
 

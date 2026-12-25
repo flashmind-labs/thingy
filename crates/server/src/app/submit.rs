@@ -212,13 +212,13 @@ impl App {
         Ok(result)
     }
 
-    /// Picks up, once each, the chat turns a restart cut off within `within`,
-    /// carrying on from their saved history so calls that ran are not run
-    /// again. Called on start, before the apps connect.
-    pub async fn resume_cut_off(self: &Arc<Self>, within: Duration) -> Result<Vec<Run>> {
+    /// Picks up the chat turns a restart or a crash cut off, carrying on from
+    /// their saved history so calls that ran are not run again. Called on
+    /// start, before the apps connect.
+    pub async fn resume_cut_off(self: &Arc<Self>) -> Result<Vec<Run>> {
         let mut resumed = Vec::new();
 
-        for cut in self.store.take_cut_off(within).await? {
+        for cut in self.store.cut_off().await? {
             let Some(account) = self.store.account(&cut.user).await? else {
                 continue;
             };
@@ -226,7 +226,7 @@ impl App {
             let message = Message {
                 session_id: cut.chat,
                 request_id: Uuid::new_v4(),
-                message: cut.message,
+                message: cut.message.clone(),
                 bot_id: None,
                 cron_id: None,
                 scheduled: None,
@@ -258,6 +258,10 @@ impl App {
 
             match self.submit(&user, message).await {
                 Ok(CreateRun::Created(run)) => {
+                    if let Err(error) = self.store.picked_up(&cut, &run).await {
+                        log::warn!("unable to record a pick-up: {error:#}; run_id={}", run.id);
+                    }
+
                     log::info!(
                         "picked up a run a restart cut off; run_id={} from={}",
                         run.id,

@@ -1054,8 +1054,9 @@ impl App {
             // A routine's turn joins its chat only once it ends.
             // Nor does an event's turn in a chat that was there before.
             let joined = message.woken.as_ref().is_some_and(|woken| woken.joined);
-            let mut checkpoints = (chat_context.is_none() && !joined)
-                .then(|| recover::Checkpoints::new(turn_started, model.to_string()));
+            let mut checkpoints = (chat_context.is_none() && !joined).then(|| {
+                recover::Checkpoints::new(turn_started, model.to_string(), message.thinking)
+            });
 
             loop {
                 // Flashmind removes memory entries after each agent pass.
@@ -1588,6 +1589,7 @@ impl App {
             thoughts: Vec::new(),
         };
         let mut turns = TurnsByTime::new();
+        let got_calls_done = !calls.is_empty();
         let calls = steps::CallNotes {
             failed: failed_tools,
             descriptions: live.tool_descriptions(),
@@ -1767,18 +1769,10 @@ impl App {
                 );
             }
         }
-        // A chat turn a restart cut off is picked up once when the server is
-        // back; a pick-up cut off again is not.
-        if status == RunStatus::Interrupted
-            && !background
-            && !message.resumed
-            && finished.is_some()
-            && let Err(error) = user.mark_cut_off(run).await
-        {
-            log::warn!(
-                "unable to mark the run to pick up: {error:#}; run_id={}",
-                run.id
-            );
+        // A chat turn a restart cut off is picked up when the server is back.
+        // One that got a call done is not stuck.
+        if status == RunStatus::Interrupted && !background && finished.is_some() {
+            recover::mark(user, run, got_calls_done).await;
         }
         let opened = finished.as_ref().and_then(|saved| saved.opened);
 

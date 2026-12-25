@@ -102,9 +102,10 @@ impl User {
         self.store.save_checkpoint(&self.key, run, checkpoint).await
     }
 
-    /// Marks `run`, cut off by a restart with its turn saved, to be picked up on the next start.
-    pub(crate) async fn mark_cut_off(&self, run: &Run) -> Result<()> {
-        self.store.mark_cut_off(&self.key, run).await
+    /// Marks `run`, cut off by a restart with its turn saved, to be picked up on the next start,
+    /// if it may be. `reset` starts its count of pickups in a row over.
+    pub(crate) async fn mark_cut_off(&self, run: &Run, reset: bool) -> Result<bool> {
+        self.store.mark_cut_off(&self.key, run, reset).await
     }
 
     /// The run going on in `session`, if any.

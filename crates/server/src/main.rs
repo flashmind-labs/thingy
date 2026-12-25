@@ -299,9 +299,9 @@ async fn main() -> Result<()> {
     app.refresh_chatgpt_default_model().await;
     app.load_public_url().await?;
     app.start_users().await?;
-    // Turns the last stop cut off carry on before the apps connect, so they
+    // Turns the last stop or crash cut off carry on before the apps connect, so they
     // find them running.
-    if let Err(error) = app.resume_cut_off(RESUME_WITHIN).await {
+    if let Err(error) = app.resume_cut_off().await {
         log::warn!("unable to pick up runs a restart cut off: {error:#}");
     }
 
@@ -621,9 +621,6 @@ async fn serve_over_iroh(
 
 /// How often open events streams send a heartbeat.
 const HEARTBEAT: Duration = thingy_proto::http::HEARTBEAT;
-
-/// How old a turn a restart cut off may be and still be picked up on start.
-const RESUME_WITHIN: Duration = Duration::from_secs(30 * 60);
 
 /// Waits for ctrl-c, or the SIGTERM Docker sends by default.
 async fn stop_signal() -> Result<()> {

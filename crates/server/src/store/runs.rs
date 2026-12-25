@@ -14,10 +14,12 @@ use super::{
 use crate::{account::user::UserKey, protocol::Run};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use flashmind::core::{Conversation, ConversationEntry};
+use flashmind::{
+    core::{Conversation, ConversationEntry},
+    types::ReasoningLevel,
+};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, Row, postgres::PgRow};
-use std::time::Duration;
 use uuid::Uuid;
 
 pub enum CreateRun {
@@ -87,6 +89,13 @@ pub struct RunCheckpoint {
     /// The turn compacted the chat, so `entries` are the whole context
     /// rather than what the turn added to it.
     pub whole: bool,
+    /// The thinking the turn was sent with, when it said.
+    #[serde(default)]
+    pub thinking: Option<ReasoningLevel>,
+    /// Pictures, files or a page came with the turn's messages; `entries`
+    /// are without them.
+    #[serde(default)]
+    pub attachments_left_out: bool,
     pub entries: Vec<ConversationEntry>,
 }
 
@@ -97,9 +106,15 @@ pub struct Stranded {
     pub user: String,
     /// The prompt as shown in the chat, and when it was sent.
     pub prompt: Option<(String, DateTime<Utc>)>,
+    /// A chat turn, which is picked up again, not a routine's or an event's.
+    pub chat_turn: bool,
     /// The turn's last checkpoint, if it reached one.
     pub checkpoint: Option<RunCheckpoint>,
 }
+
+/// How many times in a row a turn is picked up after restarts, so one that
+/// takes the server down with it does not do so forever.
+const MAX_PICKUPS: i32 = 3;
 
 /// A run a server restart cut off, to be picked up again.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,6 +146,7 @@ fn run_with_scheduled(row: &PgRow) -> Result<Run> {
 
 /// The temporary opening row a run shows in the chat while it runs, until `finish` replaces it.
 enum RunOpener<'a> {
+    /// It carries on the chat's last turn: a card's answer, or a pick-up.
     None,
     /// An event started it, so nothing shows and an alert stays one.
     Event,
@@ -169,52 +185,81 @@ impl Store {
         Ok(())
     }
 
-    /// Marks `run`, just ended interrupted with its turn saved, to be picked
-    /// up when the server starts again.
-    pub(crate) async fn mark_cut_off(&self, user: &UserKey, run: &Run) -> Result<()> {
-        sqlx::query(
-            "UPDATE runs SET resume_after = now()
-             WHERE id = $1 AND user_id = $2 AND status = 'interrupted'",
+    /// Marks chat turn `run`, just ended interrupted with its turn saved, to be
+    /// picked up when the server starts again. `reset` starts its count of
+    /// pickups in a row over. Returns whether it will be: a routine's or an
+    /// event's run is not, nor one already picked up [`MAX_PICKUPS`] times.
+    pub(crate) async fn mark_cut_off(
+        &self,
+        user: &UserKey,
+        run: &Run,
+        reset: bool,
+    ) -> Result<bool> {
+        let marked = sqlx::query(
+            "UPDATE runs SET resume_after = now(),
+                 pickups = CASE WHEN $3 THEN 0 ELSE pickups END
+             WHERE id = $1 AND user_id = $2 AND status = 'interrupted'
+               AND pickups IS NOT NULL AND ($3 OR pickups < $4)",
         )
         .bind(&run.id)
         .bind(user.as_ref())
+        .bind(reset)
+        .bind(MAX_PICKUPS)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        Ok(marked > 0)
+    }
+
+    /// The runs waiting to be picked up, oldest first. A chat that went on
+    /// since is not picked up again.
+    pub(crate) async fn cut_off(&self) -> Result<Vec<CutOff>> {
+        sqlx::query(
+            "UPDATE runs r SET resume_after = NULL
+             WHERE r.resume_after IS NOT NULL
+               AND EXISTS (SELECT 1 FROM runs l WHERE l.chat_id = r.chat_id AND l.seq > r.seq)",
+        )
+        .execute(&self.pool)
+        .await?;
+        let rows = sqlx::query(
+            "SELECT id, user_id, chat_id, message FROM runs
+             WHERE status = 'interrupted' AND resume_after IS NOT NULL ORDER BY seq",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                Ok(CutOff {
+                    run: row.try_get(0)?,
+                    user: row.try_get(1)?,
+                    chat: row.try_get(2)?,
+                    message: row.try_get(3)?,
+                })
+            })
+            .collect()
+    }
+
+    /// Records that `by` picked up `cut`, so it is not picked up again, and
+    /// counts it in a row with the pickups before it.
+    pub(crate) async fn picked_up(&self, cut: &CutOff, by: &Run) -> Result<()> {
+        sqlx::query(
+            "WITH cut AS (
+                 UPDATE runs SET resume_after = NULL WHERE id = $1 RETURNING pickups
+             )
+             UPDATE runs SET pickups = COALESCE(cut.pickups, 0) + 1 FROM cut WHERE runs.id = $2",
+        )
+        .bind(&cut.run)
+        .bind(&by.id)
         .execute(&self.pool)
         .await?;
         Ok(())
     }
 
-    /// Takes the runs cut off by a restart within `max_age`, each only once:
-    /// a run taken here is never taken again.
-    pub(crate) async fn take_cut_off(&self, max_age: Duration) -> Result<Vec<CutOff>> {
-        let rows = sqlx::query(
-            "UPDATE runs SET resume_after = NULL
-             WHERE status = 'interrupted' AND resume_after IS NOT NULL
-               AND resume_after > now() - make_interval(secs => $1)
-             RETURNING id, user_id, chat_id, message, seq",
-        )
-        .bind(max_age.as_secs_f64())
-        .fetch_all(&self.pool)
-        .await?;
-        let mut taken = rows
-            .iter()
-            .map(|row| -> Result<(i64, CutOff)> {
-                let cut = CutOff {
-                    run: row.try_get(0)?,
-                    user: row.try_get(1)?,
-                    chat: row.try_get(2)?,
-                    message: row.try_get(3)?,
-                };
-                Ok((row.try_get(4)?, cut))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        taken.sort_by_key(|(seq, _)| *seq);
-        Ok(taken.into_iter().map(|(_, cut)| cut).collect())
-    }
-
     /// The runs the last server left running, oldest first.
     pub(crate) async fn stranded(&self) -> Result<Vec<Stranded>> {
         let rows = sqlx::query(
-            "SELECT r.id, r.chat_id, r.status, r.user_id, r.checkpoint, m.content, m.sent_at
+            "SELECT r.id, r.chat_id, r.status, r.user_id, r.checkpoint, m.content, m.sent_at,
+                 r.pickups IS NOT NULL
              FROM runs r LEFT JOIN messages m ON m.id = r.prompt_id AND m.role = 'user'
              WHERE r.status = 'running' ORDER BY r.seq",
         )
@@ -229,6 +274,7 @@ impl Store {
                     run: run(row)?,
                     user: row.try_get(3)?,
                     prompt: content.zip(sent_at),
+                    chat_turn: row.try_get(7)?,
                     checkpoint: checkpoint
                         .map(|raw| serde_json::from_str(&raw))
                         .transpose()?,
@@ -450,14 +496,15 @@ impl Store {
         // A concurrent run for the same request or session wins the race
         // through the unique indexes; this one then reports what it lost to.
         let inserted = sqlx::query(
-            "INSERT INTO runs (id, user_id, chat_id, request_id, message, status)
-             VALUES ($1, $2, $3, $4, $5, 'running') ON CONFLICT DO NOTHING",
+            "INSERT INTO runs (id, user_id, chat_id, request_id, message, status, pickups)
+             VALUES ($1, $2, $3, $4, $5, 'running', $6) ON CONFLICT DO NOTHING",
         )
         .bind(&run.id)
         .bind(user)
         .bind(chat)
         .bind(request)
         .bind(pg_text(message))
+        .bind(matches!(opener, RunOpener::Prompt(_) | RunOpener::None).then_some(0))
         .execute(&mut *tx)
         .await?
         .rows_affected();

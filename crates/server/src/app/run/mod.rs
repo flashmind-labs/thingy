@@ -92,7 +92,10 @@ pub(super) const RESUMED: &str = "The server restarted while you were working on
                                   last request and has picked it up again. Carry on from where \
                                   you stopped. Calls that returned a result already ran: do not \
                                   run them again. A call cut off by the restart may have partly \
-                                  run, so check what it did before you repeat it.";
+                                  run, so check what it did before you repeat it. The \
+                                  last steps before the restart may be missing here, so \
+                                  before you send, create or delete something, check that it \
+                                  is not already done.";
 
 /// Firecrawl's page tools, with a per-run cache so `web_search_read` only reaches this run's pages.
 /// `chrome` says whether the user's Chrome can read a site that blocks them.
