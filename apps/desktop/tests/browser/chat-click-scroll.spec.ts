@@ -246,3 +246,20 @@ test("a picture made again in one frame does not take the chat off its end", asy
   expect(await gap(page)).toBeLessThan(2);
   await expect(page.locator("#latest")).toHaveCount(0);
 });
+
+for (const at of ["end", "middle"] as const) {
+  test(`the keyboard taking part of the window keeps a chat read at its ${at} there`, async ({ page }) => {
+    await page.setViewportSize({ width: 412, height: 860 });
+    await openChat(page, earlier(6));
+    await expect.poll(() => gap(page)).toBeLessThanOrEqual(1);
+    if (at === "middle") await page.locator("#body").evaluate(body => { body.scrollTop -= 600; });
+    await settle(page);
+    const before = await scrollTop(page);
+
+    await page.setViewportSize({ width: 412, height: 500 });
+    await settle(page);
+
+    if (at === "end") expect(await gap(page)).toBeLessThanOrEqual(1);
+    else expect(await scrollTop(page)).toBe(before);
+  });
+}

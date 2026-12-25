@@ -43,7 +43,7 @@ export interface EndHooks {
   leftEnd: () => void;
 }
 
-/// Pins a following log when its content grows; a reader above the end stays
+/// Pins a following log when its content grows or it shrinks; a reader above the end stays
 /// put. What the reader clicks stays where it was on screen while the layout
 /// the click changed settles, whatever grew or shrank around it; when that
 /// leaves the view above the end, the log lets go of it. A fold marked
@@ -79,6 +79,8 @@ export function followEnd(box: ChatBody, hooks: EndHooks) {
   changes.observe(box, { childList: true, subtree: true });
   const follow: Follow = { resize, changes, hold: null, reveal: null, off: holdClicks(box, hooks) };
   followed.set(box, follow);
+  // A phone's keyboard takes room from the log itself.
+  resize.observe(box);
   update();
 }
 
