@@ -9,8 +9,8 @@ publish = false
 anyhow = "1"
 async-stream = "0.3"
 async-trait = "0.1"
-# The apps' HTTP; TLS is the proxy's in front.
-axum = { version = "0.8", features = ["http2"] }
+# The apps' HTTP and WebSocket; TLS is the proxy's in front.
+axum = { version = "0.8", features = ["http2", "ws"] }
 base64 = "0.23"
 thingy-proto = { path = "../proto", features = ["logging", "client", "http2", "seal"] }
 thingy-openui = { path = "../openui" }

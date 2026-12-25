@@ -48,6 +48,8 @@ pub const SERVER_PATH: &str = "/v1/server";
 pub const SESSION_PATH: &str = "/v1/session";
 /// `GET`, signed in: the `AppEvent` stream.
 pub const EVENTS_PATH: &str = "/v1/events";
+/// `GET`, WebSocket upgrade: multiplexed msgpack calls, streams and events.
+pub const WS_PATH: &str = "/v1/ws";
 pub const CONTENT_TYPE: &str = "application/msgpack";
 /// Which app sends the request (`Platform`).
 pub const PLATFORM_HEADER: &str = "thingy-platform";

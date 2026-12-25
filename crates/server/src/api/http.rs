@@ -8,13 +8,14 @@ use crate::{
         auth::Tokens,
         peer,
         router::{Answer, Cx, Kind, Router, UpFrames},
+        ws,
     },
     app::{Admission, App},
     protocol::{
         ApiError, DeviceKind, Op, Platform,
         http::{
             self, CONTENT_TYPE, EVENTS_PATH, MAX_FRAME, PLATFORM_HEADER, REFUSED_HEADER, Refusal,
-            SERVER_PATH, SESSION_PATH, ServerInfo, SessionStart,
+            SERVER_PATH, SESSION_PATH, ServerInfo, SessionStart, WS_PATH,
         },
     },
     push::{Device, Events, Hub, Pulse, notices},
@@ -51,13 +52,13 @@ use tokio_util::{codec::FramedRead, io::StreamReader, task::AbortOnDropHandle};
 const MAX_REQUESTS: usize = 4096;
 
 /// What every request reaches.
-struct Service {
-    app: Arc<App>,
-    router: Router,
-    ops: HashMap<String, Op>,
-    tokens: Tokens,
-    server: EndpointId,
-    events: Events,
+pub(crate) struct Service {
+    pub(crate) app: Arc<App>,
+    pub(crate) router: Router,
+    pub(crate) ops: HashMap<String, Op>,
+    pub(crate) tokens: Tokens,
+    pub(crate) server: EndpointId,
+    pub(crate) events: Events,
     permits: Arc<Semaphore>,
 }
 
@@ -79,6 +80,7 @@ pub async fn service(app: Arc<App>, key: &SecretKey, pulse: Pulse) -> Result<axu
         .route(SERVER_PATH, get(server_info))
         .route(SESSION_PATH, post(start_session))
         .route(EVENTS_PATH, get(events))
+        .route(WS_PATH, get(ws::upgrade))
         .route("/v1/{name}", post(request))
         .route("/webhooks/{token}", post(webhook))
         .with_state(Arc::new(service)))
@@ -277,7 +279,7 @@ async fn read_body(kind: Option<Kind>, body: Body) -> Result<(Bytes, Option<UpFr
 }
 
 /// Who sent a request.
-enum Caller {
+pub(crate) enum Caller {
     SignedIn(Cx),
     /// A key with no account, which may only join one or sign in.
     Guest {
@@ -287,7 +289,7 @@ enum Caller {
 }
 
 /// Why a request is not served.
-enum Refused {
+pub(crate) enum Refused {
     /// No token, or one past its time: get a new one.
     Stale,
     Key(Refusal),
@@ -307,16 +309,28 @@ impl Refused {
 impl Service {
     /// The caller, or why it is refused.
     async fn admit(&self, headers: &HeaderMap) -> Result<Caller, Refused> {
-        let key = headers
+        let token = headers
             .get(header::AUTHORIZATION)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.strip_prefix("Bearer "))
-            .and_then(|token| self.tokens.check(token, SystemTime::now()))
             .ok_or(Refused::Stale)?;
         let platform = headers
             .get(PLATFORM_HEADER)
             .and_then(|value| value.to_str().ok())
             .and_then(|text| text.parse::<Platform>().ok());
+        self.admit_token(token, platform).await
+    }
+
+    /// Admits a caller from a bearer `token` and optional `platform`.
+    pub(crate) async fn admit_token(
+        &self,
+        token: &str,
+        platform: Option<Platform>,
+    ) -> Result<Caller, Refused> {
+        let key = self
+            .tokens
+            .check(token, SystemTime::now())
+            .ok_or(Refused::Stale)?;
         let signed_in = match self.app.admit(&key).await {
             Ok(Admission::SignedIn(signed_in)) => signed_in,
             Ok(Admission::Guest) => return Ok(Caller::Guest { key, platform }),
@@ -353,7 +367,7 @@ impl Service {
         }))
     }
 
-    fn permit(&self) -> Option<OwnedSemaphorePermit> {
+    pub(crate) fn permit(&self) -> Option<OwnedSemaphorePermit> {
         self.permits.clone().try_acquire_owned().ok()
     }
 }

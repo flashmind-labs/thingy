@@ -15,6 +15,8 @@ mod auth;
 pub mod http;
 pub mod peer;
 pub mod router;
+pub mod web;
+mod ws;
 
 use crate::{api::router::Cx, protocol::*, routines::cron::next_run};
 use uuid::Uuid;

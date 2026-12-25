@@ -5,6 +5,9 @@ secret_key = ".dev/iroh-key"
 # iroh = true
 # The UDP port iroh binds. A free one when unset.
 # port = 4433
+# Folder containing the built web app bundle to serve at `/` alongside `/v1/ws`.
+# Also configurable via THINGY_WEB_DIR.
+# web_dir = "apps/desktop/dist"
 # Postgres with pgvector. Falls back to the DATABASE_URL environment variable.
 # `just test-db` starts one locally.
 database_url = "postgres://thingy:thingy@127.0.0.1:55432/thingy"

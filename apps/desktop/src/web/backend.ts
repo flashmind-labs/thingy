@@ -1,0 +1,966 @@
+// Browser backend for Thingy: implements the Tauri invoke/Channel/listen/emit
+// surface over thingy-server's /v1/ws msgpack WebSocket endpoint.
+import { getIdentity, resetIdentity } from "./identity.ts";
+import { renderMarkdownHtml } from "./markdown.ts";
+import { ThingyWsClient } from "./ws-client.ts";
+import { MOBILE } from "../ui/platform.ts";
+import type { BarEvent } from "../chat/runs.ts";
+
+export class WebChannel<T = unknown> {
+  private static nextId = 1;
+  id: number;
+  onmessage: (message: T) => void = () => {};
+
+  constructor() {
+    this.id = WebChannel.nextId++;
+  }
+}
+
+type EventHandler = (event: { payload: unknown }) => void;
+
+const listeners = new Map<string, Set<EventHandler>>();
+const client = new ThingyWsClient();
+let reconnecting = false;
+let currentSession: string | null = null;
+let signedOut = false;
+let pendingTarget: unknown = null;
+let appearanceState: Record<string, unknown> = readStoredJson("thingy.web.appearance.v1", {
+  theme: "system",
+  skin: "classic",
+});
+
+function readStoredJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) return JSON.parse(raw) as T;
+  } catch {
+    // Ignore storage errors.
+  }
+  return fallback;
+}
+
+function writeStoredJson(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function webEmit<T>(event: string, payload: T): Promise<void> {
+  const set = listeners.get(event);
+  if (set) {
+    for (const fn of [...set]) {
+      try {
+        fn({ payload });
+      } catch (e) {
+        console.warn(`web event listener (${event}):`, e);
+      }
+    }
+  }
+  return Promise.resolve();
+}
+
+export function webListen<T = unknown>(
+  event: string,
+  handler: (event: { payload: T }) => void,
+): Promise<() => void> {
+  let set = listeners.get(event);
+  if (!set) {
+    set = new Set();
+    listeners.set(event, set);
+  }
+  const wrapped = handler as EventHandler;
+  set.add(wrapped);
+  return Promise.resolve(() => {
+    set?.delete(wrapped);
+  });
+}
+
+client.onConnectionChange(state => {
+  reconnecting = state;
+  void webEmit("server-reconnecting", state);
+});
+
+client.onEvent(event => {
+  if (!Array.isArray(event)) return;
+  const tag = event[0];
+  if (tag === 1) {
+    // AppEvent::Updated { last }
+    void webEmit("sessions-changed", null);
+    void webEmit("updated", { last: event[1] });
+  } else if (tag === 0) {
+    // AppEvent::Notice { id, notice }
+    void webEmit("notice", { id: event[1], notice: event[2] });
+    void webEmit("alerts-changed", null);
+  }
+});
+
+function platformWire(): [number] {
+  // Platform wire_enum: 0 Android, 1 Ios, 2 Macos
+  return [MOBILE ? 1 : 2];
+}
+
+function thinkingWire(level: unknown): [number] | null {
+  if (typeof level !== "string") return null;
+  switch (level.toLowerCase()) {
+    case "off":
+      return [0];
+    case "low":
+      return [1];
+    case "medium":
+      return [2];
+    case "high":
+      return [3];
+    default:
+      return null;
+  }
+}
+
+function approvalDecisionWire(decision: unknown): [number] {
+  if (typeof decision === "string") {
+    switch (decision.toLowerCase()) {
+      case "allow":
+      case "once":
+        return [0];
+      case "always":
+      case "session":
+        return [1];
+      case "deny":
+      default:
+        return [2];
+    }
+  }
+  return [2];
+}
+
+function parseRunEvent(
+  raw: unknown,
+  segments: Map<number, string>,
+  segmentIndex: { current: number },
+  onEvent: WebChannel<BarEvent>,
+): void {
+  if (!Array.isArray(raw)) return;
+  const tag = raw[0];
+
+  switch (tag) {
+    case 7: {
+      // RunStarted { run_id, session_id }
+      onEvent.onmessage({
+        kind: "started",
+        run_id: String(raw[1] ?? ""),
+        session_id: String(raw[2] ?? ""),
+      });
+      return;
+    }
+    case 0: {
+      // TextDelta { delta }
+      const seg = segmentIndex.current;
+      const nextText = (segments.get(seg) ?? "") + String(raw[1] ?? "");
+      segments.set(seg, nextText);
+      onEvent.onmessage({
+        kind: "text",
+        segment: seg,
+        html: renderMarkdownHtml(nextText),
+      });
+      return;
+    }
+    case 8: {
+      // ReasoningDelta { delta }
+      onEvent.onmessage({ kind: "reasoning", delta: String(raw[1] ?? "") });
+      return;
+    }
+    case 1: {
+      // ToolStarted { name, call_id, description }
+      if (segments.has(segmentIndex.current)) {
+        segmentIndex.current += 1;
+      }
+      const name = String(raw[1] ?? "");
+      const callId = String(raw[2] ?? "");
+      const description = String(raw[3] ?? "");
+      const sep = callId.indexOf("::");
+      onEvent.onmessage({
+        kind: "tool_started",
+        call_id: callId,
+        name,
+        description,
+        parent: sep > 0 ? callId.slice(0, sep) : null,
+      });
+      return;
+    }
+    case 15: {
+      // AgentStarted { call_id, model, task }
+      onEvent.onmessage({
+        kind: "agent_started",
+        call_id: String(raw[1] ?? ""),
+        model: String(raw[2] ?? ""),
+        task: String(raw[3] ?? ""),
+      });
+      return;
+    }
+    case 2: {
+      // ToolResult { name, call_id, output, success }
+      const name = String(raw[1] ?? "");
+      const callId = String(raw[2] ?? "");
+      const output = String(raw[3] ?? "");
+      const success = Boolean(raw[4]);
+      const sep = callId.indexOf("::");
+      onEvent.onmessage({
+        kind: "tool_result",
+        call_id: callId,
+        name,
+        success,
+        parent: sep > 0 ? callId.slice(0, sep) : null,
+        agent: null,
+        output,
+      } as BarEvent);
+      return;
+    }
+    case 12: {
+      // Sources { sources }
+      onEvent.onmessage({
+        kind: "sources",
+        sources: Array.isArray(raw[1]) ? raw[1] : [],
+      });
+      return;
+    }
+    case 11: {
+      // Transcript { text }
+      onEvent.onmessage({ kind: "transcript", text: String(raw[1] ?? "") });
+      return;
+    }
+    case 13: {
+      onEvent.onmessage({ kind: "compacting" });
+      return;
+    }
+    case 14: {
+      onEvent.onmessage({ kind: "compacted" });
+      return;
+    }
+    case 4: {
+      // Error { message }
+      onEvent.onmessage({ kind: "error", message: String(raw[1] ?? "Run failed") });
+      return;
+    }
+    case 6: {
+      // RunFinished { status, updated_at }
+      onEvent.onmessage({ kind: "finished", status: String(raw[1] ?? "completed") });
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+function shapeHistory(entries: unknown[]): unknown[] {
+  const turns: unknown[] = [];
+
+  for (const raw of entries) {
+    if (!raw || typeof raw !== "object") continue;
+    const entry = raw as Record<string, unknown>;
+    const role = typeof entry.role === "string" ? entry.role : "";
+    const content = typeof entry.content === "string" ? entry.content : "";
+    const at = typeof entry.timestamp === "number" ? entry.timestamp : Date.now();
+
+    if (role === "user") {
+      turns.push({
+        role: "user",
+        text: content,
+        html: renderMarkdownHtml(content),
+        at,
+        images: [],
+        model: typeof entry.model === "string" ? entry.model : "",
+        thinking: "",
+      });
+    } else if (role === "assistant") {
+      const steps: unknown[] = [];
+      if (content) {
+        steps.push({ kind: "text", html: renderMarkdownHtml(content) });
+      }
+      turns.push({
+        role: "assistant",
+        at,
+        steps,
+        replies: [],
+        model: typeof entry.model === "string" ? entry.model : "",
+        cut_short: false,
+        stopped: null,
+      });
+    }
+  }
+
+  return turns;
+}
+
+function strArg(args: Record<string, unknown>, key: string): string {
+  const value = args[key];
+  return typeof value === "string" ? value : "";
+}
+
+function optStrArg(args: Record<string, unknown>, key: string): string | null {
+  const value = args[key];
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function boolArg(args: Record<string, unknown>, key: string, fallback = false): boolean {
+  const value = args[key];
+  return typeof value === "boolean" ? value : fallback;
+}
+
+function numArg(args: Record<string, unknown>, key: string, fallback = 0): number {
+  const value = args[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+async function computeStatus(): Promise<Record<string, unknown>> {
+  let link: "linked" | "unlinked" | "revoked" = "unlinked";
+  if (!signedOut) {
+    try {
+      await client.ensureConnected();
+      if (client.getRefusal() === "revoked") {
+        link = "revoked";
+      } else if (client.isGuestSession()) {
+        link = "unlinked";
+      } else {
+        link = "linked";
+      }
+    } catch {
+      link = client.getRefusal() === "revoked" ? "revoked" : "unlinked";
+    }
+  }
+
+  return {
+    link,
+    session: currentSession,
+    signed_out: signedOut,
+    server: true,
+    live: false,
+    needs_address: false,
+    avatar: false,
+  };
+}
+
+export async function webInvoke<T = unknown>(
+  cmd: string,
+  args: Record<string, unknown> = {},
+): Promise<T> {
+  switch (cmd) {
+    // ---------- Status, Identity, Connection & Linking ----------
+    case "status":
+      return (await computeStatus()) as T;
+
+    case "assistant": {
+      const identity = await getIdentity();
+      return {
+        address: client.getServerUrl(),
+        source: "saved",
+        key: identity.publicHex,
+      } as T;
+    }
+
+    case "connect_assistant": {
+      const address = strArg(args, "address");
+      if (address.startsWith("http://") || address.startsWith("https://")) {
+        client.setServerUrl(address);
+      }
+      signedOut = false;
+      await client.ensureConnected();
+      return (await computeStatus()) as T;
+    }
+
+    case "server_connection": {
+      if (boolArg(args, "retry")) {
+        void client.ensureConnected().catch(() => {});
+      }
+      return reconnecting as T;
+    }
+
+    case "sign_in": {
+      signedOut = false;
+      await client.ensureConnected();
+      const status = await computeStatus();
+      void webEmit("link-state", status.link);
+      return status as T;
+    }
+
+    case "sign_out": {
+      signedOut = true;
+      client.disconnect();
+      void webEmit("link-state", "unlinked");
+      return undefined as T;
+    }
+
+    case "unlink":
+    case "start_over": {
+      signedOut = false;
+      client.disconnect();
+      await resetIdentity();
+      void webEmit("link-state", "unlinked");
+      return undefined as T;
+    }
+
+    case "link_offer": {
+      const identity = await getIdentity();
+      const uri = `thingy://link?key=${identity.publicHex}`;
+      return {
+        uri,
+        code: identity.publicHex.slice(0, 12),
+        qr_svg: "",
+        expires_in: 300,
+      } as T;
+    }
+
+    case "join_account": {
+      const code = strArg(args, "code");
+      let name = "your account";
+      try {
+        const preview = await client.call<{ name?: string }>("PeekInvite", { code });
+        if (preview?.name) name = preview.name;
+      } catch {
+        // Proceed straight to JoinAccount even if preview fails.
+      }
+      await client.call("JoinAccount", { code });
+      signedOut = false;
+      await client.reauth();
+      void webEmit("link-state", "linked");
+      void webEmit("reconnected", null);
+      return name as T;
+    }
+
+    case "invite_phone": {
+      const name = strArg(args, "name") || "Device";
+      const invite = await client.call<{ code: string; expires_in?: number }>("InviteDevice", { name });
+      return {
+        code: invite.code,
+        qr_svg: "",
+        expires_in: invite.expires_in ?? 300,
+      } as T;
+    }
+
+    case "list_devices":
+      return (await client.call("ListDevices", {})) as T;
+
+    case "remove_device":
+      return (await client.call("RemoveDevice", { id: strArg(args, "id") })) as T;
+
+    case "use_here":
+      return undefined as T;
+
+    // ---------- Chats & Runs ----------
+    case "list_sessions":
+      return (await client.call("ListSessions", {})) as T;
+
+    case "search_sessions":
+      return (await client.call("SearchSessions", { query: strArg(args, "query") })) as T;
+
+    case "new_chat": {
+      currentSession = crypto.randomUUID();
+      return currentSession as T;
+    }
+
+    case "open_session": {
+      const id = strArg(args, "id");
+      currentSession = id;
+      const entries = await client.call<unknown[]>("GetSession", { id });
+      return shapeHistory(Array.isArray(entries) ? entries : []) as T;
+    }
+
+    case "pin_session":
+      return (await client.call("PinSession", {
+        id: strArg(args, "id"),
+        pinned: boolArg(args, "pinned"),
+      })) as T;
+
+    case "archive_session":
+      return (await client.call("ArchiveSession", {
+        id: strArg(args, "id"),
+        archived: boolArg(args, "archived"),
+      })) as T;
+
+    case "rename_session":
+      return (await client.call("RenameSession", {
+        id: strArg(args, "id"),
+        title: strArg(args, "title"),
+      })) as T;
+
+    case "delete_session":
+      return (await client.call("DeleteSession", { id: strArg(args, "id") })) as T;
+
+    case "delete_turns_from":
+      return (await client.call("DeleteTurnsFrom", {
+        session_id: strArg(args, "session"),
+        timestamp: numArg(args, "timestamp"),
+      })) as T;
+
+    case "read_session":
+      return (await client.call("ReadSession", { id: strArg(args, "id") })) as T;
+
+    case "unread_session":
+      return (await client.call("UnreadSession", { id: strArg(args, "id") })) as T;
+
+    case "active_run": {
+      const session = strArg(args, "session");
+      const run = await client.call<Record<string, unknown> | null>("ActiveRun", {
+        session_id: session,
+      });
+      if (!run) return null as T;
+      return { id: run.id, scheduled: run.scheduled ?? null } as T;
+    }
+
+    case "active_runs":
+      return (await client.call("ListActiveRuns", {})) as T;
+
+    case "send_prompt": {
+      const sessionId = optStrArg(args, "session") ?? crypto.randomUUID();
+      currentSession = sessionId;
+      const onEvent = args.onEvent as WebChannel<BarEvent> | undefined;
+      const segments = new Map<number, string>();
+      const segIdx = { current: 0 };
+
+      const payload: Record<string, unknown> = {
+        session_id: sessionId,
+        request_id: crypto.randomUUID(),
+        message: strArg(args, "message"),
+        images: Array.isArray(args.images) ? args.images : [],
+        model: null,
+        thinking: null,
+        platform: platformWire(),
+        files: Array.isArray(args.files) ? args.files : [],
+        research: false,
+        voice: null,
+        spoken: false,
+        screen: null,
+        progress: true,
+        thinking_pick: thinkingWire(args.thinking),
+        model_pick: optStrArg(args, "model"),
+        secrets: true,
+        choices: true,
+        bot_id: optStrArg(args, "botId"),
+        agents: true,
+      };
+
+      const { done } = await client.stream<unknown>("Chat", payload, frame => {
+        if (onEvent) {
+          // Chat stream frames are `Event { seq, event: RunEvent }`
+          const runEvent =
+            frame && typeof frame === "object" && "event" in frame
+              ? (frame as { event: unknown }).event
+              : frame;
+          parseRunEvent(runEvent, segments, segIdx, onEvent);
+        }
+      });
+      await done;
+      return sessionId as T;
+    }
+
+    case "rerun_prompt": {
+      const sessionId = strArg(args, "session");
+      const at = numArg(args, "at");
+      if (at > 0) {
+        await client.call("DeleteTurnsFrom", { session_id: sessionId, timestamp: at });
+      }
+      return webInvoke<T>("send_prompt", {
+        session: sessionId,
+        message: strArg(args, "text"),
+        thinking: args.thinking,
+        model: args.model,
+        onEvent: args.onEvent,
+      });
+    }
+
+    case "follow_run": {
+      const runId = strArg(args, "runId");
+      const onEvent = args.onEvent as WebChannel<BarEvent> | undefined;
+      const segments = new Map<number, string>();
+      const segIdx = { current: 0 };
+      const { done } = await client.stream<unknown>(
+        "GetEvents",
+        { run_id: runId, after_seq: 0, progress: true, secrets: true, choices: true, agents: true },
+        frame => {
+          if (onEvent) {
+            const runEvent =
+              frame && typeof frame === "object" && "event" in frame
+                ? (frame as { event: unknown }).event
+                : frame;
+            parseRunEvent(runEvent, segments, segIdx, onEvent);
+          }
+        },
+      );
+      await done;
+      return undefined as T;
+    }
+
+    case "cancel_run":
+      return (await client.call("CancelRun", { id: strArg(args, "runId") })) as T;
+
+    case "steer_run":
+      return (await client.call("SteerRun", {
+        run_id: strArg(args, "runId"),
+        message: strArg(args, "message"),
+      })) as T;
+
+    case "drop_steer":
+      return (await client.call("DropSteer", { run_id: strArg(args, "runId") })) as T;
+
+    case "steer_run_with":
+      return (await client.call("SteerRunWith", {
+        run_id: strArg(args, "runId"),
+        id: strArg(args, "id") || crypto.randomUUID(),
+        message: strArg(args, "message"),
+        images: Array.isArray(args.images) ? args.images : [],
+        files: Array.isArray(args.files) ? args.files : [],
+      })) as T;
+
+    case "drop_steer_with":
+      return (await client.call("DropSteerWith", {
+        run_id: strArg(args, "runId"),
+        id: strArg(args, "id"),
+      })) as T;
+
+    case "stop_agent":
+      return (await client.call("StopAgent", {
+        run_id: strArg(args, "runId"),
+        agent: strArg(args, "agent"),
+      })) as T;
+
+    case "answer_approval":
+      return (await client.call("AnswerApproval", {
+        session_id: strArg(args, "session"),
+        query_id: strArg(args, "queryId"),
+        decision: approvalDecisionWire(args.decision),
+        for_session: strArg(args, "decision") === "session",
+        secrets: true,
+        choices: true,
+      })) as T;
+
+    case "answer_choice":
+      return (await client.call("AnswerChoice", {
+        session_id: strArg(args, "session"),
+        query_id: strArg(args, "queryId"),
+        selected: Array.isArray(args.selected) ? args.selected : [],
+        other: optStrArg(args, "other"),
+      })) as T;
+
+    case "answer_secret":
+      return (await client.call("AnswerSecret", {
+        session_id: strArg(args, "session"),
+        query_id: strArg(args, "queryId"),
+        value: optStrArg(args, "value"),
+      })) as T;
+
+    case "session_files":
+      return (await client.call("GetSessionFiles", { session_id: strArg(args, "session") })) as T;
+
+    case "session_sources":
+      return (await client.call("GetSessionSources", { session_id: strArg(args, "session") })) as T;
+
+    case "session_agents":
+      return (await client.call("GetSessionAgents", { session_id: strArg(args, "session") })) as T;
+
+    case "saved_prompts":
+    case "suggest_prompts":
+      return (await client.call("SuggestPrompts", { refresh: boolArg(args, "refresh") })) as T;
+
+    case "prompt_markup":
+    case "document_html":
+      return renderMarkdownHtml(strArg(args, "text")) as T;
+
+    // ---------- Lists: Memories, Profile, Routines, Skills, Bots, Dashboards, Webhooks ----------
+    case "list_memory_scopes":
+      return (await client.call("ListMemoryScopes", {})) as T;
+    case "list_memory_graph":
+      return (await client.call("ListMemoryGraph", {})) as T;
+    case "list_memory_audit":
+      return (await client.call("ListMemoryAudit", {})) as T;
+    case "list_memory_reads":
+      return (await client.call("ListMemoryReads", {})) as T;
+    case "list_memory_improvements":
+    case "cached_memory_improvements":
+      return (await client.call("ListMemoryImprovements", {})) as T;
+    case "start_memory_improvement":
+      return (await client.call("StartMemoryImprovement", {
+        ids: Array.isArray(args.ids) ? args.ids : [],
+        sources: boolArg(args, "sources"),
+      })) as T;
+    case "pause_memory_improvement":
+      return (await client.call("PauseMemoryImprovement", {
+        id: strArg(args, "id"),
+        paused: boolArg(args, "paused"),
+      })) as T;
+    case "update_memory":
+      return (await client.call("UpdateMemory", {
+        id: strArg(args, "id"),
+        content: strArg(args, "content"),
+      })) as T;
+    case "update_memory_relation":
+      return (await client.call("UpdateMemoryRelation", {
+        id: strArg(args, "id"),
+        previous: strArg(args, "previous"),
+        predicate: strArg(args, "predicate"),
+      })) as T;
+    case "delete_memory":
+      return (await client.call("DeleteMemory", { id: strArg(args, "id") })) as T;
+    case "merge_memory_entities":
+      return (await client.call("MergeMemoryEntities", {
+        source: strArg(args, "source"),
+        target: strArg(args, "target"),
+      })) as T;
+    case "clear_memories":
+      return (await client.call("ClearMemories", {})) as T;
+
+    case "get_user_profile":
+      return (await client.call("GetUserProfile", {})) as T;
+    case "upsert_profile_entry":
+      return (await client.call("UpsertProfileEntry", args)) as T;
+    case "delete_profile_entry":
+      return (await client.call("DeleteProfileEntry", { id: strArg(args, "id") })) as T;
+    case "upsert_person_profile":
+      return (await client.call("UpsertPersonProfile", args)) as T;
+    case "delete_person_profile":
+      return (await client.call("DeletePersonProfile", { id: strArg(args, "id") })) as T;
+    case "curate_user_profile":
+      return (await client.call("CurateUserProfile", {})) as T;
+
+    case "list_crons":
+      return (await client.call("ListCrons", {})) as T;
+    case "create_cron":
+      return (await client.call("CreateCron", args)) as T;
+    case "update_cron":
+      return (await client.call("UpdateCron", args)) as T;
+    case "delete_cron":
+      return (await client.call("DeleteCron", { id: strArg(args, "id") })) as T;
+    case "toggle_cron":
+      return (await client.call("ToggleCron", { id: strArg(args, "id") })) as T;
+    case "run_cron":
+      return (await client.call("RunCron", { id: strArg(args, "id") })) as T;
+    case "open_cron_chat":
+      return (await client.call("OpenCronChat", { id: strArg(args, "id") })) as T;
+    case "suggest_cron_name":
+      return (await client.call("SuggestCronName", { id: strArg(args, "id") })) as T;
+
+    case "update_skill":
+      return (await client.call("UpdateSkill", args)) as T;
+    case "delete_skill":
+      return (await client.call("DeleteSkill", { id: strArg(args, "id") })) as T;
+    case "undo_skill":
+      return (await client.call("UndoSkill", { id: strArg(args, "id") })) as T;
+
+    case "list_bots":
+      return (await client.call("ListBots", {})) as T;
+    case "create_bot":
+      return (await client.call("CreateBot", args)) as T;
+    case "update_bot":
+      return (await client.call("UpdateBot", args)) as T;
+    case "delete_bot":
+      return (await client.call("DeleteBot", { id: strArg(args, "id") })) as T;
+
+    case "list_dashboards":
+      return (await client.call("ListDashboards", {})) as T;
+    case "get_dashboard":
+      return (await client.call("GetDashboard", { id: strArg(args, "id") })) as T;
+    case "delete_dashboard":
+      return (await client.call("DeleteDashboard", { id: strArg(args, "id") })) as T;
+    case "query_dashboard_data":
+      return (await client.call("QueryDashboardData", {
+        id: strArg(args, "id"),
+        name: strArg(args, "name"),
+      })) as T;
+    case "query_dashboard_tool":
+      return (await client.call("QueryDashboardTool", args)) as T;
+
+    case "list_webhooks":
+      return (await client.call("ListWebhooks", {})) as T;
+    case "create_webhook":
+      return (await client.call("CreateWebhook", args)) as T;
+    case "update_webhook":
+      return (await client.call("UpdateWebhook", args)) as T;
+    case "delete_webhook":
+      return (await client.call("DeleteWebhook", { id: strArg(args, "id") })) as T;
+
+    // ---------- Apps, MCP, Secrets, Grants, Alerts ----------
+    case "list_apps":
+      return (await client.call("ListApps", {})) as T;
+    case "search_apps":
+      return (await client.call("SearchApps", args)) as T;
+    case "list_app_accounts":
+      return (await client.call("ListAppAccounts", { slug: strArg(args, "slug") })) as T;
+    case "connect_app":
+      return (await client.call("ConnectApp", { slug: strArg(args, "slug") })) as T;
+    case "disconnect_app":
+      return (await client.call("DisconnectApp", { slug: strArg(args, "slug") })) as T;
+    case "remove_app_account":
+      return (await client.call("RemoveAppAccount", {
+        slug: strArg(args, "slug"),
+        id: strArg(args, "id"),
+      })) as T;
+    case "app_permissions":
+      return (await client.call("GetAppPermissions", { slug: strArg(args, "slug") })) as T;
+    case "set_app_permissions":
+      return (await client.call("SetAppPermissions", args)) as T;
+    case "list_mcp_servers":
+      return (await client.call("ListMcpServers", {})) as T;
+    case "add_mcp_server_with":
+      return (await client.call("AddMcpServer", args)) as T;
+    case "connect_mcp_server":
+      return (await client.call("ConnectMcpServer", args)) as T;
+    case "remove_mcp_server":
+      return (await client.call("RemoveMcpServer", { id: strArg(args, "id") })) as T;
+    case "rename_mcp_server":
+      return (await client.call("RenameMcpServer", {
+        id: strArg(args, "id"),
+        name: strArg(args, "name"),
+      })) as T;
+    case "list_mcp_tools":
+      return (await client.call("ListMcpTools", { id: strArg(args, "id") })) as T;
+    case "set_mcp_tool":
+      return (await client.call("SetMcpTool", args)) as T;
+    case "set_mcp_proxy":
+      return (await client.call("SetMcpProxy", args)) as T;
+    case "list_secrets":
+      return (await client.call("ListSecrets", {})) as T;
+    case "add_secret":
+      return (await client.call("AddSecret", args)) as T;
+    case "update_secret":
+      return (await client.call("UpdateSecret", args)) as T;
+    case "delete_secret":
+      return (await client.call("DeleteSecret", { name: strArg(args, "name") })) as T;
+    case "forget_secret_allow":
+      return (await client.call("ForgetSecretAllow", {
+        name: strArg(args, "name"),
+        host: strArg(args, "host"),
+      })) as T;
+    case "list_grants":
+      return (await client.call("ListGrants", {})) as T;
+    case "revoke_grant":
+      return (await client.call("RevokeGrant", { id: strArg(args, "id") })) as T;
+    case "alerts_list":
+      return (await client.call("ListAlerts", {})) as T;
+    case "alerts_read":
+      return (await client.call("ReadAlerts", args)) as T;
+    case "alerts_dismiss":
+      return (await client.call("DismissAlert", { id: strArg(args, "id") })) as T;
+
+    // ---------- Settings & Models ----------
+    case "settings":
+      return {
+        autostart: false,
+        notice_voice: false,
+        mac_access: false,
+        privacy: false,
+        background: false,
+        show_avatar: false,
+        speak_replies: false,
+        voice_sounds: false,
+        send_on_pause: false,
+        pause_length: 1500,
+      } as T;
+    case "appearance":
+      return appearanceState as T;
+    case "set_appearance": {
+      appearanceState = { ...appearanceState, ...args };
+      writeStoredJson("thingy.web.appearance.v1", appearanceState);
+      void webEmit("appearance-changed", appearanceState);
+      return appearanceState as T;
+    }
+    case "custom_instructions":
+      return (await client.call("GetCustomInstructions", {})) as T;
+    case "set_custom_instructions":
+      return (await client.call("SetCustomInstructions", { text: strArg(args, "text") })) as T;
+    case "provider_auth":
+      return (await client.call("GetProviderAuth", {})) as T;
+    case "server_keys":
+      return (await client.call("GetServerKeys", {})) as T;
+    case "set_server_key":
+      return (await client.call("SetServerKey", args)) as T;
+    case "get_composio_integration":
+      return (await client.call("GetComposioIntegration", {})) as T;
+    case "set_composio_integration":
+      return (await client.call("SetComposioIntegration", args)) as T;
+    case "firecrawl_integration":
+      return (await client.call("GetFirecrawlIntegration", {})) as T;
+    case "set_firecrawl_integration":
+      return (await client.call("SetFirecrawlIntegration", args)) as T;
+    case "voice_models":
+      return (await client.call("GetVoiceModels", {})) as T;
+    case "set_voice_model":
+      return (await client.call("SetVoiceModel", args)) as T;
+    case "embedding_settings":
+      return (await client.call("GetEmbeddingSettings", {})) as T;
+    case "routed_models":
+      return (await client.call("ListRoutedModels", {})) as T;
+    case "model_endpoints":
+      return (await client.call("ListModelEndpoints", args)) as T;
+    case "set_public_url":
+      return (await client.call("SetPublicUrl", { url: optStrArg(args, "url") })) as T;
+    case "agent_metrics":
+      return (await client.call("GetAgentMetrics", {})) as T;
+    case "agent_log":
+      return (await client.call("ListAgentLog", args)) as T;
+    case "maker_icon":
+      return (await client.call("GetMakerIcon", { vendor: strArg(args, "vendor") })) as T;
+
+    // ---------- Browser Host & Desktop-only Shims ----------
+    case "open_url": {
+      const url = strArg(args, "url");
+      if (url && typeof window !== "undefined") {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+      return undefined as T;
+    }
+
+    case "center_open": {
+      pendingTarget = args.target ?? null;
+      void webEmit("center-open", pendingTarget);
+      return undefined as T;
+    }
+
+    case "center_pending": {
+      const next = pendingTarget;
+      pendingTarget = null;
+      return next as T;
+    }
+
+    case "zoom_level":
+      return 1 as T;
+
+    case "set_zoom_level":
+      return numArg(args, "level", 1) as T;
+
+    case "desktop_trace_enabled":
+      return false as T;
+
+    case "desktop_access":
+      return { enabled: false, supported: false } as T;
+
+    case "desktop_permissions":
+      return { accessibility: false, screen: false, microphone: false, full_disk: false } as T;
+
+    case "desktop_work":
+      return null as T;
+
+    case "log_webview":
+    case "desktop_timings":
+    case "desktop_ui_metrics":
+    case "center_close_window":
+    case "open_center":
+    case "hide_bar":
+    case "resize_bar":
+    case "quit":
+      return undefined as T;
+
+    case "center_palette_index":
+    case "center_palette_refresh":
+      return { chats: [], memories: [], routines: [], skills: [], apps: [] } as T;
+
+    case "live_chats":
+    case "live_engines":
+      return [] as T;
+
+    case "avatar_state":
+    case "notice_card":
+      return null as T;
+
+    default:
+      throw new Error(`Command ${cmd} is not supported in the browser yet.`);
+  }
+}

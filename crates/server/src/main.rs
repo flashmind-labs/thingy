@@ -30,7 +30,7 @@ use thingy_server::{
         provider::MultiProvider,
         routing::Routed,
     },
-    api::{http, peer},
+    api::{http, peer, web},
     app::{
         App, BackgroundModel, ConfigServiceKeys, ProviderAuthRuntime, ServerKeysRuntime,
         ServerTools, admin, build_realtime, build_speaker,
@@ -358,12 +358,17 @@ async fn main() -> Result<()> {
         fallback,
         thingy_server::push::notices::ACK_WAIT,
     );
-    let service = http::service(app.clone(), &secret_key, Pulse::every(HEARTBEAT))
+    let mut service = http::service(app.clone(), &secret_key, Pulse::every(HEARTBEAT))
         .await?
         .merge(reports::routes(Reports::new(
             &config.reports,
             thingy_proto::https::client().build()?,
         )?));
+
+    if let Some(web_dir) = &config.web_dir {
+        log::info!("serving web app; dir={}", web_dir.display());
+        service = service.merge(web::routes(web_dir.clone()));
+    }
     let listen = config.http_listen();
     let listener = tokio::net::TcpListener::bind(listen)
         .await

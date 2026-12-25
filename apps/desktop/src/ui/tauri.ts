@@ -1,4 +1,6 @@
 // Tauri's global API (`withGlobalTauri`), typed for the pages.
+// Outside Tauri (browser mode), falls back to the msgpack WebSocket backend.
+import { WebChannel, webEmit, webInvoke, webListen } from "../web/backend.ts";
 
 /// A channel Rust streams events into, passed as an `invoke` argument.
 export interface TauriChannel<T> {
@@ -43,7 +45,13 @@ declare global {
   }
 }
 
-const core = window.__TAURI__.core;
+const IS_TAURI = typeof window !== "undefined" && typeof window.__TAURI__ !== "undefined";
+const core = IS_TAURI
+  ? window.__TAURI__.core
+  : {
+      invoke: webInvoke,
+      Channel: WebChannel as unknown as new <T = unknown>() => TauriChannel<T>,
+    };
 export const { Channel } = core;
 
 /// Sends a page's error to the app's log.
@@ -125,5 +133,6 @@ export function invoke<T = unknown>(cmd: string, args?: Record<string, unknown>,
 
 window.addEventListener("error", e => logError(e.error instanceof Error ? e.error.stack ?? String(e.error) : e.message));
 window.addEventListener("unhandledrejection", e => logError(`unhandled rejection: ${e.reason instanceof Error ? e.reason.stack ?? e.reason : e.reason}`));
-export const { listen, emit } = window.__TAURI__.event;
+export const listen = IS_TAURI ? window.__TAURI__.event.listen : webListen;
+export const emit = IS_TAURI ? window.__TAURI__.event.emit : webEmit;
 

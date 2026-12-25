@@ -46,6 +46,9 @@ pub struct Config {
     /// listener, such as `https://hooks.example.com`, used to build inbound
     /// webhook URLs.
     pub public_url: Option<String>,
+    /// Folder containing the built web app bundle to serve at `/` alongside
+    /// `/v1/*`. Unset disables web UI serving.
+    pub web_dir: Option<PathBuf>,
     /// Postgres connection string. Falls back to `DATABASE_URL`.
     pub database_url: Option<SecretString>,
     /// Default chat model; falls back to `openrouter:openai/gpt-6.3-astra`
@@ -298,6 +301,10 @@ impl Config {
     pub fn with_env(mut self, var: impl Fn(&str) -> Option<String>) -> Result<Self> {
         if let Some(path) = var("THINGY_SECRET_KEY").filter(|path| !path.is_empty()) {
             self.secret_key = Some(PathBuf::from(path));
+        }
+
+        if let Some(path) = var("THINGY_WEB_DIR").filter(|path| !path.is_empty()) {
+            self.web_dir = Some(PathBuf::from(path));
         }
 
         match var("THINGY_INSTANCE").as_deref() {
