@@ -393,11 +393,19 @@ async fn an_iroh_client_connects_again_after_the_server_restarts() {
     c.call(&Health {}).await.expect("health answers");
 
     serving.shutdown().await.expect("the server stops");
-    // The router holds the endpoint, and with it the port.
+    // The router holds the endpoint, and with it the port. iroh's tasks let
+    // go of the socket a moment after that.
     drop(serving);
-    let endpoint = peer::bind_local(key, port)
-        .await
-        .expect("the same port binds again");
+    let endpoint = timeout(Duration::from_secs(10), async {
+        loop {
+            match peer::bind_local(key.clone(), port).await {
+                Ok(endpoint) => break endpoint,
+                Err(_) => tokio::task::yield_now().await,
+            }
+        }
+    })
+    .await
+    .expect("the same port binds again");
     let _serving = peer::serve(endpoint, service, h.app.clone());
 
     // A request sent before the client hears of the close fails; one after
