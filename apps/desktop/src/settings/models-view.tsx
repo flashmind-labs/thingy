@@ -2,12 +2,12 @@ import { ProviderAccounts } from "./provider-accounts.tsx";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Combo, type ComboAfterPick } from "./combo-view.tsx";
 import { HostsPerModel } from "./providers-view.tsx";
-import { lastHost, type ProviderRoutingSettings, type RoutedModels } from "./providers-state.ts";
+import { type ProviderRoutingSettings, type RoutedModels } from "./providers-state.ts";
 import { invoke } from "../ui/tauri.ts";
 import { Badge } from "./model-badge.tsx";
 import { CAP_CHOICES, compactionNote, parseCap, parsePercent, PERCENT_CHOICES, withChoice, type CompactionSettings, type Parsed } from "./compaction-state.ts";
-import { embeddingProvider, litModel, modelFacts, moveView, pickerLocked, pickFor, type EmbeddingSettings } from "./embedding-state.ts";
-import { currentModel, defaultLabel, isChatGptModel, isGoogleKeyModel, picksThinking, providerLabel, type JobThinking, type KeyGuide, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, testLine, SERVER_KEY_META, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
+import { embeddingProvider, litModel, modelDimensions, modelLabel, modelPrice, moveView, pickerLocked, pickFor, searchModels, type EmbeddingModelChoice, type EmbeddingSettings } from "./embedding-state.ts";
+import { currentModel, defaultLabel, picksThinking, providerLabel, type JobThinking, type KeyGuide, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, testLine, SERVER_KEY_META, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
 
 /// A job's thinking menu, loaded on its own, as react-aria needs a DOM.
 const JobThinkingMenu = lazy(() => import("./job-thinking-view.tsx").then(({ JobThinkingMenu }) => ({ default: JobThinkingMenu })));
@@ -83,7 +83,6 @@ interface ModelsViewProps {
 /// what each job uses, and which hosts may run OpenRouter models.
 export function ModelsView(p: ModelsViewProps) {
   const routed = useRouted(p.models, p.embedding);
-  const usageUrl = p.providerAuth?.chatgpt_usage_url ?? "https://chatgpt.com/settings/usage";
 
   return <>
     <div className="dmuted dmodels-intro">Connect ChatGPT or OpenRouter, choose which model does each job, and control routing.</div>
@@ -99,12 +98,7 @@ export function ModelsView(p: ModelsViewProps) {
         return <div key={use} className="djob" role="group" aria-label={title}>
           <div className="djob-text">
             <div className="djob-k">{title}</div>
-            <div className="djob-about">{about}</div>
-            <div className="djob-h">{use === "decisions"
-              ? (isGoogleKeyModel(model) ? "Google, on your own key" : "OpenRouter Decisions API")
-              : isChatGptModel(model)
-                ? <>Using ChatGPT plan · <button type="button" className="dlink" onClick={() => void invoke("open_url", { url: usageUrl })}>Manage usage</button></>
-                : servedBy(routed, model, use === "chat" ? "Last reply" : "Last call")}</div>
+            {about && <div className="djob-about">{about}</div>}
           </div>
           <div className="djob-picks">
             <ModelPicker use={use} title={title} models={p.models} choices={rowChoices} locked={p.busy !== null || !p.models.can_change} pick={model => p.pick(use, model)} />
@@ -118,7 +112,7 @@ export function ModelsView(p: ModelsViewProps) {
           {testing?.state === "done" && <div className={testing.test.ok ? "dmuted dslot-ok djob-note" : "derr djob-note"} role="status">{testLine(testing.test)}</div>}
         </div>;
       })}
-      {p.embedding && <MemorySearch settings={p.embedding} routed={routed} busy={p.embeddingBusy} error={p.embeddingError} pick={p.pickEmbedding} retry={p.retryEmbedding} />}
+      {p.embedding && <MemorySearch settings={p.embedding} busy={p.embeddingBusy} error={p.embeddingError} pick={p.pickEmbedding} retry={p.retryEmbedding} />}
     </div></div>
     {routed && routed.uses.length > 0 && <HostsPerModel routed={routed} />}
     {p.compaction && <AutoCompact settings={p.compaction} model={currentModel(p.models, "chat", p.choices)} busy={p.compactionBusy} error={p.compactionError} change={p.compact} />}
@@ -235,44 +229,29 @@ function useRouted(models: OwnerModels, embedding: EmbeddingSettings | null): Ro
   return routed;
 }
 
-/// "Last reply served by Cohere", or that nothing served the model lately.
-function servedBy(routed: RoutedModels | null, model: string, what: string) {
-  const host = lastHost(routed, model);
-  return host ? <>{what} served by <b>{host}</b></> : "No calls in the last 24 hours";
-}
-
 /// Memory search: the model that finds memories by meaning. A pick moves every memory
 /// to the new model on the server; the picker is greyed out until the move ends, and
 /// recall reads the old model until then. A move that stopped says why, with Retry and a way back.
-function MemorySearch(p: { settings: EmbeddingSettings; routed: RoutedModels | null; busy: boolean; error: string | null; pick(model: string | null): void; retry(): void }) {
+function MemorySearch(p: { settings: EmbeddingSettings; busy: boolean; error: string | null; pick(model: string | null): void; retry(): void }) {
   const s = p.settings;
   if (s.models.length === 0) {
     return <div className="djob" role="group" aria-label="Memory search">
       <div className="djob-text">
         <div className="djob-k">Memory search</div>
-        <div className="djob-about">Finds memories by meaning</div>
-        <div className="djob-h">Connect OpenRouter or add a Google AI key to enable vector search; keyword and recency recall is active.</div>
+        <div className="djob-about">Add an OpenRouter or Google AI key to search by meaning</div>
       </div>
     </div>;
   }
   const view = moveView(s);
   const locked = p.busy || pickerLocked(s);
   const lit = litModel(s);
-  const host = lastHost(p.routed, s.current);
-  const chosen = s.models.find(model => model.id === lit);
 
   return <div className="djob" role="group" aria-label="Memory search" aria-busy={view.kind === "moving"}>
     <div className="djob-text">
       <div className="djob-k">Memory search</div>
-      <div className="djob-about">Finds memories by meaning</div>
-      <div className="djob-h">{host ? <>Served by <b>{host}</b></> : "No calls in the last 24 hours"}</div>
     </div>
-    <select className="djob-pick" id="embedding-model" aria-label="Memory search model" value={lit} disabled={locked}
-      onChange={e => { const id = e.currentTarget.value; if (id !== lit) p.pick(pickFor(s, id)); }}>
-      {s.models.map(model => <option key={model.id} value={model.id}>{model.label}{model.id === s.default ? " (server default)" : ""}</option>)}
-    </select>
+    <EmbeddingPicker settings={s} lit={lit} locked={locked} pick={p.pick} />
     <div className="djob-via">{embeddingProvider(s, s.current)}</div>
-    {chosen && <div className="dmuted djob-facts djob-note">{modelFacts(chosen)}</div>}
     {view.kind === "moving" && <div className="dmuted djob-note" role="status" id="embeddingMove">{view.line}…</div>}
     {view.kind === "failed" && <>
       <div className="derr djob-note" role="alert" id="embeddingMove">{view.line} {view.error}</div>
@@ -283,6 +262,30 @@ function MemorySearch(p: { settings: EmbeddingSettings; routed: RoutedModels | n
     </>}
     {p.error && <div className="derr djob-note" role="alert">{p.error}</div>}
   </div>;
+}
+
+/// The embedding models in the shared searchable dropdown, each with its price and width.
+function EmbeddingPicker(p: { settings: EmbeddingSettings; lit: string; locked: boolean; pick(model: string | null): void }) {
+  const s = p.settings;
+  const name = modelLabel(s, p.lit);
+
+  const search = (query: string) => {
+    const options = searchModels(s, query);
+    return { options, note: options.length ? null : <div className="dcombo-note">No model matches.</div> };
+  };
+  const pick = (model: EmbeddingModelChoice): ComboAfterPick => {
+    if (model.id !== p.lit) p.pick(pickFor(s, model.id));
+    return "close";
+  };
+
+  return <Combo toolbar={null} disabled={null} id="embedding-model" label={`Memory search: ${name}`} field={<><Badge id={p.lit} /><span>{name}</span></>}
+    listLabel="Memory search" searchLabel="Search models for Memory search" placeholder={`Search ${s.models.length} models`}
+    locked={p.locked} multiple={false} size={null} search={search} optionKey={model => model.id} selected={model => model.id === p.lit}
+    row={model => <>
+      <Badge id={model.id} />
+      <span className="dcombo-name"><b>{model.label}</b><small>{model.id === s.default ? "Server default" : model.id}</small></span>
+      <span className="dcombo-meta"><span>{modelPrice(model)}</span><small>{modelDimensions(model)}</small></span>
+    </>} heading={() => null} pick={pick} />;
 }
 
 /// Auto-compact: whether and when the server summarizes a long chat's older

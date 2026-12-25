@@ -125,11 +125,9 @@ export function voiceHeading(options: readonly VoiceOption[], index: number, sor
   return group === groupOf(options[index - 1]) ? null : group;
 }
 
-/// How the words come with what hears the user now.
-export function inputNote(models: VoiceModels): string {
-  if (!models.input.model) return "Connect OpenRouter, or add an ElevenLabs or Mistral key";
-  const live = models.input_choices.find(model => model.id === models.input.model)?.live ?? false;
-  return live ? "Words show as you speak" : "Words show each time you pause";
+/// What voice input still needs before it works; null once a model hears the user.
+export function inputNote(models: VoiceModels): string | null {
+  return models.input.model ? null : "Connect OpenRouter, or add an ElevenLabs or Mistral key";
 }
 
 /// The voices the current speech model may use; the one in use alone when it is not listed.
@@ -137,6 +135,12 @@ export function speechVoices(models: VoiceModels): string[] {
   const listed = models.speech_choices.find(model => model.id === models.speech.model)?.voices ?? [];
   const current = models.speech.voice;
   return current === null || listed.includes(current) ? listed : [current, ...listed];
+}
+
+/// The voices whose name holds `query`.
+export function searchVoices(voices: readonly string[], query: string): string[] {
+  const wanted = query.trim().toLowerCase();
+  return voices.filter(voice => voiceName(voice).toLowerCase().includes(wanted));
 }
 
 /// A voice id as a name: "en_paul_neutral" is "En paul neutral", and the

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "../ui/tauri.ts";
 import { Combo, type ComboAfterPick } from "./combo-view.tsx";
-import { blockedReason, inputNote, isPicked, languagesLabel, releasedLabel, speechVoices, voiceHeading, voiceName, voiceOptions, voiceSorts, type VoiceJob, type VoiceModelChoice, type VoiceModels, type VoiceOption, type VoiceSort } from "./voice-models-state.ts";
+import { blockedReason, inputNote, isPicked, languagesLabel, releasedLabel, searchVoices, speechVoices, voiceHeading, voiceName, voiceOptions, voiceSorts, type VoiceJob, type VoiceModelChoice, type VoiceModels, type VoiceOption, type VoiceSort } from "./voice-models-state.ts";
 import { Badge } from "./model-badge.tsx";
 
 /// What the server is saving, or why it refused, for one voice job.
@@ -19,13 +19,13 @@ export function VoiceModelRows(p: VoiceModelRowsProps) {
   const { models } = p;
   const locked = p.saving.state === "saving" || !models.can_change;
   const voices = speechVoices(models);
+  const note = inputNote(models);
 
   return <>
     <div className="djob" role="group" aria-label="Voice input">
       <div className="djob-text">
         <div className="djob-k">Voice input</div>
-        <div className="djob-about">Turns what you say into words</div>
-        <div className="djob-h">{inputNote(models)}</div>
+        {note && <div className="djob-about">{note}</div>}
       </div>
       <VoicePicker job="input" title="Voice input" models={models} locked={locked} pick={model => p.pick("input", model, null)} />
       <SavingNote job="input" saving={p.saving} />
@@ -33,13 +33,9 @@ export function VoiceModelRows(p: VoiceModelRowsProps) {
     <div className="djob" role="group" aria-label="Spoken voice">
       <div className="djob-text">
         <div className="djob-k">Spoken voice</div>
-        <div className="djob-about">Reads notes and live replies aloud</div>
       </div>
       <VoicePicker job="speech" title="Spoken voice" models={models} locked={locked} pick={model => p.pick("speech", model, null)} />
-      {models.speech.picked && voices.length > 0 && <select className="djob-pick dvoice-pick" id="speech-voice" aria-label="Voice" value={models.speech.voice ?? ""} disabled={locked}
-        onChange={event => p.pick("speech", models.speech.model, event.currentTarget.value)}>
-        {voices.map(voice => <option key={voice} value={voice}>{voiceName(voice)}</option>)}
-      </select>}
+      {models.speech.picked && voices.length > 0 && <SpeakerPicker voices={voices} current={models.speech.voice} locked={locked} pick={voice => p.pick("speech", models.speech.model, voice)} />}
       <PlaySample key={`${models.speech.model}|${models.speech.voice}`} disabled={p.saving.state === "saving"} />
       <SavingNote job="speech" saving={p.saving} />
     </div>
@@ -114,6 +110,24 @@ function VoicePicker(p: { job: VoiceJob; title: string; models: VoiceModels; loc
     selected={option => isPicked(setting, option)} disabled={option => option.kind === "listed" && option.model.blocked !== null}
     row={option => option.kind === "default" ? <DefaultRow id={setting.picked ? "" : setting.model} name={option.name} /> : <ModelRow model={option.model} />}
     heading={(options, index) => voiceHeading(options, index, sort)} pick={pick} />;
+}
+
+/// The voices of the speech model in use, in the shared searchable dropdown.
+function SpeakerPicker(p: { voices: readonly string[]; current: string | null; locked: boolean; pick(voice: string): void }) {
+  const name = p.current === null ? "Pick a voice" : voiceName(p.current);
+
+  const search = (query: string) => {
+    const options = searchVoices(p.voices, query);
+    return { options, note: options.length ? null : <div className="dcombo-note">No voice matches.</div> };
+  };
+  const pick = (voice: string): ComboAfterPick => {
+    if (voice !== p.current) p.pick(voice);
+    return "close";
+  };
+
+  return <Combo id="speech-voice" label={`Voice: ${name}`} field={<span>{name}</span>} listLabel="Voice" searchLabel="Search voices" placeholder="Search voices"
+    toolbar={null} disabled={null} locked={p.locked} multiple={false} size="dvoice-pick" search={search} optionKey={voice => voice}
+    selected={voice => voice === p.current} row={voice => <span className="dcombo-name"><b>{voiceName(voice)}</b></span>} heading={() => null} pick={pick} />;
 }
 
 /// The id whose maker's logo to show: a live model's maker is after "live:".

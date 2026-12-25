@@ -52,10 +52,20 @@ export function embeddingProvider(settings: EmbeddingSettings, id: string): "Goo
   return id.startsWith("google/") ? "Google" : "OpenAI";
 }
 
-/// A model's price and width, such as "$0.20 per 1M tokens · 3,072 dimensions".
-export function modelFacts(model: EmbeddingModelChoice): string {
-  const price = model.usd_per_million === 0 ? "Free" : `$${model.usd_per_million.toFixed(2)} per 1M tokens`;
-  return `${price} · ${model.dimensions.toLocaleString("en-US")} dimensions`;
+/// A model's price, such as "$0.20 per 1M tokens".
+export function modelPrice(model: EmbeddingModelChoice): string {
+  return model.usd_per_million === 0 ? "Free" : `$${model.usd_per_million.toFixed(2)} per 1M tokens`;
+}
+
+/// A model's width, such as "3,072 dimensions".
+export function modelDimensions(model: EmbeddingModelChoice): string {
+  return `${model.dimensions.toLocaleString("en-US")} dimensions`;
+}
+
+/// The models whose name or id holds every word of `query`, in the server's order.
+export function searchModels(settings: EmbeddingSettings, query: string): EmbeddingModelChoice[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return settings.models.filter(model => words.every(word => `${model.label} ${model.id}`.toLowerCase().includes(word)));
 }
 
 /// The model a row stands for as the server takes it: null for the default.

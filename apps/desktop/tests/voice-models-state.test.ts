@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blockedReason, inputNote, languagesLabel, releasedLabel, speechVoices, voiceHeading, voiceName, voiceOptions, voiceSorts, type VoiceModelChoice, type VoiceModels, type VoiceOption } from "../src/settings/voice-models-state.ts";
+import { blockedReason, inputNote, languagesLabel, releasedLabel, searchVoices, speechVoices, voiceHeading, voiceName, voiceOptions, voiceSorts, type VoiceModelChoice, type VoiceModels, type VoiceOption } from "../src/settings/voice-models-state.ts";
 
 const day = (text: string) => Date.parse(text) / 1000;
 const model = (id: string, more: Partial<VoiceModelChoice> = {}): VoiceModelChoice =>
@@ -54,9 +54,9 @@ test("languages are an order only where some model tells them", () => {
 test("the note and the voices follow the model in use", () => {
   const speech = { model: "vendor/speaks", name: "Speaks", default_name: "Other", picked: true, voice: "ann" };
   const models: VoiceModels = { can_change: true, input: setting, speech, input_choices: choices, speech_choices: [model("vendor/speaks", { voices: ["ann", "bob"] })] };
-  assert.equal(inputNote(models), "Words show as you speak");
-  assert.equal(inputNote({ ...models, input: { ...setting, model: "vendor/small" } }), "Words show each time you pause");
-  assert.match(inputNote({ ...models, input: { ...setting, model: "" } }), /Connect OpenRouter/);
+  assert.equal(inputNote(models), null);
+  assert.match(inputNote({ ...models, input: { ...setting, model: "" } }) ?? "", /Connect OpenRouter/);
+  assert.deepEqual(searchVoices(["en_paul_neutral", "gb_jane_sarcasm"], " Jane s"), ["gb_jane_sarcasm"]);
   assert.deepEqual(speechVoices(models), ["ann", "bob"]);
   assert.deepEqual(speechVoices({ ...models, speech: { ...speech, voice: "gone" } }), ["gone", "ann", "bob"]);
   assert.equal(voiceName("en_paul_neutral"), "En paul neutral");

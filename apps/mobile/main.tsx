@@ -361,19 +361,15 @@ function App() {
   const [auth, setAuth] = useState<ProviderAuthStatus | null>(null);
   const [connecting, setConnecting] = useState<ModelProviderAuth | null>(null);
   const [authError, failAuth] = useState<string | null>(null);
-  async function authorize(provider: ModelProviderAuth, connect: boolean) {
+  async function authorize(
+    provider: ModelProviderAuth,
+    change: () => Promise<ProviderAuthStatus>,
+  ) {
     if (connecting) return;
     setConnecting(provider);
     failAuth(null);
     try {
-      const status = connect
-        ? await invoke<ProviderAuthStatus>("connect_provider_auth", {
-            provider,
-          })
-        : await invoke<ProviderAuthStatus>("disconnect_provider_auth", {
-            request: { provider },
-          });
-      setAuth(status);
+      setAuth(await change());
       void refresh();
     } catch (error) {
       failAuth(String(error));
@@ -390,8 +386,21 @@ function App() {
         openUsage={(url) => {
           if (url.startsWith("https://")) void openUrl(url);
         }}
-        connect={(provider) => void authorize(provider, true)}
-        disconnect={(provider) => void authorize(provider, false)}
+        connect={(provider) =>
+          void authorize(provider, () =>
+            invoke("connect_provider_auth", { provider }),
+          )
+        }
+        disconnect={(provider) =>
+          void authorize(provider, () =>
+            invoke("disconnect_provider_auth", { request: { provider } }),
+          )
+        }
+        allowChat={(allowed) =>
+          void authorize("open_router", () =>
+            invoke("set_openrouter_chat", { allowed }),
+          )
+        }
       />
     </div>
   );

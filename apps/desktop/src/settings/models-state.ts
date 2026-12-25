@@ -52,28 +52,29 @@ export interface OwnerModels {
 export interface ModelJob {
   use: ModelUse;
   title: string;
-  about: string;
+  /// A few words where the title does not say enough; null where it does.
+  about: string | null;
 }
 
 export const MODEL_USES: readonly ModelJob[] = [
-  { use: "chat", title: "Chat", about: "Answers your typed messages" },
-  { use: "sub_agents", title: "Sub-agents", about: "Agents a chat starts to work on parts of a task" },
-  { use: "routines", title: "Routines", about: "Scheduled and event-triggered turns" },
-  { use: "voice", title: "Live voice", about: "Live mode and voice drive, where speed matters most" },
-  { use: "background", title: "Memory keeper", about: "Saves and updates memories after each chat" },
-  { use: "skill_reviewer", title: "Skill reviewer", about: "Reads finished chats to write and update skills" },
-  { use: "improvement_reviewer", title: "Improvement reviewer", about: "Reads finished chats for what Thingy could do better" },
-  { use: "event_triage", title: "Event triage", about: "Sorts new events from connected apps" },
-  { use: "helpers", title: "Small helpers", about: "Chat titles, starter suggestions, follow-up replies and summaries" },
-  { use: "decisions", title: "Decisions", about: "Reply gates, memory scoring, filing and email or Slack feeds" },
+  { use: "chat", title: "Chat", about: null },
+  { use: "sub_agents", title: "Sub-agents", about: null },
+  { use: "routines", title: "Routines", about: null },
+  { use: "voice", title: "Live voice", about: null },
+  { use: "background", title: "Memory keeper", about: null },
+  { use: "skill_reviewer", title: "Skill reviewer", about: null },
+  { use: "improvement_reviewer", title: "Improvement reviewer", about: null },
+  { use: "event_triage", title: "Event triage", about: null },
+  { use: "helpers", title: "Small helpers", about: "Titles, suggestions, summaries" },
+  { use: "decisions", title: "Decisions", about: "Sorting and filtering" },
 ];
 
 /// What older servers let Settings pick: the chat, live voice and, once it has it,
 /// the background pick, which did all the work beside the chats.
 const OLDER_USES: readonly ModelJob[] = [
-  { use: "chat", title: "Chat", about: "Typed messages, routines and events" },
-  { use: "voice", title: "Live voice", about: "Live mode and voice drive, where speed matters most" },
-  { use: "background", title: "Background", about: "Memory keeper, event triage and chat reviews" },
+  { use: "chat", title: "Chat", about: "And routines and events" },
+  { use: "voice", title: "Live voice", about: null },
+  { use: "background", title: "Background", about: "Memory, events and reviews" },
 ];
 
 /// The jobs the server lets Settings pick, in Settings' order.

@@ -65,14 +65,16 @@ test("the spoken voice picks a voice and plays it", async ({ page }) => {
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const sheet = page.getByRole("dialog", { name: "Settings" });
   await sheet.getByRole("button", { name: /^Voice/ }).click();
-  const voice = sheet.getByRole("combobox", { name: "Voice", exact: true });
-  await expect(voice).toHaveValue("en_paul_neutral");
+  const voice = sheet.locator("#speech-voice");
+  await expect(voice).toHaveAccessibleName("Voice: En paul neutral");
   await sheet.locator("#voice-model-speech").scrollIntoViewIfNeeded();
   if (shots) await sheet.screenshot({ path: `${shots}/voice-rows.png` });
-  await voice.selectOption("gb_jane_sarcasm");
+  await voice.click();
+  if (shots) await page.screenshot({ path: `${shots}/voice-speaker-open.png` });
+  await sheet.getByRole("option", { name: "Gb jane sarcasm" }).click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_voice_model").map(call => call.args)))
     .toEqual([{ job: "speech", model: "mistralai/voxtral-mini-tts-3-1", voice: "gb_jane_sarcasm" }]);
-  await expect(voice).toHaveValue("gb_jane_sarcasm");
+  await expect(voice).toHaveAccessibleName("Voice: Gb jane sarcasm");
   await sheet.locator("#speech-play").click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "voice_sample").length)).toBe(1);
 });

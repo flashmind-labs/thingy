@@ -136,11 +136,6 @@ function tagOf(use: RoutedModel, background: string | null): string {
   }
 }
 
-/// Who served `model` last over the last 24 hours, or null.
-export function lastHost(routed: RoutedModels | null, model: string): string | null {
-  return routed?.served.find(served => served.model === model)?.last ?? null;
-}
-
 /// Why calls to a model never reach `endpoint` under `routing`; empty when they can.
 /// `tools` is whether the model's jobs send tools.
 export function whyOut(endpoint: ModelEndpoint, routing: ProviderRouting, tools: boolean): string[] {

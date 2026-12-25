@@ -77,7 +77,9 @@ test("each job lists what it does and picks its own model, following another's u
   const agents = sheet.locator("#model-sub_agents");
   await expect(agents).toHaveAccessibleName("Sub-agents: Same as Chat (DeepSeek: V4.1 Flash)");
   await expect(sheet.locator("#model-event_triage")).toHaveAccessibleName("Event triage: Same as Memory keeper (DeepSeek: V4.1 Flash)");
-  await expect(sheet.getByRole("group", { name: "Sub-agents" })).toContainText("Agents a chat starts to work on parts of a task");
+  // A clear name needs no text under it; an unclear one gets a few words.
+  await expect(sheet.getByRole("group", { name: "Sub-agents" }).locator(".djob-text")).toHaveText("Sub-agents");
+  await expect(sheet.getByRole("group", { name: "Small helpers" }).locator(".djob-about")).toHaveText("Titles, suggestions, summaries");
   if (shots) await sheet.screenshot({ path: `${shots}/models-jobs.png` });
 
   await agents.click();
@@ -149,18 +151,21 @@ test("switching the memory search model greys its picker out, shows the move and
   const sheet = page.getByRole("dialog", { name: "Settings" });
   await sheet.getByRole("button", { name: /^Models/ }).click();
   const tile = sheet.getByRole("group", { name: "Memory search", exact: true });
-  const picker = tile.getByRole("combobox", { name: "Memory search model" });
-  await expect(picker).toHaveValue(gemini.id);
-  await expect(tile).toContainText("$0.20 per 1M tokens · 3,072 dimensions");
+  const picker = tile.locator("#embedding-model");
+  await expect(picker).toHaveAccessibleName("Memory search: Gemini Embedding 2");
+  await expect(picker.locator(".dvendor svg")).toBeVisible();
   await expect(picker).toBeEnabled();
   if (shots) await sheet.screenshot({ path: `${shots}/models-embedding.png` });
 
   await page.evaluate(value => window.__navigation.respond("embedding_settings", value), embedding({ to: small.id, done: 1240, total: 3800, error: null }, gemini.id, small.id));
-  await picker.selectOption(small.id);
+  await picker.click();
+  await expect(sheet.getByRole("option", { selected: true })).toHaveText("Gemini Embedding 2Server default$0.20 per 1M tokens3,072 dimensions");
+  if (shots) await page.screenshot({ path: `${shots}/models-embedding-open.png` });
+  await sheet.getByRole("option", { name: /text-embedding-3-small/ }).click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_embedding_model").map(call => call.args))).toEqual([{ model: small.id }]);
   const status = sheet.locator("#embeddingMove");
   await expect(status).toHaveText("Moving 0 of 3,800 memories to OpenAI text-embedding-3-small…");
-  await expect(picker).toHaveValue(small.id);
+  await expect(picker).toHaveAccessibleName("Memory search: OpenAI text-embedding-3-small");
   await expect(picker).toBeDisabled();
   await expect(status).toHaveText("Moving 1,240 of 3,800 memories to OpenAI text-embedding-3-small…");
   if (shots) await sheet.screenshot({ path: `${shots}/models-embedding-moving.png` });
@@ -168,7 +173,7 @@ test("switching the memory search model greys its picker out, shows the move and
   await page.evaluate(value => window.__navigation.respond("embedding_settings", value), embedding(null, small.id, small.id));
   await expect(status).toHaveCount(0);
   await expect(picker).toBeEnabled();
-  await expect(picker).toHaveValue(small.id);
+  await expect(picker).toHaveAccessibleName("Memory search: OpenAI text-embedding-3-small");
 });
 
 test("owner can disconnect config-managed OpenRouter and manage service API keys", async ({ page }) => {

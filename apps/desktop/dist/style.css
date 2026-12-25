@@ -586,15 +586,13 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .djob-picks { display: contents }
 .djob .dcombo { grid-column: 2; min-width: 0 }
 .djob .dcombo-field { width: 100% }
-.djob > .djob-pick { grid-column: 2; width: 100% }
-.djob > .djob-pick.dvoice-pick { grid-column: 3; min-width: 0 }
+.djob .dcombo:has(> .dvoice-pick) { grid-column: 3 }
+.dcombo-panel.dvoice-pick { width: 240px }
 .djob .dthinkpick { grid-column: 3; justify-self: stretch; justify-content: flex-start }
 .djob > .dbtn { grid-column: 4; justify-self: start }
 .djob-note { grid-column: 1 / -1 }
 .djob-via { grid-column: 2; grid-row: 2; align-self: start; font-size: 11px; line-height: 15px; color: var(--muted) }
 .djob:has(> .djob-via) > .djob-text { grid-row: 1 / span 2 }
-.djob-pick { min-height: 30px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--fg); font: inherit; font-size: 13px; padding: 0 8px }
-.djob-facts { font-size: 12px }
 .dlink { border: 0; background: none; padding: 0; color: var(--accent, var(--fg)); font: inherit; text-decoration: underline; cursor: pointer }
 .dlink:hover { opacity: .85 }
 .dproviders { display: grid; border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev) }
@@ -608,7 +606,7 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dkey-steps ol { display: grid; gap: 4px; margin: 0; padding-left: 18px }
 .dproviders > .dtoggle { padding: 10px 12px; border-top: 1px solid var(--border) }
 .dproviders .djob-note { padding: 8px 12px; border-top: 1px solid var(--border) }
-@container (max-width: 640px) { .djobs { grid-template-columns: minmax(0, 1fr) 136px } .djob-text { grid-row: 1 } .djob > .dbtn { grid-column: 2; grid-row: 1; justify-self: end } .djob .dcombo { grid-column: 1; grid-row: 2 } .djob .dthinkpick { grid-column: 2; grid-row: 2 } .djob > .djob-pick { grid-column: 1 / -1; grid-row: 2 } .djob > .djob-pick.dvoice-pick { grid-column: 2; grid-row: 2 } .djob > .djob-via { grid-column: 1; grid-row: 3 } .djob:has(> .djob-via) > .djob-text { grid-row: 1 } }
+@container (max-width: 640px) { .djobs { grid-template-columns: minmax(0, 1fr) 136px } .djob-text { grid-row: 1 } .djob > .dbtn { grid-column: 2; grid-row: 1; justify-self: end } .djob .dcombo { grid-column: 1; grid-row: 2 } .djob .dthinkpick { grid-column: 2; grid-row: 2 } .djob .dcombo:has(> .dvoice-pick) { grid-column: 2; grid-row: 2 } .djob > .djob-via { grid-column: 1; grid-row: 3 } .djob:has(> .djob-via) > .djob-text { grid-row: 1 } }
 .dhosts { display: grid; gap: 12px }
 .dcard { border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev); overflow: hidden }
 .dcard-head { display: flex; width: 100%; gap: 12px; align-items: center; padding: 14px 16px; border: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer }
