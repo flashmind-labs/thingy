@@ -1,5 +1,6 @@
 // Shared chat prompt bar used by the main chat window, quick bar, and dashboard drawer.
 import { type ClipboardEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { PANE } from "../bar/core.ts";
 import { AvatarFace } from "../ui/avatar.tsx";
 import { ICON } from "../ui/icons.tsx";
 import type { BotColor } from "../lists/bots-state.ts";
@@ -67,7 +68,8 @@ export function ComposerInput({
   return (
     <div className={`dinput dgrow${hidden ? " lhid" : ""}`} data-busy={running ? "" : undefined}>
       <span className="drim" aria-hidden="true" />
-      <AvatarFace mood={running ? "thinking" : "idle"} color={botColor} className={bigAvatar ? "big" : ""} />
+      {/* The quick bar has no other face; the window shows it beside the replies. */}
+      {!PANE && <AvatarFace mood={running ? "thinking" : "idle"} color={botColor} className={bigAvatar ? "big" : ""} />}
       <textarea
         ref={textareaRef}
         id={textareaId}
