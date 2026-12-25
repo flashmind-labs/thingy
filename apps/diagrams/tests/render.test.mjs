@@ -170,3 +170,39 @@ test('a 3D path loops, and reduced motion shows the finished scene', async t => 
   await still.waitForFunction(() => document.querySelector('#labels .label').style.opacity === '1');
   assert.equal(await still.locator('#play').textContent(), 'Play');
 });
+
+test('3D parts cast a shadow that follows them, and metal reflects its surroundings', async t => {
+  /// The darkest and brightest gray in the middle of a drawn scene.
+  const tones = async objects => {
+    const page = await movingScene(t, { background: '#ffffff', camera: { position: [0, 9, 0.01], target: [0, 0, 0] }, loop: false, objects });
+    await page.waitForFunction(() => document.getElementById('play').textContent !== 'Pause' || document.getElementById('play').hidden);
+    await page.locator('#export').click();
+    await page.locator('#png').click();
+    return page.evaluate(async () => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${window.messages.find(m => m.action === 'save').data}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width; canvas.height = image.height;
+      const context = canvas.getContext('2d');
+      context.drawImage(image, 0, 0);
+      const size = Math.round(image.height / 6);
+      const { data } = context.getImageData((image.width - size) / 2, (image.height - size) / 2, size, size);
+      let low = 255, high = 0;
+      for (let i = 0; i < data.length; i += 4) { low = Math.min(low, data[i]); high = Math.max(high, data[i]); }
+      return { low, high };
+    });
+  };
+  const floor = { type: 'box', position: [0, -0.1, 0], size: [8, 0.2, 8], color: '#808080' };
+  // The key light comes from +x, +z, so a part up there shades the middle.
+  const blocker = opacity => ({ type: 'box', position: [1.65, 2.4, 1.8], size: [0.9, 0.2, 0.9], opacity });
+  const clear = await tones([floor, blocker(0.2)]), shaded = await tones([floor, blocker(1)]);
+  assert.ok(shaded.low < clear.low - 15, `shaded ${shaded.low}, clear ${clear.low}`);
+
+  const arriving = { ...blocker(1), position: [-3, 2.4, -3], keys: [{ t: 0, position: [-3, 2.4, -3] }, { t: 0.4, position: blocker(1).position }] };
+  const arrived = await tones([floor, arriving]);
+  assert.ok(Math.abs(arrived.low - shaded.low) < 8, `arrived ${arrived.low}, shaded ${shaded.low}`);
+
+  const chrome = await tones([{ type: 'sphere', radius: 3, color: '#ffffff', metalness: 1, roughness: 0.1 }]);
+  assert.ok(chrome.high - chrome.low > 40, `chrome from ${chrome.low} to ${chrome.high}`);
+});

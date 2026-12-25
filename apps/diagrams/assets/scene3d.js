@@ -73,7 +73,7 @@
       transparent: opacity < 1,
       opacity,
       wireframe: spec.wireframe === true,
-      side: doubleSide ? T.DoubleSide : undefined,
+      side: doubleSide ? T.DoubleSide : T.FrontSide,
     });
     if (spec.emissive != null) {
       mat.emissive = safeColor(T, spec.emissive, "#000000");
@@ -445,15 +445,25 @@
     const bgHex = typeof spec.background === "string" && spec.background !== "auto" ? spec.background : colors.bg;
     const bgColor = safeColor(T, bgHex, colors.bg);
     renderer.setClearColor(bgColor, 1);
+    // Rolls bright highlights off and leaves the colors a scene asks for.
+    renderer.toneMapping = T.NeutralToneMapping;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = T.PCFShadowMap;
+    renderer.shadowMap.autoUpdate = false;
 
     const scene = new T.Scene();
-    scene.add(
-      new T.HemisphereLight(dark ? 0xe6eef6 : 0xffffff, dark ? 0x1b2028 : 0xb8bcc4, dark ? 1.15 : 1.3),
-      new T.AmbientLight(0xffffff, 0.28),
-    );
-    const key = new T.DirectionalLight(0xffffff, 1.55);
-    const fill = new T.DirectionalLight(0x9dc3f0, 0.55);
-    scene.add(key, fill);
+    // A lit room for surfaces to reflect, made here since nothing is fetched.
+    const pmrem = new T.PMREMGenerator(renderer);
+    const room = new T.RoomEnvironment();
+    const environment = pmrem.fromScene(room, 0.04);
+    room.dispose();
+    pmrem.dispose();
+    scene.environment = environment.texture;
+    scene.environmentIntensity = dark ? 0.4 : 0.45;
+    scene.add(new T.HemisphereLight(dark ? 0xe6eef6 : 0xffffff, dark ? 0x1b2028 : 0xb8bcc4, 0.3));
+    const key = new T.DirectionalLight(0xffffff, 1.8);
+    const fill = new T.DirectionalLight(0x9dc3f0, 0.5);
+    scene.add(key, key.target, fill);
 
     const root = new T.Group();
     const state = { count: 0, labels: [], anims: [], tracks: [], clips: [], fades: new Map(), lastKey: 0 };
@@ -516,6 +526,7 @@
     const center = bounds.getCenter(new T.Vector3());
     const radius = Math.max(size.length() / 2, 0.5);
 
+    let ground = null;
     if (spec.grid !== false) {
       const gridSize = Math.max(4, Math.ceil(radius * 4));
       const grid = new T.GridHelper(
@@ -524,15 +535,34 @@
         safeColor(T, colors.line, dark ? "#34363c" : "#d0d0cc"),
         safeColor(T, colors.box, dark ? "#222429" : "#e5e5e2"),
       );
+      grid.material.toneMapped = false;
       grid.position.set(center.x, Number.isFinite(bounds.min.y) ? bounds.min.y - 0.002 : 0, center.z);
       scene.add(grid);
+
+      // Shows nothing but the shadows that fall on it.
+      ground = new T.Mesh(new T.PlaneGeometry(gridSize, gridSize), new T.ShadowMaterial({ opacity: dark ? 0.45 : 0.2 }));
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.set(center.x, grid.position.y - 0.002, center.z);
+      ground.receiveShadow = true;
+      scene.add(ground);
     }
     if (spec.axes === true) {
       const axes = new T.AxesHelper(radius * 1.2);
+      axes.material.toneMapped = false;
       scene.add(axes);
     }
 
     key.position.set(center.x + radius * 2.2, center.y + radius * 3.2, center.z + radius * 2.4);
+    key.target.position.copy(center);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.radius = 3;
+    key.shadow.normalBias = radius * 0.004;
+    const reach = radius * 1.3, away = key.position.distanceTo(center);
+    Object.assign(key.shadow.camera, {
+      left: -reach, right: reach, top: reach, bottom: -reach,
+      near: Math.max(0.01, away - radius * 2), far: away + radius * 4,
+    });
     fill.position.set(center.x - radius * 2.2, center.y + radius * 1.2, center.z - radius * 1.8);
 
     const fov = clamp(num(spec.camera?.fov, 40), 15, 90);
@@ -574,8 +604,11 @@
 
     let meshes = 0, triangles = 0;
     const materials = new Set();
+    const solids = [];
     root.traverse(o => {
       if (!(o instanceof T.Mesh)) return;
+      o.receiveShadow = true;
+      solids.push(o);
       meshes++;
       const g = o.geometry;
       triangles += Math.round((g.index ? g.index.count : g.attributes.position?.count ?? 0) / 3);
@@ -757,6 +790,13 @@
     if (atEnd) timeline.poseAt(1);
     let wireframe = false;
 
+    // Glass, and a part that has faded out, casts no shadow.
+    const castShadows = () => {
+      for (const part of solids) part.castShadow = part.material.opacity > 0.5 && !part.material.wireframe;
+      renderer.shadowMap.needsUpdate = true;
+    };
+    castShadows();
+
     const draw = () => {
       if (disposed) return;
       renderer.render(scene, camera);
@@ -779,6 +819,7 @@
           }
         }
         timeline?.advance(dt);
+        castShadows();
         if (timeline && !timeline.endless && !state.anims.length && timeline.finished()) {
           playing = false;
           atEnd = true;
@@ -807,6 +848,7 @@
     const setWireframe = on => {
       wireframe = !!on;
       for (const m of materials) if ("wireframe" in m) m.wireframe = wireframe;
+      castShadows();
       request();
     };
 
@@ -816,6 +858,7 @@
       if (playing && atEnd) {
         atEnd = false;
         timeline.restart();
+        castShadows();
       }
       if (playing) request();
     };
@@ -877,6 +920,10 @@
         if (Array.isArray(o.material)) o.material.forEach(m => m.dispose());
         else if (o.material) o.material.dispose();
       });
+      ground?.geometry.dispose();
+      ground?.material.dispose();
+      key.shadow.dispose();
+      environment.dispose();
       renderer.dispose();
       stageCanvas.remove();
       labelsLayer.textContent = "";
