@@ -565,3 +565,43 @@ fn an_archived_chat_stays_in_the_copy_and_an_older_copy_is_read_again() {
     assert_eq!(Chats::load(dir.clone()).last(), 5);
     reopened.clear();
 }
+
+#[test]
+fn a_pin_shows_before_the_server_answers_and_goes_when_refused() {
+    let dir = dir("pin");
+    let id = Uuid::new_v4();
+    let chats = Chats::load(dir.clone());
+    let pinned = || chats.sessions().unwrap()[0].pinned;
+    let log = |last| {
+        let chat = info(id, ChatKind::Session {}, "Lunch");
+        page(
+            last,
+            vec![Update::Chat {
+                update_id: last,
+                chat,
+            }],
+        )
+    };
+    chats.apply(log(3));
+
+    let refused = chats.start_pin(id, true);
+    assert!(pinned());
+    // An update from before the pin does not take it off the screen.
+    chats.apply(log(4));
+    assert!(pinned());
+    chats.settle_pin(id, refused, None);
+    assert!(!pinned());
+
+    // Unpinned again before the first answer: the last click shows throughout.
+    let first = chats.start_pin(id, true);
+    let second = chats.start_pin(id, false);
+    chats.settle_pin(id, first, Some(true));
+    assert!(!pinned());
+    chats.settle_pin(id, second, Some(false));
+    assert!(!pinned());
+
+    let taken = chats.start_pin(id, true);
+    chats.settle_pin(id, taken, Some(true));
+    assert!(pinned());
+    chats.clear();
+}

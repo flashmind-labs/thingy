@@ -340,7 +340,16 @@ pub async fn rename_session(thingy: Service<'_>, id: String, title: String) -> R
 
 #[tauri::command]
 pub async fn pin_session(thingy: Service<'_>, id: String, pinned: bool) -> Result<()> {
-    thingy.call(PinSession { id, pinned }).await
+    let chat = Uuid::parse_str(&id).map_err(|_| DesktopError::BadRequest("not a chat".into()))?;
+
+    // Shown at once: a list read meanwhile already has the pin.
+    let ticket = thingy.chats().start_pin(chat, pinned);
+    let answer = thingy.call(PinSession { id, pinned }).await;
+    thingy
+        .chats()
+        .settle_pin(chat, ticket, answer.is_ok().then_some(pinned));
+
+    answer
 }
 
 #[tauri::command]

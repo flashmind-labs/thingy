@@ -85,3 +85,23 @@ test("the archive button stays put and the list slides when it switches", async 
   await expect(group.locator(".cc-slide-back")).toHaveCount(1);
   expect(await toggle.boundingBox()).toEqual(before);
 });
+
+test("a pin shows before the server answers and goes back when refused", async ({ page }) => {
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [{ id: "chat-one", title: "Example chat", pinned: false, updated_at: 1 }] });
+  const open = page.locator("#side .cc-grp.chats .cc-chat"), pinned = page.locator("#side .cc-grp.pinned .cc-chat");
+  await expect(open).toHaveCount(1);
+  await page.evaluate(() => {
+    const invoke = window.__TAURI__.core.invoke;
+    window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
+      if (command === "pin_session") await new Promise<void>((_, reject) => Reflect.set(window, "refusePin", () => reject("no connection")));
+      return invoke<T>(command, args);
+    };
+  });
+  await open.getByRole("button", { name: "Pin to top" }).click();
+  await expect(pinned).toHaveText([/Example chat/]);
+  await expect(open).toHaveCount(0);
+  await page.evaluate(() => Reflect.get(window, "refusePin")());
+  await expect(page.getByText("Could not pin the chat")).toBeVisible();
+  await expect(open).toHaveCount(1);
+  await expect(pinned).toHaveCount(0);
+});

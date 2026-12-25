@@ -13,6 +13,16 @@ export function recentChats(rows: readonly ChatRow[], limit = RECENT_LIMIT): Cha
     .slice(0, limit);
 }
 
+/// Pinned first, then the latest: the order the chat lists show.
+export const byRecent = (a: ChatRow, b: ChatRow) => (Number(b.pinned) - Number(a.pinned)) || (b.updated_at - a.updated_at);
+
+/// `rows` with chat `id` pinned or not, in the order they then show: archived chats last.
+export function withPin(rows: readonly ChatRow[], id: string, pinned: boolean): ChatRow[] {
+  return rows
+    .map(row => row.id === id ? { ...row, pinned } : row)
+    .sort((a, b) => (Number(a.archived) - Number(b.archived)) || byRecent(a, b));
+}
+
 type DigitKey = Pick<KeyboardEvent, "key" | "altKey" | "shiftKey">;
 
 /// The row ⌘1 to ⌘9 picks, counted from 0, or null for any other key. The

@@ -4,11 +4,11 @@ import { invoke } from "../ui/tauri.ts";
 import { openPalette } from "./palette.ts";
 import { pane } from "../bar/pane.ts";
 import { live, S, type View } from "../bar/core.ts";
-import { nextChat } from "../bar/recent-state.ts";
+import { nextChat, withPin } from "../bar/recent-state.ts";
 import { refreshHints } from "../bar/hints.ts";
 import { confirmSheet, openMenu, renameSheet } from "../ui/menu.ts";
 import { type ChatItem, type GroupHead, type HeadAction, state, type GroupSlot, type SidebarGroup, groups } from "./state.ts";
-import { type ChatListView, leftArchived, listedChats } from "./sidebar-chats-state.ts";
+import { type ChatListView, leftArchived, listedChats, pinnedChats } from "./sidebar-chats-state.ts";
 import { currentLocation, go, goHome, drawTop } from "./views.ts";
 import { thingyViews } from "../settings/subscription.ts";
 import { assistantFooter, signedOutFooter } from "../settings/server-state.ts";
@@ -155,15 +155,31 @@ function restorePinFocus(id: string) {
   document.querySelector<HTMLElement>(`.cc-chat .pa[data-id="${CSS.escape(id)}"]`)?.focus();
 }
 
-/// Pins chat `c` to the top of the sidebar, or unpins it.
+/// Draws the sidebar with chat `id` pinned or not, before the server has said so.
+function showPinned(id: string, pinned: boolean) {
+  chatList = withPin(chatList, id, pinned);
+  S.cache = chatList;
+  refreshHints();
+
+  const pins = groups.get("pinned"), chats = groups.get("chats");
+  if (pins?.items) pins.items = pinnedChats(chatList);
+  if (chats?.items) chats.items = listedChats(chatList, chatListView);
+  drawSide();
+}
+
+/// Pins chat `c` to the top of the sidebar, or unpins it. The sidebar shows it
+/// at once; a refusal puts it back.
 export async function setPinned(c: ChatItem, pinned: boolean) {
   const active = document.activeElement as HTMLElement | null;
   const hadFocus = active?.classList.contains("pa") && active.dataset.id === c.id;
 
+  showPinned(c.id, pinned);
+  if (hadFocus) restorePinFocus(c.id);
+
   try {
     await invoke("pin_session", { id: c.id, pinned });
   } catch (e) {
-    console.warn("pinning a chat:", e);
+    confirmSheet({ title: pinned ? "Could not pin the chat" : "Could not unpin the chat", text: String(e), action: "OK", run: async () => {} });
   }
 
   await reloadChats();
@@ -255,7 +271,7 @@ registerSidebarGroup<ChatItem>("pinned", {
   order: 2,
   head: () => ({ title: "Pinned", onTitle: null, back: false, actions: [] }),
   empty: null,
-  load: async () => state.subscribed ? (await fetchChats()).filter(c => c.pinned && !c.archived) : [],
+  load: async () => state.subscribed ? pinnedChats(await fetchChats()) : [],
   render: chatReact,
   key: c => c.id,
 });

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { ChatRow } from "../src/bar/core.ts";
-import { type HoldInput, type HoldState, nextChat, nextHold, recentChats } from "../src/bar/recent-state.ts";
+import { type HoldInput, type HoldState, nextChat, nextHold, recentChats, withPin } from "../src/bar/recent-state.ts";
 
 const chat = (id: string, updated_at: number, pinned = false): ChatRow => ({ id, title: id, pinned, updated_at, archived: false, unread: false });
 
@@ -53,4 +53,14 @@ test("Ctrl+Tab goes to the next chat in the sidebar's order, pinned first, and w
   // A new chat, or one the sidebar does not list, goes to the top.
   assert.equal(nextChat(order, null), "pinned-a");
   assert.equal(nextChat(order, "older"), "pinned-a");
+});
+
+test("a pinned chat moves to the top, and back by its time when unpinned", () => {
+  const rows = [chat("new", 3), chat("mid", 2), chat("old", 1), { ...chat("gone", 4), archived: true }];
+  const pinned = withPin(rows, "old", true);
+  assert.deepEqual(pinned.map(row => row.id), ["old", "new", "mid", "gone"]);
+  assert.equal(pinned[0].pinned, true);
+  assert.deepEqual(withPin(pinned, "old", false).map(row => row.id), ["new", "mid", "old", "gone"]);
+  // The rows passed in stay as they were: an open list may be drawing them.
+  assert.equal(rows[2].pinned, false);
 });

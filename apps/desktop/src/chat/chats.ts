@@ -2,6 +2,7 @@ import { flushSync } from "react-dom";
 import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
 import { $, $$, type ChatRow, type ChatsMode, live, S } from "../bar/core.ts";
 import { hintModel, refreshHints } from "../bar/hints.ts";
+import { byRecent, withPin } from "../bar/recent-state.ts";
 import { openSession } from "./history.ts";
 import { esc } from "../ui/format.ts";
 import { ICON } from "../ui/icons.tsx";
@@ -37,8 +38,6 @@ interface SessionMatch {
 export type ChatAction =
   | "rename" | "delete" | "cancel" | "rename-save" | "delete-yes" | "pin" | "archive" | "unread";
 
-// Pinned first, then the latest.
-const byRecent = (a: ChatRow, b: ChatRow) => (Number(b.pinned) - Number(a.pinned)) || (b.updated_at - a.updated_at);
 export function rows(sessions: SessionSummary[]) {
   const all: ChatRow[] = sessions.map(s => ({ id: s.id, title: s.title || "New chat", pinned: s.pinned, updated_at: s.updated_at, bot_id: s.bot_id ?? null, archived: Boolean(s.archived), unread: Boolean(s.unread), snippet: s.snippet })).sort(byRecent);
   // Archived chats come last, with their own limit, so they never push others out.
@@ -161,6 +160,27 @@ export function chatMode(mode: ChatsMode) {
   if (mode === "list" || mode === "actions") $("#find")?.focus();
 }
 
+/// Pins or unpins `c`. The list shows it before the server answers; a refusal puts it back.
+async function pinRow(c: ChatRow) {
+  const pinned = !c.pinned;
+  // Without a search only: search results keep their own order.
+  const list = S.chats.query
+    ? S.chats.list.map(row => row.id === c.id ? { ...row, pinned } : row)
+    : withPin(S.chats.list, c.id, pinned);
+  S.chats = { ...S.chats, list, sel: list.findIndex(row => row.id === c.id), mode: "list" };
+  S.cache = withPin(S.cache, c.id, pinned);
+  drawChats();
+
+  try {
+    await invoke("pin_session", { id: c.id, pinned });
+  } catch (e) {
+    await loadChats(S.chats.query);
+    throw e;
+  }
+
+  void loadChats(S.chats.query);
+}
+
 export async function chatAction(a: ChatAction) {
   const c = S.chats.list[S.chats.sel];
   if (!c) return;
@@ -183,8 +203,7 @@ export async function chatAction(a: ChatAction) {
         reload();
         break;
       case "pin":
-        await invoke("pin_session", { id: c.id, pinned: !c.pinned });
-        reload();
+        await pinRow(c);
         break;
       case "unread":
         await invoke(c.unread ? "read_session" : "unread_session", { id: c.id });

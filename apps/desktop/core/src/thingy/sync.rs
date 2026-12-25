@@ -67,6 +67,17 @@ struct Synced {
     /// Alerts the user has not replied to: sessions the lists leave out.
     alerts: HashSet<Uuid>,
     details: HashMap<Uuid, ToolDetails>,
+    /// Pins the server has not answered yet. They show over what the log
+    /// says and are never saved.
+    pins: HashMap<Uuid, PendingPin>,
+    /// The ticket of the newest pin.
+    last_pin: u64,
+}
+
+/// A pin or unpin on its way to the server.
+struct PendingPin {
+    ticket: u64,
+    pinned: bool,
 }
 
 /// Raised when `ChatInfo` gains a field the server may already have set: an
@@ -324,6 +335,32 @@ impl Chats {
         }
     }
 
+    /// Shows a chat pinned or not while the server is asked. The ticket
+    /// returned goes to `settle_pin` with the answer.
+    pub fn start_pin(&self, id: Uuid, pinned: bool) -> u64 {
+        let mut synced = self.synced();
+        synced.last_pin += 1;
+        let ticket = synced.last_pin;
+        synced.pins.insert(id, PendingPin { ticket, pinned });
+        ticket
+    }
+
+    /// Ends the pin `ticket` started: keeps `saved`, the state the server
+    /// took, or goes back to the log's on `None`. A newer pin still shows.
+    pub fn settle_pin(&self, id: Uuid, ticket: u64, saved: Option<bool>) {
+        let mut synced = self.synced();
+
+        if let Some(pinned) = saved
+            && let Some(chat) = synced.chats.get_mut(&id)
+        {
+            chat.pinned = pinned;
+        }
+
+        if synced.pins.get(&id).is_some_and(|pin| pin.ticket == ticket) {
+            synced.pins.remove(&id);
+        }
+    }
+
     /// Marks a chat read or unread ahead of the log, after doing so on the server.
     pub fn set_unread(&self, id: Uuid, unread: bool) {
         if let Some(chat) = self.synced().chats.get_mut(&id) {
@@ -371,7 +408,7 @@ impl Chats {
             .map(|chat| Session {
                 id: chat.id.to_string(),
                 title: chat.title.clone(),
-                pinned: chat.pinned,
+                pinned: synced.pinned(chat),
                 updated_at: synced.latest(chat.id),
                 bot_id: chat.bot_id.clone(),
                 archived: chat.archived,
@@ -431,7 +468,7 @@ impl Chats {
                     session: Session {
                         id: chat.id.to_string(),
                         title: chat.title.clone(),
-                        pinned: chat.pinned,
+                        pinned: synced.pinned(chat),
                         updated_at: synced.latest(chat.id),
                         bot_id: chat.bot_id.clone(),
                         archived: chat.archived,
@@ -462,6 +499,13 @@ impl Chats {
 }
 
 impl Synced {
+    /// Whether `chat` shows pinned: as last asked here, else as the log says.
+    fn pinned(&self, chat: &ChatInfo) -> bool {
+        self.pins
+            .get(&chat.id)
+            .map_or(chat.pinned, |pin| pin.pinned)
+    }
+
     /// When chat `id` last had a message, in milliseconds.
     fn latest(&self, id: Uuid) -> i64 {
         self.messages
