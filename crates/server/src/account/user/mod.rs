@@ -8,6 +8,7 @@ mod dashboards;
 mod documents;
 mod events;
 mod feed_sync;
+mod firecrawl;
 mod keys;
 mod learned;
 mod machines;
@@ -36,6 +37,7 @@ use crate::{
     memory::starters::Cached,
     memory::starters::background_paused,
     store::{Account, Feed, Store},
+    tools::search::SearchTool,
 };
 use chrono::{NaiveDate, Utc};
 use chrono_tz::Tz;
@@ -86,6 +88,9 @@ pub struct User {
     /// Cached per-user Composio client loaded from `user_integrations`:
     /// `None` = not yet loaded, `Some(None)` = no user key, `Some(Some(c))` = user's key.
     user_composio: AsyncMutex<Option<Option<Arc<Composio>>>>,
+    /// Search on the user's own Firecrawl key, read from `user_integrations` on first use:
+    /// `None` = not yet read, `Some(None)` = no key of their own.
+    user_firecrawl: AsyncMutex<Option<Option<Arc<SearchTool>>>>,
     /// Files memories under a category; without it they stay unfiled.
     decision: Arc<RwLock<Option<Arc<DecisionTool>>>>,
     /// MCP servers the user connected, such as Fastmail, made on first use.
@@ -132,6 +137,7 @@ impl User {
             composio_callback_url: shared.composio_callback_url.clone(),
             credential_key: shared.credential_key.clone(),
             user_composio: AsyncMutex::new(None),
+            user_firecrawl: AsyncMutex::new(None),
             decision: shared.decision.clone(),
             mcp: Arc::default(),
             custom_mcp: OnceCell::new(),

@@ -9,7 +9,7 @@ import type { VoiceSaving } from "./voice-models-view.tsx";
 import { ComputerView, GeneralView, VoiceView } from "./general-view.tsx";
 import { AppearanceView } from "./local-view.tsx";
 import { ModelsView, type ModelNote, type ModelTesting } from "./models-view.tsx";
-import { settingOf, type JobThinking, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModelChoices, type OwnerModels, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
+import { settingOf, type FirecrawlIntegration, type JobThinking, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModelChoices, type OwnerModels, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
 import type { LanguageCode, SpeakingLanguages } from "./speaking-state.ts";
 import type { CompactionSettings } from "./compaction-state.ts";
 import { MOVE_POLL_MS, pickerLocked, type EmbeddingSettings } from "./embedding-state.ts";
@@ -142,6 +142,8 @@ export const SET: {
   providerAuth: ProviderAuthStatus | null;
   /// Configurable server API keys; null until loaded or on older servers.
   serverKeys: ServerKeysStatus | null;
+  /// Whose Firecrawl key the user's chats use; null until loaded or on older servers.
+  firecrawl: FirecrawlIntegration | null;
   /// What hears the user and what reads aloud; null until loaded or on older servers.
   voiceModels: VoiceModels | null;
   /// The languages the user speaks to Thingy; null until the server answered, or when it has no such setting.
@@ -158,7 +160,7 @@ export const SET: {
   instructions: string | null;
   /// What the agents used and changed.
   usage: UsageState;
-} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, voiceModels: null, speaking: null, compaction: null, embedding: null, secrets: null, webhooks: null, instructions: null, usage: NEW_USAGE };
+} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, firecrawl: null, voiceModels: null, speaking: null, compaction: null, embedding: null, secrets: null, webhooks: null, instructions: null, usage: NEW_USAGE };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
@@ -233,6 +235,10 @@ function loadServerParts(alive: () => boolean) {
     .then(() => { if (alive()) redrawSettings(); });
   invoke<ServerKeysStatus | null>("server_keys").then(k => {
     SET.serverKeys = k;
+  }, e => { console.warn(e); })
+    .then(() => { if (alive()) redrawSettings(); });
+  firecrawlRead.run(invoke<FirecrawlIntegration | null>("firecrawl_integration")).then(info => {
+    if (info !== STALE) SET.firecrawl = info;
   }, e => { console.warn(e); })
     .then(() => { if (alive()) redrawSettings(); });
   readVoiceModels(alive);
@@ -581,6 +587,7 @@ function localView(kind: LocalView): ReactNode {
       allowOpenRouterChat: (allowed: boolean) => void changeProviders("open_router", "set_openrouter_chat", { allowed }),
       serverKeys: SET.serverKeys, serverKeyBusy, serverKeyError,
       setServerKey: (service: ServerServiceKey, apiKey: string | null) => saveServerKey(service, apiKey),
+      firecrawl: SET.firecrawl, firecrawlBusy, firecrawlError, setFirecrawl: saveFirecrawl,
     }) : null;
     case "apps": return createElement(AppsOverview, { apps: A.apps, servers: A.servers, open: () => setAway("apps", renderApps) });
     case "secrets": return SET.secrets ? createElement(SecretsView, { secrets: SET.secrets, update: editSecrets }) : null;
@@ -874,6 +881,8 @@ async function saveServerKey(service: ServerServiceKey, apiKey: string | null): 
   redrawSettings();
   try {
     SET.serverKeys = await invoke<ServerKeysStatus>("set_server_key", { service, apiKey });
+    const firecrawl = SET.serverKeys.keys.find(key => key.service === "firecrawl");
+    if (SET.firecrawl && firecrawl) SET.firecrawl = { ...SET.firecrawl, server_key: firecrawl.configured };
     const [auth] = await Promise.all([
       invoke<ProviderAuthStatus | null>("provider_auth").catch(() => null),
       readServedModels(),
@@ -887,6 +896,27 @@ async function saveServerKey(service: ServerServiceKey, apiKey: string | null): 
     return false;
   } finally {
     serverKeyBusy = null;
+    redrawSettings();
+  }
+}
+
+let firecrawlBusy = false, firecrawlError: string | null = null;
+const firecrawlRead = latest();
+/// Saves the user's own Firecrawl key, or removes it with null; whether it did.
+async function saveFirecrawl(apiKey: string | null): Promise<boolean> {
+  if (firecrawlBusy) return false;
+  firecrawlBusy = true;
+  firecrawlError = null;
+  firecrawlRead.cancel();
+  redrawSettings();
+  try {
+    SET.firecrawl = await invoke<FirecrawlIntegration>("set_firecrawl_integration", { apiKey });
+    return true;
+  } catch (error) {
+    firecrawlError = String(error);
+    return false;
+  } finally {
+    firecrawlBusy = false;
     redrawSettings();
   }
 }

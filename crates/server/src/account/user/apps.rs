@@ -45,7 +45,7 @@ pub struct AppTools {
 /// Provider name in `user_integrations` for a user's Composio Platform API key.
 const COMPOSIO_PROVIDER: &str = "composio";
 
-fn key_last4(raw: &str) -> String {
+pub(super) fn key_last4(raw: &str) -> String {
     let chars: Vec<char> = raw.chars().collect();
     let start = chars.len().saturating_sub(4);
     chars[start..].iter().collect()

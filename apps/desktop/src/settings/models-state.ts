@@ -153,6 +153,21 @@ export interface ServerKeysStatus {
   keys: ServerServiceKeyStatus[];
 }
 
+/// Whose Firecrawl key the user's chats use (FirecrawlIntegration).
+export interface FirecrawlIntegration {
+  /// The user saved a key of their own, used before the server's.
+  user_key: boolean;
+  /// The server has a key, used for a user without one.
+  server_key: boolean;
+  last4: string | null;
+}
+
+/// Which Firecrawl key the user's chats use, in words.
+export function firecrawlLine(info: FirecrawlIntegration): string {
+  if (info.user_key) return info.last4 ? `Your key ••••${info.last4}` : "Your key";
+  return info.server_key ? "Using the server's key" : "Not configured";
+}
+
 /// How to get a key: the page that makes one, and what to do there in order.
 export interface KeyGuide {
   url: string;

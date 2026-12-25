@@ -629,13 +629,17 @@ impl App {
             scheduled: None,
         };
         let timezone = user.get_timezone().await.ok();
+        let web = self.web_access(user).await;
         let mut registry = tools::registry(
             self.clone(),
             &run,
             user,
-            timezone.as_deref(),
-            DeviceKind::Desktop {},
-            DRAWS,
+            tools::Caller {
+                timezone: timezone.as_deref(),
+                origin: DeviceKind::Desktop {},
+                draws: DRAWS,
+            },
+            &web,
         );
         tools::memory::register_before(&mut registry, user, &run.session_id, seen.before);
         registry.register(Arc::new(chat::ChatSearchTool {
@@ -648,7 +652,7 @@ impl App {
             chat: seen.chat,
             before: seen.before,
         }));
-        self.register_server_tools(&mut registry, user, chat, false);
+        self.register_server_tools(&mut registry, user, chat, &web, false);
         registry.register(Arc::new(tools::SendImageTool));
         registry.register(Arc::new(tools::ConnectAppTool {
             user: user.clone(),

@@ -1878,4 +1878,12 @@ requests! {
     /// Deletes the caller's last position, when a phone stops sharing it. The
     /// timezone and the saved places stay. Deleting none is fine.
     535 DeleteLocation {} => Call<()>
+    /// Whether the caller saved a Firecrawl key of their own, and whether the server has one.
+    536 GetFirecrawlIntegration {} => Call<FirecrawlIntegration>
+    /// Saves the caller's own Firecrawl key, once Firecrawl accepts it, or removes it with
+    /// `None`. `BadRequest` says why a key was not saved.
+    537 SetFirecrawlIntegration {
+        #[serde(default)]
+        api_key: Option<SecretText>,
+    } => Call<FirecrawlIntegration>
 }

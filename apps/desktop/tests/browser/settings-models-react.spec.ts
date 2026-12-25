@@ -284,3 +284,34 @@ test("the owner keeps chat off OpenRouter only with ChatGPT connected, and adds 
   const sent = await page.evaluate(() => window.__navigation.calls().filter(c => c.command === "set_openrouter_chat" || c.command === "set_server_key").map(c => c.args));
   expect(sent).toEqual([{ allowed: false }, { service: "google", apiKey: "gemini-test-key" }]);
 });
+
+test("a user who does not own the server adds and removes their own Firecrawl key", async ({ page }) => {
+  const none = { user_key: false, server_key: true, last4: null };
+  await openDesktop(page, {
+    status: linked,
+    settings,
+    list_devices: { devices: [], server: "answered" },
+    owner_models: { ...owner, can_change: false },
+    owner_model_choices: choices,
+    server_keys: { can_change: false, keys: [{ service: "firecrawl", configured: true, source: "saved", last4: null }] },
+    firecrawl_integration: none,
+    set_firecrawl_integration: { user_key: true, server_key: true, last4: "9z1a" },
+  });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Settings" });
+  await sheet.getByRole("button", { name: /^Models/ }).click();
+
+  const row = sheet.locator(".dprovider", { has: page.locator("[id^=own-firecrawl]") });
+  await expect(row).toContainText("Using the server's key");
+  await row.getByRole("button", { name: "Add key" }).click();
+  await row.getByLabel("Your Firecrawl API key").fill(" fc-mine-9z1a ");
+  await row.getByRole("button", { name: "Save" }).click();
+  await expect(row).toContainText("Your key ••••9z1a");
+
+  await page.evaluate(value => window.__navigation.respond("set_firecrawl_integration", value), none);
+  await row.getByRole("button", { name: "Disconnect" }).click();
+  await expect(row).toContainText("Using the server's key");
+  expect(await page.evaluate(() =>
+    window.__navigation.calls().filter(c => c.command === "set_firecrawl_integration").map(c => c.args),
+  )).toEqual([{ apiKey: "fc-mine-9z1a" }, { apiKey: null }]);
+});

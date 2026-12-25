@@ -7,7 +7,7 @@ import { invoke } from "../ui/tauri.ts";
 import { Badge } from "./model-badge.tsx";
 import { CAP_CHOICES, compactionNote, parseCap, parsePercent, PERCENT_CHOICES, withChoice, type CompactionSettings, type Parsed } from "./compaction-state.ts";
 import { embeddingProvider, litModel, modelDimensions, modelLabel, modelPrice, moveView, pickerLocked, pickFor, searchModels, type EmbeddingModelChoice, type EmbeddingSettings } from "./embedding-state.ts";
-import { currentModel, defaultLabel, picksThinking, providerLabel, type JobThinking, type KeyGuide, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, testLine, SERVER_KEY_META, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
+import { currentModel, defaultLabel, picksThinking, providerLabel, type JobThinking, type KeyGuide, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, testLine, SERVER_KEY_META, firecrawlLine, type FirecrawlIntegration, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
 
 /// A job's thinking menu, loaded on its own, as react-aria needs a DOM.
 const JobThinkingMenu = lazy(() => import("./job-thinking-view.tsx").then(({ JobThinkingMenu }) => ({ default: JobThinkingMenu })));
@@ -77,6 +77,12 @@ interface ModelsViewProps {
   serverKeyError: string | null;
   /// Saves or removes a server API key (null removes).
   setServerKey(service: ServerServiceKey, apiKey: string | null): Promise<boolean>;
+  /// Whose Firecrawl key the user's chats use; null from an older server.
+  firecrawl: FirecrawlIntegration | null;
+  firecrawlBusy: boolean;
+  firecrawlError: string | null;
+  /// Saves or removes the user's own Firecrawl key (null removes).
+  setFirecrawl(apiKey: string | null): Promise<boolean>;
 }
 
 /// Settings > Models: connected providers (ChatGPT plan usage and OpenRouter),
@@ -89,6 +95,7 @@ export function ModelsView(p: ModelsViewProps) {
     {!p.models.can_change && <div className="dmuted">Only the assistant's owner can change its models or providers.</div>}
     {p.providerAuth && <ProviderAccounts openUsage={url => void invoke("open_url", { url })} status={p.providerAuth} busy={p.providerAuthBusy} error={p.providerAuthError} connect={p.connectProvider} disconnect={p.disconnectProvider} allowChat={p.allowOpenRouterChat} />}
     {p.serverKeys && <ServiceKeys status={p.serverKeys} busy={p.serverKeyBusy} error={p.serverKeyError} save={p.setServerKey} />}
+    {p.firecrawl && <OwnFirecrawlKey info={p.firecrawl} busy={p.firecrawlBusy} error={p.firecrawlError} save={p.setFirecrawl} />}
     <h3 className="dsec-title">What each job uses</h3>
     <div className="djobs-box"><div className="djobs">
       {pickableUses(p.models).map(({ use, title, about }) => {
@@ -128,24 +135,7 @@ function ServiceKeys(p: {
   error: string | null;
   save(service: ServerServiceKey, apiKey: string | null): Promise<boolean>;
 }) {
-  const [editing, setEditing] = useState<ServerServiceKey | null>(null);
-  const [draft, setDraft] = useState("");
   const byService = new Map(p.status.keys.map(entry => [entry.service, entry]));
-
-  const startEdit = (service: ServerServiceKey) => {
-    setEditing(service);
-    setDraft("");
-  };
-
-  const submit = async (service: ServerServiceKey) => {
-    const trimmed = draft.trim();
-    if (!trimmed) return;
-    const ok = await p.save(service, trimmed);
-    if (ok) {
-      setEditing(null);
-      setDraft("");
-    }
-  };
 
   return <>
     <h3 className="dsec-title">Service API keys</h3>
@@ -153,51 +143,91 @@ function ServiceKeys(p: {
       {SERVER_KEY_META.map(meta => {
         const entry = byService.get(meta.service);
         const configured = entry?.configured ?? false;
-        const source = entry?.source ?? "none";
         const suffix = entry?.last4 ? ` · ••••${entry.last4}` : "";
-        const isEditing = editing === meta.service;
-        const isBusy = p.busy === meta.service;
-        const statusLine = configured
-          ? `${source === "config" ? "Connected via server config" : "Saved on server"}${suffix}`
+        const line = configured
+          ? `${entry?.source === "config" ? "Connected via server config" : "Saved on server"}${suffix}`
           : "Not configured";
 
-        return <div key={meta.service} className="dprovider" role="group" aria-label={meta.name}>
-          <div className="djob-text">
-            <div className="djob-k">{meta.name}</div>
-            <div className="djob-about">{meta.about}</div>
-            <div className="djob-h">{statusLine}</div>
-          </div>
-          {p.status.can_change && !isEditing && <div className="dprovider-actions">
-            {configured ? <>
-              <button type="button" className="dbtn quiet small" id={`key-${meta.service}-replace`} disabled={p.busy !== null} onClick={() => startEdit(meta.service)}>Replace</button>
-              <button type="button" className="dbtn quiet small" id={`key-${meta.service}-remove`} disabled={p.busy !== null} onClick={() => void p.save(meta.service, null)}>{isBusy ? "Removing…" : "Disconnect"}</button>
-            </> : <button type="button" className="dbtn small" id={`key-${meta.service}-add`} disabled={p.busy !== null} onClick={() => startEdit(meta.service)}>Add key</button>}
-          </div>}
-          {p.status.can_change && isEditing && meta.guide && <KeySteps guide={meta.guide} />}
-          {p.status.can_change && isEditing && <form className="dkey-edit" onSubmit={event => { event.preventDefault(); void submit(meta.service); }}>
-            <input
-              type="password"
-              className="dinput-sm"
-              id={`key-${meta.service}-input`}
-              aria-label={`${meta.name} API key`}
-              placeholder={meta.placeholder}
-              autoComplete="off"
-              spellCheck={false}
-              autoFocus
-              disabled={isBusy}
-              value={draft}
-              onChange={event => setDraft(event.currentTarget.value)}
-            />
-            <button type="submit" className="dbtn small" id={`key-${meta.service}-save`} disabled={isBusy || !draft.trim()}>{isBusy ? "Saving…" : "Save"}</button>
-            <button type="button" className="dbtn quiet small" disabled={isBusy} onClick={() => { setEditing(null); setDraft(""); }}>Cancel</button>
-          </form>}
-        </div>;
+        return <KeyRow key={meta.service} id={`key-${meta.service}`} name={meta.name} label={`${meta.name} API key`} about={meta.about} line={line}
+          placeholder={meta.placeholder} guide={meta.guide} configured={configured} canChange={p.status.can_change}
+          busy={p.busy === meta.service} locked={p.busy !== null} save={apiKey => p.save(meta.service, apiKey)} />;
       })}
       {p.error && <div className="derr djob-note" role="alert">{p.error}</div>}
     </div>
   </>;
 }
 
+/// The user's own Firecrawl key, which their chats use before the server's.
+function OwnFirecrawlKey(p: { info: FirecrawlIntegration; busy: boolean; error: string | null; save(apiKey: string | null): Promise<boolean> }) {
+  return <>
+    <h3 className="dsec-title">Your own keys</h3>
+    <div className="dproviders">
+      <KeyRow id="own-firecrawl" name="Firecrawl" label="Your Firecrawl API key" about="Web search and page reading in your chats, on your own Firecrawl account" line={firecrawlLine(p.info)}
+        placeholder="fc-…" guide={null} configured={p.info.user_key} canChange busy={p.busy} locked={p.busy} save={p.save} />
+      {p.error && <div className="derr djob-note" role="alert">{p.error}</div>}
+    </div>
+  </>;
+}
+
+/// One API key: what it is for, whether it is set, and a form to add, replace or remove it.
+function KeyRow(p: {
+  /// Starts the ids of the row's controls.
+  id: string;
+  name: string;
+  /// Names the box the key is typed in.
+  label: string;
+  about: string;
+  line: string;
+  placeholder: string;
+  guide: KeyGuide | null;
+  configured: boolean;
+  canChange: boolean;
+  /// This key is being saved or removed.
+  busy: boolean;
+  /// A key of the same section is, so no other change starts.
+  locked: boolean;
+  save(apiKey: string | null): Promise<boolean>;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const editing = p.canChange && draft !== null;
+
+  const submit = async () => {
+    const key = (draft ?? "").trim();
+    if (key && await p.save(key)) setDraft(null);
+  };
+
+  return <div className="dprovider" role="group" aria-label={p.name}>
+    <div className="djob-text">
+      <div className="djob-k">{p.name}</div>
+      <div className="djob-about">{p.about}</div>
+      <div className="djob-h">{p.line}</div>
+    </div>
+    {p.canChange && !editing && <div className="dprovider-actions">
+      {p.configured ? <>
+        <button type="button" className="dbtn quiet small" id={`${p.id}-replace`} disabled={p.locked} onClick={() => setDraft("")}>Replace</button>
+        <button type="button" className="dbtn quiet small" id={`${p.id}-remove`} disabled={p.locked} onClick={() => void p.save(null)}>{p.busy ? "Removing…" : "Disconnect"}</button>
+      </> : <button type="button" className="dbtn small" id={`${p.id}-add`} disabled={p.locked} onClick={() => setDraft("")}>Add key</button>}
+    </div>}
+    {editing && p.guide && <KeySteps guide={p.guide} />}
+    {editing && <form className="dkey-edit" onSubmit={event => { event.preventDefault(); void submit(); }}>
+      <input
+        type="password"
+        className="dinput-sm"
+        id={`${p.id}-input`}
+        aria-label={p.label}
+        placeholder={p.placeholder}
+        autoComplete="off"
+        spellCheck={false}
+        autoFocus
+        disabled={p.busy}
+        value={draft}
+        onChange={event => setDraft(event.currentTarget.value)}
+      />
+      <button type="submit" className="dbtn small" id={`${p.id}-save`} disabled={p.locked || !draft.trim()}>{p.busy ? "Saving…" : "Save"}</button>
+      <button type="button" className="dbtn quiet small" disabled={p.busy} onClick={() => setDraft(null)}>Cancel</button>
+    </form>}
+  </div>;
+}
 
 /// How to get a key, step by step, with a button to the page that makes one.
 function KeySteps({ guide }: { guide: KeyGuide }) {

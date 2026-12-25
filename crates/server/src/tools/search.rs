@@ -1,15 +1,15 @@
 //! Server-only Firecrawl search. Credentials and upstream error bodies never reach clients.
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 use async_trait::async_trait;
 use flashmind::types::{
     event::Source,
     tool::{Tool, ToolContext, ToolResult},
 };
 use futures::StreamExt;
-use reqwest::{Client, Response, Url, redirect::Policy};
+use reqwest::{Client, Response, StatusCode, Url, redirect::Policy};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 /// Default number of search results, and the most the model may ask for.
 const DEFAULT_RESULTS: u64 = 5;
@@ -19,6 +19,14 @@ pub struct SearchTool {
     client: Client,
     key: SecretString,
     endpoint: String,
+}
+
+/// What a user's turn reaches the web with: their own Firecrawl key, or else the server's.
+#[derive(Clone, Default)]
+pub struct WebAccess {
+    pub search: Option<Arc<SearchTool>>,
+    /// For the page tools, such as `web_scrape`.
+    pub key: Option<SecretString>,
 }
 
 /// A search as the model asked for it, checked.
@@ -103,6 +111,27 @@ impl SearchTool {
             endpoint,
             ..Self::new("test-key".into())?
         })
+    }
+
+    pub(crate) fn key(&self) -> &SecretString {
+        &self.key
+    }
+
+    /// Whether Firecrawl accepts the key. It asks for the credits left, which costs none.
+    pub(crate) async fn verify_key(&self) -> Result<bool> {
+        let url = Url::parse(&self.endpoint)?.join("team/credit-usage")?;
+        let response = self
+            .client
+            .get(url)
+            .bearer_auth(self.key.expose_secret())
+            .send()
+            .await?;
+
+        match response.status() {
+            status if status.is_success() => Ok(true),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Ok(false),
+            status => bail!("Firecrawl answered {status}"),
+        }
     }
 
     async fn search(&self, args: &Value) -> Result<SearchOutput, String> {

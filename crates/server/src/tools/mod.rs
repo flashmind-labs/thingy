@@ -70,6 +70,7 @@ use crate::{
     protocol::{DeviceAnswer, DeviceKind, Run},
 };
 use flashmind::types::{ToolRegistry, tool::ToolResult};
+use search::WebAccess;
 use std::sync::Arc;
 
 /// The tool result for what the phone answered a query.
@@ -81,14 +82,25 @@ fn device_result(call_id: &str, answer: anyhow::Result<DeviceAnswer>) -> ToolRes
     }
 }
 
+/// Where a turn was started, and what the app that started it can show.
+pub struct Caller<'a> {
+    pub timezone: Option<&'a str>,
+    pub origin: DeviceKind,
+    pub draws: Draws,
+}
+
 pub fn registry(
     app: Arc<App>,
     run: &Run,
     user: &Arc<User>,
-    timezone: Option<&str>,
-    origin: DeviceKind,
-    draws: Draws,
+    caller: Caller<'_>,
+    web: &WebAccess,
 ) -> ToolRegistry {
+    let Caller {
+        timezone,
+        origin,
+        draws,
+    } = caller;
     let run_id = run.id.as_str();
     let mut registry = ToolRegistry::new();
     memory::register(&mut registry, user, &run.session_id);
@@ -139,13 +151,13 @@ pub fn registry(
     );
     registry.register(Arc::new(location::GetLocationTool { user: user.clone() }));
     registry.register(Arc::new(products::ShowProductsTool {
-        search: app.search(),
+        search: web.search.clone(),
     }));
 
     if draws.cards {
         registry.register(Arc::new(cards::ShowCardsTool {
             user: user.clone(),
-            search: app.search(),
+            search: web.search.clone(),
         }));
     }
 

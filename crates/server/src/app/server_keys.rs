@@ -298,7 +298,8 @@ async fn save_key(
         .await
 }
 
-fn clean_key(raw: &SecretString) -> Result<SecretString, ApiError> {
+/// `raw` without the space around it; an error the user can read when it is no key.
+pub(crate) fn clean_key(raw: &SecretString) -> Result<SecretString, ApiError> {
     let trimmed = raw.expose_secret().trim();
 
     if trimmed.is_empty() {

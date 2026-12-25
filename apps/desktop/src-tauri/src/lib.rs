@@ -372,6 +372,8 @@ pub fn run_with(context: tauri::Context) {
             settings::models::set_openrouter_chat,
             settings::models::server_keys,
             settings::models::set_server_key,
+            settings::models::firecrawl_integration,
+            settings::models::set_firecrawl_integration,
             settings::models::maker_icon,
             settings::models::voice_models,
             settings::models::set_voice_model,

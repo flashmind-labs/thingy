@@ -321,6 +321,17 @@ ffi_structs! {
         pub last4: Option<String>,
     }
 
+    /// Whose Firecrawl key the caller's chats use (never carries the key).
+    pub struct FirecrawlIntegration {
+        /// The caller saved a key of their own, which is used before the server's.
+        pub user_key: bool,
+        /// The server has a key, used for a caller without one.
+        pub server_key: bool,
+        /// The last four characters of the caller's own key.
+        #[serde(default)]
+        pub last4: Option<String>,
+    }
+
     /// A standing permission the user approved once for one routine: each run
     /// of the routine may make up to `per_run` calls of one action without
     /// asking, when the call matches what the user approved. Anything else

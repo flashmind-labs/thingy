@@ -48,7 +48,7 @@ use crate::{
         BotRow, BotTool, FinishedTurn, PicturesOf, RunStatus, SessionRef, Step, StepBody,
         TurnRecord, kept_before,
     },
-    tools::{self, mac::Mac},
+    tools::{self, mac::Mac, search::WebAccess},
 };
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -194,13 +194,17 @@ impl App {
         }
 
         let timezone = user.get_timezone().await.ok();
+        let web = self.web_access(user).await;
         let mut registry = tools::registry(
             self.clone(),
             run,
             user,
-            timezone.as_deref(),
-            message.origin,
-            message.draws,
+            tools::Caller {
+                timezone: timezone.as_deref(),
+                origin: message.origin,
+                draws: message.draws,
+            },
+            &web,
         );
 
         let allow_builtin = |tool: BotTool| bot.as_ref().is_none_or(|b| b.has_builtin(tool));
@@ -241,7 +245,7 @@ impl App {
         }
 
         if allow_builtin(BotTool::Web) {
-            self.register_server_tools(&mut registry, user, chat, desktop_linked);
+            self.register_server_tools(&mut registry, user, chat, &web, desktop_linked);
             if !allow_builtin(BotTool::Charts) {
                 registry.remove("get_route");
             }
@@ -717,8 +721,8 @@ impl App {
                 )),
             ];
 
-            if let Some(search) = self.search() {
-                plain.push(search);
+            if let Some(search) = &web.search {
+                plain.push(search.clone());
             }
 
             if server == tools::ServerAccess::Runs {
@@ -745,8 +749,9 @@ impl App {
                 hinted: composio.hinted.clone(),
                 said: said.clone(),
                 plain,
-                firecrawl: self
-                    .firecrawl_key()
+                firecrawl: web
+                    .key
+                    .as_ref()
                     .map(|key| (key.expose_secret().to_owned(), desktop_linked)),
             }
         });
@@ -2071,20 +2076,21 @@ fn asked_with(message: &str, steered: &[Taken]) -> String {
 mod tests;
 
 impl App {
-    /// The tools a turn gets from the server's own keys and the user's events:
+    /// The tools a turn gets from `web`, the server's own keys and the user's events:
     /// search, web pages, decisions, routes and the events the user's accounts sent.
     pub(super) fn register_server_tools(
         &self,
         registry: &mut ToolRegistry,
         user: &Arc<User>,
         chat: Uuid,
+        web: &WebAccess,
         desktop_linked: bool,
     ) {
-        if let Some(search) = self.search() {
-            registry.register(search);
+        if let Some(search) = &web.search {
+            registry.register(search.clone());
         }
 
-        if let Some(key) = self.firecrawl_key() {
+        if let Some(key) = &web.key {
             register_web_tools(registry, key.expose_secret(), desktop_linked);
         }
 

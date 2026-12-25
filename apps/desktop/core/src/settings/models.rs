@@ -8,12 +8,13 @@ use crate::{
 use std::collections::HashMap;
 use std::time::Duration;
 use thingy_proto::{
-    ApiError, Credits, DisconnectProviderAuth, FinishProviderAuth, GetCredits, GetMakerIcon,
-    GetOwnerModels, GetProviderAuth, GetServerKeys, GetUsageDetails, GetVoiceModels,
-    ListOwnerModelChoices, ModelProviderAuth, ModelTest, ModelUse, OwnerModelChoices, OwnerModels,
-    ProviderAuthStatus, ReasoningLevel, Say, SecretText, ServerKeysStatus, ServerServiceKey,
-    SetJobThinking, SetOpenRouterChat, SetOwnerModel, SetServerKey, SetVoiceModel,
-    StartProviderAuth, TestOwnerModel, UsageDetails, VoiceJob, VoiceModels,
+    ApiError, Credits, DisconnectProviderAuth, FinishProviderAuth, FirecrawlIntegration,
+    GetCredits, GetFirecrawlIntegration, GetMakerIcon, GetOwnerModels, GetProviderAuth,
+    GetServerKeys, GetUsageDetails, GetVoiceModels, ListOwnerModelChoices, ModelProviderAuth,
+    ModelTest, ModelUse, OwnerModelChoices, OwnerModels, ProviderAuthStatus, ReasoningLevel, Say,
+    SecretText, ServerKeysStatus, ServerServiceKey, SetFirecrawlIntegration, SetJobThinking,
+    SetOpenRouterChat, SetOwnerModel, SetServerKey, SetVoiceModel, StartProviderAuth,
+    TestOwnerModel, UsageDetails, VoiceJob, VoiceModels,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -260,6 +261,29 @@ impl Thingy {
     /// `None` from a server too old to say.
     pub async fn server_keys(&self) -> Result<Option<ServerKeysStatus>> {
         known(self.call(GetServerKeys {}).await)
+    }
+
+    /// Whether the user saved a Firecrawl key of their own; `None` from a server too old to say.
+    pub async fn firecrawl_integration(&self) -> Result<Option<FirecrawlIntegration>> {
+        known(self.call(GetFirecrawlIntegration {}).await)
+    }
+
+    /// Saves the user's own Firecrawl key, or removes it.
+    pub async fn set_firecrawl_integration(
+        &self,
+        api_key: Option<String>,
+    ) -> Result<FirecrawlIntegration> {
+        match self
+            .call(SetFirecrawlIntegration {
+                api_key: api_key.map(SecretText::new),
+            })
+            .await
+        {
+            Err(DesktopError::Api(ApiError::BadRequest { message })) => {
+                Err(DesktopError::BadRequest(message))
+            }
+            answer => answer,
+        }
     }
 
     /// Saves or clears a configurable server API key (owner only).

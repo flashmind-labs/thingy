@@ -6,12 +6,12 @@ use crate::{
     thingy::Service,
 };
 use thingy_proto::{
-    ApiError, CompactionSettings, Credits, EmbeddingSettings, GetCompactionSettings,
-    GetEmbeddingSettings, GetProviderRouting, ListModelEndpoints, ListRoutedModels, ModelEndpoint,
-    ModelProviderAuth, ModelTest, ModelUse, OwnerModelChoices, OwnerModels, ProviderAuthStatus,
-    ProviderRouting, ProviderRoutingSettings, ReasoningLevel, RetryEmbeddingMove, RoutedModels,
-    ServerKeysStatus, ServerServiceKey, SetCompactionSettings, SetEmbeddingModel,
-    SetProviderRouting, UsageDetails, VoiceJob, VoiceModels,
+    ApiError, CompactionSettings, Credits, EmbeddingSettings, FirecrawlIntegration,
+    GetCompactionSettings, GetEmbeddingSettings, GetProviderRouting, ListModelEndpoints,
+    ListRoutedModels, ModelEndpoint, ModelProviderAuth, ModelTest, ModelUse, OwnerModelChoices,
+    OwnerModels, ProviderAuthStatus, ProviderRouting, ProviderRoutingSettings, ReasoningLevel,
+    RetryEmbeddingMove, RoutedModels, ServerKeysStatus, ServerServiceKey, SetCompactionSettings,
+    SetEmbeddingModel, SetProviderRouting, UsageDetails, VoiceJob, VoiceModels,
 };
 use uuid::Uuid;
 
@@ -225,6 +225,21 @@ pub async fn set_openrouter_chat(thingy: Service<'_>, allowed: bool) -> Result<P
 #[tauri::command]
 pub async fn server_keys(thingy: Service<'_>) -> Result<Option<ServerKeysStatus>> {
     thingy.server_keys().await
+}
+
+/// Whether the user saved a Firecrawl key of their own; `None` from an older server.
+#[tauri::command]
+pub async fn firecrawl_integration(thingy: Service<'_>) -> Result<Option<FirecrawlIntegration>> {
+    thingy.firecrawl_integration().await
+}
+
+/// Saves the user's own Firecrawl key, or removes it.
+#[tauri::command]
+pub async fn set_firecrawl_integration(
+    thingy: Service<'_>,
+    api_key: Option<String>,
+) -> Result<FirecrawlIntegration> {
+    thingy.set_firecrawl_integration(api_key).await
 }
 
 /// Saves or clears a configurable server API key on the server.

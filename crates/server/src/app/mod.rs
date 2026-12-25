@@ -24,6 +24,7 @@ mod server_keys;
 
 pub use provider_auth::ProviderAuthRuntime;
 pub use provider_routing::BackgroundModel;
+pub(crate) use server_keys::clean_key;
 pub use server_keys::{ConfigServiceKeys, ServerKeysRuntime, build_realtime, build_speaker};
 mod run;
 mod skills;
@@ -60,7 +61,7 @@ use crate::{
     protocol::DeviceKind,
     store::{Account, SessionRef, Store},
     tools::Transitous,
-    tools::search::SearchTool,
+    tools::search::{SearchTool, WebAccess},
     voice::realtime::Brains,
     voice::stt::{RealtimeStt, Unavailable},
     voice::{Voice, VoiceConfig},
@@ -406,8 +407,23 @@ impl App {
         })
     }
 
+    /// What `user`'s turns reach the web with: their own Firecrawl key, or else the server's.
+    pub(crate) async fn web_access(&self, user: &User) -> WebAccess {
+        if let Some(search) = user.firecrawl().await {
+            return WebAccess {
+                key: Some(search.key().clone()),
+                search: Some(search),
+            };
+        }
+
+        WebAccess {
+            search: self.search(),
+            key: self.firecrawl_key(),
+        }
+    }
+
     /// The server's Firecrawl search tool, if configured.
-    pub(crate) fn search(&self) -> Option<Arc<SearchTool>> {
+    fn search(&self) -> Option<Arc<SearchTool>> {
         self.tools
             .search
             .read()
@@ -416,12 +432,17 @@ impl App {
     }
 
     /// The server's Firecrawl API key, if configured.
-    pub(crate) fn firecrawl_key(&self) -> Option<SecretString> {
+    fn firecrawl_key(&self) -> Option<SecretString> {
         self.tools
             .firecrawl_key
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// Whether the server has a Firecrawl key, for users without their own.
+    pub(crate) fn has_firecrawl_key(&self) -> bool {
+        self.firecrawl_key().is_some()
     }
 
     /// The server's configured public base URL / custom domain, if any.

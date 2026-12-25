@@ -65,6 +65,28 @@ pub(super) async fn set_composio_integration(
     cx.user.set_composio_integration(secret).await
 }
 
+/// Whose Firecrawl key the caller's chats use.
+pub(super) async fn get_firecrawl_integration(
+    cx: Cx,
+    _: GetFirecrawlIntegration,
+) -> Reply<FirecrawlIntegration> {
+    cx.user
+        .firecrawl_integration(cx.app.has_firecrawl_key())
+        .await
+}
+
+/// Saves or removes the caller's own Firecrawl key.
+pub(super) async fn set_firecrawl_integration(
+    cx: Cx,
+    SetFirecrawlIntegration { api_key }: SetFirecrawlIntegration,
+) -> Reply<FirecrawlIntegration> {
+    let secret = api_key.map(|text| SecretString::from(text.expose().to_owned()));
+    cx.user.set_firecrawl_key(secret).await?;
+    cx.user
+        .firecrawl_integration(cx.app.has_firecrawl_key())
+        .await
+}
+
 pub(super) async fn connect_app(cx: Cx, ConnectApp { slug }: ConnectApp) -> Reply<ConnectLink> {
     cx.user.connect_app(&slug).await
 }
