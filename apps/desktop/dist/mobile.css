@@ -63,8 +63,9 @@
     background: var(--frame);
     border-right: 1px solid var(--border);
     padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
-    box-shadow: 0 18px 48px color-mix(in srgb, var(--shade) 70%, transparent);
   }
+  /* Only while it shows: closed, its shadow would fall on the chat's left edge. */
+  .cwin > .cc-side:is(.drawer-open, .dragging) { box-shadow: 0 18px 48px color-mix(in srgb, var(--shade) 70%, transparent) }
   .cwin > .cc-side.drawer-open { transform: translateX(0) }
   .cwin > .cc-side.dragging {
     transition: none;
@@ -186,6 +187,11 @@ html[data-mobile="1"] .cwin > .cc-main {
   border-radius: 0;
   box-shadow: none;
 }
+
+/* A phone's reply takes the full width, with no face beside it. */
+:root[data-mobile="1"][data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .dcoderen.agent { min-height: 0; padding: 0 }
+:root[data-mobile="1"][data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .turn > :not(.dcoderen) { margin-left: 0 }
+:root[data-mobile="1"] .dbar[data-mode="window"][data-view="chat"] .dcoderen.agent > .dreplyface.dreplyface { display: none }
 
 /* A held suggestion's prompt: a sheet from the bottom edge, dragged down to dismiss. */
 html[data-mobile="1"] .dstarters .dbtn { transition: transform 160ms var(--ease), background 160ms ease; -webkit-tap-highlight-color: transparent }

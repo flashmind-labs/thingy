@@ -129,5 +129,4 @@ test("pinned chats head the one chat list, with a pin and their bot", async ({ p
   await expect(rows.nth(1).getByTitle("Researcher")).toBeVisible();
   const left = await rows.locator(".tt").evaluateAll(all => all.map(el => Math.round(el.getBoundingClientRect().left)));
   expect(new Set(left).size).toBe(1);
-  if (process.env.SHOT) await side.screenshot({ path: process.env.SHOT });
 });

@@ -206,9 +206,29 @@ test.describe("on a phone", () => {
     await ask.fill("One more thing");
     await expect(send).toBeInViewport({ ratio: 1 });
     await expect(page.locator("#bar .dhints kbd")).toHaveCount(0);
-    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
     await send.click();
     await expect(page.locator("#queue")).toContainText("One more thing");
     await expect(ask).toHaveValue("");
+  });
+
+  test("a reply starts at the chat's left edge, and the closed menu casts no shadow on it", async ({ page }) => {
+    const tool = { kind: "tool", name: "memory", label: "Searching", success: true, route: null, shown: null, file: null, images: [], products: null, cards: null, chart: null, choice: null, agent: null, output: "", arguments: null };
+    const history = [{ role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [tool, { kind: "text", html: "<p>The answer.</p>" }], replies: [], model: "" }];
+    await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
+    await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+
+    // The look the app starts with; the full one never had the gap.
+    await page.evaluate(() => { document.documentElement.dataset.detail = "simple"; });
+
+    const reply = page.locator(".dcoderen.agent .dreplytext"), left = async (selector: string) => (await page.locator(selector).first().boundingBox())?.x;
+    await expect(reply).toContainText("The answer.");
+    expect(await left(".dcoderen.agent .dreplytext")).toBe(await left("#pane-box .dinput"));
+    expect(await left("#body .turn > .tools")).toBe(await left("#pane-box .dinput"));
+    await expect(page.locator(".dreplyface")).toBeHidden();
+
+    const side = page.locator("#side");
+    await expect(side).toHaveCSS("box-shadow", "none");
+    await page.getByRole("button", { name: "Menu" }).click();
+    await expect(side).not.toHaveCSS("box-shadow", "none");
   });
 });

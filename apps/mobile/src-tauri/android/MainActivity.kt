@@ -19,10 +19,13 @@ class MainActivity : TauriActivity() {
     root.setBackgroundColor(Color.parseColor("#111113"))
     ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
       val bars = insets.getInsets(
-        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
+        WindowInsetsCompat.Type.systemBars() or
+          WindowInsetsCompat.Type.displayCutout() or
+          WindowInsetsCompat.Type.ime()
       )
       view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-      insets
+      // The padding keeps the page clear of them, so the web view must not add them again.
+      WindowInsetsCompat.CONSUMED
     }
   }
 }
