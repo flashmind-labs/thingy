@@ -4,7 +4,7 @@ import { focusBack, openSheet } from "./parts.ts";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createDocumentScope } from "./document-root.tsx";
-import { ConfirmView, MenuBox, RenameView } from "./menu-views.tsx";
+import { ConfirmView, MenuBox, RenameView, type MenuPlace } from "./menu-views.tsx";
 
 /// A line that does something; `warn` reads it in red. Untagged, as most
 /// menus hold only these.
@@ -48,20 +48,29 @@ export function menuLines(items: readonly MenuItem[]): MenuLine[] {
   });
 }
 
-let open: { close: () => void } | null = null;
+let open: { close: () => void; by: HTMLElement | null } | null = null;
 
 /// Opens a menu titled `title` where `e` was clicked, in place of the system's. The
 /// returned function swaps in a fuller list while the menu is still open.
 export function openMenu(e: MouseEvent, title: string, items: readonly MenuItem[]) {
   e.preventDefault();
   e.stopPropagation();
+  return showMenu({ x: e.clientX, y: e.clientY }, title, items);
+}
+
+/// Opens a menu above the button `by`, or closes the one it opened.
+export function openMenuBy(by: HTMLElement, title: string, items: readonly MenuItem[]) {
+  if (open?.by === by) return closeMenu();
+  showMenu(by, title, items);
+}
+
+function showMenu(at: MenuPlace, title: string, items: readonly MenuItem[]) {
   closeMenu();
   const back = document.activeElement;
   const owner = createDocumentScope<"menu">();
-  const at = { x: e.clientX, y: e.clientY };
   let current = items;
   let MenuView: typeof import("./context-menu-view.tsx").ContextMenu | null = null;
-  const mine = { close: () => { owner.dispose(); if (open === mine) open = null; } };
+  const mine = { by: at instanceof HTMLElement ? at : null, close: () => { owner.dispose(); if (open === mine) open = null; } };
   const choose = (index: number) => {
     const item = menuLines(current)[index];
     if (item) { mine.close(); item.on(); }

@@ -3,9 +3,13 @@ import { reason } from "./format.ts";
 import { useLayer } from "./parts.ts";
 import type { ConfirmOptions, RenameOptions } from "./menu.ts";
 
-/// The box of a right-click menu at `at`, kept inside the window. A click
-/// outside it, leaving the window or a scroll closes it; Esc also gives focus back.
-export function MenuBox({ at, close, escape, children }: { at: { x: number; y: number }; close(): void; escape(): void; children?: ReactNode }) {
+/// Where a menu opens: at a click, or above the button that opened it.
+export type MenuPlace = { x: number; y: number } | HTMLElement;
+
+/// The box of a menu at `at`, kept inside the window. A click outside it, leaving
+/// the window or a scroll closes it; Esc also gives focus back. One above a button
+/// follows it instead, as when a phone's keyboard closes under both.
+export function MenuBox({ at, close, escape, children }: { at: MenuPlace; close(): void; escape(): void; children?: ReactNode }) {
   const menuBox = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<CSSProperties>({});
   useLayoutEffect(() => {
@@ -14,7 +18,13 @@ export function MenuBox({ at, close, escape, children }: { at: { x: number; y: n
 
     const fit = () => {
       const r = box.getBoundingClientRect();
-      const left = Math.max(4, Math.min(at.x, innerWidth - r.width - 4)), top = Math.max(4, Math.min(at.y, innerHeight - r.height - 4));
+      const inside = (x: number) => Math.max(4, Math.min(x, innerWidth - r.width - 4));
+      if (at instanceof HTMLElement) {
+        // Held by its bottom edge, so it grows up from the button as its lines land.
+        const button = at.getBoundingClientRect(), left = inside(button.left), bottom = innerHeight - button.top + 6;
+        return setPlace(was => was.left === left && was.bottom === bottom ? was : { left, bottom });
+      }
+      const left = inside(at.x), top = Math.max(4, Math.min(at.y, innerHeight - r.height - 4));
       setPlace(was => was.left === left && was.top === top ? was : { left, top });
     };
     fit();
@@ -22,11 +32,14 @@ export function MenuBox({ at, close, escape, children }: { at: { x: number; y: n
     // Lines can land after this pass, and a wider list must still fit.
     const resized = new ResizeObserver(fit);
     resized.observe(box);
-    return () => resized.disconnect();
+    if (at instanceof HTMLElement && at.parentElement) resized.observe(at.parentElement);
+    window.addEventListener("resize", fit);
+    return () => { resized.disconnect(); window.removeEventListener("resize", fit); };
   }, [at, children]);
   useLayer(true, escape);
   useEffect(() => {
-    const away = (event: MouseEvent) => { if (!(event.target instanceof Node) || !menuBox.current?.contains(event.target)) close(); };
+    const by = at instanceof HTMLElement ? at : null;
+    const away = (event: MouseEvent) => { if (!(event.target instanceof Node) || !menuBox.current?.contains(event.target) && !by?.contains(event.target)) close(); };
     const keys = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       escape();
@@ -38,7 +51,7 @@ export function MenuBox({ at, close, escape, children }: { at: { x: number; y: n
     window.addEventListener("blur", close);
     // Scrolling closes the menu, but not the scroll that brought the tapped
     // button into view, which lands in the next frame (the phone header).
-    const frame = requestAnimationFrame(() => window.addEventListener("scroll", close, true));
+    const frame = requestAnimationFrame(() => { if (!by) window.addEventListener("scroll", close, true); });
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("mousedown", away, true);
@@ -46,7 +59,7 @@ export function MenuBox({ at, close, escape, children }: { at: { x: number; y: n
       window.removeEventListener("blur", close);
       window.removeEventListener("scroll", close, true);
     };
-  }, [close, escape]);
+  }, [at, close, escape]);
 
   return <div className="cc-menu" ref={menuBox} style={place}>{children}</div>;
 }

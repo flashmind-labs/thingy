@@ -1,0 +1,67 @@
+// The + in the prompt: pictures and files from the device, or a drawing made here.
+import { createElement } from "react";
+import { MAX_IMAGES, PIC_SIDE, attach, attachPicture, attachedCount, attachError } from "./attach.ts";
+import { focusAsk } from "./chat.ts";
+import { drawingPicture } from "./draw-paint.ts";
+import { drawing, forgetDrawing, redo, undo } from "./draw-state.ts";
+import { DrawPage } from "./draw-view.tsx";
+import { Icon } from "../ui/icons.tsx";
+import { openMenuBy, type MenuItem } from "../ui/menu.ts";
+import { openSheet } from "../ui/parts.ts";
+import { commandKey, MOBILE } from "../ui/platform.ts";
+
+/// `send` sends the prompt as it stands, with what is attached.
+export function AttachButton({ send }: { send(): void }) {
+  const items: MenuItem[] = [
+    ...MOBILE ? [{ label: "Photos", on: () => pickFiles("image/*") }] : [],
+    { label: MOBILE ? "Files" : "Files…", on: () => pickFiles("") },
+    { label: "Draw", on: () => openDrawing(send) },
+  ];
+  return <button type="button" className="dattach" aria-label="Attach" title="Attach files or draw" aria-haspopup="menu" onClick={event => openMenuBy(event.currentTarget, "Attach", items)}><Icon name="plus" size={18} /></button>;
+}
+
+let picker: HTMLInputElement | null = null;
+
+/// Opens the system's picker for files of type `accept`, any when empty.
+function pickFiles(accept: string) {
+  picker?.remove();
+  // In the page while it is open: a web view may drop one nothing holds.
+  const input = picker = document.createElement("input");
+  Object.assign(input, { type: "file", multiple: true, accept, hidden: true });
+  const done = () => { input.remove(); if (picker === input) picker = null; };
+  input.addEventListener("cancel", done);
+  input.addEventListener("change", () => {
+    const files = [...input.files ?? []];
+    done();
+    void attach(files).then(() => { if (!MOBILE) focusAsk(); });
+  });
+  document.body.append(input);
+  input.click();
+}
+
+function openDrawing(send: () => void) {
+  /// Puts the drawing in the message; false when it cannot carry one more.
+  const add = () => {
+    const picture = drawingPicture(drawing.getState().strokes, PIC_SIDE);
+    if (!picture) return false;
+    sheet.close();
+    if (attachedCount() >= MAX_IMAGES) { attachError(`Up to ${MAX_IMAGES} attachments in one message`); return false; }
+    attachPicture(picture);
+    forgetDrawing();
+    return true;
+  };
+  const addAndSend = () => { if (add()) send(); };
+  const sheet = openSheet("Draw", "dw-sheet", {
+    scrim: "dw-scrim",
+    onKey: event => {
+      if (!commandKey(event)) return;
+      const key = event.key.toLowerCase();
+      if (key === "z") { if (event.shiftKey) redo(); else undo(); }
+      else if (key === "enter") addAndSend();
+      else return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    },
+  });
+  sheet.render(createElement(DrawPage, { close: sheet.close, add: () => { add(); }, send: addAndSend }));
+}

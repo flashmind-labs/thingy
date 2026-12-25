@@ -18,7 +18,7 @@ export interface AskFile {
   id?: string;
 }
 
-// Pictures and files pasted or dropped into the prompt, sent with the next
+// Pictures and files picked, drawn, pasted or dropped into the prompt, sent with the next
 // message. Each picture is shrunk and sent as JPEG, as the phone does; other
 // files go as they are, up to MAX_UPLOAD in all.
 export const attached: { pics: string[]; files: Attachment[]; error: string; timer?: ReturnType<typeof setTimeout> } = { pics: [], files: [], error: "" };
@@ -67,7 +67,13 @@ export function attachError(text: string) {
   attached.timer = setTimeout(() => { attached.error = ""; drawAttached(); }, 4000);
 }
 
-/// Adds files from a paste or a drop: pictures shrunk, up to `MAX_IMAGES`;
+/// Adds a picture that is ready to send, as a JPEG data URI.
+export function attachPicture(url: string) {
+  attached.pics.push(url);
+  drawAttached();
+}
+
+/// Adds files from the picker, a paste or a drop: pictures shrunk, up to `MAX_IMAGES`;
 /// other files, or pictures that cannot be drawn, as they are.
 export async function attach(files: Iterable<File>) {
   const all = [...files];
