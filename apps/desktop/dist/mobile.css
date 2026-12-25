@@ -44,6 +44,9 @@
     background: var(--ink);
   }
 
+  .cwin > .cc-main, .cwin .cc-beside { grid-column: 1 }
+  .cwin .cc-beside { margin: 0 }
+
   .cc-menu-btn { display: inline-flex }
   .cc-drawer-scrim:not([hidden]) { display: block }
 
@@ -194,6 +197,15 @@ html[data-mobile="1"] .cwin > .cc-main {
 :root[data-mobile="1"] .dbar[data-mode="window"][data-view="chat"] .dcoderen.agent > .dreplyface.dreplyface { display: none }
 
 /* A held suggestion's prompt: a sheet from the bottom edge, dragged down to dismiss. */
+/* The side panel is a page over the whole app, slid in from the right, also on an unfolded phone. */
+html[data-mobile="1"] .cwin .cc-beside { --slide: 0px; position: fixed; inset: 0; z-index: 38; width: auto; margin: 0; padding: 0; transform: translateX(var(--slide)); animation-name: panel-over-in }
+html[data-mobile="1"] .cwin .cc-beside[data-leaving] { animation-name: panel-over-out }
+html[data-mobile="1"] .cc-beside-page { width: 100%; border-radius: 0; box-shadow: none }
+html[data-mobile="1"] .cc-beside-head { padding: max(6px, env(safe-area-inset-top)) 8px 6px }
+html[data-mobile="1"] .cc-beside-head b { font-size: 15px; line-height: 20px }
+html[data-mobile="1"] .cc-beside-act { width: 40px; height: 40px }
+html[data-mobile="1"] .cc-beside-page > :last-child { padding-bottom: env(safe-area-inset-bottom) }
+
 html[data-mobile="1"] .dstarters .dbtn { transition: transform 160ms var(--ease), background 160ms ease; -webkit-tap-highlight-color: transparent }
 html[data-mobile="1"] .dstarters .dbtn:active { transform: scale(.96); background: var(--hover) }
 .am-scrim.dpsheet-scrim { z-index: 45; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 0; overflow: hidden; background: rgb(0 0 0 / .45); touch-action: none;

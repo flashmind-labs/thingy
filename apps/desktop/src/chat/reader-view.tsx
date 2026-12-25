@@ -13,16 +13,8 @@ import {
 /// An email an approval card names, read whole over the chat: its header,
 /// its body, and the files it carries by name. `title` shows while it reads.
 export function Reader({ email, title, onClose }: { email: EmailRef; title: string; onClose(): void }) {
-  const [state, setState] = useState<ReaderState>({ kind: "loading" });
+  const [state, showImages] = useEmail(email);
   const close = useRef<HTMLButtonElement>(null), dialog = useDialogRef();
-
-  useEffect(() => {
-    let active = true;
-    invoke<EmailView>("read_email", { email })
-      .then(read => { if (active) setState({ kind: "ready", email: read, images: false }); })
-      .catch(error => { if (active) setState({ kind: "failed", message: readFailure(error) }); });
-    return () => { active = false; };
-  }, [email.app, email.id, email.account]);
   useLayoutEffect(() => { close.current?.focus(); }, []);
   // Escape closes it wherever focus is, even after a click in the email.
   useEffect(() => pushLayer(() => onClose()), [onClose]);
@@ -34,13 +26,35 @@ export function Reader({ email, title, onClose }: { email: EmailRef; title: stri
   return <div ref={dialog} className="dover dreader" role="dialog" aria-modal="true" aria-label={subject} onKeyDown={onKeyDown}>
     <div className="vt">
       <span className="tt"><b>{subject}</b>{state.kind === "ready" && <small>{readerDate(state.email.date)}</small>}</span>
-      {offersImages(state) && <button type="button" className="dbtn" onClick={() => setState(s => s.kind === "ready" ? { ...s, images: true } : s)}><Icon name="image" size={14} />Show images</button>}
+      {offersImages(state) && <button type="button" className="dbtn" onClick={showImages}><Icon name="image" size={14} />Show images</button>}
       <button ref={close} type="button" className="dbtn" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
     </div>
-    {state.kind === "loading" && <div className="dmuted dcenter dfill" role="status">Reading the email...</div>}
-    {state.kind === "failed" && <div className="dmuted dcenter dfill" role="alert">{state.message}</div>}
-    {state.kind === "ready" && <ReadEmail email={state.email} source={email} images={state.images} />}
+    <EmailPage state={state} email={email} />
   </div>;
+}
+
+/// Reads `email` whole; the second value shows its remote pictures.
+export function useEmail(email: EmailRef): [ReaderState, () => void] {
+  const [state, setState] = useState<ReaderState>({ kind: "loading" });
+
+  useEffect(() => {
+    let active = true;
+    invoke<EmailView>("read_email", { email })
+      .then(read => { if (active) setState({ kind: "ready", email: read, images: false }); })
+      .catch(error => { if (active) setState({ kind: "failed", message: readFailure(error) }); });
+    return () => { active = false; };
+  }, [email.app, email.id, email.account]);
+
+  return [state, () => setState(current => current.kind === "ready" ? { ...current, images: true } : current)];
+}
+
+/// What shows under the title: the email, or how reading it goes.
+export function EmailPage({ state, email }: { state: ReaderState; email: EmailRef }) {
+  switch (state.kind) {
+    case "loading": return <div className="dmuted dcenter dfill" role="status">Reading the email...</div>;
+    case "failed": return <div className="dmuted dcenter dfill" role="alert">{state.message}</div>;
+    case "ready": return <ReadEmail email={state.email} source={email} images={state.images} />;
+  }
 }
 
 function ReadEmail({ email, source, images }: { email: EmailView; source: EmailRef; images: boolean }) {

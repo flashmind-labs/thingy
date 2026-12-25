@@ -9,7 +9,7 @@ import { COPY_ICON, ICON } from "../ui/icons.tsx";
 import { fileKind, fileSize, GONE_PIC, loadPic, viewerAct, viewerKeys, type ViewerPic } from "./media.ts";
 import { useDialogRef } from "../ui/parts.ts";
 
-function ViewerImage({ picture }: { picture: ViewerPic }) {
+export function ViewerImage({ picture }: { picture: ViewerPic }) {
   const file = picture.file;
   const [url, setUrl] = useState<string | null>(file ? null : picture.url);
   const [gone, setGone] = useState(false);
@@ -23,11 +23,14 @@ function ViewerImage({ picture }: { picture: ViewerPic }) {
   return gone ? <div className="dmuted dcenter dfill">{GONE_PIC}</div> : <img ref={zoom} alt={picture.caption ?? ""} src={url ?? undefined} onError={() => setGone(true)} />;
 }
 
+/// What a picture is called: its file's name, or the site it is on.
+export const pictureName = (picture: ViewerPic) => picture.file ? picture.file.name : picture.name || hostOf(picture.url);
+
 export function Viewer({ pictures, at }: { pictures: ViewerPic[]; at: number }) {
   const picture = pictures[at], many = pictures.length > 1;
   const close = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { close.current?.focus(); }, [at]);
-  const name = picture.file ? picture.file.name : picture.name || hostOf(picture.url);
+  const name = pictureName(picture);
   const about = [many ? `${at + 1} of ${pictures.length}` : "", picture.file ? [fileKind(picture.file), picture.file.size ? fileSize(picture.file.size) : ""].filter(Boolean).join(", ") : ""].filter(Boolean).join(" · ");
   const keeps = !!picture.file || !!picture.saves, dialog = useDialogRef();
   const keys: [string, string][] = [...(many ? [["← →", "move"] as [string, string]] : []), ...(keeps ? [["⌘S", "save"] as [string, string], ["⌘C", "copy"] as [string, string]] : []), ["esc", "close"]];

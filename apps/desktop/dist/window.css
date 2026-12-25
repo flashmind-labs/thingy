@@ -166,3 +166,53 @@ html, body.cbody { background: var(--frame) }
 .cc-set .dset-pages button[aria-current="true"] svg { color: var(--fg) }
 .cc-set .dset-top b { font-size: 22px; letter-spacing: -.03em }
 .cc-set .dset-close { border: 0; border-radius: var(--radius-sm) }
+
+/* The side panel: a file, pictures or an email beside the chat. Its width grows from nothing, so the chat narrows with it. */
+.cwin { --panel-w: clamp(380px, 42vw, 680px); --panel-ms: 200ms; --panel-ease: cubic-bezier(.2, .8, .2, 1) }
+.cwin > .cc-main { grid-column: 2; grid-row: 1 }
+.cc-beside-host { display: contents }
+.cc-beside { grid-column: 3; grid-row: 1; position: relative; min-height: 0; width: var(--panel-w); margin: 8px 0; padding-right: 8px; overflow: clip; animation: panel-in var(--panel-ms) var(--panel-ease) }
+.cc-beside[data-leaving] { animation: panel-out var(--panel-ms) var(--panel-ease) forwards }
+@keyframes panel-in { from { width: 0; padding-right: 0; opacity: 0 } }
+@keyframes panel-out { to { width: 0; padding-right: 0; opacity: 0 } }
+/* Its page keeps its full width while the panel grows, so nothing in it wraps anew. */
+.cc-beside-page { box-sizing: border-box; display: flex; flex-direction: column; width: calc(var(--panel-w) - 8px); height: 100%; border-radius: 14px; background: var(--ink); box-shadow: inset 0 0 0 1px var(--hairline); overflow: hidden; animation: panel-page 120ms ease }
+@keyframes panel-page { from { opacity: 0 } }
+.cc-beside-head { flex: none; display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 6px 10px 6px 18px; border-bottom: 1px solid var(--border) }
+.cc-beside-head .tt { flex: 1; min-width: 0; display: grid }
+.cc-beside-head :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none }
+.cc-beside-head b { font-size: 13px; line-height: 18px; font-weight: 600 }
+.cc-beside-head small { font-size: 12px; line-height: 16px; color: var(--muted) }
+.cc-beside-act { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); cursor: pointer }
+.cc-beside-act:hover { background: var(--hover); color: var(--fg) }
+.cc-beside-act:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.cc-beside-note { padding: 24px; text-align: center }
+.cc-beside-bad { flex: none; padding: 8px 18px; font-size: 12px; color: var(--err) }
+.cc-beside-text { flex: 1; min-height: 0; margin: 0; padding: 16px 18px; overflow: auto; font: 12.5px/20px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; cursor: auto; outline: 0 }
+.cc-beside .dreader { flex: 1; min-height: 0; display: flex; flex-direction: column }
+.cc-beside-pictures { flex: 1; min-height: 0; display: flex; flex-direction: column }
+.cc-beside-picture { flex: 1; min-height: 0; display: grid; place-items: center; padding: 16px; overflow: hidden }
+.cc-beside-picture img { max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; transform-origin: 0 0; touch-action: none }
+.cc-beside-caption { flex: none; margin: 0; padding: 0 18px 12px; text-align: center; font-size: 13px; color: var(--muted) }
+.cc-beside-turn { flex: none; display: flex; justify-content: center; gap: 8px; padding: 0 18px 14px }
+.cc-pdf { --zoom: 1; flex: 1; min-height: 0; overflow: auto; background: var(--elev); touch-action: pan-x pan-y; outline: 0 }
+.cc-pdf-pages { box-sizing: border-box; display: grid; gap: 12px; width: calc(100% * var(--zoom)); padding: 12px }
+.cc-pdf canvas { display: block; width: 100%; height: auto; background: #fff; border-radius: 2px }
+
+/* With no room for both, the panel covers the chat and slides over it. */
+@media (max-width: 1040px) {
+  .cc-beside { --panel-w: auto; grid-column: 2; z-index: 5; width: auto; margin: 8px 8px 8px 0; padding: 0; --slide: 0px; transform: translateX(var(--slide)); animation-name: panel-over-in }
+  .cc-beside[data-leaving] { animation-name: panel-over-out }
+  .cc-beside-page { width: 100% }
+}
+@keyframes panel-over-in { from { transform: translateX(100%) } }
+@keyframes panel-over-out { to { transform: translateX(100%) } }
+/* Full screen: over the whole window, while the chat under it keeps its width until the panel goes. */
+.cc-beside.moved:not([data-leaving]) { animation: none }
+.cwin > .cc-beside-host > .cc-beside.full { --slide: 0px; position: fixed; inset: 0; z-index: 38; width: auto; margin: 0; padding: 0; transform: translateX(var(--slide)) }
+.cwin > .cc-beside-host > .cc-beside.full[data-leaving] { animation-name: panel-over-out }
+.cc-beside.full > .cc-beside-page { width: 100%; border-radius: 0; box-shadow: none }
+/* The Mac's window buttons sit over its corner. */
+.cc-beside.full[data-lights] .cc-beside-head { padding-left: 84px }
+@media (min-width: 1041px) { .cwin:has(.cc-beside.full:not([data-leaving])) > .cc-main { margin-right: calc(var(--panel-w) + 8px) } }
+@media (prefers-reduced-motion: reduce) { .cc-beside, .cc-beside[data-leaving], .cc-beside-page { animation: none } }

@@ -22,6 +22,7 @@ admin.sock
 
 /apps/diagrams/node_modules/
 /apps/desktop/dist/diagrams/
+/apps/desktop/dist/pdf/
 
 /apps/desktop/src-tauri/sparkle/
 /apps/desktop/src-tauri/binaries/

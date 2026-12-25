@@ -1,0 +1,273 @@
+import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
+import { Icon } from "../ui/icons.tsx";
+import { pushLayer } from "../ui/escape.ts";
+import { MOBILE, WINDOWS } from "../ui/platform.ts";
+import { invoke } from "../ui/tauri.ts";
+import { copyPic, copyUrl, fileKind, fileSize, GONE, savePic, saveSentFile, saveUrl, type SentFile, type ViewerPic } from "./media.ts";
+import { swipeCloses, type PanelContent } from "./panel-state.ts";
+import { EmailPage, useEmail } from "./reader-view.tsx";
+import { offersImages, readerDate, type EmailRef } from "./reader-state.ts";
+import { pictureName, ViewerImage } from "./viewer-view.tsx";
+
+const PdfPages = lazy(() => import("./pdf-view.tsx"));
+
+interface Props {
+  content: PanelContent;
+  /// Changes when the panel turns to something else, which then fades in.
+  identity: string;
+  /// Whether it slides out.
+  leaving: boolean;
+  show(content: PanelContent): void;
+  close(): void;
+}
+
+/// Whether the panel fills a computer's window, and what turns that on and off.
+const FullScreen = createContext<{ full: boolean; toggle(): void }>({ full: false, toggle: () => {} });
+
+export function SidePanel({ content, identity, leaving, show, close }: Props) {
+  const panel = useRef<HTMLElement>(null);
+  useSwipeAway(panel, close);
+  // Opened again before it had slid out, it starts from its own place.
+  useLayoutEffect(() => { if (!leaving) panel.current?.style.removeProperty("--slide"); }, [leaving]);
+  const { full, moved, toggle } = useFullScreen(panel, leaving);
+  // The chat's own keys, such as a digit that answers a question, stay out of
+  // the panel; the app's shortcuts still work from it.
+  const onKeyDown = (event: KeyboardEvent) => { if (!event.metaKey && !event.ctrlKey && !event.altKey) event.stopPropagation(); };
+
+  return <aside ref={panel} id="side-panel" className={`cc-beside${full ? " full" : ""}${moved ? " moved" : ""}`} data-lights={!WINDOWS && !MOBILE ? "" : undefined} aria-label="Side panel" data-leaving={leaving ? "" : undefined} inert={leaving} onKeyDown={onKeyDown}>
+    <FullScreen value={{ full, toggle }}><div className="cc-beside-page" key={identity}><Page content={content} show={show} close={close} /></div></FullScreen>
+  </aside>;
+}
+
+function Page({ content, show, close }: Pick<Props, "content" | "show" | "close">) {
+  switch (content.kind) {
+    case "file": return <FilePage file={content.file} preview={content.preview} close={close} />;
+    case "pictures": return <PicturesPage pictures={content.pictures} at={content.at} turn={at => show({ ...content, at })} close={close} />;
+    case "email": return <EmailPanel email={content.email} title={content.title} close={close} />;
+  }
+}
+
+/// The panel's title, its buttons, and the one that closes it: an X on a computer, Back on a phone.
+function Head({ title, about, close, children }: { title: string; about: string; close(): void; children?: ReactNode }) {
+  const button = useRef<HTMLButtonElement>(null), { full, toggle } = useContext(FullScreen);
+  useLayoutEffect(() => { button.current?.focus({ preventScroll: true }); }, []);
+  const leave = <button ref={button} type="button" className="cc-beside-act" aria-label={MOBILE ? "Back" : "Close"} title={MOBILE ? "Back" : "Close"} onClick={close}>{MOBILE ? <BackIcon /> : <Icon name="x" />}</button>;
+
+  return <header className="cc-beside-head" data-tauri-drag-region="">
+    {MOBILE && leave}
+    <span className="tt" data-tauri-drag-region=""><b title={title}>{title}</b>{about && <small>{about}</small>}</span>
+    {children}
+    {!MOBILE && <button type="button" className="cc-beside-act" aria-label={full ? "Exit full screen" : "Full screen"} title={full ? "Exit full screen" : "Full screen"} aria-pressed={full} onClick={toggle}><FullIcon full={full} /></button>}
+    {!MOBILE && leave}
+  </header>;
+}
+
+function BackIcon() {
+  return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>;
+}
+
+function OutIcon() {
+  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" /></svg>;
+}
+
+function FullIcon({ full }: { full: boolean }) {
+  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={full ? "M20 10h-6V4M4 14h6v6M14 10l7-7M10 14l-7 7" : "M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"} /></svg>;
+}
+
+function Act({ label, run, children }: { label: string; run(): void; children: ReactNode }) {
+  return <button type="button" className="cc-beside-act" aria-label={label} title={label} onClick={run}>{children}</button>;
+}
+
+const Note = ({ children, alert = false }: { children: ReactNode; alert?: boolean }) => <div className="dmuted dcenter dfill cc-beside-note" role={alert ? "alert" : "status"}>{children}</div>;
+
+// ---------- Files ----------
+
+type Loaded = { kind: "loading" } | { kind: "ready"; bytes: Uint8Array<ArrayBuffer> } | { kind: "failed"; message: string };
+
+function FilePage({ file, preview, close }: { file: SentFile; preview: "pdf" | "text"; close(): void }) {
+  const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
+  const [refused, setRefused] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    invoke<string>("file_data", { id: file.id, name: file.name, mime: file.mime || null }).then(data => {
+      if (active) setLoaded({ kind: "ready", bytes: Uint8Array.from(atob(data), char => char.charCodeAt(0)) });
+    }).catch(error => { if (active) setLoaded({ kind: "failed", message: String(error) === GONE ? GONE : "Could not open this file." }); });
+    return () => { active = false; };
+  }, [file.id]);
+
+  const openOutside = () => {
+    setRefused(null);
+    invoke("open_file", { id: file.id, name: file.name, mime: file.mime || null }).catch(error => setRefused(`Could not open it in another app. ${error}`));
+  };
+  const about = [fileKind(file), fileSize(file.size)].filter(Boolean).join(", ");
+
+  return <>
+    <Head title={file.name} about={about} close={close}>
+      <Act label="Open in another app" run={openOutside}><OutIcon /></Act>
+      <Act label="Save to Downloads" run={() => void saveSentFile(file)}><Icon name="save" /></Act>
+    </Head>
+    {refused !== null && <div className="cc-beside-bad" role="alert">{refused}</div>}
+    {loaded.kind === "loading" && <Note>Opening the file...</Note>}
+    {loaded.kind === "failed" && <Note alert>{loaded.message}</Note>}
+    {loaded.kind === "ready" && (preview === "pdf"
+      ? <Suspense fallback={<Note>Opening the file...</Note>}><PdfPages bytes={loaded.bytes} fail={() => setLoaded({ kind: "failed", message: "Could not show this PDF. Try opening it in another app." })} /></Suspense>
+      : <pre className="cc-beside-text" tabIndex={0}>{new TextDecoder().decode(loaded.bytes)}</pre>)}
+  </>;
+}
+
+// ---------- Pictures ----------
+
+function PicturesPage({ pictures, at, turn, close }: { pictures: ViewerPic[]; at: number; turn(at: number): void; close(): void }) {
+  const picture = pictures[at], many = pictures.length > 1;
+  const about = [many ? `${at + 1} of ${pictures.length}` : "", picture.file ? [fileKind(picture.file), picture.file.size ? fileSize(picture.file.size) : ""].filter(Boolean).join(", ") : ""].filter(Boolean).join(" · ");
+  const save = () => { if (picture.file) void savePic(picture.file); else void saveUrl(picture.url, picture.name || "image"); };
+  const copy = () => { if (picture.file) void copyPic(picture.file); else void copyUrl(picture.url); };
+  const move = (by: 1 | -1) => { if (at + by >= 0 && at + by < pictures.length) turn(at + by); };
+
+  return <div className="cc-beside-pictures" onKeyDown={event => {
+    if (event.key === "ArrowLeft") move(-1);
+    else if (event.key === "ArrowRight") move(1);
+  }}>
+    <Head title={pictureName(picture)} about={about} close={close}>
+      {picture.file || picture.saves
+        ? <><Act label="Copy" run={copy}><Icon name="copy" /></Act><Act label="Save to Downloads" run={save}><Icon name="save" /></Act></>
+        : !picture.url.startsWith("data:") && <Act label="Open in browser" run={() => void invoke("open_url", { url: picture.url }).catch(() => {})}><OutIcon /></Act>}
+    </Head>
+    <div className="cc-beside-picture"><ViewerImage key={at} picture={picture} /></div>
+    {picture.caption && <p className="cc-beside-caption">{picture.caption}</p>}
+    {many && <div className="cc-beside-turn">
+      <button type="button" className="dbtn" disabled={at === 0} onClick={() => move(-1)}>Previous</button>
+      <button type="button" className="dbtn" disabled={at === pictures.length - 1} onClick={() => move(1)}>Next</button>
+    </div>}
+  </div>;
+}
+
+// ---------- Emails ----------
+
+function EmailPanel({ email, title, close }: { email: EmailRef; title: string; close(): void }) {
+  const [state, showImages] = useEmail(email);
+  const subject = state.kind === "ready" ? state.email.subject || "(no subject)" : title;
+
+  return <>
+    <Head title={subject} about={state.kind === "ready" ? readerDate(state.email.date) : ""} close={close}>
+      {offersImages(state) && <button type="button" className="dbtn" onClick={showImages}><Icon name="image" size={14} />Show images</button>}
+    </Head>
+    <div className="dreader"><EmailPage state={state} email={email} /></div>
+  </>;
+}
+
+// ---------- Full screen ----------
+
+/// How long it grows and shrinks, as `--panel-ms` in `window.css`.
+const GROW: KeyframeAnimationOptions = { duration: 200, easing: "cubic-bezier(.2, .8, .2, 1)" };
+
+/// The panel over the whole window and back. It is laid out once and uncovered
+/// from its place, so a long page does not wrap anew on every frame. `moved` is
+/// set from the first time on: then its entrance must not play again.
+function useFullScreen(panel: RefObject<HTMLElement | null>, leaving: boolean) {
+  const [full, setFull] = useState(false), [moved, setMoved] = useState(false);
+  /// The panel's place beside the chat, as a clip of the window.
+  const place = useRef("inset(0)");
+  const shrinking = useRef<Animation | null>(null);
+  const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const toggle = () => {
+    const el = panel.current;
+    if (!el || shrinking.current) return;
+
+    if (!full) {
+      const box = el.getBoundingClientRect();
+      place.current = `inset(${box.top}px ${Math.max(0, innerWidth - box.right)}px ${innerHeight - box.bottom}px ${box.left}px round 14px)`;
+      setMoved(true);
+      setFull(true);
+      return;
+    }
+
+    if (still()) return setFull(false);
+    const shrink = shrinking.current = el.animate([{ clipPath: "inset(0)" }, { clipPath: place.current }], { ...GROW, fill: "forwards" });
+    shrink.onfinish = () => {
+      shrinking.current = null;
+      flushSync(() => setFull(false));
+      shrink.cancel();
+    };
+  };
+
+  useLayoutEffect(() => {
+    if (full && !still()) panel.current?.animate([{ clipPath: place.current }, { clipPath: "inset(0)" }], GROW);
+  }, [full]);
+  // Escape and Back leave full screen before they close the panel.
+  const leave = useRef(toggle);
+  leave.current = toggle;
+  useEffect(() => full && !leaving ? pushLayer(() => leave.current()) : undefined, [full, leaving]);
+
+  return { full, moved, toggle };
+}
+
+// ---------- Swiping it away ----------
+
+/// On a phone the panel follows a finger that moves right, and closes when
+/// let go far enough.
+function useSwipeAway(panel: RefObject<HTMLElement | null>, close: () => void) {
+  const leave = useRef(close);
+  leave.current = close;
+
+  useEffect(() => {
+    const el = panel.current;
+    if (!MOBILE || !el) return;
+    let drag: { x: number; y: number; distance: number; moving: boolean } | null = null;
+
+    const still = () => {
+      drag = null;
+      el.style.removeProperty("--slide");
+    };
+    const start = (event: TouchEvent) => {
+      if (drag) return still();
+      const touch = event.touches[0];
+      if (event.touches.length !== 1 || scrolledSideways(event.target, el)) return;
+      drag = { x: touch.clientX, y: touch.clientY, distance: 0, moving: false };
+    };
+    const move = (event: TouchEvent) => {
+      if (!drag) return;
+      if (event.touches.length !== 1) return still();
+      const dx = event.touches[0].clientX - drag.x, dy = Math.abs(event.touches[0].clientY - drag.y);
+
+      if (!drag.moving) {
+        if (Math.max(dy, Math.abs(dx)) < 10) return;
+        if (dx < dy * 1.6 || getSelection()?.isCollapsed === false) { drag = null; return; }
+        drag.moving = true;
+      }
+
+      drag.distance = Math.max(0, dx);
+      el.style.setProperty("--slide", `${drag.distance}px`);
+    };
+    const end = (event: TouchEvent) => {
+      if (!drag) return;
+      // It slides out from where the finger left it, so the offset stays.
+      if (event.type === "touchend" && drag.moving && swipeCloses(drag.distance, el.offsetWidth)) {
+        drag = null;
+          leave.current();
+      } else still();
+    };
+
+    el.addEventListener("touchstart", start, { passive: true });
+    el.addEventListener("touchmove", move, { passive: true });
+    el.addEventListener("touchend", end);
+    el.addEventListener("touchcancel", end);
+    return () => {
+      el.removeEventListener("touchstart", start);
+      el.removeEventListener("touchmove", move);
+      el.removeEventListener("touchend", end);
+      el.removeEventListener("touchcancel", end);
+    };
+  }, [panel]);
+}
+
+/// Whether a swipe right from `target` scrolls something back, such as a zoomed page.
+function scrolledSideways(target: EventTarget | null, within: HTMLElement): boolean {
+  for (let at = target instanceof Element ? target : null; at && at !== within; at = at.parentElement) {
+    if (at.scrollLeft > 0 || (at instanceof HTMLImageElement && at.style.transform !== "")) return true;
+  }
+  return false;
+}

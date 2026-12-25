@@ -82,6 +82,7 @@ export function CenterWindow() {
       </div>
       <div className="cc-box" id="pane-box" hidden={!shown} ref={refs.paneBox} />
     </div>
+    <div id="panel-host" className="cc-beside-host" />
     {parts.palette}
   </>;
 }

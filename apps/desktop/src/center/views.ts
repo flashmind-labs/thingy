@@ -16,6 +16,7 @@ import { PageTiming, pageName } from "./page-timing.ts";
 import { windowHistory } from "./window-router.ts";
 import { placeWindowParts } from "./window-root.ts";
 import { closeDrawer, shell, windowHost } from "./window-shell.tsx";
+import { closePanel } from "../chat/panel.ts";
 import { syncMobileBack } from "./mobile-back.ts";
 
 let currentPage: Location | null = null;
@@ -74,7 +75,11 @@ export function go(target: PaneTarget): boolean {
   drawTop();
   drawSide();
   syncMobileBack();
-  if (previous && JSON.stringify(previous) !== JSON.stringify(next)) fadeIn(windowHost("pane-box"));
+  if (previous && JSON.stringify(previous) !== JSON.stringify(next)) {
+    // What the side panel shows belongs to the page left.
+    closePanel();
+    fadeIn(windowHost("pane-box"));
+  }
   void Promise.resolve(mounted).then(() => afterMount(pageName(S.view))).catch(e => console.warn("opening a page:", e));
   return true;
 }

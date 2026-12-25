@@ -8,6 +8,12 @@ import { fileURLToPath } from "node:url";
 cpSync(new URL("../diagrams/assets/", import.meta.url), new URL("dist/diagrams/", import.meta.url), { recursive: true });
 cpSync(new URL("node_modules/maplibre-gl/dist/maplibre-gl-csp-worker.js", import.meta.url), new URL("dist/maplibre-gl-csp-worker.js", import.meta.url));
 
+// PDF.js reads its worker, fonts and decoders next to the app's pages.
+const pdfjs = new URL("node_modules/pdfjs-dist/", import.meta.url), pdf = new URL("dist/pdf/", import.meta.url);
+for (const folder of ["cmaps", "standard_fonts", "wasm", "iccs"]) cpSync(new URL(`${folder}/`, pdfjs), new URL(`${folder}/`, pdf), { recursive: true });
+cpSync(new URL("legacy/build/pdf.worker.min.mjs", pdfjs), new URL("worker.js", pdf));
+cpSync(new URL("LICENSE", pdfjs), new URL("LICENSE", pdf));
+
 // Use MapLibre's CSP build so the worker loads from same-origin dist/maplibre-gl-csp-worker.js
 // instead of an inline blob URL or v6's http(s)-only import.meta.url lookup (which fails on tauri://).
 const maplibreCsp = {

@@ -1,9 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { openDesktop, pageErrors } from "./harness.ts";
 
-test("reply files stay mounted during refresh and open on request", async ({ page }) => {
+test("reply files stay mounted during refresh and open in the side panel", async ({ page }) => {
   const history = [{ role: "user", text: "Make a file", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "tool", name: "send_file", label: "Send file", success: true, route: null, file: { id: "result-1", name: "result.txt", mime: "text/plain", size: 6 }, images: [], products: null, cards: null, chart: null }, { kind: "text", html: "<p>Done.</p>" }], replies: [], model: "" }];
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [], file_data: "SGVsbG8K" });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const card = page.locator(".dfile");
   await expect(card).toContainText("result.txt");
@@ -13,12 +13,15 @@ test("reply files stay mounted during refresh and open on request", async ({ pag
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "open_session").length)).toBeGreaterThan(1);
   expect(await card.evaluate(el => el === Reflect.get(window, "replyFile") && document.activeElement === el)).toBe(true);
   await card.click();
+  const panel = page.locator("#side-panel");
+  await expect(panel.locator("pre")).toHaveText("Hello");
+  await panel.getByRole("button", { name: "Open in another app" }).click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "open_file" && call.args.id === "result-1"))).toBe(true);
   await page.getByRole("button", { name: "Save result.txt" }).click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "save_file" && call.args.id === "result-1"))).toBe(true);
 });
 
-test("reply pictures keep their viewer actions after a history refresh", async ({ page }) => {
+test("reply pictures open in the side panel after a history refresh", async ({ page }) => {
   const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==";
   const history = [{ role: "user", text: "Show an image", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "tool", name: "send_image", label: "Show image", success: true, route: null, file: null, images: [{ url: image, caption: "Example" }, { url: image, caption: "Second" }], products: null, cards: null, chart: null }, { kind: "text", html: "<p>Here.</p>" }], replies: [], model: "" }];
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
@@ -32,13 +35,15 @@ test("reply pictures keep their viewer actions after a history refresh", async (
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "open_session").length)).toBeGreaterThan(1);
   expect(await picture.evaluate(el => el === Reflect.get(window, "replyPicture") && document.activeElement === el)).toBe(true);
   await picture.click();
-  await expect(page.locator("#viewer")).toBeVisible();
-  await expect(page.locator("#viewer .cap")).toHaveText("Example");
-  await expect(page.locator("#viewer [data-v=close]")).toBeFocused();
-  await page.locator("#viewer").press("ArrowRight");
-  await expect(page.locator("#viewer .cap")).toHaveText("Second");
-  await page.locator("#viewer").press("Escape");
-  await expect(page.locator("#viewer")).toHaveCount(0);
+  const panel = page.locator("#side-panel"), close = panel.getByRole("button", { name: "Close" });
+  await expect(panel).toContainText("Example");
+  await expect(panel).toContainText("1 of 2");
+  await expect(close).toBeFocused();
+  await close.press("ArrowRight");
+  await expect(panel).toContainText("Second");
+  await expect(panel.getByRole("button", { name: "Next" })).toBeDisabled();
+  await close.press("Escape");
+  await expect(panel).toHaveCount(0);
   await expect(picture).toBeFocused();
 });
 

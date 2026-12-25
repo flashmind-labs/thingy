@@ -4,6 +4,8 @@ import { Viewer, ViewerNotice } from "./viewer-view.tsx";
 import { IMAGE_TYPES } from "./compose-text.ts";
 import { focusAsk } from "./chat.ts";
 import { $, bar } from "../bar/core.ts";
+import { openPanel, openPanelElement } from "./panel.ts";
+import { previewOf } from "./panel-state.ts";
 import { invoke } from "../ui/tauri.ts";
 import { pushLayer } from "../ui/escape.ts";
 
@@ -112,7 +114,9 @@ function disposeViewer() {
   overlays.remove(["viewer"]);
 }
 
+/// Opens `pics` at picture `at`: in the window's side panel, or over `host` where there is none.
 export function openViewer(pics: ViewerPic[], at: number, host = bar) {
+  if (host === bar && openPanel({ kind: "pictures", pictures: pics, at })) return;
   viewerFocus = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
   disposeViewer();
   viewerHost = host;
@@ -157,6 +161,14 @@ export function viewerKeys(e: KeyboardEvent, cmd: boolean) {
 
   if (act) { e.preventDefault(); viewerAct(act); }
   else if (cmd && key === "q") invoke("quit");
+}
+
+/// Opens a file from the chat: in the window's side panel when that can show it, else in its own app.
+export async function openFile(file: SentFile): Promise<void> {
+  const picture = picMime(file), preview = previewOf(file);
+  if (picture !== null && openPanel({ kind: "pictures", pictures: [{ file: { ...file, mime: picture } }], at: 0 })) return;
+  if (preview !== null && openPanel({ kind: "file", file, preview })) return;
+  await invoke("open_file", { id: file.id, name: file.name, mime: file.mime || null });
 }
 
 /// Saves a picture Thingy sent to Downloads and says where it went.
@@ -225,6 +237,6 @@ let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 export function notice(text: string, { path, bad }: { path?: string; bad?: boolean } = {}) {
   clearTimeout(noticeTimer);
   overlays.remove(["notice"]);
-  overlays.set([{ slot: "notice", host: viewerOpen ? viewerHost : bar, content: createElement(ViewerNotice, { text, path: path ?? null, bad: !!bad }) }]);
+  overlays.set([{ slot: "notice", host: viewerOpen ? viewerHost : openPanelElement() ?? bar, content: createElement(ViewerNotice, { text, path: path ?? null, bad: !!bad }) }]);
   noticeTimer = setTimeout(() => overlays.remove(["notice"]), 5000);
 }
