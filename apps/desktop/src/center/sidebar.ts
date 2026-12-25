@@ -1,5 +1,5 @@
 import { WINDOWS } from "../ui/platform.ts";
-// The sidebar: its links and its groups (pinned, chats and the app's own pages).
+// The sidebar: its links and its groups (chats and the app's own pages).
 import { invoke } from "../ui/tauri.ts";
 import { openPalette } from "./palette.ts";
 import { pane } from "../bar/pane.ts";
@@ -8,7 +8,7 @@ import { nextChat, withPin } from "../bar/recent-state.ts";
 import { refreshHints } from "../bar/hints.ts";
 import { confirmSheet, openMenu, renameSheet } from "../ui/menu.ts";
 import { type ChatItem, type GroupHead, type HeadAction, state, type GroupSlot, type SidebarGroup, groups } from "./state.ts";
-import { type ChatListView, leftArchived, listedChats, pinnedChats } from "./sidebar-chats-state.ts";
+import { type ChatListView, leftArchived, listedChats } from "./sidebar-chats-state.ts";
 import { currentLocation, go, goHome, drawTop } from "./views.ts";
 import { thingyViews } from "../settings/subscription.ts";
 import { assistantFooter, signedOutFooter } from "../settings/server-state.ts";
@@ -20,7 +20,7 @@ import { windowHost } from "./window-shell.tsx";
 import { SidebarShell, SidebarItem, SidebarGroup as SidebarGroupView, type SideFooter, type SideLink } from "./sidebar-shell.tsx";
 import { SidebarBotGroup, SidebarChatRow } from "./sidebar-rows.tsx";
 import { splitChatsByBot, type Bot } from "../lists/bots-state.ts";
-import { loadBotsCache, onBotsChanged, openBotSheet } from "../lists/bots.ts";
+import { findCachedBot, loadBotsCache, onBotsChanged, openBotSheet } from "../lists/bots.ts";
 import type { Dashboard } from "../lists/dashboards-state.ts";
 import { deleteDashboardById, loadDashboardsCache, onDashboardsChanged } from "../lists/dashboards.ts";
 
@@ -52,7 +52,7 @@ export async function reloadGroup(name: string) {
   if (g.again) { g.again = false; reloadGroup(name); }
 }
 
-/// The ids of the chats the sidebar lists, top to bottom: Pinned, Chats, then Bot chats.
+/// The ids of the chats the sidebar lists, top to bottom: the pinned ones, the rest, then bot chats.
 export function sidebarChats(): string[] {
   if (!state.subscribed) return [];
   const pinned = openChats().filter(c => c.pinned);
@@ -114,7 +114,7 @@ let chatFetch: Promise<ChatItem[]> | null = null;
 let serverRunning: string[] = [];
 let runningReadVersion = 0;
 
-/// One fetch feeds both groups, even when both ask at once.
+/// One fetch feeds every load that asks while it runs.
 function fetchChats() {
   if (chatFetch) return chatFetch;
   // The rows come from this Mac's copy; which run elsewhere is the
@@ -144,7 +144,7 @@ export function reloadChats() {
   runningReadVersion++;
   // A fetch that started before this change may miss it: the next one is new.
   chatFetch = null;
-  return Promise.all([reloadGroup("pinned"), reloadGroup("chats"), reloadGroup("dashboards")]);
+  return Promise.all([reloadGroup("chats"), reloadGroup("dashboards")]);
 }
 
 /// Gives the pin button of chat `id` the focus again, unless focus has gone
@@ -161,8 +161,7 @@ function showPinned(id: string, pinned: boolean) {
   S.cache = chatList;
   refreshHints();
 
-  const pins = groups.get("pinned"), chats = groups.get("chats");
-  if (pins?.items) pins.items = pinnedChats(chatList);
+  const chats = groups.get("chats");
   if (chats?.items) chats.items = listedChats(chatList, chatListView);
   drawSide();
 }
@@ -261,20 +260,11 @@ function deleteChat(c: ChatItem) {
 
 function chatReact(c: ChatItem) {
   const on = paneOn(), current = on.view === "chat" && on.session === c.id;
-  return createElement(SidebarChatRow, { chat: c, current, answering: running().has(c.id),
+  return createElement(SidebarChatRow, { chat: c, bot: c.pinned ? findCachedBot(c.bot_id) : null, current, answering: running().has(c.id),
     open: () => { go({ chat: { session: c.id } }); }, pin: () => { void setPinned(c, !c.pinned); },
     archive: () => { void setArchived(c, !c.archived); },
     menu: event => chatMenu(event, c) });
 }
-
-registerSidebarGroup<ChatItem>("pinned", {
-  order: 2,
-  head: () => ({ title: "Pinned", onTitle: null, back: false, actions: [] }),
-  empty: null,
-  load: async () => state.subscribed ? pinnedChats(await fetchChats()) : [],
-  render: chatReact,
-  key: c => c.id,
-});
 
 function dashboardMenu(e: MouseEvent, d: Dashboard) {
   const items = [

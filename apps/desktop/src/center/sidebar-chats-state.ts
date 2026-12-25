@@ -3,15 +3,13 @@ import type { ChatItem } from "./state.ts";
 /// Which chats the sidebar's chat group lists.
 export type ChatListView = "open" | "archived";
 
-/// The chats under Pinned.
-export function pinnedChats(chats: ChatItem[]): ChatItem[] {
-  return chats.filter(c => c.pinned && !c.archived);
-}
-
 export function listedChats(chats: ChatItem[], view: ChatListView): ChatItem[] {
   switch (view) {
-    // Pinned chats show under Pinned; bot chats nest under Bots.
-    case "open": return chats.filter(c => !c.pinned && !c.archived && !c.bot_id);
+    // Pinned chats come first, a bot's too; its other chats nest under Bots.
+    case "open": {
+      const open = chats.filter(c => !c.archived);
+      return [...open.filter(c => c.pinned), ...open.filter(c => !c.pinned && !c.bot_id)];
+    }
     case "archived": return chats.filter(c => c.archived);
   }
 }

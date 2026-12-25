@@ -14,8 +14,10 @@ function Archive({ archived, archive }: { archived: boolean; archive(): void }) 
   return <button type="button" className="arc" aria-label={label} title={label} onClick={event => { event.stopPropagation(); archive(); }}><Icon name="archive" size={13} /></button>;
 }
 
+/// One chat. A pinned one shows a pin for its icon and, when it has one, its `bot`.
 export function SidebarChatRow({
   chat,
+  bot = null,
   current,
   answering,
   nested = false,
@@ -26,6 +28,7 @@ export function SidebarChatRow({
   menu,
 }: {
   chat: ChatItem;
+  bot?: Bot | null;
   current: boolean;
   answering: boolean;
   nested?: boolean;
@@ -38,15 +41,18 @@ export function SidebarChatRow({
   const age = formatSidebarAge(chat.updated_at, now);
   // The open chat is being read.
   const unread = chat.unread && !current;
+  // An archived chat keeps its pin for when it is restored.
+  const pinned = chat.pinned && !chat.archived;
   return (
     <div
-      className={`cc-si cc-chat${nested ? " cc-bot-chat" : ""}${unread ? " unread" : ""}`}
+      className={`cc-si cc-chat${nested ? " cc-bot-chat" : ""}${unread ? " unread" : ""}${pinned ? " pinned" : ""}`}
       onClick={open}
       onContextMenu={event => menu(event.nativeEvent)}
     >
       <button type="button" className="open" title={chat.title} aria-label={unread ? `${chat.title}, unread` : chat.title} aria-current={current ? "true" : undefined}>
-        <span className="sidebar-icon" style={{ display: "contents" }}><Icon name="chat" /></span>
+        <span className="sidebar-icon" style={{ display: "contents" }}><Icon name={pinned ? "pin" : "chat"} /></span>
         <span className="tt">{chat.title}</span>
+        {bot && <span className="cc-chat-bot" title={bot.name}><BotAvatar name={bot.name} color={bot.avatar_color} size={16} /></span>}
         {!answering && age && <span className="n cc-age">{age}</span>}
       </button>
       <Archive archived={chat.archived} archive={archive} />

@@ -49,6 +49,10 @@ html, body.cbody { background: var(--frame) }
 /* A reply not read yet: a dot, and its title in full strength. */
 .cc-side .cc-chat.unread { color: var(--fg) }
 .cc-side .cc-chat.unread .tt { font-weight: 600 }
+/* In Chats the dot comes after the title, so every icon lines up. */
+.cc-side .cc-chat.unread:not(.cc-bot-chat) .open::before { order: 1; margin-left: auto }
+.cc-side .cc-chat.unread:not(.cc-bot-chat) .open .cc-chat-bot { order: 2; margin-left: 0 }
+.cc-side .cc-chat.unread:not(.cc-bot-chat) .open .cc-age { order: 3; margin-left: 0 }
 .cc-side .cc-chat.unread .open::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent) }
 .cc-side .cc-chat.unread .open .cc-age { color: var(--accent) }
 

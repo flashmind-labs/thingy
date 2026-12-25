@@ -168,7 +168,7 @@ button.cc-row:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) 
 .cc-chat:hover .arc, .cc-chat .arc:focus-visible { opacity: 1 }
 .cc-chat .arc:hover { color: var(--hot) }
 .cc-chat:is(:hover, :focus-within) .open { padding-right: 54px }
-.cc-grp.pinned .cc-chat .pa { color: var(--hot) }
+.cc-chat.pinned .pa { color: var(--hot) }
 
 /* Scroll-position indicator and edge fades for the sidebar Chats list. */
 .cc-chat-scroll-wrap { position: relative; display: flex; flex-direction: column; min-width: 0 }
@@ -1199,7 +1199,7 @@ button.pv-row .cc-ag { width: 16px; height: 16px; border-radius: 4px; font-size:
 :root .cwin.side-collapsed .cc-side-list { gap: 0; width: 32px; padding-bottom: 0; overflow: visible }
 :root .cwin.side-collapsed .cc-side-bottom { width: 32px; padding: 0 0 12px; border-top: 0; margin-top: auto }
 :root .cwin.side-collapsed .cc-side .cc-grp { display: flex; flex-direction: column; gap: 4px }
-:root .cwin.side-collapsed .cc-side :is(.cc-grp.pinned, .cc-grp.chats, .cc-grp:has(> .cc-skel)) { display: none }
+:root .cwin.side-collapsed .cc-side :is(.cc-grp.chats, .cc-grp:has(> .cc-skel)) { display: none }
 :root .cwin.side-collapsed .cc-side .cc-grp.views { margin-top: auto }
 /* A thin gap sets Settings apart from the pages. */
 :root .cwin.side-collapsed .cc-side .cc-grp.views .cc-si:not(:only-child):last-child { margin-top: 8px }
@@ -1273,5 +1273,10 @@ button.pv-row .cc-ag { width: 16px; height: 16px; border-radius: 4px; font-size:
 @keyframes motion-rise { from { opacity: 0; transform: translateY(8px) } }
 @keyframes motion-paper { from { background-color: var(--intro) } 55% { background-color: var(--middle) } to { background-color: var(--ink) } }
 
-/* The section already says what a row is; its icon shows on the collapsed rail only. */
-.cwin:not(.side-collapsed) :is(.cc-chat, .cc-dash) .sidebar-icon { display: none !important }
+/* The section already says what a row is; its icon shows on the collapsed rail only. In Chats it tells a pinned one. */
+.cwin:not(.side-collapsed) :is(.cc-bot-chat, .cc-dash) .sidebar-icon { display: none !important }
+.cc-chat .sidebar-icon svg { flex: none; width: 14px; height: 14px; color: var(--dim) }
+.cc-chat.pinned .sidebar-icon svg { color: var(--fg) }
+.cc-chat.pinned .tt { color: var(--fg); font-weight: 600 }
+.cc-chat-bot { flex: none; display: grid; margin-left: auto }
+.cc-chat-bot + .cc-age.cc-age { margin-left: 0 }

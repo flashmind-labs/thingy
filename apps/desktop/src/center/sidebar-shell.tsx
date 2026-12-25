@@ -49,6 +49,7 @@ export function SidebarGroup({ name, group }: { name: string; group: GroupSlot<u
     </div>
   </div>;
 }
+/// How many chats show before the list scrolls, under the pinned ones.
 const VISIBLE_CHATS = 10;
 
 function ChatScroll({ children }: { children: ReactNode }) {
@@ -71,7 +72,7 @@ function ChatScroll({ children }: { children: ReactNode }) {
       );
     };
 
-    const limitRow = el.querySelector(`.cc-chat:nth-child(${VISIBLE_CHATS})`);
+    const limitRow = el.querySelector(`.cc-chat:nth-child(${el.querySelectorAll(".cc-chat.pinned").length + VISIBLE_CHATS})`);
     const resize = () => {
       if (limitRow) {
         const height = limitRow.getBoundingClientRect().bottom - el.getBoundingClientRect().top + el.scrollTop;
@@ -121,6 +122,9 @@ function ChatScroll({ children }: { children: ReactNode }) {
   );
 }
 
+/// The rows a wheel tick steps by: all but the chats their own scrolled list hides.
+const SHOWN_ROWS = '.cc-si:not([data-top="away"] .cc-si, [data-bottom="more"] .cc-si:not(.pinned))';
+
 const TOGGLE_KEYS = WINDOWS ? "Ctrl+\\" : "⌘\\";
 
 export function SidebarShell({ host, links, groups, shortcuts, footer, signIn }: { host: HTMLElement; links: SideLink[]; groups: ReactNode; shortcuts?: ReactNode; footer: SideFooter; signIn(): void }) {
@@ -134,7 +138,7 @@ export function SidebarShell({ host, links, groups, shortcuts, footer, signIn }:
   };
   const label = collapsed ? "Expand sidebar" : "Collapse sidebar";
   const list = useRef<HTMLDivElement>(null);
-  useTickScroll(list, ".cc-si:not(.chats .cc-si)", false);
+  useTickScroll(list, SHOWN_ROWS, false);
 
   const toggleRef = useRef(toggle);
   toggleRef.current = toggle;

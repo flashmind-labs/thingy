@@ -88,7 +88,7 @@ test("the archive button stays put and the list slides when it switches", async 
 
 test("a pin shows before the server answers and goes back when refused", async ({ page }) => {
   await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [{ id: "chat-one", title: "Example chat", pinned: false, updated_at: 1 }] });
-  const open = page.locator("#side .cc-grp.chats .cc-chat"), pinned = page.locator("#side .cc-grp.pinned .cc-chat");
+  const open = page.locator("#side .cc-grp.chats .cc-chat"), pinned = page.locator("#side .cc-grp.chats .cc-chat.pinned");
   await expect(open).toHaveCount(1);
   await page.evaluate(() => {
     const invoke = window.__TAURI__.core.invoke;
@@ -99,9 +99,35 @@ test("a pin shows before the server answers and goes back when refused", async (
   });
   await open.getByRole("button", { name: "Pin to top" }).click();
   await expect(pinned).toHaveText([/Example chat/]);
-  await expect(open).toHaveCount(0);
+  // It stays in the one list, now with a pin.
+  await expect(open).toHaveCount(1);
   await page.evaluate(() => Reflect.get(window, "refusePin")());
   await expect(page.getByText("Could not pin the chat")).toBeVisible();
   await expect(open).toHaveCount(1);
   await expect(pinned).toHaveCount(0);
+});
+
+test("pinned chats head the one chat list, with a pin and their bot", async ({ page }) => {
+  const now = Date.now();
+  const bot = { id: "bot-a", name: "Researcher", description: "", instructions: "", avatar_color: "purple", enabled: true };
+  const chat = (id: string, title: string, more: object = {}) => ({ id, title, pinned: false, archived: false, unread: false, bot_id: null, updated_at: now - 3_600_000, ...more });
+  await openDesktop(page, {
+    status: { link: "linked", signed_out: false, server: true, live: false, session: null },
+    list_bots: [bot],
+    list_sessions: [
+      chat("plain", "Tax questions", { updated_at: now }),
+      chat("meal", "Weekly meal plan", { pinned: true, unread: true }),
+      chat("trip", "Lisbon trip", { pinned: true, bot_id: "bot-a" }),
+      chat("bot-chat", "Paper notes", { bot_id: "bot-a" }),
+      chat("news", "Birthday gift ideas", { unread: true }),
+    ],
+  });
+  const side = page.locator("#side"), rows = side.locator(".cc-grp.chats .cc-chat");
+  await expect(rows.locator(".tt")).toHaveText(["Weekly meal plan", "Lisbon trip", "Tax questions", "Birthday gift ideas"]);
+  await expect(side.getByRole("heading", { name: "Pinned" })).toHaveCount(0);
+  await expect(side.locator(".cc-chat.pinned")).toHaveCount(2);
+  await expect(rows.nth(1).getByTitle("Researcher")).toBeVisible();
+  const left = await rows.locator(".tt").evaluateAll(all => all.map(el => Math.round(el.getBoundingClientRect().left)));
+  expect(new Set(left).size).toBe(1);
+  if (process.env.SHOT) await side.screenshot({ path: process.env.SHOT });
 });

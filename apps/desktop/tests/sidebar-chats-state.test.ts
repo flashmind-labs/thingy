@@ -9,13 +9,14 @@ const rows = [
   chat("plain"),
   chat("pinned", { pinned: true }),
   chat("bot", { bot_id: "b" }),
+  chat("bot-pinned", { bot_id: "b", pinned: true }),
   chat("old", { archived: true }),
   chat("old-pinned", { archived: true, pinned: true }),
   chat("old-bot", { archived: true, bot_id: "b" }),
 ];
 
-test("the open list leaves out pinned, bot and archived chats", () => {
-  assert.deepEqual(listedChats(rows, "open").map(c => c.id), ["plain"]);
+test("the open list has the pinned chats first, and leaves out other bot chats and archived ones", () => {
+  assert.deepEqual(listedChats(rows, "open").map(c => c.id), ["pinned", "bot-pinned", "plain"]);
 });
 
 test("the archived list has every archived chat", () => {

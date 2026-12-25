@@ -28,7 +28,7 @@ const settled = (page: Page) => list(page).evaluate(el => new Promise<number>(re
 async function openList(page: Page) {
   await page.setViewportSize({ width: 1000, height: 420 });
   await openDesktop(page, { status: linked, list_sessions: chats });
-  await expect(page.locator("#side .cc-grp.pinned .cc-chat")).toHaveCount(18);
+  await expect(page.locator("#side .cc-chat.pinned")).toHaveCount(18);
   const box = await list(page).boundingBox();
   if (!box) throw new Error("no sidebar list");
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
