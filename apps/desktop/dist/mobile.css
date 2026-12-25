@@ -185,6 +185,11 @@ html[data-mobile="1"] .cc-pal kbd { display: none }
 
 html[data-mobile="1"] .cwin { height: 100dvh }
 
+/* A tap shows on the button, in its own shape, not as the web view's grey square over it. */
+html[data-mobile="1"] { -webkit-tap-highlight-color: transparent }
+html[data-mobile="1"] :is(button, a, [role="button"]):active:not(:disabled) { opacity: .7 }
+html[data-mobile="1"] .dsend:active:not(:disabled) { transform: scale(.92) }
+
 html[data-mobile="1"] .cwin > .cc-main {
   margin: 0;
   border-radius: 0;

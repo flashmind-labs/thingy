@@ -177,6 +177,19 @@ test("composer defaults thinking to Settings without Auto and switches models ac
 test.describe("on a phone", () => {
   test.use({ userAgent: "Mozilla/5.0 (Linux; Android 17; Phone) AppleWebKit/537.36 Chrome/145.0.0.0 Mobile Safari/537.36", viewport: { width: 390, height: 780 } });
 
+  test("a tap on Send shrinks the round button and draws no square over it", async ({ page }) => {
+    await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
+    await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+    await page.locator("#ask").fill("Hello");
+    const send = page.locator("#sendAsk");
+
+    expect(await send.evaluate(el => getComputedStyle(el).getPropertyValue("-webkit-tap-highlight-color"))).toBe("rgba(0, 0, 0, 0)");
+    const box = (await send.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await expect.poll(async () => (await send.boundingBox())!.width).toBeLessThan(box.width);
+  });
+
   test("Enter adds a line and Send sends, also into a running reply", async ({ page }) => {
     await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
     await page.evaluate(() => {
