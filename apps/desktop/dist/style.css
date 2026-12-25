@@ -2253,7 +2253,7 @@ mark.chat-match.current{background:#f0c14b;color:#181818}
    spare room on the right instead of on both sides. The page's parts sit in wrappers that take
    no box, so these rules reach through them. Sizes sit on a 4px grid; movement is transform and
    opacity only. */
-.dbar[data-mode="window"]:is([data-view="chat"], [data-view="dashboard"]) { --col-l: 24px; --col-r: max(24px, calc(100% - 24px - 880px)); --glide: cubic-bezier(.22, 1, .36, 1) }
+.dbar[data-mode="window"]:is([data-view="chat"], [data-view="dashboard"]) { --col-l: max(24px, calc((100% - 880px) / 2)); --col-r: var(--col-l); --glide: cubic-bezier(.22, 1, .36, 1) }
 .dbar[data-mode="window"][data-view="chat"] .dbody { order: 0; padding: 24px var(--col-r) 16px var(--col-l) }
 .dbar[data-mode="window"][data-view="chat"] .dthumbs { order: 1; padding: 0 var(--col-r) 8px var(--col-l) }
 .dbar[data-mode="window"][data-view="chat"] .dlatest { left: calc(var(--col-l) + (100% - var(--col-l) - var(--col-r)) / 2) }
