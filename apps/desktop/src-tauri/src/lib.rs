@@ -71,7 +71,8 @@ pub fn run_with(context: tauri::Context) {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     let builder = builder
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_barcode_scanner::init());
+        .plugin(tauri_plugin_barcode_scanner::init())
+        .plugin(tauri_plugin_geolocation::init());
     builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
@@ -124,6 +125,11 @@ pub fn run_with(context: tauri::Context) {
 
                 center::window::forget(window.app_handle(), window.label());
                 center::closed(window.app_handle(), window.label());
+            }
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            WindowEvent::Resumed => {
+                thingy::location::resumed(window.app_handle());
+                center::window::on_window_event(window, event);
             }
             // Minimizing, covering and backgrounding pause the page.
             _ => center::window::on_window_event(window, event),
@@ -319,6 +325,7 @@ pub fn run_with(context: tauri::Context) {
             settings::memories::update_memory,
             settings::profile::get_user_profile,
             settings::profile::set_user_timezone,
+            settings::profile::set_location_sharing,
             settings::profile::upsert_profile_entry,
             settings::profile::delete_profile_entry,
             settings::profile::upsert_person_profile,
@@ -528,6 +535,7 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     });
     app.manage(thingy.clone());
     app.manage(thingy::connection::Connection::default());
+    app.manage(thingy::location::Sharing::default());
     bar::zoom::apply_saved(&handle, &thingy);
     app.manage(tray::Recent::default());
     let sign_in = thingy_desktop_core::settings::apps::SignIn::new(thingy.clone(), events.clone());
@@ -568,6 +576,7 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
         notices,
     ));
     tauri::async_runtime::spawn(thingy::connection::watch(handle.clone(), thingy.clone()));
+    tauri::async_runtime::spawn(thingy::location::follow(handle.clone(), thingy.clone()));
     tauri::async_runtime::spawn(thingy_desktop_core::thingy::follow(thingy.clone()));
     tauri::async_runtime::spawn(thingy_desktop_core::palette::follow(
         palette,

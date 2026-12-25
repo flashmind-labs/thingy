@@ -6,11 +6,12 @@ use crate::{
     chat::markdown,
     error::{DesktopError, Result, unknown_op},
     thingy::{
-        BarEvent, DataImage, FileUpload, Retried, SavedPrompt, Sent, Service, Turn, chat_id, to_bar,
+        BarEvent, DataImage, FileUpload, Retried, SavedPrompt, Sent, Service, Turn, chat_id,
+        location, to_bar,
     },
 };
 use std::collections::HashMap;
-use tauri::{State, WebviewWindow, ipc::Channel};
+use tauri::{Manager, State, WebviewWindow, ipc::Channel};
 use thingy_desktop_core::thingy::{image_uris, uploads};
 use thingy_proto::{
     ApiError, ArchiveSession, CancelRun, Chart, ChartRange, ContextUsage, DeleteSession,
@@ -52,6 +53,7 @@ pub async fn send_prompt(
     let session_id = chat_id(session.as_deref());
     // Made current before the run, so its own notices stay quiet.
     center::remember_for(&window, &thingy, Some(session_id.to_string()));
+    location::before_message(window.app_handle(), &thingy).await;
     thingy
         .post(session_id, sent, to_bar(on_event, None))
         .await?;
@@ -78,6 +80,7 @@ pub async fn rerun_prompt(
     on_event: Channel<BarEvent>,
 ) -> Result<()> {
     center::remember_for(&window, &thingy, Some(session.clone()));
+    location::before_message(window.app_handle(), &thingy).await;
     let prompt = Retried {
         at,
         text,

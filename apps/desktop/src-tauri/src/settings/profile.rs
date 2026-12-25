@@ -1,7 +1,11 @@
 //! User profile, people profiles, and timezone management for the Profile page.
 
-use crate::{error::Result, thingy::Service};
+use crate::{
+    error::Result,
+    thingy::{Service, location},
+};
 use serde::Serialize;
+use tauri::AppHandle;
 use thingy_desktop_core::thingy::Thingy;
 use thingy_proto::{
     CurateUserProfile, DeletePersonProfile, DeleteProfileEntry, GetUserProfile, PersonProfile,
@@ -17,6 +21,8 @@ pub struct DesktopUserProfile {
     pub profile: UserProfile,
     pub system_timezone: Option<String>,
     pub timezone_manual: bool,
+    /// Whether this phone shares its location; `None` on a computer.
+    pub location_sharing: Option<bool>,
 }
 
 fn wrap(thingy: &Thingy, profile: UserProfile) -> DesktopUserProfile {
@@ -24,6 +30,7 @@ fn wrap(thingy: &Thingy, profile: UserProfile) -> DesktopUserProfile {
         profile,
         system_timezone: Thingy::system_timezone(),
         timezone_manual: thingy.timezone_manual(),
+        location_sharing: location::SUPPORTED.then(|| thingy.shares_location()),
     }
 }
 
@@ -56,6 +63,19 @@ pub async fn set_user_timezone(
             }
         }
     }
+
+    let profile = thingy.call(GetUserProfile {}).await?;
+    Ok(wrap(&thingy, profile))
+}
+
+/// Shares this phone's location with the assistant, or stops.
+#[tauri::command]
+pub async fn set_location_sharing(
+    app: AppHandle,
+    thingy: Service<'_>,
+    on: bool,
+) -> Result<DesktopUserProfile> {
+    location::set(&app, &thingy, on).await?;
 
     let profile = thingy.call(GetUserProfile {}).await?;
     Ok(wrap(&thingy, profile))

@@ -45,6 +45,7 @@ export interface ProfileViewProps {
   onPeopleQuery(query: string): void;
   onSelectPerson(id: string): void;
   onSetTimezone(timezone: string | null): void;
+  onShareLocation(on: boolean): void;
   onCurate(): void;
   onChatProfile(): void;
   onChatPerson(person: PersonProfile): void;
@@ -152,6 +153,7 @@ export function ProfileView(p: ProfileViewProps) {
           curating={curating}
           onCurate={p.onCurate}
           onSetTimezone={p.onSetTimezone}
+          onShareLocation={p.onShareLocation}
           onSaveEntry={p.onSaveEntry}
           onDeleteEntry={p.onDeleteEntry}
         />
@@ -220,6 +222,7 @@ function UserProfileTab(p: {
   curating: boolean;
   onCurate(): void;
   onSetTimezone(timezone: string | null): void;
+  onShareLocation(on: boolean): void;
   onSaveEntry(id: string | null, section: ProfileSection, text: string, detail: string | null): Promise<boolean>;
   onDeleteEntry(id: string): void;
 }) {
@@ -322,6 +325,13 @@ function UserProfileTab(p: {
               />
             </div>
           </div>
+
+          {data.location_sharing !== null && (
+            <div className="dtoggle">
+              <span><b>Share location</b><small>{data.location_sharing ? "Thingy gets this phone's location while the app is open" : "Thingy does not get this phone's location"}</small></span>
+              <button type="button" className="dswitch" role="switch" id="shareLocation" aria-label="Share location" aria-checked={data.location_sharing} disabled={p.busy} onClick={() => p.onShareLocation(!data.location_sharing)} />
+            </div>
+          )}
 
           {(data.location || data.places.length > 0) && (
             <div className="pf-context-loc">

@@ -21,6 +21,7 @@ thingy-desktop = { path = "../../desktop/src-tauri" }
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-barcode-scanner = "2"
+tauri-plugin-geolocation = "2.5"
 
 [profile.dev]
 debug = false

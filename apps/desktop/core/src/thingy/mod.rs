@@ -2,11 +2,13 @@
 //! linking to a phone and the local copy of chats.
 
 mod client;
+mod location;
 mod phone;
 mod run;
 mod sync;
 
 pub use client::{Notices, Setup, Thingy};
+pub use location::{Fix, LastReport, LocateReason};
 pub use phone::{LinkView, qr_svg};
 pub use run::{
     Asking, BarEvent, DataImage, Decision, Failure, Field, FileUpload, Listener, Retried, RunSink,

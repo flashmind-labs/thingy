@@ -21,6 +21,11 @@ impl User {
         self.store.get_location(&self.key).await
     }
 
+    /// Forgets the phone's latest location.
+    pub async fn delete_location(&self) -> Result<()> {
+        self.store.delete_location(&self.key).await
+    }
+
     /// The user's saved places, by name.
     pub async fn list_places(&self) -> Result<Vec<SavedPlace>> {
         self.store.list_places(&self.key).await

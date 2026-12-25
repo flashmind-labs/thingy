@@ -11,7 +11,8 @@ use super::{
     },
     grants::{list_grants, revoke_grant},
     location::{
-        cross_place, delete_place, list_places, set_timezone, update_location, update_place,
+        cross_place, delete_location, delete_place, list_places, set_timezone, update_location,
+        update_place,
     },
     memories::{
         build_memory_relations, clear_memories, delete_memory, delete_skill,
@@ -102,6 +103,7 @@ pub fn router() -> Router {
         .call(register_device)
         .call(unregister_device)
         .call(update_location)
+        .call(delete_location)
         .call(set_timezone)
         .call(list_apps)
         .call(search_apps)

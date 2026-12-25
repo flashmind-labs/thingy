@@ -10,8 +10,8 @@ use crate::{
     identity::{Identity, secret_key},
     link::{self, SERVER_VARIABLE},
     state::{
-        Appearance, AvatarSpot, LinkState, NoticeVoice, PauseLength, Saved, StateFile, WindowFrame,
-        Zoom,
+        Appearance, AvatarSpot, LinkState, LocationSharing, NoticeVoice, PauseLength, Saved,
+        StateFile, WindowFrame, Zoom,
     },
     thingy::Chats,
     voice::audio::Mics,
@@ -274,6 +274,11 @@ impl Thingy {
             save(s);
             s.link = LinkState::Linked;
             s.signed_out = false;
+
+            if moved {
+                // The user shared their location with the other server.
+                s.location_sharing = LocationSharing::Off;
+            }
         });
         moved
     }
@@ -312,12 +317,12 @@ impl Thingy {
         &self.events
     }
 
-    fn saved(&self) -> MutexGuard<'_, Saved> {
+    pub(super) fn saved(&self) -> MutexGuard<'_, Saved> {
         self.saved.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Changes the saved state and writes it to disk.
-    fn update_saved(&self, f: impl FnOnce(&mut Saved)) {
+    pub(super) fn update_saved(&self, f: impl FnOnce(&mut Saved)) {
         let mut saved = self.saved();
         f(&mut saved);
         self.file.save(&saved);
@@ -683,6 +688,7 @@ impl Thingy {
 
     /// This computer left the account: nothing of its chats stays here.
     fn revoked(&self) {
+        self.set_location_sharing(LocationSharing::Off);
         self.set_link_state(LinkState::Revoked);
         self.stop_events();
         self.chats.clear();

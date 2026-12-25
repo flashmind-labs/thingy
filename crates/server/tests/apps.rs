@@ -21,8 +21,8 @@ use thingy_server::{
     api::http,
     app::{App, Reach, ServerTools, UserNotice},
     protocol::{
-        ApiError, AppEvent, CancelRun, Chat, CreateCron, DeletePlace, DeviceKind, Event,
-        ExistingSessions, GetAgents, GetCustomInstructions, GetEvents, GetRun, GetSession,
+        ApiError, AppEvent, CancelRun, Chat, CreateCron, DeleteLocation, DeletePlace, DeviceKind,
+        Event, ExistingSessions, GetAgents, GetCustomInstructions, GetEvents, GetRun, GetSession,
         GetSessionAgents, GetSessionFiles, GetUpdates, Health, HistoryEntry, InviteDevice,
         LinkDevice, ListCrons, ListDevices, ListPlaces, ListSessions,
         MAX_CUSTOM_INSTRUCTIONS_BYTES, MemorySource, MessageBody, Notice, PeekInvite, RemoveDevice,
@@ -1060,6 +1060,29 @@ async fn a_routine_waits_for_its_busy_chat_instead_of_opening_another() {
         .expect("a run starts");
     assert_eq!(run.session_id, session.to_string());
     run_over(&h.app, &run.id).await;
+}
+
+#[tokio::test]
+async fn deleting_the_location_keeps_the_timezone() {
+    let h = Harness::new().await;
+    let c = h.client().await;
+    let user = h.app.user(&h.alice_id).unwrap();
+    c.call(&UpdateLocation {
+        latitude: 41.4,
+        longitude: 2.2,
+        accuracy: 10.0,
+        timezone: "Europe/Madrid".into(),
+        place: None,
+    })
+    .await
+    .unwrap();
+    assert!(user.get_location().await.unwrap().is_some());
+
+    c.call(&DeleteLocation {}).await.unwrap();
+    assert_eq!(user.get_location().await.unwrap(), None);
+    assert_eq!(user.get_timezone().await.unwrap(), "Europe/Madrid");
+    // Nothing left to delete is not an error.
+    c.call(&DeleteLocation {}).await.unwrap();
 }
 
 #[tokio::test]

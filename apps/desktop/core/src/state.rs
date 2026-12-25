@@ -286,6 +286,20 @@ pub struct Saved {
     /// Whether the user picked a timezone manually in Profile instead of syncing the OS timezone.
     #[serde(default)]
     pub timezone_manual: bool,
+    /// Whether this phone's position goes to the assistant.
+    #[serde(default)]
+    pub location_sharing: LocationSharing,
+}
+
+/// Whether this phone shares its position with the assistant.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocationSharing {
+    #[default]
+    Off,
+    On,
+    /// Off, with the last position still to delete on the server.
+    Deleting,
 }
 
 fn on() -> bool {
@@ -369,6 +383,7 @@ impl Default for Saved {
             avatar: AvatarSpot::default(),
             appearance: Appearance::default(),
             timezone_manual: false,
+            location_sharing: LocationSharing::Off,
         }
     }
 }

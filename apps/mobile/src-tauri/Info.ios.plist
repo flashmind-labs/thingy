@@ -3,6 +3,8 @@
 <dict>
   <key>NSCameraUsageDescription</key>
   <string>Scan a QR code to connect to your assistant.</string>
+  <key>NSLocationWhenInUseUsageDescription</key>
+  <string>Tell your assistant where you are, for answers about places near you.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Record what you say to write a message.</string>
 </dict>

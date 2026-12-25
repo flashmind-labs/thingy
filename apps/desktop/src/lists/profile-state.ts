@@ -87,6 +87,8 @@ export interface DesktopUserProfile {
   last_summary: string | null;
   system_timezone: string | null;
   timezone_manual: boolean;
+  /// Whether this phone shares its location; null on a computer.
+  location_sharing: boolean | null;
 }
 
 export interface SectionMeta {

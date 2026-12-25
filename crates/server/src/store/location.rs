@@ -81,6 +81,14 @@ impl Store {
         .transpose()
     }
 
+    pub(crate) async fn delete_location(&self, user: &UserKey) -> Result<()> {
+        sqlx::query("DELETE FROM locations WHERE user_id=$1")
+            .bind(user.as_ref())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     pub(crate) async fn get_timezone(&self, user: &UserKey) -> Result<String> {
         Ok(self
             .saved_timezone(user)

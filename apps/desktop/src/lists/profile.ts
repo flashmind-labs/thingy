@@ -104,13 +104,25 @@ function ensureSelectedPerson() {
 }
 
 async function setTimezone(timezone: string | null) {
+  await change("set_user_timezone", { timezone });
+}
+
+async function shareLocation(on: boolean) {
+  if (P.busy) return;
+  // The phone stops at once, with or without a connection to delete the last position.
+  if (!on && P.data) P.data = { ...P.data, location_sharing: false };
+  await change("set_location_sharing", { on });
+}
+
+/// Runs a command that answers with the profile as it is after it.
+async function change(command: "set_user_timezone" | "set_location_sharing", args: Record<string, unknown>) {
   if (P.busy) return;
   P.busy = true;
   P.error = "";
   drawProfile();
 
   try {
-    P.data = await invoke<DesktopUserProfile>("set_user_timezone", { timezone });
+    P.data = await invoke<DesktopUserProfile>(command, args);
     ensureSelectedPerson();
   } catch (e) {
     P.error = String(e);
@@ -274,6 +286,9 @@ export function drawProfile() {
         },
         onSetTimezone(timezone: string | null) {
           void setTimezone(timezone);
+        },
+        onShareLocation(on: boolean) {
+          void shareLocation(on);
         },
         onCurate() {
           void curateNow();

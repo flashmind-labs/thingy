@@ -1875,4 +1875,7 @@ requests! {
     /// them off it; decisions, embeddings and voice may use it either way.
     /// `BadRequest` when turning it off with no ChatGPT connected. Owner only.
     534 SetOpenRouterChat { allowed: bool } => Call<ProviderAuthStatus>
+    /// Deletes the caller's last position, when a phone stops sharing it. The
+    /// timezone and the saved places stay. Deleting none is fine.
+    535 DeleteLocation {} => Call<()>
 }

@@ -211,7 +211,12 @@ function Profile({ run, busy, open, back }: Props) {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   async function load() {
     const p = await call<DesktopUserProfile>("profile");
-    set({ ...p, system_timezone: zone, timezone_manual: p.timezone !== zone });
+    set({
+      ...p,
+      system_timezone: zone,
+      timezone_manual: p.timezone !== zone,
+      location_sharing: null,
+    });
     fail("");
   }
   useEffect(() => {
@@ -245,6 +250,7 @@ function Profile({ run, busy, open, back }: Props) {
         onSetTimezone={(timezone) =>
           void save("timezone", { timezone: timezone ?? zone })
         }
+        onShareLocation={() => undefined}
         onChatProfile={() =>
           void run(() => open(null, "Profile", buildProfileChatPrompt()))
         }

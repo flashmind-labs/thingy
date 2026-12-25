@@ -1,0 +1,209 @@
+//! The phone's position for the assistant, while the app is open and the user
+//! shares it: on opening the app, before a message, and on a timer.
+
+use super::{Thingy, state::LocationSharing};
+use crate::error::{DesktopError, Result};
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
+use tauri::{AppHandle, Manager};
+use thingy_desktop_core::thingy::{Fix, LastReport, LocateReason};
+use tokio::{sync::Mutex as AsyncMutex, time::sleep};
+
+/// Only the phone apps can read a position.
+pub(crate) const SUPPORTED: bool = cfg!(any(target_os = "android", target_os = "ios"));
+const CHECK: Duration = Duration::from_secs(15 * 60);
+/// How long a message waits for the position. A slower one still goes out,
+/// for the next message.
+const MESSAGE_WAIT: Duration = Duration::from_secs(2);
+
+#[derive(Default)]
+pub(crate) struct Sharing {
+    last: LastReport,
+    /// One lookup at a time; whoever waited then finds a fresh report.
+    looking: AsyncMutex<()>,
+}
+
+/// Turns sharing on or off. On asks for the permission first and stays off
+/// without it. Off deletes the position the server has; with no connection
+/// that waits for the next check.
+pub(crate) async fn set(app: &AppHandle, thingy: &Arc<Thingy>, on: bool) -> Result<()> {
+    if on {
+        platform::allow(app).await?;
+    }
+
+    thingy.set_location_sharing(if on {
+        LocationSharing::On
+    } else {
+        LocationSharing::Deleting
+    });
+    app.state::<Sharing>().last.clear();
+    // With no fix yet, indoors say, sharing stays on and the next check tries again.
+    report_quietly(app, thingy, LocateReason::User).await;
+    Ok(())
+}
+
+/// Reports the position now and then for as long as the app runs.
+pub(crate) async fn follow(app: AppHandle, thingy: Arc<Thingy>) {
+    if !SUPPORTED {
+        return;
+    }
+
+    thingy.until_linked().await;
+    let mut reason = LocateReason::User;
+
+    loop {
+        report_quietly(&app, &thingy, reason).await;
+        reason = LocateReason::Timer;
+        sleep(CHECK).await;
+    }
+}
+
+/// The app is in front again.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) fn resumed(app: &AppHandle) {
+    let Some(thingy) = app.try_state::<Arc<Thingy>>() else {
+        return;
+    };
+
+    start(app, &thingy);
+}
+
+/// Brings the position up to date before a message, so "nearby" means here.
+pub(crate) async fn before_message(app: &AppHandle, thingy: &Arc<Thingy>) {
+    if !SUPPORTED || !thingy.shares_location() {
+        return;
+    }
+
+    let lookup = start(app, thingy);
+
+    if tokio::time::timeout(MESSAGE_WAIT, lookup).await.is_err() {
+        log::debug!("location: the message goes out before the position");
+    }
+}
+
+fn start(app: &AppHandle, thingy: &Arc<Thingy>) -> tauri::async_runtime::JoinHandle<()> {
+    let (app, thingy) = (app.clone(), Arc::clone(thingy));
+    tauri::async_runtime::spawn(async move {
+        report_quietly(&app, &thingy, LocateReason::User).await;
+    })
+}
+
+async fn report_quietly(app: &AppHandle, thingy: &Arc<Thingy>, reason: LocateReason) {
+    if let Err(error) = report(app, thingy, reason).await {
+        log::warn!("location: unable to update the position: {error}");
+    }
+}
+
+async fn report(app: &AppHandle, thingy: &Thingy, reason: LocateReason) -> Result<()> {
+    let sharing = app.state::<Sharing>();
+    let _looking = sharing.looking.lock().await;
+
+    if !thingy.linked() {
+        return Ok(());
+    }
+
+    match thingy.location_sharing() {
+        LocationSharing::Off => return Ok(()),
+        // Under the lock, so a report on its way cannot land after it.
+        LocationSharing::Deleting => return thingy.delete_location().await,
+        LocationSharing::On if !sharing.last.stale(SystemTime::now()) => return Ok(()),
+        LocationSharing::On => {}
+    }
+
+    let fix = platform::position(app).await?;
+
+    // Sharing can go off during the lookup.
+    if !thingy.shares_location() || !sharing.last.worth_sending(fix, reason) {
+        return Ok(());
+    }
+
+    thingy.report_location(fix).await?;
+    sharing.last.note(fix, SystemTime::now());
+    Ok(())
+}
+
+fn refused(message: &str) -> DesktopError {
+    DesktopError::BadRequest(message.to_owned())
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+mod platform {
+    use super::{AppHandle, DesktopError, Fix, Result, refused};
+    use anyhow::Context;
+    use tauri::plugin::PermissionState;
+    use tauri_plugin_geolocation::{Geolocation, GeolocationExt, PositionOptions};
+
+    const TIMEOUT_MS: u32 = 10_000;
+    const MAX_AGE_MS: u32 = 60_000;
+
+    /// Asks for the permission if the phone has not. Approximate is enough.
+    pub(super) async fn allow(app: &AppHandle) -> Result<()> {
+        let status = blocking(app, |location| location.request_permissions(None))
+            .await
+            .map_err(|error| {
+                log::warn!("location: unable to ask for the permission: {error}");
+                refused("Turn on location in the phone's settings, then try again.")
+            })?;
+        let allowed = [status.location, status.coarse_location]
+            .iter()
+            .any(|state| *state == PermissionState::Granted);
+
+        if allowed {
+            Ok(())
+        } else {
+            Err(refused(
+                "Allow location for Thingy in the phone's settings, then try again.",
+            ))
+        }
+    }
+
+    pub(super) async fn position(app: &AppHandle) -> Result<Fix> {
+        let options = PositionOptions {
+            enable_high_accuracy: true,
+            timeout: TIMEOUT_MS,
+            maximum_age: MAX_AGE_MS,
+        };
+        let position = blocking(app, move |location| {
+            location.get_current_position(Some(options))
+        })
+        .await?;
+
+        Ok(Fix {
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude,
+            accuracy: position.coords.accuracy,
+        })
+    }
+
+    /// The plugin blocks its thread until the phone answers.
+    async fn blocking<T: Send + 'static>(
+        app: &AppHandle,
+        ask: impl FnOnce(&Geolocation<tauri::Wry>) -> tauri_plugin_geolocation::Result<T>
+        + Send
+        + 'static,
+    ) -> Result<T> {
+        let app = app.clone();
+        let answer = tauri::async_runtime::spawn_blocking(move || ask(app.geolocation()))
+            .await
+            .context("the location lookup stopped")?;
+
+        answer
+            .context("the phone gave no location")
+            .map_err(DesktopError::from)
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod platform {
+    use super::{AppHandle, Fix, Result, refused};
+
+    pub(super) async fn allow(_app: &AppHandle) -> Result<()> {
+        Err(refused("Only a phone can share its location."))
+    }
+
+    pub(super) async fn position(_app: &AppHandle) -> Result<Fix> {
+        Err(refused("Only a phone can share its location."))
+    }
+}

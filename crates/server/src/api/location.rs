@@ -63,6 +63,11 @@ pub(super) async fn update_location(cx: Cx, req: UpdateLocation) -> Reply<()> {
     Ok(())
 }
 
+pub(super) async fn delete_location(cx: Cx, _: DeleteLocation) -> Reply<()> {
+    cx.user.delete_location().await?;
+    Ok(())
+}
+
 fn place_info(place: SavedPlace) -> Place {
     let time = |at: DateTime<Utc>| at.to_rfc3339_opts(SecondsFormat::Secs, true);
     Place {
