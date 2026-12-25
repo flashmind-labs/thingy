@@ -13,7 +13,7 @@ use tracing_appender::{
     non_blocking::WorkerGuard,
     rolling::{InitError, RollingFileAppender, Rotation},
 };
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::{EnvFilter, fmt::MakeWriter};
 
 const LOG_FILTER: &str = "info,thingy_desktop=debug,iroh=warn,noq=warn,n0=warn,\
                           netwatch=warn,netdev=warn";
@@ -38,6 +38,18 @@ pub fn dir() -> Option<PathBuf> {
 /// Starts logging to the file, written on a thread of its own. The guard
 /// flushes it when dropped. Without a file the app runs as before, silent.
 pub fn start() -> Option<WorkerGuard> {
+    // Android has no such folder; what an app prints goes to the system log.
+    #[cfg(target_os = "android")]
+    {
+        start_with(std::io::stderr);
+        None
+    }
+    #[cfg(not(target_os = "android"))]
+    start_file()
+}
+
+#[cfg(not(target_os = "android"))]
+fn start_file() -> Option<WorkerGuard> {
     let dir = dir()?;
     let file = match appender(&dir) {
         Ok(file) => file,
@@ -47,6 +59,15 @@ pub fn start() -> Option<WorkerGuard> {
         }
     };
     let (writer, guard) = tracing_appender::non_blocking(file);
+    start_with(writer);
+    Some(guard)
+}
+
+/// Logs to `writer`, panics included.
+fn start_with<W>(writer: W)
+where
+    W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
+{
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(LOG_FILTER));
     // Also takes the `log` crate's lines, which Thingy writes.
     if let Err(e) = tracing_subscriber::fmt()
@@ -63,9 +84,9 @@ pub fn start() -> Option<WorkerGuard> {
         log::error!("panic: {info}");
         default(info);
     }));
-    Some(guard)
 }
 
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn appender(dir: &Path) -> Result<RollingFileAppender, InitError> {
     RollingFileAppender::builder()
         .rotation(Rotation::DAILY)

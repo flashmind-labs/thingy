@@ -58,4 +58,5 @@ uuid = { version = "1", features = ["v4", "serde"] }
 webpki-roots = { version = "1", optional = true }
 
 [dev-dependencies]
+hyper = { version = "1", features = ["http1", "server"] }
 tokio = { version = "1", features = ["io-util", "macros", "rt", "sync", "time", "test-util"] }

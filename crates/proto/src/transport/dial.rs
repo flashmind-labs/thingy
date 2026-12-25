@@ -3,7 +3,7 @@
 //! Nothing on the way needs a public address, and iroh's relays carry the
 //! connection until the two sides find a direct path.
 
-use crate::http::IROH_ALPN;
+use crate::http::{IROH_ALPN, SERVER_PATH};
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use futures::{FutureExt, StreamExt, TryStreamExt, future::BoxFuture, stream::BoxStream};
@@ -20,15 +20,28 @@ use iroh::{
     address_lookup::{DnsAddressLookup, PkarrResolver},
     endpoint::{Connection, RecvStream, SendStream, default_relay_mode, presets},
 };
-use std::{convert::Infallible, fmt, io, net::SocketAddr, str::FromStr, time::Duration};
+use std::{
+    convert::Infallible,
+    fmt, io,
+    net::SocketAddr,
+    str::FromStr,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 use tokio::{
-    sync::{Mutex as AsyncMutex, OnceCell},
-    time::timeout,
+    sync::{Mutex as AsyncMutex, Notify},
+    time::{sleep, timeout},
 };
 use tokio_util::task::AbortOnDropHandle;
 
 /// How long finding the server and connecting to it may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long the server has to answer on a held connection before `refresh`
+/// takes it for dead.
+const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
+/// How long the endpoint a connection died on has to make another. It knows
+/// the way to the server, so it is the fastest, unless it died as well.
+const REUSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// What starts an address that names an endpoint: `iroh:<endpoint id>`.
 const IROH_PREFIX: &str = "iroh:";
 /// The `Host` of a request on an iroh stream, where no host is asked for.
@@ -128,9 +141,16 @@ pub(crate) struct Reply {
 pub(crate) struct Dial {
     server: EndpointAddr,
     key: SecretKey,
-    endpoint: OnceCell<Endpoint>,
+    /// The endpoint the caller gave, which is never replaced.
+    given: Option<Endpoint>,
+    /// The endpoint made here, bound when first needed.
+    endpoint: AsyncMutex<Option<Endpoint>>,
     /// Held while connecting, so concurrent requests make one connection.
     connection: AsyncMutex<Option<Connection>>,
+    /// Starts a dial under way again.
+    redial: Notify,
+    /// A connection or a dial died, and maybe the endpoint with it.
+    suspect: AtomicBool,
 }
 
 impl Dial {
@@ -140,8 +160,11 @@ impl Dial {
         Self {
             server,
             key,
-            endpoint: OnceCell::new(),
+            given: None,
+            endpoint: AsyncMutex::new(None),
             connection: AsyncMutex::new(None),
+            redial: Notify::new(),
+            suspect: AtomicBool::new(false),
         }
     }
 
@@ -150,8 +173,11 @@ impl Dial {
         Self {
             server,
             key: endpoint.secret_key().clone(),
-            endpoint: OnceCell::new_with(Some(endpoint)),
+            given: Some(endpoint),
+            endpoint: AsyncMutex::new(None),
             connection: AsyncMutex::new(None),
+            redial: Notify::new(),
+            suspect: AtomicBool::new(false),
         }
     }
 
@@ -177,42 +203,8 @@ impl Dial {
         headers: HeaderMap,
         payload: Payload,
     ) -> Result<Reply> {
-        let body: UnsyncBoxBody<Bytes, io::Error> = match payload {
-            Payload::Empty => Empty::new().map_err(never).boxed_unsync(),
-            Payload::Whole(bytes) => Full::new(bytes).map_err(never).boxed_unsync(),
-            Payload::Stream(stream) => StreamBody::new(stream.map_ok(Frame::data)).boxed_unsync(),
-        };
-        let mut request = Request::builder().method(method).uri(path).body(body)?;
-        *request.headers_mut() = headers;
-        request
-            .headers_mut()
-            .insert(HOST, HeaderValue::from_static(HOST_NAME));
-
-        let (send, recv) = self.open().await?;
-        let io = TokioIo::new(tokio::io::join(recv, send));
-        let (mut sender, connection) = http1::handshake(io).await?;
-        // Moves the request up and the reply down until the reply's body,
-        // which holds it, is dropped.
-        let driver = AbortOnDropHandle::new(tokio::spawn(async move {
-            if let Err(e) = connection.await {
-                log::debug!("a request's stream ended badly: {e}");
-            }
-        }));
-        let response: Response<Incoming> = sender.send_request(request).await?;
-
-        let (parts, incoming) = response.into_parts();
-        let body = incoming
-            .into_data_stream()
-            .map(move |chunk| {
-                let _held = &driver;
-                chunk.map_err(io::Error::other)
-            })
-            .boxed();
-        Ok(Reply {
-            status: parts.status,
-            headers: parts.headers,
-            body,
-        })
+        let stream = self.open().await?;
+        exchange(stream, method, path, headers, payload).await
     }
 
     /// A connection of its own to the server on `alpn`, from the same
@@ -238,35 +230,153 @@ impl Dial {
         }
 
         *held = None;
-        let endpoint = self.endpoint().await?;
-        let connection = timeout(
-            CONNECT_TIMEOUT,
-            endpoint.connect(self.server.clone(), IROH_ALPN),
-        )
-        .await
-        .context("connecting to the server timed out")?
-        .context("could not connect to the server")?;
+        let connection = loop {
+            tokio::select! {
+                connected = self.connect(IROH_ALPN) => break connected?,
+                () = self.redial.notified() => self.suspect_endpoint().await,
+                () = sleep(REUSE_TIMEOUT), if self.suspect.load(Ordering::Relaxed) => {
+                    self.drop_endpoint().await;
+                }
+            }
+        };
+        self.suspect.store(false, Ordering::Relaxed);
         let stream = connection.open_bi().await?;
         *held = Some(connection);
         Ok(stream)
     }
 
-    async fn endpoint(&self) -> Result<&Endpoint> {
-        self.endpoint
-            .get_or_try_init(|| async {
-                // Finds servers and uses the relays as `presets::N0` does, but
-                // publishes no address of its own: nothing dials an app.
-                Endpoint::builder(presets::Minimal)
-                    .address_lookup(PkarrResolver::n0_dns())
-                    .address_lookup(DnsAddressLookup::n0_dns())
-                    .relay_mode(default_relay_mode())
-                    .secret_key(self.key.clone())
-                    .bind()
-                    .await
-                    .context("could not start iroh")
-            })
-            .await
+    /// Drops the held connection when the server no longer answers on it, as
+    /// after the system froze the app, so the next request dials at once
+    /// instead of waiting for the connection to time out. The endpoint is
+    /// replaced too when it cannot connect again soon, since its relay
+    /// connection was frozen as well. A dial under way starts again. True when the connection was dropped.
+    ///
+    /// The endpoint is shared with `connect`, whose connections close as well.
+    pub(crate) async fn refresh(&self) -> bool {
+        self.redial.notify_waiters();
+        let mut held = self.connection.lock().await;
+
+        let Some(connection) = held.as_ref() else {
+            return false;
+        };
+
+        if answers(connection).await {
+            return false;
+        }
+
+        // Fails the requests still on it, so they are sent again now.
+        connection.close(0u32.into(), b"");
+        *held = None;
+        self.suspect_endpoint().await;
+        true
     }
+
+    /// Gives the endpoint `REUSE_TIMEOUT` to connect before it is replaced.
+    async fn suspect_endpoint(&self) {
+        self.suspect.store(true, Ordering::Relaxed);
+
+        // Android does not tell iroh that the network is another one now.
+        if let Ok(endpoint) = self.endpoint().await {
+            endpoint.network_change().await;
+        }
+    }
+
+    /// Closes the endpoint made here, if any; the next dial binds another.
+    async fn drop_endpoint(&self) {
+        if let Some(endpoint) = self.endpoint.lock().await.take() {
+            tokio::spawn(async move { endpoint.close().await });
+        }
+
+        self.suspect.store(false, Ordering::Relaxed);
+    }
+
+    async fn endpoint(&self) -> Result<Endpoint> {
+        if let Some(given) = &self.given {
+            return Ok(given.clone());
+        }
+
+        let mut held = self.endpoint.lock().await;
+
+        if let Some(endpoint) = held.as_ref() {
+            return Ok(endpoint.clone());
+        }
+
+        // Finds servers and uses the relays as `presets::N0` does, but
+        // publishes no address of its own: nothing dials an app.
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .address_lookup(PkarrResolver::n0_dns())
+            .address_lookup(DnsAddressLookup::n0_dns())
+            .relay_mode(default_relay_mode())
+            .secret_key(self.key.clone())
+            .bind()
+            .await
+            .context("could not start iroh")?;
+        *held = Some(endpoint.clone());
+        Ok(endpoint)
+    }
+}
+
+/// Sends one request on `stream` and returns the reply as it starts.
+async fn exchange(
+    stream: (SendStream, RecvStream),
+    method: Method,
+    path: &str,
+    headers: HeaderMap,
+    payload: Payload,
+) -> Result<Reply> {
+    let body: UnsyncBoxBody<Bytes, io::Error> = match payload {
+        Payload::Empty => Empty::new().map_err(never).boxed_unsync(),
+        Payload::Whole(bytes) => Full::new(bytes).map_err(never).boxed_unsync(),
+        Payload::Stream(stream) => StreamBody::new(stream.map_ok(Frame::data)).boxed_unsync(),
+    };
+    let mut request = Request::builder().method(method).uri(path).body(body)?;
+    *request.headers_mut() = headers;
+    request
+        .headers_mut()
+        .insert(HOST, HeaderValue::from_static(HOST_NAME));
+
+    let (send, recv) = stream;
+    let io = TokioIo::new(tokio::io::join(recv, send));
+    let (mut sender, connection) = http1::handshake(io).await?;
+    // Moves the request up and the reply down until the reply's body,
+    // which holds it, is dropped.
+    let driver = AbortOnDropHandle::new(tokio::spawn(async move {
+        if let Err(e) = connection.await {
+            log::debug!("a request's stream ended badly: {e}");
+        }
+    }));
+    let response: Response<Incoming> = sender.send_request(request).await?;
+
+    let (parts, incoming) = response.into_parts();
+    let body = incoming
+        .into_data_stream()
+        .map(move |chunk| {
+            let _held = &driver;
+            chunk.map_err(io::Error::other)
+        })
+        .boxed();
+    Ok(Reply {
+        status: parts.status,
+        headers: parts.headers,
+        body,
+    })
+}
+
+/// Whether the server still answers on `connection`.
+async fn answers(connection: &Connection) -> bool {
+    let probe = async {
+        let stream = connection.open_bi().await?;
+        exchange(
+            stream,
+            Method::GET,
+            SERVER_PATH,
+            HeaderMap::new(),
+            Payload::Empty,
+        )
+        .await
+    };
+
+    matches!(timeout(PROBE_TIMEOUT, probe).await, Ok(Ok(_)))
 }
 
 fn never(never: Infallible) -> io::Error {

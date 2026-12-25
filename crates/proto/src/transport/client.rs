@@ -24,6 +24,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::{
     io,
     marker::PhantomData,
+    sync::{PoisonError, RwLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -51,7 +52,7 @@ struct Token {
 /// How requests get to the server.
 enum Transport {
     Http {
-        client: reqwest::Client,
+        client: RwLock<reqwest::Client>,
         base: String,
     },
     Iroh(Box<Dial>),
@@ -82,9 +83,7 @@ impl Client {
         let base = address.to_string();
         let transport = match address {
             ServerAddress::Http(base) => Transport::Http {
-                client: crate::https::client()
-                    .connect_timeout(CONNECT_TIMEOUT)
-                    .build()?,
+                client: RwLock::new(https_client()?),
                 base,
             },
             ServerAddress::Iroh(server) => {
@@ -153,6 +152,21 @@ impl Client {
             }
         }
         .boxed()
+    }
+
+    /// Readies the connection after the system may have frozen the app: one
+    /// the server no longer answers on is dropped, and the next request makes
+    /// a new one. True when the events stream should be opened again.
+    pub async fn refresh(&self) -> Result<bool> {
+        match &self.transport {
+            // Its pool cannot be probed, so later requests start a new one.
+            Transport::Http { client, .. } => {
+                let fresh = https_client()?;
+                *client.write().unwrap_or_else(PoisonError::into_inner) = fresh;
+                Ok(true)
+            }
+            Transport::Iroh(dial) => Ok(dial.refresh().await),
+        }
     }
 
     /// The server's key and whether it has hosted sign-in. Asks once; makes
@@ -363,6 +377,12 @@ impl Client {
     }
 }
 
+fn https_client() -> Result<reqwest::Client> {
+    Ok(crate::https::client()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .build()?)
+}
+
 impl Transport {
     async fn send(
         &self,
@@ -375,6 +395,10 @@ impl Transport {
             Self::Http { client, base } => (client, base),
             Self::Iroh(dial) => return dial.send(method, path, headers, payload).await,
         };
+        let client = client
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         let request = client
             .request(method, format!("{base}{path}"))
             .headers(headers);

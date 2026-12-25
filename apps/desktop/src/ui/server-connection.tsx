@@ -1,9 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { latest, onShownChange, STALE } from "./active.ts";
 import { createDocumentScope } from "./document-root.tsx";
 import { invoke, listen } from "./tauri.ts";
 
+/// A shorter loss shows no bar: coming back to the app often reconnects sooner.
+const BAR_AFTER_MS = 2000;
+
+/// True as soon as the server is lost, so messages wait from then on.
 export const useReconnecting = create<boolean>(() => false);
 
 /// Each window listens before reading the initial state. A newer event
@@ -26,7 +30,16 @@ export function mountServerConnection() {
 }
 
 function ServerConnection() {
-  return useReconnecting() ? <ReconnectBar /> : null;
+  const reconnecting = useReconnecting();
+  const [late, setLate] = useState(false);
+
+  useEffect(() => {
+    if (!reconnecting) return;
+    const timer = setTimeout(() => setLate(true), BAR_AFTER_MS);
+    return () => { clearTimeout(timer); setLate(false); };
+  }, [reconnecting]);
+
+  return reconnecting && late ? <ReconnectBar /> : null;
 }
 
 function ReconnectBar() {

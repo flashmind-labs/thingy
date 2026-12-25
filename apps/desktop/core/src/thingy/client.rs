@@ -651,6 +651,22 @@ impl Thingy {
         }
     }
 
+    /// Readies the connection when the app is back in front: a dead one is
+    /// dropped and the events stream opens again. True when it was dropped.
+    pub async fn refresh_connection(&self) -> Result<bool> {
+        let dropped = self.reach()?.refresh().await?;
+
+        if dropped {
+            let follow = self.follow.lock().unwrap_or_else(PoisonError::into_inner);
+
+            if let Some(stream) = follow.as_ref() {
+                stream.reconnect();
+            }
+        }
+
+        Ok(dropped)
+    }
+
     /// Ends the events stream; the next call opens it again.
     fn stop_events(&self) {
         let stopped = self

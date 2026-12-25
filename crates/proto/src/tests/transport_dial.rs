@@ -68,3 +68,104 @@ async fn the_desktop_link_dials_the_server_as_the_apps_key() {
     assert_eq!(accepted.remote_id(), app_key.public());
     server.close().await;
 }
+
+/// Answers one request on `connection`, as the server does.
+async fn answer_one(connection: &Connection) {
+    use hyper::{server::conn::http1, service::service_fn};
+
+    let (send, recv) = connection.accept_bi().await.unwrap();
+    let service = service_fn(|_| async {
+        Ok::<_, Infallible>(Response::new(Full::new(Bytes::from_static(b"here"))))
+    });
+    http1::Builder::new()
+        .keep_alive(false)
+        .serve_connection(TokioIo::new(tokio::io::join(recv, send)), service)
+        .await
+        .unwrap();
+}
+
+async fn ask(dial: &Dial) -> Result<Reply> {
+    dial.send(Method::GET, "/", HeaderMap::new(), Payload::Empty)
+        .await
+}
+
+#[tokio::test]
+async fn a_refresh_drops_a_connection_the_server_no_longer_answers_on() {
+    let server = local(SecretKey::generate(), vec![IROH_ALPN.to_vec()]).await;
+    let app = local(SecretKey::generate(), Vec::new()).await;
+    let dial = Dial::from_endpoint(app, server.addr());
+
+    let (reply, first) = tokio::join!(ask(&dial), async {
+        let connection = server.accept().await.unwrap().await.unwrap();
+        answer_one(&connection).await;
+        connection
+    });
+    reply.unwrap();
+
+    // The server is there but silent on the first connection from here on.
+    // A request stuck on it fails instead of waiting for a timeout.
+    let refreshed = timeout(Duration::from_secs(5), async {
+        tokio::join!(ask(&dial), dial.refresh())
+    });
+    let (stuck, dropped) = refreshed.await.expect("a refresh does not wait long");
+    assert!(stuck.is_err());
+    assert!(dropped);
+    assert!(first.closed().await.to_string().contains("closed"));
+
+    let (reply, _second) = tokio::join!(ask(&dial), async {
+        let second = server.accept().await.unwrap().await.unwrap();
+        answer_one(&second).await;
+        second
+    });
+    reply.unwrap();
+    server.close().await;
+}
+
+#[tokio::test]
+async fn a_refresh_keeps_a_connection_that_answers() {
+    let server = local(SecretKey::generate(), vec![IROH_ALPN.to_vec()]).await;
+    let app = local(SecretKey::generate(), Vec::new()).await;
+    let dial = Dial::from_endpoint(app, server.addr());
+    assert!(!dial.refresh().await, "nothing is held yet");
+
+    let ((), _connection) = tokio::join!(
+        async {
+            ask(&dial).await.unwrap();
+            assert!(!dial.refresh().await);
+            // On the same connection: the server accepts no second one.
+            ask(&dial).await.unwrap();
+        },
+        async {
+            let connection = server.accept().await.unwrap().await.unwrap();
+            for _ in 0..3 {
+                answer_one(&connection).await;
+            }
+            connection
+        }
+    );
+    server.close().await;
+}
+
+#[tokio::test]
+async fn a_refresh_starts_a_stuck_dial_again() {
+    let server = local(SecretKey::generate(), vec![IROH_ALPN.to_vec()]).await;
+    let app = local(SecretKey::generate(), Vec::new()).await;
+    let dial = Dial::from_endpoint(app, server.addr());
+
+    let answered = timeout(Duration::from_secs(5), async {
+        tokio::join!(ask(&dial), async {
+            // Never answered, as when the app froze while dialing.
+            let _stuck = server.accept().await.unwrap();
+            let (_, connection) = tokio::join!(dial.refresh(), async {
+                let connection = server.accept().await.unwrap().await.unwrap();
+                answer_one(&connection).await;
+                answer_one(&connection).await;
+                connection
+            });
+            connection
+        })
+    });
+    let (reply, _connection) = answered.await.expect("the dial starts again");
+    reply.unwrap();
+    server.close().await;
+}

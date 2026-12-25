@@ -127,7 +127,25 @@ pub fn run_with(context: tauri::Context) {
                 center::closed(window.app_handle(), window.label());
             }
             #[cfg(any(target_os = "android", target_os = "ios"))]
+            WindowEvent::Suspended => {
+                if let Some(connection) = window
+                    .app_handle()
+                    .try_state::<thingy::connection::Connection>()
+                {
+                    connection.suspended();
+                }
+
+                center::window::on_window_event(window, event);
+            }
+            #[cfg(any(target_os = "android", target_os = "ios"))]
             WindowEvent::Resumed => {
+                if let Some(connection) = window
+                    .app_handle()
+                    .try_state::<thingy::connection::Connection>()
+                {
+                    connection.resumed();
+                }
+
                 thingy::location::resumed(window.app_handle());
                 center::window::on_window_event(window, event);
             }
