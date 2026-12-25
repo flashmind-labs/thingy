@@ -11,13 +11,15 @@ use std::sync::Arc;
 use tauri::{AppHandle, State, Wry};
 use thingy_proto::desktop::{Permission, Permissions};
 
-/// What the setup sheet checks off: the assistant's permissions, and the
-/// microphone, which only voice needs and the server never asks about.
+/// What the setup sheet checks off: the assistant's permissions, then those
+/// the server never asks about: the microphone, which only voice needs, and
+/// Full Disk Access, for files its commands use.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct MacAccess {
     #[serde(flatten)]
     pub(crate) permissions: Permissions,
     pub(crate) microphone: bool,
+    pub(crate) full_disk: bool,
 }
 
 /// The screen's overlay, as a command takes it.
@@ -75,6 +77,7 @@ pub(crate) async fn desktop_permissions() -> Result<MacAccess> {
     tokio::task::spawn_blocking(|| MacAccess {
         permissions: hands::permissions(),
         microphone: audio::mic_allowed(),
+        full_disk: hands::full_disk_allowed(),
     })
     .await
     .map_err(|e| DesktopError::Other(e.into()))
@@ -85,6 +88,15 @@ pub(crate) async fn desktop_permissions() -> Result<MacAccess> {
 #[tauri::command]
 pub(crate) async fn desktop_allow_microphone() -> Result<()> {
     tokio::task::spawn_blocking(audio::allow_mic)
+        .await
+        .map_err(|e| DesktopError::Other(e.into()))
+}
+
+/// Allow on the sheet's Full Disk Access step: its page in System Settings
+/// opens, as macOS has no prompt for it.
+#[tauri::command]
+pub(crate) async fn desktop_allow_full_disk() -> Result<()> {
+    tokio::task::spawn_blocking(hands::allow_full_disk)
         .await
         .map_err(|e| DesktopError::Other(e.into()))
 }

@@ -5,11 +5,43 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Thingy reads and uses pages in Chrome when you ask the assistant to.</string>
+	<string>Thingy uses Chrome and other apps on this Mac when you ask the assistant to.</string>
     <key>NSCameraUsageDescription</key>
     <string>Scan a QR code to connect to your assistant.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Thingy listens in live mode, while you hold Option in the bar or after you tap it twice, so you can talk to it.</string>
+	<!-- The assistant's commands run as Thingy's children, so macOS asks in Thingy's name, and
+	     denies without asking what has no text here. -->
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Thingy finds and adds photos and videos when you ask the assistant to.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Thingy adds photos and videos when you ask the assistant to.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Thingy finds and changes contacts when you ask the assistant to.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Thingy reads and changes your calendars when you ask the assistant to.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Thingy reads and changes your calendars when you ask the assistant to.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>Thingy reads and changes your reminders when you ask the assistant to.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Thingy reads and changes your reminders when you ask the assistant to.</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Thingy uses your music and media library when you ask the assistant to.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Thingy reads and saves files on your Desktop when you ask the assistant to.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Thingy reads and saves files in Documents when you ask the assistant to.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Thingy reads and saves files in Downloads when you ask the assistant to.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Thingy reads and saves files on external drives when you ask the assistant to.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>Thingy reads and saves files on network drives when you ask the assistant to.</string>
+	<key>NSFileProviderDomainUsageDescription</key>
+	<string>Thingy reads and saves files in your cloud drives when you ask the assistant to.</string>
+	<key>NSAppDataUsageDescription</key>
+	<string>Thingy reads files that other apps keep when you ask the assistant to.</string>
 	<key>SUFeedURL</key>
 	<string>https://releases.flashmind.com/thingy/macos/appcast.xml</string>
 	<key>SUPublicEDKey</key>

@@ -97,12 +97,12 @@ function SetupSheet() {
   const done = allGranted(now.granted);
   return <>
     <div className="am-head"><b>Set up Mac access</b><kbd>esc</kbd></div>
-    <p className="am-sub">{done ? "Thingy has all three. When you ask, the assistant can see the screen and use the mouse and keyboard, and Thingy hears you in live mode." : "macOS needs three switches turned on for Thingy, one at a time. Allow asks macOS or opens the right page of System Settings."}</p>
+    <p className="am-sub">{done ? "Thingy has all four. When you ask, the assistant can see the screen, use the mouse and keyboard and work with your files, and Thingy hears you in live mode." : "macOS needs four switches turned on for Thingy, one at a time. Allow asks macOS or opens the right page of System Settings."}</p>
     <ol className="ma-steps">
       {STEPS.map((permission, index) => <Step key={permission} permission={permission} number={index + 1} state={stepState(now, permission)} />)}
       <ChromeStep number={STEPS.length + 1} state={now.chrome} />
     </ol>
-    {!now.granted.ScreenRecording && <p className="ma-note">After Screen Recording is on, macOS may ask to quit and reopen Thingy. Choose Quit and Reopen{offersReopen(now) ? ", or reopen it here" : ""}.</p>}
+    {!(now.granted.ScreenRecording && now.granted.FullDiskAccess) && <p className="ma-note">After Screen Recording or Full Disk Access is on, macOS may ask to quit and reopen Thingy. Choose Quit and Reopen{offersReopen(now) ? ", or reopen it here" : ""}.</p>}
     <div className="ma-foot">
       {offersReopen(now) && <button type="button" className="dbtn" onClick={() => void invoke("desktop_relaunch").catch(ignore)}>Reopen Thingy</button>}
       <button type="button" className={done ? "dbtn pri" : "dbtn quiet"} onClick={() => send({ kind: "dismiss" })}>{done ? "Done" : "Not now"}</button>
@@ -110,12 +110,16 @@ function SetupSheet() {
   </>;
 }
 
-const PURPOSE: Record<Permission, string> = { Accessibility: "Lets the assistant use the mouse and keyboard.", ScreenRecording: "Lets the assistant see the screen.", Microphone: "Lets Thingy hear you in live mode." };
+const PURPOSE: Record<Permission, string> = { Accessibility: "Lets the assistant use the mouse and keyboard.", ScreenRecording: "Lets the assistant see the screen.", FullDiskAccess: "Lets the assistant's commands use files in any folder.", Microphone: "Lets Thingy hear you in live mode." };
 
 /// Allow on a step: the microphone is asked for by macOS's own prompt the first time.
-const allow = (permission: Permission) => permission === "Microphone"
-  ? invoke("desktop_allow_microphone")
-  : invoke("desktop_open_settings", { permission });
+function allow(permission: Permission) {
+  switch (permission) {
+    case "Microphone": return invoke("desktop_allow_microphone");
+    case "FullDiskAccess": return invoke("desktop_allow_full_disk");
+    case "Accessibility": case "ScreenRecording": return invoke("desktop_open_settings", { permission });
+  }
+}
 const HINT: Record<StepState, string> = { todo: "Press Allow, then turn on Thingy in the list.", asked: "Turn on Thingy in the list in System Settings.", done: "On" };
 
 function Step({ permission, number, state }: { permission: Permission; number: number; state: StepState }) {

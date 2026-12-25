@@ -216,6 +216,7 @@ pub fn run_with(context: tauri::Context) {
             chat::sessions::prompt_markup,
             desktop::commands::desktop_access,
             desktop::commands::desktop_allow_microphone,
+            desktop::commands::desktop_allow_full_disk,
             desktop::commands::desktop_open_settings,
             desktop::commands::desktop_permissions,
             desktop::commands::desktop_relaunch,

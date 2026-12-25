@@ -34,17 +34,19 @@ interface ComputerProps {
 }
 
 /// Computer: what the assistant may do on this Mac. The screen's options and the privacy shield sit under its switch
-/// and show only while the screen is allowed.
+/// and show only while the screen is allowed. The Mac access setup shows once, under the first switch that is on.
 export function ComputerView(p: ComputerProps) {
   const s = p.settings, busy = p.busy.size > 0;
   const { commands, screen } = s.mac_access;
+  const setup = p.macSetup && <div className="dtoggle"><span><b>Set up Mac access</b><small>Files, screen and microphone, step by step</small></span><button className="dbtn" id="setUpMac" onClick={p.macSetup}>Set up…</button></div>;
   return <><Group title="Commands and files">
       <div className="dtoggle"><span><b>Run commands and use files</b><small>{commands ? "When you ask, Thingy runs commands and reads or saves files on this Mac" : "Thingy cannot run commands or use files on this Mac"}</small></span><button type="button" className="dswitch" role="switch" id="macCommands" aria-label="Run commands and use files" aria-checked={commands} disabled={busy} onClick={() => p.macAccess(withGroup(s.mac_access, "commands", !commands))} /></div>
+      {commands && setup && <div className="dset-nest">{setup}</div>}
     </Group>
     <Group title="Screen">
       <div className="dtoggle"><span><b>See and control the screen</b><small>{screen ? "When you ask, Thingy can see the screen and use the mouse and keyboard" : "Thingy cannot see the screen or use the mouse and keyboard"}</small></span><button type="button" className="dswitch" role="switch" id="macScreen" aria-label="See and control the screen" aria-checked={screen} disabled={busy} onClick={() => p.macAccess(withGroup(s.mac_access, "screen", !screen))} /></div>
-      {screenOptionsShown(s.mac_access) && (p.macSetup || s.background) && <div className="dset-nest">
-        {p.macSetup && <div className="dtoggle"><span><b>Set up Mac access</b><small>Accessibility and Screen Recording, step by step</small></span><button className="dbtn" id="setUpMac" onClick={p.macSetup}>Set up…</button></div>}
+      {screenOptionsShown(s.mac_access) && ((!commands && setup) || s.background) && <div className="dset-nest">
+        {!commands && setup}
         {s.background && <BackgroundSetting work={s.background} busy={busy} change={p.background} />}
       </div>}
     </Group>

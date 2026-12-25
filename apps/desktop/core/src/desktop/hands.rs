@@ -448,6 +448,20 @@ pub fn prompt(permission: Permission) {
     let _ = permission;
 }
 
+/// Whether Thingy, and so the commands it runs, may read every file.
+pub fn full_disk_allowed() -> bool {
+    #[cfg(target_os = "macos")]
+    return super::mac::full_disk_allowed();
+    #[cfg(not(target_os = "macos"))]
+    return false;
+}
+
+/// Opens the page of System Settings where Full Disk Access is turned on.
+pub fn allow_full_disk() {
+    #[cfg(target_os = "macos")]
+    super::mac::allow_full_disk();
+}
+
 /// The permissions in `granted` that are not.
 pub fn missing(granted: Permissions) -> Vec<Permission> {
     let mut missing = Vec::new();

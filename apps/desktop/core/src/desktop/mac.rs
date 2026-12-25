@@ -51,6 +51,7 @@ use objc2_vision::{
 };
 use std::{
     collections::hash_map::DefaultHasher,
+    fs::File,
     hash::{Hash, Hasher},
     process::Command,
     ptr::{self, NonNull},
@@ -646,10 +647,31 @@ pub fn request(permission: Permission) {
             return;
         }
     };
+    open_pane(pane);
+}
+
+/// Opens `pane` of System Settings, Privacy & Security.
+fn open_pane(pane: &str) {
     let url = format!("x-apple.systempreferences:com.apple.preference.security?{pane}");
 
     if let Err(e) = Command::new("open").arg(url).status() {
         log::warn!("opening System Settings: {e}");
+    }
+}
+
+/// Whether Thingy has Full Disk Access. macOS has no call that tells, so
+/// this opens the user's privacy database, which only that access allows.
+/// The try never prompts, and adds Thingy to the list in System Settings.
+pub fn full_disk_allowed() -> bool {
+    dirs::home_dir().is_some_and(|home| {
+        File::open(home.join("Library/Application Support/com.apple.TCC/TCC.db")).is_ok()
+    })
+}
+
+/// Opens the Full Disk Access page of System Settings, with Thingy listed.
+pub fn allow_full_disk() {
+    if !full_disk_allowed() {
+        open_pane("Privacy_AllFiles");
     }
 }
 
