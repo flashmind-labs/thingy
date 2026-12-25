@@ -6,7 +6,7 @@ import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
 import { Icon, providerMark } from "../ui/icons.tsx";
 import { pushLayer } from "../ui/escape.ts";
 import { dialogOpen } from "../ui/parts.ts";
-import { commandKey } from "../ui/platform.ts";
+import { commandKey, MOBILE } from "../ui/platform.ts";
 import { Badge } from "../settings/model-badge.tsx";
 import { type ProviderAuthStatus, type ListedModel } from "../settings/models-state.ts";
 import {
@@ -145,7 +145,7 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
 
   useLayoutEffect(() => {
     if (!open) return;
-    if (!window.matchMedia("(pointer: coarse)").matches) search.current?.focus();
+    if (!MOBILE) search.current?.focus();
   }, [open]);
 
   useLayoutEffect(() => {

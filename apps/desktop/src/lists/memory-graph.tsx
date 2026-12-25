@@ -5,6 +5,7 @@ import { MemorySource, Versions } from "./memories-shell.tsx";
 import type { MemoryHistory } from "./memory-history-state.ts";
 import { GraphCanvas } from "./memory-graph-canvas.tsx";
 import { buildGraph, colors, findNodes, graphLinks, mergeOptions, type GraphNode, type Link } from "./memory-graph-state.ts";
+import { MOBILE } from "../ui/platform.ts";
 
 type Editor = { kind: "closed" } | { kind: "label"; link: Link; text: string } | { kind: "merge"; duplicate: string };
 type Action = { kind: "label"; link: Link; text: string } | { kind: "merge"; source: string; target: string };
@@ -92,7 +93,7 @@ export default function MemoryGraph({ tabs, memories, scopes, history, today, op
 
   return <>
     <div className="dinput mg-search">
-      <input autoFocus type="search" aria-label="Search graph" placeholder="Search connections" value={query}
+      <input autoFocus={!MOBILE} type="search" aria-label="Search graph" placeholder="Search connections" value={query}
         onChange={event => search(event.currentTarget.value)}
         onKeyDown={event => { if (event.key === "Enter" && results[0]) focusResult(results[0].id); }} />
       {tabs}

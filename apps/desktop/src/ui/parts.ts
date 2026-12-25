@@ -1,5 +1,5 @@
 // Shared command-center controls, dialog lifetimes, focus and clipboard behavior.
-import { createElement, createRef, useCallback, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
+import { createElement, createRef, useCallback, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import { createDocumentScope } from "./document-root.tsx";
 import { pushLayer } from "./escape.ts";
 
@@ -35,6 +35,13 @@ export async function copy(text: string, on?: HTMLElement | null) {
 /// Gives focus back to what had it before a sheet opened.
 export function focusBack(was: Element | null) {
   (was as HTMLElement | null)?.focus?.();
+}
+
+/// While `open`, Escape and a phone's Back run `leave` before anything under it.
+export function useLayer(open: boolean, leave: () => void) {
+  const latest = useRef(leave);
+  latest.current = leave;
+  useEffect(() => open ? pushLayer(() => latest.current()) : undefined, [open]);
 }
 
 type SheetOptions = {

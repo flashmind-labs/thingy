@@ -186,9 +186,59 @@ html[data-mobile="1"] .cc-pal kbd { display: none }
 html[data-mobile="1"] .cwin { height: 100dvh }
 
 /* A tap shows on the button, in its own shape, not as the web view's grey square over it. */
-html[data-mobile="1"] { -webkit-tap-highlight-color: transparent }
+html[data-mobile="1"] { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; text-size-adjust: 100% }
 html[data-mobile="1"] :is(button, a, [role="button"]):active:not(:disabled) { opacity: .7 }
 html[data-mobile="1"] .dsend:active:not(:disabled) { transform: scale(.92) }
+
+/* No ring on what was tapped, no page that pulls away from its edges, no picture or link
+   that lifts off, and no selected labels. `touch.ts` does the same for the hover styles. */
+html[data-mobile="1"]:not([data-keys]) :focus:not(input, textarea, select, [contenteditable]) { outline: 0 }
+html[data-mobile="1"], html[data-mobile="1"] body { overscroll-behavior: none }
+html[data-mobile="1"] :is(img, a) { -webkit-user-drag: none }
+html[data-mobile="1"] :is(button, label, summary, h1, h2, h3, [role="button"], [role="tab"], [role="option"]) { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none }
+
+/* What a pointer reveals on a computer: always there, there once its message is tapped, or in
+   the row's menu. Nothing that cannot be seen takes a tap. */
+html[data-mobile="1"] :is(.cc-bot-add, .pf-row-acts, .drpic .save, .dcoderen.agent.md pre.dcode .dcopy) { opacity: 1 }
+html[data-mobile="1"] .cc-chat :is(.pa, .arc) { display: none }
+html[data-mobile="1"] .cc-chat:focus-within .open { padding-right: 8px }
+html[data-mobile="1"] .cc-chat:focus-within .open .n { visibility: visible }
+html[data-mobile="1"] .dmap.many { display: none }
+html[data-mobile="1"] .dcoderen.user[data-touched] > .dprompt-edit-open,
+html[data-mobile="1"] .oui-block[data-touched] .oui-tools,
+html[data-mobile="1"][data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .turn[data-touched] .dreplyacts > :not(.dmessage-time) { opacity: 1 }
+html[data-mobile="1"] :is(.dcoderen.user:not([data-touched]) > .dprompt-edit-open, .oui-block:not([data-touched]) .oui-tools:not([data-active="true"])),
+html[data-mobile="1"][data-detail="simple"] .turn:not([data-touched]) .dreplyacts > :not(.dmessage-time) { pointer-events: none }
+
+/* A finger needs more room than a pointer: buttons grow, small ones past their drawing. */
+html[data-mobile="1"] :is(#pane-box, .cc-set, body) .dbtn { min-height: 36px; min-width: 36px }
+html[data-mobile="1"] :is(#pane-box, body) :is(.dsend, .dmic) { width: 36px; height: 36px }
+html[data-mobile="1"] .cwin .nt-bell, html[data-mobile="1"] .cc-top .dbtn.pin-btn, html[data-mobile="1"] :is(.dset-close, .dhead-back, .cc-set .dset-back) { width: 40px; height: 40px }
+html[data-mobile="1"] .nt-n { top: 1px; right: 1px }
+html[data-mobile="1"] .cc-top .chat-title { padding: 8px 0 }
+html[data-mobile="1"] #pane-box .dcopy { min-height: 32px }
+html[data-mobile="1"] #pane-box .dcoderen.agent.md pre.dcode .dcopy { box-sizing: border-box; min-width: 48px; line-height: 30px; text-align: center }
+html[data-mobile="1"] #pane-box .mg-tabs button { min-height: 34px; padding: 0 12px }
+html[data-mobile="1"] :is(#pane-box, .cc-set) .dchip { min-height: 34px }
+html[data-mobile="1"] .cc-grp h3 button { min-width: 36px; min-height: 36px; margin: -8px 0; place-items: center }
+html[data-mobile="1"] .cc-grp h3 button.cc-gt { display: inline-grid; justify-items: start }
+html[data-mobile="1"] .cc-grp h3 .cc-acts { gap: 0; margin-right: -8px }
+html[data-mobile="1"] .cc-bot-twist { width: 32px; height: 38px }
+html[data-mobile="1"] .cc-bot-open { min-height: 38px }
+html[data-mobile="1"] .cc-bot-add { width: 38px; height: 38px }
+html[data-mobile="1"] body .cc-menu :is(button, [role="menuitem"], [role="menuitemcheckbox"]) { padding: 10px 14px; font-size: 15px; line-height: 22px }
+html[data-mobile="1"] .dcombo-row { min-height: 40px }
+html[data-mobile="1"] .ddetail button { min-height: 34px }
+html[data-mobile="1"] .dswitch::before { content: ""; position: absolute; inset: -10px -4px }
+
+/* The row the arrow keys are on means nothing without them. */
+html[data-mobile="1"]:not([data-keys]) #pane-box :is(.dchat, .drt)[aria-selected="true"] { background: none; box-shadow: none }
+/* Search takes a line of its own above the order and the views. */
+html[data-mobile="1"] #pane-box .dinput:has(> #mfind) { flex-wrap: wrap }
+html[data-mobile="1"] #pane-box .dinput > #mfind { flex: 1 0 100% }
+html[data-mobile="1"] .cwin .cc-pal { width: min(620px, 100%); max-width: calc(100vw - 20px) }
+/* Settings is a page, not a window. */
+html[data-mobile="1"] .cc-set-scrim > .cc-set { width: 100%; height: 100%; border-radius: 0; box-shadow: none }
 
 html[data-mobile="1"] .cwin > .cc-main {
   margin: 0;

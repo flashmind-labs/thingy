@@ -2,6 +2,10 @@ import { Icon, type IconName } from "../ui/icons.tsx";
 import { HintView, type HintViewModel } from "../bar/hints-view.tsx";
 import { type ReactNode, type Ref } from "react";
 import { type SettingsPage, type SettingsPath } from "./settings-nav.ts";
+import { MOBILE } from "../ui/platform.ts";
+
+/// This app's name beside its version.
+const APP = MOBILE ? "Thingy" : "Thingy desktop";
 
 interface NavigationProps {
   pages: SettingsPage[]; path: SettingsPath; version: string;
@@ -32,7 +36,7 @@ export function SettingsNavigation(p: NavigationProps) {
         </button>;
       })}
     </div>
-    <small className="dset-ver"><Icon name="thingy" />Thingy desktop {p.version}</small>
+    <small className="dset-ver"><Icon name="thingy" />{APP} {p.version}</small>
   </>;
 }
 
@@ -60,7 +64,7 @@ export function SettingsShell({ navigation, breadcrumb, children, close }: {
 }
 
 export function SettingsBarShell({ version, sections, hints }: { version: string; sections: ReactNode; hints: HintViewModel }) {
-  return <><div className="dhead"><span className="tt"><b>Settings</b><small>Thingy desktop {version}</small></span></div><div className="dform dformcol">{sections}</div><HintView value={hints} /></>;
+  return <><div className="dhead"><span className="tt"><b>Settings</b><small>{APP} {version}</small></span></div><div className="dform dformcol">{sections}</div><HintView value={hints} /></>;
 }
 
 export function SettingsSection({ page, title, children }: { page: SettingsPage; title: string; children: ReactNode }) {

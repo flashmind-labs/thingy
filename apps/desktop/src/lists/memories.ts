@@ -16,6 +16,7 @@ import { latest, STALE } from "../ui/active.ts";
 import { confirmSheet, openMenu } from "../ui/menu.ts";
 import { NO_HISTORY, groupHistory, memoryKind, parseVersion, type MemoryHistory, type MemoryKind, type MemoryVersion } from "./memory-history-state.ts";
 import { MEMORY_SORT_KEY, MONTHS, dayMonth, parseMemorySort, readDay, sortMemories, type MemorySort } from "./memory-sort-state.ts";
+import { MOBILE } from "../ui/platform.ts";
 export { memoryKind, type MemoryKind };
 export { MONTHS, dayMonth, readDay } from "./memory-sort-state.ts";
 
@@ -338,7 +339,7 @@ export async function memAction(a: MemAction) {
 
   M.mode = "list";
   if (S.view === "memories") drawMemories();
-  $("#mfind")?.focus();
+  if (!MOBILE) $("#mfind")?.focus();
 }
 
 export function memKeys(e: KeyboardEvent, cmd: boolean) {

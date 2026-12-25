@@ -123,3 +123,12 @@ function installNativeBoundary(responses: Record<string, unknown>): void {
   };
   Object.defineProperty(window, "__navigation", { value: harness });
 }
+
+const ANDROID = "Mozilla/5.0 (Linux; Android 17; Phone) AppleWebKit/537.36 Chrome/145.0.0.0 Mobile Safari/537.36";
+
+/// The phones the app runs on. An unfolded one lists a mouse among its pointers, so it takes
+/// the computer's layout, and only its finger and its user agent say that it is a phone.
+export const PHONES = {
+  "a phone": { userAgent: ANDROID, viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true },
+  "an unfolded phone": { userAgent: ANDROID, viewport: { width: 750, height: 832 }, hasTouch: true, isMobile: false },
+};

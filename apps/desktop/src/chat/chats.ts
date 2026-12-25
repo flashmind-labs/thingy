@@ -8,6 +8,7 @@ import { esc } from "../ui/format.ts";
 import { ICON } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
 import { paneShown } from "../ui/active.ts";
+import { MOBILE } from "../ui/platform.ts";
 
 // ---------- Chats ----------
 
@@ -157,7 +158,7 @@ export function openRow(c: ChatRow | undefined) {
 export function chatMode(mode: ChatsMode) {
   S.chats.mode = mode;
   drawChats();
-  if (mode === "list" || mode === "actions") $("#find")?.focus();
+  if (!MOBILE && (mode === "list" || mode === "actions")) $("#find")?.focus();
 }
 
 /// Pins or unpins `c`. The list shows it before the server answers; a refusal puts it back.

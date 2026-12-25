@@ -4,7 +4,7 @@ import { openBarPage } from "../bar/bar-app.tsx";
 import { AppsListView, type Edit } from "./apps-list-view.tsx";
 import { AppPermissionsView, MAC } from "./app-permissions-view.tsx";
 import { allowedTools, chooseTool, fromPermissions, needsConfirm, stateOf, type AppTools } from "./tool-permissions-state.ts";
-import { WINDOWS } from "../ui/platform.ts";
+import { MOBILE, WINDOWS } from "../ui/platform.ts";
 import { McpView } from "./mcp-view.tsx";
 import { SUGGESTED_APPS, authDraftOf, checkAuth, checkDraft, checkServerName, emptyDraft, nameAfterCommand, nameAfterUrl, suggestedAppPayload, type AddDraft, type AuthDraft, type FormField, type SuggestedApp } from "./mcp-add-state.ts";
 import type { SettingsContentOwner } from "./settings.ts";
@@ -125,7 +125,7 @@ export interface AppPermissions {
 }
 
 /// The user's Mac, opened from Apps like an app. Not on Windows.
-export const THIS_MAC: App | null = WINDOWS ? null : { slug: MAC, name: "This Mac", description: "Clicks, types and opens apps for you", logo_url: null, connected: true, configured: true, kind: "composio" };
+export const THIS_MAC: App | null = WINDOWS || MOBILE ? null : { slug: MAC, name: "This Mac", description: "Clicks, types and opens apps for you", logo_url: null, connected: true, configured: true, kind: "composio" };
 
 /// Every tool of `slug`, or from a server too old to list them, its actions
 /// as `app_permissions` gives them.

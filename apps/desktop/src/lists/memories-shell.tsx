@@ -6,6 +6,7 @@ import { MEMORY_SORTS, memorySection, parseMemorySort, type MemorySort } from ".
 import { versionNote, type MemoryHistory, type MemoryVersion } from "./memory-history-state.ts";
 import { ICON, Icon } from "../ui/icons.tsx";
 import { DELETED_CHAT, memoryOrigin } from "./memory-origin-state.ts";
+import { MOBILE } from "../ui/platform.ts";
 
 const MemoryImprove = lazy(() => import("./memory-improve.tsx"));
 const MemoryGraph = lazy(() => import("./memory-graph.tsx"));
@@ -19,9 +20,9 @@ export function MemoriesShell({ all, filters, picked, count, hints, search, filt
   sort: MemorySort; resort(sort: MemorySort): void;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  useLayoutEffect(() => { input.current?.focus(); }, [mode === "graph" || mode === "improve"]);
+  useLayoutEffect(() => { if (!MOBILE) input.current?.focus(); }, [mode === "graph" || mode === "improve"]);
   const firstRead = filters.findIndex(item => item.read);
-  const choose = (key: string) => { filter(key); input.current?.focus(); };
+  const choose = (key: string) => { filter(key); if (!MOBILE) input.current?.focus(); };
   const tabs = <div className="mg-tabs" role="group" aria-label="Memory view">
     <button aria-pressed={mode === "list"} onClick={() => act("list")}>List</button>
     <button aria-pressed={mode === "graph"} onClick={() => act("graph")}>Graph</button>

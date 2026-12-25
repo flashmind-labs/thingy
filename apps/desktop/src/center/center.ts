@@ -30,11 +30,13 @@ import { guardClicks } from "../ui/clickguard.ts";
 import { dialogOpen } from "../ui/parts.ts";
 import { AMBIENT_MS, ambient } from "../ui/active.ts";
 import { MOBILE } from "../ui/platform.ts";
+import { initTouch } from "../ui/touch.ts";
 import { initMobileBack } from "./mobile-back.ts";
 import { initMobileSwipe } from "./mobile-swipe.ts";
 import { closeConnect, onConnected, openConnect } from "../connect/connect.ts";
 
 if (MOBILE) document.documentElement.dataset.mobile = "1";
+initTouch();
 followSkin();
 guardClicks();
 mountServerConnection();

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { reason } from "./format.ts";
+import { useLayer } from "./parts.ts";
 import type { ConfirmOptions, RenameOptions } from "./menu.ts";
 
 /// The box of a right-click menu at `at`, kept inside the window. A click
@@ -23,6 +24,7 @@ export function MenuBox({ at, close, escape, children }: { at: { x: number; y: n
     resized.observe(box);
     return () => resized.disconnect();
   }, [at, children]);
+  useLayer(true, escape);
   useEffect(() => {
     const away = (event: MouseEvent) => { if (!(event.target instanceof Node) || !menuBox.current?.contains(event.target)) close(); };
     const keys = (event: KeyboardEvent) => {

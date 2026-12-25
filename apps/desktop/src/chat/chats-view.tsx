@@ -5,6 +5,7 @@ import { ICON } from "../ui/icons.tsx";
 import { LIVE_CHATS, VOICE_ICON } from "../bar/live.ts";
 import { mark, type ChatAction } from "./chats.ts";
 import { formatAgo } from "../ui/format.ts";
+import { MOBILE } from "../ui/platform.ts";
 
 interface Props {
   state: ChatsState; error: string; running: ReadonlySet<string>;
@@ -35,7 +36,7 @@ export function ChatsView(p: Props) {
 
 export function ChatsShell(p: Props & { hints: HintViewModel; search(value: string): void }) {
   const input = useRef<HTMLInputElement>(null);
-  useLayoutEffect(() => { input.current?.focus(); }, []);
+  useLayoutEffect(() => { if (!MOBILE) input.current?.focus(); }, []);
   const { list, query } = p.state;
   return <><div className="dinput"><input ref={input} id="find" placeholder="Search chats" autoComplete="off" spellCheck={false} onChange={event => p.search(event.currentTarget.value)} /><kbd>⌘K</kbd></div>
     <div className="dsec" id="sec">{query ? `${list.length} result${list.length === 1 ? "" : "s"}` : "Recent"}</div><div className="dlist" id="list" role="listbox" aria-label="Chats"><ChatsView {...p} /></div>

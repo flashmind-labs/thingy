@@ -3,6 +3,7 @@
 import { createElement } from "react";
 import { createStore, useStore } from "zustand";
 import { createDocumentView } from "../ui/document-root.tsx";
+import { useLayer } from "../ui/parts.ts";
 import { invoke } from "../ui/tauri.ts";
 import { ConnectView } from "./connect-view.tsx";
 import { readAssistant, type Assistant } from "./connect-state.ts";
@@ -36,6 +37,7 @@ const canGoBack = () => screen.getState().assistant?.address != null;
 
 function Screen() {
   const { shown, assistant, linkError } = useStore(screen);
+  useLayer(shown && assistant?.address != null, closeConnect);
   if (!shown) return null;
   return createElement(ConnectView, {
     linkError,

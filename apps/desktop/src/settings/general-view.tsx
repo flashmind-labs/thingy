@@ -5,6 +5,7 @@ import type { BackgroundWork, LiveEngine, LiveEngineInfo, MacSettings, NoticeVoi
 import { blockApp, unblockApp } from "./privacy-state.ts";
 import { screenOptionsShown, withGroup, type MacAccess } from "./mac-settings-state.ts";
 import { afterPick, isPicked, languageOptions, speakingLabel, speakingNote, type LanguageCode, type LanguageOption, type SpeakingLanguages } from "./speaking-state.ts";
+import { MOBILE } from "../ui/platform.ts";
 import { Combo, type ComboAfterPick } from "./combo-view.tsx";
 
 interface GeneralProps {
@@ -15,12 +16,12 @@ interface GeneralProps {
 /// General: what is true of the whole app, then where to get help.
 export function GeneralView(p: GeneralProps) {
   const s = p.settings;
-  return <><Group title="Startup">
+  return <>{!MOBILE && <Group title="Startup">
       <div className="dtoggle"><span><b>Launch at login</b><small>Keep Thingy in the tray after a restart</small></span><button type="button" className="dswitch" role="switch" id="autostart" aria-label="Launch at login" aria-checked={s.autostart} disabled={p.busy.size > 0} onClick={() => p.autostart(!s.autostart)} /></div>
       <div className="dtoggle"><span><b>Show the assistant on screen</b><small>{s.show_avatar ? "A little robot in the corner: click it to talk, drag it anywhere" : "It only comes up while you talk or a message arrives"}</small></span><button type="button" className="dswitch" role="switch" id="showAvatar" aria-label="Show the assistant on screen" aria-checked={s.show_avatar} disabled={p.busy.size > 0} onClick={() => p.avatar(!s.show_avatar)} /></div>
-    </Group>
+    </Group>}
     <Group title="Help">
-      <div className="dtoggle"><span><b>Keyboard shortcuts</b><small>Every shortcut, by where it works</small></span><button className="dbtn" id="openShortcuts" onClick={p.shortcuts}>Show…</button></div>
+      {!MOBILE && <div className="dtoggle"><span><b>Keyboard shortcuts</b><small>Every shortcut, by where it works</small></span><button className="dbtn" id="openShortcuts" onClick={p.shortcuts}>Show…</button></div>}
       <div className="dtoggle"><span><b>Report a problem</b><small>Collect logs and send them to us</small></span><button className="dbtn" id="openReport" onClick={p.report}>Report…</button></div>
     </Group></>;
 }

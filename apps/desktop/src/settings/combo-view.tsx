@@ -1,5 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Icon } from "../ui/icons.tsx";
+import { useLayer } from "../ui/parts.ts";
+import { MOBILE } from "../ui/platform.ts";
 
 /// What a pick does to the panel: closes it, or keeps it open for more picks.
 export type ComboAfterPick = "close" | "stay";
@@ -69,6 +71,7 @@ export function Combo<T>(p: ComboProps<T>) {
     setOpen(true);
   };
 
+  useLayer(open, () => close(true));
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => {
@@ -112,7 +115,7 @@ export function Combo<T>(p: ComboProps<T>) {
       {p.field}<Icon name="caretDown" size={12} />
     </button>
     {open && <div className={sized("dcombo-panel")} ref={panel} style={place} data-keeps-escape="">
-      <input type="text" role="combobox" autoFocus aria-label={p.searchLabel} aria-expanded="true" aria-controls={listId} aria-autocomplete="list"
+      <input type="text" role="combobox" autoFocus={!MOBILE} aria-label={p.searchLabel} aria-expanded="true" aria-controls={listId} aria-autocomplete="list"
         aria-activedescendant={options[active] !== undefined ? `${listId}-${active}` : undefined} placeholder={p.placeholder} autoComplete="off" spellCheck={false}
         value={query} onChange={event => { setQuery(event.currentTarget.value); setActive(0); }} onKeyDown={keys} />
       {p.toolbar}
