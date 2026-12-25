@@ -47,3 +47,34 @@ test("a drawing still being written shows Generating, not its source", async ({ 
   await expect(page.locator("#half code")).toBeHidden();
   expect(await page.locator("#half pre").evaluate(pre => getComputedStyle(pre, "::before").content)).toBe('"Generating..."');
 });
+
+test.describe("on a phone", () => {
+  test.use({ userAgent: "Mozilla/5.0 (Linux; Android 17; Phone) AppleWebKit/537.36 Chrome/145.0.0.0 Mobile Safari/537.36", viewport: { width: 390, height: 780 } });
+
+  test("Back closes a full screen drawing and stays in the chat", async ({ page }) => {
+    const history = [
+      { role: "user", text: "Draw", at: 1, images: [], model: "", thinking: "" },
+      { role: "assistant", steps: [{ kind: "text", html: '<pre><code class="language-svg">&lt;svg viewBox="0 0 120 60"&gt;&lt;rect width="120" height="60" fill="#5e6ad2"/&gt;&lt;/svg&gt;</code></pre>' }], replies: [], model: "" },
+    ];
+    await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
+    await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+    const inline = page.locator('.dreplytext iframe[title="SVG drawing"]'), dialog = page.getByRole("dialog", { name: "Drawing" });
+    const expand = inline.contentFrame().getByRole("button", { name: "Expand" });
+
+    for (let time = 0; time < 2; time++) {
+      await expand.click();
+      await expect(dialog).toBeVisible();
+      await page.goBack();
+      await expect(dialog).toHaveCount(0);
+      await expect(inline).toBeVisible();
+    }
+
+    await expand.click();
+    await dialog.locator("iframe").contentFrame().getByRole("button", { name: "Close" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(inline).toBeVisible();
+
+    await page.goBack();
+    await expect(inline).toHaveCount(0);
+  });
+});

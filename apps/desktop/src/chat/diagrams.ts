@@ -2,6 +2,7 @@
 // one persistent worker), 2D SVG drawings, and interactive Three.js 3D scenes.
 import { createElement, type SyntheticEvent } from "react";
 import { createDocumentScope } from "../ui/document-root.tsx";
+import { pushLayer } from "../ui/escape.ts";
 import { skinChanged } from "../ui/skin.ts";
 import { invoke } from "../ui/tauri.ts";
 import { notice, saveUrl } from "./media.ts";
@@ -26,10 +27,12 @@ let working = false;
 const dialogScope = createDocumentScope<"dialog">();
 let dialog: HTMLDialogElement | null = null;
 let returnFocus: HTMLElement | null = null;
+let leaveLayer: (() => void) | null = null;
 
 function close() {
   if (!dialog) return;
   dialog.close(); dialogScope.remove(["dialog"]); dialog = null;
+  leaveLayer?.(); leaveLayer = null;
   returnFocus?.focus(); returnFocus = null;
 }
 
@@ -60,6 +63,7 @@ function expand(source: string, format: VisualFormat) {
   frame.style.height = "100%";
   dialog.append(frame);
   dialog.showModal(); frame.focus();
+  leaveLayer = pushLayer(close);
 }
 
 /// How far the window's own buttons reach in from the left (--chrome-inset),
