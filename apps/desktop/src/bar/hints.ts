@@ -9,6 +9,7 @@ import { renderSettings } from "../settings/settings.ts";
 import { renderLink, renderRevoked } from "./link.ts";
 import { waitingQuestion } from "./work.ts";
 import { ICON } from "../ui/icons.tsx";
+import { MOBILE } from "../ui/platform.ts";
 import { invoke } from "../ui/tauri.ts";
 import type { HintViewModel } from "./hints-view.tsx";
 import { chatAsk } from "../chat/chat-shell.tsx";
@@ -35,8 +36,10 @@ function liveToggle(): boolean | null {
   return !PANE && S.view === "chat" && S.live ? LV.on : null;
 }
 
-/// The window does not hide and has no live mode, and ⌘K searches there.
+/// The window does not hide and has no live mode, and ⌘K searches there. A
+/// phone has none of these keys.
 export function forPane(items: readonly Hint[]) {
+  if (MOBILE) return [];
   if (!PANE) return items;
   return items
     .filter(([, t]) => t !== "to hide" && t !== "live" && t !== "talk")

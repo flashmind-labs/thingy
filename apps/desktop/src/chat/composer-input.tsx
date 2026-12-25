@@ -26,6 +26,8 @@ export interface ComposerInputProps {
   stopId?: string;
   sendId?: string;
   sendDisabled?: boolean;
+  /** Whether Send stays beside Stop, for a prompt that also goes into a running reply. */
+  sendsWhileRunning?: boolean;
   onSend(): void;
   onStop: (() => void) | null;
   /** Optional extra controls placed beside the thinking picker (e.g. MicButton). */
@@ -54,11 +56,13 @@ export function ComposerInput({
   stopId,
   sendId,
   sendDisabled = false,
+  sendsWhileRunning = false,
   onSend,
   onStop,
   extra,
   trailing,
 }: ComposerInputProps) {
+  const stops = running && onStop !== null;
   const controlled = value !== undefined;
   return (
     <div className={`dinput dgrow${hidden ? " lhid" : ""}`} data-busy={running ? "" : undefined}>
@@ -80,12 +84,13 @@ export function ComposerInput({
         onInput={onInput}
       />
       {extra}
-      {running && onStop ? (
+      {stops && (
         <button type="button" className="dbtn dstop" id={stopId} aria-label="Stop the reply" onClick={onStop}>
           <span className="dstopico" />
           Stop
         </button>
-      ) : (
+      )}
+      {(!stops || sendsWhileRunning) && (
         <button
           type="button"
           className="dsend"
@@ -93,6 +98,8 @@ export function ComposerInput({
           aria-label={sendLabel}
           title={sendLabel}
           disabled={sendDisabled}
+          // The prompt keeps focus, so a phone's keyboard stays open.
+          onMouseDown={event => event.preventDefault()}
           onClick={onSend}
           dangerouslySetInnerHTML={{ __html: ICON.send }}
         />

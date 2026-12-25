@@ -173,3 +173,42 @@ test("composer defaults thinking to Settings without Auto and switches models ac
   await page.evaluate(() => window.__navigation.open({ chat: { session: null } }));
   await expect(modelBtn).toHaveAccessibleName("Model: GPT 6.3 Astra (default), Thinking: Medium (default)");
 });
+
+test.describe("on a phone", () => {
+  test.use({ userAgent: "Mozilla/5.0 (Linux; Android 17; Phone) AppleWebKit/537.36 Chrome/145.0.0.0 Mobile Safari/537.36", viewport: { width: 390, height: 780 } });
+
+  test("Enter adds a line and Send sends, also into a running reply", async ({ page }) => {
+    await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
+    await page.evaluate(() => {
+      const invoke = window.__TAURI__.core.invoke;
+      window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
+        if (command !== "send_prompt") return invoke<T>(command, args);
+        Reflect.set(window, "sentMessage", args?.message);
+        return new Promise<T>(() => {});
+      };
+    });
+    await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+    const ask = page.locator("#ask"), send = page.locator("#sendAsk");
+    const sent = () => page.evaluate(() => Reflect.get(window, "sentMessage") ?? null);
+
+    await ask.fill("First line");
+    await ask.press("Enter");
+    await ask.pressSequentially("Second line");
+    await expect(ask).toHaveValue("First line\nSecond line");
+    expect(await sent()).toBeNull();
+
+    await send.click();
+    await expect.poll(sent).toBe("First line\nSecond line");
+    await expect(ask).toHaveValue("");
+    await expect(ask).toBeFocused();
+
+    await expect(page.locator("#stopRun")).toBeVisible();
+    await ask.fill("One more thing");
+    await expect(send).toBeInViewport({ ratio: 1 });
+    await expect(page.locator("#bar .dhints kbd")).toHaveCount(0);
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+    await send.click();
+    await expect(page.locator("#queue")).toContainText("One more thing");
+    await expect(ask).toHaveValue("");
+  });
+});

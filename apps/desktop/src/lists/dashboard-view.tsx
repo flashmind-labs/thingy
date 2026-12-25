@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { OpenUiBlock } from "../ui/openui.tsx";
 import { Spinner } from "../ui/kit.tsx";
+import { RETURN_SENDS } from "../ui/platform.ts";
 import { ChatComposer } from "../chat/composer-view.tsx";
 import { PANE } from "../bar/core.ts";
 import { DashboardPage } from "./dashboard-page.tsx";
@@ -88,7 +89,7 @@ export function DashboardView({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Enter" && !event.shiftKey) {
+    if (event.key === "Enter" && !event.shiftKey && RETURN_SENDS) {
       event.preventDefault();
       submit();
     }

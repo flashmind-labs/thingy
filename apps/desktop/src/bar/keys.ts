@@ -2,7 +2,7 @@ import { closeChatFind, openChatFind, stepChatFind } from "../chat/find.ts";
 import { drawThrough } from "../chat/history.ts";
 
 import type { ChatBody } from "../ui/turn.ts";
-import { commandKey, WINDOWS } from "../ui/platform.ts";
+import { commandKey, RETURN_SENDS, WINDOWS } from "../ui/platform.ts";
 import { onShownChange } from "../ui/active.ts";
 
 import { keyHidden } from "../settings/subscription.ts";
@@ -252,9 +252,10 @@ document.addEventListener("keydown", e => {
     // ticked, while nothing is typed.
     const idle = (ask === "" || !typingIn(t)) && !cmd && !e.altKey && !e.ctrlKey && !e.shiftKey && !e.isComposing && !dialogOpen();
     if (idle && pressNumber(e.key)) { e.preventDefault(); return; }
-    if (idle && e.key === "Enter" && sendTicked()) { e.preventDefault(); return; }
+    const returned = e.key === "Enter" && (RETURN_SENDS || cmd || ask === null);
+    if (idle && returned && sendTicked()) { e.preventDefault(); return; }
 
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && ask != null) { e.preventDefault(); return send(composeMessage(ask)); }
+    if (returned && !e.shiftKey && !e.isComposing && ask != null) { e.preventDefault(); return send(composeMessage(ask)); }
     if (e.key === "ArrowUp" && ask === "" && popQueued()) { e.preventDefault(); return; }
     if (!PANE && e.key === "ArrowUp" && ask === "") { e.preventDefault(); return renderChats(); }
     if (e.key === "Backspace" && !cmd && ask === "" && attachedCount()) { e.preventDefault(); return unattach(attachedCount() - 1); }
