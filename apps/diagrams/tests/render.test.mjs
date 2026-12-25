@@ -119,3 +119,54 @@ test('renders interactive 3D scene with controls, animation toggle, and PNG expo
   await page.locator('#source').click();
   assert.equal(await page.locator('#code').isVisible(), true);
 });
+
+async function movingScene(t, spec, reducedMotion = 'no-preference') {
+  const page = await browser.newPage({ reducedMotion });
+  t.after(() => page.close());
+  await page.addInitScript(() => { window.messages = []; window.thingyDiagram = { postMessage: text => window.messages.push(JSON.parse(text)) }; });
+  await page.goto(new URL('../assets/scene3d.html', import.meta.url).href);
+  await page.evaluate(source => window.renderScene3D({ source, expanded: true }), JSON.stringify(spec));
+  assert.ok(await page.evaluate(() => window.messages.some(m => m.action === 'rendered')));
+  return page;
+}
+const labelAt = (page, text) => page.locator('#labels .label', { hasText: text }).evaluate(el =>
+  ({ x: parseFloat(el.style.left), y: parseFloat(el.style.top), hidden: el.hidden }));
+
+test('3D keyframes move, fade and scale parts, then stop and replay', async t => {
+  const page = await movingScene(t, {
+    loop: false,
+    objects: [
+      { type: 'box', label: 'Lift', keys: [{ t: 0, position: [0, 0, 0] }, { t: 0.6, position: [0, 4, 0] }] },
+      { type: 'group', position: [3, 0, 0], keys: [{ t: 0, opacity: 1 }, { t: 0.5, opacity: 0 }], children: [{ type: 'sphere', label: 'Ghost' }] },
+      { type: 'box', label: 'Grown', position: [-3, 0, 0], keys: [{ t: 0, scale: 0 }, { t: 0.5, scale: 1 }] },
+    ],
+  });
+  const play = page.locator('#play');
+  await play.getByText('Play', { exact: true }).waitFor();
+  const end = await labelAt(page, 'Lift');
+  assert.equal((await labelAt(page, 'Ghost')).hidden, true);
+  assert.equal((await labelAt(page, 'Grown')).hidden, false);
+  const box = await page.locator('#stage').boundingBox();
+  assert.ok(end.y > 10 && end.y < box.height / 2, 'the end position is framed');
+
+  await play.click();
+  await page.waitForFunction(y => parseFloat(document.querySelector('#labels .label').style.top) > y + 20, end.y);
+  await play.getByText('Play', { exact: true }).waitFor();
+  assert.equal((await labelAt(page, 'Lift')).y, end.y);
+});
+
+test('a 3D path loops, and reduced motion shows the finished scene', async t => {
+  const objects = [
+    { type: 'sphere' },
+    { type: 'box', size: 0.3, label: 'Moon', path: { points: [[2, 0, 0], [0, 0, 2], [-2, 0, 0], [0, 0, -2]], closed: true, duration: 1, align: true } },
+  ];
+  const page = await movingScene(t, { objects });
+  const start = await labelAt(page, 'Moon');
+  await page.waitForFunction(x => Math.abs(parseFloat(document.querySelector('#labels .label').style.left) - x) > 40, start.x);
+  await page.waitForTimeout(1300);
+  assert.equal(await page.locator('#play').textContent(), 'Pause');
+
+  const still = await movingScene(t, { objects: [{ type: 'box', label: 'Built', keys: [{ t: 0, opacity: 0 }, { t: 1, opacity: 1 }] }] }, 'reduce');
+  await still.waitForFunction(() => document.querySelector('#labels .label').style.opacity === '1');
+  assert.equal(await still.locator('#play').textContent(), 'Play');
+});

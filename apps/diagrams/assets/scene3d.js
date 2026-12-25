@@ -127,6 +127,147 @@
     return pts;
   }
 
+  const KEY_EASES = new Set(["smooth", "linear", "step"]);
+  const EASE_STEPS = 12;
+
+  /// The keyframes of an object in time order, those without a usable time dropped.
+  function keyframes(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter(key => key && typeof key === "object" && num(key.t, -1) >= 0)
+      .sort((a, b) => a.t - b.t);
+  }
+
+  /// One property's times and values. Easing is baked into extra linear
+  /// samples: a spline through the keys would overshoot them.
+  function bakeKeys(keys, read) {
+    const times = [], values = [];
+    const push = (t, value) => {
+      if (times.length && t <= times[times.length - 1]) {
+        values.splice(-value.length, value.length, ...value);
+        return;
+      }
+      times.push(t);
+      values.push(...value);
+    };
+
+    keys.forEach((key, i) => {
+      const value = read(key);
+      const previous = i ? keys[i - 1] : null;
+
+      if (previous && key.t > previous.t) {
+        const from = read(previous), span = key.t - previous.t;
+        const ease = KEY_EASES.has(key.ease) ? key.ease : "smooth";
+        if (ease === "step") push(key.t - Math.min(0.001, span / 2), from);
+        if (ease === "smooth") {
+          for (let step = 1; step < EASE_STEPS; step++) {
+            const x = step / EASE_STEPS, eased = x * x * (3 - 2 * x);
+            push(previous.t + span * x, from.map((v, axis) => v + (value[axis] - v) * eased));
+          }
+        }
+      }
+
+      push(key.t, value);
+    });
+    return { times, values };
+  }
+
+  /// Euler angles are keyed axis by axis, so a turn past 180 degrees keeps
+  /// its direction, which a quaternion track would not.
+  function rotationTracks(T, obj, times, values) {
+    return ["x", "y", "z"].map((axis, at) =>
+      new T.NumberKeyframeTrack(`${obj.uuid}.rotation[${axis}]`, times, values.filter((_, i) => i % 3 === at)));
+  }
+
+  /// Fades an object: a shape's own opacity, or a group's times each part's.
+  function fadeTracks(T, obj, state, times, values) {
+    const tracks = [], materials = new Set();
+    obj.traverse(part => {
+      const material = part.material;
+      if (!material || materials.has(material) || state.fades.has(material)) return;
+      materials.add(material);
+      const base = obj.isGroup ? material.opacity : 1;
+      material.transparent = true;
+      state.fades.set(material, Math.max(...values) * base || 1);
+      tracks.push(new T.NumberKeyframeTrack(`${part.uuid}.material.opacity`, times, values.map(v => v * base)));
+    });
+    return tracks;
+  }
+
+  /// The tracks of an object's `keys`, all on the scene's one clock.
+  function keyTracks(T, spec, obj, state) {
+    const keys = keyframes(spec.keys);
+    const having = name => keys.filter(key => key[name] != null);
+    const tracks = [];
+
+    const positions = having("position");
+    if (positions.length) {
+      const { times, values } = bakeKeys(positions, key => vec3(key.position));
+      tracks.push(new T.VectorKeyframeTrack(`${obj.uuid}.position`, times, values));
+    }
+
+    // An arrow's direction comes from its ends.
+    const rotations = spec.type === "arrow" ? [] : having("rotation");
+    if (rotations.length) {
+      const { times, values } = bakeKeys(rotations, key => vec3(key.rotation).map(v => v * DEG));
+      tracks.push(...rotationTracks(T, obj, times, values));
+    }
+
+    const scales = having("scale");
+    if (scales.length) {
+      const { times, values } = bakeKeys(scales, key => vec3(key.scale, [1, 1, 1]).map(v => clamp(v, -100, 100) || 1e-4));
+      tracks.push(new T.VectorKeyframeTrack(`${obj.uuid}.scale`, times, values));
+    }
+
+    const opacities = having("opacity");
+    if (opacities.length) {
+      const { times, values } = bakeKeys(opacities, key => [clamp(num(key.opacity, 1), 0, 1)]);
+      tracks.push(...fadeTracks(T, obj, state, times, values));
+    }
+
+    const tints = having("color");
+    if (tints.length) {
+      const { times, values } = bakeKeys(tints, key => safeColor(T, key.color, colors.accent).toArray());
+      obj.traverse(part => {
+        if (part.material) tracks.push(new T.ColorKeyframeTrack(`${part.uuid}.material.color`, times, values));
+      });
+    }
+
+    state.lastKey = Math.max(state.lastKey, keys.at(-1)?.t ?? 0);
+    return tracks;
+  }
+
+  /// Movement along a smooth curve at an even speed, on its own clock.
+  function pathClip(T, path, obj) {
+    const pts = buildPoints(T, path?.points);
+    if (pts.length < 2) return null;
+    const curve = new T.CatmullRomCurve3(pts, path.closed === true);
+    const duration = Math.max(0.05, num(path.duration, 4));
+    const samples = Math.max(32, pts.length * 12);
+    curve.arcLengthDivisions = samples * 4;
+    const times = [], places = [], turns = [];
+    let yaw = 0;
+
+    for (let i = 0; i <= samples; i++) {
+      const u = i / samples;
+      times.push(u * duration);
+      places.push(...curve.getPointAt(u).toArray());
+
+      const along = curve.getTangentAt(u);
+      const level = Math.hypot(along.x, along.z);
+      // A vertical stretch has no heading, so the last one holds.
+      if (level > 1e-4) {
+        const heading = Math.atan2(-along.z, along.x);
+        yaw = i ? yaw + Math.atan2(Math.sin(heading - yaw), Math.cos(heading - yaw)) : heading;
+      }
+      turns.push(0, yaw, Math.atan2(along.y, level));
+    }
+
+    const tracks = [new T.VectorKeyframeTrack(`${obj.uuid}.position`, times, places)];
+    if (path.align === true) tracks.push(...rotationTracks(T, obj, times, turns));
+    return new T.AnimationClip("path", duration, tracks);
+  }
+
   function buildObject(T, spec, state, depth) {
     if (!spec || typeof spec !== "object" || depth > MAX_DEPTH || state.count >= MAX_OBJECTS) return null;
     state.count++;
@@ -229,14 +370,23 @@
       el.textContent = spec.label.trim().slice(0, 60);
       labelsLayer.append(el);
       const offset = spec.labelOffset ? new T.Vector3(...vec3(spec.labelOffset)) : null;
-      state.labels.push({ obj, el, text: el.textContent, offset, anchorOffset: null });
+      state.labels.push({ obj, el, text: el.textContent, offset, anchorOffset: null, fade: null, alpha: 1 });
     }
 
-    if (Array.isArray(spec.spin)) {
+    const path = spec.path ? pathClip(T, spec.path, obj) : null;
+    if (path) state.clips.push({ clip: path, loop: spec.path.loop !== false });
+    const driven = new Set(path?.tracks.map(track => track.name));
+    const keyed = keyTracks(T, spec, obj, state).filter(track => !driven.has(track.name));
+    state.tracks.push(...keyed);
+    for (const track of keyed) driven.add(track.name);
+
+    // Keys and paths set a place or a turn outright, so they win over the
+    // steady motions of the same property.
+    if (Array.isArray(spec.spin) && !driven.has(`${obj.uuid}.rotation[x]`)) {
       const [vx, vy, vz] = vec3(spec.spin);
       if (vx || vy || vz) state.anims.push({ kind: "spin", obj, vx: vx * DEG, vy: vy * DEG, vz: vz * DEG });
     }
-    if (spec.bob && typeof spec.bob === "object") {
+    if (spec.bob && typeof spec.bob === "object" && !driven.has(`${obj.uuid}.position`)) {
       const axis = ["x", "y", "z"].includes(spec.bob.axis) ? spec.bob.axis : "y";
       const amplitude = clamp(num(spec.bob.amplitude, 0.12), 0, 20);
       const speed = clamp(num(spec.bob.speed, 1.5), 0.05, 20);
@@ -244,6 +394,44 @@
     }
 
     return obj;
+  }
+
+  /// Plays the scene's keys and paths; null when it has none.
+  function mountTimeline(T, spec, root, state) {
+    if (state.tracks.length) {
+      const duration = num(spec.duration, 0) > 0 ? spec.duration : state.lastKey || 1;
+      state.clips.push({ clip: new T.AnimationClip("keys", duration, state.tracks), loop: spec.loop !== false });
+    }
+    if (!state.clips.length) return null;
+
+    const mixer = new T.AnimationMixer(root);
+    const actions = state.clips.map(({ clip, loop }) => {
+      const action = mixer.clipAction(clip);
+      action.setLoop(loop ? T.LoopRepeat : T.LoopOnce, Infinity);
+      action.clampWhenFinished = true;
+      return action.play();
+    });
+
+    const show = () => {
+      // An invisible part must not hide what is behind it.
+      for (const material of state.fades.keys()) material.visible = material.opacity > 0.002;
+    };
+    const advance = dt => { mixer.update(dt); show(); };
+    const restart = () => {
+      for (const action of actions) action.reset().play();
+      advance(0);
+    };
+    const poseAt = share => {
+      for (const action of actions) action.time = action.getClip().duration * share;
+      advance(0);
+    };
+
+    return {
+      advance, restart, poseAt,
+      endless: state.clips.some(({ loop }) => loop),
+      finished: () => actions.every(action => action.paused),
+      dispose() { mixer.stopAllAction(); mixer.uncacheRoot(root); },
+    };
   }
 
   function mountScene(spec, dark) {
@@ -268,7 +456,7 @@
     scene.add(key, fill);
 
     const root = new T.Group();
-    const state = { count: 0, labels: [], anims: [] };
+    const state = { count: 0, labels: [], anims: [], tracks: [], clips: [], fades: new Map(), lastKey: 0 };
     labelsLayer.textContent = "";
     for (const item of rawObjects) {
       const built = buildObject(T, item, state, 0);
@@ -279,9 +467,7 @@
 
     scene.updateMatrixWorld(true);
     const bounds = new T.Box3().setFromObject(root);
-    const size = bounds.getSize(new T.Vector3());
-    const center = bounds.getCenter(new T.Vector3());
-    const radius = Math.max(size.length() / 2, 0.5);
+    const restRadius = Math.max(bounds.getSize(new T.Vector3()).length() / 2, 0.5);
 
     const objBox = new T.Box3();
     const objSize = new T.Vector3();
@@ -294,13 +480,41 @@
       objBox.getSize(objSize);
       objBox.getCenter(objCenter);
       item.obj.getWorldPosition(objOrigin);
-      const lift = Math.min(Math.max(objSize.y * 0.18, radius * 0.03), radius * 0.1);
+      const lift = Math.min(Math.max(objSize.y * 0.18, restRadius * 0.03), restRadius * 0.1);
       item.anchorOffset = new T.Vector3(
         objCenter.x - objOrigin.x,
         objBox.max.y - objOrigin.y + lift,
         objCenter.z - objOrigin.z,
       );
     }
+
+    const cornersOf = box => [box.min.x, box.max.x].flatMap(x =>
+      [box.min.y, box.max.y].flatMap(y =>
+        [box.min.z, box.max.z].map(z => new T.Vector3(x, y, z))));
+    // Frames everywhere the parts move to, not only where they start. The
+    // box around it all is mostly empty, so each part's own box counts.
+    let framed = [];
+    const timeline = mountTimeline(T, spec, root, state);
+    if (timeline) {
+      bounds.makeEmpty();
+      for (let i = 0; i <= 32; i++) {
+        timeline.poseAt(i / 32);
+        root.updateMatrixWorld(true);
+        root.traverse(part => {
+          if (!part.geometry) return;
+          if (!part.geometry.boundingBox) part.geometry.computeBoundingBox();
+          objBox.copy(part.geometry.boundingBox).applyMatrix4(part.matrixWorld);
+          bounds.union(objBox);
+          framed.push(...cornersOf(objBox));
+        });
+      }
+      timeline.restart();
+    } else {
+      framed = cornersOf(bounds);
+    }
+    const size = bounds.getSize(new T.Vector3());
+    const center = bounds.getCenter(new T.Vector3());
+    const radius = Math.max(size.length() / 2, 0.5);
 
     if (spec.grid !== false) {
       const gridSize = Math.max(4, Math.ceil(radius * 4));
@@ -331,9 +545,7 @@
     const viewForward = viewDir.clone().negate();
     const viewRight = new T.Vector3().crossVectors(viewForward, new T.Vector3(0, 1, 0)).normalize();
     const viewUp = new T.Vector3().crossVectors(viewRight, viewForward).normalize();
-    const boxCorners = [bounds.min.x, bounds.max.x].flatMap(x =>
-      [bounds.min.y, bounds.max.y].flatMap(y =>
-        [bounds.min.z, bounds.max.z].map(z => new T.Vector3(x, y, z).sub(defaultTarget))));
+    const boxCorners = framed.map(corner => corner.sub(defaultTarget));
 
     const reset = () => {
       const w = stage.clientWidth, h = stage.clientHeight;
@@ -376,6 +588,7 @@
 
     const proj = new T.Vector3();
     const worldPos = new T.Vector3();
+    const worldScale = new T.Vector3();
     let lastFontSize = 0;
     let lastMaxLabelW = 0;
     function updateLabels() {
@@ -395,7 +608,10 @@
         if (item.offset) worldPos.add(item.offset);
         else if (item.anchorOffset) worldPos.add(item.anchorOffset);
         proj.copy(worldPos).project(camera);
-        const inView = proj.z >= -1 && proj.z <= 1;
+        item.alpha = item.fade ? clamp(item.fade.opacity / state.fades.get(item.fade), 0, 1) : 1;
+        item.el.style.opacity = String(item.alpha);
+        const shown = item.alpha > 0.02 && item.obj.getWorldScale(worldScale).length() > 0.02;
+        const inView = proj.z >= -1 && proj.z <= 1 && shown;
         item.el.hidden = !inView;
         if (!inView) {
           item.screen = { x: 0, y: 0, w: 0, h: 0, fontSize: 10, visible: false };
@@ -528,8 +744,17 @@
       }
     }
 
+    // A label fades with what it names.
+    for (const item of state.labels) {
+      item.obj.traverse(part => { if (!item.fade && state.fades.has(part.material)) item.fade = part.material; });
+    }
+
     let raf = 0, last = 0, elapsed = 0, disposed = false;
-    let playing = state.anims.length > 0 && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const animated = state.anims.length > 0 || timeline !== null;
+    let playing = animated && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // Without motion, a scene that builds itself up shows its finished state.
+    let atEnd = !playing && timeline !== null;
+    if (atEnd) timeline.poseAt(1);
     let wireframe = false;
 
     const draw = () => {
@@ -540,7 +765,7 @@
     const frame = now => {
       raf = 0;
       if (disposed || document.hidden) { last = 0; return; }
-      if (playing && state.anims.length) {
+      if (playing) {
         const dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
         last = now;
         elapsed += dt;
@@ -553,7 +778,14 @@
             anim.obj.position[anim.axis] = anim.base + Math.sin(elapsed * anim.speed) * anim.amplitude;
           }
         }
-        raf = requestAnimationFrame(frame);
+        timeline?.advance(dt);
+        if (timeline && !timeline.endless && !state.anims.length && timeline.finished()) {
+          playing = false;
+          atEnd = true;
+          updatePlayButton();
+        } else {
+          raf = requestAnimationFrame(frame);
+        }
       }
       draw();
     };
@@ -579,8 +811,12 @@
     };
 
     const setPlaying = on => {
-      playing = !!on && state.anims.length > 0;
+      playing = !!on && animated;
       last = 0;
+      if (playing && atEnd) {
+        atEnd = false;
+        timeline.restart();
+      }
       if (playing) request();
     };
 
@@ -597,6 +833,7 @@
         ctx.textBaseline = "middle";
         for (const item of state.labels) {
           if (!item.screen?.visible) continue;
+          ctx.globalAlpha = item.alpha;
           const fontSize = (item.screen.fontSize || 10) * scale;
           ctx.font = `500 ${Math.round(fontSize)}px system-ui, sans-serif`;
           const x = item.screen.x * scale, y = item.screen.y * scale;
@@ -634,6 +871,7 @@
       if (raf) cancelAnimationFrame(raf);
       document.removeEventListener("visibilitychange", onVis);
       controls.dispose();
+      timeline?.dispose();
       root.traverse(o => {
         if (o.geometry) o.geometry.dispose();
         if (Array.isArray(o.material)) o.material.forEach(m => m.dispose());
@@ -650,7 +888,7 @@
 
     return {
       reset, resize, setWireframe, setPlaying, snapshot, dispose,
-      animated: state.anims.length > 0,
+      animated,
       get playing() { return playing; },
       get wireframe() { return wireframe; },
       meta: `${meshes} object${meshes === 1 ? "" : "s"} · ${triangles.toLocaleString()} triangles`,
