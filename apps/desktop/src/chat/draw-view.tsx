@@ -38,23 +38,16 @@ function Paper({ strokes, pen }: { strokes: readonly Stroke[]; pen: Pick<Stroke,
   const paper = useRef<HTMLDivElement>(null), made = useRef<HTMLCanvasElement>(null), top = useRef<HTMLCanvasElement>(null);
   const current = useRef<{ pointer: number; stroke: Stroke } | null>(null);
   const [area, setArea] = useState<Size | null>(null);
-  // Only a new paper size changes the scale, so a stroke never moves what is drawn.
-  const [scale, setScale] = useState(1);
-  const blank = !strokes.length;
+  // A stroke stays on the paper, so making one never changes the scale; a new paper size or an undo can.
+  const scale = area ? fitScale(strokes, area) : 1;
 
   useEffect(() => {
     const el = paper.current;
     if (!el) return;
-    const resized = new ResizeObserver(() => {
-      const size = { width: el.clientWidth, height: el.clientHeight };
-      setArea(size);
-      setScale(fitScale(drawing.getState().strokes, size));
-    });
+    const resized = new ResizeObserver(() => setArea({ width: el.clientWidth, height: el.clientHeight }));
     resized.observe(el);
     return () => resized.disconnect();
   }, []);
-
-  useEffect(() => { if (blank) setScale(1); }, [blank]);
 
   useLayoutEffect(() => {
     if (!area) return;
@@ -103,16 +96,18 @@ function Paper({ strokes, pen }: { strokes: readonly Stroke[]; pen: Pick<Stroke,
 
   return <div className="dw-paper" ref={paper} role="img" aria-label="Paper to draw on" data-tool={pen.tool} onPointerDown={begin} onPointerMove={move} onPointerUp={end} onPointerCancel={cancel}>
     <canvas ref={made} /><canvas ref={top} />
-    {blank && <span className="dw-hint">Draw here</span>}
+    {!strokes.length && <span className="dw-hint">Draw here</span>}
   </div>;
 }
 
-/// `canvas`'s context, wiped, in the paper's units.
+/// `canvas`'s context, wiped, in the paper's units. Its own size gives its density:
+/// the screen's can change under it, when the window moves to another one.
 function context(canvas: HTMLCanvasElement | null, scale: number) {
   const cx = canvas?.getContext("2d") ?? null;
   if (!canvas || !cx) return null;
   cx.setTransform(1, 0, 0, 1, 0, 0);
   cx.clearRect(0, 0, canvas.width, canvas.height);
-  cx.setTransform(devicePixelRatio * scale, 0, 0, devicePixelRatio * scale, 0, 0);
+  const density = canvas.width / Math.max(1, canvas.clientWidth);
+  cx.setTransform(density * scale, 0, 0, density * scale, 0, 0);
   return cx;
 }

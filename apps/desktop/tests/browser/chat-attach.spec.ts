@@ -163,3 +163,41 @@ for (const [phone, use] of Object.entries(PHONES)) test.describe(`on ${phone}`, 
     await expect(page.locator(".dreplytext").first()).toBeVisible();
   });
 });
+
+/// Where the ink on a paper's canvas is, as parts of the paper's size.
+const ink = (page: Page, which: "made" | "current") => page.locator(".dw-paper canvas").nth(which === "made" ? 0 : 1).evaluate(canvas => {
+  if (!(canvas instanceof HTMLCanvasElement)) throw new Error("No canvas");
+  const data = canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data ?? [];
+  let right = 0, bottom = 0;
+  for (let at = 3; at < data.length; at += 4) if (data[at] > 128) { const pixel = (at - 3) / 4; right = Math.max(right, pixel % canvas.width); bottom = Math.max(bottom, Math.floor(pixel / canvas.width)); }
+  return { right: right / canvas.width, bottom: bottom / canvas.height };
+});
+
+test("undoing a clear on a smaller paper shows the whole drawing", async ({ page }) => {
+  await openChat(page);
+  await choose(page, "Draw");
+  await line(page, [.9, .1], [.1, .9]);
+  await page.getByRole("button", { name: "Clear" }).click();
+  await page.setViewportSize({ width: 500, height: 900 });
+  await expect.poll(async () => (await page.locator(".dw-paper").boundingBox())?.width).toBeLessThan(500);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.locator(".dw-hint")).toHaveCount(0);
+  // Shrunk to fit its width, its lower end moves up too.
+  expect((await ink(page, "made")).bottom).toBeLessThan(.55);
+});
+
+test("a stroke stays under the pen on a screen of another density", async ({ page }) => {
+  await openChat(page);
+  await choose(page, "Draw");
+  await expect(page.locator(".dw-hint")).toBeVisible();
+  await page.evaluate(() => Object.defineProperty(window, "devicePixelRatio", { value: devicePixelRatio * 2, configurable: true }));
+  const box = await page.locator(".dw-paper").boundingBox();
+  if (!box) throw new Error("No paper");
+  await page.mouse.move(box.x + box.width * .1, box.y + box.height * .1);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * .4, box.y + box.height * .4, { steps: 8 });
+  const { right, bottom } = await ink(page, "current");
+  expect(right).toBeCloseTo(.4, 1);
+  expect(bottom).toBeCloseTo(.4, 1);
+  await page.mouse.up();
+});

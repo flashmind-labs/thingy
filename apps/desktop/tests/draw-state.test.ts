@@ -35,8 +35,15 @@ test("a dot is drawn, and sent with paper around it", () => {
 });
 
 test("a drawing shrinks to fit a smaller paper and never grows", () => {
-  const drawn = [line([[0, 0], [796, 100]])];
+  const drawn = [line([[0, 0], [800, 100]])];
   assert.equal(fitScale(drawn, { width: 400, height: 400 }), .5);
   assert.equal(fitScale(drawn, { width: 2000, height: 2000 }), 1);
   assert.equal(fitScale([], { width: 10, height: 10 }), 1);
+});
+
+test("a stroke up to the paper's edge leaves the scale alone", () => {
+  const paper = { width: 400, height: 400 }, drawn = [line([[0, 0], [800, 100]])];
+  const scale = fitScale(drawn, paper);
+  assert.equal(fitScale([...drawn, line([[0, 0], [paper.width / scale, paper.height / scale]], { size: 16 })], paper), scale);
+  assert.equal(fitScale([line([[400, 400]], { size: 16 })], paper), 1);
 });

@@ -78,11 +78,12 @@ export function inkBounds(strokes: Strokes): Box | null {
 }
 
 /// How much smaller the drawing shows so that all of it fits `paper`, which
-/// shrinks when a phone folds or a window narrows.
+/// shrinks when a phone folds or a window narrows. It goes by where the pen was,
+/// not by the ink's edge: a point on the paper then never changes it.
 export function fitScale(strokes: Strokes, paper: Size): number {
-  const ink = inkBounds(strokes);
-  if (!ink) return 1;
-  return Math.min(1, paper.width / Math.max(1, ink.x + ink.width), paper.height / Math.max(1, ink.y + ink.height));
+  let right = 1, bottom = 1;
+  for (const { points } of strokes) for (const [x, y] of points) { right = Math.max(right, x); bottom = Math.max(bottom, y); }
+  return Math.min(1, paper.width / right, paper.height / bottom);
 }
 
 const MARGIN = 24;
