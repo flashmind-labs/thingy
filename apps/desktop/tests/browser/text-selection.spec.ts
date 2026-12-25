@@ -11,3 +11,29 @@ test("the sidebar's text cannot be selected", async ({ page }) => {
   await title.dblclick();
   expect(await page.evaluate(() => getSelection()?.toString() ?? "")).toBe("");
 });
+
+test.describe("the web view's own menu", () => {
+  const agents = {
+    phone: "Mozilla/5.0 (Linux; Android 17; Phone) AppleWebKit/537.36 Chrome/145.0.0.0 Mobile Safari/537.36",
+    mac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15",
+  };
+
+  for (const [name, userAgent] of Object.entries(agents)) {
+    test.describe(name, () => {
+      test.use({ userAgent });
+
+      test("opens only over a phone's selectable text, which it copies", async ({ page }) => {
+        await openDesktop(page);
+        const opens = (select: string) => page.evaluate(select => {
+          const text = document.createElement("p");
+          text.style.setProperty("-webkit-user-select", select);
+          document.body.append(text);
+          return text.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+        }, select);
+
+        expect(await opens("text")).toBe(name === "phone");
+        expect(await opens("none")).toBe(false);
+      });
+    });
+  }
+});
