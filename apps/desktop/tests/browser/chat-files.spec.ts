@@ -1,0 +1,209 @@
+import { readFileSync } from "node:fs";
+import { expect, test, type Page } from "@playwright/test";
+import { utils, write } from "xlsx";
+import { openDesktop, pageErrors, PHONES } from "./harness.ts";
+
+const csp: string = JSON.parse(readFileSync(new URL("../../src-tauri/tauri.conf.json", import.meta.url), "utf8")).app.security.csp;
+const base64 = (value: string | Uint8Array) => Buffer.from(value).toString("base64");
+
+function workbook(): string {
+  const book = utils.book_new();
+  utils.book_append_sheet(book, utils.aoa_to_sheet([["Item", "Cost"], ...Array.from({ length: 999 }, (_, at) => [`Item ${at + 1} with a long name that does not fit its column at all, not even close`, at + 1])]), "Costs");
+  utils.book_append_sheet(book, utils.aoa_to_sheet([["Second sheet"]]), "Notes");
+  return base64(new Uint8Array(write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer));
+}
+
+/// One second of a tone.
+function wav(): string {
+  const rate = 8000, out = Buffer.alloc(44 + rate);
+  out.write("RIFF", 0); out.writeUInt32LE(36 + rate, 4); out.write("WAVEfmt ", 8); out.writeUInt32LE(16, 16); out.writeUInt16LE(1, 20); out.writeUInt16LE(1, 22);
+  out.writeUInt32LE(rate, 24); out.writeUInt32LE(rate, 28); out.writeUInt16LE(1, 32); out.writeUInt16LE(8, 34); out.write("data", 36); out.writeUInt32LE(rate, 40);
+  for (let at = 0; at < rate; at++) out[44 + at] = 128 + Math.round(20 * Math.sin(at / 3));
+  return out.toString("base64");
+}
+
+/// A triangle that slides for two seconds, with its data in the file.
+function gltf(): string {
+  const floats = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, /* times */ 0, 2, /* places */ 0, 0, 0, 1, 0, 0]);
+  return base64(JSON.stringify({
+    asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }], meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    buffers: [{ byteLength: floats.byteLength, uri: `data:application/octet-stream;base64,${base64(new Uint8Array(floats.buffer))}` }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 8 }, { buffer: 0, byteOffset: 44, byteLength: 24 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0, 0, 0], max: [1, 1, 0] }, { bufferView: 1, componentType: 5126, count: 2, type: "SCALAR", min: [0], max: [2] }, { bufferView: 2, componentType: 5126, count: 2, type: "VEC3" }],
+    animations: [{ name: "Slide", samplers: [{ input: 1, output: 2 }], channels: [{ sampler: 0, target: { node: 0, path: "translation" } }] }],
+  }));
+}
+
+/// A second of green, 64 by 36.
+const VIDEO = "GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAARDEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggQt7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjIuMy4xMDBXQYxMYXZmNjIuMy4xMDBEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIxgsrqIK0BY2cgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QCYloA4JCwgUC6gSSagQJVsIRVuYEBElTDZ/tzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYyLjMuMTAwc3PWY8CLY8WIxgsrqIK0BY1nyKFFo4dFTkNPREVSRIeUTGF2YzYyLjExLjEwMCBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z1QoTngQCjwYEAAICQAwCdASpAACQAAEcIhYWIhYSIAgICdaoD+AP6Agc7eeLPMx5eAP79bvP/4rWHWcX/it//02TxV4z/6YsAo5aBACgA0QEABRCsABgAGFgv9AAIjAAAo5aBAFAA0QEABRAQABgAGFgv9AAIjAAAo5aBAHgA0QEABRAQABgAGFgv9AAIjAAAo5aBAKAA0QEABRAQABgAGFgv9AAIjAAAo5aBAMgA0QEABRAQABgAGFgv9AAIjAAAo5aBAPAA0QEABRAQABgAGFgv9AAIjAAAo5WBARgAsQEABRAQFGAAYWC/0AAiMACjloEBQADRAQAFEBAAGAAYWC/0AAiMAACjloEBaADRAQAFEBAAGAAYWC/0AAiMAACjloEBkADRAQAFEBAAGAAYWC/0AAiMAACjloEBuADRAQAFEBAAGAAYWC/0AAiMAACjloEB4ADRAQAFEBAAGAAYWC/0AAiMAACjloECCADRAQAFEBAAGAAYWC/0AAiMAACjloECMADRAQAFEBAAGAAYWC/0AAiMAACjloECWADRAQAFEBAAGAAYWC/0AAiMAACjloECgADRAQAFEBAAGAAYWC/0AAiMAACjloECqADRAQAFEBAAGAAYWC/0AAiMAACjlYEC0ACxAQAFEBAUYABhYL/QACIwAKOWgQL4ANEBAAUQEAAYABhYL/QACIwAAKOWgQMgANEBAAUQEAAYABhYL/QACIwAAKOWgQNIANEBAAUQEAAYABhYL/QACIwAAKOWgQNwANEBAAUQEAAYABhYL/QACIwAAKOWgQOYANEBAAUQEAAYABhYL/QACIwAAKOWgQPAANEBAAUQEAAYABhYL/QACIwAABxTu2uRu4+zgQC3iveBAfGCAaPwgQM=";
+
+interface File { name: string; mime: string; data: string }
+async function openChat(page: Page, files: File[], more: Record<string, unknown> = {}) {
+  const items = files.map((file, at) => ({ kind: "tool", name: "send_file", label: "Sending", success: true, route: null, shown: null, file: { id: `f${at}`, name: file.name, mime: file.mime, size: 900 }, images: [], products: null, cards: null, chart: null, agent: null, output: "", arguments: null }));
+  const history = [{ role: "user", text: "Send it", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [...items, { kind: "text", html: "<p>Here it is.</p>" }], replies: [], model: "" }];
+  await openDesktop(page, {
+    status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [{ id: "chat-one", title: "Files", pinned: false, updated_at: Date.now() }],
+    open_session: history, session_agents: [], session_files: [], session_sources: [], list_apps: [], file_data: files[0].data, open_file: null, ...more,
+  }, "simple", csp);
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-one" } }));
+}
+const panel = (page: Page) => page.locator("#side-panel");
+const calls = (page: Page, command: string) => page.evaluate(name => window.__navigation.calls().filter(call => call.command === name).map(call => call.args), command);
+const shot = async (page: Page, name: string) => { if (process.env.SHOTS) await page.waitForTimeout(400).then(() => page.screenshot({ path: `${process.env.SHOTS}/${name}-${test.info().project.name}.png` })); };
+const card = (page: Page, name: string) => page.locator(".dfile", { hasText: name });
+const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+test("a workbook opens as a grid that draws only what is in view", async ({ page }) => {
+  const errors = pageErrors(page);
+  await openChat(page, [{ name: "costs.xlsx", mime: XLSX, data: workbook() }]);
+  await card(page, "costs.xlsx").click();
+  const grid = panel(page).getByRole("grid", { name: "Costs" }), cell = (text: string) => grid.getByRole("gridcell", { name: text, exact: true });
+  await expect(cell("Item")).toBeVisible();
+  await shot(page, "sheet");
+  expect(await grid.getByRole("row").count()).toBeLessThan(80);
+
+  const long = "Item 1 with a long name that does not fit its column at all, not even close";
+  await cell(long).click();
+  await expect(panel(page).locator(".cc-sheet-value")).toHaveText(`A2${long}`);
+  await page.keyboard.press("ArrowRight");
+  await expect(panel(page).locator(".cc-sheet-value")).toHaveText("B21");
+
+  await grid.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect(cell("999")).toBeVisible();
+  await expect(cell("999")).toHaveClass("num");
+
+  await panel(page).getByRole("tab", { name: "Notes" }).click();
+  await expect(panel(page).getByRole("gridcell", { name: "Second sheet" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("a file that is no workbook says so", async ({ page }) => {
+  await openChat(page, [{ name: "broken.xlsx", mime: XLSX, data: base64(new Uint8Array([0x50, 0x4b, 3, 4, 9, 9, 9, 9])) }]);
+  await card(page, "broken.xlsx").click();
+  await expect(panel(page).getByRole("alert")).toContainText("Could not read this file");
+});
+
+test("Markdown shows formatted, and its links open in the browser", async ({ page }) => {
+  await openChat(page, [{ name: "notes.md", mime: "text/markdown", data: base64("# Notes") }], { document_html: '<h1>Notes</h1><p>See <a href="https://example.com/a">this</a>.</p>' });
+  await card(page, "notes.md").click();
+  await expect(panel(page).getByRole("heading", { name: "Notes" })).toBeVisible();
+  expect(await calls(page, "document_html")).toEqual([{ text: "# Notes" }]);
+  await shot(page, "markdown");
+  await panel(page).getByRole("link", { name: "this" }).click();
+  await expect.poll(() => calls(page, "open_url")).toEqual([{ url: "https://example.com/a" }]);
+});
+
+test("a web page runs only in a frame of its own", async ({ page }) => {
+  await openChat(page, [{ name: "report.html", mime: "text/html", data: base64("<h1>Report</h1>") }], { open_file_page: "thingyboard://localhost/key/index.html" });
+  await card(page, "report.html").click();
+  const frame = panel(page).locator("iframe");
+  await expect(frame).toHaveAttribute("src", "thingyboard://localhost/key/index.html");
+  await expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-forms");
+  expect(await calls(page, "open_file_page")).toEqual([{ id: "f0", name: "report.html", mime: "text/html" }]);
+});
+
+test("where a frame cannot be kept apart, a web page's scripts are off", async ({ page }) => {
+  const html = '<h1 id="t">Report</h1><script>document.getElementById("t").textContent = "Ran"</script>';
+  await openChat(page, [{ name: "report.html", mime: "text/html", data: base64(html) }], { open_file_page: null });
+  await card(page, "report.html").click();
+  const frame = panel(page).locator("iframe");
+  await expect(frame).toHaveAttribute("sandbox", "");
+  await expect(frame.contentFrame().getByRole("heading", { name: "Report" })).toBeVisible();
+  await expect(panel(page)).toContainText("scripts are off here");
+});
+
+test("a model is drawn, turns, and plays its animation", async ({ page }) => {
+  const errors = pageErrors(page);
+  await openChat(page, [{ name: "slide.gltf", mime: "model/gltf+json", data: gltf() }]);
+  await card(page, "slide.gltf").click();
+  const stage = panel(page).locator(".cc-model-stage canvas");
+  await expect(stage).toBeVisible();
+  await shot(page, "model");
+
+  const time = panel(page).getByRole("slider", { name: "Animation time" });
+  await panel(page).getByRole("button", { name: "Play" }).click();
+  await expect.poll(async () => Number(await time.inputValue())).toBeGreaterThan(.1);
+  await panel(page).getByRole("button", { name: "Pause" }).click();
+
+  const look = () => stage.screenshot().then(image => image.toString("base64"));
+  const before = await look(), box = (await stage.boundingBox())!;
+  await page.mouse.move(box.x + 100, box.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 220, box.y + 140, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(look).not.toBe(before);
+  await panel(page).getByRole("button", { name: "Close", exact: true }).click();
+  await expect(panel(page)).toHaveCount(0);
+  expect(errors.filter(error => !/WebGL|GPU stall/.test(error))).toEqual([]);
+});
+
+test("a glTF whose shapes are in another file says what it misses", async ({ page }) => {
+  await openChat(page, [{ name: "part.gltf", mime: "model/gltf+json", data: base64(JSON.stringify({ asset: { version: "2.0" }, buffers: [{ uri: "part.bin", byteLength: 4 }] })) }]);
+  await card(page, "part.gltf").click();
+  await expect(panel(page).getByRole("alert")).toContainText("part.bin");
+});
+
+test("a sound plays in the chat, and one that starts stops the other", async ({ page }) => {
+  await openChat(page, [{ name: "one.wav", mime: "audio/wav", data: wav() }, { name: "two.wav", mime: "audio/wav", data: wav() }]);
+  const one = page.getByRole("group", { name: "one.wav" }), two = page.getByRole("group", { name: "two.wav" });
+  await expect(one).toBeVisible();
+  expect(await calls(page, "file_data")).toEqual([]);
+
+  await one.getByRole("button", { name: "Play one.wav" }).click();
+  await expect(one.getByRole("button", { name: "Pause one.wav" })).toBeVisible();
+  await shot(page, "audio");
+  await two.getByRole("button", { name: "Play two.wav" }).click();
+  await expect(two.getByRole("button", { name: "Pause two.wav" })).toBeVisible();
+  await expect(one.getByRole("button", { name: "Play one.wav" })).toBeVisible();
+  // At its end it goes back to the start.
+  await expect(two.getByRole("button", { name: "Play two.wav" })).toBeVisible();
+  await expect(two).toContainText("0:00 / 0:01");
+  await expect(panel(page)).toHaveCount(0);
+});
+
+test("a video plays in the chat", async ({ page }) => {
+  await openChat(page, [{ name: "clip.webm", mime: "video/webm", data: VIDEO }]);
+  await page.getByRole("button", { name: "Play clip.webm" }).click();
+  const video = page.locator(".dplayer video");
+  await expect.poll(() => video.evaluate(el => el instanceof HTMLVideoElement ? el.videoWidth : 0)).toBe(64);
+  await shot(page, "video");
+});
+
+test("a video that cannot play says so", async ({ page }) => {
+  await openChat(page, [{ name: "broken.mp4", mime: "video/mp4", data: base64("no video") }]);
+  await page.getByRole("button", { name: "Play broken.mp4" }).click();
+  await expect(page.getByRole("alert")).toHaveText("This cannot play here.");
+});
+
+test("the chat sits in the middle of a wide window", async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 900 });
+  await openChat(page, [{ name: "one.wav", mime: "audio/wav", data: wav() }]);
+  const room = (await page.locator("#main").boundingBox())!, prompt = (await page.locator("#bar .dinput.dgrow").boundingBox())!;
+  expect(prompt.width).toBeCloseTo(880, 0);
+  expect(Math.abs(prompt.x + prompt.width / 2 - room.x - room.width / 2)).toBeLessThan(2);
+  await shot(page, "wide");
+});
+
+test.describe("on a phone", () => {
+  test.use(PHONES["a phone"]);
+
+  test("a finger turns a model and does not swipe its page away", async ({ page }) => {
+    await openChat(page, [{ name: "slide.gltf", mime: "model/gltf+json", data: gltf() }]);
+    await card(page, "slide.gltf").tap();
+    await expect(panel(page).locator("canvas")).toBeVisible();
+    await panel(page).locator("canvas").evaluate(el => {
+      const send = (type: string, x: number) => el.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { touches: type === "touchend" ? [] : [{ clientX: x, clientY: 300 }] }));
+      send("touchstart", 60); send("touchmove", 160); send("touchmove", 300); send("touchend", 300);
+    });
+    await page.waitForTimeout(300);
+    await expect(panel(page)).toBeVisible();
+  });
+
+  test("a workbook fits the screen", async ({ page }) => {
+    await openChat(page, [{ name: "costs.xlsx", mime: XLSX, data: workbook() }]);
+    await card(page, "costs.xlsx").tap();
+    await expect(panel(page).getByRole("gridcell", { name: "Item", exact: true })).toBeVisible();
+    await shot(page, "sheet-phone");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  });
+});

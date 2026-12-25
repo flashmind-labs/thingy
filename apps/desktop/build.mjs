@@ -46,6 +46,8 @@ const options = {
     center: "src/center/center.ts",
     avatar: "src/avatar/avatar.ts",
     overlay: "src/overlay/overlay.ts",
+    // The side panel reads spreadsheets in it.
+    "sheet-worker": "src/chat/sheet-worker.ts",
   },
   outdir: "dist",
   bundle: true,

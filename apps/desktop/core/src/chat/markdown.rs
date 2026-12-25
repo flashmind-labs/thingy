@@ -86,6 +86,8 @@ enum Author {
     /// What the user typed: every fence stays code, and a single newline
     /// stays a line break, as it was typed.
     User,
+    /// A Markdown file, by anyone: every fence stays code.
+    File,
 }
 
 /// A reply as cleaned HTML.
@@ -99,6 +101,11 @@ pub fn prompt_html(markdown: &str) -> String {
     render(markdown, Author::User)
 }
 
+/// A Markdown file as cleaned HTML, drawn as a reply is.
+pub fn file_html(markdown: &str) -> String {
+    render(markdown, Author::File)
+}
+
 fn render(markdown: &str, author: Author) -> String {
     let options = parse_options();
     let source = dollar_delimiters(&markdown.replace(ROW_MARK, ""));
@@ -110,7 +117,7 @@ fn render(markdown: &str, author: Author) -> String {
                 // A pasted visual stays its source: the page draws every
                 // `language-mermaid`, `language-svg` and `language-3d` block it finds.
                 Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang)))
-                    if author == Author::User =>
+                    if author != Author::Thingy =>
                 {
                     if let Some(kind) = visual_fence(&lang) {
                         Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(
@@ -120,7 +127,7 @@ fn render(markdown: &str, author: Author) -> String {
                         Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang)))
                     }
                 }
-                _ if author == Author::User => event,
+                _ if author != Author::Thingy => event,
                 Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang)))
                     if visual_fence(&lang).is_some() =>
                 {
@@ -147,7 +154,7 @@ fn render(markdown: &str, author: Author) -> String {
         });
     let events = match author {
         Author::Thingy => product_rows(&source, parsed, &mut rows),
-        Author::User => parsed.map(|(event, _)| event).collect(),
+        Author::User | Author::File => parsed.map(|(event, _)| event).collect(),
     };
     let events = autolink(TextMergeStream::new(events.into_iter()))
         .into_iter()

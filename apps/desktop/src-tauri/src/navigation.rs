@@ -22,8 +22,9 @@ fn allowed(url: &Url) -> bool {
     }
 
     // WebKit also sends iframe navigations here. Hidden previews navigate
-    // to about:blank to stop their scripts.
-    if url.as_str() == "about:blank" {
+    // to about:blank to stop their scripts, and a frame that carries its own
+    // page loads about:srcdoc.
+    if matches!(url.as_str(), "about:blank" | "about:srcdoc") {
         return true;
     }
 

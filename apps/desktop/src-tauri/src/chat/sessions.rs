@@ -116,6 +116,12 @@ pub fn prompt_markup(text: String) -> String {
     markdown::prompt_html(&text)
 }
 
+/// A Markdown file's text as cleaned HTML, for the side panel.
+#[tauri::command(async)]
+pub fn document_html(text: String) -> String {
+    markdown::file_html(&text)
+}
+
 /// The run going on in a chat, with the routine label when a routine started it.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ActiveRunInfo {

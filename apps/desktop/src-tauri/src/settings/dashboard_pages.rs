@@ -1,4 +1,4 @@
-//! HTML dashboards: the pages the assistant writes, shown in a frame of their own.
+//! HTML dashboards and the HTML files of a chat: web pages shown in a frame of their own.
 //!
 //! A page is served from `thingyboard://localhost/<key>/`, an origin apart from the app's, in
 //! a frame sandboxed to scripts and forms. It may reach the internet, and it reaches neither
@@ -13,12 +13,14 @@ use crate::{
 use percent_encoding::percent_decode_str;
 use std::{
     collections::VecDeque,
+    path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex, PoisonError},
 };
 use tauri::{
     AppHandle, Manager, Runtime, UriSchemeContext, UriSchemeResponder,
     http::{Request, Response, StatusCode, header},
 };
+use thingy_desktop_core::chat::files;
 use thingy_proto::{ApiError, GetDashboardFile, QueryDashboardData};
 use url::Url;
 use uuid::Uuid;
@@ -41,11 +43,20 @@ const KEPT_FRAMES: usize = 64;
 /// The frames opened for pages.
 pub(crate) static FRAMES: LazyLock<Frames> = LazyLock::new(Frames::default);
 
-/// One frame opened for a dashboard's page.
+/// What a frame shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Page {
+    /// The folder of the dashboard with this ID.
+    Dashboard(String),
+    /// One HTML file, in the app's cache.
+    File(PathBuf),
+}
+
+/// One frame opened for a page.
 #[derive(Debug)]
 struct Frame {
     key: Uuid,
-    dashboard: String,
+    page: Page,
     /// Whether its page already loaded.
     loaded: bool,
 }
@@ -54,8 +65,8 @@ struct Frame {
 pub(crate) struct Frames(Mutex<VecDeque<Frame>>);
 
 impl Frames {
-    /// Makes the address of a new frame for `dashboard`.
-    fn open(&self, dashboard: String) -> String {
+    /// Makes the address of a new frame for `page`.
+    fn open(&self, page: Page) -> String {
         let key = Uuid::new_v4();
         let mut frames = self.0.lock().unwrap_or_else(PoisonError::into_inner);
 
@@ -65,7 +76,7 @@ impl Frames {
 
         frames.push_back(Frame {
             key,
-            dashboard,
+            page,
             loaded: false,
         });
         format!("{SCHEME}://localhost/{key}/{INDEX}")
@@ -88,14 +99,14 @@ impl Frames {
         }
     }
 
-    /// The dashboard the frame `key` shows.
-    fn dashboard(&self, key: Uuid) -> Option<String> {
+    /// What the frame `key` shows.
+    fn page(&self, key: Uuid) -> Option<Page> {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .find(|frame| frame.key == key)
-            .map(|frame| frame.dashboard.clone())
+            .map(|frame| frame.page.clone())
     }
 }
 
@@ -117,7 +128,27 @@ pub fn open_dashboard_page(id: String) -> Result<String> {
         ));
     }
 
-    Ok(FRAMES.open(id))
+    Ok(FRAMES.open(Page::Dashboard(id)))
+}
+
+/// The address to load the HTML file `id` of a chat from, in one new frame. `None` where the
+/// webview gives the app's scripts to every frame, so that a page's own could reach the app:
+/// there the window shows it with its scripts off.
+#[tauri::command]
+pub async fn open_file_page(
+    app: AppHandle,
+    thingy: Service<'_>,
+    id: String,
+    name: String,
+    mime: Option<String>,
+) -> Result<Option<String>> {
+    if !cfg!(target_os = "macos") {
+        return Ok(None);
+    }
+
+    let cache = app.path().app_cache_dir().map_err(anyhow::Error::from)?;
+    let file = files::cached_file(&thingy, &cache, &id, &name, mime.as_deref()).await?;
+    Ok(Some(FRAMES.open(Page::File(file))))
 }
 
 /// Runs the query dashboard `id` declared as `name`, for its page.
@@ -147,10 +178,14 @@ pub(crate) fn serve<R: Runtime>(
 async fn answer<R: Runtime>(app: &AppHandle<R>, path: &str) -> Response<Vec<u8>> {
     let asked = split(path).and_then(|(key, file)| {
         let file = percent_decode_str(file).decode_utf8().ok()?.into_owned();
-        Some((FRAMES.dashboard(key)?, file))
+        Some((FRAMES.page(key)?, file))
     });
-    let Some((dashboard, file)) = asked else {
+    let Some((page, file)) = asked else {
         return refused(StatusCode::NOT_FOUND, "Not found");
+    };
+    let dashboard = match page {
+        Page::Dashboard(id) => id,
+        Page::File(path) => return html_file(&path, &file).await,
     };
 
     if file == BRIDGE {
@@ -175,6 +210,25 @@ async fn answer<R: Runtime>(app: &AppHandle<R>, path: &str) -> Response<Vec<u8>>
                 StatusCode::BAD_GATEWAY,
                 "The server did not send this file. Try Refresh.",
             )
+        }
+    }
+}
+
+/// The HTML file at `path`, which has no other files with it.
+async fn html_file(path: &Path, asked: &str) -> Response<Vec<u8>> {
+    if asked != INDEX {
+        return refused(StatusCode::NOT_FOUND, "Not found");
+    }
+
+    match tokio::fs::read(path).await {
+        // Other encodings are for the page to name.
+        Ok(data) if std::str::from_utf8(&data).is_err() => {
+            respond(StatusCode::OK, "text/html", data)
+        }
+        Ok(data) => found(INDEX, data),
+        Err(error) => {
+            log::warn!("file page: {error}");
+            refused(StatusCode::NOT_FOUND, "This file is no longer here")
         }
     }
 }

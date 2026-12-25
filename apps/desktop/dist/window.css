@@ -199,6 +199,47 @@ html, body.cbody { background: var(--frame) }
 .cc-pdf-pages { box-sizing: border-box; display: grid; gap: 12px; width: calc(100% * var(--zoom)); padding: 12px }
 .cc-pdf canvas { display: block; width: 100%; height: auto; background: #fff; border-radius: 2px }
 
+.cc-beside-hint { flex: none; padding: 8px 18px; border-bottom: 1px solid var(--border); font-size: 12px; line-height: 17px; color: var(--muted) }
+/* A page brings its own colours, made for white when it names none. */
+.cc-beside-web { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; color-scheme: light }
+.cc-beside-md { flex: 1; min-height: 0; overflow: auto; padding: 18px 22px 28px; font-size: 14px; line-height: 22px; -webkit-user-select: text; user-select: text; cursor: auto; outline: 0 }
+.cc-beside-md > .dcoderen { max-width: 760px; padding: 0 }
+.cc-beside-md img { max-width: 100% }
+.cc-beside-md a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px }
+.cc-beside-md h1 { margin: 0 0 12px; font-size: 22px; line-height: 28px; letter-spacing: -.02em }
+.cc-beside-md h2 { margin: 24px 0 8px; font-size: 17px; line-height: 24px }
+.cc-beside-md :is(h3, h4, h5, h6) { margin: 18px 0 6px; font-size: 14.5px; line-height: 22px }
+
+/* A spreadsheet. Every cell has its place, so only those in view are drawn. */
+.cc-sheet { flex: 1; min-height: 0; display: flex; flex-direction: column }
+.cc-sheet-value { flex: none; display: flex; gap: 12px; min-height: 34px; max-height: 96px; overflow: auto; padding: 7px 14px; border-bottom: 1px solid var(--border); font-size: 13px; line-height: 20px }
+.cc-sheet-value b { flex: none; min-width: 30px; font-weight: 600; font-variant-numeric: tabular-nums }
+.cc-sheet-value b:empty { display: none }
+.cc-sheet-value span { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; cursor: auto }
+.cc-sheet-value b:empty + span { color: var(--muted) }
+.cc-sheet-grid { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; font-size: 12.5px; outline: 0 }
+.cc-sheet-grid:focus-visible { box-shadow: inset 0 0 0 2px var(--accent) }
+.cc-sheet-grid .in { position: relative }
+.cc-sheet-grid .hd { position: sticky; top: 0; z-index: 2; background: var(--elev) }
+.cc-sheet-grid .rw { position: absolute; left: 0; right: 0 }
+.cc-sheet-grid :is(.hd, .rw) > span { box-sizing: border-box; position: absolute; top: 0; display: flex; align-items: center; padding: 0 8px; overflow: hidden; white-space: pre; border: solid var(--border); border-width: 0 1px 1px 0 }
+.cc-sheet-grid .hd > span { justify-content: center; color: var(--muted); font-size: 11.5px }
+.cc-sheet-grid :is(.hd, .rw) > .no { position: sticky; left: 0; z-index: 1; justify-content: center; padding: 0 4px; background: var(--elev); color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums }
+.cc-sheet-grid .on { color: var(--fg); font-weight: 600 }
+.cc-sheet-grid .num { justify-content: flex-end; font-variant-numeric: tabular-nums }
+.cc-sheet-grid [aria-selected="true"] { box-shadow: inset 0 0 0 2px var(--accent) }
+.cc-sheet-tabs { flex: none; display: flex; gap: 2px; padding: 6px 10px; overflow-x: auto; border-top: 1px solid var(--border); scrollbar-width: none }
+.cc-sheet-tabs button { flex: none; min-height: 28px; padding: 0 12px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font-size: 12.5px; cursor: pointer }
+.cc-sheet-tabs button[aria-selected="true"] { background: var(--selected); color: var(--fg); font-weight: 500 }
+
+.cc-model { flex: 1; min-height: 0; display: flex; flex-direction: column }
+.cc-model-stage { flex: 1; min-height: 0; position: relative; display: grid; overflow: hidden; background: #171b19; color-scheme: dark; cursor: grab }
+.cc-model-stage:active { cursor: grabbing }
+.cc-model-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: 0 }
+.cc-model-stage .cc-beside-note { color: #b8c4bd }
+.cc-model-acts { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--border); font-size: 12.5px }
+.cc-model-clip { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px }
+
 /* With no room for both, the panel covers the chat and slides over it. */
 @media (max-width: 1040px) {
   .cc-beside { --panel-w: auto; grid-column: 2; z-index: 5; width: auto; margin: 8px 8px 8px 0; padding: 0; --slide: 0px; transform: translateX(var(--slide)); animation-name: panel-over-in }

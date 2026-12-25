@@ -142,3 +142,14 @@ fn a_prompt_leaves_reply_fences_as_code_and_drops_scripts() {
     assert!(!html.contains("openui-streaming"), "{html}");
     assert!(!html.contains("<script"), "{html}");
 }
+
+#[test]
+fn a_file_joins_wrapped_lines_and_runs_nothing() {
+    let html = file_html(
+        "# Title\n\nfirst line\nsecond line\n\n```openui\nroot = Stack([])\n```\n\n<script>alert(1)</script>",
+    );
+    assert!(html.contains("<h1"), "{html}");
+    assert!(html.contains("first line\nsecond line"), "{html}");
+    assert!(html.contains("class=\"language-openui\""), "{html}");
+    assert!(!html.contains("<script"), "{html}");
+}

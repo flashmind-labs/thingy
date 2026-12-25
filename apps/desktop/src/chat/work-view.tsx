@@ -19,6 +19,8 @@ import { ShownView } from "./shown-view.tsx";
 import { Sources } from "./sources-view.tsx";
 import { AgentsCard, WorkStepRow, WorkStepsRow } from "./step-rows.tsx";
 import { ChartView } from "./chart-view.tsx";
+import { AudioPlayer, VideoPlayer } from "./player.tsx";
+import { playableAs } from "./panel-state.ts";
 import { fileKind, fileSize, GONE, GONE_PIC, loadPic, openFile, openViewer, pictures, savePic, saveSentFile, type PicRef, type ProductCard, type SentFile, type SentImage } from "./media.ts";
 import { VOICE_ICON } from "../bar/live.ts";
 import { drawOpenUi, dropOpenUi } from "../ui/openui.tsx";
@@ -295,6 +297,13 @@ const ReplyPictures = memo(function ReplyPictures({ images }: { images: readonly
   return <>{images.map((image, index) => <ReplyPicture key={index} image={image} images={images} index={index} />)}</>;
 });
 function SentFileCard({ file }: { file: SentFile }) {
+  switch (playableAs(file)) {
+    case "audio": return <AudioPlayer file={file} />;
+    case "video": return <VideoPlayer file={file} />;
+    case null: return <DocumentCard file={file} />;
+  }
+}
+function DocumentCard({ file }: { file: SentFile }) {
   const busy = useRef(false);
   const [status, setStatus] = useState<{ kind: "idle" } | { kind: "busy" } | { kind: "error"; message: string }>({ kind: "idle" });
   const about = [fileKind(file), fileSize(file.size)].filter(Boolean).join(", ");
@@ -340,6 +349,7 @@ const FileChip = memo(function FileChip({ file }: { file: AskFile }) {
   const audio = file.mime?.startsWith("audio/");
   const about = [audio ? "Audio" : fileKind(file), fileSize(file.size)].filter(Boolean).join(", ");
   const content = <><span className="ic" dangerouslySetInnerHTML={{ __html: audio ? VOICE_ICON.mic : ICON.doc }} /><span className="dcol0"><span className="nm">{audio ? "Your recording" : file.name}</span><span className="sz">{error ?? about}</span></span></>;
+  if (file.id && playableAs({ name: file.name, mime: file.mime ?? "" }) === "audio") return <AudioPlayer file={{ id: file.id, name: file.name, mime: file.mime ?? "", size: file.size }} name={audio ? "Your recording" : file.name} saves={false} />;
   if (!file.id) return <span className="dachip" aria-label={audio ? "Open your recording" : undefined}>{content}</span>;
   return <button className={`dachip${error === GONE ? " gone" : ""}`} aria-label={audio ? "Open your recording" : undefined} onClick={() => { if (error !== GONE && file.id) void openFile({ id: file.id, name: file.name, mime: file.mime ?? "", size: file.size }).catch(e => setError(String(e))); }}>{content}</button>;
 });

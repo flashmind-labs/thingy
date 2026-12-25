@@ -368,6 +368,23 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dfile .nm { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .dfile .sz { font-size: 12px; color: var(--muted) }
 .dfile.gone { opacity: .6; cursor: default }
+/* Sound and video, played in the chat. */
+.dplayer { display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 340px; max-width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev); -webkit-user-select: none; user-select: none }
+.dplayer .go { flex: none; display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent); cursor: pointer }
+.dplayer .col { flex: 1; min-width: 0; display: grid; gap: 1px }
+.dplayer .nm { font-size: 13.5px; line-height: 18px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.dplayer .sz { font-size: 12px; line-height: 16px; color: var(--muted); font-variant-numeric: tabular-nums }
+.dplayer.gone { opacity: .6 }
+.dplayer.video { display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 460px; padding: 0 8px 8px; overflow: hidden }
+.dplayer.video :is(video, .poster) { grid-column: 1 / -1; width: calc(100% + 16px); margin: 0 -8px; background: #0b0d0c }
+.dplayer.video video { display: block; max-height: 62vh }
+.dplayer.video .poster { display: grid; place-items: center; aspect-ratio: 16 / 9; padding: 0; border: 0; color: #fff; cursor: pointer }
+.dplayer.video .poster .go { width: 52px; height: 52px }
+.dplayer.video .col { padding-left: 6px }
+.dseek { -webkit-appearance: none; appearance: none; width: 100%; min-width: 0; height: 18px; margin: 0; background: transparent; cursor: pointer }
+.dseek::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--fg) 18%, transparent) }
+.dseek::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: var(--accent) }
+.dseek:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px }
 .dfilerow { display: inline-flex; align-items: center; gap: 6px; max-width: 100% }
 .dfsave { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; padding: 0; flex: none; border: 1px solid var(--border); background: var(--elev); color: var(--muted); cursor: pointer }
 .dfsave:hover, .dfsave:focus-visible { border-color: var(--border-hi); color: var(--fg) }
@@ -1324,6 +1341,10 @@ button.dachip:hover { border-color: var(--border-hi) }
 .agpeek { position: absolute; right: 18px; width: max-content; max-width: min(420px, 70vw); transform: translateY(-50%); padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--elev); box-shadow: 0 6px 20px rgb(0 0 0 / .28); font-size: 12.5px; line-height: 18px; color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; pointer-events: none }
 .dagjump:hover { border-color: var(--border-hi) }
 /* Code blocks in replies, with a copy button; tables. */
+/* Wide code and tables: a thin bar of their own, not the system's, which grows over the last line. */
+html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-webkit-scrollbar { width: 5px; height: 5px }
+html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-webkit-scrollbar-track { background: transparent }
+html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-webkit-scrollbar-thumb { border-radius: 3px; background: color-mix(in srgb, var(--fg) 22%, transparent) }
 .dcoderen.agent.md pre.dcode { position: relative; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); overflow: auto }
 .dcoderen.agent.md pre.dcode .dcopy { all: unset; position: absolute; top: 5px; right: 6px; padding: 0 7px; border-radius: 5px; border: 1px solid var(--border); background: var(--elev); font: 11px/18px var(--body); color: var(--muted); cursor: pointer; opacity: 0; transition: opacity .15s }
 .dcoderen.agent.md pre.dcode:hover .dcopy, .dcoderen.agent.md pre.dcode .dcopy:focus-visible { opacity: 1 }
@@ -1341,10 +1362,6 @@ button.dachip:hover { border-color: var(--border-hi) }
 /* A thought: one line, "Thinking" with a sweep while it arrives, "Thought for 12s" once done; a click opens its text. */
 .dthink { display: grid; min-width: 0 }
 .dthink > button { all: unset; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 1px 0; font-size: 12.5px; color: var(--muted); cursor: pointer }
-/* Wide code and tables: a thin bar of their own, not the system's, which grows over the last line. */
-html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-webkit-scrollbar { width: 5px; height: 5px }
-html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-webkit-scrollbar-track { background: transparent }
-html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-webkit-scrollbar-thumb { border-radius: 3px; background: color-mix(in srgb, var(--fg) 22%, transparent) }
 .dthink > button:hover { color: var(--fg) } .dthink > button:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 2px; border-radius: 4px }
 .dthink .lb { flex: none; font-size: 12.5px; color: var(--muted) }
 /* One light passes over the whole dim line, however long it is, in 15 frames a

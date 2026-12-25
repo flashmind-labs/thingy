@@ -1,16 +1,18 @@
-import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { Icon } from "../ui/icons.tsx";
 import { pushLayer } from "../ui/escape.ts";
 import { MOBILE, WINDOWS } from "../ui/platform.ts";
 import { invoke } from "../ui/tauri.ts";
 import { copyPic, copyUrl, fileKind, fileSize, GONE, savePic, saveSentFile, saveUrl, type SentFile, type ViewerPic } from "./media.ts";
-import { swipeCloses, type PanelContent } from "./panel-state.ts";
+import { extensionOf, swipeCloses, type FilePreview, type PanelContent } from "./panel-state.ts";
 import { EmailPage, useEmail } from "./reader-view.tsx";
 import { offersImages, readerDate, type EmailRef } from "./reader-state.ts";
 import { pictureName, ViewerImage } from "./viewer-view.tsx";
 
 const PdfPages = lazy(() => import("./pdf-view.tsx"));
+const SheetPages = lazy(() => import("./sheet-view.tsx"));
+const ModelStage = lazy(() => import("./model3d-view.tsx"));
 
 interface Props {
   content: PanelContent;
@@ -85,7 +87,7 @@ const Note = ({ children, alert = false }: { children: ReactNode; alert?: boolea
 
 type Loaded = { kind: "loading" } | { kind: "ready"; bytes: Uint8Array<ArrayBuffer> } | { kind: "failed"; message: string };
 
-function FilePage({ file, preview, close }: { file: SentFile; preview: "pdf" | "text"; close(): void }) {
+function FilePage({ file, preview, close }: { file: SentFile; preview: FilePreview; close(): void }) {
   const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
   const [refused, setRefused] = useState<string | null>(null);
 
@@ -111,10 +113,64 @@ function FilePage({ file, preview, close }: { file: SentFile; preview: "pdf" | "
     {refused !== null && <div className="cc-beside-bad" role="alert">{refused}</div>}
     {loaded.kind === "loading" && <Note>Opening the file...</Note>}
     {loaded.kind === "failed" && <Note alert>{loaded.message}</Note>}
-    {loaded.kind === "ready" && (preview === "pdf"
-      ? <Suspense fallback={<Note>Opening the file...</Note>}><PdfPages bytes={loaded.bytes} fail={() => setLoaded({ kind: "failed", message: "Could not show this PDF. Try opening it in another app." })} /></Suspense>
-      : <pre className="cc-beside-text" tabIndex={0}>{new TextDecoder().decode(loaded.bytes)}</pre>)}
+    {loaded.kind === "ready" && <Suspense fallback={<Note>Opening the file...</Note>}><FileBody file={file} preview={preview} bytes={loaded.bytes} fail={message => setLoaded({ kind: "failed", message })} /></Suspense>}
   </>;
+}
+
+function FileBody({ file, preview, bytes, fail }: { file: SentFile; preview: FilePreview; bytes: Uint8Array<ArrayBuffer>; fail(message: string): void }) {
+  switch (preview) {
+    case "pdf": return <PdfPages bytes={bytes} fail={() => fail("Could not show this PDF. Try opening it in another app.")} />;
+    case "sheet": return <SheetPages bytes={bytes} extension={extensionOf(file)} />;
+    case "model": return <ModelStage bytes={bytes} extension={extensionOf(file)} />;
+    case "markdown": return <MarkdownPage bytes={bytes} />;
+    case "page": return <WebPage file={file} bytes={bytes} />;
+    case "text": return <pre className="cc-beside-text" tabIndex={0}>{new TextDecoder().decode(bytes)}</pre>;
+  }
+}
+
+/// Markdown as the chat draws a reply. Rust cleans it; until it answers, or when it cannot, its text shows.
+function MarkdownPage({ bytes }: { bytes: Uint8Array<ArrayBuffer> }) {
+  const text = useMemo(() => new TextDecoder().decode(bytes), [bytes]);
+  const [html, setHtml] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    invoke<string>("document_html", { text }).then(value => { if (active) setHtml(value); }, error => console.warn("drawing Markdown:", error));
+    return () => { active = false; };
+  }, [text]);
+  if (html === null) return <pre className="cc-beside-text" tabIndex={0}>{text}</pre>;
+
+  return <div className="cc-beside-md" tabIndex={0} onClick={event => {
+    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+    if (!link) return;
+    event.preventDefault();
+    if (/^(https?|mailto):/i.test(link.getAttribute("href") ?? "")) void invoke("open_url", { url: link.href }).catch(() => {});
+  }}><div className="dcoderen agent md" dangerouslySetInnerHTML={{ __html: html }} /></div>;
+}
+
+type PageSource = { kind: "asking" } | { kind: "own"; src: string } | { kind: "still"; html: string };
+
+/// A web page in a frame that reaches neither the app nor its commands. Where
+/// a frame cannot be kept apart (`open_file_page` answers null) its scripts stay off.
+function WebPage({ file, bytes }: { file: SentFile; bytes: Uint8Array<ArrayBuffer> }) {
+  const [source, setSource] = useState<PageSource>({ kind: "asking" });
+  useEffect(() => {
+    let active = true;
+    const still = () => { if (active) setSource({ kind: "still", html: new TextDecoder().decode(bytes) }); };
+    invoke<string | null>("open_file_page", { id: file.id, name: file.name, mime: file.mime || null }).then(src => {
+      if (src === null) still();
+      else if (active) setSource({ kind: "own", src });
+    }, still);
+    return () => { active = false; };
+  }, [file.id, bytes]);
+
+  switch (source.kind) {
+    case "asking": return <Note>Opening the file...</Note>;
+    case "own": return <iframe className="cc-beside-web" title={file.name} src={source.src} sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" />;
+    case "still": return <>
+      {/<script/i.test(source.html) && <div className="cc-beside-hint">This page's scripts are off here. Open it in another app to use all of it.</div>}
+      <iframe className="cc-beside-web" title={file.name} srcDoc={source.html} sandbox="" referrerPolicy="no-referrer" />
+    </>;
+  }
 }
 
 // ---------- Pictures ----------
@@ -225,7 +281,7 @@ function useSwipeAway(panel: RefObject<HTMLElement | null>, close: () => void) {
     const start = (event: TouchEvent) => {
       if (drag) return still();
       const touch = event.touches[0];
-      if (event.touches.length !== 1 || scrolledSideways(event.target, el)) return;
+      if (event.touches.length !== 1 || ownsTouch(event.target) || scrolledSideways(event.target, el)) return;
       drag = { x: touch.clientX, y: touch.clientY, distance: 0, moving: false };
     };
     const move = (event: TouchEvent) => {
@@ -263,6 +319,9 @@ function useSwipeAway(panel: RefObject<HTMLElement | null>, close: () => void) {
     };
   }, [panel]);
 }
+
+/// Whether `target` turns or moves with the finger itself, such as a 3D model.
+const ownsTouch = (target: EventTarget | null) => target instanceof Element && target.closest("[data-owns-touch], input[type=range]") !== null;
 
 /// Whether a swipe right from `target` scrolls something back, such as a zoomed page.
 function scrolledSideways(target: EventTarget | null, within: HTMLElement): boolean {

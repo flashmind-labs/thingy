@@ -3,7 +3,7 @@ import type { EmailRef } from "./reader-state.ts";
 import type { SentFile, ViewerPic } from "./media.ts";
 
 /// How the panel shows a file.
-export type FilePreview = "pdf" | "text";
+export type FilePreview = "pdf" | "text" | "markdown" | "page" | "sheet" | "model";
 
 /// What the panel shows.
 export type PanelContent =
@@ -17,12 +17,46 @@ const MAX_TEXT_BYTES = 2 * 1024 * 1024;
 const TEXT_MIMES = new Set(["application/json", "application/xml", "application/yaml", "application/toml", "application/x-ndjson", "application/sql"]);
 const TEXT_EXTENSIONS = new Set(["txt", "md", "markdown", "csv", "tsv", "json", "jsonl", "xml", "yaml", "yml", "toml", "ini", "log", "sql", "ics", "vcf", "srt", "vtt", "rs", "ts", "tsx", "js", "jsx", "py", "sh", "css", "go", "java", "kt", "swift", "c", "h", "cpp", "rb"]);
 
-/// How the panel shows `file`, or null for one its own app opens, such as a
-/// Word document. A web page counts there too: as text it would be its source.
+/// Files the panel draws, by extension.
+const DRAWN: Record<string, FilePreview> = {
+  pdf: "pdf", html: "page", htm: "page", md: "markdown", markdown: "markdown",
+  xlsx: "sheet", xlsm: "sheet", xlsb: "sheet", xls: "sheet", ods: "sheet", csv: "sheet", tsv: "sheet",
+  glb: "model", gltf: "model", obj: "model", stl: "model",
+};
+const EXTENSIONS: Record<string, string> = {
+  "application/pdf": "pdf", "text/html": "html", "text/markdown": "md", "text/csv": "csv", "text/tab-separated-values": "tsv",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx", "application/vnd.ms-excel.sheet.macroenabled.12": "xlsm",
+  "application/vnd.ms-excel.sheet.binary.macroenabled.12": "xlsb", "application/vnd.ms-excel": "xls", "application/vnd.oasis.opendocument.spreadsheet": "ods",
+  "model/gltf-binary": "glb", "model/gltf+json": "gltf", "model/obj": "obj", "model/stl": "stl",
+};
+/// Types that say little of what a file is, so its name decides.
+const VAGUE = new Set(["", "application/octet-stream", "text/plain", "application/zip", "application/json", "application/vnd.ms-excel"]);
+const SOUNDS = new Set(["mp3", "m4a", "aac", "wav", "flac", "ogg", "oga", "opus"]);
+const VIDEOS = new Set(["mp4", "m4v", "webm", "mov"]);
+
+const mimeOf = (file: Pick<SentFile, "mime">) => file.mime.split(";")[0].trim().toLowerCase();
+const named = (name: string) => /\.([^.]+)$/.exec(name)?.[1].toLowerCase() ?? "";
+
+/// The extension `file` goes by: its name's when its type is vague, else its type's.
+export function extensionOf(file: Pick<SentFile, "name" | "mime">): string {
+  const mime = mimeOf(file), extension = named(file.name);
+  return VAGUE.has(mime) && extension ? extension : EXTENSIONS[mime] ?? extension;
+}
+
+/// Whether the chat plays `file` in place, and as what.
+export function playableAs(file: Pick<SentFile, "name" | "mime">): "audio" | "video" | null {
+  const mime = mimeOf(file), extension = named(file.name);
+  if (mime.startsWith("audio/")) return "audio";
+  if (mime.startsWith("video/")) return "video";
+  return !untyped(mime) ? null : SOUNDS.has(extension) ? "audio" : VIDEOS.has(extension) ? "video" : null;
+}
+
+/// How the panel shows `file`, or null for one its own app opens, such as a Word document.
 export function previewOf(file: Pick<SentFile, "name" | "mime" | "size">): FilePreview | null {
-  const mime = file.mime.split(";")[0].trim().toLowerCase(), extension = /\.([^.]+)$/.exec(file.name)?.[1].toLowerCase() ?? "";
-  if (mime === "application/pdf" || (extension === "pdf" && untyped(mime))) return "pdf";
-  if (mime === "text/html" || extension === "html" || extension === "htm") return null;
+  const mime = mimeOf(file), extension = named(file.name);
+  const typed = mime in EXTENSIONS || VAGUE.has(mime);
+  const drawn = typed ? DRAWN[extensionOf(file)] : undefined;
+  if (drawn) return drawn === "markdown" && file.size > MAX_TEXT_BYTES ? null : drawn;
 
   const text = mime.startsWith("text/") || TEXT_MIMES.has(mime) || (untyped(mime) && TEXT_EXTENSIONS.has(extension));
   return text && file.size <= MAX_TEXT_BYTES ? "text" : null;
