@@ -23,6 +23,14 @@ use std::time::Duration;
 const CHATGPT_MODELS_URL: &str = "https://api.openai.com/v1/models";
 const CHATGPT_MODELS_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// Why a completion could not start. Each is shown to the user as it is, so it says
+/// what to do.
+pub(crate) const CHATGPT_NOT_CONNECTED: &str =
+    "ChatGPT is not connected. Connect ChatGPT in Settings > Models.";
+pub(crate) const OPENROUTER_CHAT_OFF: &str = "OpenRouter is turned off for chat. Pick a ChatGPT model, or allow OpenRouter in Settings > Models.";
+pub(crate) const OPENROUTER_NOT_CONNECTED: &str =
+    "OpenRouter is not connected. Connect OpenRouter or ChatGPT in Settings > Models.";
+
 /// Model id prefix used for ChatGPT plan models in picker and settings.
 pub const CHATGPT_MODEL_PREFIX: &str = "openai:";
 
@@ -468,23 +476,15 @@ impl LlmProvider for MultiProvider {
         match request.model.provider {
             Provider::OpenAi => match self.chatgpt() {
                 Some(slot) => slot.provider.complete(request),
-                None => Box::pin(stream::once(async {
-                    Err(anyhow!(
-                        "ChatGPT is not connected. Connect ChatGPT in Settings > Models."
-                    ))
-                })),
+                None => Box::pin(stream::once(async { Err(anyhow!(CHATGPT_NOT_CONNECTED)) })),
             },
             _ => match self.openrouter_for_chat() {
                 Some(provider) => provider.complete(request),
-                None if self.has_openrouter() => Box::pin(stream::once(async {
-                    Err(anyhow!(
-                        "OpenRouter is turned off for chat. Pick a ChatGPT model, or allow OpenRouter in Settings > Models."
-                    ))
-                })),
+                None if self.has_openrouter() => {
+                    Box::pin(stream::once(async { Err(anyhow!(OPENROUTER_CHAT_OFF)) }))
+                }
                 None => Box::pin(stream::once(async {
-                    Err(anyhow!(
-                        "OpenRouter is not connected. Connect OpenRouter or ChatGPT in Settings > Models."
-                    ))
+                    Err(anyhow!(OPENROUTER_NOT_CONNECTED))
                 })),
             },
         }

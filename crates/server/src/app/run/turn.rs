@@ -12,7 +12,8 @@ use super::{
         },
         memory_context,
     },
-    IDLE_TIMEOUT, MEMORY_RECALL_TIMEOUT, RESUMED, SCHEDULED_TASK_CHARS, TOOL_IDLE_TIMEOUT,
+    IDLE_TIMEOUT, MEMORY_RECALL_TIMEOUT, PickedIn, RESUMED, SCHEDULED_TASK_CHARS,
+    TOOL_IDLE_TIMEOUT,
     attached::{self, Reader, Reading},
     failure_on, gave_up, keep_stopped, languages_line, linked, prompt, recover, register_web_tools,
     steer::{self, Pass, Taken},
@@ -174,8 +175,14 @@ impl App {
             .thinking
             .or_else(|| resumed.as_ref().and_then(|turn| turn.thinking))
             .unwrap_or_else(|| self.thinking_for(kind));
-        // The owner's pick, named when the model fails.
-        let picked = self.job_pick(kind).filter(|pick| *pick == model);
+        // Where the model was picked, named when it fails.
+        let picked = if message.model.as_ref() == Some(&model) {
+            Some(PickedIn::Chat)
+        } else {
+            self.job_pick(kind)
+                .filter(|pick| *pick == model)
+                .map(|_| PickedIn::Settings)
+        };
 
         let mut llm = self
             .llm
@@ -1254,7 +1261,7 @@ impl App {
                             Some(AgentEvent::Error(error)) => {
                                 // Provider errors can contain upstream response details. Keep them off the wire.
                                 let error = RunEvent::Error {
-                                    message: failure_on(&error, picked.as_ref()),
+                                    message: failure_on(&error, &model, picked),
                                 };
                                 live.push(error);
                                 break RunStatus::Failed;

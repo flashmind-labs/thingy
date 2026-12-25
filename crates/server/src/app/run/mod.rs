@@ -10,6 +10,9 @@ mod recover;
 mod steer;
 mod turn;
 
+use crate::agent::provider::{
+    CHATGPT_NOT_CONNECTED, OPENROUTER_CHAT_OFF, OPENROUTER_NOT_CONNECTED,
+};
 use crate::apps::permissions;
 use crate::store::RunStatus;
 use crate::tools::{self, blocked};
@@ -135,24 +138,55 @@ fn gave_up(status: RunStatus) -> Option<&'static str> {
     }
 }
 
-/// `failure_message`, naming `picked`, the model the owner picked for the turn, so a
-/// model that does not work here is plain to see. The provider's refusals of the key or
-/// the credits are not the model's fault.
-fn failure_on(error: &str, picked: Option<&Model>) -> String {
+/// Where the model of a turn was picked, so its failure says where to change it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PickedIn {
+    /// The chat's own model menu.
+    Chat,
+    /// The owner's Settings, Models.
+    Settings,
+}
+
+/// `failure_message`, naming `model` and where it was picked, so a model that does not
+/// work here is plain to see. The provider's refusals of the key or the credits, and a
+/// provider that is off, are not the model's fault.
+fn failure_on(error: &str, model: &Model, picked: Option<PickedIn>) -> String {
     let said = failure_message(error);
 
-    match picked {
-        Some(model) if !matches!(provider_status(error), Some(401..=403 | 429)) => format!(
-            "{said} It ran on {}, picked in Settings, Models: pick another there if this keeps happening.",
-            model.name()
-        ),
-        _ => said.to_owned(),
+    if provider_off(error).is_some() || matches!(provider_status(error), Some(401..=403 | 429)) {
+        return said.to_owned();
     }
+
+    let name = model.name();
+    match picked {
+        Some(PickedIn::Chat) => format!(
+            "{said} It ran on {name}, picked in this chat's model menu: pick another there if this keeps happening."
+        ),
+        Some(PickedIn::Settings) => format!(
+            "{said} It ran on {name}, picked in Settings, Models: pick another there if this keeps happening."
+        ),
+        None => said.to_owned(),
+    }
+}
+
+/// The server's own refusal to start a completion, when `error` is one.
+fn provider_off(error: &str) -> Option<&'static str> {
+    [
+        OPENROUTER_CHAT_OFF,
+        OPENROUTER_NOT_CONNECTED,
+        CHATGPT_NOT_CONNECTED,
+    ]
+    .into_iter()
+    .find(|refusal| error.contains(refusal))
 }
 
 /// What the user is told about a failed model request, by its cause. The
 /// provider's own refusals come first: they say what the owner has to fix.
 pub(super) fn failure_message(error: &str) -> &'static str {
+    if let Some(refusal) = provider_off(error) {
+        return refusal;
+    }
+
     let lower = error.to_ascii_lowercase();
     let openrouter = lower.contains("openrouter");
 

@@ -1,6 +1,12 @@
+use super::{PickedIn, failure_on};
 use crate::{
     account::user::User,
-    agent::models::ModelChoices,
+    agent::{
+        models::ModelChoices,
+        provider::{
+            CHATGPT_NOT_CONNECTED, MultiProvider, OPENROUTER_CHAT_OFF, OPENROUTER_NOT_CONNECTED,
+        },
+    },
     app::{App, Draws, Message, ServerTools},
     protocol::{DeviceKind, RunEvent, WebSource},
     store::{Account, CreateRun, StoredBody, TestDb},
@@ -8,10 +14,10 @@ use crate::{
 };
 use async_trait::async_trait;
 use flashmind::types::{
-    AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider,
+    AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Model,
     ModelCapabilities, Provider, ReasoningLevel, Role, StreamEvent,
 };
-
+use futures::StreamExt;
 use serde_json::json;
 use std::{
     sync::{Arc, Mutex},
@@ -1761,4 +1767,69 @@ async fn a_message_may_be_long() {
             .any(|m| format!("{:?}", m.body).len() >= pasted.len()),
         "the whole message is kept"
     );
+}
+
+/// Neither provider is connected, or OpenRouter is kept off chat: the turn's error is the
+/// provider's own words, wherever the model was picked.
+#[tokio::test]
+async fn a_provider_that_is_off_says_what_to_do() {
+    let openrouter: Model = "openrouter:openai/gpt-6.3-astra".parse().unwrap();
+    let chatgpt: Model = "openai:gpt-6.3-astra".parse().unwrap();
+    let nothing = MultiProvider::new(None, None);
+    let chat_off = MultiProvider::new(Some(Arc::new(Unused)), None);
+    chat_off.set_openrouter_chat(false);
+
+    for (provider, model, expected) in [
+        (&chat_off, &openrouter, OPENROUTER_CHAT_OFF),
+        (&nothing, &openrouter, OPENROUTER_NOT_CONNECTED),
+        (&nothing, &chatgpt, CHATGPT_NOT_CONNECTED),
+    ] {
+        let error = provider
+            .complete(CompletionRequest::new(
+                model.clone(),
+                vec![flashmind::types::Message::user("hi")],
+            ))
+            .next()
+            .await
+            .expect("an answer")
+            .expect_err("the provider is off")
+            .to_string();
+
+        for picked in [None, Some(PickedIn::Chat), Some(PickedIn::Settings)] {
+            assert_eq!(failure_on(&error, model, picked), expected);
+        }
+    }
+}
+
+#[test]
+fn a_failed_model_is_named_with_where_it_was_picked() {
+    let model: Model = "openrouter:openai/gpt-6.3-astra".parse().unwrap();
+    let on = |error, picked| failure_on(error, &model, picked);
+
+    let chat = on("something odd", Some(PickedIn::Chat));
+    assert!(chat.starts_with("The model request failed. It ran on "));
+    assert!(chat.contains(&model.name().to_string()));
+    assert!(chat.contains("this chat's model menu"));
+    assert!(on("something odd", Some(PickedIn::Settings)).contains("Settings, Models"));
+    assert_eq!(on("something odd", None), "The model request failed.");
+
+    // Running out of credits is not the model's fault.
+    let credits = on("OpenRouter API error 402: no credits", Some(PickedIn::Chat));
+    assert_eq!(credits, "Out of model credits. Add credits at OpenRouter.");
+}
+
+/// An OpenRouter that is connected and must not be reached.
+struct Unused;
+
+#[async_trait]
+impl LlmProvider for Unused {
+    fn name(&self) -> &str {
+        "unused"
+    }
+    fn provider(&self) -> Provider {
+        Provider::OpenRouter
+    }
+    fn complete(&self, _: CompletionRequest) -> CompletionStream {
+        panic!("OpenRouter is off for chat")
+    }
 }
