@@ -199,3 +199,25 @@ test("running a routine on an open chat shows the separator and live progress im
 
   expect(errors).toEqual([]);
 });
+
+test.describe("on a phone", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 360, height: 780 }, userAgent: "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/145.0.0.0 Mobile Safari/537.36" });
+
+  test("the routine card fits the screen", async ({ page }) => {
+    await openDesktop(page, {
+      status: { link: "linked", signed_out: false, server: true, live: false, session: null },
+      list_sessions: [uploadSession], list_crons: [{ ...hourlyRoutine, schedule: "*/15 * * * *" }],
+      open_session: [], session_agents: [], session_files: [], session_sources: [],
+    });
+    await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-upload" } }));
+    await expect(page.locator(".rt-pill")).toHaveText("Every 15 minutes");
+    await page.locator(".rt-pill").click();
+
+    const card = await page.getByRole("dialog", { name: "Chat routines" }).boundingBox();
+    const header = await page.locator(".cc-main > .cc-top").boundingBox();
+    if (!card || !header) throw new Error("the card is not drawn");
+    expect(card.x).toBeGreaterThanOrEqual(0);
+    expect(card.x + card.width).toBeLessThanOrEqual(360);
+    expect(Math.abs(card.y - header.y - header.height)).toBeLessThanOrEqual(2);
+  });
+});

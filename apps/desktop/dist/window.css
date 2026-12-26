@@ -41,6 +41,12 @@ html, body.cbody { background: var(--frame) }
 .cc-side .cc-si.cc-chat:is(:hover, :focus-within) .open { padding-right: 54px }
 .cc-side .cc-chat :is(.pa, .arc) svg { width: 14px; height: 14px; color: inherit }
 .cc-side .cc-grp h3 { min-height: 20px; margin-bottom: 4px; padding: 0 8px; font-size: 12px; font-weight: 500; line-height: 20px; letter-spacing: 0; text-transform: none; color: var(--dim) }
+/* The pages are one row of icons, named by a tip; the collapsed rail stacks them, and the phone keeps words. */
+html:not([data-mobile]) .cwin:not(.side-collapsed) .cc-side-bottom { padding: 6px 0 8px }
+html:not([data-mobile]) .cwin:not(.side-collapsed) .cc-side-bottom .views > h3,
+html:not([data-mobile]) .cwin:not(.side-collapsed) .cc-side-bottom .views .cc-si > :is(.tt, kbd) { display: none }
+html:not([data-mobile]) .cwin:not(.side-collapsed) .cc-side-bottom .views .cc-list { display: flex; justify-content: space-between; gap: 2px }
+html:not([data-mobile]) .cwin:not(.side-collapsed) .cc-side-bottom .views .cc-si { flex: 1; min-width: 0; justify-content: center; padding: 5px 0 }
 .cc-side .cc-foot { padding: 8px 8px 12px; font-size: 12px; color: var(--dim) }
 /* A new chat is the one raised button; the links under it are plain rows. */
 .cwin:not(.side-collapsed) > .cc-side .cc-nav:not(.views) .cc-si:first-child { min-height: 36px; margin-bottom: 6px; padding: 8px 10px; background: var(--surface); box-shadow: 0 0 0 1px var(--hairline), 0 1px 2px color-mix(in srgb, var(--shade) 16%, transparent); color: var(--fg); font-weight: 500 }

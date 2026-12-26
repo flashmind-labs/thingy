@@ -15,7 +15,14 @@ test("the window opens on a new chat with its own navigation", async ({ page }) 
   await expect(side.getByRole("button", { name: "New chat", exact: true }).first()).toHaveAttribute("aria-current", "true");
   await expect(side.locator(".cc-grp.chats .cc-chat").filter({ hasText: "Example chat" })).toBeVisible();
   for (const name of ["Memories", "Routines", "Skills", "Apps", "Settings"]) await expect(side.getByRole("button", { name, exact: true })).toBeVisible();
-  await expect(side.locator(".cc-foot")).toContainText("Signed in");
+  await expect(side.locator(".cc-foot")).toHaveCount(0);
+
+  // The pages share one row, each named above its icon under the pointer.
+  const row = ["Profile", "Memories", "Routines", "Skills", "Apps", "Settings"].map(name => side.getByRole("button", { name, exact: true }));
+  const tops = await Promise.all(row.map(async button => (await button.boundingBox())?.y));
+  expect(new Set(tops).size).toBe(1);
+  await row[1].hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Memories");
   await expect(page.locator(".dhints")).toContainText("new chat");
 });
 

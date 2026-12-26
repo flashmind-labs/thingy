@@ -71,6 +71,11 @@ export function routineWhen(s: string) {
     if (!isNaN(at.getTime())) return "Once, " + describeDay(at);
   }
 
+  const every = /^(?:\*\/(\d+) \*|0 \*\/(\d+)) \* \* \*$/.exec(s.trim());
+  // Only a step that divides the hour or the day comes round evenly.
+  if (every?.[1] && Number(every[1]) > 1 && 60 % Number(every[1]) === 0) return `Every ${Number(every[1])} minutes`;
+  if (every?.[2] && Number(every[2]) > 1 && 24 % Number(every[2]) === 0) return `Every ${Number(every[2])} hours`;
+
   const p = cronParts(s);
   if (!p) return s;
   const min = Number(p[0]), days = p[4];

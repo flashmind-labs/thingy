@@ -220,6 +220,10 @@ html[data-mobile="1"] #pane-box .dcopy { min-height: 32px }
 html[data-mobile="1"] #pane-box .dcoderen.agent.md pre.dcode .dcopy { box-sizing: border-box; min-width: 48px; line-height: 30px; text-align: center }
 html[data-mobile="1"] #pane-box .mg-tabs button { min-height: 34px; padding: 0 12px }
 html[data-mobile="1"] :is(#pane-box, .cc-set) .dchip { min-height: 34px }
+/* The routine card spans the screen under the header, not from its button, which can sit far left. */
+html[data-mobile="1"] .cc-main > .cc-top { position: relative }
+html[data-mobile="1"] .rt { position: static }
+html[data-mobile="1"] .rt-pop { left: 8px; right: 8px; width: auto; max-width: 420px; margin-left: auto; top: 100% }
 html[data-mobile="1"] .cc-grp h3 button { min-width: 36px; min-height: 36px; margin: -8px 0; place-items: center }
 html[data-mobile="1"] .cc-grp h3 button.cc-gt { display: inline-grid; justify-items: start }
 html[data-mobile="1"] .cc-grp h3 .cc-acts { gap: 0; margin-right: -8px }

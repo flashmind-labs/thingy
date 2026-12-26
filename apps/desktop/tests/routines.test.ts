@@ -32,6 +32,9 @@ test("Enter in the routines list opens the routine's dedicated chat", async () =
 
 test("an event routine says what starts it and keeps its schedule in the form", () => {
   assert.equal(routineWhen("event:mail"), "On new mail");
+  assert.equal(routineWhen("*/15 * * * *"), "Every 15 minutes");
+  assert.equal(routineWhen("0 */2 * * *"), "Every 2 hours");
+  assert.equal(routineWhen("*/7 * * * *"), "*/7 * * * *");
   assert.equal(routineWhen("event:calendar_upcoming"), "Before a calendar event");
   assert.equal(routineWhen("event:something_new"), "On an app event");
   assert.deepEqual(routineFields("event:mail"), { repeat: "place" });
