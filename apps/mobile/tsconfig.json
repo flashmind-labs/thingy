@@ -15,5 +15,5 @@
     "skipLibCheck": true,
     "types": ["vite/client"]
   },
-  "include": ["main.tsx", "dashboard-bridge.ts"]
+  "include": ["main.tsx", "dashboard-bridge.ts", "../desktop/src/chat/turndown-plugin-gfm.d.ts"]
 }

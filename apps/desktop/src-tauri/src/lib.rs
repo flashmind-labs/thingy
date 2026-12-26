@@ -39,7 +39,7 @@ pub fn run() {
 
 pub fn run_with(context: tauri::Context) {
     #[cfg(any(target_os = "android", target_os = "ios"))]
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = thingy_proto::https::crypto_provider().install_default();
 
     let _log = platform::logfile::start();
     log::info!("Thingy {} starting", env!("CARGO_PKG_VERSION"));

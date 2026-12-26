@@ -600,7 +600,7 @@ mod telegram_on_demand {
     }
 
     async fn setup(uses: &'static str) -> Setup {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = thingy_proto::https::crypto_provider().install_default();
         let db = TestDb::new().await.expect("a test database");
         let store = db.store().await.expect("a store");
         let model = Model {

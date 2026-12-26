@@ -37,8 +37,7 @@ pub(crate) fn install(app: &App, thingy: &Thingy) -> tauri::Result<()> {
     let handle = app.handle();
     let icon = Image::from_bytes(include_bytes!("../../icons/tray.png"))?;
     TrayIconBuilder::with_id(TRAY)
-        .icon(icon)
-        .icon_as_template(true)
+        .icon_templated(icon)
         .tooltip("Thingy")
         .menu(&menu(handle, thingy)?)
         .show_menu_on_left_click(true)

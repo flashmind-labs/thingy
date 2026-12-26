@@ -203,7 +203,7 @@ async fn an_added_servers_hints_are_kept_with_its_cached_tools() {
 #[ignore]
 async fn added_servers_connect_or_ask_to_sign_in() {
     // The server's endpoint installs it on startup; a test has none.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = thingy_proto::https::crypto_provider().install_default();
     let db = TestDb::new().await.unwrap();
     let user = User::for_test(db.store().await.unwrap(), "alice");
 
@@ -292,7 +292,7 @@ async fn silent_fastmail() -> (String, mpsc::UnboundedReceiver<()>) {
 #[tokio::test]
 async fn a_silent_fastmail_holds_up_nothing_else() {
     // Another test may have installed a provider first, which is just as good.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = thingy_proto::https::crypto_provider().install_default();
     let db = TestDb::new().await.unwrap();
     let user = User::for_test(db.store().await.unwrap(), "alice");
     let (url, mut reaching) = silent_fastmail().await;
@@ -466,7 +466,7 @@ async fn a_server_added_with_a_token_sends_it_on_every_call() {
     use std::sync::atomic::Ordering;
 
     // Another test may have installed a provider first, which is just as good.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = thingy_proto::https::crypto_provider().install_default();
     let db = TestDb::new().await.unwrap();
     let user = User::for_test(db.store().await.unwrap(), "alice");
     let (url, seen) = token_server().await;
@@ -623,7 +623,7 @@ async fn a_new_bearer_token_replaces_the_old_one_and_reconnects() {
     use crate::protocol::{McpAuthInfo, McpTransportInfo, SecretText};
     use std::sync::atomic::Ordering;
 
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = thingy_proto::https::crypto_provider().install_default();
     let db = TestDb::new().await.unwrap();
     let user = User::for_test(db.store().await.unwrap(), "alice");
     let (url, seen) = guarded_server("127.0.0.10", "authorization", "Bearer new-token").await;
@@ -727,7 +727,7 @@ async fn changing_server(ip: &str, tools: Arc<std::sync::Mutex<Vec<&'static str>
 
 #[tokio::test]
 async fn connecting_again_refreshes_the_tools_and_keeps_the_users_choices() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = thingy_proto::https::crypto_provider().install_default();
     let db = TestDb::new().await.unwrap();
     let user = User::for_test(db.store().await.unwrap(), "alice");
     let tools = Arc::new(std::sync::Mutex::new(vec!["search", "write"]));
@@ -799,7 +799,7 @@ async fn add_and_call(user: &Arc<User>, label: &str, url: &str, auth: McpAuth) -
 async fn custom_headers_and_basic_sign_in_go_with_every_call() {
     use crate::protocol::{McpAuthInfo, McpSecretPair, McpTransportInfo, SecretText};
 
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = thingy_proto::https::crypto_provider().install_default();
     let db = TestDb::new().await.unwrap();
     let user = User::for_test(db.store().await.unwrap(), "alice");
 
@@ -992,7 +992,7 @@ async fn what_a_servers_author_says_reaches_the_model_and_follows_reconnects() {
 async fn changing_proxy_routes_mcp_and_preserves_auth() {
     use crate::protocol::SecretText;
     use std::sync::atomic::Ordering;
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = thingy_proto::https::crypto_provider().install_default();
     let db = TestDb::new().await.unwrap();
     let user = User::for_test(db.store().await.unwrap(), "alice");
     let loopback = std::net::Ipv4Addr::LOCALHOST;

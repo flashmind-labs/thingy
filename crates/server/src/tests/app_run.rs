@@ -1180,7 +1180,7 @@ async fn waiting_on_a_card(
     Uuid,
     Arc<AddsServer>,
 ) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = thingy_proto::https::crypto_provider().install_default();
     let store = db.store().await.expect("a store");
     let provider = Arc::new(AddsServer {
         seen: Mutex::new(Vec::new()),
@@ -1419,7 +1419,7 @@ async fn a_recurring_routine_forgets_prior_chat_context() {
         }
     }
 
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = thingy_proto::https::crypto_provider().install_default();
     let db = TestDb::new().await.expect("a test database");
     let store = db.store().await.expect("a store");
     let provider = Arc::new(StaticReply);
@@ -1531,7 +1531,7 @@ async fn a_routine_run_on_an_existing_chat_shows_live_and_records_its_result_in_
         }
     }
 
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = thingy_proto::https::crypto_provider().install_default();
     let db = TestDb::new().await.expect("a test database");
     let store = db.store().await.expect("a store");
     let gate = Arc::new(Semaphore::new(0));
@@ -1650,7 +1650,7 @@ async fn catch_up_missed_runs_once_and_skips_paused_then_resumed_routines() {
         }
     }
 
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = thingy_proto::https::crypto_provider().install_default();
     let db = TestDb::new().await.expect("a test database");
     let store = db.store().await.expect("a store");
     let provider = Arc::new(StaticReply);
@@ -1824,7 +1824,7 @@ impl LlmProvider for GatedReply {
 async fn routine_behind(
     gate: Arc<Semaphore>,
 ) -> (TestDb, Arc<App>, Arc<User>, Uuid, flashmind::cron::CronJob) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = thingy_proto::https::crypto_provider().install_default();
     let db = TestDb::new().await.expect("a test database");
     let store = db.store().await.expect("a store");
     let provider = Arc::new(GatedReply { gate });

@@ -76,7 +76,7 @@ impl Fixture {
     /// A routine whose run found no Mac and waits for it. With `once`, a reminder, which is
     /// deleted before it runs.
     async fn waiting(once: bool) -> Self {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = thingy_proto::https::crypto_provider().install_default();
         let model = Waiter::default();
         let runs = model.runs.clone();
         let linked = linked(Arc::new(model), ServerTools::default()).await;

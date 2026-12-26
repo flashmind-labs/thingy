@@ -175,7 +175,7 @@ async fn webhook_tools_gate_on_approval_refuse_untrusted_and_crud() {
 
 #[tokio::test]
 async fn public_url_verify_save_and_inbound_webhook_delivery() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = thingy_proto::https::crypto_provider().install_default();
     let key = SecretKey::generate();
     let (_db, app, user) = test_app(&key).await;
     let local = Local::start(app.clone(), &key, Pulse::manual())

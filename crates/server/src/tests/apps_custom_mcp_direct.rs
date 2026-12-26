@@ -179,7 +179,7 @@ async fn proxy_receives_unresolved_host_and_never_falls_back() -> Result<()> {
         net::TcpListener,
     };
 
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = thingy_proto::https::crypto_provider().install_default();
     let local = (std::net::Ipv4Addr::LOCALHOST, 0);
     let listener = TcpListener::bind(local).await?;
     let proxy = parse_proxy(&format!("http://{}", listener.local_addr()?))?;

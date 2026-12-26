@@ -12,7 +12,7 @@ async fn openrouter(
     credits: (StatusCode, Value),
     key: (StatusCode, Value),
 ) -> (String, Arc<AtomicUsize>) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = thingy_proto::https::crypto_provider().install_default();
     let asked = Arc::new(AtomicUsize::new(0));
     let counted = |answer: (StatusCode, Value), asked: Arc<AtomicUsize>| {
         get(move || {
@@ -176,7 +176,7 @@ async fn the_key_says_what_it_spent_today_this_week_and_this_month() {
 
 #[tokio::test]
 async fn elevenlabs_credits_reads_caches_and_hot_swaps_key() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = thingy_proto::https::crypto_provider().install_default();
     let asked = Arc::new(AtomicUsize::new(0));
     let asked_srv = asked.clone();
     let app = Router::new().route(

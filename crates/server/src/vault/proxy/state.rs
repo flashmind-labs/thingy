@@ -243,7 +243,7 @@ impl Drop for Lease {
 
 /// The crypto the proxy's TLS uses, whatever the process installed.
 pub(super) fn provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(thingy_proto::https::crypto_provider())
 }
 
 /// Writes the proxy's CA and the bundle commands trust into `config.dir`.

@@ -857,7 +857,7 @@ SOFTWARE.
 
 ----------------
 
-@iconify/utils@3.1.7 (MIT)
+@iconify/utils@3.1.8 (MIT)
 
 MIT License
 
@@ -1173,7 +1173,7 @@ SOFTWARE.
 
 ----------------
 
-cytoscape@3.35.0 (MIT)
+cytoscape@3.35.1 (MIT)
 
 Copyright (c) 2016-2026, The Cytoscape Consortium.
 
@@ -2011,7 +2011,7 @@ SOFTWARE.
 
 ----------------
 
-dompurify@3.4.17 ((MPL-2.0 OR Apache-2.0))
+dompurify@3.5.2 ((MPL-2.0 OR Apache-2.0))
 
 
                                  Apache License
@@ -2593,7 +2593,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
 ----------------
 
-elkjs@0.12.1 (EPL-2.0 OR GPL-3.0-or-later)
+elkjs@0.12.2 (EPL-2.0 OR GPL-3.0-or-later)
 
 # Eclipse Public License - v 2.0
 
@@ -2862,7 +2862,7 @@ in the Eclipse Public License, v. 2.0 are satisfied: GNU General Public License 
 
 ----------------
 
-es-toolkit@1.53.2 (MIT)
+es-toolkit@1.54.0 (MIT)
 
 MIT License
 

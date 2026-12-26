@@ -2,13 +2,22 @@
 //! ring and webpki roots. It installs no process-wide crypto provider.
 
 use reqwest::ClientBuilder;
-use rustls::{ClientConfig, RootCertStore};
+use rustls::{ClientConfig, RootCertStore, crypto::CryptoProvider};
 use std::sync::Arc;
+
+/// The crypto every TLS connection here uses: ring, as iroh does.
+#[expect(
+    deprecated,
+    reason = "rustls prefers aws-lc-rs for its post-quantum key exchange; moving off ring needs iroh to move too"
+)]
+pub fn crypto_provider() -> CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
 
 /// A client builder with the shared TLS setup. It offers HTTP/2, when built
 /// with it, and HTTP/1.1 over ALPN, as reqwest does with its own TLS setup.
 pub fn client() -> ClientBuilder {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(crypto_provider());
     let roots = RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
