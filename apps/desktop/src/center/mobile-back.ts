@@ -39,7 +39,7 @@ function awayFromHome(): boolean {
   const loc = currentLocation();
   if (loc) {
     const t = loc.target;
-    if (typeof t === "object" && "chat" in t) return t.chat.session !== null;
+    if (t !== null && typeof t === "object" && "chat" in t) return t.chat.session !== null;
     return true;
   }
   return S.view !== "chat" || S.session !== null;
