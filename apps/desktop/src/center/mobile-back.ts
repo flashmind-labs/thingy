@@ -9,7 +9,7 @@ import { pane } from "../bar/pane.ts";
 import { S } from "../bar/core.ts";
 import { closeDrawer, isDrawerOpen, shell } from "./window-shell.tsx";
 import { windowHistory } from "./window-router.ts";
-import { goHistory, goHome } from "./views.ts";
+import { goHome } from "./views.ts";
 
 interface AndroidBackBridge {
   setEnabled(enabled: boolean): void;
@@ -43,7 +43,6 @@ export function canHandleBack(): boolean {
     layerOpen() ||
     settingsIsOpen() ||
     isDrawerOpen() ||
-    windowHistory.canGoBack() ||
     awayFromHome()
   );
 }
@@ -82,12 +81,6 @@ function handleBackAction() {
 
   if (isDrawerOpen()) {
     closeDrawer();
-    syncMobileBack();
-    return;
-  }
-
-  if (windowHistory.canGoBack()) {
-    goHistory(false);
     syncMobileBack();
     return;
   }
