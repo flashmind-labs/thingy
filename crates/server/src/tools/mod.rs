@@ -28,6 +28,7 @@ mod location;
 pub(crate) mod mac;
 mod maps;
 pub(crate) mod mcp_servers;
+pub(crate) mod media;
 pub(crate) mod memory;
 mod notify_user;
 mod open_app;

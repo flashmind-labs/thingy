@@ -134,7 +134,7 @@ impl ProviderAuthRuntime {
             .clone()
     }
 
-    fn openrouter_key(&self) -> Option<SecretString> {
+    pub(super) fn openrouter_key(&self) -> Option<SecretString> {
         self.openrouter_key
             .read()
             .unwrap_or_else(PoisonError::into_inner)

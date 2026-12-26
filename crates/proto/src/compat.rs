@@ -105,7 +105,7 @@ sample_values! {
     AgentAction => [AgentAction::MemoryAdded, AgentAction::ChatTitled, AgentAction::Unknown]
     ModelProviderAuth => [ModelProviderAuth::ChatGpt, ModelProviderAuth::OpenRouter, ModelProviderAuth::Unknown]
     OpenRouterAuthSource => [OpenRouterAuthSource::None, OpenRouterAuthSource::Oauth, OpenRouterAuthSource::Config, OpenRouterAuthSource::Unknown]
-    ServerServiceKey => [ServerServiceKey::Firecrawl, ServerServiceKey::ElevenLabs, ServerServiceKey::Mistral, ServerServiceKey::OpenAi, ServerServiceKey::Unknown]
+    ServerServiceKey => [ServerServiceKey::Firecrawl, ServerServiceKey::ElevenLabs, ServerServiceKey::Mistral, ServerServiceKey::OpenAi, ServerServiceKey::Fal, ServerServiceKey::Unknown]
     VoiceJob => [VoiceJob::Input, VoiceJob::Speech, VoiceJob::Unknown]
     VoiceModelBlock => [VoiceModelBlock::Privacy, VoiceModelBlock::Key, VoiceModelBlock::Unknown]
     ServerKeySource => [ServerKeySource::None, ServerKeySource::Saved, ServerKeySource::Config, ServerKeySource::Unknown]

@@ -243,6 +243,15 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
   await expect(elRow).toContainText("Saved on server");
 });
 
+for (const [server, media] of [["a server that makes media", ["fal", "venice", "zai"]], ["an older server", []]] as const) test(`${server} lists the keys it takes`, async ({ page }) => {
+  const keys = ["firecrawl", ...media].map(service => ({ service, configured: false, source: "none", last4: null }));
+  await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, server_keys: { can_change: true, keys } });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: /^Models/ }).click();
+  await expect(page.getByText("Service API keys")).toBeVisible();
+  for (const name of ["Venice", "Z.ai"]) await expect(page.getByText(name, { exact: true })).toHaveCount(media.length ? 1 : 0);
+});
+
 test("the owner keeps chat off OpenRouter only with ChatGPT connected, and adds a Google AI key", async ({ page }) => {
   const auth = {
     can_change: true, needs_setup: false, chatgpt_connected: false, chatgpt_email: null, chatgpt_plan: null,

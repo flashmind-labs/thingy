@@ -29,15 +29,14 @@ pub const SUGGEST_REPLIES: &str = "suggest_replies";
 const SEND_FILE: &str = "send_file";
 /// Its result lists pictures, from the web or kept with the chat.
 const SEND_IMAGE: &str = "send_image";
-/// Its result lists the picture it made, the same as `send_image`'s. The
-/// server no longer has it; older chats do.
+/// Its result lists the picture it made, the same as `send_image`'s.
 const IMAGE_GEN: &str = "image_gen";
 /// Its result is a picture, listed the same as `send_image`'s, or any other
 /// file, named the same as `send_file`'s.
 const ATTACH_FILE: &str = "attach_file";
-/// Their results name the video or 3D model they made, the same as
-/// `send_file`'s. The server no longer has them; older chats do.
-const MADE_FILES: [&str; 2] = ["video_gen", "3d_gen"];
+/// Their results name the video, sound or 3D model they made, the same as
+/// `send_file`'s. The server no longer has `3d_gen`; older chats do.
+const MADE_FILES: [&str; 3] = ["video_gen", "audio_gen", "3d_gen"];
 /// Their results hold a chart, drawn under the reply.
 const SHOW_CHART: &str = "show_chart";
 const SHOW_STOCK_CHART: &str = "show_stock_chart";
@@ -499,7 +498,7 @@ struct FileOutput {
     file: SentFile,
 }
 
-/// The file a `send_file`, `video_gen` or `3d_gen` result names, or `None`
+/// The file a `send_file`, `video_gen`, `audio_gen` or `3d_gen` result names, or `None`
 /// for any other tool and for a result that lists pictures, which show as
 /// pictures instead.
 fn sent_file(name: &str, output: &str) -> Option<SentFile> {

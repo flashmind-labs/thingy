@@ -7,7 +7,7 @@ import { invoke } from "../ui/tauri.ts";
 import { Badge } from "./model-badge.tsx";
 import { CAP_CHOICES, compactionNote, parseCap, parsePercent, PERCENT_CHOICES, withChoice, type CompactionSettings, type Parsed } from "./compaction-state.ts";
 import { embeddingProvider, litModel, modelDimensions, modelLabel, modelPrice, moveView, pickerLocked, pickFor, searchModels, type EmbeddingModelChoice, type EmbeddingSettings } from "./embedding-state.ts";
-import { currentModel, defaultLabel, picksThinking, providerLabel, type JobThinking, type KeyGuide, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, testLine, SERVER_KEY_META, firecrawlLine, type FirecrawlIntegration, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
+import { MEDIA_KEY_META, currentModel, defaultLabel, picksThinking, providerLabel, type JobThinking, type KeyGuide, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, testLine, SERVER_KEY_META, firecrawlLine, type FirecrawlIntegration, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
 
 /// A job's thinking menu, loaded on its own, as react-aria needs a DOM.
 const JobThinkingMenu = lazy(() => import("./job-thinking-view.tsx").then(({ JobThinkingMenu }) => ({ default: JobThinkingMenu })));
@@ -128,7 +128,7 @@ export function ModelsView(p: ModelsViewProps) {
 
 /// Connected model providers: ChatGPT plan usage (SIWC) and OpenRouter OAuth PKCE.
 
-/// Configurable server-wide API keys: Firecrawl, ElevenLabs, Mistral, OpenAI and Google.
+/// Configurable server-wide API keys: search, voice, memory and media.
 function ServiceKeys(p: {
   status: ServerKeysStatus;
   busy: ServerServiceKey | null;
@@ -140,7 +140,7 @@ function ServiceKeys(p: {
   return <>
     <h3 className="dsec-title">Service API keys</h3>
     <div className="dproviders">
-      {SERVER_KEY_META.map(meta => {
+      {[...SERVER_KEY_META, ...MEDIA_KEY_META.filter(meta => byService.has(meta.service))].map(meta => {
         const entry = byService.get(meta.service);
         const configured = entry?.configured ?? false;
         const suffix = entry?.last4 ? ` · ••••${entry.last4}` : "";

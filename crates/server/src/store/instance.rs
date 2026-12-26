@@ -41,6 +41,9 @@ fn service_key_name(service: crate::protocol::ServerServiceKey) -> Option<&'stat
         crate::protocol::ServerServiceKey::Mistral => Some("service_key_mistral"),
         crate::protocol::ServerServiceKey::OpenAi => Some("service_key_openai"),
         crate::protocol::ServerServiceKey::Google => Some("service_key_google"),
+        crate::protocol::ServerServiceKey::Fal => Some("service_key_fal"),
+        crate::protocol::ServerServiceKey::Venice => Some("service_key_venice"),
+        crate::protocol::ServerServiceKey::Zai => Some("service_key_zai"),
         crate::protocol::ServerServiceKey::Unknown => None,
     }
 }
@@ -56,7 +59,11 @@ fn service_key_disabled_name(service: crate::protocol::ServerServiceKey) -> Opti
         crate::protocol::ServerServiceKey::Mistral => Some("service_key_mistral_config_disabled"),
         crate::protocol::ServerServiceKey::OpenAi => Some("service_key_openai_config_disabled"),
         crate::protocol::ServerServiceKey::Google => Some("service_key_google_config_disabled"),
-        crate::protocol::ServerServiceKey::Unknown => None,
+        // Only saved in Settings: config.toml has no key for them to disable.
+        crate::protocol::ServerServiceKey::Fal
+        | crate::protocol::ServerServiceKey::Venice
+        | crate::protocol::ServerServiceKey::Zai
+        | crate::protocol::ServerServiceKey::Unknown => None,
     }
 }
 

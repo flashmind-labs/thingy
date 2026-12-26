@@ -134,7 +134,7 @@ export interface ProviderAuthStatus {
 }
 
 /// Optional server API key managed from Settings > Models (ServerServiceKey).
-export type ServerServiceKey = "firecrawl" | "eleven_labs" | "mistral" | "open_ai" | "google";
+export type ServerServiceKey = "firecrawl" | "eleven_labs" | "mistral" | "open_ai" | "google" | "fal" | "venice" | "zai";
 
 /// Where an active server API key came from (ServerKeySource).
 export type ServerKeySource = "none" | "saved" | "config" | "unknown";
@@ -198,8 +198,15 @@ export const SERVER_KEY_META: readonly ServerKeyMeta[] = [
   { service: "firecrawl", name: "Firecrawl", about: "Web search, page reading, and site extraction", placeholder: "fc-…", guide: null },
   { service: "eleven_labs", name: "ElevenLabs", about: "Live dictation (Scribe) and spoken replies", placeholder: "sk_…", guide: null },
   { service: "mistral", name: "Mistral", about: "Voice note transcription and fallback live dictation", placeholder: "Mistral API key", guide: null },
-  { service: "open_ai", name: "OpenAI", about: "Direct memory embeddings with OpenAI models", placeholder: "sk-…", guide: null },
-  { service: "google", name: "Google AI", about: "Decisions and memory search", placeholder: "Gemini API key", guide: GOOGLE_KEY_GUIDE },
+  { service: "open_ai", name: "OpenAI", about: "Memory search with OpenAI models, and pictures", placeholder: "sk-…", guide: null },
+  { service: "google", name: "Google AI", about: "Decisions, memory search, pictures and videos", placeholder: "Gemini API key", guide: GOOGLE_KEY_GUIDE },
+];
+
+/// Keys that only make pictures and videos. An older server does not list them.
+export const MEDIA_KEY_META: readonly ServerKeyMeta[] = [
+  { service: "fal", name: "fal", about: "Pictures and videos", placeholder: "fal API key", guide: null },
+  { service: "venice", name: "Venice", about: "Pictures and videos", placeholder: "Venice API key", guide: null },
+  { service: "zai", name: "Z.ai", about: "Pictures", placeholder: "Z.ai API key", guide: null },
 ];
 
 /// Whether `id` is a ChatGPT plan model (`openai:<slug>`).

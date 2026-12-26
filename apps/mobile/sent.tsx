@@ -33,6 +33,7 @@ const SENDERS = new Set([
   "send_image",
   "image_gen",
   "video_gen",
+  "audio_gen",
   "3d_gen",
 ]);
 

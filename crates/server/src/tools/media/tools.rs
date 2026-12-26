@@ -1,0 +1,579 @@
+//! `image_gen`, `video_gen` and `media_models`.
+
+use super::{
+    input::{self, Picture, SentPictures},
+    job::{Made, first_file},
+    services::{Making, Picked, Services, VoiceList},
+    speech::{AudioTool, VoicesTool},
+};
+use crate::{
+    account::user::User,
+    apps::permissions::{ApprovalPayload, shown_text},
+    protocol::{Approval, ApprovalField, FileRef},
+    tools::files::{self, Loaded},
+};
+use anyhow::{Context, Result};
+use async_trait::async_trait;
+use flashmind::{
+    tools::list_models::list_models,
+    types::{
+        FrameImage, ImageEditRequest, ImageGenRequest, ToolRegistry, VideoGenRequest,
+        llm::ModelCategory,
+        tool::{Tool, ToolContext, ToolResult},
+    },
+};
+use rust_decimal::Decimal;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use uuid::Uuid;
+
+/// The names the apps have drawn results of since before these tools.
+pub(crate) const IMAGE: &str = "image_gen";
+pub(crate) const VIDEO: &str = "video_gen";
+const MODELS: &str = "media_models";
+
+/// The card's action; apps offer no "always" for it.
+const VIDEO_ACTION: &str = "make a video";
+/// How long a service may take. flashmind gives a video up after 30 minutes, with a reason
+/// that says it may still be charged.
+const PICTURE_SECS: u64 = 10 * 60;
+const VIDEO_SECS: u64 = 40 * 60;
+/// How many words of the prompt name the file.
+const NAME_WORDS: usize = 6;
+/// How many models one listing returns.
+const LISTED: usize = 60;
+
+/// What the media tools of a turn share.
+pub(crate) struct Media {
+    pub(crate) user: Arc<User>,
+    pub(crate) chat: Uuid,
+    pub(crate) services: Services,
+    pub(crate) sent: SentPictures,
+    pub(crate) voices: Arc<dyn VoiceList>,
+}
+
+/// Registers the tools the services can do, none without a key. Only a turn someone
+/// watches can answer a video's card, so `videos` says whether this one is.
+pub(crate) fn register(
+    registry: &mut ToolRegistry,
+    media: Media,
+    videos: bool,
+    approved: Option<String>,
+) {
+    let pictures = media.services.can(Making::Picture);
+    let speech = media.services.can(Making::Speech);
+    let media = Arc::new(media);
+
+    if pictures {
+        registry.register(Arc::new(ImageTool {
+            media: media.clone(),
+        }));
+    }
+
+    if speech {
+        registry.register(Arc::new(AudioTool {
+            media: media.clone(),
+        }));
+        registry.register(Arc::new(VoicesTool {
+            media: media.clone(),
+        }));
+    }
+
+    if pictures || speech {
+        registry.register(Arc::new(ModelsTool {
+            services: media.services.clone(),
+        }));
+    }
+
+    if videos && media.services.can(Making::Video) {
+        registry.register(Arc::new(VideoTool { media, approved }));
+    }
+}
+
+impl Media {
+    async fn load(&self, picture: &Picture) -> Result<String, String> {
+        input::load(&self.user, self.chat, &self.sent, picture).await
+    }
+
+    async fn load_all(&self, pictures: &[Picture]) -> Result<Vec<String>, String> {
+        let mut loaded = Vec::with_capacity(pictures.len());
+
+        for picture in pictures {
+            loaded.push(self.load(picture).await?);
+        }
+
+        Ok(loaded)
+    }
+
+    /// Keeps `made` with the chat; the value is the result the apps draw.
+    pub(super) async fn keep(&self, made: Made, name: &str, picked: &Picked) -> Result<Value> {
+        let made_cost = made.cost;
+        let loaded = Loaded {
+            name: name.to_owned(),
+            mime: Some(made.media_type),
+            data: made.data,
+        };
+        let file = files::attachment(Some(name), loaded)?;
+        let id = self
+            .user
+            .save_file(self.chat, &file.name, &file.mime, &file.data)
+            .await
+            .context("it was made, but could not be kept with the chat")?;
+        let kept = FileRef {
+            id,
+            size: file.data.len() as u64,
+            name: file.name,
+            mime: file.mime,
+        };
+        let mut output = files::output(&kept, file.picture, "");
+
+        if let Some(cost) = made_cost {
+            output["cost_usd"] = json!(cost.to_string());
+        }
+
+        output["model"] = json!(format!("{}:{}", picked.service.as_ref(), picked.model));
+        Ok(output)
+    }
+}
+
+/// A file name from what the call gave, else the prompt's first words.
+pub(super) fn file_name(name: Option<&str>, prompt: &str) -> String {
+    if let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) {
+        return name.to_owned();
+    }
+
+    let words: Vec<String> = prompt
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .take(NAME_WORDS)
+        .map(str::to_lowercase)
+        .collect();
+    words.join("-")
+}
+
+/// How `picked` failed, for the model to correct or tell.
+pub(super) fn failed(id: &str, picked: &Picked, error: &anyhow::Error) -> ToolResult {
+    ToolResult::failure(
+        id,
+        format!(
+            "{} could not make it with {}: {error:#}",
+            picked.service.name(),
+            picked.model
+        ),
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImageArgs {
+    prompt: String,
+    model: Option<String>,
+    #[serde(default)]
+    images: Vec<Picture>,
+    aspect_ratio: Option<String>,
+    size: Option<String>,
+    name: Option<String>,
+}
+
+struct ImageTool {
+    media: Arc<Media>,
+}
+
+#[async_trait]
+impl Tool for ImageTool {
+    fn name(&self) -> &str {
+        IMAGE
+    }
+
+    fn description(&self) -> &str {
+        "Make a picture from a description, or change or combine pictures: give them as `images`, \
+         such as a photo or a drawing the user sent. Use it when the user asks for a picture to be \
+         made or changed; to find an existing one, search the web. The user sees the result in \
+         the chat, so do not send it again; its file id lets you change it further or start a \
+         video from it. Each picture costs a little. One picture per call."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "prompt": { "type": "string", "minLength": 1, "description": "What the picture shows and its style; with `images`, what to change and what to keep" },
+                "images": { "type": "array", "items": input::schema("A picture to work from"), "description": "Pictures to change or work from, the main one first" },
+                "model": { "type": "string", "description": "As service:model from media_models. Leave out for the usual one; give it when the user names a model or service" },
+                "aspect_ratio": { "type": "string", "description": "Such as 1:1, 16:9 or 9:16" },
+                "size": { "type": "string", "description": "Such as 1024x1024 or 2K, where the model takes one" },
+                "name": { "type": "string", "maxLength": 100, "description": "A short file name; from the prompt when left out" }
+            },
+            "required": ["prompt"],
+            "additionalProperties": false
+        })
+    }
+
+    fn timeout_secs(&self) -> Option<u64> {
+        Some(PICTURE_SECS)
+    }
+
+    fn humanize(&self, _args: &Value) -> String {
+        "Making a picture…".into()
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
+        let id = ctx.tool_call_id;
+        let args: ImageArgs = match ctx.parse_args(IMAGE) {
+            Ok(args) => args,
+            Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
+        };
+        let making = match args.images.is_empty() {
+            true => Making::Picture,
+            false => Making::Edit,
+        };
+        let picked = match self.media.services.pick(args.model.as_deref(), making) {
+            Ok(picked) => picked,
+            Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
+        };
+        let images = match self.media.load_all(&args.images).await {
+            Ok(images) => images,
+            Err(reason) => return Ok(ToolResult::failure(id, reason)),
+        };
+        let name = file_name(args.name.as_deref(), &args.prompt);
+        let stream = if images.is_empty() {
+            picked.client.generate_image(ImageGenRequest {
+                model: picked.model.clone(),
+                prompt: args.prompt,
+                size: args.size,
+                aspect_ratio: args.aspect_ratio,
+                quality: None,
+                style: None,
+                n: None,
+                input_references: Vec::new(),
+                output_format: None,
+            })
+        } else {
+            picked.client.edit_image(ImageEditRequest {
+                model: picked.model.clone(),
+                prompt: args.prompt,
+                images,
+                resolution: args.size,
+                aspect_ratio: args.aspect_ratio,
+                quality: None,
+                mask: None,
+                output_format: None,
+            })
+        };
+
+        let made = async {
+            let made = first_file(stream, &ctx).await?;
+            self.media.keep(made, &name, &picked).await
+        };
+        Ok(match made.await {
+            Ok(output) => ToolResult::success(id, output.to_string()),
+            Err(error) => failed(id, &picked, &error),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VideoArgs {
+    prompt: String,
+    model: Option<String>,
+    first_frame: Option<Picture>,
+    last_frame: Option<Picture>,
+    #[serde(default)]
+    references: Vec<Picture>,
+    seconds: Option<u32>,
+    resolution: Option<String>,
+    aspect_ratio: Option<String>,
+    sound: Option<bool>,
+    name: Option<String>,
+}
+
+struct VideoTool {
+    media: Arc<Media>,
+    /// The call the user just allowed.
+    approved: Option<String>,
+}
+
+/// The card a video waits on: what it makes, with what, and on whose money.
+fn card(args: &VideoArgs, picked: &Picked, price: Option<Decimal>) -> Approval {
+    let field = |label: &str, value: String| ApprovalField {
+        label: label.to_owned(),
+        value,
+        item: None,
+        email: None,
+    };
+    let mut fields = vec![
+        field("Video", shown_text(&args.prompt)),
+        field(
+            "Model",
+            shown_text(&format!("{} on {}", picked.model, picked.service.name())),
+        ),
+        field(
+            "Length",
+            args.seconds
+                .map_or("The model's usual".to_owned(), |s| format!("{s} seconds")),
+        ),
+    ];
+    let shape: Vec<&str> = [&args.resolution, &args.aspect_ratio]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+
+    if !shape.is_empty() {
+        fields.push(field("Size", shown_text(&shape.join(", "))));
+    }
+
+    if let Some(sound) = args.sound {
+        fields.push(field("Sound", if sound { "Yes" } else { "No" }.to_owned()));
+    }
+
+    let pictures = usize::from(args.first_frame.is_some())
+        + usize::from(args.last_frame.is_some())
+        + args.references.len();
+
+    if pictures > 0 {
+        fields.push(field(
+            "Sends",
+            match pictures {
+                1 => "1 picture from this chat".to_owned(),
+                n => format!("{n} pictures from this chat"),
+            },
+        ));
+    }
+
+    let account = format!("on this server's {} account", picked.service.name());
+    fields.push(field(
+        "Cost",
+        match price {
+            Some(price) => format!("About ${price:.2} {account}"),
+            None => format!("Not known before it is made, {account}"),
+        },
+    ));
+    Approval {
+        app: "Video".to_owned(),
+        action: VIDEO_ACTION.to_owned(),
+        fields,
+        arguments: String::new(),
+    }
+}
+
+#[async_trait]
+impl Tool for VideoTool {
+    fn name(&self) -> &str {
+        VIDEO
+    }
+
+    fn description(&self) -> &str {
+        "Make a short video from a description, or from a picture as its first or last frame. It \
+         takes from half a minute to several minutes and costs far more than a picture, so make \
+         one only when the user asks for a video. The user sees a card with the model, length \
+         and size, and it runs once they allow it. Models take only some lengths, sizes and \
+         shapes: leave those out unless the user cares, and read a refusal for what it takes. \
+         The user sees the result in the chat, so do not send it again."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "prompt": { "type": "string", "minLength": 1, "description": "What happens: subject, action, camera and style" },
+                "first_frame": input::schema("The picture the video starts from"),
+                "last_frame": input::schema("The picture the video ends on, where the model takes one"),
+                "references": { "type": "array", "items": input::schema("A picture that guides the look"), "description": "Pictures that guide the look without being a frame" },
+                "model": { "type": "string", "description": "As service:model from media_models. Leave out for the usual one; give it when the user names a model or service" },
+                "seconds": { "type": "integer", "minimum": 1, "description": "Length in seconds" },
+                "resolution": { "type": "string", "description": "Such as 720p or 1080p" },
+                "aspect_ratio": { "type": "string", "description": "Such as 16:9 or 9:16" },
+                "sound": { "type": "boolean", "description": "Whether it has sound, where the model can choose" },
+                "name": { "type": "string", "maxLength": 100, "description": "A short file name; from the prompt when left out" }
+            },
+            "required": ["prompt"],
+            "additionalProperties": false
+        })
+    }
+
+    fn timeout_secs(&self) -> Option<u64> {
+        Some(VIDEO_SECS)
+    }
+
+    fn humanize(&self, _args: &Value) -> String {
+        "Making a video…".into()
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
+        let id = ctx.tool_call_id;
+        let args: VideoArgs = match ctx.parse_args(VIDEO) {
+            Ok(args) => args,
+            Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
+        };
+        let making = match (&args.first_frame, &args.last_frame, args.references.len()) {
+            (None, None, 0) => Making::Video,
+            (Some(_), None, 0) => Making::VideoFromPicture,
+            _ => Making::VideoFromPictures,
+        };
+        let picked = match self.media.services.pick(args.model.as_deref(), making) {
+            Ok(picked) => picked,
+            Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
+        };
+        // Read before asking, so the user never allows a call that cannot run.
+        let mut frame_images = Vec::new();
+
+        for (picture, frame_type) in [
+            (&args.first_frame, "first_frame"),
+            (&args.last_frame, "last_frame"),
+        ] {
+            let Some(picture) = picture else { continue };
+
+            match self.media.load(picture).await {
+                Ok(url) => frame_images.push(FrameImage {
+                    url,
+                    frame_type: frame_type.to_owned(),
+                }),
+                Err(reason) => return Ok(ToolResult::failure(id, reason)),
+            }
+        }
+
+        let input_references = match self.media.load_all(&args.references).await {
+            Ok(references) => references,
+            Err(reason) => return Ok(ToolResult::failure(id, reason)),
+        };
+
+        let request = VideoGenRequest {
+            model: picked.model.clone(),
+            description: args.prompt.clone(),
+            resolution: args.resolution.clone(),
+            aspect_ratio: args.aspect_ratio.clone(),
+            duration: args.seconds,
+            generate_audio: args.sound,
+            frame_images,
+            input_references,
+            video_references: Vec::new(),
+        };
+
+        if let Some(reason) = picked.service.refuses(&request) {
+            return Ok(ToolResult::failure(id, reason));
+        }
+
+        if self.approved.as_deref() != Some(id) {
+            let price = self.media.services.price(&picked, &request).await;
+            let approval = card(&args, &picked, price);
+            return Ok(ToolResult::interrupt(
+                id,
+                Arc::new(ApprovalPayload { approval }),
+            ));
+        }
+
+        let name = file_name(args.name.as_deref(), &args.prompt);
+        let stream = picked.client.generate_video(request);
+        let made = async {
+            let made = first_file(stream, &ctx).await?;
+            self.media.keep(made, &name, &picked).await
+        };
+        Ok(match made.await {
+            Ok(output) => ToolResult::success(id, output.to_string()),
+            Err(error) => failed(id, &picked, &error),
+        })
+    }
+}
+
+/// What `media_models` lists.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Kind {
+    Picture,
+    PictureEdit,
+    Video,
+    VideoFromPicture,
+    Speech,
+}
+
+impl From<Kind> for ModelCategory {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Picture => Self::ImageGeneration,
+            Kind::PictureEdit => Self::ImageEditing,
+            Kind::Video => Self::VideoGeneration,
+            Kind::VideoFromPicture => Self::ImageToVideo,
+            Kind::Speech => Self::Tts,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelsArgs {
+    makes: Kind,
+    query: Option<String>,
+}
+
+struct ModelsTool {
+    services: Services,
+}
+
+#[async_trait]
+impl Tool for ModelsTool {
+    fn name(&self) -> &str {
+        MODELS
+    }
+
+    fn description(&self) -> &str {
+        "List the models image_gen, video_gen and audio_gen can use now, from every service this server has \
+         a key for, newest first. Use it when the user names a model, a maker or a service, or \
+         when the usual model refuses. Give the ID it returns as `model`."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "makes": { "type": "string", "enum": ["picture", "picture_edit", "video", "video_from_picture", "speech"] },
+                "query": { "type": "string", "description": "Part of a model's name or ID, such as veo or flux" }
+            },
+            "required": ["makes"],
+            "additionalProperties": false
+        })
+    }
+
+    fn humanize(&self, _args: &Value) -> String {
+        "Looking up models…".into()
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
+        let id = ctx.tool_call_id;
+        let args: ModelsArgs = match ctx.parse_args(MODELS) {
+            Ok(args) => args,
+            Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
+        };
+        let registry = self.services.registry();
+        let listing = list_models(
+            &registry,
+            Some(args.makes.into()),
+            None,
+            args.query.as_deref(),
+        );
+        let mut models = match listing.await {
+            Ok(models) => models,
+            Err(error) => {
+                return Ok(ToolResult::failure(
+                    id,
+                    format!("Could not list the models: {error:#}"),
+                ));
+            }
+        };
+        models.sort_by_key(|model| std::cmp::Reverse(model.created_at));
+        let total = models.len();
+        let shown: Vec<Value> = models
+            .into_iter()
+            .take(LISTED)
+            .map(|model| json!({ "model": model.id, "name": model.name }))
+            .collect();
+        let result = json!({
+            "services_with_a_key": self.services.slugs(),
+            "found": total,
+            "models": shown,
+        });
+        Ok(ToolResult::success(id, result.to_string()))
+    }
+}

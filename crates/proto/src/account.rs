@@ -965,8 +965,12 @@ pub enum ServerServiceKey {
     ElevenLabs,
     Mistral,
     OpenAi,
-    /// A Gemini API key, for decisions and embeddings only.
+    /// A Gemini API key, for decisions, embeddings, pictures and videos.
     Google,
+    /// This and the ones after it make pictures or videos.
+    Fal,
+    Venice,
+    Zai,
     #[serde(other)]
     Unknown,
 }

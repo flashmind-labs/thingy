@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AnsweredIds, OrbAsks } from "../src/chat/approvals.ts";
+import { AnsweredIds, onlyOnce, OrbAsks } from "../src/chat/approvals.ts";
 
 const ask = (query_id: string, session = "chat-a", work = false) => ({ session, approval: { query_id }, work });
 
@@ -64,4 +64,9 @@ test("a failed answer in the orb puts the card back first", () => {
   asks.failed(answered);
   assert.equal(asks.shown?.approval.query_id, "q1");
   assert.equal(asks.count, 2);
+});
+
+test("a video is allowed once, never always", () => {
+  assert.equal(onlyOnce("make a video"), true);
+  assert.equal(onlyOnce("send email"), false);
 });

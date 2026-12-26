@@ -13,12 +13,13 @@ use uuid::Uuid;
 const SHOW_PRODUCTS: &str = "show_products";
 
 /// The tools whose result names a file or pictures for the chat.
-const SENDERS: [&str; 6] = [
+const SENDERS: [&str; 7] = [
     "send_file",
     "attach_file",
     "send_image",
     "image_gen",
     "video_gen",
+    "audio_gen",
     "3d_gen",
 ];
 

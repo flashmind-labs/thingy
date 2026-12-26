@@ -9,12 +9,14 @@ use crate::{
         ApiError, ServerServiceKey, VoiceJob, VoiceModelBlock, VoiceModelChoice, VoiceModelSetting,
         VoiceModels,
     },
+    tools::media::VoiceList,
     voice::{
         GEORGE, SpeechPick,
         stt::{ElevenLabsStt, RealtimeStt, RecordedStt},
     },
 };
 use anyhow::Result;
+use async_trait::async_trait;
 use chrono::{NaiveDate, NaiveTime};
 use flashmind::llm::MistralProvider;
 use regex::Regex;
@@ -270,6 +272,37 @@ impl VoiceCatalog {
             at: Instant::now(),
             voice: Arc::new(Listed { input, speech }),
         });
+    }
+}
+
+/// The voices of OpenRouter's speech models, for the tools that make audio.
+struct OpenRouterVoices {
+    catalog: Arc<VoiceCatalog>,
+    key: Option<SecretString>,
+}
+
+#[async_trait]
+impl VoiceList for OpenRouterVoices {
+    async fn voices(&self, model: &str) -> Vec<String> {
+        let listed = self.catalog.get(self.key.clone()).await;
+        listed
+            .speech
+            .iter()
+            .find(|choice| choice.id == model)
+            .map(|choice| choice.voices.clone())
+            .unwrap_or_default()
+    }
+}
+
+impl App {
+    pub(super) fn openrouter_voices(&self) -> Arc<dyn VoiceList> {
+        Arc::new(OpenRouterVoices {
+            catalog: self.voice_catalog.clone(),
+            key: self
+                .provider_auth
+                .as_ref()
+                .and_then(|auth| auth.openrouter_key()),
+        })
     }
 }
 

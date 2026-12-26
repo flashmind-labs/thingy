@@ -12,3 +12,14 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Unreleased media fixes: prices, real costs, and downloads that need the key.
+# Drop this at flashmind's next release.
+[patch.crates-io]
+flashmind = { git = "https://github.com/flashmind-labs/flashmind", rev = "93d206488625234b1c58cbd10ba844f975dbde0a" }
+flashmind-core = { git = "https://github.com/flashmind-labs/flashmind", rev = "93d206488625234b1c58cbd10ba844f975dbde0a" }
+flashmind-cron = { git = "https://github.com/flashmind-labs/flashmind", rev = "93d206488625234b1c58cbd10ba844f975dbde0a" }
+flashmind-llm = { git = "https://github.com/flashmind-labs/flashmind", rev = "93d206488625234b1c58cbd10ba844f975dbde0a" }
+flashmind-memory = { git = "https://github.com/flashmind-labs/flashmind", rev = "93d206488625234b1c58cbd10ba844f975dbde0a" }
+flashmind-tools = { git = "https://github.com/flashmind-labs/flashmind", rev = "93d206488625234b1c58cbd10ba844f975dbde0a" }
+flashmind-types = { git = "https://github.com/flashmind-labs/flashmind", rev = "93d206488625234b1c58cbd10ba844f975dbde0a" }

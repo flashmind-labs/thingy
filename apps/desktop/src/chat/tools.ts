@@ -103,9 +103,12 @@ export const TOOL_LABELS: Record<string, string> = {
   jobs: "Checking background work",
   wait_job: "Waiting for background work",
   cancel_job: "Stopping background work",
-  // Media tools the server no longer has, still in older chats.
   image_gen: "Making an image",
   video_gen: "Making a video",
+  audio_gen: "Making audio",
+  voices: "Looking up voices",
+  media_models: "Looking up models",
+  // The server no longer has it; older chats do.
   "3d_gen": "Making a 3D model",
 };
 // Tools whose own description says more than their name, such as "Reading

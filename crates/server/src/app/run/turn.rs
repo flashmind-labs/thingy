@@ -48,7 +48,12 @@ use crate::{
         BotRow, BotTool, FinishedTurn, PicturesOf, RunStatus, SessionRef, Step, StepBody,
         TurnRecord, kept_before,
     },
-    tools::{self, mac::Mac, search::WebAccess},
+    tools::{
+        self,
+        mac::Mac,
+        media::{self, Media, SentPictures},
+        search::WebAccess,
+    },
 };
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -653,6 +658,21 @@ impl App {
                 saves_free,
             )));
         }
+        // Media costs the owner money, so a turn on untrusted text makes none.
+        let sent_pictures = SentPictures::default();
+        sent_pictures.sent(&message.images);
+
+        if allow_builtin(BotTool::Files) && !untrusted {
+            let media = Media {
+                user: user.clone(),
+                chat,
+                services: self.media_services(),
+                sent: sent_pictures.clone(),
+                voices: self.openrouter_voices(),
+            };
+            media::register(&mut registry, media, !background, allowed_once.clone());
+        }
+
         let send_file: Arc<dyn Tool> = Arc::new(tools::SendFileTool::new(
             user.clone(),
             chat,
@@ -1118,6 +1138,9 @@ impl App {
                                 said.clear();
                                 thought.clear();
                                 after_tool = true;
+                                for message in &taken {
+                                    sent_pictures.sent(&message.images);
+                                }
                                 steered.extend(taken);
                                 continue;
                             }

@@ -32,10 +32,10 @@ export type Decision = "allow" | "session" | "always" | "deny";
 export const forRoutine = (action: string | null | undefined) => /for a routine$/.test(action ?? "");
 
 /// A card the user can only allow once: a routine's grant, installing a
-/// program, a skill or an MCP server, or removing an MCP server, which ask
+/// program, a skill or an MCP server, removing an MCP server, or a video, which ask
 /// every time. Always and the session key allow it.
 export const onlyOnce = (action: string | null | undefined) => forRoutine(action) || ONCE.test(action ?? "");
-const ONCE = /^install |^remove an MCP server$|^change an MCP proxy$/;
+const ONCE = /^install |^remove an MCP server$|^change an MCP proxy$|^make a video$/;
 
 /// Approvals answered here that the server may still list, by the chat they are
 /// in.

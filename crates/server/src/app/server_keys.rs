@@ -1,4 +1,4 @@
-//! Server-wide optional service API keys (Firecrawl, ElevenLabs, Mistral, OpenAI, Google)
+//! Server-wide optional service API keys (search, voice, memory and media)
 //! stored sealed in Postgres `server_settings`, overriding `config.toml` and hot-swapping live.
 
 use super::App;
@@ -8,7 +8,10 @@ use crate::{
         ApiError, ServerKeySource, ServerKeysStatus, ServerServiceKey, ServerServiceKeyStatus,
     },
     store::Store,
-    tools::search::SearchTool,
+    tools::{
+        media::{Service, Services},
+        search::SearchTool,
+    },
     voice::{
         VoiceConfig,
         stt::{ElevenLabsStt, MistralStt, RealtimeStt, Unavailable},
@@ -29,12 +32,15 @@ use thingy_projects::credentials::last4;
 const MAX_KEY_LEN: usize = 4096;
 
 /// All configurable server service keys in display order.
-pub const ALL_SERVER_KEYS: [ServerServiceKey; 5] = [
+pub const ALL_SERVER_KEYS: [ServerServiceKey; 8] = [
     ServerServiceKey::Firecrawl,
     ServerServiceKey::ElevenLabs,
     ServerServiceKey::Mistral,
     ServerServiceKey::OpenAi,
     ServerServiceKey::Google,
+    ServerServiceKey::Fal,
+    ServerServiceKey::Venice,
+    ServerServiceKey::Zai,
 ];
 
 /// Initial optional service keys read from `config.toml`.
@@ -55,7 +61,10 @@ impl ConfigServiceKeys {
             ServerServiceKey::Mistral => self.mistral.as_ref(),
             ServerServiceKey::OpenAi => self.openai.as_ref(),
             ServerServiceKey::Google => self.google.as_ref(),
-            ServerServiceKey::Unknown => None,
+            ServerServiceKey::Fal
+            | ServerServiceKey::Venice
+            | ServerServiceKey::Zai
+            | ServerServiceKey::Unknown => None,
         }
     }
 }
@@ -259,6 +268,9 @@ fn service_name(service: ServerServiceKey) -> &'static str {
         ServerServiceKey::Mistral => "service:mistral",
         ServerServiceKey::OpenAi => "service:openai",
         ServerServiceKey::Google => "service:google",
+        ServerServiceKey::Fal => "service:fal",
+        ServerServiceKey::Venice => "service:venice",
+        ServerServiceKey::Zai => "service:zai",
         ServerServiceKey::Unknown => "service:unknown",
     }
 }
@@ -316,6 +328,14 @@ pub(crate) fn clean_key(raw: &SecretString) -> Result<SecretString, ApiError> {
 }
 
 impl App {
+    /// The services that make pictures and videos with the keys the server has now.
+    pub(super) fn media_services(&self) -> Services {
+        Services::new(|service: Service| match service.key() {
+            Some(key) => self.server_keys.key(key),
+            None => self.provider_auth.as_ref()?.openrouter_key(),
+        })
+    }
+
     /// Status of all configurable server API keys (Firecrawl, ElevenLabs, Mistral, OpenAI, Google).
     pub async fn server_keys_status(&self, user: &User) -> Result<ServerKeysStatus> {
         let can_change = self.is_owner(user).await?;
@@ -418,7 +438,11 @@ impl App {
                 let google = self.server_keys.key(ServerServiceKey::Google);
                 self.apply_google_key(google).await?;
             }
-            ServerServiceKey::Unknown => {}
+            // The media tools read these on every turn.
+            ServerServiceKey::Fal
+            | ServerServiceKey::Venice
+            | ServerServiceKey::Zai
+            | ServerServiceKey::Unknown => {}
         }
 
         Ok(())
