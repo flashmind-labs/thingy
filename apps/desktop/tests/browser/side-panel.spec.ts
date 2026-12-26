@@ -78,6 +78,43 @@ test("a PDF opens beside the chat, which stays usable, and closes with the X or 
   expect(errors).toEqual([]);
 });
 
+test("annotating a PDF region attaches the crop and comment to the composer", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const errors = pageErrors(page);
+  await openChat(page);
+
+  await pdfCard(page).click();
+  await expect.poll(() => drawn(page, 0)).toBe("drawn");
+
+  const annotate = panel(page).getByRole("button", { name: "Annotate" });
+  await annotate.click();
+  await expect(annotate).toHaveAttribute("aria-pressed", "true");
+
+  // Escape leaves annotate mode without closing the side panel.
+  await page.keyboard.press("Escape");
+  await expect(annotate).toHaveAttribute("aria-pressed", "false");
+  await expect(panel(page)).toBeVisible();
+
+  // Drag a region on page 1 and add it with a comment.
+  await annotate.click();
+  const pageOne = panel(page).locator(".cc-pdf canvas").first();
+  const box = await pageOne.boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.move(box!.x + 20, box!.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(box!.x + 140, box!.y + 140);
+  await page.mouse.up();
+
+  await expect(panel(page).locator(".cc-ann-loc")).toHaveText("invoice.pdf (Page 1)");
+  await panel(page).getByLabel("Annotation comment").fill("Check this total");
+  await panel(page).getByRole("button", { name: "Add to message" }).click();
+
+  await expect(panel(page).locator(".cc-ann-layer")).toHaveCount(0);
+  await expect(page.locator("#thumbs .dthumb img")).toHaveCount(1);
+  await expect(page.locator("#ask")).toHaveValue("[invoice.pdf (Page 1)]\nCheck this total");
+  expect(errors).toEqual([]);
+});
+
 test("another card replaces what the panel shows, and another chat closes it", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await openChat(page);

@@ -9,6 +9,8 @@ import { extensionOf, swipeCloses, type FilePreview, type PanelContent } from ".
 import { EmailPage, useEmail } from "./reader-view.tsx";
 import { offersImages, readerDate, type EmailRef } from "./reader-state.ts";
 import { pictureName, ViewerImage } from "./viewer-view.tsx";
+import { annotateSourceFor } from "./annotate-state.ts";
+import { AnnotateOverlay } from "./annotate-view.tsx";
 
 const PdfPages = lazy(() => import("./pdf-view.tsx"));
 const SheetPages = lazy(() => import("./sheet-view.tsx"));
@@ -77,8 +79,12 @@ function FullIcon({ full }: { full: boolean }) {
   return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={full ? "M20 10h-6V4M4 14h6v6M14 10l7-7M10 14l-7 7" : "M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"} /></svg>;
 }
 
-function Act({ label, run, children }: { label: string; run(): void; children: ReactNode }) {
-  return <button type="button" className="cc-beside-act" aria-label={label} title={label} onClick={run}>{children}</button>;
+function AnnotateIcon() {
+  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>;
+}
+
+function Act({ label, pressed, run, children }: { label: string; pressed?: boolean; run(): void; children: ReactNode }) {
+  return <button type="button" className="cc-beside-act" aria-label={label} title={label} aria-pressed={pressed} onClick={run}>{children}</button>;
 }
 
 const Note = ({ children, alert = false }: { children: ReactNode; alert?: boolean }) => <div className="dmuted dcenter dfill cc-beside-note" role={alert ? "alert" : "status"}>{children}</div>;
@@ -90,8 +96,12 @@ type Loaded = { kind: "loading" } | { kind: "ready"; bytes: Uint8Array<ArrayBuff
 function FilePage({ file, preview, close }: { file: SentFile; preview: FilePreview; close(): void }) {
   const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
   const [refused, setRefused] = useState<string | null>(null);
+  const [annotating, setAnnotating] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  const annotateSource = annotateSourceFor(preview, file.name);
 
   useEffect(() => {
+    setAnnotating(false);
     let active = true;
     invoke<string>("file_data", { id: file.id, name: file.name, mime: file.mime || null }).then(data => {
       if (active) setLoaded({ kind: "ready", bytes: Uint8Array.from(atob(data), char => char.charCodeAt(0)) });
@@ -107,13 +117,17 @@ function FilePage({ file, preview, close }: { file: SentFile; preview: FilePrevi
 
   return <>
     <Head title={file.name} about={about} close={close}>
+      {loaded.kind === "ready" && annotateSource && <Act label="Annotate" pressed={annotating} run={() => setAnnotating(on => !on)}><AnnotateIcon /></Act>}
       <Act label="Open in another app" run={openOutside}><OutIcon /></Act>
       <Act label="Save to Downloads" run={() => void saveSentFile(file)}><Icon name="save" /></Act>
     </Head>
     {refused !== null && <div className="cc-beside-bad" role="alert">{refused}</div>}
     {loaded.kind === "loading" && <Note>Opening the file...</Note>}
     {loaded.kind === "failed" && <Note alert>{loaded.message}</Note>}
-    {loaded.kind === "ready" && <Suspense fallback={<Note>Opening the file...</Note>}><FileBody file={file} preview={preview} bytes={loaded.bytes} fail={message => setLoaded({ kind: "failed", message })} /></Suspense>}
+    {loaded.kind === "ready" && <div ref={body} className="cc-beside-body">
+      <Suspense fallback={<Note>Opening the file...</Note>}><FileBody file={file} preview={preview} bytes={loaded.bytes} fail={message => setLoaded({ kind: "failed", message })} /></Suspense>
+      {annotating && annotateSource && <AnnotateOverlay container={body} source={annotateSource} onClose={() => setAnnotating(false)} />}
+    </div>}
   </>;
 }
 
@@ -177,21 +191,29 @@ function WebPage({ file, bytes }: { file: SentFile; bytes: Uint8Array<ArrayBuffe
 
 function PicturesPage({ pictures, at, turn, close }: { pictures: ViewerPic[]; at: number; turn(at: number): void; close(): void }) {
   const picture = pictures[at], many = pictures.length > 1;
+  const [annotating, setAnnotating] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => { setAnnotating(false); }, [at]);
   const about = [many ? `${at + 1} of ${pictures.length}` : "", picture.file ? [fileKind(picture.file), picture.file.size ? fileSize(picture.file.size) : ""].filter(Boolean).join(", ") : ""].filter(Boolean).join(" · ");
   const save = () => { if (picture.file) void savePic(picture.file); else void saveUrl(picture.url, picture.name || "image"); };
   const copy = () => { if (picture.file) void copyPic(picture.file); else void copyUrl(picture.url); };
   const move = (by: 1 | -1) => { if (at + by >= 0 && at + by < pictures.length) turn(at + by); };
 
   return <div className="cc-beside-pictures" onKeyDown={event => {
+    if (annotating) return;
     if (event.key === "ArrowLeft") move(-1);
     else if (event.key === "ArrowRight") move(1);
   }}>
     <Head title={pictureName(picture)} about={about} close={close}>
+      <Act label="Annotate" pressed={annotating} run={() => setAnnotating(on => !on)}><AnnotateIcon /></Act>
       {picture.file || picture.saves
         ? <><Act label="Copy" run={copy}><Icon name="copy" /></Act><Act label="Save to Downloads" run={save}><Icon name="save" /></Act></>
         : !picture.url.startsWith("data:") && <Act label="Open in browser" run={() => void invoke("open_url", { url: picture.url }).catch(() => {})}><OutIcon /></Act>}
     </Head>
-    <div className="cc-beside-picture"><ViewerImage key={at} picture={picture} /></div>
+    <div ref={body} className="cc-beside-body">
+      <div className="cc-beside-picture"><ViewerImage key={at} picture={picture} /></div>
+      {annotating && <AnnotateOverlay container={body} source={{ kind: "picture", name: pictureName(picture) }} onClose={() => setAnnotating(false)} />}
+    </div>
     {picture.caption && <p className="cc-beside-caption">{picture.caption}</p>}
     {many && <div className="cc-beside-turn">
       <button type="button" className="dbtn" disabled={at === 0} onClick={() => move(-1)}>Previous</button>
