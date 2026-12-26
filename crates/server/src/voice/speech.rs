@@ -425,6 +425,17 @@ impl Voice {
     /// What was said in `audio`.
     pub async fn transcribe(&self, audio: &Upload) -> Result<String, VoiceError> {
         let media_type = voice_type(audio)?;
+        self.transcribe_file(&audio.data, media_type).await
+    }
+
+    /// What was said in `audio`, an attached file of `media_type`, one of
+    /// `VOICE_TYPES`. Files have their own size limit, so `MAX_VOICE` does
+    /// not hold here.
+    pub async fn transcribe_file(
+        &self,
+        audio: &[u8],
+        media_type: &str,
+    ) -> Result<String, VoiceError> {
         let picked = self
             .picks
             .read()
@@ -446,7 +457,7 @@ impl Voice {
         };
         let request = SttRequest {
             model,
-            audio: audio.data.clone(),
+            audio: audio.to_vec(),
             media_type: media_type.to_owned(),
             language: None,
         };

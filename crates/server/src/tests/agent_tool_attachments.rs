@@ -95,3 +95,76 @@ fn a_saved_turn_keeps_no_attachment_data() {
     };
     assert!(output.starts_with("Screenshot of mac\n[The attachment is no longer shown"));
 }
+
+/// Hears or not, and keeps what it was sent.
+struct Ears {
+    hears: bool,
+    sent: std::sync::Mutex<Vec<Message>>,
+}
+
+#[async_trait::async_trait]
+impl LlmProvider for Ears {
+    fn name(&self) -> &str {
+        "test"
+    }
+    fn provider(&self) -> flashmind::types::Provider {
+        flashmind::types::Provider::OpenRouter
+    }
+    async fn capabilities(
+        &self,
+        _model: &flashmind::types::Model,
+    ) -> flashmind::types::ModelCapabilities {
+        flashmind::types::ModelCapabilities {
+            audio: self.hears,
+            ..Default::default()
+        }
+    }
+    fn complete(&self, request: CompletionRequest) -> CompletionStream {
+        *self.sent.lock().expect("the messages are available") = request.messages;
+        Box::pin(futures::stream::empty())
+    }
+}
+
+#[tokio::test]
+async fn audio_in_the_history_goes_only_to_a_model_that_hears() {
+    for hears in [true, false] {
+        let inner = Arc::new(Ears {
+            hears,
+            sent: Default::default(),
+        });
+        let audio = ContentPart::Audio {
+            media_type: "audio/wav".into(),
+            filename: "memo.wav".into(),
+            data: "YWJj".into(),
+        };
+        let request = CompletionRequest {
+            model: "openrouter:test/model".parse().expect("a model name"),
+            messages: vec![
+                Message::user_with_parts("What is this?", vec![image("shot"), audio]),
+                Message::user("And now?"),
+            ],
+            tools: Vec::new(),
+            max_tokens: None,
+            reasoning: flashmind::types::ReasoningLevel::Off,
+            reasoning_summary: None,
+            sampling: Default::default(),
+            modalities: Vec::new(),
+            audio_config: None,
+            image_config: None,
+            user: None,
+            provider_preferences: None,
+            session_id: None,
+        };
+        let mut events = RecentAttachments::new(inner.clone()).complete(request);
+        while events.next().await.is_some() {}
+
+        let messages = inner
+            .sent
+            .lock()
+            .expect("the messages are available")
+            .clone();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(has_audio(&messages), hears);
+        assert_eq!(sent(&messages), ["shot"], "the rest stays");
+    }
+}

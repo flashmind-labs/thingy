@@ -5,18 +5,23 @@ use crate::{
     account::user::User,
     agent::{
         attachments::{self, Handed},
-        images,
+        images::{self, Descriptions},
     },
     app::App,
     protocol::{Run, Upload},
     store::PicturesOf,
+    voice::Voice,
 };
 use flashmind::types::{ContentPart, Model};
+use futures::future::join_all;
 use tokio_util::task::AbortOnDropHandle;
 
-/// Descriptions on their way for pictures the model already sees, which take
-/// the pictures' place once the turn is saved.
-pub(super) type Describing = AbortOnDropHandle<Vec<Option<String>>>;
+/// Descriptions on their way for pictures the model already sees and audio it
+/// already hears, which take their place once the turn is saved.
+pub(super) type Describing = AbortOnDropHandle<Descriptions>;
+
+/// Descriptions on their way for attachments of one kind.
+type InWords = AbortOnDropHandle<Vec<Option<String>>>;
 
 /// What the model reads of a message's pictures and files.
 #[derive(Default)]
@@ -35,30 +40,91 @@ pub(super) struct Reader<'a> {
 
 impl Reader<'_> {
     /// The parts for `pictures` and `files`, sent with `text`. A model that
-    /// sees pictures gets them at once; one that does not waits here for
-    /// their descriptions.
+    /// sees pictures and hears audio gets them at once; one that does not
+    /// waits here for their descriptions and transcripts.
     pub(super) async fn read(&self, text: &str, pictures: &[String], files: &[Upload]) -> Reading {
-        let mut reading = self.read_pictures(text, pictures).await;
-        let handed: Vec<Handed> = files
-            .iter()
-            .map(|file| Handed {
-                name: &file.name,
-                mime: &file.mime,
-                data: &file.data,
-            })
-            .collect();
-        reading.parts.extend(attachments::parts(&handed));
-        reading
+        let ((mut parts, seen), (file_parts, heard)) =
+            tokio::join!(self.read_pictures(text, pictures), self.read_files(files));
+        parts.extend(file_parts);
+
+        if seen.is_none() && heard.is_none() {
+            return Reading {
+                parts,
+                describing: None,
+            };
+        }
+
+        let describing = AbortOnDropHandle::new(tokio::spawn(async move {
+            let (images, audio) = tokio::join!(in_words(seen), in_words(heard));
+            Descriptions { images, audio }
+        }));
+        Reading {
+            parts,
+            describing: Some(describing),
+        }
     }
 
-    async fn read_pictures(&self, text: &str, uris: &[String]) -> Reading {
+    async fn read_files(&self, files: &[Upload]) -> (Vec<ContentPart>, Option<InWords>) {
+        let has_audio = files.iter().any(|file| handed(file).audio().is_some());
+        let hears = has_audio && self.app.provider.capabilities(self.model).await.audio;
+        let voice = &self.app.voice;
+
+        let read = join_all(files.iter().map(|file| async move {
+            let handed = handed(file);
+
+            if handed.audio().is_none() {
+                return (vec![text_part(attachments::describe(&handed))], false);
+            }
+
+            match attachments::heard(&handed).filter(|_| hears) {
+                Some(audio) => (vec![attachments::audio_label(&file.name), audio], true),
+                None => {
+                    let said = transcribe(voice, file).await;
+                    let text = attachments::transcript(&handed, said.as_deref());
+                    (vec![text_part(text)], false)
+                }
+            }
+        }))
+        .await;
+
+        let mut parts = Vec::new();
+        let mut heard: Vec<Upload> = Vec::new();
+
+        for (file, (added, native)) in files.iter().zip(read) {
+            parts.extend(added);
+
+            if native {
+                heard.push(file.clone());
+            }
+        }
+
+        if heard.is_empty() {
+            return (parts, None);
+        }
+
+        let voice = voice.clone();
+        let transcribing = AbortOnDropHandle::new(tokio::spawn(async move {
+            join_all(heard.iter().map(|file| async {
+                let said = transcribe(&voice, file).await?;
+                Some(attachments::transcript(&handed(file), Some(&said)))
+            }))
+            .await
+        }));
+        (parts, Some(transcribing))
+    }
+
+    async fn read_pictures(
+        &self,
+        text: &str,
+        uris: &[String],
+    ) -> (Vec<ContentPart>, Option<InWords>) {
         let pictures: Vec<ContentPart> = uris
             .iter()
             .filter_map(|uri| images::parse_data_uri(uri))
             .collect();
 
         if pictures.is_empty() {
-            return Reading::default();
+            return (Vec::new(), None);
         }
 
         let sees = self.app.provider.capabilities(self.model).await.images;
@@ -72,7 +138,7 @@ impl Reader<'_> {
                     describer.describe_all(&pictures, &text).await
                 }))
             });
-            return Reading { parts, describing };
+            return (parts, describing);
         }
 
         let mut descriptions = match describer {
@@ -80,11 +146,46 @@ impl Reader<'_> {
             None => Vec::new(),
         };
         descriptions.resize(pictures.len(), None);
-        Reading {
-            parts: images::described(&descriptions),
-            describing: None,
+        (images::described(&descriptions), None)
+    }
+}
+
+fn handed(file: &Upload) -> Handed<'_> {
+    Handed {
+        name: &file.name,
+        mime: &file.mime,
+        data: &file.data,
+    }
+}
+
+fn text_part(text: String) -> ContentPart {
+    ContentPart::Text { text }
+}
+
+/// The words said in the audio `file`; `None` when there are none or they
+/// could not be made out.
+async fn transcribe(voice: &Voice, file: &Upload) -> Option<String> {
+    let media_type = handed(file).audio()?.transcribed_as();
+
+    match voice.transcribe_file(&file.data, media_type).await {
+        Ok(said) => Some(said),
+        Err(error) => {
+            log::warn!("unable to transcribe an attached recording: {error}");
+            None
         }
     }
+}
+
+/// What `describing` comes to, or nothing when it failed.
+async fn in_words(describing: Option<InWords>) -> Vec<Option<String>> {
+    let Some(describing) = describing else {
+        return Vec::new();
+    };
+
+    describing.await.unwrap_or_else(|error| {
+        log::warn!("describing attachments failed: {error}");
+        Vec::new()
+    })
 }
 
 /// Keeps `pictures` and `files` with the message `of` they came with, so every
@@ -117,3 +218,7 @@ pub(super) async fn keep(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/app_run_attached.rs"]
+mod tests;

@@ -261,12 +261,21 @@ pub enum Described {
     Sent(DateTime<Utc>),
 }
 
-/// Replaces the images of message `of` with their descriptions, keeping images whose description
-/// failed.
+/// What takes the place of a message's images and audio once its turn is saved, in their order.
+/// `None`, or none at all, for one that could not be put in words.
+#[derive(Debug, Default)]
+pub struct Descriptions {
+    pub images: Vec<Option<String>>,
+    /// Each a whole file as `attachments::transcript` writes it.
+    pub audio: Vec<Option<String>>,
+}
+
+/// Replaces the images and audio of message `of` with their descriptions, keeping those that have
+/// none.
 pub fn replace_with_descriptions(
     conversation: &mut Conversation,
     of: Described,
-    descriptions: &[Option<String>],
+    descriptions: &Descriptions,
 ) {
     let Some(entry) = conversation.entries_mut().iter_mut().find(|entry| {
         entry.is_user()
@@ -283,14 +292,23 @@ pub fn replace_with_descriptions(
     else {
         return;
     };
-    let (images, files): (Vec<ContentPart>, Vec<ContentPart>) = parts
-        .drain(..)
-        .filter(|part| matches!(part, ContentPart::Image { .. }) || attachments::is_file(part))
-        .partition(|part| matches!(part, ContentPart::Image { .. }));
+    let mut images = Vec::new();
+    let mut recordings = Vec::new();
+    let mut files = Vec::new();
+
+    for part in parts.drain(..) {
+        match part {
+            ContentPart::Image { .. } => images.push(part),
+            ContentPart::Audio { .. } => recordings.push(part),
+            _ if attachments::is_file(&part) => files.push(part),
+            _ => {}
+        }
+    }
+
     let several = images.len() > 1;
 
     for (index, image) in images.into_iter().enumerate() {
-        match descriptions.get(index) {
+        match descriptions.images.get(index) {
             Some(Some(text)) => parts.push(ContentPart::Text {
                 text: format!("[Image {}: {text}]", index + 1),
             }),
@@ -304,6 +322,19 @@ pub fn replace_with_descriptions(
                 parts.push(image);
             }
         }
+    }
+
+    for (index, recording) in recordings.into_iter().enumerate() {
+        if let Some(Some(text)) = descriptions.audio.get(index) {
+            parts.push(ContentPart::Text { text: text.clone() });
+            continue;
+        }
+
+        if let ContentPart::Audio { filename, .. } = &recording {
+            parts.push(attachments::audio_label(filename));
+        }
+
+        parts.push(recording);
     }
 
     parts.extend(files);
