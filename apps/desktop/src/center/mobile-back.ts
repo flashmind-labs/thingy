@@ -7,7 +7,7 @@ import { layerOpen, onLayerChange, popTopLayer } from "../ui/escape.ts";
 import { closeSettings, onSettingsChange, settingsIsOpen } from "../settings/sheet.ts";
 import { pane } from "../bar/pane.ts";
 import { S } from "../bar/core.ts";
-import { closeDrawer, isDrawerOpen, shell } from "./window-shell.tsx";
+import { closeDrawer, isDrawerOpen, setMobileBackHandler, shell } from "./window-shell.tsx";
 import { windowHistory } from "./window-router.ts";
 import { goHome } from "./views.ts";
 
@@ -105,6 +105,7 @@ export function initMobileBack() {
   if (!MOBILE || initialized || typeof window === "undefined") return;
   initialized = true;
   window.__thingyHandleBack = handleBackAction;
+  setMobileBackHandler(() => { goHome(); syncMobileBack(); });
   window.addEventListener("popstate", handlePopState);
   onLayerChange(syncMobileBack);
   onSettingsChange(syncMobileBack);

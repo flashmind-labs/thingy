@@ -21,11 +21,15 @@ export function initMobileSwipe() {
     x: number;
     y: number;
     distance: number;
-    action: "pending" | "open" | "close" | "new";
+    action: "pending" | "open" | "close" | "new" | "back";
     pane: HTMLElement | null;
     side: HTMLElement | null;
     scrim: HTMLElement | null;
   } | null = null;
+
+  function atHome(): boolean {
+    return S.link !== "linked" || (S.view === "chat" && S.session === null);
+  }
 
   function canSwipeNew(): boolean {
     if (S.link !== "linked") return false;
@@ -102,8 +106,10 @@ export function initMobileSwipe() {
       }
       if (visible && dx < 0) {
         drag.action = "close";
-      } else if (!visible && dx > 0 && drag.side) {
+      } else if (!visible && dx > 0 && atHome() && drag.side) {
         drag.action = "open";
+      } else if (!visible && dx > 0 && !atHome()) {
+        drag.action = "back";
       } else if (!visible && dx < 0 && canSwipeNew()) {
         drag.action = "new";
       } else {
@@ -111,7 +117,7 @@ export function initMobileSwipe() {
         return;
       }
 
-      if (drag.action === "new") {
+      if (drag.action === "new" || drag.action === "back") {
         drag.pane?.classList.add("swiping");
       } else {
         drag.side?.classList.add("dragging");
@@ -119,11 +125,13 @@ export function initMobileSwipe() {
       }
     }
 
-    drag.distance = Math.max(0, drag.action === "open" ? dx : -dx);
+    drag.distance = Math.max(0, drag.action === "open" || drag.action === "back" ? dx : -dx);
     if (reduced.matches) return;
 
     if (drag.action === "new") {
       drag.pane?.style.setProperty("--swipe", `${-Math.min(96, drag.distance * 0.46)}px`);
+    } else if (drag.action === "back") {
+      drag.pane?.style.setProperty("--swipe", `${Math.min(96, drag.distance * 0.46)}px`);
     } else if (drag.side) {
       const width = drag.side.offsetWidth || 300;
       const fraction = Math.min(1, drag.distance / width);
@@ -144,7 +152,7 @@ export function initMobileSwipe() {
 
     clearDragStyles(current);
 
-    if (current.action === "new") {
+    if (current.action === "new" || current.action === "back") {
       if (commit) goHome();
     } else if (current.action === "open" && commit && !visible) {
       openDrawer();

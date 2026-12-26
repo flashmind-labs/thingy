@@ -3,6 +3,11 @@
 import type { ReactNode } from "react";
 import { createStore, useStore } from "zustand";
 import { SideGrip } from "./sidewidth.tsx";
+import { MOBILE } from "../ui/platform.ts";
+import { S } from "../bar/core.ts";
+
+let mobileBackHandler: (() => void) | null = null;
+export function setMobileBackHandler(fn: () => void) { mobileBackHandler = fn; }
 
 /// The places of the window that modules fill.
 export type ShellPart = "sidebar" | "title" | "date" | "context" | "tools" | "routines" | "credits" | "notices" | "palette";
@@ -61,17 +66,22 @@ export function windowHost(name: Host): HTMLElement {
 
 export function CenterWindow() {
   const { shown, drawerOpen, parts } = useStore(shell);
+  const subPage = MOBILE && S.link === "linked" && (S.view !== "chat" || S.session !== null);
   return <>
     <div className="cc-drawer-scrim" hidden={!drawerOpen} onClick={closeDrawer} />
     <aside className={`cc-side${drawerOpen ? " drawer-open" : ""}`} id="side" ref={refs.side}>{parts.sidebar}</aside>
     <SideGrip />
     <div className="cc-main" id="main">
       <div className="cc-top" data-tauri-drag-region="">
-        <button type="button" className="cc-menu-btn" aria-label="Menu" aria-expanded={drawerOpen} onClick={toggleDrawer}>
+        {subPage ? <button type="button" className="cc-menu-btn" aria-label="Back" onClick={() => mobileBackHandler?.()}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M15 6l-6 6 6 6" />
+          </svg>
+        </button> : <button type="button" className="cc-menu-btn" aria-label="Menu" aria-expanded={drawerOpen} onClick={toggleDrawer}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
             <path d="M4 7h16M4 12h16M4 17h16" />
           </svg>
-        </button>
+        </button>}
         <h2 data-tauri-drag-region="" id="title">{parts.title}</h2>
         <small id="date" data-tauri-drag-region="">{parts.date}</small>
         <span id="context" hidden={!parts.context}>{parts.context}</span>
