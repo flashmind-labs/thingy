@@ -14,6 +14,8 @@ function scheduleSync() {
   syncQueued = true;
   queueMicrotask(() => {
     syncQueued = false;
+    // The step back asked for last is still on its way: it would take a new entry with it.
+    if (ignoringPop > 0) return;
     if (stack.length > 0 && !pushed) {
       window.history.pushState({ thingyBack: true }, "");
       pushed = true;
@@ -28,6 +30,7 @@ function scheduleSync() {
 function handlePopState() {
   if (ignoringPop > 0) {
     ignoringPop--;
+    scheduleSync();
     return;
   }
   pushed = false;

@@ -1,6 +1,5 @@
 // Shared chat prompt bar used by the main chat window, quick bar, and dashboard drawer.
 import { type ClipboardEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
-import { PANE } from "../bar/core.ts";
 import { AvatarFace } from "../ui/avatar.tsx";
 import { ICON } from "../ui/icons.tsx";
 import type { BotColor } from "../lists/bots-state.ts";
@@ -11,6 +10,8 @@ export interface ComposerInputProps {
   ariaLabel?: string;
   botColor?: BotColor | null;
   bigAvatar?: boolean;
+  /** Whether the avatar shows in the box: not where it already shows beside the replies. */
+  avatar?: boolean;
   hidden?: boolean;
   rows?: number;
   onPaste?: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
@@ -43,6 +44,7 @@ export function ComposerInput({
   ariaLabel,
   botColor = null,
   bigAvatar = false,
+  avatar = true,
   hidden = false,
   rows = 1,
   onPaste,
@@ -68,8 +70,7 @@ export function ComposerInput({
   return (
     <div className={`dinput dgrow${hidden ? " lhid" : ""}`} data-busy={running ? "" : undefined}>
       <span className="drim" aria-hidden="true" />
-      {/* The quick bar has no other face; the window shows it beside the replies. */}
-      {!PANE && <AvatarFace mood={running ? "thinking" : "idle"} color={botColor} className={bigAvatar ? "big" : ""} />}
+      {avatar && <AvatarFace mood={running ? "thinking" : "idle"} color={botColor} className={bigAvatar ? "big" : ""} />}
       <textarea
         ref={textareaRef}
         id={textareaId}
