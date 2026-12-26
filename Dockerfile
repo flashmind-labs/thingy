@@ -22,6 +22,12 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     cargo build --release --package thingy-server --bin thingy-server --bin thingy-admin \
     && cp target/release/thingy-server target/release/thingy-admin /usr/local/bin/
 
+FROM node:lts-trixie-slim AS web
+WORKDIR /src
+COPY apps/diagrams/assets apps/diagrams/assets
+COPY apps/desktop apps/desktop
+RUN cd apps/desktop && npm ci --silent && npm run build
+
 FROM node:lts-trixie-slim AS node
 FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 FROM oven/bun:1.5.0-slim AS bun
@@ -64,7 +70,9 @@ RUN case "$(uname -m)" in \
     && chmod +x /usr/local/bin/lightpanda \
     && lightpanda version
 COPY --from=build /usr/local/bin/thingy-server /usr/local/bin/thingy-admin /usr/local/bin/
+COPY --from=web /src/apps/desktop/dist /usr/local/share/thingy-web
 COPY deploy/entrypoint.sh /usr/local/bin/thingy-entrypoint
+ENV THINGY_WEB_DIR=/usr/local/share/thingy-web
 # Runs the server as root: it owns this container and its commands may
 # install and run anything in it.
 WORKDIR /data
