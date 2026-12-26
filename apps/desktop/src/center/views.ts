@@ -80,7 +80,7 @@ export function go(target: PaneTarget): boolean {
     closePanel();
     fadeIn(windowHost("pane-box"));
   }
-  void Promise.resolve(mounted).then(() => afterMount(pageName(S.view))).catch(e => console.warn("opening a page:", e));
+  void Promise.resolve(mounted).then(() => { syncMobileBack(); afterMount(pageName(S.view)); }).catch(e => console.warn("opening a page:", e));
   return true;
 }
 

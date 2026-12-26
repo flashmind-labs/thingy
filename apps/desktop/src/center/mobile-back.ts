@@ -9,7 +9,7 @@ import { pane } from "../bar/pane.ts";
 import { S } from "../bar/core.ts";
 import { closeDrawer, isDrawerOpen, setMobileBackHandler, shell } from "./window-shell.tsx";
 import { windowHistory } from "./window-router.ts";
-import { goHome } from "./views.ts";
+import { currentLocation, goHome } from "./views.ts";
 
 interface AndroidBackBridge {
   setEnabled(enabled: boolean): void;
@@ -35,7 +35,14 @@ function hasSentinel(): boolean {
 }
 
 function awayFromHome(): boolean {
-  return S.link === "linked" && (S.view !== "chat" || S.session !== null);
+  if (S.link !== "linked") return false;
+  const loc = currentLocation();
+  if (loc) {
+    const t = loc.target;
+    if (typeof t === "object" && "chat" in t) return t.chat.session !== null;
+    return true;
+  }
+  return S.view !== "chat" || S.session !== null;
 }
 
 export function canHandleBack(): boolean {
