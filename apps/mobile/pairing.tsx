@@ -10,6 +10,7 @@ import { ScanLine } from "lucide-react";
 import { AvatarFace } from "../desktop/src/ui/avatar.tsx";
 
 import { decodeImage, type SignIn } from "../desktop/src/connect/qr.ts";
+import { useBackHandler } from "./back";
 
 export function Setup({
   busy,
@@ -25,6 +26,9 @@ export function Setup({
   const [address, setAddress] = useState("");
   const [code, setCode] = useState("");
   const [scanning, setScanning] = useState(false);
+  useBackHandler(scanning, () => {
+    void cancel().finally(() => setScanning(false));
+  });
   async function connect(address: string, code: string) {
     await invoke("connect", { address, code });
     await connected();
@@ -157,15 +161,79 @@ export async function invite(): Promise<Invitation> {
 export function LinkDevice({
   invitation,
   again,
+  connected,
 }: {
   invitation: Invitation;
   again: () => void;
+  connected?: () => Promise<void>;
 }) {
   const [now, tick] = useState(Date.now);
+  const [scanning, setScanning] = useState(false);
+  const [scanError, setScanError] = useState("");
+  const [joining, setJoining] = useState(false);
+
+  useBackHandler(scanning, () => {
+    void cancel().finally(() => setScanning(false));
+  });
+
   useEffect(() => {
     const id = setInterval(() => tick(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
+
+  async function readScan(value: string) {
+    setScanError("");
+    setJoining(true);
+    try {
+      const fields = await invoke<SignIn>("scan_assistant", { value });
+      if (!fields.address) {
+        throw new Error(
+          "This QR code has no assistant address. Update Thingy on the other device and generate a new code.",
+        );
+      }
+      await invoke("connect", {
+        address: fields.address,
+        code: fields.code ?? "",
+      });
+      await connected?.();
+    } catch (err) {
+      setScanError(String(err));
+    } finally {
+      setJoining(false);
+    }
+  }
+
+  async function scanQr() {
+    setScanError("");
+    try {
+      if ((await requestPermissions()) !== "granted") {
+        setScanError("Allow camera access in Settings or choose a QR image.");
+        return;
+      }
+      setScanning(true);
+      const result = await scan({ formats: [Format.QRCode], windowed: true });
+      setScanning(false);
+      await readScan(result.content);
+    } catch (err) {
+      if (err !== "cancelled") setScanError(String(err));
+    } finally {
+      setScanning(false);
+    }
+  }
+
+  if (scanning) {
+    return (
+      <div className="scanner">
+        <button
+          className="dbtn"
+          onClick={() => void cancel().finally(() => setScanning(false))}
+        >
+          Cancel scan
+        </button>
+      </div>
+    );
+  }
+
   const left = Math.ceil((invitation.expires - now) / 1000);
   return (
     <section className="pair">
@@ -187,6 +255,36 @@ export function LinkDevice({
         <button className="dbtn pri" onClick={again}>
           Get a new code
         </button>
+      )}
+      <button
+        className="dbtn"
+        disabled={joining}
+        onClick={() => void scanQr()}
+      >
+        <ScanLine size={18} /> {joining ? "Connecting…" : "Scan QR code"}
+      </button>
+      <label className="dbtn quiet">
+        Open QR image
+        <input
+          type="file"
+          accept="image/*"
+          hidden
+          disabled={joining}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) {
+              void decodeImage(file)
+                .then(readScan)
+                .catch((err) => setScanError(String(err)));
+            }
+          }}
+        />
+      </label>
+      {scanError && (
+        <div className="derr" role="alert">
+          {scanError}
+        </div>
       )}
     </section>
   );

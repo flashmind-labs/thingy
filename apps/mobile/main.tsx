@@ -811,7 +811,14 @@ function App() {
         )}
         {panel.kind === "invite" ? (
           <Page title="Link a device" back={leave} busy={busy}>
-            <LinkDevice invitation={panel.invitation} again={link} />
+            <LinkDevice
+              invitation={panel.invitation}
+              again={link}
+              connected={async () => {
+                leave();
+                await refresh();
+              }}
+            />
           </Page>
         ) : (
           <Settings

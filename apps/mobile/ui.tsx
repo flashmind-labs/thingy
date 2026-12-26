@@ -22,7 +22,9 @@ export function Page({
   className?: string;
   children: ReactNode;
 }) {
-  useBackHandler(!busy, back);
+  useBackHandler(true, () => {
+    if (!busy) back();
+  });
   return (
     <>
       <header className="page-head">
@@ -268,7 +270,9 @@ export function Sheet({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useBackHandler(!busy, close);
+  useBackHandler(true, () => {
+    if (!busy) close();
+  });
   useEffect(() => {
     ref.current?.showModal();
     // The sheet takes the focus, so no button looks picked.
