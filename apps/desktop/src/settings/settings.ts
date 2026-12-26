@@ -21,7 +21,8 @@ import { WebhooksView } from "./webhooks-view.tsx";
 import type { WebhooksState } from "./webhooks-state.ts";
 import { UsageView } from "./usage-view.tsx";
 import { NEW_USAGE, withOlder, type AgentLogPage, type AgentMetrics, type Loaded, type Period, type UsageState } from "./usage-state.ts";
-import { SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading } from "./settings-shell-view.tsx";
+import { MobileSettingsRoot, SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading } from "./settings-shell-view.tsx";
+import { MOBILE } from "../ui/platform.ts";
 import type { PanePage } from "../bar/pane.ts";
 
 import { A, type App, appsIn, appsOut, type AppsView, loadApps, type McpServer, renderAppPermissions, renderApps, renderMcpServer, THIS_MAC } from "./apps.ts";
@@ -166,7 +167,10 @@ export const SET: {
 /// The sheet opens on `page` when given, else on the page picked last.
 export async function renderSettings(confirm: false | "unlink" | "signout" = false, root?: HTMLElement, page?: string) {
   // A new sheet starts on `page`, or where the last one was left.
-  if (root !== undefined && root !== SET.root) SET.path = isPage(page) ? selectPage(page) : recallPath(store());
+  if (root !== undefined && root !== SET.root) {
+    SET.path = isPage(page) ? selectPage(page) : recallPath(store());
+    mobileIndex = MOBILE && !isPage(page);
+  }
   if (root !== undefined) SET.root = root;
   else if (SET.root && !SET.root.isConnected) SET.root = null;
   // The window shows Settings as its sheet, never as a page of the pane.
@@ -335,16 +339,85 @@ export function connectSettingsSheet(owner: SettingsSheetOwner) { sheetOwner = o
 // `shownSheet` is the sheet Settings is drawn in.
 let renderedPath: SettingsPath | null = null;
 let shownSheet: HTMLElement | null = null;
+let mobileIndex = false;
 function showSheet(sheet: HTMLElement, content: ReactNode) {
   shownSheet = sheet;
   sheetOwner?.show(sheet, content);
 }
+
+function mobileSubtitle(page: SettingsPage): string {
+  switch (page) {
+    case "devices": {
+      if (SET.reach === "unreachable") return "Server unreachable";
+      if (!SET.local?.linked) return "Not connected";
+      const n = SET.devices?.length ?? 0;
+      return n > 0 ? `Connected · ${n} ${n === 1 ? "device" : "devices"}` : "Connected";
+    }
+    case "models": {
+      const providers: string[] = [];
+      if (SET.providerAuth?.chatgpt_connected) providers.push("ChatGPT");
+      if (SET.providerAuth?.openrouter_connected) providers.push("OpenRouter");
+      return providers.length ? providers.join(" · ") : "Providers, API keys & jobs";
+    }
+    case "instructions":
+      return SET.instructions?.trim() ? "Custom prompt active" : "Add personal preferences";
+    case "apps": {
+      const names = [
+        ...(A.apps?.filter(a => a.connected).map(a => a.name) ?? []),
+        ...(A.servers?.filter(s => s.connected).map(s => s.name) ?? []),
+      ];
+      return names.length ? names.slice(0, 3).join(", ") : "Connect apps and MCP";
+    }
+    case "voice":
+      return SET.speaking?.languages.length ? SET.speaking.languages.join(", ") : "Speech & voice notes";
+    case "appearance":
+      return "Theme & chat display";
+    case "secrets": {
+      const n = SET.secrets?.length ?? 0;
+      return n > 0 ? `${n} stored` : "Stored credentials";
+    }
+    case "webhooks": {
+      const n = SET.webhooks?.webhooks.length ?? 0;
+      return n > 0 ? `${n} active` : "Inbound hooks";
+    }
+    case "usage":
+      return "Activity & logs";
+    case "computer":
+      return "Mac access & privacy";
+    default:
+      return "";
+  }
+}
+
 function renderShell(sheet: HTMLElement, pages: SettingsPage[], path: SettingsPath, version: string) {
-  const openPage = (page: SettingsPage) => goTo(selectPage(page));
+  const openPage = (page: SettingsPage) => {
+    const next = selectPage(page);
+    if (mobileIndex) {
+      mobileIndex = false;
+      if (SET.path && samePath(SET.path, next)) return drawChrome();
+    }
+    goTo(next);
+  };
+  const close = () => sheetOwner?.close();
+  const onMobileBack = MOBILE ? () => { mobileIndex = true; drawChrome(); } : null;
+  const mobileRoot = MOBILE && mobileIndex ? createElement(MobileSettingsRoot, {
+    pages,
+    version,
+    connected: Boolean(SET.local?.linked && SET.reach !== "unreachable"),
+    pageName: settingsPageLabel,
+    subtitle: mobileSubtitle,
+    count: navCount,
+    openPage,
+    onReport: () => windowHooks ? windowHooks.openReport() : toWindow("report"),
+    close,
+  }) : null;
+
   showSheet(sheet, createElement(SettingsShell, {
-    close: () => sheetOwner?.close(),
+    close,
+    mobileRoot,
+    hideNav: MOBILE,
     navigation: createElement(SettingsNavigation, { pages, path, version, pageName: settingsPageLabel, count: navCount, openPage }),
-    breadcrumb: createElement(SettingsBreadcrumb, { path, page: settingsPageLabel(path.page), sub: path.sub ? subLabel(path.sub) : null, openPage }),
+    breadcrumb: createElement(SettingsBreadcrumb, { path, page: settingsPageLabel(path.page), sub: path.sub ? subLabel(path.sub) : null, openPage, onMobileBack }),
     children: settingsSections(SET.local?.linked ?? false, true).find(([page]) => page === path.page)?.[1] ?? null,
   }));
 }
@@ -354,6 +427,7 @@ export function settingsClosed() {
   if (!shownSheet) return;
   shownSheet = null;
   renderedPath = null;
+  mobileIndex = false;
   leavePage();
 }
 /// Draws the sheet's current page while keeping its navigation mounted.
@@ -401,16 +475,30 @@ function follow(page: SettingsPage, sub: SettingsSub | null) {
 
 /// The open sheet shows `page`, such as "apps".
 export function showSettingsPage(page: string) {
-  if (isPage(page)) goTo(selectPage(page));
+  if (!isPage(page)) return;
+  const next = selectPage(page);
+  if (mobileIndex) {
+    mobileIndex = false;
+    if (SET.path && samePath(SET.path, next)) return drawChrome();
+  }
+  goTo(next);
 }
 
-/// Esc in the sheet: from a subpage back to its page. False when on a page.
+/// Esc in the sheet: from a subpage back to its page, or on mobile back to the
+/// root Settings list. False when at the top level of Settings.
 export function settingsBack() {
   if (!SET.root?.isConnected || !SET.path) return false;
   const to = back(SET.path);
-  if (!to) return false;
-  goTo(to);
-  return true;
+  if (to) {
+    goTo(to);
+    return true;
+  }
+  if (MOBILE && !mobileIndex) {
+    mobileIndex = true;
+    drawChrome();
+    return true;
+  }
+  return false;
 }
 
 /// Stops the pages that draw themselves from drawing into the sheet.

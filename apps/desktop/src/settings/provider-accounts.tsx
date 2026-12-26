@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { MOBILE } from "../ui/platform.ts";
 import type { ModelProviderAuth, ProviderAuthStatus } from "./models-state.ts";
 
 export function ProviderAccounts(p: {
@@ -11,7 +13,73 @@ export function ProviderAccounts(p: {
   allowChat(allowed: boolean): void;
 }) {
   const s = p.status;
+  const [expanded, setExpanded] = useState<ModelProviderAuth | null>(null);
   const chatgptLabel = [s.chatgpt_email, s.chatgpt_plan ? `${s.chatgpt_plan} plan` : null].filter(Boolean).join(" · ");
+
+  if (MOBILE) {
+    const toggle = (id: ModelProviderAuth) => setExpanded(cur => cur === id ? null : id);
+    return <>
+      <h3 className="dsec-title">Model providers</h3>
+      <div className="dproviders">
+        <div className="dprovider-m" role="group" aria-label="ChatGPT plan">
+          <button type="button" className="dprovider-mhead" aria-expanded={expanded === "chat_gpt"} onClick={() => toggle("chat_gpt")}>
+            <span className="dprovider-mname">ChatGPT</span>
+            <span className={`dprovider-mpill${s.chatgpt_connected ? " on" : ""}`}>
+              <span className="dprovider-mdot" />
+              {s.chatgpt_connected ? (s.chatgpt_email ?? "Connected") : "Not connected"}
+            </span>
+            <svg className={`dprovider-mchev${expanded === "chat_gpt" ? " open" : ""}`} width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6" /></svg>
+          </button>
+          {expanded === "chat_gpt" && <div className="dprovider-mbody">
+            <div className="djob-about">Use models included in your ChatGPT subscription</div>
+            {s.chatgpt_connected && <div className="djob-h">
+              Using ChatGPT plan{chatgptLabel ? ` (${chatgptLabel})` : ""} · <button type="button" className="dlink" onClick={() => p.openUsage(s.chatgpt_usage_url)}>Manage usage</button>
+            </div>}
+            {s.can_change && <div className="dprovider-macts">
+              {s.chatgpt_connected
+                ? <button type="button" className="dbtn quiet small" id="chatgpt-disconnect" disabled={p.busy !== null} onClick={() => p.disconnect("chat_gpt")}>{p.busy === "chat_gpt" ? "Disconnecting…" : "Disconnect"}</button>
+                : <button type="button" className="dbtn pri small" id="chatgpt-connect" disabled={p.busy !== null} onClick={() => p.connect("chat_gpt")}>{p.busy === "chat_gpt" ? "Waiting for browser…" : "Continue with ChatGPT"}</button>}
+            </div>}
+          </div>}
+        </div>
+
+        <div className="dprovider-m" role="group" aria-label="OpenRouter">
+          <button type="button" className="dprovider-mhead" aria-expanded={expanded === "open_router"} onClick={() => toggle("open_router")}>
+            <span className="dprovider-mname">OpenRouter</span>
+            <span className={`dprovider-mpill${s.openrouter_connected ? " on" : ""}`}>
+              <span className="dprovider-mdot" />
+              {s.openrouter_connected ? "Connected" : "Not connected"}
+            </span>
+            <svg className={`dprovider-mchev${expanded === "open_router" ? " open" : ""}`} width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6" /></svg>
+          </button>
+          {expanded === "open_router" && <div className="dprovider-mbody">
+            <div className="djob-about">Access OpenRouter models, decision routing, and vector memory search</div>
+            {s.openrouter_connected && <div className="djob-h">
+              {s.openrouter_source === "config" ? "Connected via server config" : "Connected via OAuth"}
+            </div>}
+            {s.can_change && <div className="dprovider-macts">
+              {s.openrouter_connected
+                ? <button type="button" className="dbtn quiet small" id="openrouter-disconnect" disabled={p.busy !== null} onClick={() => p.disconnect("open_router")}>{p.busy === "open_router" ? "Disconnecting…" : "Disconnect"}</button>
+                : <button type="button" className="dbtn pri small" id="openrouter-connect" disabled={p.busy !== null} onClick={() => p.connect("open_router")}>{p.busy === "open_router" ? "Waiting for browser…" : "Connect with OpenRouter"}</button>}
+            </div>}
+          </div>}
+        </div>
+
+        {s.can_change && s.openrouter_connected && s.openrouter_chat !== null && <div className="dtoggle">
+          <span><b>Use OpenRouter for chat</b><small>{s.chatgpt_connected || !s.openrouter_chat
+            ? "Off: chat runs only on your ChatGPT plan"
+            : "Connect ChatGPT to turn this off"}</small></span>
+          <button type="button" className="dswitch" role="switch" id="openrouter-chat" aria-label="Use OpenRouter for chat" aria-checked={s.openrouter_chat}
+            disabled={p.busy !== null || (s.openrouter_chat && !s.chatgpt_connected)} onClick={() => p.allowChat(!s.openrouter_chat)} />
+        </div>}
+
+        {!s.embeddings_enabled && (s.chatgpt_connected || s.openrouter_connected) && (
+          <div className="dmuted djob-note">Memory search uses keywords and recency until OpenRouter, a Google AI key or an OpenAI key is connected.</div>
+        )}
+        {p.error && <div className="derr djob-note" role="alert">{p.error}</div>}
+      </div>
+    </>;
+  }
 
   return <>
     <h3 className="dsec-title">Model providers</h3>
