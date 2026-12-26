@@ -481,6 +481,61 @@ function shapeHistory(entries: unknown[]): unknown[] {
   return turns;
 }
 
+function formatJoinCode(code: string): string {
+  const clean = code.trim();
+  return clean.length === 10 && /^[a-z0-9]+$/i.test(clean)
+    ? `${clean.slice(0, 5)}-${clean.slice(5)}`
+    : clean;
+}
+
+function parseExpiresIn(expiresAt: unknown, fallback = 600): number {
+  if (typeof expiresAt === "number" && Number.isFinite(expiresAt)) {
+    const secs = expiresAt > 1e12 ? Math.floor(expiresAt / 1000) : expiresAt;
+    return Math.max(0, secs - Math.floor(Date.now() / 1000));
+  }
+  if (expiresAt && typeof expiresAt === "object" && "secs_since_epoch" in expiresAt) {
+    const secs = Number((expiresAt as { secs_since_epoch: unknown }).secs_since_epoch);
+    if (Number.isFinite(secs)) {
+      return Math.max(0, secs - Math.floor(Date.now() / 1000));
+    }
+  }
+  return fallback;
+}
+
+function parseScannedSignIn(raw: string): { address: string | null; code: string | null } {
+  const input = raw.trim();
+  if (!input || input.length > 2048) {
+    throw new Error("Scan a Thingy server or device invitation.");
+  }
+  if (input.startsWith("thingy-pair:")) {
+    const rest = input.slice("thingy-pair:".length);
+    const idx = rest.indexOf(":");
+    if (idx <= 0) throw new Error("Scan a Thingy server or device invitation.");
+    const server = rest.slice(0, idx);
+    const code = rest.slice(idx + 1);
+    if (!/^[0-9a-f]{64}$/i.test(server) || !code) {
+      throw new Error("Scan a Thingy server or device invitation.");
+    }
+    return { address: `iroh:${server.toLowerCase()}`, code };
+  }
+  if (input.toLowerCase().startsWith("thingy://assistant")) {
+    const url = new URL(input);
+    return {
+      address: url.searchParams.get("address"),
+      code: url.searchParams.get("code"),
+    };
+  }
+  const bareHex = input.startsWith("iroh:") ? input.slice(5) : input;
+  if (/^[0-9a-f]{64}$/i.test(bareHex)) {
+    return { address: `iroh:${bareHex.toLowerCase()}`, code: null };
+  }
+  const compact = input.replace(/-/g, "");
+  if (/^[a-z0-9]{10}$/i.test(compact)) {
+    return { address: null, code: input };
+  }
+  throw new Error("Scan a Thingy server or device invitation.");
+}
+
 function strArg(args: Record<string, unknown>, key: string): string {
   const value = args[key];
   return typeof value === "string" ? value : "";
@@ -616,13 +671,23 @@ export async function webInvoke<T = unknown>(
       return name as T;
     }
 
+    case "scan_assistant":
+      return parseScannedSignIn(strArg(args, "value")) as T;
+
     case "invite_phone": {
-      const name = strArg(args, "name") || "Laptop";
-      const invite = await client.call<{ code: string; expires_in?: number }>("InviteDevice", { name });
+      const name = strArg(args, "name") || "Browser";
+      const invite = await client.call<{
+        code: string;
+        uri?: string;
+        expires_at?: unknown;
+        expires_in?: number;
+      }>("InviteDevice", { name });
+      const serverId = client.getServerId();
+      const pairUri = serverId ? `thingy-pair:${serverId}:${invite.code}` : (invite.uri || invite.code);
       return {
-        code: invite.code,
-        qr_svg: await QRCode.toString(invite.code, { type: "svg", margin: 1 }).catch(() => ""),
-        expires_in: invite.expires_in ?? 300,
+        code: formatJoinCode(invite.code),
+        qr_svg: await QRCode.toString(pairUri, { type: "svg", margin: 1 }).catch(() => ""),
+        expires_in: typeof invite.expires_in === "number" ? invite.expires_in : parseExpiresIn(invite.expires_at, 600),
       } as T;
     }
 

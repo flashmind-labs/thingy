@@ -87,6 +87,10 @@ export class ThingyWsClient {
     return this.baseUrl;
   }
 
+  getServerId(): string | null {
+    return this.serverId;
+  }
+
   setServerUrl(url: string): void {
     const clean = url.trim().replace(/\/+$/, "");
     this.baseUrl = clean || defaultOrigin();

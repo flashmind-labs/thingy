@@ -24,7 +24,7 @@ export function Scan({ onRead, disabled }: { onRead: (scan: SignIn) => void; dis
     const stop = () => stream?.getTracks().forEach(track => track.stop());
     async function start(player: HTMLVideoElement) {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } } });
         if (!active) return stop();
         player.srcObject = stream;
         await player.play();

@@ -4,34 +4,48 @@ import { MOBILE } from "../ui/platform.ts";
 import { layerOpen, onLayerChange, popTopLayer } from "../ui/escape.ts";
 import { closeSettings, onSettingsChange, settingsIsOpen } from "../settings/sheet.ts";
 import { pane } from "../bar/pane.ts";
+import { S } from "../bar/core.ts";
 import { closeDrawer, isDrawerOpen, shell } from "./window-shell.tsx";
 import { windowHistory } from "./window-router.ts";
-import { goHistory } from "./views.ts";
+import { goHistory, goHome } from "./views.ts";
 
-let pushed = false;
 let ignoringPop = 0;
-let syncQueued = false;
 let initialized = false;
 
-function canHandleBack(): boolean {
-  return layerOpen() || settingsIsOpen() || isDrawerOpen() || windowHistory.canGoBack();
+function hasSentinel(): boolean {
+  const state = window.history.state as { thingyBack?: boolean } | null;
+  return state?.thingyBack === true;
 }
 
+function awayFromHome(): boolean {
+  return S.link === "linked" && (S.view !== "chat" || S.session !== null);
+}
+
+export function canHandleBack(): boolean {
+  return (
+    layerOpen() ||
+    settingsIsOpen() ||
+    isDrawerOpen() ||
+    windowHistory.canGoBack() ||
+    awayFromHome()
+  );
+}
+
+/// Synchronously keeps a single sentinel history entry at the top of the
+/// WebView stack whenever back can be handled in-app. Running synchronously
+/// inside user-initiated state changes prevents Android WebView's history
+/// manipulation intervention from skipping the entry.
 export function syncMobileBack() {
-  if (!MOBILE || !initialized || syncQueued || typeof window === "undefined") return;
-  syncQueued = true;
-  queueMicrotask(() => {
-    syncQueued = false;
-    const needed = canHandleBack();
-    if (needed && !pushed) {
-      window.history.pushState({ thingyBack: true }, "");
-      pushed = true;
-    } else if (!needed && pushed) {
-      pushed = false;
-      ignoringPop++;
-      window.history.back();
-    }
-  });
+  if (!MOBILE || !initialized || typeof window === "undefined") return;
+  const needed = canHandleBack();
+  const present = hasSentinel();
+
+  if (needed && !present) {
+    window.history.pushState({ thingyBack: true }, "");
+  } else if (!needed && present) {
+    ignoringPop++;
+    window.history.back();
+  }
 }
 
 function handlePopState() {
@@ -39,7 +53,6 @@ function handlePopState() {
     ignoringPop--;
     return;
   }
-  pushed = false;
 
   if (popTopLayer()) {
     syncMobileBack();
@@ -58,8 +71,16 @@ function handlePopState() {
     return;
   }
 
-  goHistory(false);
-  syncMobileBack();
+  if (windowHistory.canGoBack()) {
+    goHistory(false);
+    syncMobileBack();
+    return;
+  }
+
+  if (awayFromHome()) {
+    goHome();
+    syncMobileBack();
+  }
 }
 
 export function initMobileBack() {
@@ -68,6 +89,7 @@ export function initMobileBack() {
   window.addEventListener("popstate", handlePopState);
   onLayerChange(syncMobileBack);
   onSettingsChange(syncMobileBack);
+  windowHistory.subscribe(syncMobileBack);
   shell.subscribe((state, prev) => {
     if (state.drawerOpen !== prev.drawerOpen) syncMobileBack();
   });

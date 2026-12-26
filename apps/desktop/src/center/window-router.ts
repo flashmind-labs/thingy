@@ -20,6 +20,12 @@ interface Entry { path: string; state: ParsedHistoryState }
 export class WindowHistory {
   private entries: Entry[] = [{ path: "/", state: { __TSR_index: 0, page: null } }];
   private index = 0;
+  private listeners = new Set<() => void>();
+  private notify() { for (const cb of this.listeners) cb(); }
+  subscribe(cb: () => void): () => void {
+    this.listeners.add(cb);
+    return () => { this.listeners.delete(cb); };
+  }
   readonly history = createHistory({
     getLocation: () => { const entry = this.entries[this.index]; return { href: entry.path, pathname: entry.path, search: "", hash: "", state: entry.state }; },
     getLength: () => this.entries.length,
@@ -37,10 +43,11 @@ export class WindowHistory {
   // The pane owns its scroll position; the router must not reset it.
   readonly router = createRouter({ routeTree, history: this.history, scrollRestoration: () => false });
 
-  start(page: Location) { this.history.replace(PANE, { page }); }
+  start(page: Location) { this.history.replace(PANE, { page }); this.notify(); }
   visit(page: Location, next: Location) {
     if (JSON.stringify(page) === JSON.stringify(next)) return;
     this.history.push(PANE, { page: next });
+    this.notify();
   }
   back() { return this.step(false); }
   forward() { return this.step(true); }
@@ -48,6 +55,7 @@ export class WindowHistory {
   private step(forward: boolean): Location | null {
     if (forward ? this.index >= this.entries.length - 1 : this.index <= 0) return null;
     if (forward) this.history.forward(); else this.history.back();
+    this.notify();
     return this.history.location.state.page ?? null;
   }
 }

@@ -330,8 +330,9 @@ button.cc-row:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) 
   .cc-set .dset-nav { padding-inline: 8px }
 }
 @media (max-width: 680px) {
-  .cc-set { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); --gutter: 14px }
-  .cc-set .dset-nav { border: 0; border-bottom: 1px solid var(--line); padding: 8px; overflow-x: auto }
+  .cc-set { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; --gutter: 14px }
+  .cc-set .dset-body { order: 1 }
+  .cc-set .dset-nav { order: 2; border: 0; border-top: 1px solid var(--line); padding: 8px 8px max(8px, env(safe-area-inset-bottom)); overflow-x: auto }
   .dset-nav > b, .dset-ver, .dset-pages [data-goto="appearance"]::after { display: none }
   .dset-pages { flex-direction: row }
   .dset-pages button { flex: none; padding: 6px 9px; gap: 6px }
