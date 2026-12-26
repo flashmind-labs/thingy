@@ -644,19 +644,29 @@ export async function webInvoke<T = unknown>(
     }
 
     case "link_offer": {
-      const invite = await client.call<{
-        code: string;
-        uri?: string;
-        expires_at?: unknown;
-        expires_in?: number;
-      }>("InviteDevice", { name: "Device" });
-      const serverId = client.getServerId();
-      const uri = serverId ? `thingy-pair:${serverId}:${invite.code}` : (invite.uri || invite.code);
+      if (!client.isGuestSession()) {
+        const invite = await client.call<{
+          code: string;
+          uri?: string;
+          expires_at?: unknown;
+          expires_in?: number;
+        }>("InviteDevice", { name: "Device" });
+        const serverId = client.getServerId();
+        const uri = serverId ? `thingy-pair:${serverId}:${invite.code}` : (invite.uri || invite.code);
+        return {
+          uri,
+          code: formatJoinCode(invite.code),
+          qr_svg: await QRCode.toString(uri, { type: "svg", margin: 1 }).catch(() => ""),
+          expires_in: typeof invite.expires_in === "number" ? invite.expires_in : parseExpiresIn(invite.expires_at, 600),
+        } as T;
+      }
+      const identity = await getIdentity();
+      const uri = `thingy://link?key=${identity.publicHex}`;
       return {
         uri,
-        code: formatJoinCode(invite.code),
+        code: identity.publicHex.slice(0, 12),
         qr_svg: await QRCode.toString(uri, { type: "svg", margin: 1 }).catch(() => ""),
-        expires_in: typeof invite.expires_in === "number" ? invite.expires_in : parseExpiresIn(invite.expires_at, 600),
+        expires_in: 300,
       } as T;
     }
 
