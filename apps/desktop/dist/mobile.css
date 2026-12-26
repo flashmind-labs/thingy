@@ -86,9 +86,10 @@
   .cc-side .cc-si { min-height: 38px; padding: 8px 10px; font-size: 14px }
   .cc-side .cc-si.cc-chat .open { padding: 8px 10px; font-size: 14px }
   .cc-side-bottom { padding-top: 8px }
-  .cc-side-bottom .cc-grp.views > h3 { display: none }
-  .cc-side-bottom .cc-grp.views .cc-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px }
-  .cc-side-bottom .cc-grp.views .cc-si { min-height: 34px; padding: 6px 8px; font-size: 13px }
+  .cc-side-bottom .cc-grp.views > h3,
+  .cc-side-bottom .cc-grp.views .cc-si > :is(.tt, kbd) { display: none }
+  .cc-side-bottom .cc-grp.views .cc-list { display: flex; justify-content: space-between; gap: 4px }
+  .cc-side-bottom .cc-grp.views .cc-si { flex: 1; min-width: 0; min-height: 40px; justify-content: center; padding: 6px 0 }
   .cc-side-bottom .cc-foot { padding: 6px 8px 2px }
 
   .cc-main > .cc-top {
