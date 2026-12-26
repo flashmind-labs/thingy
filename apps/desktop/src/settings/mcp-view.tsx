@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { Spinner } from "../ui/kit.tsx";
-import { AuthFields, ProxyField, RefreshButton, ServerIcon, type Edit, type FormError } from "./apps-list-view.tsx";
-import { MAX_SERVER_NAME, authSummary, joinCommandLine, placeLabel, processLine, type AuthDraft } from "./mcp-add-state.ts";
+import { AuthFields, ProxyChoice, RefreshButton, ServerIcon, type Edit, type FormError } from "./apps-list-view.tsx";
+import { MAX_SERVER_NAME, authSummary, joinCommandLine, placeLabel, processLine, proxyDraftOf, type AuthDraft, type ProxyDraft } from "./mcp-add-state.ts";
+import type { RayfishState } from "./rayfish-state.ts";
 import type { McpRefresh, McpServer, McpTools } from "./apps.ts";
 import { BackToApps, ToolList, ToolRow, type ToolActions } from "./app-permissions-view.tsx";
 import { groupTools, type AppTools } from "./tool-permissions-state.ts";
@@ -15,7 +16,8 @@ interface Props {
   toggle(name: string): void; confirmRemove(): void; cancelRemove(): void; remove(): void;
   /// Whether its browser sign-in is open; the Change sign-in fields while open, and why the change failed.
   waiting: boolean; authEdit: AuthDraft | null; authError: FormError;
-  saveProxy(proxy: string | null): Promise<boolean>;
+  rayfish: RayfishState | null; openRayfish(): void;
+  saveProxy(proxy: ProxyDraft): Promise<boolean>;
   startAuth(): void; changeAuth(edit: Edit<AuthDraft>, redraw: boolean): void; cancelAuth(): void; saveAuth(): void;
   /// The Rename field while open, and why the rename failed.
   nameEdit: string | null; nameError: string | null;
@@ -91,31 +93,34 @@ function Setting({ title, value, children }: { title: string; value: string; chi
 }
 
 function ProxySettings({ p }: { p: Props }) {
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<ProxyDraft | null>(null);
   const transport = p.server.transport;
   if (transport?.kind !== "http") return null;
   const current = transport.proxy ?? null;
   const oauth = p.server.sign_in || transport.auth.kind === "oauth";
   const busy = p.busy || p.waiting || p.authEdit !== null;
-  const save = async (value: string | null) => {
+  const save = async (value: ProxyDraft) => {
     if (await p.saveProxy(value)) setDraft(null);
   };
 
   if (draft === null || oauth || current === "Managed by server") {
     return <Setting title="Proxy" value={oauth ? "Unavailable with OAuth" : current ?? "Off"}>
       {!oauth && current !== "Managed by server" && <div className="dline">
-        <button className="dbtn small quiet" disabled={busy} onClick={() => setDraft("")}>{current ? "Change proxy" : "Add proxy"}</button>
-        {current && <button className="dbtn quiet small" disabled={busy} onClick={() => void save(null)}>Remove proxy</button>}
+        <button className="dbtn small quiet" disabled={busy} onClick={() => setDraft(current ? proxyDraftOf(transport) : { kind: "custom", url: "" })}>{current ? "Change proxy" : "Add proxy"}</button>
+        {current && <button className="dbtn quiet small" disabled={busy} onClick={() => void save({ kind: "none" })}>Remove proxy</button>}
       </div>}
     </Setting>;
   }
 
-  return <form className="dform dmcp" onSubmit={event => { event.preventDefault(); if (draft.trim()) void save(draft.trim()); }}>
-    <ProxyField value={draft} busy={busy} change={setDraft} />
-        <div className="dline">
-          <button className="dbtn pri" disabled={busy || !draft.trim()}>Save and connect</button>
-          <button type="button" className="dbtn quiet" disabled={busy} onClick={() => setDraft(null)}>Cancel</button>
-        </div>
+  const proxy: ProxyDraft = draft.kind === "custom" ? { kind: "custom", url: draft.url.trim() } : draft;
+  const ready = proxy.kind !== "custom" || proxy.url !== "";
+
+  return <form className="dform dmcp" onSubmit={event => { event.preventDefault(); if (ready) void save(proxy); }}>
+    <ProxyChoice proxy={draft} rayfish={p.rayfish} openRayfish={p.openRayfish} oauth={false} error="" busy={busy} change={setDraft} />
+    <div className="dline">
+      <button className="dbtn pri" disabled={busy || !ready}>Save and connect</button>
+      <button type="button" className="dbtn quiet" disabled={busy} onClick={() => setDraft(null)}>Cancel</button>
+    </div>
   </form>;
 }
 

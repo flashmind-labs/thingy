@@ -79,6 +79,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 regex = "1"
 jsonwebtoken = { version = "11.1", features = ["aws_lc_rs"] }
 qrcode = { version = "0.14", default-features = false }
+# What `ray` speaks on its control socket, from the release the image ships.
+ray-proto = { git = "https://github.com/rayfish/rayfish", tag = "v0.5.23" }
 whatlang = "0.18.0"
 clap = { version = "4.6.10", features = ["derive"] }
 # The live view of `thingy-admin eval-models`.
@@ -89,4 +91,5 @@ pdf-extract = "0.12"
 text-splitter = "0.33"
 
 [dev-dependencies]
+bs58 = "0.5"
 tempfile = "3"

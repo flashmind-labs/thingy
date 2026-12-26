@@ -647,6 +647,45 @@ pub(super) async fn set_mcp_proxy(
     cx.user.set_custom_mcp_proxy(&id, proxy).await
 }
 
+pub(super) async fn use_rayfish_for_mcp(
+    cx: Cx,
+    UseRayfishForMcp { id }: UseRayfishForMcp,
+) -> Reply<McpServer> {
+    cx.user.use_rayfish_for_mcp(&id).await
+}
+
+pub(super) async fn get_rayfish(cx: Cx, _: GetRayfish) -> Reply<RayfishState> {
+    Ok(cx.user.rayfish_state().await)
+}
+
+pub(super) async fn create_rayfish_network(
+    cx: Cx,
+    CreateRayfishNetwork { name }: CreateRayfishNetwork,
+) -> Reply<RayfishState> {
+    cx.user.create_rayfish_network(&name).await
+}
+
+pub(super) async fn join_rayfish_network(
+    cx: Cx,
+    JoinRayfishNetwork { code }: JoinRayfishNetwork,
+) -> Reply<RayfishState> {
+    cx.user.join_rayfish_network(&code).await
+}
+
+pub(super) async fn invite_to_rayfish_network(
+    cx: Cx,
+    InviteToRayfishNetwork { network }: InviteToRayfishNetwork,
+) -> Reply<RayfishInvite> {
+    cx.user.invite_to_rayfish_network(&network).await
+}
+
+pub(super) async fn leave_rayfish_network(
+    cx: Cx,
+    LeaveRayfishNetwork { network }: LeaveRayfishNetwork,
+) -> Reply<RayfishState> {
+    cx.user.leave_rayfish_network(&network).await
+}
+
 pub(super) async fn rename_mcp_server(
     cx: Cx,
     RenameMcpServer { id, name }: RenameMcpServer,

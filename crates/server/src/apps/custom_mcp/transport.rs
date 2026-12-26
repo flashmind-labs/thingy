@@ -25,9 +25,49 @@ pub enum Transport {
     /// Streamable HTTP at the row's `url`.
     Http {
         auth: Auth,
-        proxy: Option<SecretString>,
+        proxy: Option<SavedProxy>,
     },
     Stdio(Stdio),
+}
+
+/// What an HTTP server is reached through.
+#[derive(Clone, Debug)]
+pub enum SavedProxy {
+    /// A proxy the user gave, by its URL.
+    Url(SecretString),
+    /// The user's Rayfish networks.
+    Rayfish,
+}
+
+/// How the `transport` column names Rayfish. A server released before it reads
+/// a proxy URL it cannot use, so it fails instead of connecting directly.
+const STORED_RAYFISH: &str = "rayfish:";
+
+impl SavedProxy {
+    fn label(&self) -> String {
+        match self {
+            Self::Url(url) => proxy_label(url),
+            Self::Rayfish => "Rayfish".to_owned(),
+        }
+    }
+
+    fn to_stored(&self) -> String {
+        match self {
+            Self::Url(url) => url.expose_secret().to_owned(),
+            Self::Rayfish => STORED_RAYFISH.to_owned(),
+        }
+    }
+}
+
+impl From<String> for SavedProxy {
+    /// Reads what `to_stored` wrote.
+    fn from(stored: String) -> Self {
+        if stored == STORED_RAYFISH {
+            Self::Rayfish
+        } else {
+            Self::Url(stored.into())
+        }
+    }
 }
 
 /// How Thingy signs in to an HTTP server.
@@ -115,6 +155,8 @@ pub enum TransportError {
     InvalidProxy,
     #[error("OAuth sign-in through an MCP proxy is unsupported.")]
     ProxyOAuth,
+    #[error("OAuth sign-in cannot go through Rayfish yet.")]
+    RayfishOAuth,
 }
 
 pub(crate) fn checked_proxy(text: &SecretText) -> Result<SecretString, TransportError> {
@@ -144,7 +186,7 @@ pub(crate) fn proxy_label(value: &SecretString) -> String {
 }
 
 impl Transport {
-    pub(crate) fn proxy(&self) -> Option<&SecretString> {
+    pub(crate) fn proxy(&self) -> Option<&SavedProxy> {
         match self {
             Self::Http { proxy, .. } => proxy.as_ref(),
             Self::Stdio(_) => None,
@@ -166,7 +208,19 @@ impl Transport {
                 Ok((
                     Self::Http {
                         auth: Auth::try_from(auth)?,
-                        proxy: Some(checked_proxy(&proxy)?),
+                        proxy: Some(SavedProxy::Url(checked_proxy(&proxy)?)),
+                    },
+                    url,
+                ))
+            }
+            McpTransport::RayfishHttp { url, auth } => {
+                if auth == McpAuth::OAuth {
+                    return Err(TransportError::RayfishOAuth);
+                }
+                Ok((
+                    Self::Http {
+                        auth: Auth::try_from(auth)?,
+                        proxy: Some(SavedProxy::Rayfish),
                     },
                     url,
                 ))
@@ -256,7 +310,8 @@ impl Transport {
         match self {
             Transport::Http { auth, proxy } => McpTransportInfo::Http {
                 auth: auth.info(),
-                proxy: proxy.as_ref().map(proxy_label),
+                proxy: proxy.as_ref().map(SavedProxy::label),
+                rayfish: matches!(proxy, Some(SavedProxy::Rayfish)),
             },
             Transport::Stdio(stdio) => McpTransportInfo::Stdio {
                 command: stdio.command.clone(),
@@ -526,7 +581,7 @@ impl From<&Transport> for Stored {
 
         match transport {
             Transport::Http { auth, proxy } => Stored::Http {
-                proxy: proxy.as_ref().map(|p| p.expose_secret().to_owned()),
+                proxy: proxy.as_ref().map(SavedProxy::to_stored),
                 auth: match auth {
                     Auth::None => StoredAuth::None,
                     Auth::SignIn => StoredAuth::OAuth,
@@ -567,7 +622,7 @@ impl From<Stored> for Transport {
     fn from(stored: Stored) -> Self {
         match stored {
             Stored::Http { auth, proxy } => Transport::Http {
-                proxy: proxy.map(Into::into),
+                proxy: proxy.map(SavedProxy::from),
                 auth: match auth {
                     StoredAuth::None => Auth::None,
                     StoredAuth::OAuth => Auth::SignIn,

@@ -119,6 +119,10 @@ pub enum McpTransport {
         auth: McpAuth,
         proxy: SecretText,
     },
+    /// Streamable HTTP at `url`, a machine on one of the user's Rayfish
+    /// networks. A variant of its own, so an older server refuses it instead
+    /// of connecting directly.
+    RayfishHttp { url: String, auth: McpAuth },
     /// A process started with `command` and `args`, spoken to over its
     /// standard input and output.
     Stdio {
@@ -159,6 +163,10 @@ pub enum McpTransportInfo {
         auth: McpAuthInfo,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         proxy: Option<String>,
+        /// It is reached over the user's Rayfish networks; `proxy` says so in
+        /// words for apps released before this.
+        #[serde(default)]
+        rayfish: bool,
     },
     Stdio {
         command: String,
@@ -356,6 +364,49 @@ ffi_structs! {
     }
 }
 
+/// How far along a Rayfish network is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RayfishNetworkState {
+    Connected,
+    /// Saved, and not up again yet.
+    Connecting,
+    /// Asked to join; someone on the network has to let Thingy in.
+    WaitingForApproval,
+    /// A state a later server knows.
+    #[serde(other)]
+    Unknown,
+}
+
+ffi_structs! {
+    /// One Rayfish network the caller's Thingy is on, or asked to join.
+    pub struct RayfishNetwork {
+        /// Its name, or its key while it waits for approval.
+        pub name: String,
+        pub state: RayfishNetworkState,
+        /// The other machines on it.
+        pub machines: u32,
+        /// Whether Thingy can make invite codes for it.
+        pub can_invite: bool,
+        /// Thingy's own name on it, such as `thingy.home.ray`.
+        pub address: Option<String>,
+    }
+
+    /// The caller's Rayfish networks.
+    pub struct RayfishState {
+        /// Why this server cannot use Rayfish; `None` when it can.
+        pub unavailable: Option<String>,
+        pub networks: Vec<RayfishNetwork>,
+    }
+
+    /// A code that lets one machine join a network.
+    pub struct RayfishInvite {
+        pub code: SecretText,
+        /// How long it works, in seconds.
+        pub expires_secs: u64,
+    }
+}
+
 /// A mailbox an approval card's email is in, as `ReadEmail` reads it.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, strum::Display,
@@ -427,3 +478,7 @@ ffi_enum! {
         1 Text { text: String }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/apps.rs"]
+mod tests;

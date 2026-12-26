@@ -106,6 +106,8 @@ sample_values! {
     ModelProviderAuth => [ModelProviderAuth::ChatGpt, ModelProviderAuth::OpenRouter, ModelProviderAuth::Unknown]
     OpenRouterAuthSource => [OpenRouterAuthSource::None, OpenRouterAuthSource::Oauth, OpenRouterAuthSource::Config, OpenRouterAuthSource::Unknown]
     ServerServiceKey => [ServerServiceKey::Firecrawl, ServerServiceKey::ElevenLabs, ServerServiceKey::Mistral, ServerServiceKey::OpenAi, ServerServiceKey::Fal, ServerServiceKey::Unknown]
+    RayfishNetworkState => [RayfishNetworkState::Connected, RayfishNetworkState::Connecting,
+        RayfishNetworkState::WaitingForApproval, RayfishNetworkState::Unknown]
     VoiceJob => [VoiceJob::Input, VoiceJob::Speech, VoiceJob::Unknown]
     VoiceModelBlock => [VoiceModelBlock::Privacy, VoiceModelBlock::Key, VoiceModelBlock::Unknown]
     ServerKeySource => [ServerKeySource::None, ServerKeySource::Saved, ServerKeySource::Config, ServerKeySource::Unknown]
@@ -281,12 +283,14 @@ impl Sample for McpTransportInfo {
         vec![
             McpTransportInfo::Http {
                 proxy: None,
+                rayfish: false,
                 auth: McpAuthInfo::Headers {
                     names: vec!["X-API-Key".to_owned()],
                 },
             },
             McpTransportInfo::Http {
                 proxy: None,
+                rayfish: false,
                 auth: McpAuthInfo::Basic {
                     user: "jo".to_owned(),
                 },

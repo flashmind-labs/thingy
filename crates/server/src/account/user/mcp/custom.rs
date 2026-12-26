@@ -5,13 +5,14 @@ use crate::{
     app::{Reach, UserNotice},
     apps::{
         custom_mcp::{
-            self, Auth, LIMITS, MAX_LABEL, MAX_URL, Offered, Outcome, Target, Transport, check_url,
-            choose, config_of, enabled_names, host_of, icon, info, is_custom, is_http, ready,
-            recheck, refused, register, server_name, server_tools, tool_list,
+            self, Auth, LIMITS, MAX_LABEL, MAX_URL, Offered, Outcome, SavedProxy, Target,
+            Transport, check_url, choose, config_of, enabled_names, host_of, icon, info, is_custom,
+            is_http, ready, recheck, refused, register, server_name, server_tools, tool_list,
         },
         internal,
         mcp::{check_redirect, lost_login},
         permissions::ServerTool,
+        rayfish::{self, RayfishError},
     },
     protocol::{
         ApiError, MCP_APP_CALLBACK, McpAuth, McpConnect, McpPlace, McpServer, McpTools,
@@ -125,6 +126,7 @@ impl User {
                 given
             }
         };
+        check_reach(&transport, &url)?;
         let rows = self
             .mcp_servers()
             .await
@@ -201,10 +203,31 @@ impl User {
         connect
     }
 
+    /// Sends the added HTTP server `id` through the proxy at `value`, or directly.
     pub async fn set_custom_mcp_proxy(
         &self,
         id: &str,
         value: Option<SecretText>,
+    ) -> Result<McpServer, ApiError> {
+        let proxy = value
+            .as_ref()
+            .map(custom_mcp::transport::checked_proxy)
+            .transpose()
+            .map_err(|error| ApiError::bad_request(error.to_string()))?;
+        self.reroute_custom_mcp(id, proxy.map(SavedProxy::Url))
+            .await
+    }
+
+    /// Sends the added HTTP server `id` over the user's Rayfish networks.
+    pub async fn use_rayfish_for_mcp(&self, id: &str) -> Result<McpServer, ApiError> {
+        self.reroute_custom_mcp(id, Some(SavedProxy::Rayfish)).await
+    }
+
+    /// Connects `id` again through `route`, which stays only if that works.
+    async fn reroute_custom_mcp(
+        &self,
+        id: &str,
+        route: Option<SavedProxy>,
     ) -> Result<McpServer, ApiError> {
         let row = self.custom_row(id).await?;
         let mut custom = row.custom.ok_or(ApiError::NotFound {})?;
@@ -223,11 +246,8 @@ impl User {
             ));
         }
 
-        *proxy = value
-            .as_ref()
-            .map(custom_mcp::transport::checked_proxy)
-            .transpose()
-            .map_err(|error| ApiError::bad_request(error.to_string()))?;
+        *proxy = route;
+        check_reach(&custom.transport, &custom.url)?;
         self.store
             .set_mcp_transport(&self.key, id, &custom.transport, false)
             .await
@@ -447,7 +467,9 @@ impl User {
 
             self.close_custom(&row.name).await;
 
-            if let Some(target) = Target::of(&row.name, &custom.transport, &custom.url) {
+            if let Some(target) =
+                Target::of(&row.name, &custom.transport, &custom.url, &self.rayfish)
+            {
                 if let Err(error) = self.connect_direct(&row.name, custom, &target).await {
                     log::warn!(
                         "mcp: periodic tool refresh failed; server={} error={error:?}",
@@ -637,7 +659,7 @@ impl User {
             ));
         }
 
-        if let Some(target) = Target::of(name, &custom.transport, &custom.url) {
+        if let Some(target) = Target::of(name, &custom.transport, &custom.url, &self.rayfish) {
             return self.connect_direct(name, &custom, &target).await;
         }
 
@@ -742,7 +764,7 @@ impl User {
                 recheck(url)
                     .await
                     .map_err(|error| ApiError::bad_request(error.to_string()))?;
-                let permit = LIMITS.begin(&host_of(url)).map_err(|_| {
+                let permit = LIMITS.begin(&target.limited_by(self.id())).map_err(|_| {
                     ApiError::bad_request(format!(
                         "{} is busy. Try again in a moment.",
                         custom.label
@@ -760,11 +782,29 @@ impl User {
             Err(error) => {
                 log::info!("mcp: connect failed; server={name} error={error:#}");
 
-                if let Some(permit) = permit {
+                if let Some(permit) = permit
+                    && !error.is::<RayfishError>()
+                {
                     permit.finish(custom_mcp::outcome_of(&error));
                 }
 
                 let message = match target {
+                    _ if let Some(why) = error.downcast_ref::<RayfishError>() => why.to_string(),
+                    Target::Http {
+                        url,
+                        auth,
+                        proxy: Some(custom_mcp::direct::Proxy::Rayfish(rayfish)),
+                    } => match custom_mcp::status_over(rayfish, url, auth).await {
+                        Some(status) if custom_mcp::is_refusal(status) => format!(
+                            "{} refused the sign-in. Check it, or ask for new credentials.",
+                            custom.label
+                        ),
+                        Some(status) => format!(
+                            "{} answered, but not as an MCP server ({status}). Check the URL.",
+                            custom.label
+                        ),
+                        None => rayfish.no_answer(url).await,
+                    },
                     Target::Http { proxy: Some(_), .. } => format!(
                         "Could not connect to {} through its proxy. Check the proxy, URL and credentials.",
                         custom.label
@@ -848,4 +888,15 @@ pub(super) fn sign_in_redirect(redirect_uri: Option<&str>) -> Result<String, Api
 
     check_redirect(redirect_uri).map_err(|error| ApiError::bad_request(error.to_string()))?;
     Ok(redirect_uri.to_owned())
+}
+
+/// Refuses an address `transport` cannot reach: Rayfish carries traffic to its own machines only.
+fn check_reach(transport: &Transport, url: &str) -> Result<(), ApiError> {
+    if matches!(transport.proxy(), Some(SavedProxy::Rayfish)) && !rayfish::reaches(url) {
+        return Err(ApiError::bad_request(
+            "Rayfish reaches only machines on your networks, such as nas.home.ray.",
+        ));
+    }
+
+    Ok(())
 }

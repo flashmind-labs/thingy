@@ -20,6 +20,7 @@ pub(crate) mod custom_mcp;
 pub(crate) mod kept;
 pub(crate) mod markdown;
 pub mod mcp;
+pub(crate) mod rayfish;
 pub(crate) mod shelf;
 pub mod telegram;
 

@@ -1,12 +1,14 @@
 import { createElement, createRef, type ReactElement, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { openBarPage } from "../bar/bar-app.tsx";
+import { rayfishOffered, type RayfishState } from "./rayfish-state.ts";
+import { RayfishPage } from "./rayfish-view.tsx";
 import { AppsListView, type Edit } from "./apps-list-view.tsx";
 import { AppPermissionsView, MAC } from "./app-permissions-view.tsx";
 import { allowedTools, chooseTool, fromPermissions, needsConfirm, stateOf, type AppTools } from "./tool-permissions-state.ts";
 import { MOBILE, WINDOWS } from "../ui/platform.ts";
 import { McpView } from "./mcp-view.tsx";
-import { SUGGESTED_APPS, authDraftOf, checkAuth, checkDraft, checkServerName, emptyDraft, nameAfterCommand, nameAfterUrl, suggestedAppPayload, type AddDraft, type AuthDraft, type FormField, type SuggestedApp } from "./mcp-add-state.ts";
+import { SUGGESTED_APPS, authDraftOf, checkAuth, checkDraft, checkServerName, emptyDraft, nameAfterCommand, nameAfterUrl, suggestedAppPayload, type AddDraft, type AuthDraft, type FormField, type ProxyDraft, type SuggestedApp } from "./mcp-add-state.ts";
 import type { SettingsContentOwner } from "./settings.ts";
 import { S } from "../bar/core.ts";
 import { hintModel } from "../bar/hints.ts";
@@ -101,7 +103,7 @@ export type McpAuthInfo =
 
 /// How Thingy reaches an added server, as the server lists it.
 export type McpTransportInfo =
-  | { kind: "http"; auth: McpAuthInfo; proxy?: string | null }
+  | { kind: "http"; auth: McpAuthInfo; proxy?: string | null; rayfish?: boolean }
   | { kind: "stdio"; command: string; args: string[]; env: string[]; place: "mac" | "server" | "unknown" }
   | { kind: "unknown" };
 
@@ -190,6 +192,8 @@ interface AppsState {
   /// Why the open app's accounts did not load.
   accountsError: string;
   /// Composio Platform integration status, or null when not loaded / unsupported.
+  /// The user's Rayfish networks; null when not loaded, or from a server too old to have them.
+  rayfish: RayfishState | null;
   composio: ComposioIntegration | null;
   composioOpen: boolean;
   composioKey: string;
@@ -210,7 +214,7 @@ export const A: AppsState = { apps: null, error: "", connecting: null, connectEr
   servers: null, adding: false, draft: emptyDraft(), addError: null, waiting: null, busy: null, refresh: new Map(),
   server: null, tools: null, serverPerms: null, unadd: false, authEdit: null, authError: null, nameEdit: null, nameError: null,
   accounts: {}, removing: null, accountsError: "",
-  composio: null, composioOpen: false, composioKey: "", composioBusy: false, composioError: "",
+  rayfish: null, composio: null, composioOpen: false, composioKey: "", composioBusy: false, composioError: "",
   appQuery: "", searchResults: null, searching: false, searchError: "",
   telegramLogin: null };
 
@@ -220,7 +224,7 @@ const cancelSignIn = () => invoke("cancel_app_sign_in").catch(() => {});
 // ---------- Where Apps draws ----------
 
 /// A page Apps shows, as `S.view` names it.
-export type AppsView = "apps" | "appperms" | "mcp";
+export type AppsView = "apps" | "appperms" | "mcp" | "rayfish";
 
 /// The window's Settings sheet shows Apps in its right pane: `owner`
 /// renders Apps there instead of on the page, `view` is what it shows,
@@ -242,6 +246,7 @@ export function appsOut() {
   if (appsRoot?.embedded) disposeApps();
   if (mcpRoot?.embedded) disposeMcp();
   if (permsRoot?.embedded) disposePerms();
+  if (rayfishRoot?.embedded) disposeRayfish();
   host = null;
 }
 const hosted = () => host;
@@ -278,7 +283,7 @@ function mountView(section: AppsView): AppMount {
 
   if (embedded) {
     // A fresh key per mount, so reopening a page starts it from scratch.
-    const key = ++mounts, id = section === "apps" ? "apps-react" : section === "mcp" ? "mcp-react" : "app-permissions-react";
+    const key = ++mounts, id = section === "apps" ? "apps-react" : section === "mcp" ? "mcp-react" : section === "rayfish" ? "rayfish-react" : "app-permissions-react";
     return {
       embedded: true,
       render(content) { embedded.owner.show(createElement("div", { key, id, style: { display: "contents" } }, content)); },
@@ -286,7 +291,7 @@ function mountView(section: AppsView): AppMount {
     };
   }
 
-  const page = openBarPage(() => { disposeApps(); disposeMcp(); disposePerms(); });
+  const page = openBarPage(() => { disposeApps(); disposeMcp(); disposePerms(); disposeRayfish(); });
   return {
     embedded: false,
     render(content) { flushSync(() => page.show({ view: "apps", props: { section, hints: backHint(), children: content } })); },
@@ -301,7 +306,7 @@ function disposeApps() {
   current?.unmount();
 }
 export function renderApps() {
-  disposeMcp(); disposePerms(); disposeApps();
+  disposeMcp(); disposePerms(); disposeApps(); disposeRayfish();
   showView("apps", null);
   A.open = null;
   A.connectError = null;
@@ -324,6 +329,7 @@ export async function loadApps() {
   }
 
   const multiAccount = (A.apps ?? []).filter(app => app.kind === "fastmail" || app.kind === "telegram");
+  void readRayfish();
   const [servers, composio, ...accounts] = await Promise.all([
     invoke<McpServer[] | null>("list_mcp_servers").catch(() => A.servers),
     invoke<ComposioIntegration | null>("get_composio_integration").catch(() => A.composio),
@@ -337,6 +343,13 @@ export async function loadApps() {
   if (A.connecting && A.apps?.find(app => app.slug === A.connecting)?.connected) stopConnecting();
   if (viewIs("apps")) drawApps();
   if (A.appQuery.trim()) void runAppSearch(A.appQuery);
+}
+
+/// Reads the user's networks apart from the lists, which do not wait for it: a Rayfish that is
+/// starting takes a moment to say so.
+async function readRayfish() {
+  try { A.rayfish = await invoke<RayfishState | null>("get_rayfish") ?? null; } catch { return; }
+  if (viewIs("apps")) drawApps();
 }
 
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -457,6 +470,7 @@ export function drawApps() {
     openApp: (slug: string) => void renderAppPermissions(slug === MAC ? THIS_MAC ?? undefined : A.apps?.find(app => app.slug === slug) ?? A.searchResults?.find(app => app.slug === slug)),
     mac: THIS_MAC,
     cancelApp: () => { cancelSignIn(); stopConnecting(); },
+    rayfish: A.rayfish, openRayfish: renderRayfish,
     composio: A.composio,
     composioOpen: A.composioOpen,
     composioKey: A.composioKey,
@@ -497,7 +511,7 @@ function changeDraft(edit: Edit<AddDraft>, redraw: boolean) {
 
 /// The add form's input that shows `field`'s mistake, when it has one of its own.
 function addInput(field: FormField | "form"): RefObject<HTMLInputElement | null> {
-  return field === "name" ? addFields.name : field === "line" ? addFields.line : field === "url" || A.draft.via === "http" ? addFields.url : addFields.line;
+  return field === "name" ? addFields.name : field === "line" ? addFields.line : field === "url" || field === "proxy" || A.draft.via === "http" ? addFields.url : addFields.line;
 }
 
 let addFormVersion = 0;
@@ -820,11 +834,27 @@ function disposeMcp() {
   mcpRoot = null;
   current?.unmount();
 }
+
+let rayfishRoot: AppMount | null = null;
+function disposeRayfish() {
+  const current = rayfishRoot;
+  rayfishRoot = null;
+  current?.unmount();
+}
+/// The user's Rayfish networks, opened from Integrations or a proxy choice.
+export function renderRayfish() {
+  disposeMcp(); disposePerms(); disposeApps(); disposeRayfish();
+  showView("rayfish", null);
+  rayfishRoot = mountView("rayfish");
+  rayfishRoot.render(createElement(RayfishPage, { back: backToApps(), initial: rayfishOffered(A.rayfish) ? A.rayfish : null, changed: (state: RayfishState) => { A.rayfish = state; } }));
+}
+
 export async function renderMcpServer(server: McpServer | undefined) {
   if (!server) return;
   disposeMcp();
   disposePerms();
   disposeApps();
+  disposeRayfish();
   showView("mcp", server.id);
   Object.assign(A, { server, tools: null, serverPerms: null, confirmTool: null, unadd: false, authEdit: null, authError: null, nameEdit: null, nameError: null, error: "" });
   mcpBusy = false;
@@ -869,7 +899,7 @@ export function drawMcpTools() {
   current.render(createElement(McpView, { back: backToApps(), server, tools: A.tools, perms: A.serverPerms, actions, error: A.error, confirming: A.unadd, busy: mcpBusy, toggle,
     refresh: A.refresh.get(server.id) ?? null, refreshTools: () => void refreshServer(server.id),
     waiting: A.waiting === server.id, authEdit: A.authEdit, authError: A.authError,
-    saveProxy: (proxy: string | null) => saveProxy(server, proxy),
+    rayfish: A.rayfish, openRayfish: renderRayfish, saveProxy: (proxy: ProxyDraft) => saveProxy(server, proxy),
     startAuth: () => { if (server.transport?.kind === "http") { A.authEdit = authDraftOf(server.transport.auth); A.authError = null; drawMcpTools(); } },
     changeAuth: (edit: Edit<AuthDraft>, redraw: boolean) => { if (!A.authEdit) return; A.authEdit = edit(A.authEdit); if (A.authError) { A.authError = null; drawMcpTools(); } else if (redraw) drawMcpTools(); },
     cancelAuth: () => { A.authEdit = null; A.authError = null; drawMcpTools(); },
@@ -884,12 +914,14 @@ export function drawMcpTools() {
     remove: () => void removeServer(server),
   }));
 }
-async function saveProxy(server: McpServer, proxy: string | null): Promise<boolean> {
+async function saveProxy(server: McpServer, proxy: ProxyDraft): Promise<boolean> {
   if (mcpBusy) return false;
   const owner = mcpRoot, here = () => mcpRoot === owner && viewIs("mcp") && A.server?.id === server.id;
   mcpBusy = true; A.error = ""; drawMcpTools();
   try {
-    const changed = await invoke<McpServer>("set_mcp_proxy", { id: server.id, proxy });
+    const changed = proxy.kind === "rayfish"
+      ? await invoke<McpServer>("use_rayfish_for_mcp", { id: server.id })
+      : await invoke<McpServer>("set_mcp_proxy", { id: server.id, proxy: proxy.kind === "custom" ? proxy.url : null });
     A.servers = A.servers?.map(item => item.id === server.id ? changed : item) ?? null;
     if (here()) {
       A.server = changed;
@@ -1000,7 +1032,7 @@ function disposePerms() {
 const permsOn = (app: App, owner: typeof permsRoot) => !!owner && permsRoot === owner && viewIs("appperms") && A.open === app;
 export async function renderAppPermissions(app: App | undefined) {
   if (!app) return;
-  disposeMcp(); disposePerms(); disposeApps();
+  disposeMcp(); disposePerms(); disposeApps(); disposeRayfish();
   showView("appperms", app.slug);
   Object.assign(A, { open: app, perms: null, confirmTool: null, removing: null, error: "", accountsError: "", telegramLogin: null });
   permsBusy = false;

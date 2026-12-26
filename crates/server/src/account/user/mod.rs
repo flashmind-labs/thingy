@@ -17,6 +17,7 @@ mod mcp_config;
 mod memories;
 mod places;
 mod profile;
+mod rayfish;
 mod routines;
 mod runs;
 mod sessions;
@@ -27,6 +28,7 @@ use crate::{
     agent::{decision::DecisionTool, metering::for_job},
     app::{App, TurnKind, UserNotice},
     apps::feeds::{self, SYNC_SWEEP},
+    apps::rayfish::{Install, Rayfish},
     apps::{
         Composio,
         mcp::{KEEP_ALIVE, McpSlot, TOOLS_REFRESH_SWEEP},
@@ -101,6 +103,8 @@ pub struct User {
     pub(crate) direct_mcp: Arc<crate::apps::custom_mcp::Direct>,
     /// The users' linked Macs, where stdio servers the user runs there start.
     pub(crate) desktops: Arc<crate::app::desktop::Desktops>,
+    /// The user's private networks, which reach the added servers on them.
+    pub(crate) rayfish: Arc<Rayfish>,
     /// Sign-ins to added servers under way, by their OAuth `state`.
     pub(crate) mcp_flows: Mutex<HashMap<String, mcp::Flow>>,
     pub(crate) notifications: broadcast::Sender<UserNotice>,
@@ -123,6 +127,8 @@ pub(crate) struct Shared {
     pub credential_key: Arc<crate::account::credentials::CredentialKey>,
     pub decision: Arc<RwLock<Option<Arc<DecisionTool>>>>,
     pub desktops: Arc<crate::app::desktop::Desktops>,
+    /// Where Rayfish is on this server, when it has it.
+    pub rayfish: Option<Install>,
 }
 
 impl User {
@@ -143,6 +149,7 @@ impl User {
             custom_mcp: OnceCell::new(),
             direct_mcp: Arc::default(),
             desktops: shared.desktops.clone(),
+            rayfish: Rayfish::new(shared.rayfish.clone(), &account.id),
             mcp_flows: Mutex::default(),
             notifications: shared.notifications.clone(),
             starters: AsyncMutex::new(None),
@@ -157,6 +164,11 @@ impl User {
     /// A user without Composio, for tests.
     #[doc(hidden)]
     pub fn for_test(store: Store, id: &str) -> Arc<Self> {
+        Self::for_test_on(store, id, None)
+    }
+
+    /// `for_test`, on a server with `rayfish`.
+    pub(crate) fn for_test_on(store: Store, id: &str, rayfish: Option<Install>) -> Arc<Self> {
         let (notifications, _) = broadcast::channel(16);
         Self::new(
             &Account::new(id),
@@ -167,6 +179,7 @@ impl User {
                 credential_key: Arc::new(crate::account::credentials::CredentialKey::random()),
                 decision: Arc::new(RwLock::new(None)),
                 desktops: Arc::default(),
+                rayfish,
             },
         )
     }
@@ -215,9 +228,11 @@ impl User {
         }
     }
 
-    /// Starts the MCP keep-alive, daily MCP tool refresh, the hourly feed sync and memory filing,
+    /// Starts the user's Rayfish, the MCP keep-alive, daily MCP tool refresh, the hourly feed sync and memory filing,
     /// memory curation every 12 hours and the daily memory log merge.
     pub fn start(self: &Arc<Self>, app: &Arc<App>) {
+        tokio::spawn(self.rayfish.clone().run(self.stopped.clone()));
+
         let user = self.clone();
         tokio::spawn(async move {
             let mut ticks = interval(KEEP_ALIVE);

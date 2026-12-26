@@ -24,11 +24,11 @@ use std::{
 use thingy_proto::{
     AddAppAccount, AddMcpServer, AddMcpServerWith, AppIntegration, AppKind, AppPermissions,
     AppTools, ComposioIntegration, ConnectApp, ConnectLink, ConnectMcpServer, FinishAppAuth,
-    FinishMcpAuth, GetAppPermissions, GetAppTools, GetComposioIntegration, ListApps, McpAuth,
-    McpCallback, McpConnect, McpServer, McpTransport, PermissionLevel, RefreshAppTools, SearchApps,
-    SecretText, SetAppPermissions, SetComposioIntegration, SetMcpAuth, StartAppAuth,
-    StartTelegramAuth, SubmitTelegramCode, SubmitTelegramPassword, TelegramAuthStep, ToolKind,
-    mcp_callback,
+    FinishMcpAuth, GetAppPermissions, GetAppTools, GetComposioIntegration, GetRayfish, ListApps,
+    McpAuth, McpCallback, McpConnect, McpServer, McpTransport, PermissionLevel, RayfishState,
+    RefreshAppTools, SearchApps, SecretText, SetAppPermissions, SetComposioIntegration, SetMcpAuth,
+    StartAppAuth, StartTelegramAuth, SubmitTelegramCode, SubmitTelegramPassword, TelegramAuthStep,
+    ToolKind, mcp_callback,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -447,6 +447,11 @@ impl Thingy {
             api_key: api_key.map(SecretText::new),
         })
         .await
+    }
+
+    /// The user's Rayfish networks; `None` from a server too old to have them.
+    pub async fn rayfish(&self) -> Result<Option<RayfishState>> {
+        known(self.call(GetRayfish {}).await)
     }
 
     pub async fn app_permissions(&self, slug: String) -> Result<PermissionsView> {

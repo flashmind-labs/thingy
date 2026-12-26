@@ -5,7 +5,7 @@ use crate::{
         permissions::ServerHint,
     },
     protocol::PermissionLevel,
-    protocol::{ApiError, MCP_APP_CALLBACK, McpAuth, McpTransport},
+    protocol::{ApiError, MCP_APP_CALLBACK, McpAuth, McpTransport, McpTransportInfo},
     store::{AppPermissionRow, CustomMcp, TestDb},
 };
 use flashmind::{core::CancellationToken, types::tool::ToolContext};
@@ -652,6 +652,7 @@ async fn a_new_bearer_token_replaces_the_old_one_and_reconnects() {
         changed.server.transport,
         Some(McpTransportInfo::Http {
             proxy: None,
+            rayfish: false,
             auth: McpAuthInfo::Bearer
         })
     );
@@ -834,6 +835,7 @@ async fn custom_headers_and_basic_sign_in_go_with_every_call() {
         listed[0].transport,
         Some(McpTransportInfo::Http {
             proxy: None,
+            rayfish: false,
             auth: McpAuthInfo::Headers {
                 names: vec!["x-api-key".to_owned()]
             }
@@ -1051,4 +1053,228 @@ async fn changing_proxy_routes_mcp_and_preserves_auth() {
     );
     let listed = user.list_custom_mcp().await.unwrap();
     assert_eq!(listed[0].transport, added.server.transport);
+}
+
+/// A user whose Rayfish reaches `nas.home.ray`, which is `upstream`.
+async fn user_on_rayfish(
+    db: &TestDb,
+    upstream: &str,
+) -> (
+    Arc<User>,
+    crate::apps::rayfish::tests::FakeInstall,
+    tokio::sync::mpsc::UnboundedReceiver<String>,
+) {
+    use crate::apps::rayfish::tests::{fake_install, joined, socks};
+    let _ = thingy_proto::https::crypto_provider().install_default();
+    let upstream = upstream
+        .trim_start_matches("http://")
+        .trim_end_matches("/mcp");
+    let (port, asked) = socks(upstream.to_owned()).await;
+    let fake = fake_install("alice", joined());
+    std::fs::write(fake.dir.join("port"), port.to_string()).unwrap();
+    let store = db.store().await.unwrap();
+    let user = User::for_test_on(store, "alice", Some(fake.install.clone()));
+    tokio::spawn(user.rayfish.clone().run(CancellationToken::new()));
+    (user, fake, asked)
+}
+
+const NAS: &str = "http://nas.home.ray:8000/mcp";
+
+fn bearer(token: &str) -> McpAuth {
+    McpAuth::Bearer {
+        token: crate::protocol::SecretText::new(token),
+    }
+}
+
+#[tokio::test]
+async fn a_server_on_rayfish_connects_by_name_and_keeps_its_route() {
+    let db = TestDb::new().await.unwrap();
+    let (upstream, _) = guarded_server("127.0.0.1", "authorization", "Bearer test-key").await;
+    let (user, _fake, mut asked) = user_on_rayfish(&db, &upstream).await;
+
+    let over = McpTransport::RayfishHttp {
+        url: NAS.to_owned(),
+        auth: bearer("test-key"),
+    };
+    let added = user.add_custom_mcp_with("NAS", over, None).await.unwrap();
+    assert!(added.server.connected);
+    assert_eq!(asked.recv().await.unwrap(), "nas.home.ray:8000");
+
+    // A new sign-in goes the same way.
+    let id = &added.server.id;
+    let changed = user
+        .set_custom_mcp_auth(id, bearer("test-key"), None)
+        .await
+        .unwrap();
+    assert_eq!(changed.server.transport, added.server.transport);
+    assert!(matches!(
+        changed.server.transport,
+        Some(McpTransportInfo::Http { rayfish: true, .. })
+    ));
+}
+
+#[tokio::test]
+async fn a_call_follows_rayfish_to_its_new_port() {
+    use crate::apps::rayfish::tests::socks;
+    let db = TestDb::new().await.unwrap();
+    let (upstream, _) = guarded_server("127.0.0.1", "authorization", "Bearer test-key").await;
+    let (user, fake, _asked) = user_on_rayfish(&db, &upstream).await;
+    let over = McpTransport::RayfishHttp {
+        url: NAS.to_owned(),
+        auth: bearer("test-key"),
+    };
+    let added = user.add_custom_mcp_with("NAS", over, None).await.unwrap();
+
+    let host = upstream
+        .trim_start_matches("http://")
+        .trim_end_matches("/mcp");
+    let (port, mut asked) = socks(host.to_owned()).await;
+    std::fs::write(fake.dir.join("port"), port.to_string()).unwrap();
+    let pid = std::fs::read_to_string(fake.dir.join("pid")).unwrap();
+    let killed = std::process::Command::new("kill")
+        .args(["-9", pid.trim()])
+        .status();
+    assert!(killed.unwrap().success());
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+    let row = user.custom_row(&added.server.id).await.unwrap();
+    let custom = row.custom.unwrap();
+    let target = crate::apps::custom_mcp::Target::of(
+        &row.name,
+        &custom.transport,
+        &custom.url,
+        &user.rayfish,
+    )
+    .unwrap();
+    let _ = user
+        .direct_mcp
+        .call(&row.name, &target, || None, "any", json!({}))
+        .await;
+    assert_eq!(asked.recv().await.unwrap(), "nas.home.ray:8000");
+}
+
+#[tokio::test]
+async fn a_public_address_is_refused_with_rayfish() {
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+
+    for url in [
+        "https://example.com/mcp",
+        "http://192.0.2.1/mcp",
+        "http://xray/mcp",
+    ] {
+        let over = McpTransport::RayfishHttp {
+            url: url.to_owned(),
+            auth: McpAuth::None,
+        };
+        let error = user.add_custom_mcp_with("NAS", over, None).await;
+        let said = format!("{:?}", error.unwrap_err());
+        assert!(said.contains("only machines on your networks"), "{said}");
+    }
+
+    for url in [
+        "http://nas.home.ray/mcp",
+        "http://NAS.home.RAY/mcp",
+        "http://[27f::1]/mcp",
+    ] {
+        let over = McpTransport::RayfishHttp {
+            url: url.to_owned(),
+            auth: McpAuth::None,
+        };
+        let error = user.add_custom_mcp_with("NAS", over, None).await;
+        let said = format!("{:?}", error.unwrap_err());
+        assert!(said.contains("not part of this server"), "{said}");
+    }
+}
+
+#[tokio::test]
+async fn a_failed_switch_to_rayfish_restores_the_old_route() {
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let transport = crate::apps::custom_mcp::Transport::Http {
+        auth: crate::apps::custom_mcp::Auth::None,
+        proxy: None,
+    };
+    let custom = CustomMcp {
+        url: NAS.to_owned(),
+        label: "NAS".to_owned(),
+        sign_in: false,
+        tools_off: Vec::new(),
+        transport,
+        icon_url: None,
+    };
+    let added = user
+        .store
+        .add_custom_mcp(&user.key, "mcp_nas", &custom)
+        .await;
+    assert!(added.unwrap());
+
+    assert!(user.use_rayfish_for_mcp("mcp_nas").await.is_err());
+    let listed = user.list_custom_mcp().await.unwrap();
+    assert!(matches!(
+        listed[0].transport,
+        Some(McpTransportInfo::Http {
+            proxy: None,
+            rayfish: false,
+            ..
+        })
+    ));
+}
+
+#[tokio::test]
+async fn a_missing_rayfish_never_makes_the_machine_rest() {
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let custom = CustomMcp {
+        url: "http://resting.home.ray:8000/mcp".to_owned(),
+        label: "NAS".to_owned(),
+        sign_in: false,
+        tools_off: Vec::new(),
+        transport: crate::apps::custom_mcp::Transport::Http {
+            auth: crate::apps::custom_mcp::Auth::None,
+            proxy: Some(crate::apps::custom_mcp::SavedProxy::Rayfish),
+        },
+        icon_url: None,
+    };
+    let added = user
+        .store
+        .add_custom_mcp(&user.key, "mcp_nas", &custom)
+        .await;
+    assert!(added.unwrap());
+
+    for _ in 0..7 {
+        let failed = user.reconnect_custom_mcp("mcp_nas", None).await;
+        let said = format!("{:?}", failed.unwrap_err());
+        assert!(said.contains("not part of this server"), "{said}");
+    }
+}
+
+#[tokio::test]
+async fn a_machine_that_answers_is_not_called_silent() {
+    let db = TestDb::new().await.unwrap();
+    let (upstream, _) = guarded_server("127.0.0.1", "authorization", "Bearer test-key").await;
+    let (user, _fake, _asked) = user_on_rayfish(&db, &upstream).await;
+    let over = |auth| McpTransport::RayfishHttp {
+        url: NAS.to_owned(),
+        auth,
+    };
+    let failed = user
+        .add_custom_mcp_with("NAS", over(bearer("wrong")), None)
+        .await;
+    let said = format!("{:?}", failed.unwrap_err());
+    assert!(said.contains("NAS refused the sign-in"), "{said}");
+
+    let db = TestDb::new().await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let nothing_there = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move { axum::serve(listener, axum::Router::new()).await });
+    let (user, _fake, _asked) = user_on_rayfish(&db, &nothing_there).await;
+    let failed = user
+        .add_custom_mcp_with("NAS", over(McpAuth::None), None)
+        .await;
+    let said = format!("{:?}", failed.unwrap_err());
+    assert!(
+        said.contains("answered, but not as an MCP server (404"),
+        "{said}"
+    );
 }

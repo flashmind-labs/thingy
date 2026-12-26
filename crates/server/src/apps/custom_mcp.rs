@@ -7,7 +7,7 @@ pub(crate) mod transport;
 mod url;
 
 pub(crate) use direct::{Direct, Offered, Target};
-pub(crate) use transport::{Auth, Transport};
+pub(crate) use transport::{Auth, SavedProxy, Transport};
 pub(crate) use url::{UrlError, check_url, host_of};
 
 use crate::{
@@ -17,6 +17,7 @@ use crate::{
         kept,
         mcp::lost_login,
         permissions::{ServerHint, ServerHints, ServerTool, ToolSlug},
+        rayfish::{Rayfish, RayfishError},
     },
     lock,
     protocol::{McpProcess, McpServer as McpServerInfo, McpTool, McpTools},
@@ -28,7 +29,8 @@ use flashmind::{
     tools::mcp::{McpConfigProvider, McpRegistry, McpServerConfig, McpToolCallResult, McpToolDef},
     types::tool::{Tool, ToolContext, ToolResult},
 };
-use reqwest::header::HeaderMap;
+use reqwest::{ClientBuilder, StatusCode, header::HeaderMap};
+use secrecy::ExposeSecret;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -348,9 +350,10 @@ pub(crate) fn info(
     process: Option<McpProcess>,
 ) -> McpServerInfo {
     let mut transport = custom.transport.info();
-    if let crate::protocol::McpTransportInfo::Http { proxy, .. } = &mut transport
+    if let crate::protocol::McpTransportInfo::Http { proxy, rayfish, .. } = &mut transport
         && proxy_key(name).is_some()
     {
+        *rayfish = false;
         *proxy = Some("Managed by server".to_owned());
     }
 
@@ -411,15 +414,29 @@ pub(crate) fn config_of(row: &McpServerRow, custom: &CustomMcp) -> McpServerConf
 /// not say why, so this asks once more with a plain `initialize` and reads the status.
 pub(crate) async fn refused(url: &str, auth: &Auth) -> bool {
     match auth.headers() {
-        Ok(headers) if !headers.is_empty() => headers_refused(url, headers).await,
+        Ok(headers) if !headers.is_empty() => {
+            let answer = status_at(reqwest::Client::builder(), url, headers).await;
+            answer.is_some_and(is_refusal)
+        }
         _ => false,
     }
 }
 
-async fn headers_refused(url: &str, headers: HeaderMap) -> bool {
-    let Ok(client) = reqwest::Client::builder().timeout(PROBE_TIMEOUT).build() else {
-        return false;
-    };
+pub(crate) fn is_refusal(status: StatusCode) -> bool {
+    matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
+}
+
+/// The status `url` answers a plain `initialize` with over the user's Rayfish; `None` when
+/// nothing answers. Like the connection itself, it never goes around Rayfish.
+pub(crate) async fn status_over(rayfish: &Rayfish, url: &str, auth: &Auth) -> Option<StatusCode> {
+    let proxy = rayfish.proxy().await.ok()?.url();
+    let proxy = direct::parse_proxy(proxy.expose_secret()).ok()?;
+    let headers = auth.headers().ok()?;
+    status_at(reqwest::Client::builder().proxy(proxy), url, headers).await
+}
+
+async fn status_at(client: ClientBuilder, url: &str, headers: HeaderMap) -> Option<StatusCode> {
+    let client = client.timeout(PROBE_TIMEOUT).build().ok()?;
     let initialize = json!({
         "jsonrpc": "2.0",
         "id": 0,
@@ -440,12 +457,7 @@ async fn headers_refused(url: &str, headers: HeaderMap) -> bool {
         .json(&initialize)
         .send()
         .await;
-    answer.is_ok_and(|answer| {
-        matches!(
-            answer.status(),
-            reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
-        )
-    })
+    Some(answer.ok()?.status())
 }
 
 /// Whether the server needs no sign-in or the user signed in.
@@ -570,6 +582,8 @@ pub(crate) struct Ways {
     pub(crate) direct: Arc<Direct>,
     /// The users' Macs, for servers that run on one.
     pub(crate) desktops: Arc<Desktops>,
+    /// The user's private networks, for servers on one.
+    pub(crate) rayfish: Arc<Rayfish>,
 }
 
 /// The agent's name for `tool` of server `name`, such as `MCP_MY-NOTES_SEARCH_PAGES`.
@@ -853,8 +867,11 @@ pub(crate) fn custom_tools(
             continue;
         }
 
-        let target = Target::of(&row.name, &custom.transport, &custom.url);
-        let host = host_of(&custom.url);
+        let target = Target::of(&row.name, &custom.transport, &custom.url, &reach.rayfish);
+        let host = match &target {
+            Some(target @ Target::Http { .. }) => target.limited_by(user),
+            _ => host_of(&custom.url),
+        };
         let defs = &config.cached_tools;
         let on = enabled(&row.name, defs, &custom.tools_off);
 
@@ -1127,7 +1144,10 @@ impl Tool for CustomTool {
             }
             Err(error) => {
                 log::warn!("mcp: {server}/{} failed: {error:#}", self.tool);
-                permit.finish(outcome_of(&error));
+
+                if !error.is::<RayfishError>() {
+                    permit.finish(outcome_of(&error));
+                }
 
                 if self.target.is_none()
                     && lost_login(&error)
@@ -1147,6 +1167,10 @@ impl Tool for CustomTool {
                     && let Some(changed) = self.reread_tools().await
                 {
                     return Ok(ToolResult::failure(ctx.tool_call_id, changed));
+                }
+
+                if let Some(why) = error.downcast_ref::<RayfishError>() {
+                    return Ok(ToolResult::failure(ctx.tool_call_id, why.to_string()));
                 }
 
                 let auth = match &self.target {

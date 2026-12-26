@@ -69,6 +69,20 @@ RUN case "$(uname -m)" in \
     && echo "$sum  /usr/local/bin/lightpanda" | sha256sum -c - \
     && chmod +x /usr/local/bin/lightpanda \
     && lightpanda version
+# Rayfish, which joins the users' private networks. The server runs one for each
+# user as `rayfish`, since its rootless mode refuses root. Keep the version the
+# same as `ray-proto` in crates/server/Cargo.toml.
+RUN case "$(uname -m)" in \
+        x86_64) sum=eadfb0ab7a917b9f3010b28c99981d056cec107b8523e61903050c012529b83c ;; \
+        aarch64) sum=1afea7534347519d4919b8eb3fba398e7fba18761e0f44f4095eef7dd10b527c ;; \
+        *) echo "no Rayfish build for $(uname -m)" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL -o /usr/local/bin/ray "https://github.com/rayfish/rayfish/releases/download/v0.5.23/ray-linux-$(uname -m)-musl" \
+    && echo "$sum  /usr/local/bin/ray" | sha256sum -c - \
+    && chmod 755 /usr/local/bin/ray \
+    && groupadd --system --gid 47200 rayfish \
+    && useradd --system --uid 47200 --gid rayfish --no-create-home --shell /usr/sbin/nologin rayfish \
+    && ray version
 COPY --from=build /usr/local/bin/thingy-server /usr/local/bin/thingy-admin /usr/local/bin/
 COPY --from=web /src/apps/desktop/dist /usr/local/share/thingy-web
 COPY deploy/entrypoint.sh /usr/local/bin/thingy-entrypoint

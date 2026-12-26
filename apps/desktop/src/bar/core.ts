@@ -15,7 +15,7 @@ export const PANE = bar.dataset.mode === "window";
 /// What the bar or the pane shows.
 export type View =
   | "chat" | "chats" | "joincode" | "joining"
-  | "link" | "revoked" | "invite-phone" | "starting" | "settings" | "apps" | "appperms" | "mcp"
+  | "link" | "revoked" | "invite-phone" | "starting" | "settings" | "apps" | "appperms" | "mcp" | "rayfish"
   | "memories" | "profile" | "routines" | "rnew" | "grants" | "skills" | "bots" | "dashboard";
 
 /// Whether this Mac is linked to an account.

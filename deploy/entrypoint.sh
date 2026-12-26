@@ -6,4 +6,8 @@ set -eu
 
 mkdir -p /data/workspace/.npm-global /data/workspace/.uv /data/workspace/.bun
 
+# Holds a folder for each user's Rayfish, which only that process reads.
+mkdir -p /data/rayfish
+chmod 711 /data/rayfish
+
 exec env HOME=/root thingy-server "$@"

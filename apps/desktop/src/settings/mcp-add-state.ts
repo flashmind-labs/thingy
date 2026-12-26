@@ -1,5 +1,5 @@
 import { parse } from "tldts";
-import type { McpAuthInfo, McpProcess, McpServer } from "./apps.ts";
+import type { McpAuthInfo, McpTransportInfo, McpProcess, McpServer } from "./apps.ts";
 
 /// Labels at the start of a host that name a service, not the site.
 const GENERIC = new Set(["www", "mcp", "api"]);
@@ -138,6 +138,7 @@ export type McpPlace = "mac" | "server";
 /// How Thingy reaches a server it adds, as `add_mcp_server_with` takes it.
 export type McpTransport =
   | { kind: "proxied_http"; url: string; auth: McpAuth; proxy: string }
+  | { kind: "rayfish_http"; url: string; auth: McpAuth }
   | { kind: "http"; url: string; auth: McpAuth }
   | { kind: "stdio"; command: string; args: string[]; env: McpSecretPair[]; place: McpPlace };
 
@@ -162,6 +163,9 @@ export interface PairRow { id: number; name: string; value: string }
 /// The Auth fields as typed, kept while the user switches between methods.
 export interface AuthDraft { choice: AuthChoice; token: string; headers: PairRow[]; user: string; password: string }
 
+/// What an HTTP server is reached through, as picked in a form.
+export type ProxyDraft = { kind: "none" } | { kind: "rayfish" } | { kind: "custom"; url: string };
+
 /// How the add form connects.
 export type Via = "http" | "stdio";
 
@@ -172,7 +176,7 @@ export interface AddDraft {
   /// Whether the user typed the name, which stops it following the URL or command.
   nameTyped: boolean;
   url: string;
-  proxy: string;
+  proxy: ProxyDraft;
   auth: AuthDraft;
   line: string;
   env: PairRow[];
@@ -181,7 +185,7 @@ export interface AddDraft {
 
 export const emptyAuth = (): AuthDraft => ({ choice: "none", token: "", headers: [], user: "", password: "" });
 
-export const emptyDraft = (): AddDraft => ({ via: "http", name: "", nameTyped: false, url: "", proxy: "", auth: emptyAuth(), line: "", env: [], place: "mac" });
+export const emptyDraft = (): AddDraft => ({ via: "http", name: "", nameTyped: false, url: "", proxy: { kind: "none" }, auth: emptyAuth(), line: "", env: [], place: "mac" });
 
 /// The Auth fields for a server that signs in as `info`: the method and its names, with no secret.
 export function authDraftOf(info: McpAuthInfo): AuthDraft {
@@ -193,6 +197,13 @@ export function authDraftOf(info: McpAuthInfo): AuthDraft {
     case "basic": return { ...draft, choice: "basic", user: info.user };
     case "unknown": return draft;
   }
+}
+
+/// The proxy choice of a server the user added. A custom proxy's URL may hold a password, so
+/// the server sends only a label and the field starts empty.
+export function proxyDraftOf(transport: Extract<McpTransportInfo, { kind: "http" }>): ProxyDraft {
+  if (transport.rayfish) return { kind: "rayfish" };
+  return transport.proxy ? { kind: "custom", url: "" } : { kind: "none" };
 }
 
 /// `auth` with the method `choice`; headers start with one empty row.
@@ -214,7 +225,7 @@ export function editRow(rows: readonly PairRow[], id: number, part: "name" | "va
 }
 
 /// Which field of the form is wrong, and what it says instead of its label.
-export type FormField = "url" | "name" | "line" | "token" | "headers" | "user" | "env";
+export type FormField = "url" | "name" | "line" | "token" | "headers" | "user" | "env" | "proxy";
 export type Checked<T> = { kind: "ok"; value: T } | { kind: "invalid"; field: FormField; message: string };
 
 const invalid = (field: FormField, message: string): { kind: "invalid"; field: FormField; message: string } => ({ kind: "invalid", field, message });
@@ -259,10 +270,16 @@ export function checkDraft(draft: AddDraft): Checked<{ name: string; transport: 
     if (!name) return invalid("name", "Name");
     const auth = checkAuth(draft.auth);
     if (auth.kind !== "ok") return auth;
-    const proxy = draft.proxy.trim();
-    if (proxy && auth.value.kind === "oauth") return invalid("url", "OAuth cannot use a proxy. Clear the proxy or change sign-in.");
-    if (proxy) return { kind: "ok", value: { name, transport: { kind: "proxied_http", url, auth: auth.value, proxy } } };
-    return { kind: "ok", value: { name, transport: { kind: "http", url, auth: auth.value } } };
+    if (draft.proxy.kind !== "none" && auth.value.kind === "oauth") return invalid("proxy", "OAuth cannot use a proxy. Pick None or change sign-in.");
+
+    switch (draft.proxy.kind) {
+      case "none": return { kind: "ok", value: { name, transport: { kind: "http", url, auth: auth.value } } };
+      case "rayfish": return { kind: "ok", value: { name, transport: { kind: "rayfish_http", url, auth: auth.value } } };
+      case "custom": {
+        const proxy = draft.proxy.url.trim();
+        return proxy ? { kind: "ok", value: { name, transport: { kind: "proxied_http", url, auth: auth.value, proxy } } } : invalid("proxy", "Type the proxy URL");
+      }
+    }
   }
 
   const split = splitCommandLine(draft.line.trim());

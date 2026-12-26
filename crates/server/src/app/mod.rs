@@ -336,6 +336,7 @@ impl App {
             credential_key: credential_key.clone(),
             decision: decision.clone(),
             desktops: Arc::default(),
+            rayfish: crate::apps::rayfish::Install::find(),
         };
         let desktops = shared.desktops.clone();
         let voice = Voice::new(provider.clone(), mistral, voice);

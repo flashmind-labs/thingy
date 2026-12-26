@@ -217,3 +217,52 @@ async fn proxy_receives_unresolved_host_and_never_falls_back() -> Result<()> {
     assert!(parse_proxy("invalid").is_err());
     Ok(())
 }
+
+#[tokio::test]
+async fn rayfish_never_falls_back() {
+    use crate::apps::{custom_mcp::transport::SavedProxy, rayfish::Rayfish};
+    let origin = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", origin.local_addr().unwrap());
+    let transport = Transport::Http {
+        auth: Auth::None,
+        proxy: Some(SavedProxy::Rayfish),
+    };
+    let rayfish = Rayfish::new(None, "alice");
+    let target = Target::of("nas", &transport, &url, &rayfish).unwrap();
+    let direct = Direct::default();
+
+    tokio::select! {
+        biased;
+        _ = origin.accept() => panic!("went around Rayfish"),
+        result = direct.connect("nas", &target, None) => {
+            let error = format!("{:#}", result.unwrap_err());
+            assert!(error.contains("not part of this server"), "{error}");
+        }
+    }
+}
+
+/// nextest runs each test in a process of its own, so nothing has set up TLS here, as on a
+/// server with no model provider yet.
+#[tokio::test]
+async fn a_server_with_no_model_provider_can_connect_directly() {
+    let target = Target::Http {
+        url: "http://127.0.0.1:1/mcp".to_owned(),
+        auth: Auth::None,
+        proxy: Some(Proxy::Saved("http://127.0.0.1:1".into())),
+    };
+    let error = Direct::default().connect("notes", &target, None).await;
+    assert!(format!("{:#}", error.unwrap_err()).contains("MCP connect failed"));
+}
+
+#[test]
+fn a_machine_on_rayfish_rests_for_its_own_user_only() {
+    use crate::apps::rayfish::Rayfish;
+    let http = |proxy| Target::Http {
+        url: "http://nas.home.ray/mcp".to_owned(),
+        auth: Auth::None,
+        proxy,
+    };
+    let over = http(Some(Proxy::Rayfish(Rayfish::new(None, "alice"))));
+    assert_ne!(over.limited_by("alice"), over.limited_by("bob"));
+    assert_eq!(http(None).limited_by("alice"), http(None).limited_by("bob"));
+}

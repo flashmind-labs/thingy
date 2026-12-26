@@ -19,12 +19,15 @@ const SETTINGS_PAGES = [
 
 export type SettingsPage = (typeof SETTINGS_PAGES)[number][0];
 
-/// A subpage, by what it shows: an app's permissions or an MCP server's tools.
+/// A subpage, by what it shows: an app's permissions, an MCP server's tools or the Rayfish networks.
 export type SettingsSub =
   | { kind: "app"; id: string }
-  | { kind: "mcp"; id: string };
+  | { kind: "mcp"; id: string }
+  | { kind: "rayfish"; id: string };
+/// Rayfish has one subpage, the user's networks.
+export const RAYFISH_SUB: SettingsSub = { kind: "rayfish", id: "networks" };
 /// Which page each kind of subpage sits under.
-const SUB_PAGE: Record<SettingsSub["kind"], SettingsPage> = { app: "apps", mcp: "apps" };
+const SUB_PAGE: Record<SettingsSub["kind"], SettingsPage> = { app: "apps", mcp: "apps", rayfish: "apps" };
 
 export interface SettingsPath {
   page: SettingsPage;

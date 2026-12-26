@@ -244,6 +244,7 @@ impl User {
                 registry: registry.clone(),
                 direct: self.direct_mcp.clone(),
                 desktops: self.desktops.clone(),
+                rayfish: self.rayfish.clone(),
             };
             let (custom, hints) = custom_tools(&reach, &self.me, self.id(), &custom_rows);
             tools.extend(custom);

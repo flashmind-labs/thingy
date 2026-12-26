@@ -146,3 +146,47 @@ fn bad_sign_ins_are_refused_in_words() {
         TransportError::UserColon
     );
 }
+
+fn over_rayfish(auth: McpAuth) -> Result<(Transport, String), TransportError> {
+    Transport::from_request(McpTransport::RayfishHttp {
+        url: "http://nas.home.ray:8000/mcp".to_owned(),
+        auth,
+    })
+}
+
+#[test]
+fn rayfish_is_stored_as_a_proxy_an_older_server_refuses() {
+    let (transport, _) = over_rayfish(McpAuth::None).unwrap();
+    let stored = transport.to_stored();
+
+    // An older server reads this as a proxy URL, and must not go around it.
+    assert_eq!(stored["proxy"], "rayfish:");
+    assert!(crate::apps::custom_mcp::direct::parse_proxy("rayfish:").is_err());
+    assert!(matches!(
+        Transport::stored(Some(stored), None, false).proxy(),
+        Some(SavedProxy::Rayfish)
+    ));
+}
+
+#[test]
+fn rayfish_shows_by_name() {
+    let (transport, _) = over_rayfish(McpAuth::None).unwrap();
+    assert_eq!(
+        transport.info(),
+        McpTransportInfo::Http {
+            auth: McpAuthInfo::None,
+            proxy: Some("Rayfish".to_owned()),
+            rayfish: true,
+        }
+    );
+    assert!(transport.proxied("nas"));
+    assert!(!transport.via_registry());
+}
+
+#[test]
+fn oauth_cannot_go_through_rayfish() {
+    assert_eq!(
+        over_rayfish(McpAuth::OAuth).unwrap_err().to_string(),
+        "OAuth sign-in cannot go through Rayfish yet."
+    );
+}

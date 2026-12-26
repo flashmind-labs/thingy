@@ -1,9 +1,10 @@
 //! Supervise custom HTTP and stdio connections while Flashmind handles MCP.
 //! Each slot owns one connection and any local child behind it.
 
-use super::transport::{Auth, Stdio, Transport};
+use super::transport::{Auth, SavedProxy, Stdio, Transport};
 use crate::{
     AsyncMutex,
+    apps::rayfish::{Rayfish, RayfishError},
     protocol::{
         McpPlace, McpProcess,
         desktop::{Reply, Request, StdioEnv, read_frame, write_frame},
@@ -43,6 +44,7 @@ const STDERR_TAIL: usize = 2000;
 pub(crate) enum Proxy {
     Environment(String),
     Saved(secrecy::SecretString),
+    Rayfish(Arc<Rayfish>),
 }
 
 /// Where to reach an added server directly.
@@ -58,11 +60,21 @@ pub(crate) enum Target {
 
 impl Target {
     /// The direct target of `transport` at `url`, `None` when the registry
-    /// reaches it.
-    pub(crate) fn of(server: &str, transport: &Transport, url: &str) -> Option<Self> {
+    /// reaches it. `rayfish` is the user's, for a server that goes through it.
+    pub(crate) fn of(
+        server: &str,
+        transport: &Transport,
+        url: &str,
+        rayfish: &Arc<Rayfish>,
+    ) -> Option<Self> {
         let proxy = super::proxy_key(server)
             .map(Proxy::Environment)
-            .or_else(|| transport.proxy().cloned().map(Proxy::Saved));
+            .or_else(|| {
+                Some(match transport.proxy()? {
+                    SavedProxy::Url(url) => Proxy::Saved(url.clone()),
+                    SavedProxy::Rayfish => Proxy::Rayfish(rayfish.clone()),
+                })
+            });
 
         if proxy.is_none() && transport.via_registry() {
             return None;
@@ -76,6 +88,20 @@ impl Target {
             },
             Transport::Stdio(stdio) => Target::Stdio(stdio.clone()),
         })
+    }
+
+    /// What the limits of its host are counted on. A name on Rayfish is a
+    /// machine of one user's, and another user's of that name is not it.
+    pub(crate) fn limited_by(&self, user: &str) -> String {
+        match self {
+            Target::Http {
+                url,
+                proxy: Some(Proxy::Rayfish(_)),
+                ..
+            } => format!("{user}@{}", super::host_of(url)),
+            Target::Http { url, .. } => super::host_of(url),
+            Target::Stdio(_) => String::new(),
+        }
     }
 
     pub(crate) fn is_stdio(&self) -> bool {
@@ -130,9 +156,19 @@ struct Live {
     last_used: Instant,
     child: Option<tokio::process::Child>,
     stderr: Option<Arc<Mutex<String>>>,
+    /// The Rayfish it goes through, and where its proxy listened then.
+    rayfish: Option<(Arc<Rayfish>, String)>,
 }
 
 impl Live {
+    /// Whether the proxy it goes through is gone: Rayfish started again, and
+    /// listens somewhere else.
+    fn cut_off(&self) -> bool {
+        self.rayfish
+            .as_ref()
+            .is_some_and(|(rayfish, address)| rayfish.address().as_ref() != Some(address))
+    }
+
     async fn new(name: &str, transport: McpTransport) -> Result<Self> {
         let provider = Arc::new(SingleConnection(Mutex::new(Some(transport))));
         let registry = McpRegistry::new(provider, None);
@@ -158,6 +194,7 @@ impl Live {
             last_used: Instant::now(),
             child: None,
             stderr: None,
+            rayfish: None,
         })
     }
 }
@@ -218,6 +255,10 @@ impl Direct {
         if let Some(child) = slot.live.as_mut().and_then(|live| live.child.as_mut())
             && child.try_wait()?.is_some()
         {
+            drop_live(&mut slot).await;
+        }
+
+        if slot.live.as_ref().is_some_and(Live::cut_off) {
             drop_live(&mut slot).await;
         }
 
@@ -314,6 +355,9 @@ impl Direct {
 
                 Ok(offered)
             }
+            // Nothing was tried: the machine is not at fault, and the next
+            // call may find Rayfish ready.
+            Ok(Err(error)) if error.is::<RayfishError>() => Err(error),
             Ok(Err(error)) => {
                 let reason = format!("{error:#}");
                 note_failure(slot, reason.clone());
@@ -413,7 +457,11 @@ async fn open(name: &str, target: &Target, mac: MacLink) -> Result<Live> {
     match target {
         Target::Http { url, auth, proxy } => {
             let headers = auth.headers().map_err(|error| anyhow!("{error}"))?;
+            // reqwest needs one for the whole process, which is set only once a model provider
+            // is; one that is there stays.
+            let _ = thingy_proto::https::crypto_provider().install_default();
             let mut builder = reqwest::Client::builder().default_headers(headers);
+            let mut route = None;
 
             if let Some(proxy) = proxy {
                 builder = builder.proxy(match proxy {
@@ -421,6 +469,11 @@ async fn open(name: &str, target: &Target, mac: MacLink) -> Result<Live> {
                         parse_proxy(&std::env::var(key).map_err(|_| anyhow!("Check {key}"))?)?
                     }
                     Proxy::Saved(value) => parse_proxy(value.expose_secret())?,
+                    Proxy::Rayfish(rayfish) => {
+                        let now = rayfish.proxy().await?;
+                        route = Some((rayfish.clone(), now.address.clone()));
+                        parse_proxy(now.url().expose_secret())?
+                    }
                 });
             }
 
@@ -428,7 +481,9 @@ async fn open(name: &str, target: &Target, mac: MacLink) -> Result<Live> {
             let transport = McpTransport::http(url, http)
                 .await
                 .context("MCP connect failed")?;
-            Live::new(name, transport).await
+            let mut live = Live::new(name, transport).await?;
+            live.rayfish = route;
+            Ok(live)
         }
         Target::Stdio(stdio) => match stdio.place {
             McpPlace::Mac => open_on_mac(name, stdio, mac).await,

@@ -14,6 +14,7 @@ use crate::{
 };
 use anyhow::Result;
 use flashmind::core::CancellationToken;
+use futures::future::join_all;
 use std::{
     collections::HashMap,
     sync::{Arc, atomic::Ordering},
@@ -24,6 +25,8 @@ use uuid::Uuid;
 
 /// How long a prompt that waits for its chat pauses while the last run there is being saved.
 const BUSY_RETRY: Duration = Duration::from_secs(1);
+/// How long shutdown waits for the users' Rayfish processes.
+const RAYFISH_WAIT: Duration = Duration::from_secs(7);
 
 impl App {
     pub async fn submit(self: &Arc<Self>, user: &Arc<User>, message: Message) -> Result<CreateRun> {
@@ -373,5 +376,14 @@ impl App {
             }
         })
         .await;
+
+        // Their Rayfish processes end with them, so none keeps a folder locked.
+        let users = self.users();
+        users.iter().for_each(|user| user.stop());
+        let ended = join_all(users.iter().map(|user| user.rayfish.ended()));
+
+        if timeout(RAYFISH_WAIT, ended).await.is_err() {
+            log::warn!("shutdown: Rayfish did not end in {RAYFISH_WAIT:?}");
+        }
     }
 }

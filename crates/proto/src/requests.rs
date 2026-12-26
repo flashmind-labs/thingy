@@ -1886,4 +1886,17 @@ requests! {
         #[serde(default)]
         api_key: Option<SecretText>,
     } => Call<FirecrawlIntegration>
+    /// The caller's Rayfish networks. A server without Rayfish says why in `unavailable`.
+    538 GetRayfish {} => Call<RayfishState>
+    /// Makes a closed Rayfish network called `name`, with the caller's Thingy on it.
+    539 CreateRayfishNetwork { name: String } => Call<RayfishState>
+    /// Joins a Rayfish network with an invite code, or asks to with a network key.
+    540 JoinRayfishNetwork { code: SecretText } => Call<RayfishState>
+    /// Makes a code that lets one more machine join `network`.
+    541 InviteToRayfishNetwork { network: String } => Call<RayfishInvite>
+    /// Takes the caller's Thingy off `network`.
+    542 LeaveRayfishNetwork { network: String } => Call<RayfishState>
+    /// Reaches the added HTTP server `id` over the caller's Rayfish networks, in place of
+    /// any proxy it had. `SetMcpProxy` with `None` makes it direct again.
+    543 UseRayfishForMcp { id: String } => Call<McpServer>
 }

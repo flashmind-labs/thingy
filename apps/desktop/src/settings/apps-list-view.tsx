@@ -6,9 +6,11 @@ import { useLayoutEffect, useState, type KeyboardEvent } from "react";
 import { Icon } from "../ui/icons.tsx";
 import { plural } from "../ui/format.ts";
 import { MAC } from "./app-permissions-view.tsx";
+import { rayfishOffered, type RayfishState } from "./rayfish-state.ts";
+import { RayfishRow } from "./rayfish-view.tsx";
 import type { AddFields, App, AppAccount, ComposioIntegration, ConnectError, McpRefresh, McpServer, TelegramLogin } from "./apps.ts";
 import { appRefreshKey } from "./apps.ts";
-import { AUTH_CHOICES, addRow, availableSuggestedApps, chooseAuth, editRow, parseAuthChoice, removeRow, serverIcon, serverSubtitle, type AddDraft, type AuthDraft, type FormField, type PairRow, type SuggestedApp } from "./mcp-add-state.ts";
+import { AUTH_CHOICES, addRow, availableSuggestedApps, chooseAuth, editRow, parseAuthChoice, removeRow, serverIcon, serverSubtitle, type AddDraft, type AuthDraft, type FormField, type PairRow, type ProxyDraft, type SuggestedApp } from "./mcp-add-state.ts";
 
 /// A mistake shown on the field it belongs to; `form` is one the server sent back.
 /// A change to a form's draft, made to the draft as it is when the change lands, since inputs
@@ -28,6 +30,8 @@ interface Props {
   connectApp(slug: string): void; connectSuggested(slug: string): void; openApp(slug: string): void; cancelApp(): void;
   /// This Mac, when the app runs on one.
   mac: App | null;
+  /// The user's Rayfish networks; null when the server is too old to have them.
+  rayfish: RayfishState | null; openRayfish(): void;
   /// Composio Platform integration configuration.
   composio: ComposioIntegration | null;
   composioOpen: boolean;
@@ -136,13 +140,29 @@ export function RefreshButton({ name, refresh, run }: { name: string; refresh: M
   const busy = refresh?.kind === "busy";
   return <button type="button" className="dbtn quiet small" aria-label="Refresh tools" title={`Read ${name}'s tools again`} aria-busy={busy} disabled={busy} onClick={e => { e.stopPropagation(); run(); }} onKeyDown={e => e.stopPropagation()}>{busy ? <Spinner /> : <Icon name="sync" size={13} />}</button>;
 }
-export function ProxyField({ value, busy, change }: { value: string; busy: boolean; change(value: string): void }) {
-  return <label className="dfield"><span>Proxy URL (optional)</span>
-    <input id="mproxy" type="text" inputMode="url" autoComplete="off" spellCheck={false} maxLength={8192}
-      placeholder="https://proxy.example.com" defaultValue={value} disabled={busy}
-      onChange={event => change(event.currentTarget.value)} />
-    <small className="note">HTTP, HTTPS or SOCKS5h. Unavailable with OAuth.</small>
-  </label>;
+const PROXY_CHOICES = [["none", "None"], ["rayfish", "Rayfish"], ["custom", "Custom"]] as const;
+
+/// What an HTTP server is reached through. Rayfish is offered on a server that has it, and for a
+/// connection already on it. Typed text needs no redraw; another choice does.
+export function ProxyChoice({ proxy, rayfish, openRayfish, oauth, error, busy, change }: { proxy: ProxyDraft; rayfish: RayfishState | null; openRayfish(): void; oauth: boolean; error: string; busy: boolean; change(proxy: ProxyDraft, redraw: boolean): void }) {
+  const offered = PROXY_CHOICES.filter(([kind]) => kind !== "rayfish" || rayfishOffered(rayfish) || proxy.kind === "rayfish");
+  const pick = (kind: ProxyDraft["kind"]) => change(kind === "custom" ? { kind, url: "" } : { kind }, true);
+
+  return <>
+    <div className={`dfield${error ? " err" : ""}`}><span>{error || "Proxy"}</span>
+      <div className="dchips" role="radiogroup" aria-label="Proxy">{offered.map(([kind, label]) => <button key={kind} type="button" className="dchip" role="radio" aria-checked={proxy.kind === kind} aria-pressed={proxy.kind === kind} data-proxy={kind} disabled={busy || oauth && kind !== "none"} onClick={() => { if (proxy.kind !== kind) pick(kind); }}>{label}</button>)}</div>
+      {oauth && <small className="note">Unavailable with OAuth.</small>}
+      {!oauth && proxy.kind === "rayfish" && (rayfish?.networks.length === 0
+        ? <small className="note">You are on no network yet. <button type="button" className="dlink" onClick={openRayfish}>Join a network first</button></small>
+        : <small className="note">Reaches a machine on your networks by name, such as http://nas.home.ray:8000/mcp.</small>)}
+    </div>
+    {proxy.kind === "custom" && <label className="dfield"><span>Proxy URL</span>
+      <input id="mproxy" type="text" inputMode="url" autoComplete="off" spellCheck={false} maxLength={8192}
+        placeholder="https://proxy.example.com" defaultValue={proxy.url} disabled={busy}
+        onChange={event => change({ kind: "custom", url: event.currentTarget.value }, false)} />
+      <small className="note">HTTP, HTTPS or SOCKS5h.</small>
+    </label>}
+  </>;
 }
 
 function AddServer({ p }: { p: Props }) {
@@ -156,7 +176,7 @@ function AddServer({ p }: { p: Props }) {
       ? <label className={`dfield${top ? " err" : ""}`}><span>{top || "Server URL"}</span><input ref={p.fields.url} id="murl" className="url" maxLength={2000} placeholder="https://example.com/mcp" autoComplete="off" spellCheck={false} defaultValue={draft.url} onChange={e => { const url = e.currentTarget.value; change(d => ({ ...d, url }), false); }} disabled={busy} /></label>
       : <label className={`dfield${top ? " err" : ""}`}><span>{top || "Command"}</span><input ref={p.fields.line} id="mline" className="url" maxLength={8000} placeholder="npx -y @modelcontextprotocol/server-filesystem ~/Documents" autoComplete="off" spellCheck={false} defaultValue={draft.line} onChange={e => { const line = e.currentTarget.value; change(d => ({ ...d, line }), false); }} disabled={busy} /></label>}
     <label className="dfield"><span>Name</span><input ref={p.fields.name} id="mname" maxLength={60} placeholder="Team notes" autoComplete="off" spellCheck={false} defaultValue={draft.name} onChange={e => { const name = e.currentTarget.value; change(d => ({ ...d, name, nameTyped: true }), false); }} disabled={busy} /></label>
-    {http && <ProxyField value={draft.proxy} busy={busy} change={proxy => change(d => ({ ...d, proxy }), false)} />}
+    {http && <ProxyChoice proxy={draft.proxy} rayfish={p.rayfish} openRayfish={p.openRayfish} oauth={draft.auth.choice === "oauth"} error={error?.field === "proxy" ? error.message : ""} busy={busy} change={(proxy, redraw) => change(d => ({ ...d, proxy }), redraw)} />}
     {http
       ? <AuthFields auth={draft.auth} error={error} busy={busy} prefix="m" change={(edit, redraw) => change(d => ({ ...d, auth: edit(d.auth) }), redraw)} />
       : <>
@@ -253,9 +273,10 @@ export function AppsListView(p: Props) {
   const shownMore = searching ? (p.searchResults ?? []) : moreApps;
   const hasMore = shownMore.length > 0 || suggested.length > 0 || p.servers !== null || !!p.composio?.configured;
   return <div className="dlist dapps" id="alist">{p.error ? <div className="derr dpad">{p.error}</div> : !p.apps && <div className="dmuted dpad"><Spinner /></div>}
-    {(p.composio || p.servers) && <div className="dsec dsplit dservers"><span>{p.composio ? "Integrations" : ""}</span>{p.servers && !p.adding && <button type="button" className="dbtn quiet small" onClick={p.startAdd}><Icon name="add" size={12} />New connection</button>}</div>}
+    {(p.composio || p.rayfish || p.servers) && <div className="dsec dsplit dservers"><span>{p.composio || p.rayfish ? "Integrations" : ""}</span>{p.servers && !p.adding && <button type="button" className="dbtn quiet small" onClick={p.startAdd}><Icon name="add" size={12} />New connection</button>}</div>}
     {p.servers && p.adding && <AddServer p={p} />}
     <ComposioIntegrationRow p={p} />
+    {p.rayfish && <RayfishRow state={p.rayfish} open={p.openRayfish} />}
     {hasConnected && <><ConnectedHeader apps={connectedApps} servers={servers} p={p} />{connectedApps.map(app => <AppRow key={app.slug} app={app} p={p} />)}{connectedServers.map(server => <ServerRow key={server.id} server={server} p={p} />)}{disconnectedServers.map(server => <ServerRow key={server.id} server={server} p={p} />)}</>}
     {hasMore && <>
       <div className="dsec">{hasConnected ? "More apps" : "Available"}</div>
@@ -272,6 +293,6 @@ export function AppsListView(p: Props) {
   </div>;
 }
 
-export function AppBarFrame({ section, hints, children }: { section: "apps" | "mcp" | "appperms"; hints: HintViewModel | null; children: ReactNode }) {
+export function AppBarFrame({ section, hints, children }: { section: "apps" | "mcp" | "appperms" | "rayfish"; hints: HintViewModel | null; children: ReactNode }) {
   return <>{section === "apps" && <div className="dhead"><span className="tt"><b>Apps</b><small>Connect once, then just ask from any chat</small></span></div>}{children}{hints && <HintView value={hints} />}</>;
 }

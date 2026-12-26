@@ -25,7 +25,7 @@ import { MobileSettingsRoot, SettingsBreadcrumb, SettingsNavigation, SettingsShe
 import { MOBILE } from "../ui/platform.ts";
 import type { PanePage } from "../bar/pane.ts";
 
-import { A, type App, appsIn, appsOut, type AppsView, loadApps, type McpServer, renderAppPermissions, renderApps, renderMcpServer, THIS_MAC } from "./apps.ts";
+import { A, type App, appsIn, appsOut, type AppsView, loadApps, type McpServer, renderAppPermissions, renderApps, renderMcpServer, renderRayfish, THIS_MAC } from "./apps.ts";
 import { toWindow } from "../chat/chat.ts";
 import { openSession } from "../chat/history.ts";
 import { refreshChatModels, syncModelChoices, syncOwnerModels, syncProviderAuth } from "../chat/model.ts";
@@ -33,7 +33,8 @@ import { bar, type LinkState, S, windowHooks } from "../bar/core.ts";
 import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
 import { hintModel } from "../bar/hints.ts";
 import { renderInvitePhone } from "../bar/link.ts";
-import { back, fitPath, isPage, openSub, pageLabel, recallPath, rememberPath, samePath, selectPage, type SettingsPage, type SettingsPath, type SettingsSub } from "./settings-nav.ts";
+import { rayfishOffered } from "./rayfish-state.ts";
+import { RAYFISH_SUB, back, fitPath, isPage, openSub, pageLabel, recallPath, rememberPath, samePath, selectPage, type SettingsPage, type SettingsPath, type SettingsSub } from "./settings-nav.ts";
 import { show } from "../bar/views.ts";
 import { type Reach } from "./server-state.ts";
 
@@ -509,7 +510,7 @@ function leavePage() {
 }
 
 const followApps = (view: AppsView, id: string | null) =>
-  follow("apps", view === "apps" || !id ? null : { kind: view === "mcp" ? "mcp" : "app", id });
+  follow("apps", view === "rayfish" ? RAYFISH_SUB : view === "apps" || !id ? null : { kind: view === "mcp" ? "mcp" : "app", id });
 
 /// Draws the page of `path` that its own code draws, into its box.
 function mountPage(path: SettingsPath) {
@@ -526,6 +527,7 @@ let appsWaiting = false;
 const appsRead = latest();
 async function openApps(sub: SettingsSub | null) {
   if (!sub) return renderApps();
+  if (sub.kind === "rayfish") return renderRayfish();
   const app = () => sub.id === THIS_MAC?.slug ? THIS_MAC : A.apps?.find(a => a.slug === sub.id && a.connected);
   const server = () => A.servers?.find(s => s.id === sub.id && s.connected);
 
@@ -574,6 +576,7 @@ function settingsSections(linked: boolean, sheet: boolean): [SettingsPage, React
 /// What a subpage is called in the breadcrumb and the left pane.
 function subLabel(sub: SettingsSub) {
   if (sub.kind === "app") return sub.id === THIS_MAC?.slug ? THIS_MAC.name : A.apps?.find(a => a.slug === sub.id)?.name ?? sub.id;
+  if (sub.kind === "rayfish") return "Rayfish";
   return A.servers?.find(s => s.id === sub.id)?.name ?? "App";
 }
 
@@ -581,6 +584,7 @@ function subLabel(sub: SettingsSub) {
 /// read yet say yes; the page itself checks once they come.
 function subExists(sub: SettingsSub) {
   if (sub.kind === "app") return sub.id === THIS_MAC?.slug || !A.apps || A.apps.some(a => a.slug === sub.id && a.connected);
+  if (sub.kind === "rayfish") return !A.apps || rayfishOffered(A.rayfish);
   return !A.servers || A.servers.some(s => s.id === sub.id && s.connected);
 }
 

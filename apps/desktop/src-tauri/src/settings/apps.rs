@@ -10,9 +10,11 @@ use thingy_desktop_core::{
     thingy::Thingy,
 };
 use thingy_proto::{
-    AppAccount, ComposioIntegration, DisconnectApp, ListAppAccounts, ListMcpServers, ListMcpTools,
-    McpAuth, McpSecretPair, McpServer, McpTools, McpTransport, RemoveAppAccount, RemoveMcpServer,
-    RenameMcpServer, SecretText, SetMcpProxy, SetMcpTool, TelegramAuthStep,
+    AppAccount, ComposioIntegration, CreateRayfishNetwork, DisconnectApp, InviteToRayfishNetwork,
+    JoinRayfishNetwork, LeaveRayfishNetwork, ListAppAccounts, ListMcpServers, ListMcpTools,
+    McpAuth, McpSecretPair, McpServer, McpTools, McpTransport, RayfishInvite, RayfishState,
+    RemoveAppAccount, RemoveMcpServer, RenameMcpServer, SecretText, SetMcpProxy, SetMcpTool,
+    TelegramAuthStep, UseRayfishForMcp,
 };
 
 use thingy_desktop_core::settings::apps::{AppView, Kind, PermissionsView, SignIn, ToolsView};
@@ -172,6 +174,39 @@ pub async fn set_mcp_auth(
 }
 
 #[tauri::command]
+pub async fn get_rayfish(thingy: Service<'_>) -> Result<Option<RayfishState>> {
+    thingy.rayfish().await
+}
+
+#[tauri::command]
+pub async fn create_rayfish_network(thingy: Service<'_>, name: String) -> Result<RayfishState> {
+    thingy.call(CreateRayfishNetwork { name }).await
+}
+
+#[tauri::command]
+pub async fn join_rayfish_network(thingy: Service<'_>, code: SecretText) -> Result<RayfishState> {
+    thingy.call(JoinRayfishNetwork { code }).await
+}
+
+#[tauri::command]
+pub async fn invite_to_rayfish_network(
+    thingy: Service<'_>,
+    network: String,
+) -> Result<RayfishInvite> {
+    thingy.call(InviteToRayfishNetwork { network }).await
+}
+
+#[tauri::command]
+pub async fn leave_rayfish_network(thingy: Service<'_>, network: String) -> Result<RayfishState> {
+    thingy.call(LeaveRayfishNetwork { network }).await
+}
+
+#[tauri::command]
+pub async fn use_rayfish_for_mcp(thingy: Service<'_>, id: String) -> Result<McpServer> {
+    thingy.call(UseRayfishForMcp { id }).await
+}
+
+#[tauri::command]
 pub async fn set_mcp_proxy(
     thingy: Service<'_>,
     id: String,
@@ -198,6 +233,10 @@ fn tidy_transport(transport: McpTransport) -> McpTransport {
             url: url.trim().to_owned(),
             auth: tidy_auth(auth),
             proxy,
+        },
+        McpTransport::RayfishHttp { url, auth } => McpTransport::RayfishHttp {
+            url: url.trim().to_owned(),
+            auth: tidy_auth(auth),
         },
         McpTransport::Http { url, auth } => McpTransport::Http {
             url: url.trim().to_owned(),

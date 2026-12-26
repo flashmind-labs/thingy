@@ -170,7 +170,7 @@ pub(crate) fn add_card(name: &str, transport: &Transport, given: &str) -> Approv
     let mut fields = vec![field("Name", name.to_owned())];
 
     match transport.info() {
-        McpTransportInfo::Http { auth, proxy } => {
+        McpTransportInfo::Http { auth, proxy, .. } => {
             fields.push(field("URL", permissions::shown_text(given)));
             fields.push(field("Sign-in", auth_label(&auth)));
             if let Some(proxy) = proxy {
@@ -418,7 +418,7 @@ fn server_line(server: &McpServer) -> String {
                 place_label(*place).to_lowercase()
             )
         }
-        Some(McpTransportInfo::Http { auth, proxy }) => {
+        Some(McpTransportInfo::Http { auth, proxy, .. }) => {
             format!(
                 "{} with {}, proxy: {}",
                 server.url,
@@ -618,7 +618,7 @@ impl Tool for SetMcpProxyTool {
             let Some(server) = servers.iter().find(|s| s.id == args.id) else {
                 return Ok(ToolResult::failure(id, "Use an id from list_mcp_servers."));
             };
-            let Some(McpTransportInfo::Http { auth, proxy }) = &server.transport else {
+            let Some(McpTransportInfo::Http { auth, proxy, .. }) = &server.transport else {
                 return Ok(ToolResult::failure(
                     id,
                     "Only HTTP servers support proxies.",

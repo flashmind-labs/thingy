@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { authDraftOf, authSummary, checkAuth, checkDraft, emptyAuth, emptyDraft, nameAfterUrl, nameFromUrl, processLine, serverSubtitle, splitCommandLine } from "../src/settings/mcp-add-state.ts";
+import { authDraftOf, authSummary, checkAuth, checkDraft, emptyAuth, emptyDraft, proxyDraftOf, nameAfterUrl, nameFromUrl, processLine, serverSubtitle, splitCommandLine } from "../src/settings/mcp-add-state.ts";
 import type { McpServer } from "../src/settings/apps.ts";
 
 test("a server's name comes from the first label of its host", () => {
@@ -65,7 +65,23 @@ test("a listed server says how it connects without secrets", () => {
 });
 
 test("a proxy is used from the first connection and rejects OAuth", () => {
-  const draft = { ...emptyDraft(), name: "Notes", url: "https://example.com/mcp", proxy: "socks5h://proxy.example.com" };
-  assert.deepEqual(checkDraft(draft), { kind: "ok", value: { name: draft.name, transport: { kind: "proxied_http", url: draft.url, proxy: draft.proxy, auth: { kind: "none" } } } });
+  const draft = { ...emptyDraft(), name: "Notes", url: "https://example.com/mcp", proxy: { kind: "custom", url: "socks5h://proxy.example.com" } } as const;
+  assert.deepEqual(checkDraft(draft), { kind: "ok", value: { name: draft.name, transport: { kind: "proxied_http", url: draft.url, proxy: draft.proxy.url, auth: { kind: "none" } } } });
   assert.equal(checkDraft({ ...draft, auth: { ...draft.auth, choice: "oauth" } }).kind, "invalid");
+});
+
+test("the proxy choice picks the transport", () => {
+  const draft = { ...emptyDraft(), name: "NAS", url: "http://nas.home.ray:8000/mcp" };
+  const auth = { kind: "none" } as const;
+  assert.deepEqual(checkDraft(draft), { kind: "ok", value: { name: "NAS", transport: { kind: "http", url: draft.url, auth } } });
+  assert.deepEqual(checkDraft({ ...draft, proxy: { kind: "rayfish" } }), { kind: "ok", value: { name: "NAS", transport: { kind: "rayfish_http", url: draft.url, auth } } });
+  assert.deepEqual(checkDraft({ ...draft, proxy: { kind: "custom", url: " " } }), { kind: "invalid", field: "proxy", message: "Type the proxy URL" });
+  assert.equal(checkDraft({ ...draft, proxy: { kind: "rayfish" }, auth: { ...draft.auth, choice: "oauth" } }).kind, "invalid");
+});
+
+test("a server's proxy is read back as a choice", () => {
+  const http = { kind: "http", auth: { kind: "none" } } as const;
+  assert.deepEqual(proxyDraftOf(http), { kind: "none" });
+  assert.deepEqual(proxyDraftOf({ ...http, proxy: "Rayfish", rayfish: true }), { kind: "rayfish" });
+  assert.deepEqual(proxyDraftOf({ ...http, proxy: "https://proxy.example.com" }), { kind: "custom", url: "" });
 });
