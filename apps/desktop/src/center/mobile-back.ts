@@ -61,7 +61,7 @@ export function canHandleBack(): boolean {
 export function syncMobileBack() {
   if (!MOBILE || !initialized || typeof window === "undefined") return;
   const away = awayFromHome();
-  if (shell.state.away !== away) shell.setState({ away });
+  if (shell.getState().away !== away) shell.setState({ away });
   const needed = canHandleBack();
   const bridge = androidBridge();
   if (bridge) {
@@ -97,7 +97,8 @@ function handleBackAction() {
   }
 
   if (awayFromHome()) {
-    if (S.view === "app-perms" || S.view === "mcp-server") go("apps");
+    if (S.view === "appperms" || S.view === "mcp") go("apps");
+    else if (S.view === "rnew") go("routines");
     else goHome();
     syncMobileBack();
   }
