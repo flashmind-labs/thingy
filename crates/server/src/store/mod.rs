@@ -54,6 +54,8 @@ mod places;
 mod profile;
 mod provider_routing;
 mod routes;
+mod routine_waits;
+pub(crate) use routine_waits::RoutineWait;
 mod runs;
 mod saved_cards;
 mod secrets;

@@ -78,7 +78,14 @@ pub(crate) async fn with_mac_access(linked: &Linked, access: Access) -> FakeMac 
 }
 
 pub(crate) async fn dial_mac(linked: &Linked) -> (Arc<User>, iroh::Endpoint, Connection) {
-    let key = SecretKey::generate();
+    dial_mac_as(linked, SecretKey::generate()).await
+}
+
+/// `dial_mac`, with the Mac's own `key`.
+pub(crate) async fn dial_mac_as(
+    linked: &Linked,
+    key: SecretKey,
+) -> (Arc<User>, iroh::Endpoint, Connection) {
     let user = linked
         .app
         .sign_in(&key.public())

@@ -123,6 +123,8 @@ pub struct App {
     choices: choices::Choices,
     /// The users' Macs linked now, which the assistant can use.
     desktops: Arc<desktop::Desktops>,
+    /// Routines whose waiting work is starting (see `crate::routines::waits`).
+    pub(crate) resuming: crate::routines::waits::Resuming,
     /// Set once the server starts stopping.
     shutting_down: AtomicBool,
     /// Set once the server stops taking prompts, to let running turns end.
@@ -404,6 +406,7 @@ impl App {
             background_models,
             captures: Mutex::default(),
             compactions: Mutex::default(),
+            resuming: Default::default(),
         })
     }
 

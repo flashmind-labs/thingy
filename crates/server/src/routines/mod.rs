@@ -6,4 +6,5 @@ pub mod digest;
 pub mod events;
 pub mod places;
 pub(crate) mod source_check;
+pub(crate) mod waits;
 pub mod wake;

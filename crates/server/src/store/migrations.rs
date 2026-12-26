@@ -658,6 +658,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "run pickups",
         include_str!("../../migrations/0148_run_pickups.sql"),
     ),
+    (
+        149,
+        "routine waits",
+        include_str!("../../migrations/0149_routine_waits.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

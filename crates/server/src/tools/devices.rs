@@ -137,7 +137,8 @@ impl<C> Devices<C> {
             }
             (MacAccess::NotConnected, _) => Err(format!(
                 "{name} is not connected now: Thingy on it is closed or not linked, or this turn \
-                 cannot reach it. Tell the user to open Thingy there and ask again."
+                 cannot reach it. If you have the wait_for_user tool, call it with what is left and \
+                 ask the user for nothing; else tell them to open Thingy there and ask again."
             )),
             (MacAccess::FilesOff, _) => Err(format!(
                 "The user does not let Thingy run commands or use files on {name}. Tell them in \

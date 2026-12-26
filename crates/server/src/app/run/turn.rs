@@ -43,6 +43,7 @@ use crate::{
     protocol::{ApprovalDecision, Run, RunEvent, SPAWN_AGENT, Usage, desktop::Request},
     routines::cron,
     routines::events,
+    routines::waits,
     routines::wake,
     store::{
         BotRow, BotTool, FinishedTurn, PicturesOf, RunStatus, SessionRef, Step, StepBody,
@@ -680,6 +681,23 @@ impl App {
             None,
             saves_free,
         ));
+
+        // What needs the Mac waits for it. Bots without commands and files never use it.
+        if let Some(routine) = message.cron_id.as_deref().and_then(|id| id.parse().ok())
+            && !untrusted
+            && (allow_builtin(BotTool::Shell) || allow_builtin(BotTool::Files))
+        {
+            registry.register(Arc::new(waits::WaitForUserTool {
+                app: self.clone(),
+                user: user.clone(),
+                routine,
+                chat,
+                label: message.scheduled.clone().unwrap_or_default(),
+                task: message.message.clone(),
+                bot_id: message.bot_id.clone(),
+                mac: commands.clone(),
+            }));
+        }
 
         // One session per turn. The Mac's tools run without asking unless the user set them to
         // ask; then the first such action asks once.
@@ -1891,6 +1909,11 @@ impl App {
                 reply: &reply,
             };
             wake::finish(self, user, run, finished).await;
+        }
+
+        // The Mac may have linked while this run was still saving what it left for it.
+        if is_cron {
+            waits::resume_on_mac(self, user).await;
         }
 
         Ok(())

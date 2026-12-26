@@ -79,6 +79,7 @@ const MOVED: &[(&str, &[&str])] = &[
     ("event_triage", &[]),
     ("event_agent_runs", &[]),
     ("mail_thread_chats", &["app", "thread_id"]),
+    ("routine_waits", &[]),
     ("event_topics", &["topic"]),
     ("event_triggers", &["slug", "account_id"]),
     ("event_polls", &["source"]),

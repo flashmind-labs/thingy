@@ -12,6 +12,7 @@ use crate::{
     protocol::desktop::{
         Access, MacStream, Push, Reply, Request, TunnelKey, Work, read_frame, write_frame,
     },
+    routines::waits,
     store::SignIn,
 };
 use anyhow::Result;
@@ -31,7 +32,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::watch,
+    sync::{Notify, watch},
     task::JoinSet,
     time::{error::Elapsed, timeout},
 };
@@ -43,6 +44,9 @@ const REPLY_WAIT: Duration = Duration::from_secs(60);
 const END_WAIT: Duration = Duration::from_secs(5);
 /// How long a stream the Mac opens may take to say what it is.
 const OPENING_WAIT: Duration = Duration::from_secs(10);
+/// How long a Mac that just linked has to say what it allows, before the routines waiting for it
+/// run; apps released before it do not say.
+const ACCESS_WAIT: Duration = Duration::from_secs(5);
 /// The longest goal the Mac shows while the assistant works.
 const MAX_GOAL_CHARS: usize = 80;
 
@@ -119,6 +123,7 @@ impl Desktops {
         let pushed = Pushed {
             screens: Arc::new(Screens::default()),
             access: Arc::new(Mutex::new(Access::ALL)),
+            access_told: Arc::default(),
         };
         let link = Link {
             user: user.to_owned(),
@@ -212,7 +217,7 @@ impl App {
     /// Keeps the Mac on `connection` linked until the connection closes. A key
     /// that is not linked to an account, or not the owner's on a single-user
     /// server, is refused; this never makes an account.
-    pub(crate) async fn link_desktop(&self, connection: Connection) -> Result<()> {
+    pub(crate) async fn link_desktop(self: &Arc<Self>, connection: Connection) -> Result<()> {
         let endpoint = connection.remote_id();
         let Some(user) = self.desktop_user(&endpoint).await? else {
             log::info!("desktop link refused; key={endpoint}");
@@ -229,10 +234,12 @@ impl App {
             }
         };
         let pushed = self.desktops.add(&user, connection.clone(), name);
+        let access_told = pushed.access_told.clone();
         let taking = async {
             tokio::join!(
                 take_pushes(&connection, pushed),
                 take_tunnels(&connection, &user, &self.desktops),
+                self.resume_routines(&user, &access_told),
             );
         };
         let closed = tokio::select! {
@@ -242,6 +249,22 @@ impl App {
         self.desktops.remove(&connection);
         log::info!("desktop unlinked; user={user} key={endpoint}: {closed}");
         Ok(())
+    }
+
+    /// Starts the routines that waited for `user`'s Mac: once it said what it allows, and again
+    /// each time that changes. Never returns; the link's end drops it.
+    async fn resume_routines(self: &Arc<Self>, user: &str, access_told: &Notify) {
+        if timeout(ACCESS_WAIT, access_told.notified()).await.is_err() {
+            log::debug!("the Mac did not say what it allows; user={user}");
+        }
+
+        loop {
+            if let Some(user) = self.user(user) {
+                waits::resume_on_mac(self, &user).await;
+            }
+
+            access_told.notified().await;
+        }
     }
 
     /// The account `endpoint` is linked to, when it may use the server.
@@ -289,9 +312,12 @@ impl App {
 }
 
 /// Where a link's pushes go.
+#[derive(Clone)]
 pub(crate) struct Pushed {
     screens: Arc<Screens>,
     access: Arc<Mutex<Access>>,
+    /// Woken each time the Mac pushes its access.
+    access_told: Arc<Notify>,
 }
 
 /// Takes each stream the Mac opens to push to, until the connection closes.
@@ -304,7 +330,7 @@ async fn take_pushes(connection: &Connection, pushed: Pushed) {
         tokio::select! {
             accepted = connection.accept_uni() => {
                 let Ok(recv) = accepted else { break };
-                streams.spawn(take_stream(recv, pushed.screens.clone(), pushed.access.clone()));
+                streams.spawn(take_stream(recv, pushed.clone()));
             }
             Some(done) = streams.join_next() => {
                 if let Err(e) = done {
@@ -374,7 +400,12 @@ async fn tunnel(send: SendStream, recv: RecvStream, proxy: SocketAddr) {
 
 /// Reads one pushed stream. Of the screen the newest update is kept; a
 /// screen stream that ends leaves none, as live mode ended.
-async fn take_stream(mut recv: RecvStream, screens: Arc<Screens>, access: Arc<Mutex<Access>>) {
+async fn take_stream(mut recv: RecvStream, pushed: Pushed) {
+    let Pushed {
+        screens,
+        access,
+        access_told,
+    } = pushed;
     let mut updates = 0u64;
 
     loop {
@@ -390,6 +421,7 @@ async fn take_stream(mut recv: RecvStream, screens: Arc<Screens>, access: Arc<Mu
                     now.screen
                 );
                 *access.lock().unwrap_or_else(PoisonError::into_inner) = now;
+                access_told.notify_one();
             }
             Ok(Some(other)) => log::debug!("an unknown push from the Mac: {other:?}"),
             Ok(None) => break,

@@ -120,6 +120,9 @@ or a request, ends at its final outcome (approved, rejected, delivered, closed o
 cancelled), not at a step on the way such as a request for documents: tell the user, then \
 call end_routine. A routine meant to repeat, such as a daily digest or a weekly check, \
 keeps running: never end it. Do not mention that a task ran or that this is a reminder. \
+When the task needs the user's Mac and it is not connected, do the rest, then call \
+wait_for_user if you have it: what is left runs by itself later, so never ask the user to \
+open Thingy or to ask you to resume. \
 You cannot set up or change reminders or routines here; end_routine ends only this one.";
 
 /// Whether a routine's run tells the user whatever the model does: a digest,

@@ -3,8 +3,11 @@
 use super::User;
 use crate::{
     protocol::Cron,
-    routines::source_check::{CheckState, SourceCheck},
-    store::{CronRun, GrantRow, NewGrant},
+    routines::{
+        source_check::{CheckState, SourceCheck},
+        waits::WaitFor,
+    },
+    store::{CronRun, GrantRow, NewGrant, RoutineWait},
 };
 use anyhow::Result;
 use flashmind::cron::CronJob;
@@ -125,6 +128,29 @@ impl User {
     /// Up to `per_routine` most recent runs for each of the user's routines, newest first.
     pub(crate) async fn recent_cron_runs(&self, per_routine: i64) -> Result<Vec<CronRun>> {
         self.store.recent_cron_runs(&self.key, per_routine).await
+    }
+
+    /// Saves what a routine's run left to do until the user did `until`.
+    pub(crate) async fn add_routine_wait(&self, until: WaitFor, wait: &RoutineWait) -> Result<()> {
+        self.store.add_routine_wait(&self.key, until, wait).await
+    }
+
+    /// The routines with a run waiting for `until`.
+    pub(crate) async fn waiting_routines(&self, until: WaitFor) -> Result<Vec<Uuid>> {
+        self.store.waiting_routines(&self.key, until).await
+    }
+
+    /// What `routine` left to do until `until`, oldest first.
+    pub(crate) async fn routine_waits(
+        &self,
+        until: WaitFor,
+        routine: Uuid,
+    ) -> Result<Vec<RoutineWait>> {
+        self.store.routine_waits(&self.key, until, routine).await
+    }
+
+    pub(crate) async fn delete_routine_waits(&self, waits: &[RoutineWait]) -> Result<()> {
+        self.store.delete_routine_waits(&self.key, waits).await
     }
 
     /// Saves a grant the user approved and returns its id.

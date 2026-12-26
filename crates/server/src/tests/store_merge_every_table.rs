@@ -200,6 +200,8 @@ const BOTH: &[&str] = &[
     "INSERT INTO event_agent_runs (user_id, kind) VALUES ($1, 'wake')",
     "INSERT INTO mail_thread_chats (user_id, app, thread_id, chat_id)
      VALUES ($1, 'gmail', 'same', '{chat}')",
+    "INSERT INTO routine_waits (id, user_id, cron_id, chat_id, wait_for, label, task, stands_alone, left_to_do)
+     VALUES (gen_random_uuid(), $1, gen_random_uuid(), '{chat}', 'mac_connected', 'l', 't', false, 'rest')",
 ];
 
 /// Rows only the source has, none clashing with the target's but the one grant.
