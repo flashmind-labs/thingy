@@ -4,7 +4,6 @@ import type { ReactNode } from "react";
 import { createStore, useStore } from "zustand";
 import { SideGrip } from "./sidewidth.tsx";
 import { MOBILE } from "../ui/platform.ts";
-import { S } from "../bar/core.ts";
 
 let mobileBackHandler: (() => void) | null = null;
 export function setMobileBackHandler(fn: () => void) { mobileBackHandler = fn; }
@@ -17,10 +16,12 @@ interface Shell {
   shown: boolean;
   /// Whether the mobile slide-over sidebar drawer is open.
   drawerOpen: boolean;
+  /// Whether the current mobile view is away from Home (shows Back instead of Menu).
+  away: boolean;
   parts: Partial<Record<ShellPart, ReactNode>>;
 }
 
-export const shell = createStore<Shell>(() => ({ shown: false, drawerOpen: false, parts: { title: "Thingy" } }));
+export const shell = createStore<Shell>(() => ({ shown: false, drawerOpen: false, away: false, parts: { title: "Thingy" } }));
 
 export function openDrawer() {
   if (!shell.getState().drawerOpen) shell.setState({ drawerOpen: true });
@@ -65,8 +66,8 @@ export function windowHost(name: Host): HTMLElement {
 }
 
 export function CenterWindow() {
-  const { shown, drawerOpen, parts } = useStore(shell);
-  const subPage = MOBILE && S.link === "linked" && (S.view !== "chat" || S.session !== null);
+  const { shown, drawerOpen, away, parts } = useStore(shell);
+  const subPage = MOBILE && away;
   return <>
     <div className="cc-drawer-scrim" hidden={!drawerOpen} onClick={closeDrawer} />
     <aside className={`cc-side${drawerOpen ? " drawer-open" : ""}`} id="side" ref={refs.side}>{parts.sidebar}</aside>

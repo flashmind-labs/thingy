@@ -102,6 +102,7 @@ function renameChat(id: string) {
 }
 
 export function drawTop() {
+  syncMobileBack();
   const head = currentPage ? paneTitle() : { title: "Thingy", sub: "", tools: null, chat: null };
   const page = JSON.stringify([currentPage, S.view, S.session]);
   placeWindowParts({

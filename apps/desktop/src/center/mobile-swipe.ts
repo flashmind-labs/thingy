@@ -3,8 +3,8 @@
 import { MOBILE } from "../ui/platform.ts";
 import { layerOpen } from "../ui/escape.ts";
 import { settingsIsOpen } from "../settings/sheet.ts";
-import { S } from "../bar/core.ts";
 import { closeDrawer, isDrawerOpen, openDrawer } from "./window-shell.tsx";
+import { awayFromHome } from "./mobile-back.ts";
 import { goHome } from "./views.ts";
 
 const IGNORE_SELECTOR =
@@ -28,14 +28,11 @@ export function initMobileSwipe() {
   } | null = null;
 
   function atHome(): boolean {
-    return S.link !== "linked" || (S.view === "chat" && S.session === null);
+    return !awayFromHome();
   }
 
   function canSwipeNew(): boolean {
-    if (S.link !== "linked") return false;
-    // Already on an empty new chat: nothing to swipe away.
-    if (S.view === "chat" && S.session === null) return false;
-    return true;
+    return awayFromHome();
   }
 
   function clearDragStyles(d: NonNullable<typeof drag>) {

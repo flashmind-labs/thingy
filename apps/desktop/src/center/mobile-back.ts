@@ -9,7 +9,7 @@ import { pane } from "../bar/pane.ts";
 import { S } from "../bar/core.ts";
 import { closeDrawer, isDrawerOpen, setMobileBackHandler, shell } from "./window-shell.tsx";
 import { windowHistory } from "./window-router.ts";
-import { currentLocation, goHome } from "./views.ts";
+import { currentLocation, go, goHome } from "./views.ts";
 
 interface AndroidBackBridge {
   setEnabled(enabled: boolean): void;
@@ -34,12 +34,14 @@ function hasSentinel(): boolean {
   return state?.thingyBack === true;
 }
 
-function awayFromHome(): boolean {
+export function awayFromHome(): boolean {
   if (S.link !== "linked") return false;
   const loc = currentLocation();
   if (loc) {
     const t = loc.target;
-    if (t !== null && typeof t === "object" && "chat" in t) return t.chat.session !== null;
+    if (t !== null && typeof t === "object" && "chat" in t) {
+      return t.chat.session !== null || S.session !== null;
+    }
     return true;
   }
   return S.view !== "chat" || S.session !== null;
@@ -58,6 +60,8 @@ export function canHandleBack(): boolean {
 /// with whether back can be handled in-app.
 export function syncMobileBack() {
   if (!MOBILE || !initialized || typeof window === "undefined") return;
+  const away = awayFromHome();
+  if (shell.state.away !== away) shell.setState({ away });
   const needed = canHandleBack();
   const bridge = androidBridge();
   if (bridge) {
@@ -93,7 +97,8 @@ function handleBackAction() {
   }
 
   if (awayFromHome()) {
-    goHome();
+    if (S.view === "app-perms" || S.view === "mcp-server") go("apps");
+    else goHome();
     syncMobileBack();
   }
 }
@@ -112,7 +117,7 @@ export function initMobileBack() {
   if (!MOBILE || initialized || typeof window === "undefined") return;
   initialized = true;
   window.__thingyHandleBack = handleBackAction;
-  setMobileBackHandler(() => { goHome(); syncMobileBack(); });
+  setMobileBackHandler(handleBackAction);
   window.addEventListener("popstate", handlePopState);
   onLayerChange(syncMobileBack);
   onSettingsChange(syncMobileBack);
