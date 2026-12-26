@@ -73,11 +73,11 @@ RUN case "$(uname -m)" in \
 # user as `rayfish`, since its rootless mode refuses root. Keep the version the
 # same as `ray-proto` in crates/server/Cargo.toml.
 RUN case "$(uname -m)" in \
-        x86_64) sum=eadfb0ab7a917b9f3010b28c99981d056cec107b8523e61903050c012529b83c ;; \
-        aarch64) sum=1afea7534347519d4919b8eb3fba398e7fba18761e0f44f4095eef7dd10b527c ;; \
+        x86_64) sum=67073fed61f5e179fbbfd4d6a9cf5ff6515cb35272f465ccad3a13c105052e75 ;; \
+        aarch64) sum=33caed21c28c6cfc3bf814aff0ba65ae3d8e13d99b2cf7ecc48fe20203e1a8b5 ;; \
         *) echo "no Rayfish build for $(uname -m)" >&2; exit 1 ;; \
     esac \
-    && curl -fsSL -o /usr/local/bin/ray "https://github.com/rayfish/rayfish/releases/download/v0.5.23/ray-linux-$(uname -m)-musl" \
+    && curl -fsSL -o /usr/local/bin/ray "https://github.com/rayfish/rayfish/releases/download/v0.5.24/ray-linux-$(uname -m)-musl" \
     && echo "$sum  /usr/local/bin/ray" | sha256sum -c - \
     && chmod 755 /usr/local/bin/ray \
     && groupadd --system --gid 47200 rayfish \
