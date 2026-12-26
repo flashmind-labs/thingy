@@ -42,7 +42,7 @@ function start(view: PerfView): PerfRecorder {
 }
 
 function send(batch: PerfBatch) {
-  window.__TAURI__.core.invoke("desktop_ui_metrics", { batch }).catch(() => {});
+  window.__TAURI__?.core.invoke("desktop_ui_metrics", { batch }).catch(() => {});
 }
 
 /// The entry types this webview reports; WebKit has no long tasks or long animation frames.
