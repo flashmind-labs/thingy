@@ -197,6 +197,22 @@ async fn a_mac_that_allows_no_commands_starts_nothing_until_it_does() {
 }
 
 #[tokio::test]
+async fn a_mac_that_has_not_said_what_it_allows_starts_nothing() {
+    let fixture = Fixture::waiting(false).await;
+    let (_, _endpoint, connection) = dial_mac_as(&fixture.linked, fixture.key.clone()).await;
+
+    // As when a run ends just after the Mac linked.
+    resume_on_mac(&fixture.linked.app, &fixture.user).await;
+    sleep(Duration::from_millis(500)).await;
+    assert_eq!(fixture.waits().await, 1);
+    assert_eq!(crate::lock(&fixture.runs).len(), 1);
+
+    allow(&connection, true).await;
+    fixture.until("the wait is taken", 0).await;
+    fixture.until_runs(2).await;
+}
+
+#[tokio::test]
 async fn a_routine_deleted_while_it_waits_is_dropped() {
     let fixture = Fixture::waiting(false).await;
     let id = fixture.job.id.to_string();

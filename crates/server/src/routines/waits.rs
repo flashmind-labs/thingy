@@ -196,10 +196,11 @@ impl Drop for ResumingGuard<'_> {
     }
 }
 
-/// Starts the runs of `user` that waited for their Mac, if it can be used now. Each starts on
-/// its own, as one may have to wait for its chat.
+/// Starts the runs of `user` that waited for their Mac, if it can be used now. One that has not
+/// said yet what it allows starts them once it does. Each starts on its own, as one may have to
+/// wait for its chat.
 pub(crate) async fn resume_on_mac(app: &Arc<App>, user: &Arc<User>) {
-    if !app.runs_commands_of(user.id()) {
+    if !app.runs_routines_of(user.id()) {
         return;
     }
 

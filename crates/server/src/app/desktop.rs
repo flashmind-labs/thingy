@@ -103,6 +103,8 @@ struct Link {
     screens: Arc<Screens>,
     /// What the user lets the assistant do on it, as it last pushed.
     access: Arc<Mutex<Access>>,
+    /// Whether `access` is what it said, or it had its time to say.
+    access_settled: Arc<AtomicBool>,
     /// Its name as the user sees it, from when its key was linked.
     name: Option<String>,
 }
@@ -123,6 +125,7 @@ impl Desktops {
         let pushed = Pushed {
             screens: Arc::new(Screens::default()),
             access: Arc::new(Mutex::new(Access::ALL)),
+            access_settled: Arc::default(),
             access_told: Arc::default(),
         };
         let link = Link {
@@ -131,6 +134,7 @@ impl Desktops {
             connection: connection.clone(),
             screens: pushed.screens.clone(),
             access: pushed.access.clone(),
+            access_settled: pushed.access_settled.clone(),
             name,
         };
         let old = self.lock().insert(connection.remote_id(), link);
@@ -234,12 +238,12 @@ impl App {
             }
         };
         let pushed = self.desktops.add(&user, connection.clone(), name);
-        let access_told = pushed.access_told.clone();
+        let told = pushed.clone();
         let taking = async {
             tokio::join!(
                 take_pushes(&connection, pushed),
                 take_tunnels(&connection, &user, &self.desktops),
-                self.resume_routines(&user, &access_told),
+                self.resume_routines(&user, &told),
             );
         };
         let closed = tokio::select! {
@@ -253,9 +257,13 @@ impl App {
 
     /// Starts the routines that waited for `user`'s Mac: once it said what it allows, and again
     /// each time that changes. Never returns; the link's end drops it.
-    async fn resume_routines(self: &Arc<Self>, user: &str, access_told: &Notify) {
-        if timeout(ACCESS_WAIT, access_told.notified()).await.is_err() {
+    async fn resume_routines(self: &Arc<Self>, user: &str, pushed: &Pushed) {
+        if timeout(ACCESS_WAIT, pushed.access_told.notified())
+            .await
+            .is_err()
+        {
             log::debug!("the Mac did not say what it allows; user={user}");
+            pushed.access_settled.store(true, Ordering::Release);
         }
 
         loop {
@@ -263,7 +271,7 @@ impl App {
                 waits::resume_on_mac(self, &user).await;
             }
 
-            access_told.notified().await;
+            pushed.access_told.notified().await;
         }
     }
 
@@ -298,6 +306,21 @@ impl App {
         self.mac_of(user).is_some_and(|mac| mac.access.commands)
     }
 
+    /// Whether routines that waited for `user`'s Mac may start on it: not before it said what it
+    /// allows, as until then it seems to allow everything.
+    pub(crate) fn runs_routines_of(&self, user: &str) -> bool {
+        self.desktops
+            .newest(user, |link| {
+                link.access_settled.load(Ordering::Acquire)
+                    && link
+                        .access
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .commands
+            })
+            .unwrap_or(false)
+    }
+
     /// `user`'s Mac when they let the assistant see and use its screen.
     pub(crate) fn screen_of(&self, user: &str) -> Option<Connection> {
         self.mac_of(user)
@@ -316,6 +339,8 @@ impl App {
 pub(crate) struct Pushed {
     screens: Arc<Screens>,
     access: Arc<Mutex<Access>>,
+    /// Whether `access` is what the Mac said, or it had its time to say.
+    access_settled: Arc<AtomicBool>,
     /// Woken each time the Mac pushes its access.
     access_told: Arc<Notify>,
 }
@@ -404,6 +429,7 @@ async fn take_stream(mut recv: RecvStream, pushed: Pushed) {
     let Pushed {
         screens,
         access,
+        access_settled,
         access_told,
     } = pushed;
     let mut updates = 0u64;
@@ -421,6 +447,7 @@ async fn take_stream(mut recv: RecvStream, pushed: Pushed) {
                     now.screen
                 );
                 *access.lock().unwrap_or_else(PoisonError::into_inner) = now;
+                access_settled.store(true, Ordering::Release);
                 access_told.notify_one();
             }
             Ok(Some(other)) => log::debug!("an unknown push from the Mac: {other:?}"),
