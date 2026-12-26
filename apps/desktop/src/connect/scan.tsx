@@ -6,8 +6,10 @@ export function Scan({ onRead, disabled }: { onRead: (scan: SignIn) => void; dis
   const [camera, show] = useState(false);
   const [error, fail] = useState("");
   const video = useRef<HTMLVideoElement>(null);
+  const captureInput = useRef<HTMLInputElement>(null);
   const received = useRef(onRead);
   received.current = onRead;
+  const hasLiveCamera = typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
 
   async function read(value: string) {
     const scan = await invoke<SignIn>("scan_assistant", { value });
@@ -58,10 +60,24 @@ export function Scan({ onRead, disabled }: { onRead: (scan: SignIn) => void; dis
     } catch (reason) { fail(String(reason)); }
   }
 
+  function startScan() {
+    fail("");
+    if (hasLiveCamera) {
+      show(!camera);
+    } else {
+      captureInput.current?.click();
+    }
+  }
+
   return <>
     {camera && <video ref={video} muted playsInline style={{ width: "100%", maxHeight: 220 }} />}
+    <input ref={captureInput} hidden disabled={disabled} type="file" accept="image/*" capture="environment" onChange={event => {
+      const file = event.currentTarget.files?.[0];
+      event.currentTarget.value = "";
+      if (file) void image(file);
+    }} />
     <div className="dline">
-      <button className="dbtn pri" disabled={disabled} onClick={() => { fail(""); show(!camera); }}>{camera ? "Cancel scan" : "Scan QR code"}</button>
+      <button className="dbtn pri" disabled={disabled} onClick={startScan}>{camera ? "Cancel scan" : "Scan QR code"}</button>
       {!camera && <label className="dbtn">Open QR image<input hidden disabled={disabled} type="file" accept="image/*" onChange={event => {
         const file = event.currentTarget.files?.[0];
         event.currentTarget.value = "";

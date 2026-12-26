@@ -644,13 +644,19 @@ export async function webInvoke<T = unknown>(
     }
 
     case "link_offer": {
-      const identity = await getIdentity();
-      const uri = `thingy://link?key=${identity.publicHex}`;
+      const invite = await client.call<{
+        code: string;
+        uri?: string;
+        expires_at?: unknown;
+        expires_in?: number;
+      }>("InviteDevice", { name: "Device" });
+      const serverId = client.getServerId();
+      const uri = serverId ? `thingy-pair:${serverId}:${invite.code}` : (invite.uri || invite.code);
       return {
         uri,
-        code: identity.publicHex.slice(0, 12),
+        code: formatJoinCode(invite.code),
         qr_svg: await QRCode.toString(uri, { type: "svg", margin: 1 }).catch(() => ""),
-        expires_in: 300,
+        expires_in: typeof invite.expires_in === "number" ? invite.expires_in : parseExpiresIn(invite.expires_at, 600),
       } as T;
     }
 
