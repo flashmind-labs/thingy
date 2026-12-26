@@ -697,8 +697,26 @@ export async function webInvoke<T = unknown>(
       } as T;
     }
 
-    case "list_devices":
-      return (await client.call("ListDevices", {})) as T;
+    case "list_devices": {
+      try {
+        const linked = await client.call<Array<{
+          id: string;
+          name: string;
+          kind: string | Record<string, unknown>;
+          primary: boolean;
+          this_device: boolean;
+        }>>("ListDevices", {});
+        const devices = (Array.isArray(linked) ? linked : []).map(d => {
+          const kind = typeof d.kind === "string"
+            ? d.kind.toLowerCase()
+            : ("Phone" in d.kind || "phone" in d.kind ? "phone" : "desktop");
+          return { id: d.id, name: d.name, kind, primary: Boolean(d.primary), this_device: Boolean(d.this_device) };
+        });
+        return { devices, server: "answered" } as T;
+      } catch {
+        return { devices: [], server: "unreachable" } as T;
+      }
+    }
 
     case "remove_device":
       return (await client.call("RemoveDevice", { id: strArg(args, "id") })) as T;
