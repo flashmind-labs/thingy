@@ -12,8 +12,8 @@ use std::{sync::Arc, time::SystemTime};
 use tauri::{AppHandle, State};
 use thingy_proto::{
     DeviceInvite, DeviceKind as AccountDeviceKind, InviteDevice, JoinAccount, JoinPreview,
-    LinkedDevice, ListDevices, PeekInvite, RemoveDevice,
-    link::{format_join_code, join_code, pairing_uri},
+    LinkDevice, LinkedDevice, ListDevices, PeekInvite, RemoveDevice,
+    link::{LinkOffer, format_join_code, join_code, pairing_uri},
 };
 
 /// A join code for a phone to scan or type.
@@ -152,6 +152,16 @@ pub async fn invite_phone(thingy: Service<'_>) -> Result<PhoneInvite> {
 #[tauri::command]
 pub async fn remove_device(thingy: Service<'_>, id: String) -> Result<()> {
     thingy.call(RemoveDevice { id }).await
+}
+
+/// Approves a new device's signed `LinkOffer` (`thingy-link:...`) so it joins
+/// this account. Returns the newly linked device's name.
+#[tauri::command]
+pub async fn approve_device_link(thingy: Service<'_>, value: String) -> Result<String> {
+    let offer = LinkOffer::parse(&value)
+        .map_err(|e| DesktopError::BadRequest(e.to_string()))?;
+    let linked = thingy.call(LinkDevice { offer }).await?;
+    Ok(linked.name)
 }
 
 /// Moves this Mac's account into the one that showed `code`, starting one

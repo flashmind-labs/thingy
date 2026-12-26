@@ -205,6 +205,7 @@ pub fn run_with(context: tauri::Context) {
             thingy::assistant::connect_assistant,
             thingy::assistant::scan_assistant,
             thingy::devices::invite_phone,
+            thingy::devices::approve_device_link,
             thingy::devices::join_account,
             thingy::devices::list_devices,
             thingy::devices::remove_device,

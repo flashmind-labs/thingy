@@ -12,6 +12,7 @@ const STORE_NAME = "kv";
 const KEY_ID = "device-secret-key-v1";
 const FALLBACK_STORAGE_KEY = "thingy.web.deviceSecretKey.v1";
 const SESSION_CONTEXT = new TextEncoder().encode("thingy-session/1\0");
+const LINK_CONTEXT = new TextEncoder().encode("thingy-link/1");
 
 export interface DeviceIdentity {
   secret: Uint8Array;
@@ -168,4 +169,26 @@ export async function signSessionStart(
     at: atSeconds,
     signature,
   };
+}
+
+/// Builds `thingy_proto::link::message(server, device, signed_at, name)` and signs it.
+export function signLinkOfferBytes(
+  identity: DeviceIdentity,
+  serverHex: string,
+  name: string,
+  signedAtSeconds: number,
+): Uint8Array {
+  const serverBytes = hexToBytes(serverHex);
+  if (serverBytes.length !== 32) {
+    throw new Error("server id must be 32 bytes");
+  }
+  const nameBytes = new TextEncoder().encode(name);
+  const msg = new Uint8Array(LINK_CONTEXT.length + 32 + 32 + 8 + nameBytes.length);
+  msg.set(LINK_CONTEXT, 0);
+  msg.set(serverBytes, LINK_CONTEXT.length);
+  msg.set(identity.publicBytes, LINK_CONTEXT.length + 32);
+  const view = new DataView(msg.buffer, LINK_CONTEXT.length + 64, 8);
+  view.setBigUint64(0, BigInt(signedAtSeconds), false);
+  msg.set(nameBytes, LINK_CONTEXT.length + 72);
+  return ed.sign(msg, identity.secret);
 }

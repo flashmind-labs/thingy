@@ -2,16 +2,26 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "../ui/tauri.ts";
 import { decode, decodeImage, type SignIn } from "./qr.ts";
 
-export function Scan({ onRead, disabled }: { onRead: (scan: SignIn) => void; disabled: boolean }) {
+export function Scan({ onRead, onRaw, disabled }: {
+  onRead: (scan: SignIn) => void;
+  onRaw?: (value: string) => Promise<boolean>;
+  disabled: boolean;
+}) {
   const [camera, show] = useState(false);
   const [error, fail] = useState("");
   const video = useRef<HTMLVideoElement>(null);
   const captureInput = useRef<HTMLInputElement>(null);
   const received = useRef(onRead);
   received.current = onRead;
+  const rawHandler = useRef(onRaw);
+  rawHandler.current = onRaw;
   const hasLiveCamera = typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
 
   async function read(value: string) {
+    if (rawHandler.current && await rawHandler.current(value)) {
+      fail("");
+      return;
+    }
     const scan = await invoke<SignIn>("scan_assistant", { value });
     received.current(scan);
     fail("");

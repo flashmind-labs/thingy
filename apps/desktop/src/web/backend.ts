@@ -1,7 +1,8 @@
 // Browser backend for Thingy: implements the Tauri invoke/Channel/listen/emit
 // surface over thingy-server's /v1/ws msgpack WebSocket endpoint.
 import QRCode from "qrcode";
-import { getIdentity, resetIdentity } from "./identity.ts";
+import { encode as mpEncode, decode as mpDecode } from "@msgpack/msgpack";
+import { getIdentity, resetIdentity, signLinkOfferBytes } from "./identity.ts";
 import { renderMarkdownHtml } from "./markdown.ts";
 import { ThingyWsClient } from "./ws-client.ts";
 import { MOBILE } from "../ui/platform.ts";
@@ -661,6 +662,23 @@ export async function webInvoke<T = unknown>(
         } as T;
       }
       const identity = await getIdentity();
+      const serverId = client.getServerId();
+      if (serverId) {
+        const name = "Browser";
+        const signedAt = Math.floor(Date.now() / 1000);
+        const signature = signLinkOfferBytes(identity, serverId, name, signedAt);
+        const encoded = mpEncode([identity.publicBytes, name, signedAt, signature]);
+        let bin = "";
+        for (let i = 0; i < encoded.length; i++) bin += String.fromCharCode(encoded[i]!);
+        const b64url = btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+        const uri = `thingy-link:${b64url}`;
+        return {
+          uri,
+          code: identity.publicHex.slice(0, 6).toUpperCase(),
+          qr_svg: await QRCode.toString(uri, { type: "svg", margin: 1 }).catch(() => ""),
+          expires_in: 600,
+        } as T;
+      }
       const uri = `thingy://link?key=${identity.publicHex}`;
       return {
         uri,
@@ -668,6 +686,27 @@ export async function webInvoke<T = unknown>(
         qr_svg: await QRCode.toString(uri, { type: "svg", margin: 1 }).catch(() => ""),
         expires_in: 300,
       } as T;
+    }
+
+    case "approve_device_link": {
+      const raw = strArg(args, "value").trim();
+      if (!raw.startsWith("thingy-link:")) throw new Error("not a link code");
+      const b64 = raw.slice("thingy-link:".length).replace(/-/g, "+").replace(/_/g, "/");
+      const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+      const bin = atob(padded);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const decoded = mpDecode(bytes) as [Uint8Array, string, number, Uint8Array];
+      if (!Array.isArray(decoded) || decoded.length !== 4) throw new Error("not a link code");
+      const linked = await client.call<{ name?: string }>("LinkDevice", {
+        offer: {
+          device: decoded[0],
+          name: decoded[1],
+          signed_at: decoded[2],
+          signature: decoded[3],
+        },
+      });
+      return (linked?.name ?? "Device") as T;
     }
 
     case "join_account": {
