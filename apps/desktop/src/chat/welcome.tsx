@@ -45,7 +45,7 @@ export function Welcome({ bot = null, send, edit, suggest }: { suggest: (() => P
       <AvatarFace mood="idle" />
       <h1>Connect a model provider</h1>
       <p>{providerAuth.can_change
-        ? "Sign in with your ChatGPT plan or connect OpenRouter to start chatting."
+        ? "Sign in with your ChatGPT plan, connect OpenRouter, or link your laptop to start chatting."
         : "Ask the server owner to connect ChatGPT or OpenRouter in Settings > Models."}</p>
       {providerAuth.can_change && <div className="dstarters">
         <button type="button" className="dbtn" disabled={connecting !== null} onClick={() => void connect("chat_gpt")}>
@@ -53,6 +53,9 @@ export function Welcome({ bot = null, send, edit, suggest }: { suggest: (() => P
         </button>
         <button type="button" className="dbtn" disabled={connecting !== null} onClick={() => void connect("open_router")}>
           {connecting === "open_router" ? "Waiting for browser…" : "Connect with OpenRouter"}
+        </button>
+        <button type="button" className="dbtn" disabled={connecting !== null} onClick={() => void invoke("center_open", { target: "invite" }).catch(() => {})}>
+          Link your laptop
         </button>
       </div>}
       {connectError && <p className="derr" role="alert">{connectError}</p>}

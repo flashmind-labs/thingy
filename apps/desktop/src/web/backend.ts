@@ -1,5 +1,6 @@
 // Browser backend for Thingy: implements the Tauri invoke/Channel/listen/emit
 // surface over thingy-server's /v1/ws msgpack WebSocket endpoint.
+import QRCode from "qrcode";
 import { getIdentity, resetIdentity } from "./identity.ts";
 import { renderMarkdownHtml } from "./markdown.ts";
 import { ThingyWsClient } from "./ws-client.ts";
@@ -17,6 +18,182 @@ export class WebChannel<T = unknown> {
 }
 
 type EventHandler = (event: { payload: unknown }) => void;
+
+const ADDRESS_STORAGE = "thingy.web.oauthCallback.v1";
+
+// If this page was opened as an OAuth callback popup (`/auth/callback`),
+// forward the query parameters back to the opener and close the window.
+if (typeof window !== "undefined" && window.location?.pathname === "/auth/callback") {
+  const params = new URLSearchParams(window.location.search);
+  const payload = {
+    type: "thingy-oauth-callback",
+    code: params.get("code") ?? "",
+    state: params.get("state") ?? "",
+    client_id: params.get("client_id") ?? null,
+    error: params.get("error_description") ?? params.get("error") ?? null,
+    at: Date.now(),
+  };
+  try {
+    window.opener?.postMessage(payload, window.location.origin);
+  } catch {
+    // Ignore cross-origin opener errors.
+  }
+  try {
+    localStorage.setItem(ADDRESS_STORAGE, JSON.stringify(payload));
+  } catch {
+    // Ignore storage errors.
+  }
+  try {
+    const channel = new BroadcastChannel("thingy-oauth");
+    channel.postMessage(payload);
+    channel.close();
+  } catch {
+    // Ignore BroadcastChannel errors.
+  }
+  window.close();
+}
+
+function parseOAuthCallbackInput(input: string, fallbackState: string): {
+  code: string;
+  state: string;
+  client_id: string | null;
+} {
+  const trimmed = input.trim();
+  if (!trimmed) throw new Error("Sign-in cancelled.");
+  try {
+    const url = new URL(trimmed);
+    const err = url.searchParams.get("error_description") ?? url.searchParams.get("error");
+    if (err) throw new Error(err);
+    const code = url.searchParams.get("code");
+    if (!code) throw new Error("Callback URL did not include an authorization code.");
+    return {
+      code,
+      state: url.searchParams.get("state") ?? fallbackState,
+      client_id: url.searchParams.get("client_id"),
+    };
+  } catch (e) {
+    if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) throw e;
+    return { code: trimmed, state: fallbackState, client_id: null };
+  }
+}
+
+async function waitForPopupCallback(
+  popup: Window | null,
+  expectedState: string,
+  timeoutMs = 300_000,
+): Promise<{ code: string; state: string; client_id: string | null }> {
+  return new Promise((resolve, reject) => {
+    let done = false;
+    let channel: BroadcastChannel | null = null;
+    const finish = (err: Error | null, result?: { code: string; state: string; client_id: string | null }) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      clearInterval(poll);
+      window.removeEventListener("message", onMessage);
+      window.removeEventListener("storage", onStorage);
+      try {
+        channel?.close();
+      } catch {
+        // Ignore close errors.
+      }
+      if (err) reject(err);
+      else if (result) resolve(result);
+    };
+
+    const handlePayload = (raw: unknown) => {
+      if (!raw || typeof raw !== "object") return;
+      const data = raw as Record<string, unknown>;
+      if (data.type !== "thingy-oauth-callback") return;
+      if (typeof data.error === "string" && data.error) {
+        finish(new Error(data.error));
+        return;
+      }
+      const code = typeof data.code === "string" ? data.code : "";
+      const state = typeof data.state === "string" && data.state ? data.state : expectedState;
+      const clientId = typeof data.client_id === "string" ? data.client_id : null;
+      if (!code) return;
+      finish(null, { code, state, client_id: clientId });
+    };
+
+    const onMessage = (ev: MessageEvent) => {
+      if (ev.origin !== window.location.origin) return;
+      handlePayload(ev.data);
+    };
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key !== ADDRESS_STORAGE || !ev.newValue) return;
+      try {
+        handlePayload(JSON.parse(ev.newValue));
+      } catch {
+        // Ignore malformed storage values.
+      }
+    };
+
+    window.addEventListener("message", onMessage);
+    window.addEventListener("storage", onStorage);
+    try {
+      channel = new BroadcastChannel("thingy-oauth");
+      channel.onmessage = ev => handlePayload(ev.data);
+    } catch {
+      // BroadcastChannel unavailable.
+    }
+
+    const poll = setInterval(() => {
+      if (popup && popup.closed) {
+        finish(new Error("Sign-in window was closed before finishing."));
+      }
+    }, 500);
+
+    const timer = setTimeout(() => {
+      finish(new Error("Timed out waiting for sign-in to finish."));
+    }, timeoutMs);
+  });
+}
+
+async function connectProviderInBrowser(provider: string): Promise<unknown> {
+  const isLoopback =
+    typeof window !== "undefined" &&
+    window.location.protocol === "http:" &&
+    window.location.hostname === "127.0.0.1" &&
+    window.location.port !== "";
+
+  const needsPasteFallback = provider === "chat_gpt" && !isLoopback;
+  const redirectUri = needsPasteFallback
+    ? "http://127.0.0.1:1455/auth/callback"
+    : `${window.location.origin}/auth/callback`;
+
+  const started = await client.call<{ auth_url: string; state: string }>("StartProviderAuth", {
+    provider,
+    redirect_uri: redirectUri,
+  });
+
+  if (needsPasteFallback) {
+    window.open(started.auth_url, "_blank", "noopener,noreferrer");
+    const pasted = window.prompt(
+      "Sign in to ChatGPT in the opened tab. When it redirects to http://127.0.0.1:1455/auth/callback?..., copy that full URL from the address bar and paste it here:",
+    );
+    if (!pasted) throw new Error("Sign-in cancelled.");
+    const parsed = parseOAuthCallbackInput(pasted, started.state);
+    return client.call("FinishProviderAuth", {
+      provider,
+      code: parsed.code,
+      state: parsed.state,
+      client_id: parsed.client_id,
+    });
+  }
+
+  const popup = window.open(started.auth_url, "thingy-oauth", "width=560,height=720");
+  if (!popup) {
+    throw new Error("Pop-up blocked. Allow pop-ups for this site and try again.");
+  }
+  const cb = await waitForPopupCallback(popup, started.state);
+  return client.call("FinishProviderAuth", {
+    provider,
+    code: cb.code,
+    state: cb.state,
+    client_id: cb.client_id,
+  });
+}
 
 const listeners = new Map<string, Set<EventHandler>>();
 const client = new ThingyWsClient();
@@ -405,7 +582,7 @@ export async function webInvoke<T = unknown>(
       return {
         uri,
         code: identity.publicHex.slice(0, 12),
-        qr_svg: "",
+        qr_svg: await QRCode.toString(uri, { type: "svg", margin: 1 }).catch(() => ""),
         expires_in: 300,
       } as T;
     }
@@ -428,11 +605,11 @@ export async function webInvoke<T = unknown>(
     }
 
     case "invite_phone": {
-      const name = strArg(args, "name") || "Device";
+      const name = strArg(args, "name") || "Laptop";
       const invite = await client.call<{ code: string; expires_in?: number }>("InviteDevice", { name });
       return {
         code: invite.code,
-        qr_svg: "",
+        qr_svg: await QRCode.toString(invite.code, { type: "svg", margin: 1 }).catch(() => ""),
         expires_in: invite.expires_in ?? 300,
       } as T;
     }
@@ -868,6 +1045,36 @@ export async function webInvoke<T = unknown>(
       return (await client.call("SetCustomInstructions", { text: strArg(args, "text") })) as T;
     case "provider_auth":
       return (await client.call("GetProviderAuth", {})) as T;
+    case "connect_provider_auth":
+      return (await connectProviderInBrowser(strArg(args, "provider"))) as T;
+    case "disconnect_provider_auth":
+      return (await client.call("DisconnectProviderAuth", { provider: strArg(args, "provider") })) as T;
+    case "set_openrouter_chat":
+      return (await client.call("SetOpenRouterChat", { allowed: boolArg(args, "allowed") })) as T;
+    case "owner_models":
+      return (await client.call("GetOwnerModels", {})) as T;
+    case "owner_model_choices":
+      return (await client.call("ListOwnerModelChoices", {})) as T;
+    case "set_owner_model":
+      return (await client.call("SetOwnerModel", args)) as T;
+    case "test_owner_model":
+      return (await client.call("TestOwnerModel", args)) as T;
+    case "set_job_thinking":
+      return (await client.call("SetJobThinking", args)) as T;
+    case "provider_routing":
+      return (await client.call("GetProviderRouting", args)) as T;
+    case "set_provider_routing":
+      return (await client.call("SetProviderRouting", args)) as T;
+    case "compaction_settings":
+      return (await client.call("GetCompactionSettings", {})) as T;
+    case "set_compaction_settings":
+      return (await client.call("SetCompactionSettings", args)) as T;
+    case "credits":
+      return (await client.call("GetCredits", {})) as T;
+    case "usage_details":
+      return (await client.call("GetUsageDetails", args)) as T;
+    case "context_usage":
+      return (await client.call("GetContextUsage", { session_id: strArg(args, "session") })) as T;
     case "server_keys":
       return (await client.call("GetServerKeys", {})) as T;
     case "set_server_key":

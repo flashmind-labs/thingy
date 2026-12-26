@@ -1,6 +1,6 @@
 //! OpenRouter OAuth PKCE flow and sealed key storage.
 
-use super::{Pkce, validate_loopback_redirect};
+use super::{Pkce, validate_web_redirect};
 use crate::{
     account::credentials::{CredentialKey, ServerAuthOwner},
     store::Store,
@@ -29,7 +29,7 @@ pub fn build_authorize_url(
     state: Option<&str>,
 ) -> Result<Url> {
     if let Some(callback) = callback_url {
-        validate_loopback_redirect(callback, CALLBACK_PATH)?;
+        validate_web_redirect(callback, CALLBACK_PATH)?;
     }
 
     let mut url = Url::parse(authorize_url).context("parsing OpenRouter authorize URL")?;

@@ -139,6 +139,33 @@ pub fn validate_loopback_redirect(
     Ok(parsed)
 }
 
+/// Validates that a redirect URI uses `http` or `https` and matches
+/// `expected_path`, with no query or fragment. Used for browser OAuth flows
+/// such as OpenRouter where the web app may be served on a non-loopback host.
+pub fn validate_web_redirect(redirect_uri: &str, expected_path: &str) -> anyhow::Result<url::Url> {
+    let parsed = url::Url::parse(redirect_uri)
+        .map_err(|_| anyhow::anyhow!("redirect URI is not a valid URL"))?;
+
+    anyhow::ensure!(
+        matches!(parsed.scheme(), "http" | "https"),
+        "redirect URI must use http or https"
+    );
+    anyhow::ensure!(
+        parsed.host_str().is_some(),
+        "redirect URI must include a host"
+    );
+    anyhow::ensure!(
+        parsed.path() == expected_path,
+        "redirect URI path must be {expected_path}"
+    );
+    anyhow::ensure!(
+        parsed.query().is_none() && parsed.fragment().is_none(),
+        "redirect URI must not have a query or fragment"
+    );
+
+    Ok(parsed)
+}
+
 #[cfg(test)]
 #[path = "../../tests/agent_auth.rs"]
 mod tests;
