@@ -28,9 +28,9 @@ fn hears_the_formats_every_hearing_model_takes() {
     );
     assert_eq!(
         sent_as("a.m4a", "audio/x-m4a").as_deref(),
-        Some("audio/m4a")
+        Some("audio/mp4")
     );
-    assert_eq!(sent_as("a.m4a", "audio/mp4").as_deref(), Some("audio/m4a"));
+    assert_eq!(sent_as("a.m4a", "audio/mp4").as_deref(), Some("audio/mp4"));
     assert_eq!(sent_as("A.WAV", "").as_deref(), Some("audio/wav"));
     assert_eq!(
         sent_as("a", "audio/ogg; codecs=opus").as_deref(),
@@ -45,6 +45,6 @@ fn hears_the_formats_every_hearing_model_takes() {
 fn every_kind_of_audio_can_be_transcribed() {
     for mime in crate::protocol::VOICE_TYPES {
         let kind = handed("a", mime, b"").audio().expect("a known kind");
-        assert!(crate::protocol::VOICE_TYPES.contains(&kind.transcribed_as()));
+        assert!(crate::protocol::VOICE_TYPES.contains(&kind.media_type()));
     }
 }

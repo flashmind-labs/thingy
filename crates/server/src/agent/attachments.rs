@@ -1,8 +1,7 @@
 //! Files the user hands Thingy, shown to the model.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use flashmind::types::ContentPart;
-use strum::EnumString;
+use flashmind::types::{AudioInputFormat, ContentPart};
 
 /// Most characters of a text file shown to the model inline.
 const MAX_INLINE: usize = 40_000;
@@ -21,76 +20,6 @@ const TEXT_TYPES: &[&str] = &[
     "application/ld+json",
 ];
 
-/// A kind of audio file Thingy hears, by its type or its name's extension.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumString)]
-#[strum(ascii_case_insensitive)]
-pub enum AudioKind {
-    #[strum(
-        serialize = "audio/wav",
-        serialize = "audio/x-wav",
-        serialize = "audio/wave",
-        serialize = "audio/vnd.wave",
-        serialize = "wav"
-    )]
-    Wav,
-    #[strum(serialize = "audio/mpeg", serialize = "audio/mp3", serialize = "mp3")]
-    Mp3,
-    #[strum(
-        serialize = "audio/mp4",
-        serialize = "audio/m4a",
-        serialize = "audio/x-m4a",
-        serialize = "m4a"
-    )]
-    M4a,
-    #[strum(
-        serialize = "audio/ogg",
-        serialize = "audio/opus",
-        serialize = "ogg",
-        serialize = "oga",
-        serialize = "opus"
-    )]
-    Ogg,
-    #[strum(serialize = "audio/webm")]
-    Webm,
-    #[strum(serialize = "audio/aac", serialize = "audio/x-aac", serialize = "aac")]
-    Aac,
-    #[strum(
-        serialize = "audio/flac",
-        serialize = "audio/x-flac",
-        serialize = "flac"
-    )]
-    Flac,
-}
-
-impl AudioKind {
-    /// The type to send a model that hears, or `None` for a kind some of them
-    /// refuse: OpenAI's take no AAC or FLAC. Flashmind makes the wire format
-    /// from what follows the slash, and OpenAI's refuse `mp4`.
-    fn heard_as(self) -> Option<&'static str> {
-        match self {
-            Self::Wav => Some("audio/wav"),
-            Self::Mp3 => Some("audio/mpeg"),
-            Self::M4a => Some("audio/m4a"),
-            Self::Ogg => Some("audio/ogg"),
-            Self::Webm => Some("audio/webm"),
-            Self::Aac | Self::Flac => None,
-        }
-    }
-
-    /// The type to transcribe it as, one of `VOICE_TYPES`.
-    pub fn transcribed_as(self) -> &'static str {
-        match self {
-            Self::Wav => "audio/wav",
-            Self::Mp3 => "audio/mpeg",
-            Self::M4a => "audio/mp4",
-            Self::Ogg => "audio/ogg",
-            Self::Webm => "audio/webm",
-            Self::Aac => "audio/aac",
-            Self::Flac => "audio/flac",
-        }
-    }
-}
-
 /// A file to show the model.
 pub struct Handed<'a> {
     pub name: &'a str,
@@ -99,15 +28,9 @@ pub struct Handed<'a> {
 }
 
 impl Handed<'_> {
-    /// The kind of audio it is, when it is audio.
-    pub fn audio(&self) -> Option<AudioKind> {
-        let mime = self.mime.split(';').next().unwrap_or("").trim();
-
-        if !mime.is_empty() && mime != "application/octet-stream" {
-            return mime.parse().ok();
-        }
-
-        self.name.rsplit_once('.')?.1.parse().ok()
+    /// The format of its audio, when it is audio.
+    pub fn audio(&self) -> Option<AudioInputFormat> {
+        AudioInputFormat::of_file(self.mime, self.name)
     }
 
     /// The file as text, when it is text.
@@ -157,12 +80,12 @@ fn tagged(file: &Handed<'_>, body: &str) -> String {
     )
 }
 
-/// `file` as audio for a model that hears, or `None` when it has to be
-/// transcribed or is no audio.
+/// `file` as audio for a model that hears, or `None` when it is no audio or
+/// some of those models refuse its format, so it has to be transcribed.
 pub fn heard(file: &Handed<'_>) -> Option<ContentPart> {
-    let media_type = file.audio()?.heard_as()?;
+    let format = file.audio().filter(|format| format.widely_accepted())?;
     Some(ContentPart::Audio {
-        media_type: media_type.to_owned(),
+        media_type: format.media_type().to_owned(),
         filename: file.name.to_owned(),
         data: STANDARD.encode(file.data),
     })

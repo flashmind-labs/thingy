@@ -165,7 +165,7 @@ fn text_part(text: String) -> ContentPart {
 /// The words said in the audio `file`; `None` when there are none or they
 /// could not be made out.
 async fn transcribe(voice: &Voice, file: &Upload) -> Option<String> {
-    let media_type = handed(file).audio()?.transcribed_as();
+    let media_type = handed(file).audio()?.media_type();
 
     match voice.transcribe_file(&file.data, media_type).await {
         Ok(said) => Some(said),

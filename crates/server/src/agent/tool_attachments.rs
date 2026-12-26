@@ -1,5 +1,4 @@
-//! The files each request carries: of those from tools only the newest `SHOWN`, none of them
-//! saved, and audio only for a model that hears.
+//! Files tools hand the model: only the newest `SHOWN` are sent, and none are saved.
 
 use super::forward::forward_llm;
 use flashmind::{
@@ -8,7 +7,6 @@ use flashmind::{
         CompletionRequest, CompletionStream, ContentPart, LlmProvider, Message, ModelInfo, Role,
     },
 };
-use futures::StreamExt;
 use std::sync::Arc;
 
 /// The most tool attachments one model call gets.
@@ -70,36 +68,6 @@ fn keep_recent(messages: &mut [Message]) {
     }
 }
 
-fn is_audio(part: &ContentPart) -> bool {
-    matches!(part, ContentPart::Audio { .. })
-}
-
-fn has_audio(messages: &[Message]) -> bool {
-    messages
-        .iter()
-        .flat_map(|message| message.parts.iter().flatten())
-        .any(is_audio)
-}
-
-/// Replaces audio with a note, for a model that refuses requests with any. The history keeps it
-/// when its turn was stopped or it could not be transcribed.
-fn leave_out_audio(messages: &mut [Message]) {
-    let parts = messages
-        .iter_mut()
-        .flat_map(|message| message.parts.iter_mut().flatten());
-
-    for part in parts {
-        if let ContentPart::Audio { filename, .. } = part {
-            *part = ContentPart::Text {
-                text: format!(
-                    "[{filename} is audio, which you cannot hear. If you need it, ask the user \
-                     to attach it again for a transcript, or to pick a model that takes audio.]"
-                ),
-            };
-        }
-    }
-}
-
 /// Drops every tool result's attachments, noting it in the output.
 pub(crate) fn drop_attachments(conversation: &mut Conversation) {
     for entry in conversation.entries_mut() {
@@ -115,8 +83,7 @@ pub(crate) fn drop_attachments(conversation: &mut Conversation) {
     }
 }
 
-/// A provider that sends only the newest tool attachments with each request, and audio only to
-/// models that hear.
+/// A provider that sends only the newest tool attachments with each request.
 pub struct RecentAttachments {
     inner: Arc<dyn LlmProvider>,
 }
@@ -134,23 +101,7 @@ forward_llm!(RecentAttachments {
 
     fn complete(&self, mut request: CompletionRequest) -> CompletionStream {
         keep_recent(&mut request.messages);
-
-        if !has_audio(&request.messages) {
-            return self.inner.complete(request);
-        }
-
-        let inner = self.inner.clone();
-        Box::pin(async_stream::stream! {
-            if !inner.capabilities(&request.model).await.audio {
-                leave_out_audio(&mut request.messages);
-            }
-
-            let mut events = inner.complete(request);
-
-            while let Some(event) = events.next().await {
-                yield event;
-            }
-        })
+        self.inner.complete(request)
     }
 });
 

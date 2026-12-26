@@ -168,7 +168,7 @@ async fn a_model_that_hears_gets_the_audio_and_the_chat_keeps_its_transcript() {
         matches!(
             &sent[..],
             [ContentPart::Text { .. }, ContentPart::Audio { media_type, data, .. }]
-                if media_type == "audio/m4a" && data == "YWJj"
+                if media_type == "audio/mp4" && data == "YWJj"
         ),
         "{sent:?}"
     );
