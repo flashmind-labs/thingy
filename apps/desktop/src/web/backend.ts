@@ -195,6 +195,18 @@ async function connectProviderInBrowser(provider: string): Promise<unknown> {
   });
 }
 
+function randomUuid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 const listeners = new Map<string, Set<EventHandler>>();
 const client = new ThingyWsClient();
 let reconnecting = false;
@@ -631,7 +643,7 @@ export async function webInvoke<T = unknown>(
       return (await client.call("SearchSessions", { query: strArg(args, "query") })) as T;
 
     case "new_chat": {
-      currentSession = crypto.randomUUID();
+      currentSession = randomUuid();
       return currentSession as T;
     }
 
@@ -688,7 +700,7 @@ export async function webInvoke<T = unknown>(
       return (await client.call("ListActiveRuns", {})) as T;
 
     case "send_prompt": {
-      const sessionId = optStrArg(args, "session") ?? crypto.randomUUID();
+      const sessionId = optStrArg(args, "session") ?? randomUuid();
       currentSession = sessionId;
       const onEvent = args.onEvent as WebChannel<BarEvent> | undefined;
       const segments = new Map<number, string>();
@@ -696,7 +708,7 @@ export async function webInvoke<T = unknown>(
 
       const payload: Record<string, unknown> = {
         session_id: sessionId,
-        request_id: crypto.randomUUID(),
+        request_id: randomUuid(),
         message: strArg(args, "message"),
         images: Array.isArray(args.images) ? args.images : [],
         model: null,
@@ -782,7 +794,7 @@ export async function webInvoke<T = unknown>(
     case "steer_run_with":
       return (await client.call("SteerRunWith", {
         run_id: strArg(args, "runId"),
-        id: strArg(args, "id") || crypto.randomUUID(),
+        id: strArg(args, "id") || randomUuid(),
         message: strArg(args, "message"),
         images: Array.isArray(args.images) ? args.images : [],
         files: Array.isArray(args.files) ? args.files : [],

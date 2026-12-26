@@ -1,6 +1,11 @@
 // Browser device identity: a 32-byte Ed25519 keypair persisted in IndexedDB
 // (with localStorage fallback), matching thingy-server's iroh::EndpointId format.
 import * as ed from "@noble/ed25519";
+import { sha512 } from "@noble/hashes/sha2.js";
+
+// Provide pure-JS SHA-512 so Ed25519 works on non-HTTPS origins (e.g. LAN/mesh HTTP)
+// where `crypto.subtle` is unavailable.
+ed.hashes.sha512 = sha512;
 
 const DB_NAME = "thingy-web";
 const STORE_NAME = "kv";
@@ -112,7 +117,7 @@ async function loadOrCreate(): Promise<DeviceIdentity> {
     secret = ed.utils.randomSecretKey();
     await writeStoredSecret(secret);
   }
-  const publicBytes = await ed.getPublicKeyAsync(secret);
+  const publicBytes = ed.getPublicKey(secret);
   return {
     secret,
     publicBytes,
@@ -128,7 +133,7 @@ export function getIdentity(): Promise<DeviceIdentity> {
 export async function resetIdentity(): Promise<DeviceIdentity> {
   const secret = ed.utils.randomSecretKey();
   await writeStoredSecret(secret);
-  const publicBytes = await ed.getPublicKeyAsync(secret);
+  const publicBytes = ed.getPublicKey(secret);
   const next: DeviceIdentity = {
     secret,
     publicBytes,
@@ -157,7 +162,7 @@ export async function signSessionStart(
   const view = new DataView(msg.buffer, SESSION_CONTEXT.length + 64, 8);
   view.setBigUint64(0, BigInt(atSeconds), false);
 
-  const signature = await ed.signAsync(msg, identity.secret);
+  const signature = ed.sign(msg, identity.secret);
   return {
     key: identity.publicHex,
     at: atSeconds,
