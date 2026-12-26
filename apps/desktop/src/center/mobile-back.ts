@@ -1,5 +1,7 @@
-// Bridges Android's native back gesture (WebView history popstate) to the
-// window's overlays, Settings sheet, mobile sidebar drawer and page history.
+// Bridges Android's native back gesture to the window's overlays, Settings
+// sheet, mobile sidebar drawer and page history. Uses the native Android
+// OnBackPressedCallback bridge when running inside the Tauri Android app, and
+// falls back to a history sentinel in mobile browsers.
 import { MOBILE } from "../ui/platform.ts";
 import { layerOpen, onLayerChange, popTopLayer } from "../ui/escape.ts";
 import { closeSettings, onSettingsChange, settingsIsOpen } from "../settings/sheet.ts";
@@ -9,8 +11,23 @@ import { closeDrawer, isDrawerOpen, shell } from "./window-shell.tsx";
 import { windowHistory } from "./window-router.ts";
 import { goHistory, goHome } from "./views.ts";
 
+interface AndroidBackBridge {
+  setEnabled(enabled: boolean): void;
+}
+
+declare global {
+  interface Window {
+    __thingyAndroidBack?: AndroidBackBridge;
+    __thingyHandleBack?: () => void;
+  }
+}
+
 let ignoringPop = 0;
 let initialized = false;
+
+function androidBridge(): AndroidBackBridge | null {
+  return typeof window !== "undefined" ? window.__thingyAndroidBack ?? null : null;
+}
 
 function hasSentinel(): boolean {
   const state = window.history.state as { thingyBack?: boolean } | null;
@@ -31,15 +48,18 @@ export function canHandleBack(): boolean {
   );
 }
 
-/// Synchronously keeps a single sentinel history entry at the top of the
-/// WebView stack whenever back can be handled in-app. Running synchronously
-/// inside user-initiated state changes prevents Android WebView's history
-/// manipulation intervention from skipping the entry.
+/// Keeps the native Android back callback (or browser history sentinel) in sync
+/// with whether back can be handled in-app.
 export function syncMobileBack() {
   if (!MOBILE || !initialized || typeof window === "undefined") return;
   const needed = canHandleBack();
-  const present = hasSentinel();
+  const bridge = androidBridge();
+  if (bridge) {
+    bridge.setEnabled(needed);
+    return;
+  }
 
+  const present = hasSentinel();
   if (needed && !present) {
     window.history.pushState({ thingyBack: true }, "");
   } else if (!needed && present) {
@@ -48,12 +68,7 @@ export function syncMobileBack() {
   }
 }
 
-function handlePopState() {
-  if (ignoringPop > 0) {
-    ignoringPop--;
-    return;
-  }
-
+function handleBackAction() {
   if (popTopLayer()) {
     syncMobileBack();
     return;
@@ -83,9 +98,20 @@ function handlePopState() {
   }
 }
 
+function handlePopState() {
+  if (ignoringPop > 0) {
+    ignoringPop--;
+    syncMobileBack();
+    return;
+  }
+
+  handleBackAction();
+}
+
 export function initMobileBack() {
   if (!MOBILE || initialized || typeof window === "undefined") return;
   initialized = true;
+  window.__thingyHandleBack = handleBackAction;
   window.addEventListener("popstate", handlePopState);
   onLayerChange(syncMobileBack);
   onSettingsChange(syncMobileBack);

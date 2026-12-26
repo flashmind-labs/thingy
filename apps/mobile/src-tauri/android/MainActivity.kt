@@ -3,18 +3,41 @@ package app.thingy.mobile
 import android.graphics.Color
 import android.os.Bundle
 import android.view.View
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
+  override val handleBackNavigation: Boolean = false
+
+  private var webView: WebView? = null
+  private val backCallback = object : OnBackPressedCallback(false) {
+    override fun handleOnBackPressed() {
+      webView?.evaluateJavascript("window.__thingyHandleBack && window.__thingyHandleBack()", null)
+    }
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    this.webView = webView
+    webView.addJavascriptInterface(object {
+      @JavascriptInterface
+      fun setEnabled(enabled: Boolean) {
+        runOnUiThread { backCallback.isEnabled = enabled }
+      }
+    }, "__thingyAndroidBack")
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
       navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
     )
     super.onCreate(savedInstanceState)
+    onBackPressedDispatcher.addCallback(this, backCallback)
     val root = window.decorView.findViewById<View>(android.R.id.content)
     root.setBackgroundColor(Color.parseColor("#111113"))
     ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
