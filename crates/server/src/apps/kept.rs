@@ -340,7 +340,7 @@ fn shrink(data: &[u8]) -> Option<Smaller> {
             } else {
                 Cow::Owned(picture.resize(side, side, FilterType::Triangle))
             };
-            let jpeg = jpeg(&sized)?;
+            let jpeg = jpeg(&sized, None)?;
 
             (jpeg.len() <= ROOM).then(|| Smaller {
                 jpeg,
@@ -351,7 +351,7 @@ fn shrink(data: &[u8]) -> Option<Smaller> {
 }
 
 /// `picture` without transparency, its see-through parts on white, since JPEG has none.
-fn opaque(picture: DynamicImage) -> RgbImage {
+pub(crate) fn opaque(picture: DynamicImage) -> RgbImage {
     if !picture.color().has_alpha() {
         return picture.into_rgb8();
     }
@@ -368,10 +368,16 @@ fn opaque(picture: DynamicImage) -> RgbImage {
     })
 }
 
-/// `picture`, an RGB image, encoded as a JPEG.
-fn jpeg(picture: &DynamicImage) -> Option<Vec<u8>> {
+/// `picture`, an RGB image in the colours of the ICC profile `colours`, encoded as a JPEG.
+pub(crate) fn jpeg(picture: &DynamicImage, colours: Option<Vec<u8>>) -> Option<Vec<u8>> {
     let mut out = Vec::new();
-    JpegEncoder::new_with_quality(&mut out, QUALITY)
+    let mut encoder = JpegEncoder::new_with_quality(&mut out, QUALITY);
+
+    if let Some(colours) = colours {
+        encoder.set_icc_profile(colours).ok()?;
+    }
+
+    encoder
         .write_image(
             picture.as_bytes(),
             picture.width(),

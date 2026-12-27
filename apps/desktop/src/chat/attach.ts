@@ -74,7 +74,7 @@ export function attachPicture(url: string) {
 }
 
 /// Adds files from the picker, a paste or a drop: pictures shrunk, up to `MAX_IMAGES`;
-/// other files, or pictures that cannot be drawn, as they are.
+/// other files, or pictures that cannot be drawn, as they are. The server converts HEIC photos.
 export async function attach(files: Iterable<File>) {
   const all = [...files];
   if (!all.length) return false;

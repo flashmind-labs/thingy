@@ -2,7 +2,7 @@
 
 use super::{Reply, owned_run};
 use crate::{
-    agent::images::{MAX_IMAGE_BYTES, MAX_IMAGES},
+    agent::images::{MAX_IMAGE_BYTES, MAX_IMAGES, convert_photos},
     agent::live::{LiveRun, SteerMessage, SteerRef, Subscription},
     api::router::{Cx, Sink},
     app::{Answer, Draws, Message, Sight, openrouter_model},
@@ -78,6 +78,8 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
             "research is not available on this server",
         ));
     }
+
+    convert_photos(&mut req.images, &mut req.files).await;
 
     let message = Message {
         session_id: req.session_id,
@@ -308,9 +310,11 @@ pub(super) async fn steer_run(cx: Cx, SteerRun { run_id, message }: SteerRun) ->
 }
 
 /// `steer_run` for a message with pictures and files.
-pub(super) async fn steer_run_with(cx: Cx, req: SteerRunWith) -> Reply<Steered> {
+pub(super) async fn steer_run_with(cx: Cx, mut req: SteerRunWith) -> Reply<Steered> {
     check_images(&req.images)?;
     check_files(&req.files)?;
+    convert_photos(&mut req.images, &mut req.files).await;
+
     let message = SteerMessage {
         id: Some(req.id),
         text: req.message,

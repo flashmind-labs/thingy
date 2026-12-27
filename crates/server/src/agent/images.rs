@@ -1,7 +1,12 @@
 //! Images attached to a user message, described once by a vision model for models and turns that cannot see them.
 
-use crate::{agent::attachments, app::Sight, protocol::LiveSource};
-use anyhow::{Result, bail};
+use crate::{
+    agent::attachments,
+    app::Sight,
+    apps::kept::{jpeg, opaque},
+    protocol::{LiveSource, Upload},
+};
+use anyhow::{Context, Result, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
 use flashmind::{
@@ -12,12 +17,16 @@ use flashmind::{
     },
 };
 use futures::{StreamExt, future::join_all};
+use image::{DynamicImage, RgbaImage, imageops::FilterType};
+use imagesize::ImageType;
 use std::sync::Arc;
 
 /// Most images one message may carry.
 pub const MAX_IMAGES: usize = 8;
 /// Largest data URI accepted per image.
 pub const MAX_IMAGE_BYTES: usize = 2 * 1024 * 1024;
+/// The longest side of a converted photo, the same as the apps send.
+const PHOTO_SIDE: u32 = 1024;
 
 const SYSTEM: &str = "You describe images for an assistant that cannot see them. \
 First copy out any text in the image exactly, keeping numbers, names, prices and dates. \
@@ -65,6 +74,59 @@ fn picture(uri: &str) -> Option<Picture> {
         height: u32::try_from(size.height).ok()?,
         data,
     })
+}
+
+/// Moves the HEIC photos in `files` to `images` as JPEGs, since models and
+/// most apps cannot show HEIC. One that cannot be converted stays a file.
+pub(crate) async fn convert_photos(images: &mut Vec<String>, files: &mut Vec<Upload>) {
+    let mut kept = Vec::with_capacity(files.len());
+
+    // One at a time: a decoded photo takes a lot of memory.
+    for file in std::mem::take(files) {
+        let photo = matches!(imagesize::image_type(&file.data), Ok(ImageType::Heif(_)));
+
+        if !photo || images.len() >= MAX_IMAGES {
+            kept.push(file);
+            continue;
+        }
+
+        let data = file.data.clone();
+
+        match tokio::task::spawn_blocking(move || photo_uri(&data)).await {
+            Ok(Ok(uri)) => images.push(uri),
+            Ok(Err(error)) => {
+                log::warn!("unable to convert a HEIC photo: {error:#}");
+                kept.push(file);
+            }
+            Err(error) => {
+                log::warn!("converting a HEIC photo failed: {error}");
+                kept.push(file);
+            }
+        }
+    }
+
+    *files = kept;
+}
+
+/// The HEIC photo in `data`, upright, as the data URI of a JPEG.
+fn photo_uri(data: &[u8]) -> Result<String> {
+    let photo = heic_decoder::decode(data)?;
+    let rgba = photo.to_rgba8()?;
+    let rgba = RgbaImage::from_raw(
+        u32::try_from(rgba.width)?,
+        u32::try_from(rgba.height)?,
+        rgba.data,
+    )
+    .context("the photo is not the size it says")?;
+    let mut picture = DynamicImage::ImageRgb8(opaque(DynamicImage::ImageRgba8(rgba)));
+
+    if picture.width().max(picture.height()) > PHOTO_SIDE {
+        picture = picture.resize(PHOTO_SIDE, PHOTO_SIDE, FilterType::Triangle);
+    }
+
+    let jpeg = jpeg(&picture, photo.metadata.icc_profile)
+        .context("the photo cannot be written as a JPEG")?;
+    Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg)))
 }
 
 /// The images as parts, each after its label when there are several.

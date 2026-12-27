@@ -1,10 +1,11 @@
 use async_trait::async_trait;
 use axum::{Json, Router, routing::get};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::Utc;
 use flashmind::cron::{CronJob, CronRegistry, JobSchedule};
 use flashmind::types::{
-    AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider, Role,
-    StreamEvent, SttRequest,
+    AgentLlmConfig, CompletionRequest, CompletionStream, ContentPart, FinishReason, LlmProvider,
+    Provider, Role, StreamEvent, SttRequest,
 };
 use iroh::{EndpointId, SecretKey};
 use serde_json::json;
@@ -26,10 +27,11 @@ use thingy_server::{
         ApiError, AppEvent, BrowserEvent, BrowserInput, CancelRun, Chat, CreateCron,
         DeleteLocation, DeletePlace, DeviceKind, DeviceQuery, Event, ExistingSessions, GetAgents,
         GetCustomInstructions, GetEvents, GetRun, GetSession, GetSessionAgents, GetSessionFiles,
-        GetUpdates, Health, HistoryEntry, InviteDevice, LinkDevice, ListCrons, ListDevices,
-        ListPlaces, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES, MemorySource, MessageBody, Notice,
-        PeekInvite, RemoveDevice, RunEvent, Session, SetAgents, SetCustomInstructions, SpokenTurns,
-        Update, UpdateLocation, UpdatePlace, Upload, WatchBrowser,
+        GetSessionImages, GetUpdates, Health, HistoryEntry, InviteDevice, LinkDevice, ListCrons,
+        ListDevices, ListPlaces, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES, MemorySource,
+        MessageBody, Notice, PeekInvite, RemoveDevice, RunEvent, Session, SetAgents,
+        SetCustomInstructions, SpokenTurns, Update, UpdateLocation, UpdatePlace, Upload,
+        WatchBrowser,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
         link::{LinkOffer, OFFER_TTL, pairing_uri, read_sign_in},
@@ -58,6 +60,8 @@ struct ProviderStub {
     tools: Mutex<Vec<String>>,
     /// The user messages the last chat turn sent the model.
     asked: Mutex<Vec<String>>,
+    /// What came with the user messages of the last chat turn.
+    parts: Mutex<Vec<ContentPart>>,
     /// The system prompt of the last chat turn.
     system: Mutex<String>,
 }
@@ -99,6 +103,13 @@ impl LlmProvider for ProviderStub {
             .iter()
             .filter(|m| m.role == Role::User)
             .map(|m| m.content.clone())
+            .collect();
+        *self.parts.lock().unwrap() = request
+            .messages
+            .iter()
+            .filter(|m| m.role == Role::User)
+            .filter_map(|m| m.parts.clone())
+            .flatten()
             .collect();
         let is_tool_result = request
             .messages
@@ -211,6 +222,7 @@ impl Harness {
             calls: AtomicUsize::new(0),
             tools: Mutex::default(),
             asked: Mutex::default(),
+            parts: Mutex::default(),
             system: Mutex::default(),
         });
         let app = App::new(
@@ -1645,6 +1657,88 @@ async fn a_spoken_message_runs_as_its_transcript_and_is_marked_spoken() {
     });
     let err = c.stream(&bad).await.unwrap().next().await.unwrap_err();
     assert!(matches!(api_error(err), ApiError::BadRequest { .. }));
+}
+
+#[tokio::test]
+async fn a_heic_photo_reaches_the_model_and_the_chat_as_an_upright_jpeg() {
+    let h = Harness::new().await;
+    let c = h.client().await;
+    let session = Uuid::new_v4();
+    // Stored lying down, with a turn to show it upright: red over blue.
+    let photo = include_bytes!("fixtures/sideways.heic");
+    let upload = |name: &str, mime: &str, data: &[u8]| Upload {
+        name: name.into(),
+        mime: mime.into(),
+        data: data.to_vec(),
+    };
+    let mut replies = c
+        .stream(&Chat {
+            browser: false,
+            session_id: session,
+            request_id: Uuid::new_v4(),
+            message: "This one".into(),
+            images: Vec::new(),
+            model: None,
+            thinking: None,
+            platform: None,
+            files: vec![
+                // Browsers often do not know the type.
+                upload("photo.heic", "", photo),
+                upload("broken.heic", "image/heic", &photo[..photo.len() / 2]),
+            ],
+            research: false,
+            voice: None,
+            spoken: false,
+            screen: None,
+            progress: false,
+            secrets: false,
+            choices: false,
+            agents: false,
+            thinking_pick: None,
+            model_pick: None,
+            bot_id: None,
+        })
+        .await
+        .unwrap();
+    let events = drain(&mut replies).await;
+    assert!(matches!(events.last(), Some(RunEvent::RunFinished { .. })));
+
+    let parts = h.provider.parts.lock().unwrap().clone();
+    let pictures: Vec<(&str, &str)> = parts
+        .iter()
+        .filter_map(|part| match part {
+            ContentPart::Image { media_type, data } => Some((media_type.as_str(), data.as_str())),
+            _ => None,
+        })
+        .collect();
+    let [("image/jpeg", jpeg)] = pictures[..] else {
+        panic!("expected one JPEG: {pictures:?}");
+    };
+    let shown = image::load_from_memory(&STANDARD.decode(jpeg).unwrap())
+        .unwrap()
+        .into_rgb8();
+    assert_eq!(shown.dimensions(), (128, 192));
+    let [red, _, blue] = shown.get_pixel(64, 20).0;
+    assert!(red > 200 && blue < 60, "the top is red");
+    let [red, _, blue] = shown.get_pixel(64, 170).0;
+    assert!(red < 60 && blue > 200, "the bottom is blue");
+
+    // The chat keeps the picture, and the one that cannot be read as a file.
+    let session_id = session.to_string();
+    let images = c
+        .call(&GetSessionImages {
+            session_id: session_id.clone(),
+        })
+        .await
+        .unwrap();
+    let kept = &images[0].images[0];
+    assert_eq!(
+        (kept.mime.as_str(), kept.width, kept.height),
+        ("image/jpeg", 128, 192)
+    );
+    let files = c.call(&GetSessionFiles { session_id }).await.unwrap();
+    let names: Vec<&str> = files[0].files.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["broken.heic"]);
 }
 
 #[tokio::test]
