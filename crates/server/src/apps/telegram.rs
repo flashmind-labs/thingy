@@ -235,6 +235,7 @@ pub(crate) fn target(store_dir: &Path) -> Target {
             "--human".to_owned(),
         ],
         env: Vec::new(),
+        secrets: Vec::new(),
         place: McpPlace::Server,
     })
 }

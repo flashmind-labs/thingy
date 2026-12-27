@@ -33,7 +33,7 @@ const RESERVED: &[&str] = &[
     "LD_LIBRARY_PATH",
 ];
 
-#[derive(Debug, Error, PartialEq, Eq)]
+#[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum NameError {
     #[error(
         "A secret's name is capital letters, digits and _, starting with a letter or _, such as GITHUB_TOKEN."

@@ -253,6 +253,19 @@ fn tidy_transport(transport: McpTransport) -> McpTransport {
             env: tidy_pairs(env),
             place,
         },
+        McpTransport::StdioWithSecrets {
+            command,
+            args,
+            env,
+            secrets,
+            place,
+        } => McpTransport::StdioWithSecrets {
+            command: command.trim().to_owned(),
+            args,
+            env: tidy_pairs(env),
+            secrets,
+            place,
+        },
     }
 }
 

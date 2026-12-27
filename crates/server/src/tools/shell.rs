@@ -261,7 +261,7 @@ impl RunCommandTool {
              proxy, and only for its hosts, over HTTPS, until the command ends. Never print, save or \
              send the variable anywhere else.{} The user's secrets: {}.",
             match asks {
-                true => "",
+                true => " A stdio MCP server can use them too: add it with mcp_add's secrets.",
                 false => {
                     " Only a secret the user already allowed works here: if one is refused, \
                      say so in your answer."

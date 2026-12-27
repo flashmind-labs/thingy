@@ -680,3 +680,57 @@ for line in sys.stdin:
         assert!(!dir.path().join("deployed/mcp-git-hub").exists());
     }
 }
+
+/// A stdio server gets the saved secret it asks for as a variable of that
+/// name, the card says so, and why it failed never shows the value.
+#[tokio::test]
+async fn a_stdio_server_gets_the_secret_it_asks_for() {
+    use crate::{
+        apps::custom_mcp::Transport,
+        protocol::{McpPlace, McpTransport},
+        tools::mcp_servers::add_card,
+    };
+
+    let linked = testing::linked(Arc::new(NoModel), ServerTools::default()).await;
+    let app = &linked.app;
+    let (user, _endpoint, _connection) = testing::dial_mac(&linked).await;
+    user.add_secret(
+        &app.credential_key,
+        &"GITHUB_TOKEN".parse().unwrap(),
+        &SecretString::from(VALUE),
+        &["api.github.com".parse().unwrap()],
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let asking = |secret: &str| McpTransport::StdioWithSecrets {
+        command: "sh".to_owned(),
+        args: vec!["-c".to_owned(), "echo \"got $GITHUB_TOKEN\" >&2".to_owned()],
+        env: Vec::new(),
+        secrets: vec![secret.to_owned()],
+        place: McpPlace::Server,
+    };
+
+    let (checked, line) = Transport::from_request(asking("GITHUB_TOKEN")).unwrap();
+    let card = add_card("Probe", &checked, &line);
+    assert!(
+        card.fields
+            .iter()
+            .any(|field| field.value.starts_with("GITHUB_TOKEN"))
+    );
+
+    let failed = user
+        .add_custom_mcp_with("Probe", asking("GITHUB_TOKEN"), None)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(failed.contains("got [SECRET:GITHUB_TOKEN]"), "{failed}");
+    assert!(!failed.contains(VALUE));
+
+    let missing = user
+        .add_custom_mcp_with("Probe", asking("NPM_TOKEN"), None)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(missing.contains("no secret named NPM_TOKEN"), "{missing}");
+}

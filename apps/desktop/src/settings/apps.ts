@@ -106,7 +106,7 @@ export type McpAuthInfo =
 /// How Thingy reaches an added server, as the server lists it.
 export type McpTransportInfo =
   | { kind: "http"; auth: McpAuthInfo; proxy?: string | null; rayfish?: boolean }
-  | { kind: "stdio"; command: string; args: string[]; env: string[]; place: "mac" | "server" | "unknown" }
+  | { kind: "stdio"; command: string; args: string[]; env: string[]; place: "mac" | "server" | "unknown"; secrets?: string[] }
   | { kind: "unknown" };
 
 /// A stdio server's process. It starts on first use and stops when idle.

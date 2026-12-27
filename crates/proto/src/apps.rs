@@ -134,6 +134,19 @@ pub enum McpTransport {
         #[serde(default)]
         place: McpPlace,
     },
+    /// `Stdio` that also gets the user's saved `secrets`, each as the
+    /// environment variable of its name. A variant of its own, so an older
+    /// server refuses it instead of starting without them.
+    StdioWithSecrets {
+        command: String,
+        #[serde(default)]
+        args: Vec<String>,
+        #[serde(default)]
+        env: Vec<McpSecretPair>,
+        secrets: Vec<String>,
+        #[serde(default)]
+        place: McpPlace,
+    },
 }
 
 /// `McpAuth` as the app lists it: the method and the names, no secret.
@@ -177,6 +190,9 @@ pub enum McpTransportInfo {
         env: Vec<String>,
         #[serde(default)]
         place: McpPlace,
+        /// The names of the saved secrets it gets.
+        #[serde(default)]
+        secrets: Vec<String>,
     },
     #[serde(other)]
     Unknown,

@@ -108,6 +108,34 @@ test("a command server is split into its words and runs on this Mac unless moved
   await expect(settings.locator("[data-mopen=files]")).toContainText("npx -y @modelcontextprotocol/server-filesystem '/srv/my files'");
 });
 
+test("a command server gets the saved secrets picked for it", async ({ page }) => {
+  const stdio = { ...server, id: "files", name: "Filesystem", url: "npx -y @modelcontextprotocol/server-filesystem '/srv/my files'", transport: { kind: "stdio", command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/my files"], env: ["API_KEY"], place: "mac" }, process: { kind: "stopped" } };
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], add_mcp_server_with: stdio, list_secrets: [{ name: "GITHUB_TOKEN", hosts: ["api.github.com"], created_at: 0, updated_at: 0, unreadable: false, always: [] }] });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+  await settings.getByRole("button", { name: "New connection" }).click();
+  await settings.getByRole("textbox", { name: "Server URL" }).fill("https://notes.example.com/mcp");
+  await settings.getByRole("radio", { name: "Command", exact: true }).click();
+  const line = settings.getByRole("textbox", { name: "Command" });
+  await expect(line).toBeFocused();
+  await expect(line).toHaveValue("");
+  await expect(settings.getByText("Works only while this Mac is linked to Thingy.")).toBeVisible();
+  await line.fill("npx -y @modelcontextprotocol/server-filesystem '/srv/my files'");
+  await expect(settings.getByRole("textbox", { name: "Name" })).toHaveValue("Filesystem");
+  await settings.getByRole("checkbox", { name: "GITHUB_TOKEN" }).check();
+  await settings.getByRole("button", { name: "Add variable" }).click();
+  await settings.getByRole("textbox", { name: "Variable 1 name" }).fill("API_KEY");
+  await settings.getByLabel("Variable 1 value").fill("secret");
+  await settings.getByRole("radio", { name: "Thingy server" }).click();
+  await expect(settings.getByText("Works only while this Mac is linked to Thingy.")).toHaveCount(0);
+  await settings.getByRole("radio", { name: "This Mac" }).click();
+  await page.evaluate(value => window.__navigation.respond("list_mcp_servers", value), [server, stdio]);
+  await line.press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server_with").map(call => call.args))).toEqual([{ name: "Filesystem", transport: { kind: "stdio_with_secrets", command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/my files"], env: [{ name: "API_KEY", value: "secret" }], place: "mac", secrets: ["GITHUB_TOKEN"] } }]);
+  await expect(settings.locator("[data-mopen=files]")).toContainText("npx -y @modelcontextprotocol/server-filesystem '/srv/my files'");
+});
+
 test("Composio integration saves and removes a personal API key and enables app search", async ({ page }) => {
   const unconfigured = { configured: false, user_key: false, last4: null };
   const configured = { configured: true, user_key: true, last4: "9z1a" };

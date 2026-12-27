@@ -2,8 +2,10 @@ import { appLogo } from "../chat/approvals.ts";
 import { FormEnd, FormRow, IconAction, Segments, Spinner } from "../ui/kit.tsx";
 import { HintView, type HintViewModel } from "../bar/hints-view.tsx";
 import type { ReactNode } from "react";
-import { useLayoutEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useState, type KeyboardEvent } from "react";
 import { Icon } from "../ui/icons.tsx";
+import { invoke } from "../ui/tauri.ts";
+import type { Secret } from "./secrets-state.ts";
 import { plural } from "../ui/format.ts";
 import { MAC } from "./app-permissions-view.tsx";
 import { rayfishOffered, type RayfishState } from "./rayfish-state.ts";
@@ -195,12 +197,28 @@ function AddServer({ p }: { p: Props }) {
       </>
       : <>
         <PairRows rows={draft.env} title="Environment" what="Variable" placeholder="API_KEY" prefix="menv" error={said("env")} busy={busy} change={(edit, redraw) => change(d => ({ ...d, env: edit(d.env) }), redraw)} />
+        <SecretPicks picked={draft.secrets} busy={busy} change={secrets => change(d => ({ ...d, secrets }), true)} />
         <FormRow title="Runs on" id={null} error="" note={draft.place === "mac" ? "Works only while this Mac is linked to Thingy." : null}>
           <Segments title="Runs on" options={PLACE_CHOICES} value={draft.place} disabled={() => busy} pick={place => change(d => ({ ...d, place }), true)} />
         </FormRow>
       </>}
     <FormEnd submit="Add server" busy={busy ? "Connecting…" : null} ready={true} error={said("form")} cancel={p.cancelAdd} />
   </form>;
+}
+
+/// The saved secrets a command server may get; nothing when there are none.
+function SecretPicks({ picked, busy, change }: { picked: string[]; busy: boolean; change(picked: string[]): void }) {
+  const [names, setNames] = useState<string[]>([]);
+  useEffect(() => {
+    invoke<Secret[] | null>("list_secrets").then(list => setNames((list ?? []).filter(secret => !secret.unreadable).map(secret => secret.name)), () => setNames([]));
+  }, []);
+  if (names.length === 0) return null;
+
+  return <FormRow title="Secrets" id={null} error="" note={picked.length ? "The server gets the real values, as variables of the same names." : null}>
+    <div className="dfrow-pairs" role="group" aria-label="Secrets">
+      {names.map(name => <label key={name}><input type="checkbox" checked={picked.includes(name)} disabled={busy} onChange={e => change(e.currentTarget.checked ? [...picked, name] : picked.filter(other => other !== name))} /> <span className="dmono">{name}</span></label>)}
+    </div>
+  </FormRow>;
 }
 
 /// How an HTTP server signs in: the method, then the fields it needs. Secrets are password

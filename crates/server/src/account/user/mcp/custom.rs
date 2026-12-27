@@ -121,6 +121,8 @@ impl User {
             // Only `deploy_mcp` makes one of these.
             Transport::Hosted(_) => given,
             Transport::Stdio(stdio) => {
+                self.check_secrets(&stdio.secrets).await?;
+
                 if stdio.place == McpPlace::Server && !custom_mcp::direct::runs_commands() {
                     return Err(ApiError::bad_request(
                         "This Thingy server cannot run commands. Run the server on the Mac.",
@@ -808,6 +810,28 @@ impl User {
             .into_iter()
             .find(|row| row.name == id && row.custom.is_some())
             .ok_or(ApiError::NotFound {})
+    }
+
+    /// Refuses a name the user saved no secret under.
+    pub(crate) async fn check_secrets(&self, names: &[SecretName]) -> Result<(), ApiError> {
+        if names.is_empty() {
+            return Ok(());
+        }
+
+        let saved = self
+            .open_secrets(&self.credential_key)
+            .await
+            .map_err(internal("read secrets"))?;
+
+        match names
+            .iter()
+            .find(|name| !saved.iter().any(|secret| &&secret.name == name))
+        {
+            Some(missing) => Err(ApiError::bad_request(format!(
+                "There is no secret named {missing}. Add it in Settings > Secrets."
+            ))),
+            None => Ok(()),
+        }
     }
 
     /// Connects `name`, or starts its sign-in back to `redirect_uri` when

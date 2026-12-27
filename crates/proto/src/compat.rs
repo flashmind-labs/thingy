@@ -276,6 +276,13 @@ impl Sample for McpTransport {
                 place,
             });
         }
+        out.push(McpTransport::StdioWithSecrets {
+            command: "npx".to_owned(),
+            args: Vec::new(),
+            env: McpSecretPair::samples(),
+            secrets: vec!["GITHUB_TOKEN".to_owned()],
+            place: McpPlace::Server,
+        });
         out
     }
 }
@@ -302,6 +309,7 @@ impl Sample for McpTransportInfo {
                 args: vec!["-y".to_owned()],
                 env: vec!["API_KEY".to_owned()],
                 place: McpPlace::Mac,
+                secrets: vec!["GITHUB_TOKEN".to_owned()],
             },
         ]
     }

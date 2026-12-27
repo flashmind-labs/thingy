@@ -3,16 +3,20 @@
 
 use super::{
     hosted::Hosted,
-    transport::{Auth, SavedProxy, Stdio, Transport},
+    transport::{Auth, EnvVar, SavedProxy, Stdio, Transport},
 };
 use crate::{
     AsyncMutex,
-    account::user::User,
+    account::{
+        credentials::CredentialKey,
+        user::{User, UserKey},
+    },
     apps::rayfish::{Rayfish, RayfishError},
     protocol::{
         McpPlace, McpProcess,
         desktop::{Reply, Request, StdioEnv, read_frame, write_frame},
     },
+    store::Store,
     tools::server_shell,
     vault::Lease,
 };
@@ -21,7 +25,7 @@ use flashmind::tools::mcp::{
     McpConfigProvider, McpRegistry, McpServerConfig, McpToolCallResult, McpToolDef, McpTransport,
 };
 use iroh::endpoint::Connection;
-use secrecy::ExposeSecret;
+use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -30,6 +34,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError, Weak},
     time::{Duration, Instant},
 };
+use thingy_terminal::Scrubber;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite},
     process::Command,
@@ -177,6 +182,8 @@ struct Live {
     stderr: Option<Tail>,
     /// The secrets its process uses, live for as long as it runs.
     _lease: Option<Lease>,
+    /// The secrets its process got as they are, and the mark that hides each.
+    given: Vec<(String, SecretString)>,
     /// The Rayfish it goes through, and where its proxy listened then.
     rayfish: Option<(Arc<Rayfish>, String)>,
 }
@@ -216,6 +223,7 @@ impl Live {
             child: None,
             stderr: None,
             _lease: None,
+            given: Vec::new(),
             rayfish: None,
         })
     }
@@ -233,12 +241,21 @@ struct Slot {
 /// One user's direct connections, by server name.
 #[derive(Default)]
 pub(crate) struct Direct {
+    /// Whose saved secrets stdio servers may get; `None` gives none.
+    owner: Option<SecretOwner>,
     slots: Mutex<HashMap<String, Arc<AsyncMutex<Slot>>>>,
     /// What each server's process is doing, for the app, read without waiting
     /// on a call under way.
     states: Mutex<HashMap<String, McpProcess>>,
     /// What each server's last process on this machine wrote, kept after it ends.
     logs: Mutex<HashMap<String, Tail>>,
+}
+
+/// Reads one user's saved secrets.
+pub(crate) struct SecretOwner {
+    pub(crate) store: Store,
+    pub(crate) user: UserKey,
+    pub(crate) key: Arc<CredentialKey>,
 }
 
 /// What a server offered when it connected: its tools, and what its author says about using it.
@@ -250,6 +267,61 @@ pub(crate) struct Offered {
 }
 
 impl Direct {
+    pub(crate) fn new(owner: SecretOwner) -> Self {
+        Self {
+            owner: Some(owner),
+            ..Self::default()
+        }
+    }
+
+    /// Opens `target`, giving a stdio server the saved secrets it names, as
+    /// they are now. No error says a value.
+    async fn open_with_secrets(
+        &self,
+        name: &str,
+        target: &Target,
+        mac: MacLink,
+        tail: Tail,
+    ) -> Result<Live> {
+        let Target::Stdio(stdio) = target else {
+            return open(name, target, mac, tail).await;
+        };
+
+        if stdio.secrets.is_empty() {
+            return open(name, target, mac, tail).await;
+        }
+
+        let owner = self
+            .owner
+            .as_ref()
+            .context("Secrets are not available here.")?;
+        let saved = owner.store.open_secrets(&owner.user, &owner.key).await?;
+        let mut stdio = stdio.clone();
+        let mut given = Vec::new();
+
+        for wanted in &stdio.secrets {
+            let secret = saved
+                .iter()
+                .find(|secret| &secret.name == wanted)
+                .with_context(|| {
+                    format!("There is no secret named {wanted}. Add it in Settings > Secrets.")
+                })?;
+            stdio.env.push(EnvVar {
+                name: wanted.to_string(),
+                value: secret.value.clone(),
+            });
+            given.push((format!("[SECRET:{wanted}]"), secret.value.clone()));
+        }
+
+        match open(name, &Target::Stdio(stdio), mac, tail).await {
+            Ok(mut live) => {
+                live.given = given;
+                Ok(live)
+            }
+            Err(error) => Err(anyhow!(hide(&format!("{error:#}"), &given))),
+        }
+    }
+
     /// Connects `name` again from scratch and lists its tools.
     pub(crate) async fn connect(
         &self,
@@ -306,9 +378,10 @@ impl Direct {
             Ok(result) => Ok(result),
             Err(error) => {
                 let reason = stopped_reason(live);
+                let said = hide(&format!("{error:#}"), &live.given);
                 drop_live(&mut slot).await;
                 self.failed(name, target, reason.clone());
-                Err(error.context(format!("tools/call failed for '{tool}'. {reason}")))
+                Err(anyhow!("tools/call failed for '{tool}'. {reason}: {said}"))
             }
         }
     }
@@ -376,7 +449,12 @@ impl Direct {
         let tail = Tail::default();
         self.logs().insert(name.to_owned(), tail.clone());
 
-        match timeout(CONNECT_WAIT, open(name, target, mac, tail)).await {
+        match timeout(
+            CONNECT_WAIT,
+            self.open_with_secrets(name, target, mac, tail),
+        )
+        .await
+        {
             Ok(Ok(mut live)) => {
                 let offered = std::mem::take(&mut live.offered);
                 slot.live = Some(live);
@@ -466,7 +544,7 @@ fn stopped_reason(live: &Live) -> String {
     if said.is_empty() {
         "It stopped.".to_owned()
     } else {
-        format!("It stopped. It said: {said}")
+        format!("It stopped. It said: {}", hide(&said, &live.given))
     }
 }
 
@@ -480,6 +558,13 @@ fn said_last(tail: &Tail) -> String {
     }
 
     text[start..].trim().to_owned()
+}
+
+/// `text` with each given secret's value as its mark.
+fn hide(text: &str, given: &[(String, SecretString)]) -> String {
+    Scrubber::named(given.iter().map(|(mark, value)| (mark.as_str(), value)))
+        .scrub(text)
+        .into_owned()
 }
 
 async fn drop_live(slot: &mut Slot) {

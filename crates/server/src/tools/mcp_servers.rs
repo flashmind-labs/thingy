@@ -92,6 +92,8 @@ pub(crate) struct AddArgs {
     #[serde(default)]
     env: Map<String, Value>,
     #[serde(default)]
+    secrets: Vec<String>,
+    #[serde(default)]
     runs_on: Option<String>,
 }
 
@@ -158,6 +160,15 @@ impl AddArgs {
                         return Err(format!("{other:?} is not a place: use mac or server."));
                     }
                 };
+                if !self.secrets.is_empty() {
+                    return Ok(McpTransport::StdioWithSecrets {
+                        command: command.clone(),
+                        args: self.args.clone(),
+                        env: pairs(&self.env),
+                        secrets: self.secrets.clone(),
+                        place,
+                    });
+                }
                 Ok(McpTransport::Stdio {
                     command: command.clone(),
                     args: self.args.clone(),
@@ -188,13 +199,23 @@ pub(crate) fn add_card(name: &str, transport: &Transport, given: &str) -> Approv
             }
         }
         McpTransportInfo::Stdio {
-            env, place: where_, ..
+            env,
+            secrets,
+            place: where_,
+            ..
         } => {
             fields.push(field("Runs", given.to_owned()));
             fields.push(field("Where", place_label(where_).to_owned()));
 
             if !env.is_empty() {
                 fields.push(field("Environment", env.join(", ")));
+            }
+
+            if !secrets.is_empty() {
+                fields.push(field(
+                    "Gets your secrets",
+                    format!("{} (the real values)", secrets.join(", ")),
+                ));
             }
         }
         McpTransportInfo::Unknown => {}
@@ -241,7 +262,8 @@ impl Tool for AddMcpServerTool {
          headers (name to value, such as X-API-Key) or basic (user and password). Or give the \
          command and args that start a stdio server, such as npx with [\"-y\", \
          \"@modelcontextprotocol/server-filesystem\", \"~/Documents\"], with env for its \
-         variables and runs_on: mac (the user's Mac, the default) or server. The user sees \
+         variables, secrets for the user's saved secrets (for a server that takes credentials \
+         only as arguments, start it through a small wrapper that reads those variables), and runs_on: mac (the user's Mac, the default) or server. The user sees \
          everything but the secrets and allows it first. Only use credentials the user gave \
          you in this chat."
     }
@@ -272,6 +294,12 @@ impl Tool for AddMcpServerTool {
                     "type": "object",
                     "additionalProperties": {"type": "string"},
                     "description": "Environment variables for a stdio server."
+                },
+                "secrets": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "maxItems": 32,
+                    "description": "Names of the user's saved secrets a stdio server needs, such as GITHUB_TOKEN. It gets each as the environment variable of that name, after the user allows it. Use this, not env, for a saved secret."
                 },
                 "runs_on": {
                     "type": "string",
@@ -315,6 +343,16 @@ impl Tool for AddMcpServerTool {
             Ok(checked) => checked,
             Err(error) => return Ok(ToolResult::failure(id, format!("Not added: {error}"))),
         };
+
+        // Before the card: the user should not allow what cannot work.
+        if let Transport::Stdio(stdio) = &checked
+            && let Err(error) = self.user.check_secrets(&stdio.secrets).await
+        {
+            return Ok(ToolResult::failure(
+                id,
+                format!("Not added: {}", said(&error)),
+            ));
+        }
 
         if self.approved.as_deref() != Some(id) {
             let approval = add_card(args.name.trim(), &checked, &given);
@@ -421,9 +459,14 @@ impl Tool for ListMcpServersTool {
 /// One server as `mcp_list` tells it.
 fn server_line(server: &McpServer) -> String {
     let how = match &server.transport {
-        Some(McpTransportInfo::Stdio { place, .. }) => {
+        Some(McpTransportInfo::Stdio { place, secrets, .. }) => {
+            let gets = if secrets.is_empty() {
+                String::new()
+            } else {
+                format!(", with the secrets {}", secrets.join(", "))
+            };
             format!(
-                "runs `{}` {}",
+                "runs `{}` {}{gets}",
                 server.url,
                 place_label(*place).to_lowercase()
             )

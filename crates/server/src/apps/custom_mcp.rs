@@ -7,7 +7,7 @@ pub(crate) mod icon;
 pub(crate) mod transport;
 mod url;
 
-pub(crate) use direct::{Direct, Offered, Target};
+pub(crate) use direct::{Direct, Offered, SecretOwner, Target};
 pub(crate) use transport::{Auth, SavedProxy, Transport};
 pub(crate) use url::{UrlError, check_url, host_of};
 

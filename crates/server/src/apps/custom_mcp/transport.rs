@@ -7,6 +7,7 @@ use super::hosted::{ENTRY, Hosted};
 use crate::protocol::{
     McpAuth, McpAuthInfo, McpPlace, McpSecretPair, McpTransport, McpTransportInfo, SecretText,
 };
+use crate::vault::{NameError, SecretName};
 use base64::Engine;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
 use secrecy::{ExposeSecret, SecretString};
@@ -19,6 +20,8 @@ use std::fmt;
 pub(crate) const MAX_SECRET: usize = 8 * 1024;
 /// Longest command line of a stdio server.
 pub(crate) const MAX_COMMAND: usize = 4000;
+/// Most saved secrets one stdio server gets.
+const MAX_SECRETS: usize = 32;
 
 /// How Thingy reaches an added server.
 #[derive(Clone, Debug)]
@@ -102,6 +105,8 @@ pub struct Stdio {
     pub command: String,
     pub args: Vec<String>,
     pub env: Vec<EnvVar>,
+    /// Saved secrets it gets, read at each start.
+    pub secrets: Vec<SecretName>,
     pub place: McpPlace,
 }
 
@@ -150,6 +155,12 @@ pub enum TransportError {
     NoCommand,
     #[error("The command line is too long.")]
     CommandTooLong,
+    #[error("A server gets at most 32 secrets.")]
+    TooManySecrets,
+    #[error("{0} is both a secret and an environment variable: keep one.")]
+    SecretAndEnv(String),
+    #[error(transparent)]
+    Secret(#[from] NameError),
     #[error("{0:?} is not an environment variable name.")]
     EnvName(String),
     #[error("Choose where the server runs: on the Mac or on the server.")]
@@ -245,6 +256,17 @@ impl Transport {
                 let line = stdio.command_line();
                 Ok((Transport::Stdio(stdio), line))
             }
+            McpTransport::StdioWithSecrets {
+                command,
+                args,
+                env,
+                secrets,
+                place,
+            } => {
+                let stdio = Stdio::new(command, args, env, place)?.with_secrets(secrets)?;
+                let line = stdio.command_line();
+                Ok((Transport::Stdio(stdio), line))
+            }
         }
     }
 
@@ -325,6 +347,7 @@ impl Transport {
                 args: stdio.args.clone(),
                 env: stdio.env.iter().map(|var| var.name.clone()).collect(),
                 place: stdio.place,
+                secrets: stdio.secrets.iter().map(ToString::to_string).collect(),
             },
             // Released apps know it as a command on the server.
             Transport::Hosted(hosted) => McpTransportInfo::Stdio {
@@ -332,6 +355,7 @@ impl Transport {
                 args: ["run", "--script", ENTRY].map(str::to_owned).into(),
                 env: hosted.secrets.iter().map(ToString::to_string).collect(),
                 place: McpPlace::Server,
+                secrets: Vec::new(),
             },
         }
     }
@@ -515,6 +539,7 @@ impl Stdio {
             command,
             args,
             env,
+            secrets: Vec::new(),
             place,
         };
 
@@ -523,6 +548,26 @@ impl Stdio {
         }
 
         Ok(stdio)
+    }
+
+    fn with_secrets(mut self, names: Vec<String>) -> Result<Self, TransportError> {
+        if names.len() > MAX_SECRETS {
+            return Err(TransportError::TooManySecrets);
+        }
+
+        for name in names {
+            let secret: SecretName = name.parse()?;
+
+            if self.env.iter().any(|var| var.name == secret.as_ref()) {
+                return Err(TransportError::SecretAndEnv(name));
+            }
+
+            if !self.secrets.contains(&secret) {
+                self.secrets.push(secret);
+            }
+        }
+
+        Ok(self)
     }
 
     /// The command and its arguments as one line, quoting what needs it.
@@ -562,6 +607,8 @@ enum Stored {
         command: String,
         args: Vec<String>,
         env: Vec<(String, String)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        secrets: Vec<String>,
         place: McpPlace,
     },
     Hosted {
@@ -631,6 +678,7 @@ impl From<&Transport> for Stored {
                         .map(|var| (var.name.clone(), &var.value))
                         .collect(),
                 ),
+                secrets: stdio.secrets.iter().map(ToString::to_string).collect(),
                 place: stdio.place,
             },
             Transport::Hosted(hosted) => Stored::Hosted {
@@ -680,10 +728,15 @@ impl TryFrom<Stored> for Transport {
                 command,
                 args,
                 env,
+                secrets,
                 place,
             } => Transport::Stdio(Stdio {
                 command,
                 args,
+                secrets: secrets
+                    .iter()
+                    .filter_map(|name| name.parse().ok())
+                    .collect(),
                 env: env
                     .into_iter()
                     .map(|(name, value)| EnvVar {

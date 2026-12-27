@@ -154,7 +154,13 @@ impl User {
             decision: shared.decision.clone(),
             mcp: Arc::default(),
             custom_mcp: OnceCell::new(),
-            direct_mcp: Arc::default(),
+            direct_mcp: Arc::new(crate::apps::custom_mcp::Direct::new(
+                crate::apps::custom_mcp::SecretOwner {
+                    store: shared.store.clone(),
+                    user: UserKey(account.id.clone()),
+                    key: shared.credential_key.clone(),
+                },
+            )),
             desktops: shared.desktops.clone(),
             rayfish: Rayfish::new(shared.rayfish.clone(), &account.id),
             hosting: shared.hosting.clone(),
