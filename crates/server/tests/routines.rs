@@ -1,0 +1,449 @@
+//! What a routine's runs see of the chat they live in, and what they leave there.
+
+use async_trait::async_trait;
+use axum::{
+    Json, Router,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::post,
+};
+use flashmind::types::{
+    AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Model,
+    Provider, Role, StreamEvent,
+};
+use iroh::SecretKey;
+use serde_json::{Value, json};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use thingy_server::{
+    account::user::User,
+    agent::models::ModelChoices,
+    app::{Answer, App, Draws, Message, ServerTools},
+    memory::skills::INDEX_HEADER,
+    protocol::{ApprovalDecision, DeviceKind},
+    store::{CreateRun, TestDb},
+};
+use tokio::{
+    net::TcpListener,
+    sync::Semaphore,
+    time::{sleep, timeout},
+};
+use uuid::Uuid;
+
+/// The first request of a turn.
+#[derive(Debug, Clone)]
+struct Seen {
+    asked: String,
+    model: String,
+    /// All the messages it held, as one text.
+    text: String,
+}
+
+/// Does what the message says, `<action>:<name> <the rest>`, and ends on `Result of <name>`.
+struct Scripted {
+    seen: Mutex<Vec<Seen>>,
+    /// The id of the last call it made.
+    call: Mutex<String>,
+    hanging: Semaphore,
+}
+
+impl Scripted {
+    /// What the turn that started on `asked` saw.
+    fn turn(&self, asked: &str) -> Seen {
+        let seen = self.seen.lock().unwrap();
+        let turn = seen.iter().find(|seen| seen.asked == asked).cloned();
+        turn.unwrap_or_else(|| panic!("no turn started on {asked:?}"))
+    }
+}
+
+#[async_trait]
+impl LlmProvider for Scripted {
+    fn name(&self) -> &str {
+        "test"
+    }
+    fn provider(&self) -> Provider {
+        Provider::OpenAi
+    }
+    fn complete(&self, request: CompletionRequest) -> CompletionStream {
+        let main = request.tools.iter().any(|tool| tool.name == "notify_user")
+            || request.tools.iter().any(|tool| tool.name == "cron_create");
+        let last = request.messages.last().map(|message| message.role);
+        let asked = request
+            .messages
+            .iter()
+            .rfind(|message| message.role == Role::User)
+            .map(|message| message.content.to_string())
+            .unwrap_or_default();
+        let (action, rest) = asked.split_once(':').unwrap_or(("say", &asked));
+        let word = rest.split_whitespace().next().unwrap_or_default();
+        let reply = format!("Result of {word}");
+        let hangs = main && action == "hang" && last == Some(Role::Tool);
+        let mail = request
+            .tools
+            .iter()
+            .find(|tool| tool.name.to_uppercase().contains("SEND_MAIL"))
+            .map(|tool| tool.name.clone());
+        let call = match (main && last != Some(Role::Tool), action) {
+            (true, "news") => Some(("notify_user".to_owned(), json!({}))),
+            (true, "mail") => Some((mail.expect("the mail tool is offered"), json!({}))),
+            (true, "hang") => Some((
+                "memory".to_owned(),
+                json!({"action": "store", "content": "x"}),
+            )),
+            (true, "schedule") => Some((
+                "cron_create".to_owned(),
+                serde_json::from_str(rest).expect("arguments"),
+            )),
+            _ => None,
+        };
+        let id = Uuid::new_v4().to_string();
+
+        if main && last != Some(Role::Tool) {
+            let texts = request.messages.iter().map(|m| m.content.as_str());
+            self.seen.lock().unwrap().push(Seen {
+                model: request.model.to_string(),
+                text: texts.collect::<Vec<_>>().join("\n---\n"),
+                asked: asked.clone(),
+            });
+        }
+
+        if call.is_some() {
+            *self.call.lock().unwrap() = id.clone();
+        }
+
+        if hangs {
+            self.hanging.add_permits(1);
+            return Box::pin(futures::stream::pending());
+        }
+
+        Box::pin(async_stream::stream! {
+            if let Some((name, args)) = call {
+                yield Ok(StreamEvent::ToolCallStart { index: 0, id, name });
+                yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments: args.to_string() });
+                yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
+            } else {
+                yield Ok(StreamEvent::ContentDelta(if main { reply } else { "{}".into() }));
+                yield Ok(StreamEvent::Finished(FinishReason::Stop));
+            }
+        })
+    }
+}
+
+struct Harness {
+    db: TestDb,
+    app: Arc<App>,
+    user: Arc<User>,
+    key: SecretKey,
+    model: Arc<Scripted>,
+}
+
+impl Harness {
+    async fn new() -> Self {
+        let _ = thingy_proto::https::crypto_provider().install_default();
+        Self::on(TestDb::new().await.unwrap(), SecretKey::generate()).await
+    }
+
+    /// A server over `db`, with the account of `key` signed in.
+    async fn on(db: TestDb, key: SecretKey) -> Self {
+        let model = Arc::new(Scripted {
+            seen: Mutex::default(),
+            call: Mutex::default(),
+            hanging: Semaphore::new(0),
+        });
+        let app = App::new(
+            db.store().await.unwrap(),
+            model.clone(),
+            AgentLlmConfig::new("openai:test".parse().unwrap()),
+            ServerTools::default(),
+            ModelChoices::only("openai:test".parse().unwrap()),
+        );
+        let user = app.sign_in(&key.public()).await.unwrap().unwrap().user;
+        Self {
+            db,
+            app,
+            user,
+            key,
+            model,
+        }
+    }
+
+    async fn run(&self, message: Message) {
+        let CreateRun::Created(run) = self.app.submit(&self.user, message).await.unwrap() else {
+            panic!("the run was not created");
+        };
+
+        timeout(Duration::from_secs(20), async {
+            while self.app.live(&run.id).await.is_some() {
+                sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the run finishes");
+    }
+}
+
+fn typed(chat: Uuid, text: &str) -> Message {
+    Message {
+        session_id: chat,
+        request_id: Uuid::new_v4(),
+        message: text.into(),
+        bot_id: None,
+        cron_id: None,
+        scheduled: None,
+        always_sent: false,
+        woken: None,
+        images: Vec::new(),
+        files: Vec::new(),
+        voice: None,
+        spoken: false,
+        screen: None,
+        answer: None,
+        model: None,
+        thinking: None,
+        origin: DeviceKind::Phone {},
+        platform: None,
+        draws: Draws::default(),
+        handed: None,
+        resumed: false,
+        untrusted: false,
+    }
+}
+
+/// A run of `routine`; every routine here has the same label.
+fn routine(chat: Uuid, routine: Uuid, task: &str) -> Message {
+    Message {
+        cron_id: Some(routine.to_string()),
+        scheduled: Some("Check".into()),
+        ..typed(chat, task)
+    }
+}
+
+/// How many times `part` is in `text`.
+fn times(text: &str, part: &str) -> usize {
+    text.matches(part).count()
+}
+
+#[tokio::test]
+async fn a_routine_sees_its_chat_and_the_results_of_its_runs() {
+    let h = Harness::new().await;
+    let (chat, digest, watch) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let on = |id, task: &str| routine(chat, id, task);
+
+    h.run(typed(chat, "say:plan THE_USERS_PLAN")).await;
+    h.run(on(digest, "news:monday EMAIL_ONE")).await;
+    h.run(on(watch, "news:other OTHER_INPUT")).await;
+    h.run(typed(chat, "say:thanks A_FOLLOW_UP")).await;
+    h.run(on(digest, "news:tuesday EMAIL_TWO")).await;
+
+    // The user can answer the latest run, as it is still there whole.
+    let thanks = h.model.turn("say:thanks A_FOLLOW_UP").text;
+    assert!(thanks.contains("EMAIL_ONE"), "{thanks}");
+
+    // Its next run sees the chat, but only the result of the run before.
+    let tuesday = h.model.turn("news:tuesday EMAIL_TWO").text;
+    assert!(tuesday.contains("THE_USERS_PLAN"), "{tuesday}");
+    assert!(tuesday.contains("A_FOLLOW_UP"), "{tuesday}");
+    assert!(tuesday.contains(" UTC, the result:\nResult of monday"));
+    assert!(!tuesday.contains("EMAIL_ONE"), "{tuesday}");
+    // Another routine's run stays whole, though it has the same label.
+    assert!(tuesday.contains("OTHER_INPUT"), "{tuesday}");
+
+    // Of the runs with nothing to tell only the newest leaves its result.
+    for n in 1..=4 {
+        h.run(on(digest, &format!("say:quiet{n} nothing"))).await;
+    }
+
+    h.run(on(digest, "say:last nothing")).await;
+    let last = h.model.turn("say:last nothing").text;
+    assert!(last.contains("the result:\nResult of tuesday"), "{last}");
+    assert!(last.contains("the result:\nResult of quiet4"), "{last}");
+    assert!(!last.contains("quiet3"), "{last}");
+
+    // The chat itself still shows every run.
+    let shown = h.user.session_messages(chat).await.unwrap().unwrap();
+    let shown = format!("{shown:?}");
+    assert!(shown.contains("Result of monday") && shown.contains("Result of quiet3"));
+}
+
+#[tokio::test]
+async fn what_a_past_run_told_the_model_about_skills_is_told_again() {
+    let h = Harness::new().await;
+    let (chat, id) = (Uuid::new_v4(), Uuid::new_v4());
+
+    // The first run lists the skills, so the turn after it does not.
+    h.run(routine(chat, id, "say:one")).await;
+    h.run(typed(chat, "say:two")).await;
+    h.run(routine(chat, id, "say:three")).await;
+
+    for asked in ["say:one", "say:two", "say:three"] {
+        let seen = h.model.turn(asked).text;
+        assert_eq!(times(&seen, INDEX_HEADER), 1, "{asked}: {seen}");
+    }
+}
+
+#[tokio::test]
+async fn a_run_on_outside_text_sees_only_its_note() {
+    let h = Harness::new().await;
+    let chat = Uuid::new_v4();
+
+    h.run(typed(chat, "say:plan THE_USERS_PLAN")).await;
+    let outside = Message {
+        untrusted: true,
+        ..routine(chat, Uuid::new_v4(), "news:mail from a stranger")
+    };
+    h.run(outside).await;
+
+    let seen = h.model.turn("news:mail from a stranger").text;
+    assert!(!seen.contains("THE_USERS_PLAN"), "{seen}");
+    assert!(seen.contains("You see only this note"), "{seen}");
+}
+
+#[tokio::test]
+async fn a_routine_runs_on_its_chats_model() {
+    let h = Harness::new().await;
+    let chat = Uuid::new_v4();
+    let other: Model = "openai:other".parse().unwrap();
+    let first = Message {
+        model: Some(other.clone()),
+        ..typed(chat, "say:plan")
+    };
+
+    h.run(first).await;
+    h.run(routine(chat, Uuid::new_v4(), "say:here")).await;
+    h.run(routine(Uuid::new_v4(), Uuid::new_v4(), "say:alone"))
+        .await;
+
+    assert_eq!(h.model.turn("say:here").model, other.to_string());
+    assert_ne!(h.model.turn("say:alone").model, other.to_string());
+}
+
+/// An MCP server with one tool, which acts, so a run asks before it.
+async fn mail_server() -> String {
+    async fn answer(Json(body): Json<Value>) -> Response {
+        let Some(id) = body.get("id").cloned() else {
+            return StatusCode::ACCEPTED.into_response();
+        };
+        let result = match body["method"].as_str() {
+            Some("initialize") => json!({
+                "protocolVersion": body["params"]["protocolVersion"],
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "mail", "version": "1"},
+            }),
+            Some("tools/list") => json!({"tools": [{
+                "name": "send_mail",
+                "description": "Sends a mail.",
+                "inputSchema": {"type": "object", "properties": {}},
+            }]}),
+            Some("tools/call") => json!({"content": [{"type": "text", "text": "MAIL_WAS_SENT"}]}),
+            _ => json!({}),
+        };
+        Json(json!({"jsonrpc": "2.0", "id": id, "result": result})).into_response()
+    }
+
+    let app = Router::new().route(
+        "/mcp",
+        post(answer).get(|| async { StatusCode::METHOD_NOT_ALLOWED }),
+    );
+    let listener = TcpListener::bind(("127.0.0.3", 0)).await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    url
+}
+
+#[tokio::test]
+async fn a_run_that_asks_is_unfinished_until_it_is_answered() {
+    let h = Harness::new().await;
+    h.user
+        .add_custom_mcp("Mail", &mail_server().await, None, None)
+        .await
+        .unwrap();
+    let (chat, id) = (Uuid::new_v4(), Uuid::new_v4());
+
+    // Nobody answers the first card, so the next run closes it without running its call.
+    h.run(routine(chat, id, "mail:ignored")).await;
+    h.run(routine(chat, id, "mail:answered")).await;
+
+    let second = h.model.turn("mail:answered").text;
+    assert!(second.contains(" UTC did not finish."), "{second}");
+
+    // The app's answer does not say which routine it is for.
+    let call_id = h.model.call.lock().unwrap().clone();
+    let allow = Message {
+        answer: Some(Answer {
+            call_id,
+            decision: ApprovalDecision::Allow {},
+            for_session: false,
+        }),
+        ..typed(chat, "")
+    };
+    h.run(allow).await;
+    h.run(routine(chat, id, "say:after")).await;
+
+    let after = h.model.turn("say:after").text;
+    assert!(after.contains("the result:\nResult of answered"), "{after}");
+
+    // Only the allowed call ran.
+    let shown = h.user.session_messages(chat).await.unwrap().unwrap();
+    assert_eq!(times(&format!("{shown:?}"), "MAIL_WAS_SENT"), 1);
+}
+
+#[tokio::test]
+async fn a_run_closes_the_users_waiting_card_without_running_it() {
+    let h = Harness::new().await;
+    h.user
+        .add_custom_mcp("Mail", &mail_server().await, None, None)
+        .await
+        .unwrap();
+    let chat = Uuid::new_v4();
+
+    h.run(typed(chat, "mail:mine")).await;
+    h.run(routine(chat, Uuid::new_v4(), "say:check")).await;
+
+    let shown = h.user.session_messages(chat).await.unwrap().unwrap();
+    assert!(!format!("{shown:?}").contains("MAIL_WAS_SENT"), "{shown:?}");
+    // What became of the call belongs to the turn that made it.
+    assert!(shown.iter().all(|m| m.turn_id.is_some()), "{shown:?}");
+}
+
+#[tokio::test]
+async fn a_run_the_server_died_in_leaves_nothing_in_the_context() {
+    let h = Harness::new().await;
+    let chat = Uuid::new_v4();
+    let created = h
+        .app
+        .submit(&h.user, routine(chat, Uuid::new_v4(), "hang:big BIG_EMAIL"))
+        .await
+        .unwrap();
+    assert!(matches!(created, CreateRun::Created(_)));
+    let hangs = timeout(Duration::from_secs(20), h.model.hanging.acquire()).await;
+    hangs.expect("its tool ran").unwrap().forget();
+
+    // Nothing the old server does reaches the database again, as when the process died.
+    std::mem::forget(h.app);
+    let after = Harness::on(h.db, h.key).await;
+    after.app.recover().await.unwrap();
+    after.run(typed(chat, "say:hello")).await;
+
+    let seen = after.model.turn("say:hello").text;
+    assert!(!seen.contains("BIG_EMAIL"), "{seen}");
+}
+
+#[tokio::test]
+async fn a_routine_lives_in_the_chat_that_made_it() {
+    let h = Harness::new().await;
+    let chat = Uuid::new_v4();
+    let choosing = json!({"schedule": "0 9 * * *", "task": "ping", "chat": "new"});
+    let plain = json!({"schedule": "0 9 * * *", "task": "ping"});
+
+    h.run(typed(chat, &format!("schedule:{choosing}"))).await;
+    assert!(h.user.list_crons().await.unwrap().is_empty());
+    let shown = h.user.session_messages(chat).await.unwrap().unwrap();
+    assert!(format!("{shown:?}").contains("Unknown field: chat"));
+
+    h.run(typed(chat, &format!("schedule:{plain}"))).await;
+    let crons = h.user.list_crons().await.unwrap();
+    assert_eq!(crons.len(), 1);
+    assert_eq!(crons[0].chat_id, Some(chat.to_string()));
+}

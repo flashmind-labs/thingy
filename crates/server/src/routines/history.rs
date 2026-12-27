@@ -234,7 +234,3 @@ fn forget_sent_context(entry: &mut ConversationEntry) {
         metadata.remove(CTX_METADATA_KEY);
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/routines_history.rs"]
-mod tests;
