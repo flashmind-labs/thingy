@@ -11,7 +11,10 @@ use crate::{
         credentials::CredentialKey,
         user::{User, UserKey},
     },
-    apps::rayfish::{Rayfish, RayfishError},
+    apps::{
+        rayfish::Rayfish,
+        tailscale::{Tailscale, Tunnel},
+    },
     protocol::{
         McpPlace, McpProcess,
         desktop::{Reply, Request, StdioEnv, read_frame, write_frame},
@@ -25,6 +28,7 @@ use flashmind::tools::mcp::{
     McpConfigProvider, McpRegistry, McpServerConfig, McpToolCallResult, McpToolDef, McpTransport,
 };
 use iroh::endpoint::Connection;
+use reqwest::{ClientBuilder, redirect};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 use std::{
@@ -59,6 +63,14 @@ pub(crate) enum Proxy {
     Environment(String),
     Saved(secrecy::SecretString),
     Rayfish(Arc<Rayfish>),
+    Tailscale(Arc<Tailscale>),
+}
+
+/// The user's private networks, for servers on one.
+#[derive(Clone, Debug)]
+pub(crate) struct Networks {
+    pub(crate) rayfish: Arc<Rayfish>,
+    pub(crate) tailscale: Arc<Tailscale>,
 }
 
 /// Where to reach an added server directly.
@@ -79,12 +91,12 @@ pub(crate) enum Target {
 
 impl Target {
     /// The direct target of `transport` at `url`, `None` when the registry
-    /// reaches it. `rayfish` is `owner`'s, for a server that goes through it.
+    /// reaches it. `networks` are `owner`'s, for a server on one.
     pub(crate) fn of(
         server: &str,
         transport: &Transport,
         url: &str,
-        rayfish: &Arc<Rayfish>,
+        networks: &Networks,
         owner: &Weak<User>,
     ) -> Option<Self> {
         let proxy = super::proxy_key(server)
@@ -92,7 +104,8 @@ impl Target {
             .or_else(|| {
                 Some(match transport.proxy()? {
                     SavedProxy::Url(url) => Proxy::Saved(url.clone()),
-                    SavedProxy::Rayfish => Proxy::Rayfish(rayfish.clone()),
+                    SavedProxy::Rayfish => Proxy::Rayfish(networks.rayfish.clone()),
+                    SavedProxy::Tailscale => Proxy::Tailscale(networks.tailscale.clone()),
                 })
             });
 
@@ -114,13 +127,14 @@ impl Target {
         })
     }
 
-    /// What the limits of its host are counted on. A name on Rayfish is a
-    /// machine of one user's, and another user's of that name is not it.
+    /// What the limits of its host are counted on. A name on a
+    /// private network is a machine of one user's, and another user's of that
+    /// name is not it.
     pub(crate) fn limited_by(&self, user: &str) -> String {
         match self {
             Target::Http {
                 url,
-                proxy: Some(Proxy::Rayfish(_)),
+                proxy: Some(Proxy::Rayfish(_) | Proxy::Tailscale(_)),
                 ..
             } => format!("{user}@{}", super::host_of(url)),
             Target::Http { url, .. } => super::host_of(url),
@@ -194,15 +208,20 @@ struct Live {
     given: Vec<(String, SecretString)>,
     /// The Rayfish it goes through, and where its proxy listened then.
     rayfish: Option<(Arc<Rayfish>, String)>,
+    /// The way over the user's tailnet, open for as long as this is.
+    tunnel: Option<Tunnel>,
 }
 
 impl Live {
-    /// Whether the proxy it goes through is gone: Rayfish started again, and
-    /// listens somewhere else.
+    /// Whether what it goes through is gone: Rayfish started again, and listens
+    /// somewhere else, or the user signed out of Tailscale.
     fn cut_off(&self) -> bool {
-        self.rayfish
+        let moved = self
+            .rayfish
             .as_ref()
-            .is_some_and(|(rayfish, address)| rayfish.address().as_ref() != Some(address))
+            .is_some_and(|(rayfish, address)| rayfish.address().as_ref() != Some(address));
+
+        moved || self.tunnel.as_ref().is_some_and(Tunnel::closed)
     }
 
     async fn new(name: &str, transport: McpTransport) -> Result<Self> {
@@ -233,6 +252,7 @@ impl Live {
             _lease: None,
             given: Vec::new(),
             rayfish: None,
+            tunnel: None,
         })
     }
 }
@@ -477,8 +497,8 @@ impl Direct {
                 Ok(offered)
             }
             // Nothing was tried: the machine is not at fault, and the next
-            // call may find Rayfish ready.
-            Ok(Err(error)) if error.is::<RayfishError>() => Err(error),
+            // call may find the network ready.
+            Ok(Err(error)) if super::network_error(&error).is_some() => Err(error),
             Ok(Err(error)) => {
                 let reason = format!("{error:#}");
                 note_failure(slot, reason.clone());
@@ -592,6 +612,14 @@ pub(super) fn parse_proxy(value: &str) -> Result<reqwest::Proxy> {
     reqwest::Proxy::all(url).map_err(|_| invalid())
 }
 
+/// `builder` with every connection through `tunnel`. It leads to one machine
+/// and port, so a redirect to another is not followed.
+pub(super) fn through(builder: ClientBuilder, tunnel: &Tunnel) -> ClientBuilder {
+    builder
+        .unix_socket(tunnel.path())
+        .redirect(redirect::Policy::none())
+}
+
 async fn open(name: &str, target: &Target, mac: MacLink, tail: Tail) -> Result<Live> {
     match target {
         Target::Http { url, auth, proxy } => {
@@ -601,19 +629,25 @@ async fn open(name: &str, target: &Target, mac: MacLink, tail: Tail) -> Result<L
             let _ = thingy_proto::https::crypto_provider().install_default();
             let mut builder = reqwest::Client::builder().default_headers(headers);
             let mut route = None;
+            let mut tunnel = None;
 
             if let Some(proxy) = proxy {
-                builder = builder.proxy(match proxy {
+                builder = match proxy {
                     Proxy::Environment(key) => {
-                        parse_proxy(&std::env::var(key).map_err(|_| anyhow!("Check {key}"))?)?
+                        let value = std::env::var(key).map_err(|_| anyhow!("Check {key}"))?;
+                        builder.proxy(parse_proxy(&value)?)
                     }
-                    Proxy::Saved(value) => parse_proxy(value.expose_secret())?,
+                    Proxy::Saved(value) => builder.proxy(parse_proxy(value.expose_secret())?),
                     Proxy::Rayfish(rayfish) => {
                         let now = rayfish.proxy().await?;
                         route = Some((rayfish.clone(), now.address.clone()));
-                        parse_proxy(now.url().expose_secret())?
+                        builder.proxy(parse_proxy(now.url().expose_secret())?)
                     }
-                });
+                    Proxy::Tailscale(tailscale) => {
+                        let open = tunnel.insert(tailscale.tunnel(url).await?);
+                        through(builder, open)
+                    }
+                };
             }
 
             let http = builder.build().context("could not build the HTTP client")?;
@@ -622,6 +656,7 @@ async fn open(name: &str, target: &Target, mac: MacLink, tail: Tail) -> Result<L
                 .context("MCP connect failed")?;
             let mut live = Live::new(name, transport).await?;
             live.rayfish = route;
+            live.tunnel = tunnel;
             Ok(live)
         }
         Target::Stdio(stdio) => match stdio.place {

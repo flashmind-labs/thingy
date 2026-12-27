@@ -83,6 +83,20 @@ RUN case "$(uname -m)" in \
     && groupadd --system --gid 47200 rayfish \
     && useradd --system --uid 47200 --gid rayfish --no-create-home --shell /usr/sbin/nologin rayfish \
     && ray version
+# Tailscale, which joins the users' tailnets. The server runs one for each
+# signed-in user as `tailscale`, and needs only the daemon.
+RUN case "$(uname -m)" in \
+        x86_64) arch=amd64 sum=c5913f5e0ffe507759df6bdc318c6668b808dd798dd48ccdb085403c3b702eb7 ;; \
+        aarch64) arch=arm64 sum=76acc25127c51ea02241030e996e986144d8b9e1097140bba84bd37853ed0c28 ;; \
+        *) echo "no Tailscale build for $(uname -m)" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL -o /tmp/tailscale.tgz "https://pkgs.tailscale.com/stable/tailscale_1.106.6_$arch.tgz" \
+    && echo "$sum  /tmp/tailscale.tgz" | sha256sum -c - \
+    && tar -xzf /tmp/tailscale.tgz -C /usr/local/bin --strip-components=1 --no-same-owner "tailscale_1.106.6_$arch/tailscaled" \
+    && rm /tmp/tailscale.tgz \
+    && groupadd --system --gid 47202 tailscale \
+    && useradd --system --uid 47202 --gid tailscale --no-create-home --shell /usr/sbin/nologin tailscale \
+    && tailscaled --version
 # cloudflared, which publishes the server on the owner's Cloudflare domain. The
 # server runs it as `cloudflared`.
 RUN case "$(uname -m)" in \

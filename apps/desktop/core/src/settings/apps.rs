@@ -24,11 +24,11 @@ use std::{
 use thingy_proto::{
     AddAppAccount, AddMcpServer, AddMcpServerWith, AppIntegration, AppKind, AppPermissions,
     AppTools, ComposioIntegration, ConnectApp, ConnectLink, ConnectMcpServer, FinishAppAuth,
-    FinishMcpAuth, GetAppPermissions, GetAppTools, GetComposioIntegration, GetRayfish, ListApps,
-    McpAuth, McpCallback, McpConnect, McpServer, McpTransport, PermissionLevel, RayfishState,
-    RefreshAppTools, SearchApps, SecretText, SetAppPermissions, SetComposioIntegration, SetMcpAuth,
-    StartAppAuth, StartTelegramAuth, SubmitTelegramCode, SubmitTelegramPassword, TelegramAuthStep,
-    ToolKind, mcp_callback,
+    FinishMcpAuth, GetAppPermissions, GetAppTools, GetComposioIntegration, GetRayfish,
+    GetTailscale, ListApps, McpAuth, McpCallback, McpConnect, McpServer, McpTransport,
+    PermissionLevel, RayfishState, RefreshAppTools, SearchApps, SecretText, SetAppPermissions,
+    SetComposioIntegration, SetMcpAuth, StartAppAuth, StartTelegramAuth, SubmitTelegramCode,
+    SubmitTelegramPassword, TailscaleState, TelegramAuthStep, ToolKind, mcp_callback,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -452,6 +452,11 @@ impl Thingy {
     /// The user's Rayfish networks; `None` from a server too old to have them.
     pub async fn rayfish(&self) -> Result<Option<RayfishState>> {
         known(self.call(GetRayfish {}).await)
+    }
+
+    /// The user's tailnet; `None` likewise.
+    pub async fn tailscale(&self) -> Result<Option<TailscaleState>> {
+        known(self.call(GetTailscale {}).await)
     }
 
     pub async fn app_permissions(&self, slug: String) -> Result<PermissionsView> {

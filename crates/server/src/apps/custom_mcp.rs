@@ -7,7 +7,7 @@ pub(crate) mod icon;
 pub(crate) mod transport;
 mod url;
 
-pub(crate) use direct::{Direct, Offered, SecretOwner, Target};
+pub(crate) use direct::{Direct, Networks, Offered, Proxy, SecretOwner, Target};
 pub(crate) use transport::{Auth, SavedProxy, Transport};
 pub(crate) use url::{UrlError, check_url, host_of};
 
@@ -18,7 +18,8 @@ use crate::{
         kept,
         mcp::lost_login,
         permissions::{ServerHint, ServerHints, ServerTool, ToolSlug},
-        rayfish::{Rayfish, RayfishError},
+        rayfish::RayfishError,
+        tailscale::TailscaleError,
     },
     lock,
     protocol::{McpProcess, McpServer as McpServerInfo, McpTool, McpTools},
@@ -353,10 +354,16 @@ pub(crate) fn info(
     process: Option<McpProcess>,
 ) -> McpServerInfo {
     let mut transport = custom.transport.info();
-    if let crate::protocol::McpTransportInfo::Http { proxy, rayfish, .. } = &mut transport
+    if let crate::protocol::McpTransportInfo::Http {
+        proxy,
+        rayfish,
+        tailscale,
+        ..
+    } = &mut transport
         && proxy_key(name).is_some()
     {
         *rayfish = false;
+        *tailscale = false;
         *proxy = Some("Managed by server".to_owned());
     }
 
@@ -429,13 +436,57 @@ pub(crate) fn is_refusal(status: StatusCode) -> bool {
     matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
 }
 
-/// The status `url` answers a plain `initialize` with over the user's Rayfish; `None` when
-/// nothing answers. Like the connection itself, it never goes around Rayfish.
-pub(crate) async fn status_over(rayfish: &Rayfish, url: &str, auth: &Auth) -> Option<StatusCode> {
-    let proxy = rayfish.proxy().await.ok()?.url();
-    let proxy = direct::parse_proxy(proxy.expose_secret()).ok()?;
-    let headers = auth.headers().ok()?;
-    status_at(reqwest::Client::builder().proxy(proxy), url, headers).await
+/// What one of the user's private networks says is in the way, when that is why a server was not
+/// reached. The server itself did nothing wrong then.
+pub(crate) fn network_error(error: &anyhow::Error) -> Option<String> {
+    let rayfish = error
+        .downcast_ref::<RayfishError>()
+        .map(ToString::to_string);
+    rayfish.or_else(|| {
+        error
+            .downcast_ref::<TailscaleError>()
+            .map(ToString::to_string)
+    })
+}
+
+/// The status `url` answers a plain `initialize` with over the private network `over`, or why
+/// nothing answered; `None` when `over` is not one. Like the connection itself, it never goes
+/// around the network.
+pub(crate) async fn status_over(
+    over: &Proxy,
+    url: &str,
+    auth: &Auth,
+) -> Option<Result<StatusCode, String>> {
+    let client = reqwest::Client::builder();
+    let headers = auth.headers().unwrap_or_default();
+
+    match over {
+        Proxy::Rayfish(rayfish) => {
+            let proxy = rayfish.proxy().await.ok();
+            let proxy = proxy.and_then(|now| direct::parse_proxy(now.url().expose_secret()).ok());
+            let answer = match proxy {
+                Some(proxy) => status_at(client.proxy(proxy), url, headers).await,
+                None => None,
+            };
+
+            Some(match answer {
+                Some(status) => Ok(status),
+                None => Err(rayfish.no_answer(url).await),
+            })
+        }
+        Proxy::Tailscale(tailscale) => {
+            let answer = match tailscale.tunnel(url).await {
+                Ok(tunnel) => status_at(direct::through(client, &tunnel), url, headers).await,
+                Err(error) => return Some(Err(error.to_string())),
+            };
+
+            Some(match answer {
+                Some(status) => Ok(status),
+                None => Err(tailscale.no_answer(url).await.to_string()),
+            })
+        }
+        Proxy::Environment(_) | Proxy::Saved(_) => None,
+    }
 }
 
 async fn status_at(client: ClientBuilder, url: &str, headers: HeaderMap) -> Option<StatusCode> {
@@ -585,8 +636,7 @@ pub(crate) struct Ways {
     pub(crate) direct: Arc<Direct>,
     /// The users' Macs, for servers that run on one.
     pub(crate) desktops: Arc<Desktops>,
-    /// The user's private networks, for servers on one.
-    pub(crate) rayfish: Arc<Rayfish>,
+    pub(crate) networks: Networks,
 }
 
 /// The agent's name for `tool` of server `name`, such as `MCP_MY-NOTES_SEARCH_PAGES`.
@@ -876,7 +926,7 @@ pub(crate) fn custom_tools(
             &row.name,
             &custom.transport,
             &custom.url,
-            &reach.rayfish,
+            &reach.networks,
             owner,
         );
         let host = match &target {
@@ -1155,7 +1205,7 @@ impl Tool for CustomTool {
             Err(error) => {
                 log::warn!("mcp: {server}/{} failed: {error:#}", self.tool);
 
-                if !error.is::<RayfishError>() {
+                if network_error(&error).is_none() {
                     permit.finish(outcome_of(&error));
                 }
 
@@ -1179,8 +1229,8 @@ impl Tool for CustomTool {
                     return Ok(ToolResult::failure(ctx.tool_call_id, changed));
                 }
 
-                if let Some(why) = error.downcast_ref::<RayfishError>() {
-                    return Ok(ToolResult::failure(ctx.tool_call_id, why.to_string()));
+                if let Some(why) = network_error(&error) {
+                    return Ok(ToolResult::failure(ctx.tool_call_id, why));
                 }
 
                 let auth = match &self.target {

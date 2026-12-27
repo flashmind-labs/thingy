@@ -25,8 +25,8 @@ use uuid::Uuid;
 
 /// How long a prompt that waits for its chat pauses while the last run there is being saved.
 const BUSY_RETRY: Duration = Duration::from_secs(1);
-/// How long shutdown waits for the users' Rayfish processes.
-const RAYFISH_WAIT: Duration = Duration::from_secs(7);
+/// How long shutdown waits for the users' Rayfish and Tailscale processes.
+const NETWORKS_WAIT: Duration = Duration::from_secs(7);
 
 impl App {
     pub async fn submit(self: &Arc<Self>, user: &Arc<User>, message: Message) -> Result<CreateRun> {
@@ -372,13 +372,18 @@ impl App {
         })
         .await;
 
-        // Their Rayfish processes end with them, so none keeps a folder locked.
+        // Their Rayfish and Tailscale processes end with them, so none keeps a folder locked.
         let users = self.users();
         users.iter().for_each(|user| user.stop());
-        let ended = join_all(users.iter().map(|user| user.rayfish.ended()));
+        let ended = join_all(users.iter().map(|user| async {
+            tokio::join!(
+                user.networks.rayfish.ended(),
+                user.networks.tailscale.ended()
+            )
+        }));
 
-        if timeout(RAYFISH_WAIT, ended).await.is_err() {
-            log::warn!("shutdown: Rayfish did not end in {RAYFISH_WAIT:?}");
+        if timeout(NETWORKS_WAIT, ended).await.is_err() {
+            log::warn!("shutdown: Rayfish or Tailscale did not end in {NETWORKS_WAIT:?}");
         }
     }
 }

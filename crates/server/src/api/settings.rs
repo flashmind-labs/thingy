@@ -682,6 +682,25 @@ pub(super) async fn use_rayfish_for_mcp(
     cx.user.use_rayfish_for_mcp(&id).await
 }
 
+pub(super) async fn use_tailscale_for_mcp(
+    cx: Cx,
+    UseTailscaleForMcp { id }: UseTailscaleForMcp,
+) -> Reply<McpServer> {
+    cx.user.use_tailscale_for_mcp(&id).await
+}
+
+pub(super) async fn get_tailscale(cx: Cx, _: GetTailscale) -> Reply<TailscaleState> {
+    Ok(cx.user.tailscale_state().await)
+}
+
+pub(super) async fn sign_in_tailscale(cx: Cx, _: SignInTailscale) -> Reply<TailscaleState> {
+    cx.user.sign_in_tailscale().await
+}
+
+pub(super) async fn sign_out_tailscale(cx: Cx, _: SignOutTailscale) -> Reply<TailscaleState> {
+    cx.user.sign_out_tailscale().await
+}
+
 pub(super) async fn get_rayfish(cx: Cx, _: GetRayfish) -> Reply<RayfishState> {
     Ok(cx.user.rayfish_state().await)
 }

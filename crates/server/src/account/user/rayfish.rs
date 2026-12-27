@@ -12,7 +12,7 @@ const MAX_NAME: usize = 60;
 impl User {
     /// The user's networks, or why there are none to show now.
     pub async fn rayfish_state(&self) -> RayfishState {
-        self.rayfish.state().await
+        self.networks.rayfish.state().await
     }
 
     /// Makes a closed network with Thingy on it.
@@ -25,13 +25,13 @@ impl User {
             )));
         }
 
-        self.rayfish.create(name).await.map_err(refusal)?;
+        self.networks.rayfish.create(name).await.map_err(refusal)?;
         Ok(self.rayfish_state().await)
     }
 
     /// Joins a network with an invite code, or asks to with a network key.
     pub async fn join_rayfish_network(&self, code: &SecretText) -> Result<RayfishState, ApiError> {
-        self.rayfish.join(code).await.map_err(refusal)?;
+        self.networks.rayfish.join(code).await.map_err(refusal)?;
         Ok(self.rayfish_state().await)
     }
 
@@ -40,11 +40,15 @@ impl User {
         &self,
         network: &str,
     ) -> Result<RayfishInvite, ApiError> {
-        self.rayfish.invite(network).await.map_err(refusal)
+        self.networks.rayfish.invite(network).await.map_err(refusal)
     }
 
     pub async fn leave_rayfish_network(&self, network: &str) -> Result<RayfishState, ApiError> {
-        self.rayfish.leave(network).await.map_err(refusal)?;
+        self.networks
+            .rayfish
+            .leave(network)
+            .await
+            .map_err(refusal)?;
         Ok(self.rayfish_state().await)
     }
 }

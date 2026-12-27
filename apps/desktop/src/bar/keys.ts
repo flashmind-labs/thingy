@@ -66,7 +66,7 @@ function backStep(): (() => unknown) | null {
 
   if (S.view === "skills" && K.mode !== "list") return () => skillAction(K.mode === "edit" || K.mode === "vdelete" ? "view" : "list");
   if (S.view === "rnew") return cancelRoutineForm;
-  if (S.view === "appperms" || S.view === "mcp" || S.view === "rayfish" || S.view === "cloudflare") return renderApps;
+  if (S.view === "appperms" || S.view === "mcp" || S.view === "rayfish" || S.view === "tailscale" || S.view === "cloudflare") return renderApps;
   if (S.view === "apps" && A.adding) return cancelServerAdd;
   if (S.view === "apps") return () => renderSettings();
   if ((S.view === "memories" || S.view === "routines" || S.view === "skills" || S.view === "bots" || S.view === "settings") && S.link === "linked") return backToChat;

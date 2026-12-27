@@ -345,6 +345,7 @@ impl App {
             decision: decision.clone(),
             desktops: Arc::default(),
             rayfish: crate::apps::rayfish::Install::find(),
+            tailscale: crate::apps::tailscale::Install::find(),
             hosting: crate::apps::custom_mcp::hosted::Hosting::find(),
             vault: vault.clone(),
         };

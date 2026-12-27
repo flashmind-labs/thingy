@@ -139,6 +139,7 @@ export type McpPlace = "mac" | "server";
 export type McpTransport =
   | { kind: "proxied_http"; url: string; auth: McpAuth; proxy: string }
   | { kind: "rayfish_http"; url: string; auth: McpAuth }
+  | { kind: "tailscale_http"; url: string; auth: McpAuth }
   | { kind: "http"; url: string; auth: McpAuth }
   | { kind: "stdio"; command: string; args: string[]; env: McpSecretPair[]; place: McpPlace; computer: string | null }
   | { kind: "stdio_with_secrets"; command: string; args: string[]; env: McpSecretPair[]; secrets: string[]; place: McpPlace; computer: string | null };
@@ -165,7 +166,7 @@ export interface PairRow { id: number; name: string; value: string }
 export interface AuthDraft { choice: AuthChoice; token: string; headers: PairRow[]; user: string; password: string }
 
 /// What an HTTP server is reached through, as picked in a form.
-export type ProxyDraft = { kind: "none" } | { kind: "rayfish" } | { kind: "custom"; url: string };
+export type ProxyDraft = { kind: "none" } | { kind: "rayfish" } | { kind: "tailscale" } | { kind: "custom"; url: string };
 
 /// How the add form connects.
 export type Via = "http" | "stdio";
@@ -208,6 +209,7 @@ export function authDraftOf(info: McpAuthInfo): AuthDraft {
 /// the server sends only a label and the field starts empty.
 export function proxyDraftOf(transport: Extract<McpTransportInfo, { kind: "http" }>): ProxyDraft {
   if (transport.rayfish) return { kind: "rayfish" };
+  if (transport.tailscale) return { kind: "tailscale" };
   return transport.proxy ? { kind: "custom", url: "" } : { kind: "none" };
 }
 
@@ -280,6 +282,7 @@ export function checkDraft(draft: AddDraft): Checked<{ name: string; transport: 
     switch (draft.proxy.kind) {
       case "none": return { kind: "ok", value: { name, transport: { kind: "http", url, auth: auth.value } } };
       case "rayfish": return { kind: "ok", value: { name, transport: { kind: "rayfish_http", url, auth: auth.value } } };
+      case "tailscale": return { kind: "ok", value: { name, transport: { kind: "tailscale_http", url, auth: auth.value } } };
       case "custom": {
         const proxy = draft.proxy.url.trim();
         return proxy ? { kind: "ok", value: { name, transport: { kind: "proxied_http", url, auth: auth.value, proxy } } } : invalid("proxy", "Type the proxy URL");

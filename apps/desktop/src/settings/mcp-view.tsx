@@ -4,6 +4,7 @@ import { FormEnd, FormRow, IconAction, Spinner } from "../ui/kit.tsx";
 import { AuthFields, ProxyChoice, RefreshButton, ServerIcon, useComputers, type Edit, type FormError } from "./apps-list-view.tsx";
 import { MAX_SERVER_NAME, authSummary, joinCommandLine, placeLabel, processLine, proxyDraftOf, type AuthDraft, type ProxyDraft } from "./mcp-add-state.ts";
 import type { RayfishState } from "./rayfish-state.ts";
+import type { TailscaleState } from "./tailscale-state.ts";
 import type { McpComputer, McpRefresh, McpServer, McpTools } from "./apps.ts";
 import { BackToApps, ToolList, ToolRow, type ToolActions } from "./app-permissions-view.tsx";
 import { groupTools, type AppTools } from "./tool-permissions-state.ts";
@@ -18,6 +19,7 @@ interface Props {
   /// Whether its browser sign-in is open; the Change sign-in fields while open, and why the change failed.
   waiting: boolean; authEdit: AuthDraft | null; authError: FormError;
   rayfish: RayfishState | null; openRayfish(): void;
+  tailscale: TailscaleState | null; openTailscale(): void;
   saveProxy(proxy: ProxyDraft): Promise<boolean>;
   saveComputer(id: string): Promise<boolean>;
   startAuth(): void; changeAuth(edit: Edit<AuthDraft>, redraw: boolean): void; cancelAuth(): void; saveAuth(): void;
@@ -151,7 +153,7 @@ function ProxySettings({ p }: { p: Props }) {
   const ready = proxy.kind !== "custom" || proxy.url !== "";
 
   return <form className="dfrows" onSubmit={event => { event.preventDefault(); if (ready) void save(proxy); }}>
-    <ProxyChoice proxy={draft} rayfish={p.rayfish} openRayfish={p.openRayfish} oauth={false} error="" busy={busy} change={setDraft} />
+    <ProxyChoice proxy={draft} rayfish={p.rayfish} openRayfish={p.openRayfish} tailscale={p.tailscale} openTailscale={p.openTailscale} oauth={false} error="" busy={busy} change={setDraft} />
     <FormEnd submit="Save and connect" busy={busy ? "Connecting…" : null} ready={ready} error="" cancel={() => setDraft(null)} />
   </form>;
 }

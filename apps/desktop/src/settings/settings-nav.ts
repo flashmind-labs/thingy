@@ -19,18 +19,21 @@ const SETTINGS_PAGES = [
 
 export type SettingsPage = (typeof SETTINGS_PAGES)[number][0];
 
-/// A subpage, by what it shows: an app's permissions, an MCP server's tools or the Rayfish networks.
+/// A subpage, by what it shows: an app's permissions, an MCP server's tools, or an integration.
 export type SettingsSub =
   | { kind: "app"; id: string }
   | { kind: "mcp"; id: string }
   | { kind: "rayfish"; id: string }
+  | { kind: "tailscale"; id: string }
   | { kind: "cloudflare"; id: string };
 /// Rayfish has one subpage, the user's networks.
 export const RAYFISH_SUB: SettingsSub = { kind: "rayfish", id: "networks" };
+/// Tailscale has one subpage, the user's tailnet.
+export const TAILSCALE_SUB: SettingsSub = { kind: "tailscale", id: "tailnet" };
 /// Cloudflare has one subpage, the server's public address.
 export const CLOUDFLARE_SUB: SettingsSub = { kind: "cloudflare", id: "address" };
 /// Which page each kind of subpage sits under.
-const SUB_PAGE: Record<SettingsSub["kind"], SettingsPage> = { app: "apps", mcp: "apps", rayfish: "apps", cloudflare: "apps" };
+const SUB_PAGE: Record<SettingsSub["kind"], SettingsPage> = { app: "apps", mcp: "apps", rayfish: "apps", tailscale: "apps", cloudflare: "apps" };
 
 export interface SettingsPath {
   page: SettingsPage;

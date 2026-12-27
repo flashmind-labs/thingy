@@ -45,17 +45,22 @@ pub enum SavedProxy {
     Url(SecretString),
     /// The user's Rayfish networks.
     Rayfish,
+    /// The user's tailnet.
+    Tailscale,
 }
 
-/// How the `transport` column names Rayfish. A server released before it reads
-/// a proxy URL it cannot use, so it fails instead of connecting directly.
+/// How the `transport` column names Rayfish and Tailscale. A server released
+/// before one reads a proxy URL it cannot use, so it fails instead of
+/// connecting directly.
 const STORED_RAYFISH: &str = "rayfish:";
+const STORED_TAILSCALE: &str = "tailscale:";
 
 impl SavedProxy {
     fn label(&self) -> String {
         match self {
             Self::Url(url) => proxy_label(url),
             Self::Rayfish => "Rayfish".to_owned(),
+            Self::Tailscale => "Tailscale".to_owned(),
         }
     }
 
@@ -63,6 +68,7 @@ impl SavedProxy {
         match self {
             Self::Url(url) => url.expose_secret().to_owned(),
             Self::Rayfish => STORED_RAYFISH.to_owned(),
+            Self::Tailscale => STORED_TAILSCALE.to_owned(),
         }
     }
 }
@@ -70,10 +76,10 @@ impl SavedProxy {
 impl From<String> for SavedProxy {
     /// Reads what `to_stored` wrote.
     fn from(stored: String) -> Self {
-        if stored == STORED_RAYFISH {
-            Self::Rayfish
-        } else {
-            Self::Url(stored.into())
+        match stored.as_str() {
+            STORED_RAYFISH => Self::Rayfish,
+            STORED_TAILSCALE => Self::Tailscale,
+            _ => Self::Url(stored.into()),
         }
     }
 }
@@ -184,6 +190,8 @@ pub enum TransportError {
     ProxyOAuth,
     #[error("OAuth sign-in cannot go through Rayfish yet.")]
     RayfishOAuth,
+    #[error("OAuth sign-in cannot go through Tailscale yet.")]
+    TailscaleOAuth,
 }
 
 pub(crate) fn checked_proxy(text: &SecretText) -> Result<SecretString, TransportError> {
@@ -248,6 +256,18 @@ impl Transport {
                     Self::Http {
                         auth: Auth::try_from(auth)?,
                         proxy: Some(SavedProxy::Rayfish),
+                    },
+                    url,
+                ))
+            }
+            McpTransport::TailscaleHttp { url, auth } => {
+                if auth == McpAuth::OAuth {
+                    return Err(TransportError::TailscaleOAuth);
+                }
+                Ok((
+                    Self::Http {
+                        auth: Auth::try_from(auth)?,
+                        proxy: Some(SavedProxy::Tailscale),
                     },
                     url,
                 ))
@@ -356,6 +376,7 @@ impl Transport {
                 auth: auth.info(),
                 proxy: proxy.as_ref().map(SavedProxy::label),
                 rayfish: matches!(proxy, Some(SavedProxy::Rayfish)),
+                tailscale: matches!(proxy, Some(SavedProxy::Tailscale)),
             },
             Transport::Stdio(stdio) => McpTransportInfo::Stdio {
                 command: stdio.command.clone(),

@@ -223,7 +223,7 @@ async fn read_output(stdout: ChildStdout, tell: oneshot::Sender<String>) {
 }
 
 /// Asks the process to end, and kills it when it does not.
-async fn stop(child: &mut Child) {
+pub(crate) async fn stop(child: &mut Child) {
     if let Some(pid) = child.id() {
         let asked = Command::new("kill")
             .args(["-TERM", &pid.to_string()])
@@ -238,12 +238,12 @@ async fn stop(child: &mut Child) {
     }
 
     if let Err(error) = child.kill().await {
-        log::debug!("rayfish: killing ray: {error}");
+        log::debug!("unable to kill a process that did not end: {error}");
     }
 }
 
 /// Whether `user` may name a folder.
-pub(super) fn dir_of(root: &Path, user: &str) -> Option<PathBuf> {
+pub(crate) fn dir_of(root: &Path, user: &str) -> Option<PathBuf> {
     let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
     (!user.is_empty() && user.bytes().all(plain)).then(|| root.join(user))
 }

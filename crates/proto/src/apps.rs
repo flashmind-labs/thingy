@@ -123,6 +123,9 @@ pub enum McpTransport {
     /// networks. A variant of its own, so an older server refuses it instead
     /// of connecting directly.
     RayfishHttp { url: String, auth: McpAuth },
+    /// Streamable HTTP at `url`, a machine on the user's tailnet. A variant of
+    /// its own, as `RayfishHttp` is.
+    TailscaleHttp { url: String, auth: McpAuth },
     /// A process started with `command` and `args`, spoken to over its
     /// standard input and output.
     Stdio {
@@ -188,6 +191,9 @@ pub enum McpTransportInfo {
         /// words for apps released before this.
         #[serde(default)]
         rayfish: bool,
+        /// It is reached over the user's tailnet, as `rayfish` is over theirs.
+        #[serde(default)]
+        tailscale: bool,
     },
     Stdio {
         command: String,
@@ -480,6 +486,49 @@ ffi_structs! {
         pub code: SecretText,
         /// How long it works, in seconds.
         pub expires_secs: u64,
+    }
+}
+
+/// How far along the caller's Thingy is on a tailnet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TailscaleStatus {
+    SignedOut,
+    /// The user has to finish in the browser, at `TailscaleState::sign_in_url`.
+    SigningIn,
+    /// Signed in; an admin of the tailnet has to approve Thingy.
+    WaitingForApproval,
+    Connecting,
+    Connected,
+    /// The sign-in ran out, so the user signs in again.
+    Expired,
+    /// A status a later server knows.
+    #[serde(other)]
+    Unknown,
+}
+
+ffi_structs! {
+    /// Another machine on the caller's tailnet.
+    pub struct TailscaleMachine {
+        pub name: String,
+        /// Where to reach it, such as `nas.tail1234.ts.net`.
+        pub address: String,
+        pub online: bool,
+    }
+
+    /// The caller's Tailscale.
+    pub struct TailscaleState {
+        /// Why this server cannot use Tailscale; `None` when it can.
+        pub unavailable: Option<String>,
+        pub status: TailscaleStatus,
+        /// The page to sign in on, while `status` is `SigningIn`.
+        pub sign_in_url: Option<String>,
+        /// The tailnet's name, such as `example.com`.
+        pub tailnet: Option<String>,
+        /// Thingy's own name on it, such as `thingy.tail1234.ts.net`.
+        pub address: Option<String>,
+        /// The other machines, by name.
+        pub machines: Vec<TailscaleMachine>,
     }
 }
 

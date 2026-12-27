@@ -1981,4 +1981,14 @@ requests! {
     /// Shows the browser the assistant uses on the server, live, and lets the
     /// user take it over, such as to sign in. See `Duplex` and `BrowserInput`.
     556 WatchBrowser {} => Stream<BrowserEvent>
+    /// The caller's Tailscale. A server without Tailscale says why in `unavailable`.
+    560 GetTailscale {} => Call<TailscaleState>
+    /// Starts a Tailscale sign-in and answers with the page to finish it on, in
+    /// `sign_in_url`. `GetTailscale` tells when it is done.
+    561 SignInTailscale {} => Call<TailscaleState>
+    /// Takes the caller's Thingy off the tailnet, or gives up a sign-in under way.
+    562 SignOutTailscale {} => Call<TailscaleState>
+    /// Reaches the added HTTP server `id` over the caller's tailnet, in place of any proxy
+    /// it had. `SetMcpProxy` with `None` makes it direct again.
+    563 UseTailscaleForMcp { id: String } => Call<McpServer>
 }

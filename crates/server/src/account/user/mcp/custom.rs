@@ -14,7 +14,7 @@ use crate::{
         internal,
         mcp::{check_redirect, lost_login},
         permissions::ServerTool,
-        rayfish::{self, RayfishError},
+        rayfish,
     },
     protocol::{
         ApiError, DeviceKind, MCP_APP_CALLBACK, McpAuth, McpConnect, McpPlace, McpServer, McpTools,
@@ -373,6 +373,12 @@ impl User {
         self.reroute_custom_mcp(id, Some(SavedProxy::Rayfish)).await
     }
 
+    /// Sends the added HTTP server `id` over the user's tailnet.
+    pub async fn use_tailscale_for_mcp(&self, id: &str) -> Result<McpServer, ApiError> {
+        self.reroute_custom_mcp(id, Some(SavedProxy::Tailscale))
+            .await
+    }
+
     /// Connects `id` again through `route`, which stays only if that works.
     async fn reroute_custom_mcp(
         &self,
@@ -624,7 +630,7 @@ impl User {
                 &row.name,
                 &custom.transport,
                 &custom.url,
-                &self.rayfish,
+                &self.networks,
                 &self.me,
             ) {
                 if let Err(error) = self.connect_direct(&row.name, custom, &target).await {
@@ -981,7 +987,7 @@ impl User {
             name,
             &custom.transport,
             &custom.url,
-            &self.rayfish,
+            &self.networks,
             &self.me,
         ) {
             return self.connect_direct(name, &custom, &target).await;
@@ -1109,27 +1115,33 @@ impl User {
                 log::info!("mcp: connect failed; server={name} error={error:#}");
 
                 if let Some(permit) = permit
-                    && !error.is::<RayfishError>()
+                    && custom_mcp::network_error(&error).is_none()
                 {
                     permit.finish(custom_mcp::outcome_of(&error));
                 }
 
-                let message = match target {
-                    _ if let Some(why) = error.downcast_ref::<RayfishError>() => why.to_string(),
+                let over = match target {
                     Target::Http {
                         url,
                         auth,
-                        proxy: Some(custom_mcp::direct::Proxy::Rayfish(rayfish)),
-                    } => match custom_mcp::status_over(rayfish, url, auth).await {
-                        Some(status) if custom_mcp::is_refusal(status) => format!(
+                        proxy: Some(proxy),
+                    } if custom_mcp::network_error(&error).is_none() => {
+                        custom_mcp::status_over(proxy, url, auth).await
+                    }
+                    _ => None,
+                };
+                let message = match target {
+                    _ if let Some(why) = custom_mcp::network_error(&error) => why,
+                    _ if let Some(answer) = over => match answer {
+                        Ok(status) if custom_mcp::is_refusal(status) => format!(
                             "{} refused the sign-in. Check it, or ask for new credentials.",
                             custom.label
                         ),
-                        Some(status) => format!(
+                        Ok(status) => format!(
                             "{} answered, but not as an MCP server ({status}). Check the URL.",
                             custom.label
                         ),
-                        None => rayfish.no_answer(url).await,
+                        Err(why) => why,
                     },
                     Target::Http { proxy: Some(_), .. } => format!(
                         "Could not connect to {} through its proxy. Check the proxy, URL and credentials.",

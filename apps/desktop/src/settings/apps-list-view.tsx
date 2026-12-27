@@ -11,6 +11,8 @@ import { plural } from "../ui/format.ts";
 import { MAC } from "./app-permissions-view.tsx";
 import { rayfishOffered, type RayfishState } from "./rayfish-state.ts";
 import { RayfishRow } from "./rayfish-view.tsx";
+import { tailscaleOffered, type TailscaleState } from "./tailscale-state.ts";
+import { TailscaleRow } from "./tailscale-view.tsx";
 import type { CloudflareState } from "./cloudflare-state.ts";
 import { CloudflareRow } from "./cloudflare-view.tsx";
 import type { AddFields, App, AppAccount, ComposioIntegration, ConnectError, McpRefresh, McpServer, TelegramLogin } from "./apps.ts";
@@ -37,6 +39,8 @@ interface Props {
   mac: App | null;
   /// The user's Rayfish networks; null when the server is too old to have them.
   rayfish: RayfishState | null; openRayfish(): void;
+  /// The user's tailnet; null likewise.
+  tailscale: TailscaleState | null; openTailscale(): void;
   /// How the server is published; null when the server is too old to say.
   cloudflare: CloudflareState | null; openCloudflare(): void;
   /// Composio Platform integration configuration.
@@ -139,12 +143,12 @@ export function RefreshButton({ name, refresh, run }: { name: string; refresh: M
 }
 const VIA_CHOICES = [["http", "URL"], ["stdio", "Command"]] as const;
 const PLACE_CHOICES = [["mac", "This Mac"], ["server", "Thingy server"]] as const;
-const PROXY_CHOICES = [["none", "None"], ["rayfish", "Rayfish"], ["custom", "Custom"]] as const;
+const PROXY_CHOICES = [["none", "None"], ["rayfish", "Rayfish"], ["tailscale", "Tailscale"], ["custom", "Custom"]] as const;
 
-/// What an HTTP server is reached through. Rayfish is offered on a server that has it, and for a
-/// connection already on it. Typed text needs no redraw; another choice does.
-export function ProxyChoice({ proxy, rayfish, openRayfish, oauth, error, busy, change }: { proxy: ProxyDraft; rayfish: RayfishState | null; openRayfish(): void; oauth: boolean; error: string; busy: boolean; change(proxy: ProxyDraft, redraw: boolean): void }) {
-  const offered = PROXY_CHOICES.filter(([kind]) => kind !== "rayfish" || rayfishOffered(rayfish) || proxy.kind === "rayfish");
+/// What an HTTP server is reached through. Rayfish and Tailscale are offered on a server that has
+/// them, and for a connection already on one. Typed text needs no redraw; another choice does.
+export function ProxyChoice({ proxy, rayfish, openRayfish, tailscale, openTailscale, oauth, error, busy, change }: { proxy: ProxyDraft; rayfish: RayfishState | null; openRayfish(): void; tailscale: TailscaleState | null; openTailscale(): void; oauth: boolean; error: string; busy: boolean; change(proxy: ProxyDraft, redraw: boolean): void }) {
+  const offered = PROXY_CHOICES.filter(([kind]) => kind === proxy.kind || (kind === "rayfish" ? rayfishOffered(rayfish) : kind !== "tailscale" || tailscaleOffered(tailscale)));
   const custom = proxy.kind === "custom";
 
   let note: ReactNode = null;
@@ -152,6 +156,9 @@ export function ProxyChoice({ proxy, rayfish, openRayfish, oauth, error, busy, c
   else if (proxy.kind === "rayfish") note = rayfish?.networks.length === 0
     ? <>You are on no network yet. <button type="button" className="dlink" onClick={openRayfish}>Join a network first</button></>
     : "Reaches a machine on your networks by name, such as http://nas.home.ray:8000/mcp.";
+  else if (proxy.kind === "tailscale") note = tailscale?.status === "signed_out"
+    ? <>You are not signed in to Tailscale. <button type="button" className="dlink" onClick={openTailscale}>Sign in first</button></>
+    : "Reaches a machine on your tailnet by name, such as http://nas:8000/mcp.";
 
   return <>
     <FormRow title="Proxy" id={null} error={custom ? "" : error} note={note}>
@@ -183,7 +190,7 @@ function AddServer({ p }: { p: Props }) {
     {http
       ? <>
         <AuthFields auth={draft.auth} error={error} busy={busy} prefix="m" change={(edit, redraw) => change(d => ({ ...d, auth: edit(d.auth) }), redraw)} />
-        <ProxyChoice proxy={draft.proxy} rayfish={p.rayfish} openRayfish={p.openRayfish} oauth={draft.auth.choice === "oauth"} error={said("proxy")} busy={busy} change={(proxy, redraw) => change(d => ({ ...d, proxy }), redraw)} />
+        <ProxyChoice proxy={draft.proxy} rayfish={p.rayfish} openRayfish={p.openRayfish} tailscale={p.tailscale} openTailscale={p.openTailscale} oauth={draft.auth.choice === "oauth"} error={said("proxy")} busy={busy} change={(proxy, redraw) => change(d => ({ ...d, proxy }), redraw)} />
       </>
       : <>
         <PairRows rows={draft.env} title="Environment" what="Variable" placeholder="API_KEY" prefix="menv" error={said("env")} busy={busy} change={(edit, redraw) => change(d => ({ ...d, env: edit(d.env) }), redraw)} />
@@ -329,10 +336,11 @@ export function AppsListView(p: Props) {
   const shownMore = searching ? (p.searchResults ?? []) : moreApps;
   const hasMore = shownMore.length > 0 || p.servers !== null || !!p.composio?.configured;
   return <div className="dlist dapps" id="alist">{p.error ? <div className="derr dpad">{p.error}</div> : !p.apps && <div className="dmuted dpad"><Spinner /></div>}
-    {(p.composio || p.rayfish || p.servers) && <div className="dsec dsplit dservers"><span>{p.composio || p.rayfish ? "Integrations" : ""}</span>{p.servers && !p.adding && <button type="button" className="dbtn quiet small" onClick={p.startAdd}><Icon name="add" size={12} />New connection</button>}</div>}
+    {(p.composio || p.rayfish || p.tailscale || p.servers) && <div className="dsec dsplit dservers"><span>{p.composio || p.rayfish || p.tailscale ? "Integrations" : ""}</span>{p.servers && !p.adding && <button type="button" className="dbtn quiet small" onClick={p.startAdd}><Icon name="add" size={12} />New connection</button>}</div>}
     {p.servers && p.adding && <AddServer p={p} />}
     <ComposioIntegrationRow p={p} />
     {p.rayfish && <RayfishRow state={p.rayfish} open={p.openRayfish} />}
+    {p.tailscale && <TailscaleRow state={p.tailscale} open={p.openTailscale} />}
     <CloudflareRow state={p.cloudflare} open={p.openCloudflare} />
     {hasConnected && <><ConnectedHeader apps={connectedApps} servers={servers} p={p} />{connectedApps.map(app => <AppRow key={app.slug} app={app} p={p} />)}{connectedServers.map(server => <ServerRow key={server.id} server={server} p={p} />)}{disconnectedServers.map(server => <ServerRow key={server.id} server={server} p={p} />)}</>}
     {hasMore && <>
@@ -349,6 +357,6 @@ export function AppsListView(p: Props) {
   </div>;
 }
 
-export function AppBarFrame({ section, hints, children }: { section: "apps" | "mcp" | "appperms" | "rayfish" | "cloudflare"; hints: HintViewModel | null; children: ReactNode }) {
+export function AppBarFrame({ section, hints, children }: { section: "apps" | "mcp" | "appperms" | "rayfish" | "tailscale" | "cloudflare"; hints: HintViewModel | null; children: ReactNode }) {
   return <>{section === "apps" && <div className="dhead"><span className="tt"><b>Apps</b><small>Connect once, then just ask from any chat</small></span></div>}{children}{hints && <HintView value={hints} />}</>;
 }

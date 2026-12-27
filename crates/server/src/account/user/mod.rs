@@ -22,16 +22,21 @@ mod routines;
 mod runs;
 mod sessions;
 mod starters;
+mod tailscale;
 
 use crate::{
     AsyncMutex,
     agent::{decision::DecisionTool, metering::for_job},
     app::{App, TurnKind, UserNotice},
     apps::feeds::{self, SYNC_SWEEP},
-    apps::rayfish::{Install, Rayfish},
     apps::{
         Composio,
         mcp::{KEEP_ALIVE, McpSlot, TOOLS_REFRESH_SWEEP},
+    },
+    apps::{
+        custom_mcp::Networks,
+        rayfish::{Install as RayfishInstall, Rayfish},
+        tailscale::{Install as TailscaleInstall, Tailscale},
     },
     memory::memories::{
         CURATE_SWEEP, FILE_SWEEP, LOG_IDLE, LOG_MERGE_PAUSED, LOG_MERGE_SWEEP, LOG_SWEPT,
@@ -104,7 +109,7 @@ pub struct User {
     /// The users' linked Macs, where stdio servers the user runs there start.
     pub(crate) desktops: Arc<crate::app::desktop::Desktops>,
     /// The user's private networks, which reach the added servers on them.
-    pub(crate) rayfish: Arc<Rayfish>,
+    pub(crate) networks: Networks,
     /// Where servers its agents wrote run, when this server can.
     pub(crate) hosting: Option<crate::apps::custom_mcp::hosted::Hosting>,
     /// The secrets proxy, for servers that use the user's secrets.
@@ -132,7 +137,9 @@ pub(crate) struct Shared {
     pub decision: Arc<RwLock<Option<Arc<DecisionTool>>>>,
     pub desktops: Arc<crate::app::desktop::Desktops>,
     /// Where Rayfish is on this server, when it has it.
-    pub rayfish: Option<Install>,
+    pub rayfish: Option<RayfishInstall>,
+    /// Where Tailscale is, likewise.
+    pub tailscale: Option<TailscaleInstall>,
     /// Where servers agents wrote run, when this server can.
     pub hosting: Option<crate::apps::custom_mcp::hosted::Hosting>,
     pub vault: Arc<crate::app::VaultProxy>,
@@ -162,7 +169,10 @@ impl User {
                 },
             )),
             desktops: shared.desktops.clone(),
-            rayfish: Rayfish::new(shared.rayfish.clone(), &account.id),
+            networks: Networks {
+                rayfish: Rayfish::new(shared.rayfish.clone(), &account.id),
+                tailscale: Tailscale::new(shared.tailscale.clone(), &account.id),
+            },
             hosting: shared.hosting.clone(),
             vault: shared.vault.clone(),
             mcp_flows: Mutex::default(),
@@ -182,8 +192,12 @@ impl User {
         Self::for_test_on(store, id, None)
     }
 
-    /// `for_test`, on a server with `rayfish`.
-    pub(crate) fn for_test_on(store: Store, id: &str, rayfish: Option<Install>) -> Arc<Self> {
+    /// `for_test`, on a server with `tailscale`.
+    pub(crate) fn for_test_on(
+        store: Store,
+        id: &str,
+        tailscale: Option<TailscaleInstall>,
+    ) -> Arc<Self> {
         let (notifications, _) = broadcast::channel(16);
         Self::new(
             &Account::new(id),
@@ -194,7 +208,8 @@ impl User {
                 credential_key: Arc::new(crate::account::credentials::CredentialKey::random()),
                 decision: Arc::new(RwLock::new(None)),
                 desktops: Arc::default(),
-                rayfish,
+                rayfish: None,
+                tailscale,
                 hosting: None,
                 vault: Arc::default(),
             },
@@ -220,6 +235,7 @@ impl User {
                 decision: Arc::new(RwLock::new(None)),
                 desktops: Arc::default(),
                 rayfish: None,
+                tailscale: None,
                 hosting: Some(hosting),
                 vault: Arc::new(proxy.into()),
             },
@@ -284,10 +300,11 @@ impl User {
         }
     }
 
-    /// Starts the user's Rayfish, the MCP keep-alive, daily MCP tool refresh, the hourly feed sync and memory filing,
+    /// Starts the user's Rayfish and Tailscale, the MCP keep-alive, daily MCP tool refresh, the hourly feed sync and memory filing,
     /// memory curation every 12 hours and the daily memory log merge.
     pub fn start(self: &Arc<Self>, app: &Arc<App>) {
-        tokio::spawn(self.rayfish.clone().run(self.stopped.clone()));
+        tokio::spawn(self.networks.rayfish.clone().run(self.stopped.clone()));
+        tokio::spawn(self.networks.tailscale.clone().run(self.stopped.clone()));
 
         let user = self.clone();
         tokio::spawn(async move {

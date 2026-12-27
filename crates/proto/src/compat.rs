@@ -111,6 +111,9 @@ sample_values! {
         RayfishNetworkState::WaitingForApproval, RayfishNetworkState::Unknown]
     RayfishMachineState => [RayfishMachineState::Connected, RayfishMachineState::Idle,
         RayfishMachineState::Offline, RayfishMachineState::Unknown]
+    TailscaleStatus => [TailscaleStatus::SignedOut, TailscaleStatus::SigningIn,
+        TailscaleStatus::WaitingForApproval, TailscaleStatus::Connecting, TailscaleStatus::Connected,
+        TailscaleStatus::Expired, TailscaleStatus::Unknown]
     VoiceJob => [VoiceJob::Input, VoiceJob::Speech, VoiceJob::Unknown]
     VoiceModelBlock => [VoiceModelBlock::Privacy, VoiceModelBlock::Key, VoiceModelBlock::Unknown]
     ServerKeySource => [ServerKeySource::None, ServerKeySource::Saved, ServerKeySource::Config, ServerKeySource::Unknown]
@@ -296,6 +299,7 @@ impl Sample for McpTransportInfo {
             McpTransportInfo::Http {
                 proxy: None,
                 rayfish: false,
+                tailscale: false,
                 auth: McpAuthInfo::Headers {
                     names: vec!["X-API-Key".to_owned()],
                 },
@@ -303,6 +307,7 @@ impl Sample for McpTransportInfo {
             McpTransportInfo::Http {
                 proxy: None,
                 rayfish: false,
+                tailscale: false,
                 auth: McpAuthInfo::Basic {
                     user: "jo".to_owned(),
                 },

@@ -14,7 +14,8 @@ use thingy_proto::{
     JoinRayfishNetwork, LeaveRayfishNetwork, ListAppAccounts, ListMcpServers, ListMcpTools,
     McpAuth, McpSecretPair, McpServer, McpTools, McpTransport, RayfishInvite, RayfishState,
     RemoveAppAccount, RemoveMcpServer, RenameMcpServer, SecretText, SetMcpComputer, SetMcpProxy,
-    SetMcpTool, TelegramAuthStep, UseRayfishForMcp,
+    SetMcpTool, SignInTailscale, SignOutTailscale, TailscaleState, TelegramAuthStep,
+    UseRayfishForMcp, UseTailscaleForMcp,
 };
 
 use thingy_desktop_core::settings::apps::{AppView, Kind, PermissionsView, SignIn, ToolsView};
@@ -206,6 +207,26 @@ pub async fn use_rayfish_for_mcp(thingy: Service<'_>, id: String) -> Result<McpS
     thingy.call(UseRayfishForMcp { id }).await
 }
 
+#[tauri::command]
+pub async fn get_tailscale(thingy: Service<'_>) -> Result<Option<TailscaleState>> {
+    thingy.tailscale().await
+}
+
+#[tauri::command]
+pub async fn sign_in_tailscale(thingy: Service<'_>) -> Result<TailscaleState> {
+    thingy.call(SignInTailscale {}).await
+}
+
+#[tauri::command]
+pub async fn sign_out_tailscale(thingy: Service<'_>) -> Result<TailscaleState> {
+    thingy.call(SignOutTailscale {}).await
+}
+
+#[tauri::command]
+pub async fn use_tailscale_for_mcp(thingy: Service<'_>, id: String) -> Result<McpServer> {
+    thingy.call(UseTailscaleForMcp { id }).await
+}
+
 /// Moves an added server to another of the user's computers.
 #[tauri::command]
 pub async fn set_mcp_computer(
@@ -245,6 +266,10 @@ fn tidy_transport(transport: McpTransport) -> McpTransport {
             proxy,
         },
         McpTransport::RayfishHttp { url, auth } => McpTransport::RayfishHttp {
+            url: url.trim().to_owned(),
+            auth: tidy_auth(auth),
+        },
+        McpTransport::TailscaleHttp { url, auth } => McpTransport::TailscaleHttp {
             url: url.trim().to_owned(),
             auth: tidy_auth(auth),
         },

@@ -11,7 +11,7 @@ use crate::protocol::{
 };
 use iroh::EndpointId;
 use process::Home;
-pub(crate) use process::Running;
+pub(crate) use process::{Running, dir_of, stop};
 use ray_proto::{
     GroupMode,
     invite::decode_invite_code,
