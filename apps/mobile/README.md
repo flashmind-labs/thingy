@@ -7,7 +7,7 @@ With the Android SDK and NDK configured, run:
 
 ```sh
 npm run tauri android init
-npm run tauri android build -- --debug --apk --target aarch64 x86_64
+npm run tauri android build -- --apk --target aarch64
 ```
 
 On Apple Silicon with Xcode and a booted iPhone simulator, run

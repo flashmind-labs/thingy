@@ -17,6 +17,15 @@ if (existsSync(path)) {
   }
 }
 
+// The detector makes these classes by name, so a release build must not strip their constructors.
+const rules = "src-tauri/gen/android/app/proguard-rules.pro";
+if (existsSync(rules)) {
+  const source = readFileSync(rules, "utf8");
+  const keep =
+    "-keep class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }";
+  if (!source.includes(keep)) writeFileSync(rules, `${source}\n${keep}\n`);
+}
+
 // HTML dashboards open in a WebView of their own, and sent files in other apps. Both are kept
 // here: the project is generated.
 const sources = "src-tauri/gen/android/app/src/main/java/app/thingy/mobile";
