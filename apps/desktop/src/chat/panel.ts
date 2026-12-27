@@ -1,14 +1,25 @@
 // The window's side panel: a file, pictures or an email beside the chat, or
 // over it on a phone. The quick bar has none, so there they open as before.
 import { createElement } from "react";
+import { createStore } from "zustand";
 import { createDocumentScope } from "../ui/document-root.tsx";
 import { pushLayer } from "../ui/escape.ts";
+import { MOBILE } from "../ui/platform.ts";
+import { invoke } from "../ui/tauri.ts";
 import type { SentFile } from "./media.ts";
 import { panelIdentity, type PanelContent } from "./panel-state.ts";
 import { SidePanel } from "./panel-view.tsx";
 
 /// How long the panel slides, as `--panel-ms` in `window.css`.
 const SLIDE_MS = 200;
+
+/// Where the panel would cover the chat, as in `window.css`.
+const NARROW = "(max-width: 1040px)";
+/// The width a narrow window takes while the panel shows, so both fit.
+const ROOMY = 1200;
+
+/// What kind of thing the panel shows, for the buttons that open it.
+export const panelKind = createStore<{ kind: PanelContent["kind"] | null }>(() => ({ kind: null }));
 
 const overlays = createDocumentScope<"panel">();
 /// What shows, until it has slid out.
@@ -33,9 +44,11 @@ export function openPanel(content: PanelContent): boolean {
   if (!again) {
     const active = document.activeElement;
     focusBack = active instanceof HTMLElement && active !== document.body ? active : null;
+    if (!MOBILE && matchMedia(NARROW).matches) invoke("center_make_room", { width: ROOMY }).catch(e => console.warn("widening the window:", e));
   }
 
   shown = content;
+  panelKind.setState({ kind: content.kind });
   leaveLayer ??= pushLayer(() => closePanel());
   draw(host);
   return true;
@@ -65,11 +78,13 @@ export function closePanel() {
   leaveLayer = null;
   if (focused && focusBack?.isConnected) focusBack.focus({ preventScroll: true });
   focusBack = null;
+  panelKind.setState({ kind: null });
 
   leaving = setTimeout(() => {
     leaving = null;
     shown = null;
     overlays.remove(["panel"]);
+    if (!MOBILE) invoke("center_give_back_room").catch(e => console.warn("narrowing the window:", e));
   }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : SLIDE_MS);
   draw(host);
 }

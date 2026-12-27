@@ -21,6 +21,9 @@ pub(crate) mod window {
     #[derive(Default)]
     pub(crate) struct FrameSave;
 
+    #[derive(Default)]
+    pub(crate) struct Widened;
+
     pub fn open<R: Runtime>(_app: &AppHandle<R>) -> Result<(), CommandError> {
         Ok(())
     }
@@ -43,6 +46,16 @@ pub(crate) mod window {
 
     #[tauri::command]
     pub fn center_close_window(_window: Window) -> Result<(), CommandError> {
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub fn center_make_room(_width: f64) -> Result<(), CommandError> {
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub fn center_give_back_room() -> Result<(), CommandError> {
         Ok(())
     }
 

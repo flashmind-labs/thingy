@@ -12,8 +12,8 @@ use std::{
     time::Duration,
 };
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Runtime, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, Window, WindowEvent, async_runtime::JoinHandle,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Monitor, Runtime, State, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder, Window, WindowEvent, async_runtime::JoinHandle,
 };
 
 pub const LABEL: &str = "center";
@@ -143,19 +143,19 @@ fn screens<R: Runtime>(app: &AppHandle<R>) -> Vec<Area> {
         log::warn!("listing the screens: {e}");
         Vec::new()
     });
-    monitors
-        .iter()
-        .map(|monitor| {
-            let scale = monitor.scale_factor();
-            let area = monitor.work_area();
-            Area {
-                left: f64::from(area.position.x) / scale,
-                top: f64::from(area.position.y) / scale,
-                width: f64::from(area.size.width) / scale,
-                height: f64::from(area.size.height) / scale,
-            }
-        })
-        .collect()
+    monitors.iter().map(area_of).collect()
+}
+
+/// The work area of `monitor`.
+fn area_of(monitor: &Monitor) -> Area {
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area();
+    Area {
+        left: f64::from(area.position.x) / scale,
+        top: f64::from(area.position.y) / scale,
+        width: f64::from(area.size.width) / scale,
+        height: f64::from(area.size.height) / scale,
+    }
 }
 
 /// The saved frame to open the window at: `None` when there is none, or
@@ -222,11 +222,123 @@ fn current_frame<R: Runtime>(window: &Window<R>) -> Option<WindowFrame> {
     })
 }
 
-/// Saves where `window` is, for the next launch.
+/// The window made wider while the side panel shows.
+#[derive(Debug, Clone, Copy)]
+struct Widening {
+    before: WindowFrame,
+    after: WindowFrame,
+}
+
+impl Widening {
+    /// `frame` made `width` wide, moved left where it would leave the screen's
+    /// `area`; `None` when that makes it no wider.
+    fn of(frame: WindowFrame, width: f64, area: Area) -> Option<Self> {
+        let width = width.min(area.width);
+
+        if width <= frame.width {
+            return None;
+        }
+
+        let x = frame.x.min(area.left + area.width - width);
+        Some(Self {
+            before: frame,
+            after: WindowFrame { x, width, ..frame },
+        })
+    }
+
+    /// `now` with its earlier width, and its earlier place unless the user
+    /// moved it. A window the user resized stays as it is.
+    fn undone(&self, now: WindowFrame) -> WindowFrame {
+        let near = |a: f64, b: f64| (a - b).abs() < 2.0;
+
+        if !near(now.width, self.after.width) {
+            return now;
+        }
+
+        let x = if near(now.x, self.after.x) {
+            self.before.x
+        } else {
+            now.x
+        };
+        WindowFrame {
+            x,
+            width: self.before.width,
+            ..now
+        }
+    }
+}
+
+/// How the window was widened for the side panel, while it is.
+#[derive(Default)]
+pub(crate) struct Widened(Mutex<Option<Widening>>);
+
+impl Widened {
+    fn now(&self) -> MutexGuard<'_, Option<Widening>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Moves and sizes `window` to `frame`.
+fn place<R: Runtime>(window: &Window<R>, frame: WindowFrame) -> tauri::Result<()> {
+    window.set_size(LogicalSize::new(frame.width, frame.height))?;
+    window.set_position(LogicalPosition::new(frame.x, frame.y))
+}
+
+/// Makes the window at least `width` of the page's pixels wide, so the side
+/// panel fits beside the chat, as far as the screen has room.
+#[tauri::command]
+pub fn center_make_room(
+    window: Window,
+    widened: State<'_, Widened>,
+    thingy: State<'_, Arc<Thingy>>,
+    width: f64,
+) -> Result<(), CommandError> {
+    let (Some(frame), Some(monitor)) = (current_frame(&window), window.current_monitor()?) else {
+        return Ok(());
+    };
+    let wanted = width * thingy.zoom().factor();
+
+    if let Some(widening) = Widening::of(frame, wanted, area_of(&monitor)) {
+        *widened.now() = Some(widening);
+        place(&window, widening.after)?;
+    }
+
+    Ok(())
+}
+
+/// Gives the window the width it had before `center_make_room`.
+#[tauri::command]
+pub fn center_give_back_room(
+    window: Window,
+    widened: State<'_, Widened>,
+) -> Result<(), CommandError> {
+    let Some(widening) = widened.now().take() else {
+        return Ok(());
+    };
+    let Some(frame) = current_frame(&window) else {
+        return Ok(());
+    };
+    let before = widening.undone(frame);
+
+    if before != frame {
+        place(&window, before)?;
+    }
+
+    Ok(())
+}
+
+/// Saves where `window` is, for the next launch, which opens with no side
+/// panel and so without the room made for it.
 fn save_frame<R: Runtime>(window: &Window<R>) {
-    let Some(frame) = current_frame(window) else {
+    let Some(mut frame) = current_frame(window) else {
         return;
     };
+
+    if let Some(widened) = window.app_handle().try_state::<Widened>()
+        && let Some(widening) = *widened.now()
+    {
+        frame = widening.undone(frame);
+    }
 
     if let Some(thingy) = window.app_handle().try_state::<Arc<Thingy>>() {
         thingy.set_window_frame(frame);

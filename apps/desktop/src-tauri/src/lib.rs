@@ -224,6 +224,8 @@ pub fn run_with(context: tauri::Context) {
             center::targets::center_open,
             center::targets::center_pending,
             center::window::center_close_window,
+            center::window::center_make_room,
+            center::window::center_give_back_room,
             center::window::open_center,
             chat::approvals::answer_agent_approval,
             chat::approvals::read_email,
@@ -601,6 +603,7 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     app.manage(center::Shown::default());
     app.manage(center::window::OnScreen::default());
     app.manage(center::window::FrameSave::default());
+    app.manage(center::window::Widened::default());
     app.manage(center::Pending::default());
     let voice = Voice::new(
         events.clone(),

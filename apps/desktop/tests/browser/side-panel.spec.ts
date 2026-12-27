@@ -300,8 +300,9 @@ test("the assistant's browser shows live, and takes clicks and keys only once ta
   await page.setViewportSize({ width: 1280, height: 800 });
   const errors = pageErrors(page);
   await openChat(page);
-  await page.getByRole("button", { name: "Attach" }).click();
-  await page.getByRole("menuitem", { name: "Thingy's browser" }).click();
+  const button = page.getByRole("button", { name: "Thingy's browser" });
+  await button.click();
+  await expect(button).toHaveAttribute("aria-pressed", "true");
   await expect(panel(page)).toContainText("Opening the browser");
   await browserSays(page, { kind: "closed" });
   await expect(panel(page)).toContainText("No page is open");
@@ -360,6 +361,25 @@ test("the assistant's browser shows live, and takes clicks and keys only once ta
   await expect(panel(page)).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "browser_unwatch").length)).toBeGreaterThan(0);
   expect(errors).toEqual([]);
+});
+
+test("a narrow window widens for the panel and gets its width back after", async ({ page }) => {
+  const asked = () => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "center_make_room" || c.command === "center_give_back_room").map(c => ({ command: c.command, width: c.args.width ?? null })));
+  const button = page.getByRole("button", { name: "Thingy's browser" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openChat(page);
+  await button.click();
+  await expect(panel(page)).toHaveCount(1);
+  expect((await asked()).filter(call => call.command === "center_make_room")).toEqual([]);
+  await button.click();
+  await expect(panel(page)).toHaveCount(0);
+
+  await page.setViewportSize({ width: 900, height: 800 });
+  const before = (await asked()).length;
+  await button.click();
+  await expect.poll(async () => (await asked()).slice(before)).toEqual([{ command: "center_make_room", width: 1200 }]);
+  await panel(page).getByRole("button", { name: "Close" }).click();
+  await expect.poll(async () => (await asked()).slice(before + 1)).toEqual([{ command: "center_give_back_room", width: null }]);
 });
 
 test("the browser opens by itself on the assistant's first step there, and again to sign in", async ({ page }) => {

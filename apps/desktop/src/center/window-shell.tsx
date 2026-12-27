@@ -3,6 +3,8 @@
 import type { ReactNode } from "react";
 import { createStore, useStore } from "zustand";
 import { SideGrip } from "./sidewidth.tsx";
+import { closePanel, openPanel, panelKind } from "../chat/panel.ts";
+import { Icon } from "../ui/icons.tsx";
 import { MOBILE } from "../ui/platform.ts";
 
 let mobileBackHandler: (() => void) | null = null;
@@ -65,6 +67,12 @@ export function windowHost(name: Host): HTMLElement {
   return host;
 }
 
+/// Shows Thingy's own browser in the side panel, or closes it.
+function BrowserButton() {
+  const open = useStore(panelKind, panel => panel.kind === "browser");
+  return <button type="button" className="cc-top-act" title="Thingy's browser" aria-label="Thingy's browser" aria-pressed={open} onClick={() => { if (open) closePanel(); else openPanel({ kind: "browser", quiet: false }); }}><Icon name="globe" /></button>;
+}
+
 export function CenterWindow() {
   const { shown, drawerOpen, away, parts } = useStore(shell);
   const subPage = MOBILE && away;
@@ -89,6 +97,7 @@ export function CenterWindow() {
         <span className="tools" id="tools">{parts.tools}</span>
         <span id="chat-routines" className="rt" ref={refs.routines} hidden={!parts.routines}>{parts.routines}</span>
         <span id="credits" className="cr" ref={refs.credits} hidden={!parts.credits}>{parts.credits}</span>
+        {!MOBILE && <BrowserButton />}
         <span id="bell" className="nt" ref={refs.bell}>{parts.notices}</span>
       </div>
       <div className="cc-box" id="pane-box" hidden={!shown} ref={refs.paneBox} />

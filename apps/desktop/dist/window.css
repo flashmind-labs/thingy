@@ -15,8 +15,8 @@ html, body.cbody { background: var(--frame) }
 .cc-main > .cc-top .chat-title { line-height: 20px }
 /* A list page has its title in its own heading and a new chat its greeting, so the bar above stays empty. */
 .cc-main:has(:is(.dhead > .tt > b, .dwelcome)) > .cc-top > :is(h2, small) { visibility: hidden }
-.cwin .nt-bell { width: 32px; height: 32px; border: 0; border-radius: var(--radius-sm) }
-.cwin .nt-bell:is(:hover, [aria-expanded="true"]) { background: var(--hover) }
+.cwin :is(.nt-bell, .cc-top-act) { width: 32px; height: 32px; border: 0; border-radius: var(--radius-sm) }
+.cwin :is(.nt-bell, .cc-top-act):is(:hover, [aria-expanded="true"], [aria-pressed="true"]) { background: var(--hover) }
 :root[data-detail="simple"] :is(.cc-side .cc-si kbd, .cc-main > .cc-top small) { display: none }
 
 /* ---------- Sidebar ---------- */

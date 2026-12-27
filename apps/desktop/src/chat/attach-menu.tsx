@@ -6,7 +6,6 @@ import { drawingPicture } from "./draw-paint.ts";
 import { drawing, forgetDrawing, redo, undo } from "./draw-state.ts";
 import { DrawPage } from "./draw-view.tsx";
 import { openPhotos, PHOTO_GRID } from "./photo-sheet.tsx";
-import { openPanel } from "./panel.ts";
 import { Icon } from "../ui/icons.tsx";
 import { openMenuBy, type MenuItem } from "../ui/menu.ts";
 import { openSheet } from "../ui/parts.ts";
@@ -20,7 +19,6 @@ export function AttachButton({ send }: { send(): void }) {
     ...MOBILE ? [{ label: "Photos", on: pickPhotos }] : [],
     { label: MOBILE ? "Files" : "Files…", on: () => pickFiles("files") },
     { label: "Draw", on: () => openDrawing(send) },
-    ...MOBILE ? [] : [{ label: "Thingy's browser", on: () => { openPanel({ kind: "browser", quiet: false }); } }],
   ];
   return <button type="button" className="dattach" aria-label="Attach" title="Attach files or draw" aria-haspopup="menu" onClick={event => openMenuBy(event.currentTarget, "Attach", items)}><Icon name="plus" size={18} /></button>;
 }

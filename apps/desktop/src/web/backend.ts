@@ -1573,6 +1573,8 @@ export async function webInvoke<T = unknown>(
     case "desktop_timings":
     case "desktop_ui_metrics":
     case "center_close_window":
+    case "center_make_room":
+    case "center_give_back_room":
     case "open_center":
     case "hide_bar":
     case "resize_bar":
