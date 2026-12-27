@@ -8,6 +8,7 @@ use crate::{
     app::{Answer, Draws, Message, openrouter_model},
     protocol::*,
     store::CreateRun,
+    tools::renamed,
 };
 use std::{collections::VecDeque, sync::Arc};
 use tokio::sync::broadcast::error::RecvError;
@@ -378,6 +379,10 @@ pub(super) async fn follow(
         }
 
         let finished = matches!(event.event, RunEvent::RunFinished { .. });
+        let event = Event {
+            seq: event.seq,
+            event: renamed::for_apps(event.event),
+        };
         sink.send(&event).await?;
 
         if finished {

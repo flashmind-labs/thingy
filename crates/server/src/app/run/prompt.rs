@@ -49,7 +49,7 @@ const PARTS: &[Part] = &[
         text: include_str!("../../../prompts/assistant/guide.md"),
     },
     Part {
-        when: |offer| offer.has("call_bot") || offer.has("create_bot"),
+        when: |offer| offer.has("bot_call") || offer.has("bot_create"),
         text: include_str!("../../../prompts/assistant/bots.md"),
     },
     Part {
@@ -57,11 +57,11 @@ const PARTS: &[Part] = &[
         text: include_str!("../../../prompts/assistant/apps.md"),
     },
     Part {
-        when: |offer| offer.has("add_mcp_server"),
+        when: |offer| offer.has("mcp_add"),
         text: include_str!("../../../prompts/assistant/mcp.md"),
     },
     Part {
-        when: |offer| offer.has("create_webhook") || offer.has("list_webhooks"),
+        when: |offer| offer.has("webhook_create") || offer.has("webhook_list"),
         text: include_str!("../../../prompts/assistant/webhooks.md"),
     },
     Part {
@@ -69,7 +69,7 @@ const PARTS: &[Part] = &[
         text: include_str!("../../../prompts/assistant/files.md"),
     },
     Part {
-        when: |offer| offer.has("search_documents"),
+        when: |offer| offer.has("document_search"),
         text: include_str!("../../../prompts/assistant/documents.md"),
     },
     Part {

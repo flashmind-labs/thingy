@@ -22,7 +22,7 @@ fn a_turn_nobody_watches_gets_only_what_it_can_use() {
         "show",
         "send_file",
         "read_file",
-        "list_mcp_servers",
+        "mcp_list",
         "notify_user",
         "web_search",
     ];
@@ -99,7 +99,7 @@ fn the_users_instructions_come_last_and_only_when_written() {
 
 #[test]
 fn long_how_to_text_stays_in_skills_the_prompt_names() {
-    let prompt = render(&["run_command", "send_file", "create_webhook"], None);
+    let prompt = render(&["run_command", "send_file", "webhook_create"], None);
 
     assert!(prompt.contains("`3d-scenes` skill"));
     assert!(prompt.contains("`webhook-setup` skill"));

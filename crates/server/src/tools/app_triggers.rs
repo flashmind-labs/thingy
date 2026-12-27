@@ -24,9 +24,9 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{collections::HashSet, sync::Arc};
 
-pub(crate) const LIST: &str = "list_app_triggers";
-pub(crate) const CREATE: &str = "create_app_trigger";
-pub(crate) const DELETE: &str = "delete_app_trigger";
+pub(crate) const LIST: &str = "trigger_list";
+pub(crate) const CREATE: &str = "trigger_create";
+pub(crate) const DELETE: &str = "trigger_delete";
 
 const APP_NAME: &str = "App triggers";
 const CREATE_ACTION: &str = "create an app trigger";
@@ -325,7 +325,7 @@ impl Tool for CreateAppTriggerTool {
 
     fn description(&self) -> &str {
         "Create and enable a Composio trigger on one of the user's connected apps. Call \
-         `list_app_triggers` with `app` first to get the exact `trigger_slug` and required \
+         `trigger_list` with `app` first to get the exact `trigger_slug` and required \
          `config` schema. Requires user approval."
     }
 
@@ -339,7 +339,7 @@ impl Tool for CreateAppTriggerTool {
                 },
                 "trigger_slug": {
                     "type": "string",
-                    "description": "Exact Composio trigger slug from list_app_triggers (e.g. GITHUB_COMMIT_EVENT)."
+                    "description": "Exact Composio trigger slug from trigger_list (e.g. GITHUB_COMMIT_EVENT)."
                 },
                 "connected_account_id": {
                     "type": "string",
@@ -458,7 +458,7 @@ impl Tool for CreateAppTriggerTool {
                 return Ok(ToolResult::failure(
                     id,
                     format!(
-                        "Not created: trigger {:?} was not found or could not be checked ({error:#}). Call list_app_triggers with app={:?}.",
+                        "Not created: trigger {:?} was not found or could not be checked ({error:#}). Call trigger_list with app={:?}.",
                         trigger_slug, app
                     ),
                 ));
@@ -530,7 +530,7 @@ impl Tool for CreateAppTriggerTool {
             id,
             format!(
                 "Created and enabled trigger {trigger_slug} on {app} (trigger_id: {}, account: {account_id}).\n\
-                 Deliveries go to your Composio project's configured Webhook URL (point it at a Thingy inbound webhook from create_webhook if not already set).",
+                 Deliveries go to your Composio project's configured Webhook URL (point it at a Thingy inbound webhook from webhook_create if not already set).",
                 created.trigger_id
             ),
         ))
@@ -544,7 +544,7 @@ impl Tool for DeleteAppTriggerTool {
     }
 
     fn description(&self) -> &str {
-        "Delete an existing Composio app trigger by `trigger_id` (from `list_app_triggers`). \
+        "Delete an existing Composio app trigger by `trigger_id` (from `trigger_list`). \
          Requires user approval."
     }
 

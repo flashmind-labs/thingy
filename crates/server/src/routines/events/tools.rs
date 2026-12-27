@@ -1,4 +1,4 @@
-//! The agent's event tools: `event_topics`, `recent_events` and `hold_events`.
+//! The agent's event tools: `event_topics`, `event_recent` and `event_hold`.
 
 use super::{Topic, Urgency, Verdict, triggers};
 use crate::{
@@ -118,7 +118,7 @@ struct HoldArgs {
 #[async_trait]
 impl Tool for HoldEventsTool {
     fn name(&self) -> &str {
-        "hold_events"
+        "event_hold"
     }
     fn description(&self) -> &str {
         "Keep events from this turn's list for a later digest, by their [#id]. Use it for \
@@ -158,9 +158,9 @@ impl Tool for HoldEventsTool {
     }
 }
 
-/// The longest span `recent_events` looks back over, in hours.
+/// The longest span `event_recent` looks back over, in hours.
 const MAX_HOURS: i64 = 14 * 24;
-/// Most events `recent_events` lists.
+/// Most events `event_recent` lists.
 const MAX_RECENT: i64 = 60;
 
 pub(crate) struct RecentEventsTool {
@@ -180,7 +180,7 @@ fn default_hours() -> i64 {
 #[async_trait]
 impl Tool for RecentEventsTool {
     fn name(&self) -> &str {
-        "recent_events"
+        "event_recent"
     }
     fn description(&self) -> &str {
         "List what came in from the user's connected accounts (mail, calendar, GitHub), newest \

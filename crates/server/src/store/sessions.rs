@@ -5,7 +5,7 @@ use super::{
     chats::{SESSION_TITLE, delete_chat, touch},
     updates::{Bumped, Readers, UpdateOp, log_chat, log_messages},
 };
-use crate::{account::user::UserKey, protocol::Session};
+use crate::{account::user::UserKey, protocol::Session, tools::renamed};
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
 use flashmind::core::{Conversation, ConversationEntry, EntryKind};
@@ -948,7 +948,8 @@ impl Store {
         .fetch_optional(&self.pool)
         .await?;
         raw.map(|raw| {
-            let conversation = serde_json::from_str(&raw)?;
+            let mut conversation: Conversation = serde_json::from_str(&raw)?;
+            renamed::update_calls(&mut conversation);
             Ok(StoredContext { raw, conversation })
         })
         .transpose()

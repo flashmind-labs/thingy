@@ -12,11 +12,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-pub(crate) const LIST: &str = "list_bots";
-pub(crate) const CREATE: &str = "create_bot";
-pub(crate) const UPDATE: &str = "update_bot";
-pub(crate) const DELETE: &str = "delete_bot";
-pub(crate) const CALL: &str = "call_bot";
+pub(crate) const LIST: &str = "bot_list";
+pub(crate) const CREATE: &str = "bot_create";
+pub(crate) const UPDATE: &str = "bot_update";
+pub(crate) const DELETE: &str = "bot_delete";
+pub(crate) const CALL: &str = "bot_call";
 
 pub(crate) struct ListBotsTool {
     pub(crate) user: Arc<User>,

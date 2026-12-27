@@ -18,9 +18,9 @@ use serde_json::{Value, json};
 use std::{collections::HashSet, fmt::Write, sync::Arc};
 use uuid::Uuid;
 
-pub(crate) const SAVE_NAME: &str = "save_dashboard";
-pub(crate) const LIST_NAME: &str = "list_dashboards";
-pub(crate) const DELETE_NAME: &str = "delete_dashboard";
+pub(crate) const SAVE_NAME: &str = "dashboard_save";
+pub(crate) const LIST_NAME: &str = "dashboard_list";
+pub(crate) const DELETE_NAME: &str = "dashboard_delete";
 
 /// Most queries one dashboard declares.
 const MAX_QUERIES: usize = 50;
@@ -384,7 +384,7 @@ impl Tool for DeleteDashboardTool {
                 "id": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "The dashboard id returned by save_dashboard or list_dashboards."
+                    "description": "The dashboard id returned by dashboard_save or dashboard_list."
                 }
             },
             "required": ["id"],

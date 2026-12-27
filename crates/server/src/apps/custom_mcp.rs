@@ -91,6 +91,8 @@ impl Requirement {
 
 /// Prefix of every added server's row name and tool name, so "gmail" cannot pose as Gmail.
 pub(crate) const PREFIX: &str = "mcp_";
+/// What the names of added servers' tools start with; Thingy's own `mcp_` tools are lower case.
+pub(crate) const TOOL_PREFIX: &str = "MCP_";
 /// Longest part of a row name after `PREFIX`.
 const MAX_SLUG: usize = 16;
 /// Longest name a model provider takes for a tool.

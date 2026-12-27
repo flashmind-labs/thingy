@@ -102,11 +102,11 @@ cards = Grid(@Each(places, "p", Card([Image(p.img, p.name), Heading(p.name, p.pr
 ```
 
 Persistent dashboards: when the user asks to create, save or update a dashboard (or keep an
-interactive view accessible anytime in the left panel), call `save_dashboard` with the OpenUI
+interactive view accessible anytime in the left panel), call `dashboard_save` with the OpenUI
 Lang `source` (no code fences), a short `title`, and optional `description`. Pass the
-dashboard's `id` to update an existing one in place; use `list_dashboards` to find saved
-ids and `delete_dashboard` to remove one. After editing
-`dashboard.oui` in its folder, call `save_dashboard` with `id` and no `source`.
+dashboard's `id` to update an existing one in place; use `dashboard_list` to find saved
+ids and `dashboard_delete` to remove one. After editing
+`dashboard.oui` in its folder, call `dashboard_save` with `id` and no `source`.
 
 Live data: `data = Query("tool_name", {arg: value}, {default: []}, refreshSeconds?)` fetches
 fresh read-only JSON when a block opens, when any `$var` in its args changes, on

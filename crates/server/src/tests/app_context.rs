@@ -4,7 +4,7 @@ fn sample_sections() -> StatefulSections {
     StatefulSections {
         client: Some("The user is writing from macOS.".to_owned()),
         apps: Some("Connected apps: Fastmail.".to_owned()),
-        bots: Some("Custom bots available via call_bot:\n- Scout".to_owned()),
+        bots: Some("Custom bots available via bot_call:\n- Scout".to_owned()),
         shelf: Some("These apps' tools load on demand:\n- Notes (`mcp_notes`, 3 tools)".to_owned()),
         mcp_notes: Some("<mcp_instructions server=\"fastmail\" name=\"Fastmail\" source=\"server_author\">\n  Search first.\n</mcp_instructions>".to_owned()),
         skills: Some("## Skills\n- review".to_owned()),
@@ -29,7 +29,7 @@ fn context_deduplicates_unchanged_sections_across_turns() {
     assert!(
         turn1
             .content
-            .contains("Custom bots available via call_bot:")
+            .contains("Custom bots available via bot_call:")
     );
     assert!(turn1.content.contains("These apps' tools load on demand:"));
     assert!(turn1.content.contains("<mcp_instructions"));
@@ -94,7 +94,7 @@ fn context_handles_cleared_sections_and_resets_after_compaction() {
     assert!(
         turn2
             .content
-            .contains("Custom bots available via call_bot: none."),
+            .contains("Custom bots available via bot_call: none."),
         "{}",
         turn2.content
     );

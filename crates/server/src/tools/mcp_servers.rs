@@ -24,11 +24,14 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
-pub(crate) const ADD: &str = "add_mcp_server";
-pub(crate) const LIST: &str = "list_mcp_servers";
-pub(crate) const SET_PROXY: &str = "set_mcp_proxy";
-pub(crate) const SET_ICON: &str = "set_mcp_server_icon";
-pub(crate) const REMOVE: &str = "remove_mcp_server";
+pub(crate) const ADD: &str = "mcp_add";
+pub(crate) const LIST: &str = "mcp_list";
+pub(crate) const SET_PROXY: &str = "mcp_set_proxy";
+pub(crate) const SET_ICON: &str = "mcp_set_icon";
+pub(crate) const REMOVE: &str = "mcp_remove";
+/// Every tool here. In upper case some read as an added server's tool, such as `ICON` of a
+/// server called "set".
+pub(crate) const NAMES: [&str; 5] = [ADD, LIST, SET_PROXY, SET_ICON, REMOVE];
 
 /// The cards' app and actions. The desktop offers only Allow and Deny for
 /// installations, removals and proxy changes.
@@ -59,7 +62,7 @@ pub(crate) struct RemoveMcpServerTool {
     pub(crate) untrusted: bool,
 }
 
-/// What the model passes to `add_mcp_server`.
+/// What the model passes to `mcp_add`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AddArgs {
@@ -410,7 +413,7 @@ impl Tool for ListMcpServersTool {
     }
 }
 
-/// One server as `list_mcp_servers` tells it.
+/// One server as `mcp_list` tells it.
 fn server_line(server: &McpServer) -> String {
     let how = match &server.transport {
         Some(McpTransportInfo::Stdio { place, .. }) => {
@@ -475,7 +478,7 @@ impl Tool for RemoveMcpServerTool {
     }
 
     fn description(&self) -> &str {
-        "Remove an MCP server the user added, by the id list_mcp_servers gives, with its \
+        "Remove an MCP server the user added, by the id mcp_list gives, with its \
          sign-in. The user allows it first."
     }
 
@@ -512,7 +515,7 @@ impl Tool for RemoveMcpServerTool {
         let Some(server) = servers.iter().find(|server| server.id == args.id.trim()) else {
             return Ok(ToolResult::failure(
                 id,
-                "No added server has that id. Call list_mcp_servers for the ids.",
+                "No added server has that id. Call mcp_list for the ids.",
             ));
         };
 
@@ -579,7 +582,7 @@ impl Tool for SetMcpProxyTool {
         json!({
             "type":"object",
             "properties":{
-                "id":{"type":"string","minLength":1,"maxLength":256,"description":"Server id from list_mcp_servers."},
+                "id":{"type":"string","minLength":1,"maxLength":256,"description":"Server id from mcp_list."},
                 "proxy":{"type":["string","null"],"minLength":1,"maxLength":8192,"description":"HTTP, HTTPS or SOCKS5h proxy URL, or null for a direct connection."}
             },
             "required":["id","proxy"],
@@ -607,7 +610,7 @@ impl Tool for SetMcpProxyTool {
             }
         };
         if args.id.is_empty() || args.id.len() > 256 {
-            return Ok(ToolResult::failure(id, "Use an id from list_mcp_servers."));
+            return Ok(ToolResult::failure(id, "Use an id from mcp_list."));
         }
 
         let label = match args.proxy.as_ref().map(checked_proxy).transpose() {
@@ -622,7 +625,7 @@ impl Tool for SetMcpProxyTool {
                 Err(error) => return Ok(ToolResult::failure(id, said(&error))),
             };
             let Some(server) = servers.iter().find(|s| s.id == args.id) else {
-                return Ok(ToolResult::failure(id, "Use an id from list_mcp_servers."));
+                return Ok(ToolResult::failure(id, "Use an id from mcp_list."));
             };
             let Some(McpTransportInfo::Http { auth, proxy, .. }) = &server.transport else {
                 return Ok(ToolResult::failure(
@@ -699,7 +702,7 @@ impl Tool for SetMcpServerIconTool {
     }
 
     fn description(&self) -> &str {
-        "Set the icon the app shows for an MCP server the user added, when list_mcp_servers \
+        "Set the icon the app shows for an MCP server the user added, when mcp_list \
          says it has none or the user says it looks wrong. Give the https URL of the image \
          itself, square if possible, from the product's own site: find it first, do not guess. \
          An icon that loads stays unless replace is true."
@@ -709,7 +712,7 @@ impl Tool for SetMcpServerIconTool {
         json!({
             "type": "object",
             "properties": {
-                "id": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Server id from list_mcp_servers."},
+                "id": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Server id from mcp_list."},
                 "icon_url": {"type": "string", "minLength": 1, "maxLength": 2048, "description": "The https URL of a PNG, SVG, ICO, WebP, JPEG or GIF image."},
                 "replace": {"type": "boolean", "description": "Replace an icon that loads; only when the user asks for another."}
             },
@@ -742,7 +745,7 @@ impl Tool for SetMcpServerIconTool {
             Ok(name) => ToolResult::success(id, format!("{name} has its icon now.")),
             Err(ApiError::NotFound {}) => ToolResult::failure(
                 id,
-                "No added server has that id. Call list_mcp_servers for the ids.",
+                "No added server has that id. Call mcp_list for the ids.",
             ),
             Err(error) => ToolResult::failure(id, format!("Icon not set: {}", said(&error))),
         })

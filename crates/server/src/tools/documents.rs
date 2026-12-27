@@ -18,10 +18,10 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use uuid::Uuid;
 
-const INDEX: &str = "index_document";
-pub(crate) const SEARCH: &str = "search_documents";
-pub(crate) const READ: &str = "read_document";
-const FORGET: &str = "forget_document";
+const INDEX: &str = "document_index";
+pub(crate) const SEARCH: &str = "document_search";
+pub(crate) const READ: &str = "document_read";
+const FORGET: &str = "document_forget";
 
 /// Results a search returns unless asked for more, and the most it does.
 const RESULTS: i64 = 5;
@@ -35,7 +35,7 @@ struct Library {
     chat: Uuid,
     /// The files of the turn's message, which the chat keeps only after it.
     attached: Vec<Upload>,
-    /// Gets a file from wherever `index_document` points.
+    /// Gets a file from wherever `document_index` points.
     files: SendFileTool,
     /// Reads scanned pages for an embedding model that takes text only.
     reader: Option<Describer>,

@@ -1,5 +1,5 @@
 //! Event triage: a small sub-agent reads each batch and decides once. Only an inform marked now
-//! wakes the main agent; later ones wait. Every decision is logged for `recent_events`.
+//! wakes the main agent; later ones wait. Every decision is logged for `event_recent`.
 //! When triage fails, events that look urgent by kind wake the agent raw; the rest are dropped.
 
 use super::{

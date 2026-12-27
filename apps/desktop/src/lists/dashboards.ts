@@ -9,6 +9,7 @@ import type { BarEvent } from "../chat/runs.ts";
 import {
   dashboardUpdatePrompt,
   removeDashboard,
+  savesDashboard,
   turnsFromHistory,
   upsertDashboard,
   type Dashboard,
@@ -202,7 +203,7 @@ async function sendFromDashboard(text: string) {
         drawDashboard();
         break;
       case "tool_result":
-        if (ev.name === "save_dashboard" && ev.success) {
+        if (savesDashboard(ev.name, ev.success)) {
           void refreshOpenDashboard();
         }
         break;

@@ -61,8 +61,11 @@ export const BOT_TOOL_GROUPS: readonly BotToolOption[] = [
 
 export const DEFAULT_BOT_TOOLS: readonly BotToolGroup[] = ["memory", "web"];
 
-// Assistant tools whose success changes the saved bots.
-const BOT_WRITE_TOOLS: ReadonlySet<string> = new Set(["create_bot", "update_bot", "delete_bot"]);
+// Assistant tools whose success changes the saved bots, by the names servers send now and then.
+const BOT_WRITE_TOOLS: ReadonlySet<string> = new Set([
+  "bot_create", "bot_update", "bot_delete",
+  "create_bot", "update_bot", "delete_bot",
+]);
 
 export function changesBots(tool: string, success: boolean): boolean {
   return success && BOT_WRITE_TOOLS.has(tool);

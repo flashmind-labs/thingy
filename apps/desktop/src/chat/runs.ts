@@ -27,6 +27,7 @@ import { liveCard } from "./shown-state.ts";
 import { refreshBots } from "../lists/bots.ts";
 import { changesBots } from "../lists/bots-state.ts";
 import { refreshDashboards } from "../lists/dashboards.ts";
+import { changesDashboards } from "../lists/dashboards-state.ts";
 import { canSteer, enqueue, releaseSending, sendQueued, setAsk, steer, steerQueued } from "./queue.ts";
 import { attachmentsWait, carries, deniesCard, promptText, route, type QueuedPrompt } from "./queue-state.ts";
 import { useReconnecting } from "../ui/server-connection.tsx";
@@ -276,7 +277,7 @@ export function follow(id: string | null, first: Turn) {
         if (id && ev.parent === null && (ev.name === "ask_user" || ev.name === "ask_secret")) {
           void emit("chat-waiting-cleared", { id }).catch(e => console.warn("clearing waiting chat:", e));
         }
-        if ((ev.name === "save_dashboard" || ev.name === "delete_dashboard") && ev.success) void refreshDashboards();
+        if (changesDashboards(ev.name, ev.success)) void refreshDashboards();
         if (changesBots(ev.name, ev.success)) void refreshBots();
         toolOutput(at, ev, liveCard(ev.name, ev.call_id, ev.success));
         break;

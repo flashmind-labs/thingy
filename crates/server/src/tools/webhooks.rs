@@ -22,12 +22,12 @@ use std::{sync::Arc, time::Duration};
 use url::Url;
 use uuid::Uuid;
 
-pub(crate) const LIST: &str = "list_webhooks";
-pub(crate) const CREATE: &str = "create_webhook";
-pub(crate) const UPDATE: &str = "update_webhook";
-pub(crate) const DELETE: &str = "delete_webhook";
-pub(crate) const SET_PUBLIC_URL: &str = "set_public_url";
-pub(crate) const VERIFY_PUBLIC_URL: &str = "verify_public_url";
+pub(crate) const LIST: &str = "webhook_list";
+pub(crate) const CREATE: &str = "webhook_create";
+pub(crate) const UPDATE: &str = "webhook_update";
+pub(crate) const DELETE: &str = "webhook_delete";
+pub(crate) const SET_PUBLIC_URL: &str = "webhook_set_public_url";
+pub(crate) const VERIFY_PUBLIC_URL: &str = "webhook_verify_public_url";
 
 const APP_NAME: &str = "Webhooks";
 const CREATE_ACTION: &str = "create a webhook";
@@ -251,7 +251,7 @@ impl Tool for ListWebhooksTool {
         let public_url = self.app.public_url();
         let mut meta = vec![match public_url.as_deref() {
             Some(url) => format!("Server public URL: {url}"),
-            None => "Server public URL: not configured (use set_public_url or pass custom_domain on a webhook).".to_owned(),
+            None => "Server public URL: not configured (use webhook_set_public_url or pass custom_domain on a webhook).".to_owned(),
         }];
         if let Some(listen) = self.app.http_listen() {
             meta.push(format!("Local HTTP origin: http://{listen}"));
@@ -486,7 +486,7 @@ impl Tool for UpdateWebhookTool {
             "properties": {
                 "id": {
                     "type": "string",
-                    "description": "The webhook id from list_webhooks."
+                    "description": "The webhook id from webhook_list."
                 },
                 "name": {
                     "type": "string",
@@ -547,7 +547,7 @@ impl Tool for UpdateWebhookTool {
             Ok(None) => {
                 return Ok(ToolResult::failure(
                     id,
-                    "No webhook has that id. Call list_webhooks for the ids.",
+                    "No webhook has that id. Call webhook_list for the ids.",
                 ));
             }
             Err(error) => {
@@ -695,7 +695,7 @@ impl Tool for DeleteWebhookTool {
             "properties": {
                 "id": {
                     "type": "string",
-                    "description": "The webhook id from list_webhooks."
+                    "description": "The webhook id from webhook_list."
                 }
             },
             "required": ["id"],
@@ -728,7 +728,7 @@ impl Tool for DeleteWebhookTool {
             Ok(None) => {
                 return Ok(ToolResult::failure(
                     id,
-                    "No webhook has that id. Call list_webhooks for the ids.",
+                    "No webhook has that id. Call webhook_list for the ids.",
                 ));
             }
             Err(error) => {
@@ -786,7 +786,7 @@ impl Tool for SetPublicUrlTool {
     fn description(&self) -> &str {
         "Set or clear the server's public base URL / custom domain (such as \
          https://hooks.example.com) used for inbound webhooks. Pass null to clear it. \
-         Persists across restarts and takes effect immediately. Call verify_public_url first \
+         Persists across restarts and takes effect immediately. Call webhook_verify_public_url first \
          to confirm the domain reaches this server. Requires user approval."
     }
 

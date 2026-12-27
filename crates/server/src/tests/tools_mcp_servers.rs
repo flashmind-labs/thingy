@@ -137,9 +137,12 @@ async fn an_allowed_server_run_server_is_added_with_its_tools_listed() {
 /// outside the rules.
 #[test]
 fn server_changes_are_not_under_the_rules() {
-    for tool in [ADD, REMOVE, LIST, SET_PROXY, SET_ICON] {
+    for tool in NAMES {
         assert!(lookup(tool).is_none(), "{tool} is under the rules");
     }
+
+    // An added server called "Set" with a tool "icon" still is.
+    assert!(lookup("MCP_SET_ICON").is_some());
 }
 
 #[test]
@@ -202,7 +205,7 @@ async fn an_icon_is_refused_from_untrusted_text_or_with_bad_arguments() {
 
     tool.untrusted = false;
     let refused = run(&tool, "c", args("mcp_nope", "https://example.com/a.png")).await;
-    assert!(text(&refused).contains("list_mcp_servers"));
+    assert!(text(&refused).contains("mcp_list"));
     let refused = run(&tool, "c", args("mcp_notes", "http://example.com/a.png")).await;
     assert!(text(&refused).contains("https://"));
     let refused = run(&tool, "c", args("mcp_notes", "https://127.0.0.1/a.png")).await;

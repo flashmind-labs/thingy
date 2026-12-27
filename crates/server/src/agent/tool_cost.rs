@@ -21,7 +21,7 @@ impl Source {
     /// The source of tool `name`, matched in upper case.
     pub fn of(name: &str) -> Self {
         let slug = name.to_ascii_uppercase();
-        if custom_mcp::is_custom(name) {
+        if name.starts_with(custom_mcp::TOOL_PREFIX) {
             Source::AddedMcp
         } else if slug.starts_with("FASTMAIL_") {
             Source::Fastmail

@@ -241,7 +241,7 @@ write one to three short sentences of plain text, without Markdown: what happene
 you can do about it, offered as a question, such as \"Ana opened a PR on org/repo. Want me \
 to review it?\" or \"3 new emails: a lease renewal from Ana and two newsletters. Archive \
 the newsletters and draft a reply to Ana?\". Group related events in one message. Events \
-worth knowing but not now: call hold_events with their ids and they come back in a later \
+worth knowing but not now: call event_hold with their ids and they come back in a later \
 digest. Anything else is dropped: do nothing with it. Without notify_user the user never \
 sees this chat, so end with one line on what you decided.";
 

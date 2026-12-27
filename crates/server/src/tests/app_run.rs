@@ -1132,10 +1132,7 @@ impl LlmProvider for AddsServer {
         Provider::OpenAi
     }
     fn complete(&self, request: CompletionRequest) -> CompletionStream {
-        let main = request
-            .tools
-            .iter()
-            .any(|tool| tool.name == "add_mcp_server");
+        let main = request.tools.iter().any(|tool| tool.name == "mcp_add");
         let asked = request
             .messages
             .last()
@@ -1155,7 +1152,7 @@ impl LlmProvider for AddsServer {
                 yield Ok(StreamEvent::ToolCallStart {
                     index: 0,
                     id: "call-add".into(),
-                    name: "add_mcp_server".into(),
+                    name: "mcp_add".into(),
                 });
                 yield Ok(StreamEvent::ToolCallDelta {
                     index: 0,

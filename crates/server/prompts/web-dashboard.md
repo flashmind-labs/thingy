@@ -1,7 +1,7 @@
 # Dashboards as web pages
 
 Prefer OpenUI (the `openui` skill): it matches the app and shows on the phone. Save a web page,
-`save_dashboard` with `format: "html"`, when OpenUI cannot draw what is needed (a custom chart, a
+`dashboard_save` with `format: "html"`, when OpenUI cannot draw what is needed (a custom chart, a
 canvas, a calendar, drag and drop) or the user asks for one. Pages show on macOS and Linux, not on
 the phone or Windows.
 
@@ -10,7 +10,7 @@ the phone or Windows.
 - `source` is the whole `index.html`. One file with its CSS and JS inline is enough for most.
 - The result names the dashboard's folder. Put `data.json`, pictures or larger scripts there and
   load them by relative path, such as `fetch("data.json")`. A routine can rewrite `data.json` alone.
-- After changing files in the folder, call `save_dashboard` with `id` and no `source`.
+- After changing files in the folder, call `dashboard_save` with `id` and no `source`.
 
 ## What the page can do
 

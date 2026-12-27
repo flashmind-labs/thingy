@@ -31,7 +31,10 @@ use crate::{
         PermissionLevel, ToolKind,
     },
     store::{AppPermissionRow, ChatAllow},
-    tools::mac::{self, MacTool},
+    tools::{
+        mac::{self, MacTool},
+        mcp_servers,
+    },
 };
 use flashmind::types::ToolCall;
 use serde_json::Value;
@@ -236,6 +239,10 @@ impl ToolApp {
 /// server says it only reads ([`ServerHints`]), and so does a tool of a catalog app that the
 /// catalog does not list.
 pub(crate) fn lookup(tool: &str) -> Option<(ToolApp, Acts)> {
+    if mcp_servers::NAMES.contains(&tool) {
+        return None;
+    }
+
     let tool = ToolSlug::new(tool);
     let tool = tool.as_ref();
 

@@ -195,7 +195,7 @@ fn assemble_context(
         &mut blocks,
         "bots",
         sections.bots,
-        Some("Custom bots available via call_bot: none."),
+        Some("Custom bots available via bot_call: none."),
     );
     emit_section(&prev, &mut next, &mut blocks, "shelf", sections.shelf, None);
     emit_section(
@@ -337,7 +337,7 @@ fn client_block(message: &Message) -> String {
     lines.join("\n")
 }
 
-/// Enabled custom bots available for delegation via `call_bot`.
+/// Enabled custom bots available for delegation via `bot_call`.
 fn bots_block(bots: &[BotRow]) -> Option<String> {
     let enabled: Vec<_> = bots.iter().filter(|bot| bot.enabled).collect();
 
@@ -345,7 +345,7 @@ fn bots_block(bots: &[BotRow]) -> Option<String> {
         return None;
     }
 
-    let mut out = String::from("Custom bots available via call_bot:");
+    let mut out = String::from("Custom bots available via bot_call:");
 
     for item in enabled {
         let desc = item.description.trim();

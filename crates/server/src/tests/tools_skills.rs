@@ -180,7 +180,7 @@ fn named_skills_are_not_listed_but_can_be_viewed() {
         ("3d-scenes", "```3d"),
         ("3d-scenes", "`model`"),
         ("3d-scenes", "`send_file`"),
-        ("webhook-setup", "verify_public_url"),
+        ("webhook-setup", "webhook_verify_public_url"),
         ("mac-permissions", "Full Disk Access"),
     ] {
         assert!(!listed.contains(name), "{name} should not be listed");

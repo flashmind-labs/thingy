@@ -74,3 +74,13 @@ export function upsertDashboard(list: readonly Dashboard[], next: Dashboard): Da
 export function removeDashboard(list: readonly Dashboard[], id: string): Dashboard[] {
   return list.filter(item => item.id !== id);
 }
+
+/// Whether tool `name` saved a dashboard, by the name servers send now or did before.
+export function savesDashboard(name: string, success: boolean): boolean {
+  return success && (name === "dashboard_save" || name === "save_dashboard");
+}
+
+/// Whether tool `name` saved or deleted a dashboard.
+export function changesDashboards(name: string, success: boolean): boolean {
+  return savesDashboard(name, success) || (success && (name === "dashboard_delete" || name === "delete_dashboard"));
+}

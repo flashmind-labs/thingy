@@ -36,6 +36,7 @@ mod places;
 mod products;
 mod progress;
 pub(crate) mod read_file;
+pub(crate) mod renamed;
 mod route;
 mod routines;
 pub mod search;
