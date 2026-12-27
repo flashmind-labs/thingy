@@ -1,4 +1,4 @@
-// The + in the prompt: pictures and files from the device, or a drawing made here.
+// The + in the prompt: a photo taken now, pictures and files from the device, or a drawing made here.
 import { createElement } from "react";
 import { MAX_IMAGES, PIC_SIDE, attach, attachPicture, attachedCount, attachError } from "./attach.ts";
 import { focusAsk } from "./chat.ts";
@@ -14,8 +14,8 @@ import { commandKey, MOBILE } from "../ui/platform.ts";
 /// `send` sends the prompt as it stands, with what is attached.
 export function AttachButton({ send }: { send(): void }) {
   const items: MenuItem[] = [
-    ...MOBILE ? [{ label: "Photos", on: () => pickFiles("image/*") }] : [],
-    { label: MOBILE ? "Files" : "Files…", on: () => pickFiles("") },
+    ...MOBILE ? [{ label: "Camera", on: () => pickFiles("camera") }, { label: "Photos", on: () => pickFiles("photos") }] : [],
+    { label: MOBILE ? "Files" : "Files…", on: () => pickFiles("files") },
     { label: "Draw", on: () => openDrawing(send) },
     ...MOBILE ? [] : [{ label: "Thingy's browser", on: () => { openPanel({ kind: "browser", quiet: false }); } }],
   ];
@@ -24,12 +24,13 @@ export function AttachButton({ send }: { send(): void }) {
 
 let picker: HTMLInputElement | null = null;
 
-/// Opens the system's picker for files of type `accept`, any when empty.
-function pickFiles(accept: string) {
+/// Opens the system's picker for pictures or any files, or the camera for one photo.
+function pickFiles(from: "camera" | "photos" | "files") {
   picker?.remove();
   // In the page while it is open: a web view may drop one nothing holds.
   const input = picker = document.createElement("input");
-  Object.assign(input, { type: "file", multiple: true, accept, hidden: true });
+  Object.assign(input, { type: "file", multiple: from !== "camera", accept: from === "files" ? "" : "image/*", hidden: true });
+  if (from === "camera") input.setAttribute("capture", "environment");
   const done = () => { input.remove(); if (picker === input) picker = null; };
   input.addEventListener("cancel", done);
   input.addEventListener("change", () => {

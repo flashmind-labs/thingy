@@ -139,18 +139,28 @@ test("the eraser removes ink", async ({ page }) => {
 for (const [phone, use] of Object.entries(PHONES)) test.describe(`on ${phone}`, () => {
   test.use(use);
 
-  test("photos, files and a drawing that fills the screen", async ({ page }) => {
+  test("a photo taken now, photos, files and a drawing that fills the screen", async ({ page }) => {
     await openChat(page);
     await plus(page).tap();
-    await expect(page.getByRole("menuitem")).toHaveText(["Photos", "Files", "Draw"]);
-    const chooser = page.waitForEvent("filechooser");
-    await page.getByRole("menuitem", { name: "Photos" }).tap();
-    expect(await (await chooser).element().getAttribute("accept")).toBe("image/*");
-    await (await chooser).setFiles({ name: "dot.png", mimeType: "image/png", buffer: PNG });
+    await expect(page.getByRole("menuitem")).toHaveText(["Camera", "Photos", "Files", "Draw"]);
+    const camera = page.waitForEvent("filechooser");
+    await page.getByRole("menuitem", { name: "Camera" }).tap();
+    // Android opens its camera only for a picture input that has `capture`.
+    const taken = (await camera).element();
+    expect([await taken.getAttribute("accept"), await taken.getAttribute("capture")]).toEqual(["image/*", "environment"]);
+    await (await camera).setFiles({ name: "taken.png", mimeType: "image/png", buffer: PNG });
     await expect(page.locator(".dthumb")).toHaveCount(1);
 
     await plus(page).tap();
-    await expect(page.getByRole("menuitem")).toHaveCount(3);
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("menuitem", { name: "Photos" }).tap();
+    const picked = (await chooser).element();
+    expect([await picked.getAttribute("accept"), await picked.getAttribute("capture")]).toEqual(["image/*", null]);
+    await (await chooser).setFiles({ name: "dot.png", mimeType: "image/png", buffer: PNG });
+    await expect(page.locator(".dthumb")).toHaveCount(2);
+
+    await plus(page).tap();
+    await expect(page.getByRole("menuitem")).toHaveCount(4);
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/menu-${phone.replace(/ /g, "-")}.png` });
     await page.getByRole("menuitem", { name: "Draw" }).tap();
     const sheet = page.locator(".dw-sheet"), box = await sheet.boundingBox();

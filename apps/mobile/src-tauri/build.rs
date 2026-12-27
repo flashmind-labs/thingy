@@ -9,15 +9,16 @@ fn main() {
     }
 
     let manifest = Path::new("gen/android/app/src/main/AndroidManifest.xml");
-    if let Ok(xml) = fs::read_to_string(manifest) {
-        const CAMERA: &str = "android.permission.CAMERA";
-        if !xml.contains(CAMERA) {
-            if let Some(updated) = xml.replacen(
-                "<uses-permission android:name=\"android.permission.INTERNET\" />",
-                "<uses-permission android:name=\"android.permission.INTERNET\" />\n    <uses-permission android:name=\"android.permission.CAMERA\" />",
-                1,
-            ).into() {
-                let _ = fs::write(manifest, updated);
+    if let Ok(mut xml) = fs::read_to_string(manifest) {
+        const INTERNET: &str = "<uses-permission android:name=\"android.permission.INTERNET\" />";
+        const CAMERA: &str = "<uses-permission android:name=\"android.permission.CAMERA\" />";
+        // Android hides the camera app from an app that does not say it looks for one.
+        const CAMERA_APP: &str = "<queries><intent><action android:name=\"android.media.action.IMAGE_CAPTURE\" /></intent></queries>";
+
+        for line in [CAMERA, CAMERA_APP] {
+            if !xml.contains(line) {
+                xml = xml.replacen(INTERNET, &format!("{INTERNET}\n    {line}"), 1);
+                let _ = fs::write(manifest, &xml);
             }
         }
     }
