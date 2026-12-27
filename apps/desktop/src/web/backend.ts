@@ -5,6 +5,7 @@ import { encode as mpEncode, decode as mpDecode } from "@msgpack/msgpack";
 import { getIdentity, resetIdentity, signLinkOfferBytes } from "./identity.ts";
 import { renderMarkdownHtml } from "./markdown.ts";
 import { ThingyWsClient } from "./ws-client.ts";
+import { type Appearance, UNSET, mergeAppearance, readAppearance } from "../ui/appearance-state.ts";
 import { MOBILE } from "../ui/platform.ts";
 import type { BarEvent } from "../chat/runs.ts";
 
@@ -214,10 +215,22 @@ let reconnecting = false;
 let currentSession: string | null = null;
 let signedOut = false;
 let pendingTarget: unknown = null;
-let appearanceState: Record<string, unknown> = readStoredJson("thingy.web.appearance.v1", {
-  theme: "system",
-  skin: "classic",
-});
+const APPEARANCE_KEY = "thingy.web.appearance.v2";
+const OLD_APPEARANCE_KEY = "thingy.web.appearance.v1";
+forgetOldAppearance();
+let appearanceState: Appearance = readAppearance(readStoredJson<unknown>(APPEARANCE_KEY, UNSET)) ?? UNSET;
+
+/// The first version always saved Classic dark, picked or not, and copied it
+/// over the page's own pick: drop both, so the page follows the system.
+function forgetOldAppearance() {
+  try {
+    if (localStorage.getItem(OLD_APPEARANCE_KEY) === null) return;
+    localStorage.removeItem(OLD_APPEARANCE_KEY);
+    localStorage.removeItem("thingy.skin");
+  } catch {
+    // Ignore storage errors.
+  }
+}
 
 function readStoredJson<T>(key: string, fallback: T): T {
   try {
@@ -1184,9 +1197,10 @@ export async function webInvoke<T = unknown>(
     case "appearance":
       return appearanceState as T;
     case "set_appearance": {
-      appearanceState = { ...appearanceState, ...args };
-      writeStoredJson("thingy.web.appearance.v1", appearanceState);
-      void webEmit("appearance-changed", appearanceState);
+      const change = readAppearance(args?.change);
+      if (change) appearanceState = mergeAppearance(appearanceState, change);
+      writeStoredJson(APPEARANCE_KEY, appearanceState);
+      void webEmit("appearance", appearanceState);
       return appearanceState as T;
     }
     case "custom_instructions":

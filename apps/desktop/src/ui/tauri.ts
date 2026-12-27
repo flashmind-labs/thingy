@@ -14,6 +14,15 @@ export interface TauriEvent<T> {
   payload: T;
 }
 
+export type WindowTheme = "light" | "dark";
+
+interface TauriWindow {
+  listen<T = unknown>(event: string, handler: (event: TauriEvent<T>) => void): Promise<() => void>;
+  /// Null follows the system.
+  setTheme(theme: WindowTheme | null): Promise<void>;
+  theme(): Promise<WindowTheme | null>;
+}
+
 interface TauriGlobal {
   core: {
     invoke<T = unknown>(cmd: string, args?: Record<string, unknown>): Promise<T>;
@@ -25,7 +34,7 @@ interface TauriGlobal {
   };
   webviewWindow: {
     /// Its `listen` hears only events sent to this window; `event.listen` hears them for every window.
-    getCurrentWebviewWindow(): { listen<T = unknown>(event: string, handler: (event: TauriEvent<T>) => void): Promise<() => void> };
+    getCurrentWebviewWindow(): TauriWindow;
   };
 }
 
@@ -135,4 +144,23 @@ window.addEventListener("error", e => logError(e.error instanceof Error ? e.erro
 window.addEventListener("unhandledrejection", e => logError(`unhandled rejection: ${e.reason instanceof Error ? e.reason.stack ?? e.reason : e.reason}`));
 export const listen = IS_TAURI ? window.__TAURI__.event.listen : webListen;
 export const emit = IS_TAURI ? window.__TAURI__.event.emit : webEmit;
+
+/// Draws this window's title bar in `theme`, or as the system when null, and
+/// answers what the window then is. A browser tab has none, and answers null.
+export async function setWindowTheme(theme: WindowTheme | null): Promise<WindowTheme | null> {
+  if (!IS_TAURI) return null;
+
+  const current = window.__TAURI__.webviewWindow.getCurrentWebviewWindow();
+  await current.setTheme(theme);
+  return current.theme();
+}
+
+/// Calls `take` when the system turns this window light or dark.
+export async function listenWindowTheme(take: (theme: WindowTheme) => void): Promise<void> {
+  if (!IS_TAURI) return;
+
+  await window.__TAURI__.webviewWindow.getCurrentWebviewWindow().listen("tauri://theme-changed", ({ payload }) => {
+    if (payload === "light" || payload === "dark") take(payload);
+  });
+}
 

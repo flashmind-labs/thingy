@@ -3,51 +3,27 @@
 // them with its state; localStorage, which all of the app's windows share,
 // keeps a copy for each window's first paint.
 
-import { type Appearance, UNSET, clampWidth, importChange, readAppearance, readDetail } from "./appearance-state.ts";
-import { invoke, listen } from "./tauri.ts";
+import {
+  LIGHT_SKINS, type Appearance, type Mode, type SkinId, type Themes, UNSET,
+  clampWidth, importChange, pickSkin, readAppearance, readDetail, readThemes, shownSkin, themesChange,
+} from "./appearance-state.ts";
+import { OWN_TITLE_BAR } from "./platform.ts";
+import { type WindowTheme, invoke, listen, listenWindowTheme, setWindowTheme } from "./tauri.ts";
 
-export const MODES = [
-  { id: "system", name: "System" },
-  { id: "classic-light", name: "Classic light" },
-  { id: "classic", name: "Classic dark" },
-] as const;
-
-export const PALETTES = [
-  { id: "motion", name: "Motion light" },
-  { id: "motion-dark", name: "Motion dark" },
-  { id: "flashmind", name: "Flashmind" },
-  { id: "linear", name: "Linear" },
-  { id: "quiet", name: "Quiet" },
-  { id: "github", name: "GitHub dark" },
-  { id: "zed", name: "Zed" },
-  { id: "tokyo", name: "Tokyo Night" },
-  { id: "mocha", name: "Catppuccin Mocha" },
-  { id: "nord", name: "Nord" },
-  { id: "gruvbox", name: "Gruvbox" },
-  { id: "rosepine", name: "Rose Pine" },
-  { id: "geist", name: "Geist" },
-  { id: "mono", name: "High contrast" },
-  { id: "paper", name: "Light" },
-  { id: "solarized", name: "Solarized" },
-  { id: "macos", name: "macOS" },
-  { id: "warm", name: "Warm" },
-] as const;
-
-type SkinId = (typeof MODES | typeof PALETTES)[number]["id"];
-const SKINS = [...MODES, ...PALETTES];
-const darkMode = "(prefers-color-scheme: dark)";
+const lightMode = "(prefers-color-scheme: light)";
 const KEY = "thingy.skin";
+const LIGHT_KEY = "thingy.skin.light";
+const DARK_KEY = "thingy.skin.dark";
 
 const DETAIL = "thingy.detail";
 const SIDE_WIDTH = "thingy.sideWidth";
 
-/// The picked skin's id, the default when none or an unknown one is kept.
-export function skinId(): SkinId {
-  return knownSkin(stored(KEY)) ?? "system";
-}
+const readKept = (): Themes => readThemes({ ...UNSET, skin: stored(KEY), light_skin: stored(LIGHT_KEY), dark_skin: stored(DARK_KEY) });
+let current = readKept();
 
-function knownSkin(id: string | null): SkinId | null {
-  return SKINS.find(s => s.id === id)?.id ?? null;
+/// The picked themes; the same object until a pick changes them.
+export function themes(): Themes {
+  return current;
 }
 
 /// Whether the windows show everything: shortcuts, how long a reply
@@ -71,20 +47,57 @@ export function subscribeAppearance(listener: () => void) {
   return () => { preferences.delete(listener); };
 }
 
+/// What the window itself said the system is, while it follows the system;
+/// null when `prefers-color-scheme` speaks for it.
+let nativeTheme: WindowTheme | null = null;
+
+function systemLight(): boolean {
+  return nativeTheme === null ? matchMedia(lightMode).matches : nativeTheme === "light";
+}
+
 function apply() {
-  const picked = skinId();
-  const next = picked === "system" ? (matchMedia(darkMode).matches ? "classic" : "classic-light") : picked;
+  current = readKept();
+  const next = shownSkin(current, systemLight());
 
   const changed = document.documentElement.dataset.skin !== next;
   document.documentElement.dataset.skin = next;
   document.documentElement.dataset.detail = detailed() ? "full" : "simple";
   for (const listener of preferences) listener();
   if (changed) for (const listener of skinChanged) listener();
+
+  void syncTitleBar(current.mode === "system" ? null : LIGHT_SKINS.some(s => s.id === next) ? "light" : "dark");
 }
 
-/// Picks skin `id` for every window.
+/// The theme last asked of the window: null follows the system, as a new window does.
+let titleBar: WindowTheme | null = null;
+
+/// Draws the title bar of Windows and Linux in `theme`, or as the system when null.
+async function syncTitleBar(theme: WindowTheme | null) {
+  if (!OWN_TITLE_BAR || theme === titleBar) return;
+  titleBar = theme;
+  nativeTheme = null;
+
+  // A fixed theme also changes what `prefers-color-scheme` says in the window,
+  // so ask the window what the system is when it follows it again.
+  const system = await setWindowTheme(theme).catch(() => null);
+  if (theme === null && titleBar === null && system !== null) takeNativeTheme(system);
+}
+
+function takeNativeTheme(theme: WindowTheme) {
+  if (current.mode !== "system" || theme === nativeTheme) return;
+  nativeTheme = theme;
+  apply();
+}
+
+/// Follows the system, or keeps to the picked light or dark skin, in every window.
+export function setMode(mode: Mode) {
+  save(themesChange({ ...current, mode }));
+}
+
+/// Picks skin `id` for every window. While they follow the system, it is the
+/// one for its side.
 export function setSkin(id: SkinId) {
-  save({ ...UNSET, skin: id });
+  save(themesChange(pickSkin(current, id)));
 }
 
 /// The sidebar width this window kept, the default when none.
@@ -100,10 +113,13 @@ export function setSideWidth(width: number) {
 /// Draws this window in the picked skin, and follows picks made in others.
 export function followSkin() {
   apply();
-  matchMedia(darkMode).addEventListener("change", () => {
-    if (skinId() === "system") apply();
+  matchMedia(lightMode).addEventListener("change", e => {
+    if (current.mode !== "system") return;
+    if (nativeTheme !== null) nativeTheme = e.matches ? "light" : "dark";
+    apply();
   });
-  addEventListener("storage", e => { if (e.key === KEY || e.key === DETAIL) apply(); });
+  if (OWN_TITLE_BAR) void listenWindowTheme(takeNativeTheme).catch(() => {});
+  addEventListener("storage", e => { if (e.key === KEY || e.key === LIGHT_KEY || e.key === DARK_KEY || e.key === DETAIL) apply(); });
   void listen<unknown>("appearance", e => { const saved = readAppearance(e.payload); if (saved) keep(saved); }).catch(() => {});
   void loadSaved();
 }
@@ -127,13 +143,21 @@ function save(change: Appearance) {
 /// The appearance this window's copy holds.
 function kept(): Appearance {
   const width = stored(SIDE_WIDTH);
-  return { skin: knownSkin(stored(KEY)), detail: readDetail(stored(DETAIL)), side_width: width === null ? null : clampWidth(width) };
+  return {
+    skin: stored(KEY),
+    light_skin: stored(LIGHT_KEY),
+    dark_skin: stored(DARK_KEY),
+    detail: readDetail(stored(DETAIL)),
+    side_width: width === null ? null : clampWidth(width),
+  };
 }
 
 /// Copies the parts `appearance` sets into this window's copy and draws them.
 function keep(appearance: Appearance) {
   try {
     if (appearance.skin !== null) localStorage.setItem(KEY, appearance.skin);
+    if (appearance.light_skin !== null) localStorage.setItem(LIGHT_KEY, appearance.light_skin);
+    if (appearance.dark_skin !== null) localStorage.setItem(DARK_KEY, appearance.dark_skin);
     if (appearance.detail !== null) localStorage.setItem(DETAIL, appearance.detail);
     if (appearance.side_width !== null) localStorage.setItem(SIDE_WIDTH, String(appearance.side_width));
   } catch { /* kept for this launch only */ }

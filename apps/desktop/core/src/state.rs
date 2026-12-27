@@ -182,6 +182,11 @@ impl Default for SideWidth {
 pub struct Appearance {
     #[serde(default)]
     pub skin: Option<SkinId>,
+    /// The skins `system` switches between.
+    #[serde(default)]
+    pub light_skin: Option<SkinId>,
+    #[serde(default)]
+    pub dark_skin: Option<SkinId>,
     #[serde(default, deserialize_with = "detail_or_none")]
     pub detail: Option<Detail>,
     #[serde(default)]
@@ -193,6 +198,12 @@ impl Appearance {
     pub fn apply(&mut self, change: Appearance) {
         if change.skin.is_some() {
             self.skin = change.skin;
+        }
+        if change.light_skin.is_some() {
+            self.light_skin = change.light_skin;
+        }
+        if change.dark_skin.is_some() {
+            self.dark_skin = change.dark_skin;
         }
         if change.detail.is_some() {
             self.detail = change.detail;

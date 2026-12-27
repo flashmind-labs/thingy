@@ -1026,6 +1026,7 @@ function focusKey(box: HTMLElement) {
   if (a === box || !box.contains(a)) return null;
   if (a.id) return `#${CSS.escape(a.id)}`;
   if (a.matches('#skillSyncSetting [role="switch"]')) return '#skillSyncSetting [role="switch"]';
+  if (a.dataset.modePick) return `[data-mode-pick="${CSS.escape(a.dataset.modePick)}"]`;
   if (a.dataset.skinPick) return `[data-skin-pick="${CSS.escape(a.dataset.skinPick)}"]`;
   const k = FOCUS_KEYS.find(k => k in a.dataset);
   return k ? `[data-${k}="${CSS.escape(a.dataset[k]!)}"]` : "*";

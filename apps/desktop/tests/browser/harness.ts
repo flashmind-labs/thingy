@@ -23,7 +23,7 @@ type NativeHandler = (event: { payload: unknown }) => void;
 interface NativeBoundary {
   core: { invoke(command: string, args?: Record<string, unknown>): Promise<unknown>; Channel: new <T>() => { id: number; onmessage(message: T): void } };
   event: { emit(name: string, payload: unknown): Promise<void>; listen(name: string, handler: NativeHandler): Promise<() => void> };
-  webviewWindow: { getCurrentWebviewWindow(): { listen(name: string, handler: NativeHandler): Promise<() => void> } };
+  webviewWindow: { getCurrentWebviewWindow(): { listen(name: string, handler: NativeHandler): Promise<() => void>; setTheme(theme: string | null): Promise<void>; theme(): Promise<unknown> } };
 }
 
 declare global { interface Window { __navigation: NavigationHarness } }
@@ -43,11 +43,8 @@ export function pageErrors(page: Page): string[] {
   return errors;
 }
 
-/// Opens the main window on a stubbed native side: a signed in app unless `responses` says otherwise.
-/// Opens the window with `responses` for the native calls. The specs look at everything the
-/// windows can show unless they ask for the simple look the app starts in. `csp` is the policy
-/// the window's pages are served with.
-export async function openDesktop(page: Page, responses: Record<string, unknown> = {}, detail: "full" | "simple" = "full", csp: string | null = null): Promise<void> {
+/// Serves the built pages at `https://app.test/`, with `csp` as their policy.
+export async function servePages(page: Page, csp: string | null = null): Promise<void> {
   const dist = fileURLToPath(new URL("../../dist/", import.meta.url));
   const contentTypes = new Map([[".html", "text/html"], [".js", "text/javascript"], [".css", "text/css"], [".svg", "image/svg+xml"], [".woff2", "font/woff2"]]);
   await page.route("https://app.test/**", async route => {
@@ -59,6 +56,14 @@ export async function openDesktop(page: Page, responses: Record<string, unknown>
     try { await route.fulfill({ body: await readFile(path), contentType: contentTypes.get(extname(path)) ?? "application/octet-stream", headers }); }
     catch { await route.fulfill({ status: 404 }); }
   });
+}
+
+/// Opens the main window on a stubbed native side: a signed in app unless `responses` says otherwise.
+/// Opens the window with `responses` for the native calls. The specs look at everything the
+/// windows can show unless they ask for the simple look the app starts in. `csp` is the policy
+/// the window's pages are served with.
+export async function openDesktop(page: Page, responses: Record<string, unknown> = {}, detail: "full" | "simple" = "full", csp: string | null = null): Promise<void> {
+  await servePages(page, csp);
   await page.addInitScript(installNativeBoundary, responses);
   await page.addInitScript(kept => { if (localStorage.getItem("thingy.detail") === null) localStorage.setItem("thingy.detail", kept); }, detail);
   await page.goto("https://app.test/center.html");
@@ -103,7 +108,11 @@ function installNativeBoundary(responses: Record<string, unknown>): void {
       registered.add(handler);
       return () => { registered.delete(handler); };
     } },
-    webviewWindow: { getCurrentWebviewWindow: () => ({ listen: (name, handler) => boundary.event.listen(name, handler) }) },
+    webviewWindow: { getCurrentWebviewWindow: () => ({
+      listen: (name, handler) => boundary.event.listen(name, handler),
+      async setTheme(theme) { calls.push({ command: "window_set_theme", args: { theme } }); },
+      async theme() { return answers.window_theme ?? null; },
+    }) },
   };
   Object.defineProperty(window, "__TAURI__", { value: boundary });
   // The callbacks Rust's channel messages call; nothing here sends any.

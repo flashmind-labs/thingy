@@ -114,3 +114,18 @@ fn a_read_only_state_file_never_writes() {
     file.save(&saved);
     assert!(!StateFile::new(path).load().mac_access().any());
 }
+
+#[test]
+fn a_change_of_one_theme_keeps_the_other_side() {
+    let mut appearance =
+        parse(r#"{"appearance":{"skin":"system","light_skin":"warm"}}"#).appearance;
+    appearance.apply(Appearance {
+        dark_skin: Some(SkinId::from("nord".to_owned())),
+        ..Appearance::default()
+    });
+
+    let id = |skin: &Option<SkinId>| skin.as_ref().map(|s| s.as_ref().to_owned());
+    assert_eq!(id(&appearance.skin).as_deref(), Some("system"));
+    assert_eq!(id(&appearance.light_skin).as_deref(), Some("warm"));
+    assert_eq!(id(&appearance.dark_skin).as_deref(), Some("nord"));
+}
