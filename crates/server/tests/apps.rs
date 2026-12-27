@@ -103,12 +103,21 @@ impl LlmProvider for ProviderStub {
             .messages
             .last()
             .is_some_and(|m| m.role == Role::Tool);
-        // The place a "Find ..." message looks for on the map.
+        // The place a "Find ..." or "Where is ..." message looks for on the map.
         let place = request
             .messages
             .iter()
             .rfind(|m| m.role == Role::User)
-            .and_then(|m| m.content.strip_prefix("Find ").map(str::to_owned));
+            .and_then(|m| {
+                let search = m.content.strip_prefix("Find ").map(|name| ("search", name));
+                let place = || {
+                    m.content
+                        .strip_prefix("Where is ")
+                        .map(|name| ("place", name))
+                };
+                let (action, name) = search.or_else(place)?;
+                Some(json!({"action": action, "query": name}).to_string())
+            });
         // An event the stub finds worth telling the user about.
         let worth_it = request
             .messages
@@ -125,7 +134,7 @@ impl LlmProvider for ProviderStub {
                 tokio::time::sleep(Duration::from_secs(60)).await;
             } else if let (false, Some(place)) = (is_tool_result, place) {
                 yield Ok(StreamEvent::ToolCallStart { index: 0, id: Uuid::new_v4().to_string(), name: "open_maps".into() });
-                yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments: json!({"action":"search","query":place}).to_string() });
+                yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments: place });
                 yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
                 return;
             } else if !is_tool_result && worth_it {
@@ -1069,6 +1078,7 @@ async fn geocoder() -> Transitous {
         {"name": "Corner Shop", "lat": 41.42, "lon": 2.2, "areas": [{"name": "Exampletown", "default": true}]},
         {"name": "Corner Shop", "lat": 41.401, "lon": 2.2, "street": "Main Street", "houseNumber": "5"},
         {"name": "Corner Shop", "lat": 52.5, "lon": 13.4},
+        {"name": "Corner Bakery", "lat": 41.4, "lon": 2.2},
     ]);
     let routes = Router::new().route("/v1/geocode", get(move || async move { Json(answer) }));
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
@@ -1154,6 +1164,36 @@ async fn a_map_shows_places_near_the_phone_or_says_why_not() {
     assert_eq!(
         output["place"],
         json!({"name": "Corner Shop", "query": "Corner Shop", "mode": "search", "destination": null, "near": {"latitude": 41.4, "longitude": 2.2}})
+    );
+}
+
+#[tokio::test]
+async fn a_map_never_shows_a_place_that_only_looks_like_the_one_asked_for() {
+    let h = Harness::with(ServerTools {
+        transitous: Some(Arc::new(geocoder().await)),
+        ..ServerTools::default()
+    })
+    .await;
+    let c = h.client().await;
+
+    // Another name, and the right name in another town.
+    for ask in [
+        "Where is The Corner Studio Exampletown",
+        "Where is Corner Shop, Othertown",
+    ] {
+        let (why, shown) = mapped(&c, ask).await;
+        assert!(
+            !shown && why.contains("closest match was Corner Shop"),
+            "{why}"
+        );
+    }
+
+    let (output, shown) = mapped(&c, "Where is the córner shop, Exampletown").await;
+    let output: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert!(shown);
+    assert_eq!(
+        output["pins"],
+        json!([{"label": "Corner Shop", "latitude": 41.42, "longitude": 2.2, "address": "Exampletown"}])
     );
 }
 

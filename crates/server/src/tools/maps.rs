@@ -10,6 +10,7 @@ use flashmind::types::tool::{Tool, ToolContext, ToolResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 /// The most pins one map gets.
 const MAX_PINS: usize = 8;
@@ -17,6 +18,12 @@ const MAX_PINS: usize = 8;
 const NEARBY_M: f64 = 30_000.0;
 /// A location older than this does not say where the user is.
 const FRESH_LOCATION: TimeDelta = TimeDelta::hours(3);
+
+/// Words a place's name is as often written without.
+const SMALL_WORDS: [&str; 21] = [
+    "a", "al", "an", "and", "at", "da", "de", "del", "der", "des", "di", "die", "do", "du", "el",
+    "in", "la", "le", "of", "the", "y",
+];
 
 const NO_LOCATION: &str = "No map was shown: the user's phone has not shared where it is in the \
 last 3 hours, so what is near them is unknown. An Allow location button is under your reply: ask \
@@ -215,7 +222,20 @@ impl OpenMapsTool {
                     Ok(found) => found,
                     Err(message) => return Ok(Err(message)),
                 };
-                nearby(found, middle)
+                let near = nearby(found, middle);
+                let closest = near.first().map(closest);
+                let pins: Vec<Pin> = near
+                    .into_iter()
+                    .filter(|found| has_words(query, found))
+                    .take(MAX_PINS)
+                    .map(|found| pin(found, Some(middle)))
+                    .collect();
+
+                if pins.is_empty() {
+                    return Ok(Err(not_found(query, " within 30 km", closest)));
+                }
+
+                pins
             }
             (MapsAction::Place | MapsAction::Directions, Some(point)) => vec![Pin {
                 label: if query.is_empty() {
@@ -229,29 +249,17 @@ impl OpenMapsTool {
                 distance_m: here.map(|here| here.distance_m(point).round() as u64),
             }],
             (MapsAction::Place | MapsAction::Directions, None) => {
-                match self.find(args, here).await {
-                    Ok(found) => found
-                        .into_iter()
-                        .take(1)
-                        .map(|found| pin(found, here))
-                        .collect(),
+                let mut found = match self.find(args, here).await {
+                    Ok(found) => found,
                     Err(message) => return Ok(Err(message)),
-                }
+                };
+                let Some(best) = named(query, &found) else {
+                    return Ok(Err(not_found(query, "", found.first().map(closest))));
+                };
+
+                vec![pin(found.swap_remove(best), here)]
             }
         };
-
-        if pins.is_empty() {
-            return Ok(Err(format!(
-                "No map was shown: no place named {query:?} was found{}. Search the web for it, \
-                 then call this again with action place and its latitude and longitude, or answer \
-                 without a map.",
-                if args.action == MapsAction::Search {
-                    " within 30 km"
-                } else {
-                    ""
-                }
-            )));
-        }
 
         Ok(Ok(json!({
             "action": "open_maps",
@@ -286,7 +294,7 @@ impl OpenMapsTool {
 }
 
 /// The matches near `middle`, nearest first.
-fn nearby(found: Vec<Found>, middle: Point) -> Vec<Pin> {
+fn nearby(found: Vec<Found>, middle: Point) -> Vec<Found> {
     let mut near: Vec<(f64, Found)> = found
         .into_iter()
         .map(|found| (found.point().distance_m(middle), found))
@@ -294,10 +302,87 @@ fn nearby(found: Vec<Found>, middle: Point) -> Vec<Pin> {
         .collect();
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-    near.into_iter()
-        .take(MAX_PINS)
-        .map(|(_, found)| pin(found, Some(middle)))
-        .collect()
+    near.into_iter().map(|(_, found)| found).collect()
+}
+
+/// Which of `found` is the one place `query` names. The geocoder answers a name
+/// it does not know with others that look like it, so the whole name has to be
+/// in the query and the rest of the query has to say where the place is. With
+/// nothing said about where, only the geocoder's first match counts.
+fn named(query: &str, found: &[Found]) -> Option<usize> {
+    found.iter().enumerate().position(|(rank, found)| {
+        let mut rest = words(query);
+        let whole_name = words(&found.name).into_iter().all(|word| {
+            let at = rest.iter().position(|asked| *asked == word);
+            at.map(|at| rest.swap_remove(at)).is_some()
+        });
+        let whereabouts = words(&found.whereabouts());
+
+        whole_name
+            && (rank == 0 || !rest.is_empty())
+            && rest.iter().all(|word| whereabouts.contains(word))
+    })
+}
+
+/// Whether every word of `query` is in the place's name or whereabouts. Its
+/// name can say more, as a chain's branches do.
+fn has_words(query: &str, found: &Found) -> bool {
+    let mut known = words(&found.name);
+    known.extend(words(&found.whereabouts()));
+
+    words(query).iter().all(|word| known.contains(word))
+}
+
+/// The words of `text` that tell places apart, without case or accents. All of
+/// them when it has only small ones.
+fn words(text: &str) -> Vec<String> {
+    let plain: String = text
+        .nfkd()
+        .filter(|c| !is_combining_mark(*c) && !matches!(c, '\'' | '’'))
+        .flat_map(char::to_lowercase)
+        .collect();
+    let all: Vec<String> = plain
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let telling: Vec<String> = all
+        .iter()
+        .filter(|word| !SMALL_WORDS.contains(&word.as_str()))
+        .cloned()
+        .collect();
+
+    if telling.is_empty() { all } else { telling }
+}
+
+/// A match that did not fit, for the model to judge.
+fn closest(found: &Found) -> String {
+    let Point {
+        latitude,
+        longitude,
+    } = found.point();
+    format!(
+        "{} ({}) at {latitude}, {longitude}",
+        found.name,
+        found.whereabouts()
+    )
+}
+
+/// Tells the model that no match fits, with the closest one there was.
+fn not_found(query: &str, within: &str, closest: Option<String>) -> String {
+    let closest = closest.map_or_else(String::new, |closest| {
+        format!(
+            " The closest match was {closest}. Only if that is certainly the place meant, call \
+             this again with action place and those coordinates."
+        )
+    });
+
+    format!(
+        "No map was shown: no place named {query:?} was found{within}.{closest} Otherwise search \
+         the web for the place, then call this again with action place and the latitude and \
+         longitude a page gives for it. Never estimate them: when no page has them, answer with \
+         the address and no map."
+    )
 }
 
 fn pin(found: Found, from: Option<Point>) -> Pin {

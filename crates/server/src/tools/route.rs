@@ -132,6 +132,9 @@ pub(super) struct Found {
     lon: f64,
     street: Option<String>,
     house_number: Option<String>,
+    zip: Option<String>,
+    /// Its two-letter code.
+    country: Option<String>,
     #[serde(default)]
     areas: Vec<Area>,
 }
@@ -165,6 +168,18 @@ impl Found {
             .collect();
 
         (!parts.is_empty()).then(|| parts.join(", "))
+    }
+
+    /// Everything it can be placed by: street, postcode, and every area from
+    /// its quarter to its country.
+    pub(super) fn whereabouts(&self) -> String {
+        [&self.street, &self.house_number, &self.zip, &self.country]
+            .into_iter()
+            .flatten()
+            .chain(self.areas.iter().map(|area| &area.name))
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }
 
