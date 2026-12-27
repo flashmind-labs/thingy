@@ -106,7 +106,7 @@ sample_values! {
     AgentAction => [AgentAction::MemoryAdded, AgentAction::ChatTitled, AgentAction::Unknown]
     ModelProviderAuth => [ModelProviderAuth::ChatGpt, ModelProviderAuth::OpenRouter, ModelProviderAuth::Unknown]
     OpenRouterAuthSource => [OpenRouterAuthSource::None, OpenRouterAuthSource::Oauth, OpenRouterAuthSource::Config, OpenRouterAuthSource::Unknown]
-    ServerServiceKey => [ServerServiceKey::Firecrawl, ServerServiceKey::ElevenLabs, ServerServiceKey::Mistral, ServerServiceKey::OpenAi, ServerServiceKey::Fal, ServerServiceKey::Unknown]
+    ServerServiceKey => [ServerServiceKey::Firecrawl, ServerServiceKey::ElevenLabs, ServerServiceKey::Mistral, ServerServiceKey::OpenAi, ServerServiceKey::Fal, ServerServiceKey::Meshy, ServerServiceKey::Unknown]
     RayfishNetworkState => [RayfishNetworkState::Connected, RayfishNetworkState::Connecting,
         RayfishNetworkState::WaitingForApproval, RayfishNetworkState::Unknown]
     RayfishMachineState => [RayfishMachineState::Connected, RayfishMachineState::Idle,

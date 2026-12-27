@@ -533,11 +533,16 @@ struct FileOutput {
     file: SentFile,
 }
 
-/// The file a `send_file`, `video_gen`, `audio_gen` or `3d_gen` result names, or `None`
+/// Whether `name` is one of Meshy's tools for 3D models, whose results can hold a file.
+fn is_meshy(name: &str) -> bool {
+    name.ends_with("_3d") || name.starts_with("meshy_")
+}
+
+/// The file a `send_file`, a [`MADE_FILES`] or a Meshy result names, or `None`
 /// for any other tool and for a result that lists pictures, which show as
 /// pictures instead.
 fn sent_file(name: &str, output: &str) -> Option<SentFile> {
-    if name != SEND_FILE && name != ATTACH_FILE && !MADE_FILES.contains(&name) {
+    if name != SEND_FILE && name != ATTACH_FILE && !MADE_FILES.contains(&name) && !is_meshy(name) {
         return None;
     }
 
@@ -555,10 +560,10 @@ struct ImagesOutput {
     images: Vec<SentImage>,
 }
 
-/// The pictures a `send_image`, `image_gen`, `send_file` or `attach_file`
+/// The pictures a `send_image`, `image_gen`, `send_file`, `attach_file` or a Meshy
 /// result lists, or none for any other tool.
 fn sent_images(name: &str, output: &str) -> Vec<SentImage> {
-    if ![SEND_IMAGE, IMAGE_GEN, SEND_FILE, ATTACH_FILE].contains(&name) {
+    if ![SEND_IMAGE, IMAGE_GEN, SEND_FILE, ATTACH_FILE].contains(&name) && !is_meshy(name) {
         return Vec::new();
     }
 

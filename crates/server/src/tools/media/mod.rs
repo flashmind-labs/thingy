@@ -1,13 +1,15 @@
 //! Making pictures, videos and audio with the services the server has a key for, through
-//! flashmind's providers. A video shows the user a card first; the rest do not.
+//! flashmind's providers. A video or a 3D model shows the user a card first; the rest do not.
 
 mod input;
 mod job;
+mod meshy;
 mod services;
 mod speech;
 mod tools;
 
 pub(crate) use input::SentPictures;
+pub(crate) use meshy::{Meshy, makes_files, pays, register as register_meshy};
 pub(crate) use services::{Service, Services, VoiceList};
 pub(crate) use speech::AUDIO;
 pub(crate) use tools::{IMAGE, Media, VIDEO, register};

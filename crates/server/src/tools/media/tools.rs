@@ -38,7 +38,7 @@ const VIDEO_ACTION: &str = "make a video";
 /// How long a service may take. flashmind gives a video up after 30 minutes, with a reason
 /// that says it may still be charged.
 const PICTURE_SECS: u64 = 10 * 60;
-const VIDEO_SECS: u64 = 40 * 60;
+pub(super) const VIDEO_SECS: u64 = 40 * 60;
 /// How many words of the prompt name the file.
 const NAME_WORDS: usize = 6;
 /// How many models one listing returns.
@@ -108,32 +108,51 @@ impl Media {
 
     /// Keeps `made` with the chat; the value is the result the apps draw.
     pub(super) async fn keep(&self, made: Made, name: &str, picked: &Picked) -> Result<Value> {
-        let made_cost = made.cost;
-        let loaded = Loaded {
-            name: name.to_owned(),
-            mime: Some(made.media_type),
-            data: made.data,
-        };
-        let file = files::attachment(Some(name), loaded)?;
-        let id = self
-            .user
-            .save_file(self.chat, &file.name, &file.mime, &file.data)
-            .await
-            .context("it was made, but could not be kept with the chat")?;
-        let kept = FileRef {
-            id,
-            size: file.data.len() as u64,
-            name: file.name,
-            mime: file.mime,
-        };
-        let mut output = files::output(&kept, file.picture, "");
+        let mut output = keep_file(&self.user, self.chat, name, made.media_type, made.data).await?;
 
-        if let Some(cost) = made_cost {
+        if let Some(cost) = made.cost {
             output["cost_usd"] = json!(cost.to_string());
         }
 
         output["model"] = json!(format!("{}:{}", picked.service.as_ref(), picked.model));
         Ok(output)
+    }
+}
+
+/// Keeps a made file with the chat; the value is the result the apps draw.
+pub(super) async fn keep_file(
+    user: &User,
+    chat: Uuid,
+    name: &str,
+    mime: String,
+    data: Vec<u8>,
+) -> Result<Value> {
+    let loaded = Loaded {
+        name: name.to_owned(),
+        mime: Some(mime),
+        data,
+    };
+    let file = files::attachment(Some(name), loaded)?;
+    let id = user
+        .save_file(chat, &file.name, &file.mime, &file.data)
+        .await
+        .context("it was made, but could not be kept with the chat")?;
+    let kept = FileRef {
+        id,
+        size: file.data.len() as u64,
+        name: file.name,
+        mime: file.mime,
+    };
+    Ok(files::output(&kept, file.picture, ""))
+}
+
+/// A line of an approval card.
+pub(super) fn field(label: &str, value: String) -> ApprovalField {
+    ApprovalField {
+        label: label.to_owned(),
+        value,
+        item: None,
+        email: None,
     }
 }
 
@@ -297,12 +316,6 @@ struct VideoTool {
 
 /// The card a video waits on: what it makes, with what, and on whose money.
 fn card(args: &VideoArgs, picked: &Picked, price: Option<Decimal>) -> Approval {
-    let field = |label: &str, value: String| ApprovalField {
-        label: label.to_owned(),
-        value,
-        item: None,
-        email: None,
-    };
     let mut fields = vec![
         field("Video", shown_text(&args.prompt)),
         field(

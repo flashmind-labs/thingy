@@ -139,6 +139,44 @@ async fn a_denied_card_runs_none_it_covered_and_a_new_message_runs_none() {
     );
 }
 
+/// Settles its own stop, as Meshy's paid tools do.
+struct Settles(CancellationToken);
+
+#[async_trait]
+impl Tool for Settles {
+    fn name(&self) -> &str {
+        "generate_3d"
+    }
+
+    fn description(&self) -> &str {
+        ""
+    }
+
+    fn parameters(&self) -> Value {
+        json!({"type": "object"})
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
+        self.0.cancelled().await;
+        tokio::task::yield_now().await;
+        Ok(ToolResult::failure(ctx.tool_call_id, "not charged"))
+    }
+}
+
+/// Dropped half way, a paid 3D model would be charged and lost.
+#[tokio::test]
+async fn a_paid_model_is_left_to_settle_its_own_stop() {
+    let token = CancellationToken::new();
+    let mut registry = ToolRegistry::new();
+    registry.register(Arc::new(Settles(token.clone())));
+
+    let open = vec![call("m", "generate_3d")];
+    let started = |_: &ToolCall| token.cancel();
+    let (closed, _) = run_open_calls(&registry, open, Resume::Allowed, &token, started).await;
+
+    assert_eq!(closed[0].1.output(), "not charged");
+}
+
 /// A question about what the user shows live.
 mod live_watch {
     use crate::{

@@ -192,6 +192,10 @@ const SENT_TOOLS: &[&str] = &[
     "3d_gen",
 ];
 
+fn sends(tool: &str) -> bool {
+    SENT_TOOLS.contains(&tool) || tools::media::makes_files(tool)
+}
+
 /// What a routine told the user: its `notify_user` text, else its last reply.
 pub fn routine_reply(entries: &[ConversationEntry], since: Option<DateTime<Utc>>) -> Option<Step> {
     let turn: Vec<&ConversationEntry> = entries
@@ -229,7 +233,7 @@ pub fn routine_notice(
         .cloned();
     let sent = steps.steps.into_iter().filter(|step| {
         matches!(&step.body, StepBody::Tool { name, success: true, .. }
-            if SENT_TOOLS.contains(&name.as_str()))
+            if sends(name))
     });
     let reply: Vec<Step> = routine_reply(entries, since)
         .into_iter()

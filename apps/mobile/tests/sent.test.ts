@@ -106,6 +106,10 @@ for (const browser of [chromium, webkit]) {
                             file: file("z", "Plans.zip", "application/zip"),
                             images: [],
                           }),
+                          step("generate_3d", "g", {
+                            file: file("g", "castle.glb", "model/gltf-binary"),
+                            images: [],
+                          }),
                           step("send_image", "i", {
                             file: null,
                             images: [
@@ -178,6 +182,7 @@ for (const browser of [chromium, webkit]) {
       await thread.getByText("Saved to Downloads").waitFor();
       assert.deepEqual(await called("save_file"), ["z"]);
       await thread.getByRole("button", { name: /^Question\.pdf/ }).waitFor();
+      await thread.getByRole("button", { name: /^castle\.glb/ }).waitFor();
 
       // Chips come before the reply's time.
       const [chips, time] = await Promise.all([

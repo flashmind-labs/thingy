@@ -66,7 +66,8 @@ test("a failed answer in the orb puts the card back first", () => {
   assert.equal(asks.count, 2);
 });
 
-test("a video is allowed once, never always", () => {
+test("a video or a 3D model is allowed once, never always", () => {
   assert.equal(onlyOnce("make a video"), true);
+  for (const verb of ["make", "retexture", "remesh", "rig", "animate"]) assert.equal(onlyOnce(`${verb} a 3D model with Meshy`), true);
   assert.equal(onlyOnce("send email"), false);
 });

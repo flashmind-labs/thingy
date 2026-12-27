@@ -57,6 +57,7 @@ sqlx-core = { version = "0.8.6", features = ["migrate"] }
 # SQLite driver into resolution, which clashes with
 # flashmind's rusqlite over libsqlite3-sys.
 sqlx-postgres = { version = "0.8.6", features = ["chrono", "json", "migrate", "uuid"] }
+tempfile = "3"
 tokio = { version = "1", features = ["full"] }
 url = { version = "2", features = ["serde"] }
 tokio-util = { version = "0.7", features = ["codec", "io", "rt"] }
@@ -92,4 +93,3 @@ text-splitter = "0.33"
 
 [dev-dependencies]
 bs58 = "0.5"
-tempfile = "3"

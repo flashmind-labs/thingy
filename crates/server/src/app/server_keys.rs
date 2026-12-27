@@ -19,7 +19,10 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use flashmind::{
-    llm::{ElevenLabsProvider, MistralProvider},
+    llm::{
+        ElevenLabsProvider, MistralProvider,
+        three_d::{ThreeDClient, ThreeDProvider},
+    },
     types::LlmProvider,
 };
 use secrecy::{ExposeSecret, SecretString};
@@ -32,7 +35,7 @@ use thingy_projects::credentials::last4;
 const MAX_KEY_LEN: usize = 4096;
 
 /// All configurable server service keys in display order.
-pub const ALL_SERVER_KEYS: [ServerServiceKey; 8] = [
+pub const ALL_SERVER_KEYS: [ServerServiceKey; 9] = [
     ServerServiceKey::Firecrawl,
     ServerServiceKey::ElevenLabs,
     ServerServiceKey::Mistral,
@@ -41,6 +44,7 @@ pub const ALL_SERVER_KEYS: [ServerServiceKey; 8] = [
     ServerServiceKey::Fal,
     ServerServiceKey::Venice,
     ServerServiceKey::Zai,
+    ServerServiceKey::Meshy,
 ];
 
 /// Initial optional service keys read from `config.toml`.
@@ -64,6 +68,7 @@ impl ConfigServiceKeys {
             ServerServiceKey::Fal
             | ServerServiceKey::Venice
             | ServerServiceKey::Zai
+            | ServerServiceKey::Meshy
             | ServerServiceKey::Unknown => None,
         }
     }
@@ -271,6 +276,7 @@ fn service_name(service: ServerServiceKey) -> &'static str {
         ServerServiceKey::Fal => "service:fal",
         ServerServiceKey::Venice => "service:venice",
         ServerServiceKey::Zai => "service:zai",
+        ServerServiceKey::Meshy => "service:meshy",
         ServerServiceKey::Unknown => "service:unknown",
     }
 }
@@ -334,6 +340,19 @@ impl App {
             Some(key) => self.server_keys.key(key),
             None => self.provider_auth.as_ref()?.openrouter_key(),
         })
+    }
+
+    /// Meshy with the key the server has now, for the 3D model tools.
+    pub(crate) fn meshy(&self) -> Option<ThreeDClient> {
+        let key = self.server_keys.key(ServerServiceKey::Meshy)?;
+
+        match ThreeDClient::new(ThreeDProvider::Meshy, key) {
+            Ok(client) => Some(client),
+            Err(error) => {
+                log::error!("could not start the Meshy client: {error:#}");
+                None
+            }
+        }
     }
 
     /// Status of all configurable server API keys (Firecrawl, ElevenLabs, Mistral, OpenAI, Google).
@@ -442,6 +461,7 @@ impl App {
             ServerServiceKey::Fal
             | ServerServiceKey::Venice
             | ServerServiceKey::Zai
+            | ServerServiceKey::Meshy
             | ServerServiceKey::Unknown => {}
         }
 

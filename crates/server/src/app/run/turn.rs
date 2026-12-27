@@ -47,13 +47,13 @@ use crate::{
     routines::waits,
     routines::wake,
     store::{
-        BotRow, BotTool, FinishedTurn, PicturesOf, RunStatus, SessionRef, Step, StepBody,
-        TurnRecord, kept_before,
+        BotRow, BotTool, FinishedTurn, PicturesOf, RunStatus, SavedTurn, SessionRef, Step,
+        StepBody, TurnRecord, kept_before,
     },
     tools::{
         self,
         mac::Mac,
-        media::{self, Media, SentPictures},
+        media::{self, Media, Meshy, SentPictures},
         search::WebAccess,
     },
 };
@@ -72,7 +72,7 @@ use std::{
     collections::HashSet,
     mem,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::SystemTime,
@@ -389,7 +389,7 @@ impl App {
             )
         };
         let Some((composio, mcp, apps)) = cancel.run_until_cancelled(loading).await else {
-            return self.stopped_early(user, run, message, live).await;
+            return self.stopped_early(user, run, message, live, None).await;
         };
         // Persist any approval decision after loading app tools so dynamically
         // connected Composio toolkits are registered in `permissions::lookup`.
@@ -720,6 +720,8 @@ impl App {
         let sent_pictures = SentPictures::default();
         sent_pictures.sent(&message.images);
 
+        let mut meshy_group = None;
+
         if allow_builtin(BotTool::Files) && !untrusted {
             let media = Media {
                 user: user.clone(),
@@ -729,6 +731,23 @@ impl App {
                 voices: self.openrouter_voices(),
             };
             media::register(&mut registry, media, !background, allowed_once.clone());
+
+            // Its card needs someone to answer it.
+            if let Some(client) = self.meshy().filter(|_| !background) {
+                let meshy = Meshy {
+                    user: user.clone(),
+                    chat,
+                    sent: sent_pictures.clone(),
+                    client,
+                    approved: Mutex::new(allowed_once.clone()),
+                    stop: cancel.clone(),
+                };
+
+                match media::register_meshy(&mut registry, meshy) {
+                    Ok(group) => meshy_group = Some(group),
+                    Err(error) => log::error!("could not offer Meshy's tools: {error:#}"),
+                }
+            }
         }
 
         let send_file: Arc<dyn Tool> = Arc::new(tools::SendFileTool::new(
@@ -910,7 +929,12 @@ impl App {
         tools::sessions::scrub(&mut registry, self, &owner, &vault);
         // Apps and added servers with many tools wait as one line of context each until the
         // model loads them; what the chat loaded before stays loaded.
-        let groups: Vec<Group> = composio.groups.into_iter().chain(mcp.groups).collect();
+        let groups: Vec<Group> = composio
+            .groups
+            .into_iter()
+            .chain(mcp.groups)
+            .chain(meshy_group)
+            .collect();
         let shelf = Arc::new(Shelf::take(&mut registry, groups, &conversation));
 
         if !shelf.is_empty() {
@@ -1037,7 +1061,12 @@ impl App {
         };
         let preparing = async { tokio::join!(building_context, reading_linked) };
         let Some((context, linked_page)) = cancel.run_until_cancelled(preparing).await else {
-            return self.stopped_early(user, run, message, live).await;
+            let ran = answer.map(|_| Ran {
+                conversation: &mut conversation,
+                started: turn_started,
+                failed: failed_tools,
+            });
+            return self.stopped_early(user, run, message, live, ran).await;
         };
 
         timer.context_built(building.elapsed());
@@ -1078,7 +1107,12 @@ impl App {
             describing,
         }) = cancel.run_until_cancelled(reading).await
         else {
-            return self.stopped_early(user, run, message, live).await;
+            let ran = answer.map(|_| Ran {
+                conversation: &mut conversation,
+                started: turn_started,
+                failed: failed_tools,
+            });
+            return self.stopped_early(user, run, message, live, ran).await;
         };
         parts.extend(linked_page);
 
@@ -2006,22 +2040,30 @@ impl App {
 
     /// Ends a run stopped before the model started. A prompt the user
     /// stopped stays in the chat with the note, like any stopped turn, so
-    /// the chat still shows what was asked; nothing else is saved.
+    /// the chat still shows what was asked. So do the calls an answer ran:
+    /// left open, the next message would call them refused.
     pub(super) async fn stopped_early(
         &self,
         user: &User,
         run: &Run,
         message: &Message,
         live: &LiveRun,
+        ran: Option<Ran<'_>>,
     ) -> Result<()> {
         let status = self.stopped();
         let kept = status == RunStatus::Cancelled
             && message.is_prompt()
             && !message.message.trim().is_empty();
 
-        let finished = if !kept {
-            user.finish(run, None, status).await?
-        } else {
+        let finished = if let Some(ran) = ran {
+            let restarted = status == RunStatus::Interrupted;
+            let open = keep_stopped(ran.conversation, String::new(), String::new(), restarted);
+            let calls = steps::CallNotes {
+                failed: ran.failed.into_iter().chain(open).collect(),
+                ..steps::CallNotes::default()
+            };
+            finish_stopped(user, run, ran.conversation, ran.started, &calls, status).await?
+        } else if kept {
             let chat = Uuid::parse_str(&run.session_id)?;
             let mut conversation = user
                 .context(chat)
@@ -2031,21 +2073,10 @@ impl App {
             let turn_started = Utc::now();
             conversation.add(ConversationEntry::user(message.message.clone()));
             keep_stopped(&mut conversation, String::new(), String::new(), false);
-            let saved = steps::steps(
-                conversation.entries(),
-                Some(turn_started),
-                &steps::CallNotes::default(),
-                &TurnsByTime::new(),
-            );
-            let turn = FinishedTurn {
-                context: &conversation,
-                prompt_tokens: None,
-                steps: &saved.steps,
-                bump: true,
-                carried: TurnRecord::default(),
-                thoughts: &saved.thoughts,
-            };
-            user.finish(run, Some(turn), status).await?
+            let calls = steps::CallNotes::default();
+            finish_stopped(user, run, &conversation, turn_started, &calls, status).await?
+        } else {
+            user.finish(run, None, status).await?
         };
 
         if message.cron_id.is_some()
@@ -2099,6 +2130,40 @@ impl App {
     }
 }
 
+/// What an answered turn did before it was stopped.
+pub(super) struct Ran<'a> {
+    conversation: &'a mut Conversation,
+    started: DateTime<Utc>,
+    /// The calls that failed.
+    failed: HashSet<String>,
+}
+
+/// Saves a turn stopped before the model wrote, from `started` on.
+async fn finish_stopped(
+    user: &User,
+    run: &Run,
+    conversation: &Conversation,
+    started: DateTime<Utc>,
+    calls: &steps::CallNotes,
+    status: RunStatus,
+) -> Result<Option<SavedTurn>> {
+    let saved = steps::steps(
+        conversation.entries(),
+        Some(started),
+        calls,
+        &TurnsByTime::new(),
+    );
+    let turn = FinishedTurn {
+        context: conversation,
+        prompt_tokens: None,
+        steps: &saved.steps,
+        bump: true,
+        carried: TurnRecord::default(),
+        thoughts: &saved.thoughts,
+    };
+    user.finish(run, Some(turn), status).await
+}
+
 /// How the user answered the card a resumed turn stopped on.
 #[derive(Clone, Copy)]
 enum Resume<'a> {
@@ -2112,7 +2177,8 @@ enum Resume<'a> {
 /// Runs the open calls of a resumed turn as `resume` says, in batches as the agent runs a
 /// reply's calls, at most [`bound::AT_ONCE`] at a time; `started` hears of each that runs.
 /// Returns the calls closed, with their results in call order, and the first call that asked
-/// again: it stays open, and no later batch runs.
+/// again: it stays open, and no later batch runs. A paid 3D model settles its own stop, so what
+/// it says of the charge is true; dropping it half way would lose what was paid for.
 async fn run_open_calls(
     registry: &ToolRegistry,
     open: Vec<ToolCall>,
@@ -2122,6 +2188,7 @@ async fn run_open_calls(
 ) -> (Vec<(ToolCall, ToolResult)>, Option<Parked>) {
     let mut closed = Vec::with_capacity(open.len());
     let mut parked = None;
+    let never = CancellationToken::new();
 
     for batch in resumed_batches(registry, open) {
         if parked.is_some() {
@@ -2138,6 +2205,8 @@ async fn run_open_calls(
                     }
                     Resume::Denied(_) | Resume::Allowed => {
                         started(call);
+                        let settles = media::pays(&call.name);
+                        let cancel = if settles { &never } else { cancel };
                         registry.execute(call, None, cancel).await
                     }
                 }

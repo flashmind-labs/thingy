@@ -134,7 +134,7 @@ export interface ProviderAuthStatus {
 }
 
 /// Optional server API key managed from Settings > Models (ServerServiceKey).
-export type ServerServiceKey = "firecrawl" | "eleven_labs" | "mistral" | "open_ai" | "google" | "fal" | "venice" | "zai";
+export type ServerServiceKey = "firecrawl" | "eleven_labs" | "mistral" | "open_ai" | "google" | "fal" | "venice" | "zai" | "meshy";
 
 /// Where an active server API key came from (ServerKeySource).
 export type ServerKeySource = "none" | "saved" | "config" | "unknown";
@@ -203,11 +203,12 @@ export const SERVER_KEY_META: readonly ServerKeyMeta[] = [
   { service: "google", name: "Google AI", logo: "gemini", about: "Decisions, memory search, pictures and videos", placeholder: "Gemini API key", guide: GOOGLE_KEY_GUIDE },
 ];
 
-/// Keys that only make pictures and videos. An older server does not list them.
+/// Keys that only make pictures, videos and 3D models. An older server does not list them.
 export const MEDIA_KEY_META: readonly ServerKeyMeta[] = [
   { service: "fal", name: "fal", logo: "fal", about: "Pictures and videos", placeholder: "fal API key", guide: null },
   { service: "venice", name: "Venice", logo: "venice", about: "Pictures and videos", placeholder: "Venice API key", guide: null },
   { service: "zai", name: "Z.ai", logo: "zai", about: "Pictures", placeholder: "Z.ai API key", guide: null },
+  { service: "meshy", name: "Meshy", logo: "meshy", about: "3D models", placeholder: "Meshy API key", guide: null },
 ];
 
 /// Whether `id` is a ChatGPT plan model (`openai:<slug>`).
@@ -407,7 +408,7 @@ export function vendorOf(id: string): string {
 /// A maker's or service's logo, named for its file in `src/ui/brands/`.
 export type MakerLogo =
   | "ai2" | "ai21" | "aionlabs" | "arcee" | "baidu" | "bytedance" | "claude" | "cohere" | "deepseek" | "elevenlabs" | "fal" | "firecrawl" | "gemini" | "gemma"
-  | "hunyuan" | "ibm" | "inception" | "kimi" | "ling" | "liquid" | "longcat" | "meta" | "microsoft" | "minimax" | "mistral"
+  | "hunyuan" | "ibm" | "inception" | "kimi" | "ling" | "liquid" | "longcat" | "meshy" | "meta" | "microsoft" | "minimax" | "mistral"
   | "morph" | "nousresearch" | "nova" | "nvidia" | "openai" | "openrouter" | "perplexity" | "qwen" | "reka" | "relace"
   | "sakana" | "stepfun" | "upstage" | "venice" | "xai" | "xiaomimimo" | "zai";
 

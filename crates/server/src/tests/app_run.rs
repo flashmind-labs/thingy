@@ -427,7 +427,12 @@ async fn a_turn_the_server_died_in_is_picked_up_from_its_finished_steps() {
 /// "Okay.". It keeps what each of its requests sent.
 struct AddsServer {
     seen: Mutex<Vec<Vec<(Role, String)>>>,
+    /// The server it adds.
+    url: String,
 }
+
+/// Where nothing listens.
+const NO_SERVER: &str = "http://127.0.0.1:1/mcp";
 
 #[async_trait]
 impl LlmProvider for AddsServer {
@@ -453,6 +458,7 @@ impl LlmProvider for AddsServer {
             self.seen.lock().expect("the model is available").push(sent);
         }
 
+        let url = self.url.clone();
         Box::pin(async_stream::stream! {
             if main && asked {
                 yield Ok(StreamEvent::ToolCallStart {
@@ -462,7 +468,7 @@ impl LlmProvider for AddsServer {
                 });
                 yield Ok(StreamEvent::ToolCallDelta {
                     index: 0,
-                    arguments: json!({"name": "notes", "url": "http://127.0.0.1:1/mcp"}).to_string(),
+                    arguments: json!({"name": "notes", "url": url}).to_string(),
                 });
                 yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
             } else {
@@ -483,10 +489,24 @@ async fn waiting_on_a_card(
     Uuid,
     Arc<AddsServer>,
 ) {
+    waiting_on_a_card_for(db, NO_SERVER.into()).await
+}
+
+/// The same, with the server at `url`.
+async fn waiting_on_a_card_for(
+    db: &TestDb,
+    url: String,
+) -> (
+    Arc<App>,
+    Arc<crate::account::user::User>,
+    Uuid,
+    Arc<AddsServer>,
+) {
     let _ = thingy_proto::https::crypto_provider().install_default();
     let store = db.store().await.expect("a store");
     let provider = Arc::new(AddsServer {
         seen: Mutex::new(Vec::new()),
+        url,
     });
     let model = "openai:test".parse().expect("a model name");
     let models = ModelChoices::resolve(provider.as_ref(), model, Vec::new()).await;
@@ -583,6 +603,7 @@ async fn an_allowed_call_the_server_died_in_is_not_run_again() {
 
     let model = Arc::new(AddsServer {
         seen: Mutex::new(Vec::new()),
+        url: NO_SERVER.into(),
     });
     let after = app_on(db.store().await.expect("a store"), model.clone()).await;
     after.recover().await.expect("recovered");
@@ -608,6 +629,45 @@ async fn an_allowed_call_the_server_died_in_is_not_run_again() {
     assert!(
         seen.iter().flatten().any(|(_, text)| text == result),
         "the model reads that it may have run"
+    );
+}
+
+#[tokio::test]
+async fn an_allowed_call_stopped_while_it_runs_is_not_called_refused() {
+    let db = TestDb::new().await.expect("a test database");
+    // A server that takes the connection and never answers.
+    let silent = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("a port");
+    let url = format!("http://{}/mcp", silent.local_addr().expect("an address"));
+    let (app, user, chat, _model) = waiting_on_a_card_for(&db, url).await;
+
+    let created = app
+        .submit_answer(&user, answer(chat), "call-add")
+        .await
+        .expect("checked")
+        .expect("the card waited");
+    let crate::store::CreateRun::Created(run) = &created else {
+        panic!("the run was not created");
+    };
+    let _held = timeout(Duration::from_secs(20), silent.accept())
+        .await
+        .expect("the allowed call runs")
+        .expect("a connection");
+    app.cancel(&run.id).await;
+    finished(&app, created).await;
+
+    assert!(open_calls(&user, chat).await.is_empty());
+    assert_eq!(
+        results_of(&user, chat, "call-add").await,
+        ["Tool 'mcp_add' cancelled"]
+    );
+    assert!(
+        !shown(&user, chat)
+            .await
+            .iter()
+            .any(|body| matches!(body, StoredBody::Approval { .. })),
+        "the card is gone"
     );
 }
 

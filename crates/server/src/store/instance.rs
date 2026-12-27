@@ -46,6 +46,7 @@ fn service_key_name(service: crate::protocol::ServerServiceKey) -> Option<&'stat
         crate::protocol::ServerServiceKey::Fal => Some("service_key_fal"),
         crate::protocol::ServerServiceKey::Venice => Some("service_key_venice"),
         crate::protocol::ServerServiceKey::Zai => Some("service_key_zai"),
+        crate::protocol::ServerServiceKey::Meshy => Some("service_key_meshy"),
         crate::protocol::ServerServiceKey::Unknown => None,
     }
 }
@@ -65,6 +66,7 @@ fn service_key_disabled_name(service: crate::protocol::ServerServiceKey) -> Opti
         crate::protocol::ServerServiceKey::Fal
         | crate::protocol::ServerServiceKey::Venice
         | crate::protocol::ServerServiceKey::Zai
+        | crate::protocol::ServerServiceKey::Meshy
         | crate::protocol::ServerServiceKey::Unknown => None,
     }
 }

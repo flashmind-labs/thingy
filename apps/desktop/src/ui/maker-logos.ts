@@ -46,6 +46,7 @@ import kimi from "./brands/kimi.svg";
 import ling from "./brands/ling.svg";
 import liquid from "./brands/liquid.svg";
 import longcat from "./brands/longcat.svg";
+import meshy from "./brands/meshy.svg";
 import meta from "./brands/meta.svg";
 import microsoft from "./brands/microsoft.svg";
 import minimax from "./brands/minimax.svg";
@@ -71,6 +72,6 @@ import zai from "./brands/zai.svg";
 /// Each maker's or service's logo as SVG markup, in its own colours or in the text colour.
 export const MAKER_LOGO_SVG: Readonly<Record<MakerLogo, string>> = {
   ai2, ai21, aionlabs, arcee, baidu, bytedance, claude, cohere, deepseek, elevenlabs, fal, firecrawl, gemini, gemma, hunyuan, ibm, inception, kimi,
-  ling, liquid, longcat, meta, microsoft, minimax, mistral, morph, nousresearch, nova, nvidia, openai, openrouter,
+  ling, liquid, longcat, meshy, meta, microsoft, minimax, mistral, morph, nousresearch, nova, nvidia, openai, openrouter,
   perplexity, qwen, reka, relace, sakana, stepfun, upstage, venice, xai, xiaomimimo, zai,
 };

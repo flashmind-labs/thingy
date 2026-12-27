@@ -1031,10 +1031,12 @@ pub enum ServerServiceKey {
     OpenAi,
     /// A Gemini API key, for decisions, embeddings, pictures and videos.
     Google,
-    /// This and the ones after it make pictures or videos.
+    /// This and the next two make pictures or videos.
     Fal,
     Venice,
     Zai,
+    /// Makes 3D models.
+    Meshy,
     #[serde(other)]
     Unknown,
 }

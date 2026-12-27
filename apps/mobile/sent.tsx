@@ -37,8 +37,11 @@ const SENDERS = new Set([
   "3d_gen",
 ]);
 
+/// Meshy's tools for 3D models, whose results can hold a file.
+const MESHY = /_3d$|^meshy_/;
+
 export function sentBy(step: Step) {
-  if (!step.success || step.pending || !SENDERS.has(step.name)) return null;
+  if (!step.success || step.pending || !(SENDERS.has(step.name) || MESHY.test(step.name))) return null;
   try {
     return sent.safeParse(JSON.parse(step.output)).data ?? null;
   } catch {

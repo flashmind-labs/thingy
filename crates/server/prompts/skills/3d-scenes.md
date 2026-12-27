@@ -52,10 +52,11 @@ network, a point cloud. Never make data up. When a scene is only an illustration
     "cells": { "color": "#ff6a45", "size": 9, "glow": 0.3 } } }
 ```
 
-- `file` is the id `send_file` returned for the GLB. `fit` is the length of its longest side in
+- `file` is the id `send_file` returned for the GLB, or the file id in the
+  result of a Meshy tool such as `generate_3d` or `animate_3d`. `fit` is the length of its longest side in
   scene units (default 4); the model is centered on `position`. `rotation`, `scale`, `keys`,
   `path`, `spin`, `bob` and `label` work as on any object. `clip` plays the file's animation of
-  that name.
+  that name, such as the clip that `animation_library_3d` lists.
 - A layer is a named node of the file and everything under it. Each may set `color`, `opacity`
   (0.02 to 1), `thickness` of lines (0.5 to 20 pixels), `size` of points (0.5 to 40 pixels), `glow`
   (0 to 1), `visible` and `label`. A layer left out looks as the file says. One
