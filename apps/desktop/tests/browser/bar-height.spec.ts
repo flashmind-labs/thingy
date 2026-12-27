@@ -130,7 +130,6 @@ test("the bar's model picker floats over the bar without stretching it, and its 
   await expect.poll(async () => { const box = await picker.boundingBox(); return box !== null && box.height === 340 && box.y + box.height <= currentHeight(); }).toBe(true);
   const barHeight = () => page.locator("#bar").evaluate(el => el.getBoundingClientRect().height);
   expect(await barHeight()).toBe(closed);
-  await page.screenshot({ path: "test-results/bar-picker.png", omitBackground: true });
   await page.keyboard.press("Escape");
   await expect(picker).toHaveCount(0);
   await expect.poll(currentHeight).toBe(closed);

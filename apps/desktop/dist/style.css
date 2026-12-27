@@ -1820,8 +1820,11 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .dmodel-foot { grid-column: 1 / -1; box-sizing: border-box; height: var(--pick-foot); display: flex; align-items: center; gap: 14px; padding: 0 12px; border-top: 1px solid var(--border); font-family: var(--mono); font-size: 11px; color: var(--dim) }
 .dmodel-foot span { display: inline-flex; align-items: center; gap: 4px }
 .dmodel-foot kbd { font: inherit; font-size: 10.5px; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--border); background: var(--elev); color: var(--muted) }
-/* Over the quick bar: a menu smaller than the bar, always as tall, so its window keeps one size while searching. */
-.dbar:not([data-mode="window"]) .dmodel-pick { grid-template-columns: 124px minmax(0, 1fr) 148px; height: var(--pick-h); --pick-h: 340px; border-radius: 14px; box-shadow: 0 6px 18px color-mix(in srgb, var(--shade) 35%, transparent) }
+/* Over the quick bar, in its colors: a menu smaller than the bar, always as tall, so its window keeps one size while
+   searching. macOS draws the window's shadow and rim around it, and would draw a second rim around a soft shadow. */
+.dbar:not([data-mode="window"]) .dmodel-pick { grid-template-columns: 124px minmax(0, 1fr) 148px; height: var(--pick-h); --pick-h: 340px; border-radius: 14px; border-color: var(--border-hi); background: var(--surface); box-shadow: none }
+.dbar:not([data-mode="window"]) .dmodel-pick :is(.dmodel-rail button[aria-pressed="true"], .dmodel-row.hi, .dmodel-row.on, .dmodel-think button.hi, .dmodel-think button.on) { background: var(--selected); box-shadow: none }
+.dbar:not([data-mode="window"]) .dmodel-foot { background: color-mix(in srgb, var(--ink) 35%, transparent) }
 .dbar:not([data-mode="window"]) .dmodel-rows { scrollbar-width: none }
 @media (max-width: 520px) { .dmodel-pick { grid-template-columns: 48px minmax(0, 1fr) } .dmodel-rail { padding: 10px 6px } .dmodel-rail button { justify-content: center; padding: 0 } .dmodel-rail .dmodel-rname { display: none } .dmodel-think { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--border); padding-top: 10px } }
 .dthinkmenu { min-width: 200px; outline: 0 }
