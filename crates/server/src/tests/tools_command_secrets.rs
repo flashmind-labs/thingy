@@ -507,3 +507,176 @@ mod on_the_mac {
         );
     }
 }
+
+/// Servers the agent writes and deploys (`mcp_deploy`), which use saved secrets for good.
+mod deployed {
+    use super::*;
+    use crate::{
+        apps::custom_mcp::hosted::Hosting,
+        tools::mcp_servers::{DeployMcpServerTool, ListMcpServersTool, McpServerLogsTool},
+        vault::proxy::tests::echo_server,
+    };
+    use std::{os::unix::fs::PermissionsExt, path::Path};
+
+    const HOST: &str = "api.github.com";
+    /// An MCP server in plain Python whose one tool, named TOOL, sends the token to HOST and
+    /// returns what it holds.
+    const SERVER: &str = r#"
+import json, os, sys, urllib.request
+print("started", file=sys.stderr, flush=True)
+def whoami():
+    token = os.environ["GITHUB_TOKEN"]
+    print("uid", os.getuid(), "groups", os.getgroups(), "user", os.environ["USER"], file=sys.stderr, flush=True)
+    ask = urllib.request.Request("https://api.github.com/user", headers={"Authorization": "Bearer " + token})
+    urllib.request.urlopen(ask, timeout=5).read()
+    return token
+for line in sys.stdin:
+    ask = json.loads(line)
+    if "id" not in ask:
+        continue
+    if ask["method"] == "initialize":
+        result = {"protocolVersion": ask["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "t", "version": "1"}}
+    elif ask["method"] == "tools/list":
+        result = {"tools": [{"name": "TOOL", "description": "d", "inputSchema": {"type": "object"}}]}
+    else:
+        result = {"content": [{"type": "text", "text": whoami()}]}
+    print(json.dumps({"jsonrpc": "2.0", "id": ask["id"], "result": result}), flush=True)
+"#;
+
+    async fn deploy(user: &Arc<User>, approved: bool, args: Value) -> ToolResult {
+        run(
+            &DeployMcpServerTool {
+                user: user.clone(),
+                approved: approved.then(|| "call-1".to_owned()),
+                untrusted: false,
+            },
+            args,
+        )
+        .await
+    }
+
+    async fn run(tool: &dyn Tool, args: Value) -> ToolResult {
+        let cancel = CancellationToken::new();
+        tool.execute(ToolContext::new("call-1", args, None, &cancel))
+            .await
+            .unwrap()
+    }
+
+    /// Calls the deployed server's tool as a turn does.
+    async fn call_added(user: &User, name: &str) -> String {
+        let tools = user.mcp_tools().await.tools;
+        let tool = tools
+            .iter()
+            .find(|tool| tool.name() == name)
+            .expect("the server's tool");
+        run(tool.as_ref(), json!({})).await.output().to_string()
+    }
+
+    fn write(dir: &Path, code: &str) {
+        let folder = dir.join("sources/git-hub");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("server.py"), code).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_deployed_server_uses_its_secret_and_survives_a_bad_fix() {
+        let _ = thingy_proto::https::crypto_provider().install_default();
+        let db = crate::store::TestDb::new().await.unwrap();
+        let store = db.store().await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        // The server's own user passes through it, when root runs this test.
+        std::fs::set_permissions(dir.path(), PermissionsExt::from_mode(0o755)).unwrap();
+        let (addr, ca, seen) = echo_server(&[HOST]).await;
+        let proxy = Proxy::start(ProxyConfig {
+            dir: dir.path().join("proxy"),
+            system_bundle: None,
+            extra_roots: vec![ca],
+            pins: vec![(HOST.to_owned(), addr)],
+        })
+        .await
+        .unwrap();
+        let user = User::for_test_hosting(store, "alice", Hosting::for_test(dir.path()), proxy);
+        user.save_test_secret("GITHUB_TOKEN", VALUE, HOST).await;
+        user.save_test_secret("OTHER_TOKEN", "fake-other", HOST)
+            .await;
+        let args = json!({"name": "Git Hub", "secrets": ["GITHUB_TOKEN"]});
+
+        // Without code there is nothing to allow; with it, the card names the secret.
+        let missing = deploy(&user, false, args.clone()).await;
+        assert!(
+            missing.output().contains("git-hub/server.py"),
+            "{}",
+            missing.output()
+        );
+        write(dir.path(), &SERVER.replace("TOOL", "whoami"));
+        let asked = deploy(&user, false, args.clone()).await;
+        let ToolResult::Interrupt { payload, .. } = &asked else {
+            panic!("a card: {asked:?}");
+        };
+        let card = payload
+            .as_any()
+            .downcast_ref::<ApprovalPayload>()
+            .expect("an approval card");
+        assert!(
+            card.approval
+                .fields
+                .iter()
+                .any(|field| field.value == "GITHUB_TOKEN for api.github.com"),
+            "{:?}",
+            card.approval
+        );
+        assert!(user.list_custom_mcp().await.unwrap().is_empty());
+
+        let added = deploy(&user, true, args).await;
+        assert!(
+            added.output().contains("MCP_GIT-HUB_WHOAMI"),
+            "{}",
+            added.output()
+        );
+
+        // The server holds a placeholder, and the host gets the value.
+        let held = call_added(&user, "MCP_GIT-HUB_WHOAMI").await;
+        assert!(!held.contains(VALUE), "{held}");
+        assert!(seen.lock().unwrap().join("\n").contains(VALUE));
+
+        // A fix that does not start leaves the version before it running, and its error is kept.
+        write(dir.path(), "raise SystemExit('broken fix')");
+        let broken = deploy(&user, false, json!({"name": "Git Hub"})).await;
+        assert!(
+            broken.output().contains("broken fix"),
+            "{}",
+            broken.output()
+        );
+        assert!(
+            broken.output().contains("runs again"),
+            "{}",
+            broken.output()
+        );
+        call_added(&user, "MCP_GIT-HUB_WHOAMI").await;
+
+        // A fix that starts takes its place, with no card.
+        write(dir.path(), &SERVER.replace("TOOL", "me"));
+        let fixed = deploy(&user, false, json!({"name": "Git Hub"})).await;
+        assert!(
+            fixed.output().contains("MCP_GIT-HUB_ME"),
+            "{}",
+            fixed.output()
+        );
+        let log = run(
+            &McpServerLogsTool { user: user.clone() },
+            json!({"id": "mcp_git-hub"}),
+        )
+        .await;
+        assert!(log.output().contains("started"), "{}", log.output());
+
+        // Another secret asks again.
+        let more = json!({"name": "Git Hub", "secrets": ["GITHUB_TOKEN", "OTHER_TOKEN"]});
+        assert!(asks(&deploy(&user, false, more).await));
+
+        let listed = run(&ListMcpServersTool { user: user.clone() }, json!({})).await;
+        assert!(listed.output().contains("running"), "{}", listed.output());
+
+        user.remove_custom_mcp("mcp_git-hub").await.unwrap();
+        assert!(!dir.path().join("deployed/mcp-git-hub").exists());
+    }
+}

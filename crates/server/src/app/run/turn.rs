@@ -465,6 +465,18 @@ impl App {
                     approved: allowed_once.clone(),
                     untrusted,
                 }));
+
+                // Only a server that can run them offers to deploy servers.
+                if user.hosting.is_some() {
+                    registry.register(Arc::new(tools::mcp_servers::DeployMcpServerTool {
+                        user: user.clone(),
+                        approved: allowed_once.clone(),
+                        untrusted,
+                    }));
+                    registry.register(Arc::new(tools::mcp_servers::McpServerLogsTool {
+                        user: user.clone(),
+                    }));
+                }
             }
         }
 

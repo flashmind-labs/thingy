@@ -3,6 +3,7 @@
 //! server. Secrets stay in `SecretString`s; the app only ever sees the method
 //! and the names (`Transport::info`).
 
+use super::hosted::{ENTRY, Hosted};
 use crate::protocol::{
     McpAuth, McpAuthInfo, McpPlace, McpSecretPair, McpTransport, McpTransportInfo, SecretText,
 };
@@ -28,6 +29,8 @@ pub enum Transport {
         proxy: Option<SavedProxy>,
     },
     Stdio(Stdio),
+    /// A server an agent wrote, which this Thingy server runs.
+    Hosted(Hosted),
 }
 
 /// What an HTTP server is reached through.
@@ -189,7 +192,7 @@ impl Transport {
     pub(crate) fn proxy(&self) -> Option<&SavedProxy> {
         match self {
             Self::Http { proxy, .. } => proxy.as_ref(),
-            Self::Stdio(_) => None,
+            Self::Stdio(_) | Self::Hosted(_) => None,
         }
     }
 
@@ -252,11 +255,15 @@ impl Transport {
         token: Option<SecretString>,
         sign_in: bool,
     ) -> Self {
-        let parsed = stored.and_then(|value| match serde_json::from_value::<Stored>(value) {
-            Ok(stored) => Some(stored.into()),
-            Err(error) => {
-                log::warn!("mcp: unreadable stored transport, reading it as HTTP: {error}");
-                None
+        let parsed = stored.and_then(|value| {
+            let read = serde_json::from_value::<Stored>(value).map_err(anyhow::Error::from);
+
+            match read.and_then(Transport::try_from) {
+                Ok(transport) => Some(transport),
+                Err(error) => {
+                    log::warn!("mcp: unreadable stored transport, reading it as HTTP: {error}");
+                    None
+                }
             }
         });
 
@@ -290,7 +297,7 @@ impl Transport {
     pub(crate) fn auth(&self) -> Option<&Auth> {
         match self {
             Transport::Http { auth, .. } => Some(auth),
-            Transport::Stdio(_) => None,
+            Transport::Stdio(_) | Transport::Hosted(_) => None,
         }
     }
 
@@ -318,6 +325,13 @@ impl Transport {
                 args: stdio.args.clone(),
                 env: stdio.env.iter().map(|var| var.name.clone()).collect(),
                 place: stdio.place,
+            },
+            // Released apps know it as a command on the server.
+            Transport::Hosted(hosted) => McpTransportInfo::Stdio {
+                command: "uv".to_owned(),
+                args: ["run", "--script", ENTRY].map(str::to_owned).into(),
+                env: hosted.secrets.iter().map(ToString::to_string).collect(),
+                place: McpPlace::Server,
             },
         }
     }
@@ -550,6 +564,11 @@ enum Stored {
         env: Vec<(String, String)>,
         place: McpPlace,
     },
+    Hosted {
+        user: String,
+        /// Names of saved secrets, never their values.
+        secrets: Vec<String>,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -614,13 +633,26 @@ impl From<&Transport> for Stored {
                 ),
                 place: stdio.place,
             },
+            Transport::Hosted(hosted) => Stored::Hosted {
+                user: hosted.user.to_string(),
+                secrets: hosted.secrets.iter().map(ToString::to_string).collect(),
+            },
         }
     }
 }
 
-impl From<Stored> for Transport {
-    fn from(stored: Stored) -> Self {
-        match stored {
+impl TryFrom<Stored> for Transport {
+    type Error = anyhow::Error;
+
+    fn try_from(stored: Stored) -> Result<Self, Self::Error> {
+        Ok(match stored {
+            Stored::Hosted { user, secrets } => Transport::Hosted(Hosted {
+                user: user.parse()?,
+                secrets: secrets
+                    .iter()
+                    .map(|name| name.parse())
+                    .collect::<Result<_, _>>()?,
+            }),
             Stored::Http { auth, proxy } => Transport::Http {
                 proxy: proxy.map(SavedProxy::from),
                 auth: match auth {
@@ -661,6 +693,6 @@ impl From<Stored> for Transport {
                     .collect(),
                 place,
             }),
-        }
+        })
     }
 }

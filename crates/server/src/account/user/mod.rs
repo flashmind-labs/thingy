@@ -105,6 +105,10 @@ pub struct User {
     pub(crate) desktops: Arc<crate::app::desktop::Desktops>,
     /// The user's private networks, which reach the added servers on them.
     pub(crate) rayfish: Arc<Rayfish>,
+    /// Where servers its agents wrote run, when this server can.
+    pub(crate) hosting: Option<crate::apps::custom_mcp::hosted::Hosting>,
+    /// The secrets proxy, for servers that use the user's secrets.
+    vault: Arc<crate::app::VaultProxy>,
     /// Sign-ins to added servers under way, by their OAuth `state`.
     pub(crate) mcp_flows: Mutex<HashMap<String, mcp::Flow>>,
     pub(crate) notifications: broadcast::Sender<UserNotice>,
@@ -129,6 +133,9 @@ pub(crate) struct Shared {
     pub desktops: Arc<crate::app::desktop::Desktops>,
     /// Where Rayfish is on this server, when it has it.
     pub rayfish: Option<Install>,
+    /// Where servers agents wrote run, when this server can.
+    pub hosting: Option<crate::apps::custom_mcp::hosted::Hosting>,
+    pub vault: Arc<crate::app::VaultProxy>,
 }
 
 impl User {
@@ -150,6 +157,8 @@ impl User {
             direct_mcp: Arc::default(),
             desktops: shared.desktops.clone(),
             rayfish: Rayfish::new(shared.rayfish.clone(), &account.id),
+            hosting: shared.hosting.clone(),
+            vault: shared.vault.clone(),
             mcp_flows: Mutex::default(),
             notifications: shared.notifications.clone(),
             starters: AsyncMutex::new(None),
@@ -180,8 +189,49 @@ impl User {
                 decision: Arc::new(RwLock::new(None)),
                 desktops: Arc::default(),
                 rayfish,
+                hosting: None,
+                vault: Arc::default(),
             },
         )
+    }
+
+    /// `for_test`, on a server that runs what agents write, with `proxy` for secrets.
+    #[cfg(test)]
+    pub(crate) fn for_test_hosting(
+        store: Store,
+        id: &str,
+        hosting: crate::apps::custom_mcp::hosted::Hosting,
+        proxy: crate::vault::Proxy,
+    ) -> Arc<Self> {
+        let (notifications, _) = broadcast::channel(16);
+        Self::new(
+            &Account::new(id),
+            &Shared {
+                store,
+                notifications,
+                composio_callback_url: None,
+                credential_key: Arc::new(crate::account::credentials::CredentialKey::random()),
+                decision: Arc::new(RwLock::new(None)),
+                desktops: Arc::default(),
+                rayfish: None,
+                hosting: Some(hosting),
+                vault: Arc::new(proxy.into()),
+            },
+        )
+    }
+
+    /// Saves a secret for `host`, for tests.
+    #[cfg(test)]
+    pub(crate) async fn save_test_secret(&self, name: &str, value: &str, host: &str) {
+        self.add_secret(
+            &self.credential_key,
+            &name.parse().expect("a secret's name"),
+            &value.to_owned().into(),
+            &[host.parse().expect("a host")],
+        )
+        .await
+        .expect("saved")
+        .expect("a new name");
     }
 
     /// The user's id, as configured in the server's auth.

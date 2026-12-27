@@ -6,8 +6,9 @@ use crate::{
     apps::{
         custom_mcp::{
             self, Auth, LIMITS, MAX_LABEL, MAX_URL, Offered, Outcome, SavedProxy, Target,
-            Transport, check_url, choose, config_of, enabled_names, host_of, icon, info, is_custom,
-            is_http, ready, recheck, refused, register, server_name, server_tools, tool_list,
+            Transport, check_url, choose, config_of, enabled_names, host_of, hosted::Hosted, icon,
+            info, is_custom, is_http, ready, recheck, refused, register, server_name, server_tools,
+            tool_list,
         },
         internal,
         mcp::{check_redirect, lost_login},
@@ -19,6 +20,7 @@ use crate::{
         McpTransport, Notice, SecretText,
     },
     store::{CustomMcp, McpServerRow},
+    vault::SecretName,
 };
 use anyhow::Result;
 use flashmind::tools::mcp::McpServerConfig;
@@ -116,6 +118,8 @@ impl User {
                 .await
                 .map_err(|error| ApiError::bad_request(error.to_string()))?
                 .to_string(),
+            // Only `deploy_mcp` makes one of these.
+            Transport::Hosted(_) => given,
             Transport::Stdio(stdio) => {
                 if stdio.place == McpPlace::Server && !custom_mcp::direct::runs_commands() {
                     return Err(ApiError::bad_request(
@@ -498,9 +502,13 @@ impl User {
 
             self.close_custom(&row.name).await;
 
-            if let Some(target) =
-                Target::of(&row.name, &custom.transport, &custom.url, &self.rayfish)
-            {
+            if let Some(target) = Target::of(
+                &row.name,
+                &custom.transport,
+                &custom.url,
+                &self.rayfish,
+                &self.me,
+            ) {
                 if let Err(error) = self.connect_direct(&row.name, custom, &target).await {
                     log::warn!(
                         "mcp: periodic tool refresh failed; server={} error={error:?}",
@@ -536,6 +544,140 @@ impl User {
                 }
             }
         }
+    }
+
+    /// The secrets the deployed server called `label` may use already; `None` when there
+    /// is no such server yet.
+    pub(crate) async fn deployed_secrets(
+        &self,
+        label: &str,
+    ) -> Result<Option<Vec<SecretName>>, ApiError> {
+        let name = deployed_name(label)?;
+        let rows = self
+            .mcp_servers()
+            .await
+            .map_err(internal("list MCP servers"))?;
+        let Some(row) = rows.iter().find(|row| row.name == name) else {
+            return Ok(None);
+        };
+
+        match hosted_of(row) {
+            Some(hosted) => Ok(Some(hosted.secrets.clone())),
+            None => Err(ApiError::bad_request(format!(
+                "{label} is already a server you did not deploy. Pick another name."
+            ))),
+        }
+    }
+
+    /// Whether an agent wrote a server called `label` that can be deployed.
+    pub(crate) fn check_mcp_source(&self, label: &str) -> Result<(), ApiError> {
+        let hosting = self.hosting.as_ref().ok_or_else(cannot_host)?;
+        hosting
+            .read_source(&deployed_name(label)?)
+            .map(drop)
+            .map_err(told)
+    }
+
+    /// The server's config file, when the servers it runs could read it.
+    pub(crate) fn exposed_config(&self) -> Option<&'static str> {
+        self.hosting.as_ref()?.exposed_config()
+    }
+
+    /// Runs what an agent wrote for the server called `label`, with `secrets` by name. One
+    /// deployed before is replaced, and runs again as it was when the new code does not start.
+    /// A new one stays when it does not start, so the agent can fix it and deploy it again.
+    pub(crate) async fn deploy_mcp(
+        &self,
+        label: &str,
+        secrets: Vec<SecretName>,
+    ) -> Result<McpServer, ApiError> {
+        let label = label.trim();
+        let hosting = self.hosting.as_ref().ok_or_else(cannot_host)?;
+        let name = deployed_name(label)?;
+        let code = hosting.read_source(&name).map_err(told)?;
+
+        let Some(secrets_before) = self.deployed_secrets(label).await? else {
+            let user = hosting.claim(&name).map_err(told)?;
+            let custom = CustomMcp {
+                url: hosting.source(&name).display().to_string(),
+                label: label.to_owned(),
+                sign_in: false,
+                tools_off: Vec::new(),
+                transport: Transport::Hosted(Hosted {
+                    user: user.clone(),
+                    secrets,
+                }),
+                icon_url: None,
+            };
+            let added = match hosting.install(&user, &code) {
+                Ok(()) => self.store.add_custom_mcp(&self.key, &name, &custom).await,
+                Err(error) => Err(error),
+            };
+
+            if !matches!(added, Ok(true)) {
+                hosting.remove(&user).await;
+                added.map_err(told)?;
+                return Err(ApiError::bad_request("That name is taken."));
+            }
+
+            return self
+                .connect_custom(&name, custom, MCP_APP_CALLBACK)
+                .await
+                .map(|connect| connect.server);
+        };
+
+        let row = self.custom_row(&name).await?;
+        let user = hosted_of(&row).ok_or(ApiError::NotFound {})?.user.clone();
+        let mut custom = row.custom.ok_or(ApiError::NotFound {})?;
+        let before = custom.clone();
+        custom.transport = Transport::Hosted(Hosted {
+            user: user.clone(),
+            secrets,
+        });
+        hosting.install(&user, &code).map_err(told)?;
+        self.store
+            .set_mcp_transport(&self.key, &name, &custom.transport, false)
+            .await
+            .map_err(internal("save MCP secrets"))?;
+
+        let error = match self.connect_custom(&name, custom, MCP_APP_CALLBACK).await {
+            Ok(connect) => return Ok(connect.server),
+            Err(error) => error,
+        };
+
+        // One that never started has nothing worth going back to: the fix comes next.
+        if custom_mcp::offered(&self.custom_row(&name).await?)
+            .tools
+            .is_empty()
+        {
+            return Err(error);
+        }
+
+        hosting.restore(&user).map_err(told)?;
+        let kept = Transport::Hosted(Hosted {
+            user,
+            secrets: secrets_before,
+        });
+        self.store
+            .set_mcp_transport(&self.key, &name, &kept, false)
+            .await
+            .map_err(internal("restore MCP secrets"))?;
+        let restored = self.connect_custom(&name, before, MCP_APP_CALLBACK).await;
+        let now = match restored {
+            Ok(_) => "The version before it runs again.",
+            Err(_) => "The version before it is back, and does not start either.",
+        };
+        Err(ApiError::bad_request(format!(
+            "{} {now}",
+            told_text(&error)
+        )))
+    }
+
+    /// The end of what the added server `id` wrote to its standard error when it last ran on
+    /// this machine; `None` when nothing is kept.
+    pub(crate) async fn mcp_log(&self, id: &str) -> Result<Option<String>, ApiError> {
+        self.custom_row(id).await?;
+        Ok(self.direct_mcp.log(id).filter(|log| !log.trim().is_empty()))
     }
 
     /// Finishes the sign-in `state` names, which this user started.
@@ -604,7 +746,7 @@ impl User {
 
     /// Removes an added server and its login.
     pub async fn remove_custom_mcp(&self, id: &str) -> Result<(), ApiError> {
-        self.custom_row(id).await?;
+        let row = self.custom_row(id).await?;
         self.close_custom(id).await;
 
         if let Ok(mut flows) = self.mcp_flows.lock() {
@@ -613,6 +755,11 @@ impl User {
         self.delete_mcp_server(id)
             .await
             .map_err(internal("remove MCP server"))?;
+
+        if let (Some(hosting), Some(hosted)) = (&self.hosting, hosted_of(&row)) {
+            hosting.remove(&hosted.user).await;
+        }
+
         Ok(())
     }
 
@@ -690,7 +837,13 @@ impl User {
             ));
         }
 
-        if let Some(target) = Target::of(name, &custom.transport, &custom.url, &self.rayfish) {
+        if let Some(target) = Target::of(
+            name,
+            &custom.transport,
+            &custom.url,
+            &self.rayfish,
+            &self.me,
+        ) {
             return self.connect_direct(name, &custom, &target).await;
         }
 
@@ -803,7 +956,7 @@ impl User {
                 })?;
                 Some(permit)
             }
-            Target::Stdio(_) => None,
+            Target::Stdio(_) | Target::Hosted { .. } => None,
         };
         let mac = self.desktops.of_user(self.id()).map(|mac| mac.connection);
         let connected = self.direct_mcp.connect(name, target, mac).await;
@@ -848,7 +1001,9 @@ impl User {
                         "Thingy could not connect to {}. Check the URL.",
                         custom.label
                     ),
-                    Target::Stdio(_) => format!("{} did not start: {error:#}", custom.label),
+                    Target::Stdio(_) | Target::Hosted { .. } => {
+                        format!("{} did not start: {error:#}", custom.label)
+                    }
                 };
                 return Err(ApiError::bad_request(message));
             }
@@ -930,4 +1085,37 @@ fn check_reach(transport: &Transport, url: &str) -> Result<(), ApiError> {
     }
 
     Ok(())
+}
+
+/// How `row`'s server is deployed, when an agent wrote it.
+fn hosted_of(row: &McpServerRow) -> Option<&Hosted> {
+    match &row.custom.as_ref()?.transport {
+        Transport::Hosted(hosted) => Some(hosted),
+        _ => None,
+    }
+}
+
+/// The row name of a deployed server called `label`.
+fn deployed_name(label: &str) -> Result<String, ApiError> {
+    server_name(label)
+        .filter(|_| label.trim().chars().count() <= MAX_LABEL)
+        .ok_or_else(|| {
+            ApiError::bad_request("Give the server a short name with a letter or digit.")
+        })
+}
+
+fn cannot_host() -> ApiError {
+    ApiError::bad_request("This Thingy server cannot run servers of its own.")
+}
+
+fn told(error: anyhow::Error) -> ApiError {
+    ApiError::bad_request(format!("{error:#}"))
+}
+
+/// What `error` says, without its kind.
+fn told_text(error: &ApiError) -> String {
+    match error {
+        ApiError::BadRequest { message } => message.clone(),
+        other => other.to_string(),
+    }
 }

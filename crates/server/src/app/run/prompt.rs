@@ -61,6 +61,10 @@ const PARTS: &[Part] = &[
         text: include_str!("../../../prompts/assistant/mcp.md"),
     },
     Part {
+        when: |offer| offer.has("mcp_deploy"),
+        text: include_str!("../../../prompts/assistant/mcp-deploy.md"),
+    },
+    Part {
         when: |offer| offer.has("webhook_create") || offer.has("webhook_list"),
         text: include_str!("../../../prompts/assistant/webhooks.md"),
     },

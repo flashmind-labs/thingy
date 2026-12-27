@@ -1,15 +1,20 @@
 //! Supervise custom HTTP and stdio connections while Flashmind handles MCP.
 //! Each slot owns one connection and any local child behind it.
 
-use super::transport::{Auth, SavedProxy, Stdio, Transport};
+use super::{
+    hosted::Hosted,
+    transport::{Auth, SavedProxy, Stdio, Transport},
+};
 use crate::{
     AsyncMutex,
+    account::user::User,
     apps::rayfish::{Rayfish, RayfishError},
     protocol::{
         McpPlace, McpProcess,
         desktop::{Reply, Request, StdioEnv, read_frame, write_frame},
     },
     tools::server_shell,
+    vault::Lease,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use flashmind::tools::mcp::{
@@ -22,7 +27,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     process::Stdio as ProcessStdio,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError, Weak},
     time::{Duration, Instant},
 };
 use tokio::{
@@ -36,9 +41,13 @@ use tokio::{
 const CONNECT_WAIT: Duration = Duration::from_secs(90);
 /// The longest backoff after failures in a row.
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
-/// The most of a process's standard error kept, from its end, to say why it
-/// stopped.
-const STDERR_TAIL: usize = 2000;
+/// The most of a process's standard error kept, from its end, for its log.
+const LOG_TAIL: usize = 16_000;
+/// The most of it told, from its end, to say why the process stopped.
+const SAID_TAIL: usize = 2000;
+
+/// The end of what a process wrote to its standard error.
+type Tail = Arc<Mutex<String>>;
 
 #[derive(Clone, Debug)]
 pub(crate) enum Proxy {
@@ -56,16 +65,22 @@ pub(crate) enum Target {
         proxy: Option<Proxy>,
     },
     Stdio(Stdio),
+    /// One this server runs for `owner`, whose secrets it uses.
+    Hosted {
+        hosted: Hosted,
+        owner: Weak<User>,
+    },
 }
 
 impl Target {
     /// The direct target of `transport` at `url`, `None` when the registry
-    /// reaches it. `rayfish` is the user's, for a server that goes through it.
+    /// reaches it. `rayfish` is `owner`'s, for a server that goes through it.
     pub(crate) fn of(
         server: &str,
         transport: &Transport,
         url: &str,
         rayfish: &Arc<Rayfish>,
+        owner: &Weak<User>,
     ) -> Option<Self> {
         let proxy = super::proxy_key(server)
             .map(Proxy::Environment)
@@ -87,6 +102,10 @@ impl Target {
                 proxy,
             },
             Transport::Stdio(stdio) => Target::Stdio(stdio.clone()),
+            Transport::Hosted(hosted) => Target::Hosted {
+                hosted: hosted.clone(),
+                owner: owner.clone(),
+            },
         })
     }
 
@@ -100,12 +119,12 @@ impl Target {
                 ..
             } => format!("{user}@{}", super::host_of(url)),
             Target::Http { url, .. } => super::host_of(url),
-            Target::Stdio(_) => String::new(),
+            Target::Stdio(_) | Target::Hosted { .. } => String::new(),
         }
     }
 
     pub(crate) fn is_stdio(&self) -> bool {
-        matches!(self, Target::Stdio(_))
+        matches!(self, Target::Stdio(_) | Target::Hosted { .. })
     }
 }
 
@@ -155,7 +174,9 @@ struct Live {
     offered: Offered,
     last_used: Instant,
     child: Option<tokio::process::Child>,
-    stderr: Option<Arc<Mutex<String>>>,
+    stderr: Option<Tail>,
+    /// The secrets its process uses, live for as long as it runs.
+    _lease: Option<Lease>,
     /// The Rayfish it goes through, and where its proxy listened then.
     rayfish: Option<(Arc<Rayfish>, String)>,
 }
@@ -194,6 +215,7 @@ impl Live {
             last_used: Instant::now(),
             child: None,
             stderr: None,
+            _lease: None,
             rayfish: None,
         })
     }
@@ -215,6 +237,8 @@ pub(crate) struct Direct {
     /// What each server's process is doing, for the app, read without waiting
     /// on a call under way.
     states: Mutex<HashMap<String, McpProcess>>,
+    /// What each server's last process on this machine wrote, kept after it ends.
+    logs: Mutex<HashMap<String, Tail>>,
 }
 
 /// What a server offered when it connected: its tools, and what its author says about using it.
@@ -293,6 +317,7 @@ impl Direct {
     pub(crate) async fn close(&self, name: &str) {
         let slot = self.slots().remove(name);
         self.states().remove(name);
+        self.logs().remove(name);
 
         if let Some(slot) = slot {
             drop_live(&mut *slot.lock().await).await;
@@ -305,6 +330,13 @@ impl Direct {
             .get(name)
             .cloned()
             .unwrap_or(McpProcess::Stopped)
+    }
+
+    /// The end of what `name`'s last process on this machine wrote to its standard error.
+    pub(crate) fn log(&self, name: &str) -> Option<String> {
+        let tail = self.logs().get(name).cloned()?;
+        let text = tail.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        Some(text)
     }
 
     /// Closes connections unused for `idle`; they start again on the next call.
@@ -341,7 +373,10 @@ impl Direct {
         target: &Target,
         mac: MacLink,
     ) -> Result<Offered> {
-        match timeout(CONNECT_WAIT, open(name, target, mac)).await {
+        let tail = Tail::default();
+        self.logs().insert(name.to_owned(), tail.clone());
+
+        match timeout(CONNECT_WAIT, open(name, target, mac, tail)).await {
             Ok(Ok(mut live)) => {
                 let offered = std::mem::take(&mut live.offered);
                 slot.live = Some(live);
@@ -391,6 +426,10 @@ impl Direct {
         self.slots.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn logs(&self) -> std::sync::MutexGuard<'_, HashMap<String, Tail>> {
+        self.logs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn states(&self) -> std::sync::MutexGuard<'_, HashMap<String, McpProcess>> {
         self.states.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -422,18 +461,25 @@ pub(crate) fn backoff(failures: u32) -> Duration {
 }
 
 fn stopped_reason(live: &Live) -> String {
-    let said = live
-        .stderr
-        .as_ref()
-        .map(|tail| tail.lock().unwrap_or_else(PoisonError::into_inner).clone())
-        .unwrap_or_default();
-    let said = said.trim();
+    let said = live.stderr.as_ref().map(said_last).unwrap_or_default();
 
     if said.is_empty() {
         "It stopped.".to_owned()
     } else {
         format!("It stopped. It said: {said}")
     }
+}
+
+/// The last words of `tail`, short enough to tell.
+fn said_last(tail: &Tail) -> String {
+    let text = tail.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut start = text.len().saturating_sub(SAID_TAIL);
+
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+
+    text[start..].trim().to_owned()
 }
 
 async fn drop_live(slot: &mut Slot) {
@@ -453,7 +499,7 @@ pub(super) fn parse_proxy(value: &str) -> Result<reqwest::Proxy> {
     reqwest::Proxy::all(url).map_err(|_| invalid())
 }
 
-async fn open(name: &str, target: &Target, mac: MacLink) -> Result<Live> {
+async fn open(name: &str, target: &Target, mac: MacLink, tail: Tail) -> Result<Live> {
     match target {
         Target::Http { url, auth, proxy } => {
             let headers = auth.headers().map_err(|error| anyhow!("{error}"))?;
@@ -488,7 +534,7 @@ async fn open(name: &str, target: &Target, mac: MacLink) -> Result<Live> {
         Target::Stdio(stdio) => match stdio.place {
             McpPlace::Mac => open_on_mac(name, stdio, mac).await,
             McpPlace::Server => match server_dir() {
-                Some(dir) => open_here(name, stdio, &dir).await,
+                Some(dir) => open_here(name, stdio, &dir, tail).await,
                 None => bail!(
                     "This Thingy server cannot run commands, so it cannot start this server. \
                      Run it on the Mac instead."
@@ -496,6 +542,10 @@ async fn open(name: &str, target: &Target, mac: MacLink) -> Result<Live> {
             },
             McpPlace::Unknown => bail!("This server runs in a place this Thingy does not know."),
         },
+        Target::Hosted { hosted, owner } => {
+            let owner = owner.upgrade().context("The user is gone")?;
+            open_hosted(name, hosted, &owner, tail).await
+        }
     }
 }
 
@@ -516,7 +566,7 @@ fn server_dir() -> Option<PathBuf> {
 
 /// Starts `stdio` on this machine in `cwd`, with only the environment a
 /// server command gets and the server's own variables.
-async fn open_here(name: &str, stdio: &Stdio, cwd: &Path) -> Result<Live> {
+async fn open_here(name: &str, stdio: &Stdio, cwd: &Path, tail: Tail) -> Result<Live> {
     let home = server_shell::command_env()
         .into_iter()
         .find_map(|(name, value)| (name == "HOME").then_some(value));
@@ -536,15 +586,38 @@ async fn open_here(name: &str, stdio: &Stdio, cwd: &Path) -> Result<Live> {
                 .env
                 .iter()
                 .map(|var| (var.name.as_str(), var.value.expose_secret())),
-        )
-        .kill_on_drop(true);
+        );
+    serve(name, &stdio.command, command, tail).await
+}
+
+/// Starts a server an agent wrote, with `owner`'s secrets it was allowed.
+async fn open_hosted(name: &str, hosted: &Hosted, owner: &User, tail: Tail) -> Result<Live> {
+    let hosting = owner
+        .hosting
+        .as_ref()
+        .context("This Thingy server cannot run servers of its own")?;
+    let lease = owner.lease_secrets(&hosted.secrets).await?;
+    let mut command = hosting.command(&hosted.user).await?;
+
+    if let Some(lease) = &lease {
+        command.envs(lease.env().iter().map(|(name, value)| (name, value)));
+    }
+
+    let mut live = serve(name, "The server", command, tail).await?;
+    live._lease = lease;
+    Ok(live)
+}
+
+/// Runs `command`, called `program` in errors, and speaks MCP with it. What it
+/// writes to its standard error goes to `tail`.
+async fn serve(name: &str, program: &str, mut command: Command, tail: Tail) -> Result<Live> {
     let mut child = command
+        .kill_on_drop(true)
         .stdin(ProcessStdio::piped())
         .stdout(ProcessStdio::piped())
         .stderr(ProcessStdio::piped())
         .spawn()
-        .map_err(|error| anyhow!("{} could not start: {error}", stdio.command))?;
-    let tail = Arc::new(Mutex::new(String::new()));
+        .map_err(|error| anyhow!("{program} could not start: {error}"))?;
 
     if let Some(stderr) = child.stderr.take() {
         tokio::spawn(keep_tail(stderr, tail.clone()));
@@ -557,8 +630,7 @@ async fn open_here(name: &str, stdio: &Stdio, cwd: &Path) -> Result<Live> {
         Err(error) => {
             // The process is gone by now, or going: give its output a moment.
             tokio::time::sleep(Duration::from_millis(200)).await;
-            let said = tail.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            let said = said.trim();
+            let said = said_last(&tail);
 
             if said.is_empty() {
                 bail!("It did not answer as an MCP server: {error}");
@@ -584,7 +656,7 @@ fn expand_home(word: &str, home: Option<&str>) -> String {
 }
 
 /// Keeps the end of what `stream` writes in `tail`.
-async fn keep_tail(mut stream: impl AsyncRead + Unpin, tail: Arc<Mutex<String>>) {
+async fn keep_tail(mut stream: impl AsyncRead + Unpin, tail: Tail) {
     let mut buffer = [0u8; 1024];
 
     while let Ok(read) = stream.read(&mut buffer).await {
@@ -595,8 +667,8 @@ async fn keep_tail(mut stream: impl AsyncRead + Unpin, tail: Arc<Mutex<String>>)
         let mut kept = tail.lock().unwrap_or_else(PoisonError::into_inner);
         kept.push_str(&String::from_utf8_lossy(&buffer[..read]));
 
-        if kept.len() > STDERR_TAIL {
-            let mut cut = kept.len() - STDERR_TAIL;
+        if kept.len() > LOG_TAIL {
+            let mut cut = kept.len() - LOG_TAIL;
             while !kept.is_char_boundary(cut) {
                 cut += 1;
             }

@@ -41,6 +41,7 @@ mod voice_models;
 pub use live_talk::TalkError;
 pub use notice::{Answer, Draws, Message, Reach, UserNotice};
 pub(crate) use owner_models::openrouter_model;
+pub(crate) use vault::VaultProxy;
 pub use voice::LiveTranscription;
 
 use crate::agent::metering::{as_agent, for_job};
@@ -164,7 +165,7 @@ pub struct App {
     /// Seals and opens users' credentials.
     pub credential_key: Arc<CredentialKey>,
     /// The proxy commands with secrets go through, started on first use.
-    vault: tokio::sync::OnceCell<Option<crate::vault::Proxy>>,
+    vault: Arc<VaultProxy>,
     /// The model the memory keeper runs on after each turn.
     memory_model: RoleModel,
     /// The config's other models for work beside the chats, for routing.
@@ -332,6 +333,7 @@ impl App {
         let decision = Arc::new(RwLock::new(decision));
 
         let credential_key = Arc::new(credential_key.unwrap_or_else(CredentialKey::random));
+        let vault = Arc::<VaultProxy>::default();
         let shared = Shared {
             store: store.clone(),
             notifications: notifications.clone(),
@@ -340,6 +342,8 @@ impl App {
             decision: decision.clone(),
             desktops: Arc::default(),
             rayfish: crate::apps::rayfish::Install::find(),
+            hosting: crate::apps::custom_mcp::hosted::Hosting::find(),
+            vault: vault.clone(),
         };
         let desktops = shared.desktops.clone();
         let voice = Voice::new(provider.clone(), mistral, voice);
@@ -406,7 +410,7 @@ impl App {
             instance: Instance::new(instance),
             watchers: crate::memory::watchers::Hub::default(),
             credential_key,
-            vault: tokio::sync::OnceCell::new(),
+            vault,
             memory_model,
             background_models,
             captures: Mutex::default(),

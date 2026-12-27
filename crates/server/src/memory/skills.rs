@@ -109,6 +109,14 @@ pub const BUILTIN_MAC_PERMISSIONS: BuiltinSkill = BuiltinSkill {
     listing: Listing::Named,
 };
 
+/// Writing, deploying and repairing an MCP server, named by the prompt's part on deploying one.
+pub const BUILTIN_BUILD_MCP: BuiltinSkill = BuiltinSkill {
+    name: "build-mcp",
+    description: "Write, deploy and repair an MCP server of the user's own, for a service that has none",
+    body: include_str!("../../prompts/skills/build-mcp.md"),
+    listing: Listing::Named,
+};
+
 /// Every Thingy-controlled built-in skill, in listing order.
 pub const BUILTINS: &[BuiltinSkill] = &[
     BUILTIN_OPENUI,
@@ -117,6 +125,7 @@ pub const BUILTINS: &[BuiltinSkill] = &[
     BUILTIN_3D_SCENES,
     BUILTIN_WEBHOOK_SETUP,
     BUILTIN_MAC_PERMISSIONS,
+    BUILTIN_BUILD_MCP,
 ];
 
 /// Looks up a built-in skill by name (case-insensitive).

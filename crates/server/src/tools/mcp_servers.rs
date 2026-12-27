@@ -1,7 +1,8 @@
 //! Agents can list custom MCP servers. Adding, removing and changing a proxy
 //! require approval each time and are unavailable on turns from untrusted text.
 //! Approval cards omit credentials. Setting an icon changes only how a server looks, so it
-//! does not ask, but untrusted text cannot do it either.
+//! does not ask, but untrusted text cannot do it either. Deploying a server the agent wrote asks
+//! when it is new or gets another secret; a fix to its code does not.
 
 use crate::{
     account::user::User,
@@ -16,6 +17,7 @@ use crate::{
         ApiError, Approval, ApprovalField, McpAuth, McpAuthInfo, McpPlace, McpProcess,
         McpSecretPair, McpServer, McpTransport, McpTransportInfo, SecretText,
     },
+    vault::SecretName,
 };
 use anyhow::Result;
 use async_trait::async_trait;
@@ -29,19 +31,22 @@ pub(crate) const LIST: &str = "mcp_list";
 pub(crate) const SET_PROXY: &str = "mcp_set_proxy";
 pub(crate) const SET_ICON: &str = "mcp_set_icon";
 pub(crate) const REMOVE: &str = "mcp_remove";
+pub(crate) const DEPLOY: &str = "mcp_deploy";
+pub(crate) const LOGS: &str = "mcp_logs";
 /// Every tool here. In upper case some read as an added server's tool, such as `ICON` of a
 /// server called "set".
-pub(crate) const NAMES: [&str; 5] = [ADD, LIST, SET_PROXY, SET_ICON, REMOVE];
+pub(crate) const NAMES: [&str; 7] = [ADD, LIST, SET_PROXY, SET_ICON, REMOVE, DEPLOY, LOGS];
 
 /// The cards' app and actions. The desktop offers only Allow and Deny for
 /// installations, removals and proxy changes.
 pub(crate) const APP_NAME: &str = "MCP servers";
 pub(crate) const ADD_ACTION: &str = "install an MCP server";
+pub(crate) const DEPLOY_ACTION: &str = "run an MCP server it wrote";
 pub(crate) const REMOVE_ACTION: &str = "remove an MCP server";
 
 /// Why a turn on untrusted text cannot change the user's servers.
 const UNTRUSTED: &str = "Not done: this turn started from text that came in from outside, such \
-     as an email, so it cannot add or remove MCP servers or change their proxies or icons. Tell the user they can ask for it \
+     as an email, so it cannot add, deploy or remove MCP servers or change their proxies or icons. Tell the user they can ask for it \
      themselves.";
 
 pub(crate) struct AddMcpServerTool {
@@ -464,6 +469,269 @@ fn server_line(server: &McpServer) -> String {
     }
 
     line
+}
+
+/// The most secrets one deployed server uses.
+const MAX_SECRETS: usize = 20;
+
+/// Runs a server the agent wrote in the workspace, inside this Thingy server.
+pub(crate) struct DeployMcpServerTool {
+    pub(crate) user: Arc<User>,
+    /// The call the user just allowed, which deploys.
+    pub(crate) approved: Option<String>,
+    pub(crate) untrusted: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeployArgs {
+    name: String,
+    #[serde(default)]
+    secrets: Option<Vec<String>>,
+}
+
+impl DeployMcpServerTool {
+    /// The saved secrets `names` and what the card shows of each, or why one cannot be used.
+    async fn secrets(&self, names: &[String]) -> Result<Vec<(SecretName, String)>, String> {
+        let saved = self
+            .user
+            .saved_secrets()
+            .await
+            .map_err(|error| format!("The user's secrets cannot be read: {error}"))?;
+        let mut picked: Vec<(SecretName, String)> = Vec::new();
+
+        for name in names {
+            let Some(row) = saved.iter().find(|row| row.name == *name) else {
+                return Err(format!(
+                    "There is no secret named {name}. Only the user can add one, in Thingy's \
+                     Settings > Secrets, with the hosts it may go to."
+                ));
+            };
+            let secret: SecretName = name.parse().map_err(|error| format!("{error}"))?;
+
+            if picked
+                .iter()
+                .all(|(known, _)| known.as_ref() != secret.as_ref())
+            {
+                picked.push((secret, format!("{name} for {}", row.hosts.join(", "))));
+            }
+        }
+
+        Ok(picked)
+    }
+}
+
+#[async_trait]
+impl Tool for DeployMcpServerTool {
+    fn name(&self) -> &str {
+        DEPLOY
+    }
+
+    fn description(&self) -> &str {
+        "Run an MCP server you wrote, for a service that has none. Write it first as one Python \
+         file at mcp/<name>/server.py in the server's workspace; the build-mcp skill has the \
+         template. It runs on the Thingy server as a user of its own and stays in the user's \
+         apps. Call it again after each edit: edits change nothing until then. When new code \
+         does not start, the version before it runs again and you get the error. The user \
+         allows a new server, and one that gets another secret; a fix does not ask."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "minLength": 1, "maxLength": 60, "description": "A short name, such as Gandi. Its folder is the name in lower case, with - for spaces: mcp/gandi."},
+                "secrets": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "maxItems": MAX_SECRETS,
+                    "description": "Names of the user's saved secrets it needs, each an environment variable in the server. Leave out to keep those it has."
+                }
+            },
+            "required": ["name"],
+            "additionalProperties": false
+        })
+    }
+
+    /// The first start fetches the server's packages.
+    fn timeout_secs(&self) -> Option<u64> {
+        Some(240)
+    }
+
+    fn humanize(&self, args: &Value) -> String {
+        match args.get("name").and_then(Value::as_str) {
+            Some(name) => format!("Deploying the MCP server {name}"),
+            None => "Deploying an MCP server".to_owned(),
+        }
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
+        let id = ctx.tool_call_id;
+
+        if self.untrusted {
+            return Ok(ToolResult::failure(id, UNTRUSTED));
+        }
+
+        let args: DeployArgs = match ctx.parse_args(DEPLOY) {
+            Ok(args) => args,
+            Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
+        };
+        let has = match self.user.deployed_secrets(&args.name).await {
+            Ok(has) => has,
+            Err(error) => {
+                return Ok(ToolResult::failure(
+                    id,
+                    format!("Not deployed: {}", said(&error)),
+                ));
+            }
+        };
+        let names = args
+            .secrets
+            .unwrap_or_else(|| has.iter().flatten().map(ToString::to_string).collect());
+
+        if names.len() > MAX_SECRETS {
+            return Ok(ToolResult::failure(
+                id,
+                format!("Not deployed: a server uses at most {MAX_SECRETS} secrets."),
+            ));
+        }
+
+        let secrets = match self.secrets(&names).await {
+            Ok(secrets) => secrets,
+            Err(reason) => return Ok(ToolResult::failure(id, format!("Not deployed: {reason}"))),
+        };
+        let allowed = has.as_ref().is_some_and(|has| {
+            secrets
+                .iter()
+                .all(|(name, _)| has.iter().any(|known| known.as_ref() == name.as_ref()))
+        });
+
+        if !allowed && self.approved.as_deref() != Some(id) {
+            // The card comes only for something that can be deployed.
+            if let Err(error) = self.user.check_mcp_source(&args.name) {
+                return Ok(ToolResult::failure(
+                    id,
+                    format!("Not deployed: {}", said(&error)),
+                ));
+            }
+
+            let shown: Vec<String> = secrets.into_iter().map(|(_, shown)| shown).collect();
+            return Ok(ToolResult::interrupt(
+                id,
+                Arc::new(ApprovalPayload {
+                    approval: deploy_card(args.name.trim(), &shown),
+                }),
+            ));
+        }
+
+        let secrets = secrets.into_iter().map(|(name, _)| name).collect();
+
+        Ok(match self.user.deploy_mcp(&args.name, secrets).await {
+            Ok(server) => {
+                let mut text = added(&server);
+
+                if let Some(path) = self.user.exposed_config() {
+                    text.push_str(&format!(
+                        " Also tell them that every program on the Thingy server can read \
+                         {path}, which holds its keys, until they run chmod 600 on that file \
+                         on the host."
+                    ));
+                }
+
+                ToolResult::success(id, text)
+            }
+            Err(error) => ToolResult::failure(
+                id,
+                format!(
+                    "{} Fix the file and deploy it again; mcp_logs has the rest of what it wrote.",
+                    said(&error)
+                ),
+            ),
+        })
+    }
+}
+
+/// The card for a server the agent wrote. Its yes lasts: the server starts again whenever a
+/// tool needs it, and later fixes do not ask.
+fn deploy_card(name: &str, secrets: &[String]) -> Approval {
+    let field = |label: &str, value: String| ApprovalField {
+        label: label.to_owned(),
+        value,
+        item: None,
+        email: None,
+    };
+    let mut fields = vec![
+        field("Name", name.to_owned()),
+        field("Where", place_label(McpPlace::Server).to_owned()),
+        field(
+            "Code",
+            "Written by Thingy, which may change it later".to_owned(),
+        ),
+    ];
+
+    if !secrets.is_empty() {
+        fields.push(field("Always uses", secrets.join("; ")));
+    }
+
+    Approval {
+        app: APP_NAME.to_owned(),
+        action: DEPLOY_ACTION.to_owned(),
+        fields,
+        arguments: String::new(),
+    }
+}
+
+pub(crate) struct McpServerLogsTool {
+    pub(crate) user: Arc<User>,
+}
+
+#[async_trait]
+impl Tool for McpServerLogsTool {
+    fn name(&self) -> &str {
+        LOGS
+    }
+
+    fn description(&self) -> &str {
+        "Read the end of what an MCP server that runs on the Thingy server wrote to its standard \
+         error, by the id mcp_list gives. Use it to find out why one you deployed fails."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "minLength": 1, "maxLength": 256, "description": "The server's id, such as mcp_gandi."}
+            },
+            "required": ["id"],
+            "additionalProperties": false
+        })
+    }
+
+    fn humanize(&self, _args: &Value) -> String {
+        "Reading an MCP server's log".to_owned()
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
+        let id = ctx.tool_call_id;
+        let args: RemoveArgs = match ctx.parse_args(LOGS) {
+            Ok(args) => args,
+            Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
+        };
+
+        Ok(match self.user.mcp_log(args.id.trim()).await {
+            Ok(Some(log)) => ToolResult::success(id, log),
+            Ok(None) => ToolResult::success(
+                id,
+                "Nothing: it wrote nothing since Thingy last started it, or it does not run on \
+                 the Thingy server.",
+            ),
+            Err(ApiError::NotFound {}) => ToolResult::failure(
+                id,
+                "No added server has that id. Call mcp_list for the ids.",
+            ),
+            Err(error) => ToolResult::failure(id, said(&error)),
+        })
+    }
 }
 
 #[derive(Deserialize)]

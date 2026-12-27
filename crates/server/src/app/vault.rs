@@ -8,21 +8,33 @@ use crate::{
         proxy::{ProxyConfig, SYSTEM_BUNDLE},
     },
 };
-use std::path::Path;
+use std::path::PathBuf;
+use tokio::sync::OnceCell;
 
-/// Where the proxy writes its CA and the bundle commands trust, in the workspace.
-const PROXY_DIR: &str = ".thingy/proxy";
+/// Where the proxy writes its CA and the bundle commands trust, on the data
+/// volume. Servers agents wrote read it too, and never the workspace.
+const PROXY_DIR: &str = "/data/proxy";
 
-impl App {
-    /// The secrets proxy, started the first time it is needed; `None` where
-    /// it could not start. Its files go in the workspace where the server
-    /// runs commands; elsewhere only Macs use it, through their tunnels, and
-    /// the files go in a temporary folder.
-    pub(crate) async fn vault_proxy(&self) -> Option<&Proxy> {
-        self.vault
+/// The secrets proxy, started the first time it is needed.
+#[derive(Default)]
+pub(crate) struct VaultProxy(OnceCell<Option<Proxy>>);
+
+#[cfg(test)]
+impl From<Proxy> for VaultProxy {
+    fn from(proxy: Proxy) -> Self {
+        Self(OnceCell::new_with(Some(Some(proxy))))
+    }
+}
+
+impl VaultProxy {
+    /// The proxy; `None` where it could not start. Its files go on the data
+    /// volume where the server runs commands; elsewhere only Macs use it,
+    /// through their tunnels, and the files go in a temporary folder.
+    pub(crate) async fn get(&self) -> Option<&Proxy> {
+        self.0
             .get_or_init(|| async {
                 let dir = match server_shell::available() {
-                    true => Path::new(server_shell::WORKSPACE).join(PROXY_DIR),
+                    true => PathBuf::from(PROXY_DIR),
                     false => std::env::temp_dir().join("thingy-proxy"),
                 };
                 let config = ProxyConfig {
@@ -43,11 +55,18 @@ impl App {
             .await
             .as_ref()
     }
+}
+
+impl App {
+    /// The secrets proxy; `None` where it could not start.
+    pub(crate) async fn vault_proxy(&self) -> Option<&Proxy> {
+        self.vault.get().await
+    }
 
     /// Uses `proxy` as the secrets proxy, for tests.
     #[cfg(test)]
     pub(crate) fn set_vault_proxy(&self, proxy: Proxy) {
-        if self.vault.set(Some(proxy)).is_err() {
+        if self.vault.0.set(Some(proxy)).is_err() {
             log::warn!("secrets proxy: already set");
         }
     }

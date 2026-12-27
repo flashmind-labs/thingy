@@ -2,6 +2,7 @@
 //! Calls are rate limited per host and per user, and the URL may be any http or https address.
 
 pub(crate) mod direct;
+pub(crate) mod hosted;
 pub(crate) mod icon;
 pub(crate) mod transport;
 mod url;
@@ -368,7 +369,7 @@ pub(crate) fn info(
         tools,
         icon_url: custom.icon_url.clone(),
         transport: Some(transport),
-        process: matches!(custom.transport, Transport::Stdio(_))
+        process: matches!(custom.transport, Transport::Stdio(_) | Transport::Hosted(_))
             .then(|| process.unwrap_or(McpProcess::Stopped)),
     }
 }
@@ -869,7 +870,13 @@ pub(crate) fn custom_tools(
             continue;
         }
 
-        let target = Target::of(&row.name, &custom.transport, &custom.url, &reach.rayfish);
+        let target = Target::of(
+            &row.name,
+            &custom.transport,
+            &custom.url,
+            &reach.rayfish,
+            owner,
+        );
         let host = match &target {
             Some(target @ Target::Http { .. }) => target.limited_by(user),
             _ => host_of(&custom.url),

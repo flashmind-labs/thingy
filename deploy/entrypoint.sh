@@ -10,4 +10,14 @@ mkdir -p /data/workspace/.npm-global /data/workspace/.uv /data/workspace/.bun
 mkdir -p /data/rayfish
 chmod 711 /data/rayfish
 
+# Servers agents wrote run as users of their own (see hosted.rs), which must not
+# read the rest of the data, such as the config and the workspace. A config
+# mounted read-only keeps its mode, and Thingy then tells the user.
+for path in /data/*; do
+    case "$path" in
+        /data/mcp | /data/proxy | /data/rayfish) ;;
+        *) chmod o-rwx "$path" 2>/dev/null || true ;;
+    esac
+done
+
 exec env HOME=/root thingy-server "$@"

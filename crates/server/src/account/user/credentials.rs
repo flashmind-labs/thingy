@@ -1,7 +1,7 @@
 //! The user's sealed credentials, GitHub accounts and git logins.
 
 use super::User;
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 impl User {
     /// The user's credentials, without their secrets.
@@ -91,6 +91,46 @@ impl User {
         key: &crate::account::credentials::CredentialKey,
     ) -> Result<Vec<crate::store::OpenedSecret>> {
         self.store.open_secrets(&self.key, key).await
+    }
+
+    /// The user's secrets with their hosts, without their values.
+    pub(crate) async fn saved_secrets(&self) -> Result<Vec<crate::store::SecretRow>> {
+        self.secrets(&self.credential_key).await
+    }
+
+    /// A lease of the secrets `names`, live until dropped; `None` for no names.
+    pub(crate) async fn lease_secrets(
+        &self,
+        names: &[crate::vault::SecretName],
+    ) -> Result<Option<crate::vault::Lease>> {
+        if names.is_empty() {
+            return Ok(None);
+        }
+
+        let mut opened = self.open_secrets(&self.credential_key).await?;
+        let mut grants = Vec::new();
+
+        for name in names {
+            let at = opened
+                .iter()
+                .position(|secret| secret.name.as_ref() == name.as_ref())
+                .with_context(|| {
+                    format!("It needs the secret {name}, which is not in Settings > Secrets")
+                })?;
+            let secret = opened.swap_remove(at);
+            grants.push(crate::vault::proxy::Grant {
+                name: secret.name,
+                value: secret.value,
+                hosts: secret.hosts,
+            });
+        }
+
+        let proxy = self
+            .vault
+            .get()
+            .await
+            .context("Thingy's secrets proxy is not running on this server")?;
+        Ok(Some(proxy.lease(grants)))
     }
 
     /// `false` when the user has no credential `id`.
