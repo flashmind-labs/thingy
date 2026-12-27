@@ -126,7 +126,7 @@
 .lptext.reply { cursor: pointer }
 .lpapp .dapp { width: 14px; height: 14px; border-radius: 3px; font-size: 8px }
 .lpspin { flex: none; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid #333; border-top-color: var(--fg); animation: lp-spin .8s linear infinite }
-@keyframes lp-spin { to { transform: rotate(360deg) } }
+@keyframes lp-spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }
 .lpcount { color: var(--dim); font-variant-numeric: tabular-nums }
 /* The voice's level: five bars that follow --lvl, each by its own share. */
 .lpwave { display: flex; align-items: center; gap: 2px; height: 12px }

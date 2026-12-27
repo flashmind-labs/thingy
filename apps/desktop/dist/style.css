@@ -124,7 +124,9 @@ kbd { font-family: var(--body); font-size: 11px; line-height: 16px; min-width: 1
 .chip .dspin, .chip .drun { width: 9px; height: 9px }
 .rr-st .dspin, .rr-st .drun { width: 11px; height: 11px }
 .ag-tasks .dspin, .ag-task .dspin { flex: none; width: 10px; height: 10px }
-@keyframes spin { to { transform: rotate(360deg) } }
+/* The start is written out: without it, WebKit starts a turn from wherever the ring
+   stands when the layout around it changes, and the ring only twitches from then on. */
+@keyframes spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }
 /* A hidden window keeps no spinner turning (ui/active.ts sets data-hidden). */
 :root[data-hidden] :is(.dspin, .drun, .dcoderen.user.fresh), :root[data-hidden] .drim::before { animation-play-state: paused }
 /* A Mermaid, SVG or 3D block not yet drawn announces itself to chat/diagrams.ts as it shows. */
