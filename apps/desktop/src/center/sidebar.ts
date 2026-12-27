@@ -464,7 +464,6 @@ registerSidebarGroup("views", {
     { view: "memories" as const, label: "Memories", svg: IC.mem },
     { view: "routines" as const, label: "Routines", svg: IC.loop },
     { view: "skills" as const, label: "Skills", svg: IC.doc },
-    { view: "apps" as const, label: "Apps", svg: IC.app },
     { view: "settings" as const, label: "Settings", svg: IC.gear },
   ], state.subscribed),
   key: v => v.view,
