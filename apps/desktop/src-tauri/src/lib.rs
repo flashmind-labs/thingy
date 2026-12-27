@@ -73,6 +73,8 @@ pub fn run_with(context: tauri::Context) {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_barcode_scanner::init())
         .plugin(tauri_plugin_geolocation::init());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(chat::photos::init());
     builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
@@ -236,6 +238,8 @@ pub fn run_with(context: tauri::Context) {
             chat::files::reveal_file,
             chat::files::save_file,
             chat::files::save_picture,
+            chat::photos::phone_photo,
+            chat::photos::phone_photos,
             chat::sessions::prompt_markup,
             chat::sessions::document_html,
             desktop::commands::desktop_access,

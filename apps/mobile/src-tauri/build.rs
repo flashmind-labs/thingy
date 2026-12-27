@@ -1,11 +1,12 @@
 use std::{fs, path::Path};
 
 fn main() {
-    println!("cargo:rerun-if-changed=android/MainActivity.kt");
-    let src = Path::new("android/MainActivity.kt");
-    let dst = Path::new("gen/android/app/src/main/java/app/thingy/mobile/MainActivity.kt");
-    if src.exists() && dst.parent().is_some_and(Path::exists) {
-        let _ = fs::copy(src, dst);
+    println!("cargo:rerun-if-changed=android");
+    let sources = Path::new("gen/android/app/src/main/java/app/thingy/mobile");
+    if sources.exists() {
+        for file in ["MainActivity.kt", "PhotosPlugin.kt"] {
+            let _ = fs::copy(Path::new("android").join(file), sources.join(file));
+        }
     }
 
     let manifest = Path::new("gen/android/app/src/main/AndroidManifest.xml");
@@ -15,7 +16,12 @@ fn main() {
         // Android hides the camera app from an app that does not say it looks for one.
         const CAMERA_APP: &str = "<queries><intent><action android:name=\"android.media.action.IMAGE_CAPTURE\" /></intent></queries>";
 
-        for line in [CAMERA, CAMERA_APP] {
+        const PICTURES: &str = "<uses-permission android:name=\"android.permission.READ_MEDIA_IMAGES\" />";
+        const SHARED_PICTURES: &str = "<uses-permission android:name=\"android.permission.READ_MEDIA_VISUAL_USER_SELECTED\" />";
+        // Android 12 and older have only this one for pictures.
+        const STORAGE: &str = "<uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\" />";
+
+        for line in [CAMERA, CAMERA_APP, PICTURES, SHARED_PICTURES, STORAGE] {
             if !xml.contains(line) {
                 xml = xml.replacen(INTERNET, &format!("{INTERNET}\n    {line}"), 1);
                 let _ = fs::write(manifest, &xml);

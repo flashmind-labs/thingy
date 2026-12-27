@@ -154,6 +154,9 @@ for (const [phone, use] of Object.entries(PHONES)) test.describe(`on ${phone}`, 
     await plus(page).tap();
     const chooser = page.waitForEvent("filechooser");
     await page.getByRole("menuitem", { name: "Photos" }).tap();
+    // Without access to the pictures, the system's picker still has them.
+    await expect(page.locator(".ph-note")).toBeVisible();
+    await page.getByRole("button", { name: "Albums" }).tap();
     const picked = (await chooser).element();
     expect([await picked.getAttribute("accept"), await picked.getAttribute("capture")]).toEqual(["image/*", null]);
     await (await chooser).setFiles({ name: "dot.png", mimeType: "image/png", buffer: PNG });
@@ -178,6 +181,79 @@ for (const [phone, use] of Object.entries(PHONES)) test.describe(`on ${phone}`, 
     await page.goBack();
     await expect(sheet).toHaveCount(0);
     await expect(page.locator(".dreplytext").first()).toBeVisible();
+  });
+});
+
+for (const [phone, use] of Object.entries(PHONES)) test.describe(`the phone's pictures on ${phone}`, () => {
+  test.use(use);
+  test.skip(({ browserName }) => browserName === "webkit", "Only the Android app has the grid, and its web view is Chromium");
+
+  test("a live camera comes first, and a tap opens a tile over the screen", async ({ page }) => {
+    const errors = pageErrors(page);
+    // A camera that sees a black picture with a white middle.
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "mediaDevices", { value: { async getUserMedia() {
+        const canvas = document.createElement("canvas"), cx = canvas.getContext("2d");
+        canvas.width = 640; canvas.height = 480;
+        const paint = () => { if (cx) { cx.fillStyle = "#000"; cx.fillRect(0, 0, 640, 480); cx.fillStyle = "#fff"; cx.fillRect(160, 120, 320, 240); } requestAnimationFrame(paint); };
+        paint();
+        const stream = canvas.captureStream();
+        Object.assign(window, { cameraTrack: stream.getTracks()[0] });
+        return stream;
+      } } });
+    });
+    const picture = `data:image/png;base64,${PNG.toString("base64")}`;
+    const photos = (from: number, count: number) => Array.from({ length: count }, (_, i) => ({ id: from - i, added: from - i }));
+    await openDesktop(page, { ...responses, phone_photos: { access: "allowed", photos: photos(100, 60), more: true }, phone_photo: picture }, "simple");
+    await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-one" } }));
+    await expect(page.locator(".dreplytext").first()).toBeVisible();
+
+    await plus(page).tap();
+    await page.getByRole("menuitem", { name: "Photos" }).tap();
+    const sheet = page.getByRole("dialog", { name: "Photos" }), tiles = sheet.locator(".ph-tile");
+    await expect(tiles).toHaveCount(61);
+    await expect(tiles.first()).toHaveAttribute("aria-label", "Take a photo");
+    await expect(tiles.first()).toBeEnabled();
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/grid-${phone.replace(/ /g, "-")}.png` });
+
+    // The end of the grid asks for older pictures than the last.
+    await page.evaluate(value => window.__navigation.respond("phone_photos", value), { access: "allowed", photos: photos(40, 5), more: false });
+    await sheet.locator(".ph-grid").evaluate(el => el.scrollTo(0, el.scrollHeight));
+    await expect(tiles).toHaveCount(66);
+    const asked = await page.evaluate(() => window.__navigation.calls().filter(call => call.command === "phone_photos").map(call => call.args.after));
+    expect(asked).toEqual([null, { id: 41, added: 41 }]);
+    await sheet.locator(".ph-grid").evaluate(el => el.scrollTo(0, 0));
+
+    // A picture opens closer; Back returns to the grid, then to the chat.
+    await sheet.getByRole("button", { name: "Open picture" }).first().tap();
+    const full = page.locator(".ph-full");
+    await expect(full.getByRole("img", { name: "Picture" })).toHaveAttribute("src", picture);
+    await full.getByRole("button", { name: "Select picture" }).tap();
+    await page.goBack();
+    await expect(full).toHaveCount(0);
+    await expect(sheet).toBeVisible();
+    await sheet.getByRole("button", { name: "Select picture" }).nth(1).tap();
+    await sheet.getByRole("button", { name: "Add 2 pictures" }).tap();
+    await expect(sheet).toHaveCount(0);
+    await expect(page.locator(".dthumb")).toHaveCount(2);
+
+    // Twice as close, the white middle fills the photo.
+    await plus(page).tap();
+    await page.getByRole("menuitem", { name: "Photos" }).tap();
+    await sheet.getByRole("button", { name: "Take a photo" }).tap();
+    await full.getByRole("button", { name: "Zoom" }).tap();
+    await expect(full.getByRole("button", { name: "Zoom" })).toHaveText("2.0×");
+    await expect.poll(() => full.locator("video").evaluate(video => video instanceof HTMLVideoElement && video.readyState >= 2 && video.videoWidth)).toBe(640);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/camera-${phone.replace(/ /g, "-")}.png` });
+    await full.getByRole("button", { name: "Take photo" }).tap();
+    await expect(page.locator(".dthumb")).toHaveCount(3);
+    const taken = await look(page, await page.locator(".dthumb img").last().getAttribute("src") ?? "");
+    expect(taken).toMatchObject({ width: 320, height: 240 });
+    expect(taken.dark).toBeLessThan(320 * 240 * .02);
+    await expect(page.locator(".ph-full, .ph-sheet")).toHaveCount(0);
+    // The camera is off once the sheet is closed.
+    expect(await page.evaluate(() => (window as unknown as { cameraTrack: MediaStreamTrack }).cameraTrack.readyState)).toBe("ended");
+    expect(errors).toEqual([]);
   });
 });
 

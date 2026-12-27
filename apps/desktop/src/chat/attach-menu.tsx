@@ -5,6 +5,7 @@ import { focusAsk } from "./chat.ts";
 import { drawingPicture } from "./draw-paint.ts";
 import { drawing, forgetDrawing, redo, undo } from "./draw-state.ts";
 import { DrawPage } from "./draw-view.tsx";
+import { openPhotos, PHOTO_GRID } from "./photo-sheet.tsx";
 import { openPanel } from "./panel.ts";
 import { Icon } from "../ui/icons.tsx";
 import { openMenuBy, type MenuItem } from "../ui/menu.ts";
@@ -14,12 +15,18 @@ import { commandKey, MOBILE } from "../ui/platform.ts";
 /// `send` sends the prompt as it stands, with what is attached.
 export function AttachButton({ send }: { send(): void }) {
   const items: MenuItem[] = [
-    ...MOBILE ? [{ label: "Camera", on: () => pickFiles("camera") }, { label: "Photos", on: () => pickFiles("photos") }] : [],
+    ...MOBILE ? [{ label: "Camera", on: () => pickFiles("camera") }, { label: "Photos", on: pickPhotos }] : [],
     { label: MOBILE ? "Files" : "Files…", on: () => pickFiles("files") },
     { label: "Draw", on: () => openDrawing(send) },
     ...MOBILE ? [] : [{ label: "Thingy's browser", on: () => { openPanel({ kind: "browser", quiet: false }); } }],
   ];
   return <button type="button" className="dattach" aria-label="Attach" title="Attach files or draw" aria-haspopup="menu" onClick={event => openMenuBy(event.currentTarget, "Attach", items)}><Icon name="plus" size={18} /></button>;
+}
+
+function pickPhotos() {
+  const system = () => pickFiles("photos");
+  if (PHOTO_GRID) openPhotos(system);
+  else system();
 }
 
 let picker: HTMLInputElement | null = null;
