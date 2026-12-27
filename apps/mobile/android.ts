@@ -26,15 +26,6 @@ if (existsSync(rules)) {
   if (!source.includes(keep)) writeFileSync(rules, `${source}\n${keep}\n`);
 }
 
-// HTML dashboards open in a WebView of their own, and sent files in other apps. Both are kept
-// here: the project is generated.
-const sources = "src-tauri/gen/android/app/src/main/java/app/thingy/mobile";
-if (existsSync(sources)) {
-  for (const plugin of ["DashboardPlugin.kt", "FilesPlugin.kt"]) {
-    cpSync(`android/${plugin}`, `${sources}/${plugin}`);
-  }
-}
-
 // The web view records dictation only when the app itself holds both of these.
 // Android would also copy the saved chats into the user's cloud backup.
 const manifest = "src-tauri/gen/android/app/src/main/AndroidManifest.xml";

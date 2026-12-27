@@ -1,7 +1,7 @@
-# Mobile chat
+# Phone app
 
-Run `npm ci` in `apps/desktop` for the shared UI, then here. For browser tests, install Chromium and WebKit with
-`npx playwright install chromium webkit`, then run `npm test`.
+The phone app shows the desktop's window (`apps/desktop`) in a Tauri shell. Run `npm ci` in `apps/desktop`, then here.
+`npm test` checks the Android project's settings.
 
 With the Android SDK and NDK configured, run:
 
