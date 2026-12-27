@@ -1,18 +1,21 @@
 //! The browser agents use on the server: one Chrome for each user, run by
-//! `agent-browser`, with its sign-ins kept on the data volume.
+//! `agent-browser`, with its sign-ins kept on the data volume, and in it a
+//! page of its own for each chat ([`Browser`]).
 //!
-//! The user can watch it and take it over ([`watch`]). While they have it
-//! ([`Hold`]), the agent's commands wait, so it reads nothing of a sign-in.
+//! The user can watch a chat's page and take it over ([`watch`]). While they
+//! have it ([`Hold`]), the agent's commands wait, so it reads nothing of a sign-in.
 
+mod chrome;
 mod stream;
 
 pub(crate) use stream::watch;
 
 use crate::tools::server_shell;
+use chrome::Chrome;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    io::ErrorKind,
+    ffi::OsStr,
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex},
@@ -21,19 +24,17 @@ use std::{
 use tokio::{
     io::AsyncWriteExt,
     process::Command,
-    sync::{Mutex as AsyncMutex, Notify, watch as channel},
-    time::timeout,
+    sync::{Mutex as AsyncMutex, MutexGuard, Notify, watch as channel},
+    time::{Instant, sleep_until, timeout},
 };
 
 /// Where the sign-ins are kept, a folder for each user.
 const ROOT: &str = "/data/browser";
-/// Chrome closes after this long with nothing done in it, which frees its memory.
+/// A page closes after this long with nothing done in it, and Chrome with the
+/// last, which frees their memory.
 const IDLE: Duration = Duration::from_secs(15 * 60);
 /// How long one command may take.
 const COMMAND: Duration = Duration::from_secs(60);
-/// What Chrome leaves in a profile it did not close, which stops the next start.
-const LOCKS: [&str; 3] = ["SingletonLock", "SingletonCookie", "SingletonSocket"];
-
 /// How this server runs browsers.
 #[derive(Clone, Debug)]
 pub struct BrowserHost {
@@ -56,7 +57,7 @@ impl BrowserHost {
 /// Every user's browser.
 pub(crate) struct Browsers {
     host: Option<BrowserHost>,
-    users: Mutex<HashMap<String, Arc<Browser>>>,
+    users: Mutex<HashMap<String, Arc<Chrome>>>,
 }
 
 impl Browsers {
@@ -67,146 +68,165 @@ impl Browsers {
         }
     }
 
-    /// The browser of `user`, `None` when this server has none.
-    pub(crate) fn of(&self, user: &str) -> Option<Arc<Browser>> {
+    /// The page of `user`'s `chat`, `None` when this server has no browser.
+    pub(crate) fn of(&self, user: &str, chat: &str) -> Option<Arc<Browser>> {
         let host = self.host.as_ref()?;
         let mut users = crate::lock(&self.users);
-        let browser = users
+        let chrome = users
             .entry(user.to_owned())
-            .or_insert_with(|| Arc::new(Browser::new(host, user)));
-        Some(browser.clone())
+            .or_insert_with(|| Arc::new(Chrome::new(host, user)));
+        Some(chrome.page(chat))
     }
 }
 
-/// Where a browser is, for those who watch it.
+/// Where a page is, for those who watch it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct State {
-    /// The port its live pictures come from, while a page is open.
+    /// The port its live pictures come from, while it is open.
     port: Option<u16>,
     /// How many hold it for the user.
     holds: usize,
 }
 
-/// One user's browser.
-pub(crate) struct Browser {
-    program: PathBuf,
-    profile: PathBuf,
+/// A page that is open.
+struct Page {
+    /// Its `agent-browser` session, new each time: one stays bound to its first tab.
     session: String,
-    /// Held while a command runs. True once this server cleared what an
-    /// earlier one left.
-    ready: AsyncMutex<bool>,
+    /// The port of the Chrome it is in.
+    port: String,
+}
+
+/// A chat's page in its user's Chrome.
+pub(crate) struct Browser {
+    chrome: Arc<Chrome>,
+    /// The page, while it is open. Held while a command runs.
+    open: AsyncMutex<Option<Page>>,
+    /// Its tabs, by Chrome's ids: the first, and those opened from it. The last shows.
+    tabs: Mutex<Vec<String>>,
     state: channel::Sender<State>,
+    used: Mutex<Instant>,
     handed_back: Notify,
 }
 
-impl Browser {
-    fn new(host: &BrowserHost, user: &str) -> Self {
-        // A user's id may hold what a session or a folder name cannot.
-        let name = &blake3::hash(user.as_bytes()).to_hex()[..16];
+type Open<'a> = MutexGuard<'a, Option<Page>>;
 
+impl Browser {
+    fn new(chrome: Arc<Chrome>) -> Self {
         Self {
-            program: host.program.clone(),
-            profile: host.root.join(name),
-            session: format!("thingy-{name}"),
-            ready: AsyncMutex::new(false),
-            state: channel::Sender::new(State::default()),
+            chrome,
+            open: AsyncMutex::default(),
+            tabs: Mutex::default(),
+            state: channel::Sender::default(),
+            used: Mutex::new(Instant::now()),
             handed_back: Notify::new(),
         }
     }
 
-    fn is_open(&self) -> bool {
-        self.state.borrow().port.is_some()
-    }
-
-    /// Takes the browser for the user until the hold drops. A command that
+    /// Takes the page for the user until the hold drops. A command that
     /// runs now still ends; no other starts.
     fn hold(self: &Arc<Self>) -> Hold {
         self.state.send_modify(|state| state.holds += 1);
         Hold(self.clone())
     }
 
-    /// Takes the browser for the user to sign in, once no command runs;
-    /// `None` when no page is open.
+    /// Takes the page for the user to sign in, once no command runs;
+    /// `None` when none is open.
     pub(crate) async fn hold_open(self: &Arc<Self>) -> Option<Hold> {
-        let _turn = self.turn().await;
-        self.refresh().await;
-        self.is_open().then(|| self.hold())
+        let mut open = self.turn().await;
+        self.refresh(&mut open).await;
+        open.is_some().then(|| self.hold())
     }
 
-    /// Resolves when the user hands the browser back from the panel.
+    /// Resolves when the user hands the page back from the panel.
     pub(crate) async fn handed_back(&self) {
         self.handed_back.notified().await
     }
 
-    /// Opens `url`, starting Chrome when it is not running.
-    pub(crate) async fn open(&self, url: &str) -> Result<(), String> {
-        let mut ready = self.turn().await;
+    /// Something was done in it, so it stays open.
+    fn touch(&self) {
+        *crate::lock(&self.used) = Instant::now();
+    }
 
-        if !*ready {
-            // One left by a server that stopped would keep the profile.
-            let _ = self.send(&json!(["close"])).await;
-            make_private(&self.profile).await?;
-            clear_locks(&self.profile).await?;
-            *ready = true;
+    fn last_used(&self) -> Instant {
+        *crate::lock(&self.used)
+    }
+
+    /// Opens `url`, starting Chrome when it is not running.
+    pub(crate) async fn open(self: &Arc<Self>, url: &str) -> Result<(), String> {
+        let mut open = self.turn().await;
+        self.refresh(&mut open).await;
+
+        if let Some(page) = open.as_ref() {
+            return self.send(page, &json!(["open", url])).await.map(drop);
         }
 
-        let opened = self.send(&json!(["open", url])).await;
-        // A page that failed to load still leaves Chrome open, to watch.
-        self.refresh().await;
-        opened.map(|_| ())
+        let page = open.insert(self.chrome.join().await?);
+        // The first page of a session gets a tab of its own.
+        let opened = self.send(page, &json!(["open", url])).await;
+
+        if let Some(tab) = self.shown_tab(page).await {
+            *crate::lock(&self.tabs) = vec![tab];
+            // Chrome draws nothing in a tab behind another chat's.
+            self.keep_live(page).await;
+        }
+
+        // A page that failed to load is still open, to watch.
+        self.refresh(&mut open).await;
+
+        if open.is_some() {
+            tokio::spawn(self.clone().close_when_idle());
+        }
+
+        opened.map(drop)
     }
 
     /// Runs one `agent-browser` command on the open page: its name and
     /// arguments. Returns what it says.
     pub(crate) async fn command(&self, command: Value) -> Result<Value, String> {
-        let _turn = self.turn().await;
-        // It closes when nothing is done in it for long, and a command would
-        // then start an empty one.
-        self.refresh().await;
+        let mut open = self.turn().await;
+        self.refresh(&mut open).await;
 
-        if !self.is_open() {
-            return Err("No page is open. Open one with browser_open first.".to_owned());
+        match open.as_ref() {
+            Some(page) => self.send(page, &command).await,
+            None => Err("No page is open. Open one with browser_open first.".to_owned()),
         }
-
-        self.send(&command).await
     }
 
     /// Makes the page `width` by `height`.
     async fn resize(&self, width: u32, height: u32) {
-        let _running = self.ready.lock().await;
+        let open = self.open.lock().await;
+        let size = json!(["set", "viewport", width.to_string(), height.to_string()]);
 
-        if self.is_open()
-            && let Err(error) = self
-                .send(&json!([
-                    "set",
-                    "viewport",
-                    width.to_string(),
-                    height.to_string()
-                ]))
-                .await
+        if let Some(page) = open.as_ref()
+            && let Err(error) = self.send(page, &size).await
         {
             log::debug!("resizing a browser: {error}");
         }
     }
 
-    /// Waits until the user does not have the browser and no command runs.
-    async fn turn(&self) -> tokio::sync::MutexGuard<'_, bool> {
+    /// Waits until the user does not have the page and no command runs.
+    async fn turn(&self) -> Open<'_> {
         let mut state = self.state.subscribe();
 
         loop {
             // The sender lives as long as `self`.
             let _ = state.wait_for(|state| state.holds == 0).await;
-            let ready = self.ready.lock().await;
+            let open = self.open.lock().await;
 
             if self.state.borrow().holds == 0 {
-                return ready;
+                self.touch();
+                return open;
             }
         }
     }
 
-    /// Reads whether Chrome runs and where its pictures come from.
-    async fn refresh(&self) {
-        let port = match self.send(&json!(["stream", "status"])).await {
+    /// Reads whether the page is still open and where its pictures come from.
+    async fn refresh(&self, open: &mut Open<'_>) {
+        let Some(page) = open.as_ref() else {
+            return;
+        };
+
+        let port = match self.send(page, &json!(["stream", "status"])).await {
             Ok(said) if said["connected"] == true => {
                 said["port"].as_u64().and_then(|port| port.try_into().ok())
             }
@@ -216,7 +236,114 @@ impl Browser {
                 None
             }
         };
+
+        if port.is_none() {
+            self.gone(open).await;
+        }
+
         self.set_port(port);
+    }
+
+    /// The page is closed, and Chrome closes when it was the last.
+    async fn gone(&self, open: &mut Open<'_>) {
+        crate::lock(&self.tabs).clear();
+
+        if let Some(page) = open.take() {
+            self.chrome.leave(&page.session).await;
+        }
+
+        self.set_port(None);
+    }
+
+    /// Closes the page once nothing was done in it for `IDLE`.
+    async fn close_when_idle(self: Arc<Self>) {
+        loop {
+            sleep_until(self.last_used() + IDLE).await;
+            let mut open = self.open.lock().await;
+
+            if open.is_none() {
+                return;
+            }
+
+            if self.last_used().elapsed() >= IDLE {
+                self.close(&mut open).await;
+                return;
+            }
+        }
+    }
+
+    async fn close(&self, open: &mut Open<'_>) {
+        let Some(page) = open.as_ref() else {
+            return;
+        };
+        // Taken first, as closing one makes the one before it show.
+        let tabs = std::mem::take(&mut *crate::lock(&self.tabs));
+
+        for tab in tabs.iter().rev() {
+            if let Err(error) = self.send(page, &json!(["tab", "close", tab])).await {
+                log::debug!("closing a browser's tab: {error}");
+            }
+        }
+
+        let _ = self.send(page, &json!(["close"])).await;
+        self.gone(open).await;
+    }
+
+    /// Chrome opened `tab` from the page of `opener`; true when that is one of these.
+    fn tab_opened(&self, tab: &str, opener: &str) -> bool {
+        let mut tabs = crate::lock(&self.tabs);
+        let ours = tabs.iter().any(|tab| tab == opener);
+
+        if ours {
+            tabs.push(tab.to_owned());
+        }
+
+        ours
+    }
+
+    /// Chrome closed `tab`; true when it was one of these.
+    fn tab_closed(&self, tab: &str) -> bool {
+        let mut tabs = crate::lock(&self.tabs);
+        let before = tabs.len();
+        tabs.retain(|open| open != tab);
+        tabs.len() < before
+    }
+
+    /// Shows the last of its tabs, once the command that runs is done.
+    async fn show_last_tab(&self) {
+        let mut open = self.open.lock().await;
+
+        let last = crate::lock(&self.tabs).last().cloned();
+        let Some(tab) = last else {
+            self.close(&mut open).await;
+            return;
+        };
+        let Some(page) = open.as_ref() else {
+            return;
+        };
+
+        if let Err(error) = self.send(page, &json!(["tab", tab])).await {
+            log::debug!("showing a browser's tab: {error}");
+            return;
+        }
+
+        self.keep_live(page).await;
+    }
+
+    async fn keep_live(&self, page: &Page) {
+        if let Err(error) = self.send(page, &json!(["tab", "keep", "live"])).await {
+            log::warn!("a browser's page may stand still: {error}");
+        }
+    }
+
+    /// Chrome's id of the tab that shows.
+    async fn shown_tab(&self, page: &Page) -> Option<String> {
+        let said = self.send(page, &json!(["tab", "list"])).await.ok()?;
+        let shown = said["tabs"]
+            .as_array()?
+            .iter()
+            .find(|tab| tab["active"] == true)?;
+        shown["targetId"].as_str().map(str::to_owned)
     }
 
     fn set_port(&self, port: Option<u16>) {
@@ -240,49 +367,61 @@ impl Browser {
         });
     }
 
-    /// Runs one command. It goes in on stdin, as other processes can read
-    /// the arguments of one, and typed text is among them.
-    async fn send(&self, command: &Value) -> Result<Value, String> {
-        let mut process = Command::new(&self.program);
-        process
-            .args(["batch", "--json"])
-            .env_clear()
-            .envs(server_shell::command_env())
-            .env("AGENT_BROWSER_ENGINE", "chrome")
-            .env("AGENT_BROWSER_SESSION", &self.session)
-            .env("AGENT_BROWSER_PROFILE", &self.profile)
-            .env(
-                "AGENT_BROWSER_IDLE_TIMEOUT_MS",
-                IDLE.as_millis().to_string(),
-            )
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true);
-
-        let running = async {
-            let mut child = process.spawn()?;
-
-            if let Some(mut stdin) = child.stdin.take() {
-                stdin
-                    .write_all(json!([command]).to_string().as_bytes())
-                    .await?;
-            }
-
-            child.wait_with_output().await
-        };
-        let output = timeout(COMMAND, running)
-            .await
-            .map_err(|_| {
-                format!(
-                    "The browser did not answer in {} seconds.",
-                    COMMAND.as_secs()
-                )
-            })?
-            .map_err(|e| format!("The browser could not run: {e}"))?;
-
-        answer(&output.stdout)
+    /// Runs one command on `page`, and on no other chat's.
+    async fn send(&self, page: &Page, command: &Value) -> Result<Value, String> {
+        let settings = [
+            ("AGENT_BROWSER_CDP", OsStr::new(&page.port)),
+            ("AGENT_BROWSER_PIN_TAB", OsStr::new("1")),
+        ];
+        agent_browser(&self.chrome.program, &page.session, &settings, command).await
     }
+}
+
+/// Runs one `agent-browser` command in `session`. It goes in on stdin, as
+/// other processes can read the arguments of one, and typed text is among them.
+async fn agent_browser(
+    program: &Path,
+    session: &str,
+    settings: &[(&str, &OsStr)],
+    command: &Value,
+) -> Result<Value, String> {
+    let mut process = Command::new(program);
+    process
+        .args(["batch", "--json"])
+        .env_clear()
+        .envs(server_shell::command_env())
+        .env("AGENT_BROWSER_ENGINE", "chrome")
+        .env("AGENT_BROWSER_SESSION", session)
+        // The server closes what is idle.
+        .env("AGENT_BROWSER_IDLE_TIMEOUT_MS", "0")
+        .envs(settings.iter().copied())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+
+    let running = async {
+        let mut child = process.spawn()?;
+
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(json!([command]).to_string().as_bytes())
+                .await?;
+        }
+
+        child.wait_with_output().await
+    };
+    let output = timeout(COMMAND, running)
+        .await
+        .map_err(|_| {
+            format!(
+                "The browser did not answer in {} seconds.",
+                COMMAND.as_secs()
+            )
+        })?
+        .map_err(|e| format!("The browser could not run: {e}"))?;
+
+    answer(&output.stdout)
 }
 
 /// What `agent-browser batch` says of its one command.
@@ -299,29 +438,6 @@ fn answer(output: &[u8]) -> Result<Value, String> {
         .as_str()
         .unwrap_or("The browser could not do it.")
         .to_owned())
-}
-
-/// Makes the folder `profile`, which only this server's user may open.
-async fn make_private(profile: &Path) -> Result<(), String> {
-    tokio::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(profile)
-        .await
-        .map_err(|e| format!("The browser's profile could not be made: {e}"))
-}
-
-/// Removes the locks a Chrome that was killed left in `profile`.
-async fn clear_locks(profile: &Path) -> Result<(), String> {
-    for lock in LOCKS {
-        match tokio::fs::remove_file(profile.join(lock)).await {
-            Ok(()) => {}
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("The browser's profile is locked: {e}")),
-        }
-    }
-
-    Ok(())
 }
 
 /// The user has the browser until this drops.

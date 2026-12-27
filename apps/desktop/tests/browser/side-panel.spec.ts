@@ -304,6 +304,7 @@ test("the assistant's browser shows live, and takes clicks and keys only once ta
   await button.click();
   await expect(button).toHaveAttribute("aria-pressed", "true");
   await expect(panel(page)).toContainText("Opening the browser");
+  expect(await page.evaluate(() => window.__navigation.calls().filter(c => c.command === "browser_watch").map(c => c.args.session))).toEqual(["chat-one"]);
   await browserSays(page, { kind: "closed" });
   await expect(panel(page)).toContainText("No page is open");
 

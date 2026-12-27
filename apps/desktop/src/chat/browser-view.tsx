@@ -1,9 +1,11 @@
-// The server's browser in the side panel, live. The user watches the assistant
+// The chat's page in the server's browser, live in the side panel. The user watches the assistant
 // use it, and takes it over to sign in; the pictures come from the server and
 // clicks and keys go back.
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent } from "react";
+import { useStore } from "zustand";
 import { Channel, invoke } from "../ui/tauri.ts";
 import { modifiers, OPENING, pageSize, seen, sendsKey, type BrowserAct, type BrowserPanel, type BrowserView } from "./browser-state.ts";
+import { chatModels } from "./model.ts";
 
 /// The pointer moves the page is sent, at most one in this many ms.
 const MOVE_MS = 33;
@@ -20,6 +22,8 @@ async function picture(jpeg: string): Promise<ImageBitmap> {
 export function BrowserPage({ setUrl }: { setUrl(url: string): void }) {
   const [panel, setPanel] = useState<BrowserPanel>(OPENING);
   const [attempt, setAttempt] = useState(0);
+  /// The chat whose page shows; a new one has none until its first message.
+  const session = useStore(chatModels, chat => chat.session);
   const canvas = useRef<HTMLCanvasElement>(null), stage = useRef<HTMLDivElement>(null), keys = useRef<HTMLTextAreaElement>(null);
   /// The page's own size, which points are sent in.
   const page = useRef({ width: 1, height: 1 });
@@ -50,11 +54,11 @@ export function BrowserPage({ setUrl }: { setUrl(url: string): void }) {
       if (view.kind === "frame") draw(view).catch(e => console.warn("drawing the browser:", e));
     };
     setPanel(OPENING);
-    invoke("browser_watch", { onEvent: channel }).catch(() => {
+    invoke("browser_watch", { session, onEvent: channel }).catch(() => {
       if (active) setPanel(before => seen(before, { kind: "failed", message: "Could not show the browser." }));
     });
     return () => { active = false; invoke("browser_unwatch").catch(() => {}); };
-  }, [attempt]);
+  }, [attempt, session]);
 
   useEffect(() => setUrl(panel.url), [panel.url, setUrl]);
   const live = panel.phase.kind === "live", has = live && panel.user;
@@ -158,7 +162,7 @@ function Waiting({ panel, again }: { panel: BrowserPanel; again(): void }) {
   switch (phase.kind) {
     case "live": return null;
     case "opening": return <div className="dmuted dcenter dfill cc-beside-note" role="status">Opening the browser</div>;
-    case "closed": return <div className="dmuted dcenter dfill cc-beside-note" role="status">No page is open. Ask Thingy to open one, and it shows here.</div>;
+    case "closed": return <div className="dmuted dcenter dfill cc-beside-note" role="status">No page is open in this chat. Ask Thingy to open one, and it shows here.</div>;
     case "stopped": return <div className="dmuted dcenter dfill cc-beside-note" role="alert"><div>{phase.message}{phase.again && <p><button type="button" className="dbtn" onClick={again}>Try again</button></p>}</div></div>;
   }
 }

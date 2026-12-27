@@ -585,7 +585,7 @@ impl App {
         // untrusted text gets none, and one nobody watches only reads.
         if allow_builtin(BotTool::Shell)
             && !untrusted
-            && let Some(browser) = self.browsers.of(user.id())
+            && let Some(browser) = self.browsers.of(user.id(), &run.session_id)
         {
             let sign_in =
                 (message.draws.browser && message.draws.choices).then(|| tools::browser::SignIn {

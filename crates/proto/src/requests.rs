@@ -1986,7 +1986,12 @@ requests! {
     555 SetMcpComputer { id: String, computer: String } => Call<McpServer>
     /// Shows the browser the assistant uses on the server, live, and lets the
     /// user take it over, such as to sign in. See `Duplex` and `BrowserInput`.
-    556 WatchBrowser {} => Stream<BrowserEvent>
+    /// Each chat has its own page, with the same sign-ins: `session_id` is the
+    /// chat, and without one no page is open.
+    556 WatchBrowser {
+        #[serde(default)]
+        session_id: Option<Uuid>,
+    } => Stream<BrowserEvent>
     /// The caller's Tailscale. A server without Tailscale says why in `unavailable`.
     560 GetTailscale {} => Call<TailscaleState>
     /// Starts a Tailscale sign-in and answers with the page to finish it on, in

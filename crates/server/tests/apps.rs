@@ -1944,10 +1944,10 @@ async fn the_agent_has_the_user_sign_in_to_its_browser() {
     })
     .await;
     let c = h.client().await;
-    let ask = |browser: bool| Chat {
+    let ask = |browser: bool, session_id: Uuid| Chat {
         browser,
         trips: false,
-        session_id: Uuid::new_v4(),
+        session_id,
         request_id: Uuid::new_v4(),
         message: if browser { "Check my orders" } else { "Hello" }.into(),
         images: Vec::new(),
@@ -1970,12 +1970,16 @@ async fn the_agent_has_the_user_sign_in_to_its_browser() {
     let offers = |name: &str| h.provider.tools.lock().unwrap().iter().any(|t| t == name);
 
     // An app with no panel for the browser is never asked to sign in there.
-    drain(&mut c.stream(&ask(false)).await.unwrap()).await;
+    drain(&mut c.stream(&ask(false, Uuid::new_v4())).await.unwrap()).await;
     assert!(offers("browser_open"));
     assert!(!offers("browser_sign_in"));
 
-    let (mut up, mut watching) = c.duplex(&WatchBrowser {}).await.unwrap();
-    let mut replies = c.stream(&ask(true)).await.unwrap();
+    let chat = Uuid::new_v4();
+    let watch = WatchBrowser {
+        session_id: Some(chat),
+    };
+    let (mut up, mut watching) = c.duplex(&watch).await.unwrap();
+    let mut replies = c.stream(&ask(true, chat)).await.unwrap();
 
     let question = loop {
         match replies.next().await.unwrap().expect("the turn asks").event {

@@ -16,6 +16,7 @@ use iroh::SecretKey;
 use std::os::unix::fs::PermissionsExt;
 use tokio::{net::TcpListener, sync::mpsc};
 use tokio_tungstenite::tungstenite::Message;
+use uuid::Uuid;
 
 /// Stands in for `agent-browser batch`: it logs each command, and Chrome runs
 /// from an `open` to a `close`.
@@ -97,26 +98,44 @@ async fn a_user_watches_takes_over_and_gives_back() {
         .await
         .expect("signing in")
         .expect("admitted");
+    let chat = Uuid::new_v4();
     let browser = app
         .browsers
-        .of(user.user.id())
+        .of(user.user.id(), &chat.to_string())
         .expect("the server has a browser");
     let client = Client::new(apps.url(), key).expect("a client");
-    let (mut up, mut said) = client.duplex(&WatchBrowser {}).await.expect("watching");
+    let (mut up, mut said) = client
+        .duplex(&WatchBrowser {
+            session_id: Some(chat),
+        })
+        .await
+        .expect("watching");
     let mut next = async || said.next().await.expect("no error").expect("an event");
 
     // Nothing is open yet, and a lock an earlier Chrome left does not stop the first page.
     assert_eq!(next().await, BrowserEvent::Control { user: false });
     assert_eq!(next().await, BrowserEvent::Closed {});
     assert!(browser.command(json!(["snapshot"])).await.is_err());
-    std::fs::create_dir_all(&browser.profile).expect("a profile");
-    let lock = browser.profile.join(LOCKS[0]);
+    std::fs::create_dir_all(&browser.chrome.profile).expect("a profile");
+    let lock = browser.chrome.profile.join(chrome::LOCKS[0]);
     std::os::unix::fs::symlink("gone-1", &lock).expect("a stale lock");
     browser
         .open("https://example.com/login")
         .await
         .expect("opens");
     assert!(lock.symlink_metadata().is_err());
+
+    // Another chat has a page of its own, in the same Chrome, and this one shows nothing of it.
+    let other = app
+        .browsers
+        .of(user.user.id(), "another chat")
+        .expect("the server has a browser");
+    assert!(other.command(json!(["snapshot"])).await.is_err());
+    other.open("https://example.org/").await.expect("opens");
+    assert!(Arc::ptr_eq(&other.chrome, &browser.chrome));
+    let log = std::fs::read_to_string(dir.path().join("log")).expect("the log");
+    let started = log.lines().filter(|line| line.contains("about:blank"));
+    assert_eq!(started.count(), 1, "{log}");
 
     // The agent's typed text stays on the server.
     let url = "https://example.com/login".to_owned();

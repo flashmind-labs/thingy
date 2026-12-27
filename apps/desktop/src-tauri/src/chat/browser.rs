@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tauri::{State, async_runtime::JoinHandle, ipc::Channel};
 use thingy_proto::{BrowserEvent, BrowserInput, WatchBrowser};
 use tokio::sync::mpsc;
+use uuid::Uuid;
 
 /// What the user does, waiting to go up.
 const INPUTS: usize = 1024;
@@ -180,11 +181,13 @@ impl BrowserWatch {
     }
 }
 
-/// Shows the browser into `on_event`, in place of a panel that watched before.
+/// Shows the page of chat `session` into `on_event`, in place of a panel that
+/// watched before. A chat not started yet has no id, and no page.
 #[tauri::command]
 pub fn browser_watch(
     thingy: Service<'_>,
     watch: State<'_, Arc<BrowserWatch>>,
+    session: Option<Uuid>,
     on_event: Channel<BrowserView>,
 ) {
     let thingy = thingy.inner().clone();
@@ -196,7 +199,7 @@ pub fn browser_watch(
     }
 
     let task = tauri::async_runtime::spawn(async move {
-        if let Err(message) = show(&thingy, acts, &on_event).await {
+        if let Err(message) = show(&thingy, session, acts, &on_event).await {
             // A window that closed hears nothing more.
             let _ = on_event.send(BrowserView::Failed { message });
         }
@@ -232,10 +235,11 @@ pub fn browser_unwatch(watch: State<'_, Arc<BrowserWatch>>) {
 
 async fn show(
     thingy: &Arc<Thingy>,
+    session_id: Option<Uuid>,
     mut acts: mpsc::Receiver<BrowserInput>,
     on_event: &Channel<BrowserView>,
 ) -> std::result::Result<(), String> {
-    let opened: Result<_> = thingy.duplex(WatchBrowser {}).await;
+    let opened: Result<_> = thingy.duplex(WatchBrowser { session_id }).await;
     let (mut uplink, mut events) = opened.map_err(|error| {
         log::warn!("the browser did not show: {error}");
         if unknown_op(&error) { TOO_OLD } else { LOST }.to_owned()

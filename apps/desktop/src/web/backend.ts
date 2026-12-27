@@ -344,15 +344,15 @@ let browser: { send(up: unknown): void; cancel(): void } | null = null;
 /// Counts watches, so one that opens after the panel closed ends at once.
 let browserWatches = 0;
 
-/// Shows the server's browser into `channel` until `browser_unwatch`.
-async function watchBrowser(channel: WebChannel<BrowserView>): Promise<void> {
+/// Shows the page of chat `session` in the server's browser into `channel` until `browser_unwatch`.
+async function watchBrowser(session: string | null, channel: WebChannel<BrowserView>): Promise<void> {
   const watch = ++browserWatches;
   browser?.cancel();
   browser = null;
   const failed = () => { if (watch === browserWatches) channel.onmessage({ kind: "failed", message: "The connection to the browser was lost." }); };
 
   try {
-    const opened = await client.stream<unknown>("WatchBrowser", {}, frame => {
+    const opened = await client.stream<unknown>("WatchBrowser", { session_id: session }, frame => {
       const view = browserView(frame);
       if (view) channel.onmessage(view);
     });
@@ -1145,7 +1145,7 @@ export async function webInvoke<T = unknown>(
     }
 
     case "browser_watch":
-      await watchBrowser(args.onEvent as WebChannel<BrowserView>);
+      await watchBrowser(typeof args.session === "string" ? args.session : null, args.onEvent as WebChannel<BrowserView>);
       return undefined as T;
     case "browser_input":
       browser?.send(browserInput(args.act as BrowserAct));

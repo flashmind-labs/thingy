@@ -9,11 +9,14 @@ use crate::{
 
 pub(super) async fn watch_browser(
     cx: Cx,
-    _: WatchBrowser,
+    req: WatchBrowser,
     uplink: Uplink<BrowserInput>,
     sink: Sink<BrowserEvent>,
 ) -> Reply<()> {
-    match cx.app.browsers.of(cx.user.id()) {
+    // A chat not started yet has no id, and no page.
+    let chat = req.session_id.map(|id| id.to_string()).unwrap_or_default();
+
+    match cx.app.browsers.of(cx.user.id(), &chat) {
         Some(browser) => browser::watch(browser, uplink, sink).await,
         None => Ok(sink.send(&BrowserEvent::Unavailable {}).await?),
     }

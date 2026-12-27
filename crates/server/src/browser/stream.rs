@@ -228,7 +228,10 @@ impl Viewer {
                 Vec::new()
             }
             BrowserInput::Drawn { .. } => to_page(input),
-            _ if self.browser.state.borrow().holds > 0 => to_page(input),
+            _ if self.browser.state.borrow().holds > 0 => {
+                self.browser.touch();
+                to_page(input)
+            }
             _ => Vec::new(),
         }
     }
