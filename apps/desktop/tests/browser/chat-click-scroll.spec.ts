@@ -94,7 +94,7 @@ test("allowing a card at the end of the chat keeps following the reply after it"
   await page.evaluate(() => Reflect.get(window, "sendChatEvent")({ kind: "started", run_id: "run-1" }));
   await page.evaluate(() => Reflect.get(window, "sendChatEvent")({ kind: "text", segment: 0, html: `<p>${"Sent. ".repeat(300)}</p>` }));
   await settle(page);
-  expect(await gap(page)).toBeLessThan(2);
+  await expect.poll(() => gap(page)).toBeLessThan(2);
   await expect(page.locator("#latest")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -137,8 +137,8 @@ test("a reader inside a reply still arriving stays where they scrolled", async (
   // Back at the end, the log follows the reply again.
   await page.locator("#latest").click();
   await arrive(140);
-  await settle(page);
-  expect(await gap(page)).toBeLessThan(2);
+  await expect(page.locator("#body table").last().locator("tr")).toHaveCount(140);
+  await expect.poll(() => gap(page)).toBeLessThan(2);
   expect(errors).toEqual([]);
 });
 
@@ -179,7 +179,7 @@ test("a reply with pictures keeps the chat at its end while its text arrives", a
     await page.waitForTimeout(lines % 3 ? 30 : 200);
   }
   await picturesDrawn(page);
-  expect(await gap(page)).toBeLessThan(2);
+  await expect.poll(() => gap(page)).toBeLessThan(2);
   await expect(page.locator("#latest")).toHaveCount(0);
 });
 
@@ -204,7 +204,7 @@ test("Latest goes to the end of a reply whose pictures are redrawn", async ({ pa
   await page.locator("#latest").click();
   await arrive(5);
   await picturesDrawn(page);
-  expect(await gap(page)).toBeLessThan(2);
+  await expect.poll(() => gap(page)).toBeLessThan(2);
   await expect(page.locator("#latest")).toHaveCount(0);
 });
 
@@ -234,7 +234,7 @@ test("a picture made again in one frame does not take the chat off its end", asy
   for (let lines = 1; lines < 9; lines++) {
     await arrive(lines);
     await settle(page);
-    expect(await gap(page)).toBeLessThan(2);
+    await expect.poll(() => gap(page)).toBeLessThan(2);
   }
   await expect(page.locator("#latest")).toHaveCount(0);
 
@@ -243,7 +243,7 @@ test("a picture made again in one frame does not take the chat off its end", asy
   await page.locator("#latest").click();
   await arrive(9);
   await settle(page);
-  expect(await gap(page)).toBeLessThan(2);
+  await expect.poll(() => gap(page)).toBeLessThan(2);
   await expect(page.locator("#latest")).toHaveCount(0);
 });
 

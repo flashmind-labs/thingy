@@ -6,8 +6,10 @@ import type { ChatBody } from "./turn.ts";
 const SETTLE_MS = 600;
 /// How near the end, in pixels, a held view still follows it.
 const END_SLACK = 2;
-/// The share of the way to the end a reveal scrolls each frame.
-const REVEAL_STEP = 0.2;
+/// How long, in milliseconds, a glide takes to close most of its gap to the end.
+const GLIDE_MS = 60;
+/// How long after something arrived what it changes in the layout still glides.
+const ARRIVING_MS = 1000;
 
 /// What the reader last clicked in a log, held where it was on screen.
 /// `scrollTop` is where the hold last left the log; null until its first
@@ -15,10 +17,12 @@ const REVEAL_STEP = 0.2;
 /// pulls a log at its end up as soon as React takes out rows it is about
 /// to put back, and keeps it there once they are back.
 interface Hold { element: Element; top: number; until: number; frame: number; scrollTop: number | null }
-/// A fold opened at the end, which the log follows down to its new end.
-/// `scrollTop` is where the reveal last left the log.
-interface Reveal { until: number; frame: number; scrollTop: number }
-interface Follow { resize: ResizeObserver; changes: MutationObserver; hold: Hold | null; reveal: Reveal | null; off: () => void }
+/// The log on its way down to its new end, as a fold opens there or a reply
+/// arrives. It lasts until `until` and then until it is there. `at` is its
+/// last frame, and `scrollTop` where that left the log.
+interface Glide { until: number; frame: number; at: number; scrollTop: number }
+/// `arriving` is until when growth is something arriving, which the log glides after.
+interface Follow { resize: ResizeObserver; changes: MutationObserver; hold: Hold | null; glide: Glide | null; arriving: number; hooks: EndHooks; off: () => void }
 const followed = new WeakMap<ChatBody, Follow>();
 
 /// Scrolls a log to `to` and notes where that left it, so the scroll it fires
@@ -41,6 +45,8 @@ export interface EndHooks {
   streaming: () => boolean;
   /// The log let go of its end.
   leftEnd: () => void;
+  /// Whether the log may glide after what `followDown` tells it of, not jump.
+  glides: () => boolean;
 }
 
 /// Pins a following log when its content grows or it shrinks; a reader above the end stays
@@ -53,7 +59,7 @@ export function followEnd(box: ChatBody, hooks: EndHooks) {
   if (followed.has(box)) return;
   const resize = frameResize(() => {
     const follow = followed.get(box);
-    if (box.isConnected && box.stuck !== false && !follow?.hold && !follow?.reveal) moveLog(box, box.scrollHeight);
+    if (box.isConnected && box.stuck !== false && !follow?.hold && !follow?.glide) toEnd(box);
   });
   let observed = new Set<HTMLElement>();
   const update = () => {
@@ -72,12 +78,12 @@ export function followEnd(box: ChatBody, hooks: EndHooks) {
     const follow = followed.get(box);
     if (!box.isConnected || box.stuck === false || follow?.hold?.element.isConnected) return;
 
-    // A reveal only undoes the pull, and goes on scrolling from there.
-    if (follow?.reveal) { if (box.scrollTop < follow.reveal.scrollTop) moveLog(box, follow.reveal.scrollTop); return; }
-    moveLog(box, box.scrollHeight);
+    // A glide only undoes the pull, and goes on scrolling from there.
+    if (follow?.glide) { if (box.scrollTop < follow.glide.scrollTop) moveLog(box, follow.glide.scrollTop); return; }
+    toEnd(box);
   });
   changes.observe(box, { childList: true, subtree: true });
-  const follow: Follow = { resize, changes, hold: null, reveal: null, off: holdClicks(box, hooks) };
+  const follow: Follow = { resize, changes, hold: null, glide: null, arriving: 0, hooks, off: holdClicks(box, hooks) };
   followed.set(box, follow);
   // A phone's keyboard takes room from the log itself.
   resize.observe(box);
@@ -100,34 +106,66 @@ export function releaseClick(box: ChatBody) {
   if (!current) return;
 
   if (current.hold) cancelAnimationFrame(current.hold.frame);
-  if (current.reveal) cancelAnimationFrame(current.reveal.frame);
+  if (current.glide) cancelAnimationFrame(current.glide.frame);
   current.hold = null;
-  current.reveal = null;
+  current.glide = null;
+}
+
+/// Takes a following log to its end after something arrived in it.
+export function followDown(box: ChatBody) {
+  const follow = followed.get(box);
+  if (follow) follow.arriving = performance.now() + ARRIVING_MS;
+  if (follow?.hold) releaseClick(box);
+
+  box.stuck = true;
+  toEnd(box);
+}
+
+/// Glides a following log to its end while something arrives, else puts it there.
+function toEnd(box: ChatBody) {
+  const follow = followed.get(box);
+  if (!follow || performance.now() > follow.arriving || !follow.hooks.glides()) {
+    releaseClick(box);
+    moveLog(box, box.scrollHeight);
+    return;
+  }
+
+  // Undoes a pull the browser made since the log was last moved.
+  if (box.top !== undefined && box.scrollTop < box.top) moveLog(box, box.top);
+  if (!follow.glide) glide(box, follow, 0);
 }
 
 /// Scrolls a log at its end down to its new end, a share of the way each
-/// frame, while the fold a click opened settles. Only ever down, so the log
-/// stays at its end; the reader scrolling stops it.
+/// frame, for at least `ms`. Only ever down, so the log stays at its end;
+/// the reader scrolling up stops it. More than a screen behind a reply, it
+/// goes there at once.
+function glide(box: ChatBody, follow: Follow, ms: number) {
+  const now = performance.now();
+  const current: Glide = { until: now + ms, frame: 0, at: now, scrollTop: box.scrollTop };
+  const step = () => {
+    if (follow.glide !== current) return;
+    if (!box.isConnected || box.stuck === false || (box.scrollTop < current.scrollTop && scrolledAway(box, current.scrollTop))) { follow.glide = null; return; }
+
+    const now = performance.now(), settled = now > current.until;
+    const gap = box.scrollHeight - box.clientHeight - box.scrollTop;
+    if (settled && (gap <= END_SLACK || gap > box.clientHeight)) { moveLog(box, box.scrollHeight); follow.glide = null; return; }
+
+    if (gap > 0) moveLog(box, box.scrollTop + Math.max(1, Math.ceil(gap * (1 - Math.exp((current.at - now) / GLIDE_MS)))));
+    current.at = now;
+    current.scrollTop = box.scrollTop;
+    current.frame = requestAnimationFrame(step);
+  };
+  follow.glide = current;
+  current.frame = requestAnimationFrame(step);
+}
+
+/// Follows down the fold a click opened at the end while it settles.
 function reveal(box: ChatBody) {
   const follow = followed.get(box);
   if (!follow) return;
 
   releaseClick(box);
-  const current: Reveal = { until: performance.now() + SETTLE_MS, frame: 0, scrollTop: box.scrollTop };
-  const step = () => {
-    if (follow.reveal !== current) return;
-    if (!box.isConnected || box.stuck === false || scrolledAway(box, current.scrollTop)) { follow.reveal = null; return; }
-
-    const end = box.scrollHeight - box.clientHeight;
-    const gap = end - box.scrollTop;
-    if (gap > 0) moveLog(box, box.scrollTop + Math.max(1, Math.ceil(gap * REVEAL_STEP)));
-    current.scrollTop = box.scrollTop;
-
-    if (performance.now() > current.until && box.scrollHeight - box.scrollTop - box.clientHeight <= END_SLACK) { moveLog(box, box.scrollHeight); follow.reveal = null; return; }
-    current.frame = requestAnimationFrame(step);
-  };
-  follow.reveal = current;
-  current.frame = requestAnimationFrame(step);
+  glide(box, follow, SETTLE_MS);
 }
 
 /// What to hold for `element`: the nearest box round it that no transform moves. A pressed

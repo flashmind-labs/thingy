@@ -455,6 +455,7 @@ function App() {
     followEnd(el, {
       streaming: () => streaming.current,
       leftEnd: () => setAway(true),
+      glides: () => false,
     });
     setAway(false);
 

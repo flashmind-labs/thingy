@@ -319,7 +319,7 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
   :is(.dspin, .drun) { animation-name: spin !important }
   .dok.drawn .dring { opacity: 0 }
   .dok.drawn path { stroke-dashoffset: 0 }
-  :is(.dstep-in, .dok.drawn svg, .dwelcome :is(.davatar, h1, p, .dstarters), .dconnect-in, .dmicerr, .dcoderen.user.fresh) { animation: dfade 150ms ease both !important }
+  :is(.dok.drawn svg, .dwelcome :is(.davatar, h1, p, .dstarters), .dconnect-in, .dmicerr, .dcoderen.user.fresh) { animation: dfade 150ms ease both !important }
   @keyframes dfade { from { opacity: 0 } }
 }
 

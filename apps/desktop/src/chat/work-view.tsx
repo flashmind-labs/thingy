@@ -4,7 +4,7 @@ import { openReader } from "./reader.ts";
 import { ApprovalActions, ApprovalFields } from "./approval-items-view.tsx";
 import { AllParameters } from "./approval-params-view.tsx";
 
-import { Fragment, memo, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type RefObject } from "react";
+import { Fragment, memo, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useStore, type StoreApi } from "zustand";
 import { COPY_ICON, ICON, Icon } from "../ui/icons.tsx";
 import { AvatarFace } from "../ui/avatar.tsx";
@@ -17,16 +17,19 @@ import { AgentTurnHeading, LiveLineView, tickClocks, type TurnHeading } from "./
 import { RouteView } from "./route-view.tsx";
 import { ShownView } from "./shown-view.tsx";
 import { Sources } from "./sources-view.tsx";
-import { AgentsCard, WorkStepRow, WorkStepsRow } from "./step-rows.tsx";
+import { AgentsCard, useArrival, WorkStepRow, WorkStepsRow } from "./step-rows.tsx";
 import { ChartView } from "./chart-view.tsx";
 import { AudioPlayer, VideoPlayer } from "./player.tsx";
 import { playableAs } from "./panel-state.ts";
 import { fileKind, fileSize, GONE, GONE_PIC, loadPic, openFile, openViewer, pictures, savePic, saveSentFile, type PicRef, type ProductCard, type SentFile, type SentImage } from "./media.ts";
 import { VOICE_ICON } from "../bar/live.ts";
 import { drawOpenUi, dropOpenUi } from "../ui/openui.tsx";
-import { patchHtml } from "../ui/patch-html.ts";
+import { paneShown } from "../ui/active.ts";
+import { fadeIn, reducedMotion } from "../ui/dom.ts";
+import { patchHtml, textLength } from "../ui/patch-html.ts";
 import { chatAsk } from "./chat-shell.tsx";
 import { setAsk } from "./queue.ts";
+import { typeOn } from "./typing-state.ts";
 import { send } from "./runs.ts";
 import { PromptEditor } from "./prompt-editor.tsx";
 import type { AskFile } from "./attach.ts";
@@ -48,6 +51,9 @@ export function TranscriptView({ store }: { store: StoreApi<TranscriptState> }) 
 
 const TurnRow = memo(function TurnRow({ view, locked }: { view: TurnView; locked: boolean }) {
   const { turn } = view;
+  // What comes after the turn was seen running arrives; a turn read back is there at once.
+  const live = useRef(false);
+  live.current ||= !!view.work?.running;
   return <div className="turn dcoderlog" data-at={view.at ?? undefined} ref={element => placeTurnElement(turn, element)}>
     {view.system !== null && <div className="dsystem" role="separator">{view.system}</div>}
     {view.prompt !== null && <Prompt turn={turn} html={view.prompt} fresh={view.fresh} locked={locked} onShown={() => setView(turn, { fresh: false })} />}
@@ -56,18 +62,23 @@ const TurnRow = memo(function TurnRow({ view, locked }: { view: TurnView; locked
     {view.files && <div className="dachips"><Files files={view.files} /></div>}
     {view.at !== null && <MessageTime at={view.at} />}
     {view.work && <WorkFlow value={view.work} />}
-    {view.sent && <SentBox sent={view.sent} />}
-    {view.sources.length > 0 && <div className="dsources" aria-label="Sources"><Sources items={view.sources} open={url => void invoke("open_url", { url }).catch(() => {})} /></div>}
-    {view.approval && <div className="dcard"><Approval value={view.approval} /></div>}
+    {view.sent && <SentBox sent={view.sent} live={live.current} />}
+    {view.sources.length > 0 && <Arriving live={live.current} className="dsources" label="Sources"><Sources items={view.sources} open={url => void invoke("open_url", { url }).catch(() => {})} /></Arriving>}
+    {view.approval && <Arriving live={live.current} className="dcard"><Approval value={view.approval} /></Arriving>}
     {view.answered !== null && <div className="dmuted">{view.answered}</div>}
     {view.secret && <SecretCard value={view.secret} />}
     {view.choice && <ChoiceCard value={view.choice} />}
-    {view.error !== null && <div className="derrcard"><b>The turn did not finish</b><span>{view.error}</span></div>}
+    {view.error !== null && <Arriving live={live.current} className="derrcard"><b>The turn did not finish</b><span>{view.error}</span></Arriving>}
     {view.stopped && <Stopped value={view.stopped} />}
-    {view.replies && <div className="dreplies"><Suggestions replies={view.replies.list} send={view.replies.send} /></div>}
-    {view.actions && <div className="dreplyacts"><ReplyActionsView value={view.actions} /></div>}
+    {view.replies && <Arriving live={live.current} className="dreplies"><Suggestions replies={view.replies.list} send={view.replies.send} /></Arriving>}
+    {view.actions && <Arriving live={live.current} className="dreplyacts"><ReplyActionsView value={view.actions} /></Arriving>}
   </div>;
 });
+
+/// A part of a turn, which fades in when it comes while the turn is watched.
+function Arriving({ live, className, label, children }: { live: boolean; className: string; label?: string; children: ReactNode }) {
+  return <div className={className} aria-label={label} ref={useArrival<HTMLDivElement>(live)}>{children}</div>;
+}
 
 const MessageTime = memo(function MessageTime({ at }: { at: number }) {
   const date = new Date(at);
@@ -102,11 +113,9 @@ function selecting(node: HTMLElement | null) {
   return !!node && !!selection && !selection.isCollapsed && selection.containsNode(node, true);
 }
 
-/// What the user said. A prompt sent just now pops up out of the composer
-/// once; the class goes when that ends, so the bubble does not pop again
-/// when its chat is shown again. Edit opens it as a field in its place.
+/// What the user said. A prompt sent just now fades in once. Edit opens it as a field in its place.
 function Prompt({ turn, html, fresh, locked, onShown }: { turn: Turn; html: string; fresh: boolean; locked: boolean; onShown(): void }) {
-  const box = useRef<HTMLDivElement>(null), shown = useHeld(html, box);
+  const box = useArrival<HTMLDivElement>(fresh), shown = useHeld(html, box);
   const [editing, setEditing] = useState(false);
   if (editing) return <PromptEditor turn={turn} locked={locked} close={() => setEditing(false)} />;
   return <div className={`dcoderen user md${fresh ? " fresh" : ""}`} ref={box} onAnimationEnd={event => { if (fresh && event.target === event.currentTarget) onShown(); }}><b>You</b><div className="said" dangerouslySetInnerHTML={{ __html: shown }} />{!locked && <button type="button" className="dcopy dprompt-edit-open" data-act="editPrompt" aria-label="Edit message" title="Edit" onClick={() => setEditing(true)}><Icon name="edit" /></button>}</div>;
@@ -123,7 +132,7 @@ function WorkFlow({ value }: { value: WorkView }) {
   const writing = value.running && value.live === null && endsInText;
   const lastWork = trailing ? -1 : value.blocks.findLastIndex(block => block.kind === "work");
   return <>{value.blocks.map((block, index) => block.kind === "text"
-    ? <Reply key={block.key} html={block.html} face={block.face} writing={writing && index === value.blocks.length - 1} running={value.running && index === value.blocks.length - 1} />
+    ? <Reply key={block.key} html={block.html} face={block.face} writing={writing && index === value.blocks.length - 1} last={index === value.blocks.length - 1} running={value.running && index === value.blocks.length - 1} />
     : <WorkBox key={block.key} box={block.key} work={value} rows={block.rows} heading={index === 0 ? value.heading : null} fold={block.fold} live={index === lastWork ? value.live : null} />)}
     {trailing && <WorkBox key="live" box="live" work={value} rows={NO_ROWS} heading={null} fold={null} live={value.live} />}</>;
 }
@@ -133,16 +142,19 @@ const NO_ROWS: readonly WorkRow[] = [];
 /// changes, so pictures filled in it stay, and waits while the user selects
 /// in it. Thingy's face sits beside the turn's first text. The text sits
 /// in a block, not a `display: contents` box: WebKit finds no paragraph end
-/// through one, so a triple click ran on into the next blocks.
-const Reply = memo(function Reply({ html, face, writing, running }: { html: string; face: boolean; writing: boolean; running: boolean }) {
+/// through one, so a triple click ran on into the next blocks. While it is
+/// written it types out, and goes on to its end unless something follows it.
+const Reply = memo(function Reply({ html, face, writing, last, running }: { html: string; face: boolean; writing: boolean; last: boolean; running: boolean }) {
   const box = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
-    if (box.current) showHtml(box.current, html);
-  }, [html]);
+    if (!box.current) return;
+    if (last && (writing || typing.has(box.current))) typeHtml(box.current, html);
+    else { stopTyping(box.current); showHtml(box.current, html); }
+  }, [html, writing, last]);
   useLayoutEffect(() => {
     const element = box.current;
-    return () => { if (element) dropOpenUi(element); };
+    return () => { if (element) { stopTyping(element); dropOpenUi(element); } };
   }, []);
 
   return <div className={`dcoderen agent md${writing ? " writing" : ""}${running ? " running" : ""}`}>{face && <ReplyFace />}<div className="dreplytext" ref={box} /></div>;
@@ -151,6 +163,50 @@ const Reply = memo(function Reply({ html, face, writing, running }: { html: stri
 /// Thingy's face beside a reply, still: only the prompt's face moves. The simple look shows it.
 function ReplyFace() {
   return <AvatarFace mood="idle" className="dreplyface" still />;
+}
+
+/// A reply being typed: its newest markup, how much of its text shows and
+/// the frame that types on, `null` while all of it shows.
+interface Typing { html: string; total: number; shown: number; at: number; frame: number | null }
+const typing = new WeakMap<HTMLElement, Typing>();
+
+function stopTyping(el: HTMLElement) {
+  const now = typing.get(el);
+  if (now?.frame != null) cancelAnimationFrame(now.frame);
+  typing.delete(el);
+}
+
+/// Types the text new in `html` out in `el`. Off screen, with Reduce motion
+/// or under a selection it shows as `showHtml` does.
+function typeHtml(el: HTMLElement, html: string) {
+  const now = typing.get(el) ?? { html, total: 0, shown: 0, at: 0, frame: null };
+  typing.set(el, now);
+  now.html = html;
+  now.total = textLength(html);
+  if (now.frame !== null) return;
+
+  const step = () => {
+    now.frame = null;
+    const at = performance.now();
+
+    if (!paneShown() || !el.isConnected || reducedMotion() || selecting(el)) {
+      showHtml(el, now.html);
+      now.shown = now.total;
+      return;
+    }
+
+    waiting.delete(el);
+    now.shown = typeOn(now.shown, now.total, at - now.at);
+    now.at = at;
+
+    if (now.shown >= now.total) { showHtml(el, now.html); return; }
+    keepingScroll(el, () => { patchHtml(el, now.html, Math.floor(now.shown)); written.delete(el); drawOpenUi(el, answerFromBlock); });
+    now.frame = requestAnimationFrame(step);
+  };
+
+  // The first characters show with the update that brought them.
+  now.at = performance.now() - 1000 / 60;
+  step();
 }
 
 const written = new WeakMap<HTMLElement, string>(), waiting = new WeakMap<HTMLElement, string>();
@@ -227,8 +283,15 @@ function WorkBox({ work, box: name, ...value }: WorkBoxValue & { work: WorkView;
   </div>;
 }
 
-function SentBox({ sent }: { sent: Sent }) {
-  return <div className="files dgrid6">{sent.pictures.length > 0 && <div className="drpics"><ReplyPictures images={sent.pictures} /></div>}{sent.items.map((item, index) => <SentPart key={`${item.kind}:${index}`} item={item} />)}</div>;
+function SentBox({ sent, live }: { sent: Sent; live: boolean }) {
+  const box = useRef<HTMLDivElement>(null), seen = useRef(new WeakSet<Element>());
+  useLayoutEffect(() => {
+    for (const item of box.current?.children ?? []) {
+      if (live && !seen.current.has(item) && item instanceof HTMLElement) fadeIn(item);
+      seen.current.add(item);
+    }
+  }, [sent]);
+  return <div className="files dgrid6" ref={box}>{sent.pictures.length > 0 && <div className="drpics"><ReplyPictures images={sent.pictures} /></div>}{sent.items.map((item, index) => <SentPart key={`${item.kind}:${index}`} item={item} />)}</div>;
 }
 
 function SentPart({ item }: { item: SentItem }) {
@@ -386,7 +449,7 @@ const Approval = memo(function Approval({ value }: { value: ApprovalView }) {
 /// so the secret is in no state: it is read once on send, then cleared.
 const SecretCard = memo(function SecretCard({ value }: { value: SecretView }) {
   const field = useRef<HTMLInputElement>(null);
-  const fieldId = useId();
+  const fieldId = useId(), card = useArrival<HTMLFormElement>(true);
   const notice = phaseNotice(value.phase);
   if (notice !== null) return <div className="dmuted dsecret-done">{notice}</div>;
 
@@ -399,7 +462,7 @@ const SecretCard = memo(function SecretCard({ value }: { value: SecretView }) {
     input.value = "";
     value.answer({ kind: "send", secret });
   };
-  return <form className="dcard dsecret" onSubmit={event => { event.preventDefault(); send(); }}>
+  return <form className="dcard dsecret" ref={card} onSubmit={event => { event.preventDefault(); send(); }}>
     <div className="head"><div className="dcol"><label htmlFor={fieldId}><b>{value.ask.prompt}</b></label><small>{destination(value.ask)}</small></div></div>
     <div className="dsecret-field"><input id={fieldId} ref={field} type="password" autoFocus autoComplete="off" spellCheck={false} disabled={sending} /></div>
     {error !== null && <div className="dsecret-error" role="alert">{error}</div>}
@@ -412,7 +475,7 @@ const SecretCard = memo(function SecretCard({ value }: { value: SecretView }) {
 const ChoiceCard = memo(function ChoiceCard({ value }: { value: ChoiceView }) {
   const [own, setOwn] = useState("");
   const { ask, phase } = value;
-  const questionId = useId();
+  const questionId = useId(), card = useArrival<HTMLDivElement>(true);
   if (phase.kind === "answered") return <AnsweredChoiceCard choice={answeredChoice(ask, phase.reply)} />;
   if (phase.kind === "gone") return <div className="dmuted dchoice-done">The question was no longer waiting</div>;
 
@@ -425,7 +488,7 @@ const ChoiceCard = memo(function ChoiceCard({ value }: { value: ChoiceView }) {
     setOwn("");
     value.answer(reply);
   };
-  return <div className="dcard dchoice" role="group" aria-labelledby={questionId} data-waiting="">
+  return <div className="dcard dchoice" ref={card} role="group" aria-labelledby={questionId} data-waiting="">
     <div className="head"><b id={questionId}>{ask.question}</b></div>
     <div className="dchoice-options">{ask.options.map((option, index) => <button key={`${index}:${option.label}`} type="button" className="dbtn dchoice-option" aria-pressed={ask.multi_select ? selected.includes(index) : undefined} disabled={sending} onClick={() => value.press(index)}>
       <kbd>{index + 1}</kbd><span className="dcol"><span>{option.label}</span>{option.description && <small>{option.description}</small>}</span>
@@ -452,7 +515,7 @@ const Suggestions = memo(function Suggestions({ replies, send }: { replies: read
   return <>{replies.map((reply, i) => <button className="dbtn" key={`${i}:${reply}`} onClick={() => send(reply)}>{reply}</button>)}</>;
 });
 function Thought({ value, onToggle }: { value: WorkThought; onToggle(open: boolean): void }) {
-  const box = useRef<HTMLDivElement>(null), ended = useRef<HTMLDivElement>(null);
+  const box = useArrival<HTMLDivElement>(value.live), ended = useRef<HTMLDivElement>(null);
   const [folded, setFolded] = useState(false);
   // A thought that just ended is laid out open once, then folds, so the fold animates.
   useLayoutEffect(() => {
