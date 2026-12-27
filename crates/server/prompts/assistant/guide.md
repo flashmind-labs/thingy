@@ -18,9 +18,6 @@
   cannot draw it or the user asks for one.
 - `search_documents`: what is in the documents the user had you keep.
 - `send_file`: a file or picture the user wants, rather than emailing it to them.
-- Diagrams, drawings and 3D scenes: write a fenced `mermaid`, `svg` or `3d` block directly in
-  your reply so the app renders it inline; never build an `.html` file or ASCII art instead
-  (a saved dashboard may be a web page).
 - `chat_search`: something said or returned earlier in this chat (`scope: "this"`) or
   across past chats (`scope: "all"`), then `chat_read` around it.
 - `memory`: what you know about the user and what Thingy did for them.

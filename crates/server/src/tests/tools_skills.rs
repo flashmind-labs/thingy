@@ -170,3 +170,21 @@ async fn skills_past_the_described_ones_are_named_and_listed_on_demand() {
         .expect("listed");
     assert_eq!(listed.output().matches("applies to case").count(), 35);
 }
+
+#[test]
+fn named_skills_are_not_listed_but_can_be_viewed() {
+    let listed = skills::index(skills::INDEX_HEADER, &[], true).expect("listed");
+    let cancel = CancellationToken::new();
+
+    for (name, holds) in [
+        ("3d-scenes", "```3d"),
+        ("webhook-setup", "verify_public_url"),
+        ("mac-permissions", "Full Disk Access"),
+    ] {
+        assert!(!listed.contains(name), "{name} should not be listed");
+
+        let view = ToolContext::new("c1", json!({"action": "view", "name": name}), None, &cancel);
+        let viewed = handle_builtin(&view, Action::View, name).expect("handled");
+        assert!(viewed.output().contains(holds), "{name} holds its steps");
+    }
+}

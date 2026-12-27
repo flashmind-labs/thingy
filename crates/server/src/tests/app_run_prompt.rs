@@ -96,3 +96,23 @@ fn the_users_instructions_come_last_and_only_when_written() {
     assert!(with.starts_with("Rules.\n\n## User instructions"));
     assert!(with.ends_with("\n\nAlways answer in haiku."));
 }
+
+#[test]
+fn long_how_to_text_stays_in_skills_the_prompt_names() {
+    let prompt = render(&["run_command", "send_file", "create_webhook"], None);
+
+    assert!(prompt.contains("`3d-scenes` skill"));
+    assert!(prompt.contains("`webhook-setup` skill"));
+    assert!(prompt.contains("`mac-permissions` on a Mac"));
+    assert!(!prompt.contains("icosahedron"));
+    assert!(!prompt.contains("X-Hub-Signature-256"));
+
+    assert!(!render(&["web_search"], None).contains("webhook-setup"));
+}
+
+#[test]
+fn the_commands_part_is_the_same_with_and_without_a_mac() {
+    let tools = ["run_command", "send_file"];
+
+    assert_eq!(render(&tools, Some(Access::ALL)), render(&tools, None));
+}

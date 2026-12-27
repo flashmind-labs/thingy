@@ -81,10 +81,6 @@ const PARTS: &[Part] = &[
         text: include_str!("../../../prompts/assistant/server.md"),
     },
     Part {
-        when: |offer| offer.has("run_command") && offer.mac(|mac| mac.commands),
-        text: include_str!("../../../prompts/assistant/mac-commands.md"),
-    },
-    Part {
         when: |offer| offer.mac(|mac| mac.screen && !mac.commands),
         text: NO_COMMANDS,
     },

@@ -51,9 +51,9 @@ impl Tool for SkillTool {
     }
     fn description(&self) -> &str {
         "Skills: built-in Thingy guides and how the user likes recurring tasks done. `view` loads \
-         any skill the context lists, by name: load it before starting a task it covers. `list` \
-         says when each of the user's skills applies, for those the context only names. `create` \
-         saves a new user skill when the user asks to keep a way of doing something: a short \
+         any skill the context lists or your instructions name: load it before starting a task it \
+         covers. `list` says when each of the user's skills applies, for those the context only \
+         names. `create` saves a new user skill when the user asks to keep a way of doing something: a short \
          name, a one-line description of when it applies, and the steps as the body. `update` \
          rewrites an existing user skill by name with the full new body. Built-in skills are \
          read-only."

@@ -47,8 +47,18 @@ pub struct BuiltinSkill {
     pub name: &'static str,
     pub description: &'static str,
     pub body: &'static str,
-    /// Only listed when the user is on their computer in a live typed chat.
-    pub desktop_only: bool,
+    pub listing: Listing,
+}
+
+/// Where the model learns that a built-in skill exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listing {
+    /// In the context's skill list, on every device.
+    Everywhere,
+    /// In the list only when the user is on their computer in a live typed chat.
+    Desktop,
+    /// Not in the list: the system prompt names it where it applies.
+    Named,
 }
 
 /// OpenUI native interface blocks (dashboards, maps, photo cards, charts, tables, forms).
@@ -56,7 +66,7 @@ pub const BUILTIN_OPENUI: BuiltinSkill = BuiltinSkill {
     name: "openui",
     description: "Draw interactive native UI blocks in the desktop app: dashboards, maps with pins, photo cards, charts, tables, filters, and forms",
     body: include_str!("../../prompts/interface-blocks.md"),
-    desktop_only: true,
+    listing: Listing::Desktop,
 };
 
 /// Dashboards saved as web pages, for what OpenUI cannot draw.
@@ -64,7 +74,7 @@ pub const BUILTIN_WEB_DASHBOARD: BuiltinSkill = BuiltinSkill {
     name: "web-dashboard",
     description: "Build a saved dashboard as a web page (HTML, CSS and JS), when the user asks for one or OpenUI cannot draw it",
     body: include_str!("../../prompts/web-dashboard.md"),
-    desktop_only: true,
+    listing: Listing::Desktop,
 };
 
 /// Teaching a topic step by step.
@@ -72,11 +82,42 @@ pub const BUILTIN_TEACH_ME: BuiltinSkill = BuiltinSkill {
     name: "teach-me",
     description: "Teach a topic step by step and check understanding, only when the user asks to be taught or to study it, not for a plain question",
     body: include_str!("../../prompts/teach-me.md"),
-    desktop_only: false,
+    listing: Listing::Everywhere,
+};
+
+/// The format of a `3d` block, named by the prompt's part on inline visuals.
+pub const BUILTIN_3D_SCENES: BuiltinSkill = BuiltinSkill {
+    name: "3d-scenes",
+    description: "The format of an interactive 3D scene drawn in a reply, with staged motion",
+    body: include_str!("../../prompts/skills/3d-scenes.md"),
+    listing: Listing::Named,
+};
+
+/// Setting up webhooks, app triggers and the public domain, named by the prompt's webhook part.
+pub const BUILTIN_WEBHOOK_SETUP: BuiltinSkill = BuiltinSkill {
+    name: "webhook-setup",
+    description: "Set up inbound webhooks, app triggers and the server's public domain",
+    body: include_str!("../../prompts/skills/webhook-setup.md"),
+    listing: Listing::Named,
+};
+
+/// What to do when macOS denies a command, named by the prompt's part on commands.
+pub const BUILTIN_MAC_PERMISSIONS: BuiltinSkill = BuiltinSkill {
+    name: "mac-permissions",
+    description: "What to tell the user when macOS denies a command a file, a folder or an app",
+    body: include_str!("../../prompts/skills/mac-permissions.md"),
+    listing: Listing::Named,
 };
 
 /// Every Thingy-controlled built-in skill, in listing order.
-pub const BUILTINS: &[BuiltinSkill] = &[BUILTIN_OPENUI, BUILTIN_WEB_DASHBOARD, BUILTIN_TEACH_ME];
+pub const BUILTINS: &[BuiltinSkill] = &[
+    BUILTIN_OPENUI,
+    BUILTIN_WEB_DASHBOARD,
+    BUILTIN_TEACH_ME,
+    BUILTIN_3D_SCENES,
+    BUILTIN_WEBHOOK_SETUP,
+    BUILTIN_MAC_PERMISSIONS,
+];
 
 /// Looks up a built-in skill by name (case-insensitive).
 pub fn builtin(name: &str) -> Option<&'static BuiltinSkill> {
@@ -95,10 +136,11 @@ pub fn index(header: &str, skills: &[SkillRow], include_desktop_builtins: bool) 
     let mut text = String::from(header);
     let mut any = false;
 
-    for skill in BUILTINS
-        .iter()
-        .filter(|skill| !skill.desktop_only || include_desktop_builtins)
-    {
+    for skill in BUILTINS.iter().filter(|skill| match skill.listing {
+        Listing::Everywhere => true,
+        Listing::Desktop => include_desktop_builtins,
+        Listing::Named => false,
+    }) {
         let _ = write!(text, "\n- {}: {}", skill.name, skill.description);
         any = true;
     }

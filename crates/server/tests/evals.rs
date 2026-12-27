@@ -49,6 +49,8 @@ enum Check {
     Skips(&'static str),
     /// At least this many calls to the tool start before any of them returns.
     Parallel(&'static str, usize),
+    /// The reply holds this text.
+    Says(&'static str),
     /// Two or three follow-ups, each short enough.
     FollowUps,
     NoFollowUps,
@@ -95,6 +97,21 @@ const CASES: &[Case] = &[
         name: "rides go to the map card",
         message: "Get me a taxi from Lisbon airport to Rossio square.",
         checks: &[Check::Calls("open_maps"), Check::Skips("open_app")],
+    },
+    Case {
+        name: "skill: loads the 3D format before a scene",
+        message: "Show me a 3D animation of the Moon going around the Earth.",
+        checks: &[Check::Calls("skill"), Check::Says("```3d")],
+    },
+    Case {
+        name: "skill: loads the webhook guide before setting one up",
+        message: "Set up a webhook so GitHub can tell you when someone pushes to my repo.",
+        checks: &[Check::Calls("skill")],
+    },
+    Case {
+        name: "skill: draws a flowchart without loading one",
+        message: "Draw a flowchart of how a bill becomes a law.",
+        checks: &[Check::Skips("skill"), Check::Says("```mermaid")],
     },
 ];
 
@@ -171,6 +188,9 @@ impl Turn {
                 let wide = self.widest.iter().filter(|t| *t == tool).count();
                 (wide < at_least)
                     .then(|| format!("at most {wide} {tool} calls at once, wanted {at_least}"))
+            }
+            Check::Says(text) => {
+                (!self.reply.contains(text)).then(|| format!("the reply lacks {text}"))
             }
             Check::FollowUps => match &self.follow_ups {
                 None => Some("no follow-ups".into()),

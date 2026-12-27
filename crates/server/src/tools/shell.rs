@@ -237,7 +237,7 @@ impl RunCommandTool {
                  setsid nohup CMD > /data/workspace/CMD.log 2>&1 &.",
                 "On the Mac it runs with the user's login zsh (.zprofile and .zshrc, so Homebrew \
                  is on PATH) in the home folder; a brew install there shows the user a card \
-                 first.",
+                 first. mdfind finds files fast.",
             )
         );
 
