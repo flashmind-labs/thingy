@@ -18,7 +18,7 @@ import type { LiveLine } from "./turn-steps-state.ts";
 import type { TurnHeading } from "./turn-heading-view.tsx";
 import type { ChatBody } from "../ui/turn.ts";
 import type { SecretAnswer, SecretAsk, SecretPhase } from "./secret-cards-state.ts";
-import type { CalledCard } from "./shown-state.ts";
+import type { CalledCard, MapCard } from "./shown-state.ts";
 import type { AnsweredChoice, ChoiceAsk, ChoicePhase, ChoiceReply } from "./choice-cards-state.ts";
 
 /// A turn of one chat's transcript.
@@ -54,6 +54,7 @@ export type SentItem =
   | { kind: "products"; cards: SentCards }
   | { kind: "file"; file: SentFile }
   | { kind: "chart"; chart: Chart }
+  | { kind: "map"; map: MapCard }
   | CalledCard
   | { kind: "choice"; choice: AnsweredChoice };
 export interface Sent { pictures: readonly SentImage[]; items: readonly SentItem[] }

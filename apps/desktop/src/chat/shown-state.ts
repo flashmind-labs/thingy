@@ -19,6 +19,22 @@ export interface ShownCard {
   files: SentFile[];
 }
 
+/// A place an `open_maps` result puts on the map (`PlacePin`).
+export interface PlacePin {
+  label: string;
+  latitude: number;
+  longitude: number;
+  address: string | null;
+  /// From the user, or from the middle of the search.
+  distance_m: number | null;
+}
+
+/// The places an `open_maps` result puts on a map (`MapCard`).
+export interface MapCard {
+  title: string;
+  pins: PlacePin[];
+}
+
 /// A card a tool call names by its id and the app fetches.
 export type CalledCard = { kind: "route"; callId: string } | { kind: "shown"; callId: string };
 
@@ -100,6 +116,35 @@ function parseFile(value: unknown): SentFile | null {
   const { id, name, mime, size } = value;
   if (typeof id !== "string" || !id || typeof name !== "string") return null;
   return { id, name, mime: text(mime), size: typeof size === "number" ? size : 0 };
+}
+
+/// The map in the `output` of an `open_maps` call, or null when it names no
+/// places, as those from before the server looked them up.
+export function parseMapCard(name: string, success: boolean, output: string): MapCard | null {
+  if (name !== "open_maps" || !success) return null;
+  let value: unknown;
+
+  try {
+    value = JSON.parse(output);
+  } catch {
+    return null;
+  }
+
+  if (!isRecord(value) || !Array.isArray(value.pins)) return null;
+  const pins = value.pins.flatMap((item): PlacePin[] => {
+    if (!isRecord(item)) return [];
+    const { label, latitude, longitude, address, distance_m } = item;
+    if (typeof label !== "string" || typeof latitude !== "number" || typeof longitude !== "number") return [];
+    return [{ label, latitude, longitude, address: typeof address === "string" ? address : null, distance_m: typeof distance_m === "number" ? distance_m : null }];
+  });
+  return pins.length ? { title: text(value.title), pins } : null;
+}
+
+/// What a pin says under its name: its address and how far it is.
+export function pinDetail(pin: PlacePin): string | null {
+  const away = pin.distance_m === null ? null
+    : pin.distance_m < 1000 ? `${Math.round(pin.distance_m / 10) * 10} m` : `${(pin.distance_m / 1000).toFixed(1)} km`;
+  return [pin.address, away].filter(part => part !== null).join(" · ") || null;
 }
 
 const MAIL_APPS: readonly MailApp[] = ["gmail", "outlook", "fastmail"];

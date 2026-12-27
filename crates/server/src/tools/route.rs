@@ -4,6 +4,7 @@
 use crate::{
     account::user::User,
     protocol::{RouteCard, RouteLeg, RouteOption, RoutePoint, RouteStop},
+    routines::places::Point,
 };
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
@@ -15,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    fmt::{self, Display, Formatter, Write},
+    fmt::Write,
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
@@ -36,8 +37,9 @@ const SHAPE_POINTS: usize = 96;
 /// A wait between legs past which a route is dropped when another has none.
 const LONG_WAIT: Duration = Duration::from_secs(60 * 60);
 
-/// The client every run's `get_route` shares, with its cache.
+/// The client every run's `get_route` and `open_maps` share, with its cache.
 pub struct Transitous {
+    base: String,
     client: Client,
     cache: Mutex<HashMap<String, Cached>>,
     slots: Semaphore,
@@ -50,7 +52,13 @@ struct Cached {
 
 impl Transitous {
     pub fn new() -> Result<Self> {
+        Self::at(BASE)
+    }
+
+    /// A client of the Transitous API at `base`.
+    pub fn at(base: &str) -> Result<Self> {
         Ok(Self {
+            base: base.to_owned(),
             client: thingy_proto::https::client()
                 .user_agent(USER_AGENT)
                 .timeout(Duration::from_secs(20))
@@ -62,7 +70,7 @@ impl Transitous {
 
     /// GETs `path` with `query`, from the cache when asked recently.
     async fn get(&self, path: &str, query: &[(&str, String)]) -> Result<Value> {
-        let url = Url::parse_with_params(&format!("{BASE}{path}"), query)?;
+        let url = Url::parse_with_params(&format!("{}{path}", self.base), query)?;
         let key = url.to_string();
 
         if let Some(body) = self.cached(&key) {
@@ -98,41 +106,66 @@ impl Transitous {
             .map(|cached| cached.body.clone())
     }
 
-    /// The best match for `text`, near `near` when given.
-    async fn geocode(
+    /// The matches for `text`, best first, those near `near` ahead when given.
+    pub(super) async fn geocode(
         &self,
         text: &str,
         near: Option<Point>,
         language: &str,
-    ) -> Result<Option<Found>> {
+    ) -> Result<Vec<Found>> {
         let mut query = vec![("text", text.to_owned()), ("language", language.to_owned())];
         if let Some(near) = near {
-            query.push(("place", near.to_string()));
+            query.push(("place", format!("{},{}", near.latitude, near.longitude)));
         }
 
         let body = self.get("/v1/geocode", &query).await?;
-        let found: Vec<Found> = serde_json::from_value(body)?;
-        Ok(found.into_iter().next())
+        Ok(serde_json::from_value(body)?)
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Point {
-    latitude: f64,
-    longitude: f64,
-}
-
-impl Display for Point {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "{},{}", self.latitude, self.longitude)
-    }
+/// A place the geocoder knows.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Found {
+    pub(super) name: String,
+    lat: f64,
+    lon: f64,
+    street: Option<String>,
+    house_number: Option<String>,
+    #[serde(default)]
+    areas: Vec<Area>,
 }
 
 #[derive(Deserialize)]
-struct Found {
+struct Area {
     name: String,
-    lat: f64,
-    lon: f64,
+    /// Whether it is the one to name the place by, usually its town.
+    #[serde(default)]
+    default: bool,
+}
+
+impl Found {
+    pub(super) fn point(&self) -> Point {
+        Point {
+            latitude: self.lat,
+            longitude: self.lon,
+        }
+    }
+
+    /// Its street and town, as far as the map data has them.
+    pub(super) fn address(&self) -> Option<String> {
+        let street = self.street.as_ref().map(|street| match &self.house_number {
+            Some(number) => format!("{street} {number}"),
+            None => street.clone(),
+        });
+        let town = self.areas.iter().find(|area| area.default);
+        let parts: Vec<String> = street
+            .into_iter()
+            .chain(town.map(|area| area.name.clone()))
+            .collect();
+
+        (!parts.is_empty()).then(|| parts.join(", "))
+    }
 }
 
 #[derive(Deserialize)]
@@ -328,8 +361,8 @@ impl GetRouteTool {
         };
         let tz: Option<Tz> = location.and_then(|location| location.timezone.parse().ok());
         let mut query = vec![
-            ("fromPlace", from.to_string()),
-            ("toPlace", to.to_string()),
+            ("fromPlace", format!("{},{}", from.latitude, from.longitude)),
+            ("toPlace", format!("{},{}", to.latitude, to.longitude)),
             ("arriveBy", args.arrive_by.to_string()),
             ("language", language.to_owned()),
         ];
@@ -378,6 +411,8 @@ impl GetRouteTool {
             .transitous
             .geocode(name, near, language)
             .await?
+            .into_iter()
+            .next()
             .with_context(|| format!("{label} {name:?} not found; give coordinates."))?;
         let _ = writeln!(
             out,
@@ -392,7 +427,7 @@ impl GetRouteTool {
 }
 
 /// The language for stop and line names: the one asked for if it looks like a code, else English.
-fn language(asked: Option<&str>) -> &str {
+pub(super) fn language(asked: Option<&str>) -> &str {
     asked
         .filter(|code| {
             (2..=8).contains(&code.len())

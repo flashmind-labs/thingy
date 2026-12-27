@@ -190,8 +190,8 @@ impl PlaceTool {
             (Some(point), _) => point,
             (None, None) => {
                 return Ok(Err(
-                    "the phone has not shared its location, so location may be \
-                    off for Thingy. Ask the user to turn it on and say it again."
+                    "the phone does not share its location. Ask the user to open Thingy \
+                     on the phone, turn on Share location in Profile and say it again."
                         .into(),
                 ));
             }

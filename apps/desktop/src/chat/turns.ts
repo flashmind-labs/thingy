@@ -17,7 +17,7 @@ import type { ChatBody, TurnThought } from "../ui/turn.ts";
 import { body } from "./chat.ts";
 import { send, stopAgent } from "./runs.ts";
 import { invoke } from "../ui/tauri.ts";
-import type { CalledCard } from "./shown-state.ts";
+import type { CalledCard, MapCard } from "./shown-state.ts";
 
 /// What a tool sent with its result, shown under the reply.
 export interface ToolOutput {
@@ -29,6 +29,8 @@ export interface ToolOutput {
   /// A `show_cards` result's cards, as HTML.
   cards: string | null;
   chart: Chart | null;
+  /// An `open_maps` result's places.
+  map: MapCard | null;
   /// An `ask_user` result's card, answered.
   choice: AnsweredChoice | null;
 }
@@ -175,6 +177,7 @@ export function toolOutput(turn: Turn, x: ToolOutput, called: CalledCard | null)
   if (x.products) items.push({ kind: "products", cards: { kind: "products", cards: x.products } });
   if (x.cards) items.push({ kind: "products", cards: { kind: "html", html: x.cards } });
   if (x.chart) items.push({ kind: "chart", chart: x.chart });
+  if (x.map) items.push({ kind: "map", map: x.map });
   if (called) items.push(called);
   if (x.choice) items.push({ kind: "choice", choice: x.choice });
   const sent: Sent = { pictures, items };

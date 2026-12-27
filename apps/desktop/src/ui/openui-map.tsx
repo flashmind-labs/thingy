@@ -75,6 +75,8 @@ function pinKey(pins: readonly MapPin[]): string {
 
 function mapsUrl(pin: MapPin): string {
   const ll = `${pin.lat.toFixed(6)},${pin.lng.toFixed(6)}`;
+  // On Android this opens the Maps app; Apple's address does not.
+  if (/Android/i.test(navigator.userAgent)) return `https://www.google.com/maps/search/?api=1&query=${ll}`;
   return `https://maps.apple.com/?ll=${ll}&q=${encodeURIComponent(pin.label)}`;
 }
 

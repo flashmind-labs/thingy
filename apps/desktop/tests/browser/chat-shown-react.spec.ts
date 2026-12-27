@@ -38,3 +38,30 @@ test("a shown email card from history opens the email in the reader", async ({ p
   await expect(reader).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test("a place search from history draws its places on a map", async ({ page }) => {
+  const errors = pageErrors(page);
+  await page.route("https://tiles.openfreemap.org/**", route => route.fulfill({ json: { version: 8, sources: {}, layers: [] } }));
+  const user = { role: "user", text: "Corner shops near me", at: 1, images: [], model: "", thinking: "" };
+  const call = { kind: "tool", name: "open_maps", label: null, success: true, route: null, shown: null, file: null, images: [], products: null, cards: null, chart: null, agent: null, output: "", arguments: null };
+  const map = { title: "Corner Shop", pins: [
+    { label: "Corner Shop", latitude: 41.401, longitude: 2.2, address: "Main Street 5", distance_m: 111 },
+    { label: "Corner Shop", latitude: 41.42, longitude: 2.2, address: "Exampletown", distance_m: 2224 },
+  ] };
+  // A call from before the server looked places up has no map.
+  const steps = [{ ...call, map: null }, { ...call, map }, { kind: "text", html: "<p>The nearest is on Main Street.</p>" }];
+  await openDesktop(page, { open_session: [user, { role: "assistant", steps, replies: [], model: "" }], session_agents: [], session_files: [], session_sources: [], list_apps: [], open_url: null });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+
+  const shown = page.locator(".oui-map");
+  await expect(shown).toHaveCount(1);
+  await expect(shown.locator(".maplibregl-canvas")).toBeVisible();
+  await expect(shown.locator(".oui-map-pin")).toHaveCount(2);
+  await expect(shown.locator(".oui-map-picked")).toContainText("Main Street 5 · 110 m");
+
+  await shown.getByRole("button", { name: "Corner Shop (Exampletown · 2.2 km)" }).click();
+  await expect(shown.locator(".oui-map-picked")).toContainText("Exampletown · 2.2 km");
+  await shown.getByRole("button", { name: "Open in Maps" }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "open_url").map(call => call.args))).toEqual([{ url: "https://maps.apple.com/?ll=41.420000,2.200000&q=Corner%20Shop" }]);
+  expect(errors).toEqual([]);
+});

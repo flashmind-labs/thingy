@@ -224,6 +224,7 @@ impl App {
                 timezone: timezone.as_deref(),
                 origin: message.origin,
                 draws: message.draws,
+                transitous: self.tools.transitous.clone(),
             },
             &web,
         );

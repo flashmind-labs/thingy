@@ -4,7 +4,7 @@ import { openReader } from "./reader.ts";
 import { ApprovalActions, ApprovalFields } from "./approval-items-view.tsx";
 import { AllParameters } from "./approval-params-view.tsx";
 
-import { Fragment, memo, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, memo, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useStore, type StoreApi } from "zustand";
 import { COPY_ICON, ICON, Icon } from "../ui/icons.tsx";
 import { AvatarFace } from "../ui/avatar.tsx";
@@ -16,6 +16,8 @@ import { attachLive } from "./thoughtlive.ts";
 import { AgentTurnHeading, LiveLineView, tickClocks, type TurnHeading } from "./turn-heading-view.tsx";
 import { RouteView } from "./route-view.tsx";
 import { ShownView } from "./shown-view.tsx";
+import { pinDetail, type MapCard } from "./shown-state.ts";
+import { OpenUiMap } from "../ui/openui-map.tsx";
 import { Sources } from "./sources-view.tsx";
 import { AgentsCard, useArrival, WorkStepRow, WorkStepsRow } from "./step-rows.tsx";
 import { ChartView } from "./chart-view.tsx";
@@ -299,10 +301,22 @@ function SentPart({ item }: { item: SentItem }) {
     case "products": return item.cards.kind === "products" ? <ProductCards cards={item.cards.cards} /> : <Html html={item.cards.html} />;
     case "file": return <SentFileCard file={item.file} />;
     case "chart": return <div className="dchart"><ChartView initial={item.chart} /></div>;
+    case "map": return <PlacesMap map={item.map} />;
     case "route": return <div className="dchart droute"><RouteView callId={item.callId} /></div>;
     case "shown": return <ShownView callId={item.callId} File={SentFileCard} />;
     case "choice": return <AnsweredChoiceCard choice={item.choice} />;
   }
+}
+
+/// The places of an `open_maps` call. The first, the nearest, starts picked.
+function PlacesMap({ map }: { map: MapCard }) {
+  const [picked, pick] = useState("0");
+  const pins = useMemo(() => map.pins.map((pin, index) => ({
+    id: String(index), label: pin.label, lat: pin.latitude, lng: pin.longitude, detail: pinDetail(pin), tone: null,
+  })), [map]);
+
+  return <OpenUiMap pins={pins} selectedId={picked} onSelect={pick} title={map.title || null} height={280}
+    onOpenUrl={url => void invoke("open_url", { url }).catch(() => {})} />;
 }
 
 function Stopped({ value }: { value: StoppedView }) {

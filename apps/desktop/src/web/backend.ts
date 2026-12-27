@@ -8,6 +8,7 @@ import { ThingyWsClient } from "./ws-client.ts";
 import { type Appearance, UNSET, mergeAppearance, readAppearance } from "../ui/appearance-state.ts";
 import { MOBILE } from "../ui/platform.ts";
 import type { BarEvent } from "../chat/runs.ts";
+import { parseMapCard } from "../chat/shown-state.ts";
 
 export class WebChannel<T = unknown> {
   private static nextId = 1;
@@ -415,6 +416,7 @@ function parseRunEvent(
         success,
         parent: sep > 0 ? callId.slice(0, sep) : null,
         agent: null,
+        map: parseMapCard(name, success, output),
         output,
       } as BarEvent);
       return;
@@ -503,6 +505,7 @@ function shapeHistory(entries: unknown[]): unknown[] {
             route: name === "get_route" && callId ? callId : null,
             shown: name === "show" && callId ? callId : null,
             agent: null,
+            map: parseMapCard(name, success, output),
             output,
             arguments: null,
           });

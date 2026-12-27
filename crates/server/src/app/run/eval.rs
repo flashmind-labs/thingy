@@ -638,6 +638,7 @@ impl App {
                 timezone: timezone.as_deref(),
                 origin: DeviceKind::Desktop {},
                 draws: DRAWS,
+                transitous: self.tools.transitous.clone(),
             },
             &web,
         );

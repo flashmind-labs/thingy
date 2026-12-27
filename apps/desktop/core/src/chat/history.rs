@@ -48,6 +48,8 @@ const CODE_AGENT: &str = "code_agent";
 const SHOW_PRODUCTS: &str = "show_products";
 /// Its result lists recommendations, which show as a row of cards.
 const SHOW_CARDS: &str = "show_cards";
+/// Its result lists places, drawn on a map under the reply.
+const OPEN_MAPS: &str = "open_maps";
 /// Puts emails and files in the chat; its card is fetched with `GetShownCard`.
 const SHOW: &str = "show";
 /// Its result is a question with answers to click and what the user
@@ -196,6 +198,8 @@ pub struct ToolStep {
     pub cards: Option<String>,
     /// A `show_chart` or `show_stock_chart` result's chart.
     pub chart: Option<Chart>,
+    /// An `open_maps` result's places.
+    pub map: Option<MapCard>,
     /// A `get_route` call's id, to fetch its transit card with `GetRoute`.
     pub route: Option<String>,
     /// A `show` call's id, to fetch its card of emails and files with `GetShownCard`.
@@ -212,6 +216,26 @@ pub struct ToolStep {
     /// What the call was called with, from `GetToolArguments`, as `detail`
     /// shows it. `None` when the server did not keep them.
     pub arguments: Option<String>,
+}
+
+/// The places an `open_maps` result puts on a map.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MapCard {
+    /// What was looked up.
+    pub title: String,
+    pub pins: Vec<PlacePin>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlacePin {
+    pub label: String,
+    pub latitude: f64,
+    pub longitude: f64,
+    #[serde(default)]
+    pub address: Option<String>,
+    /// From the user, or from the middle of the search.
+    #[serde(default)]
+    pub distance_m: Option<u64>,
 }
 
 /// An agent a turn spawned, as its `spawn_agent` step shows it.
@@ -463,6 +487,9 @@ pub fn tool_step(name: &str, call_id: &str, output: &str, success: bool) -> Tool
             .flatten(),
         cards: (name == SHOW_CARDS).then(|| cards::shown(output)).flatten(),
         chart: shown_chart(name, output),
+        map: (name == OPEN_MAPS && success)
+            .then(|| shown_map(output))
+            .flatten(),
         choice: (name == ASK_USER && success)
             .then(|| answered_choice(output))
             .flatten(),
@@ -491,6 +518,14 @@ fn shown(detail: std::result::Result<String, RedactError>) -> String {
         log::warn!("a tool step's details were left out: {e}");
         String::new()
     })
+}
+
+/// The map of an `open_maps` result, or `None` when it names no places, as
+/// those from before the server looked them up.
+fn shown_map(output: &str) -> Option<MapCard> {
+    serde_json::from_str::<MapCard>(output)
+        .ok()
+        .filter(|map| !map.pins.is_empty())
 }
 
 #[derive(Deserialize)]

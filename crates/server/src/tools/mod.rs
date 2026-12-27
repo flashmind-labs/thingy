@@ -89,6 +89,7 @@ pub struct Caller<'a> {
     pub timezone: Option<&'a str>,
     pub origin: DeviceKind,
     pub draws: Draws,
+    pub transitous: Option<Arc<Transitous>>,
 }
 
 pub fn registry(
@@ -102,6 +103,7 @@ pub fn registry(
         timezone,
         origin,
         draws,
+        transitous,
     } = caller;
     let run_id = run.id.as_str();
     let mut registry = ToolRegistry::new();
@@ -184,7 +186,10 @@ pub fn registry(
     if origin == (DeviceKind::Phone {}) {
         registry.register(Arc::new(open_app::OpenAppTool));
         registry.register(Arc::new(alarm::SetAlarmTool));
-        registry.register(Arc::new(maps::OpenMapsTool { user: user.clone() }));
+        registry.register(Arc::new(maps::OpenMapsTool {
+            user: user.clone(),
+            transitous,
+        }));
         registry.register(Arc::new(contacts::ContactsTool {
             app,
             run_id: run_id.to_owned(),

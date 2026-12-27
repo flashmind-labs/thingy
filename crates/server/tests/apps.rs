@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use axum::{Json, Router, routing::get};
 use chrono::Utc;
 use flashmind::cron::{CronJob, CronRegistry, JobSchedule};
 use flashmind::types::{
@@ -36,8 +37,10 @@ use thingy_server::{
     routines::cron,
     routines::wake::{self, Event as WakeEvent},
     store::{CreateRun, Fact, NewPlace, SignIn, TestDb},
+    tools::Transitous,
 };
 use tokio::{
+    net::TcpListener,
     sync::{Notify, mpsc},
     time::timeout,
 };
@@ -100,6 +103,12 @@ impl LlmProvider for ProviderStub {
             .messages
             .last()
             .is_some_and(|m| m.role == Role::Tool);
+        // The place a "Find ..." message looks for on the map.
+        let place = request
+            .messages
+            .iter()
+            .rfind(|m| m.role == Role::User)
+            .and_then(|m| m.content.strip_prefix("Find ").map(str::to_owned));
         // An event the stub finds worth telling the user about.
         let worth_it = request
             .messages
@@ -114,6 +123,11 @@ impl LlmProvider for ProviderStub {
             if slow {
                 yield Ok(StreamEvent::ContentDelta("Working".into()));
                 tokio::time::sleep(Duration::from_secs(60)).await;
+            } else if let (false, Some(place)) = (is_tool_result, place) {
+                yield Ok(StreamEvent::ToolCallStart { index: 0, id: Uuid::new_v4().to_string(), name: "open_maps".into() });
+                yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments: json!({"action":"search","query":place}).to_string() });
+                yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
+                return;
             } else if !is_tool_result && worth_it {
                 yield Ok(StreamEvent::ToolCallStart { index: 0, id: Uuid::new_v4().to_string(), name: "notify_user".into() });
                 yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments: "{}".into() });
@@ -154,6 +168,10 @@ struct Harness {
 
 impl Harness {
     async fn new() -> Self {
+        Self::with(ServerTools::default()).await
+    }
+
+    async fn with(tools: ServerTools) -> Self {
         let db = TestDb::new().await.unwrap();
         let store = db.store().await.unwrap();
         let provider = Arc::new(ProviderStub {
@@ -166,7 +184,7 @@ impl Harness {
             store,
             provider.clone(),
             AgentLlmConfig::new("openai:test".parse().unwrap()),
-            ServerTools::default(),
+            tools,
             ModelChoices::only("openai:test".parse().unwrap()),
         );
         let key = SecretKey::generate();
@@ -1043,6 +1061,98 @@ async fn a_routine_waits_for_its_busy_chat_instead_of_opening_another() {
         .expect("a run starts");
     assert_eq!(run.session_id, session.to_string());
     run_over(&h.app, &run.id).await;
+}
+
+/// A geocoder that knows a shop nearby, one closer by and one in another country.
+async fn geocoder() -> Transitous {
+    let answer = json!([
+        {"name": "Corner Shop", "lat": 41.42, "lon": 2.2, "areas": [{"name": "Exampletown", "default": true}]},
+        {"name": "Corner Shop", "lat": 41.401, "lon": 2.2, "street": "Main Street", "houseNumber": "5"},
+        {"name": "Corner Shop", "lat": 52.5, "lon": 13.4},
+    ]);
+    let routes = Router::new().route("/v1/geocode", get(move || async move { Json(answer) }));
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, routes).await });
+    Transitous::at(&base).unwrap()
+}
+
+/// What `open_maps` returned for `ask`, sent from the phone, and whether it went through.
+async fn mapped(c: &Client, ask: &str) -> (String, bool) {
+    let mut replies = c
+        .stream(&Chat {
+            session_id: Uuid::new_v4(),
+            request_id: Uuid::new_v4(),
+            message: ask.into(),
+            images: Vec::new(),
+            model: None,
+            thinking: None,
+            platform: None,
+            files: Vec::new(),
+            research: false,
+            voice: None,
+            spoken: false,
+            screen: None,
+            progress: false,
+            secrets: false,
+            choices: false,
+            agents: false,
+            thinking_pick: None,
+        })
+        .await
+        .unwrap();
+    drain(&mut replies)
+        .await
+        .into_iter()
+        .find_map(|event| match event {
+            RunEvent::ToolResult {
+                name,
+                output,
+                success,
+                ..
+            } if name == "open_maps" => Some((output, success)),
+            _ => None,
+        })
+        .expect("the map was asked for")
+}
+
+#[tokio::test]
+async fn a_map_shows_places_near_the_phone_or_says_why_not() {
+    let h = Harness::with(ServerTools {
+        transitous: Some(Arc::new(geocoder().await)),
+        ..ServerTools::default()
+    })
+    .await;
+    let c = h.client().await;
+
+    let (why, shown) = mapped(&c, "Find Corner Shop").await;
+    assert!(!shown && why.contains("Share location"), "{why}");
+
+    c.call(&UpdateLocation {
+        latitude: 41.4,
+        longitude: 2.2,
+        accuracy: 10.0,
+        timezone: "Europe/Madrid".into(),
+        place: None,
+    })
+    .await
+    .unwrap();
+    let (output, shown) = mapped(&c, "Find Corner Shop").await;
+    let output: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert!(shown);
+    assert_eq!(
+        output["pins"],
+        json!([
+            {"label": "Corner Shop", "latitude": 41.401, "longitude": 2.2, "address": "Main Street 5", "distance_m": 111},
+            {"label": "Corner Shop", "latitude": 41.42, "longitude": 2.2, "address": "Exampletown", "distance_m": 2224},
+        ])
+    );
+    // Phone apps from before the map read these.
+    assert_eq!(output["uri"], "geo:41.4,2.2?q=Corner+Shop");
+    assert_eq!(
+        output["place"],
+        json!({"name": "Corner Shop", "query": "Corner Shop", "mode": "search", "destination": null, "near": {"latitude": 41.4, "longitude": 2.2}})
+    );
 }
 
 #[tokio::test]

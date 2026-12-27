@@ -6,8 +6,8 @@ pub use crate::approvals::{Asking, Decision, Field};
 use crate::{
     chat::{
         history::{
-            AnsweredChoice, SUGGEST_REPLIES, SentFile, SentImage, SpawnedAgent, suggested_replies,
-            tool_step,
+            AnsweredChoice, MapCard, SUGGEST_REPLIES, SentFile, SentImage, SpawnedAgent,
+            suggested_replies, tool_step,
         },
         markdown,
         products::ProductCard,
@@ -130,6 +130,8 @@ pub enum BarEvent {
         /// A `show_chart` or `show_stock_chart` result's chart, boxed to
         /// keep the event small.
         chart: Option<Box<Chart>>,
+        /// An `open_maps` result's places.
+        map: Option<MapCard>,
         /// A `code_agent` result's text, which names the session the bar
         /// shows a card for.
         code_agent: Option<String>,
@@ -822,6 +824,7 @@ impl Thingy {
                         products: step.products,
                         cards: step.cards,
                         chart: step.chart.map(Box::new),
+                        map: step.map,
                         choice: step.choice.map(Box::new),
                         output: step.output,
                         call_id,

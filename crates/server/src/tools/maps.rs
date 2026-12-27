@@ -1,12 +1,75 @@
-use crate::account::user::User;
+//! `open_maps`: places on a map under the reply. The server looks them up, so
+//! the model knows what the map shows and never claims an empty one.
+
+use super::route::{self, Found, Transitous};
+use crate::{account::user::User, routines::places::Point};
+use anyhow::Result;
 use async_trait::async_trait;
+use chrono::{TimeDelta, Utc};
 use flashmind::types::tool::{Tool, ToolContext, ToolResult};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+/// The most pins one map gets.
+const MAX_PINS: usize = 8;
+/// A match farther than this from where a search looks is not near it.
+const NEARBY_M: f64 = 30_000.0;
+/// A location older than this does not say where the user is.
+const FRESH_LOCATION: TimeDelta = TimeDelta::hours(3);
+
+const NO_LOCATION: &str = "No map was shown: the user's phone has not shared where it is in the \
+last 3 hours, so what is near them is unknown. Tell them to open Thingy on the phone and turn on \
+Share location in Profile. If they named an area, call this again with its latitude and longitude.";
+
 pub(crate) struct OpenMapsTool {
     pub user: Arc<User>,
+    pub transitous: Option<Arc<Transitous>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum MapsAction {
+    Search,
+    Place,
+    Directions,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum TravelMode {
+    #[default]
+    Driving,
+    Walking,
+    Transit,
+    Bicycling,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Args {
+    action: MapsAction,
+    #[serde(default)]
+    query: String,
+    latitude: Option<f64>,
+    longitude: Option<f64>,
+    origin: Option<String>,
+    #[serde(default)]
+    travel_mode: TravelMode,
+    language: Option<String>,
+}
+
+/// A place on the map.
+#[derive(Serialize)]
+struct Pin {
+    label: String,
+    latitude: f64,
+    longitude: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    address: Option<String>,
+    /// From the user, or from the middle of a search somewhere else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    distance_m: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -17,7 +80,8 @@ enum MapsMode {
     Directions,
 }
 
-/// The card the phone shows. It geocodes `query` or `destination` itself.
+/// The card as phone apps from before the server looked places up read it.
+/// They geocode `query` or `destination` themselves.
 #[derive(Serialize)]
 struct Place {
     name: Option<String>,
@@ -34,14 +98,14 @@ struct Place {
     origin: Option<String>,
     /// Directions only: driving, walking, transit or bicycling.
     #[serde(skip_serializing_if = "Option::is_none")]
-    travel_mode: Option<String>,
+    travel_mode: Option<TravelMode>,
     /// Search only: where to look, the given point or else the user's last location.
     #[serde(skip_serializing_if = "Option::is_none")]
-    near: Option<Point>,
+    near: Option<Near>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-struct Point {
+#[derive(Serialize)]
+struct Near {
     latitude: f64,
     longitude: f64,
 }
@@ -52,13 +116,10 @@ impl Tool for OpenMapsTool {
         "open_maps"
     }
 
-    // Acts on the phone, which handles one request at a time.
-    fn concurrent(&self) -> bool {
-        false
-    }
     fn description(&self) -> &str {
-        "Show a place, a place search or directions as a map card in the chat. Use it whenever the user asks where something is. The card has Directions and Open in Maps buttons; Google Maps does not open by itself. For directions, query is the destination alone and origin is the starting point; never write \"X from Y\" in query. The card shows the destination, not the drawn route. Afterwards, say the place is on the map card below, never that Maps opened. To open the Google Maps app itself, use open_app with app \"maps\"."
+        "Show places on a map under your reply. Use it whenever the user asks where something is or what is near them. It finds places by name, such as a shop, a chain, a venue or an address. It does not know kinds of places: for \"italian restaurant\" or \"pharmacy\", search the web for names first. It returns the places on the map with how far they are; check they are the ones meant, and say in your reply which is nearest or which you mean. It fails when it shows nothing: then never mention a map. For directions, query is the destination alone; the map shows the destination, not the drawn route. Google Maps does not open by itself; to open its app, use open_app with app \"maps\"."
     }
+
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
@@ -66,20 +127,19 @@ impl Tool for OpenMapsTool {
                 "action": {
                     "type": "string",
                     "enum": ["search", "directions", "place"],
-                    "description": "search: search for places; place: show a named place; directions: get navigation directions"
+                    "description": "search: every match near the user, or near latitude/longitude when given; place: one place; directions: the place the user is going to"
                 },
                 "query": {
                     "type": "string",
-                    "description": "Search query or place name, e.g. 'italian restaurant', 'ramen near Hotel Gracery Shinjuku' or 'central market Lisbon'. Searches run around the user's location unless latitude/longitude are given."
+                    "description": "The place's name. For place and directions add its city, e.g. 'Central Market, Lisbon'. For search give the name alone, e.g. 'Lidl'."
                 },
                 "latitude": {
                     "type": "number",
-                    "description": "Latitude for place or directions destination, or the center of a search"
+                    "minimum": -90,
+                    "maximum": 90,
+                    "description": "Of the place or destination, or the middle of a search somewhere other than where the user is"
                 },
-                "longitude": {
-                    "type": "number",
-                    "description": "Longitude for place or directions destination, or the center of a search"
-                },
+                "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
                 "origin": {
                     "type": "string",
                     "description": "Directions only: the starting place, e.g. 'Changi Airport Terminal 3'. Leave out to start from the user's location."
@@ -88,135 +148,243 @@ impl Tool for OpenMapsTool {
                     "type": "string",
                     "enum": ["driving", "walking", "transit", "bicycling"],
                     "description": "Travel mode for directions"
+                },
+                "language": {
+                    "type": "string",
+                    "description": "Language code for place names, the language you are answering in, like en or ja. Defaults to en."
                 }
             },
             "required": ["action"],
             "additionalProperties": false
         })
     }
-    async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
-        let action = ctx.args.get("action").and_then(Value::as_str).unwrap_or("");
-        let query = ctx.args.get("query").and_then(Value::as_str).unwrap_or("");
-        let latitude = ctx.args.get("latitude").and_then(Value::as_f64);
-        let longitude = ctx.args.get("longitude").and_then(Value::as_f64);
-        let travel_mode = ctx
-            .args
-            .get("travel_mode")
-            .and_then(Value::as_str)
-            .unwrap_or("driving");
-        let origin = ctx
-            .args
-            .get("origin")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|o| !o.is_empty() && action == "directions");
 
-        let encoded_query = query.replace(' ', "+");
-        let near = match (action, latitude, longitude) {
-            ("search", Some(latitude), Some(longitude)) => Some(Point {
-                latitude,
-                longitude,
-            }),
-            ("search", _, _) => self
-                .user
-                .get_location()
-                .await
-                .ok()
-                .flatten()
-                .map(|loc| Point {
-                    latitude: loc.latitude,
-                    longitude: loc.longitude,
-                }),
-            _ => None,
-        };
-
-        let uri = match action {
-            "search" => {
-                if query.is_empty() {
-                    return Ok(ToolResult::failure(
-                        ctx.tool_call_id,
-                        "query is required for search action",
-                    ));
-                }
-
-                match near {
-                    Some(p) => format!("geo:{},{}?q={encoded_query}", p.latitude, p.longitude),
-                    None => format!("geo:0,0?q={encoded_query}"),
-                }
-            }
-            "place" => {
-                if let (Some(lat), Some(lng)) = (latitude, longitude) {
-                    format!("geo:{lat},{lng}?q={encoded_query}")
-                } else if !query.is_empty() {
-                    format!("geo:0,0?q={encoded_query}")
-                } else {
-                    return Ok(ToolResult::failure(
-                        ctx.tool_call_id,
-                        "query or latitude/longitude required for place action",
-                    ));
-                }
-            }
-            "directions" => {
-                let dest = if let (Some(lat), Some(lng)) = (latitude, longitude) {
-                    format!("{lat},{lng}")
-                } else if !query.is_empty() {
-                    encoded_query.clone()
-                } else {
-                    return Ok(ToolResult::failure(
-                        ctx.tool_call_id,
-                        "query or latitude/longitude required for directions",
-                    ));
-                };
-                if let Some(origin) = origin {
-                    // google.navigation always starts from the phone, so use the Maps URL.
-                    format!(
-                        "https://www.google.com/maps/dir/?api=1&origin={}&destination={dest}&travelmode={travel_mode}",
-                        origin.replace(' ', "+")
-                    )
-                } else {
-                    let mode_flag = match travel_mode {
-                        "walking" => "w",
-                        "transit" => "r",
-                        "bicycling" => "b",
-                        _ => "d",
-                    };
-                    format!("google.navigation:q={dest}&mode={mode_flag}")
-                }
-            }
-            _ => {
+    async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
+        let args: Args = match serde_json::from_value(ctx.args.clone()) {
+            Ok(args) => args,
+            Err(error) => {
                 return Ok(ToolResult::failure(
                     ctx.tool_call_id,
-                    "action must be 'search', 'place', or 'directions'",
+                    format!("Invalid arguments: {error}"),
                 ));
             }
         };
 
-        let directions = action == "directions";
-        let place = Place {
-            name: (!query.is_empty()).then(|| query.to_owned()),
-            query: (!query.is_empty()).then(|| query.to_owned()),
-            mode: if directions {
-                MapsMode::Directions
-            } else {
-                MapsMode::Search
-            },
-            destination: directions.then(|| match (latitude, longitude) {
-                (Some(lat), Some(lng)) => format!("{lat},{lng}"),
-                _ => query.to_owned(),
-            }),
-            latitude: latitude.filter(|_| action != "search"),
-            longitude: longitude.filter(|_| action != "search"),
-            origin: origin.map(str::to_owned),
-            travel_mode: directions.then(|| travel_mode.to_owned()),
-            near,
-        };
-        let output = json!({
-            "action": "open_maps",
-            "uri": uri,
-            "place": place,
-            "message": "Shown in the chat as a map card with Directions and Open in Maps buttons. Google Maps has not opened.",
-        });
+        Ok(match self.show(&args).await? {
+            Ok(output) => ToolResult::success(ctx.tool_call_id, output.to_string()),
+            Err(message) => ToolResult::failure(ctx.tool_call_id, message),
+        })
+    }
+}
 
-        Ok(ToolResult::success(ctx.tool_call_id, output.to_string()))
+impl OpenMapsTool {
+    /// The map's places; the inner error is a message for the model.
+    async fn show(&self, args: &Args) -> Result<Result<Value, String>> {
+        let query = args.query.trim();
+        let given = match (args.latitude, args.longitude) {
+            (Some(latitude), Some(longitude))
+                if (-90.0..=90.0).contains(&latitude) && (-180.0..=180.0).contains(&longitude) =>
+            {
+                Some(Point {
+                    latitude,
+                    longitude,
+                })
+            }
+            (None, None) => None,
+            _ => return Ok(Err("give both latitude and longitude, or neither".into())),
+        };
+
+        if query.is_empty() && (given.is_none() || args.action == MapsAction::Search) {
+            return Ok(Err("query is required".into()));
+        }
+
+        let here = self
+            .user
+            .get_location()
+            .await?
+            .filter(|fix| Utc::now() - fix.updated_at < FRESH_LOCATION)
+            .map(|fix| Point::from(&fix));
+        let near = given.or(here);
+
+        let pins = match (args.action, given) {
+            (MapsAction::Search, _) => {
+                let Some(middle) = near else {
+                    return Ok(Err(NO_LOCATION.into()));
+                };
+                let found = match self.find(args, Some(middle)).await {
+                    Ok(found) => found,
+                    Err(message) => return Ok(Err(message)),
+                };
+                nearby(found, middle)
+            }
+            (MapsAction::Place | MapsAction::Directions, Some(point)) => vec![Pin {
+                label: if query.is_empty() {
+                    format!("{:.5}, {:.5}", point.latitude, point.longitude)
+                } else {
+                    query.to_owned()
+                },
+                latitude: point.latitude,
+                longitude: point.longitude,
+                address: None,
+                distance_m: here.map(|here| here.distance_m(point).round() as u64),
+            }],
+            (MapsAction::Place | MapsAction::Directions, None) => {
+                match self.find(args, here).await {
+                    Ok(found) => found
+                        .into_iter()
+                        .take(1)
+                        .map(|found| pin(found, here))
+                        .collect(),
+                    Err(message) => return Ok(Err(message)),
+                }
+            }
+        };
+
+        if pins.is_empty() {
+            return Ok(Err(format!(
+                "No map was shown: no place named {query:?} was found{}. Search the web for it, \
+                 then call this again with action place and its latitude and longitude, or answer \
+                 without a map.",
+                if args.action == MapsAction::Search {
+                    " within 30 km"
+                } else {
+                    ""
+                }
+            )));
+        }
+
+        Ok(Ok(json!({
+            "action": "open_maps",
+            "uri": uri(args, near),
+            "place": legacy_place(args, near),
+            "title": query,
+            "pins": pins,
+            "message": "These places are on a map under your reply. Name the nearest or the one meant in the reply too.",
+        })))
+    }
+
+    /// The places named `args.query`, best first.
+    async fn find(&self, args: &Args, near: Option<Point>) -> Result<Vec<Found>, String> {
+        let Some(transitous) = &self.transitous else {
+            return Err("Places cannot be looked up here; give latitude and longitude.".into());
+        };
+
+        transitous
+            .geocode(
+                args.query.trim(),
+                near,
+                route::language(args.language.as_deref()),
+            )
+            .await
+            .map_err(|error| {
+                log::warn!("open_maps: unable to look a place up: {error:#}");
+                "No map was shown: the place lookup is not answering. Give latitude and longitude, \
+                 or answer without a map."
+                    .into()
+            })
+    }
+}
+
+/// The matches near `middle`, nearest first.
+fn nearby(found: Vec<Found>, middle: Point) -> Vec<Pin> {
+    let mut near: Vec<(f64, Found)> = found
+        .into_iter()
+        .map(|found| (found.point().distance_m(middle), found))
+        .filter(|(distance, _)| *distance <= NEARBY_M)
+        .collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    near.into_iter()
+        .take(MAX_PINS)
+        .map(|(_, found)| pin(found, Some(middle)))
+        .collect()
+}
+
+fn pin(found: Found, from: Option<Point>) -> Pin {
+    let point = found.point();
+    Pin {
+        address: found.address(),
+        label: found.name,
+        latitude: point.latitude,
+        longitude: point.longitude,
+        distance_m: from.map(|from| from.distance_m(point).round() as u64),
+    }
+}
+
+/// The link phone apps from before the map open.
+fn uri(args: &Args, near: Option<Point>) -> String {
+    let query = args.query.trim().replace(' ', "+");
+    let given = args.latitude.zip(args.longitude);
+
+    match args.action {
+        MapsAction::Search => match near {
+            Some(p) => format!("geo:{},{}?q={query}", p.latitude, p.longitude),
+            None => format!("geo:0,0?q={query}"),
+        },
+        MapsAction::Place => match given {
+            Some((latitude, longitude)) => format!("geo:{latitude},{longitude}?q={query}"),
+            None => format!("geo:0,0?q={query}"),
+        },
+        MapsAction::Directions => {
+            let to = given.map_or(query, |(latitude, longitude)| {
+                format!("{latitude},{longitude}")
+            });
+
+            // google.navigation always starts from the phone, so a start needs the Maps URL.
+            if let Some(origin) = args
+                .origin
+                .as_deref()
+                .map(str::trim)
+                .filter(|o| !o.is_empty())
+            {
+                let mode = match args.travel_mode {
+                    TravelMode::Driving => "driving",
+                    TravelMode::Walking => "walking",
+                    TravelMode::Transit => "transit",
+                    TravelMode::Bicycling => "bicycling",
+                };
+                return format!(
+                    "https://www.google.com/maps/dir/?api=1&origin={}&destination={to}&travelmode={mode}",
+                    origin.replace(' ', "+")
+                );
+            }
+
+            let mode = match args.travel_mode {
+                TravelMode::Driving => "d",
+                TravelMode::Walking => "w",
+                TravelMode::Transit => "r",
+                TravelMode::Bicycling => "b",
+            };
+            format!("google.navigation:q={to}&mode={mode}")
+        }
+    }
+}
+
+fn legacy_place(args: &Args, near: Option<Point>) -> Place {
+    let query = args.query.trim();
+    let name = (!query.is_empty()).then(|| query.to_owned());
+    let directions = args.action == MapsAction::Directions;
+    let search = args.action == MapsAction::Search;
+
+    Place {
+        name: name.clone(),
+        query: name,
+        mode: if directions {
+            MapsMode::Directions
+        } else {
+            MapsMode::Search
+        },
+        destination: directions.then(|| match (args.latitude, args.longitude) {
+            (Some(latitude), Some(longitude)) => format!("{latitude},{longitude}"),
+            _ => query.to_owned(),
+        }),
+        latitude: args.latitude.filter(|_| !search),
+        longitude: args.longitude.filter(|_| !search),
+        origin: args.origin.clone().filter(|_| directions),
+        travel_mode: directions.then_some(args.travel_mode),
+        near: near.filter(|_| search).map(|point| Near {
+            latitude: point.latitude,
+            longitude: point.longitude,
+        }),
     }
 }
