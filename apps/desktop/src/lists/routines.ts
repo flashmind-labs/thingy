@@ -75,7 +75,19 @@ const IDLE: SuggestState = { kind: "idle" };
 export const NR: RoutineForm = { edit: null, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", date: "", cron: "", botId: null, error: "", busy: false, suggest: IDLE, labelKey: 0 };
 /// Called when editing finishes or cancels; null returns to Routines.
 let formDone: (() => void) | null = null;
+
+/// What Routines opens on: the form for a new one, the grants, or one routine's row once the list is read.
+export type RoutineAsk = { kind: "new" } | { kind: "grants" } | { kind: "row"; id: string };
+let asked: RoutineAsk | null = null;
+export function askRoutines(ask: RoutineAsk) { asked = ask; }
+
 export function renderRoutines() {
+  if (asked !== null && asked.kind !== "row") {
+    const { kind } = asked;
+    asked = null;
+    return kind === "new" ? renderRoutineNew() : renderGrants();
+  }
+
   S.view = "routines";
   Object.assign(R, { mode: "list", error: "" });
   drawRoutines();
@@ -89,6 +101,9 @@ export async function loadRoutines() {
   void loadRunning();
   await loadList(R, "list_crons");
   R.list = R.list.map(c => ({ ...c, chat_id: c.chat_id ?? null, bot_id: c.bot_id ?? null }));
+  const row = asked?.kind === "row" ? asked.id : null, found = R.list.findIndex(c => c.id === row);
+  asked = null;
+  if (found >= 0) R.sel = found;
   if (S.view === "routines") drawRoutines();
 }
 

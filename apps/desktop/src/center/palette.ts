@@ -3,46 +3,42 @@ import { placeWindowParts } from "./window-root.ts";
 import { PaletteView } from "./palette-view.tsx";
 import { commandKey } from "../ui/platform.ts";
 import { pushLayer } from "../ui/escape.ts";
-// The Cmd+K palette: one search over actions, settings, chats, memories and
-// routines. The window holds the index, so a keystroke waits on nothing.
+// The Cmd+K palette: one search over commands, settings, chats and everything
+// else the app lists. The window holds the index, so a keystroke waits on nothing.
 import { invoke, listen } from "../ui/tauri.ts";
-import type { PaneTarget } from "../bar/pane.ts";
-import { hitKey, rank, type Entry, type Hit, type HitKind, type PaletteIndex } from "./palette-rank.ts";
+import { everything, openChat, readLists, type Found, type PaletteDeps } from "./palette-index.ts";
+import { hitKey, rank, type Entry, type Hit, type HitKind, type PaletteIndex, type Searched } from "./palette-rank.ts";
 import { PaletteSearch } from "./palette-search.ts";
 import { closeDrawer } from "./window-shell.tsx";
 import { state } from "./state.ts";
-import { IC } from "../ui/icons.tsx";
+import { IC, type IconName } from "../ui/icons.tsx";
 
-/// What the window lends the palette.
-export interface PaletteDeps {
-  go(target: PaneTarget): unknown;
-  settings(section: string): void;
-  /// A new chat that starts with this text (⌘↵).
-  ask(text: string): void;
-}
-
-const GROUPS: Record<HitKind, string> = { action: "Actions", setting: "Settings", chat: "Chats", memory: "Memories", routine: "Routines" };
+const GROUPS: Record<HitKind, string> = {
+  action: "Actions", setting: "Settings", bot: "Bots", dashboard: "Dashboards", app: "Apps", chat: "Chats", memory: "Memories", routine: "Routines", skill: "Skills", webhook: "Webhooks", secret: "Secrets",
+};
 /// The icon each kind draws with.
-const ICON_OF: Record<HitKind, keyof typeof IC> = { setting: "gear", action: "plus", chat: "chat", memory: "mem", routine: "loop" };
-/// The pane view each action opens.
-const ACTION_VIEWS: Record<string, PaneTarget> = { all_chats: "chats", profile: "profile", memories: "memories", routines: "routines", skills: "skills", apps: "apps", settings: "settings" };
+const ICON_OF: Record<HitKind, IconName> = {
+  action: "plus", setting: "gear", bot: "tabAgents", dashboard: "paneArtifacts", app: "app", chat: "chat", memory: "mem", routine: "loop", skill: "skill", webhook: "webhook", secret: "key",
+};
 
 let deps: PaletteDeps | null = null;
 /// Whether the palette is open, and its search field once drawn.
 let open = false;
 const field = createRef<HTMLInputElement>();
-let hits: Hit[] = [], sel = 0, drawnQuery = "";
-let searching: PaletteSearch<Entry> | null = null, back: HTMLElement | null = null;
-/// What the palette finds, as of the app's last word. Empty until the first
-/// read answers.
-let index: PaletteIndex = { actions: [], settings: [], chats: [], memories: [], routines: [] };
+let hits: Hit<Found>[] = [], sel = 0, drawnQuery = "";
+let searching: PaletteSearch<Found> | null = null, back: HTMLElement | null = null;
+/// The app's index, as of its last word. Empty until the first read answers.
+let index: PaletteIndex = { chats: [], memories: [], routines: [] };
+/// All it finds, made once for each change rather than on every key.
+let all: Searched<Found> | null = null;
+const changed = () => { all = null; searching?.refresh(); };
 /// The app has a newer index than this window read.
 let behind = false;
 
 function readIndex() {
   behind = false;
   invoke<PaletteIndex>("center_palette_index")
-    .then(read => { index = read; searching?.refresh(); })
+    .then(read => { index = read; changed(); })
     .catch(e => console.warn("reading the palette's index:", e));
 }
 
@@ -66,13 +62,14 @@ export function openPalette() {
   hits = [];
   sel = 0;
   drawnQuery = "";
-  searching = new PaletteSearch<Entry>(
-    query => invoke<Entry[]>("center_find_text", { query }),
+  all = null;
+  searching = new PaletteSearch<Found>(
+    async query => (await invoke<Entry[]>("center_find_text", { query })).map(entry => ({ ...entry, open: to => openChat(entry, to) })),
     (q, text) => {
       // A redraw of the same query keeps the row the user moved to; until
       // they move, it is the first, whatever comes in above.
       const on = q === drawnQuery && sel > 0 ? hits[sel] : undefined;
-      hits = rank(q, index, text);
+      hits = rank(q, all ??= everything(index), text);
       sel = on ? Math.max(0, hits.findIndex(h => hitKey(h) === hitKey(on))) : 0;
       drawnQuery = q;
       draw(q.trim());
@@ -81,6 +78,7 @@ export function openPalette() {
   searching.type("");
   // Hits come from what this window holds; anything newer draws when it comes.
   if (behind) readIndex();
+  readLists(changed);
   invoke("center_palette_refresh").catch(e => console.warn("refreshing the palette:", e));
 }
 
@@ -104,7 +102,7 @@ function draw(q: string) {
     onMouseDown: (e: ReactMouseEvent) => { if (e.target === e.currentTarget) { e.preventDefault(); close(); } } }, createElement(PaletteView, {
     input: field, hits, selected: sel, query: q, subscribed: state.subscribed, searchIcon: IC.find,
     group: (hit: Hit, query: string) => hit.top ? "Top hit" : hit.kind === "chat" && !query ? "Recent chats" : GROUPS[hit.kind],
-    icon: (hit: Hit) => IC[ICON_OF[hit.kind]],
+    icon: (hit: Hit) => ICON_OF[hit.kind],
     search: (value: string) => searching?.type(value), choose: pick,
     hover: (index: number) => { if (sel !== index) { sel = index; mark(); } }, ask: ask_,
   })) });
@@ -120,20 +118,9 @@ function ask_(q: string) {
   deps!.ask(text);
 }
 
-function pick(hit: Hit) {
+function pick(hit: Found) {
   close();
-  const { go, settings } = deps!;
-
-  switch (hit.kind) {
-    case "action":
-      if (hit.id === "new_chat") return go({ chat: { session: null } });
-      if (ACTION_VIEWS[hit.id]) return go(ACTION_VIEWS[hit.id]);
-      return;
-    case "chat": return go({ chat: { session: hit.id } });
-    case "memory": return go("memories");
-    case "routine": return go("routines");
-    case "setting": return settings(hit.id);
-  }
+  hit.open(deps!);
 }
 
 /// Keys while the palette is open. Runs before the window's other handlers.

@@ -26,7 +26,7 @@ import { MobileSettingsRoot, SettingsBreadcrumb, SettingsNavigation, SettingsShe
 import { MOBILE } from "../ui/platform.ts";
 import type { PanePage } from "../bar/pane.ts";
 
-import { A, type App, appsIn, appsOut, type AppsView, loadApps, type McpServer, renderAppPermissions, renderApps, renderCloudflare, renderMcpServer, renderRayfish, THIS_MAC } from "./apps.ts";
+import { A, type App, appsIn, appsOut, type AppsView, loadApps, type McpServer, renderAppPermissions, renderApps, renderCloudflare, renderMcpServer, renderRayfish, startConnect, startServerAdd, THIS_MAC } from "./apps.ts";
 import { toWindow } from "../chat/chat.ts";
 import { openSession } from "../chat/history.ts";
 import { refreshChatModels, syncModelChoices, syncOwnerModels, syncProviderAuth } from "../chat/model.ts";
@@ -35,7 +35,7 @@ import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
 import { hintModel } from "../bar/hints.ts";
 import { renderInvitePhone } from "../bar/link.ts";
 import { rayfishOffered } from "./rayfish-state.ts";
-import { CLOUDFLARE_SUB, RAYFISH_SUB, back, fitPath, isPage, openSub, pageLabel, recallPath, rememberPath, samePath, selectPage, type SettingsPage, type SettingsPath, type SettingsSub } from "./settings-nav.ts";
+import { CLOUDFLARE_SUB, RAYFISH_SUB, back, fitPath, isPage, openSub, pageLabel, recallPath, rememberPath, samePath, selectPage, type SettingsPage, type SettingsPath, type SettingsPlace, type SettingsSub } from "./settings-nav.ts";
 import { show } from "../bar/views.ts";
 import { type Reach } from "./server-state.ts";
 
@@ -151,11 +151,13 @@ export const SET: {
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
-export async function renderSettings(confirm: false | "unlink" | "signout" = false, root?: HTMLElement, page?: string) {
+export async function renderSettings(confirm: false | "unlink" | "signout" = false, root?: HTMLElement, page?: string | SettingsPlace) {
   // A new sheet starts on `page`, or where the last one was left.
   if (root !== undefined && root !== SET.root) {
-    SET.path = isPage(page) ? selectPage(page) : recallPath(store());
-    mobileIndex = MOBILE && !isPage(page);
+    const place = placeAt(page);
+    SET.path = place?.path ?? recallPath(store());
+    aimAt(place);
+    mobileIndex = MOBILE && place === null;
   }
   if (root !== undefined) SET.root = root;
   else if (SET.root && !SET.root.isConnected) SET.root = null;
@@ -410,6 +412,7 @@ export function settingsClosed() {
   shownSheet = null;
   renderedPath = null;
   mobileIndex = false;
+  aimAt(null);
   leavePage();
 }
 /// Draws the sheet's current page while keeping its navigation mounted.
@@ -418,8 +421,10 @@ function drawSheet() {
   if (!el || !local) return;
   const sections = settingsSections(local.linked, true);
   const shown = sections.map(([id]) => id);
+  // A page the server has not listed yet waits, with the first page shown meanwhile.
+  if (waiting !== null && shown.includes(waiting.page)) { SET.path = waiting; waiting = null; }
   const path = SET.path = fitPath(SET.path ?? recallPath(store()), shown, subExists);
-  rememberPath(store(), path);
+  if (waiting === null) rememberPath(store(), path);
   const changed = shownSheet !== el || !renderedPath || !samePath(renderedPath, path);
   const previousFocus = document.activeElement instanceof HTMLElement && el.contains(document.activeElement) ? document.activeElement : null;
   const focus = focusKey(el);
@@ -429,11 +434,61 @@ function drawSheet() {
   renderedPath = path;
   if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
   else if (focus) refocus(el, focus);
+  showAim();
 }
 function drawChrome() {
   const el = SET.root, path = SET.path, local = SET.local;
   if (!el?.isConnected || !path || !local) return;
   renderShell(el, sheetPages(), path, local.set.version);
+  showAim();
+}
+
+/// Where a search asked to go. `waiting` is its page until the server lists it. `aim` is what to
+/// show on it: rows above it can still fill in, so each change of the page brings it back into
+/// view until the user does something.
+let waiting: SettingsPath | null = null;
+let aim: Pick<SettingsPlace, "rows" | "start"> | null = null;
+/// The row last pointed out, so a redraw does not flash it again.
+let aimed: Element | null = null;
+const aimWatch = new MutationObserver(() => showAim());
+
+function placeAt(page: string | SettingsPlace | undefined): SettingsPlace | null {
+  if (typeof page === "object") return page;
+  return isPage(page) ? { path: selectPage(page), rows: [], start: null } : null;
+}
+function aimAt(place: SettingsPlace | null) {
+  waiting = place?.path ?? null;
+  aim = place;
+  aimed = null;
+  aimWatch.disconnect();
+}
+for (const input of ["pointerdown", "wheel", "touchmove", "keydown"]) window.addEventListener(input, () => aimAt(null), { capture: true, passive: true });
+
+/// Whether the page opened to add something.
+const startsAdding = () => aim?.start?.kind === "add";
+
+/// A label's own words, without those of a button or tag inside it.
+const ownText = (el: Element) => [...el.childNodes].filter(node => node.nodeType === Node.TEXT_NODE).map(node => node.textContent).join("").trim();
+
+/// Scrolls the row a search asked for into view, points it out once and puts focus on its control.
+function showAim() {
+  const box = SET.root?.querySelector(".dset-page");
+  if (!aim || waiting !== null || !box) return;
+  // Parts of a page that read their own data draw without Settings.
+  aimWatch.observe(box, { childList: true, subtree: true });
+  const labels = [...box.querySelectorAll("b, h3, .dsec, button, [aria-label]")];
+  const label = aim.rows.map(name => labels.find(el => el.getAttribute("aria-label") === name || ownText(el) === name)).find(el => el !== undefined);
+  if (!label) return;
+
+  const found = label.closest<HTMLElement>(".dtoggle, .dappr, .dsecret-row, form, [role=group]") ?? label;
+  found.scrollIntoView({ block: "nearest" });
+  if (!found.contains(document.activeElement)) {
+    const control = label.matches("input, textarea, button") ? label : found.querySelector("input:enabled, textarea:enabled, select:enabled, button:enabled");
+    if (control instanceof HTMLElement) control.focus({ preventScroll: true });
+  }
+  if (aimed === found) return;
+  aimed = found;
+  found.animate([{ backgroundColor: "var(--selected)" }, { backgroundColor: "transparent" }], { duration: 1600, easing: "ease-in" });
 }
 
 /// Shows `path` in the sheet.
@@ -455,10 +510,12 @@ function follow(page: SettingsPage, sub: SettingsSub | null) {
   drawChrome();
 }
 
-/// The open sheet shows `page`, such as "apps".
-export function showSettingsPage(page: string) {
-  if (!isPage(page)) return;
-  const next = selectPage(page);
+/// The open sheet shows `page`: one by name, such as "apps", or a place on one.
+export function showSettingsPage(page: string | SettingsPlace) {
+  const place = placeAt(page);
+  if (!place) return;
+  const next = place.path;
+  aimAt(place);
   if (mobileIndex) {
     mobileIndex = false;
     if (SET.path && samePath(SET.path, next)) return drawChrome();
@@ -507,7 +564,12 @@ function mountPage(path: SettingsPath) {
 let appsWaiting = false;
 const appsRead = latest();
 async function openApps(sub: SettingsSub | null) {
-  if (!sub) return renderApps();
+  if (!sub) {
+    renderApps();
+    if (aim?.start?.kind === "add") startServerAdd();
+    if (aim?.start?.kind === "connect") void startConnect(aim.start.slug);
+    return;
+  }
   if (sub.kind === "rayfish") return renderRayfish();
   if (sub.kind === "cloudflare") return renderCloudflare();
   const app = () => sub.id === THIS_MAC?.slug ? THIS_MAC : A.apps?.find(a => a.slug === sub.id && a.connected);
@@ -678,9 +740,9 @@ function localView(kind: LocalView): ReactNode {
       firecrawl: SET.firecrawl, firecrawlBusy, firecrawlError, setFirecrawl: saveFirecrawl,
     }) : null;
     case "apps": return createElement(AppsOverview, { apps: A.apps, servers: A.servers, open: () => setAway("apps", renderApps) });
-    case "secrets": return SET.secrets ? createElement(SecretsView, { secrets: SET.secrets, update: editSecrets }) : null;
+    case "secrets": return SET.secrets ? createElement(SecretsView, { startAdding: startsAdding(), secrets: SET.secrets, update: editSecrets }) : null;
     case "instructions": return SET.instructions !== null ? createElement(InstructionsView, { saved: SET.instructions, update: keepInstructions }) : null;
-    case "webhooks": return SET.webhooks ? createElement(WebhooksView, { state: SET.webhooks, update: editWebhooks, openCloudflare: () => goTo(openSub(CLOUDFLARE_SUB)) }) : null;
+    case "webhooks": return SET.webhooks ? createElement(WebhooksView, { startAdding: startsAdding(), state: SET.webhooks, update: editWebhooks, openCloudflare: () => goTo(openSub(CLOUDFLARE_SUB)) }) : null;
     case "usage": return createElement(UsageView, { state: SET.usage, pick: pickPeriod, openChat: openLoggedChat, older: () => void readOlder() });
 
   }

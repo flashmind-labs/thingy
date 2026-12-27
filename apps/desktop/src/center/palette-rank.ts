@@ -1,8 +1,8 @@
 // Ranks what was typed against the palette's index, in memory: a tier per
-// match, the best few of each group, chats newest first, and one top hit. The app builds the
-// index (palette/index.rs), so a keystroke never leaves this window.
+// match, the best few of each group, chats newest first, and one top hit. The index is
+// in the window (palette-index.ts), so a keystroke never leaves it.
 
-export type HitKind = "action" | "setting" | "chat" | "memory" | "routine";
+export type HitKind = "action" | "setting" | "bot" | "dashboard" | "app" | "chat" | "memory" | "routine" | "skill" | "webhook" | "secret";
 
 /// One thing the palette can find (Entry).
 export interface Entry {
@@ -19,20 +19,14 @@ export interface Entry {
   keys: string[];
 }
 
-/// An entry that was found.
-export interface Hit extends Entry {
-  /// The one best hit, listed first under Top hit.
-  top?: boolean;
-}
+/// An entry that was found; `top` marks the one best hit, listed first under Top hit.
+export type Hit<T extends Entry = Entry> = T & { top?: boolean };
 
-/// Names a hit among the others. Settings of one page share its id, so the
-/// title tells them apart.
-export function hitKey(hit: Entry): string { return `${hit.kind}:${hit.id}:${hit.title}`; }
+/// Names a hit among the others.
+export function hitKey(hit: Entry): string { return `${hit.kind}:${hit.id}`; }
 
-/// Everything the palette finds, a list per group (Index).
+/// What the app's own index holds, a list per group (Index).
 export interface PaletteIndex {
-  actions: Entry[];
-  settings: Entry[];
   /// Newest first.
   chats: Entry[];
   memories: Entry[];
@@ -50,7 +44,7 @@ const NO_MATCH = TIERS;
 
 /// Which group's best hit becomes the top hit on a tie: the things a search
 /// most often means first.
-const TOP_ORDER: HitKind[] = ["setting", "chat", "routine", "memory", "action"];
+const TOP_ORDER: HitKind[] = ["action", "setting", "bot", "dashboard", "app", "chat", "routine", "skill", "webhook", "secret", "memory"];
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 
@@ -67,13 +61,16 @@ function tier(query: string, text: string): number {
   return SUBSTRING;
 }
 
-/// One group's matches by tier, ties in the group's order.
-function matches(query: string, group: Entry[]): Hit[][] {
-  const tiers: Hit[][] = Array.from({ length: TIERS }, () => []);
+/// One group's matches by tier, ties in the group's order. Several words that
+/// are not together in a text still match when each is somewhere.
+function matches<T extends Entry>(query: string, group: readonly T[]): Hit<T>[][] {
+  const words = query.split(/\s+/u);
+  const tiers: Hit<T>[][] = Array.from({ length: TIERS }, () => []);
 
   for (const entry of group) {
     let best = NO_MATCH;
     for (const key of entry.keys) best = Math.min(best, tier(query, key));
+    if (best === NO_MATCH && words.length > 1 && words.every(word => entry.keys.some(key => key.includes(word)))) best = SUBSTRING;
     if (best !== NO_MATCH) tiers[best].push(entry);
   }
 
@@ -81,7 +78,7 @@ function matches(query: string, group: Entry[]): Hit[][] {
 }
 
 /// A chat found by title and text is one hit, with its matching excerpt.
-function withText(tiers: Hit[][], text: Entry[]) {
+function withText<T extends Entry>(tiers: Hit<T>[][], text: T[]) {
   for (const found of text) {
     let known = false;
 
@@ -96,33 +93,38 @@ function withText(tiers: Hit[][], text: Entry[]) {
   }
 }
 
+/// What `rank` searches: the pages, which show before anything is typed, the
+/// commands beside them, the chats, and the groups listed above and below them.
+export interface Searched<T extends Entry> { pages: readonly T[]; commands: readonly T[]; above: readonly (readonly T[])[]; chats: readonly T[]; below: readonly (readonly T[])[] }
+
 /// The hits for `query`, a group at a time; `text` holds the chats whose
-/// messages hold it, when they are known. Nothing typed lists every action
+/// messages hold it, when they are known. Nothing typed lists every page
 /// and the newest chats.
-export function rank(rawQuery: string, index: PaletteIndex, text: Entry[] = []): Hit[] {
+export function rank<T extends Entry>(rawQuery: string, { pages, commands, above, chats, below }: Searched<T>, text: T[] = []): Hit<T>[] {
   const query = rawQuery.trim().toLowerCase();
-  if (!query) return [...index.actions, ...index.chats.filter(chat => !chat.archived).slice(0, RECENT_CHATS)];
-  const chats = matches(query, index.chats);
-  withText(chats, text.filter(entry => entry.kind === "chat"));
-  const find = (group: Entry[]) => matches(query, group);
-  const groups = [find(index.actions), find(index.settings), chats, find(index.memories), find(index.routines)];
-  const top = topHit(groups);
-  const shown = groups.map(tiers => newestFirst(tiers.map(hits => hits.filter(hit => hit !== top))));
+  if (!query) return [...pages, ...chats.filter(chat => !chat.archived).slice(0, RECENT_CHATS)];
+
+  const find = (group: readonly T[]) => matches(query, group);
+  const talks = find(chats);
+  withText(talks, text);
+  const found = [find([...pages, ...commands]), ...above.map(find), talks, ...below.map(find)];
+  const top = topHit(found);
+  const shown = found.map(tiers => newestFirst(tiers.map(hits => hits.filter(hit => hit !== top))));
   return [...top ? [{ ...top, top: true }] : [], ...shown.flat()];
 }
 
 /// The hits a group shows. Chats go newest first, however they matched; the
 /// ones found by title are still the last to be left out of a long list.
 /// The rest have no time and stay by tier.
-function newestFirst(tiers: Hit[][]): Hit[] {
-  const byTime = (a: Hit, b: Hit) => (b.updated_at ?? 0) - (a.updated_at ?? 0);
+function newestFirst<T extends Entry>(tiers: Hit<T>[][]): Hit<T>[] {
+  const byTime = (a: Entry, b: Entry) => (b.updated_at ?? 0) - (a.updated_at ?? 0);
   const titled = tiers.slice(0, TEXT).flat(), text = [...tiers[TEXT]].sort(byTime);
   return [...titled, ...text].slice(0, PER_GROUP).sort(byTime);
 }
 
 /// The best hit that starts with what was typed, when hits come from more
 /// than one group; the newest of the chats that do.
-function topHit(groups: Hit[][][]): Hit | null {
+function topHit<T extends Entry>(groups: Hit<T>[][][]): Hit<T> | null {
   if (groups.filter(tiers => tiers.some(hits => hits.length)).length < 2) return null;
 
   for (const kind of TOP_ORDER) {

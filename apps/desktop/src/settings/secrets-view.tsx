@@ -15,8 +15,8 @@ const EMPTY_ADD: AddDraft = { name: "", value: "", hosts: "" };
 /// Settings > Secrets: the user's secrets by name, each with the hosts it may
 /// go to, and a form to add one, open from the start when there are none. Values are write-only: typed once, sent to
 /// the server, and never shown or kept here.
-export function SecretsView({ secrets, update }: { secrets: Secret[]; update: ListEdit }) {
-  const [adding, setAdding] = useState(false);
+export function SecretsView({ secrets, update, startAdding }: { secrets: Secret[]; update: ListEdit; startAdding: boolean }) {
+  const [adding, setAdding] = useState(startAdding);
   const none = secrets.length === 0;
 
   return <>

@@ -18,6 +18,7 @@ import { renderProfile } from "../lists/profile.ts";
 
 import { renderRoutineEdit, renderRoutines, routineWhen, type Cron } from "../lists/routines.ts";
 import { renderSettings, settingsBack } from "../settings/settings.ts";
+import type { SettingsPlace } from "../settings/settings-nav.ts";
 import { renderSkills } from "../lists/skills.ts";
 import { renderBots } from "../lists/bots.ts";
 import { renderDashboard } from "../lists/dashboards.ts";
@@ -79,7 +80,7 @@ export const pane = {
   connect: connectWindow,
   /// Draws Settings into `el`, the window's sheet, leaving the pane as it
   /// is. It opens on `page` when given, else on the page picked last.
-  async settings(el: HTMLElement, page?: string) {
+  async settings(el: HTMLElement, page?: string | SettingsPlace) {
     await start();
     return renderSettings(false, el, page);
   },

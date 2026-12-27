@@ -1,7 +1,8 @@
 // Shared building blocks of the window and the bar.
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons.tsx";
 import { copy } from "./parts.ts";
+import { commandKey, MOBILE, WINDOWS } from "./platform.ts";
 
 /// A spinner: the ring (`dspin`), or the small running dot (`drun`) with
 /// `dot`. A `label` makes it an image screen readers announce. It starts at
@@ -58,12 +59,26 @@ export function CopyAction({ label, text }: { label: string; text: string }) {
 }
 
 /// The end of a form: what the server answered, Cancel, unless it is null, and the button that sends it.
-/// `busy` says what is happening in place of the buttons.
+/// `busy` says what is happening in place of the buttons. ⌘↵ in any field sends the form, as Return adds a line in some.
 export function FormEnd({ submit, busy, ready, error, cancel }: { submit: string; busy: string | null; ready: boolean; error: string; cancel: (() => void) | null }) {
-  return <div className="dfrows-end">
+  const end = useRef<HTMLDivElement>(null), send = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const form = end.current?.closest("form");
+    if (!form) return;
+
+    const keys = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || !commandKey(event)) return;
+      event.preventDefault();
+      if (!event.repeat) send.current?.click();
+    };
+    form.addEventListener("keydown", keys);
+    return () => form.removeEventListener("keydown", keys);
+  }, []);
+
+  return <div className="dfrows-end" ref={end}>
     {error && <span className="derr" role="alert">{error}</span>}
     {busy !== null ? <span className="dmuted"><Spinner /> {busy}</span>
-      : <>{cancel && <button type="button" className="dbtn quiet" onClick={cancel}>Cancel</button>}<button type="submit" className="dbtn pri" disabled={!ready}>{submit}</button></>}
+      : <>{cancel && <button type="button" className="dbtn quiet" onClick={cancel}>Cancel</button>}<button ref={send} type="submit" className="dbtn pri" title={MOBILE ? undefined : WINDOWS ? "Ctrl+Enter" : "⌘↵"} disabled={!ready}>{submit}</button></>}
   </div>;
 }
 

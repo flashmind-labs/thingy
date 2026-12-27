@@ -23,9 +23,9 @@ const EMPTY: WebhookDraft = { name: "", custom_domain: "", signing: { kind: "gen
 
 /// Settings > Webhooks: the server's public URL, the user's webhooks, and a form to add one,
 /// open from the start when there are none.
-export function WebhooksView({ state, update, openCloudflare }: { state: WebhooksState; update: StateEdit; openCloudflare(): void }) {
+export function WebhooksView({ state, update, openCloudflare, startAdding }: { state: WebhooksState; update: StateEdit; openCloudflare(): void; startAdding: boolean }) {
   const [revealed, setRevealed] = useState<{ name: string; secret: string } | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(startAdding);
   const [bots, setBots] = useState<Bot[]>(() => cachedBots());
   const [cloudflare, setCloudflare] = useState<CloudflareState | null>(null);
   useEffect(() => { void loadBotsCache().then(setBots); }, []);

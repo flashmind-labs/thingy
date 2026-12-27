@@ -60,6 +60,10 @@ export function skillMeta(k: Skill) {
   return [skillUsed(k.last_used), uses, k.edited && "edited by you"].filter(Boolean).join(" · ");
 }
 
+/// The skill to open once the list is read.
+let asked: string | null = null;
+export function askSkill(id: string) { asked = id; }
+
 export function renderSkills() {
   S.view = "skills";
   Object.assign(K, { mode: "list", error: "" });
@@ -69,6 +73,13 @@ export function renderSkills() {
 
 export async function loadSkills() {
   await loadList(K, "list_skills");
+  const found = asked === null ? -1 : K.list.findIndex(skill => skill.id === asked);
+  asked = null;
+  if (found >= 0 && S.view === "skills") {
+    Object.assign(K, { sel: found, mode: "view" });
+    return drawSkills();
+  }
+
   if (S.view === "skills" && (K.mode === "list" || K.mode === "actions")) drawSkills();
 }
 

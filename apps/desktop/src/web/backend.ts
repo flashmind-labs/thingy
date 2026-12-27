@@ -1497,7 +1497,7 @@ export async function webInvoke<T = unknown>(
 
     case "center_palette_index":
     case "center_palette_refresh":
-      return { chats: [], memories: [], routines: [], skills: [], apps: [] } as T;
+      return { chats: [], memories: [], routines: [] } as T;
 
     case "live_chats":
     case "live_engines":

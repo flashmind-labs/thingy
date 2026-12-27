@@ -37,6 +37,17 @@ export interface SettingsPath {
   sub: SettingsSub | null;
 }
 
+/// What opening a place starts there: a form to add something, or an app's sign-in.
+export type SettingsStart = { kind: "add" } | { kind: "connect"; slug: string };
+
+/// Where a search leads in Settings: a page, the row to show on it, by the
+/// labels it may have, best first, and what to start.
+export interface SettingsPlace {
+  path: SettingsPath;
+  rows: readonly string[];
+  start: SettingsStart | null;
+}
+
 export const FIRST_PAGE: SettingsPath = { page: "general", sub: null };
 
 export function isPage(id: unknown): id is SettingsPage {

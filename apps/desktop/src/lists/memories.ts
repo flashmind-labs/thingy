@@ -199,6 +199,10 @@ export function shortDate(day: string | null | undefined) {
 }
 
 let memoriesPage: BarPageSlot | null = null;
+/// The memory to select once the list is read.
+let asked: string | null = null;
+export function askMemory(id: string) { asked = id; }
+
 export function renderMemories() {
   S.view = "memories";
   Object.assign(M, { sel: 0, query: "", mode: "list", error: "", filter: "all" });
@@ -230,7 +234,13 @@ export async function loadMemories() {
     M.error = String(e);
   }
 
-  if (S.view === "memories") drawMemories();
+  const id = asked;
+  asked = null;
+  if (S.view !== "memories") return;
+  drawMemories();
+  // The draw puts the list in its order.
+  const found = id === null ? -1 : M.list.findIndex(m => m.id === id);
+  if (found > 0) { M.sel = found; drawMemories(); }
 }
 
 export function drawMemories() {

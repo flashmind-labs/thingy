@@ -8,6 +8,7 @@ import { perfLayer, perfOpened } from "../ui/perf.ts";
 import { pane } from "../bar/pane.ts";
 
 import { connectSettingsSheet, settingsClosed, showSettingsPage } from "./settings.ts";
+import type { SettingsPlace } from "./settings-nav.ts";
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 
@@ -28,8 +29,9 @@ export function onSettingsChange(cb: () => void): () => void {
 }
 const settingsTiming = new PageTiming(() => performance.now(), callback => { requestAnimationFrame(callback); }, () => !document.hidden, (page, ms) => { if (settingsOpen) { recordTiming("page", page, ms); perfOpened("settings", ms); } });
 
-export function openSettings(section?: string) {
-  // Already open: show page `section`, such as "apps".
+/// Opens Settings, at `section` when given: a page by name, such as "apps", or a place on one.
+export function openSettings(section?: string | SettingsPlace) {
+  // Already open: show it there.
   if (settingsOpen) return section && showSettingsPage(section);
   const afterMount = settingsTiming.start("settings");
   perfLayer("settings", true);

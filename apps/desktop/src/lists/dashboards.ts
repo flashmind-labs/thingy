@@ -39,7 +39,8 @@ function notifyChanged() {
 
 export async function loadDashboardsCache(): Promise<Dashboard[]> {
   try {
-    cache = await invoke<Dashboard[]>("list_dashboards");
+    const rows = await invoke<Dashboard[] | null>("list_dashboards");
+    cache = Array.isArray(rows) ? rows : [];
   } catch (e) {
     console.warn("loading dashboards:", e);
   }

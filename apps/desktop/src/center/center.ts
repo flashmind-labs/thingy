@@ -19,7 +19,7 @@ import { pageHidden } from "../settings/subscription.ts";
 import { windowCommand } from "../ui/windowkeys.ts";
 import { state } from "./state.ts";
 import { currentLocation, go, goHistory, goHome } from "./views.ts";
-import { reloadGroup, paneOn, reloadChats, archiveOpenChat, sidebarChats } from "./sidebar.ts";
+import { reloadGroup, paneOn, reloadChats, archiveOpenChat, newBot, sidebarChats } from "./sidebar.ts";
 import { readPending, showPending } from "./pane.ts";
 import { openSettings, closeSettings } from "../settings/sheet.ts";
 import { mountServerConnection } from "../ui/server-connection.tsx";
@@ -45,7 +45,10 @@ mountCredits();
 mountContext();
 mountChatRoutines();
 if (!MOBILE) mountMacAccess();
-initPalette({ go, ask: askThingy, settings: openSettings });
+initPalette({
+  go, ask: askThingy, settings: openSettings, newBot: newBot.run, archiveChat: archiveOpenChat,
+  report: () => openReport(document.body), shortcuts: () => toggleShortcuts(), macAccess: openMacAccess,
+});
 initMobileBack();
 initMobileSwipe();
 

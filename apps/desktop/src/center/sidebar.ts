@@ -428,7 +428,7 @@ function botReact(bot: Bot) {
   });
 }
 
-const newBot: HeadAction = {
+export const newBot: HeadAction = {
   label: "New bot",
   icon: "new",
   pressed: false,

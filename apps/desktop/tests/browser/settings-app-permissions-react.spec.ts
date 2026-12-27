@@ -147,7 +147,7 @@ test("an app with many tools shows them all, with a search and their number", as
 });
 
 test("an app's page outside Settings has an arrow back to the apps", async ({ page }) => {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_apps: [app], list_mcp_servers: [], app_tools: permissions, list_app_accounts: [], center_palette_index: { actions: [{ kind: "action", id: "apps", title: "Apps", detail: "", updated_at: null, keys: ["apps"] }], settings: [], chats: [], memories: [], routines: [] }, center_find_text: [] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_apps: [app], list_mcp_servers: [], app_tools: permissions, list_app_accounts: [], center_palette_index: { chats: [], memories: [], routines: [] }, center_find_text: [] });
   await page.getByRole("button", { name: /^Search/ }).click();
   await page.getByRole("dialog", { name: "Search" }).getByRole("combobox").fill("Apps");
   await page.keyboard.press("Enter");

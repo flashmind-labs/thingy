@@ -26,7 +26,7 @@ const APP = {
   list_memories: [{ id: "memory-one", content: "Likes tea", category: "General", source: "user", updated: "2026-01-01", valid_from: null, valid_until: null, quote: null }], list_memory_scopes: [], list_memory_reads: [],
   list_skills: [{ id: "skill-one", name: "weekly-report", description: "Writes the weekly report", body: "Steps", enabled: true, uses: 3, last_used: null, retired_at: null, source: "user" }],
   list_apps: [{ slug: "fastmail", name: "Fastmail", description: "Mail", logo_url: null, connected: true, configured: true, kind: "fastmail" }], list_mcp_servers: [], list_app_accounts: [], app_permissions: { level: "ask", actions: [] },
-  center_palette_index: { actions: [], settings: [], chats: [{ kind: "chat", id: "chat-one", title: "Example chat", detail: "", updated_at: now, keys: ["example chat"] }], memories: [], routines: [] }, center_find_text: [],
+  center_palette_index: { chats: [{ kind: "chat", id: "chat-one", title: "Example chat", detail: "", updated_at: now, keys: ["example chat"] }], memories: [], routines: [] }, center_find_text: [],
   alerts_list: [{ session_id: "alert", at: 5, title: "Alert", text: "Details", source: "assistant", read: false }],
 };
 

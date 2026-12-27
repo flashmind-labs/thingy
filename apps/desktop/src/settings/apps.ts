@@ -477,7 +477,7 @@ export function drawApps() {
     apps: A.apps, accounts: A.accounts, error: A.error, connecting: A.connecting, connectError: A.connectError, servers: A.servers,
     waiting: A.waiting, busy: A.busy, adding: A.adding, addError: A.addError, draft: A.draft,
     fields: addFields, changeDraft,
-    add: () => void addServer(), startAdd: () => { addFormVersion++; A.adding = true; A.draft = emptyDraft(); A.addError = null; drawApps(); },
+    add: () => void addServer(), startAdd: startServerAdd,
     cancelAdd: cancelServerAdd,
     cancelServer: () => { A.waiting = null; drawApps(); },
     connectServer: (id: string) => void serverAction("connect", id), removeServer: (id: string) => void serverAction("remove", id),
@@ -533,6 +533,8 @@ function addInput(field: FormField | "form"): RefObject<HTMLInputElement | null>
 }
 
 let addFormVersion = 0;
+/// Opens the form that adds an MCP server.
+export function startServerAdd() { addFormVersion++; A.adding = true; A.draft = emptyDraft(); A.addError = null; drawApps(); }
 export function cancelServerAdd() { addFormVersion++; A.adding = false; A.draft = emptyDraft(); A.addError = null; drawApps(); }
 export async function addServer() {
   if (A.busy) return;
@@ -715,6 +717,12 @@ async function signIn(app: App, add: boolean, version: number) {
 /// What the row says when `app` did not connect.
 export function connectFailure(app: App, error: unknown): string {
   return `${app.name} did not connect (${String(error)}). Try again in a moment.`;
+}
+
+/// Connects app `slug` as its Connect button does, once the list has it.
+export async function startConnect(slug: string) {
+  if (!A.apps) await loadApps();
+  if (viewIs("apps")) await connectApp(A.apps?.find(app => app.slug === slug && !app.connected));
 }
 
 async function connectApp(app: App | undefined) {
