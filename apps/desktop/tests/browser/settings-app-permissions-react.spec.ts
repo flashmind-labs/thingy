@@ -127,7 +127,7 @@ test("this Mac runs without asking and opens from Apps like an app", async ({ pa
   if (test.info().project.name === "Windows") return void await expect(settings.locator("[data-open=mac]")).toHaveCount(0);
   await settings.locator("[data-open=mac]").click();
   await expect(settings.locator("#plist").getByText("This Mac", { exact: true })).toBeVisible();
-  await expect(settings.locator(".dset-crumbs b")).toHaveText("This Mac");
+  await expect(settings.locator(".dset-crumbs").getByRole("img", { name: "This Mac" })).toBeVisible();
   await expect(choice(settings, "Click", "Allow")).toHaveAttribute("aria-checked", "true");
   await expect(settings.locator("#disconnect")).toHaveCount(0);
   expect(await page.evaluate(() => window.__navigation.calls().find(call => call.command === "app_tools")?.args.slug)).toBe("mac");

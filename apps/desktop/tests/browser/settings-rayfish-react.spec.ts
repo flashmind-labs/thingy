@@ -36,9 +36,9 @@ test("a network is created with an invite to share, joined, and left once confir
   await expect(row).toContainText("Reach MCP servers on your private networks");
   await expect(row.locator("img")).toHaveJSProperty("naturalWidth", 112);
   await row.click();
-  await expect(settings.locator(".dset-crumbs")).toContainText("Rayfish");
+  await expect(settings.locator(".dset-crumbs").getByRole("img", { name: "Rayfish" })).toBeVisible();
   await expect(settings.locator(".dset-crumbs img")).toHaveJSProperty("naturalWidth", 112);
-  await expect(settings.getByText("Rayfish", { exact: true })).toHaveCount(1);
+  await expect(settings.getByText("Rayfish", { exact: true })).toHaveCount(0);
   await expect(settings.getByRole("switch")).toHaveCount(0);
 
   await settings.getByRole("button", { name: "Create network" }).click();

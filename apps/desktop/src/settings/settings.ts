@@ -581,7 +581,7 @@ function subLabel(sub: SettingsSub) {
   return A.servers?.find(s => s.id === sub.id)?.name ?? "App";
 }
 
-/// The logo beside that name; null until the lists are read.
+/// The logo that stands for that name in the breadcrumb; null until the lists are read.
 function subIcon(sub: SettingsSub): ReactElement | null {
   if (sub.kind === "rayfish") return createElement("img", { className: "dalogo", src: "rayfish.png", alt: "" });
 
