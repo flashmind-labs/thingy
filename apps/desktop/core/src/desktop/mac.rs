@@ -266,7 +266,9 @@ impl Session {
             height: screen.height,
         };
 
-        match capture(display, width, height).and_then(|image| masked_jpeg(&image.0, shown)) {
+        match capture(display, width, height)
+            .and_then(|image| masked_jpeg(&image.0, shown, Unread::Send))
+        {
             Ok(jpeg) => {
                 self.scale = screen.width / width as f64;
                 self.origin = bounds.origin;
@@ -779,6 +781,22 @@ pub(super) fn front_display() -> CGDirectDisplayID {
 
 /// The centre of the frontmost app's focused window, in global points.
 fn front_window_center() -> Option<CGPoint> {
+    focused_window_center().or_else(listed_window_center)
+}
+
+/// The centre of the frontmost window that is not Thingy's, by the window
+/// list, which needs no Accessibility.
+fn listed_window_center() -> Option<CGPoint> {
+    let window = listed_windows(true)
+        .into_iter()
+        .find(|window| !own_pid(window.pid))?;
+    Some(CGPoint::new(
+        f64::from(window.x) + f64::from(window.width) / 2.0,
+        f64::from(window.y) + f64::from(window.height) / 2.0,
+    ))
+}
+
+fn focused_window_center() -> Option<CGPoint> {
     let (app, _) = front_app()?;
     let window = attr(&app, "AXFocusedWindow")
         .and_then(as_element)
@@ -807,10 +825,22 @@ fn capture(
     )
 }
 
+/// What becomes of a picture whose text could not be checked for secrets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unread {
+    Send,
+    Refuse,
+}
+
+/// Whether Thingy may read the screen, asking macOS the first time.
+pub(super) fn may_record_screen() -> bool {
+    CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
+}
+
 /// `image`, a picture of `display`, as a JPEG with the privacy shield's
 /// masks painted on: password fields of the app in front, and text that
 /// reads as a secret.
-fn masked_jpeg(image: &CGImage, display: Points) -> Result<Vec<u8>, String> {
+fn masked_jpeg(image: &CGImage, display: Points, unread: Unread) -> Result<Vec<u8>, String> {
     if !privacy::on() {
         return jpeg(image, &[]);
     }
@@ -825,6 +855,9 @@ fn masked_jpeg(image: &CGImage, display: Points) -> Result<Vec<u8>, String> {
 
     match read_text(image) {
         Ok(lines) => masks.extend(privacy::text_masks(&lines, size)),
+        Err(reason) if unread == Unread::Refuse => {
+            return Err(format!("its text could not be checked: {reason}"));
+        }
         Err(reason) => log::warn!("reading a screenshot's text for secrets: {reason}"),
     }
 
@@ -1038,19 +1071,28 @@ impl Shot {
     /// The picture as a JPEG for the stream, with its size in pixels.
     pub(super) fn frame(&self, seq: u64) -> Result<Picture, String> {
         let image = &*self.image.0;
-        let display = Points {
-            x: self.display.x,
-            y: self.display.y,
-            width: self.display.width,
-            height: self.display.height,
-        };
         Ok(Picture {
             seq,
-            jpeg: masked_jpeg(image, display)?,
+            jpeg: masked_jpeg(image, self.points(), Unread::Send)?,
             width: u32::try_from(CGImage::width(Some(image))).unwrap_or(u32::MAX),
             height: u32::try_from(CGImage::height(Some(image))).unwrap_or(u32::MAX),
             display: self.display,
         })
+    }
+
+    /// The picture as a JPEG with the privacy shield's masks. Fails when its
+    /// text could not be checked for secrets.
+    pub(super) fn private_jpeg(&self) -> Result<Vec<u8>, String> {
+        masked_jpeg(&self.image.0, self.points(), Unread::Refuse)
+    }
+
+    fn points(&self) -> Points {
+        Points {
+            x: self.display.x,
+            y: self.display.y,
+            width: self.display.width,
+            height: self.display.height,
+        }
     }
 }
 

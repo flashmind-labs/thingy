@@ -253,6 +253,7 @@ impl App {
                     choices: false,
                 },
                 handed: None,
+                sight: None,
                 screen: None,
                 resumed: true,
                 untrusted: false,

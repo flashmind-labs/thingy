@@ -1942,4 +1942,30 @@ requests! {
     552 RestartCloudflare {} => Call<CloudflareState>
     /// Forgets the Cloudflare sign-in; a published address stays. Owner only.
     553 SignOutCloudflare {} => Call<CloudflareState>
+    /// Asks about what the user shows live: their screen or a camera. Runs as
+    /// a message of the chat on its chat model, with `frames` in view for this
+    /// turn only: they are never kept. The turn uses nothing on the user's
+    /// screen itself. `frames` holds 1 to `MAX_LIVE_FRAMES` JPEGs, oldest
+    /// first, each at most 2 MiB as base64. The run fails, saying what to
+    /// change, when the chat's model cannot see pictures. The rest is as for
+    /// `Chat`.
+    554 ChatLive {
+        session_id: Uuid,
+        request_id: Uuid,
+        message: String,
+        source: LiveSource,
+        frames: Vec<LiveFrame>,
+        #[serde(default)]
+        spoken: bool,
+        #[serde(default)]
+        platform: Option<Platform>,
+        #[serde(default)]
+        thinking_pick: Option<ReasoningLevel>,
+        #[serde(default)]
+        model_pick: Option<String>,
+        #[serde(default)]
+        secrets: bool,
+        #[serde(default)]
+        choices: bool,
+    } => Stream<Event>
 }

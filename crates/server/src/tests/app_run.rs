@@ -42,6 +42,7 @@ fn message(session_id: Uuid) -> Message {
             ..Draws::default()
         },
         handed: None,
+        sight: None,
         resumed: false,
         untrusted: false,
     }

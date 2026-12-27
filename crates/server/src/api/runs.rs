@@ -5,7 +5,7 @@ use crate::{
     agent::images::{MAX_IMAGE_BYTES, MAX_IMAGES},
     agent::live::{LiveRun, SteerMessage, SteerRef, Subscription},
     api::router::{Cx, Sink},
-    app::{Answer, Draws, Message, openrouter_model},
+    app::{Answer, Draws, Message, Sight, openrouter_model},
     protocol::*,
     store::CreateRun,
     tools::renamed,
@@ -97,6 +97,7 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
         platform: req.platform,
         draws: draws(&cx, req.secrets, req.choices),
         handed: None,
+        sight: None,
         resumed: false,
         untrusted: false,
         voice: req.voice,
@@ -104,9 +105,70 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
         screen: req.screen,
     };
 
+    start(&cx, message, progress, &sink).await
+}
+
+/// Asks about what the user shows live. The pictures are for this turn only.
+pub(super) async fn chat_live(cx: Cx, req: ChatLive, sink: Sink<Event>) -> Reply<()> {
+    if req.message.trim().is_empty() {
+        return Err(ApiError::bad_request("the message is empty"));
+    }
+
+    check_frames(&req.frames)?;
+
+    if cx.app.draining() {
+        return Err(ApiError::Conflict {
+            message: RESTARTING.into(),
+        });
+    }
+
+    let model = req
+        .model_pick
+        .as_deref()
+        .map(openrouter_model)
+        .transpose()?;
+    let progress = Progress {
+        compacting: true,
+        agents: true,
+        secrets: req.secrets,
+        choices: req.choices,
+    };
+    let message = Message {
+        session_id: req.session_id,
+        request_id: req.request_id,
+        message: req.message,
+        bot_id: None,
+        cron_id: None,
+        scheduled: None,
+        always_sent: false,
+        woken: None,
+        images: Vec::new(),
+        files: Vec::new(),
+        answer: None,
+        model,
+        thinking: req.thinking_pick,
+        origin: cx.device,
+        platform: req.platform,
+        draws: draws(&cx, req.secrets, req.choices),
+        handed: None,
+        sight: Some(Sight {
+            source: req.source,
+            frames: req.frames,
+        }),
+        resumed: false,
+        untrusted: false,
+        voice: None,
+        spoken: req.spoken,
+        screen: None,
+    };
+    start(&cx, message, progress, &sink).await
+}
+
+/// Starts the turn of `message`, or finds the one it started, and follows it.
+async fn start(cx: &Cx, message: Message, progress: Progress, sink: &Sink<Event>) -> Reply<()> {
     match cx.app.submit(&cx.user, message).await? {
         CreateRun::Created(run) | CreateRun::Existing(run) => {
-            follow(&cx, run, 0, progress, &sink).await
+            follow(cx, run, 0, progress, sink).await
         }
         CreateRun::Conflict => Err(ApiError::Conflict {
             message: "session busy".into(),
@@ -162,6 +224,34 @@ fn check_images(images: &[String]) -> Reply<()> {
             "each image must be at most {} MiB",
             MAX_IMAGE_BYTES >> 20
         )));
+    }
+
+    Ok(())
+}
+
+/// Refuses no live pictures, too many, or one that is too large or no JPEG.
+fn check_frames(frames: &[LiveFrame]) -> Reply<()> {
+    if frames.is_empty() || frames.len() > MAX_LIVE_FRAMES {
+        return Err(ApiError::bad_request(format!(
+            "a live question carries 1 to {MAX_LIVE_FRAMES} pictures"
+        )));
+    }
+
+    if frames
+        .iter()
+        .any(|frame| frame.jpeg.len().div_ceil(3) * 4 > MAX_IMAGE_BYTES)
+    {
+        return Err(ApiError::bad_request(format!(
+            "each picture must be at most {} MiB",
+            MAX_IMAGE_BYTES >> 20
+        )));
+    }
+
+    if !frames
+        .iter()
+        .all(|frame| frame.jpeg.starts_with(&[0xff, 0xd8, 0xff]))
+    {
+        return Err(ApiError::bad_request("each picture must be a JPEG"));
     }
 
     Ok(())
@@ -464,6 +554,7 @@ pub(super) async fn answer_approval(cx: Cx, req: AnswerApproval) -> Reply<Run> {
         platform: None,
         draws: draws(&cx, secrets, choices),
         handed: None,
+        sight: None,
         resumed: false,
         untrusted: false,
         voice: None,
@@ -493,3 +584,7 @@ pub(super) async fn answer_approval(cx: Cx, req: AnswerApproval) -> Reply<Run> {
         }),
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/api_runs_live.rs"]
+mod tests;

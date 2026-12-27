@@ -43,19 +43,6 @@ import { invoke, listen } from "../ui/tauri.ts";
 import { toggleShortcuts } from "../ui/shortcutsheet.tsx";
 import { latest, STALE } from "../ui/active.ts";
 
-/// What hears and answers in live mode (LiveEngine); "unknown" is one this app does not know.
-export type LiveEngine = "eleven_labs" | "openai_realtime" | "unknown";
-
-/// A live engine the server offers (LiveEngineInfo).
-export interface LiveEngineInfo {
-  engine: LiveEngine;
-  name: string;
-  /// The server has what it needs, such as its key.
-  configured: boolean;
-  /// What is missing when it is not.
-  hint: string;
-}
-
 /// How long a pause in live mode waits before it sends (PauseLength).
 export type PauseLength = "short" | "normal" | "long";
 
@@ -74,7 +61,6 @@ export interface MacSettings {
   /// How long that pause is. Older apps leave it out.
   pause_length?: PauseLength;
   /// What hears and answers in live mode. Older apps leave it out.
-  live_engine?: LiveEngine;
   /// Live mode reads replies aloud; off, they show by the avatar. Older apps leave it out.
   speak_replies?: boolean;
   /// Live mode plays its short sounds. Older apps leave it out.
@@ -133,8 +119,6 @@ export const SET: {
   reach: Reach | null;
   path: SettingsPath | null;
   local: { set: MacSettings; linked: boolean } | null;
-  /// The live engines the server offers; null until it answered.
-  engines: LiveEngineInfo[] | null;
   /// The assistant's models; null until the server answered, or when it does not say.
   models: OwnerModels | null;
   /// OpenRouter's models the owner may pick, sorted; null until listed, or when the server does not list them.
@@ -163,7 +147,7 @@ export const SET: {
   instructions: string | null;
   /// What the agents used and changed.
   usage: UsageState;
-} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, engines: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, firecrawl: null, voiceModels: null, speaking: null, compaction: null, embedding: null, secrets: null, webhooks: null, instructions: null, usage: NEW_USAGE };
+} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, firecrawl: null, voiceModels: null, speaking: null, compaction: null, embedding: null, secrets: null, webhooks: null, instructions: null, usage: NEW_USAGE };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
@@ -290,10 +274,6 @@ function loadServerParts(alive: () => boolean) {
       redrawSettings();
     });
   readUsage(alive);
-  if (S.live) {
-    invoke<LiveEngineInfo[]>("live_engines").then(e => { SET.engines = e; }, () => { SET.engines ??= []; })
-      .then(() => { if (alive()) redrawSettings(); });
-  }
   invoke<App[]>("list_apps").then(a => { A.apps = a; }, () => { A.apps ??= []; })
     .then(() => {
       if (alive()) redrawSettings();
@@ -665,8 +645,6 @@ function localView(kind: LocalView): ReactNode {
       voice: (choice: NoticeVoice) => void changeGeneral("voice", "set_notice_voice", { choice }),
       pause: (enabled: boolean) => void changeGeneral("pause", "set_send_on_pause", { enabled }),
       pauseLength: (length: PauseLength) => void changeGeneral("pauseLength", "set_pause_length", { length }),
-      engines: SET.engines,
-      engine: (engine: LiveEngine) => void changeGeneral("engine", "set_live_engine", { engine }),
       speak: (enabled: boolean) => void changeGeneral("speak", "set_speak_replies", { enabled }),
       sounds: (enabled: boolean) => void changeGeneral("sounds", "set_voice_sounds", { enabled }),
       speaking: SET.speaking, speakingError,
@@ -1032,7 +1010,7 @@ async function saveFirecrawl(apiKey: string | null): Promise<boolean> {
 }
 
 // The data attributes that name a Settings control when it has no id.
-const FOCUS_KEYS = ["remove", "vn", "pause", "wait", "engine", "allow", "goto"];
+const FOCUS_KEYS = ["remove", "vn", "pause", "wait", "allow", "goto"];
 
 /// What has focus inside `box`, as a selector that finds it again after
 /// a redraw; null when focus is elsewhere.

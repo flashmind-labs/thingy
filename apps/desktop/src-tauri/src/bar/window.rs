@@ -5,7 +5,7 @@ use crate::{
     error::{CommandError, Result},
     notices::notify,
     thingy::{Service, Thingy},
-    voice::avatar,
+    voice::{Voice, avatar},
 };
 use std::{sync::Arc, time::Duration};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Runtime, WebviewWindow};
@@ -17,6 +17,32 @@ const MIN_HEIGHT: f64 = 64.0;
 const MAX_SHARE: f64 = 0.7;
 /// Where the bar's top sits, as a share of the screen's height.
 const TOP: f64 = 0.22;
+
+/// How wide live mode's panel is, how far from the screen's edges, and the
+/// share of the screen's height it may grow to.
+const PANEL_WIDTH: f64 = 360.0;
+const PANEL_MARGIN: f64 = 16.0;
+const PANEL_SHARE: f64 = 0.6;
+
+/// Whether the bar is live mode's panel now: small, in the lower right
+/// corner, and up while the user works in other apps.
+pub fn is_panel<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<Arc<Voice>>()
+        .is_some_and(|voice| voice.is_watching())
+}
+
+/// Where a panel `height` logical pixels tall goes in `area`, a screen's
+/// position and size in physical pixels: its lower right corner.
+fn panel_at(
+    (x, y): (i32, i32),
+    (width, height): (u32, u32),
+    scale: f64,
+    panel_height: f64,
+) -> PhysicalPosition<i32> {
+    let right = f64::from(x) + f64::from(width) - (PANEL_WIDTH + PANEL_MARGIN) * scale;
+    let bottom = f64::from(y) + f64::from(height) - (panel_height + PANEL_MARGIN) * scale;
+    PhysicalPosition::new(right.round() as i32, bottom.round() as i32)
+}
 
 fn window<R: Runtime>(app: &AppHandle<R>) -> Option<WebviewWindow<R>> {
     app.get_webview_window(LABEL)
@@ -64,8 +90,10 @@ fn show_with<R: Runtime>(app: &AppHandle<R>, view: Option<&str>, join_after: Dur
     }
 
     let _ = app.emit_to(LABEL, "bar-shown", view);
-    // The robot joins a bar already up.
-    avatar::bar_opened(app, at, join_after);
+    // The robot joins a bar already up, not live mode's panel.
+    if !is_panel(app) {
+        avatar::bar_opened(app, at, join_after);
+    }
 }
 
 /// Makes Thingy the active app, so the bar it shows gets the keyboard. A
@@ -108,6 +136,13 @@ pub fn hide<R: Runtime>(app: &AppHandle<R>) {
         let _ = bar.hide();
         let _ = app.emit_to(LABEL, "bar-hidden", ());
         avatar::bar_hidden(app);
+
+        // Live mode never watches unseen: without its panel the avatar shows it.
+        if let Some(voice) = app.try_state::<Arc<Voice>>()
+            && voice.is_watching()
+        {
+            voice.minimize();
+        }
     }
 }
 
@@ -220,6 +255,14 @@ fn place_at_top<R: Runtime>(
     };
     let area = monitor.work_area();
     let scale = monitor.scale_factor();
+
+    if window.label() == LABEL && is_panel(app) {
+        let height = f64::from(window.outer_size()?.height) / scale;
+        let at = panel_at(area.position.into(), area.size.into(), scale, height);
+        window.set_position(at)?;
+        return Ok(Some(at));
+    }
+
     let width = width * scale;
     let x = f64::from(area.position.x) + (f64::from(area.size.width) - width) / 2.0;
     let y = f64::from(area.position.y) + f64::from(area.size.height) * TOP;
@@ -233,6 +276,22 @@ fn resize<R: Runtime>(app: &AppHandle<R>, height: f64) -> tauri::Result<()> {
     let Some(bar) = window(app) else {
         return Ok(());
     };
+    if is_panel(app)
+        && let Some(monitor) = bar.current_monitor()?
+    {
+        let (area, scale) = (monitor.work_area(), monitor.scale_factor());
+        let max = f64::from(area.size.height) / scale * PANEL_SHARE;
+        let height = height.clamp(MIN_HEIGHT, max);
+        bar.set_size(LogicalSize::new(PANEL_WIDTH, height))?;
+        // It grows up from its corner.
+        return bar.set_position(panel_at(
+            area.position.into(),
+            area.size.into(),
+            scale,
+            height,
+        ));
+    }
+
     let max = match bar.current_monitor()? {
         Some(monitor) => {
             f64::from(monitor.work_area().size.height) / monitor.scale_factor() * MAX_SHARE

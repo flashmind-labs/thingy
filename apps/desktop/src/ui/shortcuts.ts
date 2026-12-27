@@ -31,12 +31,9 @@ export const SHORTCUTS: readonly ShortcutSection[] = [
     { keys: "⌥ ⌥", does: "Open Thingy" },
     { keys: "⌘1-9", does: "Go to one of the nine latest chats, listed while the key is held", needs: "server" },
     { keys: "double click", does: "Start live mode, on the avatar", needs: "live" },
-    { keys: "⌥⌥⌥", does: "Leave live mode", needs: "live" },
   ] },
   { title: "Quick bar", rows: [
     { keys: "⌘O", does: "Open Thingy" },
-    { keys: "hold ⌥ 3s", does: "Record a voice note, sent when you let go", needs: "live" },
-    { keys: "esc", does: "Throw away the voice note being recorded", needs: "live" },
   ] },
   { title: "General", rows: [
     { keys: "⌘= ⌘-", does: "Zoom in, out" },

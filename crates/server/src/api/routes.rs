@@ -58,6 +58,7 @@ pub fn router() -> Router {
     retired::routes(Router::default())
         .call(health)
         .stream(chat)
+        .stream(chat_live)
         .call(get_run)
         .call(active_run)
         .call(cancel_run)

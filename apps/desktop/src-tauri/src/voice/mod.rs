@@ -96,5 +96,5 @@ mod shell;
 
 pub(crate) use shell::AppShell;
 pub(crate) use thingy_desktop_core::voice::{
-    Answered, LIVE_ENABLED, NoticeCard, Voice, Waiting, audio, event, hotkey, news,
+    Answered, NoticeCard, Voice, Waiting, audio, event, hotkey, news,
 };

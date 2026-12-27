@@ -343,6 +343,7 @@ pub(crate) async fn submit(
         platform: None,
         draws: Draws::default(),
         handed: None,
+        sight: None,
         resumed: false,
         untrusted: task.outside,
         voice: None,

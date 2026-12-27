@@ -67,9 +67,7 @@ export function chatHints() {
   const recent: Hint[] = barRecent().length ? [["⌘1-9", "recent"]] : switchChats().length > 1 ? [["⌘1-9", "switch"]] : [];
   if (PANE) return make([["⌘K", "search"], newHint(), ...recent, [`⇧${ICON.ret}`, "new line"], ["⌥ ⌥", "quick chat"]]);
   if (!knowsHotkey()) return make([["⌥ ⌥", "open from anywhere"], newHint(), ["⌘K", "chats"], ...recent, ...escHint]);
-  // Holding Option records a voice note, which needs what live mode needs: the server.
-  const note: Hint[] = S.live ? [["hold ⌥ 3s", "voice note"]] : [];
-  return make([newHint(), ...note, ["⌘K", "chats"], ...recent, ["⌘/", "shortcuts"], ...escHint]);
+  return make([newHint(), ["⌘K", "chats"], ...recent, ["⌘/", "shortcuts"], ...escHint]);
 }
 // Shown from first launch until the bar is first opened with a double tap of Option.
 export const KNOWS_HOTKEY = "thingy.knowsHotkey";
@@ -83,7 +81,7 @@ export function runHint(action: HintAction) {
     case "link": return S.link === "revoked" ? renderRevoked() : S.signedOut ? renderSettings() : renderLink();
     // Rust answers with `avatar-shown`, which every window follows.
     case "avatar": return void invoke("set_show_avatar", { enabled: !S.avatar }).catch(() => {});
-    // Like two taps of Option in the bar; live mode's views redraw the bar.
+    // Live mode's views redraw the bar.
     case "live": return void invoke("toggle_live").catch(() => {});
   }
 }
@@ -103,5 +101,5 @@ export function currentChatHints(): HintViewModel {
 
 /// What can be said in live mode, and its keys, in the
 /// sheet ⌘/ opens over live mode.
-export const LIVE_SAY: Hint[] = [["“send”", "Send now"], ["“stop”", "Send now, or stop Thingy speaking"]];
-export const LIVE_TALK: Hint[] = [["tap ⌥", "Leave, or stop Thingy"], ["hold ⌥", "Talk, or interrupt Thingy"], ["esc", "Cancel the reply, or leave"], ["any key", "Leave and type instead"], ["⌥ ⌥", "Over the orb: bring Thingy back. In Thingy: leave"], ["⌥⌥⌥", "Leave, from anywhere"]];
+export const LIVE_SAY: Hint[] = [["“send”", "Send now"], ["“stop”", "Send now, or stop the answer"]];
+export const LIVE_TALK: Hint[] = [[ICON.ret, "Ask what you typed"], ["esc", "Stop the answer, or leave"]];

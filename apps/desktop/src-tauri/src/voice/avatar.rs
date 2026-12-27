@@ -931,9 +931,7 @@ pub fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let tucked = spot(app).tucked;
     let menu = Menu::new(app)?;
 
-    if super::LIVE_ENABLED {
-        menu.append(&MenuItem::with_id(app, TALK, "Talk", true, None::<&str>)?)?;
-    }
+    menu.append(&MenuItem::with_id(app, TALK, "Talk", true, None::<&str>)?)?;
 
     menu.append(&MenuItem::with_id(
         app,

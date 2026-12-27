@@ -10,7 +10,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use thingy_proto::{LiveEngine, desktop::Access};
+use thingy_proto::desktop::Access;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -59,11 +59,6 @@ impl From<PauseLength> for std::time::Duration {
             PauseLength::Long => 1500,
         })
     }
-}
-
-/// ElevenLabs words with the server's model, until the user picks another.
-fn default_engine() -> LiveEngine {
-    LiveEngine::ElevenLabs
 }
 
 /// The page zoom of every window, in percent, from 70 to 200.
@@ -235,9 +230,6 @@ pub struct Saved {
     /// How long that pause is.
     #[serde(default)]
     pub pause_length: PauseLength,
-    /// What hears and answers in live mode.
-    #[serde(default = "default_engine")]
-    pub live_engine: LiveEngine,
     /// Live mode reads Thingy's replies aloud. Off, a reply shows as a line
     /// by the avatar and in the bar.
     #[serde(default)]
@@ -377,7 +369,6 @@ impl Default for Saved {
             notice_voice: None,
             send_on_pause: true,
             pause_length: PauseLength::default(),
-            live_engine: default_engine(),
             speak_replies: false,
             voice_sounds: true,
             mics_without_processing: BTreeSet::new(),

@@ -95,7 +95,10 @@ pub fn run_with(context: tauri::Context) {
                 }
             }
             WindowEvent::Focused(false)
-                if window.label() == bar::LABEL && window.is_visible().unwrap_or(false) =>
+                if window.label() == bar::LABEL
+                    && window.is_visible().unwrap_or(false)
+                    // Live mode's panel stays up while the user works.
+                    && !bar::is_panel(window.app_handle()) =>
             {
                 bar::hide(window.app_handle());
 
@@ -187,8 +190,8 @@ pub fn run_with(context: tauri::Context) {
             bar::live::play_notice,
             bar::live::set_send_on_pause,
             bar::live::set_pause_length,
-            bar::live::live_engines,
-            bar::live::set_live_engine,
+            bar::live::live_ask,
+            bar::live::live_mic,
             bar::live::set_speak_replies,
             bar::live::set_voice_sounds,
             bar::live::set_show_avatar,

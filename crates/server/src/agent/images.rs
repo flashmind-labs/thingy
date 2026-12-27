@@ -1,6 +1,6 @@
 //! Images attached to a user message, described once by a vision model for models and turns that cannot see them.
 
-use crate::agent::attachments;
+use crate::{agent::attachments, app::Sight, protocol::LiveSource};
 use anyhow::{Result, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
@@ -249,6 +249,52 @@ impl Describer {
         }
 
         Ok(text.to_owned())
+    }
+}
+
+/// What the user shows live as parts, each picture after a line saying when
+/// it showed.
+pub fn sight_parts(sight: &Sight) -> Vec<ContentPart> {
+    let what = match sight.source {
+        LiveSource::Screen => "The screen",
+        LiveSource::Camera => "The camera",
+        LiveSource::Unknown => "What the user shows",
+    };
+    let last = sight.frames.len().saturating_sub(1);
+    sight
+        .frames
+        .iter()
+        .enumerate()
+        .flat_map(|(index, frame)| {
+            let when = match index == last {
+                true => "now".to_owned(),
+                false => format!("{:.1} s ago", f64::from(frame.age_ms) / 1000.0),
+            };
+            [
+                ContentPart::Text {
+                    text: format!("{what} {when}:"),
+                },
+                ContentPart::Image {
+                    media_type: "image/jpeg".to_owned(),
+                    data: STANDARD.encode(&frame.jpeg),
+                },
+            ]
+        })
+        .collect()
+}
+
+/// Takes what the user showed live out of the message that opened the turn
+/// started at `since`. A live message carries nothing else besides its text.
+pub fn drop_sight(conversation: &mut Conversation, since: DateTime<Utc>) {
+    let opener = conversation
+        .entries_mut()
+        .iter_mut()
+        .find(|entry| entry.is_user() && entry.timestamp >= since);
+
+    if let Some(entry) = opener
+        && let EntryKind::User { parts, .. } = &mut entry.kind
+    {
+        *parts = None;
     }
 }
 

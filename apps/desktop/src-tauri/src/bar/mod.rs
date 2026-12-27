@@ -47,5 +47,5 @@ pub(crate) mod zoom;
 
 pub(crate) use window::toggle;
 pub(crate) use window::{
-    LABEL, dismiss, hide, is_focused, is_open, put_away, show, show_for_avatar,
+    LABEL, dismiss, hide, is_focused, is_open, is_panel, put_away, show, show_for_avatar,
 };

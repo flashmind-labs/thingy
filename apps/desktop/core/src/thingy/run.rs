@@ -20,9 +20,9 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use std::{mem, time::Duration};
 use thingy_proto::{
-    ActiveRun, AnswerApproval, ApiError, Chart, Chat, DeleteTurnsFrom, DeviceAnswer, DeviceQuery,
-    DeviceResult, Event, GetEvents, GetSession, HistoryEntry, MAX_UPLOAD, ReasoningLevel, Run,
-    RunEvent, Upload, WebSource, agent_of_step, client::Replies,
+    ActiveRun, AnswerApproval, ApiError, Chart, Chat, ChatLive, DeleteTurnsFrom, DeviceAnswer,
+    DeviceQuery, DeviceResult, Event, GetEvents, GetSession, HistoryEntry, LiveFrame, LiveSource,
+    MAX_UPLOAD, ReasoningLevel, Run, RunEvent, Upload, WebSource, agent_of_step, client::Replies,
 };
 use thingy_proto::{
     AnswerChoice, AnswerSecret, ChoiceAnswer, ChoiceOption, CommandSession, SecretAnswer,
@@ -54,8 +54,39 @@ enum RunSource {
     /// A prompt sent from here, before its run said its id: sent again
     /// with the same request id, which follows the run it started.
     Chat(Box<Chat>),
+    /// As `Chat`, for a question about what the user shows live.
+    Live(Box<ChatLive>),
     /// A run by id.
     Run(String),
+}
+
+/// A question about what the user shows live, with the pictures of it.
+#[derive(Debug, Clone)]
+pub struct LiveAsk {
+    pub message: String,
+    pub source: LiveSource,
+    /// Oldest first, at least one.
+    pub frames: Vec<LiveFrame>,
+    /// Said aloud rather than typed.
+    pub spoken: bool,
+}
+
+impl LiveAsk {
+    fn request(self, session_id: Uuid) -> ChatLive {
+        ChatLive {
+            session_id,
+            request_id: Uuid::new_v4(),
+            message: self.message,
+            source: self.source,
+            frames: self.frames,
+            spoken: self.spoken,
+            platform: Some(crate::link::current_platform()),
+            thinking_pick: None,
+            model_pick: None,
+            secrets: true,
+            choices: true,
+        }
+    }
 }
 
 /// Whether `e` passes once the server is back: the connection dropped or
@@ -432,6 +463,27 @@ impl Thingy {
             .await)
     }
 
+    /// Asks `ask` in chat `session_id` and streams the run into `sink`, as
+    /// `post` does.
+    pub async fn post_live(
+        &self,
+        session_id: Uuid,
+        ask: LiveAsk,
+        sink: RunSink<'_>,
+    ) -> Result<String> {
+        let from = RunSource::Live(Box::new(ask.request(session_id)));
+        let replies = self.first_open(&from).await?;
+        Ok(self
+            .follow(
+                replies,
+                from,
+                Some(session_id.to_string()),
+                sink,
+                Asked::Here,
+            )
+            .await)
+    }
+
     /// Opens `from`'s stream after event `seq`. Taking too long counts as
     /// the server being out of reach.
     async fn open(&self, from: &RunSource, seq: i64) -> Result<Replies<Event>> {
@@ -439,6 +491,7 @@ impl Thingy {
             match from {
                 // The same request id follows the run it started, if any.
                 RunSource::Chat(chat) => self.stream(chat.as_ref().clone()).await,
+                RunSource::Live(chat) => self.stream(chat.as_ref().clone()).await,
                 RunSource::Run(run_id) => {
                     let more = GetEvents {
                         run_id: run_id.clone(),
@@ -669,7 +722,7 @@ impl Thingy {
         let mut broken = false;
         let mut run_id = match &from {
             RunSource::Run(id) => id.clone(),
-            RunSource::Chat(_) => String::new(),
+            RunSource::Chat(_) | RunSource::Live(_) => String::new(),
         };
         let mut seq = 0;
         let mut reaching = Reaching::default();

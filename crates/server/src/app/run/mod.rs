@@ -172,6 +172,10 @@ fn failure_on(error: &str, model: &Model, picked: Option<PickedIn>) -> String {
     }
 }
 
+/// What the user is told when the chat's model cannot see what they show live.
+pub(super) const LIVE_BLIND: &str = "The model of this chat cannot see pictures, which live mode \
+                                     needs. Pick one that can in Settings, Models.";
+
 /// The server's own refusal to start a completion, when `error` is one.
 fn provider_off(error: &str) -> Option<&'static str> {
     [

@@ -11,7 +11,7 @@ use serde_bytes::ByteBuf;
 use std::{sync::Arc, time::Duration};
 use thingy_live::Input;
 use thingy_live::Phase;
-use thingy_proto::{ApiError, Dictation, LiveEngine};
+use thingy_proto::{ApiError, Dictation};
 use tokio::{sync::mpsc, time::sleep};
 
 /// Failed transcriptions in a row before live mode gives up.
@@ -99,14 +99,6 @@ impl Voice {
             s.stt_run
         };
         let me = self.clone();
-        let engine = self.thingy.live_engine();
-
-        // A realtime engine hears and answers itself; the default one only gives words.
-        if !matches!(engine, LiveEngine::ElevenLabs | LiveEngine::Unknown) {
-            self.runtime
-                .spawn(async move { me.run_talk(id, run, engine, sound).await });
-            return;
-        }
 
         self.runtime
             .spawn(async move { me.run_transcription(id, run, sound).await });
@@ -195,7 +187,6 @@ impl Voice {
                         s.clear_partial();
                     }
                     heard.push_str(&text);
-                    super::reply::warm_screen(self.thingy.mac_screen());
                     self.input(id, Input::Words(text));
                     self.check_early(id);
                 }
@@ -203,8 +194,6 @@ impl Voice {
                     if !self.is_run(id, run) {
                         break SttEnd::Stale;
                     }
-
-                    super::reply::warm_screen(self.thingy.mac_screen());
 
                     // They show while the user may be talking, greyed.
                     if self.set_partial(id, text) && self.hearing(id) {
@@ -222,11 +211,7 @@ impl Voice {
                 }
                 Ok(None) => break SttEnd::Closed,
                 Ok(Some(Dictation::Unavailable {})) => {
-                    self.fail(
-                        id,
-                        UNAVAILABLE,
-                        "the server has no live transcription".into(),
-                    );
+                    self.deaf(id, UNAVAILABLE, "the server has no live transcription");
                     break SttEnd::Stale;
                 }
                 Err(e) => {
@@ -304,7 +289,7 @@ impl Voice {
         };
         let wait = if busy {
             if tries > BUSY_TRIES {
-                return self.fail(id, BUSY, message);
+                return self.deaf(id, BUSY, &message);
             }
 
             STT_RETRY
@@ -312,7 +297,7 @@ impl Voice {
                 .min(BUSY_WAIT)
         } else {
             if tries >= STT_TRIES {
-                return self.fail(id, UNAVAILABLE, message);
+                return self.deaf(id, UNAVAILABLE, &message);
             }
 
             STT_RETRY

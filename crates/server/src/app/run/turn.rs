@@ -3,7 +3,7 @@
 use super::{
     super::{
         App, Message, agents,
-        context::ContextInput,
+        context::{ContextInput, was_live},
         desktop::{self, MacSession},
         device::Parked,
         learning::{
@@ -12,7 +12,7 @@ use super::{
         },
         memory_context,
     },
-    IDLE_TIMEOUT, MEMORY_RECALL_TIMEOUT, PickedIn, RESUMED, SCHEDULED_TASK_CHARS,
+    IDLE_TIMEOUT, LIVE_BLIND, MEMORY_RECALL_TIMEOUT, PickedIn, RESUMED, SCHEDULED_TASK_CHARS,
     TOOL_IDLE_TIMEOUT,
     attached::{self, Reader, Reading},
     failure_on, gave_up, keep_stopped, languages_line, linked, prompt, recover, register_web_tools,
@@ -57,7 +57,7 @@ use crate::{
         search::WebAccess,
     },
 };
-use anyhow::Result;
+use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
 use flashmind::{
     core::{Agent, Conversation, ConversationEntry},
@@ -115,7 +115,7 @@ impl App {
         let answer = message.answer.as_ref();
         // Spoken turns, and turns resuming one, run on the fast voice model.
         let kind = self
-            .turn_kind(user, chat, message.is_spoken(), resuming)
+            .turn_kind(user, chat, message.is_voice_turn(), resuming)
             .await;
         // A routine's or an event's typed turn runs on the routines' pick.
         let kind = match kind {
@@ -131,7 +131,15 @@ impl App {
         // The user's Mac, when one is linked now and they let the assistant use it.
         // External event wakes stay off the Mac; user-created routines may use Mac
         // commands and files (not screen control) within the user's Mac access settings.
-        let linked_mac = (message.woken.is_none() && !message.untrusted)
+        // Live mode only watches, so nothing in such a turn, or one that carries it on after
+        // an approval or a restart, reaches the Mac.
+        let watches = message.sight.is_some()
+            || (resuming
+                && user
+                    .context(chat)
+                    .await?
+                    .is_some_and(|context| was_live(&context.conversation)));
+        let linked_mac = (message.woken.is_none() && !message.untrusted && !watches)
             .then(|| self.mac_of(user.id()))
             .flatten()
             .filter(|mac| mac.access.any());
@@ -170,6 +178,14 @@ impl App {
                 .or(chats_model)
                 .unwrap_or_else(|| self.model_for(kind))
         };
+
+        if message.sight.is_some() && !self.provider.capabilities(&model).await.images {
+            live.push(RunEvent::Error {
+                message: LIVE_BLIND.to_owned(),
+            });
+            bail!(LIVE_BLIND);
+        }
+
         // A chat whose compaction after its last turn did not happen, or whose model
         // now has a smaller window, is compacted before the prompt is built. The context
         // is read after, as a compaction already under way is waited for.
@@ -1057,6 +1073,10 @@ impl App {
         };
         parts.extend(linked_page);
 
+        if let Some(sight) = &message.sight {
+            parts.extend(images::sight_parts(sight));
+        }
+
         let mut recalled = if allow_builtin(BotTool::Memory) {
             saved_memories(user, &mut conversation, None).await
         } else {
@@ -1652,6 +1672,12 @@ impl App {
                 }
             }
         }
+
+        // However the turn ended, what the user showed live is not kept.
+        if message.sight.is_some() {
+            images::drop_sight(&mut conversation, turn_started);
+        }
+
         // What the turn ran with sits on its opening message; a resumed turn
         // adds to the one it carries on.
         let record = TurnRecord {

@@ -91,7 +91,7 @@ impl App {
     /// aloud on a linked Mac, with nothing attached, and not an answer.
     fn planner_mac(&self, user: &User, message: &Message) -> Option<Connection> {
         let takes = self.voice.config().planner
-            && message.is_spoken()
+            && message.is_voice_turn()
             && message.voice.is_none()
             && message.origin == (DeviceKind::Desktop {})
             && message.images.is_empty()

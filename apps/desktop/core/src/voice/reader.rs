@@ -146,7 +146,8 @@ impl Voice {
         feed: Feed,
         voiced: &Mutex<Voiced>,
     ) -> Outcome {
-        if !self.thingy.speak_replies() {
+        // Without an audio engine nothing plays: the reply still shows.
+        if !self.thingy.speak_replies() || self.has_no_audio(id) {
             return self.show_only(id, feed).await;
         }
 

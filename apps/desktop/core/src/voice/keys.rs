@@ -4,7 +4,7 @@
 //! mode.
 
 use super::{
-    LIVE_ENABLED, Voice, audio,
+    OPTION_TALKS, Voice, audio,
     event::{LiveEvent, NoteKey},
     hotkey::{self, Act, Bar, HoldStep, Input as Key, TapStep, WINDOW},
     session::open_audio,
@@ -50,7 +50,7 @@ impl Voice {
         }
         // Two taps always open the bar. Holding Option talks or records a
         // voice note only with live voice built in and a server: both need it.
-        if !(LIVE_ENABLED && self.thingy.linked()) {
+        if !(OPTION_TALKS && self.thingy.linked()) {
             return;
         }
 
@@ -204,7 +204,7 @@ impl Voice {
     /// click starts hears from the start instead of after the audio engine
     /// opens. Only once the user has allowed the microphone.
     pub fn warm_for_click(self: &Arc<Self>) {
-        if !(LIVE_ENABLED && self.thingy.linked()) || !audio::mic_allowed() {
+        if !self.thingy.linked() || !audio::mic_allowed() {
             return;
         }
         {

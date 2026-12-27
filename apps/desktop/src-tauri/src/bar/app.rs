@@ -11,7 +11,6 @@ use crate::{
         state::PauseLength,
     },
     tray,
-    voice::LIVE_ENABLED,
 };
 use serde::Serialize;
 use std::{path::Path, sync::Arc};
@@ -21,10 +20,7 @@ use tauri_plugin_autostart::ManagerExt;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 use tauri_plugin_opener::OpenerExt;
 use thingy_desktop_core::desktop::{background::Setting as Background, privacy::Shield};
-use thingy_proto::{
-    LiveEngine,
-    desktop::{Access, Permission},
-};
+use thingy_proto::desktop::{Access, Permission};
 
 #[derive(Serialize)]
 pub struct Status {
@@ -35,7 +31,7 @@ pub struct Status {
     /// Whether the desktop talks to a server at all (`SERVER_ENABLED`). Off, the window shows
     /// nothing of one: no account, sign in, subscription or assistant.
     server: bool,
-    /// Whether live mode can start: the server and `LIVE_ENABLED` are both on. Off, no hint or
+    /// Whether live mode can start: it needs a server. Off, no hint or
     /// shortcut mentions live mode or the orb.
     live: bool,
     /// The app has no server address yet: the window shows the connect screen.
@@ -51,7 +47,7 @@ pub fn status(thingy: Service<'_>) -> Status {
         session: thingy.session(),
         signed_out: SERVER_ENABLED && thingy.signed_out(),
         server: SERVER_ENABLED,
-        live: SERVER_ENABLED && LIVE_ENABLED,
+        live: SERVER_ENABLED,
         needs_address: SERVER_ENABLED && thingy.address().is_none(),
         avatar: thingy.show_avatar(),
     }
@@ -100,8 +96,6 @@ pub struct Settings {
     send_on_pause: bool,
     /// How long that pause is.
     pause_length: PauseLength,
-    /// What hears and answers in live mode.
-    live_engine: LiveEngine,
     /// Live mode reads replies aloud.
     speak_replies: bool,
     /// Live mode plays its short sounds.
@@ -132,7 +126,6 @@ pub fn settings(app: AppHandle, thingy: Service<'_>) -> Settings {
         notice_voice: thingy.notice_voice(),
         send_on_pause: thingy.send_on_pause(),
         pause_length: thingy.pause_length(),
-        live_engine: thingy.live_engine(),
         speak_replies: thingy.speak_replies(),
         voice_sounds: thingy.voice_sounds(),
         mac: cfg!(target_os = "macos"),

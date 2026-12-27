@@ -22,7 +22,7 @@ import { quoteSelection, typingIn } from "../chat/quote.tsx";
 import { isQuoteKey } from "../chat/quote-state.ts";
 import { toggleShortcuts } from "../ui/shortcutsheet.tsx";
 import { openSession } from "../chat/history.ts";
-import { LV, VN } from "./live.ts";
+import { LV } from "./live.ts";
 
 import { viewerKeys } from "../chat/media.ts";
 
@@ -119,15 +119,12 @@ export function liveKeys(e: KeyboardEvent, cmd: boolean) {
   // in the chat can be copied.
   const key = e.key.toLowerCase();
   if (cmd && (e.key === "Enter" || key === "d") && (here()?.approval || waitingQuestion(S.session))) return false;
-  if (cmd && key === "c") return false;
+  if (cmd && ["a", "c", "v", "x", "z"].includes(key)) return false;
   if (cmd || e.ctrlKey) { e.preventDefault(); return true; }
 
-  if (e.key.length === 1 && !e.altKey && !e.isComposing && !LV.view?.title) {
-    e.preventDefault();
-    VN.typed += e.key;
-    invoke("leave_live").catch(() => {});
-    return true;
-  }
+  // Typing goes to the panel's field from anywhere in it.
+  // What is typed in another field, such as a card's secret, stays there.
+  if (e.key.length === 1 && !e.altKey && !LV.view?.title && !typingIn(target(e))) $<HTMLInputElement>("#liveAsk")?.focus();
 
   return false;
 }

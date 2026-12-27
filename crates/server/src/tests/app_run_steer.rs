@@ -96,6 +96,7 @@ fn message(session_id: Uuid) -> Message {
         platform: None,
         draws: Draws::default(),
         handed: None,
+        sight: None,
         resumed: false,
         untrusted: false,
     }

@@ -996,6 +996,26 @@ button.dachip:hover { border-color: var(--border-hi) }
 .ddock .lcancel { flex: none; min-height: 24px }
 .ddock .ltoast { position: absolute; top: 8px; right: 50px; padding: 3px 10px; border-radius: 999px; background: var(--elev); border: 1px solid var(--border); font-size: 12px; font-weight: 500; color: var(--fg); white-space: nowrap; animation: dover .22s var(--ease) }
 .ddock + .dbody { padding-top: 10px }
+/* Live mode that watches the screen: a panel in its corner, with the chat over the field. */
+.dpanel { order: 2; gap: 8px; border-bottom: 0; border-top: 1px solid var(--border) }
+.dpanel ~ .dhints { display: none }
+.lphead { display: flex; align-items: center; gap: 8px; font-size: 13px }
+.lphead .dbtn { margin-left: auto }
+.lphead .dsoon { width: 60px; flex: none }
+.lpstate { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--muted) }
+.lpstate::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor }
+.lpstate.on { color: var(--accent) } .lpstate.sp { color: var(--hot) }
+.lpnote, .lphear { font-size: 12.5px; line-height: 17px; color: var(--muted); overflow-wrap: anywhere }
+.lphear { max-height: 51px; overflow-y: auto }
+.lphear.bad { color: var(--err) }
+.lpask { display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 11px; border: 1px solid var(--border-hi); border-radius: var(--radius); background: var(--elev) }
+.lpask:focus-within { border-color: var(--accent) }
+.lpask input { flex: 1; min-width: 0; border: 0; outline: 0; padding: 0; background: none; color: var(--fg); font: inherit; font-size: 14px; line-height: 20px; caret-color: var(--accent) }
+.lpask input::placeholder { color: var(--muted) }
+.lpask .dmic.on { color: var(--accent) }
+.lpsend { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: var(--radius-sm); background: var(--accent); color: var(--on-accent) }
+.lpsend:disabled { opacity: .45 }
+.lpsend:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 .dsoon { width: 140px; height: 3px; border-radius: 2px; background: var(--border); overflow: hidden }
 .dsoon i { --from: 1; display: block; height: 100%; background: var(--accent); transform-origin: left; animation: dsoon linear forwards }
 @keyframes dsoon { from { transform: scaleX(var(--from)) } to { transform: scaleX(0) } }

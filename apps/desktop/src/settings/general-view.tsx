@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type { VoiceJob, VoiceModels } from "./voice-models-state.ts";
 import { VoiceModelRows, type VoiceSaving } from "./voice-models-view.tsx";
-import type { BackgroundWork, LiveEngine, LiveEngineInfo, MacSettings, NoticeVoice, PauseLength, PrivacyShield } from "./settings.ts";
+import type { BackgroundWork, MacSettings, NoticeVoice, PauseLength, PrivacyShield } from "./settings.ts";
 import { blockApp, unblockApp } from "./privacy-state.ts";
 import { screenOptionsShown, withGroup, type MacAccess } from "./mac-settings-state.ts";
 import { afterPick, isPicked, languageOptions, speakingLabel, speakingNote, type LanguageCode, type LanguageOption, type SpeakingLanguages } from "./speaking-state.ts";
@@ -58,7 +58,7 @@ interface VoiceProps {
   settings: MacSettings; busy: ReadonlySet<string>;
   /// Whether live mode is enabled on this build; off, live-mode controls stay hidden.
   live: boolean;
-  voice(choice: NoticeVoice): void; pause(enabled: boolean): void; pauseLength(length: PauseLength): void; engines: LiveEngineInfo[] | null; engine(engine: LiveEngine): void; speak(enabled: boolean): void; sounds(enabled: boolean): void;
+  voice(choice: NoticeVoice): void; pause(enabled: boolean): void; pauseLength(length: PauseLength): void; speak(enabled: boolean): void; sounds(enabled: boolean): void;
   /// The languages the user speaks to Thingy; null until the server answered, or when it has no such setting.
   speaking: SpeakingLanguages | null;
   /// Why the server refused the last pick.
@@ -85,8 +85,7 @@ export function VoiceView(p: VoiceProps) {
       {s.send_on_pause && <div className="dset-nest"><div className="dtoggle"><span><b>Pause before sending</b><small>How long you stay quiet before live mode sends what you said</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="Pause before sending">{pauses.map(([key, label]) => { const on = (s.pause_length ?? "normal") === key; return <button key={key} className="dchip" role="radio" aria-checked={on} aria-pressed={on} data-wait={key} disabled={busy} onClick={() => p.pauseLength(key)}>{label}</button>; })}</div></div>}</>}
     </Group>}
     {p.live && <Group title="Live mode">
-      {p.engines && p.engines.length > 1 && <LiveEngines engines={p.engines} picked={s.live_engine ?? "eleven_labs"} busy={busy} pick={p.engine} />}
-      <div className="dtoggle"><span><b>Speak replies</b><small>{s.speak_replies ? "Live mode reads Thingy's replies aloud" : "Replies show as a short line by the assistant on screen"}</small></span><button type="button" className="dswitch" role="switch" id="speakReplies" aria-label="Speak replies" aria-checked={s.speak_replies === true} disabled={busy} onClick={() => p.speak(s.speak_replies !== true)} /></div>
+      <div className="dtoggle"><span><b>Speak replies</b><small>{s.speak_replies ? "Live mode reads Thingy's replies aloud" : "Replies show in live mode's panel"}</small></span><button type="button" className="dswitch" role="switch" id="speakReplies" aria-label="Speak replies" aria-checked={s.speak_replies === true} disabled={busy} onClick={() => p.speak(s.speak_replies !== true)} /></div>
       <div className="dtoggle"><span><b>Voice sounds</b><small>{s.voice_sounds !== false ? "Short, quiet sounds when live mode is ready, takes a request, is done or stops" : "Live mode stays silent apart from Thingy's voice"}</small></span><button type="button" className="dswitch" role="switch" id="voiceSounds" aria-label="Voice sounds" aria-checked={s.voice_sounds !== false} disabled={busy} onClick={() => p.sounds(s.voice_sounds === false)} /></div>
     </Group>}
     <Group title="Notes">
@@ -126,14 +125,6 @@ function PrivacySetting(p: { shield: PrivacyShield; busy: boolean; change(shield
       </div>
     </Group>}
   </>;
-}
-
-/// The live engines the server offers; one it has not set up shows what it needs and cannot be picked.
-function LiveEngines(p: { engines: LiveEngineInfo[]; picked: LiveEngine; busy: boolean; pick(engine: LiveEngine): void }) {
-  const shown = p.engines.filter(e => e.engine !== "unknown");
-  const picked = shown.find(e => e.engine === p.picked);
-  return <><div className="dtoggle"><span><b>Live engine</b><small>{picked?.configured === false ? picked.hint : "What hears you and answers in live mode"}</small></span></div>
-    <div className="dchips dgap" role="radiogroup" aria-label="Live engine">{shown.map(e => <button key={e.engine} className="dchip" role="radio" aria-checked={p.picked === e.engine} aria-pressed={p.picked === e.engine} data-engine={e.engine} title={e.configured ? e.name : e.hint} disabled={p.busy || !e.configured} onClick={() => p.pick(e.engine)}>{e.configured ? e.name : `${e.name} (${e.hint.replace(/^Needs /, "needs ")})`}</button>)}</div></>;
 }
 
 /// The languages Thingy listens for: a dropdown of Automatic and the languages, each pick

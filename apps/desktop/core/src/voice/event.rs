@@ -51,6 +51,12 @@ pub enum LiveEvent {
         finishing: bool,
         /// The sheet of what to say is open.
         sheet: bool,
+        /// The screen is shared: questions carry pictures of it.
+        watching: bool,
+        /// The microphone is on.
+        hears: bool,
+        /// Why live mode does not hear, when it should.
+        problem: Option<String>,
     },
     Level {
         level: f32,

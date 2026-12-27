@@ -1,7 +1,7 @@
 //! Notices for a user's devices and the messages that start a turn.
 
 use crate::{
-    protocol::{ApprovalDecision, DeviceKind, Notice, Platform, Upload},
+    protocol::{ApprovalDecision, DeviceKind, LiveFrame, LiveSource, Notice, Platform, Upload},
     routines::wake::Woken,
 };
 use flashmind::types::{Model, ReasoningLevel};
@@ -110,11 +110,21 @@ pub struct Message {
     /// What the Mac showed when a spoken message was sent, from an app that
     /// keeps element tables: live mode acts on it without reading it first.
     pub screen: Option<crate::protocol::desktop::Tree>,
+    /// What the user shows in live mode, for this turn only: it is never
+    /// kept, and the turn uses nothing on their screen itself.
+    pub sight: Option<Sight>,
     /// Picks up a turn a server restart cut off, from its saved history:
     /// `message` is what that run was started with.
     pub resumed: bool,
     /// Carries outside text, such as the events that started a routine, so the run only reads.
     pub untrusted: bool,
+}
+
+/// What the user shows in live mode: pictures of it, oldest first.
+#[derive(Clone)]
+pub struct Sight {
+    pub source: LiveSource,
+    pub frames: Vec<LiveFrame>,
 }
 
 impl Message {
@@ -125,6 +135,12 @@ impl Message {
             && self.scheduled.is_none()
             && self.woken.is_none()
             && self.answer.is_none()
+    }
+
+    /// Said aloud for the fast voice model and the planner to act on. What
+    /// the user shows live needs the chat model instead.
+    pub(super) fn is_voice_turn(&self) -> bool {
+        self.is_spoken() && self.sight.is_none()
     }
 
     /// A prompt said aloud, live or as a held reply.

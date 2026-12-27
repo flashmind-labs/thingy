@@ -13,7 +13,10 @@ use super::{
     reader::Reader,
     rows::{Progress, Row},
 };
-use crate::desktop::escape;
+use crate::desktop::{
+    escape,
+    sharing::{ShareError, Sharing},
+};
 use std::{
     sync::{Arc, atomic::Ordering},
     time::Instant,
@@ -201,6 +204,17 @@ pub(super) struct Session {
     pub(super) dictating: Option<mpsc::UnboundedSender<String>>,
     /// The clauses of this turn run before it ended.
     pub(super) ahead: Ahead,
+    /// The screen the user shares, which questions carry pictures of; `None`
+    /// for a voice note.
+    pub(super) sharing: Option<Sharing>,
+    /// The microphone is on.
+    pub(super) hears: bool,
+    /// The microphone could not be opened.
+    pub(super) no_mic: bool,
+    /// Why live mode does not hear, shown until the microphone is on again.
+    pub(super) problem: Option<String>,
+    /// The message about to go was typed.
+    pub(super) typed: bool,
 }
 
 impl Session {
@@ -247,6 +261,13 @@ pub(super) struct State {
 
 impl Voice {
     pub(super) fn start(self: &Arc<Self>, how: Start, chat: Option<Uuid>) {
+        let sharing = match how {
+            Start::Live => match Sharing::start() {
+                Ok(sharing) => Some(sharing),
+                Err(why) => return self.cannot_watch(why),
+            },
+            Start::Note { .. } => None,
+        };
         let now = Instant::now();
         let mode = self.end_mode();
         let id = self.lives.fetch_add(1, Ordering::Relaxed) + 1;
@@ -259,10 +280,8 @@ impl Voice {
             } => (Live::speaking(mode, now), Some((note, title, notice))),
         };
         live.set_pause(self.thingy.pause_length().into());
-        // "Type ..." types as it is heard only where Thingy may use the Mac.
-        live.set_dictation(self.thingy.mac_screen());
-        // So do instant commands heard whole before the turn ends.
-        live.set_ahead(self.thingy.mac_screen());
+        // Live mode only watches: what is said never types, clicks or steers.
+        live.set_steers(false);
         let card = {
             let mut state = self.state();
 
@@ -292,8 +311,8 @@ impl Voice {
                 self.runtime
                     .spawn(async move {
                         match failed.await {
-                            Ok(OpenFailure::Denied(why)) => me.fail(id, MIC_DENIED, why),
-                            Ok(OpenFailure::Other(why)) => me.fail(id, UNAVAILABLE, why),
+                            Ok(OpenFailure::Denied(why)) => me.not_opened(id, MIC_DENIED, why),
+                            Ok(OpenFailure::Other(why)) => me.not_opened(id, UNAVAILABLE, why),
                             // The engine opened.
                             Err(_) => {}
                         }
@@ -350,6 +369,11 @@ impl Voice {
                 instants: Instants::default(),
                 dictating: None,
                 ahead: Ahead::default(),
+                hears: sharing.is_some(),
+                sharing,
+                no_mic: false,
+                problem: None,
+                typed: false,
             });
             card
         };
@@ -359,10 +383,8 @@ impl Voice {
         }
 
         self.watch_escape();
-        // A voice note only plays; live mode watches the screen for the Mac's turns.
-        self.watch_screen(note.is_none());
-        self.follow_pause(id);
         self.follow_stops(id);
+        let plays_note = note.is_some();
 
         if let Some((note, _, notice)) = note {
             if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
@@ -372,13 +394,44 @@ impl Voice {
         }
 
         self.apply(id, effects);
-        // Live mode shows in the avatar's pill, however it started: a bar
-        // that is up goes, so it never shows live mode twice.
+
+        // Live mode is a panel to read and type in: the bar. A voice note
+        // only plays, by the avatar.
+        if !plays_note {
+            return self.shell.show_bar(None);
+        }
+
         if self.shell.bar_open() {
             self.shell.put_away_bar();
         }
 
         self.minimize();
+    }
+
+    /// Live mode cannot start without seeing the screen: says what to allow.
+    fn cannot_watch(&self, why: ShareError) {
+        log::info!("live mode did not start: {why}");
+        self.toast_failure(&why.to_string());
+        self.shell.notify_text("Live mode", &why.to_string());
+    }
+
+    /// The audio did not open: a voice note cannot play, and live mode goes
+    /// on with typing.
+    fn not_opened(self: &Arc<Self>, id: u64, problem: &str, why: String) {
+        {
+            let mut state = self.state();
+            let Some(s) = state.live.as_mut().filter(|s| s.id == id) else {
+                return;
+            };
+            s.no_mic = true;
+
+            if s.note {
+                drop(state);
+                return self.fail(id, problem, why);
+            }
+        }
+
+        self.deaf(id, problem, &why);
     }
 
     fn watch_escape(self: &Arc<Self>) {
@@ -431,38 +484,6 @@ impl Voice {
         self.input(id, Input::End(Leaving::Failed));
     }
 
-    /// While `on`, a linked Mac pushes its screen to the server as it
-    /// changes, so live mode's turns see what each step did.
-    fn watch_screen(&self, on: bool) {
-        if let Some(desktop) = self.shell.desktop() {
-            desktop.set_live(on);
-        }
-    }
-
-    /// Tells live session `id` when the task on the Mac pauses for the user
-    /// and goes on, so "go on" lets it go on rather than talking over it.
-    fn follow_pause(self: &Arc<Self>, id: u64) {
-        let Some(desktop) = self.shell.desktop() else {
-            return;
-        };
-        let mut held = desktop.held();
-        let me = self.clone();
-        let task = self.runtime.spawn(async move {
-            loop {
-                let paused = held.borrow_and_update().is_some();
-                me.input(id, Input::Paused(paused));
-
-                if held.changed().await.is_err() {
-                    return;
-                }
-            }
-        });
-
-        if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
-            s.tasks.push(task.abort_handle());
-        }
-    }
-
     /// Stops live session `id`'s turn each time the Mac is stopped by
     /// another way than live mode's own: Stop on the overlay, or Escape.
     fn follow_stops(self: &Arc<Self>, id: u64) {
@@ -504,7 +525,6 @@ impl Voice {
         }
 
         self.unwatch_escape();
-        self.watch_screen(false);
         // A chat the server does not have yet would open as "not found".
         let chat = session.known_chat().or_else(|| self.open_chat());
 
@@ -513,7 +533,15 @@ impl Voice {
         }
         // The bar stays on the chat when the user has it up. From the orb,
         // a draft waits in the chat's box for the next time it opens.
-        let reopen = self.shell.bar_open();
+        // A panel left while the user works in another app goes, rather than
+        // take the keyboard from it.
+        let open = self.shell.bar_open();
+        let reopen = open && (session.sharing.is_none() || self.shell.bar_focused());
+
+        if open && !reopen {
+            self.shell.dismiss_bar();
+        }
+
         self.shell.undock_avatar();
         self.shell.rest_avatar();
         let failure = session.failure.take();

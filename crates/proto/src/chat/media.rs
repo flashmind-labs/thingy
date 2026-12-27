@@ -66,6 +66,22 @@ pub enum LiveEngine {
     Unknown,
 }
 
+/// The most frames one `ChatLive` carries.
+pub const MAX_LIVE_FRAMES: usize = 4;
+
+/// What the user shows in live mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveSource {
+    /// The screen of the device they ask from.
+    Screen,
+    /// The device's camera.
+    Camera,
+    /// Something a later app shows that this server does not know.
+    #[serde(other)]
+    Unknown,
+}
+
 /// The only rate `Transcribe` takes.
 pub const TRANSCRIBE_RATE: u32 = 16_000;
 
@@ -175,6 +191,16 @@ ffi_structs! {
         pub mime: String,
         #[serde(with = "serde_bytes")]
         pub data: Vec<u8>,
+    }
+
+    /// One picture of what the user shows in live mode.
+    #[derive(Eq)]
+    pub struct LiveFrame {
+        #[serde(with = "serde_bytes")]
+        pub jpeg: Vec<u8>,
+        /// How long before the question it stopped showing: 0 for what
+        /// shows now.
+        pub age_ms: u32,
     }
 
     /// A file someone sent with a message, kept on the server as long as its

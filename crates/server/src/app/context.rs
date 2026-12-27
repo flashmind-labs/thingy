@@ -49,6 +49,24 @@ impl TurnContext {
     }
 }
 
+/// Whether the last turn of `conversation` was about what the user showed
+/// live, so a turn that carries it on uses nothing of their Mac either.
+pub(super) fn was_live(conversation: &Conversation) -> bool {
+    conversation
+        .entries()
+        .iter()
+        .rev()
+        .find_map(|entry| match &entry.kind {
+            EntryKind::Developer {
+                content,
+                metadata: Some(metadata),
+                ..
+            } if metadata.get(CTX_METADATA_KEY).is_some() => Some(content.contains(WATCH.trim())),
+            _ => None,
+        })
+        .unwrap_or(false)
+}
+
 /// Stateful sections that are emitted once per chat (or after compaction) and only re-emitted
 /// when their content changes.
 #[derive(Default)]
@@ -99,6 +117,10 @@ impl App {
             input.mac,
         ) {
             ephemeral.push(line.to_owned());
+        }
+
+        if input.message.sight.is_some() {
+            ephemeral.push(WATCH.trim().to_owned());
         }
 
         if let Some(label) = input.message.scheduled.as_deref() {
@@ -466,6 +488,9 @@ const DRIVE: &str = "The user may be driving their Mac by voice, without looking
     When it is done, write one line of at most two short sentences saying what you did or \
     found. Before sending a message or email, posting, paying, buying or deleting anything, \
     stop and ask them first, naming what you are about to do.";
+
+/// For a question about what the user shows in live mode.
+const WATCH: &str = include_str!("../../prompts/live-watch.md");
 
 /// For a message said in live mode, where everything written is read aloud.
 const LIVE: &str = "This is a live conversation: your text streams to the user as you \

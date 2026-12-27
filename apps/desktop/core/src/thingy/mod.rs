@@ -11,8 +11,8 @@ pub use client::{Notices, Setup, Thingy};
 pub use location::{Fix, LastReport, LocateReason};
 pub use phone::{LinkView, qr_svg};
 pub use run::{
-    Asking, BarEvent, DataImage, Decision, Failure, Field, FileUpload, Listener, Retried, RunSink,
-    SavedPrompt, Sent, chat_id, image_uris, session_uuid, uploads,
+    Asking, BarEvent, DataImage, Decision, Failure, Field, FileUpload, Listener, LiveAsk, Retried,
+    RunSink, SavedPrompt, Sent, chat_id, image_uris, session_uuid, uploads,
 };
 pub use sync::{Changed, Chats, ToolDetails, follow};
 

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
 import { ICON } from "../ui/icons.tsx";
 import { HintView } from "./hints-view.tsx";
 import { hintModel, LIVE_SAY, LIVE_TALK } from "./hints.ts";
@@ -8,22 +8,52 @@ import { liveFace, liveParts, LV } from "./live.ts";
 import { useDialogRef } from "../ui/parts.ts";
 
 export function LiveDock({ view }: { view: LiveView }) {
-  const parts = liveParts(view), caption = useRef<HTMLDivElement>(null), progress = useRef<HTMLElement>(null);
+  return view.watching ? <LivePanel view={view} /> : <NoteDock view={view} />;
+}
+
+/// Live mode that watches the screen: what it does and hears, and where the user types.
+function LivePanel({ view }: { view: LiveView }) {
+  const parts = liveParts(view), progress = useRef<HTMLElement>(null);
+  const [text, setText] = useState("");
   const left = LV.soon ? Math.max(0, LV.soon.until - Date.now()) : 0;
-  useLayoutEffect(() => { if (caption.current) caption.current.scrollTop = caption.current.scrollHeight; }, [parts.cap]);
   useLayoutEffect(() => {
     if (!progress.current || !LV.soon) return;
     progress.current.style.setProperty("--from", (left / LV.soon.total).toFixed(3));
     progress.current.style.animationDuration = `${left}ms`;
   }, [left, LV.soon]);
-  return <div className="ddock" id="ldock" role="region" aria-label="Live mode">
-    {LV.toast && <div className="ltoast" role="status">{LV.toast}</div>}
-    <div className="drow1"><DockFace face={liveFace()} orb={parts.orb} label={parts.label} />
-      <div className="dtx"><div className={`word ${parts.word[1]}`}>{view.title && <><span className="tt">{view.title}</span> · </>}{parts.word[0]}</div><div className="cap" aria-live="polite" ref={caption} dangerouslySetInnerHTML={{ __html: parts.cap }} /></div>
-      <button className="dleave" id="lleave" aria-label={parts.replying ? "Cancel the reply and leave live mode" : "Leave live mode"} onClick={() => { void invoke("cancel_live").catch(() => {}); }} dangerouslySetInnerHTML={{ __html: ICON.x }} /></div>
-    <div className="dfoot">{LV.soon && parts.mode === "listen" && <div className="dsoon" role="progressbar" aria-label="Sending after the pause"><i ref={progress} /></div>}<div className="hint">{parts.hint}</div>{parts.replying && <button className="dbtn quiet lcancel" id="lcancel" onClick={() => { void invoke("cancel_live").catch(() => {}); }}>Cancel<kbd>esc</kbd></button>}</div>
+  const ask = (event: FormEvent) => {
+    event.preventDefault();
+    if (!text.trim()) return;
+    void invoke("live_ask", { text }).catch(() => {});
+    setText("");
+  };
+  const mic = view.hears ? "Turn the microphone off" : "Turn the microphone on";
+  return <div className="ddock dpanel" id="ldock" role="region" aria-label="Live mode">
+    <div className="lphead"><b>Live</b><span className={`lpstate ${parts.word[1]}`} role="status">{parts.word[0]}</span>
+      {LV.soon && parts.mode === "listen" && <div className="dsoon" role="progressbar" aria-label="Sending after the pause"><i ref={progress} /></div>}
+      <button className="dbtn" id="lleave" onClick={() => { void invoke("leave_live").catch(() => {}); }}>Stop</button></div>
+    {LV.toast && <div className="lpnote" role="status">{LV.toast}</div>}
+    <form className="lpask" onSubmit={ask}>
+      <input id="liveAsk" aria-label="Ask about the screen" autoComplete="off" placeholder={view.hears ? "Type, or just talk" : "Type a question"} value={text} onChange={event => setText(event.target.value)} />
+      <button type="button" className={`dmic${view.hears ? " on" : ""}`} id="liveMic" aria-pressed={view.hears} aria-label={mic} title={mic} onClick={() => { void invoke("live_mic", { on: !view.hears }).catch(() => {}); }}>{view.hears ? MIC : MIC_OFF}</button>
+      <button className="lpsend" aria-label="Ask" disabled={!text.trim()} dangerouslySetInnerHTML={{ __html: ICON.send }} />
+    </form>
+    {(parts.hearing || parts.hint) && <div className={`lphear${view.problem && !parts.said ? " bad" : ""}`} aria-live="polite">{parts.hearing || parts.hint}</div>}
   </div>;
 }
+
+/// A voice note playing: the orb, its title and the way out.
+function NoteDock({ view }: { view: LiveView }) {
+  const parts = liveParts(view);
+  return <div className="ddock" id="ldock" role="region" aria-label="Voice note">
+    <div className="drow1"><DockFace face={liveFace()} orb={parts.orb} label="Stop the voice note" />
+      <div className="dtx"><div className={`word ${parts.word[1]}`}>{view.title && <><span className="tt">{view.title}</span> · </>}{parts.word[0]}</div><div className="cap" aria-live="polite">{parts.hint}</div></div>
+      <button className="dleave" id="lleave" aria-label="Stop the voice note" onClick={() => { void invoke("cancel_live").catch(() => {}); }} dangerouslySetInnerHTML={{ __html: ICON.x }} /></div>
+  </div>;
+}
+
+const MIC = <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg>;
+const MIC_OFF = <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M15 10V6a3 3 0 00-6 0v5a3 3 0 004.5 2.6M5 11a7 7 0 0010.5 6M19 11a7 7 0 01-.6 2.8M12 18v3M4 4l16 16" /></svg>;
 
 /// Thingy in the dock: the orb, which follows the microphone and Thingy's
 /// voice. Clicking it acts as a tap of Option.

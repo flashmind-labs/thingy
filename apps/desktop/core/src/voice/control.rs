@@ -1,9 +1,7 @@
 //! Live mode's controls and its loop: taps, Esc, the sheet, the inputs
 //! `thingy_live::Live` takes, the effects it asks for, and the orb's view.
 
-use super::{
-    LIVE_ENABLED, Voice, audio::MicChunk, avatar, event::LiveEvent, hotkey, session::Start,
-};
+use super::{Voice, audio::MicChunk, avatar, event::LiveEvent, hotkey, session::Start};
 use crate::{desktop::hands, thingy::Thingy};
 use std::{
     sync::Arc,
@@ -29,6 +27,8 @@ pub(super) fn hearing(phase: Phase) -> bool {
 const TICK: Duration = Duration::from_millis(50);
 /// Loudness above which the microphone counts as hearing someone.
 const SOUND_LEVEL: f32 = 0.12;
+const MIC_RESTART: &str =
+    "The microphone did not open. Allow it for Thingy, then start live mode again.";
 const NOTHING_TO_REPEAT: &str = "Nothing to repeat";
 /// How long a reply to cancel that has not started yet is looked for,
 /// checking every `FIND_RUN_EVERY`.
@@ -64,6 +64,14 @@ impl Voice {
             .live
             .as_ref()
             .is_some_and(|s| s.id == id && s.note)
+    }
+
+    /// Whether live mode watches the screen, which shows as the panel.
+    pub fn is_watching(&self) -> bool {
+        self.state()
+            .live
+            .as_ref()
+            .is_some_and(|s| s.sharing.is_some())
     }
 
     /// Live mode started, or the bar was hidden during it: live mode shows
@@ -106,7 +114,7 @@ impl Voice {
     /// closes it; a double click starts live mode with the bar hidden, the
     /// avatar as its face. In live mode a click acts as a tap of Option.
     pub fn talk(self: &Arc<Self>, clicked: avatar::Clicked) {
-        let can_talk = LIVE_ENABLED && self.thingy.linked();
+        let can_talk = self.thingy.linked();
 
         match hotkey::on_click(self.voice(), can_talk, clicked) {
             hotkey::Click::StartLive => self.start(Start::Live, None),
@@ -146,9 +154,91 @@ impl Voice {
             return self.leave_live();
         }
 
-        if LIVE_ENABLED && self.thingy.linked() {
+        if self.thingy.linked() {
             self.start(Start::Live, None);
         }
+    }
+
+    /// Sends `text`, typed in live mode, with what the screen shows. It stops
+    /// an answer under way.
+    pub fn ask(self: &Arc<Self>, text: String) {
+        if text.trim().is_empty() {
+            return;
+        }
+
+        let id = {
+            let mut state = self.state();
+            let Some(s) = state.live.as_mut().filter(|s| !s.note) else {
+                return;
+            };
+            s.typed = true;
+            s.id
+        };
+        self.input(id, Input::Typed(text));
+    }
+
+    /// Turns live mode's hearing on or off. Typing works either way.
+    pub fn hear(self: &Arc<Self>, on: bool) {
+        let id = {
+            let mut state = self.state();
+            let Some(s) = state.live.as_mut().filter(|s| !s.note) else {
+                return;
+            };
+
+            // The engine never opened, and only opens as live mode starts.
+            let opens = !s.no_mic;
+            s.hears = on && opens;
+            s.problem = (on && !opens).then(|| MIC_RESTART.to_owned());
+            s.stt_failures = 0;
+            s.stt_busy = 0;
+            s.id
+        };
+
+        if self.hears(id) {
+            self.transcribe(id);
+        } else {
+            self.end_transcription(id);
+        }
+
+        self.show(id);
+    }
+
+    /// Live mode can no longer hear: it says why and goes on with typing.
+    /// `why` is only logged.
+    pub(super) fn deaf(self: &Arc<Self>, id: u64, problem: &str, why: &str) {
+        log::warn!("live {id}: no longer hears: {why}");
+
+        if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
+            s.hears = false;
+            s.problem = Some(problem.to_owned());
+        }
+
+        self.end_transcription(id);
+        self.show(id);
+    }
+
+    /// Whether session `id`'s audio engine could not open.
+    pub(super) fn has_no_audio(&self, id: u64) -> bool {
+        self.state()
+            .live
+            .as_ref()
+            .is_some_and(|s| s.id == id && s.no_mic)
+    }
+
+    /// Whether session `id` watches the screen the user shares.
+    pub(super) fn watching(&self, id: u64) -> bool {
+        self.state()
+            .live
+            .as_ref()
+            .is_some_and(|s| s.id == id && s.sharing.is_some())
+    }
+
+    /// Whether session `id` listens to the microphone.
+    fn hears(&self, id: u64) -> bool {
+        self.state()
+            .live
+            .as_ref()
+            .is_some_and(|s| s.id == id && s.hears)
     }
 
     /// Leaves live mode, keeping what was said as a draft.
@@ -371,7 +461,7 @@ impl Voice {
 
             match effect {
                 // A voice note is only read out: nothing listens.
-                Effect::Transcribe if self.is_note(id) => {}
+                Effect::Transcribe if self.is_note(id) || !self.hears(id) => {}
                 // One transcription runs for the whole of live mode: it only
                 // opens when none does, such as after a hold let go.
                 Effect::Transcribe if self.transcribing(id) => {}
@@ -493,6 +583,9 @@ impl Voice {
             hold_only: s.live.hold_only(),
             finishing: s.finishing.is_some(),
             sheet: s.sheet,
+            watching: s.sharing.is_some(),
+            hears: s.hears,
+            problem: s.problem.clone(),
         })
     }
 
@@ -505,6 +598,13 @@ impl Voice {
                 let Some(s) = state.live.as_mut().filter(|s| s.id == id) else {
                     return;
                 };
+
+                // Switched off: nothing heard counts, shows or goes anywhere.
+                if !s.hears {
+                    s.mic_level = 0.0;
+                    continue;
+                }
+
                 s.mic_level = chunk.level;
                 s.loudest = s.loudest.max(super::audio::peak(&chunk.pcm));
                 s.heard_any = true;

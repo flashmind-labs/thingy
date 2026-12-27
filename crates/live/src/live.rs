@@ -68,6 +68,9 @@ pub enum Input {
     HoldCancel,
     /// The microphone heard sound above the noise.
     Sound,
+    /// The user typed a message: it goes at once, stopping a reply under
+    /// way. Words being said at the time go in front of it.
+    Typed(String),
     /// Another engine heard the user and answers itself: they are still
     /// here, and no words join the turn.
     Engaged,
@@ -265,6 +268,9 @@ pub struct Live {
     ahead: Ahead,
     /// The steady words after the settled ones.
     steady: String,
+    /// Whether words said over a turn that acted go into it; otherwise they
+    /// stop it and are the next message.
+    steers: bool,
 }
 
 impl Live {
@@ -293,6 +299,7 @@ impl Live {
             runs_ahead: false,
             ahead: Ahead::default(),
             steady: String::new(),
+            steers: true,
         }
     }
 
@@ -355,6 +362,12 @@ impl Live {
     /// the Mac.
     pub fn set_ahead(&mut self, on: bool) {
         self.runs_ahead = on;
+    }
+
+    /// Whether words said over a turn that acted go into it, rather than stop
+    /// it and go as the next message.
+    pub fn set_steers(&mut self, on: bool) {
+        self.steers = on;
     }
 
     /// How long a pause after speech waits before it sends.
@@ -462,6 +475,23 @@ impl Live {
             (Phase::Thinking | Phase::Speaking, Input::Saying(line)) => {
                 self.echo.extend(words(&line));
                 Vec::new()
+            }
+            (_, Input::Typed(text)) => {
+                let mut out = match self.phase {
+                    Phase::Thinking | Phase::Speaking => self.interrupt(now),
+                    Phase::Listening | Phase::Holding | Phase::Waiting => Vec::new(),
+                };
+                self.heard_at = now;
+
+                // Words put back after a stop or a failure were for the message
+                // before, which this one replaces.
+                if !self.armed {
+                    self.turn.clear();
+                }
+
+                self.turn.add(&text);
+                out.extend(self.send());
+                out
             }
             (_, Input::Sound) => {
                 self.active_at = now;
@@ -727,6 +757,12 @@ impl Live {
                 vec![Effect::GoOn, Effect::Toast(Toast::GoingOn)]
             }
             Barge::Stop => self.stop(now),
+            Barge::Redirect if !self.steers => {
+                let mut out = self.interrupt(now);
+                self.turn.restore(&heard);
+                out.extend(self.send());
+                out
+            }
             Barge::Redirect => {
                 // The turn goes on, steered: it thinks again on the new words.
                 self.phase = Phase::Thinking;

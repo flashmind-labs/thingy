@@ -22,14 +22,13 @@ import type { NoteStep } from "../chat/dictation-state.ts";
 
 // ---------- Live voice ----------
 
-// Live mode shows in the avatar's pill at the top of the screen, and the bar
-// goes when it starts. A bar the user opens during it keeps the chat on screen
-// as it always is: turns stream in, it scrolls, and links, cards and the
-// approval card work as usual. A dock takes the field's place: a small orb
-// that follows the microphone while listening and Thingy's voice while
-// speaking, one status word, the hint and the way out; the dialogue stays in
-// the pill. Rust runs the microphone, the server's live transcription
-// and the player; this draws.
+// Live mode is a small panel in the corner of the screen: the bar, with the
+// live chat as it always is. Turns stream in, it scrolls, and links, cards and
+// the approval card work as usual. A dock takes the field's place: what live
+// mode does, the words it hears, a field to type in, the microphone and the way
+// out. Rust looks at the screen, runs the microphone, the server's live
+// transcription and the player; this draws. A voice note only plays, and its
+// dock is an orb with the way out.
 /// What live mode shows (LiveEvent::View).
 export interface LiveView {
   kind: "view";
@@ -53,6 +52,12 @@ export interface LiveView {
   finishing: boolean;
   /// The sheet of what to say is open.
   sheet: boolean;
+  /// The screen is shared: questions carry pictures of it.
+  watching: boolean;
+  /// The microphone is on.
+  hears: boolean;
+  /// Why live mode does not hear, when it should.
+  problem: string | null;
 }
 
 /// What the bar hears about live mode, as the `live` event (LiveEvent).
@@ -73,7 +78,7 @@ export const VOICE_ICON = {
 };
 /// `drafts` holds the words live mode kept when it ended, by chat ("" for a new
 /// one), until that chat takes them, and `note` says why it ended.
-export const VN = { drafts: new Map<string, string>(), note: "", typed: "" };
+export const VN = { drafts: new Map<string, string>(), note: "" };
 /// The live view: the last view Rust sent, a toast, the pause bar, the
 /// message just sent, and the chat under the dock (null for a new one).
 export const LV: {
@@ -97,46 +102,31 @@ export async function loadLiveChats() {
   const ids = await invoke<string[]>("live_chats").catch((): string[] => []);
   for (const id of ids) LIVE_CHATS.add(id);
 }
-export const LIVE_KEYS = [["tap ⌥", "leave"], ["hold ⌥", "talk, let go to send"], ["esc", "leave live"], ["⌘/", "what to say"]];
-/// Push to talk, between holds.
-export const LIVE_PTT_KEYS = [["hold ⌥", "reply"], ["tap ⌥", "leave"], ["esc", "leave live"], ["⌘/", "what to say"]];
 /// What the dock and the keys row say for view `v`.
 export function liveParts(v: LiveView) {
   const mode = v.speaking || (v.phase === "speaking" && v.line) ? "speak" : v.phase === "thinking" ? "think" : "listen";
-  const holding = v.phase === "holding";
   // A voice note is only read out; answering means opening Thingy.
   const note = !!v.title && mode !== "listen";
   // The reply waits on the approval card in the chat.
   const e = here(), asked = !note && (e?.approval ?? (v.phase === "waiting" && !e?.run && waitingQuestion(S.session)));
   const waiting = !note && (v.phase === "waiting" || !!e?.approval);
   const word = waiting ? ["Waiting for you", ""]
-    : { listen: [v.hold_only && !holding ? "Push to talk" : "Listening", "on"], think: ["Thinking", ""], speak: ["Speaking", "sp"] }[mode];
-  // Holding Option lights the orb at once, before any words come.
-  const orb = waiting ? "idle" : holding ? "hold" : mode === "listen" ? (v.words ? "" : "idle") : mode;
-  // What the user says and Thingy's reply show in the avatar's pill at the top of the screen, not here too.
-  const cap = waiting ? '<span class="ph">Allow or deny in the chat</span>' : "";
-  const hint = note ? "Tap Option to stop"
+    : { listen: ["Watching", "on"], think: ["Thinking", ""], speak: ["Speaking", "sp"] }[mode];
+  const orb = waiting ? "idle" : mode === "listen" ? (v.words ? "" : "idle") : mode;
+  const said = `${v.words}${v.partial}`.trim();
+  // What the microphone hears, or why it does not.
+  const hearing = waiting ? "Allow or deny in the chat" : said || v.problem || (v.hears ? "" : "Microphone off");
+  const hint = note ? "Playing the voice note"
     : waiting ? "Thingy goes on once you answer"
-    : v.finishing ? "Sending…"
-    : holding ? "Let go of Option to send"
-    : mode === "listen" && v.hold_only ? "hold ⌥ to reply · tap ⌥ to leave"
-    : mode === "listen" ? (v.pause_sends ? "Pause to send · tap ⌥ to leave" : "Say “send” or “stop” to send · tap ⌥ to leave")
-    : mode === "think" ? "Option to skip the spoken answer"
-    : v.phase === "thinking" ? "Thingy reads the answer when it is ready · Option to stop"
-    : "Say “stop” or tap Option to talk";
+    : v.hears && mode === "listen" && !v.pause_sends ? "Say “send” when you are done"
+    : "";
   const grant = asked && (e?.approval ? e.approval.once : forRoutine((asked as HeldQuestion).action));
-  const keys = note ? [["tap ⌥", "stop"], ["⌥ ⌥", "open the chat"], ["esc", "dismiss"]]
-    : asked ? [[`⌘${ICON.ret}`, "allow"], ...(grant ? [] : [[`⌥⌘${ICON.ret}`, "always"]]), ["⌘D", "deny"], ["esc", "leave live"]]
-    : v.finishing ? [["esc", "leave live"]]
-    : holding ? [["let go of ⌥", "send"], ["any key", "cancel"]]
-    : mode === "listen" ? (v.hold_only ? LIVE_PTT_KEYS : LIVE_KEYS)
-    : mode === "think" ? [["tap ⌥", "skip speaking"], ["esc", "cancel reply"]]
-    : v.phase === "listening" ? (v.hold_only ? LIVE_PTT_KEYS : LIVE_KEYS)
-    : [["tap ⌥", "interrupt"], ["hold ⌥", "reply"], ["esc", "cancel reply"]];
   // While a reply is written or read out it can be cancelled, on the server too.
   const replying = !note && (v.phase === "thinking" || v.phase === "speaking");
-  const label = mode === "speak" ? "Stop Thingy speaking" : mode === "think" ? "Skip the spoken answer" : "Leave live mode";
-  return { mode, word, orb, cap, hint, keys, replying, label, title: v.title ? esc(v.title) : "" };
+  const keys = note ? [["esc", "dismiss"]]
+    : asked ? [[`⌘${ICON.ret}`, "allow"], ...(grant ? [] : [[`⌥⌘${ICON.ret}`, "always"]]), ["⌘D", "deny"], ["esc", "leave live"]]
+    : [[ICON.ret, "ask"], ["esc", replying ? "stop the answer" : "leave live"]];
+  return { mode, word, orb, hearing, said: said !== "", hint, keys, replying, title: v.title ? esc(v.title) : "" };
 }
 /// Draws live mode: the live chat with the dock, built once, then only the
 /// dock changes as Rust sends views.
@@ -165,9 +155,9 @@ export function openLive(id: string | null) {
 export function mountDock() {
   const field = $(".dinput.dgrow");
   if (!field || $("#ldock")) return;
-  // Keys go to live mode, not to the hidden field.
   chatAsk.current?.blur();
   setChatDock(LV.view);
+  $<HTMLInputElement>("#liveAsk")?.focus();
 }
 export function drawDock(v: LiveView | null) {
   const dock = $("#ldock");
@@ -245,13 +235,6 @@ export function takeDraft(ask: HTMLTextAreaElement | null) {
     ask.value = ask.value.trim() ? `${ask.value.trimEnd()} ${text}` : text;
   }
 
-  if (VN.typed) {
-    // No space before punctuation typed right after the words.
-    const glue = !ask.value || /^[\s.,;:!?)]/.test(VN.typed) ? "" : " ";
-    ask.value = `${ask.value.trimEnd()}${glue}${VN.typed}`;
-    VN.typed = "";
-  }
-
   if (text || VN.note) ask.dispatchEvent(new Event("input"));
   if (VN.note) { notice(VN.note); VN.note = ""; }
 }
@@ -310,6 +293,8 @@ if (!PANE) listen<LiveEvent>("live", e => {
     case "left": {
       LV.on = false;
       LV.view = null;
+      // The bar is wide again, even at the same height.
+      forgetHeight();
       LV.soon = null;
       LV.toast = "";
       LV.sent = "";
@@ -320,7 +305,7 @@ if (!PANE) listen<LiveEvent>("live", e => {
       const key = v.session ?? "", kept = VN.drafts.get(key);
       if (v.draft) VN.drafts.set(key, kept ? `${kept} ${v.draft}` : v.draft);
       // A failure or the quiet timeout is said even with no words kept.
-      const why = v.failure ?? (v.quiet ? "Live mode ended after 30 minutes quiet." : VN.typed ? "Left live mode to type." : v.draft ? "Left live mode." : "");
+      const why = v.failure ?? (v.quiet ? "Live mode ended after 30 minutes quiet." : v.draft ? "Left live mode." : "");
       if (why) VN.note = why + (v.draft ? " Your words are kept here." : "");
       return renderLeft();
     }

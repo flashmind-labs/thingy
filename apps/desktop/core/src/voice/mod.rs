@@ -27,7 +27,6 @@ pub mod rows;
 mod session;
 mod shell;
 pub mod steps;
-mod talk;
 mod transcribe;
 
 pub use event::{Answered, LiveEvent, NotWaitingApproval, NoticeCard, Waiting};
@@ -42,9 +41,9 @@ use session::State;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicU64};
 use tokio::runtime::Handle;
 
-/// Whether live mode, push to talk and the orb exist. Off, Option never
-/// starts live mode and the orb window never opens.
-pub const LIVE_ENABLED: bool = false;
+/// Whether holding Option talks or records a voice note. Off, live mode
+/// starts from the bar and the avatar only.
+pub const OPTION_TALKS: bool = false;
 
 pub struct Voice {
     events: Events,

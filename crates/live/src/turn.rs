@@ -76,6 +76,18 @@ impl Turn {
         self.current.clear();
     }
 
+    /// Adds `text`, typed, after the words as it is: it is never a command.
+    pub fn add(&mut self, text: &str) {
+        let said = self.text();
+        self.clear();
+        self.said.extend(
+            [said.as_str(), text.trim()]
+                .into_iter()
+                .filter(|words| !words.is_empty())
+                .map(str::to_owned),
+        );
+    }
+
     /// Puts `text`, said before, in front of the words.
     pub fn restore(&mut self, text: &str) {
         let text = text.trim();

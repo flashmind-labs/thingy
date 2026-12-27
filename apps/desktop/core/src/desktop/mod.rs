@@ -20,6 +20,8 @@ pub mod presses;
 pub mod privacy;
 pub mod session;
 pub mod sessions;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub mod sharing;
 mod shell;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod tables;

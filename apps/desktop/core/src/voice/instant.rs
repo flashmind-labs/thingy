@@ -59,8 +59,9 @@ impl Voice {
         id: u64,
         text: &str,
     ) -> Option<(Action, Option<Request>)> {
-        // "Let Thingy use this Mac" off: nothing acts on it.
-        if !self.thingy.mac_screen() {
+        // Live mode that watches acts on nothing, nor does "Let Thingy use
+        // this Mac" off.
+        if self.watching(id) || !self.thingy.mac_screen() {
             return None;
         }
 

@@ -992,6 +992,7 @@ fn eval_message(chat: Uuid, prompt: &str) -> Message {
         platform: None,
         draws: DRAWS,
         handed: None,
+        sight: None,
         screen: None,
         resumed: false,
         untrusted: false,

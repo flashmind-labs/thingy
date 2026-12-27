@@ -7,25 +7,17 @@ use super::{
     news::{self, Heard, RunNews},
     reader::{Feed, Voiced},
 };
-use crate::thingy::{Failure, Listener, RunSink, Sent};
-use std::{
-    sync::{Arc, Mutex, PoisonError},
-    time::{Duration, Instant},
+use crate::{
+    desktop::sharing::Sharing,
+    thingy::{Failure, Listener, LiveAsk, RunSink, Sent},
 };
+use std::sync::Arc;
 use thingy_live::{Input, Phase, Reading};
-use thingy_proto::desktop::Tree;
+use thingy_proto::LiveSource;
 use uuid::Uuid;
 
-/// Elements the screen sent with a spoken message lists.
-const SCREEN_ELEMENTS: u32 = 150;
-/// How long reading it may hold the message back.
-const SCREEN_WAIT: Duration = Duration::from_millis(1500);
-/// How often the screen is read ahead while the user talks.
-const WARM_EVERY: Duration = Duration::from_secs(2);
-/// When the screen was last read ahead.
-static WARMED: Mutex<Option<Instant>> = Mutex::new(None);
-
 const NOT_SENT: &str = "Could not send";
+const NOT_SEEN: &str = "Thingy could not see your screen. Try again in a moment.";
 const NO_ANSWER: &str = "Thingy could not answer";
 
 /// How a reply's stream ended.
@@ -85,10 +77,25 @@ fn sentences(text: &str) -> Vec<String> {
     lines
 }
 
+/// `text` as a message said aloud, with nothing to see.
+fn said_message(text: String) -> Sent {
+    Sent {
+        message: text,
+        images: Vec::new(),
+        files: Vec::new(),
+        voice: None,
+        spoken: true,
+        screen: None,
+        thinking: None,
+        model: None,
+        bot_id: None,
+    }
+}
+
 impl Voice {
     /// Sends what was said, and reads the reply out as it streams.
     pub(super) fn send(self: &Arc<Self>, id: u64, text: String, new_chat: bool) {
-        let (chat, reply, dropped, stopping) = {
+        let (chat, reply, dropped, stopping, pictures, typed) = {
             let mut state = self.state();
             let Some(s) = state.live.as_mut().filter(|s| s.id == id) else {
                 return;
@@ -124,7 +131,9 @@ impl Voice {
                 .chat_before
                 .map(|c| s.asks.drop_turns_of(&c.to_string()))
                 .unwrap_or_default();
-            (chat, s.reply, dropped, stopping)
+            let pictures = s.sharing.as_ref().map(Sharing::pictures);
+            let typed = std::mem::take(&mut s.typed);
+            (chat, s.reply, dropped, stopping, pictures, typed)
         };
 
         for query_id in dropped {
@@ -137,17 +146,10 @@ impl Voice {
         // The run goes on in the chat whatever happens to the reader, so
         // it marks itself over here.
         self.runtime.spawn(async move {
-            let screen = screen_now(thingy.mac_screen()).await;
-            let sent = Sent {
-                message: text,
-                images: Vec::new(),
-                files: Vec::new(),
-                voice: None,
-                spoken: true,
-                screen,
-                thinking: None,
-                model: None,
-                bot_id: None,
+            // What shows as the question is asked, not once the last answer let go.
+            let frames = match &pictures {
+                Some(pictures) => pictures.now().await,
+                None => Vec::new(),
             };
 
             // Talked over: the turn it stopped lets go of the chat first.
@@ -161,7 +163,29 @@ impl Voice {
 
             // The chat shows the run when it is opened; nothing here draws it.
             let quiet = RunSink::new(|_| true).heard_by(Some(&teller as &dyn Listener));
-            let answer = thingy.post(chat, sent, quiet).await;
+            // Stopped, left or replaced by a newer question meanwhile: it is not sent.
+            if !me.still_asked(id, reply) {
+                return;
+            }
+
+            let answer = match pictures {
+                Some(_) if frames.is_empty() => {
+                    teller.tell(RunNews::Failed(Failure::Told(NOT_SEEN.into())));
+                    return me.run_over(id, reply);
+                }
+                Some(_) => {
+                    let ask = LiveAsk {
+                        message: text,
+                        source: LiveSource::Screen,
+                        frames,
+                        spoken: !typed,
+                    };
+                    thingy.post_live(chat, ask, quiet).await
+                }
+                // Said after a voice note, which shares nothing.
+                None => thingy.post(chat, said_message(text), quiet).await,
+            };
+
             if let Err(e) = &answer {
                 log::warn!("sending a spoken message: {e}");
                 teller.tell(RunNews::Failed(Failure::Lost(e.to_string())));
@@ -171,6 +195,14 @@ impl Voice {
             // Dropping the teller ends the reader's stream.
         });
         self.follow_reply(id, heard, true);
+    }
+
+    /// Whether message `reply` of session `id` still waits to be sent.
+    fn still_asked(&self, id: u64, reply: u64) -> bool {
+        self.state()
+            .live
+            .as_ref()
+            .is_some_and(|s| s.id == id && s.reply == reply && !s.run_done)
     }
 
     /// The run answering message `reply` of session `id` is over.
@@ -253,7 +285,10 @@ impl Voice {
             self.toast_failure(failure_words(outcome.failed.as_ref()));
             Input::ReplyFailed
         } else {
-            self.toast_failure(NOT_SENT);
+            self.toast_failure(match &outcome.failed {
+                Some(Failure::Told(why)) => why,
+                Some(Failure::Lost(_)) | None => NOT_SENT,
+            });
             Input::NotSent
         };
         // An early turn ended while the key is still held: what it
@@ -331,48 +366,4 @@ impl Voice {
             run,
         });
     }
-}
-
-/// What the Mac shows, for a spoken message to carry when "See and control
-/// the screen" is on: live mode then acts on it at once.
-async fn screen_now(screen: bool) -> Option<Tree> {
-    if !screen {
-        return None;
-    }
-
-    let read = tokio::task::spawn_blocking(|| crate::desktop::screen(SCREEN_ELEMENTS));
-
-    match tokio::time::timeout(SCREEN_WAIT, read).await {
-        Ok(Ok(screen)) => screen,
-        Ok(Err(e)) => {
-            log::warn!("reading the screen for live mode: {e}");
-            None
-        }
-        Err(_) => {
-            log::info!("the screen took too long to read; sending without it");
-            None
-        }
-    }
-}
-
-/// Reads the screen ahead while the user talks, at most every
-/// `WARM_EVERY`, so the message finds it read when it is sent.
-pub(super) fn warm_screen(screen: bool) {
-    if !screen {
-        return;
-    }
-
-    {
-        let mut warmed = WARMED.lock().unwrap_or_else(PoisonError::into_inner);
-
-        if warmed.is_some_and(|at| at.elapsed() < WARM_EVERY) {
-            return;
-        }
-
-        *warmed = Some(Instant::now());
-    }
-
-    tokio::task::spawn_blocking(|| {
-        let _ = crate::desktop::screen(SCREEN_ELEMENTS);
-    });
 }

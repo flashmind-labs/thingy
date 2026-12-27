@@ -310,6 +310,7 @@ impl Talk<'_> {
             platform: None,
             draws: Draws::default(),
             handed: None,
+            sight: None,
             resumed: false,
             untrusted: false,
         };

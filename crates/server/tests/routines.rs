@@ -206,6 +206,7 @@ fn typed(chat: Uuid, text: &str) -> Message {
         platform: None,
         draws: Draws::default(),
         handed: None,
+        sight: None,
         resumed: false,
         untrusted: false,
     }
