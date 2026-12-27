@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+# Stands in for `agent-browser batch`: it logs each command, and Chrome runs from an
+# `open` to a `close`.
+import json, os, sys
+here = os.path.dirname(os.path.abspath(__file__))
+at = lambda name: os.path.join(here, name)
+command = json.load(sys.stdin)[0]
+with open(at("log"), "a") as log:
+    log.write(json.dumps(command) + "\n")
+result = {}
+if command[0] == "open":
+    open(at("running"), "w").close()
+elif command[0] == "close":
+    if os.path.exists(at("running")): os.remove(at("running"))
+elif command[:2] == ["stream", "status"]:
+    result = {"connected": os.path.exists(at("running")), "port": int(open(at("port")).read())}
+print(json.dumps([{"command": command, "error": None, "result": result, "success": True}]))

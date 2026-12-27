@@ -21,14 +21,15 @@ use thingy_server::{
     agent::models::ModelChoices,
     api::http,
     app::{App, Reach, ServerTools, UserNotice},
+    browser::BrowserHost,
     protocol::{
-        ApiError, AppEvent, CancelRun, Chat, CreateCron, DeleteLocation, DeletePlace, DeviceKind,
-        Event, ExistingSessions, GetAgents, GetCustomInstructions, GetEvents, GetRun, GetSession,
-        GetSessionAgents, GetSessionFiles, GetUpdates, Health, HistoryEntry, InviteDevice,
-        LinkDevice, ListCrons, ListDevices, ListPlaces, ListSessions,
-        MAX_CUSTOM_INSTRUCTIONS_BYTES, MemorySource, MessageBody, Notice, PeekInvite, RemoveDevice,
-        RunEvent, Session, SetAgents, SetCustomInstructions, SpokenTurns, Update, UpdateLocation,
-        UpdatePlace, Upload,
+        ApiError, AppEvent, BrowserEvent, BrowserInput, CancelRun, Chat, CreateCron,
+        DeleteLocation, DeletePlace, DeviceKind, DeviceQuery, Event, ExistingSessions, GetAgents,
+        GetCustomInstructions, GetEvents, GetRun, GetSession, GetSessionAgents, GetSessionFiles,
+        GetUpdates, Health, HistoryEntry, InviteDevice, LinkDevice, ListCrons, ListDevices,
+        ListPlaces, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES, MemorySource, MessageBody, Notice,
+        PeekInvite, RemoveDevice, RunEvent, Session, SetAgents, SetCustomInstructions, SpokenTurns,
+        Update, UpdateLocation, UpdatePlace, Upload, WatchBrowser,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
         link::{LinkOffer, OFFER_TTL, pairing_uri, read_sign_in},
@@ -128,7 +129,30 @@ impl LlmProvider for ProviderStub {
             .iter()
             .rfind(|m| m.role == Role::User)
             .is_some_and(|m| m.content == "slow");
+        // Opens a page in the browser, then asks the user to sign in there.
+        let browsing = request
+            .messages
+            .iter()
+            .rposition(|m| m.role == Role::User && m.content == "Check my orders")
+            .and_then(|at| {
+                match request.messages[at..]
+                    .iter()
+                    .filter(|m| m.role == Role::Tool)
+                    .count()
+                {
+                    0 => Some(("browser_open", json!({"url": "https://example.com/login"}))),
+                    1 => Some(("browser_sign_in", json!({"site": "Example"}))),
+                    _ => None,
+                }
+            });
         Box::pin(async_stream::stream! {
+            if let Some((name, arguments)) = browsing {
+                yield Ok(StreamEvent::ToolCallStart { index: 0, id: Uuid::new_v4().to_string(), name: name.into() });
+                yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments: arguments.to_string() });
+                yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
+                return;
+            }
+
             if slow {
                 yield Ok(StreamEvent::ContentDelta("Working".into()));
                 tokio::time::sleep(Duration::from_secs(60)).await;
@@ -1665,4 +1689,88 @@ async fn a_scanned_invitation_links_only_one_guest() {
 
     let other = h.client_as(SecretKey::generate()).await;
     assert!(other.join_as_guest(&code).await.is_err());
+}
+
+#[tokio::test]
+async fn the_agent_has_the_user_sign_in_to_its_browser() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("agent-browser");
+    std::fs::write(&program, include_str!("fixtures/agent-browser")).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // The pictures never open here: the server's own browser test covers them.
+    std::fs::write(dir.path().join("port"), "1").unwrap();
+    let h = Harness::with(ServerTools {
+        browser: Some(BrowserHost {
+            program,
+            root: dir.path().join("profiles"),
+        }),
+        ..ServerTools::default()
+    })
+    .await;
+    let c = h.client().await;
+    let ask = |browser: bool| Chat {
+        browser,
+        session_id: Uuid::new_v4(),
+        request_id: Uuid::new_v4(),
+        message: if browser { "Check my orders" } else { "Hello" }.into(),
+        images: Vec::new(),
+        model: None,
+        thinking: None,
+        platform: None,
+        files: Vec::new(),
+        research: false,
+        voice: None,
+        spoken: false,
+        screen: None,
+        progress: false,
+        secrets: false,
+        choices: true,
+        agents: false,
+        thinking_pick: None,
+        model_pick: None,
+        bot_id: None,
+    };
+    let offers = |name: &str| h.provider.tools.lock().unwrap().iter().any(|t| t == name);
+
+    // An app with no panel for the browser is never asked to sign in there.
+    drain(&mut c.stream(&ask(false)).await.unwrap()).await;
+    assert!(offers("browser_open"));
+    assert!(!offers("browser_sign_in"));
+
+    let (mut up, mut watching) = c.duplex(&WatchBrowser {}).await.unwrap();
+    let mut replies = c.stream(&ask(true)).await.unwrap();
+
+    let question = loop {
+        match replies.next().await.unwrap().expect("the turn asks").event {
+            RunEvent::DeviceQuery {
+                query: DeviceQuery::Choice { ask },
+                ..
+            } => break ask.question,
+            RunEvent::DeviceQuery { query, .. } => panic!("asked {query:?}"),
+            _ => {}
+        }
+    };
+    assert_eq!(
+        question,
+        "Sign in to Example in the browser beside the chat."
+    );
+    assert!(offers("browser_sign_in"));
+
+    // The user has the browser with no step of theirs, and hands it back when done.
+    while watching.next().await.unwrap().expect("still watching")
+        != (BrowserEvent::Control { user: true })
+    {}
+    up.send(&BrowserInput::HandBack {}).await.unwrap();
+
+    let ended = drain(&mut replies).await;
+    let signed_in = ended.iter().any(|event| {
+        matches!(event, RunEvent::ToolResult { name, success: true, output, .. }
+            if name == "browser_sign_in" && output.contains("they signed in"))
+    });
+    assert!(signed_in, "{ended:?}");
+    while watching.next().await.unwrap().expect("still watching")
+        != (BrowserEvent::Control { user: false })
+    {}
 }

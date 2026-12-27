@@ -29,6 +29,9 @@ const PAGE_CHARS: usize = 12_000;
 /// the browser back.
 const WAIT: Duration = Duration::from_secs(10 * 60);
 const MAX_SITE_CHARS: usize = 60;
+/// The longest text one step types, and the longest name of a key.
+const MAX_TEXT_CHARS: usize = 20_000;
+const MAX_KEY_CHARS: usize = 40;
 const DONE: &str = "I signed in";
 const NOT_NOW: &str = "Not now";
 
@@ -79,7 +82,7 @@ impl BrowserTool {
             Self::Type => {
                 "Put text in a field of the page by its ref from the last browser_read, \
                  replacing what it held; submit presses Return after it. Never type a password \
-                 or a sign-in code: use browser_sign_in."
+                 or a sign-in code."
             }
             Self::Select => {
                 "Pick an option of a dropdown by its ref from the last browser_read and the \
@@ -115,7 +118,7 @@ impl BrowserTool {
             Self::Type => (
                 json!({
                     "element": element,
-                    "text": { "type": "string" },
+                    "text": { "type": "string", "maxLength": MAX_TEXT_CHARS },
                     "submit": { "type": "boolean", "description": "Press Return after it." }
                 }),
                 json!(["element", "text"]),
@@ -127,7 +130,10 @@ impl BrowserTool {
                 }),
                 json!(["element", "option"]),
             ),
-            Self::Key => (json!({ "key": { "type": "string" } }), json!(["key"])),
+            Self::Key => (
+                json!({ "key": { "type": "string", "maxLength": MAX_KEY_CHARS } }),
+                json!(["key"]),
+            ),
             Self::Scroll => (
                 json!({ "direction": { "type": "string", "enum": ["up", "down"] } }),
                 json!(["direction"]),
@@ -295,6 +301,13 @@ impl Step {
                     text,
                     submit,
                 } = args(given)?;
+
+                if text.chars().count() > MAX_TEXT_CHARS {
+                    return Err(format!(
+                        "Type at most {MAX_TEXT_CHARS} characters at a time."
+                    ));
+                }
+
                 browser.command(json!(["fill", element.0, text])).await?;
 
                 if !submit {
@@ -307,7 +320,15 @@ impl Step {
                 let SelectArgs { element, option } = args(given)?;
                 json!(["select", element.0, option])
             }
-            BrowserTool::Key => json!(["press", args::<KeyArgs>(given)?.key]),
+            BrowserTool::Key => {
+                let KeyArgs { key } = args(given)?;
+
+                if key.chars().count() > MAX_KEY_CHARS {
+                    return Err("That is not a key. Use browser_type for text.".to_owned());
+                }
+
+                json!(["press", key])
+            }
             BrowserTool::Scroll => {
                 let direction: &str = args::<ScrollArgs>(given)?.direction.into();
                 json!(["scroll", direction, "600"])

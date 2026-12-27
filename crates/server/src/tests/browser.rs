@@ -14,31 +14,12 @@ use flashmind::types::{
 use futures::{SinkExt, StreamExt};
 use iroh::SecretKey;
 use std::os::unix::fs::PermissionsExt;
-use tokio::{
-    net::TcpListener,
-    sync::mpsc,
-    time::{Instant, sleep_until},
-};
+use tokio::{net::TcpListener, sync::mpsc};
 use tokio_tungstenite::tungstenite::Message;
 
 /// Stands in for `agent-browser batch`: it logs each command, and Chrome runs
 /// from an `open` to a `close`.
-const FAKE: &str = r#"#!/usr/bin/env python3
-import json, os, sys
-here = os.path.dirname(os.path.abspath(__file__))
-at = lambda name: os.path.join(here, name)
-command = json.load(sys.stdin)[0]
-with open(at("log"), "a") as log:
-    log.write(json.dumps(command) + "\n")
-result = {}
-if command[0] == "open":
-    open(at("running"), "w").close()
-elif command[0] == "close":
-    if os.path.exists(at("running")): os.remove(at("running"))
-elif command[:2] == ["stream", "status"]:
-    result = {"connected": os.path.exists(at("running")), "port": int(open(at("port")).read())}
-print(json.dumps([{"command": command, "error": None, "result": result, "success": True}]))
-"#;
+const FAKE: &str = include_str!("../../tests/fixtures/agent-browser");
 
 struct NoModel;
 
@@ -161,10 +142,7 @@ async fn a_user_watches_takes_over_and_gives_back() {
     // The agent waits for the user, and reads nothing meanwhile.
     let command = browser.command(json!(["snapshot"]));
     tokio::pin!(command);
-    tokio::select! {
-        _ = &mut command => panic!("a command ran while the user had the browser"),
-        () = sleep_until(Instant::now() + Duration::from_millis(200)) => {}
-    }
+    assert!(futures::poll!(&mut command).is_pending());
     let log = std::fs::read_to_string(dir.path().join("log")).expect("the log");
     assert!(!log.contains("snapshot"), "{log}");
 

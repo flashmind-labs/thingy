@@ -388,4 +388,14 @@ test("the browser opens by itself on the assistant's first step there, and again
   await expect(panel(page)).toHaveCount(0);
   await step("c3", "browser_sign_in", "Asking you to sign in to Example");
   await expect(panel(page)).toContainText("Browser");
+
+  // Done in the panel ends the call, and its card goes with it, so the next message is a message.
+  await runs({ kind: "choice", query_id: "q1", question: "Sign in to Example in the browser beside the chat.", options: [{ label: "I signed in", description: "" }, { label: "Not now", description: "" }], multi_select: false });
+  await expect(page.locator("#main").getByRole("button", { name: "I signed in" })).toBeVisible();
+  await runs({ kind: "tool_result", call_id: "c3", name: "browser_sign_in", success: true, parent: null, agent: null, file: null, images: [], products: null, cards: null, chart: null, map: null, code_agent: null, choice: null, output: "" });
+  await expect(page.locator("#main").getByRole("button", { name: "I signed in" })).toHaveCount(0);
+  await page.locator("#ask").fill("Thanks");
+  await page.locator("#ask").press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "answer_choice").length)).toBe(0);
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(c => c.command.startsWith("steer_run")))).toBe(true);
 });

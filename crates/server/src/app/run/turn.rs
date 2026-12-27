@@ -578,12 +578,13 @@ impl App {
             && !untrusted
             && let Some(browser) = self.browsers.of(user.id())
         {
-            let sign_in = message.draws.browser.then(|| tools::browser::SignIn {
-                app: self.clone(),
-                user: user.id().to_owned(),
-                run_id: run.id.clone(),
-                session_id: run.session_id.clone(),
-            });
+            let sign_in =
+                (message.draws.browser && message.draws.choices).then(|| tools::browser::SignIn {
+                    app: self.clone(),
+                    user: user.id().to_owned(),
+                    run_id: run.id.clone(),
+                    session_id: run.session_id.clone(),
+                });
             tools::browser::register(&mut registry, &browser, !background, sign_in);
         }
 

@@ -288,8 +288,8 @@ export function follow(id: string | null, first: Turn) {
         endTool(turnState(at).steps, ev.call_id, ev.success, ev.output);
         if (ev.agent) endAgent(turnState(at).steps, ev.call_id, agentRun(ev.agent), agentState(ev.agent));
         drawWork(at);
-        if (ev.name === "ask_user" && ev.parent === null) dropChoiceCard(at);
-        if (id && ev.parent === null && (ev.name === "ask_user" || ev.name === "ask_secret")) {
+        if ((ev.name === "ask_user" || ev.name === BROWSER_SIGN_IN) && ev.parent === null) dropChoiceCard(at);
+        if (id && ev.parent === null && (ev.name === "ask_user" || ev.name === "ask_secret" || ev.name === BROWSER_SIGN_IN)) {
           void emit("chat-waiting-cleared", { id }).catch(e => console.warn("clearing waiting chat:", e));
         }
         if (changesDashboards(ev.name, ev.success)) void refreshDashboards();

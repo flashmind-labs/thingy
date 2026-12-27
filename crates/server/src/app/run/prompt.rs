@@ -121,6 +121,14 @@ const PARTS: &[Part] = &[
         text: include_str!("../../../prompts/assistant/browser.md"),
     },
     Part {
+        when: |offer| offer.has("browser_sign_in"),
+        text: include_str!("../../../prompts/assistant/browser-sign-in.md"),
+    },
+    Part {
+        when: |offer| offer.has("browser_open") && !offer.has("browser_sign_in"),
+        text: NO_BROWSER_SIGN_IN,
+    },
+    Part {
         when: |offer| offer.has("ask_user"),
         text: include_str!("../../../prompts/assistant/choices.md"),
     },
@@ -154,6 +162,11 @@ const PARTS: &[Part] = &[
         text: include_str!("../../../prompts/assistant/length.md"),
     },
 ];
+
+/// For a turn that uses the browser with no way to have the user sign in there.
+const NO_BROWSER_SIGN_IN: &str = "When a page in your browser asks for a login, stop there and \
+    say which site needs it: the user can sign in when they ask you from the desktop app. Never \
+    ask for a password in the chat, and never type one.\n";
 
 /// What the model is told when the user keeps the assistant off the Mac's screen.
 const NO_SCREEN: &str = "The user does not let you see the screen of their Mac or use its \
