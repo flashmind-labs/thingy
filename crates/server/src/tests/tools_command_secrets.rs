@@ -317,7 +317,7 @@ async fn agent_tool(setup: &Setup, chat: Uuid, answers: &Arc<Answers>) -> Arc<dy
     )
     .await;
     Arc::new(
-        RunCommandTool::new(Arc::new(devices), None, None)
+        RunCommandTool::new(Arc::new(devices), Approved::default(), None)
             .waiting_for(answers.clone())
             .with_secrets(Arc::new(secrets), true),
     )

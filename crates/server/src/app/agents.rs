@@ -370,7 +370,8 @@ impl Turn {
         }
 
         let mut tool =
-            tools::RunCommandTool::new(toolkit.devices.clone(), Approved::default(), None).waiting_for(asker);
+            tools::RunCommandTool::new(toolkit.devices.clone(), Approved::default(), None)
+                .waiting_for(asker);
 
         if let Some(secrets) = &toolkit.secrets {
             tool = tool.with_secrets(secrets.clone(), true);

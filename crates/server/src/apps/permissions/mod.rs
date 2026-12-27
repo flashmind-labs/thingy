@@ -10,9 +10,9 @@ pub(crate) use actions::{action_of, actions_since, describe_action, went_through
 use effects::{FolderNames, group_effect, mail_effect, unsaid};
 pub(crate) use guard::{
     ApprovalPayload, Asked, Asker, CardAnswer, DENIED, SKIPPED, SUPERSEDED, allow_always_in,
-    allow_in_chat, app_call_acts, approval_group, close_not_done, open_calls, remembers, describe_parked, describe_scripted, guard,
-    guard_asking, is_strictly_read_only, not_done, open_calls, remembers, read_tool_app, read_tools_only,
-    waiting_approval,
+    allow_in_chat, app_call_acts, approval_group, close_open_calls, describe_parked,
+    describe_scripted, guard, guard_asking, is_strictly_read_only, not_done, open_calls,
+    read_tool_app, read_tools_only, remembers, waiting_approval,
 };
 use records::{
     DELETES, SENDS, fields, group_fields, group_records, moves_mail, parse_output, records, warning,
