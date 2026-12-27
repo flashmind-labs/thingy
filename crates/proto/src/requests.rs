@@ -1991,4 +1991,7 @@ requests! {
     /// Reaches the added HTTP server `id` over the caller's tailnet, in place of any proxy
     /// it had. `SetMcpProxy` with `None` makes it direct again.
     563 UseTailscaleForMcp { id: String } => Call<McpServer>
+    /// Gives the assistant Cloudflare's tools with the owner's sign-in, or takes them away.
+    /// Calls that act still ask. Signing out turns it off. Owner only.
+    564 SetCloudflareAssistant { on: bool } => Call<CloudflareState>
 }

@@ -7,12 +7,18 @@ use crate::{
         process::tests::{alive, fake, pids},
         tests::Fake,
     },
+    apps::permissions,
     push::Pulse,
     store::{Store, TestDb},
 };
+use flashmind::types::tool::{ToolContext, ToolResult};
 use iroh::SecretKey;
-use std::{collections::HashMap, fs};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+};
 use tempfile::TempDir;
+use tokio_util::sync::CancellationToken;
 use url::Url;
 
 const REDIRECT: &str = "http://127.0.0.1:47131/cloudflare/callback";
@@ -180,6 +186,11 @@ async fn only_the_owner_changes_anything() {
     refused(app.remove_cloudflare(&guest, true).await.unwrap_err());
     refused(app.restart_cloudflare(&guest).await.unwrap_err());
     refused(app.sign_out_cloudflare(&guest).await.unwrap_err());
+    refused(
+        app.set_cloudflare_assistant(&guest, true)
+            .await
+            .unwrap_err(),
+    );
 
     sign_in(&world, &app, &world.user("alice")).await;
     let seen = app.cloudflare_state(&guest).await.unwrap();
@@ -292,6 +303,61 @@ async fn a_stopped_address_starts_again_without_a_sign_in() {
     assert_eq!(state.published.unwrap().url, URL);
     assert_eq!(app.public_url().as_deref(), Some(URL));
     assert!(app.restart_cloudflare(&owner).await.is_err());
+}
+
+#[tokio::test]
+async fn the_assistant_uses_the_sign_in_only_while_the_owner_lets_it() {
+    const EXECUTE: &str = "MCP_CLOUDFLARE-ACCOUNT_EXECUTE";
+    let world = World::new().await;
+    let owner = world.user("alice");
+    let app = world.app().await;
+    assert!(app.set_cloudflare_assistant(&owner, true).await.is_err());
+    assert_eq!(sign_in(&world, &app, &owner).await.assistant, Some(false));
+    assert!(owner.mcp_tools().await.tools.is_empty());
+
+    let state = app.set_cloudflare_assistant(&owner, true).await.unwrap();
+    assert_eq!(state.assistant, Some(true));
+    let tools = owner.mcp_tools().await.tools;
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].name(), EXECUTE);
+    assert!(world.user("bob").mcp_tools().await.tools.is_empty());
+    let nothing = HashSet::new();
+    let bot = owner.mcp_tools_for(Some(&nothing), Some(&nothing)).await;
+    assert!(bot.tools.is_empty());
+
+    // It asks, until the user allows it always.
+    let (rule, acts) = permissions::lookup(EXECUTE).unwrap();
+    assert_eq!(acts, permissions::Acts::Always);
+    let asks = async || {
+        !owner
+            .app_rules()
+            .await
+            .unwrap()
+            .allows(rule.as_ref(), EXECUTE)
+    };
+    assert!(asks().await);
+    permissions::allow_always_in(&owner, EXECUTE, false)
+        .await
+        .unwrap();
+    assert!(!asks().await);
+
+    let query = serde_json::json!({"method": "GET", "path": "/zones"});
+    let code = format!("async () => {{ const q = {query};\n}}");
+    let args = serde_json::json!({ "code": code });
+    let never = CancellationToken::new();
+    let run = || tools[0].execute(ToolContext::new("call", args.clone(), None, &never));
+    assert!(matches!(run().await.unwrap(), ToolResult::Success { .. }));
+    assert_eq!(world.cloudflare.calls().last().unwrap(), "GET /zones");
+
+    // Turned off, a run under way loses it too, and so does the allow.
+    app.set_cloudflare_assistant(&owner, false).await.unwrap();
+    assert!(matches!(run().await.unwrap(), ToolResult::Failure { .. }));
+    assert!(owner.mcp_tools().await.tools.is_empty() && asks().await);
+
+    // Signing out turns it off for the next sign-in.
+    app.set_cloudflare_assistant(&owner, true).await.unwrap();
+    app.sign_out_cloudflare(&owner).await.unwrap();
+    assert_eq!(sign_in(&world, &app, &owner).await.assistant, Some(false));
 }
 
 #[tokio::test]

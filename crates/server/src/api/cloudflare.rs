@@ -3,8 +3,8 @@
 use super::{Reply, router::Cx};
 use crate::protocol::{
     CloudflarePublished, CloudflareState, FinishCloudflareSignIn, GetCloudflare, ProviderAuthStart,
-    PublishOnCloudflare, RemoveCloudflare, RestartCloudflare, SignOutCloudflare,
-    StartCloudflareSignIn, StopCloudflare,
+    PublishOnCloudflare, RemoveCloudflare, RestartCloudflare, SetCloudflareAssistant,
+    SignOutCloudflare, StartCloudflareSignIn, StopCloudflare,
 };
 
 pub(super) async fn get_cloudflare(cx: Cx, _: GetCloudflare) -> Reply<CloudflareState> {
@@ -57,4 +57,11 @@ pub(super) async fn restart_cloudflare(cx: Cx, _: RestartCloudflare) -> Reply<Cl
 
 pub(super) async fn sign_out_cloudflare(cx: Cx, _: SignOutCloudflare) -> Reply<CloudflareState> {
     cx.app.sign_out_cloudflare(&cx.user).await
+}
+
+pub(super) async fn set_cloudflare_assistant(
+    cx: Cx,
+    SetCloudflareAssistant { on }: SetCloudflareAssistant,
+) -> Reply<CloudflareState> {
+    cx.app.set_cloudflare_assistant(&cx.user, on).await
 }

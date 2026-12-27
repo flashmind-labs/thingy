@@ -4,9 +4,11 @@
 
 mod api;
 pub(crate) mod process;
+mod tools;
 
 pub(crate) use api::{Api, Plan, Published, Site, Zone};
 pub(crate) use process::{Install, Runner};
+pub(crate) use tools::{ASSISTANT, assistant_tools, group};
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 

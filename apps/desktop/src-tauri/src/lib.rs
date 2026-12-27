@@ -440,6 +440,7 @@ pub fn run_with(context: tauri::Context) {
             settings::webhooks::stop_cloudflare,
             settings::webhooks::restart_cloudflare,
             settings::webhooks::sign_out_cloudflare,
+            settings::webhooks::set_cloudflare_assistant,
             settings::webhooks::remove_cloudflare,
         ]))
         .build(context)

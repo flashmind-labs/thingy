@@ -107,7 +107,7 @@ const SHORT_PROSE: usize = 120;
 /// Levels of fields a schema keeps once cutting its prose is not enough.
 const SHALLOW_DEPTH: usize = 4;
 /// Longest result a custom tool hands the model.
-const MAX_OUTPUT_BYTES: usize = 32 * 1024;
+pub(crate) const MAX_OUTPUT_BYTES: usize = 32 * 1024;
 /// Longest name and URL a user may give.
 pub(crate) const MAX_LABEL: usize = 60;
 pub(crate) const MAX_URL: usize = 2000;
@@ -661,7 +661,7 @@ pub(crate) fn tool_name(name: &str, tool: &str) -> String {
 
 /// `schema` in at most `MAX_SCHEMA_BYTES`, so a tool with a large one is kept. It loses the
 /// least it can: long prose first, then all prose, then nested fields, then optional ones.
-fn fitted(schema: &Value) -> Value {
+pub(crate) fn fitted(schema: &Value) -> Value {
     if fits(schema) {
         return schema.clone();
     }
@@ -877,7 +877,7 @@ pub(crate) fn choose(off: &[String], tool: &str, on: bool) -> Vec<String> {
     off
 }
 
-fn description_of(def: &McpToolDef) -> String {
+pub(crate) fn description_of(def: &McpToolDef) -> String {
     def.description
         .as_deref()
         .unwrap_or_default()

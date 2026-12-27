@@ -3,14 +3,16 @@
 use super::{super::User, FLOW_TTL, state_of};
 use crate::{
     apps::{
-        cloudflare::CloudflareError,
+        cloudflare::{ASSISTANT, CloudflareError},
         internal,
         mcp::{CLOUDFLARE, check_redirect, lost_login},
     },
-    protocol::{ApiError, ProviderAuthStart},
+    protocol::{ApiError, PermissionLevel, ProviderAuthStart},
+    store::AppPermissionRow,
 };
 use anyhow::{Context, Result};
-use serde_json::json;
+use flashmind::tools::mcp::McpToolCallResult;
+use serde_json::{Value, json};
 
 impl User {
     pub(crate) async fn has_cloudflare(&self) -> Result<bool> {
@@ -50,7 +52,39 @@ impl User {
     }
 
     pub(crate) async fn remove_cloudflare_login(&self) -> Result<()> {
+        self.let_assistant_use_cloudflare(false).await?;
         self.remove_mcp(CLOUDFLARE).await.map(drop)
+    }
+
+    /// Whether the assistant gets Cloudflare's tools: the owner is signed in and turned them on.
+    pub(crate) async fn assistant_has_cloudflare(&self) -> Result<bool> {
+        Ok(self.store.cloudflare_assistant().await? && self.has_cloudflare().await?)
+    }
+
+    /// Gives the assistant Cloudflare's tools or takes them away, with what it was always
+    /// allowed to do there.
+    pub(crate) async fn let_assistant_use_cloudflare(&self, on: bool) -> Result<()> {
+        self.store.set_cloudflare_assistant(on, self.id()).await?;
+
+        if on {
+            return Ok(());
+        }
+
+        self.save_app_permissions(&AppPermissionRow {
+            app: ASSISTANT.to_owned(),
+            level: PermissionLevel::Ask {},
+            allowed: Vec::new(),
+        })
+        .await
+    }
+
+    /// Calls `tool` for the assistant, whose errors it reads whole.
+    pub(crate) async fn call_cloudflare(
+        &self,
+        tool: &str,
+        arguments: Value,
+    ) -> Result<McpToolCallResult> {
+        self.call_mcp_server(CLOUDFLARE, tool, arguments).await
     }
 
     /// Runs the script `code` with the owner's access and gives back what it returns.

@@ -10,8 +10,8 @@ use crate::{
 use std::time::Duration;
 use thingy_proto::{
     ApiError, CloudflarePublished, CloudflareState, FinishCloudflareSignIn, GetCloudflare,
-    PublishOnCloudflare, RemoveCloudflare, RestartCloudflare, SignOutCloudflare,
-    StartCloudflareSignIn, StopCloudflare,
+    PublishOnCloudflare, RemoveCloudflare, RestartCloudflare, SetCloudflareAssistant,
+    SignOutCloudflare, StartCloudflareSignIn, StopCloudflare,
 };
 
 /// How long a change may take: the server makes several calls to Cloudflare for one.
@@ -74,6 +74,11 @@ impl Thingy {
 
     pub async fn sign_out_cloudflare(&self) -> Result<CloudflareState> {
         plain(self.call_within(SignOutCloudflare {}, CHANGE_WAIT).await)
+    }
+
+    /// Lets the assistant use the sign-in, or stops it.
+    pub async fn set_cloudflare_assistant(&self, on: bool) -> Result<CloudflareState> {
+        plain(self.call(SetCloudflareAssistant { on }).await)
     }
 
     /// Removes what a stop left on Cloudflare, or only forgets it.

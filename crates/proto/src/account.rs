@@ -895,6 +895,10 @@ wire_structs! {
         /// Whether `RestartCloudflare` can run that tunnel again.
         #[serde(default)]
         pub can_restart: bool,
+        /// Whether the assistant may use the sign-in; `None` from servers without
+        /// `SetCloudflareAssistant`.
+        #[serde(default)]
+        pub assistant: Option<bool>,
     }
 
     /// A DNS record that already has the name.

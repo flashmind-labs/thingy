@@ -68,6 +68,7 @@ export function CloudflarePage({ back, initial, changed }: {
   const stop = () => run("Stopping…", async () => change(await invoke<CloudflareState>("stop_cloudflare")));
   const restart = () => run("Starting…", async () => change(await invoke<CloudflareState>("restart_cloudflare")));
   const signOut = () => run("Signing out…", async () => change(await invoke<CloudflareState>("sign_out_cloudflare")));
+  const letAssistant = (on: boolean) => run("Saving…", async () => change(await invoke<CloudflareState>("set_cloudflare_assistant", { on })));
   const remove = (forget: boolean) => run("Removing…", async () => change(await invoke<CloudflareState>("remove_cloudflare", { forget })));
 
   const card = cloudflareCard(state, IS_TAURI);
@@ -99,6 +100,10 @@ export function CloudflarePage({ back, initial, changed }: {
         {state?.can_restart === true && <button type="button" className="dbtn small" onClick={restart}>Start again</button>}
         {card.kind === "pick" && <button type="button" className="dbtn warn small" onClick={() => remove(false)}>Remove</button>}
         <button type="button" className="dbtn quiet small" title="Leaves it on Cloudflare" onClick={() => remove(true)}>Forget</button>
+      </div></div>}
+      {state?.signed_in === true && state.can_change && typeof state.assistant === "boolean" && <div className="dfrows new"><div className="dsecret-top">
+        <span className="tt"><b>Let the assistant use Cloudflare</b><small>Your domains, DNS records and tunnels, with this sign-in. It asks before it changes anything.</small></span>
+        <button type="button" className="dswitch" role="switch" aria-label="Let the assistant use Cloudflare" aria-checked={state.assistant} disabled={doing !== null} onClick={() => letAssistant(state.assistant !== true)} />
       </div></div>}
       {state?.signed_in === true && state.can_change && doing === null && <div className="dcloud-account dmuted">
         <span>Signed in to Cloudflare, which asks again every 30 days. Your address keeps working either way.</span>

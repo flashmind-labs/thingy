@@ -150,6 +150,7 @@ impl App {
             published,
             leftover,
             can_restart,
+            assistant: Some(signed_in && self.store.cloudflare_assistant().await?),
         })
     }
 
@@ -219,6 +220,22 @@ impl App {
         self.require_owner(user).await?;
         user.remove_cloudflare_login().await?;
         self.cloudflare.zones.set(None);
+        Ok(self.cloudflare_state(user).await?)
+    }
+
+    /// Lets the assistant use the sign-in, or stops it.
+    pub(crate) async fn set_cloudflare_assistant(
+        &self,
+        user: &User,
+        on: bool,
+    ) -> Result<CloudflareState, ApiError> {
+        self.require_owner(user).await?;
+
+        if on && !user.has_cloudflare().await? {
+            return Err(ApiError::bad_request(SIGN_IN_FIRST));
+        }
+
+        user.let_assistant_use_cloudflare(on).await?;
         Ok(self.cloudflare_state(user).await?)
     }
 

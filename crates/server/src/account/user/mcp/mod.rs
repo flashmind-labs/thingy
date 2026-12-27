@@ -9,6 +9,7 @@ use super::User;
 use crate::{
     app::{Reach, UserNotice},
     apps::{
+        cloudflare as cloudflare_app,
         custom_mcp::{
             CustomProvider, Direct, Ways, config_of, custom_tools, enabled_names, info, is_custom,
             offered, ready,
@@ -272,6 +273,24 @@ impl User {
             }
         }
 
+        if allowed_mcps.is_none_or(|set| set.contains(cloudflare_app::ASSISTANT))
+            && let Some(row) = rows
+                .iter()
+                .find(|row| row.name == CLOUDFLARE && row.credentials.is_some())
+        {
+            match self.store.cloudflare_assistant().await {
+                Ok(true) => {
+                    let offered = offered(row);
+                    let (added, hints) = cloudflare_app::assistant_tools(&self.me, &offered);
+                    tools.extend(added);
+                    said.extend(hints);
+                    groups.push(cloudflare_app::group(&offered));
+                }
+                Ok(false) => {}
+                Err(error) => log::warn!("mcp: unable to read the Cloudflare switch: {error:#}"),
+            }
+        }
+
         let custom_rows: Vec<_> = rows
             .into_iter()
             .filter(|row| {
@@ -322,18 +341,7 @@ impl User {
         tool: &str,
         arguments: Value,
     ) -> Result<McpToolCallResult> {
-        let registry = self.mcp_registry().await;
-        let result = self.mcp.call(&registry, server, tool, arguments).await;
-        let result = match result {
-            Ok(result) => result,
-            Err(error) => {
-                if lost_login(&error) {
-                    self.drop_lost_mcp_login(server).await;
-                }
-
-                return Err(error);
-            }
-        };
+        let result = self.call_mcp_server(server, tool, arguments).await?;
 
         if result.is_error {
             // Error text says what went wrong; it is clipped in case it echoes content.
@@ -348,6 +356,25 @@ impl User {
         }
 
         Ok(result)
+    }
+
+    /// Calls one tool, forgetting a login the server rejected. An error the tool answers is a result.
+    async fn call_mcp_server(
+        &self,
+        server: &str,
+        tool: &str,
+        arguments: Value,
+    ) -> Result<McpToolCallResult> {
+        let registry = self.mcp_registry().await;
+        let result = self.mcp.call(&registry, server, tool, arguments).await;
+
+        if let Err(error) = &result
+            && lost_login(error)
+        {
+            self.drop_lost_mcp_login(server).await;
+        }
+
+        result
     }
 
     /// Disconnects and forgets the server and its tokens; whether it was connected.

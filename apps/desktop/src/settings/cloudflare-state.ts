@@ -21,6 +21,8 @@ export interface CloudflareState {
   leftover: string | null;
   /// Whether that address can be published again without a sign-in.
   can_restart: boolean;
+  /// Whether the assistant may use the sign-in; null from a server too old for it.
+  assistant: boolean | null;
 }
 
 export interface CloudflareRecord { kind: string; content: string }

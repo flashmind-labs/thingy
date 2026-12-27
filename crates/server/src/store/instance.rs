@@ -30,6 +30,8 @@ const CHATGPT_AUTH: &str = "chatgpt_auth";
 const OPENROUTER_KEY: &str = "openrouter_key";
 /// The `server_settings` key of what publishing on Cloudflare made, sealed.
 const CLOUDFLARE: &str = "cloudflare";
+/// The `server_settings` key of whether the assistant may use that sign-in.
+const CLOUDFLARE_ASSISTANT: &str = "cloudflare_assistant";
 /// The `server_settings` key set when the owner explicitly disconnected a
 /// `config.toml` `provider_key` so it stays disconnected across restarts.
 const OPENROUTER_CONFIG_DISABLED: &str = "openrouter_config_disabled";
@@ -288,6 +290,16 @@ impl Store {
         by: &str,
     ) -> Result<()> {
         self.set_owner_bytes(CLOUDFLARE, sealed, by).await
+    }
+
+    /// Whether the owner lets the assistant use the Cloudflare sign-in.
+    pub(crate) async fn cloudflare_assistant(&self) -> Result<bool> {
+        Ok(self.owner_setting(CLOUDFLARE_ASSISTANT).await?.as_deref() == Some("1"))
+    }
+
+    pub(crate) async fn set_cloudflare_assistant(&self, on: bool, by: &str) -> Result<()> {
+        self.set_owner_setting(CLOUDFLARE_ASSISTANT, on.then_some("1"), by)
+            .await
     }
 
     /// Whether the owner disconnected a `config.toml` OpenRouter key.

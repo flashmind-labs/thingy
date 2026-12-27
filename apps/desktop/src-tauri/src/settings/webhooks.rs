@@ -205,6 +205,11 @@ pub async fn sign_out_cloudflare(thingy: Service<'_>) -> Result<CloudflareState>
 }
 
 #[tauri::command]
+pub async fn set_cloudflare_assistant(thingy: Service<'_>, on: bool) -> Result<CloudflareState> {
+    thingy.set_cloudflare_assistant(on).await
+}
+
+#[tauri::command]
 pub async fn remove_cloudflare(thingy: Service<'_>, forget: bool) -> Result<CloudflareState> {
     thingy.remove_cloudflare(forget).await
 }

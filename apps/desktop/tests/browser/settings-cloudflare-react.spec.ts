@@ -3,7 +3,7 @@ import { openDesktop } from "./harness.ts";
 
 const linked = { link: "linked", signed_out: false, server: true, live: false, session: null };
 const settings = { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false };
-const state = { unavailable: null, can_change: true, signed_in: false, zones: [], published: null, leftover: null, can_restart: false };
+const state = { unavailable: null, can_change: true, signed_in: false, zones: [], published: null, leftover: null, can_restart: false, assistant: false };
 const url = "https://thingy.example.com";
 const signedIn = { ...state, signed_in: true, zones: [{ id: "z1", name: "example.com" }, { id: "z2", name: "example.org" }] };
 const published = { ...state, signed_in: true, published: { url, connected: true, problem: null } };
@@ -62,6 +62,21 @@ test("sign in once, publish from Integrations, stop, start again and sign out", 
   await card.getByRole("button", { name: "Sign out" }).click();
   await expect(card.getByRole("button", { name: "Sign out" })).toHaveCount(0);
   await expect(card).toContainText("Only webhooks are open");
+});
+
+test("the assistant uses the sign-in only while its switch is on", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await openDesktop(page, { ...base, set_cloudflare_assistant: { ...signedIn, assistant: true } });
+  const card = await openCloudflare(page);
+  const use = card.getByRole("switch", { name: "Let the assistant use Cloudflare" });
+  await expect(card.getByRole("button", { name: "Sign in with Cloudflare" })).toBeVisible();
+  await expect(use).toHaveCount(0);
+  await card.getByRole("button", { name: "Sign in with Cloudflare" }).click();
+  await expect(use).not.toBeChecked();
+  await use.click();
+  await expect(use).toBeChecked();
+  expect(await calls(page, "set_cloudflare_assistant")).toEqual([{ on: true }]);
+  await shot(page, "7-assistant");
 });
 
 test("Webhooks shows the address Cloudflare set, and leads to its page", async ({ page }) => {

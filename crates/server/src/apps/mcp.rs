@@ -30,7 +30,8 @@ use tokio::time::timeout;
 
 pub const FASTMAIL: &str = "fastmail";
 
-/// Cloudflare, which publishes the server for its owner. Its tools are not offered to the agent.
+/// Cloudflare, which publishes the server for its owner. The agent gets its tools only when the
+/// owner turns them on.
 pub(crate) const CLOUDFLARE: &str = "cloudflare";
 /// What publishing needs: the tunnel, its DNS record and the owner's domains.
 const CLOUDFLARE_SCOPES: [&str; 4] = [
