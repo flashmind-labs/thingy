@@ -10,6 +10,7 @@ Write an MCP server in Python, run it on the Thingy server, and keep it working.
 5. Test it with `run_command` on the server, with its `secrets`:
    `uv run --script mcp/<name>/server.py check`
 6. Call `mcp_deploy` with the name and the secrets. The tools arrive with the user's next message.
+7. Commit it, as below, and suggest a backup if there is none.
 
 Template:
 
@@ -85,9 +86,45 @@ on their network, run the server there instead.
    `computer`, and `secrets` for keys. Tell the user first that it runs as them, with their files
    in reach, and gets the real values of those secrets. Do not use `mcp_deploy`.
 4. After a fix, call `mcp_restart` with its id. Its errors show when you run the check there.
+5. Keep its history the same way, in a repository at `~/.thingy/mcp` on that computer.
 
 It works only while Thingy is open on that computer.
 
 Repair one you deployed: read `mcp_logs` with the server's id, fix the same file, run the check, and call
 `mcp_deploy` with the name alone. If the new code does not start, the version before it keeps
-running.
+running. Commit the fix once it is deployed.
+
+History: `mcp/` in the workspace is one git repository for all the servers. Commit without being
+asked, after every deploy that works, so any version can come back. Before you edit a server,
+commit its file if it has changes or was never committed.
+
+```sh
+cd mcp && git init -q -b main
+git config user.name Thingy && git config user.email thingy@localhost
+git add <name>/server.py
+git commit -m "<name>: what changed and why" -- <name>/server.py
+```
+
+- Commit only `server.py` files, by path: never `git add .`, data, logs or a key.
+- To roll back, find the version with `git log --oneline -- <name>/server.py`, bring it back with
+  `git restore --source=<commit> -- <name>/server.py`, run the check, deploy and commit. Never
+  rewrite the history.
+
+Backup: when `git remote` shows none, suggest once, after a deploy, to keep a copy in a private
+GitHub repository. It is optional: push nothing until the user says yes, and if they say no, do
+not suggest it again. When they want it:
+
+1. Ask them to create an empty private repository, and a fine-grained token for that repository
+   alone with Contents set to read and write. They save it in Settings > Secrets, such as
+   `MCP_BACKUP_TOKEN`, with the hosts `github.com` and `api.github.com`.
+2. Check that no key is written in any committed version: `git log -p`. If one is, stop and tell
+   the user, who should replace that key.
+3. With `run_command` and that secret, check that the repository is private, and do not push if
+   `private` is not `true`:
+   `curl -sS -H "Authorization: Bearer $MCP_BACKUP_TOKEN" https://api.github.com/repos/<owner>/<repo>`
+4. Add the remote, without the token in its URL:
+   `git remote add origin https://github.com/<owner>/<repo>.git`
+5. Push with the secret, now and after each later commit, which needs no new yes:
+   `git -c credential.helper='!f() { echo username=x-access-token; echo "password=$MCP_BACKUP_TOKEN"; }; f' push -u origin main`
+
+If a push fails, tell the user and keep the commits. Never force a push.
