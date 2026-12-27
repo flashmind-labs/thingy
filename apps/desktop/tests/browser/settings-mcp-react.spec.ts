@@ -111,3 +111,15 @@ test("HTTP proxy can be set and removed without resending sign-in", async ({ pag
   await expect(settings.getByRole("button", { name: "Add proxy" })).toBeVisible();
   expect(await page.evaluate(() => window.__navigation.calls().filter(c => c.command === "set_mcp_proxy").map(c => c.args))).toEqual([{ id: entry.id, proxy }, { id: entry.id, proxy: null }]);
 });
+
+test("a server Thingy wrote shows the file it runs, its folder, user and source", async ({ page }) => {
+  const root = "/data/mcp/mcp-notes", source = "/data/workspace/mcp/notes/server.py";
+  const written = { ...server, url: source, transport: { kind: "stdio", command: "uv", args: ["run", "--script", `${root}/server.py`], env: ["NOTES_KEY"], place: "server", hosted: { folder: `${root}/home`, user: "mcp-notes" } }, process: { kind: "running" } };
+  const settings = await openServer(page, written);
+  const fact = (title: string) => settings.locator(".dfact").filter({ has: page.getByText(title, { exact: true }) });
+  await expect(fact("Command")).toContainText(`uv run --script ${root}/server.py`);
+  await expect(fact("User")).toContainText("mcp-notes");
+  await expect(fact("Folder")).toContainText(`${root}/home`);
+  await expect(fact("Source")).toContainText(source);
+  if (process.env.SHOT) await settings.screenshot({ path: process.env.SHOT });
+});

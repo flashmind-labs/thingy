@@ -193,9 +193,22 @@ pub enum McpTransportInfo {
         /// The names of the saved secrets it gets.
         #[serde(default)]
         secrets: Vec<String>,
+        /// Set for a server Thingy wrote and runs itself.
+        #[serde(default)]
+        hosted: Option<McpHosted>,
     },
     #[serde(other)]
     Unknown,
+}
+
+/// Where a server Thingy wrote runs. Its `McpServer::url` is the file Thingy
+/// edits, which a deploy copies to the one the command names.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct McpHosted {
+    /// The folder it runs in, the only one it writes.
+    pub folder: String,
+    /// The Linux user it runs as, such as `mcp-gandi`.
+    pub user: String,
 }
 
 /// A stdio server's process. It starts on first use and stops when idle.

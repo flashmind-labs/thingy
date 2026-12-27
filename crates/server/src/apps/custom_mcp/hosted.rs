@@ -26,7 +26,7 @@ const PREVIOUS: &str = "server.py.previous";
 /// The largest file a deploy takes.
 const MAX_ENTRY: u64 = 1024 * 1024;
 /// Where deployed servers live, on the data volume.
-const ROOT: &str = "/data/mcp";
+pub(crate) const ROOT: &str = "/data/mcp";
 /// The folder of the workspace agents write servers in.
 const SOURCES: &str = "mcp";
 /// The first id given to a server's user, above the system's and Rayfish's.
@@ -47,6 +47,23 @@ pub struct HostUser(String);
 #[derive(Debug, thiserror::Error)]
 #[error("{0:?} is not the user of a deployed MCP server")]
 pub struct HostUserError(String);
+
+impl HostUser {
+    /// The user's folder among the deployed servers in `root`.
+    fn dir(&self, root: &Path) -> PathBuf {
+        root.join(&self.0)
+    }
+
+    /// The deployed code, which the user only reads.
+    pub(crate) fn entry(&self, root: &Path) -> PathBuf {
+        self.dir(root).join(ENTRY)
+    }
+
+    /// Where its server runs, the only folder the user writes.
+    pub(crate) fn home(&self, root: &Path) -> PathBuf {
+        self.dir(root).join("home")
+    }
+}
 
 impl FromStr for HostUser {
     type Err = HostUserError;
@@ -188,7 +205,7 @@ impl Hosting {
     /// Makes `code` what `user`'s server runs, keeping the file it replaces.
     pub(crate) fn install(&self, user: &HostUser, code: &[u8]) -> Result<()> {
         let dir = self.dir(user);
-        let entry = dir.join(ENTRY);
+        let entry = user.entry(&self.root);
         let staged = dir.join("server.py.next");
         std::fs::write(&staged, code).context("saving the server's code")?;
         std::fs::set_permissions(&staged, PermissionsExt::from_mode(0o640))?;
@@ -208,7 +225,7 @@ impl Hosting {
     /// Puts back the file the last [`Self::install`] replaced.
     pub(crate) fn restore(&self, user: &HostUser) -> Result<()> {
         let dir = self.dir(user);
-        std::fs::rename(dir.join(PREVIOUS), dir.join(ENTRY)).context("putting back the code")
+        std::fs::rename(dir.join(PREVIOUS), user.entry(&self.root)).context("putting back the code")
     }
 
     /// Deletes `user` and its server's code and home. The source stays in the workspace.
@@ -235,7 +252,7 @@ impl Hosting {
         let mut command = Command::new(program);
         command
             .args(args)
-            .arg(self.dir(user).join(ENTRY))
+            .arg(user.entry(&self.root))
             .current_dir(&home)
             .env_clear()
             .env("PATH", "/usr/local/bin:/usr/bin:/bin")
@@ -269,11 +286,11 @@ impl Hosting {
     }
 
     fn dir(&self, user: &HostUser) -> PathBuf {
-        self.root.join(user.as_ref())
+        user.dir(&self.root)
     }
 
     fn home(&self, user: &HostUser) -> PathBuf {
-        self.dir(user).join("home")
+        user.home(&self.root)
     }
 
     /// One more than the highest id a deployed server has.

@@ -70,6 +70,11 @@ function Connection({ p }: { p: Props }) {
       {transport.env.length > 0 && <Fact title="Environment"><span className="dmono">{transport.env.join(", ")}</span></Fact>}
       {!!transport.secrets?.length && <Fact title="Secrets"><span className="dmono">{transport.secrets.join(", ")}</span></Fact>}
       <Fact title="Runs on">{placeLabel(transport.place)}</Fact>
+      {transport.hosted && <>
+        <Fact title="User"><span className="dmono">{transport.hosted.user}</span></Fact>
+        <Fact title="Folder"><span className="dmono">{transport.hosted.folder}</span></Fact>
+        <Fact title="Source"><span className="dmono">{p.server.url}</span></Fact>
+      </>}
       {process && <Fact title="Status">{process.kind === "error" ? <span className="derr" role="alert">{process.text}</span> : process.text}</Fact>}
     </div></>;
   }

@@ -513,6 +513,7 @@ mod deployed {
     use super::*;
     use crate::{
         apps::custom_mcp::hosted::Hosting,
+        protocol::McpTransportInfo,
         tools::mcp_servers::{DeployMcpServerTool, ListMcpServersTool, McpServerLogsTool},
         vault::proxy::tests::echo_server,
     };
@@ -633,6 +634,16 @@ for line in sys.stdin:
             "{}",
             added.output()
         );
+
+        // The app shows the file that runs, its folder and its user.
+        let servers = user.list_custom_mcp().await.unwrap();
+        let Some(McpTransportInfo::Stdio { args, hosted, .. }) = &servers[0].transport else {
+            panic!("a command: {servers:?}");
+        };
+        assert_eq!(args[2], "/data/mcp/mcp-git-hub/server.py");
+        let hosted = hosted.as_ref().expect("where it runs");
+        assert_eq!(hosted.user, "mcp-git-hub");
+        assert_eq!(hosted.folder, "/data/mcp/mcp-git-hub/home");
 
         // The server holds a placeholder, and the host gets the value.
         let held = call_added(&user, "MCP_GIT-HUB_WHOAMI").await;

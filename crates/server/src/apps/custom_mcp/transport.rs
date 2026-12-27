@@ -3,9 +3,10 @@
 //! server. Secrets stay in `SecretString`s; the app only ever sees the method
 //! and the names (`Transport::info`).
 
-use super::hosted::{ENTRY, Hosted};
+use super::hosted::{Hosted, ROOT};
 use crate::protocol::{
-    McpAuth, McpAuthInfo, McpPlace, McpSecretPair, McpTransport, McpTransportInfo, SecretText,
+    McpAuth, McpAuthInfo, McpHosted, McpPlace, McpSecretPair, McpTransport, McpTransportInfo,
+    SecretText,
 };
 use crate::vault::{NameError, SecretName};
 use base64::Engine;
@@ -348,14 +349,23 @@ impl Transport {
                 env: stdio.env.iter().map(|var| var.name.clone()).collect(),
                 place: stdio.place,
                 secrets: stdio.secrets.iter().map(ToString::to_string).collect(),
+                hosted: None,
             },
             // Released apps know it as a command on the server.
             Transport::Hosted(hosted) => McpTransportInfo::Stdio {
                 command: "uv".to_owned(),
-                args: ["run", "--script", ENTRY].map(str::to_owned).into(),
+                args: vec![
+                    "run".to_owned(),
+                    "--script".to_owned(),
+                    hosted.user.entry(ROOT.as_ref()).display().to_string(),
+                ],
                 env: hosted.secrets.iter().map(ToString::to_string).collect(),
                 place: McpPlace::Server,
                 secrets: Vec::new(),
+                hosted: Some(McpHosted {
+                    folder: hosted.user.home(ROOT.as_ref()).display().to_string(),
+                    user: hosted.user.to_string(),
+                }),
             },
         }
     }

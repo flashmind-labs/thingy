@@ -310,6 +310,7 @@ impl Sample for McpTransportInfo {
                 env: vec!["API_KEY".to_owned()],
                 place: McpPlace::Mac,
                 secrets: vec!["GITHUB_TOKEN".to_owned()],
+                hosted: None,
             },
         ]
     }
