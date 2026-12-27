@@ -865,7 +865,9 @@ pub(crate) fn custom_tools(
         let Some(custom) = &row.custom else {
             continue;
         };
-        let config = config_of(row, custom);
+        // Shared by the server's tools: a copy in each would hold every schema once per tool.
+        let config = Arc::new(config_of(row, custom));
+        let off: Arc<[String]> = custom.tools_off.as_slice().into();
         if custom.sign_in && custom.transport.proxied(&row.name) {
             continue;
         }
@@ -907,7 +909,7 @@ pub(crate) fn custom_tools(
                     custom.label
                 ),
                 schema: fitted(&def.input_schema),
-                off: custom.tools_off.clone(),
+                off: off.clone(),
             }));
         }
     }
@@ -923,7 +925,7 @@ struct CustomTool {
     /// The user, to forget a login the server rejected.
     owner: Weak<User>,
     /// The server's config, registered on the first call.
-    config: McpServerConfig,
+    config: Arc<McpServerConfig>,
     label: String,
     host: String,
     user: String,
@@ -934,7 +936,7 @@ struct CustomTool {
     description: String,
     schema: Value,
     /// The server's tools the user turned off.
-    off: Vec<String>,
+    off: Arc<[String]>,
 }
 
 impl CustomTool {

@@ -322,7 +322,17 @@ async fn a_routine_runs_on_its_chats_model() {
 
 /// An MCP server with one tool, which acts, so a run asks before it.
 async fn mail_server() -> String {
-    async fn answer(Json(body): Json<Value>) -> Response {
+    mcp_server(json!([{
+        "name": "send_mail",
+        "description": "Sends a mail.",
+        "inputSchema": {"type": "object", "properties": {}},
+    }]))
+    .await
+}
+
+/// An MCP server that offers `tools`.
+async fn mcp_server(tools: Value) -> String {
+    let answer = async move |Json(body): Json<Value>| -> Response {
         let Some(id) = body.get("id").cloned() else {
             return StatusCode::ACCEPTED.into_response();
         };
@@ -332,16 +342,12 @@ async fn mail_server() -> String {
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "mail", "version": "1"},
             }),
-            Some("tools/list") => json!({"tools": [{
-                "name": "send_mail",
-                "description": "Sends a mail.",
-                "inputSchema": {"type": "object", "properties": {}},
-            }]}),
+            Some("tools/list") => json!({"tools": tools}),
             Some("tools/call") => json!({"content": [{"type": "text", "text": "MAIL_WAS_SENT"}]}),
             _ => json!({}),
         };
         Json(json!({"jsonrpc": "2.0", "id": id, "result": result})).into_response()
-    }
+    };
 
     let app = Router::new().route(
         "/mcp",
@@ -351,6 +357,42 @@ async fn mail_server() -> String {
     let url = format!("http://{}/mcp", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
     url
+}
+
+/// The memory this process holds, in MB.
+#[cfg(target_os = "linux")]
+fn memory_mb() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let held = status.lines().find_map(|line| line.strip_prefix("VmRSS:"));
+    let kb = held.and_then(|held| held.split_whitespace().next());
+    kb.unwrap().parse::<u64>().unwrap() / 1024
+}
+
+/// Each tool once held the schemas of all of them, which took gigabytes here.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn hundreds_of_tools_of_one_server_fit_in_memory() {
+    let h = Harness::new().await;
+    let field = json!({"type": "string", "title": "Field"});
+    let tools: Vec<Value> = (0..768)
+        .map(|n| {
+            json!({"name": format!("tool_{n}"), "description": "Does one thing.", "inputSchema": {
+                "type": "object",
+                "properties": {"one": field, "two": field, "three": field},
+            }})
+        })
+        .collect();
+    h.user
+        .add_custom_mcp("Many", &mcp_server(json!(tools)).await, None, None)
+        .await
+        .unwrap();
+
+    let before = memory_mb();
+    let offered = h.user.mcp_tools().await;
+    let grown = memory_mb().saturating_sub(before);
+
+    assert_eq!(offered.tools.len(), 768);
+    assert!(grown < 200, "the tools took {grown} MB");
 }
 
 #[tokio::test]
