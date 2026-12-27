@@ -1347,6 +1347,10 @@ export async function webInvoke<T = unknown>(
       return (await client.call("GetProviderRouting", args)) as T;
     case "set_provider_routing":
       return (await client.call("SetProviderRouting", args)) as T;
+    case "model_privacy":
+      return (await client.call("GetModelPrivacy", {})) as T;
+    case "set_model_privacy":
+      return (await client.call("SetModelPrivacy", args)) as T;
     case "compaction_settings":
       return (await client.call("GetCompactionSettings", {})) as T;
     case "set_compaction_settings":

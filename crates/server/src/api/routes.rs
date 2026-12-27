@@ -37,17 +37,17 @@ use super::{
         finish_mcp_auth, finish_provider_auth, get_agent_metrics, get_agents, get_app_permissions,
         get_app_tools, get_compaction_settings, get_composio_integration, get_credits,
         get_custom_instructions, get_email_attachment, get_firecrawl_integration, get_maker_icon,
-        get_models, get_owner_models, get_provider_auth, get_provider_routing, get_rayfish,
-        get_server_keys, get_speaking_languages, get_usage_details, get_voice_models,
+        get_model_privacy, get_models, get_owner_models, get_provider_auth, get_provider_routing,
+        get_rayfish, get_server_keys, get_speaking_languages, get_usage_details, get_voice_models,
         invite_to_rayfish_network, join_rayfish_network, leave_rayfish_network, list_agent_log,
         list_app_accounts, list_apps, list_mcp_servers, list_mcp_tools, list_model_endpoints,
         list_owner_model_choices, list_routed_models, read_email, refresh_app_tools,
         remove_app_account, remove_mcp_server, rename_mcp_server, search_apps, set_agents,
         set_app_permissions, set_auto_model, set_compaction_settings, set_composio_integration,
         set_custom_instructions, set_firecrawl_integration, set_job_thinking, set_mcp_auth,
-        set_mcp_proxy, set_mcp_tool, set_model, set_openrouter_chat, set_owner_model,
-        set_provider_routing, set_server_key, set_speaking_languages, set_thinking,
-        set_voice_model, start_app_auth, start_provider_auth, start_telegram_auth,
+        set_mcp_proxy, set_mcp_tool, set_model, set_model_privacy, set_openrouter_chat,
+        set_owner_model, set_provider_routing, set_server_key, set_speaking_languages,
+        set_thinking, set_voice_model, start_app_auth, start_provider_auth, start_telegram_auth,
         submit_telegram_code, submit_telegram_password, test_owner_model, use_rayfish_for_mcp,
     },
     *,
@@ -165,6 +165,8 @@ pub fn router() -> Router {
         .call(set_compaction_settings)
         .call(get_provider_routing)
         .call(set_provider_routing)
+        .call(get_model_privacy)
+        .call(set_model_privacy)
         .call(list_model_endpoints)
         .call(list_routed_models)
         .call(get_embedding_settings)

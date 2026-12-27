@@ -433,6 +433,8 @@ const names = only.split(",").filter(Boolean);
                           needs_setup: false,
                           chatgpt_connected: true,
                         };
+                      case "model_privacy":
+                        return { zdr: true, deny_data_collection: true };
                       case "routed_models":
                         return { uses: [], served: [] };
                       case "credits":

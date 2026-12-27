@@ -7,11 +7,12 @@ use crate::{
 };
 use thingy_proto::{
     ApiError, CompactionSettings, Credits, EmbeddingSettings, FirecrawlIntegration,
-    GetCompactionSettings, GetEmbeddingSettings, GetProviderRouting, ListModelEndpoints,
-    ListRoutedModels, ModelEndpoint, ModelProviderAuth, ModelTest, ModelUse, OwnerModelChoices,
-    OwnerModels, ProviderAuthStatus, ProviderRouting, ProviderRoutingSettings, ReasoningLevel,
-    RetryEmbeddingMove, RoutedModels, ServerKeysStatus, ServerServiceKey, SetCompactionSettings,
-    SetEmbeddingModel, SetProviderRouting, UsageDetails, VoiceJob, VoiceModels,
+    GetCompactionSettings, GetEmbeddingSettings, GetModelPrivacy, GetProviderRouting,
+    ListModelEndpoints, ListRoutedModels, ModelEndpoint, ModelPrivacy, ModelProviderAuth,
+    ModelTest, ModelUse, OwnerModelChoices, OwnerModels, ProviderAuthStatus, ProviderRouting,
+    ProviderRoutingSettings, ReasoningLevel, RetryEmbeddingMove, RoutedModels, ServerKeysStatus,
+    ServerServiceKey, SetCompactionSettings, SetEmbeddingModel, SetModelPrivacy,
+    SetProviderRouting, UsageDetails, VoiceJob, VoiceModels,
 };
 use uuid::Uuid;
 
@@ -143,6 +144,24 @@ pub async fn set_provider_routing(
         }
         answer => answer,
     }
+}
+
+/// What the user asks of every OpenRouter provider; `None` from a server too
+/// old to say.
+#[tauri::command]
+pub async fn model_privacy(thingy: Service<'_>) -> Result<Option<ModelPrivacy>> {
+    match thingy.call(GetModelPrivacy {}).await {
+        Ok(privacy) => Ok(Some(privacy)),
+        Err(e) if unknown_op(&e) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Saves what the user asks of every OpenRouter provider; the server answers
+/// with what it saved.
+#[tauri::command]
+pub async fn set_model_privacy(thingy: Service<'_>, privacy: ModelPrivacy) -> Result<ModelPrivacy> {
+    thingy.call(SetModelPrivacy { privacy }).await
 }
 
 /// The OpenRouter endpoints that serve `model` (the chat model with none).

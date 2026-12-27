@@ -7,8 +7,8 @@ use crate::{
     account::user::User,
     agent::routing::{self, endpoints},
     protocol::{
-        ApiError, ModelEndpoint, ModelPurpose, ModelUse, ProviderRouting, ProviderRoutingSettings,
-        RoutedModel, RoutedModels,
+        ApiError, ModelEndpoint, ModelPrivacy, ModelPurpose, ModelUse, ProviderRouting,
+        ProviderRoutingSettings, RoutedModel, RoutedModels,
     },
 };
 use anyhow::Result;
@@ -148,8 +148,17 @@ impl App {
         model: Option<&str>,
     ) -> Result<ProviderRoutingSettings, ApiError> {
         let id = self.routed_model(model)?;
-        let server = routing::from_preferences(&self.server_routing(&id));
-        let saved = self.store.provider_routing(user.id(), &id).await?;
+        let mut server = routing::from_preferences(&self.server_routing(&id));
+        let mut saved = self.store.provider_routing(user.id(), &id).await?;
+
+        // Calls go out with the privacy saved for every model, so each shows it.
+        if let Some(privacy) = self.store.model_privacy(user.id()).await? {
+            server.zdr = Some(privacy.zdr);
+
+            if let Some(saved) = &mut saved {
+                saved.zdr = Some(privacy.zdr);
+            }
+        }
 
         Ok(ProviderRoutingSettings {
             model: id,
@@ -176,6 +185,32 @@ impl App {
             .set_provider_routing(user.id(), &id, routing.as_ref())
             .await?;
         self.provider_routing(user, Some(&id)).await
+    }
+
+    /// What `user` asks of every OpenRouter provider: their own, else the server's.
+    pub async fn model_privacy(&self, user: &User) -> Result<ModelPrivacy, ApiError> {
+        let saved = self.store.model_privacy(user.id()).await?;
+
+        Ok(saved.unwrap_or_else(|| {
+            self.llm
+                .provider_preferences
+                .as_ref()
+                .map(routing::privacy)
+                .unwrap_or(ModelPrivacy {
+                    zdr: false,
+                    deny_data_collection: false,
+                })
+        }))
+    }
+
+    /// Saves what `user` asks of every OpenRouter provider.
+    pub async fn set_model_privacy(
+        &self,
+        user: &User,
+        privacy: ModelPrivacy,
+    ) -> Result<ModelPrivacy, ApiError> {
+        self.store.set_model_privacy(user.id(), privacy).await?;
+        self.model_privacy(user).await
     }
 
     /// The OpenRouter endpoints serving `model` (the chat model with none).

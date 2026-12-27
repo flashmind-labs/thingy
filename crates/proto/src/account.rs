@@ -743,6 +743,16 @@ wire_structs! {
         pub saved: bool,
     }
 
+    /// What the caller asks of every OpenRouter provider, whichever model
+    /// runs. ChatGPT plan calls do not go through OpenRouter and ignore it.
+    #[derive(Copy, Eq)]
+    pub struct ModelPrivacy {
+        /// Only endpoints that keep no prompts.
+        pub zdr: bool,
+        /// Only providers that do not collect prompts, such as for training.
+        pub deny_data_collection: bool,
+    }
+
     /// One OpenRouter endpoint serving a model, from its endpoints list.
     pub struct ModelEndpoint {
         /// The provider's name, such as `Parasail`, which routing lists use.

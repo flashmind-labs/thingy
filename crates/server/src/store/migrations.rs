@@ -663,6 +663,11 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
         "routine waits",
         include_str!("../../migrations/0149_routine_waits.sql"),
     ),
+    (
+        150,
+        "model privacy",
+        include_str!("../../migrations/0150_model_privacy.sql"),
+    ),
 ];
 
 /// The last migration before the transcript backfill runs.

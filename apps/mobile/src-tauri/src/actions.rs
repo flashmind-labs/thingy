@@ -28,7 +28,7 @@ macro_rules! actions {
 reads! {
     search_sessions:SearchChats, existing_sessions:ExistingSessions,
     alerts_list:ListAlerts,
-    provider_auth:GetProviderAuth, routed_models:ListRoutedModels, secret_allows:ListSecretAllows, active_runs:ListActiveRuns, providers:GetProviderRouting,endpoints:ListModelEndpoints,secrets_list:ListSecrets,devices:ListDevices, profile:GetUserProfile, dashboards:ListDashboards,
+    provider_auth:GetProviderAuth, routed_models:ListRoutedModels, secret_allows:ListSecretAllows, active_runs:ListActiveRuns, providers:GetProviderRouting,model_privacy:GetModelPrivacy,endpoints:ListModelEndpoints,secrets_list:ListSecrets,devices:ListDevices, profile:GetUserProfile, dashboards:ListDashboards,
     graph:ListMemoryGraph, grants:ListGrants, credits:GetCredits, usage:GetUsageDetails,
     owner_models:GetOwnerModels, permissions:GetAppTools, accounts:ListAppAccounts,
     active_run:ActiveRun, session_files:GetSessionFiles,
@@ -39,7 +39,7 @@ actions! {
     delete_turns_from:DeleteTurnsFrom,
     alerts_read:ReadAlerts, alerts_dismiss:DismissAlerts,
     disconnect_provider_auth:DisconnectProviderAuth,
-    forget_secret_allow:ForgetSecretAllow, set_providers:SetProviderRouting,save_secret:UpdateSecret,add_secret:AddSecret,remove_secret:DeleteSecret,timezone:SetTimezone, stop:CancelRun, remove_device:RemoveDevice, delete_dashboard:DeleteDashboard,
+    forget_secret_allow:ForgetSecretAllow, set_providers:SetProviderRouting,set_model_privacy:SetModelPrivacy,save_secret:UpdateSecret,add_secret:AddSecret,remove_secret:DeleteSecret,timezone:SetTimezone, stop:CancelRun, remove_device:RemoveDevice, delete_dashboard:DeleteDashboard,
     delete_memory:DeleteMemory, delete_skill:DeleteSkill, undo_skill:UndoSkill,
     run_routine:RunCron, delete_routine:DeleteCron, revoke:RevokeGrant,
     create_hook:CreateWebhook, update_hook:UpdateWebhook, delete_hook:DeleteWebhook,

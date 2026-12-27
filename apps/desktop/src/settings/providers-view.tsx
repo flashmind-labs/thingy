@@ -2,22 +2,71 @@ import { useEffect, useState, type DragEvent, type KeyboardEvent } from "react";
 import { invoke } from "../ui/tauri.ts";
 import {
   QUANTIZATIONS, hostGroups, matching, modelCards, perMillion, reasonLine, reordered, retention, roleOf, routingProblem, servedLine, sharedNote, summary, toggleQuantization, withRole,
-  type HostRole, type HostRow, type ModelCard, type ModelEndpoint, type ProviderRouting, type ProviderRoutingSettings, type RoutedModels, type Sort,
+  type HostRole, type HostRow, type ModelCard, type ModelEndpoint, type ModelPrivacy, type ProviderRouting, type ProviderRoutingSettings, type RoutedModels, type Sort,
 } from "./providers-state.ts";
 
 /// How many passing hosts outside the preferred ones, and how many filtered out, show before "Show more".
 const PASSING_SHOWN = 5;
 const OUT_SHOWN = 3;
 
+/// The global privacy as read: not yet, not offered by a server too old for it, or the values.
+type Privacy = { kind: "loading" } | { kind: "unsupported" } | { kind: "read"; privacy: ModelPrivacy };
+
+/// How calls through OpenRouter pick hosts: the privacy asked of all of them, shown
+/// whichever provider the jobs use, then a card per model that runs on OpenRouter.
+export function OpenRouterRouting({ routed }: { routed: RoutedModels | null }) {
+  const [state, setState] = useState<Privacy>({ kind: "loading" });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    invoke<ModelPrivacy | null>("model_privacy").then(
+      privacy => { if (alive) setState(privacy ? { kind: "read", privacy } : { kind: "unsupported" }); },
+      (e: unknown) => { console.warn("reading the model privacy:", e); if (alive) setState({ kind: "unsupported" }); });
+    return () => { alive = false; };
+  }, []);
+
+  const save = async (next: ModelPrivacy) => {
+    const before = state;
+    setState({ kind: "read", privacy: next });
+    setBusy(true);
+    setError(null);
+    try { setState({ kind: "read", privacy: await invoke<ModelPrivacy>("set_model_privacy", { privacy: next }) }); }
+    catch (e) { setState(before); setError(String(e)); }
+    finally { setBusy(false); }
+  };
+
+  return <>
+    {state.kind === "read" && <PrivacySwitches privacy={state.privacy} busy={busy} error={error} change={next => void save(next)} />}
+    {routed && <HostsPerModel routed={routed} zdr={state.kind === "read" && !busy ? state.privacy.zdr : null} perModelZdr={state.kind === "unsupported"} />}
+  </>;
+}
+
+/// The privacy asked of every OpenRouter host. Every change saves at once.
+function PrivacySwitches(p: { privacy: ModelPrivacy; busy: boolean; error: string | null; change(next: ModelPrivacy): void }) {
+  const { zdr, deny_data_collection } = p.privacy;
+
+  return <section className="dslot" aria-label="Privacy">
+    <h3 className="dsec-title">Privacy</h3>
+    <div className="dmuted">For every model on OpenRouter. Models on your ChatGPT plan and the Decisions job do not use these settings.</div>
+    <div className="dtoggle"><span><b>Zero data retention</b><small>Only use hosts that keep no prompts</small></span>
+      <button type="button" className="dswitch" role="switch" aria-label="Zero data retention" aria-checked={zdr} disabled={p.busy} onClick={() => p.change({ ...p.privacy, zdr: !zdr })} /></div>
+    <div className="dtoggle"><span><b>Block data collection</b><small>Only use hosts that do not collect prompts, such as for training</small></span>
+      <button type="button" className="dswitch" role="switch" aria-label="Block data collection" aria-checked={deny_data_collection} disabled={p.busy} onClick={() => p.change({ ...p.privacy, deny_data_collection: !deny_data_collection })} /></div>
+    {p.error && <div className="derr" role="alert">{p.error}</div>}
+  </section>;
+}
+
 /// Hosts per model: one card per model the jobs above run on, tagged with those
 /// jobs. The first card starts open. Hidden on a server too old for provider routing.
-export function HostsPerModel({ routed }: { routed: RoutedModels }) {
+function HostsPerModel({ routed, zdr, perModelZdr }: { routed: RoutedModels; zdr: boolean | null; perModelZdr: boolean }) {
   const cards = modelCards(routed);
   if (!cards.length) return null;
 
   return <section className="dhosts" aria-label="Hosts per model">
     <h3 className="dsec-title">Hosts per model</h3>
-    {cards.map((card, i) => <HostCard key={card.model} card={card} startOpen={i === 0} served={routed.served.find(s => s.model === card.model) ?? null} />)}
+    {cards.map((card, i) => <HostCard key={card.model} card={card} startOpen={i === 0} served={routed.served.find(s => s.model === card.model) ?? null} zdr={zdr} perModelZdr={perModelZdr} />)}
   </section>;
 }
 
@@ -26,7 +75,8 @@ type Endpoints = { kind: "loading" } | { kind: "read"; list: ModelEndpoint[] } |
 
 /// One model's card: a header with its jobs and a summary, and a body with the
 /// filters and its hosts in three groups. Every change saves at once.
-function HostCard(p: { card: ModelCard; startOpen: boolean; served: RoutedModels["served"][number] | null }) {
+/// `zdr` is the saved global one, and a change to it reads the routing again.
+function HostCard(p: { card: ModelCard; startOpen: boolean; served: RoutedModels["served"][number] | null; zdr: boolean | null; perModelZdr: boolean }) {
   const { card } = p;
   const [open, setOpen] = useState(p.startOpen);
   const [settings, setSettings] = useState<ProviderRoutingSettings | null>(null);
@@ -43,6 +93,11 @@ function HostCard(p: { card: ModelCard; startOpen: boolean; served: RoutedModels
     invoke<ProviderRoutingSettings | null>("provider_routing", { model: card.model }).then(
       s => { if (alive && s) { setSettings(s); setRouting(s.routing); } },
       (e: unknown) => { if (alive) setError(String(e)); });
+    return () => { alive = false; };
+  }, [card.model, p.zdr]);
+
+  useEffect(() => {
+    let alive = true;
     invoke<ModelEndpoint[]>("model_endpoints", { model: card.model }).then(
       list => { if (alive) setEndpoints({ kind: "read", list }); },
       (e: unknown) => { if (alive) setEndpoints({ kind: "failed", error: String(e) }); });
@@ -78,7 +133,7 @@ function HostCard(p: { card: ModelCard; startOpen: boolean; served: RoutedModels
     </button>
     {open && <div className="dcard-body" id={bodyId}>
       {note && <p className="dmuted dcard-note">{note}</p>}
-      <Filters routing={routing} query={query} setQuery={setQuery} change={next => void save(next)} />
+      <Filters routing={routing} perModelZdr={p.perModelZdr} query={query} setQuery={setQuery} change={next => void save(next)} />
       {endpoints.kind === "loading" && <div className="dmuted" role="status">Reading OpenRouter's hosts…</div>}
       {endpoints.kind === "failed" && <div className="derr" role="alert">{endpoints.error}</div>}
       {endpoints.kind === "read" && <div className="dhosts-scroll">
@@ -102,8 +157,9 @@ function HostCard(p: { card: ModelCard; startOpen: boolean; served: RoutedModels
   </div>;
 }
 
-/// Precision chips, zero data retention and fallbacks switches, the sort and a host search.
-function Filters(p: { routing: ProviderRouting; query: string; setQuery(query: string): void; change(next: ProviderRouting): void }) {
+/// Precision chips, the fallbacks switch, the sort and a host search. `perModelZdr` adds
+/// zero data retention, for a server too old to keep it for every model.
+function Filters(p: { routing: ProviderRouting; perModelZdr: boolean; query: string; setQuery(query: string): void; change(next: ProviderRouting): void }) {
   const r = p.routing;
   const sorts: [string, Sort | null][] = [["Your order", null], ["Price", "price"], ["Speed", "throughput"], ["Latency", "latency"]];
 
@@ -111,8 +167,8 @@ function Filters(p: { routing: ProviderRouting; query: string; setQuery(query: s
     <div className="dfilter"><span>Precision</span><span className="dchips" role="group" aria-label="Precision">
       {QUANTIZATIONS.map(q => <button type="button" key={q} className="dchip" aria-pressed={r.quantizations.includes(q)} onClick={() => p.change({ ...r, quantizations: toggleQuantization(r, q) })}>{q}</button>)}
     </span></div>
-    <div className="dfilter"><span>Zero data retention</span>
-      <button type="button" className="dswitch" role="switch" aria-label="Zero data retention" aria-checked={r.zdr === true} onClick={() => p.change({ ...r, zdr: r.zdr !== true })} /></div>
+    {p.perModelZdr && <div className="dfilter"><span>Zero data retention</span>
+      <button type="button" className="dswitch" role="switch" aria-label="Zero data retention" aria-checked={r.zdr === true} onClick={() => p.change({ ...r, zdr: r.zdr !== true })} /></div>}
     <div className="dfilter"><span>Fallbacks</span>
       <button type="button" className="dswitch" role="switch" aria-label="Fallbacks" aria-checked={r.allow_fallbacks !== false} onClick={() => p.change({ ...r, allow_fallbacks: r.allow_fallbacks === false ? null : false })} /></div>
     <label className="dfilter"><span>Sort</span>

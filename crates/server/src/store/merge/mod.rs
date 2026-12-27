@@ -155,6 +155,7 @@ const OWN: &[&str] = &[
     "memory_spaces",
     "person_profiles",
     "profile_curation",
+    "model_privacy",
 ];
 
 impl Store {
@@ -531,6 +532,16 @@ async fn move_settings(tx: &mut PgConnection, source: &str, target: &str) -> Res
     .execute(&mut *tx)
     .await?;
     move_rows(tx, "profile_curation", &[], source, target).await?;
+    // One row of model privacy per user: the target's stays when both have one.
+    sqlx::query(
+        "DELETE FROM model_privacy WHERE user_id=$1
+         AND EXISTS (SELECT 1 FROM model_privacy WHERE user_id=$2)",
+    )
+    .bind(source)
+    .bind(target)
+    .execute(&mut *tx)
+    .await?;
+    move_rows(tx, "model_privacy", &[], source, target).await?;
     // A timezone the target never set comes from the source.
     sqlx::query(
         "UPDATE users t SET timezone = s.timezone FROM users s

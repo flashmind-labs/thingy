@@ -152,4 +152,14 @@ async fn the_chat_models_routing_starts_as_the_servers_and_round_trips() {
     let reset = app.set_provider_routing(&alice, None, None).await.unwrap();
     assert!(!reset.saved);
     assert_eq!(reset.routing, reset.server);
+
+    // Privacy starts as the server's; saved, every model shows it.
+    let mut privacy = app.model_privacy(&alice).await.unwrap();
+    assert!(!privacy.zdr);
+    privacy.deny_data_collection = true;
+    let saved = app.set_model_privacy(&alice, privacy).await.unwrap();
+    assert_eq!(saved, privacy);
+    let shown = app.provider_routing(&alice, None).await.unwrap();
+    assert_eq!(shown.server.zdr, Some(false));
+    assert_eq!(shown.routing.zdr, Some(false));
 }

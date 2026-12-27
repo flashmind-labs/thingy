@@ -388,6 +388,8 @@ pub fn run_with(context: tauri::Context) {
             settings::models::set_compaction_settings,
             settings::models::provider_routing,
             settings::models::set_provider_routing,
+            settings::models::model_privacy,
+            settings::models::set_model_privacy,
             settings::models::model_endpoints,
             settings::models::routed_models,
             settings::models::embedding_settings,

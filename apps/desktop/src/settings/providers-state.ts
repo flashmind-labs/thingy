@@ -20,6 +20,12 @@ export interface ProviderRouting {
   ignore: string[];
 }
 
+/// What every OpenRouter provider is asked, whichever model runs (ModelPrivacy).
+export interface ModelPrivacy {
+  zdr: boolean;
+  deny_data_collection: boolean;
+}
+
 /// What GetProviderRouting answers (ProviderRoutingSettings).
 export interface ProviderRoutingSettings {
   /// The model's OpenRouter id.

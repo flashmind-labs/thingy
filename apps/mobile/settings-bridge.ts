@@ -4,6 +4,8 @@ const commands = {
   provider_routing: "providers",
   set_provider_routing: "set_providers",
   model_endpoints: "endpoints",
+  model_privacy: "model_privacy",
+  set_model_privacy: "set_model_privacy",
   add_secret: "add_secret",
   update_secret: "save_secret",
   delete_secret: "remove_secret",

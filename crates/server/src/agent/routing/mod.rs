@@ -7,14 +7,15 @@ mod routed;
 pub use routed::Routed;
 
 use crate::{
-    protocol::{ProviderRouting, RoutingQuantization, RoutingSort},
+    protocol::{ModelPrivacy, ProviderRouting, RoutingQuantization, RoutingSort},
     store::Store,
 };
 use flashmind::types::{ProviderPreferences, ProviderSort, Quantization};
 use std::collections::HashSet;
 
 /// The routing a call to `model` for `user` goes out with: the user's own
-/// for that model when they saved one, else the request's. A store error
+/// for that model when they saved one, else the request's, with the privacy
+/// they saved for every model over either. A store error
 /// keeps the request's routing, so a call never fails over it.
 pub async fn resolve(
     store: &Store,
@@ -27,18 +28,53 @@ pub async fn resolve(
         return requested;
     };
 
-    match store.provider_routing(user, model).await {
+    let routing = match store.provider_routing(user, model).await {
         Ok(Some(saved)) => Some(preferences(&saved, defaults)),
         Ok(None) => requested,
         Err(error) => {
             log::warn!("unable to read the user's provider routing: {error}; user={user}");
             requested
         }
+    };
+
+    match store.model_privacy(user).await {
+        Ok(Some(privacy)) => Some(with_privacy(
+            routing.unwrap_or_else(|| defaults.clone()),
+            privacy,
+        )),
+        Ok(None) => routing,
+        Err(error) => {
+            log::warn!("unable to read the user's model privacy: {error}; user={user}");
+            routing
+        }
     }
 }
 
-/// A user's routing as OpenRouter takes it. What Settings does not offer,
-/// such as data collection, stays as the server's `defaults` have it.
+/// `preferences` with the privacy a user asks of every provider.
+fn with_privacy(preferences: ProviderPreferences, privacy: ModelPrivacy) -> ProviderPreferences {
+    let data_collection = if privacy.deny_data_collection {
+        "deny"
+    } else {
+        "allow"
+    };
+
+    ProviderPreferences {
+        zdr: Some(privacy.zdr),
+        data_collection: Some(data_collection.to_owned()),
+        ..preferences
+    }
+}
+
+/// The privacy `preferences` ask of a provider, as Settings shows it.
+pub fn privacy(preferences: &ProviderPreferences) -> ModelPrivacy {
+    ModelPrivacy {
+        zdr: preferences.zdr == Some(true),
+        deny_data_collection: preferences.data_collection.as_deref() == Some("deny"),
+    }
+}
+
+/// A user's routing as OpenRouter takes it. What a model's routing does not
+/// offer, such as data collection, stays as the server's `defaults` have it.
 pub fn preferences(
     routing: &ProviderRouting,
     defaults: &ProviderPreferences,

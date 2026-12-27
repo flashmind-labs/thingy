@@ -174,6 +174,7 @@ const BOTH: &[&str] = &[
     "INSERT INTO shown_cards (user_id, call_id, chat_id, card) VALUES ($1, 'card', '{chat}', '{}')",
     "INSERT INTO model_calls (user_id, chat_id, run_id, model, provider) VALUES ($1, '{chat}', 'run', 'm', 'P')",
     "INSERT INTO agent_log (user_id, agent, action) VALUES ($1, 'other', 'chat_titled')",
+    "INSERT INTO model_privacy (user_id, zdr, deny_data_collection) VALUES ($1, true, true)",
     "INSERT INTO provider_routing (user_id, model, routing) VALUES ($1, 'vendor/model', '{}')",
     "INSERT INTO shares (token, user_id, title, conversation, chat_id)
      VALUES ('share-{t}', $1, '', '', '{chat}')",
@@ -259,6 +260,7 @@ const DROPPED: &[(&str, i64)] = &[
     ("profile_reads", 1),
     ("profile_curation", 1),
     ("provider_routing", 1),
+    ("model_privacy", 1),
     ("route_cards", 1),
     ("shown_cards", 1),
     ("skills", 1),

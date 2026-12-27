@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    protocol::{ProviderRouting, RoutingQuantization},
+    protocol::{ModelPrivacy, ProviderRouting, RoutingQuantization},
     store::TestDb,
 };
 use async_trait::async_trait;
@@ -176,4 +176,67 @@ async fn each_use_case_goes_out_with_the_routing_saved_for_its_model() {
         assert_eq!(routing.zdr, Some(true));
         assert_eq!(routing.data_collection.as_deref(), Some("deny"));
     }
+}
+
+#[tokio::test]
+async fn the_privacy_a_user_saved_goes_over_every_models_routing() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let server = ProviderPreferences {
+        order: vec!["Fast".into()],
+        zdr: Some(true),
+        data_collection: Some("deny".into()),
+        ..Default::default()
+    };
+    let mine = ProviderRouting {
+        zdr: Some(true),
+        only: vec!["Host".into()],
+        ..Default::default()
+    };
+    store
+        .set_provider_routing("alice", "vendor/routed", Some(&mine))
+        .await
+        .unwrap();
+    store
+        .set_model_privacy(
+            "alice",
+            ModelPrivacy {
+                zdr: false,
+                deny_data_collection: false,
+            },
+        )
+        .await
+        .unwrap();
+    let inner = Arc::new(Recorder::default());
+    let routed = Routed::new(inner.clone(), store.clone(), server.clone());
+    let mut bare = request("alice", "openrouter:vendor/bare", server.clone());
+    bare.provider_preferences = None;
+
+    for call in [
+        request("alice", "openrouter:vendor/routed", server.clone()),
+        request("alice", "openrouter:vendor/other", server.clone()),
+        bare,
+        request("alice", "openai:gpt", server.clone()),
+        request("bob", "openrouter:vendor/other", server.clone()),
+    ] {
+        routed.complete(call).count().await;
+    }
+
+    let sent = inner.routing.lock().unwrap().clone();
+    let asked = |at: usize| {
+        let routing = sent[at].as_ref().unwrap();
+        (routing.zdr, routing.data_collection.as_deref())
+    };
+
+    for at in 0..3 {
+        assert_eq!(asked(at), (Some(false), Some("allow")), "call {at}");
+    }
+
+    // The rest of each routing stays.
+    assert_eq!(sent[0].as_ref().unwrap().only, ["Host"]);
+    assert_eq!(sent[1].as_ref().unwrap().order, ["Fast"]);
+    assert_eq!(sent[2].as_ref().unwrap().order, ["Fast"]);
+    // A ChatGPT plan call takes no OpenRouter routing, and Bob saved nothing.
+    assert!(sent[3].is_none());
+    assert_eq!(asked(4), (Some(true), Some("deny")));
 }

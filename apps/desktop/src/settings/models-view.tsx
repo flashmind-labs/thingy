@@ -1,7 +1,7 @@
 import { ProviderAccounts } from "./provider-accounts.tsx";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Combo, type ComboAfterPick } from "./combo-view.tsx";
-import { HostsPerModel } from "./providers-view.tsx";
+import { OpenRouterRouting } from "./providers-view.tsx";
 import { type ProviderRoutingSettings, type RoutedModels } from "./providers-state.ts";
 import { invoke } from "../ui/tauri.ts";
 import { MOBILE } from "../ui/platform.ts";
@@ -122,7 +122,7 @@ export function ModelsView(p: ModelsViewProps) {
       })}
       {p.embedding && <MemorySearch settings={p.embedding} busy={p.embeddingBusy} error={p.embeddingError} pick={p.pickEmbedding} retry={p.retryEmbedding} />}
     </div></div>
-    {routed && routed.uses.length > 0 && <HostsPerModel routed={routed} />}
+    <OpenRouterRouting routed={routed} />
     {p.compaction && <AutoCompact settings={p.compaction} model={currentModel(p.models, "chat", p.choices)} busy={p.compactionBusy} error={p.compactionError} change={p.compact} />}
   </>;
 }

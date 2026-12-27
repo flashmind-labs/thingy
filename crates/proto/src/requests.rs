@@ -1899,4 +1899,10 @@ requests! {
     /// Reaches the added HTTP server `id` over the caller's Rayfish networks, in place of
     /// any proxy it had. `SetMcpProxy` with `None` makes it direct again.
     543 UseRayfishForMcp { id: String } => Call<McpServer>
+    /// What the caller asks of every OpenRouter provider; the server's defaults until they
+    /// save their own. Servers from before it do not answer it.
+    544 GetModelPrivacy {} => Call<ModelPrivacy>
+    /// Saves what the caller asks of every OpenRouter provider and answers with it. It
+    /// replaces the `zdr` of each model's `ProviderRouting`.
+    545 SetModelPrivacy { privacy: ModelPrivacy } => Call<ModelPrivacy>
 }

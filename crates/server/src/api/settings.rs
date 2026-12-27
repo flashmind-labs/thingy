@@ -744,6 +744,19 @@ pub(super) async fn set_provider_routing(
         .await
 }
 
+/// What the caller asks of every OpenRouter provider.
+pub(super) async fn get_model_privacy(cx: Cx, _: GetModelPrivacy) -> Reply<ModelPrivacy> {
+    cx.app.model_privacy(&cx.user).await
+}
+
+/// Saves what the caller asks of every OpenRouter provider.
+pub(super) async fn set_model_privacy(
+    cx: Cx,
+    SetModelPrivacy { privacy }: SetModelPrivacy,
+) -> Reply<ModelPrivacy> {
+    cx.app.set_model_privacy(&cx.user, privacy).await
+}
+
 /// The OpenRouter endpoints serving a model.
 pub(super) async fn list_model_endpoints(
     cx: Cx,

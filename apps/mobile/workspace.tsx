@@ -39,7 +39,7 @@ import {
   MODEL_USES,
   type ListedModel,
 } from "../desktop/src/settings/models-state.ts";
-import { HostsPerModel } from "../desktop/src/settings/providers-view.tsx";
+import { OpenRouterRouting } from "../desktop/src/settings/providers-view.tsx";
 import type { RoutedModels } from "../desktop/src/settings/providers-state.ts";
 import { SecretsView } from "../desktop/src/settings/secrets-view.tsx";
 import type { Secret } from "../desktop/src/settings/secrets-state.ts";
@@ -406,7 +406,7 @@ function Providers(p: Props) {
   return (
     <Page title="Providers" back={p.back} busy={p.busy}>
       {p.providers}
-      <Loaded from={routed}>{(data) => <HostsPerModel routed={data} />}</Loaded>
+      <Loaded from={routed}>{(data) => <OpenRouterRouting routed={data} />}</Loaded>
     </Page>
   );
 }
