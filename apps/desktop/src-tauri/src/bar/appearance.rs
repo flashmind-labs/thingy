@@ -1,7 +1,6 @@
 //! How every window looks: the skin, how much it shows and the sidebar's
-//! width, saved with the app's state so the GPUI app reads the same. The
-//! pages keep a copy for their first paint and hear "appearance" when it
-//! changes.
+//! width, saved with the app's state. The pages keep a copy for their first
+//! paint and hear "appearance" when it changes.
 
 use crate::thingy::{Service, state::Appearance};
 use tauri::{AppHandle, Emitter};

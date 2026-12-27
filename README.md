@@ -178,7 +178,7 @@ crates/server/          Assistant server and its commands (src/cli), tests
   prompts/              Assistant prompt
   migrations/           Postgres schema
 crates/live/            Live voice state for the desktop
-crates/openui/          The language of the interactive blocks in replies
+crates/openui/          Checks the interactive blocks a dashboard is saved with
 crates/report/          Problem reports: redaction, the zip and sending it
 crates/projects/        Saved git credentials and repository names, for the server
 apps/desktop/           Tauri app: the macOS, Windows and Linux tray app

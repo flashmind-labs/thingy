@@ -1,10 +1,9 @@
 //! Expressions: a Pratt parser over one statement's tokens. It never fails:
 //! a token it cannot use reads as `null`, and missing closers are assumed.
 
-use crate::ast::{BinaryOp, Call, Node, UnaryOp};
+use crate::ast::{Call, Node};
 use crate::lexer::Token;
-use crate::schema::Builtin;
-use crate::value::js_number_to_string;
+use crate::schema::is_builtin;
 
 const PREC_TERNARY: u8 = 1;
 const PREC_OR: u8 = 2;
@@ -28,21 +27,15 @@ struct Parser<'a> {
     pos: usize,
 }
 
-fn binary(token: &Token) -> Option<(BinaryOp, u8)> {
+/// The precedence of a binary operator.
+fn binary(token: &Token) -> Option<u8> {
     Some(match token {
-        Token::Plus => (BinaryOp::Add, PREC_ADD),
-        Token::Minus => (BinaryOp::Sub, PREC_ADD),
-        Token::Star => (BinaryOp::Mul, PREC_MUL),
-        Token::Slash => (BinaryOp::Div, PREC_MUL),
-        Token::Percent => (BinaryOp::Rem, PREC_MUL),
-        Token::EqEq => (BinaryOp::Eq, PREC_EQ),
-        Token::NotEq => (BinaryOp::Ne, PREC_EQ),
-        Token::Gt => (BinaryOp::Gt, PREC_CMP),
-        Token::Lt => (BinaryOp::Lt, PREC_CMP),
-        Token::GtEq => (BinaryOp::Ge, PREC_CMP),
-        Token::LtEq => (BinaryOp::Le, PREC_CMP),
-        Token::And => (BinaryOp::And, PREC_AND),
-        Token::Or => (BinaryOp::Or, PREC_OR),
+        Token::Plus | Token::Minus => PREC_ADD,
+        Token::Star | Token::Slash | Token::Percent => PREC_MUL,
+        Token::EqEq | Token::NotEq => PREC_EQ,
+        Token::Gt | Token::Lt | Token::GtEq | Token::LtEq => PREC_CMP,
+        Token::And => PREC_AND,
+        Token::Or => PREC_OR,
         _ => return None,
     })
 }
@@ -51,7 +44,7 @@ fn infix_precedence(token: &Token) -> u8 {
     match token {
         Token::Question => PREC_TERNARY,
         Token::Dot | Token::LBracket => PREC_MEMBER,
-        other => binary(other).map_or(0, |(_, prec)| prec),
+        other => binary(other).unwrap_or(0),
     }
 }
 
@@ -115,24 +108,19 @@ impl Parser<'_> {
             }
             Token::LBracket => self.array(),
             Token::LBrace => self.object(),
-            Token::StateVar(name) => {
+            Token::StateVar(_) => {
                 self.advance();
 
-                if *self.cur() == Token::Equals {
-                    self.advance();
-                    return Node::Assign {
-                        target: name,
-                        value: Box::new(self.expr(0)),
-                    };
+                if *self.cur() != Token::Equals {
+                    return Node::Runtime(Vec::new());
                 }
 
-                Node::StateRef(name)
+                self.advance();
+                Node::Runtime(vec![self.expr(0)])
             }
             Token::Type(name) => {
                 // A built-in written without `@` is a name, except `Action`.
-                if *self.peek() == Token::LParen
-                    && (Builtin::find(&name).is_none() || name == "Action")
-                {
+                if *self.peek() == Token::LParen && (!is_builtin(&name) || name == "Action") {
                     return Node::Call(self.call());
                 }
 
@@ -142,7 +130,7 @@ impl Parser<'_> {
             Token::At(name) => {
                 if *self.peek() == Token::LParen {
                     let mut call = self.call();
-                    call.at = Builtin::find(&call.name).is_none();
+                    call.at = !is_builtin(&call.name);
                     return Node::Call(call);
                 }
 
@@ -153,19 +141,9 @@ impl Parser<'_> {
                 self.advance();
                 Node::Ref(name)
             }
-            Token::Not => {
+            Token::Not | Token::Minus => {
                 self.advance();
-                Node::Unary {
-                    op: UnaryOp::Not,
-                    operand: Box::new(self.expr(PREC_UNARY)),
-                }
-            }
-            Token::Minus => {
-                self.advance();
-                Node::Unary {
-                    op: UnaryOp::Neg,
-                    operand: Box::new(self.expr(PREC_UNARY)),
-                }
+                Node::Runtime(vec![self.expr(PREC_UNARY)])
             }
             Token::LParen => {
                 self.advance();
@@ -181,58 +159,29 @@ impl Parser<'_> {
     }
 
     fn infix(&mut self, left: Node) -> Node {
-        let token = self.cur().clone();
+        let token = self.advance();
 
-        if let Some((op, prec)) = binary(&token) {
-            self.advance();
-            return Node::Binary {
-                op,
-                left: Box::new(left),
-                right: Box::new(self.expr(prec)),
-            };
+        if let Some(prec) = binary(&token) {
+            return Node::Runtime(vec![left, self.expr(prec)]);
         }
 
         match token {
             Token::Question => {
-                self.advance();
                 let then = self.expr(0);
                 self.eat(&Token::Colon);
-                let otherwise = self.expr(0);
-                Node::Ternary {
-                    cond: Box::new(left),
-                    then: Box::new(then),
-                    otherwise: Box::new(otherwise),
-                }
+                Node::Runtime(vec![left, then, self.expr(0)])
             }
             Token::Dot => {
+                // The member's name.
                 self.advance();
-                let field = self.key();
-                Node::Member {
-                    object: Box::new(left),
-                    field,
-                }
+                Node::Runtime(vec![left])
             }
             Token::LBracket => {
-                self.advance();
                 let index = self.expr(0);
                 self.eat(&Token::RBracket);
-                Node::Index {
-                    object: Box::new(left),
-                    index: Box::new(index),
-                }
+                Node::Runtime(vec![left, index])
             }
             _ => left,
-        }
-    }
-
-    /// A member name or object key: a name, text, a number or a `$name`
-    /// without its `$`; anything else reads as `?`.
-    fn key(&mut self) -> String {
-        match self.advance() {
-            Token::Ident(name) | Token::Type(name) | Token::Str(name) => name,
-            Token::Num(n) => js_number_to_string(n),
-            Token::StateVar(name) => name.trim_start_matches('$').to_owned(),
-            _ => "?".into(),
         }
     }
 
@@ -254,7 +203,7 @@ impl Parser<'_> {
         Call {
             name,
             args,
-            ..Call::default()
+            at: false,
         }
     }
 
@@ -275,16 +224,17 @@ impl Parser<'_> {
     /// `{key: value, ...}`.
     fn object(&mut self) -> Node {
         self.advance();
-        let mut entries = Vec::new();
+        let mut values = Vec::new();
 
         while !self.at_end_or(&Token::RBrace) {
-            let key = self.key();
+            // The key.
+            self.advance();
             self.eat(&Token::Colon);
-            entries.push((key, self.expr(0)));
+            values.push(self.expr(0));
             self.eat(&Token::Comma);
         }
 
         self.eat(&Token::RBrace);
-        Node::Object(entries)
+        Node::Object(values)
     }
 }

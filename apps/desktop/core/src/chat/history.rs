@@ -169,8 +169,7 @@ pub enum ReplyStep {
     },
     Text {
         html: String,
-        /// The Markdown as written, for a shell that draws it natively.
-        /// Left out of the JSON, which carries `html`.
+        /// The Markdown as written. Left out of the JSON, which carries `html`.
         #[serde(skip)]
         text: String,
     },

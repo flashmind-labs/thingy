@@ -3,24 +3,10 @@
 //! from the library's JSON schema (`apps/desktop/src/ui/openui-library.tsx`).
 //! Also the built-in calls every library has.
 
-use serde::Serialize;
-use strum::{AsRefStr, Display, EnumString, IntoStaticStr, VariantArray};
+use strum::{AsRefStr, Display, EnumString, VariantArray};
 
 /// The components the desktop draws, in the library's order.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    Serialize,
-    AsRefStr,
-    IntoStaticStr,
-    Display,
-    EnumString,
-    VariantArray,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, AsRefStr, Display, EnumString, VariantArray)]
 pub enum Component {
     Stack,
     Grid,
@@ -39,7 +25,6 @@ pub enum Component {
     List,
     Row,
     #[strum(serialize = "KV")]
-    #[serde(rename = "KV")]
     Kv,
     ProductRow,
     Table,
@@ -63,15 +48,13 @@ pub enum Component {
 }
 
 /// The component a block's entry must be when it has no `root` statement.
-pub const ROOT_COMPONENT: Component = Component::Stack;
+pub(crate) const ROOT_COMPONENT: Component = Component::Stack;
 
 /// One positional parameter of a component.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Param {
     pub name: &'static str,
     pub required: bool,
-    /// Takes a `$binding`: the prop reads and writes the variable it is given.
-    pub reactive: bool,
     pub shape: Shape,
 }
 
@@ -95,7 +78,7 @@ pub enum Shape {
 }
 
 /// The tones a `Tone` argument takes.
-pub const TONES: &[&str] = &["ok", "warn", "err", "accent", "muted"];
+const TONES: &[&str] = &["ok", "warn", "err", "accent", "muted"];
 
 const TONE: Shape = Shape::Enum(TONES);
 const ANY_LIST: Shape = Shape::List(&Shape::Any);
@@ -113,16 +96,6 @@ const fn param(name: &'static str, required: bool, shape: Shape) -> Param {
     Param {
         name,
         required,
-        reactive: false,
-        shape,
-    }
-}
-
-const fn binding(name: &'static str, shape: Shape) -> Param {
-    Param {
-        name,
-        required: false,
-        reactive: true,
         shape,
     }
 }
@@ -249,7 +222,7 @@ impl Component {
             ],
             Map => params![
                 param("pins", true, Shape::List(&Shape::Components(&[Pin]))),
-                binding("selected", Shape::Str),
+                param("selected", false, Shape::Str),
                 param("title", false, Shape::Str),
                 param("height", false, Shape::Num),
             ],
@@ -287,14 +260,14 @@ impl Component {
             Input => params![
                 param("name", true, Shape::Str),
                 param("label", true, Shape::Str),
-                binding("value", Shape::Str),
+                param("value", false, Shape::Str),
                 param("placeholder", false, Shape::Str),
                 param("required", false, Shape::Bool),
             ],
             TextArea => params![
                 param("name", true, Shape::Str),
                 param("label", true, Shape::Str),
-                binding("value", Shape::Str),
+                param("value", false, Shape::Str),
                 param("placeholder", false, Shape::Str),
                 param("rows", false, Shape::Num),
             ],
@@ -302,29 +275,22 @@ impl Component {
                 param("name", true, Shape::Str),
                 param("label", true, Shape::Str),
                 param("options", true, STR_LIST),
-                binding("value", Shape::Str),
+                param("value", false, Shape::Str),
             ],
             Toggle => params![
                 param("name", true, Shape::Str),
                 param("label", true, Shape::Str),
                 param("description", false, Shape::Str),
-                binding("on", Shape::Bool),
+                param("on", false, Shape::Bool),
             ],
             Choice => params![
                 param("name", true, Shape::Str),
                 param("label", true, Shape::Str),
                 param("options", true, STR_LIST),
                 param("suggested", false, Shape::Str),
-                binding("value", Shape::Str),
+                param("value", false, Shape::Str),
             ],
         }
-    }
-
-    /// Whether the named prop takes a `$binding`.
-    pub fn is_reactive(self, prop: &str) -> bool {
-        self.params()
-            .iter()
-            .any(|param| param.name == prop && param.reactive)
     }
 
     /// The signature the parser's errors show: `Name(a*: string, b: number)`,
@@ -371,80 +337,32 @@ impl Shape {
     }
 }
 
-/// The kind of a built-in call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CallKind {
-    Function,
-    Action,
-}
-
-/// A built-in call: a function such as `@Count`, an action step such as
-/// `@ToAssistant`, or `Action`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, AsRefStr, IntoStaticStr, Display, EnumString)]
-pub(crate) enum Builtin {
-    Count,
-    First,
-    Last,
-    Sum,
-    Avg,
-    Min,
-    Max,
-    Sort,
-    Filter,
-    Round,
-    Abs,
-    Floor,
-    Ceil,
-    Each,
-    Run,
-    ToAssistant,
-    OpenUrl,
-    Set,
-    Reset,
-    Action,
-}
-
-impl Builtin {
-    pub(crate) fn kind(self) -> CallKind {
-        use Builtin::*;
-
-        match self {
-            Run | ToAssistant | OpenUrl | Set | Reset | Action => CallKind::Action,
-            _ => CallKind::Function,
-        }
-    }
-
-    /// Evaluated with its arguments as written, not their values.
-    pub(crate) fn lazy(self) -> bool {
-        matches!(
-            self,
-            Builtin::Each | Builtin::Run | Builtin::Set | Builtin::Reset | Builtin::Action
-        )
-    }
-
-    pub(crate) fn params(self) -> &'static [&'static str] {
-        use Builtin::*;
-
-        match self {
-            Count | First | Last => &["array"],
-            Sum | Avg | Min | Max => &["numbers"],
-            Sort => &["array", "field", "direction"],
-            Filter => &["array", "field", "operator", "value"],
-            Round => &["number", "decimals"],
-            Abs | Floor | Ceil => &["number"],
-            Each => &["array", "varName", "template"],
-            Run => &["ref"],
-            ToAssistant => &["message", "context"],
-            OpenUrl => &["url"],
-            Set => &["variable", "value"],
-            Reset => &["variable"],
-            Action => &["steps"],
-        }
-    }
-
-    pub(crate) fn find(name: &str) -> Option<Builtin> {
-        name.parse().ok()
-    }
+/// Whether a name is a built-in call: a function such as `@Count`, an action
+/// step such as `@ToAssistant`, or `Action`.
+pub(crate) fn is_builtin(name: &str) -> bool {
+    matches!(
+        name,
+        "Count"
+            | "First"
+            | "Last"
+            | "Sum"
+            | "Avg"
+            | "Min"
+            | "Max"
+            | "Sort"
+            | "Filter"
+            | "Round"
+            | "Abs"
+            | "Floor"
+            | "Ceil"
+            | "Each"
+            | "Run"
+            | "ToAssistant"
+            | "OpenUrl"
+            | "Set"
+            | "Reset"
+            | "Action"
+    )
 }
 
 /// `Query` and `Mutation`: calls that only a whole statement may make.

@@ -128,21 +128,19 @@ pub(crate) fn check_openui(source: &str) -> std::result::Result<(), String> {
     let parsed = thingy_openui::parse(source);
     let mut problems = Vec::new();
 
-    if parsed.root.is_none() && parsed.root_expression.is_none() {
+    if !parsed.has_root {
         problems.push("block has no valid root component (start with `root = Stack(...)`)".into());
     }
 
-    if parsed.meta.incomplete {
+    if parsed.incomplete {
         problems.push("source is incomplete (unclosed string, bracket or parenthesis)".into());
     }
 
-    for name in &parsed.meta.unresolved {
+    for name in &parsed.unresolved {
         problems.push(format!("unresolved reference `{name}`"));
     }
 
-    for error in &parsed.meta.errors {
-        problems.push(error.message.clone());
-    }
+    problems.extend(parsed.errors);
 
     match problems.is_empty() {
         true => Ok(()),

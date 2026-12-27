@@ -1,7 +1,5 @@
 //! Tokens of OpenUI Lang.
 
-use crate::value::js_parse_number;
-
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Token {
     Newline,
@@ -244,7 +242,7 @@ pub(crate) fn tokenize(src: &str) -> Vec<Token> {
                 }
             }
 
-            tokens.push(Token::Num(js_parse_number(&src[start..i])));
+            tokens.push(Token::Num(src[start..i].parse().unwrap_or(f64::NAN)));
             continue;
         }
 

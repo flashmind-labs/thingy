@@ -8,21 +8,12 @@ use std::process::Command;
 use std::{
     fs::{self, OpenOptions},
     io::{ErrorKind, Write},
-    path::{Path, PathBuf},
+    path::Path,
 };
 use thingy_proto::link::MAX_NAME;
 
 /// The key's 32 bytes, which never print.
 pub type Identity = SecretBox<[u8; 32]>;
-
-/// Reads the key, None before the first launch made one.
-pub fn load(path: &Path) -> Result<Option<Identity>> {
-    match fs::read(path) {
-        Ok(bytes) => from_bytes(path, bytes).map(Some),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(anyhow::Error::from(e).context(format!("reading {}", path.display()))),
-    }
-}
 
 /// Reads the key, making one on first launch.
 pub fn load_or_create(path: &Path) -> Result<Identity> {
@@ -59,17 +50,6 @@ fn from_bytes(path: &Path, bytes: Vec<u8>) -> Result<Identity> {
 
 pub fn secret_key(identity: &Identity) -> SecretKey {
     SecretKey::from_bytes(identity.expose_secret())
-}
-
-/// The folder the app with this identifier keeps its files in, made on first
-/// use: where Tauri puts it (Application Support on a Mac), so every shell
-/// of the app reads the same key and state.
-pub fn data_dir(identifier: &str) -> Result<PathBuf> {
-    let dir = dirs::data_dir()
-        .context("this system has no data folder")?
-        .join(identifier);
-    fs::create_dir_all(&dir).with_context(|| format!("making {}", dir.display()))?;
-    Ok(dir)
 }
 
 /// The name the phone shows for this Mac.

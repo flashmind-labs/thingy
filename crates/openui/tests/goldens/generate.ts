@@ -12,21 +12,7 @@ const core = await import(new URL("node_modules/@openuidev/lang-core/dist/index.
 const schema = thingyLibrary.toJSONSchema();
 writeFileSync(new URL("schema.json", here), JSON.stringify(schema, null, 1) + "\n");
 
-/// The tree as the renderer sees it: props evaluated against the declared
-/// state, with a query reading as its defaults.
-function evaluated(result: any) {
-  if (!result.root && !result.rootExpression) return null;
-  const state: Record<string, unknown> = { ...result.stateDeclarations };
-  const ctx: any = { getState: (name: string) => state[name] ?? null, resolveRef: () => null };
-  const queries = new Map<string, unknown>();
-  for (const query of result.queryStatements) queries.set(query.statementId, query.defaultsAST ? core.evaluate(query.defaultsAST, ctx) : null);
-  ctx.resolveRef = (name: string) => queries.get(name) ?? null;
-  const errors: unknown[] = [];
-  const root = core.evaluateRoot(result, { ctx, library: thingyLibrary, errors });
-  return { root, errors };
-}
-
-/// Where a stream is cut: after each line, before each newline, inside the
+/// Where a program is cut off: after each line, before each newline, inside the
 /// first string of a line, after an `@` and after a `$name`.
 function cuts(source: string): number[] {
   const at = new Set<number>();
@@ -55,15 +41,18 @@ const parser = core.createParser(schema, thingyLibrary.root);
 
 for (const name of names) {
   const source = readFileSync(new URL(name, corpus), "utf8");
-  const parsed = parser.parse(source);
-  const stream = core.createStreamingParser(schema, thingyLibrary.root);
-  const steps = cuts(source).map(end => {
+  const goldens = [...cuts(source), source.length].map(end => {
     const text = source.slice(0, end);
-    return { text, complete: false, result: stream.set(text, false) };
+    const { root, rootExpression, meta } = parser.parse(text);
+    return {
+      chars: [...text].length,
+      hasRoot: Boolean(root ?? rootExpression),
+      incomplete: meta.incomplete,
+      unresolved: meta.unresolved,
+      errors: meta.errors.map((error: { message: string }) => error.message),
+    };
   });
-  steps.push({ text: source, complete: true, result: stream.set(source, true) });
-  const golden = { source, parse: parsed, evaluated: evaluated(parsed), stream: steps };
-  writeFileSync(new URL(name.replace(/\.oui$/, ".json"), here), JSON.stringify(golden) + "\n");
+  writeFileSync(new URL(name.replace(/\.oui$/, ".json"), here), JSON.stringify(goldens, null, 1) + "\n");
 }
 
 console.log(`Wrote ${names.length} goldens`);

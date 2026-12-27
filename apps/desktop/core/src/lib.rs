@@ -4,8 +4,7 @@
 //! runs, the errors calls end with, the events the windows hear, the
 //! assistant's use of the Mac, live voice and the avatar without their
 //! windows, the account's settings and apps, problem reports, and the app's
-//! log, login `PATH` and metrics. The Tauri app and the GPUI app both build
-//! on it.
+//! log, login `PATH` and metrics.
 
 pub mod address;
 pub mod approvals;

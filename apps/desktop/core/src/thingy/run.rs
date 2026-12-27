@@ -122,10 +122,6 @@ pub enum BarEvent {
     Text {
         segment: u32,
         html: String,
-        /// The same piece as Markdown, for a shell that draws it natively.
-        /// Left out of the JSON, which carries `html`.
-        #[serde(skip)]
-        text: String,
     },
     Reasoning {
         delta: String,
@@ -826,7 +822,6 @@ impl Thingy {
                     BarEvent::Text {
                         segment,
                         html: markdown::to_html(&piece),
-                        text: piece.clone(),
                     }
                 }
                 RunEvent::ReasoningDelta { delta } => {

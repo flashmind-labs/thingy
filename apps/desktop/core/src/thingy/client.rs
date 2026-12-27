@@ -686,12 +686,6 @@ impl Thingy {
         Ok(updates)
     }
 
-    /// Opens the events stream again on the next call, as the account the
-    /// key is on now.
-    pub fn restart_events(&self) {
-        self.stop_events();
-    }
-
     /// This computer left the account: nothing of its chats stays here.
     fn revoked(&self) {
         self.set_location_sharing(LocationSharing::Off);

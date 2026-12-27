@@ -9,8 +9,8 @@
   keeps using the old model until every memory is moved, then switches at
   once. Memories from before the setting count as
   `openai/text-embedding-3-small`.
-- Server: `thingy-admin reembed-memories [USER_ID]` moves memories to the
-  model each user should be on, or embeds them again in place.
+- Server: `thingy-server admin memories reembed [USER_ID]` moves memories to
+  the model each user should be on, or embeds them again in place.
 
 ### Changed
 

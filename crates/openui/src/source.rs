@@ -3,14 +3,11 @@
 //! streaming, and the tokens cut into `id = expression` statements.
 
 use crate::lexer::Token;
-use crate::value::is_js_space;
 
-/// A statement's name and the tokens of its expression.
+/// A statement's name, with its `$` when it declares a variable, and the tokens of its expression.
 #[derive(Debug, Clone)]
 pub(crate) struct RawStatement {
     pub id: String,
-    /// Named with a `$`: it declares a variable.
-    pub state: bool,
     pub tokens: Vec<Token>,
 }
 
@@ -20,7 +17,12 @@ pub(crate) fn preprocess(input: &str) -> String {
     js_trim(&stripped).to_owned()
 }
 
-pub(crate) fn js_trim(text: &str) -> &str {
+/// JavaScript's whitespace, for `trim`.
+fn is_js_space(c: char) -> bool {
+    (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
+}
+
+fn js_trim(text: &str) -> &str {
     text.trim_matches(is_js_space)
 }
 
@@ -315,9 +317,8 @@ pub(crate) fn split(tokens: &[Token]) -> Vec<RawStatement> {
             break;
         }
 
-        let (id, state) = match kind(pos) {
-            Token::Ident(name) | Token::Type(name) => (name.clone(), false),
-            Token::StateVar(name) => (name.clone(), true),
+        let id = match kind(pos) {
+            Token::Ident(name) | Token::Type(name) | Token::StateVar(name) => name.clone(),
             _ => {
                 pos = skip_line(pos);
                 continue;
@@ -367,11 +368,7 @@ pub(crate) fn split(tokens: &[Token]) -> Vec<RawStatement> {
         }
 
         if !expr.is_empty() {
-            statements.push(RawStatement {
-                id,
-                state,
-                tokens: expr,
-            });
+            statements.push(RawStatement { id, tokens: expr });
         }
     }
 
