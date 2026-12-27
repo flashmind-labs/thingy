@@ -38,3 +38,31 @@ test("a reply finished in another chat opens from the bell", async ({ page }) =>
   await page.locator(".nt-bell").click();
   await expect(page.locator(".nt-row")).toHaveCount(0);
 });
+
+test("spinners stop with the window and go on only once the page draws again", async ({ page }) => {
+  await openDesktop(page, { status: linked });
+  const root = page.locator("html");
+  await page.evaluate(() => {
+    const spinner = document.createElement("span");
+    spinner.className = "dspin";
+    document.body.append(spinner);
+    window.__navigation.emit("center-hidden", null);
+  });
+  await expect(root).toHaveAttribute("data-hidden", "");
+  const playing = () => page.evaluate(() => getComputedStyle(document.querySelector("body > .dspin")!).animationPlayState);
+  expect(await playing()).toBe("paused");
+
+  // The app says the window shows before WebKit draws the page.
+  await page.evaluate(() => {
+    const frames: FrameRequestCallback[] = [];
+    const draw = window.requestAnimationFrame;
+    window.requestAnimationFrame = frame => frames.push(frame);
+    Reflect.set(window, "drawAgain", () => { window.requestAnimationFrame = draw; for (const frame of frames) frame(performance.now()); });
+    window.__navigation.emit("center-shown", null);
+  });
+  expect(await playing()).toBe("paused");
+
+  await page.evaluate(() => Reflect.get(window, "drawAgain")());
+  await expect(root).not.toHaveAttribute("data-hidden");
+  expect(await playing()).toBe("running");
+});

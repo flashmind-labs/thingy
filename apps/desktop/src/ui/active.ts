@@ -118,7 +118,20 @@ if (typeof window !== "undefined") {
   for (const name of ["focus", "keydown", "pointerdown"]) window.addEventListener?.(name, () => { setHidden(false); changed(); }, true);
 
   // Spinners stop while the window is hidden (style.css). Test pages may have no root.
-  const mark = () => document.documentElement?.toggleAttribute?.("data-hidden", !pageShown());
+  // They go on in the page's next frame, which WebKit draws only once it counts the page as
+  // visible: one set going before that stays frozen on screen until it is drawn again.
+  let resuming: number | null = null;
+  const mark = () => {
+    const root = document.documentElement;
+    if (resuming !== null) { cancelAnimationFrame(resuming); resuming = null; }
+    if (!pageShown()) { root?.toggleAttribute?.("data-hidden", true); return; }
+    if (!root?.hasAttribute?.("data-hidden")) return;
+
+    resuming = requestAnimationFrame(() => {
+      resuming = null;
+      root.removeAttribute("data-hidden");
+    });
+  };
   told.push(mark);
   mark();
 }
