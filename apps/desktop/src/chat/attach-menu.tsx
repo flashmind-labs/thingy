@@ -15,7 +15,9 @@ import { commandKey, MOBILE } from "../ui/platform.ts";
 /// `send` sends the prompt as it stands, with what is attached.
 export function AttachButton({ send }: { send(): void }) {
   const items: MenuItem[] = [
-    ...MOBILE ? [{ label: "Camera", on: () => pickFiles("camera") }, { label: "Photos", on: pickPhotos }] : [],
+    // The Android app's Photos starts with the camera.
+    ...MOBILE && !PHOTO_GRID ? [{ label: "Camera", on: () => pickFiles("camera") }] : [],
+    ...MOBILE ? [{ label: "Photos", on: pickPhotos }] : [],
     { label: MOBILE ? "Files" : "Files…", on: () => pickFiles("files") },
     { label: "Draw", on: () => openDrawing(send) },
     ...MOBILE ? [] : [{ label: "Thingy's browser", on: () => { openPanel({ kind: "browser", quiet: false }); } }],

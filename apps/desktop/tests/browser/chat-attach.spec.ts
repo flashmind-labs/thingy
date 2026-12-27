@@ -139,19 +139,10 @@ test("the eraser removes ink", async ({ page }) => {
 for (const [phone, use] of Object.entries(PHONES)) test.describe(`on ${phone}`, () => {
   test.use(use);
 
-  test("a photo taken now, photos, files and a drawing that fills the screen", async ({ page }) => {
+  test("photos, files and a drawing that fills the screen", async ({ page }) => {
     await openChat(page);
     await plus(page).tap();
-    await expect(page.getByRole("menuitem")).toHaveText(["Camera", "Photos", "Files", "Draw"]);
-    const camera = page.waitForEvent("filechooser");
-    await page.getByRole("menuitem", { name: "Camera" }).tap();
-    // Android opens its camera only for a picture input that has `capture`.
-    const taken = (await camera).element();
-    expect([await taken.getAttribute("accept"), await taken.getAttribute("capture")]).toEqual(["image/*", "environment"]);
-    await (await camera).setFiles({ name: "taken.png", mimeType: "image/png", buffer: PNG });
-    await expect(page.locator(".dthumb")).toHaveCount(1);
-
-    await plus(page).tap();
+    await expect(page.getByRole("menuitem")).toHaveText(["Photos", "Files", "Draw"]);
     const chooser = page.waitForEvent("filechooser");
     await page.getByRole("menuitem", { name: "Photos" }).tap();
     // Without access to the pictures, the system's picker still has them.
@@ -160,10 +151,10 @@ for (const [phone, use] of Object.entries(PHONES)) test.describe(`on ${phone}`, 
     const picked = (await chooser).element();
     expect([await picked.getAttribute("accept"), await picked.getAttribute("capture")]).toEqual(["image/*", null]);
     await (await chooser).setFiles({ name: "dot.png", mimeType: "image/png", buffer: PNG });
-    await expect(page.locator(".dthumb")).toHaveCount(2);
+    await expect(page.locator(".dthumb")).toHaveCount(1);
 
     await plus(page).tap();
-    await expect(page.getByRole("menuitem")).toHaveCount(4);
+    await expect(page.getByRole("menuitem")).toHaveCount(3);
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/menu-${phone.replace(/ /g, "-")}.png` });
     await page.getByRole("menuitem", { name: "Draw" }).tap();
     const sheet = page.locator(".dw-sheet"), box = await sheet.boundingBox();
@@ -181,6 +172,23 @@ for (const [phone, use] of Object.entries(PHONES)) test.describe(`on ${phone}`, 
     await page.goBack();
     await expect(sheet).toHaveCount(0);
     await expect(page.locator(".dreplytext").first()).toBeVisible();
+  });
+});
+
+test.describe("on an iPhone", () => {
+  test.use({ ...PHONES["a phone"], userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 27_2 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148" });
+
+  test("the menu has the camera, as Photos there is the system's picker", async ({ page }) => {
+    await openChat(page);
+    await plus(page).tap();
+    await expect(page.getByRole("menuitem")).toHaveText(["Camera", "Photos", "Files", "Draw"]);
+    const camera = page.waitForEvent("filechooser");
+    await page.getByRole("menuitem", { name: "Camera" }).tap();
+    // A phone opens its camera only for a picture input that has `capture`.
+    const taken = (await camera).element();
+    expect([await taken.getAttribute("accept"), await taken.getAttribute("capture")]).toEqual(["image/*", "environment"]);
+    await (await camera).setFiles({ name: "taken.png", mimeType: "image/png", buffer: PNG });
+    await expect(page.locator(".dthumb")).toHaveCount(1);
   });
 });
 
