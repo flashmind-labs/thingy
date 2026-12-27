@@ -35,7 +35,8 @@ export const chatAsk = createRef<HTMLTextAreaElement>();
 /// Puts a suggested prompt in the message box to change it first, before what is typed there.
 function editFirst(prompt: string) {
   setAsk([prompt, chatAsk.current?.value ?? ""].filter(value => value.trim()).join("\n\n"));
-  focusAsk();
+  // Edit was tapped to type, so the keyboard opens on a phone too.
+  chatAsk.current?.focus();
 }
 
 /// The grip under the prompt: dragging it sets the prompt's height, kept for
