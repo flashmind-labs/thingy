@@ -66,7 +66,7 @@ fn fixture(approved: &[&str]) -> Fixture {
     for tool in permissions::guard(
         tools,
         Rules::default(),
-        Approved(approved.iter().map(|&id| id.to_owned()).collect()),
+        Approved::on_resume(approved.iter().map(|&id| id.to_owned())),
         &HashSet::new(),
         &ServerHints::new(),
         None,
@@ -94,6 +94,32 @@ fn moves(count: usize) -> Vec<ToolCall> {
 
 fn ids(closed: &[(ToolCall, ToolResult)]) -> Vec<&str> {
     closed.iter().map(|(call, _)| call.id.as_str()).collect()
+}
+
+#[tokio::test]
+async fn a_script_nobody_can_answer_fails_its_call_that_asks() {
+    let mut fixture = fixture(&[]);
+    tools::js::register(&mut fixture.registry, Arc::new(()), None);
+    let code = "const args = { message_id: 'm', destination_id: 'archive' };
+        const asked = await tools.outlook_send_email(args);
+        const ran = await tools.alone(args);
+        const missing = await tools.run_command({ command: 'ls' });
+        return [asked.ok, ran.ok, missing.ok].join() + asked.output;";
+    let script = ToolCall {
+        id: "script".into(),
+        name: tools::js::NAME.into(),
+        arguments: json!({ "code": code }),
+    };
+
+    let result = fixture
+        .registry
+        .execute(&script, None, &CancellationToken::new())
+        .await;
+
+    let output = result.output();
+    assert!(output.contains("false,true,false"), "{output}");
+    assert!(output.contains("asks the user first"), "{output}");
+    assert_eq!(fixture.ran.lock().expect("the calls").len(), 1);
 }
 
 #[tokio::test]

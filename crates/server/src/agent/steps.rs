@@ -8,7 +8,10 @@ use crate::{
     tools,
 };
 use chrono::{DateTime, Utc};
-use flashmind::core::{ConversationEntry, EntryKind};
+use flashmind::{
+    core::{ConversationEntry, EntryKind},
+    types::ToolCall,
+};
 use std::{
     collections::{HashMap, HashSet},
     mem,
@@ -30,6 +33,15 @@ pub struct CallNotes {
     pub failed: HashSet<String>,
     /// What each call showed while it ran, such as "Recalling memories".
     pub descriptions: HashMap<String, String>,
+    /// The calls each `js` call's script made, by its id: shown as calls of the turn.
+    pub scripted: HashMap<String, Vec<Scripted>>,
+}
+
+/// A call a script made, which the conversation does not hold.
+#[derive(Debug, Clone)]
+pub struct Scripted {
+    pub call: ToolCall,
+    pub output: String,
 }
 
 /// The steps of some entries.
@@ -155,6 +167,24 @@ pub fn steps(
                             .unwrap_or_default(),
                     },
                 });
+
+                for Scripted { call, output } in calls.scripted.get(call_id).into_iter().flatten() {
+                    out.steps.push(Step {
+                        sent_at,
+                        body: StepBody::Tool {
+                            name: call.name.clone(),
+                            call_id: call.id.clone(),
+                            output: cap(output, MAX_TOOL_OUTPUT),
+                            success: !calls.failed.contains(&call.id),
+                            description: calls
+                                .descriptions
+                                .get(&call.id)
+                                .cloned()
+                                .unwrap_or_default(),
+                            arguments: cap(&call.arguments.to_string(), MAX_TOOL_ARGUMENTS),
+                        },
+                    });
+                }
             }
             EntryKind::Developer { content, .. } => {
                 scheduled = cron::scheduled_label(content).or_else(|| wake::woken_label(content));

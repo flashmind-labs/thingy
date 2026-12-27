@@ -1,13 +1,14 @@
 use crate::{
+    agent::metering::{CallUsage, Charge, Metered},
     agent::models::ModelChoices,
     app::{App, Draws, Message, ServerTools},
-    protocol::{DeviceKind, RunEvent},
+    protocol::{ApprovalDecision, DeviceKind, RunEvent},
     store::{Account, StoredBody, TestDb},
 };
 use async_trait::async_trait;
 use flashmind::types::{
     AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider,
-    ModelCapabilities, Provider, ReasoningLevel, Role, StreamEvent,
+    ModelCapabilities, Provider, ReasoningLevel, Role, StreamEvent, TokenUsage,
 };
 use serde_json::json;
 use std::{
@@ -706,4 +707,252 @@ async fn an_answer_and_a_message_at_once_close_the_call_once() {
         "the call has one result"
     );
     assert!(open_calls(&user, chat).await.is_empty());
+}
+
+/// Runs `code` with `js`, then says it is done; keeps what it read from the script.
+struct Scripts {
+    code: String,
+    /// Lets the script's model call end.
+    go: Arc<Semaphore>,
+    calls: Mutex<usize>,
+}
+
+#[async_trait]
+impl LlmProvider for Scripts {
+    fn name(&self) -> &str {
+        "test"
+    }
+    fn provider(&self) -> Provider {
+        Provider::OpenAi
+    }
+    fn complete(&self, request: CompletionRequest) -> CompletionStream {
+        let main = request.tools.iter().any(|tool| tool.name == "memory");
+        let first = main && {
+            let mut calls = self.calls.lock().expect("the calls are available");
+            *calls += 1;
+            *calls == 1
+        };
+        let (go, code) = (self.go.clone(), self.code.clone());
+        Box::pin(async_stream::stream! {
+            if main {
+                // Reported twice, as some providers do.
+                for _ in 0..2 {
+                    yield Ok(StreamEvent::Usage(TokenUsage {
+                        prompt_tokens: 10,
+                        completion_tokens: 1,
+                        ..TokenUsage::default()
+                    }));
+                }
+            }
+
+            if first {
+                let _permit = go.acquire().await;
+                yield Ok(StreamEvent::ToolCallStart {
+                    index: 0,
+                    id: "call-js".into(),
+                    name: "js".into(),
+                });
+                yield Ok(StreamEvent::ToolCallDelta {
+                    index: 0,
+                    arguments: json!({"code": code}).to_string(),
+                });
+                yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
+                return;
+            }
+
+            yield Ok(StreamEvent::ContentDelta(if main { "Done." } else { "{}" }.into()));
+            yield Ok(StreamEvent::Finished(FinishReason::Stop));
+        })
+    }
+}
+
+/// Makes a webhook, which asks, and lists the webhooks with what came of it.
+const MAKES_WEBHOOK: &str = "const made = await tools.webhook_create({ name: 'Deploys' });
+    const listed = await tools.webhook_list();
+    return { made: made.ok, listed: listed.output.includes('Deploys') };";
+
+/// Runs `MAKES_WEBHOOK`, answering its card with `decision`; the script's result, and the names
+/// of the tools the saved turn shows with whether each went through.
+async fn script_answered(decision: ApprovalDecision) -> (String, Vec<(String, bool)>) {
+    let db = TestDb::new().await.expect("a test database");
+    let provider = Arc::new(Scripts {
+        code: MAKES_WEBHOOK.into(),
+        go: Arc::new(Semaphore::new(1)),
+        calls: Mutex::new(0),
+    });
+    let app = app_on(db.store().await.expect("a store"), provider.clone()).await;
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+    let chat = Uuid::new_v4();
+    let crate::store::CreateRun::Created(run) =
+        app.submit(&user, message(chat)).await.expect("submitted")
+    else {
+        panic!("the run was not created");
+    };
+    let live = app.live(&run.id).await.expect("the run is live");
+    let mut events = live.subscribe(0);
+    let card = timeout(Duration::from_secs(30), async {
+        let mut backlog = std::mem::take(&mut events.backlog).into_iter();
+
+        loop {
+            let event = match backlog.next() {
+                Some(event) => event,
+                None => events.live.recv().await.expect("the run streams"),
+            };
+
+            if let RunEvent::DeviceQuery { query_id, .. } = event.event {
+                break query_id;
+            }
+        }
+    })
+    .await
+    .expect("the script asks");
+    assert!(
+        card.starts_with("call-js::"),
+        "released apps let a turn go on only from such an id: {card}"
+    );
+
+    let answered = app
+        .answer_agent_call("bob", &card, decision, false)
+        .is_none();
+    assert!(answered, "another user cannot answer");
+    app.answer_agent_call(user.id(), &card, decision, false)
+        .expect("the script waits for the answer");
+    timeout(Duration::from_secs(30), live.done.cancelled())
+        .await
+        .expect("the run finishes");
+    assert_eq!(*provider.calls.lock().expect("the calls"), 2, "one turn");
+
+    let results = results_of(&user, chat, "call-js").await;
+    let tools = shown(&user, chat)
+        .await
+        .into_iter()
+        .filter_map(|body| match body {
+            StoredBody::Tool { name, success, .. } => Some((name, success)),
+            _ => None,
+        })
+        .collect();
+    (results.join("\n"), tools)
+}
+
+#[tokio::test]
+async fn a_script_waits_for_the_user_and_goes_on_with_the_answer() {
+    let (allowed, denied) = tokio::join!(
+        script_answered(ApprovalDecision::Allow {}),
+        script_answered(ApprovalDecision::Deny {}),
+    );
+
+    let (result, tools) = allowed;
+    assert!(
+        result.contains("\"made\": true") && result.contains("\"listed\": true"),
+        "{result}"
+    );
+    let shown = |created| {
+        [
+            ("js", true),
+            ("webhook_create", created),
+            ("webhook_list", true),
+        ]
+        .map(|(name, success)| (name.to_owned(), success))
+    };
+    assert_eq!(tools, shown(true));
+
+    let (result, tools) = denied;
+    assert!(
+        result.contains("\"made\": false") && result.contains("\"listed\": false"),
+        "{result}"
+    );
+    assert_eq!(tools, shown(false));
+}
+
+#[tokio::test]
+async fn a_script_reads_the_tokens_its_turn_used() {
+    let db = TestDb::new().await.expect("a test database");
+    let store = db.store().await.expect("a store");
+    let go = Arc::new(Semaphore::new(0));
+    let provider = Arc::new(Scripts {
+        code: "const used = JSON.parse((await tools.token_usage()).output);
+            return `${used.turn.input_tokens} in, ${used.turn.output_tokens} out`;"
+            .into(),
+        go: go.clone(),
+        calls: Mutex::new(0),
+    });
+    let app = app_on(store.clone(), provider).await;
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+    let chat = Uuid::new_v4();
+    let created = app.submit(&user, message(chat)).await.expect("submitted");
+    let crate::store::CreateRun::Created(run) = &created else {
+        panic!("the run was not created");
+    };
+    // What the turn's earlier model call used, before the script reads it.
+    let call = CallUsage {
+        model: "openai:test".into(),
+        tokens: TokenUsage {
+            prompt_tokens: 1200,
+            completion_tokens: 34,
+            ..TokenUsage::default()
+        },
+        cost: 0.01,
+        charge: None,
+        job: None,
+        agent: None,
+    };
+    store
+        .add_chat_usage(user.id(), &Charge::turn(chat, &run.id), &call)
+        .await
+        .expect("usage saved");
+    go.add_permits(1);
+    finished(&app, created).await;
+
+    let results = results_of(&user, chat, "call-js").await.join("\n");
+    assert!(results.contains("1200 in, 34 out"), "{results}");
+}
+
+#[tokio::test]
+async fn a_turn_counts_the_tokens_of_the_agents_its_scripts_start() {
+    let db = TestDb::new().await.expect("a test database");
+    let store = db.store().await.expect("a store");
+    let provider = Arc::new(Scripts {
+        code: "const agent = await tools.spawn_agent({ title: 'Count', task: 'Count to one' });
+            return agent.output;"
+            .into(),
+        go: Arc::new(Semaphore::new(1)),
+        calls: Mutex::new(0),
+    });
+    let metered = Metered::new(provider, store.clone()).await;
+    let app = app_on(store.clone(), Arc::new(metered)).await;
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+    let chat = Uuid::new_v4();
+    let created = app.submit(&user, message(chat)).await.expect("submitted");
+    let crate::store::CreateRun::Created(run) = &created else {
+        panic!("the run was not created");
+    };
+    let run = run.id.clone();
+    finished(&app, created).await;
+
+    let results = results_of(&user, chat, "call-js").await.join("\n");
+    assert!(results.contains("Done."), "{results}");
+    // Usage is saved beside the run, so it may come just after it.
+    let used = timeout(Duration::from_secs(4), async {
+        loop {
+            let used = store.turn_usage(chat, &run).await.expect("usage read");
+
+            if let Some(used) = used.filter(|used| used.calls >= 3) {
+                break used;
+            }
+
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the turn's two calls and the agent's one are counted");
+    assert_eq!((used.calls, used.input_tokens), (3, 30));
 }

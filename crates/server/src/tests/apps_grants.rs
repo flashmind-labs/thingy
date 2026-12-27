@@ -164,7 +164,7 @@ impl Fixture {
         let before = self.user.live_grants().await.expect("grants").len();
         let asking = RequestGrantTool {
             user: self.user.clone(),
-            approved: None,
+            approved: Approved::default(),
         };
         let asked = asking
             .execute(ToolContext::new("ask", args.clone(), None, &cancel))
@@ -199,7 +199,7 @@ impl Fixture {
 
         let allowed = RequestGrantTool {
             user: self.user.clone(),
-            approved: Some("ask".to_owned()),
+            approved: Approved::on_resume(["ask".to_owned()]),
         };
         let saved = allowed
             .execute(ToolContext::new("ask", args, None, &cancel))

@@ -14,7 +14,7 @@ use crate::{
     apps::{Acts, grants::RoutineGrants},
     protocol::{Approval, ApprovalDecision, HistoryEntry, PermissionLevel},
     store::{AppPermissionRow, ChatAllow},
-    tools::file,
+    tools::{command_secrets::AllowFor, file},
 };
 use anyhow::Result;
 use async_trait::async_trait;
@@ -83,7 +83,8 @@ pub(crate) enum CardAnswer {
 /// How the user answered a call an [`Asker`] asked about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Asked {
-    Allowed,
+    /// Allowed, for as long as they said.
+    Allowed(AllowFor),
     Denied,
     /// They sent a new message instead, which denies it.
     Skipped,
@@ -313,6 +314,11 @@ pub(crate) const SUPERSEDED: &str = "Not done: a routine ran in this chat before
 
 /// How the result of a call refused under read only starts.
 pub(super) const READ_ONLY: &str = crate::protocol::node::tools::REFUSED;
+
+/// Whether `output` says the user or their rules kept a call from running.
+pub(crate) fn not_done(output: &str) -> bool {
+    output == DENIED || output == SKIPPED || output.starts_with(READ_ONLY)
+}
 
 /// The last model turn's calls without a result: the one asking and those after it.
 pub(crate) fn open_calls(conversation: &Conversation) -> Vec<ToolCall> {
@@ -556,6 +562,23 @@ impl Guarded {
     }
 }
 
+/// [`describe_parked`] for a call a script made, which no conversation holds.
+pub(crate) async fn describe_scripted(user: &User, approval: &mut Approval, call: &ToolCall) {
+    let mut alone = Conversation::new();
+    alone.add(ConversationEntry::assistant_with_tool_calls(
+        "",
+        vec![call.clone()],
+        None,
+    ));
+    describe_parked(user, approval, &call.id, &alone).await;
+}
+
+/// Whether a yes for the chat or for good to a call of `tool` covers its later calls in the turn.
+/// Not on the Mac's screen, where a risky step asks every time, nor for tools outside the rules.
+pub(crate) fn remembers(tool: &str) -> bool {
+    tool == file::NAME || matches!(lookup(tool), Some((app, _)) if !matches!(app, ToolApp::Mac))
+}
+
 #[async_trait]
 impl Tool for Guarded {
     fn name(&self) -> &str {
@@ -579,7 +602,7 @@ impl Tool for Guarded {
         match check(&self.shared.rules, &self.app, self.slug.as_ref(), &ctx.args) {
             Check::Run => self.run(ctx).await,
             Check::Refuse(reason) => Ok(ToolResult::success(ctx.tool_call_id, reason)),
-            Check::Ask(_) if self.shared.approved.0.contains(ctx.tool_call_id) => {
+            Check::Ask(_) if self.shared.approved.covers(ctx.tool_call_id) => {
                 self.tool.execute(ctx).await
             }
             Check::Ask(approval) => {
@@ -603,7 +626,7 @@ impl Tool for Guarded {
                     let call = ctx.tool_call_id;
                     let output = match asker.ask(call, self.slug.as_ref(), approval, &cancel).await
                     {
-                        Asked::Allowed => return self.run(ctx).await,
+                        Asked::Allowed(_) => return self.run(ctx).await,
                         Asked::Denied => DENIED,
                         Asked::Skipped => SKIPPED,
                     };

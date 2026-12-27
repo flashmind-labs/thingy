@@ -171,7 +171,7 @@ fn turn_freeing(
     let mac = Arc::new(Mac {
         session: MacSession::new(connection, "add milk to my shopping note".to_owned()),
         files: None,
-        approved: approved.map(str::to_owned),
+        approved: crate::apps::permissions::Approved::on_resume(approved.map(str::to_owned)),
         describer: None,
         free,
         told_chrome_setting: Default::default(),

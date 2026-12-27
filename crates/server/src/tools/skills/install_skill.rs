@@ -14,7 +14,7 @@ use crate::tools::{
 };
 use crate::{
     account::user::UserKey,
-    apps::permissions::{ApprovalPayload, shorten, shown_text},
+    apps::permissions::{ApprovalPayload, Approved, shorten, shown_text},
     memory::skills,
     protocol::{Approval, ApprovalField},
     store::{NewSkill, Store},
@@ -51,7 +51,7 @@ pub(crate) struct InstallSkillTool {
     pub(crate) store: Store,
     pub(crate) owner: UserKey,
     /// The call the user just allowed, which saves.
-    pub(crate) approved: Option<String>,
+    pub(crate) approved: Approved,
     /// Where folder skills are kept; `None` without a server shell, which
     /// saves only the text.
     pub(crate) folders: Option<PathBuf>,
@@ -141,7 +141,7 @@ impl Tool for InstallSkillTool {
             return Ok(ToolResult::failure(id, reason));
         }
 
-        if self.approved.as_deref() != Some(id) {
+        if !self.approved.covers(id) {
             return Ok(ask(id, skill.fields(given)));
         }
 
@@ -197,7 +197,7 @@ impl InstallSkillTool {
     ) -> Result<ToolResult> {
         let staged = skill_folder::staging(root, &[self.owner.as_ref(), id, link]);
 
-        if self.approved.as_deref() == Some(id) {
+        if self.approved.covers(id) {
             return self.keep_folder(id, root, &staged).await;
         }
 

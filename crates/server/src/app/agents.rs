@@ -15,26 +15,29 @@ use crate::{
     account::user::User,
     agent::{
         live::{LiveRun, SteerMessage},
-        steps::MAX_TOOL_OUTPUT,
+        steps::{MAX_TOOL_OUTPUT, Scripted},
         subagents::{Busy, Decision, Ended, Failure, Kind, Pool, Spec, Watch},
     },
     apps::bound,
-    apps::permissions::{self, Asked, Asker, CardAnswer, Rules, ServerHints, ToolSlug},
+    apps::permissions::{self, Approved, Asked, Asker, CardAnswer, Rules, ServerHints, ToolSlug},
     apps::shelf,
     config::RoleModel,
     lock,
     protocol::{Approval, ApprovalDecision, Run, RunEvent, SPAWN_AGENT, Steered, agent_step_id},
     tools::{
         self, Devices,
-        command_secrets::{CommandSecrets, Vault},
+        command_secrets::{AllowFor, CommandSecrets, Vault},
         files,
+        js::{self, Follow},
+        usage::{Spent, UsageTool},
     },
 };
 use async_trait::async_trait;
 use flashmind::{
     core::CancellationToken,
     types::{
-        AgentEvent, ProviderPreferences,
+        AgentEvent, ProviderPreferences, ToolCall,
+        event::Source,
         tool::{Tool, ToolContext, ToolResult},
     },
 };
@@ -230,9 +233,11 @@ pub(super) struct Turn {
     /// One card at a time: a second call that asks waits for the first answer.
     asking: Arc<tokio::sync::Mutex<()>>,
     /// Actions the user allowed for the rest of the chat or always while the turn ran.
-    allowed: Mutex<HashSet<String>>,
+    allowed: Mutex<HashMap<String, AllowFor>>,
     /// What each agent did, by `spawn_agent` call id.
     records: Mutex<HashMap<String, Record>>,
+    /// What each agent's model calls used, by `spawn_agent` call id.
+    spent: Mutex<HashMap<String, Arc<Mutex<Spent>>>>,
 }
 
 /// A model an agent runs on.
@@ -276,6 +281,7 @@ impl Turn {
             asking: Arc::default(),
             allowed: Mutex::default(),
             records: Mutex::default(),
+            spent: Mutex::default(),
         })
     }
 
@@ -319,7 +325,7 @@ impl Turn {
         let toolkit = &self.toolkit;
         let asker = Arc::new(AgentAsker {
             turn: self.clone(),
-            agent: agent.to_owned(),
+            agent: Some(agent.to_owned()),
         });
         let mut app_tools = bound::wrap(toolkit.app_tools.clone());
         app_tools.push(self.send_file(asker.clone()));
@@ -338,6 +344,7 @@ impl Turn {
             tools.extend(super::run::web_tools(key, *chrome));
         }
 
+        self.finish_tools(agent, &mut tools);
         tools
     }
 
@@ -348,7 +355,7 @@ impl Turn {
             self.user.clone(),
             self.chat,
             toolkit.devices.clone(),
-            None,
+            Approved::default(),
             toolkit.saves_free,
         );
         self.scrubbed(Arc::new(tool.waiting_for(asker)))
@@ -363,7 +370,7 @@ impl Turn {
         }
 
         let mut tool =
-            tools::RunCommandTool::new(toolkit.devices.clone(), None, None).waiting_for(asker);
+            tools::RunCommandTool::new(toolkit.devices.clone(), Approved::default(), None).waiting_for(asker);
 
         if let Some(secrets) = &toolkit.secrets {
             tool = tool.with_secrets(secrets.clone(), true);
@@ -376,6 +383,36 @@ impl Turn {
     fn scrubbed(&self, tool: Arc<dyn Tool>) -> Arc<dyn Tool> {
         let Toolkit { owner, vault, .. } = &self.toolkit;
         tools::sessions::scrub_tools(vec![tool], &self.app, owner, vault).remove(0)
+    }
+
+    /// Adds what every agent has to `tools`, its other ones: its usage, and `js` over them all.
+    fn finish_tools(self: &Arc<Self>, agent: &str, tools: &mut Vec<Arc<dyn Tool>>) {
+        tools.push(Arc::new(UsageTool {
+            store: self.app.store.clone(),
+            chat: self.chat,
+            run: self.run.id.clone(),
+            agent: Some(self.spent(agent)),
+        }));
+        let follow = Arc::new(AgentScript {
+            turn: self.clone(),
+            agent: agent.to_owned(),
+        });
+        tools.push(self.scrubbed(js::for_agent(tools, follow)));
+    }
+
+    fn spent(&self, agent: &str) -> Arc<Mutex<Spent>> {
+        lock(&self.spent)
+            .entry(agent.to_owned())
+            .or_default()
+            .clone()
+    }
+
+    /// Asks the user about calls of the turn's own scripts.
+    pub(super) fn script_asker(self: &Arc<Self>) -> Arc<dyn Asker> {
+        Arc::new(AgentAsker {
+            turn: self.clone(),
+            agent: None,
+        })
     }
 
     fn record(&self, agent: &str, change: impl FnOnce(&mut Record)) {
@@ -393,21 +430,8 @@ impl Turn {
                 humanized,
                 ..
             } => {
-                let call_id = agent_step_id(agent, &id);
-                self.record(agent, |record| {
-                    record.steps.push(Step {
-                        call_id: call_id.clone(),
-                        name: name.clone(),
-                        description: humanized.clone(),
-                        output: String::new(),
-                        state: StepState::Running,
-                    });
-                });
-                self.live.push(RunEvent::ToolStarted {
-                    name,
-                    call_id,
-                    description: humanized,
-                });
+                lock(&self.spent(agent)).end_call();
+                self.step_started(agent, &id, name, humanized);
             }
             AgentEvent::ToolResult {
                 name,
@@ -415,27 +439,152 @@ impl Turn {
                 output,
                 success,
                 ..
-            } => {
-                let call_id = agent_step_id(agent, &id);
-                self.record(agent, |record| {
-                    if let Some(step) = record.steps.iter_mut().find(|s| s.call_id == call_id) {
-                        step.output = kept_output(&name, &output);
-                        step.state = if success {
-                            StepState::Done
-                        } else {
-                            StepState::Failed
-                        };
-                    }
-                });
-                self.live.push(RunEvent::ToolResult {
-                    name,
-                    call_id,
-                    output,
-                    success,
-                });
-            }
+            } => self.step_ended(agent, &id, name, output, success),
+            AgentEvent::Usage(usage) => lock(&self.spent(agent)).report(usage),
             _ => {}
         }
+    }
+
+    fn step_started(&self, agent: &str, id: &str, name: String, description: String) {
+        let call_id = agent_step_id(agent, id);
+        self.record(agent, |record| {
+            record.steps.push(Step {
+                call_id: call_id.clone(),
+                name: name.clone(),
+                description: description.clone(),
+                output: String::new(),
+                state: StepState::Running,
+            });
+        });
+        self.live.push(RunEvent::ToolStarted {
+            name,
+            call_id,
+            description,
+        });
+    }
+
+    fn step_ended(&self, agent: &str, id: &str, name: String, output: String, success: bool) {
+        let call_id = agent_step_id(agent, id);
+        self.record(agent, |record| {
+            if let Some(step) = record.steps.iter_mut().find(|s| s.call_id == call_id) {
+                step.output = kept_output(&name, &output);
+                step.state = if success {
+                    StepState::Done
+                } else {
+                    StepState::Failed
+                };
+            }
+        });
+        self.live.push(RunEvent::ToolResult {
+            name,
+            call_id,
+            output,
+            success,
+        });
+    }
+}
+
+/// Shows the calls an agent's scripts make as the agent's own.
+struct AgentScript {
+    turn: Arc<Turn>,
+    agent: String,
+}
+
+impl Follow for AgentScript {
+    fn started(&self, call: &ToolCall, description: String) {
+        self.turn
+            .step_started(&self.agent, &call.id, call.name.clone(), description);
+    }
+
+    fn ended(&self, call: &ToolCall, result: &ToolResult) {
+        self.turn.step_ended(
+            &self.agent,
+            &call.id,
+            call.name.clone(),
+            result.output(),
+            result.is_success(),
+        );
+    }
+}
+
+/// The calls the scripts of the turn's own `js` made: shown live as the turn's calls, and kept
+/// for what reads the turn's calls once it ends.
+pub(super) struct TurnScripts {
+    pub(super) live: Option<Arc<LiveRun>>,
+    /// The turn's agents, which a script may start too.
+    pub(super) agents: Option<Arc<Turn>>,
+    ended: Mutex<Vec<ScriptCall>>,
+}
+
+/// A call a script of the turn made.
+pub(super) struct ScriptCall {
+    pub(super) made: Scripted,
+    pub(super) success: bool,
+    pub(super) sources: Vec<Source>,
+}
+
+impl TurnScripts {
+    pub(super) fn new(live: Option<Arc<LiveRun>>, agents: Option<Arc<Turn>>) -> Self {
+        Self {
+            live,
+            agents,
+            ended: Mutex::default(),
+        }
+    }
+
+    /// The calls that ended since the last take.
+    pub(super) fn take(&self) -> Vec<ScriptCall> {
+        std::mem::take(&mut *lock(&self.ended))
+    }
+
+    fn push(&self, event: RunEvent) {
+        if let Some(live) = &self.live {
+            live.push(event);
+        }
+    }
+}
+
+impl Follow for TurnScripts {
+    fn started(&self, call: &ToolCall, description: String) {
+        self.push(RunEvent::ToolStarted {
+            name: call.name.clone(),
+            call_id: call.id.clone(),
+            description,
+        });
+
+        if call.name == SPAWN_AGENT
+            && let Some(started) = self
+                .agents
+                .as_ref()
+                .and_then(|agents| agents.started(&call.id, &call.arguments))
+        {
+            self.push(started);
+        }
+    }
+
+    fn ended(&self, call: &ToolCall, result: &ToolResult) {
+        let success = result.is_success();
+        // As for the turn's own calls, an agent's step shows what it did.
+        let output = self
+            .agents
+            .as_ref()
+            .filter(|_| call.name == SPAWN_AGENT || call.name == tools::bots::CALL)
+            .and_then(|agents| agents.shown(&call.id))
+            .unwrap_or_else(|| result.output());
+        self.push(RunEvent::ToolResult {
+            name: call.name.clone(),
+            call_id: call.id.clone(),
+            output: output.clone(),
+            success,
+        });
+        lock(&self.ended).push(ScriptCall {
+            made: Scripted {
+                call: call.clone(),
+                output,
+            },
+            success,
+            sources: result.sources().to_vec(),
+        });
     }
 }
 
@@ -940,7 +1089,7 @@ impl Tool for CallBotTool {
 
         let asker = Arc::new(AgentAsker {
             turn: turn.clone(),
-            agent: call.to_owned(),
+            agent: Some(call.to_owned()),
         });
 
         if bot.has_builtin(crate::store::BotTool::Files) {
@@ -960,7 +1109,7 @@ impl Tool for CallBotTool {
 
         for tool in &turn.toolkit.plain {
             let allow = match tool.name() {
-                "time" | "js" => true,
+                "time" => true,
                 "memory" => bot.has_builtin(crate::store::BotTool::Memory),
                 "web_search" => bot.has_builtin(crate::store::BotTool::Web),
                 "read_file" | "send_image" => bot.has_builtin(crate::store::BotTool::Files),
@@ -980,6 +1129,8 @@ impl Tool for CallBotTool {
         {
             scoped_tools.extend(super::run::web_tools(key, *chrome));
         }
+
+        turn.finish_tools(call, &mut scoped_tools);
 
         let stop = ctx.child_token();
         let running = Running::start(turn, call, &stop);
@@ -1137,13 +1288,20 @@ impl<V> Drop for Removed<'_, V> {
 /// Asks the user about an agent's call in its turn, and waits for the answer.
 struct AgentAsker {
     turn: Arc<Turn>,
-    /// The `spawn_agent` call of the agent asking.
-    agent: String,
+    /// The `spawn_agent` call of the agent asking; `None` for the turn's own scripts.
+    agent: Option<String>,
 }
 
 impl AgentAsker {
-    fn allowed(&self, tool: &str) -> bool {
-        lock(&self.turn.allowed).contains(tool)
+    /// How long the yes that covers `tool`'s later calls lasts, if there is one.
+    fn allowed(&self, tool: &str) -> Option<AllowFor> {
+        lock(&self.turn.allowed).get(tool).copied()
+    }
+
+    fn remember(&self, tool: &str, lasts: AllowFor) {
+        if permissions::remembers(tool) {
+            lock(&self.turn.allowed).insert(tool.to_owned(), lasts);
+        }
     }
 
     /// Shows the card for `call_id` and waits for the answer, unless a message the user sent into
@@ -1155,7 +1313,14 @@ impl AgentAsker {
         cancel: &CancellationToken,
     ) -> Option<Answered> {
         let turn = &self.turn;
-        let query_id = agent_step_id(&self.agent, call_id);
+        // A script's card goes under its `js` call: the apps let a turn go on from an id of
+        // this form, and resume one from any other.
+        let parent = self
+            .agent
+            .as_deref()
+            .or_else(|| js::script_of(call_id))
+            .unwrap_or_default();
+        let query_id = agent_step_id(parent, call_id);
         let (answer, answered) = oneshot::channel();
 
         // Checked under the lock `steer_denying` sends under, so a message sent now either
@@ -1209,16 +1374,16 @@ impl Asker for AgentAsker {
     ) -> Asked {
         let turn = &self.turn;
 
-        if self.allowed(tool) {
-            return Asked::Allowed;
+        if let Some(lasts) = self.allowed(tool) {
+            return Asked::Allowed(lasts);
         }
 
         let Some(_asking) = self.turn_to_ask(cancel).await else {
             return Asked::Denied;
         };
         // Allowed for the rest of the chat while it waited for another card.
-        if self.allowed(tool) {
-            return Asked::Allowed;
+        if let Some(lasts) = self.allowed(tool) {
+            return Asked::Allowed(lasts);
         }
 
         let (decision, for_session) = match self.answer(call_id, approval, cancel).await {
@@ -1241,8 +1406,8 @@ impl Asker for AgentAsker {
                     );
                 }
 
-                lock(&turn.allowed).insert(tool.to_owned());
-                Asked::Allowed
+                self.remember(tool, AllowFor::Always);
+                Asked::Allowed(AllowFor::Always)
             }
             ApprovalDecision::Allow {} if for_session => {
                 if let Err(error) = permissions::allow_in_chat(user, turn.chat, tool, false).await {
@@ -1252,10 +1417,10 @@ impl Asker for AgentAsker {
                     );
                 }
 
-                lock(&turn.allowed).insert(tool.to_owned());
-                Asked::Allowed
+                self.remember(tool, AllowFor::Chat);
+                Asked::Allowed(AllowFor::Chat)
             }
-            ApprovalDecision::Allow {} => Asked::Allowed,
+            ApprovalDecision::Allow {} => Asked::Allowed(AllowFor::Once),
         }
     }
 

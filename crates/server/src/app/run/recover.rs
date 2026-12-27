@@ -212,6 +212,7 @@ impl App {
         let calls = CallNotes {
             failed: failed.into_iter().collect(),
             descriptions: Default::default(),
+            scripted: Default::default(),
         };
         let saved = steps::steps(context.entries(), Some(started), &calls, &turns);
         let turn = FinishedTurn {

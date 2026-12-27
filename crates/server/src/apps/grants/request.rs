@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     account::user::User,
-    apps::permissions::{self, ApprovalPayload, ToolSlug},
+    apps::permissions::{self, ApprovalPayload, Approved, ToolSlug},
     protocol::{Approval, ApprovalField},
     routines::digest,
     store::NewGrant,
@@ -51,7 +51,7 @@ pub(super) struct Asked {
 pub(crate) struct RequestGrantTool {
     pub(crate) user: Arc<User>,
     /// The call the user just allowed, which saves its grant.
-    pub(crate) approved: Option<String>,
+    pub(crate) approved: Approved,
 }
 
 #[async_trait]
@@ -124,7 +124,7 @@ impl Tool for RequestGrantTool {
             Err(reason) => return Ok(ToolResult::failure(id, format!("Not asked: {reason}"))),
         };
 
-        if self.approved.as_deref() != Some(id) {
+        if !self.approved.covers(id) {
             return Ok(ToolResult::interrupt(
                 id,
                 Arc::new(ApprovalPayload {

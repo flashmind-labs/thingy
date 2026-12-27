@@ -179,6 +179,18 @@ impl Store {
         Ok(())
     }
 
+    /// What turn `run` of `chat` used so far, with the agents it started.
+    pub(crate) async fn turn_usage(&self, chat: Uuid, run: &str) -> Result<Option<UsageTotals>> {
+        let sums: Sums = sqlx::query_as(&format!(
+            "SELECT {SUMS} FROM chat_usage WHERE chat_id = $1 AND run_id = $2"
+        ))
+        .bind(chat)
+        .bind(run)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(totals(sums))
+    }
+
     /// What `chat`'s work cost, whoever it was billed to.
     pub(crate) async fn chat_usage(&self, chat: Uuid) -> Result<ChatUsage> {
         let turns: Sums = sqlx::query_as(&format!(

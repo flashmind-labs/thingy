@@ -9,7 +9,7 @@ use crate::{
     account::user::User,
     apps::{
         connected_accounts,
-        permissions::{self, ApprovalPayload},
+        permissions::{self, ApprovalPayload, Approved},
         valid_slug,
     },
     protocol::{Approval, ApprovalField},
@@ -48,13 +48,13 @@ pub(crate) struct ListAppTriggersTool {
 
 pub(crate) struct CreateAppTriggerTool {
     pub(crate) user: Arc<User>,
-    pub(crate) approved: Option<String>,
+    pub(crate) approved: Approved,
     pub(crate) untrusted: bool,
 }
 
 pub(crate) struct DeleteAppTriggerTool {
     pub(crate) user: Arc<User>,
-    pub(crate) approved: Option<String>,
+    pub(crate) approved: Approved,
     pub(crate) untrusted: bool,
 }
 
@@ -467,7 +467,7 @@ impl Tool for CreateAppTriggerTool {
 
         let config = Value::Object(args.config.unwrap_or_default());
 
-        if self.approved.as_deref() != Some(id) {
+        if !self.approved.covers(id) {
             let mut fields = vec![
                 approval_field("App", app.clone()),
                 approval_field(
@@ -603,7 +603,7 @@ impl Tool for DeleteAppTriggerTool {
             ));
         };
 
-        if self.approved.as_deref() != Some(id) {
+        if !self.approved.covers(id) {
             let approval = Approval {
                 app: APP_NAME.to_owned(),
                 action: DELETE_ACTION.to_owned(),

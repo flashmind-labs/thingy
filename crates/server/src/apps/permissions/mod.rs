@@ -6,12 +6,12 @@ mod effects;
 mod guard;
 mod records;
 pub(crate) mod safety;
-pub(crate) use actions::{actions_since, describe_action, went_through};
+pub(crate) use actions::{action_of, actions_since, describe_action, went_through};
 use effects::{FolderNames, group_effect, mail_effect, unsaid};
 pub(crate) use guard::{
     ApprovalPayload, Asked, Asker, CardAnswer, DENIED, SKIPPED, SUPERSEDED, allow_always_in,
-    allow_in_chat, app_call_acts, approval_group, close_open_calls, describe_parked, guard,
-    guard_asking, is_strictly_read_only, open_calls, read_tool_app, read_tools_only,
+    allow_in_chat, app_call_acts, approval_group, close_not_done, open_calls, remembers, describe_parked, describe_scripted, guard,
+    guard_asking, is_strictly_read_only, not_done, open_calls, remembers, read_tool_app, read_tools_only,
     waiting_approval,
 };
 use records::{
@@ -33,6 +33,7 @@ use crate::{
     },
     store::{AppPermissionRow, ChatAllow},
     tools::{
+        command_secrets::AllowFor,
         mac::{self, MacTool},
         mcp_servers,
     },
@@ -41,7 +42,7 @@ use flashmind::types::ToolCall;
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
-    sync::{OnceLock, RwLock},
+    sync::{Arc, Mutex, OnceLock, RwLock},
 };
 
 /// Dynamic Composio tool slug -> toolkit slug mapping populated as toolkits load.
@@ -809,8 +810,44 @@ pub(crate) fn added_actions(tools: &[ServerTool]) -> Vec<String> {
 
 /// The tool calls the user just allowed once, which run without asking: the call answered and
 /// the other calls of its tool that its card listed ([`approval_group`]).
-#[derive(Debug, Default)]
-pub(crate) struct Approved(pub(crate) HashSet<String>);
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Approved {
+    /// The calls the answer the turn resumes from allowed.
+    resumed: HashSet<String>,
+    /// Calls of scripts allowed while they wait, and how long each yes lasts. Every tool of the
+    /// turn shares it.
+    waiting: Arc<Mutex<HashMap<String, AllowFor>>>,
+}
+
+impl Approved {
+    pub(crate) fn on_resume(calls: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            resumed: calls.into_iter().collect(),
+            waiting: Arc::default(),
+        }
+    }
+
+    /// The same waiting calls, with `calls` as the ones the resumed answer allowed.
+    pub(crate) fn with_resumed(&self, calls: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            resumed: calls.into_iter().collect(),
+            waiting: self.waiting.clone(),
+        }
+    }
+
+    pub(crate) fn allow(&self, call: &str, lasts: AllowFor) {
+        crate::lock(&self.waiting).insert(call.to_owned(), lasts);
+    }
+
+    pub(crate) fn covers(&self, call: &str) -> bool {
+        self.resumed.contains(call) || self.lasts(call).is_some()
+    }
+
+    /// How long the yes to `call` lasts, when it was allowed while its script waits.
+    pub(crate) fn lasts(&self, call: &str) -> Option<AllowFor> {
+        crate::lock(&self.waiting).get(call).copied()
+    }
+}
 
 #[cfg(test)]
 #[path = "../../tests/apps_permissions.rs"]

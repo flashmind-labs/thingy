@@ -2,7 +2,8 @@
 
 use super::{
     super::{
-        App, Message, agents,
+        App, Message,
+        agents::{self, ScriptCall, TurnScripts},
         context::{ContextInput, was_live},
         desktop::{self, MacSession},
         device::Parked,
@@ -30,7 +31,7 @@ use crate::{
     agent::images::{self, Described},
     agent::live::LiveRun,
     agent::sources::ReplySources,
-    agent::steps::{self, TurnsByTime},
+    agent::steps::{self, Scripted, TurnsByTime},
     agent::timing::{Output, TurnTimer},
     agent::tool_attachments,
     agent::tool_cost,
@@ -69,7 +70,7 @@ use flashmind::{
 use futures::StreamExt;
 use secrecy::ExposeSecret;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     mem,
     sync::{
         Arc, Mutex,
@@ -359,10 +360,12 @@ impl App {
             .unwrap_or_default();
         let allowed = answer.is_some_and(|answer| answer.decision != (ApprovalDecision::Deny {}));
         // Tools outside the app rules allow only the call asked about.
-        let allowed_once = answer
-            .filter(|_| allowed)
-            .map(|answer| answer.call_id.clone());
-        let approved = Approved(if allowed {
+        let allowed_once = Approved::on_resume(
+            answer
+                .filter(|_| allowed)
+                .map(|answer| answer.call_id.clone()),
+        );
+        let approved = allowed_once.with_resumed(if allowed {
             answered.clone()
         } else {
             HashSet::new()
@@ -821,7 +824,6 @@ impl App {
             let mut plain: Vec<Arc<dyn Tool>> = vec![
                 tools::recall_tool(user),
                 tools::time_tool(),
-                tools::js_tool(),
                 Arc::new(tools::SendImageTool),
                 Arc::new(tools::ReadFileTool::new(
                     user.clone(),
@@ -914,6 +916,12 @@ impl App {
             registry.register(agent_turn.tool());
             registry.register(agent_turn.call_bot_tool());
         }
+        registry.register(Arc::new(tools::usage::UsageTool {
+            store: self.store.clone(),
+            chat,
+            run: run.id.clone(),
+            agent: None,
+        }));
         // No tool result shows a secret typed into the chat's sessions.
         tools::sessions::scrub(&mut registry, self, &owner, &vault);
         // Apps and added servers with many tools wait as one line of context each until the
@@ -930,6 +938,25 @@ impl App {
             registry.register(Arc::new(LoadTools {
                 shelf: shelf.clone(),
             }));
+        }
+
+        // Last of the tools: scripts call the others as the model does, with their rules on. A
+        // turn nobody watches has no one to answer a card while a script waits.
+        let scripts = Arc::new(TurnScripts::new(
+            self.live(&run.id).await,
+            agent_turn.clone(),
+        ));
+        let asks = agent_turn.as_ref().map(|agent_turn| tools::js::Asks {
+            user: user.clone(),
+            asker: agent_turn.script_asker(),
+            approved: allowed_once.clone(),
+        });
+        shelf.share_with(tools::js::register(&mut registry, scripts.clone(), asks));
+
+        if let Some(js) = registry.get(tools::js::NAME).cloned() {
+            for js in tools::sessions::scrub_tools(vec![js], self, &owner, &vault) {
+                registry.register(js);
+            }
         }
 
         // The prompt says what the turn's tools offer, so it is set once they are all in. It
@@ -973,6 +1000,8 @@ impl App {
         let mut calls = Vec::new();
         // The web pages the reply used, shown under it.
         let mut sources = ReplySources::default();
+        // The calls scripts made, which the conversation holds only in their `js` call.
+        let mut scripted = ScriptedCalls::default();
 
         // Close the open calls first: an answer runs them, a new message leaves them undone.
         let resume = match answer {
@@ -1012,6 +1041,9 @@ impl App {
                 });
             }
         }
+
+        // An allowed call that ran on resuming may have been a script.
+        scripted.take(&scripts, &mut calls, &mut failed_tools, &mut sources);
 
         let building = Instant::now();
         let mut apps = apps.unwrap_or_default();
@@ -1337,6 +1369,13 @@ impl App {
                                     name: name.clone(),
                                     success,
                                 });
+
+                                scripted.take(
+                                    &scripts,
+                                    &mut calls,
+                                    &mut failed_tools,
+                                    &mut sources,
+                                );
                                 // An agent's step shows what it did; the model read its summary.
                                 let output = agent_turn
                                     .as_ref()
@@ -1492,6 +1531,8 @@ impl App {
             .is_some_and(|woken| woken.leaves_no_trace(status, notify.load(Ordering::SeqCst)));
         let silent = quiet && !used_grant;
         let completed_cron = is_cron && status == RunStatus::Completed;
+        // A stopped script's calls count too.
+        scripted.take(&scripts, &mut calls, &mut failed_tools, &mut sources);
         let sources = (!sources.is_empty()).then(|| sources.to_wire());
 
         if let Some(sources) = &sources {
@@ -1527,7 +1568,16 @@ impl App {
             .flatten();
         let turn_from = asked.map_or(turn_started, |entry| entry.timestamp);
         // What the turn did in the user's apps, so starters stop suggesting it.
-        let actions = permissions::actions_since(&conversation, turn_from, &said);
+        let mut actions = permissions::actions_since(&conversation, turn_from, &said);
+        actions.extend(
+            scripted
+                .0
+                .values()
+                .flatten()
+                .filter_map(|Scripted { call, output }| {
+                    permissions::action_of(call, output, &conversation, &said)
+                }),
+        );
 
         if !actions.is_empty() {
             if let Err(error) = user.record_actions(&actions).await {
@@ -1726,6 +1776,7 @@ impl App {
         let calls = steps::CallNotes {
             failed: failed_tools,
             descriptions: live.tool_descriptions(),
+            scripted: scripted.0,
         };
 
         // A resumed turn's first message here is one sent into it, not its opener.
@@ -2260,6 +2311,42 @@ fn resumed_batches(registry: &ToolRegistry, open: Vec<ToolCall>) -> Vec<Vec<Tool
     }
 
     batches
+}
+
+/// The calls the turn's scripts made, by their `js` call.
+#[derive(Default)]
+struct ScriptedCalls(HashMap<String, Vec<Scripted>>);
+
+impl ScriptedCalls {
+    /// Takes the calls that ended from `scripts`, counting them among the turn's own.
+    fn take(
+        &mut self,
+        scripts: &TurnScripts,
+        calls: &mut Vec<gates::Call>,
+        failed: &mut HashSet<String>,
+        sources: &mut ReplySources,
+    ) {
+        for ScriptCall {
+            made,
+            success,
+            sources: found,
+        } in scripts.take()
+        {
+            let call = &made.call;
+            sources.add(&call.name, &found);
+            calls.push(gates::Call {
+                name: call.name.clone(),
+                success,
+            });
+
+            if !success {
+                failed.insert(call.id.clone());
+            }
+
+            let script = tools::js::script_of(&call.id).unwrap_or_default();
+            self.0.entry(script.to_owned()).or_default().push(made);
+        }
+    }
 }
 
 /// What the user asked in a turn: its message, then each one sent into it.

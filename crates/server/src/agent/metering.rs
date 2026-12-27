@@ -77,15 +77,20 @@ pub fn with_work<T>(work: Work, call: impl FnOnce() -> T) -> T {
 }
 
 /// A provider whose calls are kept as one piece of work, for agents that run
-/// in tasks of their own.
+/// in tasks of their own. They count for the chat it was made in, too.
 pub struct ForJob {
     inner: Arc<dyn LlmProvider>,
     work: Work,
+    charge: Option<Charge>,
 }
 
 impl ForJob {
     pub fn new(inner: Arc<dyn LlmProvider>, work: Work) -> Self {
-        Self { inner, work }
+        Self {
+            inner,
+            work,
+            charge: CHARGED_TO.try_with(Charge::clone).ok(),
+        }
     }
 }
 
@@ -95,7 +100,12 @@ forward_llm!(ForJob {
     }
 
     fn complete(&self, request: CompletionRequest) -> CompletionStream {
-        WORK.sync_scope(self.work, || self.inner.complete(request))
+        let call = || WORK.sync_scope(self.work, || self.inner.complete(request));
+
+        match &self.charge {
+            Some(charge) => CHARGED_TO.sync_scope(charge.clone(), call),
+            None => call(),
+        }
     }
 });
 
@@ -142,7 +152,7 @@ impl Charge {
 }
 
 /// Runs `work` with its model calls also counted for the chat in `charge`.
-/// Calls in tasks it spawns are counted only for the user.
+/// Calls in tasks it spawns are counted only for the user, unless made through [`ForJob`].
 pub async fn charged_to<F: Future>(charge: Charge, work: F) -> F::Output {
     CHARGED_TO.scope(charge, work).await
 }

@@ -242,6 +242,7 @@ impl App {
         let calls = steps::CallNotes {
             failed,
             descriptions,
+            scripted: Default::default(),
         };
         let mut turns = TurnsByTime::new();
 

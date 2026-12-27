@@ -7,7 +7,10 @@ use crate::tools::{
     files::read_file::shown_text,
     files::{MAX_FILE, clean_name},
 };
-use crate::{account::user::User, agent::images::Describer, documents::pdf_part, protocol::Upload};
+use crate::{
+    account::user::User, agent::images::Describer, apps::permissions::Approved,
+    documents::pdf_part, protocol::Upload,
+};
 use anyhow::Context;
 use async_trait::async_trait;
 use flashmind::types::{
@@ -67,7 +70,7 @@ pub(crate) fn register(
         user: user.clone(),
         chat,
         attached,
-        files: SendFileTool::new(user.clone(), chat, devices, None, false),
+        files: SendFileTool::new(user.clone(), chat, devices, Approved::default(), false),
         reader,
     });
 

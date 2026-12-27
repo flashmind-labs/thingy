@@ -170,8 +170,12 @@ async fn tool_for(setup: &Setup, turn: Turn) -> Arc<dyn Tool> {
     )
     .await;
     let tool: Arc<dyn Tool> = Arc::new(
-        RunCommandTool::new(Arc::new(devices), turn.approved.map(str::to_owned), None)
-            .with_secrets(Arc::new(secrets), turn.asks),
+        RunCommandTool::new(
+            Arc::new(devices),
+            Approved::on_resume(turn.approved.map(str::to_owned)),
+            None,
+        )
+        .with_secrets(Arc::new(secrets), turn.asks),
     );
     let owner = crate::app::terminals::ChatKey {
         user: "alice".to_owned(),
@@ -481,8 +485,12 @@ mod on_the_mac {
         )
         .await;
         let tool: Arc<dyn Tool> = Arc::new(
-            RunCommandTool::new(Arc::new(devices), approved.map(str::to_owned), None)
-                .with_secrets(Arc::new(secrets), true),
+            RunCommandTool::new(
+                Arc::new(devices),
+                Approved::on_resume(approved.map(str::to_owned)),
+                None,
+            )
+            .with_secrets(Arc::new(secrets), true),
         );
         let owner = crate::app::terminals::ChatKey {
             user: mac.user.id().to_owned(),
@@ -662,7 +670,7 @@ for line in sys.stdin:
         run(
             &DeployMcpServerTool {
                 user: user.clone(),
-                approved: approved.then(|| "call-1".to_owned()),
+                approved: Approved::on_resume(approved.then(|| "call-1".to_owned())),
                 untrusted: false,
             },
             args,

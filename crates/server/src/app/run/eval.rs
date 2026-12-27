@@ -663,7 +663,7 @@ impl App {
         registry.register(Arc::new(tools::InstallSkillTool {
             store: self.store.clone(),
             owner: user.skill_owner(),
-            approved: None,
+            approved: Approved::default(),
             folders: None,
         }));
         registry.register(Arc::new(mcp_servers::ListMcpServersTool {
@@ -671,12 +671,12 @@ impl App {
         }));
         registry.register(Arc::new(mcp_servers::AddMcpServerTool {
             user: user.clone(),
-            approved: None,
+            approved: Approved::default(),
             untrusted: false,
         }));
         registry.register(Arc::new(mcp_servers::SetMcpProxyTool {
             user: user.clone(),
-            approved: None,
+            approved: Approved::default(),
             untrusted: false,
         }));
         registry.register(Arc::new(mcp_servers::SetMcpComputerTool {
@@ -694,7 +694,7 @@ impl App {
         }));
         registry.register(Arc::new(mcp_servers::RemoveMcpServerTool {
             user: user.clone(),
-            approved: None,
+            approved: Approved::default(),
             untrusted: false,
         }));
         registry.register(Arc::new(AskUserTool {
@@ -719,7 +719,7 @@ impl App {
         if server == tools::ServerAccess::Runs {
             registry.register(Arc::new(tools::RunCommandTool::new(
                 devices.clone(),
-                None,
+                Approved::default(),
                 None,
             )));
         }
@@ -733,7 +733,7 @@ impl App {
             user.clone(),
             chat,
             devices,
-            None,
+            Approved::default(),
             false,
         )));
 
@@ -743,7 +743,7 @@ impl App {
         if registry.contains("cron_create") {
             registry.register(Arc::new(crate::apps::grants::RequestGrantTool {
                 user: user.clone(),
-                approved: None,
+                approved: Approved::default(),
             }));
         }
 
@@ -771,6 +771,9 @@ impl App {
                 shelf: shelf.clone(),
             }));
         }
+
+        // Last, so that scripts call the dry tools.
+        shelf.share_with(tools::js::register(&mut registry, Arc::new(()), None));
 
         (registry, shelf)
     }

@@ -237,7 +237,7 @@ async fn decide_with(
     let guarded = guard(
         vec![Arc::new(Named(tool))],
         rules,
-        Approved(approved.into_iter().map(str::to_owned).collect()),
+        Approved::on_resume(approved.into_iter().map(str::to_owned)),
         &HashSet::new(),
         &ServerHints::new(),
         None,
@@ -505,7 +505,7 @@ async fn an_answer_runs_every_call_its_card_listed_and_no_other() {
     let guarded = guard(
         vec![Arc::new(Named("OUTLOOK_MOVE_MESSAGE"))],
         Rules::default(),
-        Approved(HashSet::from(["a".to_owned(), "b".to_owned()])),
+        Approved::on_resume(["a".to_owned(), "b".to_owned()]),
         &HashSet::new(),
         &ServerHints::new(),
         None,

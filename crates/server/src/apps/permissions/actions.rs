@@ -1,8 +1,8 @@
 //! The actions a turn took, as one line each for memory and the actions log.
 
 use super::{
-    DENIED, SKIPPED, ServerHints, ToolApp, ToolSlug, action_name, fields, guard::READ_ONLY, lookup,
-    parse_output, reads_by_hint, records, shorten,
+    ServerHints, ToolApp, ToolSlug, action_name, fields, guard::not_done, lookup, parse_output,
+    reads_by_hint, records, shorten,
 };
 use crate::protocol::ApprovalField;
 use chrono::{DateTime, Utc};
@@ -48,19 +48,29 @@ pub(crate) fn actions_since(
             } => Some((calls.get(call_id.as_str())?, output)),
             _ => None,
         })
-        .filter(|(_, output)| went_through(output))
-        .filter_map(|(call, _)| {
-            let (app, acts) = lookup(&call.name)?;
-            let acted =
-                acts.on(&call.arguments) && !reads_by_hint(&app, &ToolSlug::new(&call.name), said);
-            acted.then(|| describe_action(&app, call, conversation))
-        })
+        .filter_map(|(call, output)| action_of(call, output, conversation, said))
         .collect()
+}
+
+/// `call` in one line when it acted and `output` says it went through.
+pub(crate) fn action_of(
+    call: &ToolCall,
+    output: &str,
+    conversation: &Conversation,
+    said: &ServerHints,
+) -> Option<String> {
+    if !went_through(output) {
+        return None;
+    }
+
+    let (app, acts) = lookup(&call.name)?;
+    let acted = acts.on(&call.arguments) && !reads_by_hint(&app, &ToolSlug::new(&call.name), said);
+    acted.then(|| describe_action(&app, call, conversation))
 }
 
 /// Whether a tool result says the call did what it was asked.
 pub(crate) fn went_through(output: &str) -> bool {
-    if output == DENIED || output == SKIPPED || output.starts_with(READ_ONLY) {
+    if not_done(output) {
         return false;
     }
 

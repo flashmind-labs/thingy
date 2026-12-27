@@ -8,7 +8,10 @@
 //! wrapped in `<mcp_instructions>` and delivered when the server is loaded (or once in context for
 //! servers whose tools are always offered upfront).
 
-use crate::apps::{CatalogApp, catalog::PickedTool, custom_mcp, mcp, telegram};
+use crate::{
+    apps::{CatalogApp, catalog::PickedTool, custom_mcp, mcp, telegram},
+    tools::js::ScriptTools,
+};
 use async_trait::async_trait;
 use flashmind::{
     core::{Conversation, EntryKind},
@@ -328,6 +331,8 @@ fn tool_names(tools: &[Arc<dyn Tool>]) -> Vec<String> {
 #[derive(Default)]
 pub(crate) struct Shelf {
     inner: Mutex<Inner>,
+    /// The tools of the agent's scripts, which get the loaded ones as the agent does.
+    scripts: OnceLock<ScriptTools>,
 }
 
 #[derive(Default)]
@@ -430,6 +435,7 @@ impl Shelf {
 
         Self {
             inner: Mutex::new(inner),
+            scripts: OnceLock::new(),
         }
     }
 
@@ -465,7 +471,21 @@ impl Shelf {
 
     /// The tools loaded since the last call, for the agent to offer from its next request.
     pub(crate) fn take_loaded(&self) -> Vec<Arc<dyn Tool>> {
-        std::mem::take(&mut self.lock().pending)
+        let loaded = std::mem::take(&mut self.lock().pending);
+
+        if let Some(scripts) = self.scripts.get() {
+            for tool in &loaded {
+                scripts.add(tool.clone());
+            }
+        }
+
+        loaded
+    }
+
+    /// Lets `scripts` call the tools loaded from here on.
+    pub(crate) fn share_with(&self, scripts: ScriptTools) {
+        // Set once, as the turn's tools are built.
+        let _ = self.scripts.set(scripts);
     }
 
     /// Loads the app `wanted`: all its tools, or, when they load by name, `asked` and otherwise

@@ -10,7 +10,7 @@ use crate::{
     app::desktop::{MacError, MacSession},
     apps::kept::ChatFiles,
     apps::permissions::{
-        ApprovalPayload,
+        ApprovalPayload, Approved,
         safety::{self, Risk},
     },
     protocol::{
@@ -78,7 +78,7 @@ pub(crate) struct Mac {
     /// Where screenshots are kept, so the model can send one to the user.
     pub(crate) files: Option<ChatFiles>,
     /// The call the user just allowed, which allows the rest of the turn.
-    pub(crate) approved: Option<String>,
+    pub(crate) approved: Approved,
     /// Describes screenshots; `None` when no model here sees images.
     pub(crate) describer: Option<Describer>,
     /// The acting tools that run without asking, as the user's rules say.
@@ -476,7 +476,7 @@ impl Tool for MacCall {
 
         // The call the user allowed runs on resuming, after they answered on some screen,
         // in a new session whose element numbers are not yet known: it only allows.
-        if self.kind.asks() && mac.approved.as_deref() == Some(id) {
+        if self.kind.asks() && mac.approved.covers(id) {
             mac.session.allow();
 
             if let Some(why) = confirm {

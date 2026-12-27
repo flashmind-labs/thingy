@@ -11,7 +11,7 @@ use crate::{
             Transport, icon, tool_name,
             transport::{Computer, checked_proxy, proxy_label},
         },
-        permissions::{self, ApprovalPayload},
+        permissions::{self, ApprovalPayload, Approved},
     },
     protocol::{
         ApiError, Approval, ApprovalField, McpAuth, McpAuthInfo, McpComputer, McpPlace, McpProcess,
@@ -64,7 +64,7 @@ const UNTRUSTED: &str = "Not done: this turn started from text that came in from
 pub(crate) struct AddMcpServerTool {
     pub(crate) user: Arc<User>,
     /// The call the user just allowed, which adds.
-    pub(crate) approved: Option<String>,
+    pub(crate) approved: Approved,
     /// The turn started from untrusted text, so it never adds.
     pub(crate) untrusted: bool,
 }
@@ -75,7 +75,7 @@ pub(crate) struct ListMcpServersTool {
 
 pub(crate) struct RemoveMcpServerTool {
     pub(crate) user: Arc<User>,
-    pub(crate) approved: Option<String>,
+    pub(crate) approved: Approved,
     pub(crate) untrusted: bool,
 }
 
@@ -424,7 +424,7 @@ impl Tool for AddMcpServerTool {
             ));
         }
 
-        if self.approved.as_deref() != Some(id) {
+        if !self.approved.covers(id) {
             let approval = add_card(args.name.trim(), &checked, &given);
             return Ok(ToolResult::interrupt(
                 id,
@@ -647,7 +647,7 @@ const MAX_SECRETS: usize = 20;
 pub(crate) struct DeployMcpServerTool {
     pub(crate) user: Arc<User>,
     /// The call the user just allowed, which deploys.
-    pub(crate) approved: Option<String>,
+    pub(crate) approved: Approved,
     pub(crate) untrusted: bool,
 }
 
@@ -775,7 +775,7 @@ impl Tool for DeployMcpServerTool {
                 .all(|(name, _)| has.iter().any(|known| known.as_ref() == name.as_ref()))
         });
 
-        if !allowed && self.approved.as_deref() != Some(id) {
+        if !allowed && !self.approved.covers(id) {
             // The card comes only for something that can be deployed.
             if let Err(error) = self.user.check_mcp_source(&args.name) {
                 return Ok(ToolResult::failure(
@@ -1133,7 +1133,7 @@ impl Tool for RemoveMcpServerTool {
             ));
         };
 
-        if self.approved.as_deref() != Some(id) {
+        if !self.approved.covers(id) {
             let field = |label: &str, value: String| ApprovalField {
                 label: label.to_owned(),
                 value,
@@ -1170,7 +1170,7 @@ impl Tool for RemoveMcpServerTool {
 
 pub(crate) struct SetMcpProxyTool {
     pub(crate) user: Arc<User>,
-    pub(crate) approved: Option<String>,
+    pub(crate) approved: Approved,
     pub(crate) untrusted: bool,
 }
 
@@ -1233,7 +1233,7 @@ impl Tool for SetMcpProxyTool {
             Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
         };
 
-        if self.approved.as_deref() != Some(id) {
+        if !self.approved.covers(id) {
             let servers = match self.user.list_custom_mcp().await {
                 Ok(servers) => servers,
                 Err(error) => return Ok(ToolResult::failure(id, said(&error))),

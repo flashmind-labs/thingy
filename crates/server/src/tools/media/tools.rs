@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     account::user::User,
-    apps::permissions::{ApprovalPayload, shown_text},
+    apps::permissions::{ApprovalPayload, Approved, shown_text},
     protocol::{Approval, ApprovalField, FileRef},
     tools::files::{self, Loaded},
 };
@@ -59,7 +59,7 @@ pub(crate) fn register(
     registry: &mut ToolRegistry,
     media: Media,
     videos: bool,
-    approved: Option<String>,
+    approved: Approved,
 ) {
     let pictures = media.services.can(Making::Picture);
     let speech = media.services.can(Making::Speech);
@@ -311,7 +311,7 @@ struct VideoArgs {
 struct VideoTool {
     media: Arc<Media>,
     /// The call the user just allowed.
-    approved: Option<String>,
+    approved: Approved,
 }
 
 /// The card a video waits on: what it makes, with what, and on whose money.
@@ -469,7 +469,7 @@ impl Tool for VideoTool {
             return Ok(ToolResult::failure(id, reason));
         }
 
-        if self.approved.as_deref() != Some(id) {
+        if !self.approved.covers(id) {
             let price = self.media.services.price(&picked, &request).await;
             let approval = card(&args, &picked, price);
             return Ok(ToolResult::interrupt(

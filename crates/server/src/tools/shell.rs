@@ -20,7 +20,7 @@ use super::{
 use crate::{
     app::desktop::{MacError, ask_once},
     apps::permissions::{
-        ApprovalPayload, Asker, CardAnswer, DENIED, SKIPPED,
+        ApprovalPayload, Approved, Asker, CardAnswer, DENIED, SKIPPED,
         safety::{self, Risk},
     },
     protocol::{
@@ -199,7 +199,7 @@ pub(crate) fn report(run: &CommandRun) -> String {
 pub(crate) struct RunCommandTool {
     devices: Arc<Devices>,
     /// The call the user just allowed, after a card.
-    approved: Option<String>,
+    approved: Approved,
     /// Where `interactive` starts a session; `None` for an agent's calls.
     sessions: Option<Place>,
     /// The user's secrets commands may run with; `None` where they may not.
@@ -213,11 +213,7 @@ pub(crate) struct RunCommandTool {
 }
 
 impl RunCommandTool {
-    pub(crate) fn new(
-        devices: Arc<Devices>,
-        approved: Option<String>,
-        sessions: Option<Place>,
-    ) -> Self {
+    pub(crate) fn new(devices: Arc<Devices>, approved: Approved, sessions: Option<Place>) -> Self {
         let description = format!(
             "Run a shell command on a device and read its exit code and the end of its stdout and \
              stderr. {} Use this whenever a task needs the command line: never open Terminal and \
@@ -381,7 +377,7 @@ impl Tool for RunCommandTool {
 impl RunCommandTool {
     fn asking<'a>(&'a self, ctx: &'a ToolContext<'_>) -> Asking<'a> {
         Asking {
-            approved: self.approved.as_deref(),
+            approved: &self.approved,
             asks: self.asks_for_secrets,
             asker: self.asker.as_deref(),
             cancel: ctx.cancel_token(),
@@ -502,7 +498,7 @@ impl RunCommandTool {
             );
         }
 
-        if asks && self.approved.as_deref() != Some(id) {
+        if asks && !self.approved.covers(id) {
             let Some(asker) = &self.asker else {
                 return ToolResult::interrupt(
                     id,

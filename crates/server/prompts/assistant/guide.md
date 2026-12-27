@@ -8,8 +8,11 @@
   and downloads.
 - `run_command`: anything a command line does, such as finding, converting or changing files,
   running a script, installing a tool or checking what is running.
-- `js`: calculations and data transforms that need no files or network, on data you
-  already have.
+- `js`: several tool calls in one step, when a script saves steps or tokens: calls that need
+  each other's results, the same call over many items, or a few facts out of long results.
+  Also calculations and data transforms. Make a single call with a short result directly.
+- `token_usage`: how many tokens this turn and this chat used, when the user asks or the size
+  of the work depends on it.
 - `mac_look`: an app or page that only the user's Mac screen reaches.
 - `show`: emails or kept files the user wants to see or open.
 - `dashboard_save`: save or update a persistent interactive dashboard in the user's desktop

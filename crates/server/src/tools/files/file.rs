@@ -22,7 +22,7 @@ use crate::tools::{
 use crate::{
     account::user::User,
     app::desktop::{MacError, ask_once},
-    apps::permissions::{ApprovalPayload, Asked, Asker, DENIED, SKIPPED, shown_url},
+    apps::permissions::{ApprovalPayload, Approved, Asked, Asker, DENIED, SKIPPED, shown_url},
     protocol::{
         Approval, ApprovalField, FileRef,
         desktop::{FileBytes, MAX_SAVE_FILE, Reply, Request, SavedFile},
@@ -185,7 +185,7 @@ pub(crate) struct SendFileTool {
     session_id: Uuid,
     devices: Arc<Devices>,
     /// The call the user just allowed, which saves on the Mac.
-    approved: Option<String>,
+    approved: Approved,
     /// Saves on the Mac run without asking: the user allowed them in this chat or always.
     saves_free: bool,
     /// Waits for a card's answer in place of stopping the turn, for an agent's calls.
@@ -198,7 +198,7 @@ impl SendFileTool {
         user: Arc<User>,
         session_id: Uuid,
         devices: Arc<Devices>,
-        approved: Option<String>,
+        approved: Approved,
         saves_free: bool,
     ) -> Self {
         let description = format!(
@@ -480,14 +480,14 @@ impl SendFileTool {
             );
         }
 
-        if !self.saves_free && self.approved.as_deref() != Some(id) {
+        if !self.saves_free && !self.approved.covers(id) {
             let approval = card(source, path, to.overwrite);
             let Some(asker) = &self.asker else {
                 return ToolResult::interrupt(id, Arc::new(ApprovalPayload { approval }));
             };
 
             match asker.ask(id, NAME, approval, ctx.cancel_token()).await {
-                Asked::Allowed => {}
+                Asked::Allowed(_) => {}
                 Asked::Denied => return ToolResult::success(id, DENIED),
                 Asked::Skipped => return ToolResult::success(id, SKIPPED),
             }

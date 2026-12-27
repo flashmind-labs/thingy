@@ -6,7 +6,7 @@ use crate::{
     account::user::User,
     api::webhooks::webhook_url,
     app::App,
-    apps::permissions::{self, ApprovalPayload},
+    apps::permissions::{self, ApprovalPayload, Approved},
     protocol::{
         Approval, ApprovalField,
         http::{SERVER_PATH, ServerInfo, decode as decode_msgpack},
@@ -51,28 +51,28 @@ pub(crate) struct ListWebhooksTool {
 pub(crate) struct CreateWebhookTool {
     pub(crate) app: Arc<App>,
     pub(crate) user: Arc<User>,
-    pub(crate) approved: Option<String>,
+    pub(crate) approved: Approved,
     pub(crate) untrusted: bool,
 }
 
 pub(crate) struct UpdateWebhookTool {
     pub(crate) app: Arc<App>,
     pub(crate) user: Arc<User>,
-    pub(crate) approved: Option<String>,
+    pub(crate) approved: Approved,
     pub(crate) untrusted: bool,
 }
 
 pub(crate) struct DeleteWebhookTool {
     pub(crate) app: Arc<App>,
     pub(crate) user: Arc<User>,
-    pub(crate) approved: Option<String>,
+    pub(crate) approved: Approved,
     pub(crate) untrusted: bool,
 }
 
 pub(crate) struct SetPublicUrlTool {
     pub(crate) app: Arc<App>,
     pub(crate) user: Arc<User>,
-    pub(crate) approved: Option<String>,
+    pub(crate) approved: Approved,
     pub(crate) untrusted: bool,
 }
 
@@ -381,7 +381,7 @@ impl Tool for CreateWebhookTool {
         };
 
         let current_public_url = self.app.public_url();
-        if self.approved.as_deref() != Some(id) {
+        if !self.approved.covers(id) {
             let mut fields = vec![approval_field("Name", name.clone())];
             if let Some(domain) = &custom_domain {
                 fields.push(approval_field(
@@ -598,7 +598,7 @@ impl Tool for UpdateWebhookTool {
             None => None,
         };
 
-        if self.approved.as_deref() != Some(id) {
+        if !self.approved.covers(id) {
             let mut fields = vec![approval_field(
                 "Webhook",
                 name.as_deref().unwrap_or(&existing.name),
@@ -739,7 +739,7 @@ impl Tool for DeleteWebhookTool {
             }
         };
 
-        if self.approved.as_deref() != Some(id) {
+        if !self.approved.covers(id) {
             let public_url = self.app.public_url();
             let url = webhook_url(
                 public_url.as_deref(),
@@ -830,7 +830,7 @@ impl Tool for SetPublicUrlTool {
             None => None,
         };
 
-        if self.approved.as_deref() != Some(id) {
+        if !self.approved.covers(id) {
             let value = validated
                 .as_deref()
                 .map(permissions::shown_text)

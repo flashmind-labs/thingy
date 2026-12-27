@@ -12,7 +12,7 @@
 use crate::{
     account::user::User,
     app::App,
-    apps::permissions::{ApprovalPayload, Asker, CardAnswer, DENIED, SKIPPED},
+    apps::permissions::{ApprovalPayload, Approved, Asker, CardAnswer, DENIED, SKIPPED},
     protocol::{Approval, ApprovalDecision, ApprovalField},
     store::{ChatAllow, OpenedSecret},
     vault::{Lease, proxy::Grant},
@@ -110,7 +110,7 @@ impl AllowFor {
 /// How a call may ask the user for a secret.
 pub(crate) struct Asking<'a> {
     /// The call the user just allowed, after a card.
-    pub(crate) approved: Option<&'a str>,
+    pub(crate) approved: &'a Approved,
     /// Whether a card may show at all; without, as in a routine, the secret is refused.
     pub(crate) asks: bool,
     /// Waits for the card's answer in place of stopping the turn, for an agent's call.
@@ -248,8 +248,9 @@ impl CommandSecrets {
 
             if let Some(asker) = asking.asker {
                 self.ask(asker, &picked, command, id, asking.cancel).await?;
-            } else if asking.approved == Some(id) {
-                self.allow(&unallowed, self.answer).await;
+            } else if asking.approved.covers(id) {
+                let lasts = asking.approved.lasts(id).unwrap_or(self.answer);
+                self.allow(&unallowed, lasts).await;
             } else {
                 return Err(Box::new(ToolResult::interrupt(
                     id,

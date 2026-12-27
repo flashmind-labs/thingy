@@ -14,6 +14,7 @@ pub(crate) mod devices;
 pub mod fetch;
 pub(crate) mod files;
 mod habits;
+pub(crate) mod js;
 pub(crate) mod media;
 pub(crate) mod memory;
 mod places;
@@ -23,6 +24,7 @@ mod routines;
 pub mod search;
 pub(crate) mod shell;
 pub(crate) mod skills;
+pub(crate) mod usage;
 
 use cards::{charts, image, products};
 pub(crate) use cards::{show, stocks};
@@ -30,7 +32,7 @@ pub(crate) use chat::{ask_user, suggest};
 pub(crate) use connect::ConnectAppTool;
 pub(crate) use connect::{app_triggers, mcp_servers, webhooks};
 pub(crate) use dashboards::dashboard_query;
-pub(crate) use described::{described, js_tool, time_tool};
+pub(crate) use described::{described, time_tool};
 pub(crate) use devices::mac;
 pub(crate) use devices::{Devices, MacAccess, ServerAccess};
 use devices::{alarm, contacts, notify_user, open_app};
@@ -99,7 +101,6 @@ pub fn registry(
         folders: skill_folder::ROOT.into(),
     }));
     registry.register(time_tool());
-    registry.register(js_tool());
 
     if let Ok(chat) = run.session_id.parse() {
         registry.register(Arc::new(chat::ChatSearchTool {
