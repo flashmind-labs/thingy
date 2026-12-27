@@ -88,7 +88,7 @@ impl Install {
 }
 
 /// The user and group ids of `name` in the text of `/etc/passwd`.
-fn ids_of(passwd: &str, name: &str) -> Option<(u32, u32)> {
+pub(crate) fn ids_of(passwd: &str, name: &str) -> Option<(u32, u32)> {
     passwd.lines().find_map(|line| {
         let mut fields = line.split(':');
 

@@ -568,6 +568,7 @@ pub(super) async fn set_public_url(
         None => None,
     };
 
+    cx.app.check_public_url_free().await?;
     cx.app
         .set_public_url(validated.clone(), cx.user.id())
         .await?;

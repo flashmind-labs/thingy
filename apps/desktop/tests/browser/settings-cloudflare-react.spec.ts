@@ -1,0 +1,94 @@
+import { expect, test, type Page } from "@playwright/test";
+import { openDesktop } from "./harness.ts";
+
+const linked = { link: "linked", signed_out: false, server: true, live: false, session: null };
+const settings = { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false };
+const state = { unavailable: null, can_change: true, signed_in: false, zones: [], published: null, leftover: null };
+const url = "https://thingy.example.com";
+const signedIn = { ...state, signed_in: true, zones: [{ id: "z1", name: "example.com" }, { id: "z2", name: "example.org" }] };
+const published = { ...state, published: { url, connected: true, problem: null } };
+const base = {
+  status: linked, settings, list_devices: { devices: [], server: "answered" },
+  list_webhooks: { public_url: null, http_listen: "http://[::]:47122", webhooks: [] },
+  get_cloudflare: state, connect_cloudflare: signedIn,
+};
+
+async function openWebhooks(page: Page) {
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Settings" });
+  await sheet.getByRole("button", { name: /^Webhooks/ }).click();
+  return sheet;
+}
+
+const calls = (page: Page, command: string) => page.evaluate(name => window.__navigation.calls().filter(c => c.command === name).map(c => c.args), command);
+
+const shot = async (page: Page, name: string) => {
+  if (process.env.CLOUDFLARE_SCREENS) await page.getByRole("dialog", { name: "Settings" }).screenshot({ path: `${process.env.CLOUDFLARE_SCREENS}/${name}.png` });
+};
+
+test("sign in, pick a name and publish; the address then belongs to Cloudflare until a stop", async ({ page }) => {
+  await openDesktop(page, {
+    ...base, publish_on_cloudflare: { state: published, in_use: [] }, stop_cloudflare: { ...state, leftover: url },
+  });
+  const sheet = await openWebhooks(page);
+  const card = sheet.getByRole("group", { name: "Cloudflare" });
+  await shot(page, "1-sign-in");
+  await card.getByRole("button", { name: "Sign in with Cloudflare" }).click();
+
+  await card.getByLabel("Name").fill("not a name");
+  await expect(card.getByRole("button", { name: "Publish" })).toBeDisabled();
+  await card.getByLabel("Name").fill("thingy");
+  await expect(card).toContainText("https://thingy.example.com");
+  await shot(page, "2-pick");
+  await card.getByRole("button", { name: "Publish" }).click();
+
+  await expect(card).toContainText("Connected through Cloudflare");
+  expect(await calls(page, "publish_on_cloudflare")).toEqual([{ zone: "z1", name: "thingy", replace: false }]);
+  const field = sheet.getByRole("textbox", { name: /^Server public URL/ });
+  await expect(field).toHaveValue(url);
+  await expect(field).toBeDisabled();
+  await shot(page, "3-published");
+
+  await card.getByRole("button", { name: "Stop publishing" }).click();
+  await expect(card).toContainText("still on Cloudflare");
+  await expect(field).toHaveValue("");
+  await expect(field).toBeEnabled();
+});
+
+test("a name in use is replaced only when the owner says so", async ({ page }) => {
+  await openDesktop(page, {
+    ...base, get_cloudflare: signedIn,
+    publish_on_cloudflare: { state: signedIn, in_use: [{ kind: "A", content: "192.0.2.1" }] },
+  });
+  const card = (await openWebhooks(page)).getByRole("group", { name: "Cloudflare" });
+  await card.getByRole("button", { name: "Publish" }).click();
+  await expect(card).toContainText("already points to A 192.0.2.1. Replace it?");
+  await shot(page, "4-in-use");
+  await card.getByRole("button", { name: "Replace" }).click();
+  await expect.poll(async () => (await calls(page, "publish_on_cloudflare")).at(-1)).toEqual({ zone: "z1", name: "thingy", replace: true });
+});
+
+test("a refusal shows the state as it is now, such as a sign-in that ran out", async ({ page }) => {
+  await openDesktop(page, base);
+  const card = (await openWebhooks(page)).getByRole("group", { name: "Cloudflare" });
+  await card.getByRole("button", { name: "Sign in with Cloudflare" }).click();
+  await page.evaluate(() => window.__navigation.rejectWith("publish_on_cloudflare", "Sign in with Cloudflare first."));
+  await card.getByRole("button", { name: "Publish" }).click();
+  await expect(card.getByRole("alert")).toHaveText("Sign in with Cloudflare first.");
+  await expect(card.getByRole("button", { name: "Sign in with Cloudflare" })).toBeVisible();
+});
+
+test("an address left on Cloudflare can be forgotten without a sign-in", async ({ page }) => {
+  await openDesktop(page, { ...base, get_cloudflare: { ...state, leftover: url }, remove_cloudflare: state });
+  const card = (await openWebhooks(page)).getByRole("group", { name: "Cloudflare" });
+  await card.getByRole("button", { name: "Forget" }).click();
+  await expect(card).not.toContainText("still on Cloudflare");
+  expect(await calls(page, "remove_cloudflare")).toEqual([{ forget: true }]);
+});
+
+test("a server from before Cloudflare publishing shows no card", async ({ page }) => {
+  await openDesktop(page, { ...base, get_cloudflare: null });
+  const sheet = await openWebhooks(page);
+  await expect(sheet.getByRole("textbox", { name: /^Server public URL/ })).toBeEnabled();
+  await expect(sheet.getByRole("group", { name: "Cloudflare" })).toHaveCount(0);
+});

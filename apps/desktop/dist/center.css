@@ -268,7 +268,7 @@ button.cc-row:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) 
 .cc-set .dset-page { flex: 1; min-height: 0; overflow: auto; padding: 24px var(--gutter) 32px; scrollbar-width: thin; display: flex; flex-direction: column }
 .cc-set .dset-page > section { max-width: 780px; flex: none }
 .cc-set .dset-page:has(> [data-sec="secrets"]) { padding-top: 4px }
-.cc-set .dset-group, .cc-set .dset-box, .cc-set .dsecret-add {
+.cc-set .dset-group, .cc-set .dset-box, .cc-set .dcard.dcloud, .cc-set .dsecret-add {
   background: var(--surface); border-radius: 14px; border: 1px solid var(--line)
 }
 .cc-set .dset-group { padding: 18px 20px; margin-bottom: 16px; grid-template-columns: minmax(0, 1fr) }

@@ -28,6 +28,8 @@ const CHATGPT_HOST_ID: &str = "chatgpt_host_id";
 const CHATGPT_AUTH: &str = "chatgpt_auth";
 /// The `server_settings` key for the sealed OpenRouter OAuth API key.
 const OPENROUTER_KEY: &str = "openrouter_key";
+/// The `server_settings` key of what publishing on Cloudflare made, sealed.
+const CLOUDFLARE: &str = "cloudflare";
 /// The `server_settings` key set when the owner explicitly disconnected a
 /// `config.toml` `provider_key` so it stays disconnected across restarts.
 const OPENROUTER_CONFIG_DISABLED: &str = "openrouter_config_disabled";
@@ -270,6 +272,20 @@ impl Store {
     /// Stores or clears the sealed OpenRouter OAuth API key bytes.
     pub async fn set_openrouter_key_sealed(&self, sealed: Option<&[u8]>, by: &str) -> Result<()> {
         self.set_owner_bytes(OPENROUTER_KEY, sealed, by).await
+    }
+
+    /// The sealed record of what publishing on Cloudflare made.
+    pub(crate) async fn cloudflare_sealed(&self) -> Result<Option<Vec<u8>>> {
+        self.owner_bytes(CLOUDFLARE).await
+    }
+
+    /// Saves that record, by account `by`; `None` forgets it.
+    pub(crate) async fn set_cloudflare_sealed(
+        &self,
+        sealed: Option<&[u8]>,
+        by: &str,
+    ) -> Result<()> {
+        self.set_owner_bytes(CLOUDFLARE, sealed, by).await
     }
 
     /// Whether the owner disconnected a `config.toml` OpenRouter key.

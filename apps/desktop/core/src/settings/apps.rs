@@ -18,6 +18,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    net::{Ipv4Addr, SocketAddr},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -40,7 +41,7 @@ use url::Url;
 
 /// How long a browser sign-in may take before the listener gives up: as
 /// long as the server keeps a sign-in it started.
-const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+pub(super) const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// How long one browser request may take to arrive in full.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest request line and headers read from the browser.
@@ -541,21 +542,30 @@ enum Redirect {
 
 /// A one-time listener on a free port of 127.0.0.1 that a browser sign-in
 /// redirects to.
-struct Loopback {
+pub(super) struct Loopback {
     listener: TcpListener,
     path: &'static str,
 }
 
 impl Loopback {
     async fn bind(path: &'static str) -> Result<Self> {
-        let listener = TcpListener::bind("127.0.0.1:0")
+        Self::bind_one_of(path, &[0]).await
+    }
+
+    /// On the first free one of `ports`, for a provider that knows its redirects in advance.
+    pub(super) async fn bind_one_of(path: &'static str, ports: &[u16]) -> Result<Self> {
+        let addresses: Vec<_> = ports
+            .iter()
+            .map(|port| SocketAddr::from((Ipv4Addr::LOCALHOST, *port)))
+            .collect();
+        let listener = TcpListener::bind(addresses.as_slice())
             .await
             .map_err(anyhow::Error::from)?;
         Ok(Self { listener, path })
     }
 
     /// The redirect to give the server, naming this listener by `host`.
-    fn redirect_uri(&self, host: &str) -> Result<String> {
+    pub(super) fn redirect_uri(&self, host: &str) -> Result<String> {
         let port = self
             .listener
             .local_addr()
@@ -568,7 +578,12 @@ impl Loopback {
     /// its code to `finish` and tells the browser how that went. Requests
     /// with another state are refused and it waits on; it closes once the
     /// sign-in ends.
-    async fn wait<F, Fut>(self, state: Option<String>, limit: Duration, finish: F) -> Result<()>
+    pub(super) async fn wait<F, Fut>(
+        self,
+        state: Option<String>,
+        limit: Duration,
+        finish: F,
+    ) -> Result<()>
     where
         F: FnOnce(McpCallback) -> Fut,
         Fut: Future<Output = Result<()>>,

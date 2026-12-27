@@ -83,6 +83,19 @@ RUN case "$(uname -m)" in \
     && groupadd --system --gid 47200 rayfish \
     && useradd --system --uid 47200 --gid rayfish --no-create-home --shell /usr/sbin/nologin rayfish \
     && ray version
+# cloudflared, which publishes the server on the owner's Cloudflare domain. The
+# server runs it as `cloudflared`.
+RUN case "$(uname -m)" in \
+        x86_64) arch=amd64 sum=758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2 ;; \
+        aarch64) arch=arm64 sum=4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947 ;; \
+        *) echo "no cloudflared build for $(uname -m)" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL -o /usr/local/bin/cloudflared "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-$arch" \
+    && echo "$sum  /usr/local/bin/cloudflared" | sha256sum -c - \
+    && chmod 755 /usr/local/bin/cloudflared \
+    && groupadd --system --gid 47201 cloudflared \
+    && useradd --system --uid 47201 --gid cloudflared --no-create-home --shell /usr/sbin/nologin cloudflared \
+    && cloudflared --version
 COPY --from=build /usr/local/bin/thingy-server /usr/local/bin/thingy-admin /usr/local/bin/
 COPY --from=web /src/apps/desktop/dist /usr/local/share/thingy-web
 COPY deploy/entrypoint.sh /usr/local/bin/thingy-entrypoint

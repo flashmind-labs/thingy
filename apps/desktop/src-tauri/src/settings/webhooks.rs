@@ -1,5 +1,6 @@
 //! Inbound webhooks and server public URL in Settings: listing, creating,
-//! updating, deleting, and saving the server's public base URL.
+//! updating, deleting, and saving the server's public base URL, or having
+//! Cloudflare publish it.
 
 use crate::{
     error::{DesktopError, Result, unknown_op},
@@ -8,8 +9,8 @@ use crate::{
 use serde::Serialize;
 use thingy_desktop_core::thingy::epoch_ms;
 use thingy_proto::{
-    ApiError, CreateWebhook, CreatedWebhook, DeleteWebhook, ListWebhooks, SecretText, SetPublicUrl,
-    UpdateWebhook, WebhookInfo, WebhooksState,
+    ApiError, CloudflarePublished, CloudflareState, CreateWebhook, CreatedWebhook, DeleteWebhook,
+    ListWebhooks, SecretText, SetPublicUrl, UpdateWebhook, WebhookInfo, WebhooksState,
 };
 
 /// One inbound webhook as Settings lists it. Times are epoch milliseconds.
@@ -164,6 +165,38 @@ pub async fn set_public_url(thingy: Service<'_>, url: Option<String>) -> Result<
             })
             .await,
     )
+}
+
+/// How the server is published on Cloudflare; `None` on servers from before it.
+#[tauri::command]
+pub async fn get_cloudflare(thingy: Service<'_>) -> Result<Option<CloudflareState>> {
+    thingy.cloudflare().await
+}
+
+/// Signs in with Cloudflare in the browser, and answers once it came back.
+#[tauri::command]
+pub async fn connect_cloudflare(thingy: Service<'_>) -> Result<CloudflareState> {
+    thingy.connect_cloudflare().await
+}
+
+#[tauri::command]
+pub async fn publish_on_cloudflare(
+    thingy: Service<'_>,
+    zone: String,
+    name: String,
+    replace: bool,
+) -> Result<CloudflarePublished> {
+    thingy.publish_on_cloudflare(zone, name, replace).await
+}
+
+#[tauri::command]
+pub async fn stop_cloudflare(thingy: Service<'_>) -> Result<CloudflareState> {
+    thingy.stop_cloudflare().await
+}
+
+#[tauri::command]
+pub async fn remove_cloudflare(thingy: Service<'_>, forget: bool) -> Result<CloudflareState> {
+    thingy.remove_cloudflare(forget).await
 }
 
 fn tidy_text(value: Option<String>) -> Option<String> {

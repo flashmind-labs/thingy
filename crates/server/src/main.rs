@@ -283,6 +283,7 @@ async fn main() -> Result<()> {
             public_url: config.public_url.clone(),
             http_listen: Some(config.http_listen()),
             server_id: Some(secret_key.public()),
+            cloudflare_client_id: config.cloudflare_client_id.clone(),
             provider_auth: Some(provider_auth),
             server_keys: Some(server_keys),
         },
@@ -298,6 +299,7 @@ async fn main() -> Result<()> {
     app.load_voice_models().await?;
     app.refresh_chatgpt_default_model().await;
     app.load_public_url().await?;
+    app.start_cloudflare().await;
     app.start_users().await?;
     // Turns the last stop or crash cut off carry on before the apps connect, so they
     // find them running.
@@ -398,6 +400,8 @@ async fn main() -> Result<()> {
         Ok(served) => served?,
         Err(e) => log::warn!("the apps' HTTP ended badly: {e}"),
     }
+
+    app.stop_tunnel().await;
 
     if let Some(router) = over_iroh
         && let Err(e) = router.shutdown().await

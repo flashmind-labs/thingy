@@ -1424,6 +1424,10 @@ export async function webInvoke<T = unknown>(
       return (await client.call("ListRoutedModels", {})) as T;
     case "model_endpoints":
       return (await client.call("ListModelEndpoints", args)) as T;
+    case "get_cloudflare":
+      return (await client.call("GetCloudflare", {})) as T;
+    case "stop_cloudflare":
+      return (await client.call("StopCloudflare", {})) as T;
     case "set_public_url":
       return (await client.call("SetPublicUrl", { url: optStrArg(args, "url") })) as T;
     case "agent_metrics":

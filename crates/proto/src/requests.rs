@@ -1905,4 +1905,30 @@ requests! {
     /// Saves what the caller asks of every OpenRouter provider and answers with it. It
     /// replaces the `zdr` of each model's `ProviderRouting`.
     545 SetModelPrivacy { privacy: ModelPrivacy } => Call<ModelPrivacy>
+    /// How the server is published on the owner's Cloudflare domain. A server that cannot
+    /// says why in `unavailable`.
+    546 GetCloudflare {} => Call<CloudflareState>
+    /// Starts a Cloudflare sign-in that comes back to the desktop's loopback
+    /// `redirect_uri`. Owner only.
+    547 StartCloudflareSignIn { redirect_uri: String } => Call<ProviderAuthStart>
+    /// Finishes it; the state lists the domains for the next ten minutes. Owner only.
+    548 FinishCloudflareSignIn { code: String, state: String } => Call<CloudflareState>
+    /// Publishes the server at `name` on the domain `zone`, an id from the state; an empty
+    /// `name` is the domain itself. A name with a record changes nothing and answers it in
+    /// `in_use`, unless `replace` is set. Owner only.
+    549 PublishOnCloudflare {
+        zone: String,
+        name: String,
+        #[serde(default)]
+        replace: bool,
+    } => Call<CloudflarePublished>
+    /// Stops publishing at once and clears the public URL. The tunnel and the record stay
+    /// on Cloudflare. Owner only.
+    550 StopCloudflare {} => Call<CloudflareState>
+    /// Removes the tunnel and record a stop left; it needs a sign-in. `forget` needs none:
+    /// it leaves them on Cloudflare and drops them from the server. Owner only.
+    551 RemoveCloudflare {
+        #[serde(default)]
+        forget: bool,
+    } => Call<CloudflareState>
 }

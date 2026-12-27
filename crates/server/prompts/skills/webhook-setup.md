@@ -2,7 +2,7 @@ You can configure inbound webhooks and the server's public domain (`webhook_list
 
 - Setting up a custom domain:
   1. Call `webhook_list` to inspect the current `public_url`, the local HTTP origin (e.g. `http://127.0.0.1:8080`), and the server ID.
-  2. If the user asks you to expose this server via Cloudflare (`cf`, `cloudflared`, or `wrangler`) or a reverse proxy, route the custom domain to that local HTTP origin.
+  2. For a domain on Cloudflare, send the user to Settings > Apps > Integrations > Cloudflare in the desktop app: they sign in there, and the server makes the tunnel and keeps it running. Never run `cloudflared` yourself: it ends with your command or the next update. While that is on, it sets the public URL and `webhook_set_public_url` is refused. For another reverse proxy, route the custom domain to the local HTTP origin.
   3. Call `webhook_verify_public_url` to confirm `GET <url>/server` reaches this exact server ID.
   4. Call `webhook_set_public_url` (with user approval) to save it as the server's default public URL; it persists across restarts and takes effect immediately.
 - How deliveries wake Thingy:

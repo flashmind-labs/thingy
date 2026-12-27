@@ -858,6 +858,57 @@ wire_structs! {
         pub state: String,
     }
 
+    /// A domain on the signed-in Cloudflare account.
+    pub struct CloudflareZone {
+        pub id: String,
+        /// Such as `example.com`.
+        pub name: String,
+    }
+
+    /// The address the server is published at.
+    pub struct CloudflareSite {
+        pub url: String,
+        /// Whether the address reaches this server now.
+        pub connected: bool,
+        /// Why it does not; `None` while connected.
+        #[serde(default)]
+        pub problem: Option<String>,
+    }
+
+    /// How the server is published on the owner's Cloudflare domain.
+    pub struct CloudflareState {
+        /// Why this server cannot publish; `None` when it can.
+        #[serde(default)]
+        pub unavailable: Option<String>,
+        /// Only the server's owner may publish, stop or remove.
+        pub can_change: bool,
+        /// Whether a sign-in is still good, for `zones` and the calls that need one.
+        pub signed_in: bool,
+        /// The domains to pick from; empty when not signed in.
+        #[serde(default)]
+        pub zones: Vec<CloudflareZone>,
+        #[serde(default)]
+        pub published: Option<CloudflareSite>,
+        /// The address whose tunnel and record are still on Cloudflare after a stop.
+        #[serde(default)]
+        pub leftover: Option<String>,
+    }
+
+    /// A DNS record that already has the name.
+    pub struct CloudflareRecord {
+        /// Such as `CNAME`.
+        pub kind: String,
+        pub content: String,
+    }
+
+    /// What `PublishOnCloudflare` did.
+    pub struct CloudflarePublished {
+        pub state: CloudflareState,
+        /// The records in the way; when not empty, nothing changed.
+        #[serde(default)]
+        pub in_use: Vec<CloudflareRecord>,
+    }
+
     /// Status of one configurable server API key (never contains the secret).
     pub struct ServerServiceKeyStatus {
         pub service: ServerServiceKey,

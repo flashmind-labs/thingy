@@ -417,6 +417,11 @@ pub fn run_with(context: tauri::Context) {
             settings::webhooks::update_webhook,
             settings::webhooks::delete_webhook,
             settings::webhooks::set_public_url,
+            settings::webhooks::get_cloudflare,
+            settings::webhooks::connect_cloudflare,
+            settings::webhooks::publish_on_cloudflare,
+            settings::webhooks::stop_cloudflare,
+            settings::webhooks::remove_cloudflare,
         ]))
         .build(context)
         .expect("the app failed to start")

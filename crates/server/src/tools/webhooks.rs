@@ -847,6 +847,10 @@ impl Tool for SetPublicUrlTool {
             ));
         }
 
+        if let Err(error) = self.app.check_public_url_free().await {
+            return Ok(ToolResult::failure(id, format!("Not saved: {error}")));
+        }
+
         if let Err(error) = self
             .app
             .set_public_url(validated.clone(), self.user.id())

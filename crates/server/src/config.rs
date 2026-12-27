@@ -46,6 +46,9 @@ pub struct Config {
     /// listener, such as `https://hooks.example.com`, used to build inbound
     /// webhook URLs.
     pub public_url: Option<String>,
+    /// The Cloudflare OAuth client the owner signs in with to publish the
+    /// server on their domain. Unset, Settings offers no Cloudflare sign-in.
+    pub cloudflare_client_id: Option<String>,
     /// Folder containing the built web app bundle to serve at `/` alongside
     /// `/v1/*`. Unset disables web UI serving.
     pub web_dir: Option<PathBuf>,

@@ -54,7 +54,8 @@ declare global {
   }
 }
 
-const IS_TAURI = typeof window !== "undefined" && typeof window.__TAURI__ !== "undefined";
+/// False in the web app.
+export const IS_TAURI = typeof window !== "undefined" && typeof window.__TAURI__ !== "undefined";
 const core = IS_TAURI
   ? window.__TAURI__.core
   : {
@@ -99,8 +100,8 @@ const COMMAND_WAIT_MS = 120_000;
 /// Commands that wait on the user (sign-ins, dialogs) or do long work
 /// (reports, runs): no limit unless their call sets one.
 const UNTIMED = new Set([
-  "add_mcp_server_with", "connect_app", "connect_mcp_server", "join_account", "link_offer",
-  "report_collect", "report_issue", "report_send", "rerun_prompt", "save_file", "save_picture", "send_prompt",
+  "add_mcp_server_with", "connect_app", "connect_cloudflare", "connect_mcp_server", "join_account", "link_offer",
+  "publish_on_cloudflare", "remove_cloudflare", "report_collect", "report_issue", "report_send", "rerun_prompt", "save_file", "save_picture", "send_prompt",
   "set_mcp_auth", "sign_in", "start_over",
 ]);
 
