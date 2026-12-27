@@ -225,7 +225,7 @@ impl Owned {
     async fn start() -> Self {
         let fake = Fake::start().await;
         let db = TestDb::new().await.unwrap();
-        let owner = fake.user(db.store().await.unwrap(), "owner");
+        let owner = fake.user(db.store().await.unwrap(), "alice");
         let started = owner
             .start_cloudflare_auth("http://127.0.0.1:47131/callback")
             .await

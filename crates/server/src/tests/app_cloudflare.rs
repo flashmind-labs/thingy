@@ -31,7 +31,7 @@ impl World {
         let db = TestDb::new().await.unwrap();
         let store = db.store().await.unwrap();
         let key = SecretKey::from_bytes(&[7; 32]);
-        store.claim_instance("owner", &key.public()).await.unwrap();
+        store.claim_instance("alice", &key.public()).await.unwrap();
         let (dir, install) = fake();
         Self {
             cloudflare: Fake::start().await,
@@ -101,7 +101,7 @@ const URL: &str = "https://thingy.example.com";
 #[tokio::test]
 async fn an_address_lasts_through_a_restart_until_it_is_stopped_and_removed() {
     let world = World::new().await;
-    let owner = world.user("owner");
+    let owner = world.user("alice");
     let app = world.app().await;
     assert_eq!(
         sign_in(&world, &app, &owner).await.zones[0].name,
@@ -156,7 +156,7 @@ async fn an_address_lasts_through_a_restart_until_it_is_stopped_and_removed() {
 async fn only_the_owner_changes_anything() {
     let world = World::new().await;
     let app = world.app().await;
-    let guest = world.user("guest");
+    let guest = world.user("bob");
     let refused = |error: ApiError| assert!(matches!(error, ApiError::Unauthorized {}));
 
     refused(
@@ -179,7 +179,7 @@ async fn only_the_owner_changes_anything() {
     refused(app.restart_cloudflare(&guest).await.unwrap_err());
     refused(app.sign_out_cloudflare(&guest).await.unwrap_err());
 
-    sign_in(&world, &app, &world.user("owner")).await;
+    sign_in(&world, &app, &world.user("alice")).await;
     let seen = app.cloudflare_state(&guest).await.unwrap();
     assert!(!seen.can_change && !seen.signed_in && seen.zones.is_empty());
 }
@@ -188,7 +188,7 @@ async fn only_the_owner_changes_anything() {
 async fn publishing_is_refused_without_a_sign_in_or_during_another_change() {
     let world = World::new().await;
     let app = world.app().await;
-    let owner = world.user("owner");
+    let owner = world.user("alice");
     let error = app.publish_on_cloudflare(&owner, thingy()).await;
     assert!(error.unwrap_err().to_string().contains(SIGN_IN_FIRST));
 
@@ -219,7 +219,7 @@ async fn publishing_is_refused_without_a_sign_in_or_during_another_change() {
 #[tokio::test]
 async fn a_leftover_cloudflare_refuses_to_remove_can_be_forgotten() {
     let world = World::new().await;
-    let owner = world.user("owner");
+    let owner = world.user("alice");
     let app = world.app().await;
     sign_in(&world, &app, &owner).await;
     app.publish_on_cloudflare(&owner, thingy()).await.unwrap();
@@ -237,17 +237,17 @@ async fn a_leftover_cloudflare_refuses_to_remove_can_be_forgotten() {
 #[tokio::test]
 async fn a_start_puts_right_what_a_crash_left_half_done() {
     let world = World::new().await;
-    let owner = world.user("owner");
+    let owner = world.user("alice");
     let app = world.app().await;
     sign_in(&world, &app, &owner).await;
     app.publish_on_cloudflare(&owner, thingy()).await.unwrap();
     app.stop_tunnel().await;
-    app.set_public_url(None, "owner").await.unwrap();
+    app.set_public_url(None, "alice").await.unwrap();
     let app = world.app().await;
     assert_eq!(app.public_url().as_deref(), Some(URL));
 
     app.stop_cloudflare(&owner).await.unwrap();
-    app.set_public_url(Some(URL.to_owned()), "owner")
+    app.set_public_url(Some(URL.to_owned()), "alice")
         .await
         .unwrap();
     assert!(world.app().await.public_url().is_none());
@@ -256,14 +256,14 @@ async fn a_start_puts_right_what_a_crash_left_half_done() {
 #[tokio::test]
 async fn a_tunnel_that_opened_all_of_the_server_does_not_run_again() {
     let world = World::new().await;
-    let owner = world.user("owner");
+    let owner = world.user("alice");
     let app = world.app().await;
     sign_in(&world, &app, &owner).await;
     app.publish_on_cloudflare(&owner, thingy()).await.unwrap();
     app.stop_tunnel().await;
     let mut saved = app.cloudflare_saved().await.unwrap().unwrap();
     saved.site.webhooks_only = false;
-    app.save_cloudflare(Some(&saved), "owner").await.unwrap();
+    app.save_cloudflare(Some(&saved), "alice").await.unwrap();
 
     let app = world.app().await;
     assert!(app.cloudflare.runner.age().is_none() && app.public_url().is_none());
@@ -274,7 +274,7 @@ async fn a_tunnel_that_opened_all_of_the_server_does_not_run_again() {
 #[tokio::test]
 async fn a_stopped_address_starts_again_without_a_sign_in() {
     let world = World::new().await;
-    let owner = world.user("owner");
+    let owner = world.user("alice");
     let app = world.app().await;
     sign_in(&world, &app, &owner).await;
     app.publish_on_cloudflare(&owner, thingy()).await.unwrap();
@@ -295,7 +295,7 @@ async fn a_stopped_address_starts_again_without_a_sign_in() {
 #[tokio::test]
 async fn a_sign_in_cloudflare_ended_is_forgotten() {
     let world = World::new().await;
-    let owner = world.user("owner");
+    let owner = world.user("alice");
     let app = world.app().await;
     assert!(sign_in(&world, &app, &owner).await.signed_in);
 
@@ -309,7 +309,7 @@ async fn a_sign_in_cloudflare_ended_is_forgotten() {
 #[tokio::test]
 async fn a_new_local_address_says_to_publish_again() {
     let world = World::new().await;
-    let owner = world.user("owner");
+    let owner = world.user("alice");
     let app = world.app().await;
     sign_in(&world, &app, &owner).await;
     app.publish_on_cloudflare(&owner, thingy()).await.unwrap();
@@ -327,12 +327,12 @@ async fn a_record_sealed_with_another_key_does_not_lock_the_public_url() {
     let world = World::new().await;
     world
         .store
-        .set_cloudflare_sealed(Some(&[0; 64]), "owner")
+        .set_cloudflare_sealed(Some(&[0; 64]), "alice")
         .await
         .unwrap();
     let app = world.app().await;
     assert!(app.check_public_url_free().await.is_ok());
-    let state = app.cloudflare_state(&world.user("owner")).await.unwrap();
+    let state = app.cloudflare_state(&world.user("alice")).await.unwrap();
     assert!(state.published.is_none() && state.leftover.is_none());
 }
 
