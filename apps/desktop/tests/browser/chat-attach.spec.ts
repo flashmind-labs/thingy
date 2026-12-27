@@ -36,8 +36,15 @@ const look = (page: Page, url: string) => page.evaluate(async source => {
   canvas.width = image.width; canvas.height = image.height;
   const cx = canvas.getContext("2d");
   if (!cx) throw new Error("No canvas");
-  cx.drawImage(image, 0, 0);
-  const { data } = cx.getImageData(0, 0, canvas.width, canvas.height);
+  // On a busy computer WebKit can read a canvas back empty. A picture sent is a
+  // JPEG, which has no clear pixels, so a clear one means to read it again.
+  let data = new Uint8ClampedArray(4);
+  for (let tries = 0; tries < 100 && data[3] === 0; tries++) {
+    if (tries) await new Promise(resolve => setTimeout(resolve, 50));
+    cx.drawImage(image, 0, 0);
+    data = cx.getImageData(0, 0, canvas.width, canvas.height).data;
+  }
+  if (data[3] === 0) throw new Error("The picture never drew");
   let dark = 0;
   for (let at = 0; at < data.length; at += 4) if (data[at] < 128) dark++;
   return { width: image.width, height: image.height, dark, corner: data[0] };

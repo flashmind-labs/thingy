@@ -41,9 +41,10 @@ test("a network is created with an invite to share, joined, and left once confir
 
   await settings.getByRole("button", { name: "Create network" }).click();
   await settings.getByRole("textbox", { name: /Network name/ }).fill(" home ");
-  await answer(page, "get_rayfish", { ...none, networks: [home] });
   await settings.getByRole("button", { name: "Create", exact: true }).click();
   await expect(settings.getByText(CODE)).toBeVisible();
+  // The page reads the networks every few seconds, so what it reads changes only after the page did.
+  await answer(page, "get_rayfish", { ...none, networks: [home] });
   expect(await sent(page, "create_rayfish_network")).toEqual([{ name: "home" }]);
   expect(await sent(page, "invite_to_rayfish_network")).toEqual([{ network: "home" }]);
   await expect(settings.locator("[data-network=home]")).toContainText("thingy.home.ray");
@@ -52,15 +53,15 @@ test("a network is created with an invite to share, joined, and left once confir
 
   const both = { ...none, networks: [home, waiting] };
   await answer(page, "join_rayfish_network", both);
-  await answer(page, "get_rayfish", both);
   await settings.getByRole("button", { name: "Join network" }).click();
   await settings.getByRole("textbox", { name: /Invite code/ }).fill(` ${CODE} `);
   await settings.getByRole("button", { name: "Join", exact: true }).click();
+  await expect.poll(() => sent(page, "join_rayfish_network")).toEqual([{ code: CODE }]);
+  await answer(page, "get_rayfish", both);
   const asked = settings.locator(`[data-network=${waiting.name}]`);
   await expect(asked).toContainText("ef35da6a");
   await expect(asked).toContainText("Waiting for approval");
   await expect(asked.getByRole("button")).toHaveCount(0);
-  expect(await sent(page, "join_rayfish_network")).toEqual([{ code: CODE }]);
 
   const listed = settings.locator("[data-network=home]");
   await listed.getByRole("button", { name: "Leave" }).click();
@@ -68,11 +69,11 @@ test("a network is created with an invite to share, joined, and left once confir
   await listed.getByRole("button", { name: "Cancel" }).click();
   expect(await sent(page, "leave_rayfish_network")).toEqual([]);
   await answer(page, "leave_rayfish_network", none);
+  await listed.getByRole("button", { name: "Leave" }).click();
+  await listed.getByRole("button", { name: "Leave" }).click();
+  await expect.poll(() => sent(page, "leave_rayfish_network")).toEqual([{ network: "home" }]);
   await answer(page, "get_rayfish", none);
-  await listed.getByRole("button", { name: "Leave" }).click();
-  await listed.getByRole("button", { name: "Leave" }).click();
   await expect(settings.getByText("No networks yet.", { exact: false })).toBeVisible();
-  expect(await sent(page, "leave_rayfish_network")).toEqual([{ network: "home" }]);
 });
 
 test("the open page shows a machine that joined, and a refused code keeps the form", async ({ page }) => {
