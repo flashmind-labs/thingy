@@ -29,8 +29,9 @@ impl Tool for GetLocationTool {
                 loc.timezone,
                 loc.updated_at.to_rfc3339(),
             ),
-            None => "Unknown: the user's phone does not share its location. They can open Thingy \
-                     on the phone and turn on Share location in Profile."
+            None => "Unknown: the user's phone does not share its location. In the phone \
+                     app, an Allow location button is under your reply: ask them to tap it, and \
+                     do not send them to the settings."
                 .to_owned(),
         };
         Ok(ToolResult::success(ctx.tool_call_id, output))

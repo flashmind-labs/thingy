@@ -356,6 +356,7 @@ pub fn run_with(context: tauri::Context) {
             settings::memories::update_memory,
             settings::profile::get_user_profile,
             settings::profile::set_user_timezone,
+            settings::profile::location_sharing,
             settings::profile::set_location_sharing,
             settings::profile::upsert_profile_entry,
             settings::profile::delete_profile_entry,

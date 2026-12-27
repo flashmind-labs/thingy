@@ -65,3 +65,35 @@ test("a place search from history draws its places on a map", async ({ page }) =
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "open_url").map(call => call.args))).toEqual([{ url: "https://maps.apple.com/?ll=41.420000,2.200000&q=Corner%20Shop" }]);
   expect(errors).toEqual([]);
 });
+
+test("a place search with no location asks for it in the chat, then tries again", async ({ page }) => {
+  const errors = pageErrors(page);
+  const user = { role: "user", text: "Corner shops near me", at: 1, images: [], model: "", thinking: "" };
+  const call = { kind: "tool", name: "open_maps", label: null, success: false, route: null, shown: null, file: null, images: [], products: null, cards: null, chart: null, map: null, agent: null, output: "", arguments: null };
+  // Two calls that lacked it ask once.
+  const steps = [{ ...call, name: "get_location", success: true }, call, { kind: "text", html: "<p>I need your location.</p>" }];
+  await openDesktop(page, { open_session: [user, { role: "assistant", steps, replies: [], model: "" }], session_agents: [], session_files: [], session_sources: [], list_apps: [], location_sharing: false });
+  await page.evaluate(() => window.__navigation.rejectOnce("set_location_sharing"));
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+
+  const ask = page.getByRole("group", { name: "Location" });
+  await expect(ask).toHaveCount(1);
+  await ask.getByRole("button", { name: "Allow location" }).click();
+  await expect(ask.getByRole("alert")).toBeVisible();
+
+  await ask.getByRole("button", { name: "Allow location" }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(page.getByText("I allowed location. Try again.")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("a computer does not ask for the location", async ({ page }) => {
+  const user = { role: "user", text: "Where am I?", at: 1, images: [], model: "", thinking: "" };
+  const call = { kind: "tool", name: "get_location", label: null, success: true, route: null, shown: null, file: null, images: [], products: null, cards: null, chart: null, map: null, agent: null, output: "", arguments: null };
+  await openDesktop(page, { open_session: [user, { role: "assistant", steps: [call, { kind: "text", html: "<p>I do not know.</p>" }], replies: [], model: "" }], session_agents: [], session_files: [], session_sources: [], list_apps: [], location_sharing: null });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+
+  await expect(page.getByText("I do not know.")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "location_sharing"))).toBe(true);
+  await expect(page.getByRole("button", { name: "Allow location" })).toHaveCount(0);
+});

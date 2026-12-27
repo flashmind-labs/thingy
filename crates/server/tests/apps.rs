@@ -1128,7 +1128,7 @@ async fn a_map_shows_places_near_the_phone_or_says_why_not() {
     let c = h.client().await;
 
     let (why, shown) = mapped(&c, "Find Corner Shop").await;
-    assert!(!shown && why.contains("Share location"), "{why}");
+    assert!(!shown && why.contains("Allow location"), "{why}");
 
     c.call(&UpdateLocation {
         latitude: 41.4,

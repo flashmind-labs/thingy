@@ -147,6 +147,12 @@ export function pinDetail(pin: PlacePin): string | null {
   return [pin.address, away].filter(part => part !== null).join(" · ") || null;
 }
 
+/// Whether the result of a call says it lacked the phone's location, if the
+/// phone does not share it.
+export function wantsLocation(name: string, success: boolean): boolean {
+  return name === "get_location" || (!success && (name === "open_maps" || name === "place_save"));
+}
+
 const MAIL_APPS: readonly MailApp[] = ["gmail", "outlook", "fastmail"];
 
 function isMailApp(value: unknown): value is MailApp {

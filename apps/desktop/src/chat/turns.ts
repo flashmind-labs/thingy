@@ -17,10 +17,12 @@ import type { ChatBody, TurnThought } from "../ui/turn.ts";
 import { body } from "./chat.ts";
 import { send, stopAgent } from "./runs.ts";
 import { invoke } from "../ui/tauri.ts";
-import type { CalledCard, MapCard } from "./shown-state.ts";
+import { wantsLocation, type CalledCard, type MapCard } from "./shown-state.ts";
 
 /// What a tool sent with its result, shown under the reply.
 export interface ToolOutput {
+  name: string;
+  success: boolean;
   file: SentFile | null;
   /// A `send_image` result's pictures.
   images: SentImage[];
@@ -178,6 +180,7 @@ export function toolOutput(turn: Turn, x: ToolOutput, called: CalledCard | null)
   if (x.cards) items.push({ kind: "products", cards: { kind: "html", html: x.cards } });
   if (x.chart) items.push({ kind: "chart", chart: x.chart });
   if (x.map) items.push({ kind: "map", map: x.map });
+  if (wantsLocation(x.name, x.success) && !items.some(item => item.kind === "location")) items.push({ kind: "location" });
   if (called) items.push(called);
   if (x.choice) items.push({ kind: "choice", choice: x.choice });
   const sent: Sent = { pictures, items };

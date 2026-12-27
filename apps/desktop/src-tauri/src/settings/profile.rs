@@ -68,6 +68,12 @@ pub async fn set_user_timezone(
     Ok(wrap(&thingy, profile))
 }
 
+/// Whether this phone shares its location; `None` on a computer.
+#[tauri::command]
+pub fn location_sharing(thingy: Service<'_>) -> Option<bool> {
+    location::SUPPORTED.then(|| thingy.shares_location())
+}
+
 /// Shares this phone's location with the assistant, or stops.
 #[tauri::command]
 pub async fn set_location_sharing(

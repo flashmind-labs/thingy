@@ -302,6 +302,7 @@ function SentPart({ item }: { item: SentItem }) {
     case "file": return <SentFileCard file={item.file} />;
     case "chart": return <div className="dchart"><ChartView initial={item.chart} /></div>;
     case "map": return <PlacesMap map={item.map} />;
+    case "location": return <LocationAsk />;
     case "route": return <div className="dchart droute"><RouteView callId={item.callId} /></div>;
     case "shown": return <ShownView callId={item.callId} File={SentFileCard} />;
     case "choice": return <AnsweredChoiceCard choice={item.choice} />;
@@ -317,6 +318,37 @@ function PlacesMap({ map }: { map: MapCard }) {
 
   return <OpenUiMap pins={pins} selectedId={picked} onSelect={pick} title={map.title || null} height={280}
     onOpenUrl={url => void invoke("open_url", { url }).catch(() => {})} />;
+}
+
+/// Asks for the phone's location where it was missed. Draws nothing on a
+/// computer, or once the phone shares it.
+function LocationAsk() {
+  const [state, setState] = useState<{ kind: "hidden" | "ask" | "asking" } | { kind: "refused"; why: string }>({ kind: "hidden" });
+  useEffect(() => {
+    let active = true;
+    void invoke<unknown>("location_sharing").then(shared => { if (active && shared === false) setState({ kind: "ask" }); }, () => {});
+    return () => { active = false; };
+  }, []);
+
+  if (state.kind === "hidden") return null;
+
+  const allow = async () => {
+    setState({ kind: "asking" });
+
+    try {
+      await invoke("set_location_sharing", { on: true });
+      setState({ kind: "hidden" });
+      void send("I allowed location. Try again.");
+    } catch (error) {
+      setState({ kind: "refused", why: String(error) });
+    }
+  };
+
+  return <div className="dcard" role="group" aria-label="Location">
+    <div className="head"><b>Thingy needs your location for this</b></div>
+    {state.kind === "refused" && <div className="dmuted" role="alert" style={{ padding: "4px 16px 0" }}>{state.why}</div>}
+    <div className="acts"><button type="button" className="dbtn" disabled={state.kind === "asking"} onClick={event => { event.stopPropagation(); void allow(); }}>Allow location</button></div>
+  </div>;
 }
 
 function Stopped({ value }: { value: StoppedView }) {

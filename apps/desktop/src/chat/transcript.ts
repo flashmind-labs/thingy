@@ -55,6 +55,8 @@ export type SentItem =
   | { kind: "file"; file: SentFile }
   | { kind: "chart"; chart: Chart }
   | { kind: "map"; map: MapCard }
+  /// The button that shares the phone's location, for a call that lacked it.
+  | { kind: "location" }
   | CalledCard
   | { kind: "choice"; choice: AnsweredChoice };
 export interface Sent { pictures: readonly SentImage[]; items: readonly SentItem[] }

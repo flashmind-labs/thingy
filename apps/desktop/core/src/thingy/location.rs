@@ -100,6 +100,17 @@ impl Thingy {
         self.update_saved(|s| s.location_sharing = sharing);
     }
 
+    /// Whether the app has yet to ask for the location on its own.
+    pub fn location_unasked(&self) -> bool {
+        let saved = self.saved();
+        saved.location_sharing == LocationSharing::Off && !saved.location_asked
+    }
+
+    /// Notes that the user answered, so the app does not ask on its own again.
+    pub fn location_answered(&self) {
+        self.update_saved(|s| s.location_asked = true);
+    }
+
     /// Deletes the last position on the server, for a phone that stopped
     /// sharing. One that could not be deleted stays due.
     pub async fn delete_location(&self) -> Result<()> {

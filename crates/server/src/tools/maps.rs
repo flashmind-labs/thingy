@@ -19,8 +19,8 @@ const NEARBY_M: f64 = 30_000.0;
 const FRESH_LOCATION: TimeDelta = TimeDelta::hours(3);
 
 const NO_LOCATION: &str = "No map was shown: the user's phone has not shared where it is in the \
-last 3 hours, so what is near them is unknown. Tell them to open Thingy on the phone and turn on \
-Share location in Profile. If they named an area, call this again with its latitude and longitude.";
+last 3 hours, so what is near them is unknown. An Allow location button is under your reply: ask \
+them to tap it, and do not send them to the settings. If they named an area, call this again with its latitude and longitude.";
 
 pub(crate) struct OpenMapsTool {
     pub user: Arc<User>,

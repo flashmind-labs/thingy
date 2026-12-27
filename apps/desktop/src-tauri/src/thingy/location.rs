@@ -29,10 +29,14 @@ pub(crate) struct Sharing {
 /// without it. Off deletes the position the server has; with no connection
 /// that waits for the next check.
 pub(crate) async fn set(app: &AppHandle, thingy: &Arc<Thingy>, on: bool) -> Result<()> {
-    if on {
-        platform::allow(app).await?;
+    if on && !platform::ask(app).await? {
+        thingy.location_answered();
+        return Err(refused(
+            "Allow location for Thingy in the phone's settings, then try again.",
+        ));
     }
 
+    thingy.location_answered();
     thingy.set_location_sharing(if on {
         LocationSharing::On
     } else {
@@ -44,6 +48,27 @@ pub(crate) async fn set(app: &AppHandle, thingy: &Arc<Thingy>, on: bool) -> Resu
     Ok(())
 }
 
+/// Asks for the location the first time the linked app runs, so the user need
+/// not find the switch in Profile. The answer is final: a phone that refused,
+/// or allowed it and then stopped sharing, is not asked again.
+async fn ask_once(app: &AppHandle, thingy: &Arc<Thingy>) {
+    if !thingy.location_unasked() {
+        return;
+    }
+
+    match platform::allowed(app).await {
+        // Allowed before, so sharing is off because the user stopped it.
+        Ok(true) => thingy.location_answered(),
+        Ok(false) => {
+            if let Err(error) = set(app, thingy, true).await {
+                log::info!("location: not shared: {error}");
+            }
+        }
+        // Location is off on the whole phone. The next start asks.
+        Err(error) => log::info!("location: unable to ask yet: {error}"),
+    }
+}
+
 /// Reports the position now and then for as long as the app runs.
 pub(crate) async fn follow(app: AppHandle, thingy: Arc<Thingy>) {
     if !SUPPORTED {
@@ -51,6 +76,7 @@ pub(crate) async fn follow(app: AppHandle, thingy: Arc<Thingy>) {
     }
 
     thingy.until_linked().await;
+    ask_once(&app, &thingy).await;
     let mut reason = LocateReason::User;
 
     loop {
@@ -133,30 +159,38 @@ mod platform {
     use super::{AppHandle, DesktopError, Fix, Result, refused};
     use anyhow::Context;
     use tauri::plugin::PermissionState;
-    use tauri_plugin_geolocation::{Geolocation, GeolocationExt, PositionOptions};
+    use tauri_plugin_geolocation::{
+        Geolocation, GeolocationExt, PermissionStatus, PositionOptions,
+    };
 
     const TIMEOUT_MS: u32 = 10_000;
     const MAX_AGE_MS: u32 = 60_000;
 
-    /// Asks for the permission if the phone has not. Approximate is enough.
-    pub(super) async fn allow(app: &AppHandle) -> Result<()> {
-        let status = blocking(app, |location| location.request_permissions(None))
-            .await
-            .map_err(|error| {
-                log::warn!("location: unable to ask for the permission: {error}");
-                refused("Turn on location in the phone's settings, then try again.")
-            })?;
-        let allowed = [status.location, status.coarse_location]
-            .iter()
-            .any(|state| *state == PermissionState::Granted);
+    /// Asks for the permission if the phone has not, and says whether the
+    /// app has it. Approximate is enough.
+    pub(super) async fn ask(app: &AppHandle) -> Result<bool> {
+        status(app, |location| location.request_permissions(None)).await
+    }
 
-        if allowed {
-            Ok(())
-        } else {
-            Err(refused(
-                "Allow location for Thingy in the phone's settings, then try again.",
-            ))
-        }
+    /// Whether the app has the permission, without asking.
+    pub(super) async fn allowed(app: &AppHandle) -> Result<bool> {
+        status(app, |location| location.check_permissions()).await
+    }
+
+    async fn status(
+        app: &AppHandle,
+        read: impl FnOnce(
+            &Geolocation<tauri::Wry>,
+        ) -> tauri_plugin_geolocation::Result<PermissionStatus>
+        + Send
+        + 'static,
+    ) -> Result<bool> {
+        let status = blocking(app, read).await.map_err(|error| {
+            log::warn!("location: unable to read the permission: {error}");
+            refused("Turn on location on the phone, then try again.")
+        })?;
+
+        Ok([status.location, status.coarse_location].contains(&PermissionState::Granted))
     }
 
     pub(super) async fn position(app: &AppHandle) -> Result<Fix> {
@@ -199,7 +233,11 @@ mod platform {
 mod platform {
     use super::{AppHandle, Fix, Result, refused};
 
-    pub(super) async fn allow(_app: &AppHandle) -> Result<()> {
+    pub(super) async fn ask(_app: &AppHandle) -> Result<bool> {
+        Err(refused("Only a phone can share its location."))
+    }
+
+    pub(super) async fn allowed(_app: &AppHandle) -> Result<bool> {
         Err(refused("Only a phone can share its location."))
     }
 

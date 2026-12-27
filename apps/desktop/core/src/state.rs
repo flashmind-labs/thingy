@@ -292,6 +292,9 @@ pub struct Saved {
     /// Whether this phone's position goes to the assistant.
     #[serde(default)]
     pub location_sharing: LocationSharing,
+    /// Whether this phone has asked for the location on its own, which it does once.
+    #[serde(default)]
+    pub location_asked: bool,
 }
 
 /// Whether this phone shares its position with the assistant.
@@ -386,6 +389,7 @@ impl Default for Saved {
             appearance: Appearance::default(),
             timezone_manual: false,
             location_sharing: LocationSharing::Off,
+            location_asked: false,
         }
     }
 }
