@@ -740,6 +740,7 @@ impl App {
                     sent: sent_pictures.clone(),
                     client,
                     approved: Mutex::new(allowed_once.clone()),
+                    owner: self.is_owner(user).await.unwrap_or(false),
                     stop: cancel.clone(),
                 };
 
@@ -1065,6 +1066,7 @@ impl App {
                 conversation: &mut conversation,
                 started: turn_started,
                 failed: failed_tools,
+                resumes: !background,
             });
             return self.stopped_early(user, run, message, live, ran).await;
         };
@@ -1111,6 +1113,7 @@ impl App {
                 conversation: &mut conversation,
                 started: turn_started,
                 failed: failed_tools,
+                resumes: !background,
             });
             return self.stopped_early(user, run, message, live, ran).await;
         };
@@ -2057,12 +2060,22 @@ impl App {
 
         let finished = if let Some(ran) = ran {
             let restarted = status == RunStatus::Interrupted;
+            // A call still open here never ran, such as one that asked in its turn.
+            permissions::close_open_calls(ran.conversation, NOT_RUN);
             let open = keep_stopped(ran.conversation, String::new(), String::new(), restarted);
             let calls = steps::CallNotes {
                 failed: ran.failed.into_iter().chain(open).collect(),
                 ..steps::CallNotes::default()
             };
-            finish_stopped(user, run, ran.conversation, ran.started, &calls, status).await?
+            let finished =
+                finish_stopped(user, run, ran.conversation, ran.started, &calls, status).await?;
+
+            // Picked up when the server is back. The answer got calls done, so it is not stuck.
+            if restarted && ran.resumes && finished.is_some() {
+                recover::mark(user, run, true).await;
+            }
+
+            finished
         } else if kept {
             let chat = Uuid::parse_str(&run.session_id)?;
             let mut conversation = user
@@ -2136,7 +2149,12 @@ pub(super) struct Ran<'a> {
     started: DateTime<Utc>,
     /// The calls that failed.
     failed: HashSet<String>,
+    /// Whether a restart picks the turn up again, as it does a chat's.
+    resumes: bool,
 }
+
+/// The result of an open call when its turn was stopped before it ran.
+const NOT_RUN: &str = "Not done: the turn was stopped before this ran.";
 
 /// Saves a turn stopped before the model wrote, from `started` on.
 async fn finish_stopped(

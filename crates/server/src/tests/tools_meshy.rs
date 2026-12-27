@@ -112,6 +112,7 @@ impl Setup {
             sent: self.sent.clone(),
             client: self.client.clone(),
             approved: Mutex::new(approved.map(str::to_owned)),
+            owner: true,
             stop: self.stop.clone(),
         }
     }
@@ -296,6 +297,17 @@ async fn a_call_that_cannot_run_never_shows_a_card() {
         ),
         ("generate_3d", json!({ "images": [secret.path()] })),
         ("generate_3d", json!({ "images": [{ "attached": 1 }] })),
+        // What Meshy would refuse after the yes.
+        (
+            "generate_3d",
+            json!({ "prompt": "Fox", "model": "tripo:latest" }),
+        ),
+        ("remesh_3d", json!({ "input_task_id": "t", "size": 4 })),
+        (
+            "remesh_3d",
+            json!({ "input_task_id": "t", "topology": "hexagon" }),
+        ),
+        ("creative_lab_3d", json!({ "product": "lamp" })),
     ] {
         let refused = setup.call(tool, args.clone(), false).await;
         assert!(!refused.is_interrupt() && !refused.is_success(), "{args}");
@@ -327,11 +339,7 @@ async fn an_allowed_call_reaches_meshy_once() {
 #[tokio::test]
 async fn a_stop_settles_with_meshy() {
     for (status, says, deleted) in [
-        (
-            "PENDING",
-            "Stopped before Meshy began, so it was not charged",
-            1,
-        ),
+        ("PENDING", "so that one was not charged", 1),
         ("IN_PROGRESS", "fetch_3d with task_id task-1", 0),
     ] {
         let setup = Setup::new(Fake { status, ..rich() }).await;

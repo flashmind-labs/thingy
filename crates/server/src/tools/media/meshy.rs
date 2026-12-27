@@ -57,6 +57,8 @@ const PAID: [(&str, &str); 16] = [
 ];
 /// The free tool that gets the files of an earlier task.
 const FETCH: &str = "fetch_3d";
+/// The free tool that reads the account's credits and past tasks.
+const ACCOUNT: &str = "meshy_account";
 /// Where a tool puts its files, inside the call's own folder.
 const OUTPUT: &str = "out";
 const GLB: &str = "model/gltf-binary";
@@ -79,6 +81,8 @@ pub(crate) struct Meshy {
     pub(crate) client: ThreeDClient,
     /// The call the user just allowed, until it runs: one yes pays once.
     pub(crate) approved: Mutex<Option<String>>,
+    /// Whether the user owns the server. The account's records show everyone's tasks.
+    pub(crate) owner: bool,
     /// Ends the turn. A paid call reads this one rather than its own, to settle with Meshy.
     pub(crate) stop: CancellationToken,
 }
@@ -86,7 +90,8 @@ pub(crate) struct Meshy {
 /// Registers every Meshy tool, for a turn someone watches: only they can answer the cards.
 /// The group lets them load on demand.
 pub(crate) fn register(registry: &mut ToolRegistry, meshy: Meshy) -> Result<Group> {
-    let tools = hosted_tools(&meshy.client, Path::new(OUTPUT))?;
+    let mut tools = hosted_tools(&meshy.client, Path::new(OUTPUT))?;
+    tools.retain(|tool| meshy.owner || tool.name() != ACCOUNT);
     let names = tools
         .iter()
         .map(|tool| tool.name().to_ascii_uppercase())
@@ -162,6 +167,30 @@ fn label(key: &str) -> String {
     words
 }
 
+/// What in `args` the tool or Meshy would refuse by `schema`, found before the user is asked.
+fn refused_by(schema: &Value, args: &Map<String, Value>) -> Option<String> {
+    let known = &schema["properties"];
+
+    for (key, value) in args {
+        if schema["additionalProperties"] == false && known.get(key).is_none() {
+            return Some(format!("There is no argument `{key}`."));
+        }
+
+        if let Some(choices) = known[key]["enum"].as_array()
+            && !choices.contains(value)
+        {
+            return Some(format!("`{key}` takes one of {}.", known[key]["enum"]));
+        }
+    }
+
+    let missing = schema["required"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|key| !args.contains_key(*key))?;
+    Some(format!("`{missing}` is missing."))
+}
+
 fn shown_value(value: &Value) -> String {
     match value {
         Value::String(text) => shown_text(text),
@@ -188,6 +217,17 @@ impl MeshyTool {
             None => None,
             Some(_) => return Err("`name` is not taken here.".to_owned()),
         };
+
+        if let Some(reason) = refused_by(&self.inner.parameters(), &args) {
+            return Err(reason);
+        }
+
+        let other = args.get("model").and_then(Value::as_str);
+
+        if other.is_some_and(|model| !model.starts_with("meshy:")) {
+            return Err("`model` takes a Meshy model, such as meshy:latest.".to_owned());
+        }
+
         let mut inputs = Vec::new();
 
         for (key, kind) in self.files() {
@@ -294,11 +334,18 @@ impl MeshyTool {
             return Ok("Free".to_owned());
         }
 
-        let balance = self
-            .shared
-            .client
-            .meshy_get("openapi/v2/balance", &[])
-            .await;
+        if price.is_none() && self.inner.name() == "creative_lab_3d" {
+            return Err("`stage` must be prototype or build.".to_owned());
+        }
+
+        // The registry leaves these calls to end by themselves.
+        let balance = tokio::select! {
+            biased;
+            () = self.shared.stop.cancelled() => {
+                return Err("The user stopped it before anything was sent.".to_owned());
+            }
+            balance = self.shared.client.meshy_get("openapi/v2/balance", &[]) => balance,
+        };
         let left = match balance {
             Ok(balance) => balance["balance"].as_u64(),
             Err(error) if refusal(&error).is_some_and(|refused| refused.status == 401) => {
@@ -429,12 +476,8 @@ fn explain(error: &anyhow::Error) -> String {
             "Meshy refused this server's key. The owner can change it in Settings, under Models."
                 .to_owned()
         }
-        Some(MeshyError {
-            status: 402,
-            message,
-            ..
-        }) => format!(
-            "The Meshy account has too few credits, or a plan without API access: {message}"
+        Some(MeshyError { status: 402, .. }) => format!(
+            "The Meshy account has too few credits, or a plan without API access: {error:#}."
         ),
         _ => format!("{error:#}."),
     }
@@ -468,6 +511,12 @@ impl Tool for MeshyTool {
             } else {
                 *argument = file;
             }
+        }
+
+        if let Some(model) = schema["properties"].get_mut("model") {
+            model["description"] = json!(
+                "meshy: and a Meshy model, such as meshy:meshy-t2.5 for a clean low-poly mesh. Default meshy:latest"
+            );
         }
 
         if self.names_files() {
