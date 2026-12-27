@@ -108,7 +108,8 @@ impl LlmProvider for ProviderStub {
         let slow = request
             .messages
             .iter()
-            .any(|m| m.role == Role::User && m.content == "slow");
+            .rfind(|m| m.role == Role::User)
+            .is_some_and(|m| m.content == "slow");
         Box::pin(async_stream::stream! {
             if slow {
                 yield Ok(StreamEvent::ContentDelta("Working".into()));
@@ -788,7 +789,7 @@ async fn a_woken_agent_reaches_the_phone_only_when_it_asks_to() {
 }
 
 #[tokio::test]
-async fn a_routine_runs_without_its_chats_history_and_replies_in_it() {
+async fn a_routine_sees_its_chat_and_replies_in_it() {
     let h = Harness::new().await;
     let c = h.client().await;
     let session = Uuid::new_v4();
@@ -842,31 +843,13 @@ async fn a_routine_runs_without_its_chats_history_and_replies_in_it() {
     .await
     .expect("the run finishes");
 
-    // The model saw the routine's note alone, not the chat before it.
+    // The model saw the chat, then the routine's note.
     assert_eq!(
         *h.provider.asked.lock().unwrap(),
-        ["Worth it. Remind the user to drink tea."]
-    );
-    // A routine running in an existing chat keeps the prior user conversation
-    // and appends a summary of its result to the chat context.
-    let context = user.context(session).await.unwrap().expect("a context");
-    let asked: Vec<&str> = context
-        .conversation
-        .entries()
-        .iter()
-        .filter(|entry| entry.is_user())
-        .map(|entry| entry.content())
-        .collect();
-    assert_eq!(asked, ["Remember I prefer tea"]);
-    assert!(
-        context
-            .conversation
-            .entries()
-            .iter()
-            .any(|entry| entry.is_system_message()
-                && entry.content().contains("Routine run (Tea), the result:")),
-        "routine result note missing from chat context: {:?}",
-        context.conversation.entries()
+        [
+            "Remember I prefer tea",
+            "Worth it. Remind the user to drink tea."
+        ]
     );
 }
 

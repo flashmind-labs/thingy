@@ -6,7 +6,7 @@ use crate::{
     apps::shelf::Shelf,
     memory::skills::{self, INDEX_HEADER},
     protocol::{AppIntegration, DeviceKind},
-    routines::cron,
+    routines::cron::{self, Sees},
     routines::wake,
     store::{BotRow, BotTool, Location},
 };
@@ -102,7 +102,11 @@ impl App {
         }
 
         if let Some(label) = input.message.scheduled.as_deref() {
-            ephemeral.push(cron::scheduled_context(label));
+            let sees = match input.message.untrusted {
+                true => Sees::NoteOnly,
+                false => Sees::Chat,
+            };
+            ephemeral.push(cron::scheduled_context(label, sees));
         }
 
         if let Some(woken) = &input.message.woken {

@@ -1,7 +1,11 @@
 //! What a routine's past runs leave in the model's context: the latest one whole, so the user can
 //! answer it, and only the result of those before it.
 
-use crate::{app::context::CTX_METADATA_KEY, routines::cron};
+use crate::{
+    app::context::CTX_METADATA_KEY,
+    routines::{cron, wake},
+};
+use chrono::{DateTime, Utc};
 use flashmind::core::{Conversation, ConversationEntry, EntryKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -49,6 +53,18 @@ impl PastRun {
         }
     }
 
+    /// The entry that stands for the run, which started at `timestamp`.
+    pub(crate) fn entry(&self, timestamp: DateTime<Utc>) -> ConversationEntry {
+        ConversationEntry {
+            kind: EntryKind::Developer {
+                content: self.note(),
+                tag: None,
+                metadata: Some(json!({ RUN_KEY: self })),
+            },
+            timestamp,
+        }
+    }
+
     /// The run `entry` is tagged with, if any.
     fn of(entry: &ConversationEntry) -> Option<Self> {
         let EntryKind::Developer {
@@ -85,6 +101,28 @@ pub(crate) fn tag(conversation: &mut Conversation, run: &PastRun) {
     }
 }
 
+/// Records how a run that stopped to ask the user ended once they answered. Does nothing when the
+/// answered turn is not a routine's.
+pub(crate) fn finish_answered(conversation: &mut Conversation, outcome: Outcome, result: &str) {
+    let entries = conversation.entries();
+    let Some(start) = entries.iter().rposition(opens_run) else {
+        return;
+    };
+
+    if run_end(entries, start) < entries.len() {
+        return;
+    }
+
+    if let Some(run) = PastRun::of(&entries[start]) {
+        let run = PastRun {
+            outcome,
+            result: result.to_owned(),
+            ..run
+        };
+        tag(conversation, &run);
+    }
+}
+
 /// Replaces each tagged run of `routine` with its result, and drops all its quiet results but the
 /// newest.
 pub(crate) fn shrink(conversation: &mut Conversation, routine: &str) {
@@ -96,7 +134,7 @@ pub(crate) fn shrink(conversation: &mut Conversation, routine: &str) {
             && let Some(run) = PastRun::of(&entries[at]).filter(|run| run.routine == routine)
         {
             let end = run_end(entries, at);
-            let note = result_entry(&run, &entries[at]);
+            let note = run.entry(entries[at].timestamp);
             entries.splice(at..end, [note]);
 
             // The opening entry also sent context, such as the skills, that later turns left out
@@ -119,6 +157,35 @@ pub(crate) fn shrink(conversation: &mut Conversation, routine: &str) {
         .collect();
 
     entries.retain(|_| kept.pop().unwrap_or(true));
+}
+
+/// Whether `context` holds a conversation with the user rather than only standalone routine runs.
+pub(crate) fn has_conversation(context: &Conversation) -> bool {
+    let mut scheduled = false;
+
+    for entry in context.entries() {
+        match &entry.kind {
+            EntryKind::Developer { content, tag, .. } => {
+                if tag.as_deref() == Some("summary") {
+                    return true;
+                }
+
+                scheduled = cron::scheduled_label(content).is_some()
+                    || wake::woken_label(content).is_some();
+            }
+            EntryKind::User { content, .. } => {
+                let was_scheduled =
+                    mem::take(&mut scheduled) || cron::legacy_scheduled_label(content).is_some();
+
+                if !was_scheduled {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    false
 }
 
 /// Whether `entry` opens a routine's run, rather than being the result of one.
@@ -146,18 +213,6 @@ fn run_end(entries: &[ConversationEntry], start: usize) -> usize {
     }
 
     end
-}
-
-/// The result of `run`, which `opening` opened, as the entry that takes its place.
-fn result_entry(run: &PastRun, opening: &ConversationEntry) -> ConversationEntry {
-    ConversationEntry {
-        kind: EntryKind::Developer {
-            content: run.note(),
-            tag: None,
-            metadata: Some(json!({ RUN_KEY: run })),
-        },
-        timestamp: opening.timestamp,
-    }
 }
 
 /// Takes out of `entry` the record of the context sections its turn sent.

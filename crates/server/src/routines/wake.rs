@@ -397,7 +397,6 @@ async fn wake_target(
         cron_id: None,
         scheduled: None,
         always_sent: false,
-        forget_prior: false,
         woken: Some(Woken {
             label: event.label,
             rule,

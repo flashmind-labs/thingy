@@ -105,8 +105,7 @@ const SCHEDULED_TASK: &str = "Scheduled task";
 
 /// How the model answers a routine, sent only on routine turns.
 const SCHEDULED_RULE: &str = "The message is the note you wrote yourself when you set up \
-this task, not something the user said, and nobody is watching this chat. You see only \
-this note, not the chat's earlier messages. Do the task. \
+this task, not something the user said, and nobody is watching this chat. \
 To tell the user something, call notify_user, then write it to them in one or two short, \
 specific sentences of plain text, without Markdown; it is sent as the notification and \
 added to this chat as your message. A reminder is always sent. A check is sent only when \
@@ -124,6 +123,32 @@ When the task needs the user's Mac and it is not connected, do the rest, then ca
 wait_for_user if you have it: what is left runs by itself later, so never ask the user to \
 open Thingy or to ask you to resume. \
 You cannot set up or change reminders or routines here; end_routine ends only this one.";
+
+/// What a routine's run sees besides its note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sees {
+    /// The chat it lives in, with its own earlier runs.
+    Chat,
+    /// Nothing: the note holds outside text.
+    NoteOnly,
+}
+
+impl Sees {
+    /// How the model is told.
+    fn rule(self) -> &'static str {
+        match self {
+            Sees::Chat => {
+                "The earlier messages are background: the conversation this task belongs to and \
+                 what its earlier runs found. Do only this task. Do not answer old messages, do \
+                 not take an earlier yes as leave for a new action, and do not repeat news the \
+                 user already got here."
+            }
+            Sees::NoteOnly => {
+                "You see only this note, not the chat's earlier messages. Do the task."
+            }
+        }
+    }
+}
 
 /// Whether a routine's run tells the user whatever the model does: a digest,
 /// and a job that runs once, since nothing comes after a reminder the model
@@ -151,13 +176,14 @@ pub(crate) fn remove_changing_tools(registry: &mut ToolRegistry) {
 }
 
 /// The context lines for a routine's turn, read back by [`scheduled_label`].
-pub(crate) fn scheduled_context(label: &str) -> String {
+pub(crate) fn scheduled_context(label: &str, sees: Sees) -> String {
+    let sees = sees.rule();
     let label = label.replace('\n', " ");
     let label = label.trim();
     if label.is_empty() {
-        format!("{SCHEDULED_TASK}\n{SCHEDULED_RULE}")
+        format!("{SCHEDULED_TASK}\n{sees} {SCHEDULED_RULE}")
     } else {
-        format!("{SCHEDULED_TASK}: {label}\n{SCHEDULED_RULE}")
+        format!("{SCHEDULED_TASK}: {label}\n{sees} {SCHEDULED_RULE}")
     }
 }
 
@@ -307,7 +333,6 @@ pub(crate) async fn submit(
         cron_id: Some(job.id.to_string()),
         scheduled: Some(label.to_owned()),
         always_sent: always_sent(job),
-        forget_prior: !job.once,
         woken: None,
         images: Vec::new(),
         files: Vec::new(),

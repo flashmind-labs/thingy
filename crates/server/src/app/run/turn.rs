@@ -43,6 +43,7 @@ use crate::{
     protocol::{ApprovalDecision, Run, RunEvent, SPAWN_AGENT, Usage, desktop::Request},
     routines::cron,
     routines::events,
+    routines::history::{self, Outcome, PastRun},
     routines::waits,
     routines::wake,
     store::{
@@ -59,7 +60,7 @@ use crate::{
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use flashmind::{
-    core::{Agent, Conversation, ConversationEntry, EntryKind},
+    core::{Agent, Conversation, ConversationEntry},
     types::{
         AgentEvent, AgentInput, ToolCall, ToolRegistry,
         tool::{Tool, ToolResult},
@@ -151,6 +152,13 @@ impl App {
             .map(|mac| mac.connection.clone());
         let desktop = linked_mac.as_ref().map(|mac| mac.connection.clone());
         let desktop_linked = screen.is_some();
+        // A routine sees its chat, unless its run holds outside text. An answer goes on from
+        // the saved history as it is.
+        let sees_chat = is_cron && answer.is_none() && !message.untrusted;
+        let chats_model = match sees_chat && self.job_pick(TurnKind::Routines).is_none() {
+            true => self.conversation_model(user, chat).await?,
+            false => None,
+        };
         let model = if kind == TurnKind::Voice {
             self.model_for(TurnKind::Voice)
         } else {
@@ -159,6 +167,7 @@ impl App {
                 .clone()
                 .or_else(|| resumed.as_ref().map(|turn| turn.model.clone()))
                 .or(bot_model)
+                .or(chats_model)
                 .unwrap_or_else(|| self.model_for(kind))
         };
         // A chat whose compaction after its last turn did not happen, or whose model
@@ -173,8 +182,14 @@ impl App {
         let mut conversation =
             stored_context.map_or_else(Conversation::new, |context| context.conversation);
         drop_follow_ups(&mut conversation);
-        // A routine runs without the chat's history; its turn joins the context once it ends.
-        let chat_context = (is_cron && answer.is_none())
+
+        if sees_chat && let Some(routine) = message.cron_id.as_deref() {
+            history::shrink(&mut conversation, routine);
+        }
+
+        // A run on outside text goes without the chat's history; its turn joins the context
+        // once it ends.
+        let chat_context = (is_cron && answer.is_none() && message.untrusted)
             .then(|| mem::replace(&mut conversation, Conversation::new()));
 
         let thinking = message
@@ -1683,6 +1698,26 @@ impl App {
 
             parts.join("\n\n")
         };
+        // What the routine's later runs see of this one.
+        let outcome = match status {
+            RunStatus::Completed if silent => Outcome::Quiet,
+            RunStatus::Completed => Outcome::Told,
+            _ => Outcome::Unfinished,
+        };
+
+        let past_run = message.cron_id.as_ref().map(|routine| PastRun {
+            routine: routine.clone(),
+            label: message.scheduled.clone().unwrap_or_default(),
+            outcome,
+            result: routine_output.clone(),
+        });
+
+        if let Some(run) = &past_run {
+            history::tag(&mut conversation, run);
+        } else if answer.is_some() {
+            history::finish_answered(&mut conversation, outcome, &routine_output);
+        }
+
         let shift = used.len();
         let insert_at = usize::from(
             saved
@@ -1721,15 +1756,14 @@ impl App {
                 },
             });
         }
-        // A routine running in a chat with prior user conversation keeps that
+        // A run on outside text in a chat with prior user conversation keeps that
         // conversation and appends a summary of its result (or its raw entries
-        // while parked for approval so the open call can be resumed). A
-        // standalone routine chat replaces its context when it forgets prior
-        // runs.
+        // while parked for approval so the open call can be resumed). In a
+        // standalone routine chat it replaces the context.
         let mut stored = chat_context.and_then(|mut chat_context| {
-            let prior_chat = has_prior_conversation(&chat_context);
+            let prior_chat = history::has_conversation(&chat_context);
 
-            if !prior_chat && message.forget_prior {
+            if !prior_chat {
                 return None;
             }
 
@@ -1737,12 +1771,12 @@ impl App {
             // rather than left open.
             permissions::close_open_calls(&mut chat_context, permissions::SUPERSEDED);
 
-            if prior_chat && parked.is_none() {
-                if !routine_output.is_empty() {
-                    chat_context.add(ConversationEntry::system_message(routine_context_note(
-                        message.scheduled.as_deref(),
-                        &routine_output,
-                    )));
+            if parked.is_none() {
+                if let Some(run) = &past_run
+                    && !routine_output.is_empty()
+                {
+                    chat_context.add(run.entry(Utc::now()));
+                    history::shrink(&mut chat_context, &run.routine);
                 }
 
                 return Some(chat_context);
@@ -2250,48 +2284,6 @@ pub(super) async fn saved_memories(
             memory_context::discard_saved(conversation);
             Vec::new()
         }
-    }
-}
-
-/// Whether `context` holds prior user conversation rather than only standalone routine runs.
-fn has_prior_conversation(context: &Conversation) -> bool {
-    let mut scheduled = false;
-
-    for entry in context.entries() {
-        match &entry.kind {
-            EntryKind::Developer { content, tag, .. } => {
-                if tag.as_deref() == Some("summary") {
-                    return true;
-                }
-
-                scheduled = cron::scheduled_label(content).is_some()
-                    || wake::woken_label(content).is_some();
-            }
-            EntryKind::User { content, .. } => {
-                let was_scheduled =
-                    mem::take(&mut scheduled) || cron::legacy_scheduled_label(content).is_some();
-
-                if !was_scheduled {
-                    return true;
-                }
-            }
-            _ => {}
-        }
-    }
-
-    false
-}
-
-/// Summary note appended to an existing chat's model context after a routine runs in it.
-fn routine_context_note(label: Option<&str>, result: &str) -> String {
-    let label = label.map(str::trim).filter(|label| !label.is_empty());
-    let result = result.trim();
-
-    match (label, result.is_empty()) {
-        (Some(label), false) => format!("Routine run ({label}), the result:\n{result}"),
-        (Some(label), true) => format!("Routine run ({label}) completed with no text output."),
-        (None, false) => format!("Routine run, the result:\n{result}"),
-        (None, true) => "Routine run completed with no text output.".to_owned(),
     }
 }
 

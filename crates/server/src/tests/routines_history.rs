@@ -1,11 +1,11 @@
 use super::*;
-use crate::routines::cron::scheduled_context;
+use crate::routines::cron::{Sees, scheduled_context};
 use flashmind::types::ToolCall;
 
 /// A finished run of `routine`, as its turn is saved.
 fn run(routine: &str, outcome: Outcome, result: &str) -> Conversation {
     let mut run = Conversation::new();
-    run.add(turn_context(&scheduled_context("Check")));
+    run.add(turn_context(&scheduled_context("Check", Sees::Chat)));
     run.add(ConversationEntry::user("Check the build"));
     run.add(ConversationEntry::assistant_with_tool_calls(
         "",
@@ -156,7 +156,7 @@ fn context_sent_in_a_removed_run_is_sent_again() {
 #[test]
 fn untagged_runs_are_left_alone() {
     let mut chat = Conversation::new();
-    chat.add(turn_context(&scheduled_context("Check")));
+    chat.add(turn_context(&scheduled_context("Check", Sees::Chat)));
     chat.add(ConversationEntry::user("Check the build"));
     chat.add(ConversationEntry::assistant("It passed."));
     let before = chat.entries().len();
