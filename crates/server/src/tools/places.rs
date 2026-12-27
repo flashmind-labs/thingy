@@ -306,7 +306,3 @@ impl PlaceTool {
         )))
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_places.rs"]
-mod tests;

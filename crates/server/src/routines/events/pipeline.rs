@@ -578,7 +578,3 @@ async fn sweep_user(app: &Arc<App>, user: &Arc<User>, settings: &Settings) {
         log::warn!("events: unable to prune: {error:#}; user={user}");
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/routines_events_pipeline.rs"]
-mod tests;

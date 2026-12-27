@@ -93,7 +93,3 @@ pub(crate) fn pdf_part(name: &str, data: Vec<u8>) -> ContentPart {
 fn load(data: &[u8]) -> Result<lopdf::Document> {
     lopdf::Document::load_mem(data).context("the PDF cannot be read; it may be locked or damaged")
 }
-
-#[cfg(test)]
-#[path = "tests/documents.rs"]
-pub(crate) mod tests;

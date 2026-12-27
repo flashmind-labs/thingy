@@ -390,7 +390,3 @@ pub fn cap_tail(text: &str, max: usize) -> String {
 pub fn cap(text: &str, max: usize) -> String {
     text[..text.floor_char_boundary(max)].to_owned()
 }
-
-#[cfg(test)]
-#[path = "../tests/agent_steps.rs"]
-mod tests;

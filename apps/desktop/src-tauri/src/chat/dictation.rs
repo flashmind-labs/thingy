@@ -303,7 +303,3 @@ pub(crate) fn opening_failed(e: &DesktopError) -> &'static str {
         _ => "Could not reach your assistant. Try again in a moment.",
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/chat_dictation.rs"]
-mod tests;

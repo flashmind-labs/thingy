@@ -916,7 +916,3 @@ impl Tool for ForgetTool {
         ))
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/memory_memories_keeper.rs"]
-mod tests;

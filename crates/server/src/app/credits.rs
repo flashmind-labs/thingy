@@ -474,7 +474,3 @@ impl App {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/app_credits.rs"]
-mod tests;

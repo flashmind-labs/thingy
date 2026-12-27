@@ -769,7 +769,3 @@ pub(super) async fn list_model_endpoints(
 pub(super) async fn list_routed_models(cx: Cx, _: ListRoutedModels) -> Reply<RoutedModels> {
     Ok(cx.app.routed_models(&cx.user).await?)
 }
-
-#[cfg(test)]
-#[path = "../tests/api_settings.rs"]
-mod tests;

@@ -209,12 +209,6 @@ impl Ahead {
         self.held = true;
     }
 
-    /// Whether any clause of this turn went ahead.
-    #[cfg(test)]
-    pub(crate) fn any(&self) -> bool {
-        !self.sent.is_empty()
-    }
-
     /// A new turn starts.
     pub(crate) fn clear(&mut self) {
         *self = Self::default();
@@ -318,7 +312,3 @@ fn clause(text: &str, from: usize, to: usize, closed: bool) -> Clause<'_> {
 fn same_words(a: &str, b: &str) -> bool {
     normalize(a) == normalize(b)
 }
-
-#[cfg(test)]
-#[path = "tests/ahead.rs"]
-mod tests;

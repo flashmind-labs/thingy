@@ -118,7 +118,3 @@ fn size(bytes: usize) -> String {
         _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/agent_attachments.rs"]
-mod tests;

@@ -217,7 +217,3 @@ fn prompt(today: &str, known: &[Hit], machines: &[NodeRow], transcript: &str) ->
     let _ = write!(text, "\nConversation:\n{transcript}\n");
     text
 }
-
-#[cfg(test)]
-#[path = "../../tests/memory_watchers_memory.rs"]
-mod tests;

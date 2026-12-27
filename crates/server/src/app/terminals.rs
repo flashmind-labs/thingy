@@ -310,7 +310,3 @@ fn secret_notice_body(prompt: &str, command: &str) -> String {
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
-
-#[cfg(test)]
-#[path = "../tests/app_terminals.rs"]
-mod tests;

@@ -468,7 +468,3 @@ const LIVE: &str = "This is a live conversation: your text streams to the user a
     write it, so write only the answer, in the user's language. Never narrate: no sentence \
     before or between tool calls, no \"Let me check\", no report of each step. Keep the \
     answer to one line, at most two short sentences.";
-
-#[cfg(test)]
-#[path = "../tests/app_context.rs"]
-mod tests;

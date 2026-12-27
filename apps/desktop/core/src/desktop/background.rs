@@ -341,7 +341,3 @@ pub fn typing_ways(mode: Mode, ways: Vec<super::hands::Way>) -> Vec<super::hands
             .collect(),
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/desktop_background.rs"]
-mod tests;

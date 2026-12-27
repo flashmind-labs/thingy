@@ -247,7 +247,3 @@ impl Subagents {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/agent_subagents_run.rs"]
-mod tests;

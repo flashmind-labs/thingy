@@ -156,7 +156,3 @@ pub(crate) fn parse(written: &str, questions: &[(&str, &str)]) -> anyhow::Result
         .to_owned();
     Ok(Judged { chances, why })
 }
-
-#[cfg(test)]
-#[path = "../../tests/agent_planner_decide.rs"]
-mod tests;

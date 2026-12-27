@@ -1136,7 +1136,3 @@ pub enum Permission {
     #[strum(serialize = "Allow JavaScript from Apple Events")]
     ChromeJavaScript,
 }
-
-#[cfg(test)]
-#[path = "tests/desktop.rs"]
-mod tests;

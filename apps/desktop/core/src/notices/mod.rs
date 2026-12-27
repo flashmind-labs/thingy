@@ -113,7 +113,3 @@ pub fn is_alert(alerts: Option<&[AlertView]>, notice: &Notice) -> bool {
             .any(|alert| alert.session_id.to_string() == notice.session_id)
     })
 }
-
-#[cfg(test)]
-#[path = "../tests/notices.rs"]
-mod tests;

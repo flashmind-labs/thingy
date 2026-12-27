@@ -297,7 +297,3 @@ fn log_call(user: &str, call: &CallUsage) {
         ),
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/agent_metering.rs"]
-mod tests;

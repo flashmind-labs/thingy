@@ -192,7 +192,3 @@ fn target_host(args: &Value) -> Option<String> {
         .and_then(Value::as_str)?;
     Url::parse(url).ok()?.host_str().map(str::to_owned)
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_blocked.rs"]
-mod tests;

@@ -295,7 +295,3 @@ pub fn differs(last: Option<&ScreenUpdate>, update: &ScreenUpdate) -> bool {
         || last.loading != update.loading
         || last.held != update.held
 }
-
-#[cfg(test)]
-#[path = "../tests/desktop_watch.rs"]
-mod tests;

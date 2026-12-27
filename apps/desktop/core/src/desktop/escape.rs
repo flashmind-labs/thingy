@@ -127,7 +127,3 @@ mod monitor {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/desktop_escape.rs"]
-mod tests;

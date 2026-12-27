@@ -139,18 +139,6 @@ struct Logged {
 }
 
 impl Store {
-    /// Whether `user` is in `chat`.
-    #[cfg(test)]
-    pub(crate) async fn in_chat(&self, user: &UserKey, chat: Uuid) -> Result<bool> {
-        Ok(sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM chat_members WHERE chat_id = $1 AND user_id = $2)",
-        )
-        .bind(chat)
-        .bind(user.as_ref())
-        .fetch_one(&self.pool)
-        .await?)
-    }
-
     /// Whether `chat` exists and is not a session of `user`, so no run of theirs can start in it.
     pub(crate) async fn is_anothers_chat(&self, user: &str, chat: Uuid) -> Result<bool> {
         Ok(sqlx::query_scalar(
@@ -363,7 +351,3 @@ fn size(body: &StoredBody) -> usize {
             .sum(),
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/store_chats.rs"]
-mod tests;

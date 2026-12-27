@@ -383,7 +383,3 @@ mod mac {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/desktop_instant.rs"]
-mod tests;

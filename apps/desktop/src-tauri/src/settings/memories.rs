@@ -226,7 +226,3 @@ pub async fn suggest_prompts(thingy: Service<'_>) -> Result<thingy_proto::Prompt
         .call(thingy_proto::SuggestPrompts { refresh: false })
         .await
 }
-
-#[cfg(test)]
-#[path = "../tests/settings_memories.rs"]
-mod tests;

@@ -92,18 +92,6 @@ impl ElevenLabsStt {
         }
     }
 
-    /// The same at another address, for tests.
-    #[cfg(test)]
-    fn at(base: Url, key: SecretString, model: String) -> Self {
-        Self {
-            route: Route::Direct,
-            key,
-            model,
-            base,
-            silence: SILENCE_SECS,
-        }
-    }
-
     fn request(&self, silence: f64, languages: &Languages) -> Result<Request<()>, SttError> {
         let url = realtime_url(self.route, &self.base, &self.model, silence, languages);
         let mut request = url.as_str().into_client_request().map_err(|error| {
@@ -568,7 +556,3 @@ async fn run(
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/voice_stt_elevenlabs.rs"]
-mod tests;

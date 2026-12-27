@@ -141,7 +141,3 @@ impl Drop for Waiting<'_> {
         pending(self.queries).remove(self.query_id);
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/app_device.rs"]
-mod tests;

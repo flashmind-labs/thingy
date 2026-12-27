@@ -163,7 +163,3 @@ fn short_name(name: &str) -> String {
 pub(crate) fn per_million(price: Option<Decimal>) -> Option<f64> {
     (price? * Decimal::from(1_000_000)).to_f64()
 }
-
-#[cfg(test)]
-#[path = "../tests/agent_models.rs"]
-mod tests;

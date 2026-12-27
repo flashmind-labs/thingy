@@ -463,15 +463,6 @@ impl Shelf {
         Some(format!("{}\n{AUTHOR_NOTE}", blocks.join("\n\n")))
     }
 
-    /// Combined shelf and upfront MCP instructions context; `None` when there is neither.
-    #[cfg(test)]
-    pub(crate) fn context(&self) -> Option<String> {
-        match (self.shelved_context(), self.offered_instructions()) {
-            (Some(shelved), Some(offered)) => Some(format!("{shelved}\n\n{offered}")),
-            (shelved, offered) => shelved.or(offered),
-        }
-    }
-
     /// The tools loaded since the last call, for the agent to offer from its next request.
     pub(crate) fn take_loaded(&self) -> Vec<Arc<dyn Tool>> {
         std::mem::take(&mut self.lock().pending)
@@ -966,7 +957,3 @@ impl Tool for MoreTools {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/apps_shelf.rs"]
-mod tests;

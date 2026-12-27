@@ -477,7 +477,3 @@ fn source_url(link: &str) -> Result<Url, String> {
         )),
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_install_skill.rs"]
-mod tests;

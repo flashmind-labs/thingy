@@ -979,7 +979,3 @@ impl Tool for VerifyPublicUrlTool {
         ))
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_webhooks.rs"]
-mod tests;

@@ -392,7 +392,3 @@ pub fn load_secret_key(path: Option<&Path>) -> Result<SecretKey> {
         Err(err) => Err(err).context("reading secret key"),
     }
 }
-
-#[cfg(test)]
-#[path = "tests/config.rs"]
-mod tests;

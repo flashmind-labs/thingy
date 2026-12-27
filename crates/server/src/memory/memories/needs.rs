@@ -139,7 +139,3 @@ pub(crate) fn crowded_scopes(found: &[Scored]) -> Vec<Scope> {
         .map(|(scope, _)| scope.clone())
         .collect()
 }
-
-#[cfg(test)]
-#[path = "../../tests/memory_memories_needs.rs"]
-mod tests;

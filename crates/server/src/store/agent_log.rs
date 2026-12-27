@@ -112,7 +112,3 @@ impl Store {
         Ok(AgentLogPage { entries, next })
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/store_agent_log.rs"]
-mod tests;

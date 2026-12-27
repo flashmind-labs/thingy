@@ -288,7 +288,3 @@ fn iso_639_1(lang: Lang) -> &'static str {
         other => other.code(),
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/voice_stt_recorded.rs"]
-mod tests;

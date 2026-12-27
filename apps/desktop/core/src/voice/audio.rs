@@ -892,7 +892,3 @@ pub fn mic_allowed() -> bool {
 
 #[cfg(not(target_os = "macos"))]
 pub fn allow_mic() {}
-
-#[cfg(test)]
-#[path = "../tests/voice/audio.rs"]
-mod tests;

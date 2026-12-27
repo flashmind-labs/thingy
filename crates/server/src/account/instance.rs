@@ -115,7 +115,3 @@ pub fn link_code(key: &SecretKey, name: &str, now: SystemTime) -> Result<String>
         server = key.public(),
     ))
 }
-
-#[cfg(test)]
-#[path = "../tests/account_instance.rs"]
-mod tests;

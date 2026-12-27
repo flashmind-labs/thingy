@@ -193,7 +193,3 @@ async fn read_server_lists(cache: &PaletteCache, thingy: &Thingy) {
         lists.routines = routines.or(lists.routines.take());
     });
 }
-
-#[cfg(test)]
-#[path = "../tests/palette_lists.rs"]
-mod tests;

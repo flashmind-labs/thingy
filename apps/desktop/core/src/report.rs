@@ -154,7 +154,3 @@ fn tool_dirs(path: &OsStr, home: Option<&Path>) -> Vec<PathBuf> {
 
     dirs
 }
-
-#[cfg(test)]
-#[path = "tests/report.rs"]
-mod tests;

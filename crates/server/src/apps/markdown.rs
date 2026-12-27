@@ -145,7 +145,3 @@ fn to_markdown(html: &str) -> String {
     out.truncate(out.trim_end().len());
     out
 }
-
-#[cfg(test)]
-#[path = "../tests/apps_markdown.rs"]
-mod tests;

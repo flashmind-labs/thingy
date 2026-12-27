@@ -289,7 +289,3 @@ fn loud_bytes(samples: &[[u8; 2]]) -> usize {
         .map(|frame| frame.len() * 2)
         .sum()
 }
-
-#[cfg(test)]
-#[path = "../tests/api_transcribe.rs"]
-mod tests;

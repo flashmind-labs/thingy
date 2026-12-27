@@ -452,7 +452,3 @@ impl Store {
         Ok(deleted > 0)
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/store_bots.rs"]
-mod tests;

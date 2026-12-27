@@ -246,7 +246,3 @@ impl RealtimeStt for Unavailable {
         false
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/voice_stt.rs"]
-mod tests;

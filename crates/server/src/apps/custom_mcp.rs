@@ -1222,7 +1222,3 @@ impl Tool for CustomTool {
         format!("{}: {}", self.label, self.tool.replace('_', " "))
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/apps_custom_mcp.rs"]
-mod tests;

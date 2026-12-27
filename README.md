@@ -116,7 +116,7 @@ Requires Rust 1.99+, Docker (for Postgres with pgvector), Node and
 ### Run the server from source
 
 ```sh
-just test-db                          # Postgres on 127.0.0.1:55432, data in memory
+just test-db                          # Postgres on 127.0.0.1:55450, data in memory
 cp config.example.toml config.toml    # gitignored
 cargo run -p thingy-server -- config.toml
 ```

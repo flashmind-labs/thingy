@@ -135,7 +135,3 @@ impl Store {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/store_digest.rs"]
-mod tests;

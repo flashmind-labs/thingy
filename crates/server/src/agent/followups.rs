@@ -376,7 +376,3 @@ fn same_script(item: &str, reply: &str) -> bool {
         _ => true,
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/agent_followups.rs"]
-mod tests;

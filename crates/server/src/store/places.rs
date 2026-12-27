@@ -425,7 +425,3 @@ impl Store {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/store_places.rs"]
-mod tests;

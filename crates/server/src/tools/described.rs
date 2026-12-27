@@ -93,7 +93,3 @@ pub(crate) fn js_tool() -> Arc<dyn Tool> {
          - No files, network, processes, timers, imports or other tools.",
     )
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_described.rs"]
-mod tests;

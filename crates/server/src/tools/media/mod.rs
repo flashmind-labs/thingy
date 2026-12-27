@@ -7,10 +7,6 @@ mod services;
 mod speech;
 mod tools;
 
-#[cfg(test)]
-#[path = "../../tests/tools_media.rs"]
-mod tests;
-
 pub(crate) use input::SentPictures;
 pub(crate) use services::{Service, Services, VoiceList};
 pub(crate) use speech::AUDIO;

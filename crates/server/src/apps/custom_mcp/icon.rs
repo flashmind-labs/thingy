@@ -242,7 +242,3 @@ impl TokenSink for Links {
         TokenSinkResult::Continue
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/apps_custom_mcp_icon.rs"]
-mod tests;

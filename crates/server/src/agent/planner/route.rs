@@ -276,7 +276,3 @@ impl<'a> Routing<'a> {
         self.landed = Some(route);
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/agent_planner_route.rs"]
-mod tests;

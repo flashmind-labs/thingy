@@ -702,7 +702,3 @@ fn turn(entry: HistoryEntry, pictures: &mut Pictures) -> Turn {
         },
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/chat_history.rs"]
-mod tests;

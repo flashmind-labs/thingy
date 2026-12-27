@@ -420,7 +420,3 @@ impl Tool for DeleteDashboardTool {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_dashboards.rs"]
-mod tests;

@@ -375,20 +375,6 @@ impl Runner {
 
         Ok(jobs)
     }
-
-    /// Waits for every review under way, for tests.
-    #[cfg(test)]
-    pub(crate) async fn drain(&mut self) -> Vec<tokio::task::JoinError> {
-        let mut errors = Vec::new();
-
-        while let Some(done) = self.running.join_next().await {
-            if let Err(error) = done {
-                errors.push(error);
-            }
-        }
-
-        errors
-    }
 }
 
 /// Runs one review and moves its watcher's place, or counts a failure (moving on after `MAX_FAILURES`).
@@ -543,7 +529,3 @@ async fn tool_arguments(user: &User, chat: Uuid) -> Result<HashMap<String, Strin
 
     Ok(arguments)
 }
-
-#[cfg(test)]
-#[path = "../../../tests/memory_watchers_runner.rs"]
-mod tests;

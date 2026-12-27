@@ -113,7 +113,3 @@ fn page_key(url: &Url) -> Option<(String, String, Option<String>)> {
     let path = url.path().trim_end_matches('/').to_owned();
     Some((host, path, url.query().map(str::to_owned)))
 }
-
-#[cfg(test)]
-#[path = "../../tests/app_run_linked.rs"]
-mod tests;

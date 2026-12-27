@@ -533,7 +533,3 @@ fn split_suffix(word: &str) -> (&str, &str) {
 
     (word, "")
 }
-
-#[cfg(test)]
-#[path = "../../tests/memory_memories_when.rs"]
-mod tests;

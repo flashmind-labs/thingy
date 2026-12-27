@@ -253,7 +253,3 @@ fn same(named: &str, seen: &str) -> bool {
         || (named.chars().count() >= 3 && seen.starts_with(named))
         || (seen.chars().count() >= 3 && named.starts_with(seen))
 }
-
-#[cfg(test)]
-#[path = "../../tests/agent_planner_guard.rs"]
-mod tests;

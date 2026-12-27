@@ -411,7 +411,3 @@ fn no_sign_in(label: &str) -> String {
          or the URL is wrong."
     )
 }
-
-#[cfg(test)]
-#[path = "../../../tests/account_user_mcp.rs"]
-mod tests;

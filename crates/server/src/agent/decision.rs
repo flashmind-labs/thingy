@@ -244,30 +244,6 @@ impl DecisionTool {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_system_one_url(self, url: String) -> Self {
-        Self {
-            openrouter: self.openrouter.map(|p| p.with_system_one_url(url)),
-            ..self
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_decisions_url(self, url: String) -> Self {
-        Self {
-            openrouter: self.openrouter.map(|p| p.with_decisions_url(url)),
-            ..self
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_google_url(self, url: String) -> Self {
-        Self {
-            google: self.google.map(|p| p.with_endpoint(url)),
-            ..self
-        }
-    }
-
     /// Sends a minimal yes/no probe to `model` and returns elapsed latency or a client-safe error.
     pub async fn probe(&self, model: &DecisionModel) -> Result<Duration, String> {
         let questions = BTreeMap::from([(
@@ -584,7 +560,3 @@ fn format_answer_value(value: &Value) -> String {
         .collect::<Vec<_>>()
         .join(", ")
 }
-
-#[cfg(test)]
-#[path = "../tests/agent_decision.rs"]
-mod tests;

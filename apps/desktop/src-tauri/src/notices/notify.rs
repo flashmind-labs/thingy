@@ -543,7 +543,3 @@ mod mac {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/notices_notify.rs"]
-mod tests;

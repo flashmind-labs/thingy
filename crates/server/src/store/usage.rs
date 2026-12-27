@@ -334,7 +334,3 @@ fn totals(
         cost,
     })
 }
-
-#[cfg(test)]
-#[path = "../tests/store_usage.rs"]
-mod tests;

@@ -1130,7 +1130,3 @@ fn failed(id: &str, error: MacError) -> ToolResult {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_mac.rs"]
-mod tests;

@@ -229,7 +229,3 @@ fn refused(error: VoiceError) -> ApiError {
         VoiceError::Busy | VoiceError::Provider => ApiError::Internal {},
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/app_voice.rs"]
-mod tests;

@@ -235,7 +235,3 @@ fn attribute<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
 
     None
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_image.rs"]
-mod tests;

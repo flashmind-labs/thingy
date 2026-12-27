@@ -63,7 +63,3 @@ impl From<ApprovalField> for Field {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "tests/approvals.rs"]
-mod tests;

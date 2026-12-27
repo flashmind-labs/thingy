@@ -537,7 +537,3 @@ fn guess(action: Action, before: Option<&ScreenUpdate>) -> String {
         Action::Scroll => "it did not scroll; there may be nothing more to scroll there".to_owned(),
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/agent_planner_screen.rs"]
-mod tests;

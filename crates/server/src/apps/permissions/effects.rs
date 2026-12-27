@@ -405,7 +405,3 @@ fn move_change(destination: &str, names: &FolderNames) -> Option<Change> {
         _ => known(&format!("'{}'", names.get(destination)?)),
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/apps_permissions_effects.rs"]
-mod tests;

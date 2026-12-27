@@ -176,7 +176,3 @@ pub(super) async fn start(app: &Arc<App>, user: &Arc<User>, rows: Vec<EventRow>)
         .filter(|row| !taken.contains(&row.id))
         .collect()
 }
-
-#[cfg(test)]
-#[path = "../../tests/routines_events_routine.rs"]
-mod tests;

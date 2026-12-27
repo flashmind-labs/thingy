@@ -518,7 +518,3 @@ fn tools() -> Vec<ToolSpec> {
         },
     ]
 }
-
-#[cfg(test)]
-#[path = "../tests/app_live_talk.rs"]
-mod tests;

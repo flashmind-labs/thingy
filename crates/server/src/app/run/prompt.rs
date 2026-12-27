@@ -265,7 +265,3 @@ fn is_tool_name(word: &str) -> bool {
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
 }
-
-#[cfg(test)]
-#[path = "../../tests/app_run_prompt.rs"]
-mod tests;

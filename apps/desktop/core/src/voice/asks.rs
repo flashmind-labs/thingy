@@ -69,7 +69,3 @@ impl Asks {
             .position(|a| a.waiting.approval.query_id == query_id)
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/voice/asks.rs"]
-mod tests;

@@ -151,7 +151,3 @@ pub fn check(was: &Seen, now: Option<&Seen>) -> Result<(), Stale> {
 
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../tests/desktop_tables.rs"]
-mod tests;

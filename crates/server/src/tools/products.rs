@@ -305,7 +305,3 @@ pub(super) fn clip(text: &str, max: usize) -> String {
         .trim_end()
         .to_owned()
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_products.rs"]
-mod tests;

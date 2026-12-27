@@ -477,7 +477,3 @@ impl Store {
         Ok(affected > 0)
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/store_dashboards.rs"]
-mod tests;

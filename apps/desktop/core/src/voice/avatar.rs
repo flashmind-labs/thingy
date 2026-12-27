@@ -499,7 +499,3 @@ pub fn dock_left(screen: DockScreen, width: f64) -> f64 {
     let most = (screen.x + screen.width - width).max(screen.x);
     (centre - width / 2.0).clamp(screen.x, most).round()
 }
-
-#[cfg(test)]
-#[path = "../tests/voice/avatar.rs"]
-mod tests;

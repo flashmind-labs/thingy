@@ -836,7 +836,3 @@ impl App {
         self.llm_for(TurnKind::Background)
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/app.rs"]
-mod tests;

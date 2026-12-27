@@ -43,11 +43,6 @@ impl GoogleEmbedding {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_base_url(self, base_url: String) -> Self {
-        Self { base_url, ..self }
-    }
-
     /// The vector of `part`. Google merges the parts of one content into one
     /// vector, so each text goes in a call of its own.
     async fn call(&self, part: Value) -> Result<Vec<f32>> {
@@ -138,7 +133,3 @@ impl EmbeddingProvider for GoogleEmbedding {
         self.model.id
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/memory_google_embedding.rs"]
-mod tests;

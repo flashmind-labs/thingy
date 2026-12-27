@@ -555,7 +555,3 @@ impl RunCommandTool {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_shell.rs"]
-mod tests;

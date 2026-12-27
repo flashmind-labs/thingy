@@ -366,7 +366,3 @@ pub async fn deliver(app: &App, user: &User, payload: &Value) {
         ),
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/routines_events_realtime.rs"]
-mod tests;

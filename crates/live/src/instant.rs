@@ -776,7 +776,3 @@ fn strip_polite(mut words: String) -> String {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "tests/instant.rs"]
-mod tests;

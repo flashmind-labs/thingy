@@ -275,7 +275,3 @@ pub(crate) fn output(ask: ChoiceAsk, chosen: Chosen) -> String {
 
     serde_json::to_string(&answered).unwrap_or_default()
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_ask_user.rs"]
-mod tests;

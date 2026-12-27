@@ -358,7 +358,3 @@ fn text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
         .map(str::trim)
         .filter(|value| !value.is_empty())
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_documents.rs"]
-mod tests;

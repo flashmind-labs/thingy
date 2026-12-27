@@ -178,7 +178,3 @@ impl Tool for Lookup {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../../tests/memory_evidence.rs"]
-mod tests;

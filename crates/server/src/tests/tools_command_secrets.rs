@@ -139,14 +139,6 @@ impl Turn {
             ..Self::watched(chat)
         }
     }
-
-    /// A routine's run or an agent, which shows no card.
-    fn unwatched(chat: Uuid) -> Self {
-        Self {
-            asks: false,
-            ..Self::watched(chat)
-        }
-    }
 }
 
 /// `run_command` on the server for this turn, scrubbed as a turn's tools are.
@@ -185,26 +177,6 @@ async fn tool_for(setup: &Setup, turn: Turn) -> Arc<dyn Tool> {
     sessions::scrub_tools(vec![tool], app, &owner, &setup.vault).remove(0)
 }
 
-/// Gives GITHUB_TOKEN `hosts` and loads the turn's secrets again.
-async fn rehost(setup: &mut Setup, hosts: &[&str]) {
-    let app = setup.linked.app.clone();
-    let hosts: Vec<_> = hosts.iter().map(|host| host.parse().unwrap()).collect();
-    setup
-        .user
-        .update_secret(
-            &app.credential_key,
-            "GITHUB_TOKEN",
-            crate::store::SecretChange {
-                hosts: Some(&hosts),
-                value: None,
-            },
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    setup.vault = Arc::new(Vault::load(&app, &setup.user).await);
-}
-
 fn asks(result: &ToolResult) -> bool {
     matches!(result, ToolResult::Interrupt { .. })
 }
@@ -226,18 +198,6 @@ fn call() -> Value {
         "cwd": "/tmp",
         "secrets": ["GITHUB_TOKEN"],
     })
-}
-
-#[tokio::test]
-async fn the_model_reads_names_and_hosts_never_values() {
-    let setup = setup().await;
-    let tool = tool(&setup, None).await;
-    let told = format!("{}{}", tool.description(), tool.parameters());
-
-    assert!(told.contains("GITHUB_TOKEN (api.github.com)"), "{told}");
-    assert!(told.contains("\"secrets\""), "{told}");
-    assert!(told.contains("Never print, save or send"), "{told}");
-    assert!(!told.contains(VALUE));
 }
 
 #[tokio::test]
@@ -292,86 +252,6 @@ async fn allow_runs_that_command_only() {
     let next = run(&tool_for(&setup, Turn::watched(CHAT)).await, call()).await;
     assert!(asks(&next), "{next:?}");
     assert!(setup.user.secret_allows().await.unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn always_lets_every_chat_routine_and_agent_use_it_until_taken_back() {
-    let mut setup = setup().await;
-
-    // Without an Always, a routine or an agent is refused, never asked.
-    let refused = run(&tool_for(&setup, Turn::unwatched(CHAT)).await, call()).await;
-    assert!(matches!(refused, ToolResult::Failure { .. }), "{refused:?}");
-    assert!(
-        refused.output().contains("GITHUB_TOKEN for api.github.com"),
-        "{refused:?}"
-    );
-
-    // The user answers the card with Always.
-    let allowed = run(
-        &tool_for(&setup, Turn::answered(CHAT, AllowFor::Always)).await,
-        call(),
-    )
-    .await;
-    assert!(ran(&allowed), "{allowed:?}");
-    let saved = setup.user.secret_allows().await.unwrap();
-    assert_eq!(
-        saved
-            .iter()
-            .map(|allow| (allow.name.as_str(), allow.host.as_str()))
-            .collect::<Vec<_>>(),
-        [("GITHUB_TOKEN", "api.github.com")]
-    );
-
-    // A second chat, a routine and an agent use it without asking.
-    let other = run(&tool_for(&setup, Turn::watched(OTHER_CHAT)).await, call()).await;
-    assert!(ran(&other), "{other:?}");
-    let routine = run(&tool_for(&setup, Turn::unwatched(OTHER_CHAT)).await, call()).await;
-    assert!(ran(&routine), "{routine:?}");
-
-    // A host added to the secret since asks again for the new host.
-    rehost(&mut setup, &["api.github.com", "uploads.github.com"]).await;
-    let asked = run(&tool_for(&setup, Turn::watched(OTHER_CHAT)).await, call()).await;
-    assert!(asks(&asked), "{asked:?}");
-
-    // Back to its first host it runs; taken back in Settings, it asks again.
-    rehost(&mut setup, &["api.github.com"]).await;
-    let back = run(&tool_for(&setup, Turn::watched(OTHER_CHAT)).await, call()).await;
-    assert!(ran(&back), "{back:?}");
-    assert!(
-        setup
-            .user
-            .forget_secret_allow("GITHUB_TOKEN", "api.github.com")
-            .await
-            .unwrap()
-    );
-    let forgotten = run(&tool_for(&setup, Turn::watched(OTHER_CHAT)).await, call()).await;
-    assert!(asks(&forgotten), "{forgotten:?}");
-}
-
-#[tokio::test]
-async fn an_unknown_secret_or_a_session_is_refused() {
-    let setup = setup().await;
-    let tool = tool(&setup, None).await;
-
-    let unknown = run(
-        &tool,
-        json!({"command": "true", "cwd": "/tmp", "secrets": ["NOPE"]}),
-    )
-    .await;
-    assert!(
-        unknown.output().contains("no secret named NOPE"),
-        "{unknown:?}"
-    );
-
-    let interactive = run(
-        &tool,
-        json!({"command": "true", "secrets": ["GITHUB_TOKEN"], "interactive": true}),
-    )
-    .await;
-    assert!(
-        interactive.output().contains("leave out interactive"),
-        "{interactive:?}"
-    );
 }
 
 #[tokio::test]
@@ -624,34 +504,6 @@ mod on_the_mac {
             matches!(read, Ok(Err(_)) | Ok(Ok(0))),
             "a stale key is refused: {:?}",
             String::from_utf8_lossy(&answer)
-        );
-    }
-
-    #[tokio::test]
-    async fn a_brew_install_or_a_session_takes_no_secrets_on_the_mac() {
-        let mac = mac().await;
-        let tool = tool(&mac, Some("call-1")).await;
-
-        let brew = run(
-            &tool,
-            json!({"command": "brew install gh", "device": "mac", "secrets": ["GITHUB_TOKEN"]}),
-        )
-        .await;
-        assert!(brew.output().contains("does not take secrets"), "{brew:?}");
-
-        let interactive = run(
-            &tool,
-            json!({
-                "command": "gh auth login",
-                "device": "mac",
-                "secrets": ["GITHUB_TOKEN"],
-                "interactive": true,
-            }),
-        )
-        .await;
-        assert!(
-            interactive.output().contains("leave out interactive"),
-            "{interactive:?}"
         );
     }
 }

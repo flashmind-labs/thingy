@@ -256,7 +256,3 @@ fn prompt(job: &CronJob, report: &Report) -> String {
 
     text
 }
-
-#[cfg(test)]
-#[path = "../tests/routines_digest.rs"]
-mod tests;

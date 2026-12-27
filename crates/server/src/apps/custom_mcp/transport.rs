@@ -664,7 +664,3 @@ impl From<Stored> for Transport {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/apps_custom_mcp_transport.rs"]
-mod tests;

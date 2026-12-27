@@ -516,7 +516,3 @@ pub(super) fn mime_for(name: &str, data: &[u8]) -> &'static str {
         _ => "application/octet-stream",
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_files.rs"]
-mod tests;

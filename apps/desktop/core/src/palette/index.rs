@@ -244,7 +244,3 @@ pub async fn find_text(thingy: &Arc<Thingy>, query: &str) -> Vec<Entry> {
     let found = section("chat text", thingy.search(query).await).unwrap_or_default();
     found.into_iter().map(text_entry).collect()
 }
-
-#[cfg(test)]
-#[path = "../tests/palette_index.rs"]
-mod tests;

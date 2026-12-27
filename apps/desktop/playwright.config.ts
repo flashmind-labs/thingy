@@ -20,6 +20,7 @@ export default defineConfig({
     { name: "macOS", use: { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36" } },
     // The Mac app's web view is WebKit; specs that depend on it run here too.
     { name: "WebKit", testMatch: /(chat-attach|find|chat-files|reader-shadow|chat-click-scroll|chat-smooth|sidebar-wheel|server-connection|settings-mcp-react|settings-local-react|settings-secrets-react|window-look)\.spec\.ts/, use: { browserName: "webkit", userAgent: undefined, launchOptions: {} } },
-    { name: "Windows", use: { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36" } },
+    // Only the specs whose keys or window differ on Windows run again here.
+    { name: "Windows", testMatch: /(bar-open-center|bar-recent|chat-archive|chat-composer-react|find|settings-app-permissions-react|settings-local-react|sidebar-rail-react|window-chat-switch)\.spec\.ts/, use: { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36" } },
   ],
 });

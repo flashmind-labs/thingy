@@ -260,7 +260,3 @@ fn entries(files: &[DraftFile]) -> Vec<FileEntry> {
         })
         .collect()
 }
-
-#[cfg(test)]
-#[path = "tests/bundle.rs"]
-mod tests;

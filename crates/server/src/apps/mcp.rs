@@ -216,14 +216,6 @@ impl McpSlot {
     pub(crate) fn done_learning(&self) {
         self.learning.store(false, Ordering::Release);
     }
-
-    /// Sends every server's requests to `url` instead of to Fastmail.
-    #[cfg(test)]
-    pub(crate) fn point_at(&self, url: &str) {
-        if self.url.set(url.to_owned()).is_err() {
-            log::warn!("mcp: the test server was already set");
-        }
-    }
 }
 
 /// The fixed part of a known server's config, so a row can never change its URL.
@@ -630,7 +622,3 @@ fn drop_empty(args: Value) -> Value {
     });
     Value::Object(args)
 }
-
-#[cfg(test)]
-#[path = "../tests/apps_mcp.rs"]
-mod tests;

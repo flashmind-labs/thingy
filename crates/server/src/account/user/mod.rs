@@ -388,7 +388,3 @@ impl fmt::Display for User {
         f.write_str(&self.id)
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/account_user.rs"]
-mod tests;

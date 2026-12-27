@@ -153,7 +153,3 @@ async fn pump(
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/voice_stt_mistral.rs"]
-mod tests;

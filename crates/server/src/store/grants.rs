@@ -213,47 +213,4 @@ impl Store {
         .rows_affected();
         Ok(revoked > 0)
     }
-
-    /// Ages grant `id` and its uses past `GRANT_KEEP`, for pruning tests.
-    #[cfg(test)]
-    pub(crate) async fn age_grant(&self, id: Uuid) -> Result<()> {
-        let past = "now() - interval '40 days'";
-        sqlx::query(&format!(
-            "UPDATE grants SET expires_at = {past} WHERE id=$1"
-        ))
-        .bind(id)
-        .execute(&self.pool)
-        .await?;
-        sqlx::query(&format!(
-            "UPDATE grant_uses SET used_at = {past} WHERE grant_id=$1"
-        ))
-        .bind(id)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
-    }
-
-    /// Whether grant `id` and how many of its uses are still stored.
-    #[cfg(test)]
-    pub(crate) async fn grant_rows(&self, id: Uuid) -> Result<(bool, i64)> {
-        let grant: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM grants WHERE id=$1)")
-            .bind(id)
-            .fetch_one(&self.pool)
-            .await?;
-        let uses: i64 = sqlx::query_scalar("SELECT count(*) FROM grant_uses WHERE grant_id=$1")
-            .bind(id)
-            .fetch_one(&self.pool)
-            .await?;
-        Ok((grant, uses))
-    }
-
-    /// Makes grant `id` expire now, for tests of an expired grant.
-    #[cfg(test)]
-    pub(crate) async fn expire_grant(&self, id: Uuid) -> Result<()> {
-        sqlx::query("UPDATE grants SET expires_at = now() - interval '1 second' WHERE id=$1")
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
-        Ok(())
-    }
 }

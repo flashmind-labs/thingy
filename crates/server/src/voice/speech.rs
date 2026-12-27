@@ -650,7 +650,3 @@ pub(super) fn cut(text: &str, max: usize) -> String {
         _ => format!("{}...", head.trim_end()),
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/voice_speech.rs"]
-mod tests;

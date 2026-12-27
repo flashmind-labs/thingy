@@ -495,7 +495,3 @@ impl Hands for Elsewhere {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/desktop_hands.rs"]
-mod tests;

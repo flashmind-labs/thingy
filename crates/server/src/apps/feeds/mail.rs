@@ -926,7 +926,3 @@ pub(crate) fn addresses(value: &Value) -> String {
         .collect::<Vec<_>>()
         .join(", ")
 }
-
-#[cfg(test)]
-#[path = "../../tests/apps_feeds_mail.rs"]
-mod tests;

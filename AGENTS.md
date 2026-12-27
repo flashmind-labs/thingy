@@ -95,11 +95,21 @@ and wire representations independently. Prefer explicit
 
 ## Tests and development
 
+- Test through the app: an end-to-end test in `crates/server/tests/` or a spec in
+  `apps/desktop/tests/browser/`. Extend an existing one before adding another.
+- Do not add unit tests. The exceptions are permissions, secrets, sign-in, data
+  loss and the wire format, and only when no end-to-end test can reach the case.
+- While working, run only what covers the change: `just test <filter>` or
+  `npx playwright test <spec> --project=macOS`. Run everything once, before merging.
+- No fixed sleeps, and no test over 5 seconds.
 - Always run Rust tests with `cargo nextest run` instead of `cargo test`.
 - CI is off for now (no `.github/workflows`). Run the changelog check, format, lint and
   tests locally before merging.
-- Server tests need Postgres: use `just test`; plain `cargo nextest run -p thingy-server`
-  needs `THINGY_TEST_DATABASE_URL`.
+- Server tests need Postgres: use `just test`. It starts one shared container,
+  `thingy-pg`, and reuses it. Every worktree shares it, since each test gets its
+  own database: never start another one.
+- `just test` turns kache off so builds are incremental. Set `RUSTC_WRAPPER=` when
+  you call cargo directly.
 - The desktop is a separate Cargo workspace. Use `just desktop-dev`,
   `just desktop-check` and `just desktop-build`.
 - For app tools, check actual arguments with `just tool-schema` before coding.

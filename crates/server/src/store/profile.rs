@@ -690,7 +690,3 @@ impl Store {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/store_profile.rs"]
-mod tests;

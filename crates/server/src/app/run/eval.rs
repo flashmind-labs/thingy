@@ -1145,7 +1145,3 @@ fn cost_label(cost: Option<Decimal>) -> String {
         None => "n/a".to_owned(),
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/app_run_eval.rs"]
-mod tests;

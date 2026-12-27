@@ -357,7 +357,3 @@ fn clip(text: &str, chars: usize) -> String {
         .trim()
         .to_owned()
 }
-
-#[cfg(test)]
-#[path = "../tests/agent_titles.rs"]
-mod tests;

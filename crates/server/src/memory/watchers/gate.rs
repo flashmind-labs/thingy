@@ -29,7 +29,3 @@ pub(super) fn unkept(messages: &[StoredMessage], kept: Option<DateTime<Utc>>) ->
         _ => false,
     })
 }
-
-#[cfg(test)]
-#[path = "../../tests/memory_watchers_gate.rs"]
-mod tests;

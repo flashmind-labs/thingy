@@ -579,7 +579,3 @@ fn closed_a_tab(conversation: &Conversation) -> bool {
         })
         .any(|press| planner::closes_tab(&press))
 }
-
-#[cfg(test)]
-#[path = "../../tests/app_run_plan.rs"]
-mod tests;

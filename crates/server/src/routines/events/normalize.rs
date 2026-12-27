@@ -378,7 +378,3 @@ fn str_of<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a str> {
     keys.iter()
         .find_map(|key| value[*key].as_str().filter(|text| !text.is_empty()))
 }
-
-#[cfg(test)]
-#[path = "../../tests/routines_events_normalize.rs"]
-mod tests;

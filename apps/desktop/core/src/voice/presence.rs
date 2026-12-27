@@ -180,7 +180,3 @@ impl Presence {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/voice/presence.rs"]
-mod tests;

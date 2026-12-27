@@ -307,7 +307,3 @@ fn task(task: &str, waits: &[RoutineWait]) -> String {
 
     text
 }
-
-#[cfg(test)]
-#[path = "../tests/routines_waits.rs"]
-mod tests;

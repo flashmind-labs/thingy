@@ -349,15 +349,6 @@ fn project_tool(slug: &str) -> Option<(ToolApp, Acts)> {
     Some((ToolApp::Catalog(&PROJECT_APP), picked.acts))
 }
 
-/// The catalog app of `tool` and whether a call with `args` acts.
-#[cfg(test)]
-pub(crate) fn call_acts(tool: &str, args: &Value) -> Option<(&'static CatalogApp, bool)> {
-    match lookup(tool)? {
-        (ToolApp::Catalog(app), acts) => Some((app, acts.on(args))),
-        (ToolApp::Added { .. } | ToolApp::Mac, _) => None,
-    }
-}
-
 /// The card that asks to allow `tool` with `args`.
 pub(crate) fn approval_for(app: &ToolApp, tool: &str, args: &Value) -> Approval {
     let names = FolderNames::default();

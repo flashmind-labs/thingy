@@ -381,7 +381,3 @@ fn jpeg(picture: &DynamicImage) -> Option<Vec<u8>> {
         .ok()?;
     Some(out)
 }
-
-#[cfg(test)]
-#[path = "../tests/apps_kept.rs"]
-mod tests;

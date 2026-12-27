@@ -216,14 +216,6 @@ impl Services {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn of(clients: Vec<(Service, Arc<dyn LlmProvider>)>) -> Self {
-        Self {
-            clients,
-            prices: None,
-        }
-    }
-
     /// About what `request` costs with `picked` in dollars, or `None` where nobody says.
     pub(super) async fn price(
         &self,

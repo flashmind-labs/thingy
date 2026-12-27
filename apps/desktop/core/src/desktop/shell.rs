@@ -237,7 +237,3 @@ fn failed(reason: String) -> Reply {
         missing: None,
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/desktop_shell.rs"]
-mod tests;

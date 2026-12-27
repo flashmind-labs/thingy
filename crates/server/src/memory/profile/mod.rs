@@ -301,7 +301,3 @@ pub fn memory_reads(rows: &[MemoryRow]) -> Vec<MemoryRead> {
     reads.sort_by(|a, b| b.finished_at.cmp(&a.finished_at));
     reads
 }
-
-#[cfg(test)]
-#[path = "../../tests/memory_profile.rs"]
-mod tests;

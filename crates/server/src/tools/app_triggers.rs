@@ -645,7 +645,3 @@ impl Tool for DeleteAppTriggerTool {
         ))
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_app_triggers.rs"]
-mod tests;

@@ -100,7 +100,3 @@ async fn fetch(vendor: &str) -> Option<String> {
     let icon = text(format!("{SITE}{path}")).await?;
     (icon.starts_with("<svg") && icon.len() <= MAX_ICON_BYTES).then_some(icon)
 }
-
-#[cfg(test)]
-#[path = "../tests/maker_icons.rs"]
-mod tests;

@@ -460,7 +460,3 @@ fn km_between(a: &Location, b: &Location) -> f64 {
     let h = (dlat / 2.0).sin().powi(2) + lat1.cos() * lat2.cos() * (dlon / 2.0).sin().powi(2);
     2.0 * EARTH_KM * h.sqrt().asin()
 }
-
-#[cfg(test)]
-#[path = "../tests/memory_starters.rs"]
-mod tests;

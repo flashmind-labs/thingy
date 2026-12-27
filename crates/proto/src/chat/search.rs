@@ -71,7 +71,3 @@ fn snippet(text: &str, at: Range<usize>) -> String {
 
     snippet
 }
-
-#[cfg(test)]
-#[path = "../tests/chat_search.rs"]
-mod tests;

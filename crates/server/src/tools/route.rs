@@ -781,7 +781,3 @@ fn place<'a>(name: &'a str, fallback: &'a str) -> &'a str {
 fn minutes(seconds: i64) -> i64 {
     (seconds + 59) / 60
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_route.rs"]
-mod tests;

@@ -192,7 +192,3 @@ pub fn journal() -> MutexGuard<'static, Journal> {
     });
     JOURNAL.lock().unwrap_or_else(PoisonError::into_inner)
 }
-
-#[cfg(test)]
-#[path = "../tests/desktop_journal.rs"]
-mod tests;

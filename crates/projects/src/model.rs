@@ -146,7 +146,3 @@ impl fmt::Display for ForgejoUrl {
         f.write_str(self.as_ref())
     }
 }
-
-#[cfg(test)]
-#[path = "tests/model.rs"]
-mod tests;

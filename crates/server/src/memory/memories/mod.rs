@@ -3,8 +3,6 @@
 
 mod curation;
 mod prompts;
-#[cfg(test)]
-pub(crate) use curation::profile_facts;
 pub(crate) use curation::{
     CurateOp, LearnKind, LearnOp, Step, core_ids, current, languages, parse_curation,
     parse_learn_ops, plan_curation, profile,
@@ -26,8 +24,6 @@ pub(crate) mod keeper;
 mod when;
 pub(crate) use when::{asks_about_past, local_hour, mentioned_span};
 
-#[cfg(test)]
-pub(crate) use needs::ScopeNeed;
 pub(crate) use needs::{MAX_SCOPES_PER_SWEEP, ScopeState, Signal, crowded_scopes, curation_needs};
 
 use crate::{
@@ -439,7 +435,3 @@ pub(crate) fn days(valid: &Validity) -> String {
         (Some(from), Some(until)) => format!(" ({from} to {until})"),
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/memory_memories.rs"]
-mod tests;

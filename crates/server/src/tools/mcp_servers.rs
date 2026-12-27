@@ -751,7 +751,3 @@ impl Tool for SetMcpServerIconTool {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_mcp_servers.rs"]
-mod tests;

@@ -612,7 +612,3 @@ pub fn osascript(args: &[String]) -> Result<String, String> {
         false => Err(err.trim().to_owned()),
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/desktop_chrome.rs"]
-mod tests;

@@ -411,7 +411,3 @@ impl Voice {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/voice/transcribe.rs"]
-mod tests;

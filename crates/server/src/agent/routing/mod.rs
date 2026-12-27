@@ -218,7 +218,3 @@ impl From<Sort> for Option<ProviderSort> {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/agent_routing.rs"]
-mod tests;

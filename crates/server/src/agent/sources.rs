@@ -110,7 +110,3 @@ fn page_key(url: &Url) -> String {
         None => text,
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/agent_sources.rs"]
-mod tests;

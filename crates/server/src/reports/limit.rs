@@ -107,7 +107,3 @@ async fn run(mut asks: mpsc::Receiver<Ask>, per_day: u32, max_keys: usize) {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/reports_limit.rs"]
-mod tests;

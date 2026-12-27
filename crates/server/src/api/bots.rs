@@ -97,7 +97,3 @@ pub(super) async fn update_bot(cx: Cx, req: UpdateBot) -> Reply<Bot> {
 pub(super) async fn delete_bot(cx: Cx, DeleteBot { id }: DeleteBot) -> Reply<()> {
     found(cx.user.delete_bot(id.trim()).await?)
 }
-
-#[cfg(test)]
-#[path = "../tests/api_bots.rs"]
-mod tests;

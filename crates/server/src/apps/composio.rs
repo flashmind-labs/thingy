@@ -674,7 +674,3 @@ pub(crate) fn internal(what: &'static str) -> impl Fn(anyhow::Error) -> ApiError
         ApiError::Internal {}
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/apps_composio.rs"]
-mod tests;

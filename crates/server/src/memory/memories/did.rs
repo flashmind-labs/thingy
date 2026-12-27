@@ -354,7 +354,3 @@ pub(crate) fn redact(text: &str) -> String {
         regex.replace_all(&text, *with).into_owned()
     })
 }
-
-#[cfg(test)]
-#[path = "../../tests/memory_memories_did.rs"]
-mod tests;

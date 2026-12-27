@@ -70,7 +70,3 @@ fn cut(mut text: String) -> String {
     text.truncate(text.floor_char_boundary(DETAIL_MAX));
     text
 }
-
-#[cfg(test)]
-#[path = "tests/details.rs"]
-mod tests;

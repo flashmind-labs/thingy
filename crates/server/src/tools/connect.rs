@@ -356,7 +356,3 @@ pub(super) async fn keep_alive<T>(
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_connect.rs"]
-mod tests;

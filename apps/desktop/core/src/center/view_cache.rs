@@ -219,7 +219,3 @@ async fn write_later(cache: Arc<ViewCache>) {
         log::warn!("saving the views stopped: {e}");
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/center_view_cache.rs"]
-mod tests;

@@ -678,15 +678,6 @@ impl Thingy {
         self.updates.send_replace(None);
     }
 
-    /// Whether the events stream is followed.
-    #[cfg(test)]
-    fn following(&self) -> bool {
-        self.follow
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some()
-    }
-
     /// The newest update id, each time the events stream names one. It
     /// reads None once the stream is no longer followed.
     pub async fn watch_updates(&self) -> Result<watch::Receiver<Option<i64>>> {

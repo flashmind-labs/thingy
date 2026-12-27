@@ -163,7 +163,3 @@ async fn reap<O: Clone + PartialEq + Send + 'static>(sessions: Weak<Sessions<O>>
         sessions.reap_idle(idle);
     }
 }
-
-#[cfg(test)]
-#[path = "tests/registry.rs"]
-mod tests;

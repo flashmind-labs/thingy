@@ -205,7 +205,3 @@ impl Firebase {
             .await
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/push_fcm.rs"]
-mod tests;

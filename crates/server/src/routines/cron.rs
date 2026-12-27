@@ -980,7 +980,3 @@ pub fn register_tools(
         SCHEDULE_ONCE,
     )));
 }
-
-#[cfg(test)]
-#[path = "../tests/routines_cron.rs"]
-mod tests;

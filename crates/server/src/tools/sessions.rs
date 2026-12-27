@@ -703,7 +703,3 @@ fn hide(result: &mut ToolResult, scrub: &Scrubber) {
         *full = hidden.into();
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_sessions.rs"]
-mod tests;

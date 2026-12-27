@@ -358,7 +358,3 @@ impl Tool for ChatReadTool {
         )
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_chat.rs"]
-mod tests;

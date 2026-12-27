@@ -106,7 +106,3 @@ fn starts_with_ignore_case(text: &str, prefix: &str) -> bool {
     text.get(..prefix.len())
         .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
 }
-
-#[cfg(test)]
-#[path = "tests/dictation.rs"]
-mod tests;

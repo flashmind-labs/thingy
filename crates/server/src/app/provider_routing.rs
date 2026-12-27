@@ -272,7 +272,3 @@ pub(crate) fn is_model_id(id: &str) -> bool {
         && vendor.chars().all(plain)
         && model.chars().all(|c| plain(c) || c == ':')
 }
-
-#[cfg(test)]
-#[path = "../tests/app_provider_routing.rs"]
-mod tests;

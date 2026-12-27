@@ -52,7 +52,3 @@ impl User {
 fn refusal(error: RayfishError) -> ApiError {
     ApiError::bad_request(error.to_string())
 }
-
-#[cfg(test)]
-#[path = "../../tests/account_user_rayfish.rs"]
-mod tests;

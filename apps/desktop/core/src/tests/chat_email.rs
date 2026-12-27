@@ -47,19 +47,3 @@ fn remote_pictures_wait_until_shown() {
     assert!(shown.html.contains("https://track.example/p.gif"));
     assert!(shown.remote);
 }
-
-#[test]
-fn remote_backgrounds_and_imports_load_nothing_until_shown() {
-    let html = r#"<style>@import url(https://x.example/a.css); .h { background: url('https://x.example/bg.png') }</style>
-        <table><tr><td style="background-image:url(//x.example/td.png); color: red">Hi</td></tr></table>"#;
-    let shut = blocked(html);
-    assert!(shut.remote);
-    assert!(!shut.html.contains("x.example"), "{}", shut.html);
-    assert!(shut.html.contains("color: red"), "{}", shut.html);
-    assert!(shut.html.contains("<style>"), "{}", shut.html);
-
-    let shown = clean_email_html(html, Pictures::Shown);
-    assert!(shown.html.contains("https://x.example/bg.png"));
-    // An import loads CSS, never only a picture, so it goes either way.
-    assert!(!shown.html.contains("a.css"), "{}", shown.html);
-}

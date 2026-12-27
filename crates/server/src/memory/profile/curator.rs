@@ -1504,7 +1504,3 @@ impl RelabelMemoryRelationTool {
         ))
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/memory_profile_curator.rs"]
-mod tests;

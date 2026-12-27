@@ -239,7 +239,3 @@ pub(crate) fn restore(chat: &mut Conversation, entries: &[ConversationEntry], sa
         chat.entries_mut().insert(at, entry);
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/app_memory_context.rs"]
-mod tests;

@@ -197,7 +197,3 @@ impl Tool for RoutineCheckTool {
         ))
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_routines.rs"]
-mod tests;

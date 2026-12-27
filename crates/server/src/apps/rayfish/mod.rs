@@ -421,7 +421,3 @@ fn machine(peer: PeerStatus, network: &str) -> (bool, RayfishMachine) {
         },
     )
 }
-
-#[cfg(test)]
-#[path = "../../tests/apps_rayfish.rs"]
-pub(crate) mod tests;

@@ -81,7 +81,3 @@ fn context(detail: &UpdateDetail) -> String {
 
     text
 }
-
-#[cfg(test)]
-#[path = "../../tests/routines_events_update_chat.rs"]
-mod tests;

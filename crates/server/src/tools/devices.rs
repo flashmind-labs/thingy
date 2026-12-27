@@ -243,7 +243,3 @@ fn same(a: &str, b: &str) -> bool {
     };
     plain(a) == plain(b)
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_devices.rs"]
-mod tests;

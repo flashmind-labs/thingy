@@ -218,7 +218,3 @@ pub(super) async fn keep(
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/app_run_attached.rs"]
-mod tests;

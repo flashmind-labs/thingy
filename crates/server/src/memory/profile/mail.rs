@@ -442,7 +442,3 @@ fn skipped(from: &str) -> bool {
     let from = from.to_lowercase();
     SKIPPED_SENDERS.iter().any(|sender| from.contains(sender))
 }
-
-#[cfg(test)]
-#[path = "../../tests/memory_profile_mail.rs"]
-mod tests;

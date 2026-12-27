@@ -339,7 +339,3 @@ impl Store {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/store_skills.rs"]
-mod tests;

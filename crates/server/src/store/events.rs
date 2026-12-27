@@ -652,7 +652,3 @@ fn triage_fields(row: &PgRow, id: i64, summary: &str) -> Result<TriageRow> {
         delivered: delivered.is_some(),
     })
 }
-
-#[cfg(test)]
-#[path = "../tests/store_events.rs"]
-mod tests;

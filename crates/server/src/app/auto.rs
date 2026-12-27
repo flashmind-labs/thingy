@@ -69,7 +69,3 @@ async fn last_turn(user: &User, session: Uuid) -> Option<TurnRecord> {
         .ok()
         .flatten()
 }
-
-#[cfg(test)]
-#[path = "../tests/app_auto.rs"]
-mod tests;

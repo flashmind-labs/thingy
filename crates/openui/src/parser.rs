@@ -748,7 +748,3 @@ fn tail_variable(buffer: &str, pending: &str) -> Option<String> {
 
     (!used).then(|| tail.to_owned())
 }
-
-#[cfg(test)]
-#[path = "tests/parser.rs"]
-mod tests;

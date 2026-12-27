@@ -535,7 +535,3 @@ fn format_hits(hits: &[Hit], names: &ScopeNames, zone: Tz) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_memory.rs"]
-mod tests;

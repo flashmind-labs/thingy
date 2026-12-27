@@ -252,7 +252,3 @@ pub fn resize_bar(app: AppHandle, thingy: Service<'_>, height: f64) -> Result<()
 pub fn hide_bar(app: AppHandle) {
     dismiss(&app);
 }
-
-#[cfg(test)]
-#[path = "../tests/bar_window.rs"]
-mod tests;

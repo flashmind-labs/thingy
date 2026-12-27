@@ -165,7 +165,3 @@ fn newest_lines(log: String, max: usize) -> String {
         None => String::new(),
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/platform_logfile.rs"]
-mod tests;

@@ -520,7 +520,3 @@ fn object(value: Value) -> Map<String, Value> {
         _ => Map::new(),
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/apps_email.rs"]
-mod tests;

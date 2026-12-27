@@ -104,7 +104,3 @@ forward_llm!(RecentAttachments {
         self.inner.complete(request)
     }
 });
-
-#[cfg(test)]
-#[path = "../tests/agent_tool_attachments.rs"]
-mod tests;

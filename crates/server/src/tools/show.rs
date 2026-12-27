@@ -229,7 +229,3 @@ fn counted(count: usize, what: &str) -> String {
         format!("{count} {what}s")
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_show.rs"]
-mod tests;

@@ -221,7 +221,3 @@ async fn create(gh: &Path, issue: &Issue, label: bool) -> Result<String, IssueEr
         .map(str::to_string)
         .ok_or(IssueError::NoUrl)
 }
-
-#[cfg(test)]
-#[path = "tests/issue.rs"]
-mod tests;

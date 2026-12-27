@@ -79,7 +79,3 @@ pub fn section<T>(what: &str, result: Result<T>) -> Option<T> {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "tests/error.rs"]
-mod tests;

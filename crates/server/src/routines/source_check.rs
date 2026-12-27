@@ -116,7 +116,3 @@ pub(crate) async fn call(user: &User, check: &SourceCheck) -> Result<String> {
 
     Ok(result.output())
 }
-
-#[cfg(test)]
-#[path = "../tests/routines_source_check.rs"]
-mod tests;

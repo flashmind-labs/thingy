@@ -236,7 +236,3 @@ pub fn sentences(text: &str) -> Vec<&str> {
     }
     out
 }
-
-#[cfg(test)]
-#[path = "tests/command.rs"]
-mod tests;

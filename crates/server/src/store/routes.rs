@@ -81,7 +81,3 @@ impl Store {
         Ok(card.map(serde_json::from_value).transpose()?)
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/store_routes.rs"]
-mod tests;

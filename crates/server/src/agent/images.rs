@@ -339,7 +339,3 @@ pub fn replace_with_descriptions(
 
     parts.extend(files);
 }
-
-#[cfg(test)]
-#[path = "../tests/agent_images.rs"]
-mod tests;

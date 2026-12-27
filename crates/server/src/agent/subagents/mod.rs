@@ -276,7 +276,3 @@ impl Subagents {
         lock(&self.tasks).abort_all();
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/agent_subagents.rs"]
-mod tests;

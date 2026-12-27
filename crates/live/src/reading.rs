@@ -231,7 +231,3 @@ impl Fillers {
         None
     }
 }
-
-#[cfg(test)]
-#[path = "tests/reading.rs"]
-mod tests;

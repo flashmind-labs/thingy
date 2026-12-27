@@ -54,7 +54,3 @@ impl Store {
             .collect()
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/store_chat_allows.rs"]
-mod tests;

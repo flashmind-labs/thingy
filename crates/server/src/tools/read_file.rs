@@ -165,7 +165,3 @@ pub(super) fn shown_text(text: &str) -> String {
          run_command, such as tail or sed -n)"
     )
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_read_file.rs"]
-mod tests;

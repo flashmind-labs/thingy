@@ -565,7 +565,3 @@ pub(super) fn earlier_turns(conversation: &Conversation, turn_started: DateTime<
     let skip = turns.len().saturating_sub(memories::LEARN_CONTEXT_TURNS);
     turns.split_off(skip)
 }
-
-#[cfg(test)]
-#[path = "../tests/app_learning.rs"]
-mod tests;

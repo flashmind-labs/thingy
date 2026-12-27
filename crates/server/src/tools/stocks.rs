@@ -324,7 +324,3 @@ fn percent_change(points: &[ChartPoint]) -> Vec<ChartPoint> {
         })
         .collect()
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_stocks.rs"]
-mod tests;

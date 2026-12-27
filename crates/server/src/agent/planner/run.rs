@@ -2822,7 +2822,3 @@ fn plain_dashes(line: &str) -> String {
 fn step_id() -> String {
     format!("live_{}", Uuid::new_v4().simple())
 }
-
-#[cfg(test)]
-#[path = "../../tests/agent_planner_run.rs"]
-mod tests;

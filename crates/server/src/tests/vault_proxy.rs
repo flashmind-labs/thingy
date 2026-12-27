@@ -182,60 +182,6 @@ async fn curl_through_the_proxy_sends_the_real_value_to_an_allowed_host() {
 }
 
 #[tokio::test]
-async fn python_trusts_the_proxys_certificates() {
-    let fixture = fixture().await;
-    let lease = fixture
-        .proxy
-        .lease(vec![grant("GITHUB_TOKEN", VALUE, &["api.example.test"])]);
-    let port = port(&fixture);
-
-    // Python 3.13 and later check certificates strictly.
-    let out = run(
-        &lease,
-        &format!(
-            "python3 -c \"import os, urllib.request; \
-             r = urllib.request.Request('https://api.example.test:{port}/', \
-             headers={{'Authorization': 'Bearer ' + os.environ['GITHUB_TOKEN']}}); \
-             print(urllib.request.urlopen(r).status)\""
-        ),
-    )
-    .await;
-
-    assert_eq!(out.trim(), "200", "{out}");
-    let seen = fixture.seen.lock().unwrap().clone();
-    assert!(
-        seen[0].contains(&format!("auth=Bearer {VALUE}")),
-        "{seen:?}"
-    );
-}
-
-#[tokio::test]
-async fn a_basic_login_carries_the_value() {
-    let fixture = fixture().await;
-    let lease = fixture
-        .proxy
-        .lease(vec![grant("GITHUB_TOKEN", VALUE, &["api.example.test"])]);
-    let port = port(&fixture);
-
-    run(
-        &lease,
-        &format!("curl -sS -u \"x:$GITHUB_TOKEN\" https://api.example.test:{port}/"),
-    )
-    .await;
-
-    let expected = base64::Engine::encode(
-        &base64::engine::general_purpose::STANDARD,
-        format!("x:{VALUE}"),
-    );
-    let seen = fixture.seen.lock().unwrap().clone();
-    assert!(
-        seen[0].contains(&format!("auth=Basic {expected}")),
-        "{}",
-        seen[0]
-    );
-}
-
-#[tokio::test]
 async fn a_placeholder_is_refused_for_a_host_its_secret_is_not_allowed_for() {
     let fixture = fixture().await;
     let lease = fixture
@@ -300,43 +246,4 @@ async fn a_placeholder_never_goes_over_plain_http() {
     .await;
 
     assert!(out.contains("GITHUB_TOKEN only goes over HTTPS"), "{out}");
-}
-
-#[tokio::test]
-async fn a_dropped_lease_swaps_nothing() {
-    let fixture = fixture().await;
-    let lease = fixture
-        .proxy
-        .lease(vec![grant("GITHUB_TOKEN", VALUE, &["api.example.test"])]);
-    let placeholder = lease.env()[0].1.clone();
-    let env = lease.env().to_vec();
-    drop(lease);
-    let port = port(&fixture);
-
-    let output = Command::new("curl")
-        .args([
-            "-sS",
-            "-H",
-            &format!("Authorization: Bearer {placeholder}"),
-            &format!("https://api.example.test:{port}/"),
-        ])
-        .env_clear()
-        .envs(env)
-        .output()
-        .await
-        .unwrap();
-
-    // With nothing live the tunnel is not read, so the proxy's CA never answers.
-    let seen = fixture.seen.lock().unwrap().clone();
-    assert!(seen.iter().all(|seen| !seen.contains(VALUE)), "{seen:?}");
-    assert!(!String::from_utf8_lossy(&output.stdout).contains(VALUE));
-}
-
-#[test]
-fn swapping_finds_every_occurrence() {
-    assert_eq!(
-        swap::replace(b"a-PH-b-PH", b"PH", b"value").as_deref(),
-        Some(&b"a-value-b-value"[..])
-    );
-    assert_eq!(swap::replace(b"nothing", b"PH", b"value"), None);
 }

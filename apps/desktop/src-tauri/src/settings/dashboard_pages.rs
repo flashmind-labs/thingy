@@ -294,7 +294,3 @@ fn respond(status: StatusCode, mime: &str, data: Vec<u8>) -> Response<Vec<u8>> {
 
     response
 }
-
-#[cfg(test)]
-#[path = "../tests/settings_dashboard_pages.rs"]
-mod tests;

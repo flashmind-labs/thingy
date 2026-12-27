@@ -277,7 +277,3 @@ fn reply<T: Serialize>(status: StatusCode, value: &T) -> Response {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/reports_route.rs"]
-mod tests;

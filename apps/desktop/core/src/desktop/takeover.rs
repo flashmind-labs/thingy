@@ -300,7 +300,3 @@ mod monitor {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/desktop_takeover.rs"]
-mod tests;

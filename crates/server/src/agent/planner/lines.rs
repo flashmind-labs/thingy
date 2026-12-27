@@ -1073,7 +1073,3 @@ fn quote(text: &str) -> String {
         .replace('\n', "\\n");
     format!("\"{escaped}\"")
 }
-
-#[cfg(test)]
-#[path = "../../tests/agent_planner_lines.rs"]
-mod tests;

@@ -571,13 +571,6 @@ impl MacSession {
         }
     }
 
-    /// The session, waiting `wait` for each reply instead of `REPLY_WAIT`.
-    #[cfg(test)]
-    pub(crate) fn with_reply_wait(mut self, wait: Duration) -> Self {
-        self.reply_wait = wait;
-        self
-    }
-
     /// Follows how many times the Mac said it holds an action for the user,
     /// such as while they took over the mouse.
     pub(crate) fn holdings(&self) -> watch::Receiver<u64> {

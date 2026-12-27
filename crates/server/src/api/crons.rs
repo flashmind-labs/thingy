@@ -113,7 +113,3 @@ pub(super) async fn suggest_cron_name(
             }
         })
 }
-
-#[cfg(test)]
-#[path = "../tests/api_crons.rs"]
-mod tests;

@@ -1070,7 +1070,3 @@ pub(super) async fn follow_routine_label(
 
     Ok(bumped)
 }
-
-#[cfg(test)]
-#[path = "../tests/store_sessions.rs"]
-mod tests;

@@ -48,12 +48,6 @@ impl OpenAiRealtime {
         let base = Url::parse(OPENAI_URL).expect("the OpenAI URL is valid");
         Self { key, model, base }
     }
-
-    /// The same at another address, for tests.
-    #[cfg(test)]
-    pub(super) fn at(base: Url, key: SecretString, model: String) -> Self {
-        Self { key, model, base }
-    }
 }
 
 impl RealtimeBrain for OpenAiRealtime {

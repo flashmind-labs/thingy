@@ -524,7 +524,3 @@ async fn renew(user: &User, run: &Run, chat: Uuid, reply: &str) -> Result<()> {
     user.restore_run_chat(&run.id).await?;
     user.renew_alert(chat, reply).await
 }
-
-#[cfg(test)]
-#[path = "../tests/routines_wake.rs"]
-mod tests;

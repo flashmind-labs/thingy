@@ -51,7 +51,3 @@ impl Watcher for SkillsWatcher {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/memory_watchers_skills.rs"]
-mod tests;

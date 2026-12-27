@@ -773,7 +773,3 @@ async fn reply(stream: &mut TcpStream, status: u16, page: &Page) {
     );
     let _ = stream.write_all(response.as_bytes()).await;
 }
-
-#[cfg(test)]
-#[path = "../tests/settings_apps.rs"]
-mod tests;

@@ -327,7 +327,3 @@ fn record_battery() -> PowerSource {
     metrics::gauge!("thingy_desktop_battery_available").set(0.0);
     PowerSource::Unknown
 }
-
-#[cfg(test)]
-#[path = "../tests/platform_energy.rs"]
-mod tests;

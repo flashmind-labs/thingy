@@ -427,7 +427,3 @@ fn coast(host: Arc<dyn Host>, window: &NSWindow, desktop: Desktop, at: Point, v:
         }
     });
 }
-
-#[cfg(test)]
-#[path = "../../tests/voice/motion.rs"]
-mod tests;

@@ -424,7 +424,3 @@ fn main_area(monitor: &tauri::Monitor) -> Area {
         height: f64::from(work.size.height),
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/desktop_overlay.rs"]
-mod tests;

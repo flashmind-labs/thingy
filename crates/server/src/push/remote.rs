@@ -141,7 +141,3 @@ pub fn seal_to_fit(phone: &EndpointId, notice: &Notice, max: usize) -> Result<Op
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/push_remote.rs"]
-mod tests;

@@ -45,12 +45,6 @@ impl Turn {
         parts.join(" ")
     }
 
-    /// Whether the words so far end in a send word.
-    #[cfg(test)]
-    pub fn ends_in_send(&self) -> bool {
-        send_at_end(&self.current).is_some()
-    }
-
     /// Settles the phrase since the last pause. When its last sentence is
     /// a command on its own, or ends in a send word, the words before it
     /// are kept and the command is returned.
@@ -90,7 +84,3 @@ impl Turn {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "tests/turn.rs"]
-mod tests;

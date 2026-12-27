@@ -41,7 +41,3 @@ forward_llm!(SharedCacheSessions {
         self.inner.complete(request)
     }
 });
-
-#[cfg(test)]
-#[path = "../tests/agent_cache_session.rs"]
-mod tests;

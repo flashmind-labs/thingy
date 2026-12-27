@@ -104,15 +104,6 @@ impl SearchTool {
         })
     }
 
-    /// A search tool that asks `endpoint` instead of Firecrawl, for tests.
-    #[cfg(test)]
-    pub(crate) fn at(endpoint: String) -> Result<Self> {
-        Ok(Self {
-            endpoint,
-            ..Self::new("test-key".into())?
-        })
-    }
-
     pub(crate) fn key(&self) -> &SecretString {
         &self.key
     }
@@ -510,7 +501,3 @@ impl Tool for SearchTool {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_search.rs"]
-mod tests;

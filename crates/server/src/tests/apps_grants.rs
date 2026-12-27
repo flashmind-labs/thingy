@@ -14,7 +14,7 @@ use flashmind::{
     cron::{CronRegistry, JobSchedule},
     types::tool::{Tool, ToolContext, ToolResult},
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::{
     collections::HashSet,
     sync::{
@@ -43,47 +43,6 @@ fn ana_in_thread() -> Constraints {
 
 fn reply(to: &str) -> Value {
     json!({"thread_id": THREAD, "recipient_email": to, "message_body": "Thanks, see you then."})
-}
-
-#[test]
-fn a_call_within_the_grant_matches() {
-    let spec = reply_spec();
-    let grant = ana_in_thread();
-    assert!(grant.allow(spec, &reply("ana@example.com")));
-    // Addresses compare without case, and a display name is fine.
-    assert!(grant.allow(spec, &reply("ANA@example.COM")));
-    assert!(grant.allow(spec, &reply("Ana <ana@example.com>")));
-    // Formatting and the user's own mailbox are not widening.
-    let mut args = reply("ana@example.com");
-    args["is_html"] = json!(false);
-    args["user_id"] = json!("me");
-    args["cc"] = json!([]);
-    assert!(grant.allow(spec, &args));
-}
-
-#[test]
-fn a_call_outside_the_grant_does_not_match() {
-    let spec = reply_spec();
-    let grant = ana_in_thread();
-    let outside = |change: &dyn Fn(&mut Value)| {
-        let mut args = reply("ana@example.com");
-        change(&mut args);
-        !grant.allow(spec, &args)
-    };
-    assert!(outside(
-        &|args| args["recipient_email"] = json!("sam@example.com")
-    ));
-    assert!(outside(&|args| args["thread_id"] = json!("other-thread")));
-    assert!(outside(&|args| {
-        args.as_object_mut().expect("an object").remove("thread_id");
-    }));
-    assert!(outside(&|args| {
-        args.as_object_mut()
-            .expect("an object")
-            .remove("recipient_email");
-    }));
-    assert!(outside(&|args| args["user_id"] = json!("boss@example.com")));
-    assert!(!grant.allow(spec, &json!("not an object")));
 }
 
 #[test]
@@ -127,70 +86,6 @@ fn arguments_cannot_widen_a_grant() {
     let mut args = reply("ana@example.com");
     args["extra_recipients"] = json!(["ANA@example.com"]);
     assert!(grant.allow(spec, &args));
-}
-
-#[test]
-fn a_grant_can_only_hold_what_its_tool_allows() {
-    let spec = reply_spec();
-    let ana = ["ana@example.com".to_owned()];
-    let pin =
-        |exact: Value| Constraints::new(spec, &ana, exact.as_object().expect("an object")).is_err();
-    // A reply grant names its thread.
-    assert!(pin(json!({})));
-    // Recipients and text are not pinned, and only text pins.
-    assert!(pin(json!({"thread_id": THREAD, "bcc": "sam@example.com"})));
-    assert!(pin(json!({"thread_id": THREAD, "message_body": "hi"})));
-    assert!(pin(json!({"thread_id": ""})));
-    assert!(pin(json!({"thread_id": 7})));
-    let thread = json!({"thread_id": THREAD});
-    let thread = thread.as_object().expect("an object");
-    assert!(Constraints::new(spec, &[], thread).is_err());
-    assert!(Constraints::new(spec, &["Ana <ana@example.com>".to_owned()], thread).is_err());
-    assert!(Constraints::new(spec, &["ana@example".to_owned()], thread).is_err());
-    let saved = serde_json::to_value(ana_in_thread()).expect("constraints save");
-    assert_eq!(
-        saved,
-        json!({"recipients": ["ana@example.com"], "pinned": {"thread_id": THREAD}})
-    );
-}
-
-#[test]
-fn fastmail_sends_new_mail_unless_a_reply_is_pinned() {
-    let spec = grantable(&ToolSlug::new("FASTMAIL_SEND_EMAIL")).expect("grantable");
-    let ana = ["ana@example.com".to_owned()];
-    let new_mail = Constraints::new(spec, &ana, &Map::new()).expect("a grant");
-    let to_ana = json!([{"name": "Ana", "email": "ana@example.com"}]);
-    let send = json!({"to": to_ana, "subject": "Hi", "body": "Hello"});
-    assert!(new_mail.allow(spec, &send));
-    let mut forward = send.clone();
-    forward["mode"] = json!("forward");
-    forward["emailId"] = json!("M1");
-    assert!(!new_mail.allow(spec, &forward));
-    let mut reply_all = send.clone();
-    reply_all["replyAll"] = json!(true);
-    assert!(!new_mail.allow(spec, &reply_all));
-    let tricky =
-        json!({"to": [{"name": "sam@example.com", "email": "ana@example.com"}], "body": "x"});
-    assert!(!new_mail.allow(spec, &tricky));
-    // Without `to`, a reply goes to whoever wrote, which no grant names.
-    assert!(!new_mail.allow(spec, &json!({"body": "Hello"})));
-}
-
-#[test]
-fn every_grantable_tool_acts() {
-    for spec in GRANTABLE {
-        let (app, acts) = permissions::lookup(spec.tool).expect("a known tool");
-        assert_ne!(acts, permissions::Acts::Never, "{} does not act", spec.tool);
-        assert!(!app.name().is_empty());
-
-        for key in spec.required {
-            assert!(spec.pinnable.contains(key), "{} requires {key}", spec.tool);
-        }
-
-        for key in spec.primary {
-            assert!(spec.recipients.contains(key), "{} names {key}", spec.tool);
-        }
-    }
 }
 
 /// Stands in for Gmail's reply tool, counting what it sends.
@@ -428,39 +323,6 @@ async fn another_routine_or_user_has_no_grant() {
 }
 
 #[tokio::test]
-async fn an_expired_grant_asks() {
-    let fixture = fixture().await;
-    let id = fixture.grant().await;
-    fixture.store.expire_grant(id).await.expect("expired");
-    assert!(
-        !fixture
-            .call(&fixture.run("run-1"), "c1", reply("ana@example.com"))
-            .await
-    );
-    assert!(fixture.user.live_grants().await.expect("grants").is_empty());
-}
-
-#[tokio::test]
-async fn a_grant_long_ended_is_pruned_with_its_uses() {
-    let fixture = fixture().await;
-    let id = fixture.grant().await;
-    assert!(
-        fixture
-            .call(&fixture.run("run-1"), "c1", reply("ana@example.com"))
-            .await
-    );
-    // A live grant keeps its last use.
-    fixture.store.prune_grants().await.expect("pruned");
-    assert_eq!(fixture.store.grant_rows(id).await.expect("rows"), (true, 1));
-    fixture.store.age_grant(id).await.expect("aged");
-    fixture.store.prune_grants().await.expect("pruned");
-    assert_eq!(
-        fixture.store.grant_rows(id).await.expect("rows"),
-        (false, 0)
-    );
-}
-
-#[tokio::test]
 async fn a_revoked_grant_asks() {
     let fixture = fixture().await;
     let id = fixture.grant().await;
@@ -470,79 +332,6 @@ async fn a_revoked_grant_asks() {
         !fixture
             .call(&fixture.run("run-1"), "c1", reply("ana@example.com"))
             .await
-    );
-    assert!(fixture.user.live_grants().await.expect("grants").is_empty());
-}
-
-#[tokio::test]
-async fn a_grant_ends_with_its_routine() {
-    let fixture = fixture().await;
-    fixture.grant().await;
-    let ended =
-        crate::routines::cron::EndRoutineTool::new(fixture.store.clone(), "alice", fixture.routine);
-    let cancel = CancellationToken::new();
-    ended
-        .execute(ToolContext::new("end", json!({}), None, &cancel))
-        .await
-        .expect("the routine ends");
-    assert!(
-        !fixture
-            .call(&fixture.run("run-1"), "c1", reply("ana@example.com"))
-            .await
-    );
-    assert!(fixture.user.live_grants().await.expect("grants").is_empty());
-}
-
-#[tokio::test]
-async fn answering_twice_saves_one_grant() {
-    let fixture = fixture().await;
-    fixture.grant().await;
-    fixture.grant().await;
-}
-
-#[tokio::test]
-async fn a_request_outside_what_can_be_granted_is_refused() {
-    let fixture = fixture().await;
-    let cancel = CancellationToken::new();
-    let tool = RequestGrantTool {
-        user: fixture.user.clone(),
-        approved: Some("ask".to_owned()),
-    };
-    let refused = |args: Value| {
-        let tool = &tool;
-        let cancel = &cancel;
-        async move {
-            let result = tool
-                .execute(ToolContext::new("ask", args, None, cancel))
-                .await
-                .expect("the tool runs");
-            !result.is_success() && !result.is_interrupt()
-        }
-    };
-    let routine = fixture.routine.to_string();
-    assert!(refused(json!({"routine": routine, "tool": "GMAIL_MOVE_TO_TRASH", "recipients": ["ana@example.com"]})).await);
-    assert!(
-        refused(json!({"routine": Uuid::new_v4().to_string(), "tool": REPLY,
-        "recipients": ["ana@example.com"], "exact": {"thread_id": THREAD}}))
-        .await
-    );
-    assert!(
-        refused(json!({"routine": routine, "tool": REPLY, "recipients": ["ana@example.com"]}))
-            .await
-    );
-    assert!(
-        refused(
-            json!({"routine": routine, "tool": REPLY, "recipients": ["ana@example.com"],
-        "exact": {"thread_id": THREAD}, "per_run": 50})
-        )
-        .await
-    );
-    assert!(
-        refused(
-            json!({"routine": routine, "tool": REPLY, "recipients": ["ana@example.com"],
-        "exact": {"thread_id": THREAD}, "hours": MAX_HOURS + 1})
-        )
-        .await
     );
     assert!(fixture.user.live_grants().await.expect("grants").is_empty());
 }

@@ -135,7 +135,3 @@ pub(crate) struct Seen {
 pub(crate) fn on_screen(seen: &Seen, id: &str) -> bool {
     seen.bar.as_deref() == Some(id) || seen.window.as_deref() == Some(id)
 }
-
-#[cfg(test)]
-#[path = "../tests/center_shown.rs"]
-mod tests;

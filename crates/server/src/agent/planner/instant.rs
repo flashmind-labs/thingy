@@ -269,7 +269,3 @@ fn words(said: &str) -> String {
 
     words.join(" ")
 }
-
-#[cfg(test)]
-#[path = "../../tests/agent_planner_instant.rs"]
-mod tests;

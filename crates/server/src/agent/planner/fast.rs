@@ -314,7 +314,3 @@ pub(crate) fn parse(written: &str) -> anyhow::Result<Pick> {
         sure: reply.sure.clamp(0.0, 1.0),
     })
 }
-
-#[cfg(test)]
-#[path = "../../tests/agent_planner_fast.rs"]
-mod tests;

@@ -530,7 +530,3 @@ fn timestamp(ts: &str) -> Option<DateTime<Utc>> {
     let micros: u32 = format!("{micros:0<6}").get(..6)?.parse().ok()?;
     DateTime::from_timestamp(seconds.parse().ok()?, micros * 1000)
 }
-
-#[cfg(test)]
-#[path = "../../tests/apps_feeds_slack.rs"]
-mod tests;

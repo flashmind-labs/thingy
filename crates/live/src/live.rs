@@ -952,7 +952,3 @@ fn words(text: &str) -> Vec<String> {
         .map(str::to_lowercase)
         .collect()
 }
-
-#[cfg(test)]
-#[path = "tests/live.rs"]
-mod tests;

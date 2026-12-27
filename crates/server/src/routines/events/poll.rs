@@ -259,7 +259,3 @@ async fn poll_mail(
 
     Ok(found)
 }
-
-#[cfg(test)]
-#[path = "../../tests/routines_events_poll.rs"]
-mod tests;

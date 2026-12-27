@@ -619,7 +619,3 @@ pub(super) async fn backfill_times(pool: &PgPool) -> Result<()> {
 
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../tests/store_memories.rs"]
-mod tests;

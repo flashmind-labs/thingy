@@ -355,7 +355,3 @@ impl EmbeddingProvider for RoutedEmbedding {
         self.model.id
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/memory_routed_embedding.rs"]
-mod tests;

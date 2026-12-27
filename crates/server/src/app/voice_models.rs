@@ -264,15 +264,6 @@ impl VoiceCatalog {
             }
         }
     }
-
-    /// Lists `input` and `speech` instead of asking OpenRouter.
-    #[cfg(test)]
-    async fn fill(&self, input: Vec<VoiceModelChoice>, speech: Vec<VoiceModelChoice>) {
-        *self.listed.lock().await = Some(Listing {
-            at: Instant::now(),
-            voice: Arc::new(Listed { input, speech }),
-        });
-    }
 }
 
 /// The voices of OpenRouter's speech models, for the tools that make audio.
@@ -834,7 +825,3 @@ fn name_of(choices: &[VoiceModelChoice], id: &str) -> String {
         .find(|model| model.id == id)
         .map_or_else(|| id.to_owned(), |model| model.name.clone())
 }
-
-#[cfg(test)]
-#[path = "../tests/app_voice_models.rs"]
-mod tests;

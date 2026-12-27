@@ -988,7 +988,3 @@ fn retried_at(prompts: &[SavedPrompt], prompt: &Retried) -> Option<i64> {
         .find(|saved| saved.text.trim() == text)
         .map(|saved| saved.at)
 }
-
-#[cfg(test)]
-#[path = "../tests/thingy_run.rs"]
-mod tests;

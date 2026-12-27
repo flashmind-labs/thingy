@@ -505,7 +505,3 @@ ffi_enum! {
         1 Text { text: String }
     }
 }
-
-#[cfg(test)]
-#[path = "tests/apps.rs"]
-mod tests;

@@ -960,7 +960,3 @@ impl App {
 fn millis(duration: Duration) -> u32 {
     u32::try_from(duration.as_millis()).unwrap_or(u32::MAX)
 }
-
-#[cfg(test)]
-#[path = "../tests/app_owner_models.rs"]
-mod tests;

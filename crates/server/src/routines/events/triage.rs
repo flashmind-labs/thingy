@@ -657,7 +657,3 @@ async fn context(user: &User) -> String {
 
     ctx
 }
-
-#[cfg(test)]
-#[path = "../../tests/routines_events_triage.rs"]
-mod tests;

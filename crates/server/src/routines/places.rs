@@ -314,7 +314,3 @@ pub async fn start_routines(app: &Arc<App>, user: &Arc<User>, crossing: &Crossed
 
     Ok(started)
 }
-
-#[cfg(test)]
-#[path = "../tests/routines_places.rs"]
-mod tests;

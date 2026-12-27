@@ -311,7 +311,3 @@ fn estimated_tokens(conversation: &Conversation) -> u32 {
         .sum();
     u32::try_from(chars / CHARS_PER_TOKEN).unwrap_or(u32::MAX)
 }
-
-#[cfg(test)]
-#[path = "../tests/agent_compaction.rs"]
-mod tests;

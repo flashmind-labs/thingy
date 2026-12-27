@@ -310,12 +310,6 @@ impl App {
         Ok(())
     }
 
-    /// Whether no run is going, its chat kept or deleted.
-    #[cfg(test)]
-    pub(crate) async fn is_idle(&self) -> bool {
-        self.runs.lock().await.is_empty()
-    }
-
     /// Stops the run and returns once it is saved, so the next message can follow at once.
     pub async fn cancel(&self, id: &str) {
         if let Some(live) = self.live(id).await {

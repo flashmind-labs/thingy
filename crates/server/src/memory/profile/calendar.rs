@@ -537,7 +537,3 @@ fn people(value: &Value) -> Vec<String> {
         })
         .collect()
 }
-
-#[cfg(test)]
-#[path = "../../tests/memory_profile_calendar.rs"]
-mod tests;

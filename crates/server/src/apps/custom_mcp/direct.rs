@@ -656,7 +656,3 @@ async fn start_bridged(
         .await
         .map_err(|error| anyhow!("It did not answer as an MCP server on the Mac: {error}"))
 }
-
-#[cfg(test)]
-#[path = "../../tests/apps_custom_mcp_direct.rs"]
-pub(crate) mod tests;

@@ -214,7 +214,3 @@ impl<'a> Row<'a> {
             .count()
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/agent_planner_table.rs"]
-mod tests;

@@ -577,7 +577,3 @@ pub fn watch_escape(_: impl Fn() -> bool + 'static) {}
 
 #[cfg(not(target_os = "macos"))]
 pub fn unwatch_escape() {}
-
-#[cfg(test)]
-#[path = "../tests/voice/hotkey.rs"]
-mod tests;

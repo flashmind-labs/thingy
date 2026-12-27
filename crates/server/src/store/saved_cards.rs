@@ -127,7 +127,3 @@ async fn refresh(pool: &PgPool, message: i64, query_id: &str, chat: Uuid) -> Res
     tx.commit().await?;
     Ok(true)
 }
-
-#[cfg(test)]
-#[path = "../tests/store_saved_cards.rs"]
-mod tests;

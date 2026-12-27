@@ -227,7 +227,3 @@ fn note(failed: &[&Check]) -> String {
 
     text
 }
-
-#[cfg(test)]
-#[path = "../tests/agent_gates.rs"]
-mod tests;

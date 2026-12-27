@@ -748,7 +748,3 @@ fn prop_value(value: &Value, scope: &dyn Scope, reactive: bool) -> Value {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "tests/eval.rs"]
-mod tests;

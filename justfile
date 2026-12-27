@@ -2,7 +2,7 @@ set dotenv-load
 
 server_config := ".dev/android-server.toml"
 # The local Postgres `test-db` starts, which the server tests use.
-test_db_url := "postgres://thingy:thingy@127.0.0.1:55432/thingy"
+test_db_url := "postgres://thingy:thingy@127.0.0.1:55450/thingy"
 
 # Build the server
 build-server:
@@ -92,7 +92,7 @@ release *apps:
 # Format, lint and test the desktop app
 desktop-check:
     cd apps/desktop && npm ci --silent && npm run build && npm run check
-    cd apps/desktop/src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+    cd apps/desktop/src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo nextest run
 
 # Restart the server (kill old, start new)
 restart-server:
@@ -114,17 +114,18 @@ test-db:
     # and connections for every test thread. An older thingy-pg is replaced.
     if ! docker inspect -f '{{{{.Config.Cmd}}' thingy-pg 2>/dev/null | grep -q fsync=off; then
         docker rm -f thingy-pg >/dev/null 2>&1 || true
-        docker run -d --name thingy-pg -e POSTGRES_USER=thingy -e POSTGRES_PASSWORD=thingy -e POSTGRES_DB=thingy \
-            -p 127.0.0.1:55432:5432 --tmpfs /var/lib/postgresql/data --shm-size 1g pgvector/pgvector:pg17 \
+        docker run -d --name thingy-pg --restart unless-stopped -e POSTGRES_USER=thingy -e POSTGRES_PASSWORD=thingy -e POSTGRES_DB=thingy \
+            -p 127.0.0.1:55450:5432 --tmpfs /var/lib/postgresql/data --shm-size 1g pgvector/pgvector:pg17 \
             -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=1000 >/dev/null
     fi
     docker start thingy-pg >/dev/null
     until docker exec thingy-pg pg_isready -h 127.0.0.1 -U thingy >/dev/null 2>&1; do sleep 1; done
     echo "export THINGY_TEST_DATABASE_URL={{test_db_url}}"
 
-# Run the server tests against the local Postgres
-test: test-db
-    THINGY_TEST_DATABASE_URL={{test_db_url}} cargo test -p thingy-server
+# Run the server tests against the local Postgres, all or a filter: just test --test apps
+# kache drops incremental builds, which makes a one-line edit a full compile.
+test *filter: test-db
+    RUSTC_WRAPPER= THINGY_TEST_DATABASE_URL={{test_db_url}} cargo nextest run -p thingy-server {{filter}}
 
 # Runs in the server container, found by name or set with THINGY_SERVER_CONTAINER.
 # Add --fresh or --before-message TEXT, --thinking LEVEL, --max-calls N and --sequential.

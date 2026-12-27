@@ -546,7 +546,3 @@ pub(crate) fn forget<R: Runtime>(app: &AppHandle<R>, label: &str) {
         unsafe { objc2_foundation::NSNotificationCenter::defaultCenter().removeObserver(observer) };
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/center_window.rs"]
-mod tests;

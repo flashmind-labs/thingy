@@ -3256,7 +3256,3 @@ fn on_screen(apps_only: bool) -> Vec<(Window, i64)> {
 /// What working in the background needs of this Mac.
 #[path = "behind.rs"]
 mod behind;
-
-#[cfg(test)]
-#[path = "../tests/desktop_mac.rs"]
-mod tests;

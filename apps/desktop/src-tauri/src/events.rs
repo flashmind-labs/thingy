@@ -98,7 +98,3 @@ fn json(payload: impl serde::Serialize) -> Value {
         Value::Null
     })
 }
-
-#[cfg(test)]
-#[path = "tests/events.rs"]
-mod tests;

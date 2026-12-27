@@ -581,7 +581,3 @@ fn distance(here: Point, place: &PlacePart) -> Option<u32> {
     let metres = here.distance_m(there);
     (metres < 1_000_000.0).then(|| ((metres / 10.0).round() * 10.0) as u32)
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_cards.rs"]
-mod tests;

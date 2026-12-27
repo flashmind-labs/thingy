@@ -21,7 +21,7 @@ use std::{collections::HashMap, str::FromStr, sync::mpsc, thread};
 use uuid::Uuid;
 
 /// Names the database tests run against, such as
-/// `postgres://thingy:thingy@127.0.0.1:55432/thingy`.
+/// `postgres://thingy:thingy@127.0.0.1:55450/thingy`.
 const URL_VAR: &str = "THINGY_TEST_DATABASE_URL";
 
 /// Accounts every test store has, since rows need an account to belong to.

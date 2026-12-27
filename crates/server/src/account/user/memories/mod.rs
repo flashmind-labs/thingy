@@ -929,14 +929,6 @@ impl User {
         Ok(changed)
     }
 
-    /// The scopes whose memories need curating now, most pressing first.
-    #[cfg(test)]
-    pub(crate) async fn curation_needs(&self) -> Result<Vec<crate::memory::memories::ScopeNeed>> {
-        let rows = self.curated_rows().await?;
-        let states = self.store.curation_states(&self.key).await?;
-        Ok(curation_needs(&rows, &states, Utc::now().naive_utc()))
-    }
-
     /// Curates the scopes that need it, a few per call.
     pub(crate) async fn curate_if_needed(&self, generator: Generator<'_>) {
         if background_paused() {
@@ -1038,10 +1030,6 @@ impl User {
         self.store.heal_vectors(&self.key, batch).await
     }
 }
-
-#[cfg(test)]
-#[path = "../../../tests/account_user_memories.rs"]
-mod tests;
 
 /// What one curation pass over some memories may do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

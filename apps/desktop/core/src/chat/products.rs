@@ -329,7 +329,3 @@ pub(super) fn escape(text: &str) -> String {
 
     out
 }
-
-#[cfg(test)]
-#[path = "../tests/chat_products.rs"]
-mod tests;

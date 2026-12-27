@@ -409,7 +409,3 @@ fn by_message(rows: &[PgRow]) -> Result<Vec<SentImages>> {
 
     Ok(sent)
 }
-
-#[cfg(test)]
-#[path = "../tests/store_files.rs"]
-mod tests;

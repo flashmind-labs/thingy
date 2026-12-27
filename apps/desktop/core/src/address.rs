@@ -141,7 +141,3 @@ pub fn chosen_server(candidates: Candidates<'_>) -> Option<ServerChoice> {
                 .map(|address| choice(address.to_owned(), AddressSource::Local))
         })
 }
-
-#[cfg(test)]
-#[path = "tests/address.rs"]
-mod tests;

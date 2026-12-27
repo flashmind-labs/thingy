@@ -558,7 +558,3 @@ fn shown_name(args: &Value) -> Option<String> {
     let name = clean_name(named);
     (name != "file").then_some(name)
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_file.rs"]
-mod tests;

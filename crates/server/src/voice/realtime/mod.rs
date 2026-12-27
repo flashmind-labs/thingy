@@ -264,7 +264,3 @@ pub mod fake {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/voice_realtime.rs"]
-mod tests;

@@ -89,7 +89,3 @@ fn has_more(value: &Value, depth: usize) -> bool {
     }
     depth < MAX_DEPTH && map.values().any(|value| has_more(value, depth + 1))
 }
-
-#[cfg(test)]
-#[path = "../tests/agent_paging.rs"]
-mod tests;

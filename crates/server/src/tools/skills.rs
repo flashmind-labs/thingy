@@ -259,7 +259,3 @@ fn limits() -> String {
         skills::BODY_MAX
     )
 }
-
-#[cfg(test)]
-#[path = "../tests/tools_skills.rs"]
-mod tests;

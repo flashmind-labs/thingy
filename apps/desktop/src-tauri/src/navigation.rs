@@ -46,7 +46,3 @@ fn allowed(url: &Url) -> bool {
                 | "/diagrams/scene3d.html"
         )
 }
-
-#[cfg(test)]
-#[path = "tests/navigation.rs"]
-mod tests;

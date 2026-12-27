@@ -115,7 +115,3 @@ impl User {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/account_user_firecrawl.rs"]
-mod tests;

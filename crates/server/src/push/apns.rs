@@ -229,7 +229,3 @@ impl Apns {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/push_apns.rs"]
-mod tests;

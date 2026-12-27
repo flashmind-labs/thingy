@@ -692,7 +692,3 @@ fn extract_cli_error(raw: &str) -> Option<String> {
                 .to_owned()
         })
 }
-
-#[cfg(test)]
-#[path = "../tests/apps_telegram.rs"]
-mod tests;

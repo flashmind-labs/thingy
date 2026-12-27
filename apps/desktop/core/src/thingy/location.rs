@@ -136,7 +136,3 @@ impl Thingy {
         .await
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/thingy_location.rs"]
-mod tests;

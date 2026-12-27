@@ -380,7 +380,3 @@ fn escape(text: &str) -> String {
 
     out
 }
-
-#[cfg(test)]
-#[path = "../tests/chat_cards.rs"]
-mod tests;

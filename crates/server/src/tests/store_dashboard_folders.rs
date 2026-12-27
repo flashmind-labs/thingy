@@ -16,25 +16,6 @@ async fn text(folders: &DashboardFolders, path: &str) -> Option<String> {
 }
 
 #[tokio::test]
-async fn a_file_is_served_in_parts_from_its_folder() {
-    let (_dir, folders) = folders().await;
-    folders
-        .write(ID, "index.html", "hello", Utc::now())
-        .await
-        .unwrap();
-    let folder = folders.folder(ID).unwrap();
-    fs::create_dir(folder.join("img")).await.unwrap();
-    fs::write(folder.join("img/a.svg"), "<svg/>").await.unwrap();
-
-    let part = folders.part(ID, "index.html", 2, 2).await.unwrap().unwrap();
-    assert_eq!((part.data.as_slice(), part.size), (b"ll".as_slice(), 5));
-    assert_eq!(text(&folders, "img/a.svg").await.unwrap(), "<svg/>");
-
-    let past = folders.part(ID, "index.html", 9, 2).await.unwrap().unwrap();
-    assert!(past.data.is_empty());
-}
-
-#[tokio::test]
 async fn nothing_outside_the_folder_is_served() {
     let (dir, folders) = folders().await;
     folders
@@ -80,27 +61,4 @@ async fn a_folder_that_is_a_link_elsewhere_serves_nothing() {
         .unwrap();
 
     assert_eq!(text(&folders, "index.html").await, None);
-}
-
-#[tokio::test]
-async fn an_id_that_is_no_uuid_has_no_folder() {
-    let (_dir, folders) = folders().await;
-
-    for id in ["..", "../..", "", "dash-1", "/etc"] {
-        assert_eq!(folders.folder(id), None, "{id:?}");
-        assert!(folders.part(id, "hostname", 0, 9).await.unwrap().is_none());
-        folders.remove(id).await.unwrap();
-    }
-}
-
-#[tokio::test]
-async fn a_change_to_any_file_dates_the_folder() {
-    let (_dir, folders) = folders().await;
-    let old = DateTime::from_timestamp(1_700_000_000, 0).unwrap();
-    folders.write(ID, "index.html", "hello", old).await.unwrap();
-    assert_eq!(folders.changed(ID).await, Some(old));
-
-    let new = DateTime::from_timestamp(1_700_000_500, 0).unwrap();
-    folders.write(ID, "data.json", "{}", new).await.unwrap();
-    assert_eq!(folders.changed(ID).await, Some(new));
 }

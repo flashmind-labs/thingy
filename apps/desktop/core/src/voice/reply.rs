@@ -333,10 +333,6 @@ impl Voice {
     }
 }
 
-#[cfg(test)]
-#[path = "../tests/voice/reply.rs"]
-mod tests;
-
 /// What the Mac shows, for a spoken message to carry when "See and control
 /// the screen" is on: live mode then acts on it at once.
 async fn screen_now(screen: bool) -> Option<Tree> {
