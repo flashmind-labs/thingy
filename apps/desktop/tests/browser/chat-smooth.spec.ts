@@ -120,7 +120,7 @@ test("a step fades in as it comes, and not again when its chat is shown again", 
   await page.evaluate(() => {
     const faded: string[] = [], animate = Element.prototype.animate;
     Reflect.set(window, "faded", faded);
-    Element.prototype.animate = function (...args) { faded.push(this.className); return animate.apply(this, args); };
+    Element.prototype.animate = function (...args) { faded.push(this.getAttribute("class") ?? ""); return animate.apply(this, args); };
   });
   const faded = () => page.evaluate(() => (Reflect.get(window, "faded") as string[]).filter(name => name.includes("tool row step")).length);
   await send(page, { kind: "tool_started", call_id: "a", name: "web_search", description: "Search the web", parent: null });

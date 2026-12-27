@@ -36,15 +36,23 @@ async function openApp(page: Page, responses: Record<string, unknown> = {}) {
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-one" } }));
   await expect(page.locator(".dreplytext").first()).toBeVisible();
 }
-/// Shows the sidebar, a drawer on a folded phone.
+/// Shows the sidebar, a drawer that opens from Home: in a chat the same button goes back there.
 async function openSide(page: Page) {
-  if (await menuButton(page).isVisible()) await menuButton(page).tap();
+  await page.getByRole("button", { name: "Back", exact: true }).tap();
+  await expect(menuButton(page)).toHaveAccessibleName("Menu");
+  await menuButton(page).tap();
   await expect(page.locator("#side .cc-chat").first()).toBeInViewport();
 }
-async function openSettings(page: Page, section: RegExp) {
+/// Shows Settings: the list of its pages, or the page `section` names.
+async function openSettings(page: Page, section: RegExp | null = null) {
   await openSide(page);
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).tap();
-  await page.getByRole("dialog", { name: "Settings" }).getByRole("navigation").getByRole("button", { name: section }).first().tap();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect(settings).toBeVisible();
+  if (section === null) return;
+
+  await settings.getByRole("button", { name: section }).first().tap();
+  await expect(settings.locator(".dset-mroot")).toHaveCount(0);
 }
 
 interface Control { name: string; width: number; height: number; opacity: number }
@@ -54,6 +62,8 @@ const controls = (page: Page) => page.evaluate(() => {
   for (const el of (document.querySelector(".cc-menu") ?? document).querySelectorAll<HTMLElement>("button, [role=menuitem], [role=button], [role=tab], [role=option], a[href], summary")) {
     const box = el.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2;
     if (!box.width || !box.height || x < 0 || y < 0 || x > innerWidth || y > innerHeight) continue;
+    // The rest of a row the screen's end cuts scrolls into view.
+    if (box.bottom > innerHeight) continue;
     const at = document.elementFromPoint(x, y);
     if (!at || !el.contains(at) || (at !== el && at.closest("button, a[href], [role=button]") !== el)) continue;
 
@@ -87,7 +97,8 @@ const PLACES: Record<string, (page: Page) => Promise<unknown>> = {
   "notifications": page => page.getByRole("button", { name: /Notifications/ }).tap(),
   "search": async page => { await openSide(page); await page.locator("#side").getByRole("button", { name: /^Search/ }).first().tap(); },
   ...Object.fromEntries((["chats", "memories", "routines", "skills", "apps", "profile"] as const).map(view => [view, (page: Page) => page.evaluate(to => window.__navigation.open(to), view)])),
-  ...Object.fromEntries(["General", "Voice", "Appearance", "Apps"].map(name => [`settings ${name}`, (page: Page) => openSettings(page, new RegExp(`^${name}`))])),
+  "settings": page => openSettings(page),
+  ...Object.fromEntries(["Usage", "Voice", "Appearance", "Apps"].map(name => [`settings ${name}`, (page: Page) => openSettings(page, new RegExp(`^${name}`))])),
 };
 
 for (const [phone, use] of Object.entries(PHONES)) test.describe(`on ${phone}`, () => {
@@ -108,9 +119,9 @@ for (const [phone, use] of Object.entries(PHONES)) test.describe(`on ${phone}`, 
   /// A popup, how it opens, and what stays under it.
   const POPUPS: Record<string, { open(page: Page): Promise<unknown>; popup: string; under: string }> = {
     "a chat's menu": { open: PLACES["chat menu"], popup: ".cc-menu", under: "#side .cc-chat" },
-    "the search": { open: PLACES.search, popup: ".cc-pal", under: ".dreplytext" },
+    "the search": { open: PLACES.search, popup: ".cc-pal", under: "#ask" },
     "the notifications": { open: PLACES.notifications, popup: ".nt-pop", under: ".dreplytext" },
-    "Settings": { open: PLACES["settings General"], popup: ".cc-set", under: ".dreplytext" },
+    "Settings": { open: PLACES.settings, popup: ".cc-set", under: "#ask" },
     "a question before deleting": {
       open: async page => { await PLACES["chat menu"](page); await page.locator(".cc-menu").getByText("Delete…").tap(); }, popup: ".am-sheet", under: "#side .cc-chat",
     },
@@ -129,6 +140,25 @@ for (const [phone, use] of Object.entries(PHONES)) test.describe(`on ${phone}`, 
     await expect(page.locator(popup)).toHaveCount(0);
     await expect(page.locator(under).first()).toBeVisible();
     expect(await page.locator(".cc-top h2").textContent()).toBe(chat);
+  });
+
+  test("Back goes from a page of Settings to the list, then closes it", async ({ page }) => {
+    await openApp(page);
+    await openSettings(page, /^Appearance/);
+    await page.goBack();
+    await expect(page.locator(".dset-mroot")).toBeVisible();
+    await page.goBack();
+    await expect(page.locator(".cc-set")).toHaveCount(0);
+    await expect(page.locator("#ask")).toBeVisible();
+  });
+
+  test("the header's Back goes from a chat to Home and stays in the app", async ({ page }) => {
+    await openApp(page);
+    await page.getByRole("button", { name: "Back", exact: true }).tap();
+    await expect(menuButton(page)).toHaveAccessibleName("Menu");
+    await page.waitForTimeout(300);
+    expect(page.url()).toBe("https://app.test/center.html");
+    await expect(page.locator("#ask")).toBeVisible();
   });
 
   test("a tap leaves nothing hovered, ringed or selected", async ({ page }) => {

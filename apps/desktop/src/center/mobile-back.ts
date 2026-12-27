@@ -69,6 +69,10 @@ export function syncMobileBack() {
     return;
   }
 
+  // The browser goes back later: the entry still shows until then, and going
+  // back for it again would leave the app. The pop syncs once more.
+  if (ignoringPop > 0) return;
+
   const present = hasSentinel();
   if (needed && !present) {
     window.history.pushState({ thingyBack: true }, "");

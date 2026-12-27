@@ -57,7 +57,8 @@ test("each wheel tick steps cleanly and accelerates on rapid spins", async ({ pa
   expect(seen.filter(at => at > 0.5 && at < one - 0.5).length).toBeGreaterThan(0);
 
   // Three quick ticks accelerate past three rows (1 + 2 + 3 = 6 rows).
-  for (let i = 0; i < 3; i++) await page.mouse.wheel(0, 100);
+  // Sent from the page, so a busy computer does not space them out.
+  await list(page).evaluate(el => { for (let i = 0; i < 3; i++) el.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true })); });
   let target = one;
   for (let i = 0; i < 6; i++) target = next(tops, target);
   expect(await settled(page)).toBeCloseTo(target, 0);

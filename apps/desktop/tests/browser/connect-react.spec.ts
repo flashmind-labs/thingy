@@ -82,7 +82,7 @@ test("a QR image connects immediately with the address and invitation", async ({
   const code = "ABCDE12345";
   const value = `thingy-pair:${ADDRESS.slice(5)}:${code}`;
   await openDesktop(page, { ...fresh, scan_assistant: { address: ADDRESS, code } }, "simple");
-  await page.locator('input[type="file"][accept="image/*"]').setInputFiles({
+  await page.getByLabel("Open QR image").setInputFiles({
     name: "invitation.png", mimeType: "image/png", buffer: await toBuffer(value),
   });
   await expect.poll(() => called(page, "connect_assistant")).toEqual([{ address: ADDRESS, code }]);
