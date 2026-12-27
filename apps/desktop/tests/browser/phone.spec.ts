@@ -168,6 +168,22 @@ for (const [phone, use] of Object.entries(PHONES)) test.describe(`on ${phone}`, 
     await expect(page.locator("#ask")).toBeVisible();
   });
 
+  test("the usage pill shows on Home and leaves its room to the title in a chat", async ({ page }) => {
+    await openApp(page, { credits: { remaining: 9, used: 91, total: 100, elevenlabs: { used: 2500, limit: 40000, resets_at: null, tier: "starter" } } });
+    const pill = page.locator(".cr-pill"), title = page.locator(".cc-top h2");
+    await page.getByRole("button", { name: "Back", exact: true }).tap();
+    await expect(pill).toBeVisible();
+
+    await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-one" } }));
+    await expect(title).toHaveText("Example chat");
+    await expect(pill).toHaveCount(0);
+    expect(await title.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${phone.replace(/ /g, "-")}-no-usage.png` });
+
+    await page.getByRole("button", { name: "Back", exact: true }).tap();
+    await expect(pill).toBeVisible();
+  });
+
   test("the keyboard opens only for a tap on the prompt, and Back or a closed keyboard leaves it", async ({ page }) => {
     await openApp(page);
     const ask = page.locator("#ask"), title = page.locator(".cc-top h2");

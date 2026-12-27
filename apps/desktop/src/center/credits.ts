@@ -7,8 +7,15 @@ import { CreditsView } from "./credits-view.tsx";
 import { invoke, listen } from "../ui/tauri.ts";
 import { ambient } from "../ui/active.ts";
 import { pushLayer } from "../ui/escape.ts";
+import { MOBILE } from "../ui/platform.ts";
 import { pane } from "../bar/pane.ts";
 import { AFTER_TURN_MS, EMPTY_PILL, REFRESH_MS, usagePillState, usageSections, type Credits, type UsageDetails, type UsagePillState, type UsageSection } from "./credits-state.ts";
+
+/// Whether the header has room for the pill: on a phone, an open chat's title takes it.
+function hasRoom(): boolean {
+  const now = pane.current();
+  return !MOBILE || now.view !== "chat" || now.session === null;
+}
 
 /// Draws the header's usage pill and keeps it current.
 export function mountCredits() {
@@ -22,10 +29,11 @@ export function mountCredits() {
   let leave: (() => void) | null = null;
 
   const draw = () => {
-    if (!state.visible) open = false;
+    const visible = state.visible && hasRoom();
+    if (!visible) open = false;
     if (open && !leave) leave = pushLayer(() => toggle(false));
     if (!open && leave) { leave(); leave = null; }
-    placeWindowParts({ credits: state.visible ? createElement(CreditsView, { state, open, at, sections, toggle: () => toggle(!open), openUrl }) : null });
+    placeWindowParts({ credits: visible ? createElement(CreditsView, { state, open, at, sections, toggle: () => toggle(!open), openUrl }) : null });
   };
 
   const load = async () => {
@@ -56,6 +64,7 @@ export function mountCredits() {
 
   document.addEventListener("click", e => { if (open && !e.composedPath().includes(windowHost("credits"))) toggle(false); });
   window.addEventListener("thingy:credits-refresh", () => void load());
+  if (MOBILE) pane.onChange(draw);
   // A finished turn changes its chat; the pill follows a few seconds later.
   const afterTurn = ambient(load, AFTER_TURN_MS);
   listen("sessions-changed", () => afterTurn());
