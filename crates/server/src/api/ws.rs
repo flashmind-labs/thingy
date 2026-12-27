@@ -212,7 +212,7 @@ async fn handle_message(
                 .as_deref()
                 .and_then(|text| text.parse::<Platform>().ok());
 
-            match service.admit_token(&token, parsed_platform).await {
+            match service.admit_token(&token, parsed_platform, false).await {
                 Ok(caller) => {
                     let (key, guest) = match &caller {
                         Caller::SignedIn(cx) => (cx.key.to_string(), false),
@@ -295,7 +295,7 @@ async fn handle_message(
             };
 
             let caller = match service
-                .admit_token(&auth_state.token, auth_state.platform)
+                .admit_token(&auth_state.token, auth_state.platform, false)
                 .await
             {
                 Ok(caller) => caller,

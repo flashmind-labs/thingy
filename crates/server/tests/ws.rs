@@ -232,6 +232,82 @@ async fn ws_auth_call_ping_and_events() {
     }
 }
 
+#[tokio::test]
+async fn ws_auth_does_not_claim_unowned_server() {
+    let db = TestDb::new().await.expect("test database");
+    let store = db.store().await.expect("test store");
+    let app = App::new(
+        store,
+        Arc::new(NoModel),
+        AgentLlmConfig::new("openai:test".parse().expect("valid model")),
+        ServerTools::default(),
+        ModelChoices::only("openai:test".parse().expect("valid model")),
+    );
+    let pulse = Pulse::manual();
+    let server_key = SecretKey::generate();
+    let local = http::Local::start(app.clone(), &server_key, pulse)
+        .await
+        .expect("local http starts");
+
+    let browser_key = SecretKey::generate();
+    let client = thingy_proto::https::client().build().unwrap();
+    let at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let sig = browser_key.sign(&session_message(
+        &server_key.public(),
+        &browser_key.public(),
+        at,
+    ));
+    let start = SessionStart {
+        key: browser_key.public().to_string(),
+        at,
+        signature: sig.to_bytes().to_vec(),
+    };
+    let token_bytes = client
+        .post(format!("{}{}", local.url(), SESSION_PATH))
+        .header("content-type", wire::CONTENT_TYPE)
+        .body(wire::encode(&start).expect("encode start"))
+        .send()
+        .await
+        .expect("session start")
+        .bytes()
+        .await
+        .expect("token bytes");
+    let session: SessionToken = wire::decode(&token_bytes).expect("decode token");
+
+    let ws_url = format!("{}{}", local.url().replace("http://", "ws://"), WS_PATH);
+    let (mut ws, _) = connect_async(&ws_url).await.expect("ws connect");
+
+    ws.send(Message::Binary(
+        wire::encode(&ClientMsg::Auth {
+            token: session.token.expose().to_owned(),
+            platform: Some("macos".to_owned()),
+            after: None,
+        })
+        .unwrap()
+        .into(),
+    ))
+    .await
+    .unwrap();
+
+    match recv_server_msg(&mut ws).await {
+        ServerMsg::Authed { guest, .. } => {
+            assert!(
+                guest,
+                "unlinked browser must stay a guest on an unowned server"
+            );
+        }
+        other => panic!("expected Authed, got {other:?}"),
+    }
+
+    assert!(
+        app.instance_owner().await.expect("owner lookup").is_none(),
+        "browser websocket auth must not claim an unowned server"
+    );
+}
+
 async fn recv_server_msg(
     ws: &mut tokio_tungstenite::WebSocketStream<
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,

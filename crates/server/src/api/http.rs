@@ -318,7 +318,7 @@ impl Service {
             .get(PLATFORM_HEADER)
             .and_then(|value| value.to_str().ok())
             .and_then(|text| text.parse::<Platform>().ok());
-        self.admit_token(token, platform).await
+        self.admit_token(token, platform, true).await
     }
 
     /// Admits a caller from a bearer `token` and optional `platform`.
@@ -326,12 +326,18 @@ impl Service {
         &self,
         token: &str,
         platform: Option<Platform>,
+        allow_claim: bool,
     ) -> Result<Caller, Refused> {
         let key = self
             .tokens
             .check(token, SystemTime::now())
             .ok_or(Refused::Stale)?;
-        let signed_in = match self.app.admit(&key).await {
+        let admission = if allow_claim {
+            self.app.admit(&key).await
+        } else {
+            self.app.admit_existing(&key).await
+        };
+        let signed_in = match admission {
             Ok(Admission::SignedIn(signed_in)) => signed_in,
             Ok(Admission::Guest) => return Ok(Caller::Guest { key, platform }),
             Ok(Admission::Revoked) => return Err(Refused::Key(Refusal::Revoked)),

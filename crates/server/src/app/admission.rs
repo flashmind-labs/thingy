@@ -22,12 +22,27 @@ impl App {
     /// Who `endpoint` signs in as: the owner's keys sign in, the first key to connect owns a
     /// server nobody owns, and any other key is a guest that may only join with a code.
     pub async fn admit(self: &Arc<Self>, endpoint: &EndpointId) -> Result<Admission> {
+        self.admit_key(endpoint, true).await
+    }
+
+    /// Like [`Self::admit`], but never claims an unowned server for an unknown key.
+    /// Used by browser WebSocket sessions so opening the web page cannot hijack an unowned server.
+    pub async fn admit_existing(self: &Arc<Self>, endpoint: &EndpointId) -> Result<Admission> {
+        self.admit_key(endpoint, false).await
+    }
+
+    async fn admit_key(
+        self: &Arc<Self>,
+        endpoint: &EndpointId,
+        allow_claim: bool,
+    ) -> Result<Admission> {
         let sign_in = match self.store.linked_sign_in(endpoint).await? {
             Some(sign_in) => sign_in,
-            None => match self.claim_new(endpoint).await? {
+            None if allow_claim => match self.claim_new(endpoint).await? {
                 Some(sign_in) => sign_in,
                 None => return Ok(Admission::Guest),
             },
+            None => return Ok(Admission::Guest),
         };
         Ok(match sign_in {
             SignIn::Account {
