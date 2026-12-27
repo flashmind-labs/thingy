@@ -27,6 +27,9 @@ pub(crate) mod window {
     pub fn is_open<R: Runtime>(_app: &AppHandle<R>) -> bool {
         false
     }
+    pub fn is_panel<R: Runtime>(_app: &AppHandle<R>) -> bool {
+        false
+    }
     pub fn hide<R: Runtime>(_app: &AppHandle<R>) {}
     pub(crate) fn dismiss<R: Runtime>(_app: &AppHandle<R>) {}
     pub fn put_away<R: Runtime>(_app: &AppHandle<R>) {}
