@@ -620,6 +620,24 @@ function parseScannedSignIn(raw: string): { address: string | null; code: string
   throw new Error("Scan a Thingy server or device invitation.");
 }
 
+/// A kept file as base64, read part by part as the apps do.
+async function fileData(id: string): Promise<string> {
+  const parts: string[] = [];
+  let offset = 0, size = Infinity;
+
+  while (offset < size) {
+    const part = await client.call<{ data: Uint8Array; size: number }>("GetFile", { id, offset }).catch((error: unknown) => {
+      // The apps say a missing file in these words.
+      throw error instanceof Error && error.message === "Not found" ? "No longer available" : error;
+    });
+    size = Number(part.size);
+    if (!part.data.length && offset < size) throw new Error("The server sent an empty part of the file.");
+    offset += part.data.length;
+    for (let at = 0; at < part.data.length; at += 8192) parts.push(String.fromCharCode(...part.data.subarray(at, at + 8192)));
+  }
+  return btoa(parts.join(""));
+}
+
 function strArg(args: Record<string, unknown>, key: string): string {
   const value = args[key];
   return typeof value === "string" ? value : "";
@@ -922,6 +940,9 @@ export async function webInvoke<T = unknown>(
       const entries = await client.call<unknown[]>("GetSession", { id });
       return shapeHistory(Array.isArray(entries) ? entries : []) as T;
     }
+
+    case "file_data":
+      return (await fileData(strArg(args, "id"))) as T;
 
     case "pin_session":
       return (await client.call("PinSession", {

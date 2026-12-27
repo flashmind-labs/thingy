@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium, webkit } from "playwright";
+import { box, glb } from "../../diagrams/tests/glb.mjs";
+
+const cube = glb({
+  nodes: [{ name: "cube", positions: box([0, 0, 0], [1, 1, 1]) }],
+}).toString("base64");
 
 for (const browser of [chromium, webkit]) {
   test(
@@ -19,7 +24,7 @@ for (const browser of [chromium, webkit]) {
             (new URL(r.request().url()).pathname.slice(1) || "index.html"),
         }),
       );
-      await page.addInitScript(() => {
+      await page.addInitScript((cube) => {
         localStorage.setItem("appearance", "dark");
         const step = (name: string, call_id: string, output: unknown) => ({
           name,
@@ -40,7 +45,10 @@ for (const browser of [chromium, webkit]) {
             transformCallback: () => 1,
             invoke: async (
               cmd: string,
-              args: { delta: { onmessage: (event: unknown) => void } },
+              args: {
+                id?: string;
+                delta: { onmessage: (event: unknown) => void };
+              },
             ) => {
               calls.push([cmd, args]);
               switch (cmd) {
@@ -66,6 +74,7 @@ for (const browser of [chromium, webkit]) {
                   ];
                 // One dark pixel.
                 case "file_data":
+                  if (args.id === "m1") return cube;
                   return "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
                 case "sources":
                   return [
@@ -90,7 +99,7 @@ for (const browser of [chromium, webkit]) {
                       [true, "Download it", 3, []],
                       [
                         false,
-                        "Saved both. It costs $5 today and $10 tomorrow.",
+                        'Saved both. It costs $5 today and $10 tomorrow.\n\n```3d\n{"objects":[{"type":"model","file":"m1"}]}\n```',
                         4,
                         [
                           step("send_file", "f", {
@@ -133,7 +142,7 @@ for (const browser of [chromium, webkit]) {
             },
           },
         });
-      });
+      }, cube);
       const called = (cmd: string) =>
         page.evaluate(
           (name) =>
@@ -153,6 +162,12 @@ for (const browser of [chromium, webkit]) {
         "Morning digest",
       );
       await thread.getByText("It costs $5 today and $10 tomorrow.").waitFor();
+
+      // A 3D scene gets the model it names.
+      const scene = thread.locator('iframe[title="3d"]').contentFrame();
+      await scene
+        .locator("#meta", { hasText: "1 object · 12 triangles" })
+        .waitFor({ timeout: 30000 });
 
       // The file opens with a tap and has a button that saves it.
       const card = thread.getByRole("button", { name: /^Plans\.zip/ });

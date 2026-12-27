@@ -46,6 +46,7 @@ import {
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import * as models from "./scene-models.js";
 
 globalThis.ThingyThree = {
   AnimationClip,
@@ -94,4 +95,5 @@ globalThis.ThingyThree = {
   VectorKeyframeTrack,
   WebGLRenderer,
   RoomEnvironment,
+  models,
 };

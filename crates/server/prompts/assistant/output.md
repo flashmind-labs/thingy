@@ -17,4 +17,5 @@ or 3D visual (a saved dashboard may be a web page).
   or layouts. Include a `viewBox`, readable labels, and clean colors; no `<script>`,
   `<foreignObject>`, `<image>` or external links (internal `#id` gradients/markers are fine).
 - **Interactive 3D scene** (fenced `3d`): JSON the app renders live, with optional staged
-  motion. Load the `3d-scenes` skill for the format before the first one in a chat.
+  motion, 3D models and real datasets. Load the `3d-scenes` skill for the format before the
+  first one in a chat.

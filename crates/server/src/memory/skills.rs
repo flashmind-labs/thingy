@@ -88,7 +88,7 @@ pub const BUILTIN_TEACH_ME: BuiltinSkill = BuiltinSkill {
 /// The format of a `3d` block, named by the prompt's part on inline visuals.
 pub const BUILTIN_3D_SCENES: BuiltinSkill = BuiltinSkill {
     name: "3d-scenes",
-    description: "The format of an interactive 3D scene drawn in a reply, with staged motion",
+    description: "The format of an interactive 3D scene drawn in a reply, with staged motion, 3D models and real datasets",
     body: include_str!("../../prompts/skills/3d-scenes.md"),
     listing: Listing::Named,
 };

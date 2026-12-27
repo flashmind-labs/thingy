@@ -10,6 +10,10 @@
   };
   let colors = palettes.dark;
   let source = "", expanded = false, busy = false, queued = null, engine = null;
+  /// The model files the newest source names, and those that came: `{ parsed }` or `{ error }`.
+  let wanted = new Set();
+  const files = new Map();
+  let lastInput = null;
   let active = null; // { renderer, scene, camera, controls, reset, setWireframe, setPlaying, snapshot, dispose, resize, animated, playing, wireframe }
 
   const MAX_SOURCE = 50000;
@@ -62,6 +66,30 @@
     }
     if (typeof value === "number" && Number.isFinite(value)) return new T.Color(value);
     return new T.Color(fallback);
+  }
+
+  /// The ids of the files a block's models show, those in groups included.
+  function modelFiles(objects, found = new Set(), depth = 0) {
+    if (!Array.isArray(objects) || depth > MAX_DEPTH) return found;
+
+    for (const spec of objects) {
+      if (isModel(spec) && typeof spec.file === "string") found.add(spec.file);
+      modelFiles(spec?.children, found, depth + 1);
+    }
+    return found;
+  }
+  const isModel = spec => typeof spec?.type === "string" && spec.type.trim().toLowerCase() === "model";
+
+  function filesOf(text) {
+    try { return modelFiles(JSON.parse(text)?.objects); } catch { return new Set(); }
+  }
+
+  function addLabel(state, obj, text, offset = null) {
+    const el = document.createElement("span");
+    el.className = "label";
+    el.textContent = text.trim().slice(0, 60);
+    labelsLayer.append(el);
+    state.labels.push({ obj, el, text: el.textContent, offset, anchorOffset: null, fade: null, alpha: 1 });
   }
 
   function makeMaterial(T, spec, fallbackColor, doubleSide = false) {
@@ -283,6 +311,17 @@
           if (built) obj.add(built);
         }
       }
+    } else if (type === "model") {
+      obj = new T.Group();
+      const parsed = files.get(spec.file)?.parsed;
+
+      if (parsed) {
+        const placed = T.models.place(parsed, spec);
+        obj.add(placed.object);
+        state.parts.push(...placed.parts);
+        for (const { node, text } of placed.labels) addLabel(state, node, text);
+        if (placed.clip) state.clips.push({ clip: placed.clip, loop: true });
+      }
     } else if (type === "arrow") {
       obj = buildArrow(T, spec, colors.accent);
     } else if (type === "line") {
@@ -365,12 +404,7 @@
     }
 
     if (typeof spec.label === "string" && spec.label.trim()) {
-      const el = document.createElement("span");
-      el.className = "label";
-      el.textContent = spec.label.trim().slice(0, 60);
-      labelsLayer.append(el);
-      const offset = spec.labelOffset ? new T.Vector3(...vec3(spec.labelOffset)) : null;
-      state.labels.push({ obj, el, text: el.textContent, offset, anchorOffset: null, fade: null, alpha: 1 });
+      addLabel(state, obj, spec.label, spec.labelOffset ? new T.Vector3(...vec3(spec.labelOffset)) : null);
     }
 
     const path = spec.path ? pathClip(T, spec.path, obj) : null;
@@ -466,7 +500,7 @@
     scene.add(key, key.target, fill);
 
     const root = new T.Group();
-    const state = { count: 0, labels: [], anims: [], tracks: [], clips: [], fades: new Map(), lastKey: 0 };
+    const state = { count: 0, labels: [], parts: [], anims: [], tracks: [], clips: [], fades: new Map(), lastKey: 0 };
     labelsLayer.textContent = "";
     for (const item of rawObjects) {
       const built = buildObject(T, item, state, 0);
@@ -477,6 +511,8 @@
 
     scene.updateMatrixWorld(true);
     const bounds = new T.Box3().setFromObject(root);
+    // Nothing to measure while its models are on their way.
+    if (bounds.isEmpty()) bounds.set(new T.Vector3(-1, -1, -1), new T.Vector3(1, 1, 1));
     const restRadius = Math.max(bounds.getSize(new T.Vector3()).length() / 2, 0.5);
 
     const objBox = new T.Box3();
@@ -511,14 +547,17 @@
         timeline.poseAt(i / 32);
         root.updateMatrixWorld(true);
         root.traverse(part => {
-          if (!part.geometry) return;
-          if (!part.geometry.boundingBox) part.geometry.computeBoundingBox();
-          objBox.copy(part.geometry.boundingBox).applyMatrix4(part.matrixWorld);
+          if (!part.geometry || part.userData.glow) return;
+          // A rigged part is where its bones put it, which its own points do not say.
+          if (part.isSkinnedMesh) part.computeBoundingBox();
+          else if (!part.geometry.boundingBox) part.geometry.computeBoundingBox();
+          objBox.copy(part.isSkinnedMesh ? part.boundingBox : part.geometry.boundingBox).applyMatrix4(part.matrixWorld);
           bounds.union(objBox);
           framed.push(...cornersOf(objBox));
         });
       }
       timeline.restart();
+      if (bounds.isEmpty()) bounds.set(new T.Vector3(-1, -1, -1), new T.Vector3(1, 1, 1));
     } else {
       framed = cornersOf(bounds);
     }
@@ -602,11 +641,20 @@
       request();
     };
 
-    let meshes = 0, triangles = 0;
+    let meshes = 0, triangles = 0, lines = 0, points = 0;
+    const flat = new Set();
+    for (const part of state.parts) {
+      lines += part.userData.lines;
+      points += part.userData.points;
+      if (!part.userData.lines && !part.userData.points) continue;
+      meshes++;
+      part.traverse(each => { if (each === part || each.userData.glow) flat.add(each); });
+    }
     const materials = new Set();
     const solids = [];
     root.traverse(o => {
-      if (!(o instanceof T.Mesh)) return;
+      // Lines and points neither cast nor catch a shadow, and have no wireframe.
+      if (!(o instanceof T.Mesh) || flat.has(o)) return;
       o.receiveShadow = true;
       solids.push(o);
       meshes++;
@@ -782,7 +830,7 @@
       item.obj.traverse(part => { if (!item.fade && state.fades.has(part.material)) item.fade = part.material; });
     }
 
-    let raf = 0, last = 0, elapsed = 0, disposed = false;
+    let raf = 0, last = 0, elapsed = 0, disposed = false, unseen = false;
     const animated = state.anims.length > 0 || timeline !== null;
     let playing = animated && !matchMedia("(prefers-reduced-motion: reduce)").matches;
     // Without motion, a scene that builds itself up shows its finished state.
@@ -804,7 +852,7 @@
     };
     const frame = now => {
       raf = 0;
-      if (disposed || document.hidden) { last = 0; return; }
+      if (disposed || document.hidden || unseen) { last = 0; return; }
       if (playing) {
         const dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
         last = now;
@@ -831,6 +879,13 @@
       draw();
     };
     const request = () => { if (!disposed && !raf) raf = requestAnimationFrame(frame); };
+    // Out of sight in the chat, a scene costs nothing.
+    const sight = new IntersectionObserver(entries => {
+      unseen = !entries.at(-1).isIntersecting;
+      last = 0;
+      if (!unseen) request();
+    });
+    sight.observe(stage);
     const onVis = () => { if (!document.hidden) { last = 0; request(); } };
     document.addEventListener("visibilitychange", onVis);
     controls.addEventListener("change", request);
@@ -912,13 +967,17 @@
     const dispose = () => {
       disposed = true;
       if (raf) cancelAnimationFrame(raf);
+      sight.disconnect();
       document.removeEventListener("visibilitychange", onVis);
       controls.dispose();
       timeline?.dispose();
       root.traverse(o => {
         if (o.geometry) o.geometry.dispose();
-        if (Array.isArray(o.material)) o.material.forEach(m => m.dispose());
-        else if (o.material) o.material.dispose();
+        for (const material of [o.material].flat()) {
+          if (!material) continue;
+          for (const value of Object.values(material)) if (value?.isTexture) value.dispose();
+          material.dispose();
+        }
       });
       ground?.geometry.dispose();
       ground?.material.dispose();
@@ -938,7 +997,12 @@
       animated,
       get playing() { return playing; },
       get wireframe() { return wireframe; },
-      meta: `${meshes} object${meshes === 1 ? "" : "s"} · ${triangles.toLocaleString()} triangles`,
+      meta: [
+        `${meshes} object${meshes === 1 ? "" : "s"}`,
+        triangles || !(lines || points) ? `${triangles.toLocaleString()} triangles` : "",
+        lines ? `${lines.toLocaleString()} line${lines === 1 ? "" : "s"}` : "",
+        points ? `${points.toLocaleString()} point${points === 1 ? "" : "s"}` : "",
+      ].filter(Boolean).join(" · "),
     };
   }
 
@@ -963,6 +1027,9 @@
 
   async function render(input) {
     if (typeof input.source !== "string") return;
+    lastInput = input;
+    wanted = filesOf(input.source);
+    for (const id of files.keys()) if (!wanted.has(id)) files.delete(id);
     if (busy) { queued = input; return; }
     busy = true;
     closeMenu();
@@ -990,7 +1057,7 @@
       stage.hidden = false;
       code.hidden = true;
       footer.hidden = false;
-      status.textContent = "";
+      status.textContent = fileStatus();
       active = mountScene(spec, input.dark !== false);
       $("meta").textContent = active.meta;
       $("source").disabled = false;
@@ -1017,9 +1084,36 @@
     }
   }
 
+  /// Whether files are still to come, else why some could not be shown.
+  function fileStatus() {
+    if ([...wanted].some(id => !files.has(id))) return "Loading model...";
+    return [...new Set([...files.values()].flatMap(({ error }) => error ?? []))].join(" ");
+  }
+
+  /// Takes a file the block names from the host, and draws again once it has them all.
+  async function receive({ id, bytes, error }) {
+    if (!wanted.has(id)) return;
+    let file;
+
+    try {
+      if (!(bytes instanceof ArrayBuffer)) throw new Error(typeof error === "string" && error ? error : "Could not load this model.");
+      await loadEngine();
+      file = { parsed: await globalThis.ThingyThree.models.parse(bytes) };
+    } catch (reason) {
+      file = { error: reason.message };
+    }
+
+    if (!wanted.has(id)) return;
+    files.set(id, file);
+    if ([...wanted].every(each => files.has(each))) await render(lastInput);
+  }
+
   window.renderScene3D = render;
+  window.sceneFile = receive;
   addEventListener("message", event => {
-    if (event.source === parent && event.data?.kind === "thingy-diagram" && event.data.action === "render") render(event.data);
+    if (event.source !== parent || event.data?.kind !== "thingy-diagram") return;
+    if (event.data.action === "render") render(event.data);
+    else if (event.data.action === "file") receive(event.data);
   });
 
   $("reset").onclick = () => active?.reset();

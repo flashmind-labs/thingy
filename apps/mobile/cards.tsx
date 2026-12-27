@@ -1,4 +1,6 @@
-import { isValidElement, type ReactNode } from "react";
+import { isValidElement, useEffect, useRef, type ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { loadSceneFiles } from "../desktop/src/chat/scene-files.ts";
 import { OpenUiBlock } from "../desktop/src/ui/openui.tsx";
 import { z } from "zod";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -108,33 +110,55 @@ export function Block({
     !streaming &&
     (format === "mermaid" || format === "svg" || format === "3d")
   ) {
-    return (
-      <iframe
-        key={source}
-        className="diagram"
-        title={format}
-        sandbox="allow-scripts"
-        referrerPolicy="no-referrer"
-        src={format === "3d" ? "diagrams/scene3d.html" : "diagrams/index.html"}
-        onLoad={(e) =>
-          e.currentTarget.contentWindow?.postMessage(
-            {
-              kind: "thingy-diagram",
-              action: "render",
-              format,
-              source,
-              expanded: false,
-              inset: 0,
-              desktop: true,
-              dark:
-                getComputedStyle(document.documentElement).colorScheme ===
-                "dark",
-            },
-            "*",
-          )
-        }
-      />
-    );
+    return <Visual key={source} format={format} source={source} />;
   }
   return null;
+}
+
+function Visual({
+  format,
+  source,
+}: {
+  format: "mermaid" | "svg" | "3d";
+  source: string;
+}) {
+  const release = useRef(() => {});
+  useEffect(() => () => release.current(), []);
+
+  function load(frame: HTMLIFrameElement) {
+    const post = (message: object) =>
+      frame.contentWindow?.postMessage(
+        { kind: "thingy-diagram", ...message },
+        "*",
+      );
+    post({
+      action: "render",
+      format,
+      source,
+      expanded: false,
+      inset: 0,
+      desktop: true,
+      dark: getComputedStyle(document.documentElement).colorScheme === "dark",
+    });
+    if (format !== "3d") return;
+
+    const before = release.current;
+    release.current = loadSceneFiles(
+      source,
+      (id) => invoke<string>("file_data", { id }),
+      (file) => post({ action: "file", ...file }),
+    );
+    before();
+  }
+
+  return (
+    <iframe
+      className="diagram"
+      title={format}
+      sandbox="allow-scripts"
+      referrerPolicy="no-referrer"
+      src={format === "3d" ? "diagrams/scene3d.html" : "diagrams/index.html"}
+      onLoad={(event) => load(event.currentTarget)}
+    />
+  );
 }

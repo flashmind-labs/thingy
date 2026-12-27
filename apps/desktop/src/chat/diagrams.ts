@@ -6,6 +6,7 @@ import { pushLayer } from "../ui/escape.ts";
 import { skinChanged } from "../ui/skin.ts";
 import { invoke } from "../ui/tauri.ts";
 import { notice, saveUrl } from "./media.ts";
+import { loadSceneFiles } from "./scene-files.ts";
 
 type VisualFormat = "mermaid" | "svg" | "3d";
 
@@ -17,6 +18,8 @@ interface Diagram {
   worker?: boolean;
   fallback?: HTMLElement;
   timer?: ReturnType<typeof setTimeout>;
+  /// Lets go of the model files a 3D scene shows.
+  release: () => void;
 }
 interface Rendered { svg?: string; failed?: boolean }
 const diagrams = new Map<HTMLIFrameElement, Diagram>();
@@ -87,6 +90,17 @@ function render(diagram: Diagram) {
   }, "*");
 }
 
+/// Hands a 3D scene the model files it names, again when its frame loads again.
+function giveFiles(diagram: Diagram) {
+  const { release } = diagram;
+  diagram.release = loadSceneFiles(
+    diagram.source,
+    id => invoke<string>("file_data", { id, name: `${id}.glb`, mime: "model/gltf-binary" }),
+    file => diagram.frame.contentWindow?.postMessage({ kind: "thingy-diagram", action: "file", ...file }, "*"),
+  );
+  release();
+}
+
 /// The skin's colors as hex, since the renderer bakes them into SVG/WebGL.
 /// Cached Mermaid drawings in another skin's colors are dropped when the skin changes.
 interface Palette { bg: string; fg: string; muted: string; box: string; line: string; accent: string }
@@ -117,7 +131,7 @@ function makeFrame(source: string, format: VisualFormat, expanded: boolean, fall
   frame.setAttribute("sandbox", "allow-scripts");
   frame.setAttribute("referrerpolicy", "no-referrer");
   Object.assign(frame.style, { width: "100%", height: format === "3d" ? "380px" : "320px", display: "block", border: "0" });
-  const diagram: Diagram = { frame, source, format, expanded, fallback, worker: isWorker };
+  const diagram: Diagram = { frame, source, format, expanded, fallback, worker: isWorker, release: () => {} };
 
   if (isWorker) {
     frame.setAttribute("aria-hidden", "true"); frame.tabIndex = -1;
@@ -127,6 +141,7 @@ function makeFrame(source: string, format: VisualFormat, expanded: boolean, fall
 
   frame.addEventListener("load", () => {
     render(diagram);
+    if (format === "3d") giveFiles(diagram);
     diagram.timer = setTimeout(() => {
       if (!frame.isConnected) return;
 
@@ -260,7 +275,7 @@ function sweep() {
   for (const [frame, diagram] of diagrams) {
     if (diagram.fallback && !diagram.fallback.isConnected) frame.remove();
     if (frame.isConnected) continue;
-    clearTimeout(diagram.timer); diagrams.delete(frame);
+    clearTimeout(diagram.timer); diagram.release(); diagrams.delete(frame);
     if (diagram.fallback) {
       delete diagram.fallback.dataset.diagram;
       diagram.fallback.hidden = false;
