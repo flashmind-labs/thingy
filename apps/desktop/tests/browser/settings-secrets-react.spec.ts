@@ -32,6 +32,7 @@ test("secrets list by name with their hosts, and an unreadable one asks to be en
 test("adding checks the name first, then sends the secret and clears the value", async ({ page }) => {
   await openDesktop(page, { ...base, add_secret: secret("NEW_TOKEN", ["api.example.com"]) });
   const sheet = await openSecrets(page);
+  await sheet.getByRole("button", { name: "Add a secret" }).click();
   const form = sheet.getByRole("form", { name: "Add a secret" });
   await form.getByLabel("Name").fill("new-token");
   await form.getByLabel("Value").fill("fake-value");
@@ -44,6 +45,8 @@ test("adding checks the name first, then sends the secret and clears the value",
   await form.getByRole("button", { name: "Add secret" }).click();
   await expect(sheet.getByRole("group", { name: "NEW_TOKEN" })).toBeVisible();
   expect(await calls(page, "add_secret")).toEqual([{ name: "NEW_TOKEN", value: "fake-value", hosts: ["api.example.com"] }]);
+  await expect(form).toHaveCount(0);
+  await sheet.getByRole("button", { name: "Add a secret" }).click();
   await expect(form.getByLabel("Value")).toHaveValue("");
 });
 
@@ -51,6 +54,7 @@ test("a refusal shows the server's words", async ({ page }) => {
   await openDesktop(page, base);
   await page.evaluate(() => window.__navigation.rejectWith("add_secret", "PATH is a name Thingy sets"));
   const sheet = await openSecrets(page);
+  await sheet.getByRole("button", { name: "Add a secret" }).click();
   const form = sheet.getByRole("form", { name: "Add a secret" });
   await form.getByLabel("Name").fill("PATH");
   await form.getByLabel("Value").fill("fake-value");
@@ -66,8 +70,9 @@ test("editing sends only the changed hosts, and delete asks first", async ({ pag
   await card.getByRole("button", { name: "Edit" }).click();
   await card.getByLabel("Allowed hosts").fill("api.example.com");
   await card.getByRole("button", { name: "Save" }).click();
-  await expect(card.locator(".kv")).toContainText("api.example.com");
-  await expect(card.locator(".kv")).not.toContainText("*.example.com");
+  await expect(card.getByRole("form")).toHaveCount(0);
+  await expect(card).toContainText("api.example.com");
+  await expect(card).not.toContainText("*.example.com");
   expect(await calls(page, "update_secret")).toEqual([{ name: "EXAMPLE_TOKEN", hosts: ["api.example.com"], value: null }]);
 
   await card.getByRole("button", { name: "Delete" }).click();
@@ -90,4 +95,12 @@ test("a secret lists the hosts it is always allowed on, and Remove takes one bac
   await always.getByRole("button", { name: "Stop always allowing EXAMPLE_TOKEN for api.example.com" }).click();
   await expect(always).toHaveCount(0);
   expect(await calls(page, "forget_secret_allow")).toEqual([{ name: "EXAMPLE_TOKEN", host: "api.example.com" }]);
+});
+
+test("with no secrets the form to add one is open", async ({ page }) => {
+  await openDesktop(page, { ...base, list_secrets: [] });
+  const sheet = await openSecrets(page);
+  const form = sheet.getByRole("form", { name: "Add a secret" });
+  await expect(form.getByLabel("Name")).toBeVisible();
+  await expect(form.getByRole("button", { name: "Cancel" })).toHaveCount(0);
 });

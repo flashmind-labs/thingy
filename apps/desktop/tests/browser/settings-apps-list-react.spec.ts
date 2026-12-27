@@ -12,15 +12,15 @@ test("a token typed into the add form is sent once and not kept", async ({ page 
   await settings.getByRole("button", { name: "New connection" }).click();
   await settings.getByRole("textbox", { name: "Name" }).fill("My notes");
   await settings.getByRole("textbox", { name: "Server URL" }).fill("https://example.test/mcp");
-  await settings.getByRole("combobox", { name: "Auth" }).selectOption("bearer");
+  await settings.getByRole("combobox", { name: "Sign-in" }).selectOption("bearer");
   const token = settings.locator("#mtoken");
   await expect(token).toHaveAttribute("type", "password");
   await token.fill(" secret-token ");
   await token.press("Enter");
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server_with").map(call => call.args))).toEqual([{ name: "My notes", transport: { kind: "http", url: "https://example.test/mcp", auth: { kind: "bearer", token: "secret-token" } } }]);
   await settings.getByRole("button", { name: "New connection" }).click();
-  await expect(settings.getByRole("combobox", { name: "Auth" })).toHaveValue("none");
-  await settings.getByRole("combobox", { name: "Auth" }).selectOption("bearer");
+  await expect(settings.getByRole("combobox", { name: "Sign-in" })).toHaveValue("none");
+  await settings.getByRole("combobox", { name: "Sign-in" }).selectOption("bearer");
   await expect(settings.locator("#mtoken")).toHaveValue("");
 });
 
@@ -58,7 +58,7 @@ test("custom headers and basic auth are sent with their values, then forgotten",
   await settings.getByRole("button", { name: /^Apps/ }).click();
   await settings.getByRole("button", { name: "New connection" }).click();
   await settings.getByRole("textbox", { name: "Server URL" }).fill("https://notes.example.com/mcp");
-  const auth = settings.getByRole("combobox", { name: "Auth" });
+  const auth = settings.getByRole("combobox", { name: "Sign-in" });
   await auth.selectOption("headers");
   await settings.getByRole("textbox", { name: "Header 1 name" }).fill("X-API-Key");
   await settings.getByLabel("Header 1 value").fill("k1");
@@ -71,7 +71,7 @@ test("custom headers and basic auth are sent with their values, then forgotten",
 
   await settings.getByRole("button", { name: "New connection" }).click();
   await settings.getByRole("textbox", { name: "Server URL" }).fill("https://wiki.example.com/mcp");
-  await settings.getByRole("combobox", { name: "Auth" }).selectOption("basic");
+  await settings.getByRole("combobox", { name: "Sign-in" }).selectOption("basic");
   await settings.getByRole("button", { name: /Add server/ }).click();
   await expect(settings.getByText("Type the user name")).toBeVisible();
   await settings.getByRole("textbox", { name: "User" }).fill("jo");
@@ -88,9 +88,11 @@ test("a command server is split into its words and runs on this Mac unless moved
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: /^Apps/ }).click();
   await settings.getByRole("button", { name: "New connection" }).click();
-  await settings.getByRole("radio", { name: "Command (stdio)" }).click();
+  await settings.getByRole("textbox", { name: "Server URL" }).fill("https://notes.example.com/mcp");
+  await settings.getByRole("radio", { name: "Command", exact: true }).click();
   const line = settings.getByRole("textbox", { name: "Command" });
   await expect(line).toBeFocused();
+  await expect(line).toHaveValue("");
   await expect(settings.getByText("Works only while this Mac is linked to Thingy.")).toBeVisible();
   await line.fill("npx -y @modelcontextprotocol/server-filesystem '/srv/my files'");
   await expect(settings.getByRole("textbox", { name: "Name" })).toHaveValue("Filesystem");

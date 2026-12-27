@@ -1,10 +1,10 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { invoke } from "../ui/tauri.ts";
-import { Icon, type IconName } from "../ui/icons.tsx";
-import { Spinner } from "../ui/kit.tsx";
+import { Icon } from "../ui/icons.tsx";
+import { FormEnd, FormRow, IconAction, Spinner } from "../ui/kit.tsx";
 import {
-  HOSTS_HINT, NAME_HINT, checkAdd, checkEdit, hostsText, refusal, withSaved, without, withoutAlways,
-  type AddDraft, type EditDraft, type Secret, type SecretError, type SecretField,
+  HOSTS_HINT, checkAdd, checkEdit, hostsText, refusal, withSaved, without, withoutAlways,
+  type AddDraft, type EditDraft, type Secret, type SecretError,
 } from "./secrets-state.ts";
 
 /// Changes the listed secrets once the server has saved a change.
@@ -13,9 +13,12 @@ type ListEdit = (edit: (list: Secret[]) => Secret[]) => void;
 const EMPTY_ADD: AddDraft = { name: "", value: "", hosts: "" };
 
 /// Settings > Secrets: the user's secrets by name, each with the hosts it may
-/// go to, and a form to add one. Values are write-only: typed once, sent to
+/// go to, and a form to add one, open from the start when there are none. Values are write-only: typed once, sent to
 /// the server, and never shown or kept here.
 export function SecretsView({ secrets, update }: { secrets: Secret[]; update: ListEdit }) {
+  const [adding, setAdding] = useState(false);
+  const none = secrets.length === 0;
+
   return <>
     <div className="dsecret-intro">
       <p>Commands can use secrets by name. The assistant never sees the values.</p>
@@ -37,17 +40,15 @@ export function SecretsView({ secrets, update }: { secrets: Secret[]; update: Li
         </g>
       </svg>
     </div>
-    {secrets.length > 0 && <>
-      <h3 className="dsec-title">Your secrets</h3>
-      <div className="dsecrets">{secrets.map(secret => <SecretCard key={secret.name} secret={secret} update={update} />)}</div>
-    </>}
-    <AddForm secrets={secrets} update={update} />
+    {!none && <div className="dsec-title dsplit"><h3>Your secrets</h3>{!adding && <IconAction icon="plus" label="Add a secret" disabled={false} run={() => setAdding(true)} />}</div>}
+    {(none || adding) && <AddForm secrets={secrets} update={update} close={none ? null : () => setAdding(false)} added={() => setAdding(false)} />}
+    {!none && <div className="dfrows new">{secrets.map(secret => <SecretRow key={secret.name} secret={secret} update={update} />)}</div>}
   </>;
 }
 
-/// The add form. Its value clears once saved, and on a refusal stays only
-/// in its field.
-function AddForm({ secrets, update }: { secrets: Secret[]; update: ListEdit }) {
+/// The add form, gone with its value once saved. On a refusal the value stays
+/// only in its field. `close` is null when there is no list to go back to.
+function AddForm({ secrets, update, close, added }: { secrets: Secret[]; update: ListEdit; close: (() => void) | null; added(): void }) {
   const [draft, setDraft] = useState<AddDraft>(EMPTY_ADD);
   const [error, setError] = useState<SecretError | null>(null);
   const [busy, setBusy] = useState(false);
@@ -62,40 +63,32 @@ function AddForm({ secrets, update }: { secrets: Secret[]; update: ListEdit }) {
       const saved = await invoke<Secret>("add_secret", { ...checked.request });
       update(list => withSaved(list, saved));
       setDraft(EMPTY_ADD);
+      added();
     } catch (e) { setError(refusal(e)); }
     finally { setBusy(false); }
   };
 
-  return <form className="dform dsecret-add" aria-label="Add a secret" onSubmit={e => { e.preventDefault(); void add(); }}>
-    <h3>Add a secret</h3>
-    <Field label="Name" hint={NAME_HINT} field="name" error={error}>
-      <input id="secret-name" className="dmono" maxLength={200} placeholder="GITHUB_TOKEN" autoComplete="off" spellCheck={false} autoCapitalize="characters" disabled={busy}
+  return <form className="dfrows new" aria-label="Add a secret" onSubmit={e => { e.preventDefault(); void add(); }}>
+    <FormRow title="Name" id="secret-name" error={mistake(error, "name")} note={null}>
+      <input id="secret-name" className="url" maxLength={200} placeholder="GITHUB_TOKEN" autoComplete="off" spellCheck={false} autoCapitalize="characters" autoFocus={close !== null} disabled={busy}
         value={draft.name} onChange={e => { const name = e.currentTarget.value; setDraft(d => ({ ...d, name })); }} />
-    </Field>
-    <Field label="Value" hint="You won’t be able to view this value after saving." field="value" error={error}>
-      <input id="secret-value" type="password" maxLength={16384} placeholder="Paste secret value" autoComplete="off" spellCheck={false} disabled={busy}
+    </FormRow>
+    <FormRow title="Value" id="secret-value" error={mistake(error, "value")} note={null}>
+      <input id="secret-value" type="password" maxLength={16384} placeholder="Paste it here, it is not shown again" autoComplete="off" spellCheck={false} disabled={busy}
         value={draft.value} onChange={e => { const value = e.currentTarget.value; setDraft(d => ({ ...d, value })); }} />
-    </Field>
-    <Field label="Allowed hosts" hint={HOSTS_HINT} field="hosts" error={error}>
-      <textarea id="secret-hosts" className="dmono" rows={2} maxLength={4000} placeholder="api.github.com, *.github.com" autoComplete="off" spellCheck={false} disabled={busy}
-        value={draft.hosts} onChange={e => { const hosts = e.currentTarget.value; setDraft(d => ({ ...d, hosts })); }} />
-    </Field>
-    {error?.field === "form" && <div className="derr" role="alert">{error.message}</div>}
-    <div className="dsecret-footer">
-      <small><Icon name="shield" size={15} />Sent only to allowed hosts</small>
-      {busy ? <span className="dmuted"><Spinner /> Saving…</span>
-        : <button type="submit" className="dbtn pri"><Icon name="plus" size={16} />Add secret</button>}
-    </div>
+    </FormRow>
+    <HostsRow id="secret-hosts" hosts={draft.hosts} error={error} busy={busy} change={hosts => setDraft(d => ({ ...d, hosts }))} />
+    <FormEnd submit="Add secret" busy={busy ? "Saving…" : null} ready={true} error={mistake(error, "form")} cancel={close} />
   </form>;
 }
 
-/// What a secret's card shows below its name: nothing more, its edit form,
+/// What a secret's row shows below its name: nothing more, its edit form,
 /// or the question before it is deleted.
-type CardMode = { kind: "view" } | { kind: "edit"; draft: EditDraft } | { kind: "delete" };
+type RowMode = { kind: "view" } | { kind: "edit"; draft: EditDraft } | { kind: "delete" };
 
 /// One secret: its name, hosts and when it last changed, with Edit and Delete.
-function SecretCard({ secret, update }: { secret: Secret; update: ListEdit }) {
-  const [mode, setMode] = useState<CardMode>({ kind: "view" });
+function SecretRow({ secret, update }: { secret: Secret; update: ListEdit }) {
+  const [mode, setMode] = useState<RowMode>({ kind: "view" });
   const [error, setError] = useState<SecretError | null>(null);
   const [busy, setBusy] = useState(false);
   const close = () => { setMode({ kind: "view" }); setError(null); };
@@ -124,23 +117,21 @@ function SecretCard({ secret, update }: { secret: Secret; update: ListEdit }) {
     } catch (e) { setError(refusal(e)); setBusy(false); }
   };
 
-  return <div className="dcard dsecret" role="group" aria-label={secret.name}>
-    <div className="head">
-      <Icon name="key" size={20} />
-      <span className="tt"><b className="dmono">{secret.name}</b><small>Updated {updatedOn(secret.updated_at)}</small></span>
-      {mode.kind === "view" && <div className="dsecret-actions">
-        <button type="button" className="dbtn small" onClick={() => setMode({ kind: "edit", draft: { hosts: hostsText(secret.hosts), value: "" } })}><Icon name="edit" />{secret.unreadable ? "Enter again" : "Edit"}</button>
-        <button type="button" className="dbtn warn small" onClick={() => { setError(null); setMode({ kind: "delete" }); }}><Icon name="remove" />Delete</button>
-      </div>}
+  return <div className="dsecret-row" role="group" aria-label={secret.name}>
+    <div className="dsecret-top">
+      <Icon name="key" size={16} />
+      <span className="tt"><b className="dmono">{secret.name}</b><small><span className="dmono">{hostsText(secret.hosts)}</span> · Updated {updatedOn(secret.updated_at)}</small></span>
+      {mode.kind === "view" && <>
+        <IconAction icon="edit" label={secret.unreadable ? "Enter again" : "Edit"} disabled={false} run={() => setMode({ kind: "edit", draft: { hosts: hostsText(secret.hosts), value: "" } })} />
+        <IconAction icon="remove" label="Delete" disabled={false} run={() => { setError(null); setMode({ kind: "delete" }); }} />
+      </>}
     </div>
-    <div className="kv"><span>Hosts</span><span className="dmono">{hostsText(secret.hosts)}</span></div>
+    {secret.unreadable && <div className="derr dsecret-under" role="status">Thingy can no longer read this value. Enter it again.</div>}
     {secret.always.length > 0 && <AlwaysList secret={secret} update={update} />}
-    {secret.unreadable && <div className="derr dsecret-note" role="status">Thingy can no longer read this value. Enter it again.</div>}
     {mode.kind === "edit" && <EditForm secret={secret} draft={mode.draft} busy={busy} error={error}
       change={draft => setMode({ kind: "edit", draft })} save={() => void save(mode.draft)} cancel={close} />}
-    {mode.kind !== "edit" && error?.field === "form" && <div className="derr dsecret-note" role="alert">{error.message}</div>}
-    {mode.kind === "delete" && <div className="acts">
-      <span className="dmuted">Delete {secret.name}? Commands will lose access permanently.</span>
+    {mode.kind === "delete" && <div className="dfrows-end">
+      <span className={error ? "derr" : "dmuted"} role={error ? "alert" : undefined}>{error?.message ?? `Delete ${secret.name}? Commands will lose access permanently.`}</span>
       {busy ? <span className="dmuted"><Spinner /> Deleting…</span> : <>
         <button type="button" className="dbtn quiet small" onClick={close}>Cancel</button>
         <button type="button" className="dbtn warn small" onClick={() => void remove()}>Delete</button>
@@ -165,12 +156,12 @@ function AlwaysList({ secret, update }: { secret: Secret; update: ListEdit }) {
     finally { setBusy(null); }
   };
 
-  return <div className="dsecret-always" role="list" aria-label={`${secret.name} always allowed`}>
-    <span className="dmuted">Always allowed, in every chat and routine</span>
-    {secret.always.map(host => <div key={host} className="dline" role="listitem">
+  return <div className="dsecret-under" role="list" aria-label={`${secret.name} always allowed`}>
+    <small className="dmuted">Always allowed, in every chat and routine</small>
+    {secret.always.map(host => <div key={host} className="dsecret-host" role="listitem">
       <span className="dmono">{host}</span>
       {busy === host ? <span className="dmuted"><Spinner /> Removing…</span>
-        : <button type="button" className="dbtn quiet small" aria-label={`Stop always allowing ${secret.name} for ${host}`} disabled={busy !== null} onClick={() => void forget(host)}>Remove</button>}
+        : <IconAction icon="x" label={`Stop always allowing ${secret.name} for ${host}`} disabled={busy !== null} run={() => void forget(host)} />}
     </div>)}
     {error && <div className="derr" role="alert">{error.message}</div>}
   </div>;
@@ -181,33 +172,30 @@ function EditForm(p: { secret: Secret; draft: EditDraft; busy: boolean; error: S
   const { draft } = p;
   const id = `secret-${p.secret.name}`;
 
-  return <form className="dform dmcp" aria-label={`Edit ${p.secret.name}`} onSubmit={e => { e.preventDefault(); p.save(); }}>
-    <Field label="Allowed hosts" hint={HOSTS_HINT} field="hosts" error={p.error}>
-      <textarea id={`${id}-hosts`} className="dmono" rows={2} maxLength={4000} autoComplete="off" spellCheck={false} disabled={p.busy}
-        value={draft.hosts} onChange={e => p.change({ ...draft, hosts: e.currentTarget.value })} />
-    </Field>
-    <Field label="New value" hint={p.secret.unreadable ? "Enter the value again." : "Leave empty to keep the saved value."} field="value" error={p.error}>
-      <input id={`${id}-value`} type="password" maxLength={16384} placeholder={p.secret.unreadable ? "Paste secret value" : "Unchanged"} autoComplete="off" spellCheck={false} disabled={p.busy}
+  return <form className="dsecret-edit" aria-label={`Edit ${p.secret.name}`} onSubmit={e => { e.preventDefault(); p.save(); }}>
+    <HostsRow id={`${id}-hosts`} hosts={draft.hosts} error={p.error} busy={p.busy} change={hosts => p.change({ ...draft, hosts })} />
+    <FormRow title="New value" id={`${id}-value`} error={mistake(p.error, "value")} note={null}>
+      <input id={`${id}-value`} type="password" maxLength={16384} placeholder={p.secret.unreadable ? "Paste the value again" : "Leave empty to keep the saved value"} autoComplete="off" spellCheck={false} disabled={p.busy}
         value={draft.value} onChange={e => p.change({ ...draft, value: e.currentTarget.value })} />
-    </Field>
-    {p.error?.field === "form" && <div className="derr" role="alert">{p.error.message}</div>}
-    <div className="dline">{p.busy ? <span className="dmuted"><Spinner /> Saving…</span> : <>
-      <button type="submit" className="dbtn pri small">Save</button>
-      <button type="button" className="dbtn quiet small" onClick={p.cancel}>Cancel</button>
-    </>}</div>
+    </FormRow>
+    <FormEnd submit="Save" busy={p.busy ? "Saving…" : null} ready={true} error={mistake(p.error, "form")} cancel={p.cancel} />
   </form>;
 }
 
-const fieldIcons: Record<SecretField, IconName> = { name: "key", value: "lock", hosts: "globe" };
+/// The hosts a secret may go to. Its box takes several lines, since a pasted
+/// list may have one host on each.
+function HostsRow({ id, hosts, error, busy, change }: { id: string; hosts: string; error: SecretError | null; busy: boolean; change(hosts: string): void }) {
+  const wrong = mistake(error, "hosts");
 
-/// A labelled input with its hint, or the mistake on it in the hint's place.
-function Field({ label, hint, field, error, children }: { label: string; hint: string; field: SecretField; error: SecretError | null; children: ReactNode }) {
-  const wrong = error?.field === field ? error.message : null;
-  return <label className={`dfield${wrong === null ? "" : " err"}`}>
-    <span>{label}</span>
-    <span className="dsecret-input"><Icon name={fieldIcons[field]} size={16} />{children}</span>
-    <small className="note" role={wrong === null ? undefined : "alert"}>{wrong ?? hint}</small>
-  </label>;
+  return <FormRow title="Allowed hosts" id={id} error={wrong} note={wrong ? null : HOSTS_HINT}>
+    <textarea id={id} className="url" rows={1} maxLength={4000} placeholder="api.github.com, *.github.com" autoComplete="off" spellCheck={false} disabled={busy}
+      value={hosts} onChange={e => change(e.currentTarget.value)} />
+  </FormRow>;
+}
+
+/// The mistake on `field`, or nothing.
+function mistake(error: SecretError | null, field: SecretError["field"]): string {
+  return error?.field === field ? error.message : "";
 }
 
 /// "3 Dec 2026".

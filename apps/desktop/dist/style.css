@@ -421,15 +421,10 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dsecrets { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px }
 .dsecrets .dcard.dsecret { padding: 16px 18px; font-family: inherit }
 .dsecrets .dsecret .head { flex-wrap: wrap; padding: 0 }
-.dsecrets .dsecret .head > svg { color: var(--accent) }
 .dsecrets .dsecret .head .tt { flex: 1 1 130px; min-width: 0 }
-.dsecret-actions { display: flex; gap: 8px }
-.dsecret-actions .dbtn.small { min-height: 28px }
-.dsecret-actions .dbtn.warn { background: transparent; border-color: transparent }
-.dsecret-actions .dbtn.warn:hover { background: var(--hover) }
 .dsecrets .dsecret .kv { padding: 14px 0 0; grid-template-columns: auto minmax(0, 1fr) }
 .dsecrets .dsecret .kv .dmono { font-size: 12.5px }
-.dsecrets .dsecret :is(.dmcp, .acts) { padding: 14px 0 0 }
+.dsecrets .dsecret .acts { padding: 14px 0 0 }
 .dsecrets .dsecret .acts .dmuted { overflow-wrap: anywhere }
 .dcard.dsecret { -webkit-user-select: text; user-select: text }
 .dcard.dsecret .dsecret-note { padding: 8px 0 0; font-size: 12.5px }
@@ -442,19 +437,6 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dinstructions p { margin: 0 }
 .dinstructions textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 260px; padding: 12px; border: 1px solid var(--line, var(--border)); border-radius: 8px; background: var(--surface); color: var(--fg); font-size: 13px; line-height: 1.6; outline: 0 }
 .dinstructions textarea:focus { border-color: var(--accent) }
-#set-secrets .dfield { gap: 6px; grid-template-columns: minmax(0, 1fr); font-size: 13px; font-weight: 550; color: var(--fg) }
-#set-secrets .dfield small { font-weight: 400; line-height: 17px }
-.dsecret-input { position: relative; display: flex }
-.dsecret-input > svg { position: absolute; left: 12px; top: 12px; color: var(--muted); pointer-events: none }
-.dsecret-input:focus-within svg { color: var(--accent) }
-.dfield .dsecret-input :is(input,textarea) {
-  padding: 9px 12px 9px 37px; width: 100%; min-width: 0; min-height: 40px; background: var(--ink);
-  border-color: color-mix(in srgb, var(--fg) 16%, transparent); border-radius: 9px; font-size: 13.5px; font-weight: 400
-}
-.dfield .dsecret-input .dmono { font-family: var(--mono); font-size: 13px }
-.dsecret-input :is(input,textarea)::placeholder { color: var(--muted) }
-.dfield:not(.err) .dsecret-input :is(input,textarea):focus { border-color: var(--accent) }
-.dfield.err .dsecret-input :is(input,textarea) { border-color: var(--err) }
 .dsecret-footer { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; padding-top: 18px; border-top: 1px solid var(--line, var(--border)) }
 .dsecret-footer small { display: flex; align-items: center; gap: 6px; color: var(--secondary, var(--muted)); font-size: 12px }
 .dsecret-footer .dbtn.pri { padding: 9px 15px; font-size: 13px; margin-left: auto }
@@ -463,9 +445,6 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
   .dsecret-intro svg { display: none }
 }
 .dcard.dsecret .head .tt { display: grid; gap: 2px }
-.dcard.dsecret .dsecret-always { display: grid; gap: 4px; margin-top: 12px; border-top: 1px solid var(--line, var(--border)); padding-top: 12px; font-size: 12.5px }
-.dcard.dsecret .dsecret-always .dline { justify-content: space-between; gap: 8px }
-.dcard.dsecret .dsecret-always .dmono { overflow-wrap: anywhere }
 .dslot { display: grid; gap: 8px; padding: 14px 0 }
 .dslot + .dslot { border-top: 1px solid var(--border) }
 .dslot-head { display: flex; gap: 16px; align-items: center }
@@ -897,6 +876,56 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dpair { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: 6px; align-items: center }
 .dpair input { min-width: 0 }
 .dfield small.note { font-size: 12px; color: var(--muted) }
+/* A form in Settings: rows with the label on the left and its control on the right. */
+.dfrows { margin: 0 10px; font-size: 13px }
+.dfrows.new { margin: 4px 0 14px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden }
+.dfrow { display: grid; grid-template-columns: min(110px, 28%) minmax(0, 1fr); gap: 10px; min-height: 42px; border-bottom: 1px solid var(--border) }
+.dfrows.new :is(.dfrow, .dfrows-end) { padding-inline: 14px }
+.dfrow:focus-within { background: color-mix(in srgb, var(--fg) 3%, transparent) }
+.dfrow-label { padding: 11px 0; line-height: 20px; color: var(--muted) }
+.dfrow-body { display: grid; align-content: center; justify-items: start; min-width: 0 }
+.dfrow-body > small { padding-bottom: 9px; font-size: 12px; line-height: 17px; overflow-wrap: anywhere }
+.dfrow :is(input, select) { width: 100%; min-width: 0; height: 41px; padding: 0; border: 0; background: none; color: var(--fg); font: inherit; outline: 0; caret-color: var(--accent) }
+.dfrow textarea { width: 100%; box-sizing: border-box; min-height: 41px; max-height: 121px; padding: 11px 0 9px; border: 0; background: none; color: var(--fg); font: inherit; line-height: 20px; outline: 0; resize: none; field-sizing: content; caret-color: var(--accent) }
+.dfrow :is(input, textarea).url { font-family: var(--mono); font-size: 12.5px }
+.dfrow :is(input, textarea)::placeholder { color: var(--dim) }
+.dfrow:has(> .dfrow-body > :is(input, textarea):focus, select:focus-visible) { box-shadow: inset 2px 0 var(--accent) }
+.dfrow.err { box-shadow: inset 2px 0 var(--err) }
+.dfrows:not(.new) .dfrow { background: none; box-shadow: none }
+.dfrows:not(.new) .dfrow:focus-within { border-bottom-color: var(--accent) }
+.dfrows:not(.new) .dfrow.err { border-bottom-color: var(--err) }
+.dfrow-pick { position: relative; display: flex; align-items: center; width: 100% }
+.dfrow-pick select { appearance: none; -webkit-appearance: none; padding-right: 22px }
+.dfrow-pick option { background: var(--surface); color: var(--fg) }
+.dfrow-pick svg { position: absolute; right: 0; color: var(--muted); pointer-events: none }
+.dfrow-pairs { display: grid; justify-items: start; width: 100%; padding: 6px 0 }
+.dfrow-pairs .dpair { width: 100% }
+.dfrow-pairs input { height: 30px }
+.dfrow-pairs input:focus { box-shadow: 0 1px var(--accent) }
+.dfrow-pairs > .dbtn { min-height: 28px; margin-left: -9px }
+.dsegs { display: inline-flex; gap: 2px; margin: 6px 0; padding: 2px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--fg) 6%, transparent) }
+.dsegs button { min-height: 24px; padding: 0 11px; border: 0; border-radius: calc(var(--radius-sm) - 2px); background: none; color: var(--muted); font: inherit; font-size: 12.5px; white-space: nowrap; cursor: pointer }
+.dsegs button:hover:enabled { color: var(--fg) }
+.dsegs button[aria-checked="true"] { background: color-mix(in srgb, var(--fg) 13%, transparent); color: var(--fg); font-weight: 500 }
+.dsegs button:disabled { opacity: .5; cursor: default }
+.dsegs button:focus-visible { outline: 2px solid var(--accent) }
+.dfrows-end { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 48px; padding-block: 9px }
+.dfrows-end .derr { flex: 1; min-width: 0; overflow-wrap: anywhere }
+/* Settings, Secrets: one row for each, with its form or question under it. */
+.dsec-title.dsplit { display: flex; align-items: center; justify-content: space-between }
+.dsec-title.dsplit h3 { margin: 0; font: inherit; letter-spacing: inherit }
+.dsecret-row + .dsecret-row, .dsecret-row > :is(.dsecret-edit, .dfrows-end) { border-top: 1px solid var(--border) }
+.dsecret-row { -webkit-user-select: text; user-select: text }
+.dsecret-top { display: flex; align-items: center; gap: 12px; padding: 10px 14px }
+.dsecret-top > svg { flex: none; color: var(--muted) }
+.dsecret-top .tt { flex: 1; display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere }
+.dsecret-top b { font-size: 13px; font-weight: 500 }
+.dsecret-top small { font-size: 12px; line-height: 17px; color: var(--muted) }
+.dsecret-top small .dmono { font-size: 12px }
+.dsecret-top .dbtn { min-height: 28px }
+.dsecret-under { padding: 0 14px 10px 42px; font-size: 12.5px }
+.dsecret-host { display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere }
+.dsecret-row .dfrows-end > .dmuted:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere }
 /* How an added server connects, in its detail view. */
 .dserver-setting { display: grid; grid-template-columns: min(110px, 22%) minmax(0, 1fr) auto; align-items: center;
   gap: 10px; margin: 0 10px; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 13px; overflow-wrap: anywhere }

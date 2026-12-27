@@ -118,9 +118,9 @@ test("the proxy choice sends a user with no network to join one, and is off with
   const settings = await openApps(page, none);
   await settings.getByRole("button", { name: "New connection" }).click();
   await settings.getByRole("radio", { name: "Rayfish" }).click();
-  await settings.getByRole("combobox", { name: "Auth" }).selectOption("oauth");
+  await settings.getByRole("combobox", { name: "Sign-in" }).selectOption("oauth");
   await expect(settings.getByRole("radio", { name: "Rayfish" })).toBeDisabled();
-  await settings.getByRole("combobox", { name: "Auth" }).selectOption("none");
+  await settings.getByRole("combobox", { name: "Sign-in" }).selectOption("none");
   await settings.getByRole("button", { name: "Join a network first" }).click();
   await expect(settings.getByRole("button", { name: "Join network" })).toBeVisible();
 });

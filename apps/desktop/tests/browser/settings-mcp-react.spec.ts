@@ -81,9 +81,9 @@ test("an HTTP server shows its sign-in by name and changes it", async ({ page })
   await expect(rows.filter({ hasText: server.name }).getByRole("button", { name: "Rename" })).toBeVisible();
   await expect(rows.filter({ hasText: "X-API-Key" }).getByRole("button", { name: "Change sign-in" })).toBeVisible();
   await settings.getByRole("button", { name: "Change sign-in" }).click();
-  await expect(settings.getByRole("combobox", { name: "Auth" })).toHaveValue("headers");
+  await expect(settings.getByRole("combobox", { name: "Sign-in" })).toHaveValue("headers");
   await expect(settings.getByRole("textbox", { name: "Header 1 name" })).toHaveValue("X-API-Key");
-  await settings.getByRole("combobox", { name: "Auth" }).selectOption("bearer");
+  await settings.getByRole("combobox", { name: "Sign-in" }).selectOption("bearer");
   await settings.locator("#matoken").fill("new-token");
   const changed = { ...server, transport: { kind: "http", auth: { kind: "bearer" } }, process: null };
   await page.evaluate(value => { window.__navigation.respond("set_mcp_auth", value); window.__navigation.respond("list_mcp_servers", [value]); }, changed);
@@ -105,6 +105,8 @@ test("HTTP proxy can be set and removed without resending sign-in", async ({ pag
   await settings.getByRole("button", { name: "Save and connect" }).click();
   await expect(settings.getByText(proxy)).toBeVisible();
   await page.evaluate(value => window.__navigation.respond("set_mcp_proxy", value), entry);
+  await expect(settings.locator(".dserver-setting button")).toHaveText(["", "", "", ""]);
+  await expect(settings.getByRole("button", { name: "Change proxy" })).toHaveAttribute("title", "Change proxy");
   await settings.getByRole("button", { name: "Remove proxy" }).click();
   await expect(settings.getByRole("button", { name: "Add proxy" })).toBeVisible();
   expect(await page.evaluate(() => window.__navigation.calls().filter(c => c.command === "set_mcp_proxy").map(c => c.args))).toEqual([{ id: entry.id, proxy }, { id: entry.id, proxy: null }]);

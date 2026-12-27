@@ -1,5 +1,5 @@
 import { appLogo } from "../chat/approvals.ts";
-import { Spinner } from "../ui/kit.tsx";
+import { FormEnd, FormRow, IconAction, Spinner } from "../ui/kit.tsx";
 import { HintView, type HintViewModel } from "../bar/hints-view.tsx";
 import type { ReactNode } from "react";
 import { useLayoutEffect, useState, type KeyboardEvent } from "react";
@@ -141,50 +141,66 @@ export function RefreshButton({ name, refresh, run }: { name: string; refresh: M
   const busy = refresh?.kind === "busy";
   return <button type="button" className="dbtn quiet small" aria-label="Refresh tools" title={`Read ${name}'s tools again`} aria-busy={busy} disabled={busy} onClick={e => { e.stopPropagation(); run(); }} onKeyDown={e => e.stopPropagation()}>{busy ? <Spinner /> : <Icon name="sync" size={13} />}</button>;
 }
+/// A choice between a few options, side by side.
+function Segments<T extends string>({ title, options, value, disabled, pick }: { title: string; options: readonly (readonly [T, string])[]; value: T; disabled(option: T): boolean; pick(option: T): void }) {
+  return <div className="dsegs" role="radiogroup" aria-label={title}>{options.map(([option, label]) => <button key={option} type="button" role="radio" aria-checked={value === option} disabled={disabled(option)} onClick={() => { if (value !== option) pick(option); }}>{label}</button>)}</div>;
+}
+
+const VIA_CHOICES = [["http", "URL"], ["stdio", "Command"]] as const;
+const PLACE_CHOICES = [["mac", "This Mac"], ["server", "Thingy server"]] as const;
 const PROXY_CHOICES = [["none", "None"], ["rayfish", "Rayfish"], ["custom", "Custom"]] as const;
 
 /// What an HTTP server is reached through. Rayfish is offered on a server that has it, and for a
 /// connection already on it. Typed text needs no redraw; another choice does.
 export function ProxyChoice({ proxy, rayfish, openRayfish, oauth, error, busy, change }: { proxy: ProxyDraft; rayfish: RayfishState | null; openRayfish(): void; oauth: boolean; error: string; busy: boolean; change(proxy: ProxyDraft, redraw: boolean): void }) {
   const offered = PROXY_CHOICES.filter(([kind]) => kind !== "rayfish" || rayfishOffered(rayfish) || proxy.kind === "rayfish");
-  const pick = (kind: ProxyDraft["kind"]) => change(kind === "custom" ? { kind, url: "" } : { kind }, true);
+  const custom = proxy.kind === "custom";
+
+  let note: ReactNode = null;
+  if (oauth) note = "Unavailable with OAuth.";
+  else if (proxy.kind === "rayfish") note = rayfish?.networks.length === 0
+    ? <>You are on no network yet. <button type="button" className="dlink" onClick={openRayfish}>Join a network first</button></>
+    : "Reaches a machine on your networks by name, such as http://nas.home.ray:8000/mcp.";
 
   return <>
-    <div className={`dfield${error ? " err" : ""}`}><span>{error || "Proxy"}</span>
-      <div className="dchips" role="radiogroup" aria-label="Proxy">{offered.map(([kind, label]) => <button key={kind} type="button" className="dchip" role="radio" aria-checked={proxy.kind === kind} aria-pressed={proxy.kind === kind} data-proxy={kind} disabled={busy || oauth && kind !== "none"} onClick={() => { if (proxy.kind !== kind) pick(kind); }}>{label}</button>)}</div>
-      {oauth && <small className="note">Unavailable with OAuth.</small>}
-      {!oauth && proxy.kind === "rayfish" && (rayfish?.networks.length === 0
-        ? <small className="note">You are on no network yet. <button type="button" className="dlink" onClick={openRayfish}>Join a network first</button></small>
-        : <small className="note">Reaches a machine on your networks by name, such as http://nas.home.ray:8000/mcp.</small>)}
-    </div>
-    {proxy.kind === "custom" && <label className="dfield"><span>Proxy URL</span>
-      <input id="mproxy" type="text" inputMode="url" autoComplete="off" spellCheck={false} maxLength={8192}
+    <FormRow title="Proxy" id={null} error={custom ? "" : error} note={note}>
+      <Segments title="Proxy" options={offered} value={proxy.kind} disabled={kind => busy || oauth && kind !== "none"} pick={kind => change(kind === "custom" ? { kind, url: "" } : { kind }, true)} />
+    </FormRow>
+    {custom && <FormRow title="Proxy URL" id="mproxy" error={error} note="HTTP, HTTPS or SOCKS5h.">
+      <input id="mproxy" className="url" type="text" inputMode="url" autoComplete="off" spellCheck={false} maxLength={8192}
         placeholder="https://proxy.example.com" defaultValue={proxy.url} disabled={busy}
         onChange={event => change({ kind: "custom", url: event.currentTarget.value }, false)} />
-      <small className="note">HTTP, HTTPS or SOCKS5h.</small>
-    </label>}
+    </FormRow>}
   </>;
 }
 
 function AddServer({ p }: { p: Props }) {
   const draft = p.draft, busy = p.busy === "new", error = p.addError, change = p.changeDraft;
   const http = draft.via === "http", first = http ? p.fields.url : p.fields.line;
+  const said = (field: FormField | "form") => error?.field === field ? error.message : "";
+  const text = { autoComplete: "off", spellCheck: false, disabled: busy } as const;
   useLayoutEffect(() => { first.current?.focus(); }, [draft.via]);
-  const top = error?.field === "form" || error?.field === (http ? "url" : "line") ? error.message : "";
-  return <form className="dform dmcp" onSubmit={e => { e.preventDefault(); p.add(); }}>
-    <div className="dfield"><span>Connect with</span><div className="dchips" role="radiogroup" aria-label="Connect with">{([["http", "URL (HTTP)"], ["stdio", "Command (stdio)"]] as const).map(([via, label]) => <button key={via} type="button" className="dchip" role="radio" aria-checked={draft.via === via} aria-pressed={draft.via === via} data-via={via} disabled={busy} onClick={() => change(d => ({ ...d, via }), true)}>{label}</button>)}</div></div>
+
+  return <form className="dfrows new" onSubmit={e => { e.preventDefault(); p.add(); }}>
+    <FormRow title="Connect with" id={null} error="" note={null}>
+      <Segments title="Connect with" options={VIA_CHOICES} value={draft.via} disabled={() => busy} pick={via => change(d => ({ ...d, via }), true)} />
+    </FormRow>
     {http
-      ? <label className={`dfield${top ? " err" : ""}`}><span>{top || "Server URL"}</span><input ref={p.fields.url} id="murl" className="url" maxLength={2000} placeholder="https://example.com/mcp" autoComplete="off" spellCheck={false} defaultValue={draft.url} onChange={e => { const url = e.currentTarget.value; change(d => ({ ...d, url }), false); }} disabled={busy} /></label>
-      : <label className={`dfield${top ? " err" : ""}`}><span>{top || "Command"}</span><input ref={p.fields.line} id="mline" className="url" maxLength={8000} placeholder="npx -y @modelcontextprotocol/server-filesystem ~/Documents" autoComplete="off" spellCheck={false} defaultValue={draft.line} onChange={e => { const line = e.currentTarget.value; change(d => ({ ...d, line }), false); }} disabled={busy} /></label>}
-    <label className="dfield"><span>Name</span><input ref={p.fields.name} id="mname" maxLength={60} placeholder="Team notes" autoComplete="off" spellCheck={false} defaultValue={draft.name} onChange={e => { const name = e.currentTarget.value; change(d => ({ ...d, name, nameTyped: true }), false); }} disabled={busy} /></label>
-    {http && <ProxyChoice proxy={draft.proxy} rayfish={p.rayfish} openRayfish={p.openRayfish} oauth={draft.auth.choice === "oauth"} error={error?.field === "proxy" ? error.message : ""} busy={busy} change={(proxy, redraw) => change(d => ({ ...d, proxy }), redraw)} />}
+      ? <FormRow key="url" title="Server URL" id="murl" error={said("url")} note={null}><input ref={p.fields.url} id="murl" className="url" maxLength={2000} placeholder="https://example.com/mcp" {...text} defaultValue={draft.url} onChange={e => { const url = e.currentTarget.value; change(d => ({ ...d, url }), false); }} /></FormRow>
+      : <FormRow key="line" title="Command" id="mline" error={said("line")} note={null}><input ref={p.fields.line} id="mline" className="url" maxLength={8000} placeholder="npx -y @modelcontextprotocol/server-filesystem ~/Documents" {...text} defaultValue={draft.line} onChange={e => { const line = e.currentTarget.value; change(d => ({ ...d, line }), false); }} /></FormRow>}
+    <FormRow title="Name" id="mname" error={said("name")} note={null}><input ref={p.fields.name} id="mname" maxLength={60} placeholder="Team notes" {...text} defaultValue={draft.name} onChange={e => { const name = e.currentTarget.value; change(d => ({ ...d, name, nameTyped: true }), false); }} /></FormRow>
     {http
-      ? <AuthFields auth={draft.auth} error={error} busy={busy} prefix="m" change={(edit, redraw) => change(d => ({ ...d, auth: edit(d.auth) }), redraw)} />
+      ? <>
+        <AuthFields auth={draft.auth} error={error} busy={busy} prefix="m" change={(edit, redraw) => change(d => ({ ...d, auth: edit(d.auth) }), redraw)} />
+        <ProxyChoice proxy={draft.proxy} rayfish={p.rayfish} openRayfish={p.openRayfish} oauth={draft.auth.choice === "oauth"} error={said("proxy")} busy={busy} change={(proxy, redraw) => change(d => ({ ...d, proxy }), redraw)} />
+      </>
       : <>
-        <PairRows rows={draft.env} title="Environment variables" what="Variable" placeholder="API_KEY" add="Add variable" prefix="menv" error={error?.field === "env" ? error.message : ""} busy={busy} change={(edit, redraw) => change(d => ({ ...d, env: edit(d.env) }), redraw)} />
-        <div className="dfield"><span>Runs on</span><div className="dchips" role="radiogroup" aria-label="Runs on">{([["mac", "This Mac"], ["server", "Thingy server"]] as const).map(([place, label]) => <button key={place} type="button" className="dchip" role="radio" aria-checked={draft.place === place} aria-pressed={draft.place === place} data-place={place} disabled={busy} onClick={() => change(d => ({ ...d, place }), true)}>{label}</button>)}</div>{draft.place === "mac" && <small className="note">Works only while this Mac is linked to Thingy.</small>}</div>
+        <PairRows rows={draft.env} title="Environment" what="Variable" placeholder="API_KEY" prefix="menv" error={said("env")} busy={busy} change={(edit, redraw) => change(d => ({ ...d, env: edit(d.env) }), redraw)} />
+        <FormRow title="Runs on" id={null} error="" note={draft.place === "mac" ? "Works only while this Mac is linked to Thingy." : null}>
+          <Segments title="Runs on" options={PLACE_CHOICES} value={draft.place} disabled={() => busy} pick={place => change(d => ({ ...d, place }), true)} />
+        </FormRow>
       </>}
-    <div className="dline">{busy ? <span className="dmuted"><Spinner /> Connecting…</span> : <><button type="submit" className="dbtn pri">Add server<kbd><Icon name="ret" /></kbd></button><button type="button" className="dbtn quiet" onClick={p.cancelAdd}>Cancel</button></>}</div>
+    <FormEnd submit="Add server" busy={busy ? "Connecting…" : null} ready={true} error={said("form")} cancel={p.cancelAdd} />
   </form>;
 }
 
@@ -193,28 +209,34 @@ function AddServer({ p }: { p: Props }) {
 export function AuthFields({ auth, error, busy, prefix, change }: { auth: AuthDraft; error: FormError; busy: boolean; prefix: string; change(edit: Edit<AuthDraft>, redraw: boolean): void }) {
   const said = (field: FormField) => error?.field === field ? error.message : "";
   const secret = { type: "password", autoComplete: "off", spellCheck: false, maxLength: 8192, disabled: busy } as const;
+
   return <>
-    <label className="dfield"><span>Auth</span><select id={`${prefix}auth`} value={auth.choice} disabled={busy} onChange={e => { const choice = parseAuthChoice(e.currentTarget.value); change(a => chooseAuth(a, choice), true); }}>{AUTH_CHOICES.map(item => <option key={item.choice} value={item.choice}>{item.label}</option>)}</select></label>
-    {auth.choice === "oauth" && <small className="dmuted">Thingy opens the server's sign-in in your browser.</small>}
-    {auth.choice === "bearer" && <label className={`dfield${said("token") ? " err" : ""}`}><span>{said("token") || "Token"}</span><input id={`${prefix}token`} {...secret} placeholder="Paste the token" defaultValue={auth.token} onChange={e => { const token = e.currentTarget.value; change(a => ({ ...a, token }), false); }} /></label>}
-    {auth.choice === "headers" && <PairRows rows={auth.headers} title="Headers" what="Header" placeholder="X-API-Key" add="Add header" prefix={`${prefix}hdr`} error={said("headers")} busy={busy} change={(edit, redraw) => change(a => ({ ...a, headers: edit(a.headers) }), redraw)} />}
-    {auth.choice === "basic" && <div className="dtwo">
-      <label className={`dfield${said("user") ? " err" : ""}`}><span>{said("user") || "User"}</span><input id={`${prefix}user`} maxLength={500} autoComplete="off" spellCheck={false} disabled={busy} defaultValue={auth.user} onChange={e => { const user = e.currentTarget.value; change(a => ({ ...a, user }), false); }} /></label>
-      <label className="dfield"><span>Password</span><input id={`${prefix}password`} {...secret} defaultValue={auth.password} onChange={e => { const password = e.currentTarget.value; change(a => ({ ...a, password }), false); }} /></label>
-    </div>}
+    <FormRow title="Sign-in" id={`${prefix}auth`} error="" note={auth.choice === "oauth" ? "Thingy opens the server's sign-in in your browser." : null}>
+      <span className="dfrow-pick"><select id={`${prefix}auth`} value={auth.choice} disabled={busy} onChange={e => { const choice = parseAuthChoice(e.currentTarget.value); change(a => chooseAuth(a, choice), true); }}>{AUTH_CHOICES.map(item => <option key={item.choice} value={item.choice}>{item.label}</option>)}</select><Icon name="caretDown" size={14} /></span>
+    </FormRow>
+    {auth.choice === "bearer" && <FormRow title="Token" id={`${prefix}token`} error={said("token")} note={null}><input id={`${prefix}token`} {...secret} placeholder="Paste the token" defaultValue={auth.token} onChange={e => { const token = e.currentTarget.value; change(a => ({ ...a, token }), false); }} /></FormRow>}
+    {auth.choice === "headers" && <PairRows rows={auth.headers} title="Headers" what="Header" placeholder="X-API-Key" prefix={`${prefix}hdr`} error={said("headers")} busy={busy} change={(edit, redraw) => change(a => ({ ...a, headers: edit(a.headers) }), redraw)} />}
+    {auth.choice === "basic" && <>
+      <FormRow title="User" id={`${prefix}user`} error={said("user")} note={null}><input id={`${prefix}user`} maxLength={500} autoComplete="off" spellCheck={false} disabled={busy} defaultValue={auth.user} onChange={e => { const user = e.currentTarget.value; change(a => ({ ...a, user }), false); }} /></FormRow>
+      <FormRow title="Password" id={`${prefix}password`} error="" note={null}><input id={`${prefix}password`} {...secret} defaultValue={auth.password} onChange={e => { const password = e.currentTarget.value; change(a => ({ ...a, password }), false); }} /></FormRow>
+    </>}
   </>;
 }
 
 /// Name and value rows, such as headers or environment variables, each with Remove.
-function PairRows({ rows, title, what, placeholder, add, prefix, error, busy, change }: { rows: PairRow[]; title: string; what: string; placeholder: string; add: string; prefix: string; error: string; busy: boolean; change(edit: Edit<PairRow[]>, redraw: boolean): void }) {
-  return <div className={`dfield dpairs${error ? " err" : ""}`} role="group" aria-label={title}><span>{error || title}</span>
-    {rows.map((row, index) => <div className="dpair" key={row.id}>
-      <input id={`${prefix}${row.id}n`} aria-label={`${what} ${index + 1} name`} className="url" maxLength={200} placeholder={placeholder} autoComplete="off" spellCheck={false} disabled={busy} defaultValue={row.name} onChange={e => { const text = e.currentTarget.value; change(current => editRow(current, row.id, "name", text), false); }} />
-      <input id={`${prefix}${row.id}v`} aria-label={`${what} ${index + 1} value`} type="password" maxLength={8192} placeholder="Value" autoComplete="off" spellCheck={false} disabled={busy} defaultValue={row.value} onChange={e => { const text = e.currentTarget.value; change(current => editRow(current, row.id, "value", text), false); }} />
-      <button type="button" className="dbtn quiet small" aria-label={`Remove ${what.toLowerCase()} ${index + 1}`} disabled={busy} onClick={() => change(current => removeRow(current, row.id), true)}><Icon name="x" size={12} /></button>
-    </div>)}
-    <div><button type="button" className="dbtn quiet small" disabled={busy} onClick={() => change(addRow, true)}>{add}</button></div>
-  </div>;
+function PairRows({ rows, title, what, placeholder, prefix, error, busy, change }: { rows: PairRow[]; title: string; what: string; placeholder: string; prefix: string; error: string; busy: boolean; change(edit: Edit<PairRow[]>, redraw: boolean): void }) {
+  const each = what.toLowerCase();
+
+  return <FormRow title={title} id={null} error={error} note={null}>
+    <div className="dfrow-pairs" role="group" aria-label={title}>
+      {rows.map((row, index) => <div className="dpair" key={row.id}>
+        <input id={`${prefix}${row.id}n`} aria-label={`${what} ${index + 1} name`} className="url" maxLength={200} placeholder={placeholder} autoComplete="off" spellCheck={false} disabled={busy} defaultValue={row.name} onChange={e => { const text = e.currentTarget.value; change(current => editRow(current, row.id, "name", text), false); }} />
+        <input id={`${prefix}${row.id}v`} aria-label={`${what} ${index + 1} value`} type="password" maxLength={8192} placeholder="Value" autoComplete="off" spellCheck={false} disabled={busy} defaultValue={row.value} onChange={e => { const text = e.currentTarget.value; change(current => editRow(current, row.id, "value", text), false); }} />
+        <IconAction icon="x" label={`Remove ${each} ${index + 1}`} disabled={busy} run={() => change(current => removeRow(current, row.id), true)} />
+      </div>)}
+      <IconAction icon="plus" label={`Add ${each}`} disabled={busy} run={() => change(addRow, true)} />
+    </div>
+  </FormRow>;
 }
 function ConnectedHeader({ apps, servers, p }: { apps: readonly App[]; servers: readonly McpServer[]; p: Props }) {
   const connectedServers = servers.filter(server => server.connected);

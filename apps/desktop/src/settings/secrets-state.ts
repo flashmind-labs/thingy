@@ -56,8 +56,8 @@ export interface UpdateRequest {
 /// A form checked: the request to send, nothing to send, or why not.
 export type Checked<T> = { kind: "send"; request: T } | { kind: "unchanged" } | { kind: "invalid"; error: SecretError };
 
-export const NAME_HINT = "Capital letters, digits and _, starting with a letter.";
-export const HOSTS_HINT = "Separate hosts with commas or new lines. Use *.example.com for subdomains.";
+const NAME_HINT = "Capital letters, digits and _, starting with a letter.";
+export const HOSTS_HINT = "The value is sent only to these. Separate them with commas, and use *.example.com for subdomains.";
 
 /// An environment variable name as the server takes it: `GITHUB_TOKEN`.
 const NAME_SHAPE = /^[A-Z][A-Z0-9_]*$/;
