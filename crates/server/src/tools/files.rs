@@ -52,6 +52,8 @@ pub(crate) enum Here<'a> {
         data: &'a str,
         mime: Option<&'a str>,
     },
+    /// What the file says, as the model writes it.
+    Text(&'a str),
 }
 
 /// The bytes read from a source, with what it says of their name and type.
@@ -121,6 +123,11 @@ pub(super) async fn load(source: Here<'_>) -> Result<Loaded> {
             })
         }
         Here::Base64 { data, mime } => decode(data, mime),
+        Here::Text(text) => Ok(Loaded {
+            name: String::new(),
+            mime: None,
+            data: text.as_bytes().to_vec(),
+        }),
         Here::Url(url) => {
             let fetched = fetch::fetch_at_most(url, MAX_FILE).await?;
             Ok(Loaded {
@@ -508,6 +515,7 @@ pub(super) fn mime_for(name: &str, data: &[u8]) -> &'static str {
         "gif" => "image/gif",
         "webp" => "image/webp",
         "txt" | "md" => "text/plain",
+        "html" | "htm" => "text/html",
         "csv" => "text/csv",
         "json" => "application/json",
         "ics" => "text/calendar",

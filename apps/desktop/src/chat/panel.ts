@@ -3,6 +3,7 @@
 import { createElement } from "react";
 import { createDocumentScope } from "../ui/document-root.tsx";
 import { pushLayer } from "../ui/escape.ts";
+import type { SentFile } from "./media.ts";
 import { panelIdentity, type PanelContent } from "./panel-state.ts";
 import { SidePanel } from "./panel-view.tsx";
 
@@ -46,6 +47,11 @@ export function showBrowser(must: boolean) {
   const showing = shown !== null && leaving === null;
   if (showing && (shown?.kind === "browser" || !must)) return;
   openPanel({ kind: "browser", quiet: true });
+}
+
+/// Shows a web page the assistant just made, leaving the focus alone.
+export function showPage(file: SentFile) {
+  openPanel({ kind: "file", file, preview: "page", quiet: true });
 }
 
 /// Slides the panel out. Focus goes back to what opened it, unless the user moved on.

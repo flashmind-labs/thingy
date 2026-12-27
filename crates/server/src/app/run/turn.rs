@@ -713,13 +713,14 @@ impl App {
                 devices.clone(),
             )));
             // Saving a file on the Mac asks, until the user allows saves in this chat or always.
-            registry.register(Arc::new(tools::SendFileTool::new(
+            let send_file = tools::SendFileTool::new(
                 user.clone(),
                 chat,
                 devices.clone(),
                 allowed_once.clone(),
                 saves_free,
-            )));
+            );
+            registry.register(Arc::new(send_file.opening_pages(!untrusted)));
         }
         // Media costs the owner money, so a turn on untrusted text makes none.
         let sent_pictures = SentPictures::default();

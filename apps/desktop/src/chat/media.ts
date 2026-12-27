@@ -165,7 +165,7 @@ export function viewerKeys(e: KeyboardEvent, cmd: boolean) {
 export async function openFile(file: SentFile): Promise<void> {
   const picture = picMime(file), preview = previewOf(file);
   if (picture !== null && openPanel({ kind: "pictures", pictures: [{ file: { ...file, mime: picture } }], at: 0 })) return;
-  if (preview !== null && openPanel({ kind: "file", file, preview })) return;
+  if (preview !== null && openPanel({ kind: "file", file, preview, quiet: false })) return;
   await invoke("open_file", { id: file.id, name: file.name, mime: file.mime || null });
 }
 

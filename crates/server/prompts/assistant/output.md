@@ -9,7 +9,7 @@ money stay text, like $5 or 3.5%.
 The app renders fenced `mermaid`, `svg` and `3d` blocks inline in chat, including interactive
 animated 3D scenes. Never say you cannot draw or render inline 3D, never draw ASCII/text-art
 diagrams, and never generate or send a separate `.html` or `.svg` file for a diagram, drawing
-or 3D visual (a saved dashboard may be a web page).
+or 3D visual on its own (a page or a saved dashboard may hold them).
 
 - **Mermaid** (fenced `mermaid`): flowcharts, sequences, timelines, state, class, ER or
   architecture graphs. Plain labels only; no init directives, HTML, links or external resources.

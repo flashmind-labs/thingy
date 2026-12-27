@@ -22,7 +22,7 @@ import { approvalCard, deniedByMessage, dropAgentCard, type Asking } from "./app
 import { dropSecretCard, secretCard } from "./secret-cards.ts";
 import { BROWSER_SIGN_IN, usesBrowser } from "./browser-state.ts";
 import { MOBILE } from "../ui/platform.ts";
-import { showBrowser } from "./panel.ts";
+import { showBrowser, showPage } from "./panel.ts";
 import { answerWithText, choiceCard, dropChoiceCard } from "./choice-cards.ts";
 import type { ChoiceAsk } from "./choice-cards-state.ts";
 import type { SecretAsk } from "./secret-cards-state.ts";
@@ -294,6 +294,7 @@ export function follow(id: string | null, first: Turn) {
         }
         if (changesDashboards(ev.name, ev.success)) void refreshDashboards();
         if (changesBots(ev.name, ev.success)) void refreshBots();
+        if (ev.success && ev.file?.opens && !MOBILE && id !== null && id === S.session) showPage(ev.file);
         toolOutput(at, ev, liveCard(ev.name, ev.call_id, ev.success));
         break;
       }

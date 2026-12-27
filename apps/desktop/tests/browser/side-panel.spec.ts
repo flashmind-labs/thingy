@@ -24,13 +24,13 @@ const CARD = {
 };
 const now = Date.now();
 
-async function openChat(page: Page) {
+async function openChat(page: Page, file = pdf()) {
   const show = { kind: "tool", name: "show", label: "Showing", success: true, route: null, shown: "call-1", file: null, images: [], products: null, cards: null, chart: null, agent: null, output: "", arguments: null };
   const history = [{ role: "user", text: "Show me the invoice", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [show, { kind: "text", html: "<p>Here it is.</p>" }], replies: [], model: "" }];
   await openDesktop(page, {
     status: { link: "linked", signed_out: false, server: true, live: false, session: null },
     list_sessions: [{ id: "chat-one", title: "Invoices", pinned: false, updated_at: now }, { id: "chat-two", title: "Other chat", pinned: false, updated_at: now - 1000 }],
-    open_session: history, session_agents: [], session_files: [], session_sources: [], list_apps: [], shown_card: CARD, read_email: EMAIL, file_data: pdf(), open_file: null,
+    open_session: history, session_agents: [], session_files: [], session_sources: [], list_apps: [], shown_card: CARD, read_email: EMAIL, file_data: file, open_file: null, open_file_page: null,
   }, "simple", csp);
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-one" } }));
   await expect(page.locator(".dfile")).toHaveCount(2);
@@ -398,4 +398,38 @@ test("the browser opens by itself on the assistant's first step there, and again
   await page.locator("#ask").press("Enter");
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "answer_choice").length)).toBe(0);
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(c => c.command.startsWith("steer_run")))).toBe(true);
+});
+
+test("a page the assistant makes opens by itself, and its card opens it again", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const html = "<!doctype html><style>h1 { color: rgb(1, 2, 3); font-size: 40px }</style><h1 style='margin: 0'>Trip plan</h1>";
+  await openChat(page, Buffer.from(html).toString("base64"));
+  await page.locator("#ask").fill("Plan my trip");
+  await page.locator("#ask").press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "send_prompt").length)).toBe(1);
+  const runs = (event: Record<string, unknown>) => page.evaluate(sent => {
+    const channel = window.__navigation.calls().filter(c => c.command === "send_prompt").at(-1)?.args.onEvent;
+    if (typeof channel !== "object" || channel === null || !("onmessage" in channel) || typeof channel.onmessage !== "function") throw new Error("no run channel");
+    channel.onmessage(sent);
+  }, event);
+  const result = (call_id: string, name: string, file: object) => runs({ kind: "tool_result", call_id, name, success: true, parent: null, agent: null, file, images: [], products: null, cards: null, chart: null, map: null, code_agent: null, choice: null, output: "" });
+  await runs({ kind: "started", run_id: "run-one", session_id: "chat-one" });
+
+  // An HTML file that is only sent, such as an email attachment, waits for a click.
+  await result("c1", "send_file", { id: "h1", name: "sent.html", mime: "text/html", size: 20, opens: false });
+  await expect(page.locator(".dfile", { hasText: "sent.html" })).toBeVisible();
+  await expect(panel(page)).toHaveCount(0);
+
+  await result("c2", "send_file", { id: "h2", name: "Trip plan.html", mime: "text/html", size: 20, opens: true });
+  await expect(panel(page)).toContainText("Trip plan");
+  const heading = panel(page).locator("iframe").contentFrame().getByRole("heading", { name: "Trip plan" });
+  await expect(heading).toHaveCSS("color", "rgb(1, 2, 3)");
+  await expect(heading).toHaveCSS("margin-top", "0px");
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/page-${test.info().project.name}.png` });
+  await expect(page.locator("#ask")).toBeFocused();
+
+  await panel(page).getByRole("button", { name: "Close" }).click();
+  await expect(panel(page)).toHaveCount(0);
+  await page.locator(".dfile", { hasText: "Trip plan.html" }).click();
+  await expect(panel(page).locator("iframe")).toBeVisible();
 });

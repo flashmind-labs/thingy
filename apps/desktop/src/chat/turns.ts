@@ -23,7 +23,8 @@ import { wantsLocation, type CalledCard, type MapCard } from "./shown-state.ts";
 export interface ToolOutput {
   name: string;
   success: boolean;
-  file: SentFile | null;
+  /// `opens` marks a web page Thingy wrote, which the side panel shows by itself.
+  file: SentFile & { opens: boolean } | null;
   /// A `send_image` result's pictures.
   images: SentImage[];
   /// A `show_products` result's cards.

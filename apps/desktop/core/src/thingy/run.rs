@@ -148,7 +148,7 @@ pub enum BarEvent {
         parent: Option<String>,
         /// A `spawn_agent` result's agent.
         agent: Option<Box<SpawnedAgent>>,
-        file: Option<SentFile>,
+        file: Option<Box<SentFile>>,
         /// A `send_image` result's pictures.
         images: Vec<SentImage>,
         /// A `show_products` result's cards.
@@ -870,7 +870,7 @@ impl Thingy {
                         parent,
                         agent: step.agent,
                         code_agent: step.code_agent,
-                        file: step.file,
+                        file: step.file.map(Box::new),
                         images: step.images,
                         products: step.products,
                         cards: step.cards,

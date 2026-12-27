@@ -336,6 +336,9 @@ pub struct SentFile {
     pub name: String,
     pub mime: String,
     pub size: u64,
+    /// Whether it is a web page Thingy wrote, which opens beside the chat by itself.
+    #[serde(default)]
+    pub opens: bool,
 }
 
 /// A picture Thingy sent with `send_image`.

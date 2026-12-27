@@ -7,10 +7,11 @@ export type FilePreview = "pdf" | "text" | "markdown" | "page" | "sheet" | "mode
 
 /// What the panel shows.
 export type PanelContent =
-  | { kind: "file"; file: SentFile; preview: FilePreview }
+  /// `quiet` leaves the focus where it is, for one that opens by itself.
+  | { kind: "file"; file: SentFile; preview: FilePreview; quiet: boolean }
   | { kind: "pictures"; pictures: ViewerPic[]; at: number }
   | { kind: "email"; email: EmailRef; title: string }
-  /// The server's browser, live. `quiet` leaves the focus where it is.
+  /// The server's browser, live.
   | { kind: "browser"; quiet: boolean };
 
 /// A text file above this opens in its own app, which scrolls it better than a page does.

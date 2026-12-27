@@ -47,7 +47,7 @@ export function SidePanel({ content, identity, leaving, show, close }: Props) {
 
 function Page({ content, show, close }: Pick<Props, "content" | "show" | "close">) {
   switch (content.kind) {
-    case "file": return <FilePage file={content.file} preview={content.preview} close={close} />;
+    case "file": return <FilePage file={content.file} preview={content.preview} quiet={content.quiet} close={close} />;
     case "pictures": return <PicturesPage pictures={content.pictures} at={content.at} turn={at => show({ ...content, at })} close={close} />;
     case "browser": return <BrowserPanel quiet={content.quiet} close={close} />;
     case "email": return <EmailPanel email={content.email} title={content.title} close={close} />;
@@ -102,7 +102,7 @@ function BrowserPanel({ quiet, close }: { quiet: boolean; close(): void }) {
 
 type Loaded = { kind: "loading" } | { kind: "ready"; bytes: Uint8Array<ArrayBuffer> } | { kind: "failed"; message: string };
 
-function FilePage({ file, preview, close }: { file: SentFile; preview: FilePreview; close(): void }) {
+function FilePage({ file, preview, quiet, close }: { file: SentFile; preview: FilePreview; quiet: boolean; close(): void }) {
   const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
   const [refused, setRefused] = useState<string | null>(null);
   const [annotating, setAnnotating] = useState(false);
@@ -125,7 +125,7 @@ function FilePage({ file, preview, close }: { file: SentFile; preview: FilePrevi
   const about = [fileKind(file), fileSize(file.size)].filter(Boolean).join(", ");
 
   return <>
-    <Head title={file.name} about={about} close={close}>
+    <Head title={file.name} about={about} close={close} quiet={quiet}>
       {loaded.kind === "ready" && annotateSource && <Act label="Annotate" pressed={annotating} run={() => setAnnotating(on => !on)}><AnnotateIcon /></Act>}
       <Act label="Open in another app" run={openOutside}><OutIcon /></Act>
       <Act label="Save to Downloads" run={() => void saveSentFile(file)}><Icon name="save" /></Act>

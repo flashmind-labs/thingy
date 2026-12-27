@@ -76,7 +76,7 @@ pub(crate) enum Source<'a> {
 }
 
 /// The arguments of `source` that each name one.
-const SOURCES: &[&str] = &["file_id", "path", "url", "data_base64", "email_id"];
+const SOURCES: &[&str] = &["file_id", "path", "url", "data_base64", "text", "email_id"];
 
 /// The one source the call names, in `source` or, as older calls gave it,
 /// among its own arguments.
@@ -92,7 +92,7 @@ pub(crate) fn source(args: &Value) -> Result<Source<'_>, &'static str> {
     let [(key, value)] = named[..] else {
         return Err(
             "Give `source` exactly one of: `file_id`, `path` (with `device` for a file on \
-             another device), `url`, `data_base64`, or `email_id` with `blob_id`.",
+             another device), `url`, `data_base64`, `text`, or `email_id` with `blob_id`.",
         );
     };
 
@@ -107,6 +107,7 @@ pub(crate) fn source(args: &Value) -> Result<Source<'_>, &'static str> {
             data: value,
             mime: text(given, "mime"),
         }),
+        "text" => Source::Here(Here::Text(value)),
         _ => Source::Fastmail {
             account: text(given, "account"),
             email_id: value,
@@ -157,7 +158,7 @@ pub(crate) fn card(source: Source<'_>, path: &Path, overwrite: bool) -> Approval
             format!("The server's {}", path.display())
         }
         Source::Fastmail { .. } => "An email attachment".to_owned(),
-        Source::Here(Here::Base64 { .. }) => "A file Thingy made".to_owned(),
+        Source::Here(Here::Base64 { .. } | Here::Text(_)) => "A file Thingy made".to_owned(),
     };
     let mut fields = vec![
         field("Save", clean_name(&path.to_string_lossy())),
@@ -190,6 +191,8 @@ pub(crate) struct SendFileTool {
     saves_free: bool,
     /// Waits for a card's answer in place of stopping the turn, for an agent's calls.
     asker: Option<Arc<dyn Asker>>,
+    /// Whether a web page the model writes opens beside the chat by itself.
+    opens_pages: bool,
     description: String,
 }
 
@@ -211,7 +214,8 @@ impl SendFileTool {
              result in this chat gave for a file it kept, such as an attachment or a \
              screenshot; `path`, a file on a device, with `device` for one other than the \
              default; `url`, an http or https file, such as the s3url GMAIL_GET_ATTACHMENT \
-             returns; `data_base64`, the bytes as base64 (with `mime` when known); or \
+             returns; `text`, the content of a text file you write, such as a web page, with its \
+             `name`; `data_base64`, the bytes as base64 (with `mime` when known); or \
              `email_id` with `blob_id` (and `account` when the FASTMAIL tools take one) for a \
              Fastmail attachment. Leave out `to` to send it to the user. With `to`, it saves the \
              file instead: `to.device` as for commands, `to.path` where. An existing file is \
@@ -237,6 +241,7 @@ impl SendFileTool {
             approved,
             saves_free,
             asker: None,
+            opens_pages: false,
             description,
         }
     }
@@ -244,6 +249,13 @@ impl SendFileTool {
     /// The tool for an agent: a save that asks waits for `asker`'s answer.
     pub(crate) fn waiting_for(mut self, asker: Arc<dyn Asker>) -> Self {
         self.asker = Some(asker);
+        self
+    }
+
+    /// The tool for a turn whose pages open by themselves. A page runs scripts that reach the
+    /// internet, so a turn on text anyone can send never gets this.
+    pub(crate) fn opening_pages(mut self, opens: bool) -> Self {
+        self.opens_pages = opens;
         self
     }
 }
@@ -264,12 +276,13 @@ impl Tool for SendFileTool {
             "properties": {
                 "source": {
                     "type": "object",
-                    "description": "Where the file comes from: exactly one of file_id, path, url, data_base64, or email_id with blob_id.",
+                    "description": "Where the file comes from: exactly one of file_id, path, url, text, data_base64, or email_id with blob_id.",
                     "properties": {
                         "file_id": { "type": "string", "description": "Id of a file a tool result in this chat kept" },
                         "path": { "type": "string", "description": "Path of a file on a device" },
                         "device": { "type": "string", "description": "The device path is on: a device's name, or mac. Default the server" },
                         "url": { "type": "string", "description": "http or https URL of the file" },
+                        "text": { "type": "string", "description": "The whole content of a text file you write; give `name` with its extension, such as 'Trip plan.html'" },
                         "data_base64": { "type": "string", "description": "The file's bytes as base64, or a data: URL" },
                         "mime": { "type": "string", "description": "Type of data_base64, such as 'image/png'" },
                         "email_id": { "type": "string", "description": "Fastmail email id the attachment belongs to" },
@@ -371,6 +384,10 @@ impl SendFileTool {
             Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
         };
 
+        // Only a page the model wrote opens by itself: one from an email or the web waits for a click.
+        let opens = self.opens_pages
+            && matches!(source, Source::Here(Here::Text(_)))
+            && attachment.mime == "text/html";
         let file_id = self
             .user
             .save_file(
@@ -387,10 +404,13 @@ impl SendFileTool {
             mime: attachment.mime,
             size: u64::try_from(attachment.data.len())?,
         };
-        Ok(ToolResult::success(
-            id,
-            output(&file, attachment.picture, &caption).to_string(),
-        ))
+        let mut sent = output(&file, attachment.picture, &caption);
+
+        if opens {
+            sent["file"]["opens"] = json!(true);
+        }
+
+        Ok(ToolResult::success(id, sent.to_string()))
     }
 
     /// Saves the file on the device `to` names.

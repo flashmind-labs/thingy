@@ -68,7 +68,9 @@ impl LlmProvider for Scripted {
     }
     fn complete(&self, request: CompletionRequest) -> CompletionStream {
         let main = request.tools.iter().any(|tool| tool.name == "notify_user")
-            || request.tools.iter().any(|tool| tool.name == "cron_create");
+            || request.tools.iter().any(|tool| tool.name == "cron_create")
+            // A typed turn on outside text has neither.
+            || request.tools.iter().any(|tool| tool.name == "send_file");
         let last = request.messages.last().map(|message| message.role);
         let asked = request
             .messages
@@ -88,6 +90,10 @@ impl LlmProvider for Scripted {
         let call = match (main && last != Some(Role::Tool), action) {
             (true, "news") => Some(("notify_user".to_owned(), json!({}))),
             (true, "mail") => Some((mail.expect("the mail tool is offered"), json!({}))),
+            (true, "page") => Some((
+                "send_file".to_owned(),
+                json!({"source": {"text": "<!doctype html><h1>Trip</h1>"}, "name": "Trip plan.html"}),
+            )),
             (true, "hang") => Some((
                 "memory".to_owned(),
                 json!({"action": "store", "content": "x"}),
@@ -299,6 +305,26 @@ async fn a_run_on_outside_text_sees_only_its_note() {
     let seen = h.model.turn("news:mail from a stranger").text;
     assert!(!seen.contains("THE_USERS_PLAN"), "{seen}");
     assert!(seen.contains("You see only this note"), "{seen}");
+}
+
+#[tokio::test]
+async fn a_page_the_model_writes_opens_by_itself_but_not_on_outside_text() {
+    let h = Harness::new().await;
+
+    for (untrusted, opens) in [(false, 1), (true, 0)] {
+        let chat = Uuid::new_v4();
+        let asked = format!("say:after {untrusted}");
+        h.run(Message {
+            untrusted,
+            ..typed(chat, "page:trip")
+        })
+        .await;
+        h.run(typed(chat, &asked)).await;
+
+        let seen = h.model.turn(&asked).text;
+        assert_eq!(times(&seen, "\"mime\":\"text/html\""), 1, "{seen}");
+        assert_eq!(times(&seen, "\"opens\":true"), opens, "{seen}");
+    }
 }
 
 #[tokio::test]
