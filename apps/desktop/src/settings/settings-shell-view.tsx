@@ -40,8 +40,8 @@ export function SettingsNavigation(p: NavigationProps) {
   </>;
 }
 
-export function SettingsBreadcrumb({ path, page, sub, openPage, onMobileBack }: {
-  path: SettingsPath; page: string; sub: string | null; openPage(page: SettingsPage): void; onMobileBack?: (() => void) | null;
+export function SettingsBreadcrumb({ path, page, sub, icon, openPage, onMobileBack }: {
+  path: SettingsPath; page: string; sub: string | null; icon: ReactNode; openPage(page: SettingsPage): void; onMobileBack?: (() => void) | null;
 }) {
   if (sub === null) {
     return <>
@@ -51,7 +51,7 @@ export function SettingsBreadcrumb({ path, page, sub, openPage, onMobileBack }: 
       <b>{page}</b>
     </>;
   }
-  return <><button className="dset-back" data-goto={path.page} aria-label={`Back to ${page}`} onClick={() => openPage(path.page)}><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M15 6l-6 6 6 6" /></svg></button><button className="dset-crumb" data-goto={path.page} onClick={() => openPage(path.page)}>{page}</button><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6" /></svg><b>{sub}</b></>;
+  return <><button className="dset-back" data-goto={path.page} aria-label={`Back to ${page}`} onClick={() => openPage(path.page)}><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M15 6l-6 6 6 6" /></svg></button><button className="dset-crumb" data-goto={path.page} onClick={() => openPage(path.page)}>{page}</button><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6" /></svg>{icon}<b>{sub}</b></>;
 }
 
 const ASSISTANT_PAGES: SettingsPage[] = ["models", "instructions", "apps", "voice"];

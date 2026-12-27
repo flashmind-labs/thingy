@@ -13,6 +13,9 @@ async function openApp(page: Page) {
   await settings.getByRole("button", { name: /^Apps/ }).click();
   await settings.locator("[data-open=fastmail]").click();
   await expect(allow(settings)).toBeVisible();
+  // The breadcrumb is the page's only title.
+  await expect(settings.locator(".dset-crumbs .dalogo")).toBeVisible();
+  await expect(settings.locator(".dhead")).toHaveCount(0);
   return settings;
 }
 test("permissions update in place and account removal requires confirmation", async ({ page }) => {

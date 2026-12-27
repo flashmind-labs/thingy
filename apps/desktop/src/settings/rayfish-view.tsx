@@ -109,7 +109,7 @@ export function RayfishPage({ back, initial, changed }: { back: (() => void) | n
   });
 
   return <>
-    <div className="dhead"><BackToApps back={back} /><img className="dalogo" src="rayfish.png" alt="" /><span className="tt"><b>Rayfish</b><small>Private networks between your machines. Thingy reaches the MCP servers on them.</small></span></div>
+    {back && <div className="dhead"><BackToApps back={back} /><img className="dalogo" src="rayfish.png" alt="" /><span className="tt"><b>Rayfish</b><small>Private networks between your machines. Thingy reaches the MCP servers on them.</small></span></div>}
     <div className="dlist dapps">
       {error && <div className="derr dpad" role="alert">{error}</div>}
       {!state && !error && <div className="dmuted dpad"><Spinner /></div>}

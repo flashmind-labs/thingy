@@ -10,6 +10,8 @@ async function openServer(page: import("@playwright/test").Page, entry: typeof s
   await settings.getByRole("button", { name: /^Apps/ }).click();
   await settings.locator("[data-mopen=notes]").click();
   await expect(settings.getByRole("switch", { name: "Use Search" })).toBeVisible();
+  await expect(settings.locator(".dalogo")).toHaveCount(1);
+  await expect(settings.locator(".dset-crumbs .dalogo")).toBeVisible();
   return settings;
 }
 test("MCP tools update in place, turn on without a cap and remove", async ({ page }) => {

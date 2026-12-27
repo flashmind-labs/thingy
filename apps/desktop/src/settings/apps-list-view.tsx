@@ -54,7 +54,8 @@ interface Props {
   submitTelegramLogin(): void;
   cancelTelegramLogin(): void;
 }
-function Logo({ app }: { app: App }) {
+/// An app's logo, or a plain mark when it has none or it does not load.
+export function AppLogo({ app }: { app: App }) {
   const [failed, setFailed] = useState<string | null>(null), url = appLogo(app);
   return url && failed !== url ? <img className="dalogo" src={url} alt="" onError={() => setFailed(url)} /> : <span className="dalogo"><Icon name={app.slug === MAC ? "laptop" : "app"} size={16} /></span>;
 }
@@ -110,7 +111,7 @@ function AppRow({ app, p }: { app: App; p: Props }) {
   const showTgForm = app.kind === "telegram" && p.telegramLogin !== null;
   return <>
     <div className={`dappr${app.connected ? " on" : ""}`} data-open={app.connected ? app.slug : undefined} role={app.connected ? "button" : undefined} tabIndex={app.connected ? 0 : undefined} onClick={app.connected ? open : undefined} onKeyDown={app.connected ? e => openOnKey(e, open) : undefined}>
-      <Logo app={app} /><span className="tt"><b>{app.name}</b>{failed ? <small className="derr" role="alert">{failed}</small> : <small>{app.connected && accountLine || app.description}</small>}</span>
+      <AppLogo app={app} /><span className="tt"><b>{app.name}</b>{failed ? <small className="derr" role="alert">{failed}</small> : <small>{app.connected && accountLine || app.description}</small>}</span>
       {p.connecting === app.slug ? <Waiting cancel={p.cancelApp} /> : app.connected ? <>{app.tool_count != null ? <span className="dtag ok">{plural(app.tool_count, "tool", "tools")}</span> : <span className="dtag">Connected</span>}<RefreshButton name={app.name} refresh={refresh} run={() => p.refreshApp(app.slug)} /><Chevron /></> : !app.configured ? <span className="dmuted">Unavailable</span> : showTgForm ? null : <button className="dbtn pri" disabled={!!p.connecting} onClick={() => p.connectApp(app.slug)}>Connect</button>}
     </div>
     {showTgForm && p.telegramLogin && <TelegramLoginForm login={p.telegramLogin} change={p.changeTelegramLogin} submit={p.submitTelegramLogin} cancel={p.cancelTelegramLogin} />}

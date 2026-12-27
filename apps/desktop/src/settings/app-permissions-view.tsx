@@ -1,10 +1,8 @@
 import { useTickScroll } from "../ui/tick-scroll.ts";
 import { Spinner } from "../ui/kit.tsx";
-import { Icon } from "../ui/icons.tsx";
-import { appLogo } from "../chat/approvals.ts";
 import { useRef, useState, type ReactNode } from "react";
 import type { App, AppAccount, Level, TelegramLogin } from "./apps.ts";
-import { TelegramLoginForm, type Edit } from "./apps-list-view.tsx";
+import { AppLogo, TelegramLoginForm, type Edit } from "./apps-list-view.tsx";
 import { SEARCH_ABOVE, findTools, groupTools, stateOf, type AppTool, type AppTools, type ToolState } from "./tool-permissions-state.ts";
 
 /// What each tool page does with one tool: set it, and confirm or cancel letting one that sends or deletes run.
@@ -64,13 +62,9 @@ function AppToolList({ tools, p }: { tools: AppTools; p: ToolActions }) {
 function ToolGroups({ tools, p }: { tools: AppTools; p: ToolActions }) {
   return <>{groupTools(tools).map(group => <div key={group.kind}><div className="dsec">{group.title}</div>{group.tools.map(tool => <ToolRow key={tool.tool} tools={tools} tool={tool} label={tool.label} p={p} extra={null} />)}</div>)}</>;
 }
-function Logo({ app }: { app: App }) {
-  const [failed, setFailed] = useState<string | null>(null), url = appLogo(app);
-  return url && failed !== url ? <img className="dalogo" src={url} alt="" onError={() => setFailed(url)} /> : <span className="dalogo"><Icon name={app.slug === MAC ? "laptop" : "app"} size={16} /></span>;
-}
 export function AppPermissionsView(p: Props) {
   const { app, tools, accounts } = p, mac = app.slug === MAC;
-  return <><div className="dhead"><BackToApps back={p.back} /><Logo key={app.slug} app={app} /><span className="tt"><b>{app.name}</b><small>What Thingy may do here</small></span></div><div className="dlist dapps" id="plist">
+  return <>{p.back && <div className="dhead"><BackToApps back={p.back} /><AppLogo key={app.slug} app={app} /><span className="tt"><b>{app.name}</b><small>What Thingy may do here</small></span></div>}<div className="dlist dapps" id="plist">
     {p.error ? <div className="derr dpad">{p.error}</div> : !tools && <div className="dmuted dpad"><Spinner /></div>}
     {p.accountsError && <><div className="dsec">Accounts</div><div className="daction"><span className="derr">{app.name} accounts did not load: {p.accountsError}</span></div></>}
     {(p.error || p.accountsError) && <div className="dpad"><button className="dbtn" onClick={p.retry}>Retry</button></div>}

@@ -3,6 +3,7 @@
 import { createElement, createRef, type ReactNode, type ReactElement } from "react";
 import { flushSync } from "react-dom";
 import { AppsOverview } from "./overview-view.tsx";
+import { AppLogo, ServerIcon } from "./apps-list-view.tsx";
 import { ServerView } from "./server-view.tsx";
 import type { VoiceJob, VoiceModels } from "./voice-models-state.ts";
 import type { VoiceSaving } from "./voice-models-view.tsx";
@@ -418,7 +419,7 @@ function renderShell(sheet: HTMLElement, pages: SettingsPage[], path: SettingsPa
     mobileRoot,
     hideNav: MOBILE,
     navigation: createElement(SettingsNavigation, { pages, path, version, pageName: settingsPageLabel, count: navCount, openPage }),
-    breadcrumb: createElement(SettingsBreadcrumb, { path, page: settingsPageLabel(path.page), sub: path.sub ? subLabel(path.sub) : null, openPage, onMobileBack }),
+    breadcrumb: createElement(SettingsBreadcrumb, { path, page: settingsPageLabel(path.page), sub: path.sub ? subLabel(path.sub) : null, icon: path.sub ? subIcon(path.sub) : null, openPage, onMobileBack }),
     children: settingsSections(SET.local?.linked ?? false, true).find(([page]) => page === path.page)?.[1] ?? null,
   }));
 }
@@ -578,6 +579,19 @@ function subLabel(sub: SettingsSub) {
   if (sub.kind === "app") return sub.id === THIS_MAC?.slug ? THIS_MAC.name : A.apps?.find(a => a.slug === sub.id)?.name ?? sub.id;
   if (sub.kind === "rayfish") return "Rayfish";
   return A.servers?.find(s => s.id === sub.id)?.name ?? "App";
+}
+
+/// The logo beside that name; null until the lists are read.
+function subIcon(sub: SettingsSub): ReactElement | null {
+  if (sub.kind === "rayfish") return createElement("img", { className: "dalogo", src: "rayfish.png", alt: "" });
+
+  if (sub.kind === "app") {
+    const app = sub.id === THIS_MAC?.slug ? THIS_MAC : A.apps?.find(a => a.slug === sub.id);
+    return app ? createElement(AppLogo, { app }) : null;
+  }
+
+  const server = A.servers?.find(s => s.id === sub.id);
+  return server ? createElement(ServerIcon, { server }) : null;
 }
 
 /// Whether a remembered subpage still has something to show. Lists not
