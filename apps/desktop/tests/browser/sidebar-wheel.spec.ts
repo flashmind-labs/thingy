@@ -44,14 +44,20 @@ test("each wheel tick steps cleanly and accelerates on rapid spins", async ({ pa
   const tops = await rowTops(page);
   expect(await scrollTop(page)).toBe(0);
 
-  // Where the list is each frame after one tick: over several frames, not a jump.
-  const frames = list(page).evaluate(el => new Promise<number[]>(resolve => {
-    const seen: number[] = [], until = performance.now() + 500;
-    const sample = () => { seen.push(el.scrollTop); if (performance.now() < until) requestAnimationFrame(sample); else resolve(seen); };
+  // Where the list is each frame after one tick, until it has stopped: over several frames, not a jump.
+  // Sent from the page, so the first frame looked at is the first one after it.
+  const seen = await list(page).evaluate(el => new Promise<number[]>(resolve => {
+    const frames: number[] = [];
+    let still = 0;
+    const sample = () => {
+      const at = el.scrollTop;
+      still = at > 0 && Math.abs(at - (frames.at(-1) ?? 0)) < 0.5 ? still + 1 : 0;
+      frames.push(at);
+      if (still >= 10) resolve(frames); else requestAnimationFrame(sample);
+    };
+    el.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true }));
     requestAnimationFrame(sample);
   }));
-  await page.mouse.wheel(0, 100);
-  const seen = await frames;
   const one = next(tops, 0);
   expect(await settled(page)).toBeCloseTo(one, 0);
   expect(seen.filter(at => at > 0.5 && at < one - 0.5).length).toBeGreaterThan(0);
