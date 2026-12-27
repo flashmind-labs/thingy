@@ -109,7 +109,7 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
     setLit(null);
     setPlace(null);
     if (refocus === "pill") button.current?.focus();
-    else if (refocus === "ask") {
+    else if (refocus === "ask" && !MOBILE) {
       const ask = document.getElementById("ask");
       if (ask instanceof HTMLElement) ask.focus();
       else button.current?.focus();

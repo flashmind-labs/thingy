@@ -82,7 +82,32 @@ export function syncMobileBack() {
   }
 }
 
+/// The focused text field, which on a phone means the keyboard is up.
+function typingIn(): HTMLElement | null {
+  const el = document.activeElement;
+  return el instanceof HTMLElement && el.matches("textarea, input:not([type=button], [type=checkbox], [type=radio], [type=range], [type=file], [type=color]), [contenteditable=true]") ? el : null;
+}
+
+/// Android can close the keyboard and leave its field focused, which the next
+/// Back or dialog would act on. The page grows back then: leave the field.
+function leaveFieldWithKeyboard() {
+  let width = window.innerWidth, height = window.innerHeight;
+  window.addEventListener("resize", () => {
+    // Less than any keyboard, more than a toolbar. A new width is a turn or an unfold.
+    if (window.innerWidth === width && window.innerHeight - height > 150) typingIn()?.blur();
+    width = window.innerWidth;
+    height = window.innerHeight;
+  });
+}
+
 function handleBackAction() {
+  const field = typingIn();
+  if (field) {
+    field.blur();
+    syncMobileBack();
+    return;
+  }
+
   if (popTopLayer()) {
     syncMobileBack();
     return;
@@ -128,7 +153,10 @@ export function initMobileBack() {
   onSettingsChange(syncMobileBack);
   windowHistory.subscribe(syncMobileBack);
   shell.subscribe((state, prev) => {
-    if (state.drawerOpen !== prev.drawerOpen) syncMobileBack();
+    if (state.drawerOpen === prev.drawerOpen) return;
+    if (state.drawerOpen) typingIn()?.blur();
+    syncMobileBack();
   });
+  leaveFieldWithKeyboard();
   syncMobileBack();
 }

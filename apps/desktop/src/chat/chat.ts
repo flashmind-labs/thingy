@@ -14,6 +14,7 @@ import { renderLink } from "../bar/link.ts";
 import { currentChatHints, refreshHints } from "../bar/hints.ts";
 import { LV, takeDraft, VN, type LiveView } from "../bar/live.ts";
 import { followsAfterScroll, returnScroll } from "./logscroll.ts";
+import { MOBILE } from "../ui/platform.ts";
 import { followDown, followEnd, moveLog, releaseClick, unfollowEnd } from "../ui/followend.ts";
 import { paneShown } from "../ui/active.ts";
 import { reducedMotion } from "../ui/dom.ts";
@@ -90,7 +91,8 @@ export function renderChat() {
   focusAsk();
 }
 
-export function focusAsk() { chatAsk.current?.focus(); }
+/// A phone shows its keyboard only for a tap on the prompt, so nothing focuses it there.
+export function focusAsk() { if (!MOBILE) chatAsk.current?.focus(); }
 export function body() { return $<ChatBody>("#body"); }
 export function scrollDown() { const b = body(); if (b) { releaseClick(b); b.stuck = true; moveLog(b, b.scrollHeight); } }
 /// Follows a streaming reply down, unless the user scrolled up to read.

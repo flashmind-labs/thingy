@@ -136,6 +136,13 @@ for (const [phone, use] of Object.entries(PHONES)) test.describe(`on ${phone}`, 
     await expect(page.locator(popup)).toBeVisible();
     const chat = await page.locator(".cc-top h2").textContent();
 
+    // The search opens its keyboard, which Back drops before anything closes.
+    if (name === "the search") {
+      await page.goBack();
+      await expect(page.locator(`${popup} input`)).not.toBeFocused();
+      await expect(page.locator(popup)).toBeVisible();
+    }
+
     await page.goBack();
     await expect(page.locator(popup)).toHaveCount(0);
     await expect(page.locator(under).first()).toBeVisible();
@@ -159,6 +166,33 @@ for (const [phone, use] of Object.entries(PHONES)) test.describe(`on ${phone}`, 
     await page.waitForTimeout(300);
     expect(page.url()).toBe("https://app.test/center.html");
     await expect(page.locator("#ask")).toBeVisible();
+  });
+
+  test("the keyboard opens only for a tap on the prompt, and Back or a closed keyboard leaves it", async ({ page }) => {
+    await openApp(page);
+    const ask = page.locator("#ask"), title = page.locator(".cc-top h2");
+    await expect(ask).not.toBeFocused();
+
+    // Back drops the keyboard and stays in the chat.
+    await ask.tap();
+    const chat = await title.textContent();
+    await page.goBack();
+    await expect(ask).not.toBeFocused();
+    await expect(title).toHaveText(chat ?? "");
+
+    // Android closed the keyboard itself: the page grows back.
+    const size = page.viewportSize()!;
+    await ask.tap();
+    await page.setViewportSize({ width: size.width, height: size.height - 300 });
+    await expect(ask).toBeFocused();
+    await page.setViewportSize(size);
+    await expect(ask).not.toBeFocused();
+
+    // Another chat from the drawer, while typing.
+    await ask.tap();
+    await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-two" } }));
+    await expect(title).toHaveText("Other chat");
+    await expect(ask).not.toBeFocused();
   });
 
   test("a tap leaves nothing hovered, ringed or selected", async ({ page }) => {
