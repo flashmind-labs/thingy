@@ -39,20 +39,7 @@ impl User {
             .await
     }
 
-    /// Changes a job; `false` when the user has no such job.
-    pub async fn update_cron(
-        &self,
-        id: &str,
-        enabled: Option<bool>,
-        label: Option<&str>,
-        schedule: Option<&str>,
-    ) -> Result<bool> {
-        self.store
-            .update_cron(&self.key, id, enabled, label, schedule)
-            .await
-    }
-
-    /// Changes a job, optionally updating or clearing its assigned bot.
+    /// Changes a job, optionally updating or clearing its assigned bot; `false` when the user has no such job.
     pub async fn update_cron_with_bot(
         &self,
         id: &str,

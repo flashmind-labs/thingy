@@ -3,7 +3,11 @@
 //! user's Mac, a Fastmail attachment or a file kept with the chat; and
 //! writing one into the server's workspace.
 
-use super::{connect::keep_alive, fetch, image::image_mime};
+pub(crate) mod documents;
+pub(crate) mod file;
+pub(crate) mod read_file;
+
+use super::{cards::image::image_mime, connect::keep_alive, fetch};
 use crate::{
     account::user::User,
     app::desktop::{MacError, ask_once},
@@ -40,7 +44,7 @@ const MAC_WAIT: Duration = Duration::from_secs(2 * 60);
 
 /// A source the server reads without help.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Here<'a> {
+pub(crate) enum Here<'a> {
     Path(&'a Path),
     Url(&'a str),
     /// Base64, or a `data:` URL, with the type the model gave.

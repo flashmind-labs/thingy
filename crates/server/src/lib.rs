@@ -29,3 +29,27 @@ pub(crate) fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, 
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
+
+/// Reads `lock`, as [`lock`] does.
+pub(crate) fn read<T>(lock: &std::sync::RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
+    lock.read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Writes `lock`, as [`lock`] does.
+pub(crate) fn write<T>(lock: &std::sync::RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
+    lock.write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Takes `key` out of `map` when dropped, however the wait for it ends.
+pub(crate) struct Removed<'a, V> {
+    pub(crate) map: &'a std::sync::Mutex<std::collections::HashMap<String, V>>,
+    pub(crate) key: &'a str,
+}
+
+impl<V> Drop for Removed<'_, V> {
+    fn drop(&mut self) {
+        lock(self.map).remove(self.key);
+    }
+}

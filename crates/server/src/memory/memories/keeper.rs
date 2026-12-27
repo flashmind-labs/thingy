@@ -3,14 +3,13 @@
 //! Memory text is never logged.
 
 use super::{Hit, did::redact, embeddings::Cut, when::local_instant};
-use crate::memory::watchers::parse_scope;
 use crate::protocol::{AgentAction, AgentName};
 use crate::{
     account::user::User,
     agent::subagents::Kind,
     apps::permissions::went_through,
     protocol::MemorySource,
-    store::{Fact, MemoryKind, MemoryRef, Origin, Validity},
+    store::{Fact, MemoryKind, MemoryRef, Origin, Scope, Validity},
     tools,
 };
 use anyhow::{Result, anyhow};
@@ -739,7 +738,7 @@ impl RememberTool {
         let scope = match text_arg(args, "scope") {
             Some(scope) => {
                 let machines = ledger.user.nodes().await?;
-                Some(parse_scope(scope, &machines).ok_or_else(|| {
+                Some(Scope::named(scope, &machines).ok_or_else(|| {
                     anyhow!("scope must be project:<name>, account:<app> or machine:<name> of a known machine")
                 })?)
             }

@@ -245,21 +245,6 @@ ffi_enum! {
     }
 }
 
-impl MachineCapability {
-    /// Its name for people, such as "Xcode" or "GPU".
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Gpu {} => "a GPU",
-            Self::Cuda {} => "CUDA",
-            Self::Blender {} => "Blender",
-            Self::Unreal {} => "Unreal Engine",
-            Self::Xcode {} => "Xcode",
-            Self::Android {} => "Android tools",
-            Self::Docker {} => "Docker",
-        }
-    }
-}
-
 ffi_structs! {
     /// A machine running beep-node, and what it last reported.
     pub struct Machine {

@@ -487,13 +487,7 @@ fn decode_charset(bytes: &[u8], charset: Option<&str>) -> String {
 fn capped(body: EmailBody) -> EmailBody {
     let cut = |mut text: String| {
         if text.len() > MAX_BODY_BYTES {
-            let mut end = MAX_BODY_BYTES;
-
-            while !text.is_char_boundary(end) {
-                end -= 1;
-            }
-
-            text.truncate(end);
+            text.truncate(text.floor_char_boundary(MAX_BODY_BYTES));
         }
 
         text

@@ -12,7 +12,6 @@ use crate::{
 use anyhow::Result;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use iroh::EndpointId;
 use std::fmt::Write;
 
 /// How much of each side of the conversation the memory searches read.
@@ -69,7 +68,7 @@ impl Watcher for MemoryWatcher {
         let resolve = |op: &crate::memory::memories::LearnOp| {
             op.scope
                 .as_deref()
-                .and_then(|scope| parse_scope(scope, &machines))
+                .and_then(|scope| Scope::named(scope, &machines))
         };
         let learned = user
             .apply_all(
@@ -156,28 +155,6 @@ fn scope_name(scope: &Scope, machines: &[NodeRow]) -> String {
                 .map_or(key.as_str(), |machine| machine.name.as_str());
             format!("machine:{name}")
         }
-    }
-}
-
-/// The scope the model named; a machine is named by its name.
-pub(crate) fn parse_scope(text: &str, machines: &[NodeRow]) -> Option<Scope> {
-    let text = text.trim();
-
-    if text.eq_ignore_ascii_case("user") {
-        return Some(Scope::User);
-    }
-
-    let (kind, name) = text.split_once(':')?;
-
-    match kind.trim().to_ascii_lowercase().as_str() {
-        "project" => Scope::project(name).ok(),
-        "account" => Scope::account(name).ok(),
-        "machine" => machines
-            .iter()
-            .find(|machine| machine.name.eq_ignore_ascii_case(name.trim()))
-            .and_then(|machine| machine.endpoint.parse::<EndpointId>().ok())
-            .map(Scope::Machine),
-        _ => None,
     }
 }
 

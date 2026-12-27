@@ -79,12 +79,6 @@ pub struct AgentSlug(Cow<'static, str>);
 
 text_id!(AgentSlug);
 
-impl AgentSlug {
-    pub const CLAUDE: AgentSlug = AgentSlug(Cow::Borrowed("claude"));
-    pub const CODEX: AgentSlug = AgentSlug(Cow::Borrowed("codex"));
-    pub const FLSH: AgentSlug = AgentSlug(Cow::Borrowed("flsh"));
-}
-
 impl From<AgentAccount> for AgentSlug {
     fn from(account: AgentAccount) -> Self {
         Self(Cow::Borrowed(Into::<&'static str>::into(account)))

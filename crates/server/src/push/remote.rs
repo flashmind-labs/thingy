@@ -42,8 +42,29 @@ impl RemotePush {
         }
     }
 
-    /// Sends `notice` to each phone registered with `phone`'s key; true when one took it.
-    async fn send_all(&self, phone: EndpointId, notice: &Notice) -> bool {
+    /// `None` when the server has no key for the token's service.
+    async fn send(
+        &self,
+        phone: &EndpointId,
+        token: &PushToken,
+        notice: &Notice,
+    ) -> Option<Result<Delivery>> {
+        let environment = match token.service {
+            PushService::Fcm => {
+                let firebase = self.firebase.as_ref()?;
+                return Some(firebase.push(phone, &token.token, notice).await);
+            }
+            PushService::ApnsSandbox => Environment::Sandbox,
+            PushService::ApnsProduction => Environment::Production,
+        };
+        let apns = self.apns.as_ref()?;
+        Some(apns.push(phone, &token.token, environment, notice).await)
+    }
+}
+
+#[async_trait]
+impl Fallback for RemotePush {
+    async fn push(&self, phone: EndpointId, notice: &Notice) -> bool {
         let tokens = match self.store.push_tokens(&phone).await {
             Ok(tokens) => tokens,
             Err(e) => {
@@ -83,32 +104,6 @@ impl RemotePush {
 
         sent
     }
-
-    /// `None` when the server has no key for the token's service.
-    async fn send(
-        &self,
-        phone: &EndpointId,
-        token: &PushToken,
-        notice: &Notice,
-    ) -> Option<Result<Delivery>> {
-        let environment = match token.service {
-            PushService::Fcm => {
-                let firebase = self.firebase.as_ref()?;
-                return Some(firebase.push(phone, &token.token, notice).await);
-            }
-            PushService::ApnsSandbox => Environment::Sandbox,
-            PushService::ApnsProduction => Environment::Production,
-        };
-        let apns = self.apns.as_ref()?;
-        Some(apns.push(phone, &token.token, environment, notice).await)
-    }
-}
-
-#[async_trait]
-impl Fallback for RemotePush {
-    async fn push(&self, phone: EndpointId, notice: &Notice) -> bool {
-        self.send_all(phone, notice).await
-    }
 }
 
 /// `notice` sealed in at most `max` bytes, body cut to fit; `None` when it never fits.
@@ -127,13 +122,8 @@ pub fn seal_to_fit(phone: &EndpointId, notice: &Notice, max: usize) -> Result<Op
         }
         // Base64 grows the bytes by a third; cut that much and a little more.
         let over = (sealed.len() - max) * 3 / 4 + 16;
-        let mut keep = notice.body.len().saturating_sub(over);
-
-        while !notice.body.is_char_boundary(keep) {
-            keep -= 1;
-        }
-
-        notice.body.truncate(keep);
+        let keep = notice.body.len().saturating_sub(over);
+        notice.body.truncate(notice.body.floor_char_boundary(keep));
         notice.body.truncate(notice.body.trim_end().len());
 
         if !notice.body.is_empty() {

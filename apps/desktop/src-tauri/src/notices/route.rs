@@ -14,7 +14,7 @@ use crate::{
 use serde::Serialize;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
-use thingy_desktop_core::notices::{WaitingReason, may_be_alert, waiting_reason};
+use thingy_desktop_core::notices::{WaitingReason, is_alert, may_be_alert, waiting_reason};
 use thingy_proto::Notice;
 
 /// A chat waiting on the user, for the in-app notifications bell.
@@ -91,33 +91,41 @@ fn route(app: &AppHandle, thingy: &Arc<Thingy>, voice: &Arc<Voice>, notice: Noti
     // waiting on an approval or input is a chat's, and goes straight to
     // its OS notification.
     if may_be_alert(&notice) {
-        tauri::async_runtime::spawn(alerts::arrived(
-            app.clone(),
-            thingy.clone(),
-            voice.clone(),
-            notice,
-        ));
+        tauri::async_runtime::spawn(arrived(app.clone(), thingy.clone(), voice.clone(), notice));
         return;
     }
 
     chat_notice(app, thingy, voice, notice, false);
 }
 
+/// A chat notice that may be an alert. An alert shows as a macOS
+/// notification, which opens it in the bell's pane, and as a row there;
+/// nothing else opens by itself. Any other chat notice goes on as usual.
+async fn arrived(app: AppHandle, thingy: Arc<Thingy>, voice: Arc<Voice>, notice: Notice) {
+    let alerts = match thingy.alerts().await {
+        Ok(alerts) => alerts,
+        Err(e) => {
+            log::info!("reading the alerts: {e}");
+            None
+        }
+    };
+    let is_alert = is_alert(alerts.as_deref(), &notice);
+
+    if alerts.is_some()
+        && let Err(e) = app.emit("alerts", alerts)
+    {
+        log::warn!("telling the windows about the alerts: {e}");
+    }
+
+    chat_notice(&app, &thingy, &voice, notice, is_alert);
+}
+
 /// A notice for a chat: nothing while it is on screen, else the macOS
 /// notification, or the offer of a voice note. An `alert` opens in the
 /// notifications pane when clicked.
-pub(super) fn chat_notice(
-    app: &AppHandle,
-    thingy: &Thingy,
-    voice: &Arc<Voice>,
-    notice: Notice,
-    alert: bool,
-) {
+fn chat_notice(app: &AppHandle, thingy: &Thingy, voice: &Arc<Voice>, notice: Notice, alert: bool) {
     let showing = focused_center(app);
-    if center::on_screen(
-        &seen(app, thingy.session(), showing.session),
-        &notice.session_id,
-    ) {
+    if center::on_screen(&seen(app, thingy.session(), showing), &notice.session_id) {
         return;
     }
 
@@ -147,12 +155,11 @@ pub(super) fn chat_notice(
 }
 
 /// What the command center window with focus shows; nothing while it has none.
-fn focused_center(app: &AppHandle) -> center::Showing {
+fn focused_center(app: &AppHandle) -> Option<String> {
     app.webview_windows()
         .into_iter()
         .find(|(label, w)| center::is_center(label) && w.is_focused().unwrap_or(false))
-        .map(|(label, _)| app.state::<center::Shown>().get(&label))
-        .unwrap_or_default()
+        .and_then(|(label, _)| app.state::<center::Shown>().get(&label))
 }
 
 /// What is on screen: the bar's chat while the bar is open, and `window`,

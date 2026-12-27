@@ -112,25 +112,10 @@ const PRESS_PARENTS: usize = 4;
 pub const OWN_EVENT: i64 = 0x7468_696e;
 /// The longest an `Act` waits for the screen to change.
 const MAX_SETTLE: Duration = Duration::from_secs(5);
-/// How long a screen read for a spoken message stays good while a glance
-/// finds nothing changed.
-const CACHE_FOR: Duration = Duration::from_secs(20);
-
-/// Every table read, shared by the sessions and the screen sent with a
-/// spoken message, whose elements a later session clicks.
+/// Every table read, shared by the sessions.
 static TABLES: Mutex<Tables<Element>> = Mutex::new(Tables::new());
 /// Apps already asked to list their web content.
 static WEB_ASKED: Mutex<Vec<i32>> = Mutex::new(Vec::new());
-/// The last screen read for a spoken message, with the glance taken just
-/// before it.
-static CACHED: Mutex<Option<Cached>> = Mutex::new(None);
-
-struct Cached {
-    glance: u64,
-    at: Instant,
-    tree: Tree,
-}
-
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -1563,15 +1548,6 @@ fn in_front() -> Option<(CFRetained<AXUIElement>, Option<String>)> {
 
 /// Reads the app the assistant works on as a new table.
 fn read_screen(max_elements: u32) -> Result<Tree, Box<Reply>> {
-    read_screen_unless(max_elements, None)
-}
-
-/// Reads the app the assistant works on as a new table, unless it lists
-/// the same as `last`, which then comes back as it was, on its table.
-pub(super) fn read_screen_unless(
-    max_elements: u32,
-    last: Option<&Tree>,
-) -> Result<Tree, Box<Reply>> {
     if let Some(no) = trusted() {
         return Err(Box::new(no));
     }
@@ -1620,15 +1596,6 @@ pub(super) fn read_screen_unless(
         .filter(|t| !t.is_empty())
         .map(|t| privacy::shown(&t).into_owned());
 
-    if let Some(last) = last
-        && last.table.is_some()
-        && last.app == app_name
-        && last.window == window
-        && last.text == compact.text
-    {
-        return Ok(last.clone());
-    }
-
     let elements = u32::try_from(compact.handles.len()).unwrap_or(u32::MAX);
     let table = lock(&TABLES).add(compact.handles);
     Ok(Tree {
@@ -1639,35 +1606,6 @@ pub(super) fn read_screen_unless(
         truncated: compact.truncated || budget == 0,
         table: Some(table),
     })
-}
-
-/// The screen as a spoken message carries it: the last one read while a
-/// glance finds nothing changed since, else a new read. `None` when it
-/// cannot be read.
-pub fn screen(max_elements: u32) -> Option<Tree> {
-    let glance = glance(None);
-
-    if let Some(cached) = lock(&CACHED).as_ref()
-        && cached.glance == glance
-        && cached.at.elapsed() < CACHE_FOR
-        && cached.tree.elements <= max_elements
-    {
-        return Some(cached.tree.clone());
-    }
-
-    let started = Instant::now();
-    let tree = read_screen(max_elements).ok()?;
-    log::info!(
-        "read the screen for live mode: {} elements in {} ms",
-        tree.elements,
-        started.elapsed().as_millis()
-    );
-    *lock(&CACHED) = Some(Cached {
-        glance,
-        at: Instant::now(),
-        tree: tree.clone(),
-    });
-    Some(tree)
 }
 
 /// Waits up to `wait` for what the frontmost app shows to differ from
@@ -2348,12 +2286,7 @@ fn working_pid() -> Option<i32> {
 }
 
 /// The process of the app in front, Thingy included.
-/// The process of the app in front, for the journal.
 pub(super) fn front_pid() -> Option<i32> {
-    frontmost_pid()
-}
-
-fn frontmost_pid() -> Option<i32> {
     NSWorkspace::sharedWorkspace()
         .frontmostApplication()
         .map(|app| app.processIdentifier())
@@ -2395,7 +2328,7 @@ fn app_name(pid: i32) -> Option<String> {
 /// also drops keys posted to it while it is behind.
 fn come_front(pid: i32, window: Option<&AXUIElement>) {
     let own = own();
-    let front = frontmost_pid();
+    let front = front_pid();
 
     if own_pid(pid) {
         return;
@@ -2424,7 +2357,7 @@ fn come_front(pid: i32, window: Option<&AXUIElement>) {
     // active itself: the app is then asked through accessibility.
     let now = match activated {
         true => wait_front(pid, FRONT_WAIT / 2),
-        false => frontmost_pid(),
+        false => front_pid(),
     };
     let now = match now == Some(pid) {
         true => now,
@@ -2462,7 +2395,7 @@ fn wait_front(pid: i32, wait: Duration) -> Option<i32> {
     let until = Instant::now() + wait;
 
     loop {
-        let now = frontmost_pid();
+        let now = front_pid();
 
         if now == Some(pid) || Instant::now() >= until {
             return now;
@@ -2585,14 +2518,6 @@ fn address_bar(element: &AXUIElement) -> bool {
         })
 }
 
-/// Where the pointer is, in points from the main display's top left.
-pub fn pointer() -> Option<(f64, f64)> {
-    CGEvent::new(None).map(|event| {
-        let at = CGEvent::location(Some(&event));
-        (at.x, at.y)
-    })
-}
-
 /// The down and up events of a click at `point`, handed to `post` in order.
 fn each_click(
     point: CGPoint,
@@ -2661,7 +2586,7 @@ pub(super) fn key(press: &KeyPress) -> Reply {
         bring_front(pid, None);
     }
 
-    if frontmost_pid().is_some_and(own_pid) {
+    if front_pid().is_some_and(own_pid) {
         log::info!("did not press {press}: Thingy stayed in front");
         return failed(format!(
             "Did not press {press}: Thingy stayed in front of the app, so the key would have \
@@ -2779,7 +2704,7 @@ fn type_text(text: &str) -> Reply {
         bring_front(pid, None);
     }
 
-    let mut front = frontmost_pid();
+    let mut front = front_pid();
     let thingy_front = front.is_some_and(own_pid);
     let behind = background::background_target().is_some();
     let Some(field) = field else {
@@ -2902,7 +2827,7 @@ fn type_text(text: &str) -> Reply {
                 (Fallback::BringForward, Some(pid)) => {
                     log::info!("typing in the background did not land; bringing app {pid} forward");
                     come_front(pid, None);
-                    front = frontmost_pid();
+                    front = front_pid();
                     ways.push(Way::RealKeys);
                 }
                 (Fallback::Refuse(refusal), _) => {

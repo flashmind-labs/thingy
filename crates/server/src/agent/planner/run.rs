@@ -16,6 +16,7 @@ use crate::{
     agent::images::Describer,
     app::desktop::{MacError, MacSession},
     apps::permissions::safety::{self, Risk},
+    lock,
     protocol::desktop::{
         ElementRef, Frame, KeyPress, MouseButton, Page, Reply, Request, Target, Tree, Work,
     },
@@ -240,38 +241,21 @@ pub(crate) async fn plan(
     cancel: &CancellationToken,
 ) -> Outcome {
     let shown = Shown::new(show);
-    let mut state = State {
-        hands,
-        cancel: cancel.clone(),
-        describer,
-        sees_images: brain.sees_images,
-        picture: None,
-        shown: &shown,
-        goal: ask.message,
-        tree: None,
-        latest: None,
-        page: None,
-        acted: false,
-        actions: 0,
-        checked: 0,
-        decider: Some(Decider {
-            provider: brain.provider,
-            model: brain.model.clone(),
-            routing: brain.routing.clone(),
-            user: brain.user.clone(),
-            sees_images: brain.sees_images,
-        }),
-        done: None,
-        unseen: false,
-        pushed: 0,
-        steps: Vec::new(),
-        routed: None,
-        tabs: Tabs::Checked {
-            closed: 0,
-            closed_before: ask.closed_before,
-        },
-        steered: Vec::new(),
+    let tabs = Tabs::Checked {
+        closed: 0,
+        closed_before: ask.closed_before,
     };
+    let mut state = State::new(hands, &shown, ask.message, tabs, cancel.clone());
+    state.describer = describer;
+    state.sees_images = brain.sees_images;
+    state.decider = Some(Decider {
+        provider: brain.provider,
+        model: brain.model.clone(),
+        routing: brain.routing.clone(),
+        user: brain.user.clone(),
+        sees_images: brain.sees_images,
+    });
+
     // A request for the tools goes to them at once; anything else is judged
     // beside the screen read and the first reply, before a line uses the Mac.
     if let Some(word) = route::names_tools(ask.message) {
@@ -553,10 +537,7 @@ impl Shown<'_> {
     }
 
     fn words(&self, words: &str) {
-        self.said
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push_str(words);
+        lock(&self.said).push_str(words);
         self.show.said(words);
     }
 
@@ -569,23 +550,13 @@ impl Shown<'_> {
             return;
         }
 
-        let empty = self
-            .said
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_empty();
+        let empty = lock(&self.said).is_empty();
         self.words(&if empty {
             line.to_owned()
         } else {
             format!(" {line}")
         });
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// What one reply of the model did.
@@ -618,8 +589,6 @@ struct State<'a> {
     latest: Option<Tree>,
     /// The Chrome page the model read last, whose numbers `page` lines use.
     page: Option<Page>,
-    /// Whether a step changed something on the Mac this turn.
-    acted: bool,
     /// How many steps changed something on the Mac this turn, and how many
     /// had when done was last checked.
     actions: usize,
@@ -688,10 +657,50 @@ enum Ran {
     Quiet,
 }
 
+impl Ran {
+    /// What a step that reads the Mac saved, and whether it worked.
+    fn output(&self) -> (String, bool) {
+        match self {
+            Self::Saw(text) => (text.clone(), true),
+            Self::Failed(text) => (text.clone(), false),
+            Self::End(End::Failed(reason)) => {
+                (format!("Could not use the user's Mac: {reason}"), false)
+            }
+            _ => ("The user pressed Stop on their Mac.".to_owned(), false),
+        }
+    }
+}
+
 impl<'a> State<'a> {
-    fn mark_acted(&mut self) {
-        self.acted = true;
-        self.actions += 1;
+    fn new(
+        hands: &'a dyn Hands,
+        shown: &'a Shown<'a>,
+        goal: &'a str,
+        tabs: Tabs,
+        cancel: CancellationToken,
+    ) -> Self {
+        Self {
+            hands,
+            cancel,
+            describer: None,
+            sees_images: false,
+            picture: None,
+            shown,
+            goal,
+            tree: None,
+            latest: None,
+            page: None,
+            actions: 0,
+            checked: 0,
+            decider: None,
+            done: None,
+            unseen: false,
+            pushed: 0,
+            steps: Vec::new(),
+            routed: None,
+            tabs,
+            steered: Vec::new(),
+        }
     }
 
     fn outcome(self, end: End) -> Outcome {
@@ -703,12 +712,7 @@ impl<'a> State<'a> {
             _ => self.shown.finish(None),
         }
 
-        let said = self
-            .shown
-            .said
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let said = lock(&self.shown.said).clone();
         Outcome {
             end,
             said,
@@ -719,15 +723,15 @@ impl<'a> State<'a> {
     }
 
     /// Adds what the user said into the turn to the last message, for the
-    /// model's next reply. False when they said nothing.
-    fn take_steers(&mut self, messages: &mut [Message]) -> bool {
+    /// model's next reply.
+    fn take_steers(&mut self, messages: &mut [Message]) {
         let said = self.shown.show.take_steers();
         let Some(last) = messages.last_mut() else {
-            return false;
+            return;
         };
 
         if said.is_empty() {
-            return false;
+            return;
         }
 
         log::info!("planner turn: the user said {} more", said.len());
@@ -742,7 +746,6 @@ impl<'a> State<'a> {
         }
 
         self.steered.extend(said);
-        true
     }
 
     /// Streams one reply, running each line as it completes.
@@ -1404,13 +1407,7 @@ impl<'a> State<'a> {
         request: Request,
         settle_ms: Option<u32>,
     ) -> Ran {
-        let id = step_id();
-        self.shown.show.started(&Started {
-            id: id.clone(),
-            tool,
-            args: args.clone(),
-            description,
-        });
+        let id = self.begin(tool, &args, description);
         let hands = self.hands;
         let watched = settle_ms
             .and(hands.screens())
@@ -1478,12 +1475,12 @@ impl<'a> State<'a> {
         detail.truncate(detail.trim_end_matches('.').len());
 
         let mut waited = screens
-            .after(Some(&before), action.wait(Some(&before.update)))
+            .after(Some(&before), action.wait(&before.update))
             .await;
         let mut tries = 0;
 
         while action == Action::Return
-            && let Some(retry) = screen::retry(Some(&before), &waited, tries)
+            && let Some(retry) = screen::retry(&before.update, &waited, tries)
         {
             tries += 1;
             let (request, again, note) = match retry {
@@ -1521,11 +1518,11 @@ impl<'a> State<'a> {
 
             let _ = write!(detail, "; {note}");
             waited = screens
-                .after(mark.as_ref(), again.wait(Some(&before.update)))
+                .after(mark.as_ref(), again.wait(&before.update))
                 .await;
         }
 
-        let feedback = screen::feedback(action, Some(&before), &waited);
+        let feedback = screen::feedback(action, &before.update, &waited);
         log::info!(
             "planner screen: {} acted in {} ms, {} after {} ms{}: {feedback}",
             Into::<&'static str>::into(tool),
@@ -1559,7 +1556,7 @@ impl<'a> State<'a> {
     fn answered(&mut self, tool: MacTool, reply: Result<Reply, MacError>) -> (Ran, String, bool) {
         match reply {
             Ok(Reply::Acted(acted)) => {
-                self.mark_acted();
+                self.actions += 1;
                 log::info!(
                     "planner act: {} ms acting, {} ms until the screen {}, {} ms reading it",
                     acted.timing.act_ms,
@@ -1598,7 +1595,7 @@ impl<'a> State<'a> {
                 (ran, detail, true)
             }
             Ok(Reply::Done { detail }) => {
-                self.mark_acted();
+                self.actions += 1;
                 let detail = if detail.trim().is_empty() {
                     "done".to_owned()
                 } else {
@@ -1623,6 +1620,18 @@ impl<'a> State<'a> {
         }
     }
 
+    /// Shows that a step started, and gives its id for `record`.
+    fn begin(&self, tool: MacTool, args: &Value, description: String) -> String {
+        let id = format!("live_{}", Uuid::new_v4().simple());
+        self.shown.show.started(&Started {
+            id: id.clone(),
+            tool,
+            args: args.clone(),
+            description,
+        });
+        id
+    }
+
     fn record(&mut self, id: String, tool: MacTool, args: Value, output: String, success: bool) {
         let step = Step {
             id,
@@ -1637,35 +1646,24 @@ impl<'a> State<'a> {
 
     /// Reads the screen as a step; `find` keeps only matching elements.
     async fn look(&mut self, tool: MacTool, args: Value, find: Option<String>) -> Ran {
-        let id = step_id();
         let description = match &find {
             Some(words) => format!("find \"{words}\""),
             None => "look at the screen".to_owned(),
         };
-        self.shown.show.started(&Started {
-            id: id.clone(),
-            tool,
-            args: args.clone(),
-            description,
-        });
+        let id = self.begin(tool, &args, description);
 
-        let read = self.ask_tree().await;
-        let (ran, success) = match read {
-            Ok(Ok(())) => match &find {
-                Some(words) => (Ran::Saw(self.found(words)), true),
-                None => (Ran::Saw(self.tree_text()), true),
-            },
-            Ok(Err(reason)) => (Ran::Failed(reason), false),
-            Err(MacError::Stopped) => (Ran::End(End::MacStopped), false),
+        let ran = match self.ask_tree().await {
+            Ok(Ok(())) => Ran::Saw(match &find {
+                Some(words) => self.found(words),
+                None => self.tree_text(),
+            }),
+            Ok(Err(reason)) => Ran::Failed(reason),
+            Err(MacError::Stopped) => Ran::End(End::MacStopped),
             // The link broke: nothing more can be done or checked, so the
             // turn ends rather than claim a result it cannot see.
-            Err(MacError::Lost(reason)) => (Ran::End(End::Failed(reason)), false),
+            Err(MacError::Lost(reason)) => Ran::End(End::Failed(reason)),
         };
-        let output = match &ran {
-            Ran::Saw(text) | Ran::Failed(text) => text.clone(),
-            Ran::End(End::Failed(reason)) => format!("Could not use the user's Mac: {reason}"),
-            _ => "The user pressed Stop on their Mac.".to_owned(),
-        };
+        let (output, success) = ran.output();
         self.record(id, tool, args, output, success);
         ran
     }
@@ -1674,14 +1672,8 @@ impl<'a> State<'a> {
         let Some(describer) = self.describer else {
             return Ran::Failed("no model here reads screenshots; use look".to_owned());
         };
-        let id = step_id();
         let args = json!({ "looking_for": focus });
-        self.shown.show.started(&Started {
-            id: id.clone(),
-            tool: MacTool::Screenshot,
-            args: args.clone(),
-            description: "take a screenshot".to_owned(),
-        });
+        let id = self.begin(MacTool::Screenshot, &args, "take a screenshot".to_owned());
         let shot = match self
             .hands
             .ask(&Request::Screenshot {
@@ -1711,11 +1703,7 @@ impl<'a> State<'a> {
             }
             Err(ran) => ran,
         };
-        let (output, success) = match &ran {
-            Ran::Saw(text) => (text.clone(), true),
-            Ran::Failed(text) => (text.clone(), false),
-            _ => ("The user pressed Stop on their Mac.".to_owned(), false),
-        };
+        let (output, success) = ran.output();
         self.record(id, MacTool::Screenshot, args, output, success);
         ran
     }
@@ -1729,14 +1717,8 @@ impl<'a> State<'a> {
             );
         }
 
-        let id = step_id();
         let args = json!({ "looking_for": focus });
-        self.shown.show.started(&Started {
-            id: id.clone(),
-            tool: MacTool::Screenshot,
-            args: args.clone(),
-            description: "look at the screen".to_owned(),
-        });
+        let id = self.begin(MacTool::Screenshot, &args, "look at the screen".to_owned());
         let taking = Instant::now();
         let reply = self
             .hands
@@ -1767,11 +1749,7 @@ impl<'a> State<'a> {
             Err(MacError::Stopped) => Ran::End(End::MacStopped),
             Err(MacError::Lost(reason)) => Ran::Failed(reason),
         };
-        let (output, success) = match &ran {
-            Ran::Saw(text) => (text.clone(), true),
-            Ran::Failed(text) => (text.clone(), false),
-            _ => ("The user pressed Stop on their Mac.".to_owned(), false),
-        };
+        let (output, success) = ran.output();
         self.record(id, MacTool::Screenshot, args, output, success);
         ran
     }
@@ -2058,7 +2036,7 @@ impl<'a> State<'a> {
     fn screenshot_refused(&self) -> Option<String> {
         let listed = self.tree.as_ref().is_some_and(|tree| tree.elements > 0);
 
-        (listed && !self.acted).then(|| {
+        (listed && self.actions == 0).then(|| {
             "not run: act first on the list (open the app or address, click, press a \
              shortcut, or find a name), or write page for a web page in Chrome; take a \
              screenshot only when the list has no usable target"
@@ -2068,14 +2046,8 @@ impl<'a> State<'a> {
 
     /// Reads the page in Chrome's front tab as a step.
     async fn read_page(&mut self) -> Ran {
-        let id = step_id();
         let args = json!({});
-        self.shown.show.started(&Started {
-            id: id.clone(),
-            tool: MacTool::ChromeRead,
-            args: args.clone(),
-            description: "read the page".to_owned(),
-        });
+        let id = self.begin(MacTool::ChromeRead, &args, "read the page".to_owned());
         let started = Instant::now();
         let reply = self
             .hands
@@ -2111,11 +2083,7 @@ impl<'a> State<'a> {
                 "Chrome's page could not be read ({reason}); use look instead"
             )),
         };
-        let (output, success) = match &ran {
-            Ran::Saw(text) => (text.clone(), true),
-            Ran::Failed(text) => (text.clone(), false),
-            _ => ("The user pressed Stop on their Mac.".to_owned(), false),
-        };
+        let (output, success) = ran.output();
         self.record(id, MacTool::ChromeRead, args, output, success);
         ran
     }
@@ -2132,7 +2100,7 @@ impl<'a> State<'a> {
             cwd: None,
             timeout_secs: COMMAND_SECS,
         };
-        self.mark_acted();
+        self.actions += 1;
 
         match self.hands.ask(&request).await {
             Ok(Reply::Ran(run)) => Ran::Saw(crate::tools::shell::report(&run)),
@@ -2389,34 +2357,17 @@ impl<'a> Driver<'a> {
         shown: &'a Shown<'a>,
         goal: &'a str,
     ) -> Self {
-        Self {
-            state: State {
-                hands,
-                // A live engine's calls run whole; the engine stops itself.
-                cancel: CancellationToken::new(),
-                describer,
-                // A live engine's results go back as text.
-                sees_images: false,
-                picture: None,
-                shown,
-                goal,
-                tree: None,
-                latest: None,
-                page: None,
-                acted: false,
-                actions: 0,
-                checked: 0,
-                // A live engine's model judges its own turn.
-                decider: None,
-                done: None,
-                unseen: false,
-                pushed: 0,
-                steps: Vec::new(),
-                routed: None,
-                tabs: Tabs::Unchecked,
-                steered: Vec::new(),
-            },
-        }
+        // A live engine's calls run whole, and the engine stops itself; its
+        // results go back as text, and its model judges its own turn.
+        let mut state = State::new(
+            hands,
+            shown,
+            goal,
+            Tabs::Unchecked,
+            CancellationToken::new(),
+        );
+        state.describer = describer;
+        Self { state }
     }
 
     /// Runs command lines in order, stopping at one that fails or that
@@ -2817,8 +2768,4 @@ fn plain_dashes(line: &str) -> String {
     line.replace(" \u{2014} ", ", ")
         .replace(" \u{2013} ", ", ")
         .replace('\u{2014}', ", ")
-}
-
-fn step_id() -> String {
-    format!("live_{}", Uuid::new_v4().simple())
 }

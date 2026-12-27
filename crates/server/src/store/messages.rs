@@ -118,9 +118,9 @@ pub enum StepBody {
     },
 }
 
-/// What a tool step keeps when its output could not be saved.
 /// The most turns a `SyncSession` page holds.
 const PAGE_TURNS: u32 = 50;
+/// What a tool step keeps when its output could not be saved.
 const UNSAVED_OUTPUT: &str = "(The output could not be saved.)";
 
 impl Step {
@@ -328,18 +328,6 @@ impl StoredMessage {
             body,
         }
     }
-
-    /// The text a search matches.
-    pub fn text(&self) -> &str {
-        match &self.body {
-            StoredBody::User { content, .. }
-            | StoredBody::Assistant { content }
-            | StoredBody::Member { content, .. }
-            | StoredBody::Thingy { content } => content,
-            StoredBody::Scheduled { label, .. } => label,
-            StoredBody::Tool { .. } | StoredBody::Approval { .. } => "",
-        }
-    }
 }
 
 /// The columns `stored` reads, from `messages m` and its side tables.
@@ -476,149 +464,147 @@ async fn insert_step(
     step: &Step,
     turn: Option<i64>,
 ) -> Result<i64> {
-    {
-        let opens = step.body.opens_turn();
-        let id: i64 = sqlx::query_scalar(
-            "WITH next AS (SELECT nextval(pg_get_serial_sequence('messages', 'id')) AS id)
-             INSERT INTO messages (id, chat_id, role, turn_id, author_id, content, sent_at)
-             SELECT id, $1, $2::message_role, CASE WHEN $3 THEN id ELSE $4 END, $5, $6, $7
-             FROM next RETURNING id",
-        )
-        .bind(chat)
-        .bind(step.body.role().as_ref())
-        .bind(opens)
-        .bind(turn)
-        .bind(matches!(step.body, StepBody::User { .. }).then_some(author))
-        .bind(pg_text(step.body.content()))
-        .bind(step.sent_at)
-        .fetch_one(&mut *tx)
-        .await?;
+    let opens = step.body.opens_turn();
+    let id: i64 = sqlx::query_scalar(
+        "WITH next AS (SELECT nextval(pg_get_serial_sequence('messages', 'id')) AS id)
+         INSERT INTO messages (id, chat_id, role, turn_id, author_id, content, sent_at)
+         SELECT id, $1, $2::message_role, CASE WHEN $3 THEN id ELSE $4 END, $5, $6, $7
+         FROM next RETURNING id",
+    )
+    .bind(chat)
+    .bind(step.body.role().as_ref())
+    .bind(opens)
+    .bind(turn)
+    .bind(matches!(step.body, StepBody::User { .. }).then_some(author))
+    .bind(pg_text(step.body.content()))
+    .bind(step.sent_at)
+    .fetch_one(&mut *tx)
+    .await?;
 
-        match &step.body {
-            StepBody::User { turn, .. } | StepBody::Scheduled { turn, .. } => {
-                sqlx::query(
-                    "INSERT INTO turns (message_id, model, auto_thinking, reasoning, memory_score)
-                     VALUES ($1, $2, $3::reasoning_level, $4, $5)",
-                )
-                .bind(id)
-                .bind(pg_text(&turn.model))
-                .bind(turn.auto_thinking.map(|level| level.to_string()))
-                .bind(pg_text(&turn.reasoning))
-                .bind(turn.memory_score)
-                .execute(&mut *tx)
-                .await?;
-                // Set apart: the backfill writes turns before the migration
-                // that adds the column, and never with thoughts.
-                if !turn.thoughts.is_empty() {
-                    sqlx::query("UPDATE turns SET thoughts = $2 WHERE message_id = $1")
-                        .bind(id)
-                        .bind(thoughts_value(&turn.thoughts)?)
-                        .execute(&mut *tx)
-                        .await?;
-                }
+    match &step.body {
+        StepBody::User { turn, .. } | StepBody::Scheduled { turn, .. } => {
+            sqlx::query(
+                "INSERT INTO turns (message_id, model, auto_thinking, reasoning, memory_score)
+                 VALUES ($1, $2, $3::reasoning_level, $4, $5)",
+            )
+            .bind(id)
+            .bind(pg_text(&turn.model))
+            .bind(turn.auto_thinking.map(|level| level.to_string()))
+            .bind(pg_text(&turn.reasoning))
+            .bind(turn.memory_score)
+            .execute(&mut *tx)
+            .await?;
+            // Set apart: the backfill writes turns before the migration
+            // that adds the column, and never with thoughts.
+            if !turn.thoughts.is_empty() {
+                sqlx::query("UPDATE turns SET thoughts = $2 WHERE message_id = $1")
+                    .bind(id)
+                    .bind(thoughts_value(&turn.thoughts)?)
+                    .execute(&mut *tx)
+                    .await?;
             }
-            StepBody::Tool {
-                call_id,
-                name,
-                output,
-                success,
-                description,
-                arguments,
-            } => {
-                sqlx::query(
-                    "INSERT INTO tool_calls (message_id, call_id, name, output, success)
-                     VALUES ($1, $2, $3, $4, $5)",
-                )
-                .bind(id)
-                .bind(pg_text(call_id))
-                .bind(pg_text(name))
-                .bind(pg_text(output))
-                .bind(success)
-                .execute(&mut *tx)
-                .await?;
-                // Set apart: the backfill writes tool
-                // calls before the migration that adds the column, and
-                // never with a description.
-                if !description.is_empty() {
-                    sqlx::query("UPDATE tool_calls SET description = $2 WHERE message_id = $1")
-                        .bind(id)
-                        .bind(pg_text(description))
-                        .execute(&mut *tx)
-                        .await?;
-                }
-                if !arguments.is_empty() {
-                    sqlx::query("UPDATE tool_calls SET arguments = $2 WHERE message_id = $1")
-                        .bind(id)
-                        .bind(pg_text(arguments))
-                        .execute(&mut *tx)
-                        .await?;
-                }
-            }
-            StepBody::Approval { query_id, approval } => {
-                sqlx::query(
-                    "INSERT INTO approvals (message_id, query_id, app, action)
-                     VALUES ($1, $2, $3, $4)",
-                )
-                .bind(id)
-                .bind(pg_text(query_id))
-                .bind(pg_text(&approval.app))
-                .bind(pg_text(&approval.action))
-                .execute(&mut *tx)
-                .await?;
-
-                // The transcript backfill saves cards before the column exists, and with none.
-                if !approval.arguments.is_empty() {
-                    sqlx::query("UPDATE approvals SET arguments = $2 WHERE message_id = $1")
-                        .bind(id)
-                        .bind(pg_text(&approval.arguments))
-                        .execute(&mut *tx)
-                        .await?;
-                }
-
-                let labels: Vec<Cow<'_, str>> = approval
-                    .fields
-                    .iter()
-                    .map(|field| pg_text(&field.label))
-                    .collect();
-                let values: Vec<Cow<'_, str>> = approval
-                    .fields
-                    .iter()
-                    .map(|field| pg_text(&field.value))
-                    .collect();
-                let items: Vec<Option<i32>> = approval
-                    .fields
-                    .iter()
-                    .map(|field| field.item.and_then(|item| i32::try_from(item).ok()))
-                    .collect();
-                let emails: Vec<Option<String>> = approval
-                    .fields
-                    .iter()
-                    .map(|field| {
-                        field
-                            .email
-                            .as_ref()
-                            .and_then(|email| serde_json::to_string(email).ok())
-                    })
-                    .collect();
-                sqlx::query(
-                    "INSERT INTO approval_fields (message_id, position, label, value, item, email)
-                     SELECT $1, n - 1, label, value, item, email::jsonb
-                     FROM unnest($2::text[], $3::text[], $4::int[], $5::text[])
-                         WITH ORDINALITY f (label, value, item, email, n)",
-                )
-                .bind(id)
-                .bind(&labels)
-                .bind(&values)
-                .bind(&items)
-                .bind(&emails)
-                .execute(&mut *tx)
-                .await?;
-            }
-            StepBody::Assistant { .. } => {}
         }
+        StepBody::Tool {
+            call_id,
+            name,
+            output,
+            success,
+            description,
+            arguments,
+        } => {
+            sqlx::query(
+                "INSERT INTO tool_calls (message_id, call_id, name, output, success)
+                 VALUES ($1, $2, $3, $4, $5)",
+            )
+            .bind(id)
+            .bind(pg_text(call_id))
+            .bind(pg_text(name))
+            .bind(pg_text(output))
+            .bind(success)
+            .execute(&mut *tx)
+            .await?;
+            // Set apart: the backfill writes tool
+            // calls before the migration that adds the column, and
+            // never with a description.
+            if !description.is_empty() {
+                sqlx::query("UPDATE tool_calls SET description = $2 WHERE message_id = $1")
+                    .bind(id)
+                    .bind(pg_text(description))
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            if !arguments.is_empty() {
+                sqlx::query("UPDATE tool_calls SET arguments = $2 WHERE message_id = $1")
+                    .bind(id)
+                    .bind(pg_text(arguments))
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+        StepBody::Approval { query_id, approval } => {
+            sqlx::query(
+                "INSERT INTO approvals (message_id, query_id, app, action)
+                 VALUES ($1, $2, $3, $4)",
+            )
+            .bind(id)
+            .bind(pg_text(query_id))
+            .bind(pg_text(&approval.app))
+            .bind(pg_text(&approval.action))
+            .execute(&mut *tx)
+            .await?;
 
-        Ok(id)
+            // The transcript backfill saves cards before the column exists, and with none.
+            if !approval.arguments.is_empty() {
+                sqlx::query("UPDATE approvals SET arguments = $2 WHERE message_id = $1")
+                    .bind(id)
+                    .bind(pg_text(&approval.arguments))
+                    .execute(&mut *tx)
+                    .await?;
+            }
+
+            let labels: Vec<Cow<'_, str>> = approval
+                .fields
+                .iter()
+                .map(|field| pg_text(&field.label))
+                .collect();
+            let values: Vec<Cow<'_, str>> = approval
+                .fields
+                .iter()
+                .map(|field| pg_text(&field.value))
+                .collect();
+            let items: Vec<Option<i32>> = approval
+                .fields
+                .iter()
+                .map(|field| field.item.and_then(|item| i32::try_from(item).ok()))
+                .collect();
+            let emails: Vec<Option<String>> = approval
+                .fields
+                .iter()
+                .map(|field| {
+                    field
+                        .email
+                        .as_ref()
+                        .and_then(|email| serde_json::to_string(email).ok())
+                })
+                .collect();
+            sqlx::query(
+                "INSERT INTO approval_fields (message_id, position, label, value, item, email)
+                 SELECT $1, n - 1, label, value, item, email::jsonb
+                 FROM unnest($2::text[], $3::text[], $4::int[], $5::text[])
+                     WITH ORDINALITY f (label, value, item, email, n)",
+            )
+            .bind(id)
+            .bind(&labels)
+            .bind(&values)
+            .bind(&items)
+            .bind(&emails)
+            .execute(&mut *tx)
+            .await?;
+        }
+        StepBody::Assistant { .. } => {}
     }
+
+    Ok(id)
 }
 
 /// The newest turn of `chat`, the one an answered approval carries on.

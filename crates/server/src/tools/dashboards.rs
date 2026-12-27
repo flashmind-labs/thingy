@@ -1,6 +1,8 @@
 //! Dedicated agent tools for creating, listing, and deleting the persistent
 //! dashboards shown in the desktop left panel.
 
+pub(crate) mod dashboard_query;
+
 use crate::{
     account::user::User,
     protocol::DashboardFormat,
@@ -8,7 +10,6 @@ use crate::{
         DashboardQuery, SaveDashboard,
         dashboards::{MAX_DESCRIPTION_CHARS, MAX_TITLE_CHARS},
     },
-    tools::dashboard_query,
 };
 use anyhow::Result;
 use async_trait::async_trait;
@@ -55,16 +56,11 @@ impl From<SaveFormat> for DashboardFormat {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SaveArgs {
-    #[serde(default)]
     id: Option<String>,
     title: String,
-    #[serde(default)]
     description: Option<String>,
-    #[serde(default)]
     format: Option<SaveFormat>,
-    #[serde(default)]
     source: Option<String>,
-    #[serde(default)]
     queries: Option<Vec<DashboardQuery>>,
 }
 

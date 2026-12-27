@@ -188,7 +188,6 @@ impl Voice {
                     }
                     heard.push_str(&text);
                     self.input(id, Input::Words(text));
-                    self.check_early(id);
                 }
                 Ok(Some(Dictation::Partial { text })) => {
                     if !self.is_run(id, run) {
@@ -198,11 +197,6 @@ impl Voice {
                     // They show while the user may be talking, greyed.
                     if self.set_partial(id, text) && self.hearing(id) {
                         self.show(id);
-                    }
-
-                    // Whole clauses in them may run before the turn ends.
-                    if let Some(steady) = self.steady_words(id) {
-                        self.input(id, Input::Steady(steady));
                     }
                 }
                 Ok(Some(Dictation::Done { text })) => {
@@ -365,13 +359,6 @@ impl Voice {
         s.steady = steady(&s.partial, &text).to_owned();
         s.partial = text;
         true
-    }
-
-    /// The words after the settled ones that stayed the same so far.
-    fn steady_words(&self, id: u64) -> Option<String> {
-        let state = self.state();
-        let s = state.live.as_ref().filter(|s| s.id == id)?;
-        Some(s.steady.clone()).filter(|steady| !steady.trim().is_empty())
     }
 
     /// The hold waiting on transcription `run` ends now. A hold that heard

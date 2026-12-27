@@ -447,7 +447,7 @@ pub(crate) fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEven
 
     if matches!(event, WindowEvent::Focused(true))
         && let Some(shown) = window.app_handle().try_state::<super::Shown>()
-        && let Some(session) = shown.get(window.label()).session
+        && let Some(session) = shown.get(window.label())
     {
         crate::notices::notify::dismiss_session(window.app_handle(), &session);
     }

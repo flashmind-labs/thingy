@@ -294,6 +294,16 @@ impl Config {
         self.login.is_some()
     }
 
+    /// The config in the file at `path`, with the environment over it.
+    pub fn read(path: &Path) -> Result<Self> {
+        let text =
+            fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+
+        toml::from_str::<Self>(&text)
+            .with_context(|| format!("reading {}", path.display()))?
+            .with_env(|name| env::var(name).ok())
+    }
+
     /// Settings from the environment, over the file's: `THINGY_SECRET_KEY`
     /// is the key file's path. It lets one shared config serve many servers,
     /// each with its own key. `THINGY_INSTANCE` once turned on single-owner

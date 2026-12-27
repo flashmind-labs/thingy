@@ -353,14 +353,16 @@ impl Store {
             }
             None => existing.name,
         };
-        let description = match patch.description {
-            Some(raw) => check_description(raw)?,
-            None => existing.description,
-        };
-        let instructions = match patch.instructions {
-            Some(raw) => check_instructions(raw)?,
-            None => existing.instructions,
-        };
+        let description = patch
+            .description
+            .map(check_description)
+            .transpose()?
+            .unwrap_or(existing.description);
+        let instructions = patch
+            .instructions
+            .map(check_instructions)
+            .transpose()?
+            .unwrap_or(existing.instructions);
         let avatar_color = match patch.avatar_color {
             Some(raw) => normalize_color(Some(raw))?,
             None => existing.avatar_color,
@@ -372,14 +374,10 @@ impl Store {
                 .map(str::to_owned),
             None => existing.model,
         };
-        let apps = match patch.apps {
-            Some(items) => normalize_slugs(items),
-            None => existing.apps,
-        };
-        let mcp_servers = match patch.mcp_servers {
-            Some(items) => normalize_slugs(items),
-            None => existing.mcp_servers,
-        };
+        let apps = patch.apps.map_or(existing.apps, normalize_slugs);
+        let mcp_servers = patch
+            .mcp_servers
+            .map_or(existing.mcp_servers, normalize_slugs);
         let builtin_tools = match patch.builtin_tools {
             Some(items) => normalize_builtin_tools(items)?,
             None => existing.builtin_tools,

@@ -44,19 +44,8 @@ impl User {
             .await
     }
 
-    /// Starts a run for prompt `message` as `create_run` does, showing the
-    /// prompt on every device at once.
-    pub async fn create_prompt_run(
-        &self,
-        session: Uuid,
-        request: &str,
-        message: &str,
-    ) -> Result<CreateRun> {
-        self.create_prompt_run_for_bot(session, request, message, None)
-            .await
-    }
-
-    /// Starts a prompt run in `session`, attaching `bot_id` to a new or unassigned chat.
+    /// Starts a prompt run in `session`, attaching `bot_id` to a new or unassigned chat,
+    /// and shows the prompt on every device at once.
     pub async fn create_prompt_run_for_bot(
         &self,
         session: Uuid,

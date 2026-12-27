@@ -1,4 +1,4 @@
-//! Admin commands over a local Unix socket (`thingy-admin`): one command line in, reply lines out.
+//! Admin commands over a local Unix socket (`thingy-server admin`): one command line in, reply lines out.
 //!
 //! `rescan [USER_ID]` rereads mailboxes and calendars into memories; `split-memories USER_ID`
 //! reviews one user's memories in batches; `tidy-memories USER_ID` merges duplicates and
@@ -102,7 +102,7 @@ async fn answer(app: &Arc<App>, stream: UnixStream) -> Result<()> {
     Ok(())
 }
 
-/// What `thingy-admin eval-models` asks for: one prompt in a user's chat, on each model.
+/// What `thingy-server admin eval-models` asks for: one prompt in a user's chat, on each model.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EvalModels {
     pub user: String,

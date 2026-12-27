@@ -378,7 +378,7 @@ impl Embedders {
                     SecretString::from(key),
                     model,
                     settings.routing_for(model.id),
-                )?);
+                ));
                 direct = false;
 
                 if model.reads_pdf {

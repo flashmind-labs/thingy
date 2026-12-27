@@ -58,6 +58,26 @@ pub fn known<T>(result: Result<T>) -> Result<Option<T>> {
     }
 }
 
+/// A refusal in the server's own words, without `ApiError`'s in front.
+pub fn worded<T>(answer: Result<T>) -> Result<T> {
+    match answer {
+        Err(DesktopError::Api(ApiError::BadRequest { message })) => {
+            Err(DesktopError::BadRequest(message))
+        }
+        answer => answer,
+    }
+}
+
+/// `worded`, and a `what` gone since it was listed in words the page can show.
+pub fn plain<T>(answer: Result<T>, what: &str) -> Result<T> {
+    match worded(answer) {
+        Err(DesktopError::Api(ApiError::NotFound {})) => Err(DesktopError::BadRequest(format!(
+            "That {what} is gone. It may have been deleted elsewhere."
+        ))),
+        answer => answer,
+    }
+}
+
 /// Whether the server or this account cannot make the request at all.
 pub fn is_unsupported(e: &DesktopError) -> bool {
     matches!(

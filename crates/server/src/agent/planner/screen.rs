@@ -7,9 +7,8 @@
 use super::fast::Expected;
 use crate::protocol::desktop::{Frame, KeyPress, ScreenUpdate};
 use std::{
-    fmt::Write,
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
@@ -99,14 +98,12 @@ impl Screens {
 
     /// Keeps `expected` for the turn that follows, in place of the last.
     pub(crate) fn expect(&self, expected: Expected) {
-        *self.expected.lock().unwrap_or_else(PoisonError::into_inner) = Some(expected);
+        *crate::lock(&self.expected) = Some(expected);
     }
 
     /// The pick made ahead for `said` on screen `version`, when one was.
     pub(crate) fn expected(&self, said: &str, version: u64) -> Option<Expected> {
-        self.expected
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        crate::lock(&self.expected)
             .clone()
             .filter(|expected| expected.fits(said, version))
     }
@@ -292,7 +289,7 @@ impl Action {
     }
 
     /// How long this action waits on the screen `before` it.
-    pub(crate) fn wait(self, before: Option<&ScreenUpdate>) -> Wait {
+    pub(crate) fn wait(self, before: &ScreenUpdate) -> Wait {
         let page = Wait {
             limit: PAGE_LIMIT,
             settle: SETTLE,
@@ -306,7 +303,7 @@ impl Action {
 
         match self {
             Self::Open => page,
-            Self::Return if before.is_some_and(in_browser) => page,
+            Self::Return if in_browser(before) => page,
             Self::Return | Self::Key => any(KEY_LIMIT, SETTLE),
             Self::Click => any(CLICK_LIMIT, SETTLE),
             Self::Type => any(TYPE_LIMIT, SETTLE_SHORT),
@@ -347,8 +344,7 @@ pub(crate) enum Retry {
 /// The next try after Return in a browser's address bar, `tries` in:
 /// while the bar still holds what it held before and no page opened,
 /// Return once more, then open the address itself.
-pub(crate) fn retry(before: Option<&Seen>, waited: &Waited, tries: u8) -> Option<Retry> {
-    let before = &before?.update;
+pub(crate) fn retry(before: &ScreenUpdate, waited: &Waited, tries: u8) -> Option<Retry> {
     let typed = address_bar(before)?;
 
     if matches!(waited.how, How::Navigated | How::Loading) {
@@ -391,9 +387,8 @@ pub(crate) fn web_address(typed: &str) -> Option<String> {
 
 /// What the model is told after `action`: what changed on the screen, or
 /// that nothing did and why that may be.
-pub(crate) fn feedback(action: Action, before: Option<&Seen>, waited: &Waited) -> String {
+pub(crate) fn feedback(action: Action, before: &ScreenUpdate, waited: &Waited) -> String {
     let ms = waited.took.as_millis();
-    let before = before.map(|seen| &seen.update);
     let changes = match &waited.after {
         Some(_) if waited.how == How::Pictured => {
             vec![format!(
@@ -406,9 +401,10 @@ pub(crate) fn feedback(action: Action, before: Option<&Seen>, waited: &Waited) -
     };
 
     if changes.is_empty() {
-        let mut text = format!("nothing on the screen changed within {ms} ms");
-        let _ = write!(text, "; {}", guess(action, before));
-        return text;
+        return format!(
+            "nothing on the screen changed within {ms} ms; {}",
+            guess(action, before)
+        );
     }
 
     format!("after {ms} ms {}", changes.join("; "))
@@ -440,11 +436,8 @@ pub(crate) fn unchanged(action: Action, how: How) -> bool {
 }
 
 /// The changes from `before` to `after`, as short phrases.
-fn changes(before: Option<&ScreenUpdate>, after: &ScreenUpdate) -> Vec<String> {
+fn changes(before: &ScreenUpdate, after: &ScreenUpdate) -> Vec<String> {
     let mut changes = Vec::new();
-    let Some(before) = before else {
-        return vec![format!("the screen shows {}", place(after))];
-    };
 
     if before.tree.app != after.tree.app {
         changes.push(format!(
@@ -497,25 +490,10 @@ fn changes(before: Option<&ScreenUpdate>, after: &ScreenUpdate) -> Vec<String> {
     changes
 }
 
-/// Where the screen is, in a few words.
-fn place(update: &ScreenUpdate) -> String {
-    let mut text = update.tree.app.clone();
-
-    if let Some(window) = &update.tree.window {
-        let _ = write!(text, ", window \"{window}\"");
-    }
-
-    if let Some(url) = &update.url {
-        let _ = write!(text, ", page {url}");
-    }
-
-    text
-}
-
 /// Why `action` may have changed nothing.
-fn guess(action: Action, before: Option<&ScreenUpdate>) -> String {
+fn guess(action: Action, before: &ScreenUpdate) -> String {
     match action {
-        Action::Return => match before.and_then(address_bar) {
+        Action::Return => match address_bar(before) {
             Some(typed) => format!(
                 "the address bar still shows \"{typed}\", so no page opened; write open with \
                  the full address instead"

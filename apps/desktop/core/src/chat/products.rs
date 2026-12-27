@@ -144,7 +144,7 @@ fn price(amount: f64, currency: Option<&str>) -> String {
 }
 
 /// Digits with a comma every three places, `1,204` for `1204`.
-fn grouped(digits: &str) -> String {
+pub(super) fn grouped(digits: &str) -> String {
     let (sign, digits) = match digits.strip_prefix('-') {
         Some(rest) => ("-", rest),
         None => ("", digits),
@@ -294,7 +294,7 @@ pub fn row(cards: &[String]) -> String {
     format!(r#"<div class="dprods">{}</div>"#, cards.concat())
 }
 
-fn web_link(url: &str) -> bool {
+pub(super) fn web_link(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
 }
 

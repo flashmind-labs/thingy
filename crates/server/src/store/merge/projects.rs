@@ -1,5 +1,6 @@
 //! A merged account's projects, matched by case-insensitive name; a clash renames the moved one via [`copy_name`].
 
+use super::move_rows;
 use anyhow::Result;
 use sqlx::PgConnection;
 use std::collections::HashSet;
@@ -67,11 +68,7 @@ pub(super) async fn move_projects(tx: &mut PgConnection, source: &str, target: &
         .map(|(table, _)| *table)
         .chain(OTHERS.iter().copied());
     for table in tables {
-        sqlx::query(&format!("UPDATE {table} SET user_id=$2 WHERE user_id=$1"))
-            .bind(source)
-            .bind(target)
-            .execute(&mut *tx)
-            .await?;
+        move_rows(tx, table, &[], source, target).await?;
     }
 
     Ok(())
@@ -87,11 +84,7 @@ pub(super) fn copy_name(name: &str, n: u32) -> String {
         Ok(repo) => repo.owner().len() + 1 + MAX_REPO_PART,
         Err(_) => MAX_NAME,
     };
-    let mut keep = longest.saturating_sub(suffix.len()).min(name.len());
-
-    while !name.is_char_boundary(keep) {
-        keep -= 1;
-    }
+    let keep = name.floor_char_boundary(longest.saturating_sub(suffix.len()));
 
     format!("{}{suffix}", &name[..keep])
 }

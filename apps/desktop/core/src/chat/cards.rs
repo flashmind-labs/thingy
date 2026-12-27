@@ -3,6 +3,7 @@
 //! reply. Every card has the same base; a place, media or event adds its own
 //! part. Clicking a card opens its page, or a place in Maps.
 
+use super::products::{escape, grouped, web_link};
 use crate::voice::rows::{Row, RowKind};
 use serde::Deserialize;
 use url::Url;
@@ -72,31 +73,28 @@ struct Event {
     venue: Option<String>,
 }
 
-/// The row of cards a `show_cards` result lists, or None when it has none.
-/// An entry that does not parse is left out.
-pub fn shown(output: &str) -> Option<String> {
+/// The cards in a `show_cards` result that parse and have a title and a web link.
+fn listed(output: &str) -> Option<impl Iterator<Item = Card>> {
     let shown: Shown = serde_json::from_str(output).ok()?;
-    let cards: Vec<String> = shown
+    let cards = shown
         .cards
         .into_iter()
         .filter_map(|entry| serde_json::from_value::<Card>(entry).ok())
-        .filter(|c| !c.title.trim().is_empty() && web_link(&c.url))
-        .map(|c| c.html())
-        .collect();
+        .filter(|c| !c.title.trim().is_empty() && web_link(&c.url));
+    Some(cards)
+}
+
+/// The row of cards a `show_cards` result lists, or None when it has none.
+/// An entry that does not parse is left out.
+pub fn shown(output: &str) -> Option<String> {
+    let cards: Vec<String> = listed(output)?.map(|c| c.html()).collect();
     (!cards.is_empty()).then(|| format!(r#"<div class="drecs">{}</div>"#, cards.concat()))
 }
 
 /// The cards a `show_cards` result lists, as live mode's rows, or None when
 /// it has none.
 pub fn rows(output: &str) -> Option<Vec<Row>> {
-    let shown: Shown = serde_json::from_str(output).ok()?;
-    let rows: Vec<Row> = shown
-        .cards
-        .into_iter()
-        .filter_map(|entry| serde_json::from_value::<Card>(entry).ok())
-        .filter(|c| !c.title.trim().is_empty() && web_link(&c.url))
-        .map(Row::from)
-        .collect();
+    let rows: Vec<Row> = listed(output)?.map(Row::from).collect();
     (!rows.is_empty()).then_some(rows)
 }
 
@@ -163,7 +161,7 @@ impl Card {
         if let Some(rating) = self.rating {
             let reviews = self
                 .reviews
-                .map(|r| format!(" ({})", grouped(r)))
+                .map(|r| format!(" ({})", grouped(&r.to_string())))
                 .unwrap_or_default();
             meta.push(format!("{rating:.1} &#9733;{reviews}"));
         }
@@ -343,40 +341,4 @@ fn distance(meters: u32) -> String {
     } else {
         format!("{} km", (meters + 500) / 1000)
     }
-}
-
-/// A count with a comma every three places, `1,204` for `1204`.
-fn grouped(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-
-    out
-}
-
-fn web_link(url: &str) -> bool {
-    url.starts_with("https://") || url.starts_with("http://")
-}
-
-fn escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(c),
-        }
-    }
-
-    out
 }

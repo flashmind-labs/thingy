@@ -5,7 +5,7 @@
 //! ([`write_secret`]), never over the link. Every output this Mac sends
 //! hides the secrets typed into its sessions.
 
-use super::shell::folder;
+use super::files::folder;
 use secrecy::SecretString;
 use std::path::Path;
 #[cfg(all(unix, not(test)))]

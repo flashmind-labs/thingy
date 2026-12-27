@@ -2,10 +2,10 @@
 //! system prompt.
 
 use crate::{
-    error::{DesktopError, Result, known},
+    error::{Result, known, worded},
     thingy::Thingy,
 };
-use thingy_proto::{ApiError, GetCustomInstructions, SetCustomInstructions};
+use thingy_proto::{GetCustomInstructions, SetCustomInstructions};
 
 impl Thingy {
     /// The saved instructions; `None` from a server too old to have them.
@@ -15,11 +15,6 @@ impl Thingy {
 
     /// Saves `text` and returns what the server kept.
     pub async fn set_custom_instructions(&self, text: String) -> Result<String> {
-        match self.call(SetCustomInstructions { text }).await {
-            Err(DesktopError::Api(ApiError::BadRequest { message })) => {
-                Err(DesktopError::BadRequest(message))
-            }
-            answer => answer,
-        }
+        worded(self.call(SetCustomInstructions { text }).await)
     }
 }

@@ -7,7 +7,7 @@ pub(crate) use catalog::{CATALOG, CatalogApp, catalog_app, read};
 pub use composio::{Composio, ComposioSettings};
 pub(crate) use composio::{
     TOOLS_TIMEOUT, connect_url, connected_accounts, connected_slugs, internal, mcp_app, tool_hint,
-    valid_slug,
+    toolkit_name, valid_slug,
 };
 
 pub(crate) mod email;

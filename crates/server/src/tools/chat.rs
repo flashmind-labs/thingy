@@ -1,6 +1,9 @@
 //! Reads the current chat as saved, with every message the context may have dropped, or
 //! another of the user's chats, such as the one a memory was learned in.
 
+pub(crate) mod ask_user;
+pub(crate) mod suggest;
+
 use super::memory::{arg, bound, opt_arg, reply};
 use crate::{
     account::user::User,

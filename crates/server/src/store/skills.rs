@@ -66,11 +66,6 @@ const COLUMNS: &str = "s.id, s.name, s.description, s.body, s.enabled, \
     s.uses, s.last_used, s.updated_at, s.edited, \
     EXISTS (SELECT 1 FROM skill_versions v WHERE v.skill_id = s.id), s.retired_at";
 
-const FROM: &str = "skills s";
-
-/// Skills the user may see and change: their own.
-const VISIBLE: &str = "s.user_id = $1";
-
 fn skill_from(row: &PgRow) -> Result<SkillRow> {
     Ok(SkillRow {
         id: row.try_get(0)?,
@@ -108,7 +103,7 @@ async fn save_version(tx: &mut PgConnection, id: Uuid) -> Result<()> {
 }
 
 async fn skill_by_id(tx: &mut PgConnection, id: Uuid) -> Result<Option<SkillRow>> {
-    sqlx::query(&format!("SELECT {COLUMNS} FROM {FROM} WHERE s.id = $1"))
+    sqlx::query(&format!("SELECT {COLUMNS} FROM skills s WHERE s.id = $1"))
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?
@@ -164,7 +159,7 @@ impl Store {
     /// The user's skills, most recently used first.
     pub(crate) async fn visible_skills(&self, user: &UserKey) -> Result<Vec<SkillRow>> {
         sqlx::query(&format!(
-            "SELECT {COLUMNS} FROM {FROM} WHERE {VISIBLE}
+            "SELECT {COLUMNS} FROM skills s WHERE s.user_id = $1
              ORDER BY s.last_used DESC NULLS LAST, s.updated_at DESC"
         ))
         .bind(user.as_ref())
@@ -177,7 +172,6 @@ impl Store {
 
     /// Adds a learned skill; `None` when the name is taken.
     pub async fn create_skill(&self, owner: &UserKey, skill: NewSkill<'_>) -> Result<Option<Uuid>> {
-        let mut tx = self.pool.begin().await?;
         let id = Uuid::new_v4();
         let added = sqlx::query(
             "INSERT INTO skills (id, user_id, name, description, body, by_user)
@@ -189,9 +183,8 @@ impl Store {
         .bind(skill.description)
         .bind(skill.body)
         .bind(skill.by_user)
-        .execute(&mut *tx)
+        .execute(&self.pool)
         .await?;
-        tx.commit().await?;
         Ok((added.rows_affected() == 1).then_some(id))
     }
 
@@ -201,6 +194,26 @@ impl Store {
         owner: &UserKey,
         id: Uuid,
         change: SkillPatch<'_>,
+    ) -> Result<Option<SkillRow>> {
+        self.change_skill(owner, id, change, false).await
+    }
+
+    /// Edits one of the user's skills as they asked; `None` when missing.
+    pub(crate) async fn edit_skill(
+        &self,
+        user: &UserKey,
+        id: Uuid,
+        change: SkillPatch<'_>,
+    ) -> Result<Option<SkillRow>> {
+        self.change_skill(user, id, change, true).await
+    }
+
+    async fn change_skill(
+        &self,
+        owner: &UserKey,
+        id: Uuid,
+        change: SkillPatch<'_>,
+        edited: bool,
     ) -> Result<Option<SkillRow>> {
         let mut tx = self.pool.begin().await?;
         let owned: bool = sqlx::query_scalar(
@@ -215,59 +228,32 @@ impl Store {
             return Ok(None);
         }
 
-        let changed = patch(&mut tx, id, change, false).await?;
-        tx.commit().await?;
-        Ok(changed)
-    }
-
-    /// Edits a skill visible to the user; `None` when missing.
-    pub(crate) async fn edit_skill(
-        &self,
-        user: &UserKey,
-        id: Uuid,
-        change: SkillPatch<'_>,
-    ) -> Result<Option<SkillRow>> {
-        let mut tx = self.pool.begin().await?;
-        let visible: bool = sqlx::query_scalar(&format!(
-            "SELECT EXISTS (SELECT 1 FROM skills s WHERE s.id = $2 AND {VISIBLE})"
-        ))
-        .bind(user.as_ref())
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
-
-        if !visible {
-            return Ok(None);
-        }
-
-        let changed = patch(&mut tx, id, change, true).await?;
+        let changed = patch(&mut tx, id, change, edited).await?;
         tx.commit().await?;
         Ok(changed)
     }
 
     pub(crate) async fn delete_skill(&self, user: &UserKey, id: Uuid) -> Result<bool> {
-        let done = sqlx::query(&format!(
-            "DELETE FROM skills s WHERE s.id = $2 AND {VISIBLE}"
-        ))
-        .bind(user.as_ref())
-        .bind(id)
-        .execute(&self.pool)
-        .await?;
+        let done = sqlx::query("DELETE FROM skills WHERE id = $2 AND user_id = $1")
+            .bind(user.as_ref())
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
         Ok(done.rows_affected() == 1)
     }
 
     /// Restores a visible skill's newest earlier version; `None` when there is none.
     pub(crate) async fn undo_skill(&self, user: &UserKey, id: Uuid) -> Result<Option<SkillRow>> {
         let mut tx = self.pool.begin().await?;
-        let restored = sqlx::query(&format!(
+        let restored = sqlx::query(
             "WITH last AS (
                 DELETE FROM skill_versions WHERE skill_id = $2 AND seq =
                     (SELECT MAX(seq) FROM skill_versions WHERE skill_id = $2)
                 RETURNING name, description, body, edited)
              UPDATE skills s SET name = last.name, description = last.description,
                 body = last.body, edited = last.edited, updated_at = now()
-             FROM last WHERE s.id = $2 AND {VISIBLE}"
-        ))
+             FROM last WHERE s.id = $2 AND s.user_id = $1",
+        )
         .bind(user.as_ref())
         .bind(id)
         .execute(&mut *tx)

@@ -255,7 +255,6 @@ impl Client {
         let response = self.send(Method::GET, &path, None).await?;
         Ok(Events {
             frames: frames(checked(response).await?),
-            silence: EVENTS_SILENCE,
         })
     }
 
@@ -532,17 +531,16 @@ impl<T: Serialize> Uplink<T> {
 /// its heartbeat allows.
 pub struct Events {
     frames: Frames,
-    silence: Duration,
 }
 
 impl Events {
     /// Next event, `None` when the server ended the stream.
     pub async fn next(&mut self) -> Result<Option<AppEvent>> {
-        let frame = match timeout(self.silence, self.frames.next()).await {
+        let frame = match timeout(EVENTS_SILENCE, self.frames.next()).await {
             Ok(frame) => frame,
             Err(_) => bail!(
                 "the server sent nothing for {} seconds",
-                self.silence.as_secs()
+                EVENTS_SILENCE.as_secs()
             ),
         };
         let Some(frame) = frame else {

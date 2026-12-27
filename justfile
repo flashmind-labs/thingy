@@ -148,7 +148,7 @@ eval-models out *args:
     # The report waits in the container while the view uses the terminal, then comes out.
     inside="$(docker exec "$container" mktemp)"
     trap 'docker exec "$container" rm -f "$inside" >/dev/null 2>&1 || true' EXIT
-    docker exec "${tty[@]}" "$container" thingy-admin eval-models --out "$inside" "$@"
+    docker exec "${tty[@]}" "$container" thingy-server admin eval-models --out "$inside" "$@"
     docker exec "$container" cat "$inside" > "$out.part"
     mv "$out.part" "$out"
     echo "report: $out"
@@ -190,7 +190,7 @@ eval-gates filter="":
 
 # List the OpenRouter models Thingy could use, newest first: just models [max-output-price] [filter]
 models *args:
-    cargo run -q --package thingy-server --bin thingy-models -- {{args}}
+    cargo run -q --package thingy-server -- models {{args}}
 
 # Tail server logs
 logs:

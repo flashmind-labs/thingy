@@ -12,7 +12,7 @@ use secrecy::SecretString;
 use std::{
     collections::{BTreeMap, HashMap},
     net::SocketAddr,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex},
 };
 use tokio::net::TcpListener;
@@ -189,11 +189,6 @@ impl Proxy {
 
     pub fn addr(&self) -> SocketAddr {
         self.addr
-    }
-
-    /// The bundle of CAs commands trust: the system's and the proxy's.
-    pub fn bundle(&self) -> &Path {
-        &self.bundle
     }
 }
 

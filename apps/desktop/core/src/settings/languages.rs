@@ -2,10 +2,10 @@
 //! listens for and its replies follow.
 
 use crate::{
-    error::{DesktopError, Result, known},
+    error::{Result, known, worded},
     thingy::Thingy,
 };
-use thingy_proto::{ApiError, GetSpeakingLanguages, SetSpeakingLanguages, SpeakingLanguages};
+use thingy_proto::{GetSpeakingLanguages, SetSpeakingLanguages, SpeakingLanguages};
 
 impl Thingy {
     /// The languages setting; `None` from a server too old to have it.
@@ -19,11 +19,6 @@ impl Thingy {
         &self,
         languages: Vec<String>,
     ) -> Result<SpeakingLanguages> {
-        match self.call(SetSpeakingLanguages { languages }).await {
-            Err(DesktopError::Api(ApiError::BadRequest { message })) => {
-                Err(DesktopError::BadRequest(message))
-            }
-            answer => answer,
-        }
+        worded(self.call(SetSpeakingLanguages { languages }).await)
     }
 }

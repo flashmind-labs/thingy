@@ -345,13 +345,7 @@ pub(crate) fn split(tokens: &[Token]) -> Vec<RawStatement> {
                         peek += 1;
                     }
 
-                    let continues = match kind(peek) {
-                        Token::Question => true,
-                        Token::Colon => ternary > 0,
-                        _ => false,
-                    };
-
-                    if !continues {
+                    if *kind(peek) != Token::Question {
                         break;
                     }
                 }

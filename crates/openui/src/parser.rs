@@ -700,7 +700,7 @@ impl StreamParser {
                         .iter()
                         .find(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'));
 
-                    if matches!(next, Some(b'?')) || (matches!(next, Some(b':')) && ternary > 0) {
+                    if matches!(next, Some(b'?')) {
                         continue;
                     }
 

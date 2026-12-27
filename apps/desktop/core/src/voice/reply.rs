@@ -1,5 +1,5 @@
 //! Sending what was said and following the reply: how its stream ended,
-//! and repeating it.
+//! and waiting for a stopped one to let go of its chat.
 
 use super::{
     Voice,
@@ -11,10 +11,19 @@ use crate::{
     desktop::sharing::Sharing,
     thingy::{Failure, Listener, LiveAsk, RunSink, Sent},
 };
-use std::sync::Arc;
-use thingy_live::{Input, Phase, Reading};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use thingy_live::Input;
 use thingy_proto::LiveSource;
+use tokio::time::sleep;
 use uuid::Uuid;
+
+/// How long a message waits for the stopped turn before it to let go of
+/// the chat, checking every `FREE_EVERY`.
+const FREE_WAIT: Duration = Duration::from_secs(3);
+const FREE_EVERY: Duration = Duration::from_millis(150);
 
 const NOT_SENT: &str = "Could not send";
 const NOT_SEEN: &str = "Thingy could not see your screen. Try again in a moment.";
@@ -69,14 +78,6 @@ pub(super) fn known_chat(
     known(chat).or_else(|| known(before))
 }
 
-/// The sentences of `text`, as the reader says them.
-fn sentences(text: &str) -> Vec<String> {
-    let mut reading = Reading::default();
-    let mut lines = reading.push(text);
-    lines.extend(reading.finish());
-    lines
-}
-
 /// `text` as a message said aloud, with nothing to see.
 fn said_message(text: String) -> Sent {
     Sent {
@@ -94,22 +95,21 @@ fn said_message(text: String) -> Sent {
 
 impl Voice {
     /// Sends what was said, and reads the reply out as it streams.
-    pub(super) fn send(self: &Arc<Self>, id: u64, text: String, new_chat: bool) {
+    pub(super) fn send(self: &Arc<Self>, id: u64, text: String) {
         let (chat, reply, dropped, stopping, pictures, typed) = {
             let mut state = self.state();
             let Some(s) = state.live.as_mut().filter(|s| s.id == id) else {
                 return;
             };
+            log::info!(
+                "live {id}: the turn ends {} ms after the last sound",
+                s.live.last_sound().elapsed().as_millis()
+            );
             let stopping = s.stopping.take();
-            let made = new_chat || s.chat.is_none();
             let chat = match s.chat {
-                Some(chat) if !made => chat,
-                _ => Uuid::new_v4(),
+                Some(chat) => chat,
+                None => *s.fresh.insert(Uuid::new_v4()),
             };
-
-            if made {
-                s.fresh = Some(chat);
-            }
 
             s.chat_before = s.chat;
             s.chat = Some(chat);
@@ -120,7 +120,6 @@ impl Voice {
             s.reply_text.clear();
             s.resume = None;
             text.clone_into(&mut s.said);
-            s.last_reply.clear();
             s.prev = None;
             s.line = None;
             s.step = None;
@@ -197,6 +196,18 @@ impl Voice {
         self.follow_reply(id, heard, true);
     }
 
+    /// Waits a little for a stopped turn to let go of `chat`.
+    async fn wait_free(&self, chat: Uuid) {
+        let started = Instant::now();
+
+        while started.elapsed() < FREE_WAIT {
+            match self.thingy.active_run(&chat.to_string()).await {
+                Ok(Some(_)) => sleep(FREE_EVERY).await,
+                _ => break,
+            }
+        }
+    }
+
     /// Whether message `reply` of session `id` still waits to be sent.
     fn still_asked(&self, id: u64, reply: u64) -> bool {
         self.state()
@@ -232,7 +243,7 @@ impl Voice {
                 .map(|s| s.said.clone())
                 .unwrap_or_default();
             let voiced = Voiced::new(0);
-            let feed = Feed::Reply {
+            let feed = Feed {
                 heard,
                 said,
                 announce,
@@ -291,54 +302,12 @@ impl Voice {
             });
             Input::NotSent
         };
-        // An early turn ended while the key is still held: what it
-        // means waits for the key.
-        let held = self
-            .state()
-            .live
-            .as_mut()
-            .filter(|s| s.id == id && s.early.is_some() && s.live.phase() == Phase::Holding)
-            .map(|s| s.early_end = Some(input.clone()))
-            .is_some();
-        if !held {
-            self.ended_as(id, input);
-        }
-    }
-
-    /// Hands live mode how the reply ended, and says an approval waits.
-    pub(super) fn ended_as(self: &Arc<Self>, id: u64, input: Input) {
         let asked = matches!(input, Input::Approval);
         self.input(id, input);
 
         if asked {
             self.cue_reply(id);
         }
-    }
-
-    /// Reads the last reply again. False when there is nothing to read.
-    pub(super) fn repeat(self: &Arc<Self>, id: u64) -> bool {
-        let mut state = self.state();
-        let Some(s) = state.live.as_mut().filter(|s| s.id == id) else {
-            return true;
-        };
-        s.hush();
-        let mut lines = sentences(&s.reply_text);
-
-        if lines.is_empty() {
-            lines = s.last_reply.clone();
-        }
-
-        if lines.is_empty() {
-            return false;
-        }
-
-        let me = self.clone();
-        s.reader.start(&self.runtime, async move {
-            let voiced = Voiced::new(0);
-            me.read(id, Feed::Lines(lines), &voiced).await;
-            me.input(id, Input::SpeakDone);
-        });
-        true
     }
 
     /// The run answering session `id`'s message started. A message just

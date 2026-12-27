@@ -34,7 +34,6 @@ use crate::{
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
-use serde_json::{Value, json};
 use std::{
     fmt::{self},
     sync::Arc,
@@ -65,7 +64,7 @@ pub(crate) const LOG_MERGE_SWEEP: Duration = Duration::from_secs(24 * 60 * 60);
 pub(crate) const LOG_MERGE_PAUSED: Duration = Duration::from_secs(60 * 60);
 /// How long a chat's logs of a day stay unchanged before the task is taken as over.
 pub(crate) const LOG_IDLE: Duration = Duration::from_secs(3 * 60 * 60);
-/// How recent a chat's logs must be for the sweep to merge them; `thingy-admin merge-logs`
+/// How recent a chat's logs must be for the sweep to merge them; `admin memories merge-logs`
 /// merges older ones.
 pub(crate) const LOG_SWEPT: Duration = Duration::from_secs(2 * 24 * 60 * 60);
 /// How often memories whose days ended are deleted.
@@ -339,38 +338,6 @@ pub enum Change {
     Stored,
     Updated,
     Forgotten,
-}
-
-impl Change {
-    /// The `memory` action that makes the same change.
-    pub fn action(self) -> &'static str {
-        match self {
-            Change::Stored => "store",
-            Change::Updated => "update",
-            Change::Forgotten => "forget",
-        }
-    }
-}
-
-impl Learned {
-    /// The arguments of the `memory` call that makes the same change.
-    pub fn arguments(&self) -> Value {
-        let action = self.change.action();
-
-        match self.change {
-            Change::Forgotten => json!({"action": action, "id": self.id}),
-            _ => json!({"action": action, "id": self.id, "content": self.content}),
-        }
-    }
-
-    /// Matches what the memory tools return.
-    pub fn output(&self) -> String {
-        match self.change {
-            Change::Stored => format!("Stored memory {}: {}", self.id, self.content),
-            Change::Updated => format!("Updated memory {}: {}", self.id, self.content),
-            Change::Forgotten => format!("Forgot memory {}: {}", self.id, self.content),
-        }
-    }
 }
 
 /// Logs how a learning attempt went and returns its changes, none on failure.

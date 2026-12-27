@@ -1,7 +1,7 @@
 //! The user's devices, keys and recorded machines.
 
 use super::User;
-use crate::store::{LinkKey, NewKey, NewNode, NodeRow, PushDevice};
+use crate::store::{LinkKey, NewKey, NodeRow, PushDevice};
 use anyhow::Result;
 
 impl User {
@@ -18,11 +18,6 @@ impl User {
     /// Links another device's key to this account.
     pub async fn link_key(&self, key: NewKey<'_>) -> Result<LinkKey> {
         self.store.link_key(&self.key, key).await
-    }
-
-    /// Records that a node said hello.
-    pub async fn node_connected(&self, node: NewNode<'_>) -> Result<()> {
-        self.store.node_connected(&self.key, node).await
     }
 
     pub async fn nodes(&self) -> Result<Vec<NodeRow>> {

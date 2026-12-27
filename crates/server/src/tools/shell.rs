@@ -9,12 +9,13 @@
 //! and a Homebrew install on the Mac asks every time. Both are outside the
 //! user's rules, so neither Always nor a turn's Mac allow covers them.
 
+pub(crate) mod command_secrets;
+pub(crate) mod server_shell;
+pub(crate) mod sessions;
+
 use super::{
-    command_secrets::{Asking, CommandSecrets},
     connect::keep_alive,
     devices::{Devices, Need, Target},
-    server_shell::{self, Stopped},
-    sessions::Place,
 };
 use crate::{
     app::desktop::{MacError, ask_once},
@@ -28,9 +29,12 @@ use crate::{
     },
 };
 use async_trait::async_trait;
+use command_secrets::{Asking, CommandSecrets};
 use flashmind::types::tool::{Tool, ToolContext, ToolResult};
 use iroh::endpoint::Connection;
 use serde_json::{Value, json};
+use server_shell::Stopped;
+use sessions::Place;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 pub(crate) const NAME: &str = "run_command";

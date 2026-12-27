@@ -117,9 +117,7 @@ pub(crate) struct RoutineCheckTool {
 #[serde(deny_unknown_fields)]
 struct RoutineCheckArgs {
     routine: String,
-    #[serde(default)]
     tool: Option<String>,
-    #[serde(default)]
     arguments: Option<Map<String, Value>>,
 }
 

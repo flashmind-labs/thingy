@@ -1,6 +1,11 @@
+pub(super) mod charts;
+pub(super) mod image;
+pub(super) mod products;
+pub(crate) mod show;
+pub(crate) mod stocks;
+
 use super::{
-    image,
-    products::{clip, image_query, public_host},
+    cards::products::{CardImage, clip, fill_images, public_host},
     search::SearchTool,
 };
 use crate::{account::user::User, routines::places::Point};
@@ -40,64 +45,42 @@ struct Requested {
     kind: String,
     title: String,
     url: String,
-    #[serde(default)]
     subtitle: Option<String>,
-    #[serde(default)]
     image: Option<String>,
     #[serde(default)]
     facts: Vec<String>,
-    #[serde(default)]
     rating: Option<f64>,
-    #[serde(default)]
     reviews: Option<u64>,
-    #[serde(default)]
     note: Option<String>,
-    #[serde(default)]
     place: Option<RequestedPlace>,
-    #[serde(default)]
     media: Option<RequestedMedia>,
-    #[serde(default)]
     event: Option<RequestedEvent>,
 }
 
 #[derive(Debug, Deserialize)]
 struct RequestedPlace {
-    #[serde(default)]
     address: Option<String>,
-    #[serde(default)]
     latitude: Option<f64>,
-    #[serde(default)]
     longitude: Option<f64>,
-    #[serde(default)]
     hours: Option<String>,
-    #[serde(default)]
     open_now: Option<bool>,
-    #[serde(default)]
     phone: Option<String>,
-    #[serde(default)]
     booking_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 struct RequestedMedia {
-    #[serde(default)]
     year: Option<u16>,
-    #[serde(default)]
     creator: Option<String>,
-    #[serde(default)]
     watch: Option<String>,
-    #[serde(default)]
     watch_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 struct RequestedEvent {
     start: String,
-    #[serde(default)]
     end: Option<String>,
-    #[serde(default)]
     venue: Option<String>,
-    #[serde(default)]
     tickets_url: Option<String>,
 }
 
@@ -343,46 +326,16 @@ impl Tool for ShowCardsTool {
             }
         }
 
-        let checks = cards.iter().map(|card| async move {
-            match card.image.as_deref() {
-                Some(url) => image::check(url).await.err(),
-                None => None,
-            }
-        });
-        let failures = futures::future::join_all(checks).await;
-
-        for (card, failure) in cards.iter_mut().zip(failures) {
-            if let Some(reason) = failure {
-                dropped.push(format!("image of {}: {reason}", card.title));
-                card.image = None;
-            }
-        }
-        // As for product cards: the page's link preview image, else image
-        // search on the same site for a page that blocks direct fetches.
-        let previews = cards.iter().map(|card| {
-            let search = self.search.clone();
-            async move {
-                if card.image.is_some() {
-                    return None;
-                }
-
-                if let Some(found) = image::page_image(&card.url).await {
-                    return Some(found);
-                }
-
-                let host = public_host(&card.url)?;
-                search?
-                    .find_image(&image_query(&card.site, &card.title), &host)
-                    .await
-            }
-        });
-        let previews = futures::future::join_all(previews).await;
-
-        for (card, preview) in cards.iter_mut().zip(previews) {
-            if preview.is_some() {
-                card.image = preview;
-            }
-        }
+        let images = cards
+            .iter_mut()
+            .map(|card| CardImage {
+                title: &card.title,
+                url: &card.url,
+                site: &card.site,
+                image: &mut card.image,
+            })
+            .collect();
+        fill_images(images, self.search.as_deref(), &mut dropped).await;
 
         let shown = Shown {
             action: NAME,

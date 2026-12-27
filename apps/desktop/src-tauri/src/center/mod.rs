@@ -52,6 +52,6 @@ pub(crate) mod window {
     }
 }
 
-pub(crate) use shown::{Seen, Showing, Shown, on_screen, remember_for};
+pub(crate) use shown::{Seen, Shown, on_screen, remember_for};
 pub(crate) use targets::{CenterTarget, Pending, open_on};
 pub(crate) use window::{closed, hide_on_close, is_center, open};

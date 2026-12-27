@@ -74,7 +74,6 @@ impl Voice {
                 text: note.text,
                 audio: note.audio.data,
                 filler: false,
-                steers: 0,
             };
             let (tx, rx) = mpsc::channel(1);
             // The channel has room for it.

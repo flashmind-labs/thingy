@@ -14,6 +14,7 @@ use condense::condense;
 use notes::{CONCURRENCY, DOSSIER_SYSTEM, extract, pack, parse_day};
 use source::sources;
 pub use source::{Calendar, Source};
+use view::rfc3339;
 
 use crate::{
     account::user::User,
@@ -23,11 +24,11 @@ use crate::{
     store::{MemoryRow, ProfileRead, READ_PREFIX},
 };
 use anyhow::Result;
-use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use std::{
     collections::{HashMap, HashSet},
     fmt, mem,
-    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, LazyLock, Mutex, MutexGuard},
 };
 
 mod calendar;
@@ -53,10 +54,7 @@ struct Claim {
 
 impl Claim {
     fn take(user: &User, source: Source) -> Option<Self> {
-        Self::take_id(user.id().to_owned(), source)
-    }
-
-    fn take_id(user: String, source: Source) -> Option<Self> {
+        let user = user.id().to_owned();
         let inserted = running().insert((user.clone(), source));
         inserted.then_some(Claim { user, source })
     }
@@ -81,7 +79,7 @@ impl Drop for Claim {
 }
 
 fn running() -> MutexGuard<'static, HashSet<(String, Source)>> {
-    RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
+    crate::lock(&RUNNING)
 }
 
 /// Reads, in the background, each unread source behind the connected apps `slugs`.
@@ -258,10 +256,6 @@ fn address(from: &str) -> String {
         _ => from,
     };
     inner.trim().to_lowercase()
-}
-
-fn rfc3339(time: DateTime<Utc>) -> String {
-    time.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
 /// Marks a memory a read added or confirmed: `read:<source key>:<finished>`.

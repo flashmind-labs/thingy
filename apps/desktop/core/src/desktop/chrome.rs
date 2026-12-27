@@ -175,49 +175,6 @@ pub fn tab_for_window(tabs: &[Tab], window: &str) -> Option<TabId> {
     }
 }
 
-/// Closes Chrome's tabs on `url`'s site, such as every YouTube tab for
-/// "close YouTube". Gives the addresses closed.
-pub fn close_site(run: Run<'_>, url: &str) -> Vec<String> {
-    let Some(answer) = listed(run) else {
-        return Vec::new();
-    };
-    let mut closed = Vec::new();
-
-    for tab in answer.tabs.iter().filter(|tab| same_site(&tab.url, url)) {
-        let done = run(&["close".to_owned(), tab.id.to_string()])
-            .ok()
-            .and_then(|printed| serde_json::from_str::<Answer>(&printed).ok())
-            .is_some_and(|answer| answer.ok);
-
-        if done {
-            closed.push(tab.url.clone());
-        }
-    }
-
-    closed
-}
-
-/// Closes the first Chrome tab that shows `url`, newest window last, as
-/// undoing an open does. Whether one closed.
-pub fn close_page(run: Run<'_>, url: &str) -> bool {
-    let Some(answer) = listed(run) else {
-        return false;
-    };
-    let Some(tab) = answer
-        .tabs
-        .iter()
-        .rev()
-        .find(|tab| same_page(&tab.url, url))
-    else {
-        return false;
-    };
-
-    run(&["close".to_owned(), tab.id.to_string()])
-        .ok()
-        .and_then(|printed| serde_json::from_str::<Answer>(&printed).ok())
-        .is_some_and(|answer| answer.ok)
-}
-
 fn listed(run: Run<'_>) -> Option<Answer> {
     let printed = run(&["tabs".to_owned()]).ok()?;
     serde_json::from_str(&printed).ok()

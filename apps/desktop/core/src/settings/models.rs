@@ -1,7 +1,7 @@
 //! The models the assistant runs on, which its owner may change.
 
 use crate::{
-    error::{DesktopError, Result, known},
+    error::{DesktopError, Result, known, worded},
     platform::open_url,
     thingy::Thingy,
 };
@@ -61,15 +61,10 @@ impl Thingy {
         kind: ModelUse,
         thinking: Option<ReasoningLevel>,
     ) -> Result<OwnerModels> {
-        match self.call(SetJobThinking { kind, thinking }).await {
-            Err(DesktopError::Api(ApiError::BadRequest { message })) => {
-                Err(DesktopError::BadRequest(message))
-            }
-            Err(DesktopError::Api(ApiError::Unauthorized {})) => Err(DesktopError::BadRequest(
-                "Only the assistant's owner can change its models.".to_owned(),
-            )),
-            answer => answer,
-        }
+        owners(
+            self.call(SetJobThinking { kind, thinking }).await,
+            "change its models",
+        )
     }
 
     /// Picks `model`, an OpenRouter id, for `kind` of turns; `None` goes back
@@ -79,15 +74,10 @@ impl Thingy {
         kind: ModelUse,
         model: Option<String>,
     ) -> Result<OwnerModels> {
-        match self.call(SetOwnerModel { kind, model }).await {
-            Err(DesktopError::Api(ApiError::BadRequest { message })) => {
-                Err(DesktopError::BadRequest(message))
-            }
-            Err(DesktopError::Api(ApiError::Unauthorized {})) => Err(DesktopError::BadRequest(
-                "Only the assistant's owner can change its models.".to_owned(),
-            )),
-            answer => answer,
-        }
+        owners(
+            self.call(SetOwnerModel { kind, model }).await,
+            "change its models",
+        )
     }
 
     /// Tries `model` with a tiny probe request on the server, which says how
@@ -97,15 +87,10 @@ impl Thingy {
         model: String,
         kind: Option<ModelUse>,
     ) -> Result<ModelTest> {
-        match self.call(TestOwnerModel { model, kind }).await {
-            Err(DesktopError::Api(ApiError::BadRequest { message })) => {
-                Err(DesktopError::BadRequest(message))
-            }
-            Err(DesktopError::Api(ApiError::Unauthorized {})) => Err(DesktopError::BadRequest(
-                "Only the assistant's owner can test its models.".to_owned(),
-            )),
-            answer => answer,
-        }
+        owners(
+            self.call(TestOwnerModel { model, kind }).await,
+            "test its models",
+        )
     }
 
     /// The SVG logo of a model maker; `None` when there is none, or the server
@@ -127,26 +112,18 @@ impl Thingy {
         model: Option<String>,
         voice: Option<String>,
     ) -> Result<VoiceModels> {
-        match self.call(SetVoiceModel { job, model, voice }).await {
-            Err(DesktopError::Api(ApiError::BadRequest { message })) => {
-                Err(DesktopError::BadRequest(message))
-            }
-            Err(DesktopError::Api(ApiError::Unauthorized {})) => Err(DesktopError::BadRequest(
-                "Only the assistant's owner can change its models.".to_owned(),
-            )),
-            answer => answer,
-        }
+        owners(
+            self.call(SetVoiceModel { job, model, voice }).await,
+            "change its models",
+        )
     }
 
     /// A line in the voice picked now, as MP3.
     pub async fn voice_sample(&self) -> Result<Vec<u8>> {
         let text = VOICE_SAMPLE.to_owned();
 
-        match self.call(Say { text }).await {
+        match worded(self.call(Say { text }).await) {
             Ok(note) => Ok(note.audio.data),
-            Err(DesktopError::Api(ApiError::BadRequest { message })) => {
-                Err(DesktopError::BadRequest(message))
-            }
             Err(DesktopError::Api(ApiError::Internal {})) => Err(DesktopError::BadRequest(
                 "This voice did not answer. Try another one.".to_owned(),
             )),
@@ -177,24 +154,14 @@ impl Thingy {
             .port();
         let redirect_uri = format!("http://127.0.0.1:{port}{OAUTH_CALLBACK_PATH}");
 
-        let start = match self
-            .call(StartProviderAuth {
+        let start = owners(
+            self.call(StartProviderAuth {
                 provider,
                 redirect_uri,
             })
-            .await
-        {
-            Ok(start) => start,
-            Err(DesktopError::Api(ApiError::BadRequest { message })) => {
-                return Err(DesktopError::BadRequest(message));
-            }
-            Err(DesktopError::Api(ApiError::Unauthorized {})) => {
-                return Err(DesktopError::BadRequest(
-                    "Only the assistant's owner can connect model providers.".to_owned(),
-                ));
-            }
-            Err(e) => return Err(e),
-        };
+            .await,
+            "connect model providers",
+        )?;
 
         open_url(&start.auth_url)?;
 
@@ -209,23 +176,16 @@ impl Thingy {
             )
         })??;
 
-        match self
-            .call(FinishProviderAuth {
+        owners(
+            self.call(FinishProviderAuth {
                 provider,
                 code: callback.code,
                 state: callback.state,
                 client_id: callback.client_id,
             })
-            .await
-        {
-            Err(DesktopError::Api(ApiError::BadRequest { message })) => {
-                Err(DesktopError::BadRequest(message))
-            }
-            Err(DesktopError::Api(ApiError::Unauthorized {})) => Err(DesktopError::BadRequest(
-                "Only the assistant's owner can connect model providers.".to_owned(),
-            )),
-            answer => answer,
-        }
+            .await,
+            "connect model providers",
+        )
     }
 
     /// Disconnects a ChatGPT or OpenRouter OAuth provider on the server.
@@ -233,28 +193,18 @@ impl Thingy {
         &self,
         provider: ModelProviderAuth,
     ) -> Result<ProviderAuthStatus> {
-        match self.call(DisconnectProviderAuth { provider }).await {
-            Err(DesktopError::Api(ApiError::BadRequest { message })) => {
-                Err(DesktopError::BadRequest(message))
-            }
-            Err(DesktopError::Api(ApiError::Unauthorized {})) => Err(DesktopError::BadRequest(
-                "Only the assistant's owner can disconnect model providers.".to_owned(),
-            )),
-            answer => answer,
-        }
+        owners(
+            self.call(DisconnectProviderAuth { provider }).await,
+            "disconnect model providers",
+        )
     }
 
     /// Lets chat models run on OpenRouter, or keeps them off it.
     pub async fn set_openrouter_chat(&self, allowed: bool) -> Result<ProviderAuthStatus> {
-        match self.call(SetOpenRouterChat { allowed }).await {
-            Err(DesktopError::Api(ApiError::BadRequest { message })) => {
-                Err(DesktopError::BadRequest(message))
-            }
-            Err(DesktopError::Api(ApiError::Unauthorized {})) => Err(DesktopError::BadRequest(
-                "Only the assistant's owner can change what chat runs on.".to_owned(),
-            )),
-            answer => answer,
-        }
+        owners(
+            self.call(SetOpenRouterChat { allowed }).await,
+            "change what chat runs on",
+        )
     }
 
     /// Status of configurable server API keys (Firecrawl, ElevenLabs, Mistral, OpenAI, Google);
@@ -273,17 +223,12 @@ impl Thingy {
         &self,
         api_key: Option<String>,
     ) -> Result<FirecrawlIntegration> {
-        match self
-            .call(SetFirecrawlIntegration {
+        worded(
+            self.call(SetFirecrawlIntegration {
                 api_key: api_key.map(SecretText::new),
             })
-            .await
-        {
-            Err(DesktopError::Api(ApiError::BadRequest { message })) => {
-                Err(DesktopError::BadRequest(message))
-            }
-            answer => answer,
-        }
+            .await,
+        )
     }
 
     /// Saves or clears a configurable server API key (owner only).
@@ -292,21 +237,24 @@ impl Thingy {
         service: ServerServiceKey,
         api_key: Option<String>,
     ) -> Result<ServerKeysStatus> {
-        match self
-            .call(SetServerKey {
+        owners(
+            self.call(SetServerKey {
                 service,
                 api_key: api_key.map(SecretText::new),
             })
-            .await
-        {
-            Err(DesktopError::Api(ApiError::BadRequest { message })) => {
-                Err(DesktopError::BadRequest(message))
-            }
-            Err(DesktopError::Api(ApiError::Unauthorized {})) => Err(DesktopError::BadRequest(
-                "Only the assistant's owner can change server API keys.".to_owned(),
-            )),
-            answer => answer,
-        }
+            .await,
+            "change server API keys",
+        )
+    }
+}
+
+/// `worded`, and in plain words that only the owner can do `what`.
+fn owners<T>(answer: Result<T>, what: &str) -> Result<T> {
+    match worded(answer) {
+        Err(DesktopError::Api(ApiError::Unauthorized {})) => Err(DesktopError::BadRequest(
+            format!("Only the assistant's owner can {what}."),
+        )),
+        answer => answer,
     }
 }
 

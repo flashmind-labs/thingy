@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use flashmind::types::tool::{Tool, ToolContext, ToolResult};
 use serde_json::Value;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 /// One way a run can end, as a tool the model calls.
 pub struct Decision<D> {
@@ -27,7 +27,7 @@ impl<D> Copy for Decision<D> {}
 pub(super) type Slot<D> = Arc<Mutex<Option<D>>>;
 
 pub(super) fn take<D>(slot: &Slot<D>) -> Option<D> {
-    slot.lock().unwrap_or_else(PoisonError::into_inner).take()
+    crate::lock(slot).take()
 }
 
 pub(super) struct DecisionTool<D> {
@@ -52,7 +52,7 @@ impl<D: Send + 'static> Tool for DecisionTool<D> {
             Ok(decided) => decided,
             Err(error) => return Ok(ToolResult::failure(call, format!("Bad arguments: {error}"))),
         };
-        let mut slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut slot = crate::lock(&self.slot);
 
         if slot.is_some() {
             return Ok(ToolResult::failure(call, "You already decided."));

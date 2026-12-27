@@ -1,3 +1,7 @@
+pub(super) mod location;
+pub(super) mod maps;
+pub(super) mod route;
+
 use super::args::text;
 use crate::{
     account::user::User,

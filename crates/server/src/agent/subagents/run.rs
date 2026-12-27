@@ -4,7 +4,6 @@ use super::{
     Kind, Spec, Subagents,
     decision::{self, DecisionTool, Slot},
 };
-use crate::AsyncMutex;
 use crate::agent::metering::{ForJob, current_work};
 use flashmind::{
     core::{AgentHandle, AgentManager, AgentStatus, CancellationToken, SpawnBuilder},
@@ -48,23 +47,16 @@ struct Session<D> {
     /// Held so the agent loop lives as long as the session.
     _manager: AgentManager,
     handle: Arc<AgentHandle>,
-    events: AsyncMutex<mpsc::UnboundedReceiver<AgentEvent>>,
+    events: mpsc::UnboundedReceiver<AgentEvent>,
     slot: Slot<D>,
     names: Vec<&'static str>,
     kind: &'static Kind,
     user: String,
 }
 
-/// A session dropped mid-run, as when its caller is cancelled, stops its agent.
+/// Stops the agent when the run ends, or its caller is cancelled mid-run.
 impl<D> Drop for Session<D> {
     fn drop(&mut self) {
-        self.handle.cancel();
-    }
-}
-
-impl<D> Session<D> {
-    /// Stops what it is doing.
-    fn cancel(&self) {
         self.handle.cancel();
     }
 }
@@ -85,10 +77,8 @@ impl Subagents {
         spec: Spec<D>,
     ) -> Result<Ended<D>, Failure> {
         let watch = spec.watch.clone().unwrap_or_default();
-        let session = self.open(user, spec).await?;
-        let ended = self.follow(&session, &watch).await;
-        session.cancel();
-        ended
+        let mut session = self.open(user, spec).await?;
+        self.follow(&mut session, &watch).await
     }
 
     /// Starts `spec` and keeps its conversation; [`Self::follow`] watches it.
@@ -156,7 +146,7 @@ impl Subagents {
         Ok(Session {
             _manager: manager,
             handle,
-            events: AsyncMutex::new(received),
+            events: received,
             slot,
             names,
             kind,
@@ -167,7 +157,7 @@ impl Subagents {
     /// Watches `session` until idle: its latest decision, or its last reply. Limits count from this call.
     async fn follow<D: Send + 'static>(
         &self,
-        session: &Session<D>,
+        session: &mut Session<D>,
         watch: &Watch,
     ) -> Result<Ended<D>, Failure> {
         let Session {
@@ -179,7 +169,6 @@ impl Subagents {
             user,
             ..
         } = session;
-        let mut received = events.lock().await;
         let mut decided = None;
         let mut used: u64 = 0;
         let ended = loop {
@@ -189,7 +178,7 @@ impl Subagents {
                 biased;
                 _ = self.stop.cancelled() => break Err(Failure::Cancelled),
                 _ = watch.cancel.cancelled() => break Err(Failure::Cancelled),
-                event = received.recv() => {
+                event = events.recv() => {
                     let Some(AgentEvent::SpawnedEvent { event, .. }) = event else { continue };
 
                     if let Some(sink) = &watch.events {

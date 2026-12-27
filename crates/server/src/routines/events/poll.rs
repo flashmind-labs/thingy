@@ -16,8 +16,7 @@ use crate::{
 use anyhow::{Result, bail};
 use chrono::{DateTime, Duration as Days, SecondsFormat, Utc};
 use serde_json::{Value, json};
-use std::{collections::HashSet, sync::Arc};
-use strum::IntoStaticStr;
+use std::sync::Arc;
 
 /// How far back a source's first poll reads, so connecting does not replay the past.
 const FIRST_LOOKBACK: Days = Days::minutes(10);
@@ -36,40 +35,27 @@ const GITHUB_TOPICS: [Topic; 7] = [
     Topic::GithubOther,
 ];
 
-/// A polled source, also the key of its cursor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, strum::AsRefStr, strum::Display)]
+/// A polled source, shown as the key of its cursor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
 enum PollSource {
-    #[strum(serialize = "github")]
+    #[strum(to_string = "github")]
     Github,
-    #[strum(serialize = "mail:gmail")]
-    Gmail,
-    #[strum(serialize = "mail:outlook")]
-    Outlook,
-    #[strum(serialize = "mail:fastmail")]
-    Fastmail,
+    #[strum(to_string = "mail:{0}")]
+    Mail(Mailbox),
 }
 
 impl PollSource {
     /// The catalog app the source reads.
     fn app(self) -> &'static str {
-        match self.mailbox() {
-            Some(mailbox) => Into::<&'static str>::into(mailbox),
-            None => "github",
+        match self {
+            PollSource::Github => "github",
+            PollSource::Mail(mailbox) => mailbox.into(),
         }
     }
 
     /// Whether the source's app is still in the catalog; removed ones are not polled.
     fn listed(self) -> bool {
         catalog_app(self.app()).is_some()
-    }
-
-    fn mailbox(self) -> Option<Mailbox> {
-        match self {
-            PollSource::Github => None,
-            PollSource::Gmail => Some(Mailbox::Gmail),
-            PollSource::Outlook => Some(Mailbox::Outlook),
-            PollSource::Fastmail => Some(Mailbox::Fastmail),
-        }
     }
 }
 
@@ -84,7 +70,8 @@ pub(super) async fn poll_user(app: &Arc<App>, user: &Arc<User>) {
     };
 
     for source in sources(app, user, &topics).await {
-        let since = match user.polled_at(source.as_ref()).await {
+        let cursor = source.to_string();
+        let since = match user.polled_at(&cursor).await {
             Ok(Some(at)) => at - OVERLAP,
             Ok(None) => Utc::now() - FIRST_LOOKBACK,
             Err(error) => {
@@ -93,27 +80,21 @@ pub(super) async fn poll_user(app: &Arc<App>, user: &Arc<User>) {
             }
         };
         let started = Utc::now();
-        let polled = match source.mailbox() {
-            None => poll_github(app, user, since).await,
-            Some(mailbox) => poll_mail(app, user, mailbox, since).await,
+        let polled = match source {
+            PollSource::Github => poll_github(app, user, since).await,
+            PollSource::Mail(mailbox) => poll_mail(app, user, mailbox, since).await,
         };
 
         match polled {
             Ok(found) => {
-                log::debug!(
-                    "events: polled {}; user={user} found={found}",
-                    source.as_ref()
-                );
+                log::debug!("events: polled {source}; user={user} found={found}");
 
-                if let Err(error) = user.mark_polled(source.as_ref(), started).await {
+                if let Err(error) = user.mark_polled(&cursor, started).await {
                     log::warn!("events: unable to save a poll cursor: {error:#}");
                 }
             }
             // The cursor stays, so the next sweep reads the same stretch.
-            Err(error) => log::warn!(
-                "events: poll of {} failed: {error:#}; user={user}",
-                source.as_ref()
-            ),
+            Err(error) => log::warn!("events: poll of {source} failed: {error:#}; user={user}"),
         }
     }
 }
@@ -128,7 +109,9 @@ async fn sources(app: &App, user: &User, topics: &Topics) -> Vec<PollSource> {
         && let Some(client) = user.composio_client().await
     {
         match connected_slugs(&client, user.external_id()).await {
-            Ok(slugs) if polls_github(&slugs) => sources.push(PollSource::Github),
+            Ok(slugs) if slugs.contains(PollSource::Github.app()) => {
+                sources.push(PollSource::Github)
+            }
             Ok(_) => {}
             Err(error) => log::warn!("events: unable to list accounts: {error:#}"),
         }
@@ -141,15 +124,12 @@ async fn sources(app: &App, user: &User, topics: &Topics) -> Vec<PollSource> {
     let realtime = app.events.realtime_up(user.id());
 
     for feed in user.feeds().await {
-        let source = match feed {
-            Feed::Mail(Mailbox::Fastmail) => PollSource::Fastmail,
-            Feed::Mail(Mailbox::Gmail) => PollSource::Gmail,
-            Feed::Mail(Mailbox::Outlook) => PollSource::Outlook,
-            Feed::Slack => continue,
+        let Feed::Mail(mailbox) = feed else {
+            continue;
         };
-        let triggered = match source.mailbox() {
-            Some(Mailbox::Fastmail) | None => false,
-            Some(mailbox) => {
+        let triggered = match mailbox {
+            Mailbox::Fastmail => false,
+            Mailbox::Gmail | Mailbox::Outlook => {
                 realtime
                     && triggers::has_mail_trigger(user, mailbox.as_ref())
                         .await
@@ -159,17 +139,14 @@ async fn sources(app: &App, user: &User, topics: &Topics) -> Vec<PollSource> {
                         })
             }
         };
+        let source = PollSource::Mail(mailbox);
+
         if !triggered && source.listed() {
             sources.push(source);
         }
     }
 
     sources
-}
-
-/// Whether GitHub notifications are polled for these connected accounts.
-fn polls_github(connected: &HashSet<String>) -> bool {
-    PollSource::Github.listed() && connected.contains(PollSource::Github.app())
 }
 
 /// Queues GitHub notifications updated since `since` and returns how many it read.

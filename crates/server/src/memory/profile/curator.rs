@@ -6,7 +6,7 @@ use crate::{
     account::user::User,
     agent::{
         metering::{as_agent, for_job},
-        subagents::{Ended, Pool, Spec, Watch},
+        subagents::{Ended, Pool, Spec},
     },
     app::{App, TurnKind},
     config::RoleModel,
@@ -36,7 +36,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     fmt::Write,
-    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, LazyLock, Mutex, MutexGuard},
     time::Instant,
 };
 use uuid::Uuid;
@@ -66,7 +66,7 @@ static LIVE_RUNS: LazyLock<Mutex<HashMap<String, Vec<ProfileActivityEvent>>>> =
     LazyLock::new(Mutex::default);
 
 fn live_runs() -> MutexGuard<'static, HashMap<String, Vec<ProfileActivityEvent>>> {
-    LIVE_RUNS.lock().unwrap_or_else(PoisonError::into_inner)
+    crate::lock(&LIVE_RUNS)
 }
 
 /// Returns the live organizer events if a run is currently active for `user_id`.
@@ -91,8 +91,12 @@ fn record_event(user_id: &str, kind: &str, message: impl Into<String>) {
     });
 }
 
-fn snapshot_events(user_id: &str) -> Vec<ProfileActivityEvent> {
-    live_runs().get(user_id).cloned().unwrap_or_default()
+/// What a curator tool tells the model of its `applied` change.
+fn answer(call: &str, applied: Result<String>) -> ToolResult {
+    match applied {
+        Ok(message) => ToolResult::success(call, message),
+        Err(error) => ToolResult::failure(call, error.to_string()),
+    }
 }
 
 struct CurateClaim {
@@ -317,7 +321,7 @@ async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Resu
             "summary",
             "No memories or places to organize yet",
         );
-        let events = snapshot_events(user.id());
+        let events = live_activity(user.id()).unwrap_or_default();
         user.mark_profile_curated(
             mem_count,
             obs_count,
@@ -400,10 +404,7 @@ async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Resu
         tools,
         context: None,
         gate: None,
-        watch: Some(Watch {
-            cancel: CancellationToken::new(),
-            events: None,
-        }),
+        watch: None,
     };
 
     let curating = for_job(
@@ -449,7 +450,7 @@ async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Resu
         if result.is_ok() { "summary" } else { "error" },
         summary.clone(),
     );
-    let events = snapshot_events(user.id());
+    let events = live_activity(user.id()).unwrap_or_default();
 
     if result.is_ok() || has_curated {
         let (final_mem_count, final_obs_count) =
@@ -698,8 +699,8 @@ fn compact_snippet(text: &str, max_chars: usize) -> String {
 
 #[derive(Default)]
 struct EntityIndex {
-    known: HashMap<Uuid, (String, String)>,
-    people: HashMap<Uuid, String>,
+    /// The kind of each known entity.
+    kinds: HashMap<Uuid, String>,
 }
 
 impl EntityIndex {
@@ -707,11 +708,7 @@ impl EntityIndex {
         let mut idx = Self::default();
         for link in links {
             for entity in link.subject.iter().chain(&link.object) {
-                idx.known
-                    .insert(entity.id, (entity.name.clone(), entity.kind.clone()));
-                if entity.kind == "person" {
-                    idx.people.insert(entity.id, entity.name.clone());
-                }
+                idx.kinds.insert(entity.id, entity.kind.clone());
             }
         }
         idx
@@ -726,7 +723,7 @@ struct CuratorContext {
 
 impl CuratorContext {
     fn lock_entities(&self) -> MutexGuard<'_, EntityIndex> {
-        self.entities.lock().unwrap_or_else(PoisonError::into_inner)
+        crate::lock(&self.entities)
     }
 
     async fn refresh_entities(&self) -> Result<()> {
@@ -740,17 +737,17 @@ impl CuratorContext {
         Ok(())
     }
 
+    fn known_kind(&self, id: Uuid) -> Option<String> {
+        self.lock_entities().kinds.get(&id).cloned()
+    }
+
     async fn entity_kind(&self, id: Uuid) -> Result<Option<String>> {
-        if let Some((_, kind)) = self.lock_entities().known.get(&id) {
-            return Ok(Some(kind.clone()));
+        if let Some(kind) = self.known_kind(id) {
+            return Ok(Some(kind));
         }
 
         self.refresh_entities().await?;
-        Ok(self
-            .lock_entities()
-            .known
-            .get(&id)
-            .map(|(_, kind)| kind.clone()))
+        Ok(self.known_kind(id))
     }
 
     async fn is_known_entity(&self, id: Uuid) -> Result<bool> {
@@ -758,12 +755,12 @@ impl CuratorContext {
     }
 
     async fn is_person_entity(&self, id: Uuid) -> Result<bool> {
-        if self.lock_entities().people.contains_key(&id) {
+        if self.known_kind(id).as_deref() == Some("person") {
             return Ok(true);
         }
 
         self.refresh_entities().await?;
-        Ok(self.lock_entities().people.contains_key(&id))
+        Ok(self.known_kind(id).as_deref() == Some("person"))
     }
 
     fn validate_memory_ids(&self, ids: &[String]) -> Result<Vec<String>> {
@@ -840,10 +837,7 @@ impl Tool for UpsertProfileEntryTool {
     }
 
     async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
-        match self.apply(ctx.args).await {
-            Ok(msg) => Ok(ToolResult::success(ctx.tool_call_id, msg)),
-            Err(err) => Ok(ToolResult::failure(ctx.tool_call_id, err.to_string())),
-        }
+        Ok(answer(ctx.tool_call_id, self.apply(ctx.args).await))
     }
 }
 
@@ -954,10 +948,7 @@ impl Tool for RemoveProfileEntryTool {
     }
 
     async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
-        match self.apply(ctx.args).await {
-            Ok(msg) => Ok(ToolResult::success(ctx.tool_call_id, msg)),
-            Err(err) => Ok(ToolResult::failure(ctx.tool_call_id, err.to_string())),
-        }
+        Ok(answer(ctx.tool_call_id, self.apply(ctx.args).await))
     }
 }
 
@@ -1086,10 +1077,7 @@ impl Tool for UpsertPersonProfileTool {
     }
 
     async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
-        match self.apply(ctx.args).await {
-            Ok(msg) => Ok(ToolResult::success(ctx.tool_call_id, msg)),
-            Err(err) => Ok(ToolResult::failure(ctx.tool_call_id, err.to_string())),
-        }
+        Ok(answer(ctx.tool_call_id, self.apply(ctx.args).await))
     }
 }
 
@@ -1285,10 +1273,7 @@ impl Tool for RemovePersonProfileTool {
     }
 
     async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
-        match self.apply(ctx.args).await {
-            Ok(msg) => Ok(ToolResult::success(ctx.tool_call_id, msg)),
-            Err(err) => Ok(ToolResult::failure(ctx.tool_call_id, err.to_string())),
-        }
+        Ok(answer(ctx.tool_call_id, self.apply(ctx.args).await))
     }
 }
 
@@ -1357,10 +1342,7 @@ impl Tool for MergeEntitiesTool {
     }
 
     async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
-        match self.apply(ctx.args).await {
-            Ok(msg) => Ok(ToolResult::success(ctx.tool_call_id, msg)),
-            Err(err) => Ok(ToolResult::failure(ctx.tool_call_id, err.to_string())),
-        }
+        Ok(answer(ctx.tool_call_id, self.apply(ctx.args).await))
     }
 }
 
@@ -1396,11 +1378,7 @@ impl MergeEntitiesTool {
             "entities could not be merged (they may appear on opposite ends of the same relation)"
         );
 
-        {
-            let mut entities = self.ctx.lock_entities();
-            entities.known.remove(&source);
-            entities.people.remove(&source);
-        }
+        self.ctx.lock_entities().kinds.remove(&source);
 
         record_event(
             self.ctx.user.id(),
@@ -1454,10 +1432,7 @@ impl Tool for RelabelMemoryRelationTool {
     }
 
     async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
-        match self.apply(ctx.args).await {
-            Ok(msg) => Ok(ToolResult::success(ctx.tool_call_id, msg)),
-            Err(err) => Ok(ToolResult::failure(ctx.tool_call_id, err.to_string())),
-        }
+        Ok(answer(ctx.tool_call_id, self.apply(ctx.args).await))
     }
 }
 

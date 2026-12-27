@@ -2,17 +2,17 @@
 //! user's chats compact on their own, and the model their memories are embedded with.
 
 use crate::{
-    error::{DesktopError, Result, unknown_op},
+    error::{Result, known, worded},
     thingy::Service,
 };
 use thingy_proto::{
-    ApiError, CompactionSettings, Credits, EmbeddingSettings, FirecrawlIntegration,
-    GetCompactionSettings, GetEmbeddingSettings, GetModelPrivacy, GetProviderRouting,
-    ListModelEndpoints, ListRoutedModels, ModelEndpoint, ModelPrivacy, ModelProviderAuth,
-    ModelTest, ModelUse, OwnerModelChoices, OwnerModels, ProviderAuthStatus, ProviderRouting,
-    ProviderRoutingSettings, ReasoningLevel, RetryEmbeddingMove, RoutedModels, ServerKeysStatus,
-    ServerServiceKey, SetCompactionSettings, SetEmbeddingModel, SetModelPrivacy,
-    SetProviderRouting, UsageDetails, VoiceJob, VoiceModels,
+    CompactionSettings, Credits, EmbeddingSettings, FirecrawlIntegration, GetCompactionSettings,
+    GetEmbeddingSettings, GetModelPrivacy, GetProviderRouting, ListModelEndpoints,
+    ListRoutedModels, ModelEndpoint, ModelPrivacy, ModelProviderAuth, ModelTest, ModelUse,
+    OwnerModelChoices, OwnerModels, ProviderAuthStatus, ProviderRouting, ProviderRoutingSettings,
+    ReasoningLevel, RetryEmbeddingMove, RoutedModels, ServerKeysStatus, ServerServiceKey,
+    SetCompactionSettings, SetEmbeddingModel, SetModelPrivacy, SetProviderRouting, UsageDetails,
+    VoiceJob, VoiceModels,
 };
 use uuid::Uuid;
 
@@ -80,11 +80,7 @@ pub async fn test_owner_model(
 /// When the user's chats compact on their own; `None` from a server too old to say.
 #[tauri::command]
 pub async fn compaction_settings(thingy: Service<'_>) -> Result<Option<CompactionSettings>> {
-    match thingy.call(GetCompactionSettings {}).await {
-        Ok(settings) => Ok(Some(settings)),
-        Err(e) if unknown_op(&e) => Ok(None),
-        Err(e) => Err(e),
-    }
+    known(thingy.call(GetCompactionSettings {}).await)
 }
 
 /// Saves when the user's chats compact on their own; the server answers with
@@ -94,23 +90,14 @@ pub async fn set_compaction_settings(
     thingy: Service<'_>,
     settings: CompactionSettings,
 ) -> Result<CompactionSettings> {
-    match thingy.call(SetCompactionSettings { settings }).await {
-        Err(DesktopError::Api(ApiError::BadRequest { message })) => {
-            Err(DesktopError::BadRequest(message))
-        }
-        answer => answer,
-    }
+    worded(thingy.call(SetCompactionSettings { settings }).await)
 }
 
 /// Every model the server calls for the user, by job, with the hosts of
 /// the last 24 hours; `None` from a server too old to say.
 #[tauri::command]
 pub async fn routed_models(thingy: Service<'_>) -> Result<Option<RoutedModels>> {
-    match thingy.call(ListRoutedModels {}).await {
-        Ok(models) => Ok(Some(models)),
-        Err(e) if unknown_op(&e) => Ok(None),
-        Err(e) => Err(e),
-    }
+    known(thingy.call(ListRoutedModels {}).await)
 }
 
 /// How the user's calls to `model` (the chat model with none) pick
@@ -120,14 +107,7 @@ pub async fn provider_routing(
     thingy: Service<'_>,
     model: Option<String>,
 ) -> Result<Option<ProviderRoutingSettings>> {
-    match thingy.call(GetProviderRouting { model }).await {
-        Ok(settings) => Ok(Some(settings)),
-        Err(e) if unknown_op(&e) => Ok(None),
-        Err(DesktopError::Api(ApiError::BadRequest { message })) => {
-            Err(DesktopError::BadRequest(message))
-        }
-        Err(e) => Err(e),
-    }
+    worded(known(thingy.call(GetProviderRouting { model }).await))
 }
 
 /// Saves the user's routing of `model`, or with none goes back to the
@@ -138,23 +118,14 @@ pub async fn set_provider_routing(
     model: Option<String>,
     routing: Option<ProviderRouting>,
 ) -> Result<ProviderRoutingSettings> {
-    match thingy.call(SetProviderRouting { routing, model }).await {
-        Err(DesktopError::Api(ApiError::BadRequest { message })) => {
-            Err(DesktopError::BadRequest(message))
-        }
-        answer => answer,
-    }
+    worded(thingy.call(SetProviderRouting { routing, model }).await)
 }
 
 /// What the user asks of every OpenRouter provider; `None` from a server too
 /// old to say.
 #[tauri::command]
 pub async fn model_privacy(thingy: Service<'_>) -> Result<Option<ModelPrivacy>> {
-    match thingy.call(GetModelPrivacy {}).await {
-        Ok(privacy) => Ok(Some(privacy)),
-        Err(e) if unknown_op(&e) => Ok(None),
-        Err(e) => Err(e),
-    }
+    known(thingy.call(GetModelPrivacy {}).await)
 }
 
 /// Saves what the user asks of every OpenRouter provider; the server answers
@@ -170,23 +141,14 @@ pub async fn model_endpoints(
     thingy: Service<'_>,
     model: Option<String>,
 ) -> Result<Vec<ModelEndpoint>> {
-    match thingy.call(ListModelEndpoints { model }).await {
-        Err(DesktopError::Api(ApiError::BadRequest { message })) => {
-            Err(DesktopError::BadRequest(message))
-        }
-        answer => answer,
-    }
+    worded(thingy.call(ListModelEndpoints { model }).await)
 }
 
 /// The embedding models the user's memories can be in and how a move between
 /// them is going; `None` from a server too old to say.
 #[tauri::command]
 pub async fn embedding_settings(thingy: Service<'_>) -> Result<Option<EmbeddingSettings>> {
-    match thingy.call(GetEmbeddingSettings {}).await {
-        Ok(settings) => Ok(Some(settings)),
-        Err(e) if unknown_op(&e) => Ok(None),
-        Err(e) => Err(e),
-    }
+    known(thingy.call(GetEmbeddingSettings {}).await)
 }
 
 /// Picks the model the user's memories are embedded with, `None` for the
@@ -196,12 +158,7 @@ pub async fn set_embedding_model(
     thingy: Service<'_>,
     model: Option<String>,
 ) -> Result<EmbeddingSettings> {
-    match thingy.call(SetEmbeddingModel { model }).await {
-        Err(DesktopError::Api(ApiError::BadRequest { message })) => {
-            Err(DesktopError::BadRequest(message))
-        }
-        answer => answer,
-    }
+    worded(thingy.call(SetEmbeddingModel { model }).await)
 }
 
 /// Starts the user's failed move to another embedding model again.

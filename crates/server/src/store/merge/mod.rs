@@ -114,6 +114,8 @@ const MOVED: &[(&str, &[&str])] = &[
     ("dashboards", &[]),
     // Curated user profile entries move with the account.
     ("user_profile_entries", &[]),
+    // So do person profiles; one of nobody linked never clashes.
+    ("person_profiles", &["entity_id"]),
 ];
 
 /// Characters unambiguous aloud and in any font: no 0/O, 1/I/L or U/V.
@@ -153,7 +155,6 @@ const OWN: &[&str] = &[
     "instructions_versions",
     "flsh_settings",
     "memory_spaces",
-    "person_profiles",
     "profile_curation",
     "model_privacy",
 ];
@@ -369,19 +370,7 @@ impl Store {
 
 /// Moves chat memberships (target's win in shared chats) and the source's messages.
 async fn move_chats(tx: &mut PgConnection, source: &str, target: &str) -> Result<()> {
-    sqlx::query(
-        "DELETE FROM chat_members s WHERE s.user_id=$1
-         AND EXISTS (SELECT 1 FROM chat_members t WHERE t.user_id=$2 AND t.chat_id=s.chat_id)",
-    )
-    .bind(source)
-    .bind(target)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query("UPDATE chat_members SET user_id=$2 WHERE user_id=$1")
-        .bind(source)
-        .bind(target)
-        .execute(&mut *tx)
-        .await?;
+    move_rows(tx, "chat_members", &["chat_id"], source, target).await?;
     sqlx::query("UPDATE messages SET author_id=$2 WHERE author_id=$1")
         .bind(source)
         .bind(target)
@@ -496,52 +485,20 @@ async fn move_settings(tx: &mut PgConnection, source: &str, target: &str) -> Res
     .bind(target)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("UPDATE locations SET user_id=$2 WHERE user_id=$1")
+    move_rows(tx, "locations", &[], source, target).await?;
+    // One row of each per user: the target's stays when both have one.
+    for table in ["flsh_settings", "profile_curation", "model_privacy"] {
+        sqlx::query(&format!(
+            "DELETE FROM {table} WHERE user_id=$1
+             AND EXISTS (SELECT 1 FROM {table} WHERE user_id=$2)"
+        ))
         .bind(source)
         .bind(target)
         .execute(&mut *tx)
         .await?;
-    // One row of flsh settings per user: the target's stays when both
-    // have one.
-    sqlx::query(
-        "DELETE FROM flsh_settings WHERE user_id=$1
-         AND EXISTS (SELECT 1 FROM flsh_settings WHERE user_id=$2)",
-    )
-    .bind(source)
-    .bind(target)
-    .execute(&mut *tx)
-    .await?;
-    move_rows(tx, "flsh_settings", &[], source, target).await?;
-    // Curated person profiles: drop source rows whose linked entity already exists on target.
-    sqlx::query(
-        "DELETE FROM person_profiles s WHERE s.user_id=$1 AND s.entity_id IS NOT NULL
-         AND EXISTS (SELECT 1 FROM person_profiles t WHERE t.user_id=$2 AND t.entity_id=s.entity_id)",
-    )
-    .bind(source)
-    .bind(target)
-    .execute(&mut *tx)
-    .await?;
-    move_rows(tx, "person_profiles", &[], source, target).await?;
-    // One row of profile curation state per user: the target's stays when both have one.
-    sqlx::query(
-        "DELETE FROM profile_curation WHERE user_id=$1
-         AND EXISTS (SELECT 1 FROM profile_curation WHERE user_id=$2)",
-    )
-    .bind(source)
-    .bind(target)
-    .execute(&mut *tx)
-    .await?;
-    move_rows(tx, "profile_curation", &[], source, target).await?;
-    // One row of model privacy per user: the target's stays when both have one.
-    sqlx::query(
-        "DELETE FROM model_privacy WHERE user_id=$1
-         AND EXISTS (SELECT 1 FROM model_privacy WHERE user_id=$2)",
-    )
-    .bind(source)
-    .bind(target)
-    .execute(&mut *tx)
-    .await?;
-    move_rows(tx, "model_privacy", &[], source, target).await?;
+        move_rows(tx, table, &[], source, target).await?;
+    }
+
     // A timezone the target never set comes from the source.
     sqlx::query(
         "UPDATE users t SET timezone = s.timezone FROM users s

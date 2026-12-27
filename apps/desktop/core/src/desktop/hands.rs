@@ -4,9 +4,9 @@
 
 use std::sync::{
     Mutex, PoisonError,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicU64, Ordering},
 };
-use thingy_proto::desktop::{Held, Permission, Permissions, Reply, Request, ScreenUpdate, Tree};
+use thingy_proto::desktop::{Permission, Permissions, Reply, Request};
 
 /// A place on screen in global points, from the main display's top left corner.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
@@ -42,20 +42,6 @@ pub fn new() -> Box<dyn Hands> {
     return Box::new(Elsewhere);
 }
 
-/// Runs one request on this computer's hands outside any session, as an
-/// instant command does. Blocks.
-pub fn run_here(request: Request) -> Reply {
-    super::journal::handle(new().as_mut(), request).reply
-}
-
-/// The process of the app in front, when known.
-pub fn front_pid() -> Option<i32> {
-    #[cfg(target_os = "macos")]
-    return super::mac::front_pid();
-    #[cfg(not(target_os = "macos"))]
-    return None;
-}
-
 /// How many times the action running was told to stop, by Stop, Escape or
 /// the user taking over. Long actions, such as typing, look between keys.
 static ABORTS: AtomicU64 = AtomicU64::new(0);
@@ -76,14 +62,6 @@ pub fn aborts() -> u64 {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn aborted_since(started: u64) -> bool {
     aborts() != started
-}
-
-/// Where the pointer is on the main display, in points.
-pub fn pointer() -> Option<(f64, f64)> {
-    #[cfg(target_os = "macos")]
-    return super::mac::pointer();
-    #[cfg(not(target_os = "macos"))]
-    return None;
 }
 
 /// A rectangle in global points.
@@ -393,35 +371,6 @@ pub fn working_pid(front: Option<i32>, windows: &[i32], own: i32) -> Option<i32>
         .into_iter()
         .chain(windows.iter().copied())
         .find(|pid| *pid > 0 && *pid != own)
-}
-
-/// The screen as a spoken message carries it, read now or kept from a
-/// moment ago when nothing changed since; `None` off a Mac or when it
-/// cannot be read. Blocks.
-pub fn screen(max_elements: u32) -> Option<Tree> {
-    #[cfg(target_os = "macos")]
-    return super::mac::screen(max_elements);
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = max_elements;
-        None
-    }
-}
-
-/// Watches the screen until `stop` is set or `push` returns false, handing
-/// `push` each screen that differs from the last, with what `held` says
-/// holds the next action. Off a Mac it returns at
-/// once. Blocks.
-pub fn watch(
-    max_elements: u32,
-    stop: &AtomicBool,
-    held: &dyn Fn() -> Option<Held>,
-    push: &mut dyn FnMut(ScreenUpdate) -> bool,
-) {
-    #[cfg(target_os = "macos")]
-    super::sight::watch(max_elements, stop, held, push);
-    #[cfg(not(target_os = "macos"))]
-    let _ = (max_elements, stop, held, push);
 }
 
 /// Which permissions desktop control needs are granted.

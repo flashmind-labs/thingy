@@ -10,7 +10,7 @@ use crate::{
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 /// A call a grant let through, for the routine's chat.
@@ -98,13 +98,10 @@ impl RoutineGrants {
             "Done without asking, as you allowed for \"{}\".\n{text}",
             permissions::shorten(&grant.routine_name, 120)
         );
-        self.used
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(Used {
-                at: Utc::now(),
-                text: format!("{title}\n{body}"),
-            });
+        crate::lock(&self.used).push(Used {
+            at: Utc::now(),
+            text: format!("{title}\n{body}"),
+        });
         // Nobody listening only means no device is connected; the chat
         // message still says what was done.
         let _ = self.user.notifications.send(UserNotice {
@@ -126,7 +123,7 @@ impl RoutineGrants {
 
     /// The calls let through so far, taken.
     pub(crate) fn take_used(&self) -> Vec<Used> {
-        std::mem::take(&mut *self.used.lock().unwrap_or_else(PoisonError::into_inner))
+        std::mem::take(&mut *crate::lock(&self.used))
     }
 }
 

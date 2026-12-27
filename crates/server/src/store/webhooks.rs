@@ -146,26 +146,13 @@ impl Store {
         };
 
         let name = patch.name.unwrap_or(&existing.name);
-        let secret = match patch.secret {
-            Some(value) => value,
-            None => existing.secret.as_deref(),
-        };
-        let custom_domain = match patch.custom_domain {
-            Some(value) => value,
-            None => existing.custom_domain.as_deref(),
-        };
-        let prompt = match patch.prompt {
-            Some(value) => value,
-            None => existing.prompt.as_deref(),
-        };
-        let chat_id = match patch.chat_id {
-            Some(value) => value,
-            None => existing.chat_id.as_deref(),
-        };
-        let bot_id = match patch.bot_id {
-            Some(value) => value,
-            None => existing.bot_id.as_deref(),
-        };
+        let secret = patch.secret.unwrap_or(existing.secret.as_deref());
+        let custom_domain = patch
+            .custom_domain
+            .unwrap_or(existing.custom_domain.as_deref());
+        let prompt = patch.prompt.unwrap_or(existing.prompt.as_deref());
+        let chat_id = patch.chat_id.unwrap_or(existing.chat_id.as_deref());
+        let bot_id = patch.bot_id.unwrap_or(existing.bot_id.as_deref());
         let enabled = patch.enabled.unwrap_or(existing.enabled);
 
         let sql = format!(

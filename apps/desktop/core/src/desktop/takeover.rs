@@ -1,7 +1,7 @@
 //! The user taking over while the assistant works: a click, a key, a
 //! scroll or a deliberate move of the mouse in any app pauses the task
 //! (`Desktop::pause`) before its next action, and saying "go on" lets it go
-//! on (`thingy_live::Input::Paused`). A passive AppKit monitor sees the input without taking it from the
+//! on (`Desktop::go_on`). A passive AppKit monitor sees the input without taking it from the
 //! app it is for; the events Thingy posts itself are left out, as is
 //! input right after one of them, which the system may pass on untagged,
 //! and Escape, which has its own meaning. Mouse moves count only several

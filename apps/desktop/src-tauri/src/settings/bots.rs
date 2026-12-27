@@ -1,19 +1,15 @@
 //! Custom bots: listing, creating, updating, and deleting bots.
 
 use crate::{
-    error::{DesktopError, Result, unknown_op},
+    error::{Result, known, plain},
     thingy::Service,
 };
-use thingy_proto::{ApiError, Bot, CreateBot, DeleteBot, ListBots, UpdateBot};
+use thingy_proto::{Bot, CreateBot, DeleteBot, ListBots, UpdateBot};
 
 /// Lists the user's custom bots; empty on servers older than bots support.
 #[tauri::command]
 pub async fn list_bots(thingy: Service<'_>) -> Result<Vec<Bot>> {
-    match thingy.call(ListBots {}).await {
-        Ok(bots) => Ok(bots),
-        Err(e) if unknown_op(&e) => Ok(Vec::new()),
-        Err(e) => Err(e),
-    }
+    Ok(known(thingy.call(ListBots {}).await)?.unwrap_or_default())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -42,6 +38,7 @@ pub async fn create_bot(
                 builtin_tools,
             })
             .await,
+        "bot",
     )
 }
 
@@ -77,22 +74,11 @@ pub async fn update_bot(
                 enabled,
             })
             .await,
+        "bot",
     )
 }
 
 #[tauri::command]
 pub async fn delete_bot(thingy: Service<'_>, id: String) -> Result<()> {
-    plain(thingy.call(DeleteBot { id }).await)
-}
-
-fn plain<T>(answer: Result<T>) -> Result<T> {
-    match answer {
-        Err(DesktopError::Api(ApiError::BadRequest { message })) => {
-            Err(DesktopError::BadRequest(message))
-        }
-        Err(DesktopError::Api(ApiError::NotFound {})) => Err(DesktopError::BadRequest(
-            "That bot is gone. It may have been deleted elsewhere.".into(),
-        )),
-        answer => answer,
-    }
+    plain(thingy.call(DeleteBot { id }).await, "bot")
 }

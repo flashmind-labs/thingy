@@ -1,4 +1,7 @@
-use crate::{account::user::User, store::DuplicateHabit};
+use crate::{
+    account::user::User,
+    store::{DuplicateHabit, HabitStatus, HabitSummary},
+};
 use async_trait::async_trait;
 use flashmind::types::tool::{Tool, ToolContext, ToolResult};
 use serde_json::{Value, json};
@@ -118,10 +121,9 @@ impl Tool for HabitTool {
 
                 match habit {
                     Some(name) => {
-                        let status = self.user.habit_status(name, days).await?;
-                        if let Some(error) = status.get("error").and_then(Value::as_str) {
-                            return Ok(ToolResult::failure(ctx.tool_call_id, error.to_owned()));
-                        }
+                        let Some(status) = self.user.habit_status(name, days).await? else {
+                            return Ok(ToolResult::failure(ctx.tool_call_id, "habit not found"));
+                        };
                         format_habit_status(&status)
                     }
                     None => {
@@ -152,7 +154,7 @@ impl Tool for HabitTool {
     }
 }
 
-fn format_habit_list(habits: &[Value]) -> String {
+fn format_habit_list(habits: &[HabitSummary]) -> String {
     if habits.is_empty() {
         return "No habits tracked.".to_owned();
     }
@@ -160,68 +162,43 @@ fn format_habit_list(habits: &[Value]) -> String {
     let lines: Vec<String> = habits
         .iter()
         .map(|h| {
-            let name = h.get("name").and_then(Value::as_str).unwrap_or("");
-            let freq = h.get("frequency").and_then(Value::as_str).unwrap_or("");
-            let streak = h.get("current_streak").and_then(Value::as_i64).unwrap_or(0);
-            let logs = h.get("total_logs").and_then(Value::as_i64).unwrap_or(0);
-            let created = h.get("created_at").and_then(Value::as_str).unwrap_or("");
             format!(
-                "- {name} ({freq}) | streak: {streak} | total_logs: {logs} | created: {created}"
+                "- {} ({}) | streak: {} | total_logs: {} | created: {}",
+                h.name, h.frequency, h.streak, h.total_logs, h.created_at
             )
         })
         .collect();
     format!("Habits:\n{}", lines.join("\n"))
 }
 
-fn format_habit_status(status: &Value) -> String {
-    let name = status.get("name").and_then(Value::as_str).unwrap_or("");
-    let freq = status
-        .get("frequency")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let created = status
-        .get("created_at")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let days = status
-        .get("days_queried")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    let logged = status
-        .get("logged_days")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    let rate = status
-        .get("completion_rate")
-        .and_then(Value::as_f64)
-        .unwrap_or(0.0);
-    let streak = status
-        .get("current_streak")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-
+fn format_habit_status(status: &HabitStatus) -> String {
     let mut lines = vec![
-        format!("### Habit: {name} ({freq})"),
+        format!("### Habit: {} ({})", status.name, status.frequency),
         format!(
-            "- streak: {streak} | logged: {logged}/{days} days ({:.0}%) | created: {created}",
-            rate * 100.0
+            "- streak: {} | logged: {}/{} days ({:.0}%) | created: {}",
+            status.streak,
+            status.logged_days,
+            status.days,
+            status.completion_rate * 100.0,
+            status.created_at
         ),
     ];
 
-    if let Some(logs) = status.get("logs").and_then(Value::as_array)
-        && !logs.is_empty()
-    {
+    if !status.logs.is_empty() {
         lines.push("- logs:".to_owned());
-        for log in logs {
-            let date = log.get("date").and_then(Value::as_str).unwrap_or("");
-            let total = log.get("total").and_then(Value::as_f64).unwrap_or(0.0);
+
+        for log in &status.logs {
             let notes = log
-                .get("notes")
-                .and_then(Value::as_str)
+                .notes
+                .as_deref()
                 .filter(|n| !n.is_empty())
                 .map(|n| format!(" ({n})"))
                 .unwrap_or_default();
-            lines.push(format!("  - {date}: {total}{notes}"));
+            lines.push(format!(
+                "  - {}: {}{notes}",
+                log.date.format("%Y-%m-%d"),
+                log.total
+            ));
         }
     }
 

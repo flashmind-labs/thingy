@@ -1,9 +1,9 @@
 //! `skill`: loads, creates and updates the user's skills.
 
-use super::{
-    memory::{arg, opt_arg, reply},
-    skill_folder,
-};
+pub(crate) mod install_skill;
+pub(crate) mod skill_folder;
+
+use super::memory::{arg, opt_arg, reply};
 use crate::{
     account::user::UserKey,
     memory::skills,

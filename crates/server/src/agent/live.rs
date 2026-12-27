@@ -5,7 +5,7 @@ use flashmind::core::CancellationToken;
 use std::{
     collections::{HashMap, VecDeque},
     mem,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard},
 };
 use tokio::sync::{broadcast, oneshot};
 use uuid::Uuid;
@@ -257,10 +257,10 @@ impl LiveRun {
     }
 
     fn steering(&self) -> MutexGuard<'_, Steering> {
-        self.steering.lock().unwrap_or_else(PoisonError::into_inner)
+        crate::lock(&self.steering)
     }
 
     fn events(&self) -> MutexGuard<'_, Vec<Event>> {
-        self.events.lock().unwrap_or_else(PoisonError::into_inner)
+        crate::lock(&self.events)
     }
 }

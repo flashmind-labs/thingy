@@ -5,23 +5,22 @@ pub mod admin;
 mod admission;
 mod agents;
 mod auto;
-pub(crate) mod choices;
 mod cloudflare;
 pub(crate) mod context;
-mod credits;
 pub(crate) mod desktop;
-mod device;
 mod learning;
+mod providers;
+mod questions;
 pub(crate) use learning::MEMORY_WORTH;
+use providers::{
+    credits, maker_icons, owner_models, provider_auth, provider_routing, server_keys, voice_models,
+};
+use questions::device;
+pub(crate) use questions::{choices, terminals};
 mod live_talk;
-mod maker_icons;
 pub(crate) mod memory_context;
 mod notice;
 mod notify;
-mod owner_models;
-mod provider_auth;
-mod provider_routing;
-mod server_keys;
 
 pub use provider_auth::ProviderAuthRuntime;
 pub use provider_routing::BackgroundModel;
@@ -31,12 +30,10 @@ mod run;
 mod skills;
 mod starters;
 mod submit;
-pub(crate) mod terminals;
 #[cfg(test)]
 pub(crate) mod testing;
 mod vault;
 mod voice;
-mod voice_models;
 
 pub use live_talk::TalkError;
 pub use notice::{Answer, Draws, Message, Reach, Sight, UserNotice};

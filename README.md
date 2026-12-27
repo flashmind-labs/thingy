@@ -147,16 +147,16 @@ which wins.
 
 ```sh
 export THINGY_IDENTITY=.dev/probe-key
-cargo run -q -p thingy-server --bin thingy-probe -- http://127.0.0.1:47122 health
-cargo run -q -p thingy-server --bin thingy-probe -- http://127.0.0.1:47122 apps
-cargo run -q -p thingy-server --bin thingy-probe -- http://127.0.0.1:47122 chat "What is on my calendar today?"
+cargo run -q -p thingy-server -- probe http://127.0.0.1:47122 health
+cargo run -q -p thingy-server -- probe http://127.0.0.1:47122 apps
+cargo run -q -p thingy-server -- probe http://127.0.0.1:47122 chat "What is on my calendar today?"
 ```
 
 The server logs `serving the apps over iroh; address=iroh:<endpoint id>` on
 start, and the probe takes that address in place of the URL:
 
 ```sh
-cargo run -q -p thingy-server --bin thingy-probe -- iroh:<endpoint id> health
+cargo run -q -p thingy-server -- probe iroh:<endpoint id> health
 ```
 
 ### Tests
@@ -174,7 +174,7 @@ deterministic model provider.
 
 ```text
 crates/proto/           Wire types, framing and the HTTP client
-crates/server/          Assistant server, thingy-probe/thingy-models, tests
+crates/server/          Assistant server and its commands (src/cli), tests
   prompts/              Assistant prompt
   migrations/           Postgres schema
 crates/live/            Live voice state for the desktop

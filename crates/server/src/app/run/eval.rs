@@ -1,5 +1,5 @@
 //! Runs one prompt on several models in a user's chat, as a turn would, without acting:
-//! `thingy-admin eval-models`. Reads run for real. A call that acts, or one of a tool it
+//! `thingy-server admin eval-models`. Reads run for real. A call that acts, or one of a tool it
 //! does not know, is not done: the model is told the user denied it and the report keeps
 //! what it would have sent. Nothing is saved to the chat, its memory or skills, and no
 //! watcher reads the runs.

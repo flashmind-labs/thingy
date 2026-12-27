@@ -92,22 +92,7 @@ impl<O: Clone + PartialEq + Send + 'static> Sessions<O> {
 
     /// Stops and forgets every session of `owner`.
     pub fn stop_all(&self, owner: &O) {
-        let mut live = self.lock();
-        let numbers: Vec<u32> = live
-            .sessions
-            .iter()
-            .filter(|(_, (of, _))| of == owner)
-            .map(|(number, _)| *number)
-            .collect();
-        let removed: Vec<_> = numbers
-            .iter()
-            .filter_map(|number| live.sessions.remove(number))
-            .collect();
-        drop(live);
-
-        for (_, session) in removed {
-            session.stop();
-        }
+        self.stop_where(|of, _| of == owner);
     }
 
     /// The secrets typed into the sessions `owns` picks, to hide them from
@@ -129,20 +114,18 @@ impl<O: Clone + PartialEq + Send + 'static> Sessions<O> {
 
     /// Stops and forgets the sessions left alone for `idle`.
     fn reap_idle(&self, idle: Duration) {
-        let mut live = self.lock();
-        let stale: Vec<u32> = live
-            .sessions
-            .iter()
-            .filter(|(_, (_, session))| session.last_used().elapsed() >= idle)
-            .map(|(number, _)| *number)
-            .collect();
-        let removed: Vec<_> = stale
-            .iter()
-            .filter_map(|number| live.sessions.remove(number))
-            .collect();
-        drop(live);
+        self.stop_where(|_, session| session.last_used().elapsed() >= idle);
+    }
 
-        for (_, session) in removed {
+    /// Forgets the sessions `picks` picks, then stops them.
+    fn stop_where(&self, picks: impl Fn(&O, &Session) -> bool) {
+        let removed: Vec<_> = self
+            .lock()
+            .sessions
+            .extract_if(|_, (owner, session)| picks(owner, session))
+            .collect();
+
+        for (_, (_, session)) in removed {
             session.stop();
         }
     }

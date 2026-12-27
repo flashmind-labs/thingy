@@ -185,13 +185,18 @@ pub(super) fn chat_results(conversation: &Conversation) -> Vec<Value> {
         .collect()
 }
 
+/// How to read back what `call` names, when an app's own tool can.
+fn lookup_for(call: &ToolCall) -> Option<&'static Lookup> {
+    let tool = ToolSlug::new(&call.name);
+    LOOKUPS
+        .iter()
+        .find(|lookup| lookup.tools.contains(&tool.as_ref()))
+}
+
 /// The records `call` names that `known` results have, each with the email it is when it is
 /// one, then how many more it names.
 pub(super) fn known_records(call: &ToolCall, known: &[Value]) -> Vec<ApprovalField> {
-    let tool = ToolSlug::new(&call.name);
-    let lookup = LOOKUPS
-        .iter()
-        .find(|lookup| lookup.tools.contains(&tool.as_ref()));
+    let lookup = lookup_for(call);
     let found: Vec<(&str, &Value)> = record_ids(&call.arguments)
         .into_iter()
         .filter_map(|id| Some((id, known.iter().find_map(|result| find_record(result, id))?)))
@@ -476,11 +481,7 @@ pub(super) async fn describe_items(
     call: &ToolCall,
     known: &[Value],
 ) -> Vec<ApprovalField> {
-    let tool = ToolSlug::new(&call.name);
-    let Some(lookup) = LOOKUPS
-        .iter()
-        .find(|lookup| lookup.tools.contains(&tool.as_ref()))
-    else {
+    let Some(lookup) = lookup_for(call) else {
         return known_records(call, known);
     };
     // A Fastmail call reads back from the account it acts in.
@@ -659,11 +660,7 @@ fn saved_emails(query_id: &str, conversation: &Conversation) -> Vec<Option<Email
     }
 
     let emails_of = |call: &ToolCall| -> Vec<Option<EmailRef>> {
-        let tool = ToolSlug::new(&call.name);
-        let Some(lookup) = LOOKUPS
-            .iter()
-            .find(|lookup| lookup.tools.contains(&tool.as_ref()))
-        else {
+        let Some(lookup) = lookup_for(call) else {
             return Vec::new();
         };
         read_args(lookup, &call.arguments)

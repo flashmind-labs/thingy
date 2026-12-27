@@ -3,7 +3,6 @@
 
 use super::{
     Voice,
-    ahead::Ahead,
     asks::Asks,
     audio::{Audio, MicChunk, MicDenied, Mics, Played},
     card,
@@ -21,7 +20,7 @@ use std::{
     sync::{Arc, atomic::Ordering},
     time::Instant,
 };
-use thingy_live::{Input, Instants, Leaving, Live};
+use thingy_live::{Input, Leaving, Live};
 use thingy_proto::{Notice, VoiceNote};
 use tokio::{
     runtime::Handle,
@@ -158,10 +157,7 @@ pub(super) struct Session {
     /// The Mac's count of stops that live mode made itself, cancelling a
     /// turn: the stop follower leaves those alone.
     pub(super) own_stop: u64,
-    /// Counts the times words were sent into the turn: a line queued to be
-    /// read before the latest is dropped, as it answered what came before.
-    pub(super) steers: u64,
-    /// The reply's text so far, for "repeat that".
+    /// The reply's text so far, as the bar shows it.
     pub(super) reply_text: String,
     /// An answer given while the reply was still read out, to follow once
     /// what came before the approval is said.
@@ -172,9 +168,6 @@ pub(super) struct Session {
     pub(super) mic_level: f32,
     /// What the user sent last, so fillers are in its language.
     pub(super) said: String,
-    /// The sentences said aloud last, for "repeat that" when the reply's
-    /// text is not known.
-    pub(super) last_reply: Vec<String>,
     pub(super) line: Option<String>,
     pub(super) prev: Option<String>,
     pub(super) step: Option<String>,
@@ -189,21 +182,7 @@ pub(super) struct Session {
     pub(super) asks: Asks,
     /// The sheet of what to say is open.
     pub(super) sheet: bool,
-    /// A push-to-talk turn started before the key was let go, from these
-    /// words.
-    pub(super) early: Option<String>,
-    /// A check of the words so far is on its way.
-    pub(super) checking: bool,
-    /// How that early turn's reply ended while the key was still held, for
-    /// once it is let go.
-    pub(super) early_end: Option<Input>,
     pub(super) tasks: Vec<AbortHandle>,
-    /// Instant commands said in this session, for "again".
-    pub(super) instants: Instants,
-    /// Types a dictation's words in order, while one goes on.
-    pub(super) dictating: Option<mpsc::UnboundedSender<String>>,
-    /// The clauses of this turn run before it ended.
-    pub(super) ahead: Ahead,
     /// The screen the user shares, which questions carry pictures of; `None`
     /// for a voice note.
     pub(super) sharing: Option<Sharing>,
@@ -280,8 +259,6 @@ impl Voice {
             } => (Live::speaking(mode, now), Some((note, title, notice))),
         };
         live.set_pause(self.thingy.pause_length().into());
-        // Live mode only watches: what is said never types, clicks or steers.
-        live.set_steers(false);
         let card = {
             let mut state = self.state();
 
@@ -346,14 +323,12 @@ impl Voice {
                 run_done: true,
                 stopping: None,
                 own_stop: 0,
-                steers: 0,
                 reply_text: String::new(),
                 resume: None,
                 reader: Reader::default(),
                 playing: None,
                 mic_level: 0.0,
                 said: String::new(),
-                last_reply: Vec::new(),
                 line: None,
                 prev: None,
                 step: None,
@@ -362,13 +337,7 @@ impl Voice {
                 progress: None,
                 asks: Asks::default(),
                 sheet: false,
-                early: None,
-                checking: false,
-                early_end: None,
                 tasks,
-                instants: Instants::default(),
-                dictating: None,
-                ahead: Ahead::default(),
                 hears: sharing.is_some(),
                 sharing,
                 no_mic: false,

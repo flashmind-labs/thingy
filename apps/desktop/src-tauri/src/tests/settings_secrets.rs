@@ -57,8 +57,16 @@ fn an_empty_value_is_none_and_a_padded_one_is_trimmed() {
 #[test]
 fn refusals_come_through_as_the_server_worded_them() {
     let refused: Result<()> = Err(ApiError::bad_request("bad host: *").into());
-    assert_eq!(plain(refused).unwrap_err().to_string(), "bad host: *");
+    assert_eq!(
+        plain(refused, "secret").unwrap_err().to_string(),
+        "bad host: *"
+    );
 
     let gone: Result<()> = Err(ApiError::NotFound {}.into());
-    assert!(plain(gone).unwrap_err().to_string().contains("gone"));
+    assert!(
+        plain(gone, "secret")
+            .unwrap_err()
+            .to_string()
+            .contains("gone")
+    );
 }

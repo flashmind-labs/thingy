@@ -141,32 +141,31 @@ impl User {
         let Some(mut job) = active else {
             return self.index_queued(app).await;
         };
-        {
-            if job.report.status == Status::Pausing {
-                job.report.status = Status::Paused;
-                return self.store.checkpoint_improvement(&self.key, &mut job).await;
+
+        if job.report.status == Status::Pausing {
+            job.report.status = Status::Paused;
+            return self.store.checkpoint_improvement(&self.key, &mut job).await;
+        }
+        let ids: Vec<_> = job.pending.iter().take(BATCH).cloned().collect();
+        let eligible = self.store.improvable(&self.key, &ids).await?;
+        let mut rows = self.memories_by_ids(&eligible).await?;
+        let live: HashSet<_> = rows.iter().map(|row| row.id.as_str()).collect();
+        for id in &ids {
+            if !live.contains(id.as_str()) {
+                job.pending.retain(|pending| pending != id);
+                job.report.skipped += 1;
+                job.event("Skipped, reviewed or no longer available", Some(id.clone()));
             }
-            let ids: Vec<_> = job.pending.iter().take(16).cloned().collect();
-            let eligible = self.store.improvable(&self.key, &ids).await?;
-            let mut rows = self.memories_by_ids(&eligible).await?;
-            let live: HashSet<_> = rows.iter().map(|row| row.id.as_str()).collect();
-            for id in &ids {
-                if !live.contains(id.as_str()) {
-                    job.pending.retain(|pending| pending != id);
-                    job.report.skipped += 1;
-                    job.event("Skipped, reviewed or no longer available", Some(id.clone()));
-                }
-            }
-            if let Some(first) = rows.first() {
-                let scope = first.scope.clone();
-                rows.retain(|row| row.scope == scope);
-                self.improve_batch(app, job, rows).await?;
-            } else {
-                self.store
-                    .checkpoint_improvement(&self.key, &mut job)
-                    .await?;
-                self.improvement_ready.notify_one();
-            }
+        }
+        if let Some(first) = rows.first() {
+            let scope = first.scope.clone();
+            rows.retain(|row| row.scope == scope);
+            self.improve_batch(app, job, rows).await?;
+        } else {
+            self.store
+                .checkpoint_improvement(&self.key, &mut job)
+                .await?;
+            self.improvement_ready.notify_one();
         }
 
         // The job may just have ended, with writes waiting for it.

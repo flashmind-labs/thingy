@@ -2,14 +2,27 @@
 //! lowercase texts it is found by, group by group. `palette-rank.ts` ranks
 //! it. Entry points: `build_index` and `find_text`.
 
-use super::lists::PaletteLists;
 use crate::{error::section, thingy::Thingy};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{cmp::Reverse, sync::Arc};
-use thingy_proto::{Session, SessionMatch};
+use thingy_proto::{Cron, Memory, Session, SessionMatch};
 
 /// Chat text is searched from this many characters.
 const MIN_TEXT_QUERY: usize = 2;
+
+/// The lists the index is built from. A list stays `None` until it was read
+/// once; after that the last answer stays when a read fails.
+#[derive(Default, Serialize, Deserialize)]
+pub struct PaletteLists {
+    pub(super) memories: Option<Vec<Memory>>,
+    pub(super) routines: Option<Vec<Cron>>,
+    /// From the local copy of the chats, which has its own file.
+    #[serde(skip)]
+    pub(super) chats: Option<Vec<Session>>,
+    /// Set while the app has no subscription: the index leaves out what is the assistant's.
+    #[serde(skip)]
+    pub(super) without_subscription: bool,
+}
 
 /// The groups of hits, in the order the palette lists them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

@@ -405,15 +405,7 @@ impl Chats {
             .values()
             .filter(|chat| matches!(chat.kind, ChatKind::Session {}))
             .filter(|chat| !synced.alerts.contains(&chat.id))
-            .map(|chat| Session {
-                id: chat.id.to_string(),
-                title: chat.title.clone(),
-                pinned: synced.pinned(chat),
-                updated_at: synced.latest(chat.id),
-                bot_id: chat.bot_id.clone(),
-                archived: chat.archived,
-                unread: chat.unread,
-            })
+            .map(|chat| synced.session(chat))
             .collect();
         sessions.sort_by_key(|s| (Reverse(s.pinned), Reverse(s.updated_at)));
         Some(sessions)
@@ -465,15 +457,7 @@ impl Chats {
                 }
                 let snippet = snippets.join(" · ");
                 Some(SessionMatch {
-                    session: Session {
-                        id: chat.id.to_string(),
-                        title: chat.title.clone(),
-                        pinned: synced.pinned(chat),
-                        updated_at: synced.latest(chat.id),
-                        bot_id: chat.bot_id.clone(),
-                        archived: chat.archived,
-                        unread: chat.unread,
-                    },
+                    session: synced.session(chat),
                     snippet,
                     from_user,
                 })
@@ -504,6 +488,19 @@ impl Synced {
         self.pins
             .get(&chat.id)
             .map_or(chat.pinned, |pin| pin.pinned)
+    }
+
+    /// `chat` as the lists show it.
+    fn session(&self, chat: &ChatInfo) -> Session {
+        Session {
+            id: chat.id.to_string(),
+            title: chat.title.clone(),
+            pinned: self.pinned(chat),
+            updated_at: self.latest(chat.id),
+            bot_id: chat.bot_id.clone(),
+            archived: chat.archived,
+            unread: chat.unread,
+        }
     }
 
     /// When chat `id` last had a message, in milliseconds.

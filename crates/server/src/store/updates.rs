@@ -5,11 +5,7 @@ use super::Store;
 use anyhow::Result;
 use chrono::Utc;
 use sqlx::{PgConnection, Row, postgres::PgRow};
-use std::{
-    collections::HashMap,
-    sync::{Mutex, PoisonError},
-    time::Duration,
-};
+use std::{collections::HashMap, sync::Mutex, time::Duration};
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -206,38 +202,35 @@ pub struct UpdateHub {
     users: Mutex<HashMap<String, watch::Sender<i64>>>,
 }
 
+/// Moves `sender` on to `last`, unless it is there or further already.
+fn raise(sender: &watch::Sender<i64>, last: i64) {
+    sender.send_if_modified(|current| {
+        let newer = last > *current;
+
+        if newer {
+            *current = last;
+        }
+
+        newer
+    });
+}
+
 impl UpdateHub {
     fn subscribe(&self, user: &str, last: i64) -> watch::Receiver<i64> {
-        let mut users = self.users.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut users = crate::lock(&self.users);
         let sender = users
             .entry(user.to_owned())
             .or_insert_with(|| watch::channel(last).0);
-        sender.send_if_modified(|current| {
-            let newer = last > *current;
-
-            if newer {
-                *current = last;
-            }
-
-            newer
-        });
+        raise(sender, last);
         sender.subscribe()
     }
 
     fn announce(&self, bumped: &[Bumped]) {
-        let mut users = self.users.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut users = crate::lock(&self.users);
 
         for Bumped { user_id, last } in bumped {
             if let Some(sender) = users.get(user_id) {
-                sender.send_if_modified(|current| {
-                    let newer = *last > *current;
-
-                    if newer {
-                        *current = *last;
-                    }
-
-                    newer
-                });
+                raise(sender, *last);
             }
         }
 

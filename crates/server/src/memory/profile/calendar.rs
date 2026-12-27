@@ -414,27 +414,17 @@ fn event_list(value: &Value) -> Vec<Value> {
             return Some(list);
         }
 
-        let object = value.as_object()?;
-        for key in [
+        let depth = depth.checked_sub(1)?;
+        [
             "items",
             "value",
             "events",
             "results",
             "data",
             "response_data",
-        ] {
-            if let Some(list) = object.get(key).and_then(|value| find_at(value, depth)) {
-                return Some(list);
-            }
-        }
-        None
-    }
-    fn find_at(value: &Value, depth: usize) -> Option<&Vec<Value>> {
-        if depth == 0 {
-            None
-        } else {
-            find(value, depth - 1)
-        }
+        ]
+        .into_iter()
+        .find_map(|key| find(value.get(key)?, depth))
     }
     find(value, 4).cloned().unwrap_or_default()
 }

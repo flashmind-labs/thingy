@@ -9,7 +9,7 @@ use crate::{account::user::UserKey, protocol::Session, tools::renamed};
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
 use flashmind::core::{Conversation, ConversationEntry, EntryKind};
-use sqlx::{PgConnection, Row, postgres::PgRow};
+use sqlx::{PgConnection, Postgres, Row, Transaction, postgres::PgRow};
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -161,10 +161,6 @@ fn is_summary(kind: &EntryKind) -> bool {
     matches!(kind, EntryKind::Developer { tag, .. } if tag.as_deref() == Some("summary"))
 }
 
-/// Session id, title, pinned, updated_at, bot_id, archived and unread columns, reading `chats c` and `chat_members m`.
-const SESSION_COLUMNS: &str =
-    "c.id, {title}, m.pinned, c.updated_at, c.bot_id, m.archived, m.unread";
-
 /// Listed once a turn is saved or its first run is going, so it shows everywhere at once.
 const SHOWN: &str = "(EXISTS (SELECT 1 FROM sessions s WHERE s.chat_id = c.id)
     OR EXISTS (SELECT 1 FROM runs r WHERE r.chat_id = c.id AND r.status = 'running'))";
@@ -188,8 +184,9 @@ impl Listing {
     }
 }
 
+/// Session id, title, pinned, updated_at, bot_id, archived and unread columns, reading `chats c` and `chat_members m`.
 fn session_columns() -> String {
-    SESSION_COLUMNS.replace("{title}", SESSION_TITLE)
+    format!("c.id, {SESSION_TITLE}, m.pinned, c.updated_at, c.bot_id, m.archived, m.unread")
 }
 
 /// A session from the columns id, title, pinned, updated_at, bot_id, archived and unread.
@@ -217,6 +214,14 @@ fn like_pattern(query: &str) -> String {
     }
 
     pattern
+}
+
+/// A pattern for each word of `query`, found anywhere in a text.
+fn term_patterns(query: &str) -> Vec<String> {
+    query
+        .split_whitespace()
+        .map(|term| format!("%{}%", like_pattern(term)))
+        .collect()
 }
 
 impl Store {
@@ -293,12 +298,7 @@ impl Store {
             listing.condition()
         ))
         .bind(user.as_ref())
-        .bind(
-            query
-                .split_whitespace()
-                .map(|term| format!("%{}%", like_pattern(term)))
-                .collect::<Vec<_>>(),
-        )
+        .bind(term_patterns(query))
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;
@@ -324,10 +324,7 @@ impl Store {
         filter: &ChatSearchFilter,
         limit: i64,
     ) -> Result<Vec<ChatMessageHit>> {
-        let patterns: Vec<String> = query
-            .split_whitespace()
-            .map(|term| format!("%{}%", like_pattern(term)))
-            .collect();
+        let patterns = term_patterns(query);
         let Some((first, rest)) = patterns.split_first() else {
             return Ok(Vec::new());
         };
@@ -510,14 +507,24 @@ impl Store {
         .execute(&mut *tx)
         .await?
         .rows_affected();
-        let bumped = if stored == 1 {
+        self.finish_title(tx, session, stored == 1).await
+    }
+
+    /// Ends a naming of `session`, telling its members when a title was `stored`.
+    async fn finish_title(
+        &self,
+        mut tx: Transaction<'_, Postgres>,
+        session: &SessionRef,
+        stored: bool,
+    ) -> Result<bool> {
+        let bumped = if stored {
             log_chat(&mut tx, session.id, UpdateOp::Chat, Readers::Members).await?
         } else {
             Vec::new()
         };
         tx.commit().await?;
         self.announce(&bumped);
-        Ok(stored == 1)
+        Ok(stored)
     }
 
     /// Names `session` after `routine`, its label, unless the user named it; returns whether the title changed.
@@ -544,14 +551,7 @@ impl Store {
         .execute(&mut *tx)
         .await?
         .rows_affected();
-        let bumped = if stored == 1 {
-            log_chat(&mut tx, session.id, UpdateOp::Chat, Readers::Members).await?
-        } else {
-            Vec::new()
-        };
-        tx.commit().await?;
-        self.announce(&bumped);
-        Ok(stored == 1)
+        self.finish_title(tx, session, stored == 1).await
     }
 
     /// Whether `session` has only its first run and no title yet.

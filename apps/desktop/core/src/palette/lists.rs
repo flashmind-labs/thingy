@@ -3,7 +3,7 @@
 //! the index on each answer. The server's lists are saved in the views file,
 //! so a new launch finds them before the server answers.
 
-use super::index::build_index;
+use super::index::{PaletteLists, build_index};
 use crate::{
     center::view_cache::{View, ViewCache, cache_view},
     error::section,
@@ -11,12 +11,11 @@ use crate::{
     state::LinkState,
     thingy::Thingy,
 };
-use serde::{Deserialize, Serialize};
 use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
-use thingy_proto::{Cron, ListCrons, ListMemories, Memory, Session};
+use thingy_proto::{ListCrons, ListMemories};
 use tokio::{join, select, sync::Notify, time::sleep};
 
 /// The lists are read again this often, and whenever the palette opens.
@@ -25,19 +24,6 @@ const READ_EVERY: Duration = Duration::from_secs(300);
 const READ_GAP: Duration = Duration::from_secs(10);
 /// The least time between two reads of the chats, while one is busy.
 const CHATS_GAP: Duration = Duration::from_secs(2);
-/// The lists the index is built from. A list stays `None` until it was read
-/// once; after that the last answer stays when a read fails.
-#[derive(Default, Serialize, Deserialize)]
-pub struct PaletteLists {
-    pub(super) memories: Option<Vec<Memory>>,
-    pub(super) routines: Option<Vec<Cron>>,
-    /// From the local copy of the chats, which has its own file.
-    #[serde(skip)]
-    pub(super) chats: Option<Vec<Session>>,
-    /// Set while the app has no subscription: the index leaves out what is the assistant's.
-    #[serde(skip)]
-    pub(super) without_subscription: bool,
-}
 
 struct Held {
     lists: PaletteLists,

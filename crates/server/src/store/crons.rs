@@ -19,7 +19,7 @@ use crate::{
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
 use flashmind::core::Conversation;
-use sqlx::Row;
+use sqlx::{Postgres, Row, Transaction};
 use std::time::Duration;
 use strum::{AsRefStr, EnumString};
 use uuid::Uuid;
@@ -173,15 +173,7 @@ impl Store {
         check_schedule(schedule)?;
         self.check_place_schedule(user, schedule).await?;
 
-        let bot_id = match bot_id.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(id) => {
-                if self.get_bot(user, id).await?.is_none() {
-                    bail!("bot not found");
-                }
-                Some(id)
-            }
-            None => None,
-        };
+        let bot_id = self.checked_bot(user, bot_id).await?;
 
         let id = Uuid::new_v4().to_string();
         let chat_id = Uuid::new_v4();
@@ -204,16 +196,21 @@ impl Store {
         Ok(id)
     }
 
-    pub(crate) async fn update_cron(
+    /// The user's bot `id` names, trimmed; `None` for an empty one.
+    async fn checked_bot<'a>(
         &self,
         user: &UserKey,
-        id: &str,
-        enabled: Option<bool>,
-        label: Option<&str>,
-        schedule: Option<&str>,
-    ) -> Result<bool> {
-        self.update_cron_with_bot(user, id, enabled, label, schedule, None)
-            .await
+        id: Option<&'a str>,
+    ) -> Result<Option<&'a str>> {
+        let id = id.map(str::trim).filter(|id| !id.is_empty());
+
+        if let Some(id) = id
+            && self.get_bot(user, id).await?.is_none()
+        {
+            bail!("bot not found");
+        }
+
+        Ok(id)
     }
 
     pub(crate) async fn update_cron_with_bot(
@@ -236,23 +233,8 @@ impl Store {
             self.check_place_schedule(user, schedule).await?;
         }
 
-        let bot_patch = match bot {
-            Some(Some(raw)) => {
-                let trimmed = raw.trim();
-                if trimmed.is_empty() {
-                    Some(None)
-                } else {
-                    if self.get_bot(user, trimmed).await?.is_none() {
-                        bail!("bot not found");
-                    }
-                    Some(Some(trimmed))
-                }
-            }
-            Some(None) => Some(None),
-            None => None,
-        };
-        let set_bot = bot_patch.is_some();
-        let bot_value = bot_patch.flatten();
+        let set_bot = bot.is_some();
+        let bot_value = self.checked_bot(user, bot.flatten()).await?;
 
         let mut tx = self.pool.begin().await?;
         let changed = sqlx::query(
@@ -365,7 +347,18 @@ impl Store {
         .await?
         .rows_affected();
 
-        let bumped = if changed > 0 {
+        self.finish_label(tx, routine, changed > 0).await?;
+        Ok(changed > 0)
+    }
+
+    /// Ends the naming of `routine`: its chats follow the label when it `changed`.
+    async fn finish_label(
+        &self,
+        mut tx: Transaction<'_, Postgres>,
+        routine: RoutineName<'_>,
+        changed: bool,
+    ) -> Result<()> {
+        let bumped = if changed {
             follow_routine_label(&mut tx, routine.user, routine.id).await?
         } else {
             Vec::new()
@@ -373,11 +366,11 @@ impl Store {
         tx.commit().await?;
         self.announce(&bumped);
 
-        if changed > 0 {
+        if changed {
             self.notify_crons_changed();
         }
 
-        Ok(changed > 0)
+        Ok(())
     }
 
     /// After a failed naming, names a routine after the start of its task until a later try.
@@ -395,19 +388,7 @@ impl Store {
         .await?
         .rows_affected();
 
-        let bumped = if changed > 0 {
-            follow_routine_label(&mut tx, routine.user, routine.id).await?
-        } else {
-            Vec::new()
-        };
-        tx.commit().await?;
-        self.announce(&bumped);
-
-        if changed > 0 {
-            self.notify_crons_changed();
-        }
-
-        Ok(())
+        self.finish_label(tx, routine, changed > 0).await
     }
 
     pub(crate) async fn toggle_cron(&self, user: &UserKey, id: &str) -> Result<Option<bool>> {

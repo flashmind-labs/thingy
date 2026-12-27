@@ -39,6 +39,27 @@ fn expand(path: &Path, home: Option<&Path>) -> PathBuf {
     }
 }
 
+/// Where the command runs: `cwd` with a leading `~` read as `home`, else
+/// `home`. It must be a folder that exists.
+pub(super) fn folder(cwd: Option<&Path>, home: Option<&Path>) -> Result<PathBuf, String> {
+    let home_or = |rest: &Path| match home {
+        Some(home) => Ok(home.join(rest)),
+        None => Err("This computer has no home folder to run the command in.".to_owned()),
+    };
+    let dir = match cwd {
+        None => home_or(Path::new(""))?,
+        Some(cwd) => match cwd.strip_prefix("~") {
+            Ok(rest) => home_or(rest)?,
+            Err(_) => cwd.to_path_buf(),
+        },
+    };
+
+    match dir.is_dir() {
+        true => Ok(dir),
+        false => Err(format!("{} is not a folder on this Mac.", dir.display())),
+    }
+}
+
 fn read_at(path: &Path) -> Result<MacFile, String> {
     let shown = path.display();
 

@@ -180,11 +180,11 @@ impl User {
             None => None,
         };
 
-        let memory_ids = if let Some(prev) = &existing {
-            if prev.memory_ids.len() == 1 {
-                let _ = self.edit_memory(&prev.memory_ids[0], text).await?;
-                prev.memory_ids.clone()
-            } else if prev.memory_ids.is_empty() {
+        let kept = existing
+            .as_ref()
+            .map_or(&[][..], |prev| prev.memory_ids.as_slice());
+        let memory_ids = match kept {
+            [] => {
                 let remembered = self
                     .remember(Fact {
                         content: text,
@@ -199,24 +199,12 @@ impl User {
                     })
                     .await?;
                 vec![remembered.id]
-            } else {
-                prev.memory_ids.clone()
             }
-        } else {
-            let remembered = self
-                .remember(Fact {
-                    content: text,
-                    category: Some(category),
-                    source: MemorySource::User {},
-                    valid: None,
-                    origin: None,
-                    scope: Some(Scope::User),
-                    at: None,
-                    kind: None,
-                    refs: Vec::new(),
-                })
-                .await?;
-            vec![remembered.id]
+            [only] => {
+                let _ = self.edit_memory(only, text).await?;
+                kept.to_vec()
+            }
+            _ => kept.to_vec(),
         };
 
         let saved = self

@@ -74,13 +74,13 @@ impl RoutedEmbedding {
         key: SecretString,
         model: &'static EmbeddingModel,
         defaults: ProviderPreferences,
-    ) -> anyhow::Result<Self> {
-        Ok(Self {
+    ) -> Self {
+        Self {
             http: EmbeddingHttp::new("OpenRouter"),
             key,
             model,
             defaults,
-        })
+        }
     }
 
     /// The routing a call for `caller` goes out with.
@@ -104,13 +104,11 @@ impl RoutedEmbedding {
     async fn call(&self, input: Value, count: usize) -> flashmind::memory::Result<Vec<Vec<f32>>> {
         let caller = current_caller();
         let routing = self.routing(caller.as_ref()).await;
-        let mut body = request_body(
-            self.model.id,
-            &[],
-            &routing,
-            caller.as_ref().map(|caller| caller.user.as_str()),
-        );
-        body["input"] = input;
+        let mut body = json!({ "model": self.model.id, "input": input, "provider": routing });
+
+        if let Some(caller) = &caller {
+            body["user"] = json!(caller.user);
+        }
 
         if let Ok(input_type) = INPUT_TYPE.try_with(|input_type| *input_type) {
             body["input_type"] = json!(input_type);
@@ -268,22 +266,6 @@ pub(super) fn record_call(
             log::warn!("unable to save the embedding call: {error}");
         }
     });
-}
-
-/// The body of an embeddings call: `texts` for `model`, routed by `routing`.
-pub(crate) fn request_body(
-    model: &str,
-    texts: &[&str],
-    routing: &ProviderPreferences,
-    user: Option<&str>,
-) -> Value {
-    let mut body = json!({ "model": model, "input": texts, "provider": routing });
-
-    if let Some(user) = user {
-        body["user"] = json!(user);
-    }
-
-    body
 }
 
 #[derive(Deserialize)]

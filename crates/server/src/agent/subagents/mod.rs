@@ -85,21 +85,21 @@ pub struct Spec<D> {
 #[error("too much background work is running; try again when some of it ends")]
 pub struct Busy;
 
-/// Tasks going now, per pool and user and per pool in total.
+/// Tasks going now, per pool and user.
 #[derive(Debug, Default)]
 struct Slots {
     per_user: HashMap<(Pool, String), usize>,
-    total: HashMap<Pool, usize>,
 }
 
 impl Slots {
     fn has_room(&self, pool: Pool, user: &str) -> bool {
-        let mine = self
+        let mine = self.running(pool, user);
+        let all: usize = self
             .per_user
-            .get(&(pool, user.to_owned()))
-            .copied()
-            .unwrap_or(0);
-        let all = self.total.get(&pool).copied().unwrap_or(0);
+            .iter()
+            .filter(|((of, _), _)| *of == pool)
+            .map(|(_, going)| going)
+            .sum();
         mine < pool.per_user() && all < pool.total()
     }
 
@@ -109,7 +109,6 @@ impl Slots {
         }
 
         *self.per_user.entry((pool, user.to_owned())).or_default() += 1;
-        *self.total.entry(pool).or_default() += 1;
         Ok(())
     }
 
@@ -122,10 +121,6 @@ impl Slots {
             if *mine == 0 {
                 self.per_user.remove(&key);
             }
-        }
-
-        if let Some(all) = self.total.get_mut(&pool) {
-            *all = all.saturating_sub(1);
         }
     }
 

@@ -6675,7 +6675,6 @@ dependencies = [
  "rustls",
  "serde",
  "serde_bytes",
- "serde_json",
  "strum",
  "thiserror 2.0.24",
  "tokio",

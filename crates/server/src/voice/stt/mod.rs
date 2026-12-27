@@ -213,20 +213,15 @@ pub struct Session {
 
 /// Something that transcribes speech live.
 pub trait RealtimeStt: Send + Sync {
-    fn open(&self) -> BoxFuture<'_, Result<Session, SttError>>;
-
-    /// `open` for an app that sends what was said after `pause` of quiet,
-    /// so words should settle before then, and for someone who speaks
+    /// Opens a session for an app that sends what was said after `pause` of
+    /// quiet, so words should settle before then, and for someone who speaks
     /// `languages`, which a provider may take as a hint. Most providers
     /// cannot tell.
     fn open_for(
         &self,
         pause: Option<Duration>,
         languages: Languages,
-    ) -> BoxFuture<'_, Result<Session, SttError>> {
-        let _ = (pause, languages);
-        self.open()
-    }
+    ) -> BoxFuture<'_, Result<Session, SttError>>;
 
     /// Whether it can transcribe at all.
     fn available(&self) -> bool {
@@ -238,7 +233,11 @@ pub trait RealtimeStt: Send + Sync {
 pub struct Unavailable;
 
 impl RealtimeStt for Unavailable {
-    fn open(&self) -> BoxFuture<'_, Result<Session, SttError>> {
+    fn open_for(
+        &self,
+        _: Option<Duration>,
+        _: Languages,
+    ) -> BoxFuture<'_, Result<Session, SttError>> {
         Box::pin(async { Err(SttError::Unavailable) })
     }
 

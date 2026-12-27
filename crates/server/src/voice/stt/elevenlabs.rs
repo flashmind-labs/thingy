@@ -125,10 +125,6 @@ fn silence_for(pause: Duration) -> f64 {
 }
 
 impl RealtimeStt for ElevenLabsStt {
-    fn open(&self) -> BoxFuture<'_, Result<Session, SttError>> {
-        self.open_for(None, Languages::default())
-    }
-
     fn open_for(
         &self,
         pause: Option<Duration>,

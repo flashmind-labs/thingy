@@ -10,7 +10,7 @@ use crate::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 /// A picture a call names.
@@ -46,15 +46,12 @@ impl SentPictures {
     /// Takes over the pictures of a newer message, if it has any.
     pub(crate) fn sent(&self, pictures: &[String]) {
         if !pictures.is_empty() {
-            *self.0.lock().unwrap_or_else(PoisonError::into_inner) = pictures.to_vec();
+            *crate::lock(&self.0) = pictures.to_vec();
         }
     }
 
     fn get(&self) -> Vec<String> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        crate::lock(&self.0).clone()
     }
 }
 

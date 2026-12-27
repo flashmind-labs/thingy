@@ -14,7 +14,6 @@ pub struct ModelChoices {
 
 struct Choice {
     model: Model,
-    name: String,
     input_price: Option<f64>,
     output_price: Option<f64>,
 }
@@ -24,7 +23,6 @@ impl ModelChoices {
     pub fn only(default: Model) -> Self {
         Self {
             choices: vec![Choice {
-                name: default.name().to_owned(),
                 model: default,
                 input_price: None,
                 output_price: None,
@@ -33,7 +31,7 @@ impl ModelChoices {
         }
     }
 
-    /// Looks up names, prices and vision; unlisted choices are dropped, or kept unpriced without a list.
+    /// Looks up prices; unlisted choices are dropped, or kept unpriced without a list.
     pub async fn resolve(
         provider: &dyn LlmProvider,
         default: Model,
@@ -64,7 +62,6 @@ impl ModelChoices {
                     continue;
                 }
                 None => Choice {
-                    name: model.name().to_owned(),
                     model,
                     input_price: None,
                     output_price: None,
@@ -82,14 +79,6 @@ impl ModelChoices {
     pub fn with_routing(mut self, routing: HashMap<Model, ProviderPreferences>) -> Self {
         self.routing = routing;
         self
-    }
-
-    /// The display name of an offered model.
-    pub fn name_of(&self, model: &Model) -> Option<&str> {
-        self.choices
-            .iter()
-            .find(|choice| &choice.model == model)
-            .map(|choice| choice.name.as_str())
     }
 
     /// The provider routing for `model`, when it has its own.
@@ -141,22 +130,11 @@ impl ModelChoices {
 impl Choice {
     fn listed(model: Model, info: &ModelInfo) -> Self {
         Self {
-            name: info
-                .name
-                .as_deref()
-                .map_or_else(|| model.name().to_owned(), short_name),
             input_price: per_million(info.pricing.prompt),
             output_price: per_million(info.pricing.completion),
             model,
         }
     }
-}
-
-/// A listed name without its maker: "OpenAI: GPT-6 Luna" reads "GPT-6 Luna".
-fn short_name(name: &str) -> String {
-    name.split_once(": ")
-        .map_or(name, |(_, short)| short)
-        .to_owned()
 }
 
 /// A per-token price as USD per million tokens.

@@ -388,16 +388,7 @@ pub(super) async fn wake_rows(
     rule: Rule,
     settings: &Settings,
 ) -> Result<Batch> {
-    let read_only = match user.app_rules().await {
-        Ok(rules) => apps_of(rows)
-            .into_iter()
-            .filter(|app| rules.read_only(app.as_ref()))
-            .collect(),
-        Err(error) => {
-            log::warn!("events: unable to read app permissions: {error:#}; user={user}");
-            Vec::new()
-        }
-    };
+    let read_only = read_only_apps(user, rows).await;
     let event = Event {
         label: label(rows, rule),
         description: describe(rows, rule, &read_only),
@@ -419,6 +410,34 @@ pub(super) async fn wake_rows(
     );
     let full = i64::try_from(rows.len()).is_ok_and(|n| n >= settings.max_batch);
     Ok(if full { Batch::More } else { Batch::Done })
+}
+
+/// The apps `rows` came from that `user` set to read only; none when that cannot be read.
+pub(super) async fn read_only_apps(user: &User, rows: &[EventRow]) -> Vec<EventApp> {
+    match user.app_rules().await {
+        Ok(rules) => apps_of(rows)
+            .into_iter()
+            .filter(|app| rules.read_only(app.as_ref()))
+            .collect(),
+        Err(error) => {
+            log::warn!("events: unable to read app permissions: {error:#}; user={user}");
+            Vec::new()
+        }
+    }
+}
+
+/// Tells the agent which apps it may not act in, when there are any.
+pub(super) fn write_read_only(text: &mut String, read_only: &[EventApp]) {
+    if read_only.is_empty() {
+        return;
+    }
+
+    let names: Vec<&str> = read_only.iter().map(|app| app.name()).collect();
+    let _ = write!(
+        text,
+        "\n\nThe user set {} to read only: offer nothing that would act there.",
+        names.join(", ")
+    );
 }
 
 /// The apps `rows` came from, each once, in order.
@@ -492,14 +511,7 @@ pub(super) fn describe(rows: &[EventRow], rule: Rule, read_only: &[EventApp]) ->
         write_event(&mut text, row);
     }
 
-    if !read_only.is_empty() {
-        let names: Vec<&str> = read_only.iter().map(|app| app.name()).collect();
-        let _ = write!(
-            text,
-            "\n\nThe user set {} to read only: offer nothing that would act there.",
-            names.join(", ")
-        );
-    }
+    write_read_only(&mut text, read_only);
 
     text
 }

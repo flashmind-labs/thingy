@@ -3,9 +3,7 @@
 //! server and plays the audio for each `Effect`.
 
 use crate::{
-    ahead::{Ahead, Correction, Heard},
-    command::{Command, goes_on, stops_at_once, stops_turn},
-    dictation::{Dictation, dictates},
+    command::{Command, stops_at_once, stops_turn},
     turn::{Closed, Turn},
 };
 use std::time::{Duration, Instant};
@@ -71,15 +69,8 @@ pub enum Input {
     /// The user typed a message: it goes at once, stopping a reply under
     /// way. Words being said at the time go in front of it.
     Typed(String),
-    /// Another engine heard the user and answers itself: they are still
-    /// here, and no words join the turn.
-    Engaged,
     /// More words from the transcript.
     Words(String),
-    /// The words after the last of `Words` that stayed the same as the
-    /// transcript went on, and so will likely settle as they are. Only
-    /// clauses that run ahead read them.
-    Steady(String),
     /// Time passed; checks pauses.
     Tick,
     /// The turn took a step, such as on the Mac: words said over it from
@@ -108,13 +99,6 @@ pub enum Input {
     /// listens again, with the message that asked for it back in the
     /// words. With no reply going on it leaves, like `Escape`.
     Cancel,
-    /// The task on the Mac paused because the user took over the mouse or
-    /// keyboard, or no longer is: while it is, "go on" lets it go on rather
-    /// than talking over the turn.
-    Paused(bool),
-    /// Words sent into the running turn with `Effect::Steer` did not reach
-    /// it, as it ended first: they go as the next message instead.
-    NotSteered(String),
     /// A kill switch outside live mode's words: Escape twice, Option+Escape
     /// or Stop on the overlay. Stops the turn Thingy works on, as "stop"
     /// does; with none going on it does nothing.
@@ -126,25 +110,8 @@ pub enum Input {
 pub enum Toast {
     #[strum(serialize = "Cancelled")]
     Cancelled,
-    #[strum(serialize = "Removed last sentence")]
-    Scratched,
-    #[strum(serialize = "New chat")]
-    NewChat,
     #[strum(serialize = "Stopped")]
     Stopped,
-    #[strum(serialize = "Repeating")]
-    Repeating,
-    /// "stop" while nothing plays.
-    #[strum(serialize = "Nothing playing · say bye to leave")]
-    NothingPlaying,
-    #[strum(serialize = "Going on")]
-    GoingOn,
-    /// Words said over a turn went into it, to change what it does.
-    #[strum(serialize = "Noted")]
-    Noted,
-    /// A dictation ended: what was said is in the field.
-    #[strum(serialize = "Typed")]
-    Typed,
 }
 
 /// Why live mode ended.
@@ -170,12 +137,9 @@ pub enum Effect {
     EndTranscription,
     Send {
         text: String,
-        new_chat: bool,
     },
     /// Speaks the answer that is ready.
     Speak,
-    /// Speaks the last answer again.
-    Repeat,
     #[strum(serialize = "stop speaking")]
     StopSpeaking,
     /// Stops the reply on the server and drops the rest of its events: the
@@ -193,31 +157,6 @@ pub enum Effect {
     Soon(Option<Duration>),
     /// The words changed.
     Show,
-    /// The task paused on the Mac goes on.
-    #[strum(serialize = "go on")]
-    GoOn,
-    /// Sends `text` into the turn running, which reads it before its next
-    /// step: what it was about to do and what it was saying are dropped.
-    /// When the turn ended first, `Input::NotSteered` sends it as a message.
-    Steer {
-        text: String,
-    },
-    /// Types `text` into the field that has the keyboard, for a dictation
-    /// as it is heard; `done` says it is the last of it.
-    Dictate {
-        text: String,
-        done: bool,
-    },
-    /// Runs `text`, a whole clause of the turn and an instant command, now
-    /// while the user still talks, after the clauses sent ahead before it.
-    /// The `Send` that ends the turn carries all of it; what ran is left
-    /// out of the message with `rest`.
-    Ahead {
-        text: String,
-    },
-    /// The user corrected themselves: the clauses sent ahead that have not
-    /// run yet are dropped.
-    Retract(Correction),
 }
 
 #[derive(Debug)]
@@ -236,15 +175,10 @@ pub struct Live {
     /// The last message sent, put back when its reply fails or is
     /// cancelled.
     sent: String,
-    /// Started by holding Option, until that first message is sent: nothing
-    /// listens unless Option is held. Once a message went, live mode listens
-    /// after every reply until the user leaves.
-    hold_only: bool,
     /// Last sound or word, for pauses.
     active_at: Instant,
     /// Last word, or the start of listening, for `QUIET_LIMIT`.
     heard_at: Instant,
-    new_chat: bool,
     /// Whether a pause may send: off after a command until new words.
     armed: bool,
     soon: bool,
@@ -252,25 +186,7 @@ pub struct Live {
     approval: bool,
     /// The turn running took a step.
     acted: bool,
-    /// The task on the Mac is paused for the user.
-    paused: bool,
-    /// Option is held over a paused turn, which goes on if the words say so.
-    over_paused: bool,
     over: bool,
-    /// Whether "type ..." types as it is heard, which needs the Mac.
-    dictates: bool,
-    /// The dictation going on.
-    dictation: Option<Dictation>,
-    /// Whether clauses that are instant commands run as they are heard,
-    /// which needs the Mac.
-    runs_ahead: bool,
-    /// The clauses of this turn sent ahead of its end.
-    ahead: Ahead,
-    /// The steady words after the settled ones.
-    steady: String,
-    /// Whether words said over a turn that acted go into it; otherwise they
-    /// stop it and are the next message.
-    steers: bool,
 }
 
 impl Live {
@@ -283,23 +199,13 @@ impl Live {
             barge: Turn::default(),
             echo: Vec::new(),
             sent: String::new(),
-            hold_only: false,
             active_at: now,
             heard_at: now,
-            new_chat: false,
             armed: true,
             soon: false,
             approval: false,
             acted: false,
-            paused: false,
-            over_paused: false,
             over: false,
-            dictates: false,
-            dictation: None,
-            runs_ahead: false,
-            ahead: Ahead::default(),
-            steady: String::new(),
-            steers: true,
         }
     }
 
@@ -309,25 +215,6 @@ impl Live {
             Self::new(Phase::Listening, mode, now),
             vec![Effect::Transcribe],
         )
-    }
-
-    /// Live mode started by holding Option.
-    pub fn holding(mode: EndMode, now: Instant) -> (Self, Vec<Effect>) {
-        (
-            Self::new(Phase::Holding, mode, now),
-            vec![Effect::Transcribe],
-        )
-    }
-
-    /// Live mode started by holding Option, as push to talk: only the hold
-    /// listens, so a hold let go of without a message (a cancel, or nothing
-    /// said) leaves nothing listening. Once the hold sends, it is a
-    /// conversation: Thingy can be talked over, and after each reply live
-    /// mode listens again until the user leaves.
-    pub fn hold_to_talk(mode: EndMode, now: Instant) -> (Self, Vec<Effect>) {
-        let mut live = Self::new(Phase::Holding, mode, now);
-        live.hold_only = true;
-        (live, vec![Effect::Transcribe])
     }
 
     /// Live mode started by a voice note, which the caller plays.
@@ -342,32 +229,8 @@ impl Live {
         self.phase
     }
 
-    /// Whether live mode only listens while Option is held.
-    pub fn hold_only(&self) -> bool {
-        self.hold_only
-    }
-
     pub fn set_mode(&mut self, mode: EndMode) {
         self.mode = mode;
-    }
-
-    /// Whether "type ..." and "dictate ..." type the words as they are
-    /// heard, which needs Thingy to be allowed to use the Mac.
-    pub fn set_dictation(&mut self, on: bool) {
-        self.dictates = on;
-    }
-
-    /// Whether whole clauses that are instant commands run as they are
-    /// heard, before the turn ends, which needs Thingy to be allowed to use
-    /// the Mac.
-    pub fn set_ahead(&mut self, on: bool) {
-        self.runs_ahead = on;
-    }
-
-    /// Whether words said over a turn that acted go into it, rather than stop
-    /// it and go as the next message.
-    pub fn set_steers(&mut self, on: bool) {
-        self.steers = on;
     }
 
     /// How long a pause after speech waits before it sends.
@@ -386,11 +249,6 @@ impl Live {
         self.turn.text()
     }
 
-    #[cfg(test)]
-    pub fn is_over(&self) -> bool {
-        self.over
-    }
-
     pub fn input(&mut self, input: Input, now: Instant) -> Vec<Effect> {
         if self.over {
             return Vec::new();
@@ -403,28 +261,12 @@ impl Live {
             (_, Input::Cancel) => self.leave(Leaving::Asked),
             (Phase::Listening | Phase::Holding | Phase::Waiting, Input::Words(delta)) => {
                 self.turn.hear(&delta);
-                // The steady words just settled into these.
-                self.steady.clear();
                 self.active_at = now;
                 self.heard_at = now;
                 self.armed = true;
                 let mut out = self.not_soon();
-
-                if let Some(text) = self.dictate(false) {
-                    out.push(Effect::Dictate { text, done: false });
-                }
-
-                out.extend(self.run_ahead());
                 out.push(Effect::Show);
                 out
-            }
-            (Phase::Listening | Phase::Holding, Input::Steady(steady)) => {
-                if steady == self.steady {
-                    return Vec::new();
-                }
-
-                self.steady = steady;
-                self.run_ahead()
             }
             (Phase::Thinking | Phase::Speaking, Input::Words(delta)) => {
                 self.barge.hear(&delta);
@@ -440,34 +282,6 @@ impl Live {
                 Vec::new()
             }
             (Phase::Thinking | Phase::Speaking, Input::Stop) => self.stop(now),
-            // The user is talking: the words wait in front of what they say.
-            (Phase::Holding, Input::NotSteered(text)) => {
-                self.turn.restore(&text);
-                self.ahead.hold();
-                vec![Effect::Show]
-            }
-            (_, Input::NotSteered(text)) => {
-                let mut out = Vec::new();
-
-                if matches!(self.phase, Phase::Thinking | Phase::Speaking) {
-                    out = self.interrupt(now);
-                }
-
-                self.phase = self.idle();
-                // Over new words still coming, they wait for the pause.
-                let talking = !self.turn.is_empty();
-                self.turn.restore(&text);
-                self.ahead.hold();
-
-                if talking {
-                    self.armed = true;
-                    out.extend([self.resume(), Effect::Show]);
-                    return out;
-                }
-
-                out.extend(self.send());
-                out
-            }
             (Phase::Thinking | Phase::Speaking, Input::Acted) => {
                 self.acted = true;
                 Vec::new()
@@ -497,39 +311,14 @@ impl Live {
                 self.active_at = now;
                 self.not_soon()
             }
-            (_, Input::Engaged) => {
-                self.active_at = now;
-                self.heard_at = now;
-                Vec::new()
-            }
             (Phase::Listening | Phase::Waiting, Input::Tick) => self.listening_tick(now),
             (Phase::Thinking | Phase::Speaking, Input::Tick) => self.barge_tick(now),
             (Phase::Listening | Phase::Waiting, Input::Tap) => self.leave(Leaving::Asked),
             (Phase::Listening | Phase::Waiting, Input::HoldStart) => {
                 self.phase = Phase::Holding;
-                let mut out = self.not_soon();
-                // Between holds nothing listened.
-                if self.hold_only {
-                    out.push(Effect::Transcribe);
-                }
-                out
+                self.not_soon()
             }
             (Phase::Thinking | Phase::Speaking, Input::Tap) => self.stop(now),
-            (_, Input::Paused(paused)) => {
-                self.paused = paused;
-                Vec::new()
-            }
-            // Holding over a paused turn may only tell it to go on.
-            (Phase::Thinking | Phase::Speaking, Input::HoldStart) if self.paused => {
-                let mut out = Vec::new();
-                if self.phase == Phase::Speaking {
-                    out.push(Effect::StopSpeaking);
-                }
-                self.phase = Phase::Holding;
-                self.over_paused = true;
-                out.push(Effect::Transcribe);
-                out
-            }
             (Phase::Thinking | Phase::Speaking, Input::HoldStart) => {
                 let mut out = self.interrupt(now);
                 self.phase = Phase::Holding;
@@ -547,7 +336,7 @@ impl Live {
             (Phase::Thinking | Phase::Speaking, Input::NotSent) => {
                 self.listen(now);
                 self.restore();
-                vec![self.resume(), Effect::Show]
+                vec![Effect::Transcribe, Effect::Show]
             }
             // The reply ended: with nothing to say aloud, all of it said,
             // or failed.
@@ -574,10 +363,12 @@ impl Live {
             (Phase::Holding, Input::HoldEnd) => self.hold_end(),
             (Phase::Holding, Input::HoldCancel) => {
                 self.turn.clear();
-                self.clear_ahead();
-                self.dictation = None;
                 self.phase = self.idle();
-                vec![self.resume(), Effect::Toast(Toast::Cancelled), Effect::Show]
+                vec![
+                    Effect::Transcribe,
+                    Effect::Toast(Toast::Cancelled),
+                    Effect::Show,
+                ]
             }
             _ => Vec::new(),
         }
@@ -592,39 +383,9 @@ impl Live {
         }
     }
 
-    /// What the transcription does between turns: a fresh one, so nothing
-    /// heard before counts, or none when only a hold listens.
-    fn resume(&self) -> Effect {
-        if self.hold_only {
-            Effect::EndTranscription
-        } else {
-            Effect::Transcribe
-        }
-    }
-
     /// Option came up after a hold: a command said on its own acts, other
     /// words are sent. Either way what follows starts clean.
     fn hold_end(&mut self) -> Vec<Effect> {
-        // Over a paused turn: "go on" lets it go on, anything else stops it
-        // and goes as the next message.
-        if std::mem::take(&mut self.over_paused) {
-            if goes_on(&self.turn.text()) {
-                self.turn.clear();
-                self.paused = false;
-                self.phase = Phase::Thinking;
-                return vec![Effect::GoOn, Effect::Toast(Toast::GoingOn), Effect::Show];
-            }
-
-            let mut out = vec![Effect::CancelReply];
-            out.extend(self.hold_end_sent());
-            return out;
-        }
-
-        self.hold_end_sent()
-    }
-
-    /// Option came up: the words go, or the command they are runs.
-    fn hold_end_sent(&mut self) -> Vec<Effect> {
         let closed = self.turn.close();
         self.phase = self.idle();
         let mut out = match closed {
@@ -632,13 +393,13 @@ impl Live {
             _ if self.turn.is_empty() => vec![Effect::Show],
             _ => return self.send(),
         };
-        // Sending, repeating and leaving see to the transcription
+        // Sending and leaving see to the transcription
         // themselves.
         let handled = out
             .iter()
             .any(|e| matches!(e, Effect::Transcribe | Effect::EndTranscription));
         if !handled {
-            out.insert(0, self.resume());
+            out.insert(0, Effect::Transcribe);
         }
         out
     }
@@ -658,7 +419,7 @@ impl Live {
     /// Stops the turn Thingy works on, with nothing sent after it.
     fn stop(&mut self, now: Instant) -> Vec<Effect> {
         let mut out = self.interrupt(now);
-        out.push(self.resume());
+        out.push(Effect::Transcribe);
         out.push(Effect::Toast(Toast::Stopped));
         out
     }
@@ -667,7 +428,11 @@ impl Live {
     fn cancel_reply(&mut self, now: Instant) -> Vec<Effect> {
         let mut out = self.interrupt(now);
         self.restore();
-        out.extend([self.resume(), Effect::Toast(Toast::Cancelled), Effect::Show]);
+        out.extend([
+            Effect::Transcribe,
+            Effect::Toast(Toast::Cancelled),
+            Effect::Show,
+        ]);
         out
     }
 
@@ -677,7 +442,6 @@ impl Live {
         let sent = std::mem::take(&mut self.sent);
         if !sent.is_empty() {
             self.turn.restore(&sent);
-            self.ahead.hold();
             self.armed = false;
         }
     }
@@ -734,8 +498,7 @@ impl Live {
     /// closed after the same pause that closes one while listening. A stop
     /// phrase stops the turn. Other words, unless they are Thingy's own voice
     /// coming back, stop it too and start the next message, which a pause
-    /// then sends as it would any. Push to talk only listens while held, so
-    /// there only the stop counts.
+    /// then sends as it would any.
     fn barge_tick(&mut self, now: Instant) -> Vec<Effect> {
         let quiet = now.saturating_duration_since(self.active_at);
 
@@ -748,37 +511,25 @@ impl Live {
         let closed = self.barge.close();
         let heard = self.barge.text();
         self.barge.clear();
-        let ignored = self.hold_only || !self.talks_over(&heard);
-        let paused = self.paused && !self.hold_only;
+        let ignored = !self.talks_over(&heard);
 
-        match barge(closed, &heard, ignored, self.acted, paused) {
-            Barge::GoOn => {
-                self.paused = false;
-                vec![Effect::GoOn, Effect::Toast(Toast::GoingOn)]
-            }
+        match barge(closed, &heard, ignored, self.acted) {
             Barge::Stop => self.stop(now),
-            Barge::Redirect if !self.steers => {
+            Barge::Redirect => {
                 let mut out = self.interrupt(now);
                 self.turn.restore(&heard);
                 out.extend(self.send());
                 out
-            }
-            Barge::Redirect => {
-                // The turn goes on, steered: it thinks again on the new words.
-                self.phase = Phase::Thinking;
-                self.echo.clear();
-                vec![Effect::Steer { text: heard }, Effect::Toast(Toast::Noted)]
             }
             Barge::Merge => {
                 let last_word = self.active_at;
                 let mut out = self.interrupt(now);
                 // The message just sent and what followed it go again as one.
                 self.turn.restore(&heard);
-                self.ahead.hold();
                 self.restore();
                 self.armed = true;
                 self.active_at = last_word;
-                out.extend([self.resume(), Effect::Show]);
+                out.extend([Effect::Transcribe, Effect::Show]);
                 out
             }
             Barge::Nothing => Vec::new(),
@@ -798,16 +549,15 @@ impl Live {
     /// it are the start of the next message, not lost.
     fn back_to_listening(&mut self, now: Instant) -> Vec<Effect> {
         let heard = self.barge.text();
-        let carried = !self.hold_only && self.talks_over(&heard) && !stops_turn(&heard);
+        let carried = self.talks_over(&heard) && !stops_turn(&heard);
 
         if carried {
             self.turn.restore(&heard);
-            self.ahead.hold();
             self.armed = true;
         }
 
         self.listen(now);
-        let mut out = vec![self.resume()];
+        let mut out = vec![Effect::Transcribe];
         if carried {
             out.push(Effect::Show);
         }
@@ -841,45 +591,6 @@ impl Live {
         }
     }
 
-    /// What a dictation types now, with the phrase over when `last`.
-    fn dictate(&mut self, last: bool) -> Option<String> {
-        if !self.dictates {
-            return None;
-        }
-
-        let said = self.turn.text();
-
-        if self.dictation.is_none() && !dictates(&said) {
-            return None;
-        }
-
-        self.dictation.get_or_insert_default().update(&said, last)
-    }
-
-    /// Runs the clauses heard so far that are whole and instant commands,
-    /// or takes back those not run yet after a correction.
-    fn run_ahead(&mut self) -> Vec<Effect> {
-        if !self.runs_ahead || !matches!(self.phase, Phase::Listening | Phase::Holding) {
-            return Vec::new();
-        }
-
-        let said = format!("{} {}", self.turn.text(), self.steady);
-
-        match self.ahead.hear(said.trim()) {
-            Heard::Run(clauses) => clauses
-                .into_iter()
-                .map(|text| Effect::Ahead { text })
-                .collect(),
-            Heard::Retract(correction) => vec![Effect::Retract(correction)],
-        }
-    }
-
-    /// A new turn starts: no clause of it ran ahead yet.
-    fn clear_ahead(&mut self) {
-        self.ahead.clear();
-        self.steady.clear();
-    }
-
     fn send(&mut self) -> Vec<Effect> {
         let text = self.turn.text();
         let mut out = self.not_soon();
@@ -888,31 +599,8 @@ impl Live {
             return out;
         }
 
-        // A dictation ends where a message would go: the rest is typed and
-        // nothing is sent.
-        if self.dictates && (self.dictation.is_some() || dictates(&text)) {
-            let rest = self.dictate(true).unwrap_or_default();
-            self.dictation = None;
-            self.turn.clear();
-            self.clear_ahead();
-            self.armed = false;
-            out.extend([
-                Effect::Dictate {
-                    text: rest,
-                    done: true,
-                },
-                self.resume(),
-                Effect::Toast(Toast::Typed),
-                Effect::Show,
-            ]);
-            return out;
-        }
-
         self.turn.clear();
-        self.clear_ahead();
         self.phase = Phase::Thinking;
-        // The conversation started: from here live mode listens between turns.
-        self.hold_only = false;
         // A new message leaves an approval unanswered.
         self.approval = false;
         self.acted = false;
@@ -920,13 +608,7 @@ impl Live {
         text.clone_into(&mut self.sent);
         // A fresh transcription, so what is heard while Thingy thinks starts
         // clean: only commands count there.
-        out.extend([
-            Effect::Transcribe,
-            Effect::Send {
-                text,
-                new_chat: std::mem::take(&mut self.new_chat),
-            },
-        ]);
+        out.extend([Effect::Transcribe, Effect::Send { text }]);
         out
     }
 
@@ -954,25 +636,20 @@ enum Barge {
     Merge,
     /// "stop", "cancel", "para": the turn stops and nothing is sent.
     Stop,
-    /// Other words once the turn acted: they go into it and change what
-    /// it does, as Benson's steering does.
+    /// Other words once the turn acted: they stop it and are the next
+    /// message.
     Redirect,
-    /// Thingy's own voice coming back, a stray word, or words while only
-    /// a hold of Option listens.
+    /// Thingy's own voice coming back, or a stray word.
     Nothing,
-    /// "go on" while the turn's task is paused for the user: it goes on.
-    GoOn,
 }
 
 /// What the phrase that closed as `closed`, with `heard` its words kept,
 /// does to the turn running. `ignored` says the words do not talk over it:
-/// too few, Thingy's own voice, or push to talk between holds. `acted`
-/// says the turn already took a step, and `paused` that its task waits for
-/// the user to say go on.
-fn barge(closed: Closed, heard: &str, ignored: bool, acted: bool, paused: bool) -> Barge {
+/// too few, or Thingy's own voice. `acted` says the turn already took a
+/// step.
+fn barge(closed: Closed, heard: &str, ignored: bool, acted: bool) -> Barge {
     match closed {
         Closed::Command(Command::Stop) => Barge::Stop,
-        Closed::Kept if paused && goes_on(heard) => Barge::GoOn,
         Closed::Kept if stops_turn(heard) => Barge::Stop,
         Closed::Kept if ignored => Barge::Nothing,
         Closed::Kept if acted => Barge::Redirect,

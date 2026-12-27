@@ -12,7 +12,7 @@ use futures::StreamExt;
 use serde::Deserialize;
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Arc, Mutex, PoisonError, RwLock},
+    sync::{Arc, Mutex, RwLock},
     time::Duration,
 };
 use thiserror::Error;
@@ -267,44 +267,31 @@ impl Voice {
 
     /// Hot-swaps the ElevenLabs speaker provider at runtime.
     pub fn set_speaker(&self, speaker: Option<Arc<dyn LlmProvider>>) {
-        *self.speaker.write().unwrap_or_else(PoisonError::into_inner) = speaker;
+        *crate::write(&self.speaker) = speaker;
     }
 
     /// Hot-swaps the Mistral transcription provider at runtime.
     pub fn set_mistral(&self, mistral: Option<Arc<dyn LlmProvider>>) {
-        *self.mistral.write().unwrap_or_else(PoisonError::into_inner) = mistral;
+        *crate::write(&self.mistral) = mistral;
     }
 
     /// Speaks with `pick` through OpenRouter, whatever keys the server has.
     pub fn set_speech_pick(&self, pick: Option<SpeechPick>) {
-        self.picks
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .speech = pick;
+        crate::write(&self.picks).speech = pick;
     }
 
     pub fn speech_pick(&self) -> Option<SpeechPick> {
-        self.picks
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .speech
-            .clone()
+        crate::read(&self.picks).speech.clone()
     }
 
     /// Whether ElevenLabs speaks with the server's own key when nothing is picked.
     pub fn has_speaker(&self) -> bool {
-        self.speaker
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some()
+        crate::read(&self.speaker).is_some()
     }
 
     /// Transcribes recordings with `model`, an OpenRouter id, whatever keys the server has.
     pub fn set_recordings_pick(&self, model: Option<String>) {
-        self.picks
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .recordings = model;
+        crate::write(&self.picks).recordings = model;
     }
 
     pub fn config(&self) -> &VoiceConfig {
@@ -321,20 +308,13 @@ impl Voice {
         let speaking = self.speaking();
         // The same words in another voice are another line.
         let line = format!("{}\n{}\n{text}", speaking.model, speaking.voice);
-        let cached = self
-            .said
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&line);
+        let cached = crate::lock(&self.said).get(&line);
         if let Some(audio) = cached {
             return Ok(audio);
         }
 
         let audio = Arc::new(self.synthesize(speaking, text).await?);
-        self.said
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .put(&line, audio.clone());
+        crate::lock(&self.said).put(&line, audio.clone());
         Ok(audio)
     }
 
@@ -348,11 +328,7 @@ impl Voice {
             };
         }
 
-        let speaker = self
-            .speaker
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let speaker = crate::read(&self.speaker).clone();
 
         match speaker {
             Some(provider) => Speaking {
@@ -436,17 +412,8 @@ impl Voice {
         audio: &[u8],
         media_type: &str,
     ) -> Result<String, VoiceError> {
-        let picked = self
-            .picks
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .recordings
-            .clone();
-        let mistral = self
-            .mistral
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let picked = crate::read(&self.picks).recordings.clone();
+        let mistral = crate::read(&self.mistral).clone();
         let (provider, model) = match (picked, mistral) {
             (Some(model), _) => (self.provider.clone(), model),
             (None, Some(mistral)) => (mistral, self.config.mistral_transcription_model.clone()),

@@ -14,7 +14,7 @@ use flashmind::types::{
 use futures::StreamExt;
 use std::{
     fmt::Write,
-    sync::{Mutex, PoisonError},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -361,12 +361,12 @@ impl Refusals {
     }
 
     pub(crate) fn refuse(&self, now: Instant) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
+        *crate::lock(&self.0) = Some(now);
     }
 
     /// Whether background passes should wait at `now`, until the next window after `REFUSED_PAUSE`.
     pub(crate) fn paused(&self, now: Instant) -> bool {
-        let refused = *self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let refused = *crate::lock(&self.0);
         refused.is_some_and(|at| now.saturating_duration_since(at) < REFUSED_PAUSE)
     }
 }

@@ -69,7 +69,7 @@ pub(crate) struct Review<'a> {
 /// How the watchers run.
 #[derive(Clone)]
 pub struct Settings {
-    pub timing: TimingSettings,
+    pub timing: Timing,
     /// How often ready chats are looked for.
     pub sweep_every: Duration,
     /// Older chats and messages are left alone, so the first sweep skips history.
@@ -77,12 +77,6 @@ pub struct Settings {
     /// Reviews running at once across the server.
     pub concurrency: usize,
     pub watchers: Vec<WatcherSettings>,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct TimingSettings {
-    pub quiet: Duration,
-    pub retry: Duration,
 }
 
 /// One watcher's model and time limit.
@@ -110,21 +104,14 @@ impl Settings {
             })
             .collect();
         Self {
-            timing: TimingSettings {
-                quiet: config.quiet(),
-                retry: Duration::from_secs(10 * 60),
+            timing: Timing {
+                quiet: delta(config.quiet()),
+                retry: TimeDelta::minutes(10),
             },
             sweep_every: Duration::from_secs(60),
             lookback: Duration::from_secs(2 * 24 * 60 * 60),
             concurrency: config.concurrency.max(1),
             watchers,
-        }
-    }
-
-    fn timing(&self) -> Timing {
-        Timing {
-            quiet: delta(self.timing.quiet),
-            retry: delta(self.timing.retry),
         }
     }
 }
@@ -351,7 +338,7 @@ impl Runner {
 
         let ids: Vec<Uuid> = chats.iter().map(|chat| chat.chat).collect();
         let states = app.store.watcher_states(&ids).await?;
-        let timing = self.settings.timing();
+        let timing = self.settings.timing;
         let mut jobs = Vec::new();
 
         for chat in &chats {

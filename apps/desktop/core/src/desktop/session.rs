@@ -15,7 +15,6 @@
 use super::{
     background,
     hands::{self, Handled, Hands, Spot},
-    journal,
 };
 use iroh::endpoint::Connection;
 use std::{
@@ -96,11 +95,6 @@ pub struct Desktop {
     sessions: AtomicU64,
     /// Whether `ask_access` asked already in this launch.
     asked: AtomicBool,
-    /// Whether live mode is on.
-    live_mode: AtomicBool,
-    /// Whether the screen is pushed as it changes: while live mode is on
-    /// and the user lets the assistant see the screen.
-    live: watch::Sender<bool>,
     /// Why the next action waits for the person, while it does.
     held: watch::Sender<Option<Held>>,
     /// How often a held action says it still waits: `HOLDING_EVERY`.
@@ -139,8 +133,6 @@ impl Desktop {
             stops: watch::Sender::new(0),
             sessions: AtomicU64::new(0),
             asked: AtomicBool::new(false),
-            live_mode: AtomicBool::new(false),
-            live: watch::Sender::new(false),
             held: watch::Sender::new(None),
             holding_every: every,
             access: watch::Sender::new(Access::ALL),
@@ -151,32 +143,11 @@ impl Desktop {
     /// still to come and for the server to hear.
     pub fn set_access(&self, access: Access) {
         self.access.send_replace(access);
-        self.follow_live();
     }
 
     /// Follows what the user lets the assistant do here.
     pub fn access(&self) -> watch::Receiver<Access> {
         self.access.subscribe()
-    }
-
-    /// Live mode started or ended: while it is on, a linked app pushes the
-    /// screen to its server as it changes.
-    pub fn set_live(&self, on: bool) {
-        self.live_mode.store(on, Ordering::Relaxed);
-        self.follow_live();
-    }
-
-    /// Pushes the screen while live mode is on and the screen is allowed.
-    fn follow_live(&self) {
-        let on = self.live_mode.load(Ordering::Relaxed) && self.access.borrow().screen;
-        self.live
-            .send_if_modified(|live| std::mem::replace(live, on) != on);
-    }
-
-    /// Follows whether the screen is pushed as it changes.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub fn live(&self) -> watch::Receiver<bool> {
-        self.live.subscribe()
     }
 
     /// Stop: the action running now stops at its next key, and every
@@ -241,12 +212,6 @@ impl Desktop {
     /// Escape, or live mode stopping a turn.
     pub fn stops_seen(&self) -> watch::Receiver<u64> {
         self.stops.subscribe()
-    }
-
-    /// Follows why the next action waits for the person.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub fn held(&self) -> watch::Receiver<Option<Held>> {
-        self.held.subscribe()
     }
 
     /// Waits while a pause holds the next action: until the person goes on
@@ -496,7 +461,6 @@ impl Desktop {
                     // A Stop pressed before this task is not for it.
                     if !begun {
                         started = self.stops();
-                        journal::journal().begin(hands::front_pid());
                     }
 
                     begun = true;
@@ -518,7 +482,6 @@ impl Desktop {
                     }
                 }
                 Request::End {} => {
-                    journal::journal().end();
                     background::end();
                     self.overlay.end(id);
                     Reply::Done {
@@ -599,7 +562,7 @@ impl Desktop {
         let hands = hands.clone();
         let handled = spawn_blocking(move || {
             let mut hands = hands.lock().unwrap_or_else(PoisonError::into_inner);
-            journal::handle(hands.as_mut(), request)
+            hands.handle(request)
         })
         .await
         .unwrap_or_else(|e| {

@@ -7,7 +7,7 @@
 //! there: each key loads its page once, in the frame it was made for ([`Frames::claim`]).
 
 use crate::{
-    error::{DesktopError, Result},
+    error::{DesktopError, Result, worded},
     thingy::{Service, Thingy},
 };
 use percent_encoding::percent_decode_str;
@@ -154,12 +154,7 @@ pub async fn open_file_page(
 /// Runs the query dashboard `id` declared as `name`, for its page.
 #[tauri::command]
 pub async fn query_dashboard_data(thingy: Service<'_>, id: String, name: String) -> Result<String> {
-    match thingy.call(QueryDashboardData { id, name }).await {
-        Err(DesktopError::Api(ApiError::BadRequest { message })) => {
-            Err(DesktopError::BadRequest(message))
-        }
-        answer => answer,
-    }
+    worded(thingy.call(QueryDashboardData { id, name }).await)
 }
 
 /// Answers a page's request for a file.

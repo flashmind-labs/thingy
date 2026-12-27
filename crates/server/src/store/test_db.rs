@@ -205,13 +205,6 @@ impl TestDb {
         Ok((db, pool))
     }
 
-    /// A pool on this database, for tests that check rows no store method
-    /// reads back.
-    #[doc(hidden)]
-    pub async fn raw_pool(&self) -> Result<PgPool> {
-        self.pool().await
-    }
-
     async fn pool(&self) -> Result<PgPool> {
         Ok(PgPoolOptions::new()
             .max_connections(4)

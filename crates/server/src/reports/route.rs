@@ -80,15 +80,13 @@ struct Inner {
 }
 
 impl Reports {
-    /// Starts the task that counts each key's reports; fails outside a
-    /// tokio runtime.
     pub fn new(config: &ReportsConfig, http: Client) -> Result<Self> {
         Ok(Self {
             inner: Arc::new(Inner {
                 store: ReportStore::from_config(config, http)?,
                 blocked_keys: config.blocked_keys.iter().copied().collect(),
                 blocked_ips: config.blocked_ips.iter().copied().collect(),
-                limit: KeyLimit::spawn(config.per_key_per_day)?,
+                limit: KeyLimit::new(config.per_key_per_day),
             }),
         })
     }
@@ -178,7 +176,7 @@ async fn take(
 
     let day = day(now_ms);
 
-    if !reports.limit.take(manifest.sender, day).await? {
+    if !reports.limit.take(manifest.sender, day) {
         return Ok(Err(Refused::OverLimit));
     }
 
@@ -187,7 +185,7 @@ async fn take(
             reference: format!("R-{}", id.to_uppercase()),
         })),
         Err(e) => {
-            reports.limit.give_back(manifest.sender, day).await?;
+            reports.limit.give_back(manifest.sender, day);
             Err(e)
         }
     }

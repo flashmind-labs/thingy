@@ -207,9 +207,10 @@ impl User {
 
     /// Disconnects and removes one Telegram account by id (`telegram-1`, ...).
     pub async fn remove_telegram_account(&self, id: &str) -> Result<(), ApiError> {
-        let Some(offset) = telegram_offset(id) else {
+        if !is_telegram(id) {
             return Err(ApiError::NotFound {});
-        };
+        }
+
         let accounts = self
             .telegram_accounts()
             .await
@@ -223,7 +224,6 @@ impl User {
         self.delete_mcp_server(id)
             .await
             .map_err(internal("delete Telegram account"))?;
-        let _ = offset;
         Ok(())
     }
 

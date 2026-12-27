@@ -13,8 +13,9 @@ use flashmind::tools::composio::{
     ComposioClient, ComposioToolDef, ConnectedAccountInfo, SessionToolkits,
 };
 use futures::future::join_all;
+use reqwest::RequestBuilder;
 use secrecy::{ExposeSecret, SecretString};
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -154,7 +155,7 @@ impl ToolkitDetails {
         let name = self
             .name
             .filter(|n| !n.trim().is_empty())
-            .unwrap_or_else(|| permissions::capitalize(&slug.replace(['_', '-'], " ")));
+            .unwrap_or_else(|| toolkit_name(&slug));
         let description = short_description(
             self.meta
                 .as_ref()
@@ -289,42 +290,33 @@ impl Composio {
         logos
     }
 
+    /// A signed request for `path`.
+    fn get(&self, path: &str, timeout: Duration) -> RequestBuilder {
+        self.http
+            .get(format!("{}{path}", self.url))
+            .header("x-api-key", self.settings.key.expose_secret())
+            .timeout(timeout)
+    }
+
     /// The definitions of the Composio tools named in `slugs`, in one request.
     pub(crate) async fn tools(&self, slugs: &[&str]) -> Result<Vec<ComposioToolDef>> {
         if slugs.is_empty() {
             return Ok(Vec::new());
         }
 
-        let response = self
-            .http
-            .get(format!("{}/tools", self.url))
-            .header("x-api-key", self.settings.key.expose_secret())
-            .query(&[
-                ("tool_slugs", slugs.join(",")),
-                ("limit", slugs.len().to_string()),
-            ])
-            .timeout(TOOLS_TIMEOUT)
-            .send()
-            .await
-            .context("request failed")?;
-        let status = response.status();
-
-        if !status.is_success() {
-            bail!("Composio returned {status}");
-        }
-
-        let page: ToolList = response.json().await.context("invalid tool list")?;
+        let request = self.get("/tools", TOOLS_TIMEOUT).query(&[
+            ("tool_slugs", slugs.join(",")),
+            ("limit", slugs.len().to_string()),
+        ]);
+        let page: ToolList = read_json(request, "tool list").await?;
         Ok(page.items.into_iter().map(ComposioToolDef::from).collect())
     }
 
     /// Checks whether this API key is accepted by Composio (`Ok(false)` on 401/403).
     pub(crate) async fn verify_key(&self) -> Result<bool> {
         let response = self
-            .http
-            .get(format!("{}/toolkits", self.url))
-            .header("x-api-key", self.settings.key.expose_secret())
+            .get("/toolkits", METADATA_TIMEOUT)
             .query(&[("limit", "1")])
-            .timeout(METADATA_TIMEOUT)
             .send()
             .await
             .context("request failed")?;
@@ -359,10 +351,7 @@ impl Composio {
         }
 
         let response = self
-            .http
-            .get(format!("{}/toolkits/{slug}", self.url))
-            .header("x-api-key", self.settings.key.expose_secret())
-            .timeout(METADATA_TIMEOUT)
+            .get(&format!("/toolkits/{slug}"), METADATA_TIMEOUT)
             .send()
             .await
             .context("request failed")?;
@@ -427,22 +416,8 @@ impl Composio {
             params.push(("search", trimmed.to_owned()));
         }
 
-        let response = self
-            .http
-            .get(format!("{}/toolkits", self.url))
-            .header("x-api-key", self.settings.key.expose_secret())
-            .query(&params)
-            .timeout(TOOLS_TIMEOUT)
-            .send()
-            .await
-            .context("request failed")?;
-        let status = response.status();
-
-        if !status.is_success() {
-            bail!("Composio returned {status}");
-        }
-
-        let page: ToolkitList = response.json().await.context("invalid toolkit list")?;
+        let request = self.get("/toolkits", TOOLS_TIMEOUT).query(&params);
+        let page: ToolkitList = read_json(request, "toolkit list").await?;
         let mut out = Vec::with_capacity(limit);
         let now = Instant::now();
         let mut cache = self.toolkits.lock().await;
@@ -548,22 +523,8 @@ impl Composio {
             ];
             query.extend(cursor.clone().map(|cursor| ("cursor", cursor)));
 
-            let response = self
-                .http
-                .get(format!("{}/tools", self.url))
-                .header("x-api-key", self.settings.key.expose_secret())
-                .query(&query)
-                .timeout(TOOLS_TIMEOUT)
-                .send()
-                .await
-                .context("request failed")?;
-            let status = response.status();
-
-            if !status.is_success() {
-                bail!("Composio returned {status}");
-            }
-
-            let page: ToolList = response.json().await.context("invalid tool list")?;
+            let request = self.get("/tools", TOOLS_TIMEOUT).query(&query);
+            let page: ToolList = read_json(request, "tool list").await?;
             defs.extend(
                 page.items
                     .into_iter()
@@ -590,6 +551,26 @@ impl Composio {
             .await?
             .and_then(|info| info.logo_url))
     }
+}
+
+/// Sends `request` and reads its answer, a `what`.
+async fn read_json<T: DeserializeOwned>(request: RequestBuilder, what: &str) -> Result<T> {
+    let response = request.send().await.context("request failed")?;
+    let status = response.status();
+
+    if !status.is_success() {
+        bail!("Composio returned {status}");
+    }
+
+    response
+        .json()
+        .await
+        .with_context(|| format!("invalid {what}"))
+}
+
+/// The name of an app Composio says none for, from its slug.
+pub(crate) fn toolkit_name(slug: &str) -> String {
+    permissions::capitalize(&slug.replace(['_', '-'], " "))
 }
 
 /// Checks that `slug` is an app connected over MCP OAuth.

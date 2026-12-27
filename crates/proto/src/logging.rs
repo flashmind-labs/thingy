@@ -10,7 +10,7 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 use tracing::{Event, Subscriber};
 use tracing_log::NormalizeEvent;
@@ -93,64 +93,6 @@ where
         }
         ctx.format_fields(writer.by_ref(), event)?;
         writeln!(writer)
-    }
-}
-
-/// A request that takes this long is logged at `INFO` however it ends.
-pub const SLOW_REQUEST: Duration = Duration::from_secs(1);
-
-/// Logs a request's phases at `DEBUG`, and its end, including when its
-/// future is dropped: at `INFO` only when it failed, was dropped or took
-/// `SLOW_REQUEST`, as most requests take a few milliseconds and a busy app
-/// makes thousands a minute. Pass operation labels only, never request
-/// bodies or credentials.
-pub struct RequestTrace {
-    id: uuid::Uuid,
-    operation: String,
-    started: Instant,
-    phase: &'static str,
-    outcome: &'static str,
-}
-
-impl RequestTrace {
-    pub fn new(operation: impl Into<String>) -> Self {
-        let trace = Self {
-            id: uuid::Uuid::new_v4(),
-            operation: operation.into(),
-            started: Instant::now(),
-            phase: "received",
-            outcome: "cancelled",
-        };
-        trace.record();
-        trace
-    }
-
-    pub fn phase(&mut self, phase: &'static str) {
-        self.phase = phase;
-        self.record();
-    }
-
-    pub fn finish(&mut self, success: bool) {
-        self.outcome = if success { "ok" } else { "error" };
-    }
-
-    fn record(&self) {
-        tracing::debug!(request = %self.id, operation = self.operation, phase = self.phase,
-            elapsed_ms = self.started.elapsed().as_millis(), "request progress");
-    }
-}
-
-impl Drop for RequestTrace {
-    fn drop(&mut self) {
-        let elapsed = self.started.elapsed();
-
-        if self.outcome == "ok" && elapsed < SLOW_REQUEST {
-            tracing::debug!(request = %self.id, operation = self.operation, phase = self.phase,
-                outcome = self.outcome, elapsed_ms = elapsed.as_millis(), "request ended");
-        } else {
-            tracing::info!(request = %self.id, operation = self.operation, phase = self.phase,
-                outcome = self.outcome, elapsed_ms = elapsed.as_millis(), "request ended");
-        }
     }
 }
 

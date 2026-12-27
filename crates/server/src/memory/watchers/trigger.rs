@@ -39,7 +39,7 @@ pub(crate) enum Cause {
 
 /// The waits that decide readiness.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Timing {
+pub struct Timing {
     /// How long a chat stays quiet before it is read.
     pub quiet: TimeDelta,
     /// The wait after a first failure, doubling with each one after.

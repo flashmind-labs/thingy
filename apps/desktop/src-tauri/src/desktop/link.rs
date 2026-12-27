@@ -4,7 +4,7 @@
 //! the connection drops or another assistant replaces the server. Only a
 //! linked app with an iroh server has a link.
 
-use super::{Desktop, serve, watch};
+use super::{Desktop, serve};
 use crate::thingy::Thingy;
 use iroh::endpoint::{Connection, VarInt};
 use std::{
@@ -115,7 +115,6 @@ async fn follow(thingy: Arc<Thingy>, desktop: Arc<Desktop>) {
             ended = serve(&connection, desktop.clone()) => {
                 log::info!("the desktop link closed: {ended}");
             }
-            () = watch::push(&connection, desktop.live(), desktop.held()) => {}
             () = push_access(&connection, desktop.access()) => {}
             () = thingy.until_unlinked() => {
                 connection.close(VarInt::from_u32(CLOSED), b"signed out");

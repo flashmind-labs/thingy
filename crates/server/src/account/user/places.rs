@@ -3,11 +3,13 @@
 use super::User;
 use crate::{
     routines::places::PlaceEvent,
-    store::{Crossed, Location, NewPlace, NewPlaceRoutine, PlaceRoutine, SavedPlace},
+    store::{
+        Crossed, HabitStatus, HabitSummary, Location, NewPlace, NewPlaceRoutine, PlaceRoutine,
+        SavedPlace,
+    },
 };
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use serde_json::Value;
 use uuid::Uuid;
 
 impl User {
@@ -115,7 +117,7 @@ impl User {
     }
 
     /// The user's habits that are not archived.
-    pub async fn list_habits(&self) -> Result<Vec<Value>> {
+    pub async fn list_habits(&self) -> Result<Vec<HabitSummary>> {
         self.store.list_habits(&self.key).await
     }
 
@@ -125,8 +127,8 @@ impl User {
             .await
     }
 
-    /// A habit's daily totals over the last `days`.
-    pub async fn habit_status(&self, habit_name: &str, days: i64) -> Result<Value> {
+    /// A habit's daily totals over the last `days`; `None` when the user has no such habit.
+    pub async fn habit_status(&self, habit_name: &str, days: i64) -> Result<Option<HabitStatus>> {
         self.store.habit_status(&self.key, habit_name, days).await
     }
 

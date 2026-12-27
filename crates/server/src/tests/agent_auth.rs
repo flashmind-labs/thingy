@@ -192,9 +192,11 @@ async fn app_provider_auth_enforces_owner_and_hot_swaps_openrouter() {
 
     let multi = Arc::new(MultiProvider::default());
     let runtime = Arc::new(
-        crate::app::ProviderAuthRuntime::new(
+        crate::app::ProviderAuthRuntime::with_openrouter_state(
             multi.clone(),
             false,
+            crate::protocol::OpenRouterAuthSource::None,
+            None,
             Default::default(),
             None,
             crate::memory::memories::embeddings::EmbedderConfig::default(),

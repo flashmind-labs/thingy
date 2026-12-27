@@ -4,8 +4,9 @@ use super::User;
 use crate::{
     apps::permissions::{self, ServerHints, ServerTool, ToolSlug},
     apps::{
-        CATALOG, Composio, ComposioSettings, TOOLS_TIMEOUT, catalog_app, connect_url,
-        connected_slugs, custom_mcp, internal, mcp_app, shelf, telegram, tool_hint, valid_slug,
+        CATALOG, CatalogApp, Composio, ComposioSettings, TOOLS_TIMEOUT, catalog_app, connect_url,
+        connected_slugs, custom_mcp, internal, mcp_app, shelf, telegram, tool_hint, toolkit_name,
+        valid_slug,
     },
     protocol::{ApiError, AppAccount, AppIntegration, AppKind, ComposioIntegration, ConnectLink},
     store::Feed,
@@ -49,6 +50,20 @@ pub(super) fn key_last4(raw: &str) -> String {
     let chars: Vec<char> = raw.chars().collect();
     let start = chars.len().saturating_sub(4);
     chars[start..].iter().collect()
+}
+
+/// `app` in the list of apps, with no logo or tool count yet.
+fn catalog_entry(app: &CatalogApp, connected: bool, configured: bool) -> AppIntegration {
+    AppIntegration {
+        slug: app.slug.to_owned(),
+        name: app.name.to_owned(),
+        description: app.description.to_owned(),
+        logo_url: None,
+        connected,
+        configured,
+        kind: app.kind,
+        tool_count: None,
+    }
 }
 
 impl User {
@@ -247,7 +262,7 @@ impl User {
                 let info = dynamic_meta.get(&slug);
                 let label = info
                     .map(|i| i.name.clone())
-                    .unwrap_or_else(|| permissions::capitalize(&slug.replace(['_', '-'], " ")));
+                    .unwrap_or_else(|| toolkit_name(&slug));
                 let about = info.map(|i| i.description.clone()).unwrap_or_default();
                 groups.push(shelf::Group::composio_dynamic(
                     &slug,
@@ -356,7 +371,7 @@ impl User {
         let mut dynamic: Vec<String> = connected
             .iter()
             .filter(|slug| catalog_app(slug).is_none() && valid_slug(slug))
-            .map(|slug| permissions::capitalize(&slug.replace(['_', '-'], " ")))
+            .map(|slug| toolkit_name(slug))
             .collect();
         dynamic.sort();
         names.extend(dynamic);
@@ -419,14 +434,8 @@ impl User {
                     }
                 };
                 AppIntegration {
-                    slug: app.slug.to_owned(),
-                    name: app.name.to_owned(),
-                    description: app.description.to_owned(),
                     logo_url: logos.get(app.slug).cloned(),
-                    connected,
-                    configured,
-                    kind: app.kind,
-                    tool_count: None,
+                    ..catalog_entry(app, connected, configured)
                 }
             })
             .collect();
@@ -447,7 +456,7 @@ impl User {
                 let info = meta.get(&slug);
                 let name = info
                     .map(|i| i.name.clone())
-                    .unwrap_or_else(|| permissions::capitalize(&slug.replace(['_', '-'], " ")));
+                    .unwrap_or_else(|| toolkit_name(&slug));
                 let description = info.map(|i| i.description.clone()).unwrap_or_default();
                 let logo_url = info.and_then(|i| i.logo_url.clone());
                 out.push(AppIntegration {
@@ -540,16 +549,7 @@ impl User {
             || "mail".contains(&q_lower))
             && let Some(fm) = catalog_app("fastmail")
         {
-            out.push(AppIntegration {
-                slug: fm.slug.to_owned(),
-                name: fm.name.to_owned(),
-                description: fm.description.to_owned(),
-                logo_url: None,
-                connected: connected_mcp.contains(fm.slug),
-                configured: true,
-                kind: fm.kind,
-                tool_count: None,
-            });
+            out.push(catalog_entry(fm, connected_mcp.contains(fm.slug), true));
         }
 
         if include_telegram
@@ -559,16 +559,11 @@ impl User {
                 || "chat".contains(&q_lower))
             && let Some(tg) = catalog_app(telegram::TELEGRAM)
         {
-            out.push(AppIntegration {
-                slug: tg.slug.to_owned(),
-                name: tg.name.to_owned(),
-                description: tg.description.to_owned(),
-                logo_url: None,
-                connected: connected_mcp.contains(tg.slug),
-                configured: telegram::available(),
-                kind: tg.kind,
-                tool_count: None,
-            });
+            out.push(catalog_entry(
+                tg,
+                connected_mcp.contains(tg.slug),
+                telegram::available(),
+            ));
         }
 
         for info in found {
@@ -724,28 +719,22 @@ impl User {
     }
 
     pub async fn disconnect_app(&self, slug: &str) -> Result<(), ApiError> {
-        if catalog_app(slug).is_some_and(|app| app.kind == (AppKind::Fastmail {})) {
-            let removed = self
-                .remove_fastmail()
-                .await
-                .map_err(internal("remove MCP server"))?;
-            return if removed {
-                Ok(())
-            } else {
-                Err(ApiError::NotFound {})
-            };
-        }
+        let removed = match catalog_app(slug).map(|app| app.kind) {
+            Some(AppKind::Fastmail {}) => Some(
+                self.remove_fastmail()
+                    .await
+                    .map_err(internal("remove MCP server"))?,
+            ),
+            Some(AppKind::Telegram {}) => Some(
+                self.remove_telegram()
+                    .await
+                    .map_err(internal("remove Telegram accounts"))?,
+            ),
+            Some(AppKind::Composio {}) | None => None,
+        };
 
-        if catalog_app(slug).is_some_and(|app| app.kind == (AppKind::Telegram {})) {
-            let removed = self
-                .remove_telegram()
-                .await
-                .map_err(internal("remove Telegram accounts"))?;
-            return if removed {
-                Ok(())
-            } else {
-                Err(ApiError::NotFound {})
-            };
+        if let Some(removed) = removed {
+            return removed.then_some(()).ok_or(ApiError::NotFound {});
         }
 
         let user = self.external_id();

@@ -10,7 +10,7 @@ use crate::{
 };
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -155,7 +155,7 @@ impl LiveSlots {
     /// A slot for `user`, unless the server or the user is at the limit.
     pub(super) fn take(&self, user: &str) -> Option<LiveSlot> {
         let all = self.all.clone().try_acquire_owned().ok()?;
-        let mut users = self.users.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut users = crate::lock(&self.users);
         let running = users.entry(user.to_owned()).or_default();
 
         if *running >= MAX_LIVE_PER_USER {
@@ -179,7 +179,7 @@ pub(super) struct LiveSlot {
 
 impl Drop for LiveSlot {
     fn drop(&mut self) {
-        let mut users = self.users.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut users = crate::lock(&self.users);
 
         if let Some(running) = users.get_mut(&self.user) {
             *running = running.saturating_sub(1);

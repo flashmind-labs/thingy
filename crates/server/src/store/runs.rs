@@ -133,12 +133,15 @@ fn run(row: &PgRow) -> Result<Run> {
     })
 }
 
+/// Selects what [`run_with_scheduled`] reads, up to the `WHERE`.
+const SELECT_RUN: &str = "SELECT r.id, r.chat_id, r.status,
+        CASE WHEN m.role = 'scheduled' THEN m.content END
+     FROM runs r LEFT JOIN messages m ON m.id = r.prompt_id";
+
 fn run_with_scheduled(row: &PgRow) -> Result<Run> {
     Ok(Run {
-        id: row.try_get(0)?,
-        session_id: row.try_get::<Uuid, _>(1)?.to_string(),
-        status: row.try_get(2)?,
         scheduled: row.try_get(3)?,
+        ..run(row)?
     })
 }
 
@@ -301,11 +304,9 @@ impl Store {
 
     /// The run going on in session `chat`, if any.
     pub(crate) async fn active_run(&self, user: &UserKey, chat: Uuid) -> Result<Option<Run>> {
-        let row = sqlx::query(
-            "SELECT r.id, r.chat_id, r.status, CASE WHEN m.role = 'scheduled' THEN m.content END
-             FROM runs r LEFT JOIN messages m ON m.id = r.prompt_id
-             WHERE r.user_id = $1 AND r.chat_id = $2 AND r.status = 'running'",
-        )
+        let row = sqlx::query(&format!(
+            "{SELECT_RUN} WHERE r.user_id = $1 AND r.chat_id = $2 AND r.status = 'running'"
+        ))
         .bind(user.as_ref())
         .bind(chat)
         .fetch_optional(&self.pool)
@@ -315,11 +316,9 @@ impl Store {
 
     /// The runs going on in any of `user`'s sessions, oldest first.
     pub(crate) async fn active_runs(&self, user: &UserKey) -> Result<Vec<Run>> {
-        let rows = sqlx::query(
-            "SELECT r.id, r.chat_id, r.status, CASE WHEN m.role = 'scheduled' THEN m.content END
-             FROM runs r LEFT JOIN messages m ON m.id = r.prompt_id
-             WHERE r.user_id = $1 AND r.status = 'running' ORDER BY r.seq",
-        )
+        let rows = sqlx::query(&format!(
+            "{SELECT_RUN} WHERE r.user_id = $1 AND r.status = 'running' ORDER BY r.seq"
+        ))
         .bind(user.as_ref())
         .fetch_all(&self.pool)
         .await?;
@@ -364,28 +363,8 @@ impl Store {
             .await
     }
 
-    /// Starts a run for prompt `message` as `create_run` does, and shows the
-    /// prompt in the chat in the same transaction, before any model call.
-    #[cfg(test)]
-    pub(crate) async fn create_prompt_run(
-        &self,
-        user: &UserKey,
-        chat: Uuid,
-        request: &str,
-        message: &str,
-    ) -> Result<CreateRun> {
-        self.start_run(
-            user,
-            chat,
-            request,
-            message,
-            RunOpener::Prompt(message),
-            None,
-        )
-        .await
-    }
-
     /// Starts a prompt run in session `chat`, attaching `bot_id` to a new (or unassigned) chat when owned by `user`.
+    /// The prompt shows in the chat in the same transaction, before any model call.
     pub(crate) async fn create_prompt_run_for_bot(
         &self,
         user: &UserKey,
@@ -506,26 +485,21 @@ impl Store {
         .execute(&mut *tx)
         .await?
         .rows_affected();
-        // Writing in a chat reads it.
-        let read = inserted == 1
-            && matches!(opener, RunOpener::Prompt(_))
+
+        if inserted == 0 {
+            tx.commit().await?;
+            return Ok(self
+                .run_for_request(user, chat, request, Some(message))
+                .await?
+                .unwrap_or(CreateRun::Conflict));
+        }
+
+        // Writing in a chat reads it, and brings an archived chat back to the
+        // lists. Routine runs, and runs that only resume the chat, do neither.
+        let restored = matches!(opener, RunOpener::Prompt(_))
             && sqlx::query(
-                "UPDATE chat_members SET unread = FALSE
-                 WHERE chat_id = $1 AND user_id = $2 AND unread",
-            )
-            .bind(chat)
-            .bind(user)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected()
-                > 0;
-        // A message the user sends brings an archived chat back to the lists.
-        // Routine runs, and runs that only resume the chat, leave it archived.
-        let restored = inserted == 1
-            && matches!(opener, RunOpener::Prompt(_))
-            && sqlx::query(
-                "UPDATE chat_members SET archived = FALSE
-                 WHERE chat_id = $1 AND user_id = $2 AND archived",
+                "UPDATE chat_members SET unread = FALSE, archived = FALSE
+                 WHERE chat_id = $1 AND user_id = $2 AND (unread OR archived)",
             )
             .bind(chat)
             .bind(user)
@@ -535,40 +509,31 @@ impl Store {
                 > 0;
         // A new session shows up in the user's list right away, titled by
         // this first message.
-        let mut bumped =
-            if inserted == 1 && (session == SessionChat::New || bot_bound || restored || read) {
-                log_chat(&mut tx, chat, UpdateOp::Chat, Readers::User(user)).await?
-            } else {
-                Vec::new()
-            };
+        let mut bumped = if session == SessionChat::New || bot_bound || restored {
+            log_chat(&mut tx, chat, UpdateOp::Chat, Readers::User(user)).await?
+        } else {
+            Vec::new()
+        };
+
         // Every device shows the prompt or routine separator until the turn replaces it.
-        if inserted == 1 {
-            match opener {
-                RunOpener::None | RunOpener::Event => {}
-                RunOpener::Prompt(text) => {
-                    bumped.extend(show_opener(&mut tx, Some(user), &run, Role::User, text).await?);
-                }
-                RunOpener::Scheduled(label) => {
-                    bumped.extend(show_opener(&mut tx, None, &run, Role::Scheduled, label).await?);
-                }
+        match opener {
+            RunOpener::None | RunOpener::Event => {}
+            RunOpener::Prompt(text) => {
+                bumped.extend(show_opener(&mut tx, Some(user), &run, Role::User, text).await?);
+            }
+            RunOpener::Scheduled(label) => {
+                bumped.extend(show_opener(&mut tx, None, &run, Role::Scheduled, label).await?);
             }
         }
+
         // A reply in an alert makes it a normal chat.
-        if inserted == 1 && session == SessionChat::Owned && !matches!(opener, RunOpener::Event) {
+        if session == SessionChat::Owned && !matches!(opener, RunOpener::Event) {
             clear_alert(&mut tx, chat).await?;
         }
 
         tx.commit().await?;
         self.announce(&bumped);
-
-        if inserted == 1 {
-            return Ok(CreateRun::Created(run));
-        }
-
-        Ok(self
-            .run_for_request(user, chat, request, Some(message))
-            .await?
-            .unwrap_or(CreateRun::Conflict))
+        Ok(CreateRun::Created(run))
     }
 
     /// The run already made for `request`, or a conflict if the id was reused; `message: None` checks only the chat.
@@ -601,15 +566,11 @@ impl Store {
     }
 
     pub(crate) async fn run(&self, user: &UserKey, id: &str) -> Result<Option<Run>> {
-        let row = sqlx::query(
-            "SELECT r.id, r.chat_id, r.status, CASE WHEN m.role = 'scheduled' THEN m.content END
-             FROM runs r LEFT JOIN messages m ON m.id = r.prompt_id
-             WHERE r.user_id = $1 AND r.id = $2",
-        )
-        .bind(user.as_ref())
-        .bind(id)
-        .fetch_optional(&self.pool)
-        .await?;
+        let row = sqlx::query(&format!("{SELECT_RUN} WHERE r.user_id = $1 AND r.id = $2"))
+            .bind(user.as_ref())
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
         row.as_ref().map(run_with_scheduled).transpose()
     }
 

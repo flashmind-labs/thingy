@@ -4,10 +4,14 @@
 //! its sign-in page on the Mac, or the reply hands out the link. It only
 //! opens a page the user completes, so it runs without asking.
 
+pub(crate) mod app_triggers;
+pub(crate) mod mcp_servers;
+pub(crate) mod webhooks;
+
 use crate::{
     account::user::User,
     app::desktop::{MacError, ask_once},
-    apps::{catalog_app, connected_slugs, permissions, valid_slug},
+    apps::{catalog_app, connected_slugs, toolkit_name, valid_slug},
     protocol::{
         ApiError, AppKind,
         desktop::{Reply, Request},
@@ -94,10 +98,7 @@ impl Tool for ConnectAppTool {
             .get("slug")
             .and_then(Value::as_str)
             .map(|slug| {
-                catalog_app(slug).map_or_else(
-                    || permissions::capitalize(&slug.replace(['_', '-'], " ")),
-                    |app| app.name.to_owned(),
-                )
+                catalog_app(slug).map_or_else(|| toolkit_name(slug), |app| app.name.to_owned())
             })
             .unwrap_or_else(|| "an app".to_owned());
 

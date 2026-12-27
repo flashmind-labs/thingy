@@ -7,6 +7,7 @@
 //! again in the background, and a changed `PATH` applies from the next start.
 //! Only the first start waits for the shell.
 
+use crate::state;
 use std::{
     env, fs,
     io::Read,
@@ -99,13 +100,11 @@ fn read_saved(file: &Path) -> Option<String> {
 
 /// Writes `path` to `file` through a partial file, so a reader never sees half of it.
 fn save(file: &Path, path: &str) {
-    let mut partial = file.as_os_str().to_owned();
-    partial.push(".part");
     let written = file
         .parent()
         .map_or(Ok(()), fs::create_dir_all)
-        .and_then(|()| fs::write(&partial, path))
-        .and_then(|()| fs::rename(&partial, file));
+        .map_err(anyhow::Error::from)
+        .and_then(|()| state::write(file, path.as_bytes()));
 
     if let Err(e) = written {
         log::warn!("keeping the login shell's PATH in {}: {e}", file.display());

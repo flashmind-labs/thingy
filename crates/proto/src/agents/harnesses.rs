@@ -418,7 +418,6 @@ ffi_enum! {
     strum::IntoStaticStr,
     strum::AsRefStr,
     strum::EnumString,
-    strum::EnumIter,
 )]
 #[strum(serialize_all = "lowercase")]
 pub enum ApiProvider {
@@ -441,29 +440,6 @@ pub enum ApiProvider {
 }
 
 impl ApiProvider {
-    /// Every provider, in the order Settings lists them.
-    pub fn all() -> impl Iterator<Item = Self> {
-        <Self as strum::IntoEnumIterator>::iter()
-    }
-
-    /// What the user knows it as.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::OpenRouter => "OpenRouter",
-            Self::ElevenLabs => "ElevenLabs",
-            Self::OpenAi => "OpenAI",
-            Self::Mistral => "Mistral",
-            Self::Anthropic => "Anthropic",
-            Self::Gemini => "Gemini",
-            Self::DeepSeek => "DeepSeek",
-            Self::Moonshot => "Moonshot",
-            Self::Zai => "Z.ai",
-            Self::Venice => "Venice",
-            Self::Meshy => "Meshy",
-            Self::Firecrawl => "Firecrawl",
-        }
-    }
-
     /// The env var tools read the key from.
     pub fn env_var(self) -> &'static str {
         match self {

@@ -47,15 +47,12 @@ struct CreateBotArgs {
     #[serde(default)]
     description: String,
     instructions: String,
-    #[serde(default)]
     avatar_color: Option<String>,
-    #[serde(default)]
     model: Option<String>,
     #[serde(default)]
     apps: Vec<String>,
     #[serde(default)]
     mcp_servers: Vec<String>,
-    #[serde(default)]
     builtin_tools: Option<Vec<String>>,
 }
 
@@ -63,25 +60,16 @@ struct CreateBotArgs {
 #[serde(deny_unknown_fields)]
 struct UpdateBotArgs {
     bot: String,
-    #[serde(default)]
     name: Option<String>,
-    #[serde(default)]
     description: Option<String>,
-    #[serde(default)]
     instructions: Option<String>,
-    #[serde(default)]
     avatar_color: Option<String>,
-    #[serde(default)]
     model: Option<String>,
     #[serde(default)]
     clear_model: bool,
-    #[serde(default)]
     apps: Option<Vec<String>>,
-    #[serde(default)]
     mcp_servers: Option<Vec<String>>,
-    #[serde(default)]
     builtin_tools: Option<Vec<String>>,
-    #[serde(default)]
     enabled: Option<bool>,
 }
 

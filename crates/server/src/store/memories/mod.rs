@@ -241,23 +241,34 @@ impl Store {
             let expires_at = expiry(&valid, kind);
             let pairs = meta.pairs();
 
-            if let Some(space) = self.memory_space(user).await? {
-                let mut builder = space.store.store(&content).expires_at_opt(expires_at);
-                for (key, value) in pairs {
-                    builder = builder.meta(key, &value);
-                }
-
-                Ok(builder.await?)
-            } else {
-                self.insert_raw_memory(&content, expires_at, &pairs).await
-            }
+            self.insert_memory(user, &content, expires_at, &pairs).await
         })
         .await
     }
 
+    /// Inserts a memory, embedded when the server can embed.
+    async fn insert_memory(
+        &self,
+        user: &UserKey,
+        content: &str,
+        expires_at: Option<i64>,
+        pairs: &[(&str, String)],
+    ) -> Result<String> {
+        let Some(space) = self.memory_space(user).await? else {
+            return self.insert_raw_memory(content, expires_at, pairs).await;
+        };
+        let mut builder = space.store.store(content).expires_at_opt(expires_at);
+
+        for (key, value) in pairs {
+            builder = builder.meta(key, value);
+        }
+
+        Ok(builder.await?)
+    }
+
     /// Inserts a memory without an embedding vector when no embedding provider
     /// is configured yet. Once an embedder is enabled, `heal_vectors` embeds it.
-    pub(super) async fn insert_raw_memory(
+    async fn insert_raw_memory(
         &self,
         content: &str,
         expires_at: Option<i64>,
@@ -448,7 +459,7 @@ impl Store {
             };
 
             if before.content != content {
-                self.supersede(user, &before, id).await?;
+                self.supersede(user, &before, id, None).await?;
             }
 
             Ok(true)

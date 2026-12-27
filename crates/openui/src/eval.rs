@@ -3,10 +3,9 @@
 
 use indexmap::IndexMap;
 
-use crate::action::{ActionPlan, ActionStep};
 use crate::ast::{BinaryOp, Call, Node, UnaryOp};
 use crate::schema::{Builtin, Component};
-use crate::value::{Binding, Element, Value, len_f64, locale_compare};
+use crate::value::{ActionPlan, ActionStep, Binding, Element, Value, len_f64, locale_compare};
 
 /// What evaluation reads: `$variables` and the statements resolved only at
 /// runtime (queries and `@Each` items).

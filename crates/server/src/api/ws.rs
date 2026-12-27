@@ -272,24 +272,19 @@ async fn handle_message(
         WsClientMessage::Request { id, op, body } => {
             let Some(auth_state) = auth.as_ref() else {
                 let _ = out_tx
-                    .send(WsServerMessage::Error {
-                        id,
-                        status: 401,
-                        refused: None,
-                        error: ApiError::Unauthorized {},
-                    })
+                    .send(failed(id, 401, None, ApiError::Unauthorized {}))
                     .await;
                 return;
             };
 
             let Some(&parsed_op) = service.ops.get(&op) else {
                 let _ = out_tx
-                    .send(WsServerMessage::Error {
+                    .send(failed(
                         id,
-                        status: 400,
-                        refused: None,
-                        error: ApiError::bad_request(format!("{op} is not a request")),
-                    })
+                        400,
+                        None,
+                        ApiError::bad_request(format!("{op} is not a request")),
+                    ))
                     .await;
                 return;
             };
@@ -301,26 +296,14 @@ async fn handle_message(
                 Ok(caller) => caller,
                 Err(refused) => {
                     let (status, reason, error) = refusal_parts(refused);
-                    let _ = out_tx
-                        .send(WsServerMessage::Error {
-                            id,
-                            status,
-                            refused: reason,
-                            error,
-                        })
-                        .await;
+                    let _ = out_tx.send(failed(id, status, reason, error)).await;
                     return;
                 }
             };
 
             let Some(permit) = service.permit() else {
                 let _ = out_tx
-                    .send(WsServerMessage::Error {
-                        id,
-                        status: 503,
-                        refused: None,
-                        error: ApiError::Internal {},
-                    })
+                    .send(failed(id, 503, None, ApiError::Internal {}))
                     .await;
                 return;
             };
@@ -346,14 +329,7 @@ async fn handle_message(
 
             if active.len() >= MAX_INFLIGHT {
                 drop(permit);
-                let _ = out
-                    .send(WsServerMessage::Error {
-                        id,
-                        status: 503,
-                        refused: None,
-                        error: ApiError::Internal {},
-                    })
-                    .await;
+                let _ = out.send(failed(id, 503, None, ApiError::Internal {})).await;
                 return;
             }
 
@@ -377,12 +353,7 @@ async fn handle_message(
                     }
                     Answer::Once(Err(error)) => {
                         let _ = out
-                            .send(WsServerMessage::Error {
-                                id,
-                                status: http::status(&error),
-                                refused: None,
-                                error,
-                            })
+                            .send(failed(id, http::status(&error), None, error))
                             .await;
                     }
                     Answer::Frames(mut frames) => {
@@ -411,12 +382,7 @@ async fn handle_message(
                                 let error = http::decode::<ApiError>(payload)
                                     .unwrap_or(ApiError::Internal {});
                                 let _ = out
-                                    .send(WsServerMessage::Error {
-                                        id,
-                                        status: http::status(&error),
-                                        refused: None,
-                                        error,
-                                    })
+                                    .send(failed(id, http::status(&error), None, error))
                                     .await;
                                 errored = true;
                                 break;
@@ -471,5 +437,15 @@ fn refusal_parts(refused: Refused) -> (u16, Option<String>, ApiError) {
             (status, Some(label.to_owned()), ApiError::Unauthorized {})
         }
         Refused::Busy => (503, None, ApiError::Internal {}),
+    }
+}
+
+/// Tells the client that request `id` failed.
+fn failed(id: u32, status: u16, refused: Option<String>, error: ApiError) -> WsServerMessage {
+    WsServerMessage::Error {
+        id,
+        status,
+        refused,
+        error,
     }
 }

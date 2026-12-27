@@ -475,16 +475,7 @@ async fn wake_informed(app: &Arc<App>, user: &Arc<User>, rows: &[EventRow]) -> R
         return Ok(Woke::Nothing);
     };
     let earlier: Vec<&TriageRow> = informs.iter().filter(|row| row.id != newest.id).collect();
-    let read_only = match user.app_rules().await {
-        Ok(rules) => pipeline::apps_of(rows)
-            .into_iter()
-            .filter(|app| rules.read_only(app.as_ref()))
-            .collect(),
-        Err(error) => {
-            log::warn!("events: unable to read app permissions: {error:#}; user={user}");
-            Vec::new()
-        }
-    };
+    let read_only = pipeline::read_only_apps(user, rows).await;
     let event = Event {
         label: pipeline::clipped(newest.summary.as_deref().unwrap_or("Account update")),
         description: describe_inform(newest, &earlier, rows, &read_only),
@@ -550,14 +541,7 @@ pub(crate) fn describe_inform(
         }
     }
 
-    if !read_only.is_empty() {
-        let names: Vec<&str> = read_only.iter().map(|app| app.name()).collect();
-        let _ = write!(
-            text,
-            "\n\nThe user set {} to read only: offer nothing that would act there.",
-            names.join(", ")
-        );
-    }
+    pipeline::write_read_only(&mut text, read_only);
 
     text
 }

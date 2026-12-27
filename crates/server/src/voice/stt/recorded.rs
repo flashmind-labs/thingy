@@ -44,10 +44,6 @@ impl RecordedStt {
 }
 
 impl RealtimeStt for RecordedStt {
-    fn open(&self) -> BoxFuture<'_, Result<Session, SttError>> {
-        self.open_for(None, Languages::default())
-    }
-
     fn open_for(
         &self,
         pause: Option<Duration>,

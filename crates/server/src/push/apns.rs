@@ -149,10 +149,6 @@ impl Apns {
         }
     }
 
-    pub async fn wake(&self, token: &str, environment: Environment) -> Result<Delivery> {
-        self.send(token, environment, &Push::wake()).await
-    }
-
     async fn provider_token(&self) -> Result<SecretString> {
         let mut cached = self.token.lock().await;
 

@@ -19,8 +19,8 @@ FROM source AS build
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,target=/src/target,sharing=locked \
-    cargo build --release --package thingy-server --bin thingy-server --bin thingy-admin \
-    && cp target/release/thingy-server target/release/thingy-admin /usr/local/bin/
+    cargo build --release --package thingy-server --bin thingy-server \
+    && cp target/release/thingy-server /usr/local/bin/
 
 FROM node:lts-trixie-slim AS web
 WORKDIR /src
@@ -96,7 +96,7 @@ RUN case "$(uname -m)" in \
     && groupadd --system --gid 47201 cloudflared \
     && useradd --system --uid 47201 --gid cloudflared --no-create-home --shell /usr/sbin/nologin cloudflared \
     && cloudflared --version
-COPY --from=build /usr/local/bin/thingy-server /usr/local/bin/thingy-admin /usr/local/bin/
+COPY --from=build /usr/local/bin/thingy-server /usr/local/bin/
 COPY --from=web /src/apps/desktop/dist /usr/local/share/thingy-web
 COPY deploy/entrypoint.sh /usr/local/bin/thingy-entrypoint
 ENV THINGY_WEB_DIR=/usr/local/share/thingy-web

@@ -120,7 +120,7 @@ impl Store {
             };
 
             if changes(&before, &fact) {
-                self.supersede_because(user, &before, id, reason).await?;
+                self.supersede(user, &before, id, reason).await?;
             }
 
             Ok(true)
@@ -128,13 +128,8 @@ impl Store {
         .await
     }
 
-    /// Keeps `row` as it was, superseded by the memory `by`.
-    pub(super) async fn supersede(&self, user: &UserKey, row: &MemoryRow, by: &str) -> Result<()> {
-        self.supersede_because(user, row, by, None).await
-    }
-
-    /// `supersede`, keeping why when `reason` says.
-    async fn supersede_because(
+    /// Keeps `row` as it was, superseded by the memory `by`, and why when `reason` says.
+    pub(super) async fn supersede(
         &self,
         user: &UserKey,
         row: &MemoryRow,
@@ -150,19 +145,8 @@ impl Store {
             ));
         }
 
-        if let Some(space) = self.memory_space(user).await? {
-            let mut builder = space.store.store(&row.content).expires_at(history_expiry());
-
-            for (key, value) in pairs {
-                builder = builder.meta(key, &value);
-            }
-
-            builder.await?;
-        } else {
-            self.insert_raw_memory(&row.content, Some(history_expiry()), &pairs)
-                .await?;
-        }
-
+        self.insert_memory(user, &row.content, Some(history_expiry()), &pairs)
+            .await?;
         self.trim_history(user, by).await
     }
 

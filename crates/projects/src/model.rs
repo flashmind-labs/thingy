@@ -59,11 +59,6 @@ impl RepoName {
     pub fn owner(&self) -> &str {
         &self.name[..self.slash]
     }
-
-    /// The repository part, without its owner.
-    pub fn repo(&self) -> &str {
-        &self.name[self.slash + 1..]
-    }
 }
 
 impl fmt::Display for RepoName {
@@ -91,11 +86,6 @@ impl ForgejoUrl {
     /// The parsed URL.
     pub fn url(&self) -> &Url {
         &self.0
-    }
-
-    /// Its host name alone, without the port.
-    pub fn hostname(&self) -> &str {
-        self.0.host_str().unwrap_or_default()
     }
 
     /// Its host, with the port when it has one, such as `git.example.com`.

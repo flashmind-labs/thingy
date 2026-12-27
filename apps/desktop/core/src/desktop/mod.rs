@@ -12,9 +12,6 @@ pub mod chrome;
 pub mod escape;
 mod files;
 pub mod hands;
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub mod instant;
-pub mod journal;
 mod mcp;
 pub mod presses;
 pub mod privacy;
@@ -31,16 +28,13 @@ pub mod takeover;
 mod tree;
 mod tunnel;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub mod watch;
+mod watch;
 
 #[cfg(target_os = "macos")]
 mod keys;
 #[cfg(target_os = "macos")]
 mod mac;
-#[cfg(target_os = "macos")]
-mod sight;
 
-pub use hands::{pointer, run_here, screen};
 pub use session::{Connector, Desktop, Ending, Overlay, Place, SessionId, serve};
 
 /// The overlay windows' title. Screenshots leave out every Thingy window.

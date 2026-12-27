@@ -84,17 +84,13 @@ async fn front(
         ));
     }
 
-    let target = Target {
-        host: &host,
-        https: false,
-    };
     let upstream = Upstream {
-        host: host.clone(),
+        host,
         port,
         tls: None,
         sender: AsyncMutex::new(None),
     };
-    Ok(forward(request, &target, &inner, &upstream).await)
+    Ok(forward(request, &inner, &upstream).await)
 }
 
 /// Answers a `CONNECT`, then reads into the tunnel or passes it through.
@@ -153,7 +149,7 @@ async fn read_into(
     let acceptor = TlsAcceptor::from(inner.ca.server_config(&host)?);
     let tls = acceptor.accept(client).await?;
     let upstream = Arc::new(Upstream {
-        host: host.clone(),
+        host,
         port,
         tls: Some(TlsConnector::from(inner.upstream.clone())),
         sender: AsyncMutex::new(None),
@@ -163,13 +159,7 @@ async fn read_into(
         let inner = inner.clone();
         let upstream = upstream.clone();
 
-        async move {
-            let target = Target {
-                host: &upstream.host,
-                https: true,
-            };
-            Ok::<_, Infallible>(forward(request, &target, &inner, &upstream).await)
-        }
+        async move { Ok::<_, Infallible>(forward(request, &inner, &upstream).await) }
     });
     hyper::server::conn::http1::Builder::new()
         .serve_connection(TokioIo::new(tls), service)
@@ -230,20 +220,19 @@ impl Upstream {
 }
 
 /// Swaps the request's placeholders, sends it on and scrubs the response.
-async fn forward(
-    request: Request<Incoming>,
-    target: &Target<'_>,
-    inner: &Inner,
-    upstream: &Upstream,
-) -> Response<Body> {
+async fn forward(request: Request<Incoming>, inner: &Inner, upstream: &Upstream) -> Response<Body> {
     let (mut parts, body) = request.into_parts();
     let entries = inner.entries();
+    let target = Target {
+        host: &upstream.host,
+        https: upstream.tls.is_some(),
+    };
 
-    let (body, whole) = match read_capped(body).await {
-        Ok(Read::Whole(bytes)) => (Vec::from(bytes), true),
+    let mut body = match read_capped(body).await {
+        Ok(Read::Whole(bytes)) => Vec::from(bytes),
         Ok(Read::Over(prefix, rest)) => {
             let passed = Request::from_parts(parts, chain(prefix, rest));
-            return send_on(passed, &[], inner, upstream, target).await;
+            return send_on(passed, &[], inner, upstream).await;
         }
         Err(error) => {
             return text(
@@ -252,9 +241,8 @@ async fn forward(
             );
         }
     };
-    let mut body = body;
 
-    let swapped = match swap_request(&mut parts, &mut body, target, &entries) {
+    let swapped = match swap_request(&mut parts, &mut body, &target, &entries) {
         Ok(swapped) => swapped,
         Err(refusal) => return refuse(&refusal),
     };
@@ -279,7 +267,7 @@ async fn forward(
         );
     }
 
-    if whole && (!body.is_empty() || parts.headers.contains_key(header::CONTENT_LENGTH)) {
+    if !body.is_empty() || parts.headers.contains_key(header::CONTENT_LENGTH) {
         parts
             .headers
             .insert(header::CONTENT_LENGTH, HeaderValue::from(body.len()));
@@ -295,7 +283,7 @@ async fn forward(
         .filter(|entry| entry.allows(target.host))
         .collect();
     let request = Request::from_parts(parts, full(body));
-    send_on(request, &scrubbed, inner, upstream, target).await
+    send_on(request, &scrubbed, inner, upstream).await
 }
 
 /// Sends `request` to the server and returns its response, with the values
@@ -305,15 +293,17 @@ async fn send_on(
     entries: &[Arc<Entry>],
     inner: &Inner,
     upstream: &Upstream,
-    target: &Target<'_>,
 ) -> Response<Body> {
     let response = match upstream.send(request, inner).await {
         Ok(response) => response,
         Err(error) => {
-            log::info!("secrets proxy: reaching {} failed: {error:#}", target.host);
+            log::info!(
+                "secrets proxy: reaching {} failed: {error:#}",
+                upstream.host
+            );
             return text(
                 StatusCode::BAD_GATEWAY,
-                &format!("Thingy's proxy could not reach {}: {error}", target.host),
+                &format!("Thingy's proxy could not reach {}: {error}", upstream.host),
             );
         }
     };
@@ -340,7 +330,7 @@ async fn send_on(
         Ok(Read::Over(prefix, rest)) => Response::from_parts(parts, chain(prefix, rest)),
         Err(error) => text(
             StatusCode::BAD_GATEWAY,
-            &format!("Reading {}'s answer failed: {error}", target.host),
+            &format!("Reading {}'s answer failed: {error}", upstream.host),
         ),
     }
 }

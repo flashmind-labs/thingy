@@ -5,12 +5,8 @@
 //! profile prints before the command is dropped, and only the end of each
 //! stream is kept.
 
-use super::brew::tail;
-use std::{
-    path::{Path, PathBuf},
-    process::Stdio,
-    time::Duration,
-};
+use super::{brew::tail, files::folder};
+use std::{path::Path, process::Stdio, time::Duration};
 use thingy_proto::desktop::{COMMAND_TIMEOUT_MAX_SECS, CommandRun, Reply};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
@@ -112,27 +108,6 @@ pub(super) async fn run_with(
         stderr: super::sessions::scrub(collect(stderr).await),
         timed_out,
     })
-}
-
-/// Where the command runs: `cwd` with a leading `~` read as `home`, else
-/// `home`. It must be a folder that exists.
-pub(super) fn folder(cwd: Option<&Path>, home: Option<&Path>) -> Result<PathBuf, String> {
-    let home_or = |rest: &Path| match home {
-        Some(home) => Ok(home.join(rest)),
-        None => Err("This computer has no home folder to run the command in.".to_owned()),
-    };
-    let dir = match cwd {
-        None => home_or(Path::new(""))?,
-        Some(cwd) => match cwd.strip_prefix("~") {
-            Ok(rest) => home_or(rest)?,
-            Err(_) => cwd.to_path_buf(),
-        },
-    };
-
-    match dir.is_dir() {
-        true => Ok(dir),
-        false => Err(format!("{} is not a folder on this Mac.", dir.display())),
-    }
 }
 
 /// Kills the command and everything in its process group.

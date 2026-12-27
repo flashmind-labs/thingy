@@ -8,6 +8,12 @@
 //! commands and use files" switch, a Mac kept to reading, and a turn on
 //! untrusted text, which reads but never runs or saves anything.
 
+pub(super) mod alarm;
+pub(super) mod contacts;
+pub(crate) mod mac;
+pub(super) mod notify_user;
+pub(super) mod open_app;
+
 use iroh::endpoint::Connection;
 use std::{fmt::Write, path::PathBuf};
 

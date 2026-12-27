@@ -1,6 +1,7 @@
 //! What a memory is about: the user, a machine, a project or an account.
 
 use super::MAX_SCOPE_NAME;
+use crate::store::NodeRow;
 use anyhow::{Result, ensure};
 use iroh::EndpointId;
 
@@ -18,6 +19,28 @@ pub enum Scope {
 }
 
 impl Scope {
+    /// The scope the model named; a machine is named by its name.
+    pub(crate) fn named(text: &str, machines: &[NodeRow]) -> Option<Self> {
+        let text = text.trim();
+
+        if text.eq_ignore_ascii_case("user") {
+            return Some(Self::User);
+        }
+
+        let (kind, name) = text.split_once(':')?;
+
+        match kind.trim().to_ascii_lowercase().as_str() {
+            "project" => Self::project(name).ok(),
+            "account" => Self::account(name).ok(),
+            "machine" => machines
+                .iter()
+                .find(|machine| machine.name.eq_ignore_ascii_case(name.trim()))
+                .and_then(|machine| machine.endpoint.parse::<EndpointId>().ok())
+                .map(Self::Machine),
+            _ => None,
+        }
+    }
+
     /// A project scope, its name trimmed and lowercased so "Thingy" and "thingy" are one.
     pub fn project(name: &str) -> Result<Self> {
         Ok(Self::Project(scope_name(name)?))

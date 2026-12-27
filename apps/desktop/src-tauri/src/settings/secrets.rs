@@ -4,7 +4,7 @@
 //! once, on its way to the server; nothing here keeps or logs it.
 
 use crate::{
-    error::{DesktopError, Result, unknown_op},
+    error::{DesktopError, Result, known, plain},
     thingy::Service,
 };
 use serde::Serialize;
@@ -47,16 +47,10 @@ impl From<Secret> for SecretView {
 /// lists none.
 #[tauri::command]
 pub async fn list_secrets(thingy: Service<'_>) -> Result<Option<Vec<SecretView>>> {
-    let secrets = match thingy.call(ListSecrets {}).await {
-        Ok(secrets) => secrets,
-        Err(e) if unknown_op(&e) => return Ok(None),
-        Err(e) => return Err(e),
+    let Some(secrets) = known(thingy.call(ListSecrets {}).await)? else {
+        return Ok(None);
     };
-    let allows = match thingy.call(ListSecretAllows {}).await {
-        Ok(allows) => allows,
-        Err(e) if unknown_op(&e) => Vec::new(),
-        Err(e) => return Err(e),
-    };
+    let allows = known(thingy.call(ListSecretAllows {}).await)?.unwrap_or_default();
 
     Ok(Some(with_allows(secrets, allows)))
 }
@@ -67,7 +61,7 @@ pub async fn list_secrets(thingy: Service<'_>) -> Result<Option<Vec<SecretView>>
 pub async fn forget_secret_allow(thingy: Service<'_>, name: String, host: String) -> Result<()> {
     match thingy.call(ForgetSecretAllow { name, host }).await {
         Err(DesktopError::Api(ApiError::NotFound {})) => Ok(()),
-        answer => plain(answer),
+        answer => plain(answer, "secret"),
     }
 }
 
@@ -105,7 +99,7 @@ pub async fn add_secret(
         hosts,
     };
 
-    plain(thingy.call(request).await).map(SecretView::from)
+    plain(thingy.call(request).await, "secret").map(SecretView::from)
 }
 
 /// Changes secret `name`'s hosts, replaces its value, or both; `None`, or
@@ -123,12 +117,12 @@ pub async fn update_secret(
         value: value.and_then(tidy_value),
     };
 
-    plain(thingy.call(request).await).map(SecretView::from)
+    plain(thingy.call(request).await, "secret").map(SecretView::from)
 }
 
 #[tauri::command]
 pub async fn delete_secret(thingy: Service<'_>, name: String) -> Result<()> {
-    plain(thingy.call(DeleteSecret { name }).await)
+    plain(thingy.call(DeleteSecret { name }).await, "secret")
 }
 
 /// `value` trimmed, or `None` when nothing is left.
@@ -136,20 +130,6 @@ fn tidy_value(value: SecretText) -> Option<SecretText> {
     match value.expose().trim() {
         "" => None,
         text => Some(SecretText::new(text)),
-    }
-}
-
-/// A refusal as the server worded it, and a secret gone since it was listed
-/// in words the page can show.
-fn plain<T>(answer: Result<T>) -> Result<T> {
-    match answer {
-        Err(DesktopError::Api(ApiError::BadRequest { message })) => {
-            Err(DesktopError::BadRequest(message))
-        }
-        Err(DesktopError::Api(ApiError::NotFound {})) => Err(DesktopError::BadRequest(
-            "That secret is gone. It may have been deleted elsewhere.".into(),
-        )),
-        answer => answer,
     }
 }
 

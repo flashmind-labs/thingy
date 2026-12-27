@@ -12,7 +12,6 @@
 //! assert_eq!(root.component, Component::Stack);
 //! ```
 
-mod action;
 mod ast;
 mod eval;
 mod expr;
@@ -29,14 +28,15 @@ use std::fmt;
 
 use serde::Serialize;
 
-pub use action::{ActionPlan, ActionStep, ButtonAction};
 pub use ast::{BinaryOp, Call, Node, RuntimeRefKind, UnaryOp};
 pub use eval::{Scope, evaluate, evaluate_element};
 pub use parser::{Meta, MutationStatement, ParseResult, QueryStatement, StreamParser, parse};
 pub use schema::{Component, Param, ROOT_COMPONENT, Shape, TONES};
 pub use state::{Evaluated, HostAction, RuntimeError, State};
 pub use validate::{ErrorCode, Severity, ValidationError};
-pub use value::{Binding, Element, Value, js_number_to_string};
+pub use value::{
+    ActionPlan, ActionStep, Binding, ButtonAction, Element, Value, js_number_to_string,
+};
 
 /// The name of a statement in a block (`name = ...`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]

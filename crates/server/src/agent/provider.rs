@@ -15,7 +15,7 @@ use secrecy::ExposeSecret;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{
-    Arc, PoisonError, RwLock,
+    Arc, RwLock,
     atomic::{AtomicBool, Ordering},
 };
 use std::time::Duration;
@@ -50,6 +50,13 @@ pub struct MultiProvider {
     http: reqwest::Client,
 }
 
+impl ChatGptSlot {
+    fn new(tokens: Arc<ChatGptTokens>) -> Self {
+        let provider = Arc::new(ResponsesProvider::new(tokens.clone()));
+        Self { tokens, provider }
+    }
+}
+
 impl Default for MultiProvider {
     fn default() -> Self {
         Self::new(None, None)
@@ -61,10 +68,7 @@ impl MultiProvider {
         openrouter: Option<Arc<dyn LlmProvider>>,
         chatgpt_tokens: Option<Arc<ChatGptTokens>>,
     ) -> Self {
-        let chatgpt = chatgpt_tokens.map(|tokens| {
-            let provider = Arc::new(ResponsesProvider::new(tokens.clone()));
-            ChatGptSlot { tokens, provider }
-        });
+        let chatgpt = chatgpt_tokens.map(ChatGptSlot::new);
         let http = thingy_proto::https::client()
             .timeout(CHATGPT_MODELS_TIMEOUT)
             .build()
@@ -79,29 +83,16 @@ impl MultiProvider {
     }
 
     pub fn set_openrouter(&self, provider: Option<Arc<dyn LlmProvider>>) {
-        *self
-            .openrouter
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = provider;
+        *crate::write(&self.openrouter) = provider;
     }
 
     pub fn set_chatgpt(&self, tokens: Option<Arc<ChatGptTokens>>) {
-        let slot = tokens.map(|tokens| {
-            let provider = Arc::new(ResponsesProvider::new(tokens.clone()));
-            ChatGptSlot { tokens, provider }
-        });
-        *self.chatgpt.write().unwrap_or_else(PoisonError::into_inner) = slot;
-        self.chatgpt_windows
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
+        *crate::write(&self.chatgpt) = tokens.map(ChatGptSlot::new);
+        crate::write(&self.chatgpt_windows).clear();
     }
 
     pub fn has_openrouter(&self) -> bool {
-        self.openrouter
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some()
+        crate::read(&self.openrouter).is_some()
     }
 
     /// Lets completions run on OpenRouter, or keeps them off it.
@@ -120,25 +111,17 @@ impl MultiProvider {
     }
 
     pub fn has_chatgpt(&self) -> bool {
-        self.chatgpt
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some()
+        crate::read(&self.chatgpt).is_some()
     }
 
     pub fn chatgpt_tokens(&self) -> Option<Arc<ChatGptTokens>> {
-        self.chatgpt
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
+        crate::read(&self.chatgpt)
             .as_ref()
             .map(|slot| slot.tokens.clone())
     }
 
     fn openrouter(&self) -> Option<Arc<dyn LlmProvider>> {
-        self.openrouter
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        crate::read(&self.openrouter).clone()
     }
 
     /// OpenRouter for completions; `None` while the owner keeps them off it.
@@ -147,10 +130,7 @@ impl MultiProvider {
     }
 
     fn chatgpt(&self) -> Option<ChatGptSlot> {
-        self.chatgpt
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        crate::read(&self.chatgpt).clone()
     }
 
     /// Lists ChatGPT plan models with `openai:`-prefixed IDs and caches any
@@ -180,10 +160,7 @@ impl MultiProvider {
         };
 
         let models = parse_chatgpt_models(&response)?;
-        let mut windows = self
-            .chatgpt_windows
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut windows = crate::write(&self.chatgpt_windows);
         windows.clear();
 
         for info in &models {
@@ -416,10 +393,7 @@ impl LlmProvider for MultiProvider {
 
     async fn context_window(&self, model: &Model) -> Option<u32> {
         match model.provider {
-            Provider::OpenAi => self
-                .chatgpt_windows
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
+            Provider::OpenAi => crate::read(&self.chatgpt_windows)
                 .get(model.name())
                 .copied(),
             _ => match self.openrouter() {
@@ -462,13 +436,11 @@ impl LlmProvider for MultiProvider {
         );
 
         match (cg_models, or_models) {
-            (None, None) => None,
-            (Some(cg), None) => Some(cg),
-            (None, Some(or)) => Some(or),
             (Some(mut cg), Some(or)) => {
                 cg.extend(or);
                 Some(cg)
             }
+            (cg, or) => cg.or(or),
         }
     }
 

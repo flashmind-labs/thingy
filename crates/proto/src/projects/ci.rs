@@ -117,21 +117,6 @@ ffi_enum! {
     }
 }
 
-impl RunState {
-    /// Done, one way or another.
-    pub fn finished(self) -> bool {
-        matches!(
-            self,
-            Self::Passed {} | Self::Failed {} | Self::Cancelled {} | Self::Skipped {}
-        )
-    }
-
-    /// Not done yet.
-    pub fn going(self) -> bool {
-        matches!(self, Self::Queued {} | Self::Waiting {} | Self::Running {})
-    }
-}
-
 wire_structs! {
     /// Where a running run is: its current job and, where the host gives
     /// steps, the current step.

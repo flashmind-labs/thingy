@@ -24,7 +24,6 @@ const VENDOR: &str = "google/";
 /// One Gemini model's embeddings through Google.
 pub(crate) struct GoogleEmbedding {
     http: EmbeddingHttp,
-    base_url: String,
     key: SecretString,
     model: &'static EmbeddingModel,
     /// Google's own name for `model`.
@@ -36,7 +35,6 @@ impl GoogleEmbedding {
     pub(crate) fn new(key: SecretString, model: &'static EmbeddingModel) -> Option<Self> {
         Some(Self {
             http: EmbeddingHttp::new("Google"),
-            base_url: BASE_URL.to_owned(),
             key,
             model,
             name: model.id.strip_prefix(VENDOR)?,
@@ -46,7 +44,7 @@ impl GoogleEmbedding {
     /// The vector of `part`. Google merges the parts of one content into one
     /// vector, so each text goes in a call of its own.
     async fn call(&self, part: Value) -> Result<Vec<f32>> {
-        let url = format!("{}/models/{}:embedContent", self.base_url, self.name);
+        let url = format!("{BASE_URL}/models/{}:embedContent", self.name);
         let body = json!({ "content": { "parts": [part] } });
         let reply: Reply = self
             .http

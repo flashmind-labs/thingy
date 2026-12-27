@@ -1,13 +1,13 @@
 //! Live transcription through Mistral's realtime API.
 
-use super::{AUDIO_QUEUE, HEARD_QUEUE, Heard, RealtimeStt, Session, SttError};
+use super::{AUDIO_QUEUE, HEARD_QUEUE, Heard, Languages, RealtimeStt, Session, SttError};
 use bytes::Bytes;
 use flashmind::llm::{
     MistralProvider,
     mistral::{AudioSink, RealtimeTranscriptionRequest, TranscriptionEvent},
 };
 use futures::{Stream, StreamExt, future::BoxFuture};
-use std::{future::Future, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use tokio::{
     sync::mpsc::{self, Receiver, Sender},
     time::{Instant, sleep, timeout},
@@ -30,7 +30,11 @@ impl MistralStt {
 }
 
 impl RealtimeStt for MistralStt {
-    fn open(&self) -> BoxFuture<'_, Result<Session, SttError>> {
+    fn open_for(
+        &self,
+        _: Option<Duration>,
+        _: Languages,
+    ) -> BoxFuture<'_, Result<Session, SttError>> {
         Box::pin(async move {
             let request = RealtimeTranscriptionRequest::new(self.model.clone());
             let opened = timeout(OPEN_TIMEOUT, self.provider.realtime_transcription(request)).await;
@@ -56,26 +60,10 @@ impl RealtimeStt for MistralStt {
     }
 }
 
-/// Where `pump` sends the audio: Mistral's `AudioSink`, or a fake in tests.
-trait AudioOut {
-    fn send(&self, pcm: Bytes) -> impl Future<Output = anyhow::Result<()>> + Send;
-    fn finish(self) -> impl Future<Output = anyhow::Result<()>> + Send;
-}
-
-impl AudioOut for AudioSink {
-    fn send(&self, pcm: Bytes) -> impl Future<Output = anyhow::Result<()>> + Send {
-        AudioSink::send(self, pcm)
-    }
-
-    fn finish(self) -> impl Future<Output = anyhow::Result<()>> + Send {
-        AudioSink::finish(self)
-    }
-}
-
 /// Moves audio to Mistral and text back; audio that ends before any was sent is silence (Mistral refuses empty sessions).
 async fn pump(
     mut chunks: Receiver<Vec<u8>>,
-    sink: impl AudioOut,
+    sink: AudioSink,
     mut events: impl Stream<Item = anyhow::Result<TranscriptionEvent>> + Unpin,
     said: Sender<Result<Heard, SttError>>,
 ) {

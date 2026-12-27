@@ -45,6 +45,7 @@ mod grants;
 mod habits;
 mod instance;
 pub(crate) use habits::DuplicateHabit;
+pub use habits::{HabitDay, HabitStatus, HabitSummary};
 mod location;
 mod memories;
 mod merge;
@@ -81,9 +82,7 @@ pub use apps::{CustomMcp, McpServerRow};
 pub use blobs::{Blobs, PgBlobs};
 pub(crate) use bots::AVATAR_COLORS;
 pub use bots::{BotRow, BotTool, NewBot, UpdateBot};
-pub use credentials::{
-    AgentTokenRow, CredentialRow, GitHubAccountRow, GitLogin, NewCredential, NewGitHubAccount,
-};
+pub use credentials::{CredentialRow, GitHubAccountRow, NewCredential, NewGitHubAccount};
 pub(crate) use cron_jobs::{ArmedCronJob, decode_schedule};
 pub(crate) use crons::{CronRun, LabelSource, RoutineName, UnnamedRoutine};
 use dashboard_folders::DashboardFolders;

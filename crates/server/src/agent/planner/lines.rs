@@ -209,15 +209,7 @@ impl FromStr for Line {
                 Ok(Self::Press(keys.parse::<KeyPress>()?))
             }
             "scroll" => scroll(rest),
-            "open" | "open_url" => {
-                let target = text(rest);
-
-                if target.is_empty() {
-                    return Err("open needs an app or a URL".to_owned());
-                }
-
-                Ok(Self::Open(target))
-            }
+            "open" | "open_url" => Ok(Self::Open(needed(rest, "open needs an app or a URL")?)),
             "look" => match text(rest).to_lowercase().as_str() {
                 "" => Ok(Self::Look),
                 "more" | "all" => Ok(Self::LookMore),
@@ -225,15 +217,7 @@ impl FromStr for Line {
                     "look does not take {other:?}; write find \"words\""
                 )),
             },
-            "find" => {
-                let name = text(rest);
-
-                if name.is_empty() {
-                    return Err("find needs a name, in quotes".to_owned());
-                }
-
-                Ok(Self::Find(name))
-            }
+            "find" => Ok(Self::Find(needed(rest, "find needs a name, in quotes")?)),
             "page" => page(rest),
             "screenshot" => Ok(Self::Screenshot(text(rest))),
             "see" => Ok(Self::See(text(rest))),
@@ -255,36 +239,22 @@ impl FromStr for Line {
                 let said = text(rest);
                 Ok(Self::Done((!said.is_empty()).then_some(said)))
             }
-            "task" => {
-                let goal = text(rest);
-
-                if goal.is_empty() {
-                    return Err("task needs the job, in quotes".to_owned());
-                }
-
-                Ok(Self::Task(goal))
-            }
-            "run" => {
-                let command = text(rest);
-
-                if command.is_empty() {
-                    return Err("run needs the command, in quotes".to_owned());
-                }
-
-                Ok(Self::Run(command))
-            }
-            "server" => {
-                let command = text(rest);
-
-                if command.is_empty() {
-                    return Err("server needs the command, in quotes".to_owned());
-                }
-
-                Ok(Self::Server(command))
-            }
+            "task" => Ok(Self::Task(needed(rest, "task needs the job, in quotes")?)),
+            "run" => Ok(Self::Run(needed(rest, "run needs the command, in quotes")?)),
+            "server" => Ok(Self::Server(needed(
+                rest,
+                "server needs the command, in quotes",
+            )?)),
             _ => Err(format!("{verb:?} is not a command")),
         }
     }
+}
+
+/// The text in `rest`, or `error` when there is none.
+fn needed(rest: &str, error: &str) -> Result<String, String> {
+    Some(text(rest))
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| error.to_owned())
 }
 
 /// `page`, `page click #N` or `page type #N "text" [submit]`.
@@ -597,15 +567,12 @@ impl LineReader {
 
     /// The words of the current line not sent yet; `whole` once the line ended.
     fn words(&self, whole: bool) -> Option<String> {
-        let words = match self.kind {
-            Kind::Prose => self.line.trim_start().to_owned(),
-            _ => return None,
-        };
-        let words = if whole && self.kind == Kind::Prose {
-            words.trim_end().to_owned()
-        } else {
-            words
-        };
+        if self.kind != Kind::Prose {
+            return None;
+        }
+
+        let words = self.line.trim_start();
+        let words = if whole { words.trim_end() } else { words };
         let new: String = words.chars().skip(self.sent).collect();
         (!new.is_empty()).then_some(new)
     }

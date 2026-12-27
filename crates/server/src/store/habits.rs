@@ -4,7 +4,6 @@ use super::{Store, format_time};
 use crate::account::user::UserKey;
 use anyhow::{Result, bail};
 use chrono::{Days, NaiveDate, Utc};
-use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -12,6 +11,37 @@ use uuid::Uuid;
 #[derive(Debug, thiserror::Error)]
 #[error("a habit of that name already exists")]
 pub(crate) struct DuplicateHabit;
+
+/// A habit in the list of them.
+pub struct HabitSummary {
+    pub name: String,
+    pub frequency: String,
+    pub created_at: String,
+    pub total_logs: i64,
+    /// Days in a row with a log.
+    pub streak: i64,
+}
+
+/// One habit over its last `days`.
+pub struct HabitStatus {
+    pub name: String,
+    pub frequency: String,
+    pub created_at: String,
+    pub days: i64,
+    pub logged_days: usize,
+    /// Logged days out of `days`, from 0 to 1, to two decimals.
+    pub completion_rate: f64,
+    /// Days in a row with a log.
+    pub streak: i64,
+    pub logs: Vec<HabitDay>,
+}
+
+/// What was logged of a habit on one day.
+pub struct HabitDay {
+    pub date: NaiveDate,
+    pub total: f64,
+    pub notes: Option<String>,
+}
 
 impl Store {
     pub(crate) async fn create_habit(
@@ -49,7 +79,7 @@ impl Store {
         id.ok_or_else(|| DuplicateHabit.into())
     }
 
-    pub(crate) async fn list_habits(&self, user: &UserKey) -> Result<Vec<Value>> {
+    pub(crate) async fn list_habits(&self, user: &UserKey) -> Result<Vec<HabitSummary>> {
         let rows = sqlx::query(
             "SELECT h.id, h.name, h.frequency, h.created_at,
                     (SELECT COUNT(*) FROM habit_logs l WHERE l.habit_id=h.id)
@@ -64,13 +94,13 @@ impl Store {
 
         for r in rows {
             let habit_id: String = r.try_get(0)?;
-            result.push(json!({
-                "name": r.try_get::<String, _>(1)?,
-                "frequency": r.try_get::<String, _>(2)?,
-                "created_at": format_time(r.try_get(3)?),
-                "total_logs": r.try_get::<i64, _>(4)?,
-                "current_streak": self.habit_streak(&habit_id).await?,
-            }));
+            result.push(HabitSummary {
+                name: r.try_get(1)?,
+                frequency: r.try_get(2)?,
+                created_at: format_time(r.try_get(3)?),
+                total_logs: r.try_get(4)?,
+                streak: self.habit_streak(&habit_id).await?,
+            });
         }
 
         Ok(result)
@@ -104,12 +134,13 @@ impl Store {
         Ok(())
     }
 
+    /// The habit over its last `days`; `None` when the user tracks none by that name.
     pub(crate) async fn habit_status(
         &self,
         user: &UserKey,
         habit_name: &str,
         days: i64,
-    ) -> Result<Value> {
+    ) -> Result<Option<HabitStatus>> {
         let row = sqlx::query(
             "SELECT id, name, frequency, created_at FROM habits
              WHERE user_id=$1 AND name=$2 AND NOT archived",
@@ -119,7 +150,7 @@ impl Store {
         .fetch_optional(&self.pool)
         .await?;
         let Some(row) = row else {
-            return Ok(json!({"error": "habit not found"}));
+            return Ok(None);
         };
         let habit_id: String = row.try_get(0)?;
         // Today is one of the days.
@@ -140,29 +171,28 @@ impl Store {
         .await?
         .into_iter()
         .map(|r| {
-            Ok(json!({
-                "date": r.try_get::<NaiveDate, _>(0)?.format("%Y-%m-%d").to_string(),
-                "total": r.try_get::<f64, _>(1)?,
-                "notes": r.try_get::<Option<String>, _>(2)?,
-            }))
+            Ok(HabitDay {
+                date: r.try_get(0)?,
+                total: r.try_get(1)?,
+                notes: r.try_get(2)?,
+            })
         })
         .collect::<Result<Vec<_>>>()?;
 
-        let logged_days = logs.len() as f64;
         let rate = if days > 0 {
-            logged_days / days as f64
+            logs.len() as f64 / days as f64
         } else {
             0.0
         };
-        Ok(json!({
-            "name": row.try_get::<String, _>(1)?,
-            "frequency": row.try_get::<String, _>(2)?,
-            "created_at": format_time(row.try_get(3)?),
-            "days_queried": days,
-            "logged_days": logged_days as i64,
-            "completion_rate": (rate * 100.0).round() / 100.0,
-            "current_streak": self.habit_streak(&habit_id).await?,
-            "logs": logs,
+        Ok(Some(HabitStatus {
+            name: row.try_get(1)?,
+            frequency: row.try_get(2)?,
+            created_at: format_time(row.try_get(3)?),
+            days,
+            logged_days: logs.len(),
+            completion_rate: (rate * 100.0).round() / 100.0,
+            streak: self.habit_streak(&habit_id).await?,
+            logs,
         }))
     }
 

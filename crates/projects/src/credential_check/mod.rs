@@ -30,28 +30,17 @@ struct UserReply {
 /// Asks hosts about tokens.
 pub struct Checker {
     client: Client,
-    github_api: String,
 }
 
 impl Checker {
     /// A checker that asks through `client`, which the caller builds with the limits its place needs.
     pub fn new(client: Client) -> Self {
-        Self {
-            client,
-            github_api: GITHUB_API.to_owned(),
-        }
-    }
-
-    /// Asks GitHub's API at `base` instead of `https://api.github.com`, for a GitHub Enterprise
-    /// server or a test.
-    pub fn github_at(mut self, base: &str) -> Self {
-        self.github_api = base.trim_end_matches('/').to_owned();
-        self
+        Self { client }
     }
 
     /// `GET https://api.github.com/user` with `token`.
     pub async fn github(&self, token: &SecretString) -> Checked {
-        self.user(&format!("{}/user", self.github_api), "GitHub", token)
+        self.user(&format!("{GITHUB_API}/user"), "GitHub", token)
             .await
     }
 
@@ -59,7 +48,7 @@ impl Checker {
     pub async fn github_orgs(&self, token: &SecretString) -> Vec<String> {
         let sent = self
             .client
-            .get(format!("{}/user/orgs?per_page={MAX_ORGS}", self.github_api))
+            .get(format!("{GITHUB_API}/user/orgs?per_page={MAX_ORGS}"))
             .header(header::ACCEPT, "application/vnd.github+json")
             .header(
                 header::AUTHORIZATION,

@@ -26,7 +26,7 @@ use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use flashmind::memory::{EmbeddingProvider, FlashmemError, MemoryStore};
 use sqlx::{PgPool, Row};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 
 /// Longest move error kept, in characters.
 const MAX_ERROR_CHARS: usize = 300;
@@ -59,6 +59,13 @@ impl EmbeddingProvider for DisabledEmbedding {
 struct SpacesInner {
     embedders: Embedders,
     stores: Vec<MemoryStore>,
+}
+
+impl SpacesInner {
+    /// Where model `id` is in `embedders.models` and `stores`.
+    fn position(&self, id: &str) -> Option<usize> {
+        self.embedders.models.iter().position(|e| e.model.id == id)
+    }
 }
 
 /// One `MemoryStore` per model the server can embed with, hot-swappable when
@@ -124,31 +131,22 @@ impl Spaces {
         Ok(())
     }
 
+    fn read(&self) -> RwLockReadGuard<'_, SpacesInner> {
+        self.inner.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub(crate) fn has_embedders(&self) -> bool {
-        !self
-            .inner
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .embedders
-            .is_empty()
+        !self.read().embedders.is_empty()
     }
 
     pub(crate) fn default_model(&self) -> &'static EmbeddingModel {
-        self.inner
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .embedders
-            .default
+        self.read().embedders.default
     }
 
     /// The store of model `id`, if an embedder for `id` is active.
     fn try_space(&self, id: &str) -> Option<Space> {
-        let inner = self.inner.read().unwrap_or_else(PoisonError::into_inner);
-        let at = inner
-            .embedders
-            .models
-            .iter()
-            .position(|e| e.model.id == id)?;
+        let inner = self.read();
+        let at = inner.position(id)?;
         Some(Space {
             model: inner.embedders.models[at].model,
             store: inner.stores[at].clone(),
@@ -157,7 +155,7 @@ impl Spaces {
 
     /// What embeds with model `id`, if the server has it.
     fn embedder(&self, id: &str) -> Option<Embedder> {
-        let inner = self.inner.read().unwrap_or_else(PoisonError::into_inner);
+        let inner = self.read();
         inner.embedders.get(id).cloned()
     }
 
@@ -169,13 +167,9 @@ impl Spaces {
 
     /// A store for operations that read or write no vector.
     pub(crate) fn any(&self) -> MemoryStore {
-        let inner = self.inner.read().unwrap_or_else(PoisonError::into_inner);
-        if let Some(at) = inner
-            .embedders
-            .models
-            .iter()
-            .position(|e| e.model.id == inner.embedders.default.id)
-        {
+        let inner = self.read();
+
+        if let Some(at) = inner.position(inner.embedders.default.id) {
             return inner.stores[at].clone();
         }
         inner
@@ -187,14 +181,14 @@ impl Spaces {
 
     /// The model `picked`, else the server's default.
     fn wanted(&self, picked: Option<&str>) -> &'static EmbeddingModel {
-        let inner = self.inner.read().unwrap_or_else(PoisonError::into_inner);
+        let inner = self.read();
         picked
             .and_then(|id| inner.embedders.get(id))
             .map_or(inner.embedders.default, |e| e.model)
     }
 
     fn model_choices(&self) -> (Vec<EmbeddingModelChoice>, String) {
-        let inner = self.inner.read().unwrap_or_else(PoisonError::into_inner);
+        let inner = self.read();
         let choices = inner
             .embedders
             .models
@@ -211,12 +205,7 @@ impl Spaces {
     }
 
     fn has_model(&self, id: &str) -> bool {
-        self.inner
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .embedders
-            .get(id)
-            .is_some()
+        self.read().embedders.get(id).is_some()
     }
 
     /// Moves the vectors of a table made before `memory_vectors` into it, as
@@ -233,13 +222,7 @@ impl Spaces {
             return Ok(());
         }
 
-        let model = self
-            .inner
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .embedders
-            .legacy
-            .id;
+        let model = self.read().embedders.legacy.id;
         let Some(space) = self.try_space(model) else {
             return Ok(());
         };
@@ -312,10 +295,7 @@ impl Store {
 
         let row = self.space_row(user).await?;
 
-        match self.memories.try_space(&row.model) {
-            Some(space) => Ok(Some(space)),
-            None => self.memories.space(&row.model).map(Some),
-        }
+        self.memories.space(&row.model).map(Some)
     }
 
     /// What `user`'s documents are embedded with: the model their memories are
@@ -327,14 +307,20 @@ impl Store {
         Ok(self.memories.embedder(space.model.id))
     }
 
-    /// The model `user`'s memories should be in: their pick, else the default.
-    async fn wanted_model(&self, user: &UserKey) -> Result<&'static EmbeddingModel> {
-        let picked: Option<String> =
+    /// The model `user` picked, if any.
+    async fn picked_model(&self, user: &UserKey) -> Result<Option<String>> {
+        Ok(
             sqlx::query_scalar("SELECT embedding_model FROM users WHERE id = $1")
                 .bind(user.as_ref())
                 .fetch_optional(&self.pool)
                 .await?
-                .flatten();
+                .flatten(),
+        )
+    }
+
+    /// The model `user`'s memories should be in: their pick, else the default.
+    async fn wanted_model(&self, user: &UserKey) -> Result<&'static EmbeddingModel> {
+        let picked = self.picked_model(user).await?;
         Ok(self.memories.wanted(picked.as_deref()))
     }
 
@@ -379,12 +365,7 @@ impl Store {
     /// The models the user can pick, their pick and how a move is going.
     pub(crate) async fn embedding_settings(&self, user: &UserKey) -> Result<EmbeddingSettings> {
         let row = self.space_row(user).await?;
-        let picked: Option<String> =
-            sqlx::query_scalar("SELECT embedding_model FROM users WHERE id = $1")
-                .bind(user.as_ref())
-                .fetch_optional(&self.pool)
-                .await?
-                .flatten();
+        let picked = self.picked_model(user).await?;
         let (models, default) = self.memories.model_choices();
         let moving = if self.memories.has_embedders() {
             match &row.target {

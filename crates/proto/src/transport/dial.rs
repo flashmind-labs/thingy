@@ -170,14 +170,11 @@ impl Dial {
 
     /// Dials `server` from `endpoint`.
     pub(crate) fn from_endpoint(endpoint: Endpoint, server: EndpointAddr) -> Self {
+        let key = endpoint.secret_key().clone();
+
         Self {
-            server,
-            key: endpoint.secret_key().clone(),
             given: Some(endpoint),
-            endpoint: AsyncMutex::new(None),
-            connection: AsyncMutex::new(None),
-            redial: Notify::new(),
-            suspect: AtomicBool::new(false),
+            ..Self::new(server, key)
         }
     }
 

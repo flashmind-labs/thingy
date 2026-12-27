@@ -22,10 +22,8 @@ sparkle = ["dep:tauri-plugin-sparkle-updater"]
 
 [dependencies]
 anyhow = "1"
-ammonia = "4"
 base64 = "0.23"
 thingy-desktop-core = { path = "../core" }
-thingy-live = { path = "../../../crates/live" }
 metrics = "0.24"
 thingy-proto = { path = "../../../crates/proto", features = ["client"] }
 thingy-report = { path = "../../../crates/report" }
@@ -33,13 +31,10 @@ iroh = { version = "1.4.1", default-features = false, features = ["tls-ring", "f
 log = "0.4"
 mime_guess = "2"
 percent-encoding = "2"
-pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
-qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_bytes = "0.11"
 serde_json = "1"
-strum = { version = "0.28", features = ["derive"] }
 # With Brotli for the bundled pages.
 tauri = { version = "2", default-features = false, features = ["wry", "dynamic-acl", "image-png", "macos-private-api", "compression"] }
 tauri-plugin-deep-link = "2"
@@ -48,7 +43,6 @@ thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
-pulldown-latex = "0.8"
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
@@ -65,12 +59,7 @@ tauri-plugin-geolocation = "2.5"
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 [dev-dependencies]
-tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
-
-# Killing a timed-out command's process group.
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 tauri-plugin-global-shortcut = "2"

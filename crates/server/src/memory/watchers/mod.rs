@@ -6,14 +6,12 @@ mod gate;
 pub(crate) mod memory;
 pub(crate) mod runner;
 mod skills;
-#[cfg(test)]
-pub(crate) mod testing;
 mod transcript;
 pub(crate) mod trigger;
 
 pub use config::{WatcherConfig, WatchersConfig};
-pub(crate) use memory::parse_scope;
-pub use runner::{Hub, Settings, TimingSettings, WatcherSettings, start};
+pub use runner::{Hub, Settings, WatcherSettings, start};
+pub use trigger::Timing;
 pub(crate) use trigger::{ChatActivity, WatcherState};
 
 use crate::protocol::AgentName;

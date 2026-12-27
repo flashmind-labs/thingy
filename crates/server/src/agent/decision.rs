@@ -19,7 +19,7 @@ use std::{
     collections::BTreeMap,
     fmt,
     str::FromStr,
-    sync::{PoisonError, RwLock},
+    sync::RwLock,
     time::{Duration, Instant},
 };
 
@@ -201,16 +201,14 @@ impl DecisionTool {
 
     /// The owner's picked decision model, if any; one whose provider is gone does not count.
     pub fn picked(&self) -> Option<DecisionModel> {
-        self.picked
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
+        crate::read(&self.picked)
             .clone()
             .filter(|model| self.serves(model))
     }
 
     /// Updates the owner's picked decision model; `None` falls back to `default_model`.
     pub fn set_picked(&self, model: Option<DecisionModel>) {
-        *self.picked.write().unwrap_or_else(PoisonError::into_inner) = model;
+        *crate::write(&self.picked) = model;
     }
 
     /// Asks `model` the `questions` about `state`.

@@ -405,13 +405,7 @@ impl User {
 
     /// `update_memory` that keeps what the memory said before as history.
     pub(crate) async fn replace_memory(&self, id: &str, fact: Fact<'_>) -> Result<bool> {
-        let fact = Fact {
-            category: self.category_of(&fact).await,
-            ..fact
-        };
-        let replaced = self.store.replace_memory(&self.key, id, fact, None).await?;
-        self.queue_indexing(id);
-        Ok(replaced)
+        self.replace_memory_because(id, fact, None).await
     }
 
     /// `replace_memory` that keeps why the memory changed with what it said before.

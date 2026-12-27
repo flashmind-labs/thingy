@@ -11,7 +11,7 @@ use crate::{
         credentials::{CredentialKey, Owner},
         user::UserKey,
     },
-    protocol::{AgentAccount, CredentialKind},
+    protocol::CredentialKind,
 };
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
@@ -33,16 +33,6 @@ pub struct CredentialRow {
     pub created_at: DateTime<Utc>,
     /// The secret no longer opens or the kind is unknown; the user must enter it again.
     pub unreadable: bool,
-}
-
-/// A git host token, opened, with who it signs in as.
-#[derive(Debug)]
-pub struct GitLogin {
-    /// `CredentialRow::id`; a new one each time the token is saved.
-    pub id: String,
-    pub slot: Slot,
-    pub secret: SecretString,
-    pub account: Option<String>,
 }
 
 /// A credential to save, replacing the user's one in the same slot.
@@ -80,16 +70,6 @@ const GITHUB: &str = "github";
 const FORGEJO: &str = "forgejo";
 const API_KEY: &str = "api_key";
 const AGENT_TOKEN: &str = "agent_token";
-
-/// A coding agent's token as Agent accounts shows it, without the secret.
-#[derive(Debug, Clone, PartialEq)]
-pub struct AgentTokenRow {
-    pub agent: AgentAccount,
-    pub last4: String,
-    pub created_at: DateTime<Utc>,
-    /// Its secret no longer opens; the user has to sign in again.
-    pub unreadable: bool,
-}
 
 impl Store {
     /// Seals and saves `new`, replacing the user's credential in its slot.

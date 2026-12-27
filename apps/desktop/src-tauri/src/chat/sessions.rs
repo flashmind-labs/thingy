@@ -4,7 +4,7 @@
 use crate::{
     center::{self, Shown},
     chat::markdown,
-    error::{DesktopError, Result, unknown_op},
+    error::{DesktopError, Result, known, unknown_op},
     thingy::{
         BarEvent, DataImage, FileUpload, Retried, SavedPrompt, Sent, Service, Turn, chat_id,
         location, to_bar,
@@ -144,11 +144,8 @@ pub async fn active_run(thingy: Service<'_>, session: String) -> Result<Option<A
 /// session id. Empty from a server too old to say.
 #[tauri::command]
 pub async fn active_runs(thingy: Service<'_>) -> Result<Vec<String>> {
-    match thingy.call(ListActiveRuns {}).await {
-        Ok(runs) => Ok(runs.into_iter().map(|run| run.session_id).collect()),
-        Err(e) if unknown_op(&e) => Ok(Vec::new()),
-        Err(e) => Err(e),
-    }
+    let runs = known(thingy.call(ListActiveRuns {}).await)?.unwrap_or_default();
+    Ok(runs.into_iter().map(|run| run.session_id).collect())
 }
 
 #[tauri::command]
@@ -169,11 +166,7 @@ pub async fn cancel_run(thingy: Service<'_>, run_id: String) -> Result<()> {
 /// when it already ended or the server is older than agents.
 #[tauri::command]
 pub async fn stop_agent(thingy: Service<'_>, run_id: String, agent: String) -> Result<bool> {
-    match thingy.call(StopAgent { run_id, agent }).await {
-        Ok(stopped) => Ok(stopped),
-        Err(e) if unknown_op(&e) => Ok(false),
-        Err(e) => Err(e),
-    }
+    Ok(known(thingy.call(StopAgent { run_id, agent }).await)?.unwrap_or_default())
 }
 
 /// What became of a message sent into a running reply.

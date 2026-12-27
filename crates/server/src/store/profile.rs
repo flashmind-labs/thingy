@@ -133,6 +133,11 @@ pub struct StoredNote {
     pub note: ProfileNote,
 }
 
+const ENTRY_COLUMNS: &str = "id, section, text, detail, source, memory_ids, updated_at";
+
+const PERSON_COLUMNS: &str = "id, entity_id, name, relation, summary, aliases, facts, relations, \
+    memory_ids, source, updated_at";
+
 impl Store {
     pub(crate) async fn profile_read(&self, user: &UserKey, source: &str) -> Result<ProfileRead> {
         let row = sqlx::query(
@@ -270,12 +275,12 @@ impl Store {
         &self,
         user: &UserKey,
     ) -> Result<Vec<ProfileEntryRow>> {
-        let rows = sqlx::query(
-            "SELECT id, section, text, detail, source, memory_ids, updated_at
+        let rows = sqlx::query(&format!(
+            "SELECT {ENTRY_COLUMNS}
              FROM user_profile_entries
              WHERE user_id=$1
-             ORDER BY updated_at DESC, id",
-        )
+             ORDER BY updated_at DESC, id"
+        ))
         .bind(user.as_ref())
         .fetch_all(&self.pool)
         .await?;
@@ -287,11 +292,11 @@ impl Store {
         user: &UserKey,
         id: Uuid,
     ) -> Result<Option<ProfileEntryRow>> {
-        let row = sqlx::query(
-            "SELECT id, section, text, detail, source, memory_ids, updated_at
+        let row = sqlx::query(&format!(
+            "SELECT {ENTRY_COLUMNS}
              FROM user_profile_entries
-             WHERE user_id=$1 AND id=$2",
-        )
+             WHERE user_id=$1 AND id=$2"
+        ))
         .bind(user.as_ref())
         .bind(id)
         .fetch_optional(&self.pool)
@@ -308,12 +313,12 @@ impl Store {
         let detail = entry.detail.map(pg_text);
 
         if let Some(id) = entry.id {
-            let row = sqlx::query(
+            let row = sqlx::query(&format!(
                 "UPDATE user_profile_entries
                  SET section=$3, text=$4, detail=$5, source=$6, memory_ids=$7, updated_at=now()
                  WHERE user_id=$1 AND id=$2
-                 RETURNING id, section, text, detail, source, memory_ids, updated_at",
-            )
+                 RETURNING {ENTRY_COLUMNS}"
+            ))
             .bind(user.as_ref())
             .bind(id)
             .bind(entry.section.as_ref())
@@ -329,11 +334,11 @@ impl Store {
             }
         }
 
-        let row = sqlx::query(
+        let row = sqlx::query(&format!(
             "INSERT INTO user_profile_entries (user_id, section, text, detail, source, memory_ids)
              VALUES ($1, $2, $3, $4, $5, $6)
-             RETURNING id, section, text, detail, source, memory_ids, updated_at",
-        )
+             RETURNING {ENTRY_COLUMNS}"
+        ))
         .bind(user.as_ref())
         .bind(entry.section.as_ref())
         .bind(text.as_ref())
@@ -350,11 +355,11 @@ impl Store {
         user: &UserKey,
         id: Uuid,
     ) -> Result<Option<ProfileEntryRow>> {
-        let row = sqlx::query(
+        let row = sqlx::query(&format!(
             "DELETE FROM user_profile_entries
              WHERE user_id=$1 AND id=$2
-             RETURNING id, section, text, detail, source, memory_ids, updated_at",
-        )
+             RETURNING {ENTRY_COLUMNS}"
+        ))
         .bind(user.as_ref())
         .bind(id)
         .fetch_optional(&self.pool)
@@ -366,12 +371,12 @@ impl Store {
         &self,
         user: &UserKey,
     ) -> Result<Vec<PersonProfileRow>> {
-        let rows = sqlx::query(
-            "SELECT id, entity_id, name, relation, summary, aliases, facts, relations, memory_ids, source, updated_at
+        let rows = sqlx::query(&format!(
+            "SELECT {PERSON_COLUMNS}
              FROM person_profiles
              WHERE user_id=$1
-             ORDER BY updated_at DESC, id",
-        )
+             ORDER BY updated_at DESC, id"
+        ))
         .bind(user.as_ref())
         .fetch_all(&self.pool)
         .await?;
@@ -383,11 +388,11 @@ impl Store {
         user: &UserKey,
         id: Uuid,
     ) -> Result<Option<PersonProfileRow>> {
-        let row = sqlx::query(
-            "SELECT id, entity_id, name, relation, summary, aliases, facts, relations, memory_ids, source, updated_at
+        let row = sqlx::query(&format!(
+            "SELECT {PERSON_COLUMNS}
              FROM person_profiles
-             WHERE user_id=$1 AND id=$2",
-        )
+             WHERE user_id=$1 AND id=$2"
+        ))
         .bind(user.as_ref())
         .bind(id)
         .fetch_optional(&self.pool)
@@ -400,11 +405,11 @@ impl Store {
         user: &UserKey,
         entity_id: Uuid,
     ) -> Result<Option<PersonProfileRow>> {
-        let row = sqlx::query(
-            "SELECT id, entity_id, name, relation, summary, aliases, facts, relations, memory_ids, source, updated_at
+        let row = sqlx::query(&format!(
+            "SELECT {PERSON_COLUMNS}
              FROM person_profiles
-             WHERE user_id=$1 AND entity_id=$2",
-        )
+             WHERE user_id=$1 AND entity_id=$2"
+        ))
         .bind(user.as_ref())
         .bind(entity_id)
         .fetch_optional(&self.pool)
@@ -432,13 +437,13 @@ impl Store {
             .collect();
 
         if let Some(id) = person.id {
-            let row = sqlx::query(
+            let row = sqlx::query(&format!(
                 "UPDATE person_profiles
                  SET entity_id=COALESCE($3, entity_id), name=$4, relation=$5, summary=$6,
                      aliases=$7, facts=$8, relations=$9, memory_ids=$10, source=$11, updated_at=now()
                  WHERE user_id=$1 AND id=$2
-                 RETURNING id, entity_id, name, relation, summary, aliases, facts, relations, memory_ids, source, updated_at",
-            )
+                 RETURNING {PERSON_COLUMNS}"
+            ))
             .bind(user.as_ref())
             .bind(id)
             .bind(person.entity_id)
@@ -458,39 +463,19 @@ impl Store {
             }
         }
 
-        if let Some(entity_id) = person.entity_id {
-            let row = sqlx::query(
-                "INSERT INTO person_profiles
-                     (user_id, entity_id, name, relation, summary, aliases, facts, relations, memory_ids, source)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-                 ON CONFLICT (user_id, entity_id) WHERE entity_id IS NOT NULL
-                 DO UPDATE SET name=excluded.name, relation=excluded.relation, summary=excluded.summary,
-                     aliases=excluded.aliases, facts=excluded.facts, relations=excluded.relations,
-                     memory_ids=excluded.memory_ids, source=excluded.source, updated_at=now()
-                 RETURNING id, entity_id, name, relation, summary, aliases, facts, relations, memory_ids, source, updated_at",
-            )
-            .bind(user.as_ref())
-            .bind(entity_id)
-            .bind(name.as_ref())
-            .bind(relation.as_ref())
-            .bind(summary.as_ref())
-            .bind(&aliases)
-            .bind(&facts)
-            .bind(Json(person.relations))
-            .bind(person.memory_ids)
-            .bind(person.source.as_ref())
-            .fetch_one(&self.pool)
-            .await?;
-            return person_from(&row);
-        }
-
-        let row = sqlx::query(
+        // Someone linked to no entity clashes with nobody.
+        let row = sqlx::query(&format!(
             "INSERT INTO person_profiles
                  (user_id, entity_id, name, relation, summary, aliases, facts, relations, memory_ids, source)
-             VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9)
-             RETURNING id, entity_id, name, relation, summary, aliases, facts, relations, memory_ids, source, updated_at",
-        )
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             ON CONFLICT (user_id, entity_id) WHERE entity_id IS NOT NULL
+             DO UPDATE SET name=excluded.name, relation=excluded.relation, summary=excluded.summary,
+                 aliases=excluded.aliases, facts=excluded.facts, relations=excluded.relations,
+                 memory_ids=excluded.memory_ids, source=excluded.source, updated_at=now()
+             RETURNING {PERSON_COLUMNS}"
+        ))
         .bind(user.as_ref())
+        .bind(person.entity_id)
         .bind(name.as_ref())
         .bind(relation.as_ref())
         .bind(summary.as_ref())
@@ -509,11 +494,11 @@ impl Store {
         user: &UserKey,
         id: Uuid,
     ) -> Result<Option<PersonProfileRow>> {
-        let row = sqlx::query(
+        let row = sqlx::query(&format!(
             "DELETE FROM person_profiles
              WHERE user_id=$1 AND id=$2
-             RETURNING id, entity_id, name, relation, summary, aliases, facts, relations, memory_ids, source, updated_at",
-        )
+             RETURNING {PERSON_COLUMNS}"
+        ))
         .bind(user.as_ref())
         .bind(id)
         .fetch_optional(&self.pool)
@@ -556,12 +541,12 @@ impl Store {
         .await?;
         touched += usize::try_from(primary.rows_affected()).unwrap_or(0);
 
-        let rows = sqlx::query(
-            "SELECT id, entity_id, name, relation, summary, aliases, facts, relations, memory_ids, source, updated_at
+        let rows = sqlx::query(&format!(
+            "SELECT {PERSON_COLUMNS}
              FROM person_profiles
              WHERE user_id=$1
-             FOR UPDATE",
-        )
+             FOR UPDATE"
+        ))
         .bind(user.as_ref())
         .fetch_all(&mut *tx)
         .await?;

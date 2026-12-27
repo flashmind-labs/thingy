@@ -2,13 +2,13 @@
 //! `thingy_live::Live` takes, the effects it asks for, and the orb's view.
 
 use super::{Voice, audio::MicChunk, avatar, event::LiveEvent, hotkey, session::Start};
-use crate::{desktop::hands, thingy::Thingy};
+use crate::thingy::Thingy;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use thingy_live::{Effect, EndMode, Input, Phase, Toast as LiveToast};
-use thingy_proto::{CancelRun, SteerRun, Steered};
+use thingy_live::{Effect, EndMode, Input, Phase};
+use thingy_proto::CancelRun;
 use tokio::{
     sync::mpsc,
     task::JoinHandle,
@@ -29,7 +29,6 @@ const TICK: Duration = Duration::from_millis(50);
 const SOUND_LEVEL: f32 = 0.12;
 const MIC_RESTART: &str =
     "The microphone did not open. Allow it for Thingy, then start live mode again.";
-const NOTHING_TO_REPEAT: &str = "Nothing to repeat";
 /// How long a reply to cancel that has not started yet is looked for,
 /// checking every `FIND_RUN_EVERY`.
 const FIND_RUN_WAIT: Duration = Duration::from_secs(2);
@@ -225,14 +224,6 @@ impl Voice {
             .is_some_and(|s| s.id == id && s.no_mic)
     }
 
-    /// Whether session `id` watches the screen the user shares.
-    pub(super) fn watching(&self, id: u64) -> bool {
-        self.state()
-            .live
-            .as_ref()
-            .is_some_and(|s| s.id == id && s.sharing.is_some())
-    }
-
     /// Whether session `id` listens to the microphone.
     fn hears(&self, id: u64) -> bool {
         self.state()
@@ -324,59 +315,6 @@ impl Voice {
         desktop.stop();
     }
 
-    /// Sends `text` into the run answering live session `id`: what plays
-    /// now stops, lines queued before it are dropped and the Mac's action
-    /// running ends at its next key, while the run goes on to read it. When
-    /// the run ended first, or the server cannot take it, it goes as the
-    /// next message.
-    fn steer(self: &Arc<Self>, id: u64, text: String) {
-        let target = {
-            let mut state = self.state();
-            let Some(s) = state.live.as_mut().filter(|s| s.id == id) else {
-                return;
-            };
-            s.steers += 1;
-
-            if let Some(audio) = s.audio.borrow().as_ref() {
-                audio.stop_playing();
-            }
-
-            s.playing = None;
-            (!s.run_done && !s.note).then(|| (s.chat, s.run.clone()))
-        };
-        let Some((chat, run)) = target else {
-            return self.input(id, Input::NotSteered(text));
-        };
-
-        hands::abort();
-        log::info!("live {id}: words said over the turn go into it");
-        let me = self.clone();
-        let thingy = self.thingy.clone();
-        self.runtime.spawn(async move {
-            let taken = match find_run(&thingy, chat, run).await {
-                Some(run) => match thingy
-                    .call(SteerRun {
-                        run_id: run,
-                        message: text.clone(),
-                    })
-                    .await
-                {
-                    Ok(Steered::Taken {}) => true,
-                    Ok(Steered::Ended {}) => false,
-                    Err(e) => {
-                        log::info!("live {id}: the server did not take the words: {e}");
-                        false
-                    }
-                },
-                None => false,
-            };
-
-            if !taken {
-                me.input(id, Input::NotSteered(text));
-            }
-        });
-    }
-
     /// Cancels run `run` on the server, or the run going on in `chat` when
     /// it had not started yet as far as live mode heard. The next message
     /// waits for it, as the chat takes no new one before.
@@ -424,7 +362,7 @@ impl Voice {
 
     /// Hands `input` to live session `id` and runs what it asks for.
     pub(super) fn input(self: &Arc<Self>, id: u64, input: Input) {
-        let (effects, dropped_hold) = {
+        let effects = {
             let mut state = self.state();
             let Some(s) = state.live.as_mut().filter(|s| s.id == id) else {
                 return;
@@ -438,13 +376,8 @@ impl Voice {
                 s.hush();
             }
 
-            let dropped_hold = before == Phase::Holding && after != Phase::Holding;
-            (effects, dropped_hold)
+            effects
         };
-
-        if dropped_hold && !effects.iter().any(|e| matches!(e, Effect::Send { .. })) {
-            self.drop_early(id);
-        }
 
         if !effects.is_empty() {
             self.apply(id, effects);
@@ -453,9 +386,6 @@ impl Voice {
     }
 
     pub(super) fn apply(self: &Arc<Self>, id: u64, effects: Vec<Effect>) {
-        // "Repeat that" with nothing to repeat goes back to listening.
-        let mut nothing_to_repeat = false;
-
         for effect in effects {
             log::debug!("live {id}: {}", effect);
 
@@ -468,18 +398,12 @@ impl Voice {
                 Effect::Transcribe => self.transcribe(id),
                 Effect::EndTranscription => self.end_transcription(id),
                 // A new request takes over from a task paused for the user.
-                Effect::Send { text, new_chat } => {
+                Effect::Send { text } => {
                     self.go_on();
-                    self.send_or_finish(id, text, new_chat);
+                    self.send(id, text);
                 }
-                Effect::GoOn => self.go_on(),
-                Effect::Steer { text } => self.steer(id, text),
-                Effect::Dictate { text, done } => self.dictate(id, text, done),
-                Effect::Ahead { text } => self.run_ahead(id, text),
-                Effect::Retract(correction) => self.retract_ahead(id, correction),
                 // The reader already plays the reply as it comes.
                 Effect::Speak => {}
-                Effect::Repeat => nothing_to_repeat = !self.repeat(id),
                 Effect::StopSpeaking => {
                     if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
                         s.hush();
@@ -510,24 +434,14 @@ impl Voice {
                     log::info!("live {id}: leaving, {why:?}");
                     self.leave(id, draft, why);
                 }
-                Effect::Toast(LiveToast::Repeating) if nothing_to_repeat => {}
                 Effect::Toast(toast) => self.toast(toast.as_ref()),
                 Effect::Soon(after) => {
-                    if after.is_some() {
-                        self.expect_turn(id);
-                    }
-
                     self.emit(LiveEvent::Soon {
                         ms: after.map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
                     });
                 }
                 Effect::Show => {}
             }
-        }
-
-        if nothing_to_repeat {
-            self.toast(NOTHING_TO_REPEAT);
-            self.input(id, Input::SpeakDone);
         }
     }
 
@@ -580,7 +494,7 @@ impl Voice {
             pause_sends,
             session: s.known_chat().map(|c| c.to_string()),
             title: s.title.clone(),
-            hold_only: s.live.hold_only(),
+            hold_only: false,
             finishing: s.finishing.is_some(),
             sheet: s.sheet,
             watching: s.sharing.is_some(),
