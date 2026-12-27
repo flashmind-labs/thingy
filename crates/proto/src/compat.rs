@@ -108,6 +108,8 @@ sample_values! {
     ServerServiceKey => [ServerServiceKey::Firecrawl, ServerServiceKey::ElevenLabs, ServerServiceKey::Mistral, ServerServiceKey::OpenAi, ServerServiceKey::Fal, ServerServiceKey::Unknown]
     RayfishNetworkState => [RayfishNetworkState::Connected, RayfishNetworkState::Connecting,
         RayfishNetworkState::WaitingForApproval, RayfishNetworkState::Unknown]
+    RayfishMachineState => [RayfishMachineState::Connected, RayfishMachineState::Idle,
+        RayfishMachineState::Offline, RayfishMachineState::Unknown]
     VoiceJob => [VoiceJob::Input, VoiceJob::Speech, VoiceJob::Unknown]
     VoiceModelBlock => [VoiceModelBlock::Privacy, VoiceModelBlock::Key, VoiceModelBlock::Unknown]
     ServerKeySource => [ServerKeySource::None, ServerKeySource::Saved, ServerKeySource::Config, ServerKeySource::Unknown]

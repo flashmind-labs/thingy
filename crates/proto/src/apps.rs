@@ -378,7 +378,30 @@ pub enum RayfishNetworkState {
     Unknown,
 }
 
+/// Whether a machine on a Rayfish network answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RayfishMachineState {
+    Connected,
+    /// No connection now; one opens when it is needed.
+    Idle,
+    /// It did not answer the last time.
+    Offline,
+    /// A state a later server knows.
+    #[serde(other)]
+    Unknown,
+}
+
 ffi_structs! {
+    /// Another machine on one of the caller's Rayfish networks.
+    pub struct RayfishMachine {
+        /// Its name, or the start of its key when it has none.
+        pub name: String,
+        /// Where to reach it, such as `nas.home.ray`.
+        pub address: String,
+        pub state: RayfishMachineState,
+    }
+
     /// One Rayfish network the caller's Thingy is on, or asked to join.
     pub struct RayfishNetwork {
         /// Its name, or its key while it waits for approval.
@@ -390,6 +413,10 @@ ffi_structs! {
         pub can_invite: bool,
         /// Thingy's own name on it, such as `thingy.home.ray`.
         pub address: Option<String>,
+        /// The machines `machines` counts, by name. Empty from servers
+        /// released before it.
+        #[serde(default)]
+        pub peers: Vec<RayfishMachine>,
     }
 
     /// The caller's Rayfish networks.

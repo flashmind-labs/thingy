@@ -178,6 +178,7 @@ export interface KeyGuide {
 export interface ServerKeyMeta {
   service: ServerServiceKey;
   name: string;
+  logo: MakerLogo;
   about: string;
   placeholder: string;
   /// Null for a key that needs no explaining.
@@ -195,18 +196,18 @@ const GOOGLE_KEY_GUIDE: KeyGuide = {
 };
 
 export const SERVER_KEY_META: readonly ServerKeyMeta[] = [
-  { service: "firecrawl", name: "Firecrawl", about: "Web search, page reading, and site extraction", placeholder: "fc-…", guide: null },
-  { service: "eleven_labs", name: "ElevenLabs", about: "Live dictation (Scribe) and spoken replies", placeholder: "sk_…", guide: null },
-  { service: "mistral", name: "Mistral", about: "Voice note transcription and fallback live dictation", placeholder: "Mistral API key", guide: null },
-  { service: "open_ai", name: "OpenAI", about: "Memory search with OpenAI models, and pictures", placeholder: "sk-…", guide: null },
-  { service: "google", name: "Google AI", about: "Decisions, memory search, pictures and videos", placeholder: "Gemini API key", guide: GOOGLE_KEY_GUIDE },
+  { service: "firecrawl", name: "Firecrawl", logo: "firecrawl", about: "Web search, page reading, and site extraction", placeholder: "fc-…", guide: null },
+  { service: "eleven_labs", name: "ElevenLabs", logo: "elevenlabs", about: "Live dictation (Scribe) and spoken replies", placeholder: "sk_…", guide: null },
+  { service: "mistral", name: "Mistral", logo: "mistral", about: "Voice note transcription and fallback live dictation", placeholder: "Mistral API key", guide: null },
+  { service: "open_ai", name: "OpenAI", logo: "openai", about: "Memory search with OpenAI models, and pictures", placeholder: "sk-…", guide: null },
+  { service: "google", name: "Google AI", logo: "gemini", about: "Decisions, memory search, pictures and videos", placeholder: "Gemini API key", guide: GOOGLE_KEY_GUIDE },
 ];
 
 /// Keys that only make pictures and videos. An older server does not list them.
 export const MEDIA_KEY_META: readonly ServerKeyMeta[] = [
-  { service: "fal", name: "fal", about: "Pictures and videos", placeholder: "fal API key", guide: null },
-  { service: "venice", name: "Venice", about: "Pictures and videos", placeholder: "Venice API key", guide: null },
-  { service: "zai", name: "Z.ai", about: "Pictures", placeholder: "Z.ai API key", guide: null },
+  { service: "fal", name: "fal", logo: "fal", about: "Pictures and videos", placeholder: "fal API key", guide: null },
+  { service: "venice", name: "Venice", logo: "venice", about: "Pictures and videos", placeholder: "Venice API key", guide: null },
+  { service: "zai", name: "Z.ai", logo: "zai", about: "Pictures", placeholder: "Z.ai API key", guide: null },
 ];
 
 /// Whether `id` is a ChatGPT plan model (`openai:<slug>`).
@@ -403,12 +404,12 @@ export function vendorOf(id: string): string {
   return id.replace(/^~/, "").split("/")[0] ?? id;
 }
 
-/// A maker's logo, named for its file in `src/ui/brands/`.
+/// A maker's or service's logo, named for its file in `src/ui/brands/`.
 export type MakerLogo =
-  | "ai2" | "ai21" | "aionlabs" | "arcee" | "baidu" | "bytedance" | "claude" | "cohere" | "deepseek" | "elevenlabs" | "gemini" | "gemma"
+  | "ai2" | "ai21" | "aionlabs" | "arcee" | "baidu" | "bytedance" | "claude" | "cohere" | "deepseek" | "elevenlabs" | "fal" | "firecrawl" | "gemini" | "gemma"
   | "hunyuan" | "ibm" | "inception" | "kimi" | "ling" | "liquid" | "longcat" | "meta" | "microsoft" | "minimax" | "mistral"
   | "morph" | "nousresearch" | "nova" | "nvidia" | "openai" | "openrouter" | "perplexity" | "qwen" | "reka" | "relace"
-  | "sakana" | "stepfun" | "upstage" | "xai" | "xiaomimimo" | "zai";
+  | "sakana" | "stepfun" | "upstage" | "venice" | "xai" | "xiaomimimo" | "zai";
 
 /// The logo for each OpenRouter vendor prefix that has one.
 const MAKER_LOGOS: Readonly<Record<string, MakerLogo>> = {

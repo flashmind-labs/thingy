@@ -2,13 +2,18 @@ import { memo, useEffect, useState } from "react";
 import { Icon } from "../ui/icons.tsx";
 import { MAKER_LOGO_SVG } from "../ui/maker-logos.ts";
 import { invoke } from "../ui/tauri.ts";
-import { makerLogo, vendorOf } from "./models-state.ts";
+import { makerLogo, vendorOf, type MakerLogo } from "./models-state.ts";
+
+/// A bundled logo.
+export function Logo({ logo }: { logo: MakerLogo }) {
+  return <span className="dvendor" data-logo={logo} aria-hidden="true" dangerouslySetInnerHTML={{ __html: MAKER_LOGO_SVG[logo] }} />;
+}
 
 /// The maker's logo: the bundled one, else the one the server gets from OpenRouter, else a
 /// plain model mark.
 export const Badge = memo(function Badge(p: { id: string }) {
   const logo = makerLogo(p.id);
-  if (logo) return <span className="dvendor" data-logo={logo} aria-hidden="true" dangerouslySetInnerHTML={{ __html: MAKER_LOGO_SVG[logo] }} />;
+  if (logo) return <Logo logo={logo} />;
   return <Fetched vendor={vendorOf(p.id).toLowerCase()} />;
 });
 

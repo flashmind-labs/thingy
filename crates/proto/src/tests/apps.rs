@@ -36,3 +36,16 @@ fn an_unknown_network_state_is_read() {
     let state: RayfishNetworkState = serde_json::from_value(json!("paused")).unwrap();
     assert_eq!(state, RayfishNetworkState::Unknown);
 }
+
+#[test]
+fn a_network_from_before_the_machine_list_has_none() {
+    let network: RayfishNetwork = serde_json::from_value(json!({
+        "name": "home", "state": "connected", "machines": 2, "can_invite": false,
+        "address": null,
+    }))
+    .unwrap();
+    assert_eq!(network.peers, []);
+
+    let state: RayfishMachineState = serde_json::from_value(json!("asleep")).unwrap();
+    assert_eq!(state, RayfishMachineState::Unknown);
+}

@@ -4,7 +4,7 @@ import { Icon } from "../ui/icons.tsx";
 import { Spinner } from "../ui/kit.tsx";
 import { writeClipboard } from "../ui/parts.ts";
 import { BackToApps } from "./app-permissions-view.tsx";
-import { networkLabel, networkName, rayfishSubtitle, type RayfishForm, type RayfishInvite, type RayfishNetwork, type RayfishState } from "./rayfish-state.ts";
+import { machineLabel, networkLabel, networkName, rayfishSubtitle, type RayfishForm, type RayfishInvite, type RayfishMachine, type RayfishNetwork, type RayfishState } from "./rayfish-state.ts";
 
 /// How often the open page reads the networks: another machine may let Thingy in, or join.
 const REFRESH_MS = 3000;
@@ -131,7 +131,7 @@ export function RayfishPage({ back, initial, changed }: { back: (() => void) | n
 
 function NetworkRow({ network, busy, leaving, invite, askLeave, cancelLeave, leave }: { network: RayfishNetwork; busy: boolean; leaving: boolean; invite(): void; askLeave(): void; cancelLeave(): void; leave(): void }) {
   const name = networkName(network), waits = network.state === "waiting_for_approval";
-  return <div className="dappr" data-network={network.name}>
+  return <><div className="dappr" data-network={network.name}>
     <span className="tt"><b>{name}</b><small>{leaving ? `Leave ${name}?${network.can_invite ? " Other machines may lose the only one that can invite to it." : ""}` : `${networkLabel(network)}${network.address ? ` · ${network.address}` : ""}`}</small></span>
     {leaving
       ? <><button type="button" className="dbtn quiet small" disabled={busy} onClick={cancelLeave}>Cancel</button><button type="button" className="dbtn warn small" disabled={busy} onClick={leave}>Leave</button></>
@@ -139,7 +139,16 @@ function NetworkRow({ network, busy, leaving, invite, askLeave, cancelLeave, lea
         {network.can_invite && <button type="button" className="dbtn quiet small" disabled={busy} onClick={invite}>Invite</button>}
         {!waits && <button type="button" className="dbtn quiet small" disabled={busy} onClick={askLeave}>Leave</button>}
       </>}
-  </div>;
+  </div>
+  {network.peers.length > 0 && <Machines network={name} machines={network.peers} />}</>;
+}
+
+function Machines({ network, machines }: { network: string; machines: RayfishMachine[] }) {
+  return <ul className="dmachines" aria-label={`Machines on ${network}`}>
+    {machines.map(machine => <li key={machine.address} data-state={machine.state}>
+      <i className="ddot" aria-hidden="true" /><b>{machine.name}</b><span className="addr">{machine.address}</span><span className="state">{machineLabel(machine.state)}</span>
+    </li>)}
+  </ul>;
 }
 
 function InviteCard({ invite, dismiss }: { invite: Invite; dismiss(): void }) {

@@ -6,7 +6,8 @@ mod control;
 mod process;
 
 use crate::protocol::{
-    RayfishInvite, RayfishNetwork, RayfishNetworkState, RayfishState, SecretText,
+    RayfishInvite, RayfishMachine, RayfishMachineState, RayfishNetwork, RayfishNetworkState,
+    RayfishState, SecretText,
 };
 use iroh::EndpointId;
 use process::Home;
@@ -14,7 +15,7 @@ pub(crate) use process::Running;
 use ray_proto::{
     GroupMode,
     invite::decode_invite_code,
-    ipc::{IpcMessage, NetworkRole, NetworkStatus, NodeStatus},
+    ipc::{IpcMessage, NetworkRole, NetworkStatus, NodeStatus, PeerState, PeerStatus},
 };
 use std::{
     fmt, fs,
@@ -34,6 +35,8 @@ const RUN_AS: &str = "rayfish";
 const ROOT: &str = "/data/rayfish";
 /// Thingy's name on every network. Rayfish numbers a second one.
 const HOSTNAME: &str = "thingy";
+/// How much of a key names a machine without a name.
+const KEY_START: usize = 10;
 /// How long an answer may take, and one that has to reach another machine.
 const ANSWER_WAIT: Duration = Duration::from_secs(10);
 const NETWORK_WAIT: Duration = Duration::from_secs(60);
@@ -347,6 +350,7 @@ fn networks_of(status: NodeStatus) -> Vec<RayfishNetwork> {
         machines: 0,
         can_invite: false,
         address: None,
+        peers: Vec::new(),
     };
     // A direct link between two machines is not a network to list.
     let up = status
@@ -371,14 +375,51 @@ fn connected(network: NetworkStatus) -> RayfishNetwork {
     let address = network
         .my_hostname
         .map(|host| format!("{host}.{}.ray", network.name));
+    let mut peers: Vec<_> = network
+        .peers
+        .into_iter()
+        .map(|peer| machine(peer, &network.name))
+        .collect();
+    // Machines without a name come last.
+    peers.sort_by_cached_key(|(named, machine)| (!named, machine.name.to_lowercase()));
 
     RayfishNetwork {
         state: RayfishNetworkState::Connected,
         machines: u32::try_from(others).unwrap_or(u32::MAX),
         can_invite: network.role == NetworkRole::Coordinator,
         address,
+        peers: peers.into_iter().map(|(_, machine)| machine).collect(),
         name: network.name,
     }
+}
+
+/// `peer` as Settings lists it, and whether it has a name.
+fn machine(peer: PeerStatus, network: &str) -> (bool, RayfishMachine) {
+    let state = match peer.state {
+        PeerState::Active => RayfishMachineState::Connected,
+        PeerState::Idle => RayfishMachineState::Idle,
+        PeerState::Offline => RayfishMachineState::Offline,
+    };
+    let named = peer.hostname.is_some();
+    let (name, address) = match peer.hostname {
+        Some(host) => {
+            let address = format!("{host}.{network}.ray");
+            (host, address)
+        }
+        None => (
+            peer.endpoint_id.to_string()[..KEY_START].to_owned(),
+            peer.ipv6.to_string(),
+        ),
+    };
+
+    (
+        named,
+        RayfishMachine {
+            name,
+            address,
+            state,
+        },
+    )
 }
 
 #[cfg(test)]

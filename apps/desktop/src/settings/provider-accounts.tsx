@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { MOBILE } from "../ui/platform.ts";
+import { Logo } from "./model-badge.tsx";
 import type { ModelProviderAuth, ProviderAuthStatus } from "./models-state.ts";
 
 export function ProviderAccounts(p: {
@@ -23,6 +24,7 @@ export function ProviderAccounts(p: {
       <div className="dproviders">
         <div className="dprovider-m" role="group" aria-label="ChatGPT plan">
           <button type="button" className="dprovider-mhead" aria-expanded={expanded === "chat_gpt"} onClick={() => toggle("chat_gpt")}>
+            <Logo logo="openai" />
             <span className="dprovider-mname">ChatGPT</span>
             <span className={`dprovider-mpill${s.chatgpt_connected ? " on" : ""}`}>
               <span className="dprovider-mdot" />
@@ -45,6 +47,7 @@ export function ProviderAccounts(p: {
 
         <div className="dprovider-m" role="group" aria-label="OpenRouter">
           <button type="button" className="dprovider-mhead" aria-expanded={expanded === "open_router"} onClick={() => toggle("open_router")}>
+            <Logo logo="openrouter" />
             <span className="dprovider-mname">OpenRouter</span>
             <span className={`dprovider-mpill${s.openrouter_connected ? " on" : ""}`}>
               <span className="dprovider-mdot" />
@@ -85,6 +88,7 @@ export function ProviderAccounts(p: {
     <h3 className="dsec-title">Model providers</h3>
     <div className="dproviders">
       <div className="dprovider" role="group" aria-label="ChatGPT plan">
+        <Logo logo="openai" />
         <div className="djob-text">
           <div className="djob-k">ChatGPT</div>
           <div className="djob-about">Use models included in your ChatGPT subscription</div>
@@ -102,6 +106,7 @@ export function ProviderAccounts(p: {
       </div>
 
       <div className="dprovider" role="group" aria-label="OpenRouter">
+        <Logo logo="openrouter" />
         <div className="djob-text">
           <div className="djob-k">OpenRouter</div>
           <div className="djob-about">Access OpenRouter models, decision routing, and vector memory search</div>

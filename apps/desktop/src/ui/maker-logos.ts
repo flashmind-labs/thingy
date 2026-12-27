@@ -35,6 +35,8 @@ import claude from "./brands/claude.svg";
 import cohere from "./brands/cohere.svg";
 import deepseek from "./brands/deepseek.svg";
 import elevenlabs from "./brands/elevenlabs.svg";
+import fal from "./brands/fal.svg";
+import firecrawl from "./brands/firecrawl.svg";
 import gemini from "./brands/gemini.svg";
 import gemma from "./brands/gemma.svg";
 import hunyuan from "./brands/hunyuan.svg";
@@ -61,13 +63,14 @@ import relace from "./brands/relace.svg";
 import sakana from "./brands/sakana.svg";
 import stepfun from "./brands/stepfun.svg";
 import upstage from "./brands/upstage.svg";
+import venice from "./brands/venice.svg";
 import xai from "./brands/xai.svg";
 import xiaomimimo from "./brands/xiaomimimo.svg";
 import zai from "./brands/zai.svg";
 
-/// Each maker's logo as SVG markup, in its own colours or in the text colour.
+/// Each maker's or service's logo as SVG markup, in its own colours or in the text colour.
 export const MAKER_LOGO_SVG: Readonly<Record<MakerLogo, string>> = {
-  ai2, ai21, aionlabs, arcee, baidu, bytedance, claude, cohere, deepseek, elevenlabs, gemini, gemma, hunyuan, ibm, inception, kimi,
+  ai2, ai21, aionlabs, arcee, baidu, bytedance, claude, cohere, deepseek, elevenlabs, fal, firecrawl, gemini, gemma, hunyuan, ibm, inception, kimi,
   ling, liquid, longcat, meta, microsoft, minimax, mistral, morph, nousresearch, nova, nvidia, openai, openrouter,
-  perplexity, qwen, reka, relace, sakana, stepfun, upstage, xai, xiaomimimo, zai,
+  perplexity, qwen, reka, relace, sakana, stepfun, upstage, venice, xai, xiaomimimo, zai,
 };

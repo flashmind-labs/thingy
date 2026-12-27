@@ -616,6 +616,7 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dproviders { display: grid; border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev) }
 .dprovider { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 12px; border-top: 1px solid var(--border) }
 .dprovider:first-child { border-top: 0 }
+.dprovider > .djob-text { flex: 1 1 200px }
 .dprovider-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0 }
 .dkey-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; margin-top: 2px }
 .dkey-edit .dinput-sm { flex: 1 1 220px; min-width: 0; height: 28px; padding: 0 9px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 12.5px; outline: 0 }
@@ -851,6 +852,12 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dalogo { width: 28px; height: 28px; border-radius: var(--radius-sm); flex: none; object-fit: contain; background: var(--elev); display: grid; place-items: center; font-weight: 600; font-size: 13px; color: var(--muted) }
 .dappr, .dlevel, .daction { display: flex; gap: 10px; align-items: center; padding: 6px 10px; border-radius: var(--radius-sm); min-height: 42px }
 .dappr .tt b, .dlevel .tt b { font-size: 13.5px; font-weight: 500 }
+.dmachines { list-style: none; margin: 0 0 6px 10px; padding: 0 10px 0 12px; border-left: 1px solid var(--border); font-size: 12.5px }
+.dmachines li { display: flex; gap: 8px; align-items: center; min-height: 28px }
+.dmachines b { font-weight: 500; flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.dmachines .addr { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; -webkit-user-select: text }
+.dmachines .state { margin-left: auto; flex: none; color: var(--muted) }
+.dmachines li:not([data-state=connected]) .ddot { background: var(--muted); opacity: .5 }
 .dappr.on { cursor: pointer }
 .dappr.on:hover, .dlevel:hover { background: var(--elev) }
 .dappr .dmuted { display: inline-flex; gap: 6px; align-items: center; font-size: 12px }

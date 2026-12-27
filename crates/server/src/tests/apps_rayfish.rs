@@ -2,7 +2,7 @@ use super::*;
 use iroh::SecretKey;
 use ray_proto::{
     GlobalKey, NodeKey,
-    ipc::{self, NetworkStatus, NodeStatus},
+    ipc::{self, NetworkStatus, NodeStatus, PeerState},
 };
 use secrecy::ExposeSecret;
 use serde_json::json;
@@ -359,6 +359,42 @@ async fn the_state_lists_every_kind_of_network() {
     assert_eq!(
         state.networks[0].address.as_deref(),
         Some("thingy.home.ray")
+    );
+}
+
+#[tokio::test]
+async fn a_network_lists_its_machines_by_name() {
+    let peer = |key: u8, hostname: Option<&str>, state: PeerState| {
+        json!({
+            "endpoint_id": SecretKey::from_bytes(&[key; 32]).public(), "ipv6": "200::2",
+            "hostname": hostname, "user_identity": null, "connection": null, "state": state,
+        })
+    };
+    let peers = json!([
+        peer(3, Some("nas"), PeerState::Idle),
+        peer(4, None, PeerState::Offline),
+        peer(5, Some("laptop"), PeerState::Active),
+    ]);
+    let fake = start(move |_| {
+        let mut home = network("home", NetworkRole::Member, 4);
+        home.peers = serde_json::from_value(peers.clone()).unwrap();
+        IpcMessage::StatusResponse(status(vec![home], &[], &[]))
+    });
+
+    let state = fake.rayfish.state().await;
+    let key = SecretKey::from_bytes(&[4; 32]).public().to_string();
+    let machine = |name: &str, address: &str, state| RayfishMachine {
+        name: name.to_owned(),
+        address: address.to_owned(),
+        state,
+    };
+    assert_eq!(
+        state.networks[0].peers,
+        [
+            machine("laptop", "laptop.home.ray", RayfishMachineState::Connected),
+            machine("nas", "nas.home.ray", RayfishMachineState::Idle),
+            machine(&key[..10], "200::2", RayfishMachineState::Offline),
+        ]
     );
 }
 

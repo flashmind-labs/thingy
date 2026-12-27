@@ -3,8 +3,8 @@ import { openDesktop } from "./harness.ts";
 
 const base = { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [], list_mcp_servers: [] };
 const none = { unavailable: null, networks: [] };
-const home = { name: "home", state: "connected", machines: 0, can_invite: true, address: "thingy.home.ray" };
-const waiting = { name: "ef35da6a64792e15", state: "waiting_for_approval", machines: 0, can_invite: false, address: null };
+const home = { name: "home", state: "connected", machines: 0, can_invite: true, address: "thingy.home.ray", peers: [] };
+const waiting = { name: "ef35da6a64792e15", state: "waiting_for_approval", machines: 0, can_invite: false, address: null, peers: [] };
 const CODE = "7QmInviteCodeForOneMachine";
 
 async function openApps(page: Page, rayfish: unknown, more: Record<string, unknown> = {}) {
@@ -17,6 +17,18 @@ async function openApps(page: Page, rayfish: unknown, more: Record<string, unkno
 
 const sent = (page: Page, command: string) => page.evaluate(name => window.__navigation.calls().filter(call => call.command === name).map(call => call.args), command);
 const answer = (page: Page, command: string, value: unknown) => page.evaluate(([name, reply]) => window.__navigation.respond(name as string, reply), [command, value] as const);
+
+test("a network lists its machines under it", async ({ page }) => {
+  const peers = [{ name: "laptop", address: "laptop.home.ray", state: "connected" }, { name: "nas", address: "nas.home.ray", state: "offline" }];
+  const settings = await openApps(page, { ...none, networks: [{ ...home, machines: 2, peers }, waiting] });
+  await settings.locator("[data-integration=rayfish]").click();
+
+  const machines = settings.getByRole("list", { name: "Machines on home" }).getByRole("listitem");
+  await expect(machines).toHaveCount(2);
+  await expect(machines.nth(0)).toHaveText("laptoplaptop.home.rayConnected");
+  await expect(machines.nth(1)).toHaveText("nasnas.home.rayOffline");
+  await expect(settings.getByRole("list", { name: /^Machines on/ })).toHaveCount(1);
+});
 
 test("a network is created with an invite to share, joined, and left once confirmed", async ({ page }) => {
   const settings = await openApps(page, none, { create_rayfish_network: { ...none, networks: [home] }, invite_to_rayfish_network: { code: CODE, expires_secs: 604800 } });

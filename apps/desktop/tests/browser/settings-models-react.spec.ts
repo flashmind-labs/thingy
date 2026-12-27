@@ -222,6 +222,11 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   const sheet = page.getByRole("dialog", { name: "Settings" });
   await sheet.getByRole("button", { name: /^Models/ }).click();
+  for (const [name, logo] of [["ChatGPT plan", "openai"], ["OpenRouter", "openrouter"], ["Firecrawl", "firecrawl"], ["Google AI", "gemini"]] as const) {
+    await expect(sheet.getByRole("group", { name, exact: true }).locator(".dvendor svg")).toBeVisible();
+    await expect(sheet.getByRole("group", { name, exact: true }).locator(".dvendor")).toHaveAttribute("data-logo", logo);
+  }
+
 
   // OpenRouter from config.toml now shows a Disconnect button.
   const orRow = sheet.locator(".dprovider", { hasText: "OpenRouter" });

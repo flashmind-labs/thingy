@@ -3,6 +3,16 @@ import { plural } from "../ui/format.ts";
 
 export type RayfishNetworkState = "connected" | "connecting" | "waiting_for_approval" | "unknown";
 
+export type RayfishMachineState = "connected" | "idle" | "offline" | "unknown";
+
+/// Another machine on a network.
+export interface RayfishMachine {
+  /// Its name, or the start of its key when it has none.
+  name: string;
+  address: string;
+  state: RayfishMachineState;
+}
+
 /// One private network Thingy is on, or asked to join.
 export interface RayfishNetwork {
   /// Its name, or its key while it waits for approval.
@@ -14,6 +24,8 @@ export interface RayfishNetwork {
   can_invite: boolean;
   /// Thingy's own name on it.
   address: string | null;
+  /// Those machines by name; empty from a server too old to list them.
+  peers: RayfishMachine[];
 }
 
 export interface RayfishState {
@@ -45,6 +57,15 @@ export function networkLabel(network: RayfishNetwork): string {
     case "connected": return `Connected, ${network.machines ? plural(network.machines, "other machine", "other machines") : "no other machines yet"}`;
     case "connecting": return "Connecting";
     case "waiting_for_approval": return "Waiting for approval";
+    case "unknown": return "Unknown";
+  }
+}
+
+export function machineLabel(state: RayfishMachineState): string {
+  switch (state) {
+    case "connected": return "Connected";
+    case "idle": return "Idle";
+    case "offline": return "Offline";
     case "unknown": return "Unknown";
   }
 }
