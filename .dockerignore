@@ -9,6 +9,19 @@ apps/*
 !apps/desktop/
 apps/desktop/*
 !apps/desktop/core/
+# What the web app is built from, without files of an earlier build.
+!apps/desktop/build.mjs
+!apps/desktop/package.json
+!apps/desktop/package-lock.json
+!apps/desktop/tsconfig.json
+!apps/desktop/src/
+!apps/desktop/dist/
+apps/desktop/dist/*.js
+apps/desktop/dist/diagrams/
+apps/desktop/dist/pdf/
+!apps/diagrams/
+apps/diagrams/*
+!apps/diagrams/assets/
 !deploy/entrypoint.sh
 !deploy/node-entrypoint.sh
 !deploy/onprem/entrypoint.sh
