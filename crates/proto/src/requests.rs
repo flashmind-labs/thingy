@@ -157,7 +157,7 @@ requests! {
     /// Starts OAuth for an app; open the returned URL in a browser.
     29 ConnectApp { slug: String } => Call<ConnectLink>
     30 DisconnectApp { slug: String } => Call<()>
-    /// Personalized conversation starters, cached per user for 12 hours.
+    /// Personalized conversation starters, cached per user for 24 hours or until one is sent.
     /// `refresh` skips the cache, at most 3 times in 10 minutes.
     31 SuggestPrompts { refresh: bool } => Call<PromptSuggestions>
     /// Starts OAuth for an MCP app such as Fastmail, whose provider only

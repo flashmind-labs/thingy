@@ -1567,7 +1567,7 @@ impl App {
             })
             .flatten();
         let turn_from = asked.map_or(turn_started, |entry| entry.timestamp);
-        // What the turn did in the user's apps, so starters stop suggesting it.
+        // What the turn did in the user's apps, so the next starters do not suggest it.
         let mut actions = permissions::actions_since(&conversation, turn_from, &said);
         actions.extend(
             scripted
@@ -1579,12 +1579,10 @@ impl App {
                 }),
         );
 
-        if !actions.is_empty() {
-            if let Err(error) = user.record_actions(&actions).await {
-                log::warn!("unable to record actions: {error}; run_id={}", run.id);
-            }
-
-            user.forget_starters().await;
+        if !actions.is_empty()
+            && let Err(error) = user.record_actions(&actions).await
+        {
+            log::warn!("unable to record actions: {error}; run_id={}", run.id);
         }
 
         // Memory is kept by a background agent that reads the chat once the turn ends; a routine's turn only when the

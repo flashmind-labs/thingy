@@ -1,11 +1,8 @@
 //! Personalized conversation starters for the empty chat screen, with fixed fallbacks. Memories are never logged.
 
-use crate::{
-    protocol::{PromptSuggestion, PromptSuggestions},
-    store::Location,
-};
+use crate::protocol::{PromptSuggestion, PromptSuggestions};
 use anyhow::{Result, bail, ensure};
-use chrono::{DateTime, Local, NaiveDateTime, TimeDelta, TimeZone, Utc};
+use chrono::{DateTime, Local, Utc};
 use chrono_tz::Tz;
 use flashmind::types::{
     AgentLlmConfig, CompletionRequest, FinishReason, LlmError, LlmErrorKind, LlmProvider, Message,
@@ -20,7 +17,8 @@ use std::{
 
 /// The app shows default starters while it waits, so this can be generous.
 pub const TIMEOUT: Duration = Duration::from_secs(25);
-pub(crate) const FRESH: Duration = Duration::from_secs(12 * 60 * 60);
+/// How long a set is kept, unless the user sends one of its starters.
+pub(crate) const FRESH: Duration = Duration::from_secs(24 * 60 * 60);
 /// A fallback is retried sooner than a real answer.
 pub(crate) const FALLBACK_FRESH: Duration = Duration::from_secs(5 * 60);
 /// New starters a user may ask for within `STARTER_REFRESH_WINDOW`.
@@ -35,24 +33,19 @@ const MAX_TITLES: usize = 8;
 /// How many recent actions the model sees.
 pub(crate) const MAX_DONE: usize = 15;
 const MAX_DONE_CHARS: usize = 240;
-/// Moving farther than this, like flying to another city, makes new starters.
-const MOVED_KM: f64 = 50.0;
-/// The earliest a set goes stale, so a past time does not regenerate on every visit.
-const MIN_STALE: TimeDelta = TimeDelta::minutes(30);
 
 /// Fewer usable starters than this falls back.
 const MIN_COUNT: usize = 2;
 
 const SYSTEM: &str = "You write conversation starters for Thingy, a personal assistant app on the user's phone. \
-Answer with a Markdown list of 4 starters and nothing else, one per line as \"- title | prompt\", \
-or \"- title | prompt | until YYYY-MM-DDTHH:MM\" for one tied to an event. \
+Answer with a Markdown list of 4 starters and nothing else, one per line as \"- title | prompt\". \
 title: at most 28 characters, shown on a small chip. Name the outcome the user gets, \
 like \"Pick a gift for Sam\" or \"Dinner near the hotel\", never a vague topic like \"Email check\" or \"City offbeat\". \
 prompt: the full message the user would send, in first person, one or two sentences, \
 asking Thingy to do or decide something concrete. \
-until: the local time when the starter stops being useful, like a few hours after a flight lands \
-or the end of a meeting; leave it out when it stays useful. \
-Pick the 4 things that would help most right now, judging by the local time, place and what is coming up soon. \
+Pick the 4 things that would help most over the next 24 hours, judging by the local time, place and what is coming up. \
+The same starters stay on screen for those 24 hours: leave out anything that stops being useful within a few hours, \
+and in both title and prompt name the day or date instead of \"today\" or \"tomorrow\". \
 Each starter covers a different need and a different kind of task: at most one about reading or answering email, \
 and never two about the same trip, event or person. \
 Memories say who the user knows and works with, not what they owe anyone: \
@@ -115,12 +108,6 @@ pub struct Done {
     pub description: String,
 }
 
-/// Starters from the model and when the first of them stops being useful.
-pub struct Starters {
-    pub suggestions: Vec<PromptSuggestion>,
-    pub stale_at: Option<DateTime<Utc>>,
-}
-
 pub struct MemoryNote {
     pub category: String,
     pub content: String,
@@ -140,22 +127,6 @@ impl LocalTime {
             Some(tz) => format!("{} ({tz})", self.time.with_timezone(&tz).format(FORMAT)),
             None => self.time.with_timezone(&Local).format(FORMAT).to_string(),
         }
-    }
-
-    /// Reads a local time without an offset, as the model writes it.
-    fn read(&self, text: &str) -> Option<DateTime<Utc>> {
-        let naive = NaiveDateTime::parse_from_str(text.trim(), "%Y-%m-%dT%H:%M").ok()?;
-        let local = match self.timezone {
-            Some(tz) => tz
-                .from_local_datetime(&naive)
-                .earliest()?
-                .with_timezone(&Utc),
-            None => Local
-                .from_local_datetime(&naive)
-                .earliest()?
-                .with_timezone(&Utc),
-        };
-        Some(local)
     }
 }
 
@@ -228,51 +199,30 @@ fn clip(text: &str, max: usize) -> String {
         .collect()
 }
 
-/// One starter line of the model's answer.
-struct Line<'a> {
-    suggestion: PromptSuggestion,
-    until: Option<&'a str>,
-}
-
-/// One `title | prompt | until` line, or `None` when it does not fit a chip.
-fn starter(item: &str) -> Option<Line<'_>> {
+/// One `title | prompt` line, or `None` when it does not fit a chip.
+fn starter(item: &str) -> Option<PromptSuggestion> {
     let mut parts = item.split('|').map(str::trim);
     let title = parts.next()?.trim_matches(['"', '*']).trim();
     let prompt = parts.next()?.trim_matches('"').trim();
-    let until = parts
-        .next()
-        .map(|until| until.strip_prefix("until").unwrap_or(until).trim());
     let fits = |text: &str, max| !text.is_empty() && text.chars().count() <= max;
-    (fits(title, MAX_TITLE_CHARS) && fits(prompt, MAX_PROMPT_CHARS)).then(|| {
-        let suggestion = PromptSuggestion {
-            title: title.to_owned(),
-            prompt: prompt.to_owned(),
-        };
-        Line { suggestion, until }
+    (fits(title, MAX_TITLE_CHARS) && fits(prompt, MAX_PROMPT_CHARS)).then(|| PromptSuggestion {
+        title: title.to_owned(),
+        prompt: prompt.to_owned(),
     })
 }
 
-/// Parses the model's Markdown list of starters; too few is an error, a bad `until` is ignored.
-fn parse(answer: &str, now: &LocalTime) -> Result<Starters> {
-    let parsed: Vec<_> = list_items(answer)
+/// Parses the model's Markdown list of starters; too few is an error.
+fn parse(answer: &str) -> Result<Vec<PromptSuggestion>> {
+    let starters: Vec<_> = list_items(answer)
         .into_iter()
         .filter_map(starter)
         .take(COUNT)
         .collect();
     ensure!(
-        parsed.len() >= MIN_COUNT,
+        starters.len() >= MIN_COUNT,
         "fewer than {MIN_COUNT} usable starters"
     );
-    let soonest = now.time + MIN_STALE;
-    let stale_at = parsed
-        .iter()
-        .filter_map(|line| now.read(line.until?))
-        .map(|at| at.max(soonest))
-        .min();
-    Ok(Starters {
-        suggestions: parsed.into_iter().map(|line| line.suggestion).collect(),
-        stale_at,
-    })
+    Ok(starters)
 }
 
 /// One model call.
@@ -287,8 +237,8 @@ pub struct Generator<'a> {
 }
 
 impl Generator<'_> {
-    pub(crate) async fn ask(&self, context: &StarterContext) -> Result<Starters> {
-        parse(&self.text(SYSTEM, context.render()).await?, &context.now)
+    pub(crate) async fn ask(&self, context: &StarterContext) -> Result<Vec<PromptSuggestion>> {
+        parse(&self.text(SYSTEM, context.render()).await?)
     }
 
     /// One plain completion with no tools, returning the whole answer.
@@ -435,28 +385,4 @@ fn strip_marker(line: &str) -> &str {
 pub(crate) struct Cached {
     pub(crate) expires: Instant,
     pub(crate) suggestions: PromptSuggestions,
-    /// Where the phone was when they were made.
-    pub(crate) location: Option<Location>,
-}
-
-impl Cached {
-    /// Not past its time, and not made before the phone moved city.
-    pub(crate) fn fresh(&self, here: Option<&Location>) -> bool {
-        let moved = match (&self.location, here) {
-            (Some(then), Some(now)) => km_between(then, now) > MOVED_KM,
-            (None, Some(_)) => true,
-            (_, None) => false,
-        };
-        self.expires > Instant::now() && !moved
-    }
-}
-
-/// Great-circle distance in kilometers.
-fn km_between(a: &Location, b: &Location) -> f64 {
-    const EARTH_KM: f64 = 6371.0;
-    let (lat1, lat2) = (a.latitude.to_radians(), b.latitude.to_radians());
-    let dlat = lat2 - lat1;
-    let dlon = (b.longitude - a.longitude).to_radians();
-    let h = (dlat / 2.0).sin().powi(2) + lat1.cos() * lat2.cos() * (dlon / 2.0).sin().powi(2);
-    2.0 * EARTH_KM * h.sqrt().asin()
 }

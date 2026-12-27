@@ -30,8 +30,8 @@ use thingy_server::{
         GetSessionImages, GetUpdates, Health, HistoryEntry, InviteDevice, LinkDevice, ListCrons,
         ListDevices, ListPlaces, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES, MemorySource,
         MessageBody, Notice, PeekInvite, RemoveDevice, RunEvent, Session, SetAgents,
-        SetCustomInstructions, SpokenTurns, Update, UpdateLocation, UpdatePlace, Upload,
-        WatchBrowser,
+        SetCustomInstructions, SpokenTurns, SuggestPrompts, Update, UpdateLocation, UpdatePlace,
+        Upload, WatchBrowser,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
         link::{LinkOffer, OFFER_TTL, pairing_uri, read_sign_in},
@@ -64,6 +64,8 @@ struct ProviderStub {
     parts: Mutex<Vec<ContentPart>>,
     /// The system prompt of the last chat turn.
     system: Mutex<String>,
+    /// How many sets of suggestions it wrote.
+    starters: AtomicUsize,
 }
 
 #[async_trait]
@@ -91,6 +93,14 @@ impl LlmProvider for ProviderStub {
         if system.starts_with("You name chats") {
             return Box::pin(async_stream::stream! {
                 yield Ok(StreamEvent::ContentDelta("Tea preference".into()));
+                yield Ok(StreamEvent::Finished(FinishReason::Stop));
+            });
+        }
+
+        if system.starts_with("You write conversation starters") {
+            let set = self.starters.fetch_add(1, Ordering::SeqCst) + 1;
+            return Box::pin(async_stream::stream! {
+                yield Ok(StreamEvent::ContentDelta(format!("- Tea {set} | Remember I prefer tea\n- Plan {set} | Plan my week")));
                 yield Ok(StreamEvent::Finished(FinishReason::Stop));
             });
         }
@@ -224,6 +234,7 @@ impl Harness {
             asked: Mutex::default(),
             parts: Mutex::default(),
             system: Mutex::default(),
+            starters: AtomicUsize::new(0),
         });
         let app = App::new(
             store,
@@ -1240,6 +1251,40 @@ async fn a_map_never_shows_a_place_that_only_looks_like_the_one_asked_for() {
         output["pins"],
         json!([{"label": "Corner Shop", "latitude": 41.42, "longitude": 2.2, "address": "Exampletown"}])
     );
+}
+
+#[tokio::test]
+async fn suggestions_stay_until_one_is_used() {
+    let h = Harness::with(ServerTools {
+        transitous: Some(Arc::new(geocoder().await)),
+        ..ServerTools::default()
+    })
+    .await;
+    let c = h.client().await;
+    let first = async || {
+        let set = c.call(&SuggestPrompts { refresh: false }).await.unwrap();
+        assert!(set.personal);
+        set.suggestions[0].title.clone()
+    };
+    assert_eq!(first().await, "Tea 1");
+
+    // Neither another city nor another message replaces them.
+    c.call(&UpdateLocation {
+        latitude: 41.4,
+        longitude: 2.2,
+        accuracy: 10.0,
+        timezone: "Europe/Madrid".into(),
+        place: None,
+    })
+    .await
+    .unwrap();
+    mapped(&c, "Find Corner Shop").await;
+    assert_eq!(first().await, "Tea 1");
+
+    // This sends the first suggestion.
+    chat_with_a_turn(&c).await;
+    assert_eq!(first().await, "Tea 2");
+    assert_eq!(first().await, "Tea 2");
 }
 
 #[tokio::test]

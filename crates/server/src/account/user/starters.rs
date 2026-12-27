@@ -1,4 +1,4 @@
-//! Starters are kept 12 hours, until one's event is over or the phone changes city.
+//! Starters are kept 24 hours, or until the user sends one of them.
 
 use super::User;
 use crate::{
@@ -8,17 +8,10 @@ use crate::{
     },
     protocol::{PromptSuggestion, PromptSuggestions},
     routines::events::LimitedRun,
-    store::Location,
 };
-use chrono::Utc;
 use std::time::Instant;
 
 impl User {
-    /// Drops the cached starters, so the next ones see what just changed.
-    pub async fn forget_starters(&self) {
-        *self.starters.lock().await = None;
-    }
-
     /// Drops the cached starters when `message` is one of them.
     pub async fn forget_used_starter(&self, message: &str) {
         let mut cache = self.starters.lock().await;
@@ -52,10 +45,10 @@ impl User {
             })
     }
 
-    /// The cached starters, if they still fit a phone at `here`.
-    pub async fn cached_starters(&self, here: Option<&Location>) -> Option<PromptSuggestions> {
+    /// The cached starters, if still fresh.
+    pub async fn cached_starters(&self) -> Option<PromptSuggestions> {
         let cache = self.starters.lock().await;
-        let entry = cache.as_ref().filter(|c| c.fresh(here))?;
+        let entry = cache.as_ref().filter(|c| c.expires > Instant::now())?;
         Some(entry.suggestions.clone())
     }
 
@@ -74,31 +67,23 @@ impl User {
         &self,
         generator: Generator<'_>,
         context: impl Future<Output = StarterContext>,
-        here: Option<Location>,
     ) -> PromptSuggestions {
         let attempt = async {
             let context = context.await;
             generator.ask(&context).await
         };
-        let (suggestions, fresh) = match tokio::time::timeout(TIMEOUT, attempt).await {
-            Ok(Ok(starters)) => {
-                let until_stale = starters
-                    .stale_at
-                    .and_then(|at| (at - Utc::now()).to_std().ok())
-                    .unwrap_or(FRESH);
-                (starters.suggestions, Some(until_stale.min(FRESH)))
-            }
+        let (suggestions, personal) = match tokio::time::timeout(TIMEOUT, attempt).await {
+            Ok(Ok(starters)) => (starters, true),
             Ok(Err(error)) => {
                 log::info!("prompt suggestions fell back: {error}");
-                (fallback(), None)
+                (fallback(), false)
             }
             Err(_) => {
                 log::info!("prompt suggestions fell back: timed out");
-                (fallback(), None)
+                (fallback(), false)
             }
         };
-        let personal = fresh.is_some();
-        let fresh = fresh.unwrap_or(FALLBACK_FRESH);
+        let fresh = if personal { FRESH } else { FALLBACK_FRESH };
         let suggestions = PromptSuggestions {
             suggestions,
             personal,
@@ -106,7 +91,6 @@ impl User {
         *self.starters.lock().await = Some(Cached {
             expires: Instant::now() + fresh,
             suggestions: suggestions.clone(),
-            location: here,
         });
         suggestions
     }

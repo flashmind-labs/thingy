@@ -117,7 +117,7 @@ pub struct User {
     /// Sign-ins to added servers under way, by their OAuth `state`.
     pub(crate) mcp_flows: Mutex<HashMap<String, mcp::Flow>>,
     pub(crate) notifications: broadcast::Sender<UserNotice>,
-    /// Suggested prompts, kept for 12 hours.
+    /// Suggested prompts, kept for 24 hours or until one is sent.
     pub(crate) starters: AsyncMutex<Option<Cached>>,
     /// Feeds being synced, so two syncs never read the same feed at once.
     syncing: Mutex<HashSet<Feed>>,
