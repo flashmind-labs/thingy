@@ -1578,6 +1578,7 @@ export async function webInvoke<T = unknown>(
     case "open_center":
     case "hide_bar":
     case "resize_bar":
+    case "redraw_bar_shadow":
     case "quit":
       return undefined as T;
 

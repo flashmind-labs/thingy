@@ -1783,7 +1783,7 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .dmodel-pill .dmodel-tlbl { flex: none; font-size: 11px; color: var(--dim) }
 .dmodel-pill .picked { color: var(--accent) }
 .dmodel-pill > svg { flex: none; color: var(--muted) }
-.dmodel-pick { position: fixed; top: 0; left: 0; z-index: 60; width: min(680px, calc(100vw - 16px)); box-sizing: border-box; display: grid; grid-template-columns: 146px minmax(0, 1fr) 176px; border: 1px solid color-mix(in srgb, var(--fg) 14%, transparent); border-radius: var(--radius); background: var(--deep); box-shadow: 0 18px 50px color-mix(in srgb, var(--shade) 50%, transparent); --pick-h: 360px; --pick-foot: 30px; max-height: var(--pick-h); overflow: hidden; transform-origin: bottom right }
+.dmodel-pick { position: fixed; top: 0; left: 0; z-index: 60; width: min(680px, calc(100vw - 16px)); box-sizing: border-box; display: grid; grid-template-columns: 146px minmax(0, 1fr) 176px; border: 1px solid color-mix(in srgb, var(--fg) 14%, transparent); border-radius: var(--radius); background: var(--deep); box-shadow: 0 18px 50px color-mix(in srgb, var(--shade) 50%, transparent); --pick-h: 360px; --pick-foot: 34px; max-height: var(--pick-h); overflow: hidden; transform-origin: bottom right }
 :root[data-skin="classic-light"] .dmodel-pick { border-color: var(--border); background: var(--surface) }
 .dmodel-rail { display: grid; align-content: start; gap: 3px; padding: 10px 6px; border-right: 1px solid var(--border); box-sizing: border-box; min-height: 0; max-height: calc(var(--pick-h) - var(--pick-foot) - 2px); overflow-y: auto; scrollbar-width: none }
 .dmodel-rail button { all: unset; box-sizing: border-box; cursor: default; height: 32px; padding: 0 8px; border-radius: var(--radius-sm); display: flex; align-items: center; gap: 8px; position: relative; font-size: 12.5px; color: var(--muted); min-width: 0 }
@@ -1817,9 +1817,12 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .dmodel-think button:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 65%, transparent) }
 .dmodel-think button small { color: var(--muted); font-size: 11.5px; margin-left: auto }
 .dmodel-none { margin: 8px 16px; font-size: 12px; color: var(--dim); line-height: 17px }
-.dmodel-foot { grid-column: 1 / -1; display: flex; gap: 14px; padding: 6px 12px; border-top: 1px solid var(--border); font-family: var(--mono); font-size: 11px; color: var(--dim) }
+.dmodel-foot { grid-column: 1 / -1; box-sizing: border-box; height: var(--pick-foot); display: flex; align-items: center; gap: 14px; padding: 0 12px; border-top: 1px solid var(--border); font-family: var(--mono); font-size: 11px; color: var(--dim) }
 .dmodel-foot span { display: inline-flex; align-items: center; gap: 4px }
 .dmodel-foot kbd { font: inherit; font-size: 10.5px; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--border); background: var(--elev); color: var(--muted) }
+/* Over the quick bar: a menu smaller than the bar, always as tall, so its window keeps one size while searching. */
+.dbar:not([data-mode="window"]) .dmodel-pick { grid-template-columns: 124px minmax(0, 1fr) 148px; height: var(--pick-h); --pick-h: 340px; border-radius: 14px; box-shadow: 0 6px 18px color-mix(in srgb, var(--shade) 35%, transparent) }
+.dbar:not([data-mode="window"]) .dmodel-rows { scrollbar-width: none }
 @media (max-width: 520px) { .dmodel-pick { grid-template-columns: 48px minmax(0, 1fr) } .dmodel-rail { padding: 10px 6px } .dmodel-rail button { justify-content: center; padding: 0 } .dmodel-rail .dmodel-rname { display: none } .dmodel-think { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--border); padding-top: 10px } }
 .dthinkmenu { min-width: 200px; outline: 0 }
 .dthinkmenu [role="menu"] { outline: 0 }

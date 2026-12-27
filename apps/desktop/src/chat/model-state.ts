@@ -399,14 +399,17 @@ export interface PickerPlacement {
   readonly maxHeight: number | null;
 }
 
-/// The popover's full size, and its space from the view's edges and from the pill.
-export const PICKER_WIDTH = 680;
-export const PICKER_HEIGHT = 360;
+/// The popover's full size, in the window and floating over the quick bar, and its space from the
+/// view's edges and from the pill.
+export const PICKER_SIZE = { width: 680, height: 360 } as const;
+export const BAR_PICKER_SIZE = { width: 560, height: 340 } as const;
 const PICKER_MARGIN = 8;
+/// Leaves its shadow room in the bar's window.
+export const BAR_PICKER_MARGIN = 20;
 const PICKER_GAP = 6;
 
-/// How tall a view must be to show the whole popover below a pill that ends at `bottom`.
-export const heightBelowPill = (bottom: number): number => bottom + PICKER_GAP + PICKER_HEIGHT + PICKER_MARGIN;
+/// How tall the bar's window must be to show the whole popover below a pill that ends at `bottom`.
+export const heightBelowPill = (bottom: number): number => bottom + PICKER_GAP + BAR_PICKER_SIZE.height + BAR_PICKER_MARGIN;
 
 /// Whether two computed placements have identical coordinates and height clamp.
 export function samePickerPlacement(a: PickerPlacement | null, b: PickerPlacement): boolean {
@@ -419,7 +422,7 @@ export function placeModelPicker(
   anchor: PickerRect,
   size: { readonly width: number; readonly height: number },
   view: { readonly width: number; readonly height: number },
-  margin = PICKER_MARGIN,
+  margin: number = PICKER_MARGIN,
   gap = PICKER_GAP,
 ): PickerPlacement {
   const width = Math.min(size.width, Math.max(0, view.width - 2 * margin));

@@ -204,6 +204,7 @@ pub fn run_with(context: tauri::Context) {
             bar::pasted_image::read_pasted_image,
             bar::window::hide_bar,
             bar::window::resize_bar,
+            bar::window::redraw_bar_shadow,
             bar::zoom::set_zoom_level,
             bar::zoom::zoom_level,
             thingy::connection::server_connection,

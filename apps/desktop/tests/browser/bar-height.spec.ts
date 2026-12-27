@@ -23,8 +23,8 @@ async function openBarWithLiveResize(page: Page, responses: Record<string, unkno
     const apply = Reflect.get(window, "__applyBarHeight") as (height: number) => Promise<void>;
     window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
       const result = await invoke<T>(command, args);
-      if (command === "resize_bar" && typeof args?.height === "number") {
-        await apply(args.height);
+      if (command === "resize_bar" && typeof args?.room === "number") {
+        await apply(args.room);
       }
       return result;
     };
@@ -100,7 +100,7 @@ test("bar shrinks back after expanding and collapsing a reply's thinking steps",
   expect(errors).toEqual([]);
 });
 
-test("the bar's model picker shows whole, and its model goes with the prompt", async ({ page }) => {
+test("the bar's model picker floats over the bar without stretching it, and its model goes with the prompt", async ({ page }) => {
   const errors = pageErrors(page);
   const setting = (model: string) => ({ model, default: model, picked: false, thinking: "medium", default_thinking: "low" });
   const owner = (model: string) => ({ can_change: true, chat: setting(model), voice: setting(model), background: null, suggested: ["openai/gpt-6.3-astra", "anthropic/claude-sonnet-5.6"], jobs: [] });
@@ -108,7 +108,7 @@ test("the bar's model picker shows whole, and its model goes with the prompt", a
   const currentHeight = await openBarWithLiveResize(page, {
     status: { link: "linked", signed_out: false, server: true, live: false, session: null },
     owner_models: owner("openai/gpt-6.3-astra"),
-    owner_model_choices: { models: [listed("openai/gpt-6.3-astra", "OpenAI: GPT-6.3 Astra"), listed("anthropic/claude-sonnet-5.6", "Anthropic: Claude Sonnet 5.6")], decision_models: [] },
+    owner_model_choices: { models: [...Array.from({ length: 12 }, (_, i) => listed(`openai/gpt-5.${i}`, `OpenAI: GPT-5.${i}`)), listed("openai/gpt-6.3-astra", "OpenAI: GPT-6.3 Astra"), listed("anthropic/claude-sonnet-5.6", "Anthropic: Claude Sonnet 5.6")], decision_models: [] },
     list_sessions: [],
     live_chats: [],
     session_agents: [],
@@ -123,14 +123,18 @@ test("the bar's model picker shows whole, and its model goes with the prompt", a
   await expect.poll(currentHeight).toBeLessThan(200);
   const closed = currentHeight();
 
-  // The bar grows to hold the picker, and shrinks back once Escape closes it.
+  // Only the window makes room for the picker: the bar under it stays as it was, and Escape closes it.
   await page.locator("#ask").press("Meta+Shift+m");
   await expect(picker).toBeVisible();
   await expect(picker.getByText(/close$/)).toBeInViewport({ ratio: 1 });
-  await expect.poll(async () => { const box = await picker.boundingBox(); return box !== null && box.y + box.height <= currentHeight(); }).toBe(true);
+  await expect.poll(async () => { const box = await picker.boundingBox(); return box !== null && box.height === 340 && box.y + box.height <= currentHeight(); }).toBe(true);
+  const barHeight = () => page.locator("#bar").evaluate(el => el.getBoundingClientRect().height);
+  expect(await barHeight()).toBe(closed);
+  await page.screenshot({ path: "test-results/bar-picker.png", omitBackground: true });
   await page.keyboard.press("Escape");
   await expect(picker).toHaveCount(0);
   await expect.poll(currentHeight).toBe(closed);
+  await expect(page.locator("#bar")).toHaveJSProperty("style.height", "");
   expect(await count("hide_bar")).toBe(0);
 
   // Hidden with the picker open, the bar shows again without it, on what Settings says by then.

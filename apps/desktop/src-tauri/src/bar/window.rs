@@ -271,8 +271,9 @@ fn place_at_top<R: Runtime>(
     Ok(Some(at))
 }
 
-/// Sets the bar's height to fit the page, within the screen.
-fn resize<R: Runtime>(app: &AppHandle<R>, height: f64) -> tauri::Result<()> {
+/// Sets the bar's height to fit the page, within the screen. Its window is `room` tall: more than
+/// the bar while a menu floats past its bottom edge.
+fn resize<R: Runtime>(app: &AppHandle<R>, height: f64, room: f64) -> tauri::Result<()> {
     let Some(bar) = window(app) else {
         return Ok(());
     };
@@ -282,6 +283,7 @@ fn resize<R: Runtime>(app: &AppHandle<R>, height: f64) -> tauri::Result<()> {
         let (area, scale) = (monitor.work_area(), monitor.scale_factor());
         let max = f64::from(area.size.height) / scale * PANEL_SHARE;
         let height = height.clamp(MIN_HEIGHT, max);
+        fit_blur(&bar, height);
         bar.set_size(LogicalSize::new(PANEL_WIDTH, height))?;
         // It grows up from its corner.
         return bar.set_position(panel_at(
@@ -298,13 +300,89 @@ fn resize<R: Runtime>(app: &AppHandle<R>, height: f64) -> tauri::Result<()> {
         }
         None => 600.0,
     };
-    bar.set_size(LogicalSize::new(WIDTH, height.clamp(MIN_HEIGHT, max)))
+    fit_blur(&bar, height.clamp(MIN_HEIGHT, max));
+    bar.set_size(LogicalSize::new(WIDTH, room.clamp(MIN_HEIGHT, max)))
 }
 
-/// `height` is the page's, so the window takes it zoomed.
+/// Keeps the blur behind the bar `height` tall from the window's top, whatever size the window
+/// takes: the rest of the window stays clear.
+#[cfg(target_os = "macos")]
+fn fit_blur<R: Runtime>(bar: &WebviewWindow<R>, height: f64) {
+    use objc2_app_kit::NSAutoresizingMaskOptions as Resizing;
+
+    /// The tag window-vibrancy gives the blur it adds.
+    const BLUR: isize = 91_376_254;
+
+    on_ns_window(bar, move |window| {
+        let Some(blur) = window.contentView().and_then(|view| view.viewWithTag(BLUR)) else {
+            return;
+        };
+        // SAFETY: the blur's parent view is alive while the blur is in it, on the main thread.
+        let Some(parent) = (unsafe { blur.superview() }) else {
+            return;
+        };
+
+        let mut frame = parent.bounds();
+        let flipped = parent.isFlipped();
+        if !flipped {
+            frame.origin.y += frame.size.height - height;
+        }
+        frame.size.height = height;
+
+        // The window resizes later: only the gap under the blur takes the change.
+        let below = if flipped {
+            Resizing::ViewMaxYMargin
+        } else {
+            Resizing::ViewMinYMargin
+        };
+        blur.setAutoresizingMask(Resizing::ViewWidthSizable | below);
+        blur.setFrame(frame);
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn fit_blur<R: Runtime>(_: &WebviewWindow<R>, _: f64) {}
+
+/// Runs `with` on the bar's native window, on the main thread.
+#[cfg(target_os = "macos")]
+fn on_ns_window<R: Runtime>(
+    bar: &WebviewWindow<R>,
+    with: impl FnOnce(&objc2_app_kit::NSWindow) + Send + 'static,
+) {
+    let window = bar.clone();
+    let ran = bar.run_on_main_thread(move || match window.ns_window() {
+        // SAFETY: Tauri's pointer is the live NSWindow of `window`, held here, on the main thread.
+        Ok(ns_window) => with(unsafe { &*ns_window.cast::<objc2_app_kit::NSWindow>() }),
+        Err(e) => log::warn!("the bar's native window: {e}"),
+    });
+
+    if let Err(e) = ran {
+        log::warn!("the bar's native window: {e}");
+    }
+}
+
+/// `height` and `room` are the page's, so the window takes them zoomed.
 #[tauri::command]
-pub fn resize_bar(app: AppHandle, thingy: Service<'_>, height: f64) -> Result<(), CommandError> {
-    Ok(resize(&app, height * thingy.zoom().factor())?)
+pub fn resize_bar(
+    app: AppHandle,
+    thingy: Service<'_>,
+    height: f64,
+    room: f64,
+) -> Result<(), CommandError> {
+    let zoom = thingy.zoom().factor();
+    Ok(resize(&app, height * zoom, room * zoom)?)
+}
+
+/// macOS keeps the shadow of what a clear window drew before; this has it look again.
+#[tauri::command]
+pub fn redraw_bar_shadow(app: AppHandle) {
+    #[cfg(target_os = "macos")]
+    if let Some(bar) = window(&app) {
+        on_ns_window(&bar, |window| window.invalidateShadow());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
 }
 
 #[tauri::command]

@@ -12,6 +12,8 @@ import { commandKey, MOBILE } from "../ui/platform.ts";
 import { Badge } from "../settings/model-badge.tsx";
 import { type ProviderAuthStatus, type ListedModel } from "../settings/models-state.ts";
 import {
+  BAR_PICKER_MARGIN,
+  BAR_PICKER_SIZE,
   chatModelHeading,
   chatModelRowKey,
   chatModelRows,
@@ -19,8 +21,7 @@ import {
   chatModelTooltip,
   initialPickerProvider,
   modelPillView,
-  PICKER_HEIGHT,
-  PICKER_WIDTH,
+  PICKER_SIZE,
   placeModelPicker,
   providerRailItems,
   samePickerPlacement,
@@ -43,6 +44,9 @@ function Check() {
 export function bare(id: string): ListedModel {
   return { id, name: id, context_length: null, input_price: null, output_price: null, images: false, audio: false, suggested: true, first_token_ms: null, reasoning: null };
 }
+
+const SIZE = PANE ? PICKER_SIZE : BAR_PICKER_SIZE;
+const MARGIN = PANE ? undefined : BAR_PICKER_MARGIN;
 
 interface Lit {
   readonly key: string;
@@ -99,8 +103,9 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
     const anchor = pill.getBoundingClientRect();
     return placeModelPicker(
       { top: anchor.top, left: anchor.left, width: anchor.width, height: anchor.height },
-      { width: PICKER_WIDTH, height: PICKER_HEIGHT },
+      SIZE,
       { width: window.innerWidth, height: window.innerHeight },
+      MARGIN,
     );
   };
 
@@ -154,7 +159,7 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
 
   useLayoutEffect(() => {
     if (!open) return;
-    if (!MOBILE) search.current?.focus();
+    if (!MOBILE) search.current?.focus({ preventScroll: true });
   }, [open]);
 
   useLayoutEffect(() => {
@@ -165,12 +170,13 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
       const anchor = pill.getBoundingClientRect();
       // Cut to fit, it says nothing of the height it wants once the view grows, as the bar does.
       const cut = box.style.getPropertyValue("--pick-h") !== "";
-      const width = box.offsetWidth || PICKER_WIDTH;
-      const height = cut ? PICKER_HEIGHT : Math.min(box.offsetHeight || PICKER_HEIGHT, PICKER_HEIGHT);
+      const width = box.offsetWidth || SIZE.width;
+      const height = cut ? SIZE.height : Math.min(box.offsetHeight || SIZE.height, SIZE.height);
       const next = placeModelPicker(
         { top: anchor.top, left: anchor.left, width: anchor.width, height: anchor.height },
         { width, height },
         { width: window.innerWidth, height: window.innerHeight },
+        MARGIN,
       );
       setPlace(prev => (samePickerPlacement(prev, next) ? prev : next));
     };

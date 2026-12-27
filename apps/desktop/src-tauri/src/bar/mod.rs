@@ -39,9 +39,13 @@ pub(crate) mod window {
         _app: AppHandle,
         _thingy: Service<'_>,
         _height: f64,
+        _room: f64,
     ) -> Result<(), CommandError> {
         Ok(())
     }
+
+    #[tauri::command]
+    pub fn redraw_bar_shadow(_app: AppHandle) {}
 
     #[tauri::command]
     pub fn hide_bar(_app: AppHandle) {}

@@ -74,7 +74,7 @@ block2 = "0.6"
 # Names the app notifications come from in development.
 mac-notification-sys = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSEvent", "NSImage", "NSScreen", "NSBitmapImageRep", "NSImageRep", "NSRunningApplication", "NSWorkspace", "NSAccessibility", "NSGraphics", "NSResponder", "NSWindow", "block2", "objc2-core-graphics"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSEvent", "NSImage", "NSScreen", "NSBitmapImageRep", "NSImageRep", "NSRunningApplication", "NSWorkspace", "NSAccessibility", "NSGraphics", "NSResponder", "NSView", "NSWindow", "block2", "objc2-core-graphics"] }
 # The assistant using this Mac: the accessibility tree and its permission.
 objc2-application-services = { version = "0.3", default-features = false, features = ["std", "HIServices", "libc", "AXUIElement", "AXValue", "AXError"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFData", "CFDate", "CFDictionary", "CFNumber", "CFRunLoop", "CFString", "CFURL", "CFCGTypes"] }

@@ -63,7 +63,7 @@ const tall = (el: HTMLElement) => {
 };
 
 export const natural = (el: Element) => boxes(el).reduce((n, c) => isFloating(c) ? n : n + tall(c), 0);
-let fitFrame = 0, barHeight = 0;
+let fitFrame = 0, barHeight = 0, windowHeight = 0;
 /// Display-contents wrappers have no box; their children contribute instead.
 /// `wrappers` collects the wrappers passed through.
 function boxes(parent: Element, wrappers: Set<Node> | null = null): HTMLElement[] {
@@ -95,15 +95,34 @@ function resize() {
   for (const sheet of bar.querySelectorAll<HTMLElement>("#keys, .lsheet")) {
     height = Math.max(height, natural(sheet) + 2);
   }
-  // The model picker opens below its pill, which stays at the top of the bar.
-  const pill = $("#modelAsk[aria-expanded=true]");
-  if (pill) height = Math.max(height, heightBelowPill(pill.getBoundingClientRect().bottom));
-
   height = Math.ceil(height - 0.01);
-  if (height === barHeight) return;
+
+  // The model picker floats over the bar and past its bottom edge: the bar keeps the size it had,
+  // and only its window, clear around them, makes room.
+  const pill = $("#modelAsk[aria-expanded=true]");
+  let room = height;
+
+  if (pill) {
+    if (!bar.style.height) bar.style.height = `${window.innerHeight}px`;
+    height = parsePx(bar.style.height);
+    room = Math.max(height, Math.ceil(heightBelowPill(pill.getBoundingClientRect().bottom)));
+  }
+
+  if (height === barHeight && room === windowHeight) return;
   barHeight = height;
-  invoke("resize_bar", { height }).catch(() => {});
+  windowHeight = room;
+  invoke("resize_bar", { height, room }).catch(() => {});
 }
+
+/// The window took its size with the picker over the bar, or without it again. The bar fills its
+/// window again once that shrank back, so it never shows stretched, and the window's shadow
+/// follows what is drawn by then.
+function settle() {
+  if (!bar.style.height) return;
+  if (!$("#modelAsk[aria-expanded=true]") && window.innerHeight <= barHeight + 1) bar.style.height = "";
+  requestAnimationFrame(() => requestAnimationFrame(() => { invoke("redraw_bar_shadow").catch(() => {}); }));
+}
+if (!PANE) window.addEventListener("resize", settle);
 
 const sizer = new ResizeObserver(fit);
 /// The elements whose children are the boxes `sizer` watches.
