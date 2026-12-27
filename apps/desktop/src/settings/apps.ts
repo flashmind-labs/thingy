@@ -270,6 +270,13 @@ const viewIs = (view: AppsView) => {
   const at = hosted();
   return at ? at.view === view : S.view === view;
 };
+/// The introduction shows the list too, outside Settings: it draws from `A` on every change.
+const watchers = new Set<() => void>();
+export function watchApps(changed: () => void): () => void {
+  watchers.add(changed);
+  return () => { watchers.delete(changed); };
+}
+const listShown = () => watchers.size > 0 || viewIs("apps");
 function showView(view: AppsView, id: string | null) {
   const at = hosted();
   if (!at) return void (S.view = view);
@@ -353,7 +360,7 @@ export async function loadApps() {
   multiAccount.forEach((app, index) => { const rows = accounts[index]; if (rows) A.accounts[app.slug] = rows; else delete A.accounts[app.slug]; });
   if (A.waiting && A.servers?.find(server => server.id === A.waiting)?.connected) A.waiting = null;
   if (A.connecting && A.apps?.find(app => app.slug === A.connecting)?.connected) stopConnecting();
-  if (viewIs("apps")) drawApps();
+  if (listShown()) drawApps();
   if (A.appQuery.trim()) void runAppSearch(A.appQuery);
 }
 
@@ -361,13 +368,13 @@ export async function loadApps() {
 /// starting takes a moment to say so.
 async function readRayfish() {
   try { A.rayfish = await invoke<RayfishState | null>("get_rayfish") ?? null; } catch { return; }
-  if (viewIs("apps")) drawApps();
+  if (listShown()) drawApps();
 }
 
 /// Apart from the lists too: it asks the public address whether it answers.
 async function readCloudflare() {
   try { A.cloudflare = await invoke<CloudflareState | null>("get_cloudflare") ?? null; } catch { return; }
-  if (viewIs("apps")) drawApps();
+  if (listShown()) drawApps();
 }
 
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -399,7 +406,7 @@ async function runAppSearch(query: string) {
   const version = ++searchVersion;
   A.searching = true;
   A.searchError = "";
-  if (viewIs("apps")) drawApps();
+  if (listShown()) drawApps();
   try {
     const results = await invoke<App[]>("search_apps", { query });
     if (version !== searchVersion) return;
@@ -411,7 +418,7 @@ async function runAppSearch(query: string) {
   } finally {
     if (version === searchVersion) {
       A.searching = false;
-      if (viewIs("apps")) drawApps();
+      if (listShown()) drawApps();
     }
   }
 }
@@ -438,7 +445,7 @@ async function saveComposioKey() {
     A.composioError = String(error);
   } finally {
     A.composioBusy = false;
-    if (viewIs("apps")) drawApps();
+    if (listShown()) drawApps();
   }
 }
 
@@ -460,7 +467,7 @@ async function removeComposioKey() {
     A.composioError = String(error);
   } finally {
     A.composioBusy = false;
-    if (viewIs("apps")) drawApps();
+    if (listShown()) drawApps();
   }
 }
 
@@ -471,6 +478,7 @@ async function loadAccounts(app: App) {
 }
 
 export function drawApps() {
+  for (const changed of watchers) changed();
   const current = appsRoot;
   if (!current || !viewIs("apps")) return;
   current.render(createElement(AppsListView, {
@@ -483,11 +491,11 @@ export function drawApps() {
     connectServer: (id: string) => void serverAction("connect", id), removeServer: (id: string) => void serverAction("remove", id),
     refresh: A.refresh, refreshApp: (slug: string) => void refreshApp(slug), refreshServer: (id: string) => void refreshServer(id), refreshAll: () => void refreshAllServers(),
     openServer: (id: string) => void renderMcpServer(A.servers?.find(server => server.id === id)),
-    connectApp: (slug: string) => void connectApp(A.apps?.find(app => app.slug === slug) ?? A.searchResults?.find(app => app.slug === slug)),
+    connectApp: connectAppBySlug,
     connectSuggested: (slug: string) => { const app = SUGGESTED_APPS.find(item => item.slug === slug); if (app) void connectSuggestedApp(app); },
     openApp: (slug: string) => void renderAppPermissions(slug === MAC ? THIS_MAC ?? undefined : A.apps?.find(app => app.slug === slug) ?? A.searchResults?.find(app => app.slug === slug)),
     mac: THIS_MAC,
-    cancelApp: () => { cancelSignIn(); stopConnecting(); },
+    cancelApp: stopAppSignIn,
     rayfish: A.rayfish, openRayfish: renderRayfish, cloudflare: A.cloudflare, openCloudflare: renderCloudflare,
     composio: A.composio,
     composioOpen: A.composioOpen,
@@ -507,7 +515,7 @@ export function drawApps() {
     telegramLogin: A.telegramLogin,
     changeTelegramLogin,
     submitTelegramLogin: () => void submitTelegramLogin(null),
-    cancelTelegramLogin: () => { A.telegramLogin = null; drawApps(); },
+    cancelTelegramLogin,
   }));
 }
 export function hostOf(url: string) {
@@ -611,7 +619,7 @@ export async function refreshServer(id: string) {
   drawRefresh();
   await readToolsAgain(id);
   drawRefresh();
-  if (viewIs("apps")) await loadApps();
+  if (listShown()) await loadApps();
 }
 
 /// Key in `A.refresh` for a built-in/Composio app, separate from MCP server ids.
@@ -637,7 +645,7 @@ export async function refreshAllServers() {
   drawRefresh();
   for (const slug of appSlugs) { await readAppToolsAgain(slug); drawRefresh(); }
   for (const id of serverIds) { await readToolsAgain(id); drawRefresh(); }
-  if (viewIs("apps")) await loadApps();
+  if (listShown()) await loadApps();
 }
 
 async function readAppToolsAgain(slug: string) {
@@ -674,20 +682,20 @@ export function refreshFailure(error: unknown): string {
 }
 
 function drawRefresh() {
-  if (viewIs("apps")) drawApps();
+  if (listShown()) drawApps();
   if (viewIs("mcp")) drawMcpTools();
 }
 
 // An app the assistant connected through this Mac.
 listen<string>("app-connected", () => {
-  if (viewIs("apps")) loadApps();
+  if (listShown()) loadApps();
 });
 
 // The link back from a server's sign-in, which Rust already handed on.
 listen<string | null>("mcp-signed-in", e => {
   A.waiting = null;
   if (e.payload) A.error = `Sign-in did not finish: ${e.payload}`;
-  if (viewIs("apps")) loadApps();
+  if (listShown()) loadApps();
   if (viewIs("mcp") && A.server) void signedInHere(A.server.id);
 });
 
@@ -725,6 +733,22 @@ export async function startConnect(slug: string) {
   if (viewIs("apps")) await connectApp(A.apps?.find(app => app.slug === slug && !app.connected));
 }
 
+export function connectAppBySlug(slug: string) {
+  void connectApp(A.apps?.find(app => app.slug === slug) ?? A.searchResults?.find(app => app.slug === slug));
+}
+
+/// Gives up on the sign-in that is open, if any.
+export function stopAppSignIn() {
+  if (A.connecting === null) return;
+  void cancelSignIn();
+  stopConnecting();
+}
+
+export function cancelTelegramLogin() {
+  A.telegramLogin = null;
+  drawApps();
+}
+
 async function connectApp(app: App | undefined) {
   if (!app || A.connecting) return;
   if (app.kind === "telegram") {
@@ -747,24 +771,24 @@ async function connectApp(app: App | undefined) {
   if (app.kind === "fastmail") return stopConnecting();
   const until = Date.now() + 10 * 60e3;
   A.poll = setInterval(() => {
-    if (Date.now() > until || !viewIs("apps")) return stopConnecting();
+    if (Date.now() > until || !listShown()) return stopConnecting();
     loadApps();
   }, 3000);
 }
 
-function changeTelegramLogin(edit: Edit<TelegramLogin>) {
+export function changeTelegramLogin(edit: Edit<TelegramLogin>) {
   if (!A.telegramLogin) return;
   A.telegramLogin = edit(A.telegramLogin);
-  if (viewIs("apps")) drawApps();
+  if (listShown()) drawApps();
   if (viewIs("appperms")) drawPerms();
 }
 
-async function submitTelegramLogin(owner: typeof permsRoot) {
+export async function submitTelegramLogin(owner: typeof permsRoot) {
   const login = A.telegramLogin;
   if (!login || login.busy) return;
   const redraw = () => {
     if (owner && A.open) drawPerms();
-    else if (viewIs("apps")) drawApps();
+    else if (listShown()) drawApps();
   };
 
   if (login.stage === "phone") {
@@ -838,7 +862,7 @@ function applyTelegramStep(step: TelegramAuthStep, owner: typeof permsRoot) {
     }
   }
   if (owner && A.open) drawPerms();
-  else if (viewIs("apps")) drawApps();
+  else if (listShown()) drawApps();
 }
 
 function stopConnecting() {

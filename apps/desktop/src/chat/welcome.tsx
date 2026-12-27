@@ -1,13 +1,14 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { S } from "../bar/core.ts";
 import { invoke } from "../ui/tauri.ts";
 import { AvatarFace } from "../ui/avatar.tsx";
 import { type Bot } from "../lists/bots-state.ts";
-import { chatModels, ensureChatModelsLoaded, refreshChatModels, syncProviderAuth } from "./model.ts";
-import type { ModelProviderAuth, ProviderAuthStatus } from "../settings/models-state.ts";
+import { chatModels, connectProvider, ensureChatModelsLoaded } from "./model.ts";
+import { firstChat, type FirstChat } from "../intro/intro-state.ts";
+import type { ModelProviderAuth } from "../settings/models-state.ts";
 
-import { Welcome as WelcomeContent, type Suggestions } from "./welcome-content.tsx";
+import { Welcome as WelcomeContent, type Starter, type Suggestions } from "./welcome-content.tsx";
 export type { Suggestions } from "./welcome-content.tsx";
 
 const StarterButton = lazy(() => import("./starter-view.tsx").then(({ StarterButton }) => ({ default: StarterButton })));
@@ -17,6 +18,7 @@ const StarterButton = lazy(() => import("./starter-view.tsx").then(({ StarterBut
 export function Welcome({ bot = null, send, edit, suggest }: { suggest: (() => Promise<Suggestions>) | null; bot?: Bot | null; send(text: string): void; edit(text: string): void }) {
   const connected = S.server && !S.signedOut;
   const providerAuth = useStore(chatModels, state => state.providerAuth);
+  const offer = useStore(firstChat, state => state.offer);
   const [connecting, setConnecting] = useState<ModelProviderAuth | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
 
@@ -29,10 +31,7 @@ export function Welcome({ bot = null, send, edit, suggest }: { suggest: (() => P
     setConnecting(provider);
     setConnectError(null);
     try {
-      const status = await invoke<ProviderAuthStatus>("connect_provider_auth", { provider }, 310_000);
-      syncProviderAuth(status);
-      refreshChatModels();
-      window.dispatchEvent(new CustomEvent("thingy:credits-refresh"));
+      await connectProvider(provider);
     } catch (error) {
       setConnectError(String(error));
     } finally {
@@ -62,8 +61,23 @@ export function Welcome({ bot = null, send, edit, suggest }: { suggest: (() => P
     </div>;
   }
 
-  return <WelcomeContent bot={bot} send={send} suggest={suggest} starter={starter =>
+  const starterButton = (starter: Starter) =>
     <Suspense key={starter.prompt} fallback={<button type="button" className="dbtn" onClick={() => send(starter.prompt)}>{starter.title}</button>}>
       <StarterButton starter={starter} send={send} edit={edit} />
-    </Suspense>} />;
+    </Suspense>;
+
+  if (offer && !bot) return <FirstWelcome offer={offer} starter={starterButton} />;
+
+  return <WelcomeContent bot={bot} send={send} suggest={suggest} starter={starterButton} />;
+}
+
+/// The greeting of the first chat after the introduction: Thingy asks what to remember. Later
+/// chats greet as usual.
+function FirstWelcome({ offer, starter }: { offer: FirstChat; starter: (starter: Starter) => ReactNode }) {
+  return <div className="dwelcome" id="welcome">
+    <AvatarFace mood="idle" />
+    <h1>All set</h1>
+    <p>{offer.apps.length ? `I can use ${new Intl.ListFormat("en").format(offer.apps)} now. ` : ""}Tell me something worth remembering: what you do, who matters to you, how you like answers. Or start with one of these.</p>
+    <div className="dstarters">{offer.prompts.map(prompt => starter({ title: prompt, prompt }))}</div>
+  </div>;
 }

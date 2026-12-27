@@ -9,8 +9,8 @@ const called = (page: Page, command: string) => page.evaluate(name => window.__n
 
 test("a wrong address says so and calls nothing; what the server refuses shows too", async ({ page }) => {
   await openDesktop(page, fresh, "simple");
-  const connect = page.getByRole("dialog", { name: "Set up your assistant" });
-  const field = connect.getByLabel("Paste your assistant's address");
+  const connect = page.getByRole("dialog", { name: "Hi, I am Thingy" });
+  const field = connect.getByLabel("Server address");
   await expect(connect.getByRole("button", { name: "Connect", exact: true })).toBeDisabled();
 
   await field.fill("iroh:not-an-address");
@@ -29,13 +29,15 @@ test("a wrong address says so and calls nothing; what the server refuses shows t
 
 test("a good address connects and goes to the chat", async ({ page }) => {
   await openDesktop(page, fresh, "simple");
-  const connect = page.getByRole("dialog", { name: "Set up your assistant" });
-  await connect.getByLabel("Paste your assistant's address").fill(`thingy://assistant?address=${ADDRESS}`);
+  const connect = page.getByRole("dialog", { name: "Hi, I am Thingy" });
+  await connect.getByLabel("Server address").fill(`thingy://assistant?address=${ADDRESS}`);
   await connect.getByRole("button", { name: "Connect", exact: true }).click();
 
   await expect.poll(() => called(page, "connect_assistant")).toEqual([{ address: ADDRESS }]);
   await expect(connect).toHaveCount(0);
-  await expect(page.locator("#welcome")).toContainText("Hi, I am Thingy");
+  // Nothing is left to set up but the shortcut, which leads to the chat.
+  await page.getByRole("dialog", { name: "Call Thingy from anywhere" }).getByRole("button", { name: "Start chatting" }).click();
+  await expect(page.locator("#welcome")).toContainText("All set");
   await expect(page.locator("#ask")).toBeVisible();
 });
 
@@ -45,7 +47,7 @@ test("an app with an address goes straight to the chat, and a link that failed s
   await expect(page.locator("#connect")).toHaveCount(0);
 
   await page.evaluate(() => window.__navigation.emit("assistant-failed", "Could not reach your assistant."));
-  const connect = page.getByRole("dialog", { name: "Set up your assistant" });
+  const connect = page.getByRole("dialog", { name: "Hi, I am Thingy" });
   await expect(connect.getByRole("alert")).toHaveText("Could not reach your assistant.");
   // There is an assistant to go back to.
   await connect.getByRole("button", { name: "Back" }).click();
@@ -63,7 +65,7 @@ test("Settings shows the assistant and this app's key, and Change returns to the
 
   await settings.getByRole("button", { name: "Change…" }).click();
   await expect(settings).toHaveCount(0);
-  await expect(page.getByRole("dialog", { name: "Set up your assistant" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Hi, I am Thingy" })).toBeVisible();
 });
 
 test("an address the app was started with is shown and cannot be changed", async ({ page }) => {

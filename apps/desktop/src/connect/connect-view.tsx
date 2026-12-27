@@ -29,7 +29,8 @@ interface ConnectProps {
 
 export function ConnectView({ linkError, back, connected }: ConnectProps) {
   const [text, setText] = useState(""), [error, setError] = useState(linkError), [busy, setBusy] = useState(false);
-  const [code, setCode] = useState("");
+  /// The invitation code, null until the user has one to give.
+  const [code, setCode] = useState<string | null>(null), [help, setHelp] = useState(false);
   const active = useRef(true);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   useEffect(() => { setError(linkError); }, [linkError]);
@@ -49,9 +50,19 @@ export function ConnectView({ linkError, back, connected }: ConnectProps) {
   return <div className="dconnect" id="connect" role="dialog" aria-modal="true" aria-labelledby="connectTitle" data-tauri-drag-region="">
     <div className="dconnect-in">
       <AvatarFace mood="idle" />
-      <h1 id="connectTitle">Set up your assistant</h1>
-      <p id="connectHow">Scan a trusted device invitation or the code from <code>thingy-server link</code> to connect immediately.</p>
-      <Scan disabled={busy} onRead={scan => {
+      <h1 id="connectTitle">Hi, I am Thingy</h1>
+      <p id="connectHow">I live on your own server, so your chats and memory stay with you. Where can I find it?</p>
+      <form className="dconnect-paste" onSubmit={(event: FormEvent) => { event.preventDefault(); connect(text, code ?? ""); }}>
+        <label className={error ? "dfield err" : "dfield"}>Server address
+          <input id="assistantAddress" autoComplete="off" spellCheck={false} placeholder="iroh:…" autoFocus value={text} disabled={busy} aria-invalid={!!error} aria-describedby="connectErr" onChange={e => { setText(e.currentTarget.value); setError(""); }} />
+        </label>
+        {code !== null && <label className="dfield">Invitation code
+          <input autoComplete="off" placeholder="From a device that is already linked" value={code} disabled={busy} onChange={e => setCode(e.currentTarget.value)} />
+        </label>}
+        <div className="derr" id="connectErr" role="alert">{error}</div>
+        <button type="submit" className="dbtn pri" id="connectAssistant" disabled={busy || !text.trim()}>{busy ? "Connecting…" : "Connect"}</button>
+      </form>
+      <Scan main={false} disabled={busy} onRead={scan => {
         if (!scan.address) {
           setCode(scan.code ?? "");
           setError("This QR code has no assistant address. Update Thingy on the other device and generate a new code.");
@@ -59,16 +70,16 @@ export function ConnectView({ linkError, back, connected }: ConnectProps) {
         }
         connect(scan.address, scan.code ?? "");
       }} />
-      <form className="dconnect-paste" onSubmit={(event: FormEvent) => { event.preventDefault(); connect(text, code); }}>
-        <label className={error ? "dfield err" : "dfield"}>Paste your assistant's address
-          <input id="assistantAddress" autoComplete="off" spellCheck={false} placeholder="iroh:…" autoFocus value={text} disabled={busy} aria-invalid={!!error} aria-describedby="connectErr" onChange={e => { setText(e.currentTarget.value); setError(""); }} />
-        </label>
-        <label className="dfield">Invitation code
-          <input autoComplete="off" placeholder="Optional" value={code} disabled={busy} onChange={e => setCode(e.currentTarget.value)} />
-        </label>
-        <button type="submit" className="dbtn" id="connectAssistant" disabled={busy || !text.trim()}>{busy ? "Connecting…" : "Connect"}</button>
-      </form>
-      <div className="derr" id="connectErr" role="alert">{error}</div>
+      <div className="dconnect-more">
+        {code === null && <button type="button" onClick={() => setCode("")}>I have an invitation code</button>}
+        <button type="button" aria-expanded={help} onClick={() => setHelp(!help)}>I have no server yet</button>
+      </div>
+      {help && <div className="dconnect-help">
+        <span>On a computer that stays on, with Docker, fill in <code>config.toml</code> in Thingy's folder and start the server:</span>
+        <pre>docker compose up -d</pre>
+        <span>Then print its address and paste it above:</span>
+        <pre>docker compose exec server thingy-server link /etc/thingy/config.toml</pre>
+      </div>}
       {back && <button type="button" className="dbtn quiet" id="connectBack" onClick={back}>Back</button>}
     </div>
   </div>;

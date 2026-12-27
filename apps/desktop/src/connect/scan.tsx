@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "../ui/tauri.ts";
 import { decode, decodeImage, type SignIn } from "./qr.ts";
 
-export function Scan({ onRead, onRaw, disabled }: {
+export function Scan({ onRead, onRaw, disabled, main = true }: {
   onRead: (scan: SignIn) => void;
   onRaw?: (value: string) => Promise<boolean>;
   disabled: boolean;
+  /// Whether scanning is the page's main button.
+  main?: boolean;
 }) {
   const [camera, show] = useState(false);
   const [error, fail] = useState("");
@@ -87,7 +89,7 @@ export function Scan({ onRead, onRaw, disabled }: {
       if (file) void image(file);
     }} />
     <div className="dline">
-      <button className="dbtn pri" disabled={disabled} onClick={startScan}>{camera ? "Cancel scan" : "Scan QR code"}</button>
+      <button type="button" className={main ? "dbtn pri" : "dbtn"} disabled={disabled} onClick={startScan}>{camera ? "Cancel scan" : "Scan QR code"}</button>
       {!camera && <label className="dbtn">Open QR image<input hidden disabled={disabled} type="file" accept="image/*" onChange={event => {
         const file = event.currentTarget.files?.[0];
         event.currentTarget.value = "";

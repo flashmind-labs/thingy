@@ -4,7 +4,7 @@
 import { createStore } from "zustand";
 import { changeListeners, S, type LinkState } from "../bar/core.ts";
 import { invoke, listen } from "../ui/tauri.ts";
-import type { ListedModel, OwnerModelChoices, OwnerModels, ProviderAuthStatus } from "../settings/models-state.ts";
+import type { ListedModel, ModelProviderAuth, OwnerModelChoices, OwnerModels, ProviderAuthStatus } from "../settings/models-state.ts";
 import { adoptModel, chooseModel, modelOverrideOf, parseModelPicks, type ModelPicks } from "./model-state.ts";
 import { normalizeThinking, type ThinkingLevel } from "./thinking-state.ts";
 
@@ -75,6 +75,14 @@ export function syncModelChoices(choices: ListedModel[] | null, decisionChoices:
 /// Keeps provider auth state in sync between Settings > Models and the welcome screen.
 export function syncProviderAuth(providerAuth: ProviderAuthStatus | null) {
   chatModels.setState({ providerAuth });
+}
+
+/// Signs the server in to `provider` through the browser, which takes as long as the user does.
+export async function connectProvider(provider: ModelProviderAuth) {
+  const status = await invoke<ProviderAuthStatus>("connect_provider_auth", { provider }, 310_000);
+  syncProviderAuth(status);
+  refreshChatModels();
+  window.dispatchEvent(new CustomEvent("thingy:credits-refresh"));
 }
 
 /// Default thinking level from Settings > Models > Chat.

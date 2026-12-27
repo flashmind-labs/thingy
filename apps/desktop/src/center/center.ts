@@ -34,6 +34,7 @@ import { initTouch } from "../ui/touch.ts";
 import { initMobileBack } from "./mobile-back.ts";
 import { initMobileSwipe } from "./mobile-swipe.ts";
 import { closeConnect, onConnected, openConnect } from "../connect/connect.ts";
+import { continueIntro, introduceOnceConnected, onIntroduced } from "../intro/intro.tsx";
 
 if (MOBILE) document.documentElement.dataset.mobile = "1";
 initTouch();
@@ -129,7 +130,10 @@ async function readStatus() {
   S.live = status?.live ?? false;
   for (const name of ["dashboards", "chats", "bots", "views"]) reloadGroup(name);
   // No server address yet: the window asks for the assistant's.
-  if (status?.needs_address === true) openConnect();
+  if (status?.needs_address === true) {
+    introduceOnceConnected();
+    openConnect();
+  } else if (state.subscribed) void continueIntro();
 }
 
 /// Pane views that sign this app in.
@@ -154,7 +158,13 @@ function linkChanged(link: LinkState) {
 }
 
 // The connect screen connected: the app is its assistant's owner, signed in.
-onConnected(() => { S.server = true; S.signedOut = false; linkChanged("linked"); });
+onConnected(() => {
+  S.server = true;
+  S.signedOut = false;
+  linkChanged("linked");
+  void continueIntro();
+});
+onIntroduced(() => go({ chat: { session: null } }));
 // Connected, here or by a `thingy://assistant` link. Another assistant than before has other
 // chats, so the window starts again on it.
 listen<boolean>("assistant-connected", e => { if (e.payload === true) location.reload(); else closeConnect(); });

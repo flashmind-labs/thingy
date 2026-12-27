@@ -26,7 +26,7 @@ export function Robot({ mood, className = "", still = false, color = null }: { m
     <rect x="4" y="29" width="7" height="15" rx="3" fill="var(--bot-dark)" />
     <rect x="53" y="29" width="7" height="15" rx="3" fill="var(--bot-dark)" />
     <rect x="8" y="16" width="48" height="42" rx="14" fill="var(--bot)" />
-    <rect x="8" y="16" width="48" height="10" rx="5" fill="var(--bot-light)" opacity=".35" />
+    <path d="M8.58 26A14 14 0 0 1 22 16H42A14 14 0 0 1 55.42 26Z" fill="var(--bot-light)" opacity=".35" />
     <rect x="15" y="22" width="34" height="28" rx="7" fill="var(--bot-screen)" />
     <rect x="17" y="24" width="30" height="5" rx="2.5" fill="#fff" opacity=".12" />
     <Screen mood={mood} eyes={eyes} />

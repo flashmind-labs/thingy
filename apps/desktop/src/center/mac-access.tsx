@@ -113,7 +113,7 @@ function SetupSheet() {
 const PURPOSE: Record<Permission, string> = { Accessibility: "Lets the assistant use the mouse and keyboard.", ScreenRecording: "Lets the assistant see the screen.", FullDiskAccess: "Lets the assistant's commands use files in any folder.", Microphone: "Lets Thingy hear you in live mode." };
 
 /// Allow on a step: the microphone is asked for by macOS's own prompt the first time.
-function allow(permission: Permission) {
+export function allowPermission(permission: Permission) {
   switch (permission) {
     case "Microphone": return invoke("desktop_allow_microphone");
     case "FullDiskAccess": return invoke("desktop_allow_full_disk");
@@ -129,7 +129,7 @@ function Step({ permission, number, state }: { permission: Permission; number: n
     <span className="ma-text"><b>{name}</b><small>{state === "done" ? PURPOSE[permission] : `${PURPOSE[permission]} ${HINT[state]}`}</small></span>
     {state === "done"
       ? <span className="ma-on">On</span>
-      : <button type="button" className={state === "todo" ? "dbtn pri small" : "dbtn small"} aria-label={`Allow ${name}`} onClick={() => { send({ kind: "asked", permission }); void allow(permission).catch(ignore); }}>{state === "todo" ? "Allow" : "Open again"}</button>}
+      : <button type="button" className={state === "todo" ? "dbtn pri small" : "dbtn small"} aria-label={`Allow ${name}`} onClick={() => { send({ kind: "asked", permission }); void allowPermission(permission).catch(ignore); }}>{state === "todo" ? "Allow" : "Open again"}</button>}
   </li>;
 }
 

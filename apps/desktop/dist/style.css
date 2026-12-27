@@ -37,6 +37,8 @@ button { font: inherit; color: inherit; cursor: default }
 .bot[data-bot-color="link"], [data-bot-color="link"] .bot { --bot: #9d87e8; --bot-dark: #7a64c7; --bot-light: #c8b8f8; --bot-screen: #63cfa8; --bot-pixel: #163a2f }
 .bot { display: block; overflow: visible; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, .45)) }
 .bot * { transform-box: fill-box; transform-origin: center }
+/* Its tilt turns about a point of the drawing, which joins it to the head and the ball. */
+.bot .antenna rect { transform-box: view-box; transform-origin: 0 0 }
 .bot .eyes rect, .bot .blink rect, .bot .look rect, .bot .meter rect, .bot .dot { fill: var(--bot-pixel) }
 .bot .ping { fill: none; stroke: var(--bot-light); stroke-width: 1.5; opacity: 0 }
 
@@ -2422,18 +2424,23 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 /* The connect screen: over the whole window until the app has its assistant. */
 .dconnect { position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; overflow-y: auto; padding: 32px 24px; background: var(--ink); color: var(--fg) }
 .dconnect-in { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; max-width: 400px; text-align: center }
-.dconnect .davatar { width: 64px; height: 64px; margin-bottom: 8px }
+.dconnect .davatar { width: 96px; height: 96px; margin-bottom: 8px }
 .dconnect h1 { margin: 0; font: 600 24px/32px var(--display); letter-spacing: -.01em; text-wrap: balance }
 .dconnect p { margin: 0; font-size: 14px; line-height: 20px; color: var(--muted); text-wrap: pretty }
 .dconnect-create { justify-content: center; width: 100%; min-height: 40px; margin-top: 8px; border-radius: var(--radius-sm); font-size: 14px; cursor: pointer }
 .dconnect-create:hover { filter: brightness(1.08) }
 .dconnect .dbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
-.dconnect-paste { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; width: 100%; margin-top: 12px; text-align: left }
-.dconnect-paste .dfield:first-child { flex-basis: 100% }
-.dconnect-paste .dfield { flex: 1; min-width: 0; font-size: 12px; gap: 4px }
+.dconnect-paste { display: grid; gap: 8px; width: 100%; margin-top: 12px; text-align: left }
+.dconnect-paste .dfield { min-width: 0; font-size: 12px; gap: 4px }
 .dconnect-paste .dfield input { min-height: 36px; font-family: var(--mono); font-size: 12px }
-.dconnect-paste .dbtn { min-height: 36px; padding: 0 12px; font-size: 14px }
-.dconnect .derr { min-height: 18px; font-size: 14px; line-height: 20px; text-wrap: pretty }
+.dconnect-paste .dbtn { justify-content: center; min-height: 40px; padding: 0 12px; font-size: 14px }
+.dconnect .derr { font-size: 14px; line-height: 20px; text-wrap: pretty }
+.dconnect-more { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px }
+.dconnect-more button { padding: 4px; border: 0; border-radius: 4px; background: none; color: var(--muted); font-size: 13px; text-decoration: underline; text-decoration-color: var(--border-hi); text-underline-offset: 3px; cursor: pointer }
+.dconnect-more button:hover { color: var(--fg) }
+.dconnect-more button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.dconnect-help { display: grid; gap: 8px; width: 100%; padding: 12px 16px; border-radius: var(--radius); background: var(--elev); font-size: 13px; line-height: 20px; text-align: left; -webkit-user-select: text; user-select: text }
+.dconnect-help pre { margin: 0; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--deep); font: 12px/16px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere }
 .dkey { font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text }
 .dassistant { margin-bottom: 12px }
 .dassistant .dtoggle { padding: 10px 12px }
