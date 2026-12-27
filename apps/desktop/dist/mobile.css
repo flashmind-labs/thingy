@@ -111,6 +111,7 @@
     --col-l: 16px;
     --col-r: 16px;
   }
+  #pane-box > .dbar[data-view="chat"] .dcoderen.agent { line-height: 26px }
   #pane-box > .dbar:is([data-view="chat"], [data-view="dashboard"]) .dinput.dgrow {
     flex-wrap: wrap;
     align-items: center;

@@ -133,3 +133,23 @@ test("a step fades in as it comes, and not again when its chat is shown again", 
   await expect(page.locator("#body .tool.row.step")).toHaveCount(1);
   expect(await faded()).toBe(1);
 });
+
+/// How many characters still fade in, over all the highlights of new text.
+const fading = (page: Page) => page.evaluate(() => [...CSS.highlights].filter(([name]) => name.startsWith("reply-new-"))
+  .flatMap(([, ranges]) => [...ranges]).reduce((sum, range) => sum + (range instanceof Range ? range.toString().length : 0), 0));
+
+test("the words of a reply fade in, and end in their full color", async ({ page }) => {
+  await openRun(page);
+  await send(page, { kind: "text", segment: 0, html: `<p>${LINE.repeat(4)}</p>` });
+  await expect.poll(() => fading(page)).toBeGreaterThan(0);
+  await expect(page.locator("#body .dreplytext").last()).toHaveText(LINE.repeat(4).trim());
+  await expect.poll(() => fading(page)).toBe(0);
+});
+
+test("with Reduce motion the words of a reply do not fade", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openRun(page);
+  await send(page, { kind: "text", segment: 0, html: `<p>${LINE.repeat(4)}</p>` });
+  await expect(page.locator("#body .dreplytext").last()).toHaveText(LINE.repeat(4).trim());
+  expect(await fading(page)).toBe(0);
+});

@@ -31,6 +31,7 @@ import { fadeIn, reducedMotion } from "../ui/dom.ts";
 import { patchHtml, textLength } from "../ui/patch-html.ts";
 import { chatAsk } from "./chat-shell.tsx";
 import { setAsk } from "./queue.ts";
+import { endTextFade, fadeNewText } from "../ui/text-fade.ts";
 import { typeOn } from "./typing-state.ts";
 import { send } from "./runs.ts";
 import { PromptEditor } from "./prompt-editor.tsx";
@@ -168,7 +169,7 @@ function ReplyFace() {
 }
 
 /// A reply being typed: its newest markup, how much of its text shows and
-/// the frame that types on, `null` while all of it shows.
+/// the frame that types on, `null` once all of it shows in full color.
 interface Typing { html: string; total: number; shown: number; at: number; frame: number | null }
 const typing = new WeakMap<HTMLElement, Typing>();
 
@@ -176,9 +177,10 @@ function stopTyping(el: HTMLElement) {
   const now = typing.get(el);
   if (now?.frame != null) cancelAnimationFrame(now.frame);
   typing.delete(el);
+  endTextFade(el);
 }
 
-/// Types the text new in `html` out in `el`. Off screen, with Reduce motion
+/// Types the text new in `html` out in `el`, each word fading in. Off screen, with Reduce motion
 /// or under a selection it shows as `showHtml` does.
 function typeHtml(el: HTMLElement, html: string) {
   const now = typing.get(el) ?? { html, total: 0, shown: 0, at: 0, frame: null };
@@ -194,6 +196,7 @@ function typeHtml(el: HTMLElement, html: string) {
     if (!paneShown() || !el.isConnected || reducedMotion() || selecting(el)) {
       showHtml(el, now.html);
       now.shown = now.total;
+      endTextFade(el);
       return;
     }
 
@@ -201,8 +204,12 @@ function typeHtml(el: HTMLElement, html: string) {
     now.shown = typeOn(now.shown, now.total, at - now.at);
     now.at = at;
 
-    if (now.shown >= now.total) { showHtml(el, now.html); return; }
-    keepingScroll(el, () => { patchHtml(el, now.html, Math.floor(now.shown)); written.delete(el); drawOpenUi(el, answerFromBlock); });
+    const whole = now.shown >= now.total;
+    if (whole) showHtml(el, now.html);
+    else keepingScroll(el, () => { patchHtml(el, now.html, Math.floor(now.shown)); written.delete(el); drawOpenUi(el, answerFromBlock); });
+
+    const fading = fadeNewText(el, at);
+    if (whole && !fading) return;
     now.frame = requestAnimationFrame(step);
   };
 
