@@ -50,13 +50,13 @@ pub(crate) mod window {
     }
 
     #[tauri::command]
-    pub fn center_make_room(_width: f64) -> Result<(), CommandError> {
-        Ok(())
+    pub fn center_make_room(_width: f64, _animate: bool) -> Result<Option<f64>, CommandError> {
+        Ok(None)
     }
 
     #[tauri::command]
-    pub fn center_give_back_room() -> Result<(), CommandError> {
-        Ok(())
+    pub fn center_give_back_room(_animate: bool) -> Result<Option<f64>, CommandError> {
+        Ok(None)
     }
 
     #[tauri::command]

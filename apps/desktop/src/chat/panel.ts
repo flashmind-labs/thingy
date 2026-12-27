@@ -4,20 +4,13 @@ import { createElement } from "react";
 import { createStore } from "zustand";
 import { createDocumentScope } from "../ui/document-root.tsx";
 import { pushLayer } from "../ui/escape.ts";
-import { MOBILE } from "../ui/platform.ts";
-import { invoke } from "../ui/tauri.ts";
 import type { SentFile } from "./media.ts";
+import { giveRoomBack, makeRoom, roomDone } from "./panel-room.ts";
 import { panelIdentity, type PanelContent } from "./panel-state.ts";
 import { SidePanel } from "./panel-view.tsx";
 
 /// How long the panel slides, as `--panel-ms` in `window.css`.
 const SLIDE_MS = 200;
-
-/// The width that adds the panel to a window `width` wide, so the chat keeps
-/// its own. The panel takes 42% of the window, from 380 to 680, as `--panel-w` in `window.css`.
-const withPanel = (width: number) => Math.round(width + Math.min(680, Math.max(380, width * .42 / .58)));
-/// Whether the window was asked to grow for the panel, until it shrinks back.
-let grown = false;
 
 /// What kind of thing the panel shows, for the buttons that open it.
 export const panelKind = createStore<{ kind: PanelContent["kind"] | null }>(() => ({ kind: null }));
@@ -25,7 +18,8 @@ export const panelKind = createStore<{ kind: PanelContent["kind"] | null }>(() =
 const overlays = createDocumentScope<"panel">();
 /// What shows, until it has slid out.
 let shown: PanelContent | null = null;
-let leaving: ReturnType<typeof setTimeout> | null = null;
+/// The closing under way, which opening the panel again calls off.
+let leaving: { off: boolean } | null = null;
 let leaveLayer: (() => void) | null = null;
 let focusBack: HTMLElement | null = null;
 
@@ -40,15 +34,12 @@ export function openPanel(content: PanelContent): boolean {
   if (!host) return false;
 
   const again = shown !== null && leaving === null;
-  if (leaving !== null) clearTimeout(leaving);
+  if (leaving !== null) leaving.off = true;
   leaving = null;
   if (!again) {
     const active = document.activeElement;
     focusBack = active instanceof HTMLElement && active !== document.body ? active : null;
-    if (!MOBILE && !grown) {
-      grown = true;
-      invoke("center_make_room", { width: withPanel(innerWidth) }).catch(e => console.warn("widening the window:", e));
-    }
+    void makeRoom();
   }
 
   shown = content;
@@ -84,15 +75,21 @@ export function closePanel() {
   focusBack = null;
   panelKind.setState({ kind: null });
 
-  leaving = setTimeout(() => {
-    leaving = null;
-    shown = null;
-    overlays.remove(["panel"]);
-    if (!grown) return;
-    grown = false;
-    invoke("center_give_back_room").catch(e => console.warn("narrowing the window:", e));
-  }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : SLIDE_MS);
+  const closing = leaving = { off: false };
   draw(host);
+  void slideOut(closing);
+}
+
+/// The window shrinks over the panel, or the panel slides out where the window stays.
+async function slideOut(closing: { off: boolean }) {
+  const slide = () => new Promise<void>(resolve => { setTimeout(resolve, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : SLIDE_MS); });
+  if (!await giveRoomBack(slide)) await slide();
+  if (closing.off) return;
+
+  leaving = null;
+  shown = null;
+  overlays.remove(["panel"]);
+  roomDone();
 }
 
 function draw(host: HTMLElement) {

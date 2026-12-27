@@ -24,13 +24,13 @@ const CARD = {
 };
 const now = Date.now();
 
-async function openChat(page: Page, file = pdf()) {
+async function openChat(page: Page, file = pdf(), replies: Record<string, unknown> = {}) {
   const show = { kind: "tool", name: "show", label: "Showing", success: true, route: null, shown: "call-1", file: null, images: [], products: null, cards: null, chart: null, agent: null, output: "", arguments: null };
   const history = [{ role: "user", text: "Show me the invoice", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [show, { kind: "text", html: "<p>Here it is.</p>" }], replies: [], model: "" }];
   await openDesktop(page, {
     status: { link: "linked", signed_out: false, server: true, live: false, session: null },
     list_sessions: [{ id: "chat-one", title: "Invoices", pinned: false, updated_at: now }, { id: "chat-two", title: "Other chat", pinned: false, updated_at: now - 1000 }],
-    open_session: history, session_agents: [], session_files: [], session_sources: [], list_apps: [], shown_card: CARD, read_email: EMAIL, file_data: file, open_file: null, open_file_page: null,
+    open_session: history, session_agents: [], session_files: [], session_sources: [], list_apps: [], shown_card: CARD, read_email: EMAIL, file_data: file, open_file: null, open_file_page: null, ...replies,
   }, "simple", csp);
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-one" } }));
   await expect(page.locator(".dfile")).toHaveCount(2);
@@ -363,26 +363,39 @@ test("the assistant's browser shows live, and takes clicks and keys only once ta
   expect(errors).toEqual([]);
 });
 
-test("the window grows by the panel's width and shrinks back after, so the chat keeps its size", async ({ page }) => {
+test("the window grows to uncover the panel and shrinks back over it, while the chat holds still", async ({ page }) => {
+  // The window's own part is played here: it answers with the width it goes to, then gets there in steps.
+  await openChat(page, pdf(), { center_make_room: 1960, center_give_back_room: 1280 });
   const asked = () => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "center_make_room" || c.command === "center_give_back_room").map(c => ({ command: c.command, width: c.args.width ?? null })));
-  const button = page.getByRole("button", { name: "Thingy's browser" }), chat = page.locator("#main");
-  await openChat(page);
-  let before = 0;
-  for (const [width, wide] of [[1280, 1960], [900, 1552]]) {
-    await page.setViewportSize({ width, height: 800 });
-    const size = (await chat.boundingBox())!.width;
-    await button.click();
-    await expect.poll(async () => (await asked()).slice(before)).toEqual([{ command: "center_make_room", width: wide }]);
-    await page.setViewportSize({ width: wide, height: 800 });
-    await expect.poll(async () => Math.abs((await chat.boundingBox())!.width - size)).toBeLessThan(2);
+  const button = page.getByRole("button", { name: "Thingy's browser" }), layout = page.locator(".cwin");
+  const chatAt = () => page.locator("#main").evaluate(el => { const box = el.getBoundingClientRect(); return [box.x, box.width].map(Math.round); });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const still = await chatAt();
 
-    // Another thing in the open panel asks for no more room.
-    await page.getByText("invoice.pdf").click();
-    await expect(panel(page)).toContainText("invoice.pdf");
-    await panel(page).getByRole("button", { name: "Close" }).click();
-    await expect.poll(async () => (await asked()).slice(before + 1)).toEqual([{ command: "center_give_back_room", width: null }]);
-    before += 2;
+  await button.click();
+  await expect.poll(asked).toEqual([{ command: "center_make_room", width: 1960 }]);
+  for (const width of [1280, 1500, 1800, 1960]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(await chatAt()).toEqual(still);
+    const box = (await panel(page).boundingBox())!;
+    expect(Math.round(box.x)).toBe(1280);
+    expect(Math.round(box.width)).toBe(680);
   }
+  await expect(layout).not.toHaveAttribute("data-room");
+  expect(await chatAt()).toEqual(still);
+
+  // Another thing in the open panel asks for no more room.
+  await pdfCard(page).click();
+  await expect(panel(page)).toContainText("invoice.pdf");
+  await panel(page).getByRole("button", { name: "Close" }).click();
+  await expect.poll(async () => (await asked()).slice(1)).toEqual([{ command: "center_give_back_room", width: null }]);
+  for (const width of [1800, 1500, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(await chatAt()).toEqual(still);
+  }
+  await expect(panel(page)).toHaveCount(0);
+  await expect(layout).not.toHaveAttribute("data-room");
+  expect(await chatAt()).toEqual(still);
 });
 
 test("the browser opens by itself on the assistant's first step there, and again to sign in", async ({ page }) => {

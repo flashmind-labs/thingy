@@ -9,7 +9,7 @@ use crate::{
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Monitor, Runtime, State, WebviewUrl,
@@ -268,73 +268,148 @@ impl Widening {
     }
 }
 
-/// How the window was widened for the side panel, while it is.
+/// How long the window takes to grow or shrink for the side panel.
+const ROOM_TIME: Duration = Duration::from_millis(220);
+
+/// The room made for the side panel.
 #[derive(Default)]
-pub(crate) struct Widened(Mutex<Option<Widening>>);
+pub(crate) struct Widened(Mutex<Room>);
+
+#[derive(Default)]
+struct Room {
+    /// How the window was widened, while it is.
+    widening: Option<Widening>,
+    /// Where the window is on its way to, and when it is there.
+    moving: Option<(WindowFrame, Instant)>,
+}
 
 impl Widened {
-    fn now(&self) -> MutexGuard<'_, Option<Widening>> {
+    fn room(&self) -> MutexGuard<'_, Room> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// Moves and sizes `window` to `frame`.
-fn place<R: Runtime>(window: &Window<R>, frame: WindowFrame) -> tauri::Result<()> {
+impl Room {
+    /// Where `window` is, or will be once it stops moving.
+    fn frame<R: Runtime>(&self, window: &Window<R>) -> Option<WindowFrame> {
+        let now = current_frame(window)?;
+        Some(match self.moving {
+            Some((to, until)) if Instant::now() < until => to,
+            _ => now,
+        })
+    }
+}
+
+/// Moves and sizes `window` to `frame`, which has its height and top.
+#[cfg(target_os = "macos")]
+fn place(window: &Window, frame: WindowFrame, animate: bool) -> Result<(), CommandError> {
+    use objc2::{msg_send, rc::Retained};
+    use objc2_app_kit::{NSAnimationContext, NSWindow};
+
+    if !animate {
+        return Ok(jump(window, frame)?);
+    }
+
+    let ns_window = window.ns_window()?;
+    // SAFETY: Tauri hands out the window's live NSWindow, and commands that
+    // are not async run on the main thread.
+    let ns_window = unsafe { &*ns_window.cast::<NSWindow>() };
+    let mut to = ns_window.frame();
+    to.origin.x = frame.x;
+    to.size.width = frame.width;
+
+    NSAnimationContext::beginGrouping();
+    NSAnimationContext::currentContext().setDuration(ROOM_TIME.as_secs_f64());
+    // SAFETY: `animator` returns a proxy that takes the window's own messages.
+    unsafe {
+        let animator: Retained<NSWindow> = msg_send![ns_window, animator];
+        animator.setFrame_display(to, true);
+    }
+    NSAnimationContext::endGrouping();
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn place(window: &Window, frame: WindowFrame, _: bool) -> Result<(), CommandError> {
+    Ok(jump(window, frame)?)
+}
+
+/// Moves and sizes `window` to `frame` at once.
+fn jump(window: &Window, frame: WindowFrame) -> tauri::Result<()> {
     window.set_size(LogicalSize::new(frame.width, frame.height))?;
     window.set_position(LogicalPosition::new(frame.x, frame.y))
 }
 
-/// Makes the window at least `width` of the page's pixels wide, so the side
-/// panel fits beside the chat, as far as the screen has room. A window that
-/// still has the room made earlier, such as after a reload, stays as it is.
+/// Makes the window `width` of the page's pixels wide, so the side panel fits
+/// beside the chat, as far as the screen has room. Returns the width it gets,
+/// `None` when it stays as it is.
 #[tauri::command]
 pub fn center_make_room(
     window: Window,
     widened: State<'_, Widened>,
     thingy: State<'_, Arc<Thingy>>,
     width: f64,
-) -> Result<(), CommandError> {
-    let (Some(frame), Some(monitor)) = (current_frame(&window), window.current_monitor()?) else {
-        return Ok(());
+    animate: bool,
+) -> Result<Option<f64>, CommandError> {
+    let zoom = thingy.zoom().factor();
+    let Some(monitor) = window.current_monitor()? else {
+        return Ok(None);
     };
-    let mut widening = widened.now();
+    let made = {
+        let mut room = widened.room();
+        let Some(frame) = room.frame(&window) else {
+            return Ok(None);
+        };
 
-    if widening.is_some_and(|earlier| earlier.undone(frame) != frame) {
-        return Ok(());
-    }
+        // Such as after a reload: it still has the room made earlier.
+        if room
+            .widening
+            .is_some_and(|earlier| earlier.undone(frame) != frame)
+        {
+            return Ok(None);
+        }
 
-    let wanted = width * thingy.zoom().factor();
-    *widening = Widening::of(frame, wanted, area_of(&monitor));
-    let made = *widening;
-    // Moving the window reads this again.
-    drop(widening);
+        room.widening = Widening::of(frame, width * zoom, area_of(&monitor));
+        let Some(made) = room.widening else {
+            return Ok(None);
+        };
+        room.moving = Some((made.after, Instant::now() + ROOM_TIME));
+        made
+    };
 
-    if let Some(made) = made {
-        place(&window, made.after)?;
-    }
-
-    Ok(())
+    place(&window, made.after, animate)?;
+    Ok(Some(made.after.width / zoom))
 }
 
-/// Gives the window the width it had before `center_make_room`.
+/// Gives the window the width it had before `center_make_room`, and returns
+/// it; `None` when it stays as it is.
 #[tauri::command]
 pub fn center_give_back_room(
     window: Window,
     widened: State<'_, Widened>,
-) -> Result<(), CommandError> {
-    let Some(widening) = widened.now().take() else {
-        return Ok(());
-    };
-    let Some(frame) = current_frame(&window) else {
-        return Ok(());
-    };
-    let before = widening.undone(frame);
+    thingy: State<'_, Arc<Thingy>>,
+    animate: bool,
+) -> Result<Option<f64>, CommandError> {
+    let before = {
+        let mut room = widened.room();
+        let Some(widening) = room.widening.take() else {
+            return Ok(None);
+        };
+        let Some(frame) = room.frame(&window) else {
+            return Ok(None);
+        };
+        let before = widening.undone(frame);
 
-    if before != frame {
-        place(&window, before)?;
-    }
+        if before == frame {
+            return Ok(None);
+        }
 
-    Ok(())
+        room.moving = Some((before, Instant::now() + ROOM_TIME));
+        before
+    };
+
+    place(&window, before, animate)?;
+    Ok(Some(before.width / thingy.zoom().factor()))
 }
 
 /// Saves where `window` is, for the next launch, which opens with no side
@@ -345,7 +420,7 @@ fn save_frame<R: Runtime>(window: &Window<R>) {
     };
 
     if let Some(widened) = window.app_handle().try_state::<Widened>()
-        && let Some(widening) = *widened.now()
+        && let Some(widening) = widened.room().widening
     {
         frame = widening.undone(frame);
     }

@@ -302,10 +302,13 @@ html, body.cbody { background: var(--frame) }
 
 /* With no room for both, the panel covers the chat and slides over it. */
 @media (max-width: 1040px) {
-  .cc-beside { --panel-w: auto; grid-column: 2; z-index: 5; width: auto; margin: 8px 8px 8px 0; padding: 0; --slide: 0px; transform: translateX(var(--slide)); animation-name: panel-over-in }
-  .cc-beside[data-leaving] { animation-name: panel-over-out }
-  .cc-beside-page { width: 100% }
+  :where(.cwin:not([data-room])) .cc-beside { --panel-w: auto; grid-column: 2; z-index: 5; width: auto; margin: 8px 8px 8px 0; padding: 0; --slide: 0px; transform: translateX(var(--slide)); animation-name: panel-over-in }
+  :where(.cwin:not([data-room])) .cc-beside[data-leaving] { animation-name: panel-over-out }
+  :where(.cwin:not([data-room])) .cc-beside-page { width: 100% }
 }
+/* The window grows to uncover the panel and shrinks back over it (`panel-room.ts`). The columns hold still and reach past its edge. */
+.cwin[data-room] { --panel-w: var(--room-w); grid-template-columns: var(--side-w) var(--chat-w) var(--room-w); overflow: clip }
+.cwin[data-room] .cc-beside:not(.full), .cwin[data-uncovered] .cc-beside:not([data-leaving]) { animation: none }
 @keyframes panel-over-in { from { transform: translateX(100%) } }
 @keyframes panel-over-out { to { transform: translateX(100%) } }
 /* Full screen: over the whole window, while the chat under it keeps its width until the panel goes. */

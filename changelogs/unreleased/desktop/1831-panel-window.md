@@ -1,4 +1,4 @@
 ### Changed
 
-- Desktop: the window grows when the side panel opens, so the chat keeps its size beside it,
-  and shrinks back when the panel closes.
+- Desktop: the window grows to the side to uncover the side panel, and shrinks back over it
+  when it closes, so the chat keeps its size and place.
