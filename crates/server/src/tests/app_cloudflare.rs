@@ -11,8 +11,9 @@ use crate::{
     store::{Store, TestDb},
 };
 use iroh::SecretKey;
-use std::fs;
+use std::{collections::HashMap, fs};
 use tempfile::TempDir;
+use url::Url;
 
 const REDIRECT: &str = "http://127.0.0.1:47131/cloudflare/callback";
 
@@ -59,8 +60,7 @@ impl World {
             },
             ModelChoices::only(model),
         );
-        Arc::get_mut(&mut app).unwrap().cloudflare = Cloudflare::with(
-            Some("client".to_owned()),
+        Arc::get_mut(&mut app).unwrap().cloudflare = Cloudflare::new(
             self.cloudflare.endpoints.clone(),
             Some(self.install.clone()),
         );
@@ -76,6 +76,12 @@ impl World {
 
 async fn sign_in(app: &App, owner: &User) -> CloudflareState {
     let started = app.start_cloudflare_sign_in(owner, REDIRECT).await.unwrap();
+    let page = Url::parse(&started.auth_url).unwrap();
+    let asked: HashMap<_, _> = page.query_pairs().into_owned().collect();
+    assert_eq!(asked["client_id"], "made");
+    assert_eq!(asked["redirect_uri"], REDIRECT);
+    assert_eq!(asked["scope"], "argotunnel.write dns.write zone.read");
+    assert_eq!(asked["code_challenge_method"], "S256");
     app.finish_cloudflare_sign_in(owner, "code", &started.state)
         .await
         .unwrap()
@@ -107,6 +113,16 @@ async fn an_address_lasts_through_a_restart_until_it_is_stopped_and_removed() {
         fs::read_to_string(world.dir.path().join("token")).unwrap()
     };
     assert_eq!(token.await.trim(), "run-token");
+    let args = fs::read_to_string(world.dir.path().join("args")).unwrap();
+    assert!(!args.contains("run-token"), "{args}");
+    // The server listens everywhere, and the tunnel reaches it on loopback.
+    let routes = world
+        .cloudflare
+        .body("PUT /accounts/acc/cfd_tunnel/t1/configurations");
+    assert_eq!(
+        routes["config"]["ingress"][0]["service"],
+        "http://[::1]:47122"
+    );
     assert!(app.check_public_url_free().await.is_err());
 
     app.stop_tunnel().await;
@@ -178,6 +194,14 @@ async fn publishing_is_refused_without_a_sign_in_or_during_another_change() {
     app.finish_cloudflare_sign_in(&owner, "code", &started.state)
         .await
         .unwrap();
+
+    for name in ["a.b", "-a", "a b", "*"] {
+        let bad = PublishOnCloudflare {
+            name: name.to_owned(),
+            ..thingy()
+        };
+        assert!(app.publish_on_cloudflare(&owner, bad).await.is_err());
+    }
 
     let busy = app.cloudflare.changing.lock().await;
     let error = app.publish_on_cloudflare(&owner, thingy()).await;

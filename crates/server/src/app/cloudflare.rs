@@ -40,6 +40,7 @@ const SIGN_IN_FIRST: &str = "Sign in with Cloudflare first.";
 /// A sign-in under way in the browser.
 struct Pending {
     state: String,
+    client_id: String,
     verifier: SecretString,
     redirect_uri: String,
     created: Instant,
@@ -62,7 +63,6 @@ struct Saved {
 }
 
 pub(super) struct Cloudflare {
-    client_id: Option<String>,
     endpoints: Endpoints,
     runner: Runner,
     pending: Mutex<Option<Pending>>,
@@ -71,14 +71,15 @@ pub(super) struct Cloudflare {
     changing: AsyncMutex<()>,
 }
 
-impl Cloudflare {
-    pub(super) fn new(client_id: Option<String>) -> Self {
-        Self::with(client_id, Endpoints::default(), Install::find())
+impl Default for Cloudflare {
+    fn default() -> Self {
+        Self::new(Endpoints::default(), Install::find())
     }
+}
 
-    fn with(client_id: Option<String>, endpoints: Endpoints, install: Option<Install>) -> Self {
+impl Cloudflare {
+    fn new(endpoints: Endpoints, install: Option<Install>) -> Self {
         Self {
-            client_id: client_id.filter(|id| !id.trim().is_empty()),
             endpoints,
             runner: Runner::new(install),
             pending: Mutex::default(),
@@ -88,17 +89,8 @@ impl Cloudflare {
     }
 
     fn unavailable(&self) -> Option<String> {
-        if !self.runner.installed() {
-            return Some(
-                "This server has no cloudflared. Use the Thingy server image, or install it."
-                    .to_owned(),
-            );
-        }
-
-        self.client_id.is_none().then(|| {
-            "Cloudflare sign-in is not set up on this server. Set cloudflare_client_id in its \
-             config.toml."
-                .to_owned()
+        (!self.runner.installed()).then(|| {
+            "This server has no cloudflared. Use the Thingy server image, or install it.".to_owned()
         })
     }
 
@@ -174,19 +166,17 @@ impl App {
 
         validate_loopback_redirect(redirect_uri, CALLBACK_PATH)
             .map_err(|error| ApiError::bad_request(error.to_string()))?;
-        let client_id = self.cloudflare.client_id.as_deref().unwrap_or_default();
+        let endpoints = &self.cloudflare.endpoints;
+        let client_id = cloudflare::register(&client()?, endpoints, redirect_uri)
+            .await
+            .map_err(refused)?;
         let pkce = Pkce::generate();
         let state = random_state();
-        let url = cloudflare::authorize_url(
-            &self.cloudflare.endpoints,
-            client_id,
-            redirect_uri,
-            &pkce,
-            &state,
-        )
-        .context("building the Cloudflare sign-in page")?;
+        let url = cloudflare::authorize_url(endpoints, &client_id, redirect_uri, &pkce, &state)
+            .context("building the Cloudflare sign-in page")?;
         *crate::lock(&self.cloudflare.pending) = Some(Pending {
             state: state.clone(),
+            client_id,
             verifier: pkce.verifier,
             redirect_uri: redirect_uri.to_owned(),
             created: Instant::now(),
@@ -210,11 +200,10 @@ impl App {
             .take_if(|pending| pending.state == state)
             .filter(|pending| pending.created.elapsed() < SIGN_IN_TTL)
             .ok_or_else(|| ApiError::bad_request("This sign-in expired. Start it again."))?;
-        let client_id = self.cloudflare.client_id.as_deref().unwrap_or_default();
         let token = cloudflare::exchange(
             &client()?,
             &self.cloudflare.endpoints,
-            client_id,
+            &pending.client_id,
             &pending.redirect_uri,
             code,
             &pending.verifier,

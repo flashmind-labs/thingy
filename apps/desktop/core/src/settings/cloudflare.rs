@@ -13,8 +13,6 @@ use thingy_proto::{
     PublishOnCloudflare, RemoveCloudflare, StartCloudflareSignIn, StopCloudflare,
 };
 
-/// The redirects registered on Thingy's Cloudflare client are these ports and this path.
-const PORTS: [u16; 3] = [47131, 47132, 47133];
 /// How long a change may take: the server makes several calls to Cloudflare for one.
 const CHANGE_WAIT: Duration = Duration::from_secs(150);
 const CALLBACK_PATH: &str = "/cloudflare/callback";
@@ -27,14 +25,7 @@ impl Thingy {
 
     /// Opens Cloudflare's sign-in in the browser and waits until it is over.
     pub async fn connect_cloudflare(&self) -> Result<CloudflareState> {
-        let loopback = Loopback::bind_one_of(CALLBACK_PATH, &PORTS)
-            .await
-            .map_err(|_| {
-                DesktopError::BadRequest(
-                    "Ports 47131 to 47133 are in use on this computer. Free one and try again."
-                        .to_owned(),
-                )
-            })?;
+        let loopback = Loopback::bind(CALLBACK_PATH).await?;
         let redirect_uri = loopback.redirect_uri("127.0.0.1")?;
         let started = plain(self.call(StartCloudflareSignIn { redirect_uri }).await)?;
         open_url(&started.auth_url)?;

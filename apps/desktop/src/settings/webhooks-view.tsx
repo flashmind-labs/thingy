@@ -5,6 +5,7 @@ import { FormEnd, FormRow, IconAction, Segments, Spinner } from "../ui/kit.tsx";
 import { copy } from "../ui/parts.ts";
 import { cachedBots, loadBotsCache } from "../lists/bots.ts";
 import type { Bot } from "../lists/bots-state.ts";
+import type { CloudflareState } from "./cloudflare-state.ts";
 import {
   checkCreate, checkEdit, checkPublicUrl, enabledRequest, normalizeUrl, refusal, withPublicUrl, withSavedWebhook, withoutWebhook,
   type CreatedWebhook, type Signing, type UpdateWebhookRequest, type Webhook, type WebhookDraft, type WebhookError, type WebhooksState,
@@ -23,11 +24,20 @@ const EMPTY: WebhookDraft = { name: "", custom_domain: "", signing: { kind: "gen
 
 /// Settings > Webhooks: the server's public URL, the user's webhooks, and a form to add one,
 /// open from the start when there are none.
-export function WebhooksView({ state, update }: { state: WebhooksState; update: StateEdit }) {
+export function WebhooksView({ state, update, openCloudflare }: { state: WebhooksState; update: StateEdit; openCloudflare(): void }) {
   const [revealed, setRevealed] = useState<{ name: string; secret: string } | null>(null);
   const [adding, setAdding] = useState(false);
   const [bots, setBots] = useState<Bot[]>(() => cachedBots());
+  const [cloudflare, setCloudflare] = useState<CloudflareState | null>(null);
   useEffect(() => { void loadBotsCache().then(setBots); }, []);
+  // Publishing on the Cloudflare page changes the public URL, so both are read again here.
+  useEffect(() => {
+    let live = true;
+    invoke<CloudflareState | null>("get_cloudflare").then(next => { if (live) setCloudflare(next); }, e => console.warn(e));
+    invoke<WebhooksState | null>("list_webhooks").then(next => { if (live && next !== null) update(() => next); }, e => console.warn(e));
+    return () => { live = false; };
+    // Once each time the page opens; `update` is a new function on every draw.
+  }, []);
   const none = state.webhooks.length === 0;
 
   const created = (made: CreatedWebhook) => {
@@ -38,7 +48,8 @@ export function WebhooksView({ state, update }: { state: WebhooksState; update: 
   return <>
     <div className="dmuted dmodels-intro">Other services can send events to a webhook. Thingy reads each one and follows up.</div>
     <h3 className="dsec-title">Server</h3>
-    <PublicUrlForm state={state} update={update} />
+    {/* Drawn anew when the address changes, to show it. */}
+    <PublicUrlForm key={state.public_url ?? ""} state={state} update={update} cloudflare={cloudflare} openCloudflare={openCloudflare} />
     <div className="dsec-title dsplit"><h3>{none ? "Add a webhook" : "Your webhooks"}</h3>{!none && !adding && <IconAction icon="plus" label="Add a webhook" disabled={false} run={() => setAdding(true)} />}</div>
     {revealed && <NewSecret name={revealed.name} secret={revealed.secret} dismiss={() => setRevealed(null)} />}
     {(none || adding) && <AddForm bots={bots} update={update} close={none ? null : () => setAdding(false)} created={created} />}
@@ -47,11 +58,13 @@ export function WebhooksView({ state, update }: { state: WebhooksState; update: 
 }
 
 /// Where the server listens, and the public URL its webhooks start with. Save shows once it changed.
-function PublicUrlForm({ state, update }: { state: WebhooksState; update: StateEdit }) {
+/// Cloudflare sets the URL while it publishes the server.
+function PublicUrlForm({ state, update, cloudflare, openCloudflare }: { state: WebhooksState; update: StateEdit; cloudflare: CloudflareState | null; openCloudflare(): void }) {
   const [value, setValue] = useState(state.public_url ?? "");
   const [error, setError] = useState<WebhookError | null>(null);
   const [busy, setBusy] = useState(false);
   const changed = normalizeUrl(value) !== state.public_url;
+  const published = (cloudflare?.published ?? null) !== null;
 
   const save = async () => {
     const checked = checkPublicUrl(value, state.public_url);
@@ -68,11 +81,12 @@ function PublicUrlForm({ state, update }: { state: WebhooksState; update: StateE
   };
 
   return <form className="dfrows new" aria-label="Public URL" onSubmit={e => { e.preventDefault(); void save(); }}>
-    <FormRow title="Public URL" id="webhook-public-url" error={mistake(error, "public_url")} note={null}>
-      <input id="webhook-public-url" className="url" maxLength={512} placeholder="https://hooks.example.com" autoComplete="off" spellCheck={false} disabled={busy}
+    <FormRow title="Public URL" id="webhook-public-url" error={mistake(error, "public_url")} note={published ? "Set by Cloudflare publishing. Stop publishing to change it." : null}>
+      <input id="webhook-public-url" className="url" maxLength={512} placeholder="https://hooks.example.com" autoComplete="off" spellCheck={false} disabled={busy || published}
         value={value} onChange={e => setValue(e.currentTarget.value)} />
     </FormRow>
     {state.http_listen !== null && <FormRow title="Listens on" id={null} error="" note={null}><span className="dmono dfrow-text">{state.http_listen}</span></FormRow>}
+    {cloudflare !== null && <FormRow title="Cloudflare" id={null} error="" note={published ? null : "Have a domain on Cloudflare? Thingy can set up the address for you."}><button type="button" className="dbtn small" onClick={openCloudflare}>Open Cloudflare</button></FormRow>}
     {(changed || busy) && <FormEnd submit="Save" busy={busy ? "Saving…" : null} ready={true} error={mistake(error, "form")} cancel={() => { setValue(state.public_url ?? ""); setError(null); }} />}
   </form>;
 }

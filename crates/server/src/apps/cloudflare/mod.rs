@@ -1,4 +1,5 @@
-//! Publishes the server on the owner's Cloudflare domain: the sign-in, the
+//! Publishes the server on the owner's Cloudflare domain, over Cloudflare's own
+//! MCP server, where Thingy registers itself: the sign-in, the
 //! calls that make a tunnel and its DNS record, undoing them, and the process.
 
 mod api;
@@ -7,24 +8,26 @@ mod sign_in;
 
 pub(crate) use api::{Api, Plan, Published, Site, Zone};
 pub(crate) use process::{Install, Runner};
-pub(crate) use sign_in::{CALLBACK_PATH, authorize_url, exchange};
+pub(crate) use sign_in::{CALLBACK_PATH, authorize_url, exchange, register};
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 /// Where Cloudflare answers; tests put a server of their own here.
 #[derive(Clone, Debug)]
 pub(crate) struct Endpoints {
+    pub(crate) register: String,
     pub(crate) authorize: String,
     pub(crate) token: String,
-    pub(crate) api: String,
+    pub(crate) mcp: String,
 }
 
 impl Default for Endpoints {
     fn default() -> Self {
         Self {
-            authorize: "https://dash.cloudflare.com/oauth2/auth".to_owned(),
-            token: "https://dash.cloudflare.com/oauth2/token".to_owned(),
-            api: "https://api.cloudflare.com/client/v4".to_owned(),
+            register: "https://mcp.cloudflare.com/register".to_owned(),
+            authorize: "https://mcp.cloudflare.com/authorize".to_owned(),
+            token: "https://mcp.cloudflare.com/token".to_owned(),
+            mcp: "https://mcp.cloudflare.com/mcp".to_owned(),
         }
     }
 }
@@ -38,6 +41,12 @@ pub(crate) enum CloudflareError {
     Refused(String),
     #[error("Cloudflare sent an answer Thingy does not understand.")]
     Unreadable,
+    #[error("The Cloudflare sign-in ran out. Sign in again.")]
+    SignedOut,
+    #[error(
+        "Cloudflare gave Thingy too little access. Sign in again and pick \"Requested scopes\"."
+    )]
+    Access,
     #[error("Cloudflare no longer has it.")]
     NotFound,
     #[error("Use letters, numbers and hyphens for the name, such as thingy.")]

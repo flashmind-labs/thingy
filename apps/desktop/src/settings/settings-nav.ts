@@ -23,11 +23,14 @@ export type SettingsPage = (typeof SETTINGS_PAGES)[number][0];
 export type SettingsSub =
   | { kind: "app"; id: string }
   | { kind: "mcp"; id: string }
-  | { kind: "rayfish"; id: string };
+  | { kind: "rayfish"; id: string }
+  | { kind: "cloudflare"; id: string };
 /// Rayfish has one subpage, the user's networks.
 export const RAYFISH_SUB: SettingsSub = { kind: "rayfish", id: "networks" };
+/// Cloudflare has one subpage, the server's public address.
+export const CLOUDFLARE_SUB: SettingsSub = { kind: "cloudflare", id: "address" };
 /// Which page each kind of subpage sits under.
-const SUB_PAGE: Record<SettingsSub["kind"], SettingsPage> = { app: "apps", mcp: "apps", rayfish: "apps" };
+const SUB_PAGE: Record<SettingsSub["kind"], SettingsPage> = { app: "apps", mcp: "apps", rayfish: "apps", cloudflare: "apps" };
 
 export interface SettingsPath {
   page: SettingsPage;

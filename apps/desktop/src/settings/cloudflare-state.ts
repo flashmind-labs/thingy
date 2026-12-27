@@ -25,6 +25,15 @@ export interface CloudflareRecord { kind: string; content: string }
 
 export interface CloudflarePublished { state: CloudflareState; in_use: CloudflareRecord[] }
 
+/// The line under Cloudflare in Integrations; null leaves the row out.
+export function cloudflareSubtitle(state: CloudflareState | null): string | null {
+  if (state === null) return null;
+  if (state.published !== null) return state.published.connected ? state.published.url : `${state.published.url} is not connected`;
+  if (!state.can_change) return null;
+  if (state.unavailable !== null) return state.unavailable;
+  return state.leftover !== null ? `${state.leftover} is still on Cloudflare` : "Give this server an address on your own domain";
+}
+
 /// What the card shows. `leftover` is an address still to remove from Cloudflare.
 export type CloudflareCard =
   | { kind: "hidden" }

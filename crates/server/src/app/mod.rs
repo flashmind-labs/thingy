@@ -224,8 +224,6 @@ pub struct ServerTools {
     pub http_listen: Option<SocketAddr>,
     /// The server's public endpoint ID, returned by `GET /server`.
     pub server_id: Option<EndpointId>,
-    /// The Cloudflare OAuth client; see `Config::cloudflare_client_id`.
-    pub cloudflare_client_id: Option<String>,
     /// Live OAuth provider runtime (ChatGPT + OpenRouter hot-swap).
     pub provider_auth: Option<Arc<ProviderAuthRuntime>>,
     /// Live configurable server service keys runtime.
@@ -326,7 +324,6 @@ impl App {
             public_url,
             http_listen,
             server_id,
-            cloudflare_client_id,
             provider_auth,
             server_keys,
         } = tools;
@@ -402,7 +399,7 @@ impl App {
             ),
             http_listen,
             server_id,
-            cloudflare: cloudflare::Cloudflare::new(cloudflare_client_id),
+            cloudflare: cloudflare::Cloudflare::default(),
             events: crate::routines::events::Hub::default(),
             subagents,
             agents: agents::Agents::default(),

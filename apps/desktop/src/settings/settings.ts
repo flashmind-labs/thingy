@@ -26,7 +26,7 @@ import { MobileSettingsRoot, SettingsBreadcrumb, SettingsNavigation, SettingsShe
 import { MOBILE } from "../ui/platform.ts";
 import type { PanePage } from "../bar/pane.ts";
 
-import { A, type App, appsIn, appsOut, type AppsView, loadApps, type McpServer, renderAppPermissions, renderApps, renderMcpServer, renderRayfish, THIS_MAC } from "./apps.ts";
+import { A, type App, appsIn, appsOut, type AppsView, loadApps, type McpServer, renderAppPermissions, renderApps, renderCloudflare, renderMcpServer, renderRayfish, THIS_MAC } from "./apps.ts";
 import { toWindow } from "../chat/chat.ts";
 import { openSession } from "../chat/history.ts";
 import { refreshChatModels, syncModelChoices, syncOwnerModels, syncProviderAuth } from "../chat/model.ts";
@@ -35,7 +35,7 @@ import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
 import { hintModel } from "../bar/hints.ts";
 import { renderInvitePhone } from "../bar/link.ts";
 import { rayfishOffered } from "./rayfish-state.ts";
-import { RAYFISH_SUB, back, fitPath, isPage, openSub, pageLabel, recallPath, rememberPath, samePath, selectPage, type SettingsPage, type SettingsPath, type SettingsSub } from "./settings-nav.ts";
+import { CLOUDFLARE_SUB, RAYFISH_SUB, back, fitPath, isPage, openSub, pageLabel, recallPath, rememberPath, samePath, selectPage, type SettingsPage, type SettingsPath, type SettingsSub } from "./settings-nav.ts";
 import { show } from "../bar/views.ts";
 import { type Reach } from "./server-state.ts";
 
@@ -511,7 +511,7 @@ function leavePage() {
 }
 
 const followApps = (view: AppsView, id: string | null) =>
-  follow("apps", view === "rayfish" ? RAYFISH_SUB : view === "apps" || !id ? null : { kind: view === "mcp" ? "mcp" : "app", id });
+  follow("apps", view === "rayfish" ? RAYFISH_SUB : view === "cloudflare" ? CLOUDFLARE_SUB : view === "apps" || !id ? null : { kind: view === "mcp" ? "mcp" : "app", id });
 
 /// Draws the page of `path` that its own code draws, into its box.
 function mountPage(path: SettingsPath) {
@@ -529,6 +529,7 @@ const appsRead = latest();
 async function openApps(sub: SettingsSub | null) {
   if (!sub) return renderApps();
   if (sub.kind === "rayfish") return renderRayfish();
+  if (sub.kind === "cloudflare") return renderCloudflare();
   const app = () => sub.id === THIS_MAC?.slug ? THIS_MAC : A.apps?.find(a => a.slug === sub.id && a.connected);
   const server = () => A.servers?.find(s => s.id === sub.id && s.connected);
 
@@ -578,12 +579,15 @@ function settingsSections(linked: boolean, sheet: boolean): [SettingsPage, React
 function subLabel(sub: SettingsSub) {
   if (sub.kind === "app") return sub.id === THIS_MAC?.slug ? THIS_MAC.name : A.apps?.find(a => a.slug === sub.id)?.name ?? sub.id;
   if (sub.kind === "rayfish") return "Rayfish";
+  if (sub.kind === "cloudflare") return "Cloudflare";
   return A.servers?.find(s => s.id === sub.id)?.name ?? "App";
 }
 
 /// The logo that stands for that name in the breadcrumb; null until the lists are read.
 function subIcon(sub: SettingsSub): ReactElement | null {
   if (sub.kind === "rayfish") return createElement("img", { className: "dalogo", src: "rayfish.png", alt: "" });
+  // A globe names nothing by itself: the breadcrumb shows the name.
+  if (sub.kind === "cloudflare") return null;
 
   if (sub.kind === "app") {
     const app = sub.id === THIS_MAC?.slug ? THIS_MAC : A.apps?.find(a => a.slug === sub.id);
@@ -599,6 +603,7 @@ function subIcon(sub: SettingsSub): ReactElement | null {
 function subExists(sub: SettingsSub) {
   if (sub.kind === "app") return sub.id === THIS_MAC?.slug || !A.apps || A.apps.some(a => a.slug === sub.id && a.connected);
   if (sub.kind === "rayfish") return !A.apps || rayfishOffered(A.rayfish);
+  if (sub.kind === "cloudflare") return true;
   return !A.servers || A.servers.some(s => s.id === sub.id && s.connected);
 }
 
@@ -698,7 +703,7 @@ function localView(kind: LocalView): ReactNode {
     case "apps": return createElement(AppsOverview, { apps: A.apps, servers: A.servers, open: () => setAway("apps", renderApps) });
     case "secrets": return SET.secrets ? createElement(SecretsView, { secrets: SET.secrets, update: editSecrets }) : null;
     case "instructions": return SET.instructions !== null ? createElement(InstructionsView, { saved: SET.instructions, update: keepInstructions }) : null;
-    case "webhooks": return SET.webhooks ? createElement(WebhooksView, { state: SET.webhooks, update: editWebhooks }) : null;
+    case "webhooks": return SET.webhooks ? createElement(WebhooksView, { state: SET.webhooks, update: editWebhooks, openCloudflare: () => goTo(openSub(CLOUDFLARE_SUB)) }) : null;
     case "usage": return createElement(UsageView, { state: SET.usage, pick: pickPeriod, openChat: openLoggedChat, older: () => void readOlder() });
 
   }

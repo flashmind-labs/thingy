@@ -198,6 +198,8 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dcard { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; -webkit-user-select: none; user-select: none }
 .dcard .head { display: flex; align-items: center; gap: 12px; padding: 12px 12px 0 }
 .dcard .head .dapp { width: 32px; height: 32px; font-size: 14px; background: var(--elev); border: 0 }
+.dcard.dcloud > .dmuted { padding: 10px 12px 0; font-size: 13px; line-height: 1.5 }
+.dcard.dcloud > .derr { margin: 10px 12px 0 }
 .dcard.dcloud .tt { display: grid; gap: 2px; min-width: 0 }
 .dcard .head b { font-size: 14px; line-height: 20px; font-weight: 600 }
 .dcard .head small { font-size: 12px; line-height: 16px; color: var(--muted) }

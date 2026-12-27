@@ -8,6 +8,8 @@ import { plural } from "../ui/format.ts";
 import { MAC } from "./app-permissions-view.tsx";
 import { rayfishOffered, type RayfishState } from "./rayfish-state.ts";
 import { RayfishRow } from "./rayfish-view.tsx";
+import type { CloudflareState } from "./cloudflare-state.ts";
+import { CloudflareRow } from "./cloudflare-view.tsx";
 import type { AddFields, App, AppAccount, ComposioIntegration, ConnectError, McpRefresh, McpServer, TelegramLogin } from "./apps.ts";
 import { appRefreshKey } from "./apps.ts";
 import { AUTH_CHOICES, addRow, availableSuggestedApps, chooseAuth, editRow, parseAuthChoice, removeRow, serverIcon, serverSubtitle, type AddDraft, type AuthDraft, type FormField, type PairRow, type ProxyDraft, type SuggestedApp } from "./mcp-add-state.ts";
@@ -32,6 +34,8 @@ interface Props {
   mac: App | null;
   /// The user's Rayfish networks; null when the server is too old to have them.
   rayfish: RayfishState | null; openRayfish(): void;
+  /// How the server is published; null when the server is too old to say.
+  cloudflare: CloudflareState | null; openCloudflare(): void;
   /// Composio Platform integration configuration.
   composio: ComposioIntegration | null;
   composioOpen: boolean;
@@ -295,6 +299,7 @@ export function AppsListView(p: Props) {
     {p.servers && p.adding && <AddServer p={p} />}
     <ComposioIntegrationRow p={p} />
     {p.rayfish && <RayfishRow state={p.rayfish} open={p.openRayfish} />}
+    <CloudflareRow state={p.cloudflare} open={p.openCloudflare} />
     {hasConnected && <><ConnectedHeader apps={connectedApps} servers={servers} p={p} />{connectedApps.map(app => <AppRow key={app.slug} app={app} p={p} />)}{connectedServers.map(server => <ServerRow key={server.id} server={server} p={p} />)}{disconnectedServers.map(server => <ServerRow key={server.id} server={server} p={p} />)}</>}
     {hasMore && <>
       <div className="dsec">{hasConnected ? "More apps" : "Available"}</div>
@@ -311,6 +316,6 @@ export function AppsListView(p: Props) {
   </div>;
 }
 
-export function AppBarFrame({ section, hints, children }: { section: "apps" | "mcp" | "appperms" | "rayfish"; hints: HintViewModel | null; children: ReactNode }) {
+export function AppBarFrame({ section, hints, children }: { section: "apps" | "mcp" | "appperms" | "rayfish" | "cloudflare"; hints: HintViewModel | null; children: ReactNode }) {
   return <>{section === "apps" && <div className="dhead"><span className="tt"><b>Apps</b><small>Connect once, then just ask from any chat</small></span></div>}{children}{hints && <HintView value={hints} />}</>;
 }

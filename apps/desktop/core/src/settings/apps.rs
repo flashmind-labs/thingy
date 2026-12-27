@@ -18,7 +18,6 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    net::{Ipv4Addr, SocketAddr},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -548,17 +547,8 @@ pub(super) struct Loopback {
 }
 
 impl Loopback {
-    async fn bind(path: &'static str) -> Result<Self> {
-        Self::bind_one_of(path, &[0]).await
-    }
-
-    /// On the first free one of `ports`, for a provider that knows its redirects in advance.
-    pub(super) async fn bind_one_of(path: &'static str, ports: &[u16]) -> Result<Self> {
-        let addresses: Vec<_> = ports
-            .iter()
-            .map(|port| SocketAddr::from((Ipv4Addr::LOCALHOST, *port)))
-            .collect();
-        let listener = TcpListener::bind(addresses.as_slice())
+    pub(super) async fn bind(path: &'static str) -> Result<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .map_err(anyhow::Error::from)?;
         Ok(Self { listener, path })

@@ -3,6 +3,8 @@ import { flushSync } from "react-dom";
 import { openBarPage } from "../bar/bar-app.tsx";
 import { rayfishOffered, type RayfishState } from "./rayfish-state.ts";
 import { RayfishPage } from "./rayfish-view.tsx";
+import type { CloudflareState } from "./cloudflare-state.ts";
+import { CloudflarePage } from "./cloudflare-view.tsx";
 import { AppsListView, type Edit } from "./apps-list-view.tsx";
 import { AppPermissionsView, MAC } from "./app-permissions-view.tsx";
 import { allowedTools, chooseTool, fromPermissions, needsConfirm, stateOf, type AppTools } from "./tool-permissions-state.ts";
@@ -194,6 +196,8 @@ interface AppsState {
   /// Composio Platform integration status, or null when not loaded / unsupported.
   /// The user's Rayfish networks; null when not loaded, or from a server too old to have them.
   rayfish: RayfishState | null;
+  /// How the server is published; null when not loaded, or from a server too old to say.
+  cloudflare: CloudflareState | null;
   composio: ComposioIntegration | null;
   composioOpen: boolean;
   composioKey: string;
@@ -214,7 +218,7 @@ export const A: AppsState = { apps: null, error: "", connecting: null, connectEr
   servers: null, adding: false, draft: emptyDraft(), addError: null, waiting: null, busy: null, refresh: new Map(),
   server: null, tools: null, serverPerms: null, unadd: false, authEdit: null, authError: null, nameEdit: null, nameError: null,
   accounts: {}, removing: null, accountsError: "",
-  rayfish: null, composio: null, composioOpen: false, composioKey: "", composioBusy: false, composioError: "",
+  rayfish: null, cloudflare: null, composio: null, composioOpen: false, composioKey: "", composioBusy: false, composioError: "",
   appQuery: "", searchResults: null, searching: false, searchError: "",
   telegramLogin: null };
 
@@ -224,7 +228,7 @@ const cancelSignIn = () => invoke("cancel_app_sign_in").catch(() => {});
 // ---------- Where Apps draws ----------
 
 /// A page Apps shows, as `S.view` names it.
-export type AppsView = "apps" | "appperms" | "mcp" | "rayfish";
+export type AppsView = "apps" | "appperms" | "mcp" | "rayfish" | "cloudflare";
 
 /// The window's Settings sheet shows Apps in its right pane: `owner`
 /// renders Apps there instead of on the page, `view` is what it shows,
@@ -247,6 +251,7 @@ export function appsOut() {
   if (mcpRoot?.embedded) disposeMcp();
   if (permsRoot?.embedded) disposePerms();
   if (rayfishRoot?.embedded) disposeRayfish();
+  if (cloudflareRoot?.embedded) disposeCloudflare();
   host = null;
 }
 const hosted = () => host;
@@ -283,7 +288,7 @@ function mountView(section: AppsView): AppMount {
 
   if (embedded) {
     // A fresh key per mount, so reopening a page starts it from scratch.
-    const key = ++mounts, id = section === "apps" ? "apps-react" : section === "mcp" ? "mcp-react" : section === "rayfish" ? "rayfish-react" : "app-permissions-react";
+    const key = ++mounts, id = section === "apps" ? "apps-react" : section === "mcp" ? "mcp-react" : section === "rayfish" ? "rayfish-react" : section === "cloudflare" ? "cloudflare-react" : "app-permissions-react";
     return {
       embedded: true,
       render(content) { embedded.owner.show(createElement("div", { key, id, style: { display: "contents" } }, content)); },
@@ -291,7 +296,7 @@ function mountView(section: AppsView): AppMount {
     };
   }
 
-  const page = openBarPage(() => { disposeApps(); disposeMcp(); disposePerms(); disposeRayfish(); });
+  const page = openBarPage(() => { disposeApps(); disposeMcp(); disposePerms(); disposeRayfish(); disposeCloudflare(); });
   return {
     embedded: false,
     render(content) { flushSync(() => page.show({ view: "apps", props: { section, hints: backHint(), children: content } })); },
@@ -306,7 +311,7 @@ function disposeApps() {
   current?.unmount();
 }
 export function renderApps() {
-  disposeMcp(); disposePerms(); disposeApps(); disposeRayfish();
+  disposeMcp(); disposePerms(); disposeApps(); disposeRayfish(); disposeCloudflare();
   showView("apps", null);
   A.open = null;
   A.connectError = null;
@@ -330,6 +335,7 @@ export async function loadApps() {
 
   const multiAccount = (A.apps ?? []).filter(app => app.kind === "fastmail" || app.kind === "telegram");
   void readRayfish();
+  void readCloudflare();
   const [servers, composio, ...accounts] = await Promise.all([
     invoke<McpServer[] | null>("list_mcp_servers").catch(() => A.servers),
     invoke<ComposioIntegration | null>("get_composio_integration").catch(() => A.composio),
@@ -349,6 +355,12 @@ export async function loadApps() {
 /// starting takes a moment to say so.
 async function readRayfish() {
   try { A.rayfish = await invoke<RayfishState | null>("get_rayfish") ?? null; } catch { return; }
+  if (viewIs("apps")) drawApps();
+}
+
+/// Apart from the lists too: it asks the public address whether it answers.
+async function readCloudflare() {
+  try { A.cloudflare = await invoke<CloudflareState | null>("get_cloudflare") ?? null; } catch { return; }
   if (viewIs("apps")) drawApps();
 }
 
@@ -470,7 +482,7 @@ export function drawApps() {
     openApp: (slug: string) => void renderAppPermissions(slug === MAC ? THIS_MAC ?? undefined : A.apps?.find(app => app.slug === slug) ?? A.searchResults?.find(app => app.slug === slug)),
     mac: THIS_MAC,
     cancelApp: () => { cancelSignIn(); stopConnecting(); },
-    rayfish: A.rayfish, openRayfish: renderRayfish,
+    rayfish: A.rayfish, openRayfish: renderRayfish, cloudflare: A.cloudflare, openCloudflare: renderCloudflare,
     composio: A.composio,
     composioOpen: A.composioOpen,
     composioKey: A.composioKey,
@@ -843,10 +855,24 @@ function disposeRayfish() {
 }
 /// The user's Rayfish networks, opened from Integrations or a proxy choice.
 export function renderRayfish() {
-  disposeMcp(); disposePerms(); disposeApps(); disposeRayfish();
+  disposeMcp(); disposePerms(); disposeApps(); disposeRayfish(); disposeCloudflare();
   showView("rayfish", null);
   rayfishRoot = mountView("rayfish");
   rayfishRoot.render(createElement(RayfishPage, { back: backToApps(), initial: rayfishOffered(A.rayfish) ? A.rayfish : null, changed: (state: RayfishState) => { A.rayfish = state; } }));
+}
+
+let cloudflareRoot: AppMount | null = null;
+function disposeCloudflare() {
+  const current = cloudflareRoot;
+  cloudflareRoot = null;
+  current?.unmount();
+}
+/// The server's address on Cloudflare, opened from Integrations or Webhooks.
+export function renderCloudflare() {
+  disposeMcp(); disposePerms(); disposeApps(); disposeRayfish(); disposeCloudflare();
+  showView("cloudflare", null);
+  cloudflareRoot = mountView("cloudflare");
+  cloudflareRoot.render(createElement(CloudflarePage, { back: backToApps(), initial: A.cloudflare, changed: (state: CloudflareState | null) => { A.cloudflare = state; } }));
 }
 
 export async function renderMcpServer(server: McpServer | undefined) {
@@ -854,7 +880,7 @@ export async function renderMcpServer(server: McpServer | undefined) {
   disposeMcp();
   disposePerms();
   disposeApps();
-  disposeRayfish();
+  disposeRayfish(); disposeCloudflare();
   showView("mcp", server.id);
   Object.assign(A, { server, tools: null, serverPerms: null, confirmTool: null, unadd: false, authEdit: null, authError: null, nameEdit: null, nameError: null, error: "" });
   mcpBusy = false;
@@ -1032,7 +1058,7 @@ function disposePerms() {
 const permsOn = (app: App, owner: typeof permsRoot) => !!owner && permsRoot === owner && viewIs("appperms") && A.open === app;
 export async function renderAppPermissions(app: App | undefined) {
   if (!app) return;
-  disposeMcp(); disposePerms(); disposeApps(); disposeRayfish();
+  disposeMcp(); disposePerms(); disposeApps(); disposeRayfish(); disposeCloudflare();
   showView("appperms", app.slug);
   Object.assign(A, { open: app, perms: null, confirmTool: null, removing: null, error: "", accountsError: "", telegramLogin: null });
   permsBusy = false;

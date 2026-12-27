@@ -1,5 +1,4 @@
 use super::{api::Record, *};
-use crate::agent::auth::Pkce;
 use axum::{
     Json, Router,
     extract::{Request, State},
@@ -37,9 +36,40 @@ pub(crate) struct Fake {
 async fn answer(State(script): State<Arc<Mutex<Script>>>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let bytes = axum::body::to_bytes(body, 1 << 20).await.unwrap();
-    let call = format!("{} {}", parts.method, parts.uri.path());
-    let body = serde_json::from_slice(&bytes)
-        .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
+
+    match parts.uri.path() {
+        "/register" => {
+            return (StatusCode::CREATED, Json(json!({"client_id": "made"}))).into_response();
+        }
+        "/token" => {
+            let form = String::from_utf8_lossy(&bytes).into_owned();
+            let mut script = script.lock().unwrap();
+            script.asked.push(("token".to_owned(), Value::String(form)));
+            return Json(json!({"access_token": "access"})).into_response();
+        }
+        _ => {}
+    }
+
+    if parts.headers["authorization"] != "Bearer access" {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+
+    let rpc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(rpc["params"]["name"], "execute");
+    let code = rpc["params"]["arguments"]["code"].as_str().unwrap();
+    let q = code.strip_prefix("async () => { const q = ").unwrap();
+    let q: Value = serde_json::from_str(q.split(";\n").next().unwrap()).unwrap();
+    let (status, body) = cloudflare(&script, &q);
+    let text = json!({"status": status, "body": body}).to_string();
+    let result = json!({"content": [{"type": "text", "text": text}]});
+    Json(json!({"jsonrpc": "2.0", "id": 1, "result": result})).into_response()
+}
+
+/// What the Cloudflare API behind the tool says to `q`.
+fn cloudflare(script: &Mutex<Script>, q: &Value) -> (u16, Value) {
+    let path = q["path"].as_str().unwrap().split('?').next().unwrap();
+    let call = format!("{} {path}", q["method"].as_str().unwrap());
+    let body = q["body"].clone();
     let mut script = script.lock().unwrap();
     script.asked.push((call.clone(), body));
     let said = script.answers.get(&call).cloned();
@@ -48,8 +78,8 @@ async fn answer(State(script): State<Arc<Mutex<Script>>>, request: Request) -> R
         script.answers.insert(next, answer);
     }
 
-    if let Some((status, value)) = said {
-        return (StatusCode::from_u16(status).unwrap(), Json(value)).into_response();
+    if let Some(said) = said {
+        return said;
     }
 
     let result = match call.as_str() {
@@ -58,10 +88,12 @@ async fn answer(State(script): State<Arc<Mutex<Script>>>, request: Request) -> R
         "GET /zones/z1/dns_records/r1" => record("r1", "CNAME", "t1.cfargotunnel.com"),
         "POST /zones/z1/dns_records/batch" => json!({"posts": [{"id": "r1"}]}),
         "GET /accounts/acc/cfd_tunnel/t1/token" => json!("run-token"),
-        "POST /token" => return Json(json!({"access_token": "access"})).into_response(),
         _ => json!({"id": "t1"}),
     };
-    Json(json!({"success": true, "errors": [], "result": result})).into_response()
+    (
+        200,
+        json!({"success": true, "errors": [], "result": result}),
+    )
 }
 
 fn record(id: &str, kind: &str, content: &str) -> Value {
@@ -80,9 +112,10 @@ impl Fake {
         });
         Self {
             endpoints: Endpoints {
-                authorize: format!("{base}/auth"),
+                register: format!("{base}/register"),
+                authorize: format!("{base}/authorize"),
                 token: format!("{base}/token"),
-                api: base,
+                mcp: format!("{base}/mcp"),
             },
             script,
             _serving: AbortOnDropHandle::new(serving),
@@ -112,7 +145,7 @@ impl Fake {
         script.asked.iter().map(|(call, _)| call.clone()).collect()
     }
 
-    fn body(&self, call: &str) -> Value {
+    pub(crate) fn body(&self, call: &str) -> Value {
         let script = self.script.lock().unwrap();
         let asked = script.asked.iter().rev().find(|(asked, _)| asked == call);
         asked.unwrap().1.clone()
@@ -238,57 +271,6 @@ async fn removing_leaves_what_is_not_thingys_and_accepts_what_is_gone() {
     fake.says(&format!("DELETE {TUNNEL}/t1"), 404, refusal("gone"));
     fake.api().remove(&site, &[]).await.unwrap();
     assert_eq!(batches(&fake), 1);
-}
-
-#[tokio::test]
-async fn the_sign_in_proves_itself_with_pkce() {
-    let fake = Fake::start().await;
-    let pkce = Pkce::generate();
-    let redirect = "http://127.0.0.1:47131/cloudflare/callback";
-    let url = authorize_url(&fake.endpoints, "client", redirect, &pkce, "state").unwrap();
-    let query: HashMap<_, _> = url.query_pairs().into_owned().collect();
-    assert_eq!(query["scope"], "argotunnel.write dns.write zone.read");
-    assert_eq!(query["code_challenge"], pkce.challenge);
-    assert_eq!(query["code_challenge_method"], "S256");
-    assert_eq!(query["redirect_uri"], redirect);
-
-    let http = thingy_proto::https::client().build().unwrap();
-    let token = exchange(
-        &http,
-        &fake.endpoints,
-        "client",
-        redirect,
-        "code",
-        &pkce.verifier,
-    )
-    .await
-    .unwrap();
-    assert_eq!(token.expose_secret(), "access");
-    let form = fake.body("POST /token");
-    assert!(
-        form.as_str()
-            .unwrap()
-            .contains(&format!("code_verifier={}", pkce.verifier.expose_secret()))
-    );
-}
-
-#[test]
-fn the_tunnel_reaches_a_server_that_listens_everywhere() {
-    let origin = |listen: &str| super::origin(listen.parse().unwrap());
-    assert_eq!(origin("[::]:47122"), "http://[::1]:47122");
-    assert_eq!(origin("0.0.0.0:47122"), "http://127.0.0.1:47122");
-    assert_eq!(origin("192.0.2.7:80"), "http://192.0.2.7:80");
-}
-
-#[test]
-fn a_name_is_one_label_or_the_domain_itself() {
-    let host = |name: &str| hostname(name, "example.com").ok();
-    assert_eq!(host(" Thingy "), Some("thingy.example.com".to_owned()));
-    assert_eq!(host(""), Some("example.com".to_owned()));
-
-    for bad in ["a.b", "-a", "a-", "a b", "*", "a/b"] {
-        assert_eq!(host(bad), None, "{bad}");
-    }
 }
 
 #[tokio::test]

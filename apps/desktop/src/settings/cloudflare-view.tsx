@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { IS_TAURI, invoke } from "../ui/tauri.ts";
+import { Icon } from "../ui/icons.tsx";
 import { Spinner } from "../ui/kit.tsx";
+import { BackToApps } from "./app-permissions-view.tsx";
 import {
-  addressOf, cloudflareCard, cloudflareUnsettled, replaceQuestion,
+  addressOf, cloudflareCard, cloudflareSubtitle, cloudflareUnsettled, replaceQuestion,
   type CloudflarePublished, type CloudflareRecord, type CloudflareState, type CloudflareZone,
 } from "./cloudflare-state.ts";
 import { refusal } from "./webhooks-state.ts";
@@ -13,9 +15,26 @@ const LOOK_AGAIN_MS = 5000;
 /// Runs one change at a time and shows what is going on.
 type Run = (doing: string, work: () => Promise<void>) => void;
 
-export function CloudflareView({ state, change, setPublicUrl }: {
-  state: CloudflareState | null; change: (state: CloudflareState | null) => void; setPublicUrl: (url: string | null) => void;
+function CloudflareLogo() { return <span className="dalogo"><Icon name="globe" size={16} /></span>; }
+
+/// Cloudflare under Integrations; it opens the server's address.
+export function CloudflareRow({ state, open }: { state: CloudflareState | null; open(): void }) {
+  const subtitle = cloudflareSubtitle(state);
+  if (subtitle === null) return null;
+  return <div className={`dappr${state?.published?.connected ? " on" : ""}`} data-integration="cloudflare" role="button" tabIndex={0} onClick={open}
+    onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); } }}>
+    <CloudflareLogo />
+    <span className="tt"><b>Cloudflare</b><small>{subtitle}</small></span>
+    <span className="dmuted"><Icon name="chev" /></span>
+  </div>;
+}
+
+/// Publishes the server on the owner's domain, and shows whether the address works.
+export function CloudflarePage({ back, initial, changed }: {
+  back: (() => void) | null; initial: CloudflareState | null; changed(state: CloudflareState | null): void;
 }) {
+  const [state, setState] = useState(initial);
+  const change = useCallback((next: CloudflareState | null) => { setState(next); changed(next); }, [changed]);
   const [doing, setDoing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -42,16 +61,11 @@ export function CloudflareView({ state, change, setPublicUrl }: {
       setError(refusal(e).message);
       // The server may have finished, or ended the sign-in: show what is true now.
       const now = await invoke<CloudflareState | null>("get_cloudflare").catch(() => null);
-      if (now === null) return;
-      change(now);
-      if (now.published !== null) setPublicUrl(now.published.url);
+      if (now !== null) change(now);
     }).finally(() => setDoing(null));
   };
   const signIn = () => run("Waiting for the browser…", async () => change(await invoke<CloudflareState>("connect_cloudflare")));
-  const stop = () => run("Stopping…", async () => {
-    change(await invoke<CloudflareState>("stop_cloudflare"));
-    setPublicUrl(null);
-  });
+  const stop = () => run("Stopping…", async () => change(await invoke<CloudflareState>("stop_cloudflare")));
   const remove = (forget: boolean) => run("Removing…", async () => change(await invoke<CloudflareState>("remove_cloudflare", { forget })));
 
   const card = cloudflareCard(state, IS_TAURI);
@@ -61,7 +75,9 @@ export function CloudflareView({ state, change, setPublicUrl }: {
   const canForget = (card.kind === "sign_in" || card.kind === "pick") && card.leftover !== null;
   const canRemove = canForget && card.kind === "pick";
 
-  return <div className="dcard dcloud" role="group" aria-label="Cloudflare">
+  return <>
+    {back && <div className="dhead"><BackToApps back={back} /><CloudflareLogo /><span className="tt"><b>Cloudflare</b></span></div>}
+    <div className="dlist dapps"><div className="dcard dcloud" role="group" aria-label="Cloudflare">
     <div className="head"><span className="tt">
       <b>{card.kind === "published" ? card.site.url : "Publish on your own domain"}</b>
       <small>{card.kind === "published"
@@ -69,10 +85,11 @@ export function CloudflareView({ state, change, setPublicUrl }: {
         : card.kind === "unavailable" ? card.why : "Cloudflare gives this server a public address. Thingy keeps it running."}</small>
     </span></div>
     {(card.kind === "sign_in" || card.kind === "pick") && card.leftover !== null && <div className="dmuted">
-      The tunnel and DNS record of {card.leftover} are still on Cloudflare.{card.kind === "sign_in" && " Sign in to remove them."} Forget leaves them there.
+      <span>The tunnel and DNS record of {card.leftover} are still on Cloudflare.{card.kind === "sign_in" && " Sign in to remove them."} Forget leaves them there.</span>
     </div>}
     {card.kind === "pick" && <PublishForm zones={card.zones} busy={doing !== null} run={run}
-      published={next => { change(next); setPublicUrl(next.published?.url ?? null); }} change={change} />}
+      change={change} />}
+    {card.kind === "sign_in" && <div className="dmuted"><span>Cloudflare asks what Thingy may do: pick <b>Requested scopes</b>, then Continue. Thingy forgets the sign-in after ten minutes.</span></div>}
     {error !== null && <div className="derr" role="alert">{error}</div>}
     {(doing !== null || card.kind === "sign_in" || canStop || canForget) && <div className="acts">
       {doing !== null ? <span className="dmuted"><Spinner /> {doing}</span> : <>
@@ -82,12 +99,13 @@ export function CloudflareView({ state, change, setPublicUrl }: {
         {canStop && <button type="button" className="dbtn warn small" onClick={stop}>Stop publishing</button>}
       </>}
     </div>}
-  </div>;
+    </div></div>
+  </>;
 }
 
-function PublishForm({ zones, busy, run, published, change }: {
+function PublishForm({ zones, busy, run, change }: {
   zones: CloudflareZone[]; busy: boolean; run: Run;
-  published: (state: CloudflareState) => void; change: (state: CloudflareState) => void;
+  change: (state: CloudflareState) => void;
 }) {
   const [name, setName] = useState("thingy");
   const [picked, setPicked] = useState("");
@@ -98,8 +116,8 @@ function PublishForm({ zones, busy, run, published, change }: {
   const address = addressOf(name, zone);
   const publish = (replace: boolean) => run("Publishing…", async () => {
     const done = await invoke<CloudflarePublished>("publish_on_cloudflare", { zone: zone.id, name: name.trim(), replace });
-    if (done.in_use.length) { change(done.state); setInUse(done.in_use); return; }
-    published(done.state);
+    setInUse(done.in_use);
+    change(done.state);
   });
 
   return <form className="dform" aria-label="Publish with Cloudflare" onSubmit={e => { e.preventDefault(); if ("host" in address) publish(false); }}>

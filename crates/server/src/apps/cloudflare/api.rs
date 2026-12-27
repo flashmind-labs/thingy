@@ -1,7 +1,9 @@
 //! The Cloudflare calls that publish the server, and the ones that undo them.
+//! Each goes through the `execute` tool of Cloudflare's MCP server, which runs
+//! a short script that sends it with the owner's access.
 
 use super::{CloudflareError, Endpoints};
-use reqwest::{Client, Method, StatusCode};
+use reqwest::{Client, Method, StatusCode, header};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -12,6 +14,13 @@ use uuid::Uuid;
 const PAGE: u32 = 50;
 /// The most of Cloudflare's own words an error shows.
 const REASON_CHARS: usize = 200;
+/// Sends the request in `q` and gives back the status and the body as they are.
+const SCRIPT: &str = r#"const r = await fetch("https://api.cloudflare.com/client/v4" + q.path, {
+  method: q.method,
+  headers: { "Content-Type": "application/json" },
+  body: q.body === null ? undefined : JSON.stringify(q.body),
+});
+return { status: r.status, body: await r.json().catch(() => null) };"#;
 /// The record types a proxied CNAME cannot share a name with.
 const IN_THE_WAY: [&str; 3] = ["A", "AAAA", "CNAME"];
 
@@ -102,8 +111,36 @@ pub(crate) enum Published {
 /// The signed-in owner's Cloudflare.
 pub(crate) struct Api {
     http: Client,
-    base: String,
+    mcp: String,
     token: SecretString,
+}
+
+/// The answer to a `tools/call`.
+#[derive(Deserialize)]
+struct Called {
+    result: Option<CallResult>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CallResult {
+    #[serde(default)]
+    is_error: bool,
+    #[serde(default)]
+    content: Vec<Text>,
+}
+
+#[derive(Default, Deserialize)]
+struct Text {
+    #[serde(default)]
+    text: String,
+}
+
+/// What `SCRIPT` returns.
+#[derive(Deserialize)]
+struct Answer {
+    status: u16,
+    body: Value,
 }
 
 #[derive(Deserialize)]
@@ -146,7 +183,7 @@ impl Api {
     pub(crate) fn new(http: Client, endpoints: &Endpoints, token: SecretString) -> Self {
         Self {
             http,
-            base: endpoints.api.clone(),
+            mcp: endpoints.mcp.clone(),
             token,
         }
     }
@@ -376,23 +413,62 @@ impl Api {
         path: &str,
         body: Option<Value>,
     ) -> Result<Envelope, CloudflareError> {
-        let mut request = self
+        let q = json!({"method": method.as_str(), "path": path, "body": body});
+        let call = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "execute", "arguments": {
+                // JSON is a JavaScript value as it is, so nothing in it runs.
+                "code": format!("async () => {{ const q = {q};\n{SCRIPT} }}"),
+                "truncate": false,
+            }},
+        });
+        let response = self
             .http
-            .request(method, format!("{}{path}", self.base))
-            .bearer_auth(self.token.expose_secret());
+            .post(&self.mcp)
+            .bearer_auth(self.token.expose_secret())
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .json(&call)
+            .send()
+            .await
+            .map_err(CloudflareError::Unreachable)?;
 
-        if let Some(body) = body {
-            request = request.json(&body);
+        if !response.status().is_success() {
+            return Err(match response.status() {
+                StatusCode::UNAUTHORIZED => CloudflareError::SignedOut,
+                StatusCode::FORBIDDEN => CloudflareError::Access,
+                status => CloudflareError::Refused(status.to_string()),
+            });
         }
 
-        let response = request.send().await.map_err(CloudflareError::Unreachable)?;
-        let status = response.status();
+        let called: Called = response
+            .json()
+            .await
+            .map_err(|_| CloudflareError::Unreadable)?;
+        let result = called.result.ok_or(CloudflareError::Unreadable)?;
+        let text = result.content.into_iter().next().unwrap_or_default().text;
+
+        if result.is_error {
+            return Err(CloudflareError::Refused(
+                text.chars().take(REASON_CHARS).collect(),
+            ));
+        }
+
+        let Answer { status, body } =
+            serde_json::from_str(&text).map_err(|_| CloudflareError::Unreadable)?;
+        let status = StatusCode::from_u16(status).map_err(|_| CloudflareError::Unreadable)?;
 
         if status == StatusCode::NOT_FOUND {
             return Err(CloudflareError::NotFound);
         }
 
-        let answer: Option<Envelope> = response.json().await.ok();
+        // The owner picks the access on Cloudflare's page, and can leave some out.
+        if status == StatusCode::FORBIDDEN {
+            return Err(CloudflareError::Access);
+        }
+
+        let answer: Option<Envelope> = serde_json::from_value(body).ok();
 
         match answer {
             Some(answer) if status.is_success() => Ok(answer),

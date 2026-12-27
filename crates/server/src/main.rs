@@ -283,7 +283,6 @@ async fn main() -> Result<()> {
             public_url: config.public_url.clone(),
             http_listen: Some(config.http_listen()),
             server_id: Some(secret_key.public()),
-            cloudflare_client_id: config.cloudflare_client_id.clone(),
             provider_auth: Some(provider_auth),
             server_keys: Some(server_keys),
         },

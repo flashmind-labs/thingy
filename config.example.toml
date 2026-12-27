@@ -8,11 +8,6 @@ secret_key = ".dev/iroh-key"
 # Folder containing the built web app bundle to serve at `/` alongside `/v1/ws`.
 # Also configurable via THINGY_WEB_DIR.
 # web_dir = "apps/desktop/dist"
-# The Cloudflare OAuth client the owner signs in with to publish this server on
-# their own domain, from Settings > Webhooks. A public PKCE client with no secret,
-# the scopes argotunnel.write, dns.write and zone.read, and the redirects
-# http://127.0.0.1:47131/cloudflare/callback, the same on 47132 and on 47133.
-# cloudflare_client_id = ""
 # Postgres with pgvector. Falls back to the DATABASE_URL environment variable.
 # `just test-db` starts one locally.
 database_url = "postgres://thingy:thingy@127.0.0.1:55432/thingy"
