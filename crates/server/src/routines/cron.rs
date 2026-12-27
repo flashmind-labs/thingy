@@ -818,50 +818,16 @@ impl Tool for ThingyCronListTool {
     }
 }
 
-/// Where a newly scheduled routine's runs should post.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumString)]
-#[strum(serialize_all = "snake_case")]
-enum RoutineChatTarget {
-    Current,
-    New,
-}
-
-/// Wraps a routine creation tool with an explicit `chat` choice (`"current"` or `"new"`)
-/// and rejects unknown fields.
-struct ChatRoutedCronTool {
-    current: Option<Arc<dyn Tool>>,
-    separate: Arc<dyn Tool>,
+/// A tool of the cron library under Thingy's own `description`, refusing unknown fields.
+struct DescribedCronTool {
+    inner: Arc<dyn Tool>,
     description: &'static str,
-    allowed_fields: Vec<String>,
-}
-
-impl ChatRoutedCronTool {
-    fn new(
-        current: Option<Arc<dyn Tool>>,
-        separate: Arc<dyn Tool>,
-        description: &'static str,
-    ) -> Self {
-        let mut allowed_fields: Vec<String> = separate
-            .parameters()
-            .get("properties")
-            .and_then(Value::as_object)
-            .map(|props| props.keys().cloned().collect())
-            .unwrap_or_default();
-        allowed_fields.push("chat".to_owned());
-
-        Self {
-            current,
-            separate,
-            description,
-            allowed_fields,
-        }
-    }
 }
 
 #[async_trait]
-impl Tool for ChatRoutedCronTool {
+impl Tool for DescribedCronTool {
     fn name(&self) -> &str {
-        self.separate.name()
+        self.inner.name()
     }
 
     fn description(&self) -> &str {
@@ -869,34 +835,23 @@ impl Tool for ChatRoutedCronTool {
     }
 
     fn parameters(&self) -> Value {
-        let mut schema = self.separate.parameters();
-        if let Some(obj) = schema.as_object_mut() {
-            if let Some(props) = obj.get_mut("properties").and_then(Value::as_object_mut) {
-                props.insert(
-                    "chat".to_owned(),
-                    json!({
-                        "type": "string",
-                        "enum": ["current", "new"],
-                        "description": "Where runs post: \"current\" (default) attaches to this chat for reminders and follow-ups about what is being discussed here; \"new\" gives an unrelated standalone routine its own dedicated chat."
-                    }),
-                );
-            }
-            obj.insert("additionalProperties".to_owned(), Value::Bool(false));
-        }
+        let mut schema = self.inner.parameters();
+        schema["additionalProperties"] = Value::Bool(false);
         schema
     }
 
     async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
-        let Some(mut map) = ctx.args.as_object().cloned() else {
+        let schema = self.inner.parameters();
+        let Some(args) = ctx.args.as_object() else {
             return Ok(ToolResult::failure(
                 ctx.tool_call_id,
                 "Arguments must be a JSON object.",
             ));
         };
 
-        if let Some(unknown) = map
+        if let Some(unknown) = args
             .keys()
-            .find(|key| !self.allowed_fields.iter().any(|allowed| allowed == *key))
+            .find(|key| schema["properties"].get(key.as_str()).is_none())
         {
             return Ok(ToolResult::failure(
                 ctx.tool_call_id,
@@ -904,55 +859,27 @@ impl Tool for ChatRoutedCronTool {
             ));
         }
 
-        let target = match map.remove("chat") {
-            None | Some(Value::Null) => RoutineChatTarget::Current,
-            Some(Value::String(raw)) => match raw.parse::<RoutineChatTarget>() {
-                Ok(target) => target,
-                Err(_) => {
-                    return Ok(ToolResult::failure(
-                        ctx.tool_call_id,
-                        "Invalid chat: expected \"current\" or \"new\".",
-                    ));
-                }
-            },
-            Some(_) => {
-                return Ok(ToolResult::failure(
-                    ctx.tool_call_id,
-                    "Invalid chat: expected \"current\" or \"new\".",
-                ));
-            }
-        };
-
-        let inner = match target {
-            RoutineChatTarget::Current => self.current.as_ref().unwrap_or(&self.separate),
-            RoutineChatTarget::New => &self.separate,
-        };
-
-        let mut inner_ctx = ctx;
-        inner_ctx.args = Value::Object(map);
-        inner.execute(inner_ctx).await
+        self.inner.execute(ctx).await
     }
 
     fn humanize(&self, args: &Value) -> String {
-        self.separate.humanize(args)
+        self.inner.humanize(args)
     }
 }
 
-/// `cron_create`, saying that its task is a note a later run reads alone.
+/// `cron_create`, saying what its runs see.
 const CRON_CREATE: &str = "Create a repeating routine. The schedule is a POSIX 5-field cron \
-     expression (minute hour day_of_month month day_of_week) in the user's time zone. By \
-     default (`chat: \"current\"`) it attaches to this chat so updates appear here; pass \
-     `chat: \"new\"` for an unrelated standalone routine that should have its own chat. Each \
-     run starts fresh and sees only the task, so write it as a complete note to yourself: what \
-     to do, what to tell the user and when to stay quiet. To wait for new mail, a calendar change \
+     expression (minute hour day_of_month month day_of_week) in the user's time zone. It lives in \
+     this chat: its updates appear here, and each run sees this conversation and what its earlier \
+     runs found. Write the task as a note to yourself: what to do, what to tell the user, when to \
+     stay quiet and when to end. To wait for new mail, a calendar change \
      or GitHub activity use event_routine instead. When it watches one source in a connected app, \
      set routine_check on it, so it runs only when that source changed.";
 /// `schedule_once`, likewise.
 const SCHEDULE_ONCE: &str = "Schedule a one-time task, such as a reminder, at a date and time. \
-     A time without an offset is the user's local time; give an offset for a time elsewhere. By \
-     default (`chat: \"current\"`) it attaches to this chat; pass `chat: \"new\"` for an \
-     unrelated standalone reminder that should have its own chat. The run starts fresh and sees \
-     only the task, so write it as a complete note to yourself.";
+     A time without an offset is the user's local time; give an offset for a time elsewhere. It \
+     lives in this chat: its message appears here, and the run sees this conversation. Write the \
+     task as a note to yourself: what to do and what to tell the user.";
 
 pub fn register_tools(
     registry: &mut ToolRegistry,
@@ -964,44 +891,32 @@ pub fn register_tools(
     let user_id = user.id().to_owned();
     let cron_store = Arc::new(ThingyCronStore::for_user(store, &user_id));
     let cron_registry = Arc::new(CronRegistry::new(cron_store));
-    let valid_session = session_id.and_then(|id| Uuid::parse_str(id).ok());
+    let mut metadata = json!({"user_id": user_id});
 
-    let create_separate: Arc<dyn Tool> = Arc::new(CronCreateTool::with_metadata(
-        cron_registry.clone(),
-        json!({"user_id": user_id}),
-    ));
-    let create_current: Option<Arc<dyn Tool>> = valid_session.map(|chat| {
-        Arc::new(CronCreateTool::with_metadata(
-            cron_registry.clone(),
-            json!({"user_id": user_id, "session_id": chat.to_string()}),
-        )) as Arc<dyn Tool>
-    });
-
-    registry.register(Arc::new(ChatRoutedCronTool::new(
-        create_current,
-        create_separate,
-        CRON_CREATE,
-    )));
-    registry.register(Arc::new(ThingyCronListTool { user }));
-    registry.register(Arc::new(CronEditTool::new(cron_registry.clone())));
-    registry.register(Arc::new(CronDeleteTool::new(cron_registry.clone())));
+    if let Some(chat) = session_id.and_then(|id| Uuid::parse_str(id).ok()) {
+        metadata["session_id"] = json!(chat.to_string());
+    }
 
     // schedule_once reads a datetime without an offset in this timezone; the
     // model writes local times like "2026-10-05T11:30:00".
-    let once_separate: Arc<dyn Tool> = Arc::new(ScheduleOnceTool::with_metadata(
-        cron_registry.clone(),
-        json!({"user_id": user_id, "timezone": timezone}),
-    ));
-    let once_current: Option<Arc<dyn Tool>> = valid_session.map(|chat| {
-        Arc::new(ScheduleOnceTool::with_metadata(
-            cron_registry,
-            json!({"user_id": user_id, "session_id": chat.to_string(), "timezone": timezone}),
-        )) as Arc<dyn Tool>
-    });
+    let mut once_metadata = metadata.clone();
+    once_metadata["timezone"] = json!(timezone);
 
-    registry.register(Arc::new(ChatRoutedCronTool::new(
-        once_current,
-        once_separate,
-        SCHEDULE_ONCE,
-    )));
+    registry.register(Arc::new(DescribedCronTool {
+        inner: Arc::new(CronCreateTool::with_metadata(
+            cron_registry.clone(),
+            metadata,
+        )),
+        description: CRON_CREATE,
+    }));
+    registry.register(Arc::new(ThingyCronListTool { user }));
+    registry.register(Arc::new(CronEditTool::new(cron_registry.clone())));
+    registry.register(Arc::new(CronDeleteTool::new(cron_registry.clone())));
+    registry.register(Arc::new(DescribedCronTool {
+        inner: Arc::new(ScheduleOnceTool::with_metadata(
+            cron_registry,
+            once_metadata,
+        )),
+        description: SCHEDULE_ONCE,
+    }));
 }

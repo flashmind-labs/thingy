@@ -94,7 +94,7 @@ impl Tool for WaitForUserTool {
          until mac_connected it waits for the user's Mac, when the task needs its files or \
          commands and it is not connected or went away. Do first all that does not need it, then \
          call this once, last, with what is left. A new run starts by itself as soon as the Mac \
-         connects and sees only the task and your left_to_do, so write there what is done \
+         connects. It gets the task and your left_to_do, but not this run's steps, so write there what is done \
          already, what is left, and the ids, links and paths it needs. Never ask the user to open \
          Thingy or to ask you to resume."
     }
