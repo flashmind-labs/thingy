@@ -1,68 +1,61 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "../ui/tauri.ts";
-import { Spinner } from "../ui/kit.tsx";
+import { Icon } from "../ui/icons.tsx";
+import { FormEnd, FormRow, IconAction, Segments, Spinner } from "../ui/kit.tsx";
+import { copy } from "../ui/parts.ts";
 import { cachedBots, loadBotsCache } from "../lists/bots.ts";
 import type { Bot } from "../lists/bots-state.ts";
 import {
-  checkCreate, checkEdit, checkPublicUrl, refusal, withPublicUrl, withSavedWebhook, withoutWebhook,
-  type CreateWebhookDraft, type CreatedWebhook, type EditWebhookDraft, type Webhook,
-  type WebhookError, type WebhookField, type WebhooksState,
+  checkCreate, checkEdit, checkPublicUrl, enabledRequest, normalizeUrl, refusal, withPublicUrl, withSavedWebhook, withoutWebhook,
+  type CreatedWebhook, type Signing, type UpdateWebhookRequest, type Webhook, type WebhookDraft, type WebhookError, type WebhooksState,
 } from "./webhooks-state.ts";
 
 type StateEdit = (edit: (state: WebhooksState) => WebhooksState) => void;
 
-const EMPTY_CREATE: CreateWebhookDraft = {
-  name: "",
-  custom_domain: "",
-  secret: "",
-  generate_secret: true,
-  prompt: "",
-  bot_id: null,
-};
+/// The signing choices a form offers, in order.
+type SigningOptions = readonly (readonly [Signing["kind"], string])[];
 
+const NEW_SIGNING: SigningOptions = [["generate", "Generate"], ["own", "Paste"], ["none", "None"]];
+const SIGNED: SigningOptions = [["keep", "Keep"], ["own", "Replace"], ["none", "Remove"]];
+const UNSIGNED: SigningOptions = [["keep", "None"], ["own", "Paste"]];
+
+const EMPTY: WebhookDraft = { name: "", custom_domain: "", signing: { kind: "generate" }, prompt: "", bot_id: null };
+
+/// Settings > Webhooks: the server's public URL, the user's webhooks, and a form to add one,
+/// open from the start when there are none.
 export function WebhooksView({ state, update }: { state: WebhooksState; update: StateEdit }) {
-  const [revealedSecret, setRevealedSecret] = useState<{ name: string; secret: string } | null>(null);
+  const [revealed, setRevealed] = useState<{ name: string; secret: string } | null>(null);
+  const [adding, setAdding] = useState(false);
   const [bots, setBots] = useState<Bot[]>(() => cachedBots());
   useEffect(() => { void loadBotsCache().then(setBots); }, []);
+  const none = state.webhooks.length === 0;
+
+  const created = (made: CreatedWebhook) => {
+    setAdding(false);
+    if (made.generated_secret !== null) setRevealed({ name: made.webhook.name, secret: made.generated_secret });
+  };
 
   return <>
-    <div className="dmuted dmodels-intro">
-      Inbound webhooks let external services POST events to Thingy. Deliveries enter the events pipeline for triage and follow-up.
-    </div>
-    <h3 className="dsec-title">Public URL</h3>
+    <div className="dmuted dmodels-intro">Other services can send events to a webhook. Thingy reads each one and follows up.</div>
+    <h3 className="dsec-title">Server</h3>
     <PublicUrlForm state={state} update={update} />
-    {revealedSecret && <GeneratedSecretBanner
-      name={revealedSecret.name}
-      secret={revealedSecret.secret}
-      dismiss={() => setRevealedSecret(null)}
-    />}
-    <h3 className="dsec-title">Your webhooks</h3>
-    {state.webhooks.length
-      ? <div className="dsecrets">{state.webhooks.map(webhook =>
-        <WebhookCard key={webhook.id} webhook={webhook} bots={bots} update={update} />)}</div>
-      : <div className="dmuted">No webhooks yet.</div>}
-    <h3 className="dsec-title">Add a webhook</h3>
-    <CreateWebhookForm
-      bots={bots}
-      update={update}
-      onCreated={created => {
-        if (created.generated_secret !== null) {
-          setRevealedSecret({ name: created.webhook.name, secret: created.generated_secret });
-        }
-      }}
-    />
+    <div className="dsec-title dsplit"><h3>{none ? "Add a webhook" : "Your webhooks"}</h3>{!none && !adding && <IconAction icon="plus" label="Add a webhook" disabled={false} run={() => setAdding(true)} />}</div>
+    {revealed && <NewSecret name={revealed.name} secret={revealed.secret} dismiss={() => setRevealed(null)} />}
+    {(none || adding) && <AddForm bots={bots} update={update} close={none ? null : () => setAdding(false)} created={created} />}
+    {!none && <div className="dfrows new">{state.webhooks.map(webhook => <WebhookRow key={webhook.id} webhook={webhook} bots={bots} update={update} />)}</div>}
   </>;
 }
 
+/// Where the server listens, and the public URL its webhooks start with. Save shows once it changed.
 function PublicUrlForm({ state, update }: { state: WebhooksState; update: StateEdit }) {
   const [value, setValue] = useState(state.public_url ?? "");
   const [error, setError] = useState<WebhookError | null>(null);
   const [busy, setBusy] = useState(false);
+  const changed = normalizeUrl(value) !== state.public_url;
 
-  const save = async (nextRaw: string) => {
-    const checked = checkPublicUrl(nextRaw, state.public_url);
-    if (checked.kind === "invalid") { setError(checked.error); return; }
-    if (checked.kind === "unchanged") { setError(null); return; }
+  const save = async () => {
+    const checked = checkPublicUrl(value, state.public_url);
+    if (checked.kind !== "send") { setError(checked.kind === "invalid" ? checked.error : null); return; }
 
     setBusy(true);
     setError(null);
@@ -74,159 +67,94 @@ function PublicUrlForm({ state, update }: { state: WebhooksState; update: StateE
     finally { setBusy(false); }
   };
 
-  return <form className="dform" aria-label="Public URL" onSubmit={e => { e.preventDefault(); void save(value); }}>
-    {state.http_listen && <div className="dfield">
-      <span>Local HTTP origin</span>
-      <div className="f"><span className="dmono" style={{ fontSize: 13, userSelect: "text" }}>{state.http_listen}</span></div>
-    </div>}
-    <Field label="Server public URL" hint="Full http:// or https:// URL pointing at this server, e.g. https://hooks.example.com" field="public_url" error={error}>
-      <input id="webhook-public-url" className="dmono" maxLength={512} placeholder="https://hooks.example.com" autoComplete="off" spellCheck={false} disabled={busy}
+  return <form className="dfrows new" aria-label="Public URL" onSubmit={e => { e.preventDefault(); void save(); }}>
+    <FormRow title="Public URL" id="webhook-public-url" error={mistake(error, "public_url")} note={null}>
+      <input id="webhook-public-url" className="url" maxLength={512} placeholder="https://hooks.example.com" autoComplete="off" spellCheck={false} disabled={busy}
         value={value} onChange={e => setValue(e.currentTarget.value)} />
-    </Field>
-    {error?.field === "form" && <div className="derr" role="alert">{error.message}</div>}
-    <div className="dline">
-      {busy ? <span className="dmuted"><Spinner /> Saving…</span> : <>
-        <button type="submit" className="dbtn pri">Save URL</button>
-        {state.public_url !== null && <button type="button" className="dbtn quiet" onClick={() => void save("")}>Clear</button>}
-      </>}
-    </div>
+    </FormRow>
+    {state.http_listen !== null && <FormRow title="Listens on" id={null} error="" note={null}><span className="dmono dfrow-text">{state.http_listen}</span></FormRow>}
+    {(changed || busy) && <FormEnd submit="Save" busy={busy ? "Saving…" : null} ready={true} error={mistake(error, "form")} cancel={() => { setValue(state.public_url ?? ""); setError(null); }} />}
   </form>;
 }
 
-function GeneratedSecretBanner({ name, secret, dismiss }: { name: string; secret: string; dismiss: () => void }) {
-  const [copied, setCopied] = useState(false);
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(secret);
-      setCopied(true);
-    } catch {
-      // Clipboard may be unavailable in tests.
-    }
-  };
-
-  return <div className="dcard" role="status">
-    <div className="head"><span className="tt"><b>Signing secret for {name}</b><small>Shown once. Copy it into your webhook sender now.</small></span></div>
-    <div className="kv"><span>Secret</span><span className="dmono">{secret}</span></div>
-    <div className="acts">
-      <button type="button" className="dbtn small pri" onClick={() => void copy()}>{copied ? "Copied" : "Copy secret"}</button>
-      <button type="button" className="dbtn small quiet" onClick={dismiss}>Dismiss</button>
+/// A generated signing secret, which the server sends only once.
+function NewSecret({ name, secret, dismiss }: { name: string; secret: string; dismiss(): void }) {
+  return <div className="dfrows new" role="status">
+    <div className="dsecret-top">
+      <Icon name="key" size={16} />
+      <span className="tt"><b>Signing secret for {name}</b><small>Shown once. Copy it into the service that sends the events.</small><span className="dmono">{secret}</span></span>
+      <CopyAction label="Copy secret" text={secret} />
+      <IconAction icon="x" label="Dismiss" disabled={false} run={dismiss} />
     </div>
   </div>;
 }
 
-function CreateWebhookForm({ bots, update, onCreated }: { bots: Bot[]; update: StateEdit; onCreated: (created: CreatedWebhook) => void }) {
-  const [draft, setDraft] = useState<CreateWebhookDraft>(EMPTY_CREATE);
+/// Copies `text`; its icon is a check for a moment after.
+function CopyAction({ label, text }: { label: string; text: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1200);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  return <IconAction icon={copied ? "check" : "copy"} label={copied ? "Copied" : label} disabled={false}
+    run={() => { void copy(text).then(() => setCopied(true), error => console.warn("copying:", error)); }} />;
+}
+
+function AddForm({ bots, update, close, created }: { bots: Bot[]; update: StateEdit; close: (() => void) | null; created(made: CreatedWebhook): void }) {
+  const [draft, setDraft] = useState<WebhookDraft>(EMPTY);
   const [error, setError] = useState<WebhookError | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const submit = async () => {
+  const add = async () => {
     const checked = checkCreate(draft);
     if (checked.kind !== "send") { setError(checked.kind === "invalid" ? checked.error : null); return; }
 
     setBusy(true);
     setError(null);
     try {
-      const created = await invoke<CreatedWebhook>("create_webhook", { ...checked.request, botId: checked.request.bot_id ?? null });
-      update(prev => withSavedWebhook(prev, created.webhook));
-      setDraft(EMPTY_CREATE);
-      onCreated(created);
+      const made = await invoke<CreatedWebhook>("create_webhook", { ...checked.request });
+      update(prev => withSavedWebhook(prev, made.webhook));
+      setDraft(EMPTY);
+      created(made);
     } catch (e) { setError(refusal(e)); }
     finally { setBusy(false); }
   };
 
-  return <form className="dform dsecret-add" aria-label="Add a webhook" onSubmit={e => { e.preventDefault(); void submit(); }}>
-    <Field label="Name" hint="Short label, such as Stripe Billing or GitHub Deploy." field="name" error={error}>
-      <input id="webhook-name" maxLength={120} placeholder="GitHub Deploy" autoComplete="off" disabled={busy}
-        value={draft.name} onChange={e => { const name = e.currentTarget.value; setDraft(d => ({ ...d, name })); }} />
-    </Field>
-    <Field label="Custom domain (optional)" hint="Overrides the server public URL for this webhook." field="custom_domain" error={error}>
-      <input id="webhook-domain" className="dmono" maxLength={512} placeholder="https://hooks.mybrand.com" autoComplete="off" spellCheck={false} disabled={busy}
-        value={draft.custom_domain} onChange={e => { const custom_domain = e.currentTarget.value; setDraft(d => ({ ...d, custom_domain })); }} />
-    </Field>
-    <Field label="Signing secret (optional)" hint="Leave blank with Generate secret checked to create one automatically." field="secret" error={error}>
-      <input id="webhook-secret" type="password" maxLength={512} placeholder="Paste a shared secret or leave blank" autoComplete="off" spellCheck={false} disabled={busy}
-        value={draft.secret} onChange={e => { const secret = e.currentTarget.value; setDraft(d => ({ ...d, secret })); }} />
-    </Field>
-    {draft.secret.trim() === "" && <label className="dline" style={{ fontSize: 13, color: "var(--fg)", cursor: "pointer" }}>
-      <input type="checkbox" checked={draft.generate_secret} disabled={busy}
-        onChange={e => { const generate_secret = e.currentTarget.checked; setDraft(d => ({ ...d, generate_secret })); }} />
-      <span>Generate a signing secret automatically</span>
-    </label>}
-    <Field label="Instructions (optional)" hint="Tell the assistant how to handle incoming deliveries." field="prompt" error={error}>
-      <textarea id="webhook-prompt" rows={2} maxLength={2000} placeholder="Summarize failed builds and alert me immediately" disabled={busy}
-        value={draft.prompt} onChange={e => { const prompt = e.currentTarget.value; setDraft(d => ({ ...d, prompt })); }} />
-    </Field>
-    {bots.length > 0 && <div className="dfield">
-      <label className="dlabel" htmlFor="webhook-bot">Run as</label>
-      <select id="webhook-bot" disabled={busy} value={draft.bot_id ?? ""}
-        onChange={e => { const bot_id = e.currentTarget.value || null; setDraft(d => ({ ...d, bot_id })); }}>
-        <option value="">Thingy (default)</option>
-        {bots.map(b => <option key={b.id} value={b.id}>{b.name}{b.enabled ? "" : " (disabled)"}</option>)}
-      </select>
-    </div>}
-    {error?.field === "form" && <div className="derr" role="alert">{error.message}</div>}
-    <div className="dline">{busy ? <span className="dmuted"><Spinner /> Creating…</span> : <button type="submit" className="dbtn pri">Add webhook</button>}</div>
+  return <form className="dfrows new" aria-label="Add a webhook" onSubmit={e => { e.preventDefault(); void add(); }}>
+    <WebhookFields id="webhook" draft={draft} signing={NEW_SIGNING} bots={bots} busy={busy} error={error} focus={close !== null} change={setDraft} />
+    <FormEnd submit="Add webhook" busy={busy ? "Adding…" : null} ready={true} error={mistake(error, "form")} cancel={close} />
   </form>;
 }
 
-type CardMode = { kind: "view" } | { kind: "edit"; draft: EditWebhookDraft } | { kind: "delete" };
+/// What a webhook's row shows below its name: nothing more, its edit form,
+/// or the question before it is deleted.
+type RowMode = { kind: "view" } | { kind: "edit"; draft: WebhookDraft } | { kind: "delete" };
 
-function WebhookCard({ webhook, bots, update }: { webhook: Webhook; bots: Bot[]; update: StateEdit }) {
-  const [mode, setMode] = useState<CardMode>({ kind: "view" });
+/// One webhook: its name, URL and state, with Copy, Edit, Delete and whether it is on.
+function WebhookRow({ webhook, bots, update }: { webhook: Webhook; bots: Bot[]; update: StateEdit }) {
+  const [mode, setMode] = useState<RowMode>({ kind: "view" });
   const [error, setError] = useState<WebhookError | null>(null);
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
-
   const close = () => { setMode({ kind: "view" }); setError(null); };
 
-  const copyUrl = async () => {
-    try {
-      await navigator.clipboard.writeText(webhook.url);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Clipboard may be unavailable.
-    }
-  };
-
-  const toggleEnabled = async () => {
+  const send = async (request: UpdateWebhookRequest) => {
     setBusy(true);
     setError(null);
     try {
-      const saved = await invoke<Webhook>("update_webhook", {
-        id: webhook.id,
-        name: null,
-        custom_domain: null,
-        clear_custom_domain: false,
-        secret: null,
-        clear_secret: false,
-        prompt: null,
-        clear_prompt: false,
-        enabled: !webhook.enabled,
-      });
-      update(prev => withSavedWebhook(prev, saved));
-    } catch (e) { setError(refusal(e)); }
-    finally { setBusy(false); }
-  };
-
-  const saveEdit = async (draft: EditWebhookDraft) => {
-    const checked = checkEdit(webhook, draft);
-    if (checked.kind === "invalid") { setError(checked.error); return; }
-    if (checked.kind === "unchanged") { close(); return; }
-
-    setBusy(true);
-    setError(null);
-    try {
-      const saved = await invoke<Webhook>("update_webhook", {
-        ...checked.request,
-        botId: checked.request.bot_id ?? null,
-        clearBot: checked.request.clear_bot ?? false,
-      });
+      const saved = await invoke<Webhook>("update_webhook", { ...request });
       update(prev => withSavedWebhook(prev, saved));
       close();
     } catch (e) { setError(refusal(e)); }
     finally { setBusy(false); }
+  };
+
+  const save = (draft: WebhookDraft) => {
+    const checked = checkEdit(webhook, draft);
+    if (checked.kind === "invalid") { setError(checked.error); return; }
+    if (checked.kind === "unchanged") { close(); return; }
+    void send(checked.request);
   };
 
   const remove = async () => {
@@ -238,39 +166,36 @@ function WebhookCard({ webhook, bots, update }: { webhook: Webhook; bots: Bot[];
     } catch (e) { setError(refusal(e)); setBusy(false); }
   };
 
-  const statusText = [
-    webhook.enabled ? "Enabled" : "Disabled",
+  const edit = () => {
+    setError(null);
+    setMode({ kind: "edit", draft: { name: webhook.name, custom_domain: webhook.custom_domain ?? "", signing: { kind: "keep" }, prompt: webhook.prompt ?? "", bot_id: webhook.bot_id } });
+  };
+
+  const facts = [
     webhook.has_secret ? "Signed" : "Unsigned",
-    webhook.last_triggered_at !== null ? `Last hit ${formatDate(webhook.last_triggered_at)}` : "Never triggered",
+    webhook.last_triggered_at === null ? "Never triggered" : `Last hit ${formatDate(webhook.last_triggered_at)}`,
+    ...webhook.bot_id === null ? [] : [`Runs as ${bots.find(bot => bot.id === webhook.bot_id)?.name ?? webhook.bot_id}`],
   ].join(" · ");
 
-  return <div className="dcard dsecret" role="group" aria-label={webhook.name}>
-    <div className="head"><span className="tt"><b>{webhook.name}</b><small>{statusText}</small></span></div>
-    <div className="kv"><span>URL</span><span className="dmono">{webhook.url}</span></div>
-    {webhook.custom_domain && <div className="kv"><span>Custom domain</span><span className="dmono">{webhook.custom_domain}</span></div>}
-    {webhook.bot_id && <div className="kv"><span>Bot</span><span>{bots.find(b => b.id === webhook.bot_id)?.name ?? webhook.bot_id}</span></div>}
-    {webhook.prompt && <div className="kv"><span>Instructions</span><span>{webhook.prompt}</span></div>}
-    {mode.kind === "edit" && <EditForm draft={mode.draft} bots={bots} hasSecret={webhook.has_secret} busy={busy} error={error}
-      change={draft => setMode({ kind: "edit", draft })} save={() => void saveEdit(mode.draft)} cancel={close} />}
-    {mode.kind !== "edit" && error?.field === "form" && <div className="derr dsecret-note" role="alert">{error.message}</div>}
-    {mode.kind === "view" && <div className="acts">
-      <button type="button" className="dbtn small" onClick={() => void copyUrl()}>{copied ? "Copied" : "Copy URL"}</button>
-      <button type="button" className="dbtn small" disabled={busy} onClick={() => void toggleEnabled()}>{webhook.enabled ? "Disable" : "Enable"}</button>
-      <button type="button" className="dbtn small" disabled={busy} onClick={() => setMode({
-        kind: "edit",
-        draft: {
-          name: webhook.name,
-          custom_domain: webhook.custom_domain ?? "",
-          secret: "",
-          clear_secret: false,
-          prompt: webhook.prompt ?? "",
-          bot_id: webhook.bot_id ?? null,
-        },
-      })}>Edit</button>
-      <button type="button" className="dbtn warn small" disabled={busy} onClick={() => { setError(null); setMode({ kind: "delete" }); }}>Delete</button>
-    </div>}
-    {mode.kind === "delete" && <div className="acts">
-      <span className="dmuted">Delete {webhook.name}? Its URL will stop working.</span>
+  return <div className="dsecret-row" role="group" aria-label={webhook.name}>
+    <div className="dsecret-top">
+      <Icon name="webhook" size={16} />
+      <span className="tt"><b>{webhook.name}</b><small className="dmono">{webhook.url}</small><small>{facts}</small></span>
+      {mode.kind === "view" && <>
+        <CopyAction label="Copy URL" text={webhook.url} />
+        <IconAction icon="edit" label="Edit" disabled={busy} run={edit} />
+        <IconAction icon="remove" label="Delete" disabled={busy} run={() => { setError(null); setMode({ kind: "delete" }); }} />
+        <button type="button" className="dswitch" role="switch" aria-label={`Use ${webhook.name}`} aria-checked={webhook.enabled} disabled={busy} onClick={() => void send(enabledRequest(webhook, !webhook.enabled))} />
+      </>}
+    </div>
+    {mode.kind !== "edit" && webhook.prompt !== null && <div className="dmuted dsecret-under">{webhook.prompt}</div>}
+    {mode.kind === "view" && error && <div className="derr dsecret-under" role="alert">{error.message}</div>}
+    {mode.kind === "edit" && <form className="dsecret-edit" aria-label={`Edit ${webhook.name}`} onSubmit={e => { e.preventDefault(); save(mode.draft); }}>
+      <WebhookFields id={`webhook-${webhook.id}`} draft={mode.draft} signing={webhook.has_secret ? SIGNED : UNSIGNED} bots={bots} busy={busy} error={error} focus={true} change={draft => setMode({ kind: "edit", draft })} />
+      <FormEnd submit="Save" busy={busy ? "Saving…" : null} ready={true} error={mistake(error, "form")} cancel={close} />
+    </form>}
+    {mode.kind === "delete" && <div className="dfrows-end">
+      <span className={error ? "derr" : "dmuted"} role={error ? "alert" : undefined}>{error?.message ?? `Delete ${webhook.name}? Its URL will stop working.`}</span>
       {busy ? <span className="dmuted"><Spinner /> Deleting…</span> : <>
         <button type="button" className="dbtn quiet small" onClick={close}>Cancel</button>
         <button type="button" className="dbtn warn small" onClick={() => void remove()}>Delete</button>
@@ -279,59 +204,43 @@ function WebhookCard({ webhook, bots, update }: { webhook: Webhook; bots: Bot[];
   </div>;
 }
 
-function EditForm({ draft, bots, hasSecret, busy, error, change, save, cancel }: {
-  draft: EditWebhookDraft; bots: Bot[]; hasSecret: boolean; busy: boolean; error: WebhookError | null;
-  change: (draft: EditWebhookDraft) => void; save: () => void; cancel: () => void;
-}) {
-  return <form className="dform" onSubmit={e => { e.preventDefault(); save(); }}>
-    <Field label="Name" hint={null} field="name" error={error}>
-      <input maxLength={120} disabled={busy} value={draft.name}
-        onChange={e => change({ ...draft, name: e.currentTarget.value })} />
-    </Field>
-    <Field label="Custom domain" hint="Clear to fall back to the server public URL." field="custom_domain" error={error}>
-      <input className="dmono" maxLength={512} placeholder="https://hooks.mybrand.com" spellCheck={false} disabled={busy}
+/// The fields of the add and edit forms.
+function WebhookFields({ id, draft, signing, bots, busy, error, focus, change }: { id: string; draft: WebhookDraft; signing: SigningOptions; bots: Bot[]; busy: boolean; error: WebhookError | null; focus: boolean; change(draft: WebhookDraft): void }) {
+  const own = draft.signing.kind === "own" ? draft.signing : null;
+  const pick = (kind: Signing["kind"]) => change({ ...draft, signing: kind === "own" ? { kind, secret: "" } : { kind } });
+
+  return <>
+    <FormRow title="Name" id={`${id}-name`} error={mistake(error, "name")} note={null}>
+      <input id={`${id}-name`} maxLength={120} placeholder="GitHub Deploy" autoComplete="off" autoFocus={focus} disabled={busy}
+        value={draft.name} onChange={e => change({ ...draft, name: e.currentTarget.value })} />
+    </FormRow>
+    <FormRow title="Instructions" id={`${id}-prompt`} error={mistake(error, "prompt")} note={null}>
+      <textarea id={`${id}-prompt`} rows={1} maxLength={2000} placeholder="Optional, such as: summarize failed builds and alert me" disabled={busy}
+        value={draft.prompt} onChange={e => change({ ...draft, prompt: e.currentTarget.value })} />
+    </FormRow>
+    <FormRow title="Signing secret" id={null} error={own ? "" : mistake(error, "secret")} note={draft.signing.kind === "generate" ? "Shown once, after you add the webhook." : null}>
+      <Segments title="Signing secret" options={signing} value={draft.signing.kind} disabled={() => busy} pick={pick} />
+    </FormRow>
+    {own && <FormRow title="Secret" id={`${id}-secret`} error={mistake(error, "secret")} note={null}>
+      <input id={`${id}-secret`} type="password" maxLength={512} placeholder="Paste the secret" autoComplete="off" spellCheck={false} disabled={busy}
+        value={own.secret} onChange={e => change({ ...draft, signing: { kind: "own", secret: e.currentTarget.value } })} />
+    </FormRow>}
+    <FormRow title="Custom domain" id={`${id}-domain`} error={mistake(error, "custom_domain")} note={null}>
+      <input id={`${id}-domain`} className="url" maxLength={512} placeholder="Optional, in place of the public URL" autoComplete="off" spellCheck={false} disabled={busy}
         value={draft.custom_domain} onChange={e => change({ ...draft, custom_domain: e.currentTarget.value })} />
-    </Field>
-    <Field label="New signing secret" hint="Leave blank to keep the existing secret." field="secret" error={error}>
-      <input type="password" maxLength={512} placeholder="Replace secret" autoComplete="off" spellCheck={false} disabled={busy || draft.clear_secret}
-        value={draft.secret} onChange={e => change({ ...draft, secret: e.currentTarget.value })} />
-    </Field>
-    {hasSecret && <label className="dline" style={{ fontSize: 13, color: "var(--fg)", cursor: "pointer" }}>
-      <input type="checkbox" checked={draft.clear_secret} disabled={busy}
-        onChange={e => change({ ...draft, clear_secret: e.currentTarget.checked, secret: e.currentTarget.checked ? "" : draft.secret })} />
-      <span>Remove signing secret</span>
-    </label>}
-    <Field label="Instructions" hint={null} field="prompt" error={error}>
-      <textarea rows={2} maxLength={2000} disabled={busy} value={draft.prompt}
-        onChange={e => change({ ...draft, prompt: e.currentTarget.value })} />
-    </Field>
-    {bots.length > 0 && <div className="dfield">
-      <label className="dlabel">Run as</label>
-      <select disabled={busy} value={draft.bot_id ?? ""}
-        onChange={e => change({ ...draft, bot_id: e.currentTarget.value || null })}>
-        <option value="">Thingy (default)</option>
-        {bots.map(b => <option key={b.id} value={b.id}>{b.name}{b.enabled ? "" : " (disabled)"}</option>)}
-      </select>
-    </div>}
-    {error?.field === "form" && <div className="derr" role="alert">{error.message}</div>}
-    <div className="acts">
-      {busy ? <span className="dmuted"><Spinner /> Saving…</span> : <>
-        <button type="button" className="dbtn quiet small" onClick={cancel}>Cancel</button>
-        <button type="submit" className="dbtn pri small">Save</button>
-      </>}
-    </div>
-  </form>;
+    </FormRow>
+    {bots.length > 0 && <FormRow title="Run as" id={`${id}-bot`} error="" note={null}>
+      <span className="dfrow-pick"><select id={`${id}-bot`} disabled={busy} value={draft.bot_id ?? ""} onChange={e => change({ ...draft, bot_id: e.currentTarget.value || null })}>
+        <option value="">Thingy</option>
+        {bots.map(bot => <option key={bot.id} value={bot.id}>{bot.name}{bot.enabled ? "" : " (disabled)"}</option>)}
+      </select><Icon name="caretDown" size={14} /></span>
+    </FormRow>}
+  </>;
 }
 
-function Field({ label, hint, field, error, children }: {
-  label: string; hint: string | null; field: WebhookField; error: WebhookError | null; children: ReactNode;
-}) {
-  const wrong = error?.field === field ? error.message : null;
-  return <label className={`dfield${wrong === null ? "" : " err"}`}>
-    <span>{label}</span>
-    {children}
-    {(wrong ?? hint) !== null && <small className="note" role={wrong === null ? undefined : "alert"}>{wrong ?? hint}</small>}
-  </label>;
+/// The mistake on `field`, or nothing.
+function mistake(error: WebhookError | null, field: WebhookError["field"]): string {
+  return error?.field === field ? error.message : "";
 }
 
 function formatDate(ms: number): string {

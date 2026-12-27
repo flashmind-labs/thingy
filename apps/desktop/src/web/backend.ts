@@ -1250,9 +1250,29 @@ export async function webInvoke<T = unknown>(
     case "list_webhooks":
       return (await client.call("ListWebhooks", {})) as T;
     case "create_webhook":
-      return (await client.call("CreateWebhook", args)) as T;
+      return (await client.call("CreateWebhook", {
+        name: strArg(args, "name"),
+        custom_domain: optStrArg(args, "customDomain"),
+        secret: optStrArg(args, "secret"),
+        generate_secret: boolArg(args, "generateSecret"),
+        prompt: optStrArg(args, "prompt"),
+        chat_id: null,
+        bot_id: optStrArg(args, "botId"),
+      })) as T;
     case "update_webhook":
-      return (await client.call("UpdateWebhook", args)) as T;
+      return (await client.call("UpdateWebhook", {
+        id: strArg(args, "id"),
+        name: optStrArg(args, "name"),
+        custom_domain: optStrArg(args, "customDomain"),
+        clear_custom_domain: boolArg(args, "clearCustomDomain"),
+        secret: optStrArg(args, "secret"),
+        clear_secret: boolArg(args, "clearSecret"),
+        prompt: optStrArg(args, "prompt"),
+        clear_prompt: boolArg(args, "clearPrompt"),
+        bot_id: optStrArg(args, "botId"),
+        clear_bot: boolArg(args, "clearBot"),
+        enabled: typeof args.enabled === "boolean" ? args.enabled : null,
+      })) as T;
     case "delete_webhook":
       return (await client.call("DeleteWebhook", { id: strArg(args, "id") })) as T;
 

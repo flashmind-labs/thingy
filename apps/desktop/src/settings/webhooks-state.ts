@@ -8,7 +8,7 @@ export interface Webhook {
   has_secret: boolean;
   prompt: string | null;
   chat_id: string | null;
-  bot_id?: string | null;
+  bot_id: string | null;
   enabled: boolean;
   last_triggered_at: number | null;
   created_at: number;
@@ -26,22 +26,16 @@ export interface CreatedWebhook {
   generated_secret: string | null;
 }
 
-export interface CreateWebhookDraft {
-  name: string;
-  custom_domain: string;
-  secret: string;
-  generate_secret: boolean;
-  prompt: string;
-  bot_id?: string | null;
-}
+/// What a form does with the signing secret: `keep` leaves an added webhook's as it is.
+export type Signing = { kind: "generate" } | { kind: "own"; secret: string } | { kind: "none" } | { kind: "keep" };
 
-export interface EditWebhookDraft {
+/// The add and edit forms as typed.
+export interface WebhookDraft {
   name: string;
   custom_domain: string;
-  secret: string;
-  clear_secret: boolean;
+  signing: Signing;
   prompt: string;
-  bot_id?: string | null;
+  bot_id: string | null;
 }
 
 export type WebhookField = "name" | "custom_domain" | "secret" | "prompt" | "public_url";
@@ -51,26 +45,28 @@ export interface WebhookError {
   message: string;
 }
 
+/// What `create_webhook` takes. Tauri reads a command's arguments in camel case.
 export interface CreateWebhookRequest {
   name: string;
-  custom_domain: string | null;
+  customDomain: string | null;
   secret: string | null;
-  generate_secret: boolean;
+  generateSecret: boolean;
   prompt: string | null;
-  bot_id?: string | null;
+  botId: string | null;
 }
 
+/// What `update_webhook` takes; null keeps that part, and a `clear` flag removes it.
 export interface UpdateWebhookRequest {
   id: string;
   name: string | null;
-  custom_domain: string | null;
-  clear_custom_domain: boolean;
+  customDomain: string | null;
+  clearCustomDomain: boolean;
   secret: string | null;
-  clear_secret: boolean;
+  clearSecret: boolean;
   prompt: string | null;
-  clear_prompt: boolean;
-  bot_id?: string | null;
-  clear_bot?: boolean;
+  clearPrompt: boolean;
+  botId: string | null;
+  clearBot: boolean;
   enabled: boolean | null;
 }
 
@@ -111,80 +107,73 @@ export function checkPublicUrl(raw: string, current: string | null): Checked<str
   return { kind: "send", request: next };
 }
 
-export function checkCreate(draft: CreateWebhookDraft): Checked<CreateWebhookRequest> {
+/// The first mistake in a form, or null.
+function draftProblem(draft: WebhookDraft): WebhookError | null {
   const name = draft.name.trim();
-  if (name === "") return { kind: "invalid", error: { field: "name", message: "Enter a name." } };
-  if (name.length > MAX_NAME_LEN) {
-    return { kind: "invalid", error: { field: "name", message: `Keep the name under ${MAX_NAME_LEN} characters.` } };
-  }
+  if (name === "") return { field: "name", message: "Enter a name." };
+  if (name.length > MAX_NAME_LEN) return { field: "name", message: `Keep the name under ${MAX_NAME_LEN} characters.` };
 
-  const domainErr = domainProblem(draft.custom_domain);
-  if (domainErr !== null) return { kind: "invalid", error: { field: "custom_domain", message: domainErr } };
+  const domain = domainProblem(draft.custom_domain);
+  if (domain !== null) return { field: "custom_domain", message: domain };
 
-  const prompt = draft.prompt.trim();
-  if (prompt.length > MAX_PROMPT_LEN) {
-    return { kind: "invalid", error: { field: "prompt", message: `Keep instructions under ${MAX_PROMPT_LEN} characters.` } };
-  }
+  if (draft.signing.kind === "own" && draft.signing.secret.trim() === "") return { field: "secret", message: "Paste the secret, or pick another option." };
+  if (draft.prompt.trim().length > MAX_PROMPT_LEN) return { field: "prompt", message: `Keep instructions under ${MAX_PROMPT_LEN} characters.` };
+  return null;
+}
 
-  const secret = draft.secret.trim();
+const ownSecret = (signing: Signing) => signing.kind === "own" ? signing.secret.trim() : null;
+
+export function checkCreate(draft: WebhookDraft): Checked<CreateWebhookRequest> {
+  const error = draftProblem(draft);
+  if (error !== null) return { kind: "invalid", error };
+
   return {
     kind: "send",
     request: {
-      name,
-      custom_domain: normalizeUrl(draft.custom_domain),
-      secret: secret === "" ? null : secret,
-      generate_secret: secret === "" && draft.generate_secret,
-      prompt: prompt === "" ? null : prompt,
-      bot_id: draft.bot_id ?? null,
+      name: draft.name.trim(),
+      customDomain: normalizeUrl(draft.custom_domain),
+      secret: ownSecret(draft.signing),
+      generateSecret: draft.signing.kind === "generate",
+      prompt: draft.prompt.trim() || null,
+      botId: draft.bot_id,
     },
   };
 }
 
-export function checkEdit(webhook: Webhook, draft: EditWebhookDraft): Checked<UpdateWebhookRequest> {
-  const name = draft.name.trim();
-  if (name === "") return { kind: "invalid", error: { field: "name", message: "Enter a name." } };
-  if (name.length > MAX_NAME_LEN) {
-    return { kind: "invalid", error: { field: "name", message: `Keep the name under ${MAX_NAME_LEN} characters.` } };
-  }
+/// An update of webhook `id` that changes nothing yet.
+const noChange = (id: string): UpdateWebhookRequest => ({
+  id, name: null, customDomain: null, clearCustomDomain: false, secret: null, clearSecret: false,
+  prompt: null, clearPrompt: false, botId: null, clearBot: false, enabled: null,
+});
 
-  const domainErr = domainProblem(draft.custom_domain);
-  if (domainErr !== null) return { kind: "invalid", error: { field: "custom_domain", message: domainErr } };
+export function enabledRequest(webhook: Webhook, enabled: boolean): UpdateWebhookRequest {
+  return { ...noChange(webhook.id), enabled };
+}
 
-  const prompt = draft.prompt.trim();
-  if (prompt.length > MAX_PROMPT_LEN) {
-    return { kind: "invalid", error: { field: "prompt", message: `Keep instructions under ${MAX_PROMPT_LEN} characters.` } };
-  }
+export function checkEdit(webhook: Webhook, draft: WebhookDraft): Checked<UpdateWebhookRequest> {
+  const error = draftProblem(draft);
+  if (error !== null) return { kind: "invalid", error };
 
-  const nextDomain = normalizeUrl(draft.custom_domain);
-  const nextPrompt = prompt === "" ? null : prompt;
-  const nextSecret = draft.secret.trim();
-  const prevBot = webhook.bot_id ?? null;
-  const nextBot = draft.bot_id !== undefined ? draft.bot_id : prevBot;
-
-  const nameChanged = name !== webhook.name;
-  const domainChanged = nextDomain !== webhook.custom_domain;
-  const promptChanged = nextPrompt !== webhook.prompt;
-  const secretChanged = draft.clear_secret || nextSecret !== "";
-  const botChanged = nextBot !== prevBot;
-
-  if (!nameChanged && !domainChanged && !promptChanged && !secretChanged && !botChanged) {
-    return { kind: "unchanged" };
-  }
+  const name = draft.name.trim(), domain = normalizeUrl(draft.custom_domain), prompt = draft.prompt.trim() || null;
+  const domainChanged = domain !== webhook.custom_domain;
+  const promptChanged = prompt !== webhook.prompt;
+  const botChanged = draft.bot_id !== webhook.bot_id;
+  const signingChanged = draft.signing.kind === "own" || draft.signing.kind === "none";
+  if (name === webhook.name && !domainChanged && !promptChanged && !botChanged && !signingChanged) return { kind: "unchanged" };
 
   return {
     kind: "send",
     request: {
-      id: webhook.id,
-      name: nameChanged ? name : null,
-      custom_domain: domainChanged && nextDomain !== null ? nextDomain : null,
-      clear_custom_domain: domainChanged && nextDomain === null,
-      secret: !draft.clear_secret && nextSecret !== "" ? nextSecret : null,
-      clear_secret: draft.clear_secret,
-      prompt: promptChanged && nextPrompt !== null ? nextPrompt : null,
-      clear_prompt: promptChanged && nextPrompt === null,
-      bot_id: botChanged && nextBot !== null ? nextBot : null,
-      clear_bot: botChanged && nextBot === null,
-      enabled: null,
+      ...noChange(webhook.id),
+      name: name === webhook.name ? null : name,
+      customDomain: domainChanged ? domain : null,
+      clearCustomDomain: domainChanged && domain === null,
+      secret: ownSecret(draft.signing),
+      clearSecret: draft.signing.kind === "none",
+      prompt: promptChanged ? prompt : null,
+      clearPrompt: promptChanged && prompt === null,
+      botId: botChanged ? draft.bot_id : null,
+      clearBot: botChanged && draft.bot_id === null,
     },
   };
 }

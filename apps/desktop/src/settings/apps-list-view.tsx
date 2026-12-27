@@ -1,5 +1,5 @@
 import { appLogo } from "../chat/approvals.ts";
-import { FormEnd, FormRow, IconAction, Spinner } from "../ui/kit.tsx";
+import { FormEnd, FormRow, IconAction, Segments, Spinner } from "../ui/kit.tsx";
 import { HintView, type HintViewModel } from "../bar/hints-view.tsx";
 import type { ReactNode } from "react";
 import { useLayoutEffect, useState, type KeyboardEvent } from "react";
@@ -141,11 +141,6 @@ export function RefreshButton({ name, refresh, run }: { name: string; refresh: M
   const busy = refresh?.kind === "busy";
   return <button type="button" className="dbtn quiet small" aria-label="Refresh tools" title={`Read ${name}'s tools again`} aria-busy={busy} disabled={busy} onClick={e => { e.stopPropagation(); run(); }} onKeyDown={e => e.stopPropagation()}>{busy ? <Spinner /> : <Icon name="sync" size={13} />}</button>;
 }
-/// A choice between a few options, side by side.
-function Segments<T extends string>({ title, options, value, disabled, pick }: { title: string; options: readonly (readonly [T, string])[]; value: T; disabled(option: T): boolean; pick(option: T): void }) {
-  return <div className="dsegs" role="radiogroup" aria-label={title}>{options.map(([option, label]) => <button key={option} type="button" role="radio" aria-checked={value === option} disabled={disabled(option)} onClick={() => { if (value !== option) pick(option); }}>{label}</button>)}</div>;
-}
-
 const VIA_CHOICES = [["http", "URL"], ["stdio", "Command"]] as const;
 const PLACE_CHOICES = [["mac", "This Mac"], ["server", "Thingy server"]] as const;
 const PROXY_CHOICES = [["none", "None"], ["rayfish", "Rayfish"], ["custom", "Custom"]] as const;

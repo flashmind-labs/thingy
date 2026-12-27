@@ -53,3 +53,8 @@ export function FormEnd({ submit, busy, ready, error, cancel }: { submit: string
       : <>{cancel && <button type="button" className="dbtn quiet" onClick={cancel}>Cancel</button>}<button type="submit" className="dbtn pri" disabled={!ready}>{submit}</button></>}
   </div>;
 }
+
+/// A choice between a few options, side by side.
+export function Segments<T extends string>({ title, options, value, disabled, pick }: { title: string; options: readonly (readonly [T, string])[]; value: T; disabled(option: T): boolean; pick(option: T): void }) {
+  return <div className="dsegs" role="radiogroup" aria-label={title}>{options.map(([option, label]) => <button key={option} type="button" role="radio" aria-checked={value === option} disabled={disabled(option)} onClick={() => { if (value !== option) pick(option); }}>{label}</button>)}</div>;
+}
