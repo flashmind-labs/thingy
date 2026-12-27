@@ -123,3 +123,52 @@ test("a server Thingy wrote shows the file it runs, its folder, user and source"
   await expect(fact("Source")).toContainText(source);
   if (process.env.SHOT) await settings.screenshot({ path: process.env.SHOT });
 });
+
+const computers = { server: "answered", devices: [
+  { id: "air", name: "Air", kind: "desktop", primary: true, this_device: true },
+  { id: "studio", name: "Studio", kind: "desktop", primary: false, this_device: false },
+  { id: "phone", name: "Pixel", kind: "phone", primary: false, this_device: false },
+] };
+
+test("a server on a computer shows which, and moves to another", async ({ page }) => {
+  const local = { ...server, url: "npx files", transport: { kind: "stdio", command: "npx", args: ["files"], env: [], place: "mac", secrets: [], hosted: null, computer: { id: "air", name: "Air" } }, process: { kind: "running" } };
+  const settings = await openServer(page, local);
+  const row = settings.locator(".dserver-setting", { hasText: "Runs on" });
+  await expect(row).toContainText("Air");
+  await page.evaluate(value => window.__navigation.respond("list_devices", value), computers);
+  await row.getByRole("button", { name: "Change computer" }).click();
+  const pick = settings.getByRole("combobox", { name: "Runs on" });
+  await expect(pick).toHaveValue("air");
+  await expect(pick.getByRole("option")).toHaveText(["Air (this Mac)", "Studio"]);
+  if (process.env.SHOT) await settings.screenshot({ path: `${process.env.SHOT}-move.png` });
+  await expect(settings.getByRole("button", { name: "Save and connect" })).toBeDisabled();
+
+  // It stays open and says why when the server does not start there.
+  await pick.selectOption("studio");
+  await page.evaluate(() => window.__navigation.rejectOnce("set_mcp_computer"));
+  await settings.getByRole("button", { name: "Save and connect" }).click();
+  await expect(settings.locator(".derr").first()).toBeVisible();
+  await expect(pick).toHaveValue("studio");
+
+  await page.evaluate(value => window.__navigation.respond("set_mcp_computer", value), { ...local, transport: { ...local.transport, computer: { id: "studio", name: "Studio" } } });
+  await settings.getByRole("button", { name: "Save and connect" }).click();
+  await expect(row).toContainText("Studio");
+  expect(await page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_mcp_computer").map(call => call.args).at(-1))).toEqual({ id: "notes", computer: "studio" });
+});
+
+test("a new command server can run on another computer", async ({ page }) => {
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_devices: computers, list_apps: [], list_mcp_servers: [], add_mcp_server_with: { server, auth_url: null } });
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+  await settings.getByRole("button", { name: "New connection" }).click();
+  await settings.getByRole("radio", { name: "Command" }).click();
+  await settings.getByRole("textbox", { name: "Command" }).fill("npx files");
+  await settings.getByRole("textbox", { name: "Name" }).fill("Files");
+  const place = settings.getByRole("combobox", { name: "Runs on" });
+  await expect(place.getByRole("option")).toHaveText(["This Mac", "Studio", "Thingy server"]);
+  await place.selectOption({ label: "Studio" });
+  if (process.env.SHOT) await settings.screenshot({ path: `${process.env.SHOT}-add.png` });
+  await settings.getByRole("button", { name: "Add server" }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().find(call => call.command === "add_mcp_server_with")?.args ?? null)).toEqual({ name: "Files", transport: { kind: "stdio", command: "npx", args: ["files"], env: [], place: "mac", computer: "studio" } });
+});

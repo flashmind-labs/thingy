@@ -208,7 +208,7 @@ function AddServer({ p }: { p: Props }) {
 /// Where a command server runs: this Mac, another of the user's computers, or the Thingy server.
 function RunsOn({ draft, busy, change }: { draft: AddDraft; busy: boolean; change: Props["changeDraft"] }) {
   const others = useComputers().filter(computer => !computer.this_device);
-  const note = draft.place === "mac" ? `Works only while Thingy is open on ${draft.computer === null ? "this Mac" : "that computer"}.` : null;
+  const note = draft.place === "mac" ? `Works only while ${draft.computer === null ? "this Mac" : "that computer"} is linked to Thingy.` : null;
   if (others.length === 0) {
     return <FormRow title="Runs on" id={null} error="" note={note}>
       <Segments title="Runs on" options={PLACE_CHOICES} value={draft.place} disabled={() => busy} pick={place => change(d => ({ ...d, place }), true)} />
