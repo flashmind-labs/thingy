@@ -149,7 +149,9 @@ async fn an_address_lasts_through_a_restart_until_it_is_stopped_and_removed() {
     let state = app.remove_cloudflare(&owner, false).await.unwrap();
     assert!(state.leftover.is_none() && state.signed_in);
     let calls = world.cloudflare.calls();
-    assert_eq!(calls.last().unwrap(), "DELETE /accounts/acc/cfd_tunnel/t1");
+    // Only the list of domains to pick from is read after it.
+    let last_change = calls.iter().rfind(|call| !call.starts_with("GET"));
+    assert_eq!(last_change.unwrap(), "DELETE /accounts/acc/cfd_tunnel/t1");
 }
 
 #[tokio::test]
