@@ -34,6 +34,7 @@ export const SHORTCUTS: readonly ShortcutSection[] = [
   ] },
   { title: "Quick bar", rows: [
     { keys: "⌘O", does: "Open Thingy" },
+    { keys: "⇧⌘M", does: "Pick the model", needs: "server" },
   ] },
   { title: "General", rows: [
     { keys: "⌘= ⌘-", does: "Zoom in, out" },

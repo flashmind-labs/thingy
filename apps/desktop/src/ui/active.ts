@@ -6,7 +6,7 @@
 // call itself visible.
 let windowHidden: boolean | null = null;
 let paneOff = false;
-const told: (() => void)[] = [];
+const told = new Set<() => void>();
 
 /// Native events and interaction take precedence over WebKit's visibility
 /// and focus, which can both stay stale. Before either, use the page's state.
@@ -19,14 +19,17 @@ export const pageShown = () => windowHidden === null
 export const paneShown = () => pageShown() && !paneOff;
 
 /// Runs `fn` each time the window shows or hides, or with `pane` each
-/// time `paneShown()` changes.
-export function onShownChange(fn: (shown: boolean) => void, pane = false) {
+/// time `paneShown()` changes, until the returned function is called.
+export function onShownChange(fn: (shown: boolean) => void, pane = false): () => void {
   const now = pane ? paneShown : pageShown;
   let was = now();
-  told.push(() => {
+  const tell = () => {
     const is = now();
     if (is !== was) { was = is; fn(is); }
-  });
+  };
+  told.add(tell);
+
+  return () => { told.delete(tell); };
 }
 
 const changed = () => { for (const fn of told) fn(); };
@@ -50,7 +53,7 @@ export function ambient(fn: () => unknown, ms: number, when: () => boolean = () 
   };
   const resume = () => { if (dirty && timer === null && shown()) timer = setTimeout(go, 0); };
   ambients.add(resume);
-  told.push(resume);
+  told.add(resume);
 
   return (urgent = false) => {
     dirty = true;
@@ -131,6 +134,6 @@ if (typeof window !== "undefined") {
       root.removeAttribute("data-hidden");
     });
   };
-  told.push(mark);
+  told.add(mark);
   mark();
 }

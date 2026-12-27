@@ -3,7 +3,8 @@
 
 import { z } from "zod/v4";
 import { createStore } from "zustand";
-import { changeListeners, S, type LinkState } from "../bar/core.ts";
+import { changeListeners, PANE, S, type LinkState } from "../bar/core.ts";
+import { onShownChange } from "../ui/active.ts";
 import { invoke, listen } from "../ui/tauri.ts";
 import type { ListedModel, ModelProviderAuth, OwnerModelChoices, OwnerModels, ProviderAuthStatus } from "../settings/models-state.ts";
 import { adopt, choose, normalizeThinking, overrideOf, picksOf, savePicks, storedPicks, type Picks, type ThinkingLevel } from "./thinking-state.ts";
@@ -114,6 +115,14 @@ export function setModelPick(model: string | null) {
   savePicks(STORE_KEY, now);
   chatModels.setState({ picks: now });
 }
+
+// The bar's page stays loaded while hidden, and the window may have changed Settings or this
+// chat's model meanwhile.
+if (!PANE) onShownChange(shown => {
+  if (!shown) return;
+  chatModels.setState({ picks: storedPicks(STORE_KEY, STORED) });
+  refreshChatModels();
+});
 
 // Re-fetch when the app links to a server.
 listen<LinkState>("link-state", event => {

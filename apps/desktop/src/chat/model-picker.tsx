@@ -4,6 +4,8 @@
 
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Icon, providerMark } from "../ui/icons.tsx";
+import { PANE } from "../bar/core.ts";
+import { onShownChange } from "../ui/active.ts";
 import { pushLayer } from "../ui/escape.ts";
 import { dialogOpen } from "../ui/parts.ts";
 import { commandKey, MOBILE } from "../ui/platform.ts";
@@ -17,6 +19,8 @@ import {
   chatModelTooltip,
   initialPickerProvider,
   modelPillView,
+  PICKER_HEIGHT,
+  PICKER_WIDTH,
   placeModelPicker,
   providerRailItems,
   samePickerPlacement,
@@ -44,9 +48,6 @@ interface Lit {
   readonly key: string;
   readonly by: "keys" | "pointer";
 }
-
-const DEFAULT_WIDTH = 680;
-const DEFAULT_HEIGHT = 360;
 
 export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, thinkingOverride, setModelPick, setPick, providerAuth, openUsage }: {
   providerAuth: ProviderAuthStatus | null;
@@ -98,7 +99,7 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
     const anchor = pill.getBoundingClientRect();
     return placeModelPicker(
       { top: anchor.top, left: anchor.left, width: anchor.width, height: anchor.height },
-      { width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT },
+      { width: PICKER_WIDTH, height: PICKER_HEIGHT },
       { width: window.innerWidth, height: window.innerHeight },
     );
   };
@@ -130,6 +131,14 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
     else openWith("");
   };
 
+  // The bar, hidden with the picker open, shows again without it.
+  const closeOpen = useRef<() => void>(() => {});
+  closeOpen.current = () => { if (open) close("none"); };
+  useEffect(() => {
+    if (PANE) return;
+    return onShownChange(shown => { if (!shown) closeOpen.current(); });
+  }, []);
+
   // ⇧⌘M opens and closes the picker from anywhere the composer shows.
   useEffect(() => {
     const shortcut = (event: globalThis.KeyboardEvent) => {
@@ -154,8 +163,10 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
       const pill = button.current, box = dialog.current;
       if (!pill || !box) return;
       const anchor = pill.getBoundingClientRect();
-      const width = box.offsetWidth || DEFAULT_WIDTH;
-      const height = Math.min(box.offsetHeight || DEFAULT_HEIGHT, DEFAULT_HEIGHT);
+      // Cut to fit, it says nothing of the height it wants once the view grows, as the bar does.
+      const cut = box.style.getPropertyValue("--pick-h") !== "";
+      const width = box.offsetWidth || PICKER_WIDTH;
+      const height = cut ? PICKER_HEIGHT : Math.min(box.offsetHeight || PICKER_HEIGHT, PICKER_HEIGHT);
       const next = placeModelPicker(
         { top: anchor.top, left: anchor.left, width: anchor.width, height: anchor.height },
         { width, height },

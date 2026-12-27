@@ -1,4 +1,5 @@
 import { drawLatest } from "../chat/chat.ts";
+import { heightBelowPill } from "../chat/model-state.ts";
 import { $, bar, PANE } from "./core.ts";
 import { invoke } from "../ui/tauri.ts";
 import { ZOOMED } from "../ui/zoom-state.ts";
@@ -94,6 +95,10 @@ function resize() {
   for (const sheet of bar.querySelectorAll<HTMLElement>("#keys, .lsheet")) {
     height = Math.max(height, natural(sheet) + 2);
   }
+  // The model picker opens below its pill, which stays at the top of the bar.
+  const pill = $("#modelAsk[aria-expanded=true]");
+  if (pill) height = Math.max(height, heightBelowPill(pill.getBoundingClientRect().bottom));
+
   height = Math.ceil(height - 0.01);
   if (height === barHeight) return;
   barHeight = height;

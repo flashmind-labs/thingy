@@ -99,3 +99,55 @@ test("bar shrinks back after expanding and collapsing a reply's thinking steps",
   expect(currentHeight()).toBe(collapsed);
   expect(errors).toEqual([]);
 });
+
+test("the bar's model picker shows whole, and its model goes with the prompt", async ({ page }) => {
+  const errors = pageErrors(page);
+  const setting = (model: string) => ({ model, default: model, picked: false, thinking: "medium", default_thinking: "low" });
+  const owner = (model: string) => ({ can_change: true, chat: setting(model), voice: setting(model), background: null, suggested: ["openai/gpt-6.3-astra", "anthropic/claude-sonnet-5.6"], jobs: [] });
+  const listed = (id: string, name: string) => ({ id, name, context_length: 400_000, input_price: 1, output_price: 10, images: true, audio: false, suggested: true, first_token_ms: null, reasoning: true });
+  const currentHeight = await openBarWithLiveResize(page, {
+    status: { link: "linked", signed_out: false, server: true, live: false, session: null },
+    owner_models: owner("openai/gpt-6.3-astra"),
+    owner_model_choices: { models: [listed("openai/gpt-6.3-astra", "OpenAI: GPT-6.3 Astra"), listed("anthropic/claude-sonnet-5.6", "Anthropic: Claude Sonnet 5.6")], decision_models: [] },
+    list_sessions: [],
+    live_chats: [],
+    session_agents: [],
+    session_files: [],
+    session_sources: [],
+  });
+  const count = (command: string) => page.evaluate(name => window.__navigation.calls().filter(call => call.command === name).length, command);
+
+  await page.evaluate(() => window.__navigation.emit("bar-shown", null));
+  const pill = page.locator("#modelAsk"), picker = page.getByRole("dialog", { name: "Provider, model and thinking" });
+  await expect(pill).toHaveAccessibleName("Model: GPT 6.3 Astra (default), Thinking: Medium (default)");
+  await expect.poll(currentHeight).toBeLessThan(200);
+  const closed = currentHeight();
+
+  // The bar grows to hold the picker, and shrinks back once Escape closes it.
+  await page.locator("#ask").press("Meta+Shift+m");
+  await expect(picker).toBeVisible();
+  await expect(picker.getByText(/close$/)).toBeInViewport({ ratio: 1 });
+  await expect.poll(async () => { const box = await picker.boundingBox(); return box !== null && box.y + box.height <= currentHeight(); }).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  await expect.poll(currentHeight).toBe(closed);
+  expect(await count("hide_bar")).toBe(0);
+
+  // Hidden with the picker open, the bar shows again without it, on what Settings says by then.
+  await pill.click();
+  await expect(picker).toBeVisible();
+  await page.evaluate(next => { window.__navigation.emit("bar-hidden", null); window.__navigation.respond("owner_models", next); }, owner("anthropic/claude-sonnet-5.6"));
+  await expect(picker).toHaveCount(0);
+  await page.evaluate(() => window.__navigation.emit("bar-shown", null));
+  await expect(pill).toHaveAccessibleName("Model: Claude Sonnet 5.6 (default), Thinking: Medium (default)");
+
+  await pill.click();
+  await picker.getByRole("combobox", { name: "Search models" }).fill("astra");
+  await page.keyboard.press("Enter");
+  await expect(picker).toHaveCount(0);
+  await expect(page.locator("#ask")).toBeFocused();
+  await page.locator("#ask").fill("Short question");
+  await page.locator("#ask").press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "send_prompt").map(call => call.args.model))).toEqual(["openai/gpt-6.3-astra"]);
+  expect(errors).toEqual([]);
+});

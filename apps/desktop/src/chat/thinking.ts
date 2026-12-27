@@ -3,7 +3,8 @@
 
 import { z } from "zod/v4";
 import { createStore } from "zustand";
-import { changeListeners, S } from "../bar/core.ts";
+import { changeListeners, PANE, S } from "../bar/core.ts";
+import { onShownChange } from "../ui/active.ts";
 import { chatModels, defaultChatThinking } from "./model.ts";
 import { adopt, choose, overrideOf, picksOf, savePicks, storedPicks, type Picks, type ThinkingLevel } from "./thinking-state.ts";
 
@@ -15,6 +16,8 @@ interface PicksState { picks: Picks<ThinkingLevel>; session: string | null }
 /// The per-chat overrides, and the open chat they are shown for.
 export const picks = createStore<PicksState>(() => ({ picks: storedPicks(STORE_KEY, STORED), session: S.session }));
 changeListeners.push(now => picks.setState({ session: now.session }));
+// The window may have changed them while the bar was hidden.
+if (!PANE) onShownChange(shown => { if (shown) picks.setState({ picks: storedPicks(STORE_KEY, STORED) }); });
 
 /// The thinking override a message to chat `session` sends; a chat that has just begun
 /// takes the level picked for the new chat. Null uses Settings > Models > Chat.
