@@ -77,6 +77,7 @@ const full = {
   list_apps: [app("gmail", "Gmail", false), app("linear", "Linear", true)], list_app_accounts: [],
   list_mcp_servers: [{ id: "m1", name: "Bookshelf", url: "https://mcp.example.com", connected: true, sign_in: false, tools: [], icon_url: null, transport: { kind: "http", auth: { kind: "none" } }, process: null }],
   get_composio_integration: { configured: true, user_key: true, last4: "abcd" }, get_rayfish: { unavailable: null, networks: [] },
+  get_tailscale: { unavailable: null, status: "signed_out", sign_in_url: null, tailnet: null, address: null, machines: [] },
   list_skills: [skill("s1", "Write letters"), skill("s2", "Pack a suitcase")], list_crons: [routine("r1", "Morning note"), routine("r2", "Evening note")], list_grants: [],
   list_secrets: [{ name: "EXAMPLE_TOKEN", hosts: ["api.example.com"], created_at: at, updated_at: at, unreadable: false, always: [] }],
   list_webhooks: { public_url: "https://hooks.example.com", http_listen: null, webhooks: [{ id: "w1", name: "Deploys", url: "https://hooks.example.com/webhooks/t1", custom_domain: null, has_secret: true, prompt: null, chat_id: null, bot_id: null, enabled: true, last_triggered_at: null, created_at: at, updated_at: at }] },
