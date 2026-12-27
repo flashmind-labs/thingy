@@ -104,7 +104,7 @@ test("a command server is split into its words and runs on this Mac unless moved
   await settings.getByRole("radio", { name: "This Mac" }).click();
   await page.evaluate(value => window.__navigation.respond("list_mcp_servers", value), [server, stdio]);
   await line.press("Enter");
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server_with").map(call => call.args))).toEqual([{ name: "Filesystem", transport: { kind: "stdio", command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/my files"], env: [{ name: "API_KEY", value: "secret" }], place: "mac" } }]);
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server_with").map(call => call.args))).toEqual([{ name: "Filesystem", transport: { kind: "stdio", command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/my files"], env: [{ name: "API_KEY", value: "secret" }], place: "mac", computer: null } }]);
   await expect(settings.locator("[data-mopen=files]")).toContainText("npx -y @modelcontextprotocol/server-filesystem '/srv/my files'");
 });
 
@@ -132,7 +132,7 @@ test("a command server gets the saved secrets picked for it", async ({ page }) =
   await settings.getByRole("radio", { name: "This Mac" }).click();
   await page.evaluate(value => window.__navigation.respond("list_mcp_servers", value), [server, stdio]);
   await line.press("Enter");
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server_with").map(call => call.args))).toEqual([{ name: "Filesystem", transport: { kind: "stdio_with_secrets", command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/my files"], env: [{ name: "API_KEY", value: "secret" }], place: "mac", secrets: ["GITHUB_TOKEN"] } }]);
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server_with").map(call => call.args))).toEqual([{ name: "Filesystem", transport: { kind: "stdio_with_secrets", command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/my files"], env: [{ name: "API_KEY", value: "secret" }], place: "mac", computer: null, secrets: ["GITHUB_TOKEN"] } }]);
   await expect(settings.locator("[data-mopen=files]")).toContainText("npx -y @modelcontextprotocol/server-filesystem '/srv/my files'");
 });
 

@@ -514,10 +514,22 @@ mod deployed {
     use crate::{
         apps::custom_mcp::hosted::Hosting,
         protocol::McpTransportInfo,
-        tools::mcp_servers::{DeployMcpServerTool, ListMcpServersTool, McpServerLogsTool},
+        protocol::{
+            DeviceKind, McpPlace, McpTransport,
+            desktop::{Reply, Request, read_frame, write_frame},
+        },
+        store::NewKey,
+        tools::mcp_servers::{
+            AddMcpServerTool, DeployMcpServerTool, ListMcpServersTool, McpServerLogsTool,
+            RestartMcpServerTool, SetMcpComputerTool,
+        },
         vault::proxy::tests::echo_server,
     };
-    use std::{os::unix::fs::PermissionsExt, path::Path};
+    use std::{
+        os::unix::fs::PermissionsExt,
+        path::Path,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
 
     const HOST: &str = "api.github.com";
     /// An MCP server in plain Python whose one tool, named TOOL, sends the token to HOST and
@@ -689,6 +701,151 @@ for line in sys.stdin:
 
         user.remove_custom_mcp("mcp_git-hub").await.unwrap();
         assert!(!dir.path().join("deployed/mcp-git-hub").exists());
+    }
+
+    /// A Mac that starts each server it is asked for, as the desktop app does, and counts them.
+    fn starts_servers(connection: iroh::endpoint::Connection) -> Arc<AtomicUsize> {
+        let started = Arc::new(AtomicUsize::new(0));
+        let count = started.clone();
+        tokio::spawn(async move {
+            while let Ok((mut send, mut recv)) = connection.accept_bi().await {
+                let Ok(Some(Request::McpStdio { command, args, .. })) =
+                    read_frame::<Request>(&mut recv).await
+                else {
+                    continue;
+                };
+                count.fetch_add(1, Ordering::SeqCst);
+                let done = Reply::Done {
+                    detail: "started".into(),
+                };
+                write_frame(&mut send, &done).await.unwrap();
+
+                tokio::spawn(async move {
+                    let mut child = tokio::process::Command::new(command)
+                        .args(args)
+                        .stdin(std::process::Stdio::piped())
+                        .stdout(std::process::Stdio::piped())
+                        .stderr(std::process::Stdio::null())
+                        .kill_on_drop(true)
+                        .spawn()
+                        .unwrap();
+                    let (mut stdin, mut stdout) =
+                        (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+                    tokio::select! {
+                        _ = tokio::io::copy(&mut recv, &mut stdin) => {}
+                        _ = tokio::io::copy(&mut stdout, &mut send) => {}
+                    }
+                });
+            }
+        });
+        started
+    }
+
+    async fn until(what: &str, ready: impl Fn() -> bool) {
+        tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            while !ready() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect(what);
+    }
+
+    #[tokio::test]
+    async fn a_server_runs_only_on_the_computer_it_was_given() {
+        let linked = testing::linked(Arc::new(NoModel), ServerTools::default()).await;
+        let store = &linked.app.store;
+        let (user, air_endpoint, air_link) = testing::dial_mac(&linked).await;
+        let air = air_endpoint.id();
+        store
+            .set_key_kind(&air, DeviceKind::Desktop {})
+            .await
+            .unwrap();
+        let studio_key = iroh::SecretKey::generate();
+        let studio = studio_key.public();
+        user.link_key(NewKey {
+            endpoint: studio,
+            name: "Studio",
+            kind: DeviceKind::Desktop {},
+        })
+        .await
+        .unwrap();
+        // The Studio links last, so it is the one a server without a computer would run on.
+        let (_, _studio, studio_link) = testing::dial_mac_as(&linked, studio_key).await;
+        until("the Studio links", || user.has_link(&studio)).await;
+        let on_air = starts_servers(air_link);
+        let on_studio = starts_servers(studio_link.clone());
+        let starts = || {
+            (
+                on_air.load(Ordering::SeqCst),
+                on_studio.load(Ordering::SeqCst),
+            )
+        };
+
+        let code = SERVER.replace("TOOL", "whoami");
+        let add = AddMcpServerTool {
+            user: user.clone(),
+            approved: None,
+            untrusted: false,
+        };
+        let unsaid = run(
+            &add,
+            json!({"name": "Local", "command": "python3", "args": ["-c", code]}),
+        )
+        .await;
+        assert!(unsaid.output().contains("Studio"), "{}", unsaid.output());
+
+        let transport = McpTransport::Stdio {
+            command: "python3".to_owned(),
+            args: vec!["-c".to_owned(), code],
+            env: Vec::new(),
+            place: McpPlace::Mac,
+            computer: Some(air.to_string()),
+        };
+        user.add_custom_mcp_with("Local", transport, None)
+            .await
+            .unwrap();
+        assert_eq!(starts(), (1, 0));
+
+        let restart = RestartMcpServerTool {
+            user: user.clone(),
+            untrusted: false,
+        };
+        let again = run(&restart, json!({"id": "mcp_local"})).await;
+        assert!(
+            again.output().contains("MCP_LOCAL_WHOAMI"),
+            "{}",
+            again.output()
+        );
+        assert_eq!(starts(), (2, 0));
+
+        // Moving it asks first, and then it starts there.
+        let mut to_studio = SetMcpComputerTool {
+            user: user.clone(),
+            approved: None,
+            untrusted: false,
+        };
+        let args = json!({"id": "mcp_local", "computer": "studio"});
+        assert!(asks(&run(&to_studio, args.clone()).await));
+        to_studio.approved = Some("call-1".to_owned());
+        let moved = run(&to_studio, args).await;
+        assert!(ran(&moved), "{}", moved.output());
+        assert_eq!(starts(), (2, 1));
+
+        // With the Studio gone it says so, and the Air never takes over.
+        studio_link.close(0u32.into(), b"asleep");
+        until("the Studio leaves", || !user.has_link(&studio)).await;
+        let called = call_added(&user, "MCP_LOCAL_WHOAMI").await;
+        let called = match called.contains("Studio") {
+            true => called,
+            // The first call finds the old connection dead, and the next starts it again.
+            false => run(&restart, json!({"id": "mcp_local"}))
+                .await
+                .output()
+                .to_string(),
+        };
+        assert!(called.contains("runs on Studio"), "{called}");
+        assert_eq!(starts().0, 2);
     }
 }
 
