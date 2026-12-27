@@ -59,7 +59,7 @@ impl User {
                     return;
                 };
 
-                if let Err(error) = store.set_mcp_icon(&key, &name, &url, &found).await {
+                if let Err(error) = store.set_found_mcp_icon(&key, &name, &url, &found).await {
                     log::warn!("mcp: unable to save an icon; server={name} error={error:#}");
                 }
             });
@@ -171,7 +171,7 @@ impl User {
                 (Ok(mut connect), Some(found)) => {
                     if let Err(error) = self
                         .store
-                        .set_mcp_icon(&self.key, &name, &url, &found)
+                        .set_found_mcp_icon(&self.key, &name, &url, &found)
                         .await
                     {
                         log::warn!("mcp: unable to save an icon; server={name} error={error:#}");
@@ -216,6 +216,37 @@ impl User {
             .map_err(|error| ApiError::bad_request(error.to_string()))?;
         self.reroute_custom_mcp(id, proxy.map(SavedProxy::Url))
             .await
+    }
+
+    /// Gives the added server `id` the image at `icon_url` as its icon. An icon it has stays
+    /// unless it does not load or `replace` is set. Returns the server's name.
+    pub(crate) async fn set_custom_mcp_icon(
+        &self,
+        id: &str,
+        icon_url: &str,
+        replace: bool,
+    ) -> Result<String, ApiError> {
+        let row = self.custom_row(id).await?;
+        let custom = row.custom.ok_or(ApiError::NotFound {})?;
+
+        if let Some(current) = &custom.icon_url
+            && !replace
+            && icon::shows(current).await
+        {
+            return Err(ApiError::bad_request(format!(
+                "{} already has an icon that loads.",
+                custom.label
+            )));
+        }
+
+        let icon_url = icon::check(icon_url)
+            .await
+            .map_err(|error| ApiError::bad_request(error.to_string()))?;
+        self.store
+            .set_mcp_icon(&self.key, id, icon_url.as_str())
+            .await
+            .map_err(internal("save MCP icon"))?;
+        Ok(custom.label)
     }
 
     /// Sends the added HTTP server `id` over the user's Rayfish networks.

@@ -1,12 +1,13 @@
 //! Agents can list custom MCP servers. Adding, removing and changing a proxy
 //! require approval each time and are unavailable on turns from untrusted text.
-//! Approval cards omit credentials.
+//! Approval cards omit credentials. Setting an icon changes only how a server looks, so it
+//! does not ask, but untrusted text cannot do it either.
 
 use crate::{
     account::user::User,
     apps::{
         custom_mcp::{
-            Transport, tool_name,
+            Transport, icon, tool_name,
             transport::{checked_proxy, proxy_label},
         },
         permissions::{self, ApprovalPayload},
@@ -26,6 +27,7 @@ use std::sync::Arc;
 pub(crate) const ADD: &str = "add_mcp_server";
 pub(crate) const LIST: &str = "list_mcp_servers";
 pub(crate) const SET_PROXY: &str = "set_mcp_proxy";
+pub(crate) const SET_ICON: &str = "set_mcp_server_icon";
 pub(crate) const REMOVE: &str = "remove_mcp_server";
 
 /// The cards' app and actions. The desktop offers only Allow and Deny for
@@ -36,7 +38,7 @@ pub(crate) const REMOVE_ACTION: &str = "remove an MCP server";
 
 /// Why a turn on untrusted text cannot change the user's servers.
 const UNTRUSTED: &str = "Not done: this turn started from text that came in from outside, such \
-     as an email, so it cannot add or remove MCP servers or change proxies. Tell the user they can ask for it \
+     as an email, so it cannot add or remove MCP servers or change their proxies or icons. Tell the user they can ask for it \
      themselves.";
 
 pub(crate) struct AddMcpServerTool {
@@ -378,7 +380,7 @@ impl Tool for ListMcpServersTool {
 
     fn description(&self) -> &str {
         "List the MCP servers the user added: each one's id, name, how it connects, whether it \
-         is ready and its tools."
+         is ready, its tools and whether it has no icon."
     }
 
     fn parameters(&self) -> Value {
@@ -449,6 +451,10 @@ fn server_line(server: &McpServer) -> String {
             tools.join(", ")
         }
     );
+
+    if server.icon_url.as_deref().and_then(icon::https).is_none() {
+        line.push_str("; no icon");
+    }
 
     if let Some(McpProcess::Failed { reason }) = &server.process {
         line.push_str(&format!(" (last failure: {reason})"));
@@ -668,6 +674,78 @@ impl Tool for SetMcpProxyTool {
                 Err(error) => ToolResult::failure(id, said(&error)),
             },
         )
+    }
+}
+
+pub(crate) struct SetMcpServerIconTool {
+    pub(crate) user: Arc<User>,
+    /// The turn started from untrusted text, whose URL the app would load on every look.
+    pub(crate) untrusted: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IconArgs {
+    id: String,
+    icon_url: String,
+    #[serde(default)]
+    replace: bool,
+}
+
+#[async_trait]
+impl Tool for SetMcpServerIconTool {
+    fn name(&self) -> &str {
+        SET_ICON
+    }
+
+    fn description(&self) -> &str {
+        "Set the icon the app shows for an MCP server the user added, when list_mcp_servers \
+         says it has none or the user says it looks wrong. Give the https URL of the image \
+         itself, square if possible, from the product's own site: find it first, do not guess. \
+         An icon that loads stays unless replace is true."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Server id from list_mcp_servers."},
+                "icon_url": {"type": "string", "minLength": 1, "maxLength": 2048, "description": "The https URL of a PNG, SVG, ICO, WebP, JPEG or GIF image."},
+                "replace": {"type": "boolean", "description": "Replace an icon that loads; only when the user asks for another."}
+            },
+            "required": ["id", "icon_url"],
+            "additionalProperties": false
+        })
+    }
+
+    fn humanize(&self, _args: &Value) -> String {
+        "Setting an MCP server's icon".to_owned()
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
+        let id = ctx.tool_call_id;
+
+        if self.untrusted {
+            return Ok(ToolResult::failure(id, UNTRUSTED));
+        }
+
+        let args: IconArgs = match ctx.parse_args(SET_ICON) {
+            Ok(args) => args,
+            Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
+        };
+        let set = self
+            .user
+            .set_custom_mcp_icon(args.id.trim(), &args.icon_url, args.replace)
+            .await;
+
+        Ok(match set {
+            Ok(name) => ToolResult::success(id, format!("{name} has its icon now.")),
+            Err(ApiError::NotFound {}) => ToolResult::failure(
+                id,
+                "No added server has that id. Call list_mcp_servers for the ids.",
+            ),
+            Err(error) => ToolResult::failure(id, format!("Icon not set: {}", said(&error))),
+        })
     }
 }
 

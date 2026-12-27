@@ -1,6 +1,8 @@
 //! The icon of an added server's site: a `<link rel="icon">` on its home page, else
-//! `/favicon.ico`. Any failure just means no icon.
+//! `/favicon.ico`. Any failure just means no icon. An agent can also choose one, which is
+//! checked first.
 
+use crate::tools::fetch::{fetch_up_to, is_public};
 use html5ever::{
     tendril::StrTendril,
     tokenizer::{BufferQueue, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer},
@@ -12,13 +14,16 @@ use std::{
     sync::{LazyLock, Mutex},
     time::{Duration, Instant},
 };
-use url::Url;
+use tokio::net::lookup_host;
+use url::{Host, Url};
 
 /// How long each request for the page or the icon may take.
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// Most of the home page read, where the `<head>` with its links is.
 const MAX_PAGE_BYTES: usize = 512 * 1024;
 const MAX_REDIRECTS: usize = 3;
+/// Largest image taken as an icon.
+const MAX_ICON_BYTES: u64 = 5 * 1024 * 1024;
 /// How long after a search that found nothing a site is searched again.
 const RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
 
@@ -116,6 +121,69 @@ pub(crate) fn icon_in(page: &str, base: &Url) -> Option<Url> {
     first(IconKind::Icon).or_else(|| first(IconKind::Touch))
 }
 
+/// Why an image cannot be an icon, worded for the agent.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum IconError {
+    #[error("The icon must be a full https:// URL with no user name or password.")]
+    NotHttps,
+    #[error("The icon did not load: {0:#}.")]
+    Unreachable(anyhow::Error),
+    #[error("That URL is not an image. Give the URL of the image itself, not of a page.")]
+    NotImage,
+}
+
+/// The URL of an icon someone chose, once it loads as an image from the public internet.
+pub(crate) async fn check(icon_url: &str) -> Result<Url, IconError> {
+    let url = https(icon_url).ok_or(IconError::NotHttps)?;
+    let fetched = fetch_up_to(url.as_str(), MAX_ICON_BYTES)
+        .await
+        .map_err(IconError::Unreachable)?;
+
+    if !is_image(fetched.content_type.as_deref(), &fetched.data) {
+        return Err(IconError::NotImage);
+    }
+
+    Ok(url)
+}
+
+/// Whether an icon a server has shows in the app. The app loads only https images; one on the
+/// user's own network cannot be checked from here, so it counts as shown.
+pub(crate) async fn shows(icon_url: &str) -> bool {
+    let Some(url) = https(icon_url) else {
+        return false;
+    };
+
+    on_private_network(&url).await || check(icon_url).await.is_ok()
+}
+
+/// `text` as an https URL without credentials, the only kind the app loads.
+pub(crate) fn https(text: &str) -> Option<Url> {
+    Url::parse(text.trim()).ok().filter(|url| {
+        url.scheme() == "https" && url.username().is_empty() && url.password().is_none()
+    })
+}
+
+async fn on_private_network(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Ipv4(ip)) => !is_public(ip.into()),
+        Some(Host::Ipv6(ip)) => !is_public(ip.into()),
+        Some(Host::Domain(name)) => lookup_host((name, 443))
+            .await
+            .is_ok_and(|mut found| found.any(|addr| !is_public(addr.ip()))),
+        None => false,
+    }
+}
+
+/// Whether a browser would draw `data`: a known picture format, or an SVG served as one.
+fn is_image(content_type: Option<&str>, data: &[u8]) -> bool {
+    let svg = content_type.is_some_and(|kind| {
+        kind.split(';')
+            .next()
+            .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("image/svg+xml"))
+    });
+    svg || imagesize::image_type(data).is_ok()
+}
+
 fn web(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https")
 }
@@ -174,3 +242,7 @@ impl TokenSink for Links {
         TokenSinkResult::Continue
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/apps_custom_mcp_icon.rs"]
+mod tests;

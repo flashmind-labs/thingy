@@ -189,8 +189,25 @@ impl Store {
         Ok(())
     }
 
-    /// Saves the icon found for an added server, if it still has the URL the icon is for.
+    /// Saves the icon chosen for an added server, over any it had.
     pub(crate) async fn set_mcp_icon(
+        &self,
+        user: &UserKey,
+        name: &str,
+        icon_url: &str,
+    ) -> Result<()> {
+        sqlx::query("UPDATE mcp_servers SET icon_url = $3 WHERE user_id=$1 AND name=$2")
+            .bind(user.as_ref())
+            .bind(name)
+            .bind(icon_url)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Saves the icon found for an added server, if it still has the URL the icon is for and
+    /// got no icon since the search began.
+    pub(crate) async fn set_found_mcp_icon(
         &self,
         user: &UserKey,
         name: &str,
@@ -198,7 +215,8 @@ impl Store {
         icon_url: &str,
     ) -> Result<()> {
         sqlx::query(
-            "UPDATE mcp_servers SET icon_url = $4 WHERE user_id=$1 AND name=$2 AND url = $3",
+            "UPDATE mcp_servers SET icon_url = $4
+             WHERE user_id=$1 AND name=$2 AND url = $3 AND icon_url IS NULL",
         )
         .bind(user.as_ref())
         .bind(name)

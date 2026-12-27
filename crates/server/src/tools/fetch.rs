@@ -160,7 +160,7 @@ async fn public_addresses(url: &Url) -> Result<Resolved<'_>> {
     Ok(Resolved { domain, addrs })
 }
 
-fn is_public(ip: IpAddr) -> bool {
+pub(crate) fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => is_public_v4(ip),
         IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
