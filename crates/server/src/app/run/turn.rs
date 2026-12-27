@@ -473,6 +473,15 @@ impl App {
                     approved: allowed_once.clone(),
                     untrusted,
                 }));
+                registry.register(Arc::new(tools::mcp_servers::SetMcpComputerTool {
+                    user: user.clone(),
+                    approved: allowed_once.clone(),
+                    untrusted,
+                }));
+                registry.register(Arc::new(tools::mcp_servers::RestartMcpServerTool {
+                    user: user.clone(),
+                    untrusted,
+                }));
                 registry.register(Arc::new(tools::mcp_servers::SetMcpServerIconTool {
                     user: user.clone(),
                     untrusted,

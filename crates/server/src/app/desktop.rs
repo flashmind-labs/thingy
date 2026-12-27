@@ -199,6 +199,19 @@ impl Desktops {
         })
     }
 
+    /// The link to `user`'s computer `id`, while it is open; without an id, to
+    /// the Mac that linked last.
+    pub(crate) fn link_of(&self, user: &str, id: Option<&EndpointId>) -> Option<Connection> {
+        let Some(id) = id else {
+            return self.of_user(user).map(|mac| mac.connection);
+        };
+
+        self.lock()
+            .get(id)
+            .filter(|link| link.user == user && link.connection.close_reason().is_none())
+            .map(|link| link.connection.clone())
+    }
+
     /// What that Mac pushes of its screen.
     pub(crate) fn screens_of(&self, user: &str) -> Option<Arc<Screens>> {
         self.newest(user, |link| link.screens.clone())

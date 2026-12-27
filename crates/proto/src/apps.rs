@@ -133,6 +133,10 @@ pub enum McpTransport {
         env: Vec<McpSecretPair>,
         #[serde(default)]
         place: McpPlace,
+        /// The computer it runs on when `place` is `Mac`: a `LinkedDevice::id`.
+        /// Without one, it is the computer that adds it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        computer: Option<String>,
     },
     /// `Stdio` that also gets the user's saved `secrets`, each as the
     /// environment variable of its name. A variant of its own, so an older
@@ -146,6 +150,10 @@ pub enum McpTransport {
         secrets: Vec<String>,
         #[serde(default)]
         place: McpPlace,
+        /// The computer it runs on when `place` is `Mac`: a `LinkedDevice::id`.
+        /// Without one, it is the computer that adds it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        computer: Option<String>,
     },
 }
 
@@ -196,9 +204,21 @@ pub enum McpTransportInfo {
         /// Set for a server Thingy wrote and runs itself.
         #[serde(default)]
         hosted: Option<McpHosted>,
+        /// The computer it runs on when `place` is `Mac`; `None` for one added
+        /// before servers had their own, which runs on the Mac linked last.
+        #[serde(default)]
+        computer: Option<McpComputer>,
     },
     #[serde(other)]
     Unknown,
+}
+
+/// The user's computer a server runs on, and no other.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct McpComputer {
+    /// Its `LinkedDevice::id`.
+    pub id: String,
+    pub name: String,
 }
 
 /// Where a server Thingy wrote runs. Its `McpServer::url` is the file Thingy

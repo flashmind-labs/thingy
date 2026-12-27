@@ -5,11 +5,12 @@
 
 use super::hosted::{Hosted, ROOT};
 use crate::protocol::{
-    McpAuth, McpAuthInfo, McpHosted, McpPlace, McpSecretPair, McpTransport, McpTransportInfo,
-    SecretText,
+    McpAuth, McpAuthInfo, McpComputer, McpHosted, McpPlace, McpSecretPair, McpTransport,
+    McpTransportInfo, SecretText,
 };
 use crate::vault::{NameError, SecretName};
 use base64::Engine;
+use iroh::EndpointId;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
@@ -109,6 +110,17 @@ pub struct Stdio {
     /// Saved secrets it gets, read at each start.
     pub secrets: Vec<SecretName>,
     pub place: McpPlace,
+    /// The user's computer it runs on, and no other. `None` for one added before
+    /// servers had their own: the Mac linked last.
+    pub computer: Option<Computer>,
+}
+
+/// One of the user's computers, by the key it links with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Computer {
+    pub id: EndpointId,
+    /// Its name when it was picked.
+    pub name: String,
 }
 
 #[derive(Clone)]
@@ -213,7 +225,7 @@ impl Transport {
     }
 
     /// The transport the app asked for, checked. `Http`'s URL is checked
-    /// apart, by `check_url`.
+    /// apart, by `check_url`, and the computer by `User::checked_transport`.
     pub(crate) fn from_request(transport: McpTransport) -> Result<(Self, String), TransportError> {
         match transport {
             McpTransport::ProxiedHttp { url, auth, proxy } => {
@@ -252,6 +264,7 @@ impl Transport {
                 args,
                 env,
                 place,
+                computer: _,
             } => {
                 let stdio = Stdio::new(command, args, env, place)?;
                 let line = stdio.command_line();
@@ -263,6 +276,7 @@ impl Transport {
                 env,
                 secrets,
                 place,
+                computer: _,
             } => {
                 let stdio = Stdio::new(command, args, env, place)?.with_secrets(secrets)?;
                 let line = stdio.command_line();
@@ -350,6 +364,10 @@ impl Transport {
                 place: stdio.place,
                 secrets: stdio.secrets.iter().map(ToString::to_string).collect(),
                 hosted: None,
+                computer: stdio.computer.as_ref().map(|computer| McpComputer {
+                    id: computer.id.to_string(),
+                    name: computer.name.clone(),
+                }),
             },
             // Released apps know it as a command on the server.
             Transport::Hosted(hosted) => McpTransportInfo::Stdio {
@@ -366,6 +384,7 @@ impl Transport {
                     folder: hosted.user.home(ROOT.as_ref()).display().to_string(),
                     user: hosted.user.to_string(),
                 }),
+                computer: None,
             },
         }
     }
@@ -551,6 +570,7 @@ impl Stdio {
             env,
             secrets: Vec::new(),
             place,
+            computer: None,
         };
 
         if stdio.command_line().len() > MAX_COMMAND {
@@ -620,6 +640,8 @@ enum Stored {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         secrets: Vec<String>,
         place: McpPlace,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        computer: Option<Computer>,
     },
     Hosted {
         user: String,
@@ -690,6 +712,7 @@ impl From<&Transport> for Stored {
                 ),
                 secrets: stdio.secrets.iter().map(ToString::to_string).collect(),
                 place: stdio.place,
+                computer: stdio.computer.clone(),
             },
             Transport::Hosted(hosted) => Stored::Hosted {
                 user: hosted.user.to_string(),
@@ -740,6 +763,7 @@ impl TryFrom<Stored> for Transport {
                 env,
                 secrets,
                 place,
+                computer,
             } => Transport::Stdio(Stdio {
                 command,
                 args,
@@ -755,6 +779,7 @@ impl TryFrom<Stored> for Transport {
                     })
                     .collect(),
                 place,
+                computer,
             }),
         })
     }

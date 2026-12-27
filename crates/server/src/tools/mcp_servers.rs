@@ -9,12 +9,12 @@ use crate::{
     apps::{
         custom_mcp::{
             Transport, icon, tool_name,
-            transport::{checked_proxy, proxy_label},
+            transport::{Computer, checked_proxy, proxy_label},
         },
         permissions::{self, ApprovalPayload},
     },
     protocol::{
-        ApiError, Approval, ApprovalField, McpAuth, McpAuthInfo, McpPlace, McpProcess,
+        ApiError, Approval, ApprovalField, McpAuth, McpAuthInfo, McpComputer, McpPlace, McpProcess,
         McpSecretPair, McpServer, McpTransport, McpTransportInfo, SecretText,
     },
     vault::SecretName,
@@ -33,9 +33,21 @@ pub(crate) const SET_ICON: &str = "mcp_set_icon";
 pub(crate) const REMOVE: &str = "mcp_remove";
 pub(crate) const DEPLOY: &str = "mcp_deploy";
 pub(crate) const LOGS: &str = "mcp_logs";
+pub(crate) const SET_COMPUTER: &str = "mcp_set_computer";
+pub(crate) const RESTART: &str = "mcp_restart";
 /// Every tool here. In upper case some read as an added server's tool, such as `ICON` of a
 /// server called "set".
-pub(crate) const NAMES: [&str; 7] = [ADD, LIST, SET_PROXY, SET_ICON, REMOVE, DEPLOY, LOGS];
+pub(crate) const NAMES: [&str; 9] = [
+    ADD,
+    LIST,
+    SET_PROXY,
+    SET_ICON,
+    REMOVE,
+    DEPLOY,
+    LOGS,
+    SET_COMPUTER,
+    RESTART,
+];
 
 /// The cards' app and actions. The desktop offers only Allow and Deny for
 /// installations, removals and proxy changes.
@@ -46,7 +58,7 @@ pub(crate) const REMOVE_ACTION: &str = "remove an MCP server";
 
 /// Why a turn on untrusted text cannot change the user's servers.
 const UNTRUSTED: &str = "Not done: this turn started from text that came in from outside, such \
-     as an email, so it cannot add, deploy or remove MCP servers or change their proxies or icons. Tell the user they can ask for it \
+     as an email, so it cannot add, deploy, move, restart or remove MCP servers or change their proxies or icons. Tell the user they can ask for it \
      themselves.";
 
 pub(crate) struct AddMcpServerTool {
@@ -95,6 +107,9 @@ pub(crate) struct AddArgs {
     secrets: Vec<String>,
     #[serde(default)]
     runs_on: Option<String>,
+    /// The name of the user's computer it runs on.
+    #[serde(default)]
+    computer: Option<String>,
 }
 
 impl AddArgs {
@@ -167,6 +182,7 @@ impl AddArgs {
                         env: pairs(&self.env),
                         secrets: self.secrets.clone(),
                         place,
+                        computer: None,
                     });
                 }
                 Ok(McpTransport::Stdio {
@@ -174,6 +190,7 @@ impl AddArgs {
                     args: self.args.clone(),
                     env: pairs(&self.env),
                     place,
+                    computer: None,
                 })
             }
         }
@@ -202,10 +219,11 @@ pub(crate) fn add_card(name: &str, transport: &Transport, given: &str) -> Approv
             env,
             secrets,
             place: where_,
+            computer,
             ..
         } => {
             fields.push(field("Runs", given.to_owned()));
-            fields.push(field("Where", place_label(where_).to_owned()));
+            fields.push(field("Where", where_label(where_, computer.as_ref())));
 
             if !env.is_empty() {
                 fields.push(field("Environment", env.join(", ")));
@@ -240,6 +258,48 @@ fn auth_label(auth: &McpAuthInfo) -> String {
     }
 }
 
+/// Where a server runs, with the name of the user's computer it keeps to.
+fn where_label(place: McpPlace, computer: Option<&McpComputer>) -> String {
+    match computer {
+        Some(computer) => format!("On {}", computer.name),
+        None => place_label(place).to_owned(),
+    }
+}
+
+/// The user's computer called `name`, or their only one without a name; `None` when they have
+/// none. With several, the agent has to say which: the one picked now could differ from the one
+/// the user saw on the card.
+async fn computer_called(user: &User, name: Option<&str>) -> Result<Option<Computer>, String> {
+    let mut computers = user.computers().await.map_err(|error| said(&error))?;
+    let names = computers
+        .iter()
+        .map(|computer| computer.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    if let Some(name) = name {
+        computers.retain(|computer| computer.name.trim().eq_ignore_ascii_case(name.trim()));
+
+        if computers.is_empty() {
+            return Err(format!(
+                "the user has no computer called {name}. Their computers: {names}."
+            ));
+        }
+    }
+
+    if computers.len() > 1 {
+        return Err(match name {
+            Some(name) => format!(
+                "the user has more than one computer called {name}. They can pick one in \
+                 Settings > Apps."
+            ),
+            None => format!("say which computer it runs on, with computer: {names}."),
+        });
+    }
+
+    Ok(computers.pop())
+}
+
 fn place_label(place: McpPlace) -> &'static str {
     match place {
         McpPlace::Mac => "On the user's Mac",
@@ -263,7 +323,7 @@ impl Tool for AddMcpServerTool {
          command and args that start a stdio server, such as npx with [\"-y\", \
          \"@modelcontextprotocol/server-filesystem\", \"~/Documents\"], with env for its \
          variables, secrets for the user's saved secrets (for a server that takes credentials \
-         only as arguments, start it through a small wrapper that reads those variables), and runs_on: mac (the user's Mac, the default) or server. The user sees \
+         only as arguments, start it through a small wrapper that reads those variables), and runs_on: mac (the user's computer, the default, which it then keeps to) or server. The user sees \
          everything but the secrets and allows it first. Only use credentials the user gave \
          you in this chat."
     }
@@ -305,7 +365,8 @@ impl Tool for AddMcpServerTool {
                     "type": "string",
                     "enum": ["mac", "server"],
                     "description": "Where a stdio server runs; mac when not given."
-                }
+                },
+                "computer": {"type": "string", "minLength": 1, "maxLength": 200, "description": "The name of the user's computer a stdio server on mac runs on, as mcp_list gives it. Needed when they have several."}
             },
             "required": ["name"],
             "additionalProperties": false
@@ -339,9 +400,18 @@ impl Tool for AddMcpServerTool {
             Ok(transport) => transport,
             Err(reason) => return Ok(ToolResult::failure(id, format!("Not added: {reason}"))),
         };
-        let (checked, given) = match Transport::from_request(transport.clone()) {
+        let transport = match on_computer(&self.user, transport, args.computer.as_deref()).await {
+            Ok(transport) => transport,
+            Err(reason) => return Ok(ToolResult::failure(id, format!("Not added: {reason}"))),
+        };
+        let (checked, given) = match self.user.checked_transport(transport.clone()).await {
             Ok(checked) => checked,
-            Err(error) => return Ok(ToolResult::failure(id, format!("Not added: {error}"))),
+            Err(error) => {
+                return Ok(ToolResult::failure(
+                    id,
+                    format!("Not added: {}", said(&error)),
+                ));
+            }
         };
 
         // Before the card: the user should not allow what cannot work.
@@ -391,6 +461,36 @@ impl Tool for AddMcpServerTool {
     }
 }
 
+/// `transport` with the computer called `name` it runs on, when it runs on one.
+async fn on_computer(
+    user: &User,
+    mut transport: McpTransport,
+    name: Option<&str>,
+) -> Result<McpTransport, String> {
+    match &mut transport {
+        McpTransport::Stdio {
+            place: McpPlace::Mac,
+            computer,
+            ..
+        }
+        | McpTransport::StdioWithSecrets {
+            place: McpPlace::Mac,
+            computer,
+            ..
+        } => {
+            *computer = computer_called(user, name)
+                .await?
+                .map(|computer| computer.id.to_string());
+        }
+        _ if name.is_some() => {
+            return Err("only a command that runs on mac has a computer.".to_owned());
+        }
+        _ => {}
+    }
+
+    Ok(transport)
+}
+
 /// What an error says to the user, without its kind.
 fn said(error: &ApiError) -> String {
     match error {
@@ -401,21 +501,27 @@ fn said(error: &ApiError) -> String {
 
 /// What the model hears once a server connected: its tools, by the names it calls them.
 fn added(server: &McpServer) -> String {
+    format!(
+        "Added and connected {} ({}). Its tools, yours from the user's next message: {}. \
+         Tell the user in one or two lines.",
+        server.name,
+        server.id,
+        tool_names(server)
+    )
+}
+
+/// The agent's names for `server`'s tools.
+fn tool_names(server: &McpServer) -> String {
     let tools: Vec<String> = server
         .tools
         .iter()
         .map(|tool| tool_name(&server.id, tool))
         .collect();
-    let tools = if tools.is_empty() {
-        "none".to_owned()
-    } else {
-        tools.join(", ")
-    };
-    format!(
-        "Added and connected {} ({}). Its tools, yours from the user's next message: {tools}. \
-         Tell the user in one or two lines.",
-        server.name, server.id
-    )
+
+    match tools.is_empty() {
+        true => "none".to_owned(),
+        false => tools.join(", "),
+    }
 }
 
 #[async_trait]
@@ -444,14 +550,26 @@ impl Tool for ListMcpServersTool {
             Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
         };
 
-        if servers.is_empty() {
-            return Ok(ToolResult::success(
-                id,
-                "The user has added no MCP servers.",
-            ));
+        let mut lines: Vec<String> = match servers.is_empty() {
+            true => vec!["The user has added no MCP servers.".to_owned()],
+            false => servers.iter().map(server_line).collect(),
+        };
+
+        match self.user.computers().await {
+            Ok(computers) if !computers.is_empty() => {
+                let names: Vec<String> = computers
+                    .iter()
+                    .map(|computer| match self.user.has_link(&computer.id) {
+                        true => computer.name.clone(),
+                        false => format!("{} (not linked now)", computer.name),
+                    })
+                    .collect();
+                lines.push(format!("The user's computers: {}", names.join(", ")));
+            }
+            Ok(_) => {}
+            Err(error) => log::warn!("mcp: unable to list the user's computers: {error}"),
         }
 
-        let lines: Vec<String> = servers.iter().map(server_line).collect();
         Ok(ToolResult::success(id, lines.join("\n")))
     }
 }
@@ -459,7 +577,12 @@ impl Tool for ListMcpServersTool {
 /// One server as `mcp_list` tells it.
 fn server_line(server: &McpServer) -> String {
     let how = match &server.transport {
-        Some(McpTransportInfo::Stdio { place, secrets, .. }) => {
+        Some(McpTransportInfo::Stdio {
+            place,
+            secrets,
+            computer,
+            ..
+        }) => {
             let gets = if secrets.is_empty() {
                 String::new()
             } else {
@@ -468,7 +591,10 @@ fn server_line(server: &McpServer) -> String {
             format!(
                 "runs `{}` {}{gets}",
                 server.url,
-                place_label(*place).to_lowercase()
+                match computer {
+                    Some(computer) => format!("on {}", computer.name),
+                    None => place_label(*place).to_lowercase(),
+                }
             )
         }
         Some(McpTransportInfo::Http { auth, proxy, .. }) => {
@@ -721,6 +847,183 @@ fn deploy_card(name: &str, secrets: &[String]) -> Approval {
         action: DEPLOY_ACTION.to_owned(),
         fields,
         arguments: String::new(),
+    }
+}
+
+pub(crate) struct SetMcpComputerTool {
+    pub(crate) user: Arc<User>,
+    pub(crate) approved: Option<String>,
+    pub(crate) untrusted: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ComputerArgs {
+    id: String,
+    computer: String,
+}
+
+#[async_trait]
+impl Tool for SetMcpComputerTool {
+    fn name(&self) -> &str {
+        SET_COMPUTER
+    }
+
+    fn description(&self) -> &str {
+        "Move an MCP server that runs on one of the user's computers to another of them. It \
+         starts there now, so that computer has to be linked and have what its command needs. \
+         The user allows it first."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Server id from mcp_list."},
+                "computer": {"type": "string", "minLength": 1, "maxLength": 200, "description": "The computer's name, as mcp_list gives it."}
+            },
+            "required": ["id", "computer"],
+            "additionalProperties": false
+        })
+    }
+
+    /// Starting it there may fetch its package first.
+    fn timeout_secs(&self) -> Option<u64> {
+        Some(150)
+    }
+
+    fn humanize(&self, _args: &Value) -> String {
+        "Moving an MCP server".to_owned()
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
+        let id = ctx.tool_call_id;
+
+        if self.untrusted {
+            return Ok(ToolResult::failure(id, UNTRUSTED));
+        }
+
+        let args: ComputerArgs = match ctx.parse_args(SET_COMPUTER) {
+            Ok(args) => args,
+            Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
+        };
+        let computer = match computer_called(&self.user, Some(&args.computer)).await {
+            Ok(Some(computer)) => computer,
+            Ok(None) => return Ok(ToolResult::failure(id, "The user has no linked computer.")),
+            Err(reason) => return Ok(ToolResult::failure(id, format!("Not moved: {reason}"))),
+        };
+
+        if self.approved.as_deref() != Some(id) {
+            let servers = match self.user.list_custom_mcp().await {
+                Ok(servers) => servers,
+                Err(error) => return Ok(ToolResult::failure(id, said(&error))),
+            };
+            let Some(server) = servers.iter().find(|server| server.id == args.id.trim()) else {
+                return Ok(ToolResult::failure(
+                    id,
+                    "No added server has that id. Call mcp_list for the ids.",
+                ));
+            };
+            let field = |label: &str, value: String| ApprovalField {
+                label: label.to_owned(),
+                value,
+                item: None,
+                email: None,
+            };
+            let approval = Approval {
+                app: APP_NAME.to_owned(),
+                action: "move an MCP server to another computer".to_owned(),
+                fields: vec![
+                    field("Name", server.name.clone()),
+                    field("Runs", permissions::shown_text(&server.url)),
+                    field("Where", format!("On {}", computer.name)),
+                ],
+                arguments: String::new(),
+            };
+            return Ok(ToolResult::interrupt(
+                id,
+                Arc::new(ApprovalPayload { approval }),
+            ));
+        }
+
+        let moved = self
+            .user
+            .set_mcp_computer(args.id.trim(), &computer.id.to_string())
+            .await;
+
+        Ok(match moved {
+            Ok(server) => ToolResult::success(
+                id,
+                format!("{} runs on {} now.", server.name, computer.name),
+            ),
+            Err(error) => ToolResult::failure(id, format!("Not moved: {}", said(&error))),
+        })
+    }
+}
+
+pub(crate) struct RestartMcpServerTool {
+    pub(crate) user: Arc<User>,
+    pub(crate) untrusted: bool,
+}
+
+#[async_trait]
+impl Tool for RestartMcpServerTool {
+    fn name(&self) -> &str {
+        RESTART
+    }
+
+    fn description(&self) -> &str {
+        "Start an MCP server that runs a command again and read its tools again, by the id \
+         mcp_list gives. Use it after you change the file of one you wrote on the user's \
+         computer; one you deployed takes a change with mcp_deploy."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "minLength": 1, "maxLength": 256, "description": "The server's id, such as mcp_notes."}
+            },
+            "required": ["id"],
+            "additionalProperties": false
+        })
+    }
+
+    fn timeout_secs(&self) -> Option<u64> {
+        Some(150)
+    }
+
+    fn humanize(&self, _args: &Value) -> String {
+        "Restarting an MCP server".to_owned()
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
+        let id = ctx.tool_call_id;
+
+        if self.untrusted {
+            return Ok(ToolResult::failure(id, UNTRUSTED));
+        }
+
+        let args: RemoveArgs = match ctx.parse_args(RESTART) {
+            Ok(args) => args,
+            Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
+        };
+
+        Ok(match self.user.restart_mcp(args.id.trim()).await {
+            Ok(server) => ToolResult::success(
+                id,
+                format!(
+                    "{} runs again. Its tools, yours from the user's next message: {}.",
+                    server.name,
+                    tool_names(&server)
+                ),
+            ),
+            Err(ApiError::NotFound {}) => ToolResult::failure(
+                id,
+                "No added server has that id. Call mcp_list for the ids.",
+            ),
+            Err(error) => ToolResult::failure(id, said(&error)),
+        })
     }
 }
 

@@ -720,6 +720,7 @@ async fn a_stdio_server_gets_the_secret_it_asks_for() {
         env: Vec::new(),
         secrets: vec![secret.to_owned()],
         place: McpPlace::Server,
+        computer: None,
     };
 
     let (checked, line) = Transport::from_request(asking("GITHUB_TOKEN")).unwrap();

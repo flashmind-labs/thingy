@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useState, type KeyboardEvent } from "react"
 import { Icon } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
 import type { Secret } from "./secrets-state.ts";
+import type { Device, DeviceList } from "./settings.ts";
 import { plural } from "../ui/format.ts";
 import { MAC } from "./app-permissions-view.tsx";
 import { rayfishOffered, type RayfishState } from "./rayfish-state.ts";
@@ -198,12 +199,39 @@ function AddServer({ p }: { p: Props }) {
       : <>
         <PairRows rows={draft.env} title="Environment" what="Variable" placeholder="API_KEY" prefix="menv" error={said("env")} busy={busy} change={(edit, redraw) => change(d => ({ ...d, env: edit(d.env) }), redraw)} />
         <SecretPicks picked={draft.secrets} busy={busy} change={secrets => change(d => ({ ...d, secrets }), true)} />
-        <FormRow title="Runs on" id={null} error="" note={draft.place === "mac" ? "Works only while this Mac is linked to Thingy." : null}>
-          <Segments title="Runs on" options={PLACE_CHOICES} value={draft.place} disabled={() => busy} pick={place => change(d => ({ ...d, place }), true)} />
-        </FormRow>
+        <RunsOn draft={draft} busy={busy} change={change} />
       </>}
     <FormEnd submit="Add server" busy={busy ? "Connecting…" : null} ready={true} error={said("form")} cancel={p.cancelAdd} />
   </form>;
+}
+
+/// Where a command server runs: this Mac, another of the user's computers, or the Thingy server.
+function RunsOn({ draft, busy, change }: { draft: AddDraft; busy: boolean; change: Props["changeDraft"] }) {
+  const others = useComputers().filter(computer => !computer.this_device);
+  const note = draft.place === "mac" ? `Works only while Thingy is open on ${draft.computer === null ? "this Mac" : "that computer"}.` : null;
+  if (others.length === 0) {
+    return <FormRow title="Runs on" id={null} error="" note={note}>
+      <Segments title="Runs on" options={PLACE_CHOICES} value={draft.place} disabled={() => busy} pick={place => change(d => ({ ...d, place }), true)} />
+    </FormRow>;
+  }
+
+  const pick = (value: string) => change(d => value === "mac" || value === "server" ? { ...d, place: value, computer: null } : { ...d, place: "mac", computer: value }, true);
+  return <FormRow title="Runs on" id="mplace" error="" note={note}>
+    <span className="dfrow-pick"><select id="mplace" value={draft.computer ?? draft.place} disabled={busy} onChange={e => pick(e.currentTarget.value)}>
+      <option value="mac">This Mac</option>
+      {others.map(computer => <option key={computer.id} value={computer.id}>{computer.name}</option>)}
+      <option value="server">Thingy server</option>
+    </select><Icon name="caretDown" size={14} /></span>
+  </FormRow>;
+}
+
+/// The user's computers, once the server listed them.
+export function useComputers(): Device[] {
+  const [computers, setComputers] = useState<Device[]>([]);
+  useEffect(() => {
+    invoke<DeviceList | null>("list_devices").then(list => setComputers((list?.devices ?? []).filter(device => device.kind === "desktop")), () => setComputers([]));
+  }, []);
+  return computers;
 }
 
 /// The saved secrets a command server may get; nothing when there are none.

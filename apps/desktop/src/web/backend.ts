@@ -1316,6 +1316,8 @@ export async function webInvoke<T = unknown>(
       return (await client.call("ListMcpTools", { id: strArg(args, "id") })) as T;
     case "set_mcp_tool":
       return (await client.call("SetMcpTool", args)) as T;
+    case "set_mcp_computer":
+      return (await client.call("SetMcpComputer", args)) as T;
     case "set_mcp_proxy":
       return (await client.call("SetMcpProxy", args)) as T;
     case "list_secrets":

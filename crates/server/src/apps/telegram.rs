@@ -237,6 +237,7 @@ pub(crate) fn target(store_dir: &Path) -> Target {
         env: Vec::new(),
         secrets: Vec::new(),
         place: McpPlace::Server,
+        computer: None,
     })
 }
 

@@ -140,8 +140,8 @@ export type McpTransport =
   | { kind: "proxied_http"; url: string; auth: McpAuth; proxy: string }
   | { kind: "rayfish_http"; url: string; auth: McpAuth }
   | { kind: "http"; url: string; auth: McpAuth }
-  | { kind: "stdio"; command: string; args: string[]; env: McpSecretPair[]; place: McpPlace }
-  | { kind: "stdio_with_secrets"; command: string; args: string[]; env: McpSecretPair[]; secrets: string[]; place: McpPlace };
+  | { kind: "stdio"; command: string; args: string[]; env: McpSecretPair[]; place: McpPlace; computer: string | null }
+  | { kind: "stdio_with_secrets"; command: string; args: string[]; env: McpSecretPair[]; secrets: string[]; place: McpPlace; computer: string | null };
 
 export type AuthChoice = McpAuth["kind"];
 
@@ -184,11 +184,13 @@ export interface AddDraft {
   /// The names of the saved secrets a command server gets.
   secrets: string[];
   place: McpPlace;
+  /// Another of the user's computers it runs on, by id; null for this one.
+  computer: string | null;
 }
 
 export const emptyAuth = (): AuthDraft => ({ choice: "none", token: "", headers: [], user: "", password: "" });
 
-export const emptyDraft = (): AddDraft => ({ via: "http", name: "", nameTyped: false, url: "", proxy: { kind: "none" }, auth: emptyAuth(), line: "", env: [], secrets: [], place: "mac" });
+export const emptyDraft = (): AddDraft => ({ via: "http", name: "", nameTyped: false, url: "", proxy: { kind: "none" }, auth: emptyAuth(), line: "", env: [], secrets: [], place: "mac", computer: null });
 
 /// The Auth fields for a server that signs in as `info`: the method and its names, with no secret.
 export function authDraftOf(info: McpAuthInfo): AuthDraft {
@@ -292,7 +294,7 @@ export function checkDraft(draft: AddDraft): Checked<{ name: string; transport: 
   if (!name) return invalid("name", "Name");
   const env = pairsOf(draft.env, "env", "variable");
   if (env.kind !== "ok") return env;
-  const stdio = { command, args, env: env.value, place: draft.place };
+  const stdio = { command, args, env: env.value, place: draft.place, computer: draft.place === "mac" ? draft.computer : null };
   return { kind: "ok", value: { name, transport: draft.secrets.length ? { kind: "stdio_with_secrets", ...stdio, secrets: draft.secrets } : { kind: "stdio", ...stdio } } };
 }
 

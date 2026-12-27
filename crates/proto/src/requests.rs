@@ -1968,4 +1968,8 @@ requests! {
         #[serde(default)]
         choices: bool,
     } => Stream<Event>
+    /// Moves the added server `id`, one that runs on the user's computer, to
+    /// `computer`, a `LinkedDevice::id`. It stays where it was when it does not
+    /// start there.
+    555 SetMcpComputer { id: String, computer: String } => Call<McpServer>
 }

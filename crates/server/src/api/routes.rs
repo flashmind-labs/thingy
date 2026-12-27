@@ -45,10 +45,11 @@ use super::{
         remove_app_account, remove_mcp_server, rename_mcp_server, search_apps, set_agents,
         set_app_permissions, set_auto_model, set_compaction_settings, set_composio_integration,
         set_custom_instructions, set_firecrawl_integration, set_job_thinking, set_mcp_auth,
-        set_mcp_proxy, set_mcp_tool, set_model, set_model_privacy, set_openrouter_chat,
-        set_owner_model, set_provider_routing, set_server_key, set_speaking_languages,
-        set_thinking, set_voice_model, start_app_auth, start_provider_auth, start_telegram_auth,
-        submit_telegram_code, submit_telegram_password, test_owner_model, use_rayfish_for_mcp,
+        set_mcp_computer, set_mcp_proxy, set_mcp_tool, set_model, set_model_privacy,
+        set_openrouter_chat, set_owner_model, set_provider_routing, set_server_key,
+        set_speaking_languages, set_thinking, set_voice_model, start_app_auth, start_provider_auth,
+        start_telegram_auth, submit_telegram_code, submit_telegram_password, test_owner_model,
+        use_rayfish_for_mcp,
     },
     *,
 };
@@ -206,6 +207,7 @@ pub fn router() -> Router {
         .call(add_mcp_server_with)
         .call(set_mcp_auth)
         .call(set_mcp_proxy)
+        .call(set_mcp_computer)
         .call(use_rayfish_for_mcp)
         .call(rename_mcp_server)
         .call(connect_mcp_server)

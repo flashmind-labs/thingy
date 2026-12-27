@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from "react";
+import { Icon } from "../ui/icons.tsx";
 import { FormEnd, FormRow, IconAction, Spinner } from "../ui/kit.tsx";
-import { AuthFields, ProxyChoice, RefreshButton, ServerIcon, type Edit, type FormError } from "./apps-list-view.tsx";
+import { AuthFields, ProxyChoice, RefreshButton, ServerIcon, useComputers, type Edit, type FormError } from "./apps-list-view.tsx";
 import { MAX_SERVER_NAME, authSummary, joinCommandLine, placeLabel, processLine, proxyDraftOf, type AuthDraft, type ProxyDraft } from "./mcp-add-state.ts";
 import type { RayfishState } from "./rayfish-state.ts";
-import type { McpRefresh, McpServer, McpTools } from "./apps.ts";
+import type { McpComputer, McpRefresh, McpServer, McpTools } from "./apps.ts";
 import { BackToApps, ToolList, ToolRow, type ToolActions } from "./app-permissions-view.tsx";
 import { groupTools, type AppTools } from "./tool-permissions-state.ts";
 
@@ -18,6 +19,7 @@ interface Props {
   waiting: boolean; authEdit: AuthDraft | null; authError: FormError;
   rayfish: RayfishState | null; openRayfish(): void;
   saveProxy(proxy: ProxyDraft): Promise<boolean>;
+  saveComputer(id: string): Promise<boolean>;
   startAuth(): void; changeAuth(edit: Edit<AuthDraft>, redraw: boolean): void; cancelAuth(): void; saveAuth(): void;
   /// The Rename field while open, and why the rename failed.
   nameEdit: string | null; nameError: string | null;
@@ -69,14 +71,15 @@ function Connection({ p }: { p: Props }) {
       <Fact title="Command"><span className="dmono">{joinCommandLine(transport.command, transport.args)}</span></Fact>
       {transport.env.length > 0 && <Fact title="Environment"><span className="dmono">{transport.env.join(", ")}</span></Fact>}
       {!!transport.secrets?.length && <Fact title="Secrets"><span className="dmono">{transport.secrets.join(", ")}</span></Fact>}
-      <Fact title="Runs on">{placeLabel(transport.place)}</Fact>
+      {transport.place !== "mac" && <Fact title="Runs on">{placeLabel(transport.place)}</Fact>}
       {transport.hosted && <>
         <Fact title="User"><span className="dmono">{transport.hosted.user}</span></Fact>
         <Fact title="Folder"><span className="dmono">{transport.hosted.folder}</span></Fact>
         <Fact title="Source"><span className="dmono">{p.server.url}</span></Fact>
       </>}
       {process && <Fact title="Status">{process.kind === "error" ? <span className="derr" role="alert">{process.text}</span> : process.text}</Fact>}
-    </div></>;
+    </div>
+    {transport.place === "mac" && <ComputerSetting key={p.server.id} computer={transport.computer ?? null} p={p} />}</>;
   }
 
   const edit = p.authEdit, failed = p.authError?.field === "form" ? p.authError.message : "";
@@ -90,6 +93,33 @@ function Connection({ p }: { p: Props }) {
   return <form className="dfrows" onSubmit={e => { e.preventDefault(); p.saveAuth(); }}>
     <AuthFields auth={edit} error={p.authError} busy={p.busy} prefix="ma" change={p.changeAuth} />
     <FormEnd submit="Save and connect" busy={p.busy ? "Connecting…" : null} ready={true} error={failed} cancel={p.cancelAuth} />
+  </form>;
+}
+
+/// The computer a server runs on, which the user can change to another of theirs.
+function ComputerSetting({ computer, p }: { computer: McpComputer | null; p: Props }) {
+  const [open, setOpen] = useState(false);
+  if (open) return <ComputerForm computer={computer} p={p} close={() => setOpen(false)} />;
+
+  return <Setting title="Runs on" value={computer?.name ?? "The Mac that linked last"}>
+    <IconAction icon="edit" label="Change computer" disabled={p.busy} run={() => setOpen(true)} />
+  </Setting>;
+}
+
+function ComputerForm({ computer, p, close }: { computer: McpComputer | null; p: Props; close(): void }) {
+  const computers = useComputers();
+  const [typed, setTyped] = useState(computer?.id ?? "");
+  const picked = computers.some(item => item.id === typed) ? typed : "";
+  const save = async () => { if (await p.saveComputer(picked)) close(); };
+
+  return <form className="dfrows" onSubmit={e => { e.preventDefault(); void save(); }}>
+    <FormRow title="Runs on" id="mcomputer" error="" note="It starts there now, so Thingy has to be open on it.">
+      <span className="dfrow-pick"><select id="mcomputer" value={picked} disabled={p.busy} onChange={e => setTyped(e.currentTarget.value)}>
+        {!picked && <option value="" disabled>Pick a computer</option>}
+        {computers.map(item => <option key={item.id} value={item.id}>{item.this_device ? `${item.name} (this Mac)` : item.name}</option>)}
+      </select><Icon name="caretDown" size={14} /></span>
+    </FormRow>
+    <FormEnd submit="Save and connect" busy={p.busy ? "Connecting…" : null} ready={picked !== "" && picked !== computer?.id} error="" cancel={close} />
   </form>;
 }
 

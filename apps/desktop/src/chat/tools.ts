@@ -75,6 +75,8 @@ export const TOOL_LABELS: Record<string, string> = {
   mcp_logs: "Reading an MCP server's log",
   mcp_remove: "Removing an MCP server",
   mcp_set_icon: "Setting an MCP server's icon",
+  mcp_set_computer: "Moving an MCP server",
+  mcp_restart: "Restarting an MCP server",
   mcp_set_proxy: "Changing an MCP proxy",
   webhook_list: "Checking webhooks",
   webhook_create: "Creating a webhook",

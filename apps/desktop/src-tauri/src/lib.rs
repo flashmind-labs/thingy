@@ -320,6 +320,7 @@ pub fn run_with(context: tauri::Context) {
             settings::apps::set_app_permissions,
             settings::apps::set_composio_integration,
             settings::apps::set_mcp_auth,
+            settings::apps::set_mcp_computer,
             settings::apps::set_mcp_proxy,
             settings::apps::set_mcp_tool,
             settings::apps::start_telegram_auth,
