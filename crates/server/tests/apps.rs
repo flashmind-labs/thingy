@@ -1098,6 +1098,8 @@ async fn mapped(c: &Client, ask: &str) -> (String, bool) {
             choices: false,
             agents: false,
             thinking_pick: None,
+            model_pick: None,
+            bot_id: None,
         })
         .await
         .unwrap();
