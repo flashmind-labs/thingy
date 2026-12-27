@@ -10,6 +10,7 @@ import { openReport } from "../report/report.ts";
 import { askThingy } from "./center.ts";
 import type { ChatItem, ViewHead } from "./state.ts";
 import { currentLocation, go, goHome } from "./views.ts";
+import { MOBILE } from "../ui/platform.ts";
 import { paneOn, chatList, drawSide, reloadGroup, setArchived, setPinned } from "./sidebar.ts";
 import { findCachedBot, openBotSheet } from "../lists/bots.ts";
 import { dashboardUpdatedMs } from "../lists/dashboards-state.ts";
@@ -53,8 +54,9 @@ export function paneTitle(): ViewHead {
         key: "bot-config",
         onClick: () => { openBotSheet(bot); },
       }, "Configure") : null,
-      c ? pinButton(c) : null,
-      c ? archiveButton(c) : null,
+      // On a phone the title needs the room; both are in the chat's menu in the list.
+      c && !MOBILE ? pinButton(c) : null,
+      c && !MOBILE ? archiveButton(c) : null,
     ].filter(Boolean);
     return {
       title: c?.title ?? (bot ? `New ${bot.name} chat` : "New chat"),
