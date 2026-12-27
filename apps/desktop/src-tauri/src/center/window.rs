@@ -285,7 +285,8 @@ fn place<R: Runtime>(window: &Window<R>, frame: WindowFrame) -> tauri::Result<()
 }
 
 /// Makes the window at least `width` of the page's pixels wide, so the side
-/// panel fits beside the chat, as far as the screen has room.
+/// panel fits beside the chat, as far as the screen has room. A window that
+/// still has the room made earlier, such as after a reload, stays as it is.
 #[tauri::command]
 pub fn center_make_room(
     window: Window,
@@ -296,11 +297,20 @@ pub fn center_make_room(
     let (Some(frame), Some(monitor)) = (current_frame(&window), window.current_monitor()?) else {
         return Ok(());
     };
-    let wanted = width * thingy.zoom().factor();
+    let mut widening = widened.now();
 
-    if let Some(widening) = Widening::of(frame, wanted, area_of(&monitor)) {
-        *widened.now() = Some(widening);
-        place(&window, widening.after)?;
+    if widening.is_some_and(|earlier| earlier.undone(frame) != frame) {
+        return Ok(());
+    }
+
+    let wanted = width * thingy.zoom().factor();
+    *widening = Widening::of(frame, wanted, area_of(&monitor));
+    let made = *widening;
+    // Moving the window reads this again.
+    drop(widening);
+
+    if let Some(made) = made {
+        place(&window, made.after)?;
     }
 
     Ok(())

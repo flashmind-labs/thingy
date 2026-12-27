@@ -363,23 +363,26 @@ test("the assistant's browser shows live, and takes clicks and keys only once ta
   expect(errors).toEqual([]);
 });
 
-test("a narrow window widens for the panel and gets its width back after", async ({ page }) => {
+test("the window grows by the panel's width and shrinks back after, so the chat keeps its size", async ({ page }) => {
   const asked = () => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "center_make_room" || c.command === "center_give_back_room").map(c => ({ command: c.command, width: c.args.width ?? null })));
-  const button = page.getByRole("button", { name: "Thingy's browser" });
-  await page.setViewportSize({ width: 1280, height: 800 });
+  const button = page.getByRole("button", { name: "Thingy's browser" }), chat = page.locator("#main");
   await openChat(page);
-  await button.click();
-  await expect(panel(page)).toHaveCount(1);
-  expect((await asked()).filter(call => call.command === "center_make_room")).toEqual([]);
-  await button.click();
-  await expect(panel(page)).toHaveCount(0);
+  let before = 0;
+  for (const [width, wide] of [[1280, 1960], [900, 1552]]) {
+    await page.setViewportSize({ width, height: 800 });
+    const size = (await chat.boundingBox())!.width;
+    await button.click();
+    await expect.poll(async () => (await asked()).slice(before)).toEqual([{ command: "center_make_room", width: wide }]);
+    await page.setViewportSize({ width: wide, height: 800 });
+    await expect.poll(async () => Math.abs((await chat.boundingBox())!.width - size)).toBeLessThan(2);
 
-  await page.setViewportSize({ width: 900, height: 800 });
-  const before = (await asked()).length;
-  await button.click();
-  await expect.poll(async () => (await asked()).slice(before)).toEqual([{ command: "center_make_room", width: 1200 }]);
-  await panel(page).getByRole("button", { name: "Close" }).click();
-  await expect.poll(async () => (await asked()).slice(before + 1)).toEqual([{ command: "center_give_back_room", width: null }]);
+    // Another thing in the open panel asks for no more room.
+    await page.getByText("invoice.pdf").click();
+    await expect(panel(page)).toContainText("invoice.pdf");
+    await panel(page).getByRole("button", { name: "Close" }).click();
+    await expect.poll(async () => (await asked()).slice(before + 1)).toEqual([{ command: "center_give_back_room", width: null }]);
+    before += 2;
+  }
 });
 
 test("the browser opens by itself on the assistant's first step there, and again to sign in", async ({ page }) => {

@@ -13,10 +13,11 @@ import { SidePanel } from "./panel-view.tsx";
 /// How long the panel slides, as `--panel-ms` in `window.css`.
 const SLIDE_MS = 200;
 
-/// Where the panel would cover the chat, as in `window.css`.
-const NARROW = "(max-width: 1040px)";
-/// The width a narrow window takes while the panel shows, so both fit.
-const ROOMY = 1200;
+/// The width that adds the panel to a window `width` wide, so the chat keeps
+/// its own. The panel takes 42% of the window, from 380 to 680, as `--panel-w` in `window.css`.
+const withPanel = (width: number) => Math.round(width + Math.min(680, Math.max(380, width * .42 / .58)));
+/// Whether the window was asked to grow for the panel, until it shrinks back.
+let grown = false;
 
 /// What kind of thing the panel shows, for the buttons that open it.
 export const panelKind = createStore<{ kind: PanelContent["kind"] | null }>(() => ({ kind: null }));
@@ -44,7 +45,10 @@ export function openPanel(content: PanelContent): boolean {
   if (!again) {
     const active = document.activeElement;
     focusBack = active instanceof HTMLElement && active !== document.body ? active : null;
-    if (!MOBILE && matchMedia(NARROW).matches) invoke("center_make_room", { width: ROOMY }).catch(e => console.warn("widening the window:", e));
+    if (!MOBILE && !grown) {
+      grown = true;
+      invoke("center_make_room", { width: withPanel(innerWidth) }).catch(e => console.warn("widening the window:", e));
+    }
   }
 
   shown = content;
@@ -84,7 +88,9 @@ export function closePanel() {
     leaving = null;
     shown = null;
     overlays.remove(["panel"]);
-    if (!MOBILE) invoke("center_give_back_room").catch(e => console.warn("narrowing the window:", e));
+    if (!grown) return;
+    grown = false;
+    invoke("center_give_back_room").catch(e => console.warn("narrowing the window:", e));
   }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : SLIDE_MS);
   draw(host);
 }
