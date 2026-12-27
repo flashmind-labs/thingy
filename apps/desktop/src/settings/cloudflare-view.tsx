@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { IS_TAURI, invoke } from "../ui/tauri.ts";
 import { Icon } from "../ui/icons.tsx";
-import { Spinner } from "../ui/kit.tsx";
+import { CopyAction, FormEnd, FormRow, Spinner } from "../ui/kit.tsx";
 import { BackToApps } from "./app-permissions-view.tsx";
 import {
   addressOf, cloudflareCard, cloudflareSubtitle, cloudflareUnsettled, replaceQuestion,
@@ -15,7 +15,7 @@ const LOOK_AGAIN_MS = 5000;
 /// Runs one change at a time and shows what is going on.
 type Run = (doing: string, work: () => Promise<void>) => void;
 
-function CloudflareLogo() { return <span className="dalogo"><Icon name="globe" size={16} /></span>; }
+function CloudflareLogo() { return <img className="dalogo" src="cloudflare.svg" alt="" />; }
 
 /// Cloudflare under Integrations; it opens the server's address.
 export function CloudflareRow({ state, open }: { state: CloudflareState | null; open(): void }) {
@@ -29,7 +29,7 @@ export function CloudflareRow({ state, open }: { state: CloudflareState | null; 
   </div>;
 }
 
-/// Publishes the server on the owner's domain, and shows whether the address works.
+/// Gives the webhooks an address on the owner's domain, and shows whether it works.
 export function CloudflarePage({ back, initial, changed }: {
   back: (() => void) | null; initial: CloudflareState | null; changed(state: CloudflareState | null): void;
 }) {
@@ -66,45 +66,53 @@ export function CloudflarePage({ back, initial, changed }: {
   };
   const signIn = () => run("Waiting for the browser…", async () => change(await invoke<CloudflareState>("connect_cloudflare")));
   const stop = () => run("Stopping…", async () => change(await invoke<CloudflareState>("stop_cloudflare")));
+  const restart = () => run("Starting…", async () => change(await invoke<CloudflareState>("restart_cloudflare")));
+  const signOut = () => run("Signing out…", async () => change(await invoke<CloudflareState>("sign_out_cloudflare")));
   const remove = (forget: boolean) => run("Removing…", async () => change(await invoke<CloudflareState>("remove_cloudflare", { forget })));
 
   const card = cloudflareCard(state, IS_TAURI);
   if (card.kind === "hidden") return null;
 
-  const canStop = card.kind === "published" && state?.can_change === true;
-  const canForget = (card.kind === "sign_in" || card.kind === "pick") && card.leftover !== null;
-  const canRemove = canForget && card.kind === "pick";
+  const leftover = card.kind === "sign_in" || card.kind === "pick" ? card.leftover : null;
 
   return <>
     {back && <div className="dhead"><BackToApps back={back} /><CloudflareLogo /><span className="tt"><b>Cloudflare</b></span></div>}
-    <div className="dlist dapps"><div className="dcard dcloud" role="group" aria-label="Cloudflare">
-    <div className="head"><span className="tt">
-      <b>{card.kind === "published" ? card.site.url : "Publish on your own domain"}</b>
-      <small>{card.kind === "published"
-        ? card.site.connected ? "Connected through Cloudflare" : `Not connected: ${card.site.problem ?? "no answer"}`
-        : card.kind === "unavailable" ? card.why : "Cloudflare gives this server a public address. Thingy keeps it running."}</small>
-    </span></div>
-    {(card.kind === "sign_in" || card.kind === "pick") && card.leftover !== null && <div className="dmuted">
-      <span>The tunnel and DNS record of {card.leftover} are still on Cloudflare.{card.kind === "sign_in" && " Sign in to remove them."} Forget leaves them there.</span>
-    </div>}
-    {card.kind === "pick" && <PublishForm zones={card.zones} busy={doing !== null} run={run}
-      change={change} />}
-    {card.kind === "sign_in" && <div className="dmuted"><span>Cloudflare asks what Thingy may do: pick <b>Requested scopes</b>, then Continue. Thingy forgets the sign-in after ten minutes.</span></div>}
-    {error !== null && <div className="derr" role="alert">{error}</div>}
-    {(doing !== null || card.kind === "sign_in" || canStop || canForget) && <div className="acts">
-      {doing !== null ? <span className="dmuted"><Spinner /> {doing}</span> : <>
-        {card.kind === "sign_in" && <button type="button" className="dbtn pri small" onClick={signIn}>Sign in with Cloudflare</button>}
-        {canRemove && <button type="button" className="dbtn warn small" onClick={() => remove(false)}>Remove from Cloudflare</button>}
-        {canForget && <button type="button" className="dbtn quiet small" onClick={() => remove(true)}>Forget</button>}
-        {canStop && <button type="button" className="dbtn warn small" onClick={stop}>Stop publishing</button>}
-      </>}
-    </div>}
-    </div></div>
+    <div className="dcloud" role="group" aria-label="Cloudflare">
+      <div className="dmuted dmodels-intro">A public address for your webhooks, on your own domain. The app and your chats stay private.</div>
+      {card.kind === "unavailable" && <div className="dmuted" role="status">{card.why}</div>}
+      {card.kind === "sign_in" && <div className="dfrows new"><div className="dsecret-top">
+        <span className="tt"><b>Connect your account</b><small>When Cloudflare asks, pick <b>Requested scopes</b>, then Continue.</small></span>
+        {doing !== null ? <Doing what={doing} /> : <button type="button" className="dbtn pri" onClick={signIn}>Sign in with Cloudflare</button>}
+      </div></div>}
+      {card.kind === "pick" && <PublishForm zones={card.zones} doing={doing} run={run} change={change} />}
+      {card.kind === "published" && <div className="dfrows new"><div className="dsecret-top">
+        <i className={`dcloud-dot${card.site.connected ? " on" : ""}`} aria-hidden="true" />
+        <span className="tt"><b className="dmono">{card.site.url}</b><small>{card.site.connected ? "Connected. Only webhooks are open." : `Not connected: ${card.site.problem ?? "no answer"}`}</small></span>
+        {doing !== null ? <Doing what={doing} /> : <>
+          <CopyAction label="Copy address" text={card.site.url} />
+          {state?.can_change === true && <button type="button" className="dbtn quiet small" onClick={stop}>Stop publishing</button>}
+        </>}
+      </div></div>}
+      {error !== null && <div className="derr" role="alert">{error}</div>}
+      {leftover !== null && doing === null && <div className="dfrows new"><div className="dsecret-top">
+        <span className="tt"><b className="dmono">{leftover}</b><small>Stopped, but still set up on Cloudflare.{card.kind === "sign_in" && " Sign in to remove it there."}</small></span>
+        {state?.can_restart === true && <button type="button" className="dbtn small" onClick={restart}>Start again</button>}
+        {card.kind === "pick" && <button type="button" className="dbtn warn small" onClick={() => remove(false)}>Remove</button>}
+        <button type="button" className="dbtn quiet small" title="Leaves it on Cloudflare" onClick={() => remove(true)}>Forget</button>
+      </div></div>}
+      {state?.signed_in === true && state.can_change && doing === null && <div className="dcloud-account dmuted">
+        <span>Signed in to Cloudflare, which asks again every 30 days. Your address keeps working either way.</span>
+        <button type="button" className="dbtn quiet small" onClick={signOut}>Sign out</button>
+      </div>}
+    </div>
   </>;
 }
 
-function PublishForm({ zones, busy, run, change }: {
-  zones: CloudflareZone[]; busy: boolean; run: Run;
+function Doing({ what }: { what: string }) { return <span className="dmuted"><Spinner /> {what}</span>; }
+
+/// The address to publish at: a name, on one of the owner's domains.
+function PublishForm({ zones, doing, run, change }: {
+  zones: CloudflareZone[]; doing: string | null; run: Run;
   change: (state: CloudflareState) => void;
 }) {
   const [name, setName] = useState("thingy");
@@ -113,32 +121,29 @@ function PublishForm({ zones, busy, run, change }: {
   const zone = zones.find(z => z.id === picked) ?? zones[0] ?? null;
   if (zone === null) return <div className="dmuted">This Cloudflare account has no active domain. Add one there, then sign in again.</div>;
 
+  const busy = doing !== null;
   const address = addressOf(name, zone);
+  const asking = "host" in address && inUse.length > 0;
   const publish = (replace: boolean) => run("Publishing…", async () => {
     const done = await invoke<CloudflarePublished>("publish_on_cloudflare", { zone: zone.id, name: name.trim(), replace });
     setInUse(done.in_use);
     change(done.state);
   });
 
-  return <form className="dform" aria-label="Publish with Cloudflare" onSubmit={e => { e.preventDefault(); if ("host" in address) publish(false); }}>
-    <label className="dfield">
-      <span>Name</span>
-      <input className="dmono" maxLength={63} autoComplete="off" spellCheck={false} disabled={busy}
-        value={name} onChange={e => { setName(e.currentTarget.value); setInUse([]); }} />
-      <small className="note">{"error" in address ? address.error : `Anyone can reach the sign-in page at https://${address.host}.`}</small>
-    </label>
-    <label className="dfield">
-      <span>Domain</span>
-      <select disabled={busy} value={zone.id} onChange={e => { setPicked(e.currentTarget.value); setInUse([]); }}>
-        {zones.map(z => <option key={z.id} value={z.id}>{z.name}</option>)}
-      </select>
-    </label>
-    {"host" in address && inUse.length > 0
-      ? <div className="dline">
-        <span className="dmuted">{replaceQuestion(address.host, inUse)}</span>
-        <button type="button" className="dbtn quiet small" disabled={busy} onClick={() => setInUse([])}>Cancel</button>
-        <button type="button" className="dbtn warn small" disabled={busy} onClick={() => publish(true)}>Replace</button>
-      </div>
-      : <div className="dline"><button type="submit" className="dbtn pri" disabled={busy || "error" in address}>Publish</button></div>}
+  return <form className="dfrows new" aria-label="Publish with Cloudflare" onSubmit={e => { e.preventDefault(); if ("host" in address) publish(asking); }}>
+    <FormRow title="Address" id="cloudflare-name" error={"error" in address ? address.error : ""} note={null}>
+      <span className="dcloud-address dmono">
+        <span className="dmuted">https://</span>
+        <input id="cloudflare-name" aria-label="Name" size={Math.max(name.length, 1)} maxLength={63} autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={busy}
+          value={name} onChange={e => { setName(e.currentTarget.value); setInUse([]); }} />
+        {name.trim() !== "" && <span>.</span>}
+        {zones.length === 1 ? <span>{zone.name}</span> : <span className="dfrow-pick">
+          <select aria-label="Domain" disabled={busy} value={zone.id} onChange={e => { setPicked(e.currentTarget.value); setInUse([]); }}>
+            {zones.map(z => <option key={z.id} value={z.id}>{z.name}</option>)}
+          </select><Icon name="caretDown" size={14} />
+        </span>}
+      </span>
+    </FormRow>
+    <FormEnd submit={asking ? "Replace" : "Publish"} busy={doing} ready={"host" in address} error={asking ? replaceQuestion(address.host, inUse) : ""} cancel={asking ? () => setInUse([]) : null} />
   </form>;
 }

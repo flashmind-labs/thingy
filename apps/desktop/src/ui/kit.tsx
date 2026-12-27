@@ -44,6 +44,19 @@ export function IconAction({ icon, label, disabled, run }: { icon: IconName; lab
   return <button type="button" className="dbtn quiet small" aria-label={label} title={label} disabled={disabled} onClick={run}><Icon name={icon} size={13} /></button>;
 }
 
+/// Copies `text`; its icon is a check for a moment after.
+export function CopyAction({ label, text }: { label: string; text: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1200);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  return <IconAction icon={copied ? "check" : "copy"} label={copied ? "Copied" : label} disabled={false}
+    run={() => { void copy(text).then(() => setCopied(true), error => console.warn("copying:", error)); }} />;
+}
+
 /// The end of a form: what the server answered, Cancel, unless it is null, and the button that sends it.
 /// `busy` says what is happening in place of the buttons.
 export function FormEnd({ submit, busy, ready, error, cancel }: { submit: string; busy: string | null; ready: boolean; error: string; cancel: (() => void) | null }) {

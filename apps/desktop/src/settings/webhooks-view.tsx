@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "../ui/tauri.ts";
 import { Icon } from "../ui/icons.tsx";
-import { FormEnd, FormRow, IconAction, Segments, Spinner } from "../ui/kit.tsx";
-import { copy } from "../ui/parts.ts";
+import { CopyAction, FormEnd, FormRow, IconAction, Segments, Spinner } from "../ui/kit.tsx";
 import { cachedBots, loadBotsCache } from "../lists/bots.ts";
 import type { Bot } from "../lists/bots-state.ts";
 import type { CloudflareState } from "./cloudflare-state.ts";
@@ -101,19 +100,6 @@ function NewSecret({ name, secret, dismiss }: { name: string; secret: string; di
       <IconAction icon="x" label="Dismiss" disabled={false} run={dismiss} />
     </div>
   </div>;
-}
-
-/// Copies `text`; its icon is a check for a moment after.
-function CopyAction({ label, text }: { label: string; text: string }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1200);
-    return () => clearTimeout(timer);
-  }, [copied]);
-
-  return <IconAction icon={copied ? "check" : "copy"} label={copied ? "Copied" : label} disabled={false}
-    run={() => { void copy(text).then(() => setCopied(true), error => console.warn("copying:", error)); }} />;
 }
 
 function AddForm({ bots, update, close, created }: { bots: Bot[]; update: StateEdit; close: (() => void) | null; created(made: CreatedWebhook): void }) {

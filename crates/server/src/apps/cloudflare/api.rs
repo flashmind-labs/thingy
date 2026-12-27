@@ -2,9 +2,10 @@
 //! Each goes through the `execute` tool of Cloudflare's MCP server, which runs
 //! a short script that sends it with the owner's access.
 
-use super::{CloudflareError, Endpoints};
-use reqwest::{Client, Method, StatusCode, header};
-use secrecy::{ExposeSecret, SecretString};
+use super::CloudflareError;
+use crate::account::user::User;
+use reqwest::{Method, StatusCode};
+use secrecy::SecretString;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::fmt;
@@ -23,6 +24,8 @@ const SCRIPT: &str = r#"const r = await fetch("https://api.cloudflare.com/client
 return { status: r.status, body: await r.json().catch(() => null) };"#;
 /// The record types a proxied CNAME cannot share a name with.
 const IN_THE_WAY: [&str; 3] = ["A", "AAAA", "CNAME"];
+/// All the internet may reach: deliveries to a webhook, whose token is one path segment.
+const OPEN_PATHS: &str = "^/webhooks/[^/]+$";
 
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Zone {
@@ -69,6 +72,9 @@ pub(crate) struct Site {
     token: String,
     /// Where the tunnel sends requests, as it was when it was made.
     pub(crate) origin: String,
+    /// False for a tunnel made when all of the server was reachable: it must not run again.
+    #[serde(default)]
+    pub(crate) webhooks_only: bool,
 }
 
 impl Site {
@@ -109,31 +115,8 @@ pub(crate) enum Published {
 }
 
 /// The signed-in owner's Cloudflare.
-pub(crate) struct Api {
-    http: Client,
-    mcp: String,
-    token: SecretString,
-}
-
-/// The answer to a `tools/call`.
-#[derive(Deserialize)]
-struct Called {
-    result: Option<CallResult>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CallResult {
-    #[serde(default)]
-    is_error: bool,
-    #[serde(default)]
-    content: Vec<Text>,
-}
-
-#[derive(Default, Deserialize)]
-struct Text {
-    #[serde(default)]
-    text: String,
+pub(crate) struct Api<'a> {
+    owner: &'a User,
 }
 
 /// What `SCRIPT` returns.
@@ -179,13 +162,9 @@ fn read<T: DeserializeOwned>(value: Value) -> Result<T, CloudflareError> {
     serde_json::from_value(value).map_err(|_| CloudflareError::Unreadable)
 }
 
-impl Api {
-    pub(crate) fn new(http: Client, endpoints: &Endpoints, token: SecretString) -> Self {
-        Self {
-            http,
-            mcp: endpoints.mcp.clone(),
-            token,
-        }
+impl<'a> Api<'a> {
+    pub(crate) fn new(owner: &'a User) -> Self {
+        Self { owner }
     }
 
     /// The domains the owner let Thingy see, by name.
@@ -264,7 +243,7 @@ impl Api {
             Method::PUT,
             &format!("{path}/configurations"),
             Some(json!({"config": {"ingress": [
-                {"hostname": plan.host, "service": plan.origin},
+                {"hostname": plan.host, "path": OPEN_PATHS, "service": plan.origin},
                 {"service": "http_status:404"},
             ]}})),
         )
@@ -284,6 +263,7 @@ impl Api {
             record,
             token,
             origin: plan.origin.to_owned(),
+            webhooks_only: true,
         })
     }
 
@@ -414,47 +394,9 @@ impl Api {
         body: Option<Value>,
     ) -> Result<Envelope, CloudflareError> {
         let q = json!({"method": method.as_str(), "path": path, "body": body});
-        let call = json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {"name": "execute", "arguments": {
-                // JSON is a JavaScript value as it is, so nothing in it runs.
-                "code": format!("async () => {{ const q = {q};\n{SCRIPT} }}"),
-                "truncate": false,
-            }},
-        });
-        let response = self
-            .http
-            .post(&self.mcp)
-            .bearer_auth(self.token.expose_secret())
-            .header(header::ACCEPT, "application/json, text/event-stream")
-            .json(&call)
-            .send()
-            .await
-            .map_err(CloudflareError::Unreachable)?;
-
-        if !response.status().is_success() {
-            return Err(match response.status() {
-                StatusCode::UNAUTHORIZED => CloudflareError::SignedOut,
-                StatusCode::FORBIDDEN => CloudflareError::Access,
-                status => CloudflareError::Refused(status.to_string()),
-            });
-        }
-
-        let called: Called = response
-            .json()
-            .await
-            .map_err(|_| CloudflareError::Unreadable)?;
-        let result = called.result.ok_or(CloudflareError::Unreadable)?;
-        let text = result.content.into_iter().next().unwrap_or_default().text;
-
-        if result.is_error {
-            return Err(CloudflareError::Refused(
-                text.chars().take(REASON_CHARS).collect(),
-            ));
-        }
-
+        // JSON is a JavaScript value as it is, so nothing in it runs.
+        let code = format!("async () => {{ const q = {q};\n{SCRIPT} }}");
+        let text = self.owner.run_on_cloudflare(&code).await?;
         let Answer { status, body } =
             serde_json::from_str(&text).map_err(|_| CloudflareError::Unreadable)?;
         let status = StatusCode::from_u16(status).map_err(|_| CloudflareError::Unreadable)?;

@@ -3,7 +3,8 @@
 use super::{Reply, router::Cx};
 use crate::protocol::{
     CloudflarePublished, CloudflareState, FinishCloudflareSignIn, GetCloudflare, ProviderAuthStart,
-    PublishOnCloudflare, RemoveCloudflare, StartCloudflareSignIn, StopCloudflare,
+    PublishOnCloudflare, RemoveCloudflare, RestartCloudflare, SignOutCloudflare,
+    StartCloudflareSignIn, StopCloudflare,
 };
 
 pub(super) async fn get_cloudflare(cx: Cx, _: GetCloudflare) -> Reply<CloudflareState> {
@@ -21,10 +22,14 @@ pub(super) async fn start_cloudflare_sign_in(
 
 pub(super) async fn finish_cloudflare_sign_in(
     cx: Cx,
-    FinishCloudflareSignIn { code, state }: FinishCloudflareSignIn,
+    FinishCloudflareSignIn {
+        code,
+        state,
+        issuer,
+    }: FinishCloudflareSignIn,
 ) -> Reply<CloudflareState> {
     cx.app
-        .finish_cloudflare_sign_in(&cx.user, &code, &state)
+        .finish_cloudflare_sign_in(&cx.user, &code, &state, issuer.as_deref())
         .await
 }
 
@@ -44,4 +49,12 @@ pub(super) async fn remove_cloudflare(
     RemoveCloudflare { forget }: RemoveCloudflare,
 ) -> Reply<CloudflareState> {
     cx.app.remove_cloudflare(&cx.user, forget).await
+}
+
+pub(super) async fn restart_cloudflare(cx: Cx, _: RestartCloudflare) -> Reply<CloudflareState> {
+    cx.app.restart_cloudflare(&cx.user).await
+}
+
+pub(super) async fn sign_out_cloudflare(cx: Cx, _: SignOutCloudflare) -> Reply<CloudflareState> {
+    cx.app.sign_out_cloudflare(&cx.user).await
 }

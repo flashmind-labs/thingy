@@ -19,6 +19,8 @@ export interface CloudflareState {
   published: CloudflareSite | null;
   /// The address whose tunnel and record a stop left on Cloudflare.
   leftover: string | null;
+  /// Whether that address can be published again without a sign-in.
+  can_restart: boolean;
 }
 
 export interface CloudflareRecord { kind: string; content: string }
@@ -31,7 +33,7 @@ export function cloudflareSubtitle(state: CloudflareState | null): string | null
   if (state.published !== null) return state.published.connected ? state.published.url : `${state.published.url} is not connected`;
   if (!state.can_change) return null;
   if (state.unavailable !== null) return state.unavailable;
-  return state.leftover !== null ? `${state.leftover} is still on Cloudflare` : "Give this server an address on your own domain";
+  return state.leftover !== null ? `${state.leftover} is stopped` : "Give your webhooks an address on your own domain";
 }
 
 /// What the card shows. `leftover` is an address still to remove from Cloudflare.

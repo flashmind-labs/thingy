@@ -30,6 +30,16 @@ use tokio::time::timeout;
 
 pub const FASTMAIL: &str = "fastmail";
 
+/// Cloudflare, which publishes the server for its owner. Its tools are not offered to the agent.
+pub(crate) const CLOUDFLARE: &str = "cloudflare";
+/// What publishing needs: the tunnel, its DNS record and the owner's domains.
+const CLOUDFLARE_SCOPES: [&str; 4] = [
+    "argotunnel.write",
+    "dns.write",
+    "zone.read",
+    "offline_access",
+];
+
 /// The argument that picks the Fastmail account when there are several.
 const ACCOUNT: &str = "account";
 
@@ -155,6 +165,23 @@ impl McpSlot {
         registry
     }
 
+    /// The fixed config of the known server `name`, at the fake a test put in its place.
+    pub(crate) fn preset(&self, name: &str) -> Option<McpServerConfig> {
+        let mut config = preset(name)?;
+
+        if let Some(url) = self.url.get() {
+            config.url = Some(url.clone());
+        }
+
+        Some(config)
+    }
+
+    /// Sends every known server's calls to `url`.
+    #[cfg(test)]
+    pub(crate) fn point_at(&self, url: String) {
+        let _ = self.url.set(url);
+    }
+
     /// Forgets `stale` unless a newer registry already replaced it.
     pub(crate) async fn discard(&self, stale: &Arc<McpRegistry>) {
         let mut current = self.current.lock().await;
@@ -220,6 +247,15 @@ impl McpSlot {
 
 /// The fixed part of a known server's config, so a row can never change its URL.
 pub(crate) fn preset(name: &str) -> Option<McpServerConfig> {
+    if name == CLOUDFLARE {
+        return Some(McpServerConfig {
+            name: name.to_owned(),
+            url: Some("https://mcp.cloudflare.com/mcp".to_owned()),
+            scopes: CLOUDFLARE_SCOPES.map(str::to_owned).to_vec(),
+            ..Default::default()
+        });
+    }
+
     is_fastmail(name).then(|| McpServerConfig {
         name: name.to_owned(),
         url: Some("https://api.fastmail.com/mcp".to_owned()),
@@ -243,16 +279,20 @@ pub fn check_redirect(redirect_uri: &str) -> Result<()> {
 /// The scope Fastmail's MCP server asks for.
 const FASTMAIL_SCOPE: &str = "https://www.fastmail.com/dev/mcp";
 
-/// The name Fastmail shows on its sign-in page.
+/// The name shown on the sign-in page.
 const CLIENT_NAME: &str = "Thingy";
 
 /// Registers a sign-in client with the authorization server of the MCP
-/// server at `url` and returns its id.
+/// server at `url` and returns its id. No `scopes` means Fastmail's.
 ///
 /// rmcp registers one itself, but adds `offline_access` to the scope it
 /// registers, and Fastmail refuses that registration. The sign-in itself
 /// may still ask for `offline_access`.
-pub(crate) async fn register_client(url: &str, redirect_uri: &str) -> Result<String> {
+pub(crate) async fn register_client(
+    url: &str,
+    redirect_uri: &str,
+    scopes: &[String],
+) -> Result<String> {
     let metadata_url = Url::parse(url)?.join("/.well-known/oauth-authorization-server")?;
     let http = thingy_proto::https::client()
         .timeout(CALL_TIMEOUT)
@@ -270,7 +310,10 @@ pub(crate) async fn register_client(url: &str, redirect_uri: &str) -> Result<Str
         grant_types: ["authorization_code", "refresh_token"],
         token_endpoint_auth_method: "none",
         response_types: ["code"],
-        scope: FASTMAIL_SCOPE,
+        scope: match scopes {
+            [] => FASTMAIL_SCOPE.to_owned(),
+            scopes => scopes.join(" "),
+        },
     };
     let response = http
         .post(metadata.registration_endpoint)
@@ -302,7 +345,7 @@ struct Registration<'a> {
     grant_types: [&'a str; 2],
     token_endpoint_auth_method: &'a str,
     response_types: [&'a str; 1],
-    scope: &'a str,
+    scope: String,
 }
 
 #[derive(Deserialize)]

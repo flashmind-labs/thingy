@@ -252,6 +252,8 @@ pub fn router() -> Router {
         .call(super::cloudflare::publish_on_cloudflare)
         .call(super::cloudflare::stop_cloudflare)
         .call(super::cloudflare::remove_cloudflare)
+        .call(super::cloudflare::restart_cloudflare)
+        .call(super::cloudflare::sign_out_cloudflare)
         .call(super::dashboards::list_dashboards)
         .call(super::dashboards::get_dashboard)
         .call(super::dashboards::delete_dashboard)

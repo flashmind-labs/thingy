@@ -10,7 +10,8 @@ use crate::{
 use std::time::Duration;
 use thingy_proto::{
     ApiError, CloudflarePublished, CloudflareState, FinishCloudflareSignIn, GetCloudflare,
-    PublishOnCloudflare, RemoveCloudflare, StartCloudflareSignIn, StopCloudflare,
+    PublishOnCloudflare, RemoveCloudflare, RestartCloudflare, SignOutCloudflare,
+    StartCloudflareSignIn, StopCloudflare,
 };
 
 /// How long a change may take: the server makes several calls to Cloudflare for one.
@@ -38,6 +39,7 @@ impl Thingy {
                     let finish = FinishCloudflareSignIn {
                         code: callback.code,
                         state: callback.state,
+                        issuer: callback.issuer,
                     };
                     plain(self.call_within(finish, CHANGE_WAIT).await).map(drop)
                 },
@@ -63,6 +65,15 @@ impl Thingy {
 
     pub async fn stop_cloudflare(&self) -> Result<CloudflareState> {
         plain(self.call(StopCloudflare {}).await)
+    }
+
+    /// Publishes at the stopped address again, without a sign-in.
+    pub async fn restart_cloudflare(&self) -> Result<CloudflareState> {
+        plain(self.call(RestartCloudflare {}).await)
+    }
+
+    pub async fn sign_out_cloudflare(&self) -> Result<CloudflareState> {
+        plain(self.call_within(SignOutCloudflare {}, CHANGE_WAIT).await)
     }
 
     /// Removes what a stop left on Cloudflare, or only forgets it.

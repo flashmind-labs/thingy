@@ -5,28 +5,24 @@ use super::App;
 use crate::{
     AsyncMutex,
     account::{credentials::ServerAuthOwner, user::User},
-    agent::auth::{Pkce, random_state, validate_loopback_redirect},
-    apps::cloudflare::{
-        self, Api, CALLBACK_PATH, CloudflareError, Endpoints, Install, Plan, Published, Runner,
-        Site, Zone,
-    },
+    apps::cloudflare::{self, Api, CloudflareError, Install, Plan, Published, Runner, Site, Zone},
     protocol::{
         ApiError, CloudflarePublished, CloudflareRecord, CloudflareSite, CloudflareState,
         CloudflareZone, ProviderAuthStart, PublishOnCloudflare,
-        http::{SERVER_PATH, ServerInfo, decode},
     },
 };
 use anyhow::{Context, Result};
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+use uuid::Uuid;
 
-/// How long a sign-in may take in the browser, and how long it is good for after.
-const SIGN_IN_TTL: Duration = Duration::from_secs(10 * 60);
+/// How long the domains are shown before they are read again.
+const ZONES_TTL: Duration = Duration::from_secs(10 * 60);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long Settings waits for the public address to answer.
 const CHECK_WAIT: Duration = Duration::from_secs(5);
@@ -37,23 +33,6 @@ const SETTLE: Duration = Duration::from_secs(10);
 const SEALED_AS: &str = "cloudflare tunnel";
 const SIGN_IN_FIRST: &str = "Sign in with Cloudflare first.";
 
-/// A sign-in under way in the browser.
-struct Pending {
-    state: String,
-    client_id: String,
-    verifier: SecretString,
-    redirect_uri: String,
-    created: Instant,
-}
-
-/// A finished sign-in, kept in memory only.
-#[derive(Clone)]
-struct Session {
-    token: SecretString,
-    zones: Vec<Zone>,
-    created: Instant,
-}
-
 /// What the server saves about its place on Cloudflare.
 #[derive(Clone, Serialize, Deserialize)]
 struct Saved {
@@ -62,28 +41,47 @@ struct Saved {
     active: bool,
 }
 
+/// The owner's domains and when they were read.
+#[derive(Default)]
+struct Zones(Mutex<Option<(Instant, Vec<Zone>)>>);
+
+impl Zones {
+    fn get(&self) -> Option<Vec<Zone>> {
+        let known = crate::lock(&self.0);
+        known
+            .as_ref()
+            .filter(|(read, _)| read.elapsed() < ZONES_TTL)
+            .map(|(_, zones)| zones.clone())
+    }
+
+    fn set(&self, zones: Option<Vec<Zone>>) {
+        *crate::lock(&self.0) = zones.map(|zones| (Instant::now(), zones));
+    }
+}
+
 pub(super) struct Cloudflare {
-    endpoints: Endpoints,
     runner: Runner,
-    pending: Mutex<Option<Pending>>,
-    session: Mutex<Option<Session>>,
+    /// The owner's domains, as last read.
+    zones: Zones,
+    /// Stands in for a webhook's token when the server looks whether the
+    /// address reaches it, since only webhooks are open there.
+    probe: String,
     /// Held while something on Cloudflare changes.
     changing: AsyncMutex<()>,
 }
 
 impl Default for Cloudflare {
     fn default() -> Self {
-        Self::new(Endpoints::default(), Install::find())
+        Self::new(Install::find())
     }
 }
 
 impl Cloudflare {
-    fn new(endpoints: Endpoints, install: Option<Install>) -> Self {
+    fn new(install: Option<Install>) -> Self {
         Self {
-            endpoints,
             runner: Runner::new(install),
-            pending: Mutex::default(),
-            session: Mutex::default(),
+            zones: Zones::default(),
+            probe: Uuid::new_v4().simple().to_string(),
             changing: AsyncMutex::default(),
         }
     }
@@ -92,16 +90,6 @@ impl Cloudflare {
         (!self.runner.installed()).then(|| {
             "This server has no cloudflared. Use the Thingy server image, or install it.".to_owned()
         })
-    }
-
-    fn session(&self) -> Option<Session> {
-        let mut session = crate::lock(&self.session);
-        session.take_if(|session| session.created.elapsed() >= SIGN_IN_TTL);
-        session.clone()
-    }
-
-    fn api(&self, session: &Session) -> Result<Api, ApiError> {
-        Ok(Api::new(client()?, &self.endpoints, session.token.clone()))
     }
 }
 
@@ -119,9 +107,20 @@ impl App {
     pub(crate) async fn cloudflare_state(&self, user: &User) -> Result<CloudflareState> {
         let can_change = self.is_owner(user).await?;
         let saved = self.cloudflare_saved().await?;
-        let session = self.cloudflare.session().filter(|_| can_change);
-        let signed_in = session.is_some();
-        let zones = session.map(|session| session.zones).unwrap_or_default();
+        let active = saved.as_ref().is_some_and(|saved| saved.active);
+        // The domains matter only while there is an address to pick.
+        let zones = match can_change && !active {
+            true => self.cloudflare_zones(user).await.unwrap_or_else(|error| {
+                log::warn!("cloudflare: unable to use the sign-in: {error}");
+                None
+            }),
+            false => None,
+        };
+        let signed_in = match active {
+            true => can_change && user.has_cloudflare().await?,
+            false => zones.is_some(),
+        };
+        let can_restart = can_change && saved.as_ref().is_some_and(|saved| self.restarts(saved));
         let (published, leftover) = match saved {
             Some(Saved { site, active: true }) => {
                 let problem = self.site_problem(&site).await;
@@ -141,6 +140,7 @@ impl App {
             can_change,
             signed_in,
             zones: zones
+                .unwrap_or_default()
                 .into_iter()
                 .map(|zone| CloudflareZone {
                     id: zone.id,
@@ -149,6 +149,7 @@ impl App {
                 .collect(),
             published,
             leftover,
+            can_restart,
         })
     }
 
@@ -164,28 +165,7 @@ impl App {
             return Err(ApiError::bad_request(why));
         }
 
-        validate_loopback_redirect(redirect_uri, CALLBACK_PATH)
-            .map_err(|error| ApiError::bad_request(error.to_string()))?;
-        let endpoints = &self.cloudflare.endpoints;
-        let client_id = cloudflare::register(&client()?, endpoints, redirect_uri)
-            .await
-            .map_err(refused)?;
-        let pkce = Pkce::generate();
-        let state = random_state();
-        let url = cloudflare::authorize_url(endpoints, &client_id, redirect_uri, &pkce, &state)
-            .context("building the Cloudflare sign-in page")?;
-        *crate::lock(&self.cloudflare.pending) = Some(Pending {
-            state: state.clone(),
-            client_id,
-            verifier: pkce.verifier,
-            redirect_uri: redirect_uri.to_owned(),
-            created: Instant::now(),
-        });
-
-        Ok(ProviderAuthStart {
-            auth_url: url.into(),
-            state,
-        })
+        user.start_cloudflare_auth(redirect_uri).await
     }
 
     /// Finishes the sign-in and reads the owner's domains.
@@ -194,34 +174,51 @@ impl App {
         user: &User,
         code: &str,
         state: &str,
+        issuer: Option<&str>,
     ) -> Result<CloudflareState, ApiError> {
         self.require_owner(user).await?;
-        let pending = crate::lock(&self.cloudflare.pending)
-            .take_if(|pending| pending.state == state)
-            .filter(|pending| pending.created.elapsed() < SIGN_IN_TTL)
-            .ok_or_else(|| ApiError::bad_request("This sign-in expired. Start it again."))?;
-        let token = cloudflare::exchange(
-            &client()?,
-            &self.cloudflare.endpoints,
-            &pending.client_id,
-            &pending.redirect_uri,
-            code,
-            &pending.verifier,
-        )
-        .await
-        .map_err(refused)?;
-        let mut session = Session {
-            token,
-            zones: Vec::new(),
-            created: Instant::now(),
-        };
-        session.zones = self
-            .cloudflare
-            .api(&session)?
-            .zones()
+        user.finish_cloudflare_auth(code, state, issuer)
             .await
-            .map_err(refused)?;
-        *crate::lock(&self.cloudflare.session) = Some(session);
+            .map_err(|error| {
+                log::warn!("cloudflare: the sign-in did not finish: {error:#}");
+                ApiError::bad_request("The Cloudflare sign-in did not finish. Start it again.")
+            })?;
+        self.cloudflare.zones.set(None);
+        self.cloudflare_zones(user).await.map_err(refused)?;
+        Ok(self.cloudflare_state(user).await?)
+    }
+
+    /// The owner's domains; `None` when the owner has to sign in.
+    async fn cloudflare_zones(&self, user: &User) -> Result<Option<Vec<Zone>>, CloudflareError> {
+        let signed_in = user.has_cloudflare().await;
+
+        if !signed_in.map_err(CloudflareError::Unreachable)? {
+            self.cloudflare.zones.set(None);
+            return Ok(None);
+        }
+
+        if let Some(zones) = self.cloudflare.zones.get() {
+            return Ok(Some(zones));
+        }
+
+        match Api::new(user).zones().await {
+            Ok(zones) => {
+                self.cloudflare.zones.set(Some(zones.clone()));
+                Ok(Some(zones))
+            }
+            Err(CloudflareError::SignedOut) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Forgets the sign-in. A running tunnel stays.
+    pub(crate) async fn sign_out_cloudflare(
+        &self,
+        user: &User,
+    ) -> Result<CloudflareState, ApiError> {
+        self.require_owner(user).await?;
+        user.remove_cloudflare_login().await?;
+        self.cloudflare.zones.set(None);
         Ok(self.cloudflare_state(user).await?)
     }
 
@@ -256,17 +253,17 @@ impl App {
         let listen = self
             .http_listen
             .ok_or_else(|| ApiError::bad_request("This server does not listen on HTTP."))?;
-        let session = self
-            .cloudflare
-            .session()
+        let zones = self
+            .cloudflare_zones(user)
+            .await
+            .map_err(refused)?
             .ok_or_else(|| ApiError::bad_request(SIGN_IN_FIRST))?;
-        let zone = session
-            .zones
+        let zone = zones
             .iter()
             .find(|known| known.id == zone)
             .ok_or_else(|| ApiError::bad_request("Pick one of your domains."))?;
         let host = cloudflare::hostname(&name, &zone.name).map_err(refused)?;
-        let api = self.cloudflare.api(&session)?;
+        let api = Api::new(user);
 
         match self.cloudflare_saved().await? {
             Some(Saved { active: true, .. }) => {
@@ -324,7 +321,6 @@ impl App {
 
         self.cloudflare.runner.start(site.token()).await;
         self.set_public_url(Some(site.url()), user.id()).await?;
-        *crate::lock(&self.cloudflare.session) = None;
         Ok(CloudflarePublished {
             state: self.cloudflare_state(user).await?,
             in_use: Vec::new(),
@@ -347,6 +343,33 @@ impl App {
         Ok(self.cloudflare_state(user).await?)
     }
 
+    /// Runs a stopped tunnel again, which needs no sign-in.
+    pub(crate) async fn restart_cloudflare(
+        &self,
+        user: &User,
+    ) -> Result<CloudflareState, ApiError> {
+        self.require_owner(user).await?;
+        let _changing = self.change_cloudflare()?;
+        let mut saved = self
+            .cloudflare_saved()
+            .await?
+            .filter(|saved| self.restarts(saved))
+            .ok_or_else(|| ApiError::bad_request("Publish the address again instead."))?;
+        saved.active = true;
+        self.save_cloudflare(Some(&saved), user.id()).await?;
+        self.cloudflare.runner.start(saved.site.token()).await;
+        self.match_public_url(&saved, user.id()).await?;
+        Ok(self.cloudflare_state(user).await?)
+    }
+
+    /// Whether `saved` is stopped and still leads only webhooks to this server.
+    fn restarts(&self, Saved { site, active }: &Saved) -> bool {
+        !active
+            && site.webhooks_only
+            && self.cloudflare.runner.installed()
+            && self.http_listen.map(cloudflare::origin).as_ref() == Some(&site.origin)
+    }
+
     /// Removes the tunnel and record a stop left on Cloudflare; `forget`
     /// leaves them there and only drops them from the server.
     pub(crate) async fn remove_cloudflare(
@@ -363,12 +386,11 @@ impl App {
             }
             Some(Saved { site, .. }) => {
                 if !forget {
-                    let session = self
-                        .cloudflare
-                        .session()
-                        .ok_or_else(|| ApiError::bad_request(SIGN_IN_FIRST))?;
-                    let api = self.cloudflare.api(&session)?;
-                    api.remove(&site, &[]).await.map_err(refused)?;
+                    if !user.has_cloudflare().await? {
+                        return Err(ApiError::bad_request(SIGN_IN_FIRST));
+                    }
+
+                    Api::new(user).remove(&site, &[]).await.map_err(refused)?;
                 }
 
                 self.save_cloudflare(None, user.id()).await?;
@@ -382,7 +404,7 @@ impl App {
     /// Runs the saved tunnel again after a restart. The server starts without
     /// it when it cannot: only the public address needs it.
     pub async fn start_cloudflare(&self) {
-        let saved = match self.cloudflare_saved().await {
+        let mut saved = match self.cloudflare_saved().await {
             Ok(Some(saved)) => saved,
             Ok(None) => return,
             Err(error) => {
@@ -390,6 +412,16 @@ impl App {
                 return;
             }
         };
+
+        // It would open all of the server: only publishing it again closes the rest.
+        if saved.active && !saved.site.webhooks_only {
+            log::warn!("cloudflare: stopped a tunnel that opened more than webhooks");
+            saved.active = false;
+
+            if let Err(error) = self.save_cloudflare(Some(&saved), SEALED_AS).await {
+                log::error!("cloudflare: unable to save the stop: {error:#}");
+            }
+        }
 
         if saved.active {
             self.cloudflare.runner.start(saved.site.token()).await;
@@ -447,19 +479,19 @@ impl App {
         self.address_problem(&site.url()).await
     }
 
+    /// Whether `token` is this server looking for itself, not a webhook's.
+    pub(crate) fn is_cloudflare_probe(&self, token: &str) -> bool {
+        token == self.cloudflare.probe
+    }
+
     /// Why `base` does not reach this server; `None` when it does.
     async fn address_problem(&self, base: &str) -> Option<String> {
-        let url = format!("{base}{SERVER_PATH}");
-        let look = async {
-            let answer = client().ok()?.get(url).send().await.ok()?;
-            let info: ServerInfo = decode(&answer.bytes().await.ok()?).ok()?;
-            Some(info.id)
-        };
+        let url = format!("{base}/webhooks/{}", self.cloudflare.probe);
+        let look = async { Some(client().ok()?.post(url).send().await.ok()?.status()) };
 
         match tokio::time::timeout(CHECK_WAIT, look).await {
-            Ok(Some(id)) if self.server_id.is_some_and(|ours| ours.to_string() == id) => None,
-            Ok(Some(_)) => Some("Another server answers at this address.".to_owned()),
-            _ => Some("The address does not answer yet.".to_owned()),
+            Ok(Some(StatusCode::NO_CONTENT)) => None,
+            _ => Some("The address does not reach this server yet.".to_owned()),
         }
     }
 

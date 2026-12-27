@@ -198,9 +198,6 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dcard { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; -webkit-user-select: none; user-select: none }
 .dcard .head { display: flex; align-items: center; gap: 12px; padding: 12px 12px 0 }
 .dcard .head .dapp { width: 32px; height: 32px; font-size: 14px; background: var(--elev); border: 0 }
-.dcard.dcloud > .dmuted { padding: 10px 12px 0; font-size: 13px; line-height: 1.5 }
-.dcard.dcloud > .derr { margin: 10px 12px 0 }
-.dcard.dcloud .tt { display: grid; gap: 2px; min-width: 0 }
 .dcard .head b { font-size: 14px; line-height: 20px; font-weight: 600 }
 .dcard .head small { font-size: 12px; line-height: 16px; color: var(--muted) }
 /* Labels stay on one line: the column grows to the longest, up to 140px. */
@@ -898,6 +895,16 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dfrow-pairs input { height: 30px }
 .dfrow-pairs input:focus { box-shadow: 0 1px var(--accent) }
 .dfrow-pairs > .dbtn { min-height: 28px; margin-left: -9px }
+.dcloud .dsecret-top small b { font: inherit; font-weight: 500; color: var(--fg) }
+.dcloud-account { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 14px; font-size: 12px }
+.dcloud-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--dim) }
+.dcloud-dot.on { background: var(--accent) }
+.dcloud-address { display: flex; align-items: center; max-width: 100%; font-size: 12.5px }
+.dcloud-address > input { flex: 0 1 auto; width: auto; height: 24px; box-sizing: content-box; border-bottom: 1px dashed var(--dim); font-family: inherit }
+.dcloud-address > input:focus { border-bottom: 1px solid var(--accent) }
+.dcloud > .dmodels-intro { margin-bottom: 12px }
+.dcloud-address .dfrow-pick { flex: 0 1 auto; width: auto; min-width: 0 }
+.dcloud-address select { font-family: inherit }
 .dsegs { display: inline-flex; gap: 2px; margin: 6px 0; padding: 2px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--fg) 6%, transparent) }
 .dsegs button { min-height: 24px; padding: 0 11px; border: 0; border-radius: calc(var(--radius-sm) - 2px); background: none; color: var(--muted); font: inherit; font-size: 12.5px; white-space: nowrap; cursor: pointer }
 .dsegs button:hover:enabled { color: var(--fg) }

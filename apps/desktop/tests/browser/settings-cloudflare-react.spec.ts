@@ -3,10 +3,10 @@ import { openDesktop } from "./harness.ts";
 
 const linked = { link: "linked", signed_out: false, server: true, live: false, session: null };
 const settings = { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false };
-const state = { unavailable: null, can_change: true, signed_in: false, zones: [], published: null, leftover: null };
+const state = { unavailable: null, can_change: true, signed_in: false, zones: [], published: null, leftover: null, can_restart: false };
 const url = "https://thingy.example.com";
 const signedIn = { ...state, signed_in: true, zones: [{ id: "z1", name: "example.com" }, { id: "z2", name: "example.org" }] };
-const published = { ...state, published: { url, connected: true, problem: null } };
+const published = { ...state, signed_in: true, published: { url, connected: true, problem: null } };
 const base = {
   status: linked, settings, list_devices: { devices: [], server: "answered" },
   list_webhooks: { public_url: null, http_listen: "http://[::]:47122", webhooks: [] },
@@ -32,9 +32,11 @@ const shot = async (page: Page, name: string) => {
   if (process.env.CLOUDFLARE_SCREENS) await page.getByRole("dialog", { name: "Settings" }).screenshot({ path: `${process.env.CLOUDFLARE_SCREENS}/${name}.png` });
 };
 
-test("sign in, pick a name and publish from Integrations, then stop", async ({ page }) => {
+test("sign in once, publish from Integrations, stop, start again and sign out", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
   await openDesktop(page, {
-    ...base, publish_on_cloudflare: { state: published, in_use: [] }, stop_cloudflare: { ...state, leftover: url },
+    ...base, publish_on_cloudflare: { state: published, in_use: [] }, stop_cloudflare: { ...signedIn, leftover: url, can_restart: true },
+    restart_cloudflare: published, sign_out_cloudflare: { ...published, signed_in: false },
   });
   const card = await openCloudflare(page);
   await expect(card).toContainText("Requested scopes");
@@ -44,15 +46,22 @@ test("sign in, pick a name and publish from Integrations, then stop", async ({ p
   await card.getByLabel("Name").fill("not a name");
   await expect(card.getByRole("button", { name: "Publish" })).toBeDisabled();
   await card.getByLabel("Name").fill("thingy");
-  await expect(card).toContainText("https://thingy.example.com");
+  await expect(card.getByLabel("Domain")).toHaveValue("z1");
   await shot(page, "2-pick");
   await card.getByRole("button", { name: "Publish" }).click();
 
-  await expect(card).toContainText("Connected through Cloudflare");
+  await expect(card).toContainText("Only webhooks are open");
   expect(await calls(page, "publish_on_cloudflare")).toEqual([{ zone: "z1", name: "thingy", replace: false }]);
   await shot(page, "3-published");
   await card.getByRole("button", { name: "Stop publishing" }).click();
-  await expect(card).toContainText("still on Cloudflare");
+  await expect(card).toContainText("still set up on Cloudflare");
+  await expect(card.getByRole("button", { name: "Sign in with Cloudflare" })).toHaveCount(0);
+  await shot(page, "6-stopped");
+  await card.getByRole("button", { name: "Start again" }).click();
+  await expect(card).toContainText("Only webhooks are open");
+  await card.getByRole("button", { name: "Sign out" }).click();
+  await expect(card.getByRole("button", { name: "Sign out" })).toHaveCount(0);
+  await expect(card).toContainText("Only webhooks are open");
 });
 
 test("Webhooks shows the address Cloudflare set, and leads to its page", async ({ page }) => {
@@ -67,6 +76,7 @@ test("Webhooks shows the address Cloudflare set, and leads to its page", async (
 });
 
 test("a name in use is replaced only when the owner says so", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
   await openDesktop(page, {
     ...base, get_cloudflare: signedIn,
     publish_on_cloudflare: { state: signedIn, in_use: [{ kind: "A", content: "192.0.2.1" }] },
@@ -93,7 +103,7 @@ test("an address left on Cloudflare can be forgotten without a sign-in", async (
   await openDesktop(page, { ...base, get_cloudflare: { ...state, leftover: url }, remove_cloudflare: state });
   const card = await openCloudflare(page);
   await card.getByRole("button", { name: "Forget" }).click();
-  await expect(card).not.toContainText("still on Cloudflare");
+  await expect(card).not.toContainText("still set up on Cloudflare");
   expect(await calls(page, "remove_cloudflare")).toEqual([{ forget: true }]);
 });
 

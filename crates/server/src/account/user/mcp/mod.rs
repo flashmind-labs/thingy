@@ -1,5 +1,6 @@
 //! The user's MCP servers. The registry is built on first use.
 
+mod cloudflare;
 mod custom;
 mod fastmail;
 mod telegram;
@@ -13,7 +14,8 @@ use crate::{
             offered, ready,
         },
         mcp::{
-            FASTMAIL, FastmailAccount, app_tools, display_name, is_fastmail, lost_login, preset,
+            CLOUDFLARE, FASTMAIL, FastmailAccount, app_tools, display_name, is_fastmail,
+            lost_login, preset, register_client,
         },
         permissions::ServerHints,
         shelf::Group,
@@ -25,7 +27,7 @@ use crate::{
     protocol::{McpServer, Notice},
     store::McpServerRow,
 };
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use flashmind::{
     tools::mcp::{McpRegistry, McpToolCallResult},
     types::Tool,
@@ -76,6 +78,17 @@ impl User {
             return;
         }
 
+        // What it published goes on without it, so Settings asks only when it is needed.
+        if name == CLOUDFLARE {
+            log::info!("mcp: the Cloudflare sign-in ended; user={self}");
+
+            if let Err(error) = self.remove_mcp(name).await {
+                log::warn!("mcp: unable to forget the Cloudflare sign-in: {error:#}");
+            }
+
+            return;
+        }
+
         let address = self
             .fastmail_accounts()
             .await
@@ -117,6 +130,34 @@ impl User {
         let _ = self.notifications.send(notice);
     }
 
+    /// Starts a sign-in to the known server `name` and returns its URL.
+    async fn start_preset_auth(&self, name: String, redirect_uri: &str) -> Result<String> {
+        let mut config = self.mcp.preset(&name).context("unknown MCP server")?;
+        let registry = self.mcp_registry().await;
+        let started = async {
+            let url = config.url.as_deref().context("the preset has no URL")?;
+            config.client_id = Some(register_client(url, redirect_uri, &config.scopes).await?);
+            registry.add(config).await?;
+            registry.start_auth(&name, redirect_uri).await
+        };
+        let auth_url = self.mcp.bounded(&registry, &name, started).await?;
+
+        if let Some(state) = state_of(&auth_url)
+            && let Ok(mut flows) = self.mcp_flows.lock()
+        {
+            flows.retain(|_, flow| flow.started.elapsed() < FLOW_TTL && flow.server != name);
+            flows.insert(
+                state,
+                Flow {
+                    server: name,
+                    started: Instant::now(),
+                },
+            );
+        }
+
+        Ok(auth_url)
+    }
+
     pub(super) async fn mcp_registry(&self) -> Arc<McpRegistry> {
         self.mcp.get(&self.me).await
     }
@@ -139,6 +180,7 @@ impl User {
         let mut slugs: HashSet<String> = rows
             .iter()
             .filter(|row| row.credentials.is_some() && preset(&row.name).is_some())
+            .filter(|row| row.name != CLOUDFLARE)
             .map(|row| {
                 if is_fastmail(&row.name) {
                     FASTMAIL.to_owned()

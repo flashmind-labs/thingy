@@ -1,14 +1,19 @@
 use super::{api::Record, *};
+use crate::{
+    account::user::User,
+    store::{Store, TestDb},
+};
 use axum::{
     Json, Router,
     extract::{Request, State},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::ExposeSecret;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
+    ops::Deref,
     sync::{Arc, Mutex},
 };
 use tokio::net::TcpListener;
@@ -24,45 +29,91 @@ struct Script {
     answers: HashMap<String, (u16, Value)>,
     /// Once the first call is made, the second one answers this.
     then: Option<(String, String, (u16, Value))>,
+    /// Whether Cloudflare ended the sign-in.
+    ended: bool,
 }
 
-/// A Cloudflare with one domain, `example.com`.
+/// A Cloudflare with one domain, `example.com`, behind an MCP server with a sign-in.
 pub(crate) struct Fake {
-    pub(crate) endpoints: Endpoints,
+    /// Where it is, which is also the issuer of its sign-ins.
+    pub(crate) url: String,
     script: Arc<Mutex<Script>>,
     _serving: AbortOnDropHandle<()>,
 }
 
-async fn answer(State(script): State<Arc<Mutex<Script>>>, request: Request) -> Response {
+#[derive(Clone)]
+struct Server {
+    url: String,
+    script: Arc<Mutex<Script>>,
+}
+
+async fn answer(State(Server { url, script }): State<Server>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let bytes = axum::body::to_bytes(body, 1 << 20).await.unwrap();
 
     match parts.uri.path() {
+        "/.well-known/oauth-authorization-server" => {
+            return Json(json!({
+                "issuer": url,
+                "authorization_endpoint": format!("{url}/authorize"),
+                "token_endpoint": format!("{url}/token"),
+                "registration_endpoint": format!("{url}/register"),
+                "response_types_supported": ["code"],
+                "code_challenge_methods_supported": ["S256"],
+                "authorization_response_iss_parameter_supported": true,
+            }))
+            .into_response();
+        }
         "/register" => {
             return (StatusCode::CREATED, Json(json!({"client_id": "made"}))).into_response();
         }
         "/token" => {
-            let form = String::from_utf8_lossy(&bytes).into_owned();
-            let mut script = script.lock().unwrap();
-            script.asked.push(("token".to_owned(), Value::String(form)));
-            return Json(json!({"access_token": "access"})).into_response();
+            let form = String::from_utf8_lossy(&bytes);
+
+            if form.contains("grant_type=refresh_token") && script.lock().unwrap().ended {
+                let gone = json!({"error": "invalid_grant"});
+                return (StatusCode::BAD_REQUEST, Json(gone)).into_response();
+            }
+
+            return Json(json!({"access_token": "access", "token_type": "Bearer",
+                "expires_in": 3600, "refresh_token": "refresh"}))
+            .into_response();
         }
-        _ => {}
+        "/mcp" => {}
+        _ => return StatusCode::NOT_FOUND.into_response(),
     }
 
-    if parts.headers["authorization"] != "Bearer access" {
+    let signed_in = parts
+        .headers
+        .get("authorization")
+        .is_some_and(|token| token == "Bearer access");
+
+    if !signed_in || script.lock().unwrap().ended {
         return StatusCode::UNAUTHORIZED.into_response();
     }
 
-    let rpc: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(rpc["params"]["name"], "execute");
-    let code = rpc["params"]["arguments"]["code"].as_str().unwrap();
-    let q = code.strip_prefix("async () => { const q = ").unwrap();
-    let q: Value = serde_json::from_str(q.split(";\n").next().unwrap()).unwrap();
-    let (status, body) = cloudflare(&script, &q);
-    let text = json!({"status": status, "body": body}).to_string();
-    let result = json!({"content": [{"type": "text", "text": text}]});
-    Json(json!({"jsonrpc": "2.0", "id": 1, "result": result})).into_response()
+    let rpc: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    let result = match rpc["method"].as_str() {
+        Some("initialize") => json!({
+            "protocolVersion": rpc["params"]["protocolVersion"],
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "cloudflare", "version": "1"},
+        }),
+        Some("tools/list") => json!({"tools": [
+            {"name": "execute", "inputSchema": {"type": "object"}},
+        ]}),
+        Some("tools/call") => {
+            assert_eq!(rpc["params"]["name"], "execute");
+            let code = rpc["params"]["arguments"]["code"].as_str().unwrap();
+            let q = code.strip_prefix("async () => { const q = ").unwrap();
+            let q: Value = serde_json::from_str(q.split(";\n").next().unwrap()).unwrap();
+            let (status, body) = cloudflare(&script, &q);
+            let text = json!({"status": status, "body": body}).to_string();
+            json!({"content": [{"type": "text", "text": text}]})
+        }
+        _ => return StatusCode::ACCEPTED.into_response(),
+    };
+    Json(json!({"jsonrpc": "2.0", "id": rpc["id"], "result": result})).into_response()
 }
 
 /// What the Cloudflare API behind the tool says to `q`.
@@ -105,29 +156,32 @@ impl Fake {
     pub(crate) async fn start() -> Self {
         let script = Arc::new(Mutex::new(Script::default()));
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let app = Router::new().fallback(answer).with_state(script.clone());
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = Server {
+            url: url.clone(),
+            script: script.clone(),
+        };
+        let app = Router::new().fallback(answer).with_state(server);
         let serving = tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
         });
         Self {
-            endpoints: Endpoints {
-                register: format!("{base}/register"),
-                authorize: format!("{base}/authorize"),
-                token: format!("{base}/token"),
-                mcp: format!("{base}/mcp"),
-            },
+            url,
             script,
             _serving: AbortOnDropHandle::new(serving),
         }
     }
 
-    fn api(&self) -> Api {
-        Api::new(
-            thingy_proto::https::client().build().unwrap(),
-            &self.endpoints,
-            SecretString::from("access"),
-        )
+    /// `id`, whose Cloudflare this is.
+    pub(crate) fn user(&self, store: Store, id: &str) -> Arc<User> {
+        let user = User::for_test(store, id);
+        user.mcp.point_at(format!("{}/mcp", self.url));
+        user
+    }
+
+    /// Ends the sign-in, as Cloudflare does after 30 days.
+    pub(crate) fn end_sign_in(&self) {
+        self.script.lock().unwrap().ended = true;
     }
 
     pub(crate) fn says(&self, call: &str, status: u16, value: Value) {
@@ -149,6 +203,46 @@ impl Fake {
         let script = self.script.lock().unwrap();
         let asked = script.asked.iter().rev().find(|(asked, _)| asked == call);
         asked.unwrap().1.clone()
+    }
+}
+
+/// The fake with its owner signed in.
+struct Owned {
+    fake: Fake,
+    owner: Arc<User>,
+    _db: TestDb,
+}
+
+impl Deref for Owned {
+    type Target = Fake;
+
+    fn deref(&self) -> &Fake {
+        &self.fake
+    }
+}
+
+impl Owned {
+    async fn start() -> Self {
+        let fake = Fake::start().await;
+        let db = TestDb::new().await.unwrap();
+        let owner = fake.user(db.store().await.unwrap(), "owner");
+        let started = owner
+            .start_cloudflare_auth("http://127.0.0.1:47131/callback")
+            .await
+            .unwrap();
+        owner
+            .finish_cloudflare_auth("code", &started.state, Some(&fake.url))
+            .await
+            .unwrap();
+        Self {
+            fake,
+            owner,
+            _db: db,
+        }
+    }
+
+    fn api(&self) -> Api<'_> {
+        Api::new(&self.owner)
     }
 
     async fn publish(&self, replace: bool) -> Result<Published, CloudflareError> {
@@ -177,7 +271,7 @@ fn site_of(published: Published) -> (Site, Vec<Record>) {
 
 #[tokio::test]
 async fn publishing_routes_only_the_name_to_the_server() {
-    let fake = Fake::start().await;
+    let fake = Owned::start().await;
     let (site, _) = site_of(fake.publish(false).await.unwrap());
 
     assert_eq!(site.url(), "https://thingy.example.com");
@@ -186,7 +280,7 @@ async fn publishing_routes_only_the_name_to_the_server() {
     assert_eq!(
         fake.body(&format!("PUT {TUNNEL}/t1/configurations"))["config"]["ingress"],
         json!([
-            {"hostname": "thingy.example.com", "service": "http://127.0.0.1:47122"},
+            {"hostname": "thingy.example.com", "path": "^/webhooks/[^/]+$", "service": "http://127.0.0.1:47122"},
             {"service": "http_status:404"},
         ])
     );
@@ -198,7 +292,7 @@ async fn publishing_routes_only_the_name_to_the_server() {
 
 #[tokio::test]
 async fn a_used_name_changes_nothing_until_the_owner_replaces_it() {
-    let fake = Fake::start().await;
+    let fake = Owned::start().await;
     fake.says(
         &format!("GET {DNS}"),
         200,
@@ -231,7 +325,7 @@ async fn a_step_that_fails_takes_the_tunnel_away_again() {
     ];
 
     for step in steps {
-        let fake = Fake::start().await;
+        let fake = Owned::start().await;
         fake.says(&step, 400, refusal("no such luck"));
         let error = fake.publish(false).await.err().unwrap();
         assert_eq!(error.to_string(), "Cloudflare refused: no such luck");
@@ -252,7 +346,7 @@ async fn a_step_that_fails_takes_the_tunnel_away_again() {
 
 #[tokio::test]
 async fn removing_leaves_what_is_not_thingys_and_accepts_what_is_gone() {
-    let fake = Fake::start().await;
+    let fake = Owned::start().await;
     let (site, _) = site_of(fake.publish(false).await.unwrap());
     let batches = |fake: &Fake| {
         let batch = format!("POST {DNS}/batch");
@@ -275,7 +369,7 @@ async fn removing_leaves_what_is_not_thingys_and_accepts_what_is_gone() {
 
 #[tokio::test]
 async fn a_dns_change_whose_answer_was_lost_still_counts() {
-    let fake = Fake::start().await;
+    let fake = Owned::start().await;
     let old = format!("GET {DNS}");
     fake.says(
         &old,
@@ -312,7 +406,7 @@ async fn a_dns_change_whose_answer_was_lost_still_counts() {
 
 #[tokio::test]
 async fn when_nobody_can_say_what_happened_the_error_names_the_old_records() {
-    let fake = Fake::start().await;
+    let fake = Owned::start().await;
     let old = format!("GET {DNS}");
     fake.says(
         &old,

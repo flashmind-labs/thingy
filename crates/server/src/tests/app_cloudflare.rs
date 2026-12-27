@@ -60,29 +60,30 @@ impl World {
             },
             ModelChoices::only(model),
         );
-        Arc::get_mut(&mut app).unwrap().cloudflare = Cloudflare::new(
-            self.cloudflare.endpoints.clone(),
-            Some(self.install.clone()),
-        );
+        Arc::get_mut(&mut app).unwrap().cloudflare = Cloudflare::new(Some(self.install.clone()));
         app.load_public_url().await.unwrap();
         app.start_cloudflare().await;
         app
     }
 
     fn user(&self, id: &str) -> Arc<User> {
-        User::for_test(self.store.clone(), id)
+        self.cloudflare.user(self.store.clone(), id)
     }
 }
 
-async fn sign_in(app: &App, owner: &User) -> CloudflareState {
+async fn sign_in(world: &World, app: &App, owner: &User) -> CloudflareState {
     let started = app.start_cloudflare_sign_in(owner, REDIRECT).await.unwrap();
     let page = Url::parse(&started.auth_url).unwrap();
     let asked: HashMap<_, _> = page.query_pairs().into_owned().collect();
     assert_eq!(asked["client_id"], "made");
     assert_eq!(asked["redirect_uri"], REDIRECT);
-    assert_eq!(asked["scope"], "argotunnel.write dns.write zone.read");
+    assert_eq!(
+        asked["scope"],
+        "argotunnel.write dns.write zone.read offline_access"
+    );
     assert_eq!(asked["code_challenge_method"], "S256");
-    app.finish_cloudflare_sign_in(owner, "code", &started.state)
+    let issuer = Some(world.cloudflare.url.as_str());
+    app.finish_cloudflare_sign_in(owner, "code", &started.state, issuer)
         .await
         .unwrap()
 }
@@ -102,7 +103,10 @@ async fn an_address_lasts_through_a_restart_until_it_is_stopped_and_removed() {
     let world = World::new().await;
     let owner = world.user("owner");
     let app = world.app().await;
-    assert_eq!(sign_in(&app, &owner).await.zones[0].name, "example.com");
+    assert_eq!(
+        sign_in(&world, &app, &owner).await.zones[0].name,
+        "example.com"
+    );
 
     let done = app.publish_on_cloudflare(&owner, thingy()).await.unwrap();
     let site = done.state.published.unwrap();
@@ -119,10 +123,12 @@ async fn an_address_lasts_through_a_restart_until_it_is_stopped_and_removed() {
     let routes = world
         .cloudflare
         .body("PUT /accounts/acc/cfd_tunnel/t1/configurations");
-    assert_eq!(
-        routes["config"]["ingress"][0]["service"],
-        "http://[::1]:47122"
-    );
+    // Only webhooks are open; the rest of the server is not found.
+    let ingress = serde_json::json!([
+        {"hostname": "thingy.example.com", "path": "^/webhooks/[^/]+$", "service": "http://[::1]:47122"},
+        {"service": "http_status:404"},
+    ]);
+    assert_eq!(routes["config"]["ingress"], ingress);
     assert!(app.check_public_url_free().await.is_err());
 
     app.stop_tunnel().await;
@@ -139,10 +145,9 @@ async fn an_address_lasts_through_a_restart_until_it_is_stopped_and_removed() {
     assert!(app.cloudflare.runner.age().is_none());
     assert!(app.check_public_url_free().await.is_ok());
 
-    assert!(app.remove_cloudflare(&owner, false).await.is_err());
-    sign_in(&app, &owner).await;
+    // The sign-in lasted through it all.
     let state = app.remove_cloudflare(&owner, false).await.unwrap();
-    assert!(state.leftover.is_none());
+    assert!(state.leftover.is_none() && state.signed_in);
     let calls = world.cloudflare.calls();
     assert_eq!(calls.last().unwrap(), "DELETE /accounts/acc/cfd_tunnel/t1");
 }
@@ -160,7 +165,7 @@ async fn only_the_owner_changes_anything() {
             .unwrap_err(),
     );
     refused(
-        app.finish_cloudflare_sign_in(&guest, "code", "state")
+        app.finish_cloudflare_sign_in(&guest, "code", "state", None)
             .await
             .unwrap_err(),
     );
@@ -171,8 +176,10 @@ async fn only_the_owner_changes_anything() {
     );
     refused(app.stop_cloudflare(&guest).await.unwrap_err());
     refused(app.remove_cloudflare(&guest, true).await.unwrap_err());
+    refused(app.restart_cloudflare(&guest).await.unwrap_err());
+    refused(app.sign_out_cloudflare(&guest).await.unwrap_err());
 
-    sign_in(&app, &world.user("owner")).await;
+    sign_in(&world, &app, &world.user("owner")).await;
     let seen = app.cloudflare_state(&guest).await.unwrap();
     assert!(!seen.can_change && !seen.signed_in && seen.zones.is_empty());
 }
@@ -185,15 +192,12 @@ async fn publishing_is_refused_without_a_sign_in_or_during_another_change() {
     let error = app.publish_on_cloudflare(&owner, thingy()).await;
     assert!(error.unwrap_err().to_string().contains(SIGN_IN_FIRST));
 
-    let started = app
-        .start_cloudflare_sign_in(&owner, REDIRECT)
+    app.start_cloudflare_sign_in(&owner, REDIRECT)
         .await
         .unwrap();
-    let wrong = app.finish_cloudflare_sign_in(&owner, "code", "wrong").await;
-    assert!(wrong.is_err());
-    app.finish_cloudflare_sign_in(&owner, "code", &started.state)
-        .await
-        .unwrap();
+    let wrong = app.finish_cloudflare_sign_in(&owner, "code", "wrong", None);
+    assert!(wrong.await.is_err());
+    sign_in(&world, &app, &owner).await;
 
     for name in ["a.b", "-a", "a b", "*"] {
         let bad = PublishOnCloudflare {
@@ -217,14 +221,13 @@ async fn a_leftover_cloudflare_refuses_to_remove_can_be_forgotten() {
     let world = World::new().await;
     let owner = world.user("owner");
     let app = world.app().await;
-    sign_in(&app, &owner).await;
+    sign_in(&world, &app, &owner).await;
     app.publish_on_cloudflare(&owner, thingy()).await.unwrap();
     app.stop_cloudflare(&owner).await.unwrap();
     let refusal = serde_json::json!({"errors": [{"message": "not yours"}]});
     world
         .cloudflare
         .says("GET /zones/z1/dns_records/r1", 403, refusal);
-    sign_in(&app, &owner).await;
     assert!(app.remove_cloudflare(&owner, false).await.is_err());
 
     let state = app.remove_cloudflare(&owner, true).await.unwrap();
@@ -236,7 +239,7 @@ async fn a_start_puts_right_what_a_crash_left_half_done() {
     let world = World::new().await;
     let owner = world.user("owner");
     let app = world.app().await;
-    sign_in(&app, &owner).await;
+    sign_in(&world, &app, &owner).await;
     app.publish_on_cloudflare(&owner, thingy()).await.unwrap();
     app.stop_tunnel().await;
     app.set_public_url(None, "owner").await.unwrap();
@@ -251,11 +254,64 @@ async fn a_start_puts_right_what_a_crash_left_half_done() {
 }
 
 #[tokio::test]
+async fn a_tunnel_that_opened_all_of_the_server_does_not_run_again() {
+    let world = World::new().await;
+    let owner = world.user("owner");
+    let app = world.app().await;
+    sign_in(&world, &app, &owner).await;
+    app.publish_on_cloudflare(&owner, thingy()).await.unwrap();
+    app.stop_tunnel().await;
+    let mut saved = app.cloudflare_saved().await.unwrap().unwrap();
+    saved.site.webhooks_only = false;
+    app.save_cloudflare(Some(&saved), "owner").await.unwrap();
+
+    let app = world.app().await;
+    assert!(app.cloudflare.runner.age().is_none() && app.public_url().is_none());
+    let state = app.cloudflare_state(&owner).await.unwrap();
+    assert_eq!(state.leftover.as_deref(), Some(URL));
+}
+
+#[tokio::test]
+async fn a_stopped_address_starts_again_without_a_sign_in() {
+    let world = World::new().await;
+    let owner = world.user("owner");
+    let app = world.app().await;
+    sign_in(&world, &app, &owner).await;
+    app.publish_on_cloudflare(&owner, thingy()).await.unwrap();
+    assert!(!owner.mcp_connected().await.unwrap().contains("cloudflare"));
+    assert!(owner.mcp_tools().await.tools.is_empty());
+
+    app.stop_cloudflare(&owner).await.unwrap();
+    let state = app.sign_out_cloudflare(&owner).await.unwrap();
+    assert!(state.can_restart && !state.signed_in);
+    assert!(app.remove_cloudflare(&owner, false).await.is_err());
+
+    let state = app.restart_cloudflare(&owner).await.unwrap();
+    assert_eq!(state.published.unwrap().url, URL);
+    assert_eq!(app.public_url().as_deref(), Some(URL));
+    assert!(app.restart_cloudflare(&owner).await.is_err());
+}
+
+#[tokio::test]
+async fn a_sign_in_cloudflare_ended_is_forgotten() {
+    let world = World::new().await;
+    let owner = world.user("owner");
+    let app = world.app().await;
+    assert!(sign_in(&world, &app, &owner).await.signed_in);
+
+    world.cloudflare.end_sign_in();
+    app.cloudflare.zones.set(None);
+    let state = app.cloudflare_state(&owner).await.unwrap();
+    assert!(!state.signed_in && state.zones.is_empty());
+    assert!(!owner.has_cloudflare().await.unwrap());
+}
+
+#[tokio::test]
 async fn a_new_local_address_says_to_publish_again() {
     let world = World::new().await;
     let owner = world.user("owner");
     let app = world.app().await;
-    sign_in(&app, &owner).await;
+    sign_in(&world, &app, &owner).await;
     app.publish_on_cloudflare(&owner, thingy()).await.unwrap();
     app.stop_tunnel().await;
 
@@ -284,16 +340,14 @@ async fn a_record_sealed_with_another_key_does_not_lock_the_public_url() {
 async fn the_address_is_connected_only_when_this_server_answers() {
     let world = World::new().await;
     let app = world.app().await;
-    let local = |key: SecretKey| {
-        let app = app.clone();
-        async move { Local::start(app, &key, Pulse::manual()).await.unwrap() }
-    };
-    let ours = local(world.key.clone()).await;
+    let ours = Local::start(app.clone(), &world.key, Pulse::manual())
+        .await
+        .unwrap();
     assert_eq!(app.address_problem(ours.url()).await, None);
 
-    let other = local(SecretKey::from_bytes(&[8; 32])).await;
-    let problem = app.address_problem(other.url()).await.unwrap();
-    assert!(problem.contains("Another server"), "{problem}");
-    drop(other);
+    let twin = Local::start(world.app().await, &world.key, Pulse::manual())
+        .await
+        .unwrap();
+    assert!(app.address_problem(twin.url()).await.is_some());
     assert!(app.address_problem("http://127.0.0.1:1").await.is_some());
 }

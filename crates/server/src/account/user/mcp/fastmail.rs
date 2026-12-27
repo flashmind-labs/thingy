@@ -1,19 +1,18 @@
 //! A user's Fastmail accounts: sign-in, addresses and calls.
 
-use super::{super::User, FLOW_TTL, Flow, fastmail_rows, state_of};
+use super::{super::User, fastmail_rows};
 use crate::{
     apps::{
         internal,
         mcp::{
             FASTMAIL, FastmailAccount, check_redirect, fastmail_name, identity_address,
-            is_fastmail, pick_account, preset, register_client,
+            is_fastmail, pick_account,
         },
     },
     protocol::ApiError,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
-use std::time::Instant;
 
 impl User {
     /// The connected Fastmail accounts, oldest (the default) first.
@@ -129,33 +128,9 @@ impl User {
         } else {
             accounts[0].name.clone()
         };
-        let mut config = preset(&name).ok_or(ApiError::Internal {})?;
-        let registry = self.mcp_registry().await;
-        let started = async {
-            let url = config.url.as_deref().context("the preset has no URL")?;
-            config.client_id = Some(register_client(url, redirect_uri).await?);
-            registry.add(config).await?;
-            registry.start_auth(&name, redirect_uri).await
-        };
-        let auth_url = self
-            .mcp
-            .bounded(&registry, &name, started)
+        self.start_preset_auth(name, redirect_uri)
             .await
-            .map_err(internal("start MCP OAuth"))?;
-        if let Some(state) = state_of(&auth_url)
-            && let Ok(mut flows) = self.mcp_flows.lock()
-        {
-            flows.retain(|_, flow| flow.started.elapsed() < FLOW_TTL && flow.server != name);
-            flows.insert(
-                state,
-                Flow {
-                    server: name,
-                    started: Instant::now(),
-                },
-            );
-        }
-
-        Ok(auth_url)
+            .map_err(internal("start MCP OAuth"))
     }
 
     /// Exchanges the redirect's code and connects its account, replacing an older login to it.

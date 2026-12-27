@@ -195,6 +195,16 @@ pub async fn stop_cloudflare(thingy: Service<'_>) -> Result<CloudflareState> {
 }
 
 #[tauri::command]
+pub async fn restart_cloudflare(thingy: Service<'_>) -> Result<CloudflareState> {
+    thingy.restart_cloudflare().await
+}
+
+#[tauri::command]
+pub async fn sign_out_cloudflare(thingy: Service<'_>) -> Result<CloudflareState> {
+    thingy.sign_out_cloudflare().await
+}
+
+#[tauri::command]
 pub async fn remove_cloudflare(thingy: Service<'_>, forget: bool) -> Result<CloudflareState> {
     thingy.remove_cloudflare(forget).await
 }

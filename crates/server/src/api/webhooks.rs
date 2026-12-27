@@ -50,6 +50,10 @@ pub(crate) async fn receive(
             .into_response();
     }
 
+    if app.is_cloudflare_probe(&token) {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+
     let webhook = match app.store.get_webhook_by_token(&token).await {
         Ok(Some(row)) if row.enabled => row,
         Ok(_) => {

@@ -1911,8 +1911,14 @@ requests! {
     /// Starts a Cloudflare sign-in that comes back to the desktop's loopback
     /// `redirect_uri`. Owner only.
     547 StartCloudflareSignIn { redirect_uri: String } => Call<ProviderAuthStart>
-    /// Finishes it; the state lists the domains for the next ten minutes. Owner only.
-    548 FinishCloudflareSignIn { code: String, state: String } => Call<CloudflareState>
+    /// Finishes it; the server stays signed in and the state lists the domains. Owner only.
+    548 FinishCloudflareSignIn {
+        code: String,
+        state: String,
+        /// The redirect's `iss`, which Cloudflare requires back.
+        #[serde(default)]
+        issuer: Option<String>,
+    } => Call<CloudflareState>
     /// Publishes the server at `name` on the domain `zone`, an id from the state; an empty
     /// `name` is the domain itself. A name with a record changes nothing and answers it in
     /// `in_use`, unless `replace` is set. Owner only.
@@ -1931,4 +1937,9 @@ requests! {
         #[serde(default)]
         forget: bool,
     } => Call<CloudflareState>
+    /// Publishes at the stopped address again, when the state says `can_restart`. It needs
+    /// no sign-in. Owner only.
+    552 RestartCloudflare {} => Call<CloudflareState>
+    /// Forgets the Cloudflare sign-in; a published address stays. Owner only.
+    553 SignOutCloudflare {} => Call<CloudflareState>
 }

@@ -1431,6 +1431,10 @@ export async function webInvoke<T = unknown>(
       return (await client.call("GetCloudflare", {})) as T;
     case "stop_cloudflare":
       return (await client.call("StopCloudflare", {})) as T;
+    case "restart_cloudflare":
+      return (await client.call("RestartCloudflare", {})) as T;
+    case "sign_out_cloudflare":
+      return (await client.call("SignOutCloudflare", {})) as T;
     case "set_public_url":
       return (await client.call("SetPublicUrl", { url: optStrArg(args, "url") })) as T;
     case "agent_metrics":

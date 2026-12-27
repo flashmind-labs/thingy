@@ -882,9 +882,9 @@ wire_structs! {
         pub unavailable: Option<String>,
         /// Only the server's owner may publish, stop or remove.
         pub can_change: bool,
-        /// Whether a sign-in is still good, for `zones` and the calls that need one.
+        /// Whether the owner is signed in, for `zones` and the calls that need it.
         pub signed_in: bool,
-        /// The domains to pick from; empty when not signed in.
+        /// The domains to pick from; empty when not signed in, or while published.
         #[serde(default)]
         pub zones: Vec<CloudflareZone>,
         #[serde(default)]
@@ -892,6 +892,9 @@ wire_structs! {
         /// The address whose tunnel and record are still on Cloudflare after a stop.
         #[serde(default)]
         pub leftover: Option<String>,
+        /// Whether `RestartCloudflare` can run that tunnel again.
+        #[serde(default)]
+        pub can_restart: bool,
     }
 
     /// A DNS record that already has the name.

@@ -586,8 +586,7 @@ function subLabel(sub: SettingsSub) {
 /// The logo that stands for that name in the breadcrumb; null until the lists are read.
 function subIcon(sub: SettingsSub): ReactElement | null {
   if (sub.kind === "rayfish") return createElement("img", { className: "dalogo", src: "rayfish.png", alt: "" });
-  // A globe names nothing by itself: the breadcrumb shows the name.
-  if (sub.kind === "cloudflare") return null;
+  if (sub.kind === "cloudflare") return createElement("img", { className: "dalogo", src: "cloudflare.svg", alt: "" });
 
   if (sub.kind === "app") {
     const app = sub.id === THIS_MAC?.slug ? THIS_MAC : A.apps?.find(a => a.slug === sub.id);
