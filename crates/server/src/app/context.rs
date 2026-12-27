@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, fmt::Write};
 
 /// Metadata key storing per-section Blake3 hashes on turn developer entries.
-const CTX_METADATA_KEY: &str = "ctx";
+pub(crate) const CTX_METADATA_KEY: &str = "ctx";
 
 /// Inputs for building a turn's developer context message.
 pub(super) struct ContextInput<'a> {

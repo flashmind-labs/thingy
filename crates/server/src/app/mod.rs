@@ -6,7 +6,7 @@ mod admission;
 mod agents;
 mod auto;
 pub(crate) mod choices;
-mod context;
+pub(crate) mod context;
 mod credits;
 pub(crate) mod desktop;
 mod device;
