@@ -843,6 +843,12 @@ impl Approved {
         self.resumed.contains(call) || self.lasts(call).is_some()
     }
 
+    /// Whether `call` was allowed, which it then no longer is: one yes runs it once.
+    pub(crate) fn take(&mut self, call: &str) -> bool {
+        let waited = crate::lock(&self.waiting).remove(call).is_some();
+        self.resumed.remove(call) || waited
+    }
+
     /// How long the yes to `call` lasts, when it was allowed while its script waits.
     pub(crate) fn lasts(&self, call: &str) -> Option<AllowFor> {
         crate::lock(&self.waiting).get(call).copied()

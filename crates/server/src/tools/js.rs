@@ -12,7 +12,7 @@ use crate::{
         shelf,
     },
     protocol::Approval,
-    tools::mac,
+    tools::{mac, media},
 };
 use async_trait::async_trait;
 use flashmind::{
@@ -44,6 +44,11 @@ const HEARTBEAT: Duration = Duration::from_secs(30);
 const NEEDS_USER: &str = "Not done: this call asks the user first, and a script cannot wait for \
      their answer here. Make the call directly, outside js.";
 
+/// What a script reads for a paid 3D call. Stopping the turn drops a script half way, but such a
+/// call must settle with Meshy first, or what was paid for is lost.
+const PAID: &str =
+    "Not done: a paid 3D call does not run in a script. Make it directly, outside js.";
+
 const DESCRIPTION: &str = "Run a JavaScript async function body in a sandbox (top-level await and \
      return work) that can call your other tools, so several calls and the filtering of their \
      results take one step. Use it when it saves steps or keeps a large result out of your \
@@ -54,7 +59,7 @@ const DESCRIPTION: &str = "Run a JavaScript async function body in a sandbox (to
      `output` is text: use `JSON.parse` when the tool returns JSON. Check `ok`: a failed or \
      denied call does not throw. Run independent calls with `Promise.all`.\n\
      - A call that asks the user shows its card and the script waits for the answer. Do not retry \
-     a denied call.\n\
+     a denied call. Make paid 3D calls directly.\n\
      - `return value`, `text(...values)` or `console.log(...)` send output back to you: only what \
      you need, not whole results. Pictures a tool returns are left out.\n\
      - `store(key, value)` / `load(key)` keep JSON values across `js` calls in this turn. \
@@ -210,6 +215,10 @@ impl ScriptTool {
         mut approval: Approval,
         cancel: &CancellationToken,
     ) -> Result<(), &'static str> {
+        if media::pays(&call.name) {
+            return Err(PAID);
+        }
+
         let Some(Asks {
             user,
             asker,

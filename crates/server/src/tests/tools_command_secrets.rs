@@ -895,7 +895,7 @@ for line in sys.stdin:
         let code = SERVER.replace("TOOL", "whoami");
         let add = AddMcpServerTool {
             user: user.clone(),
-            approved: None,
+            approved: Approved::default(),
             untrusted: false,
         };
         let unsaid = run(
@@ -932,12 +932,12 @@ for line in sys.stdin:
         // Moving it asks first, and then it starts there.
         let mut to_studio = SetMcpComputerTool {
             user: user.clone(),
-            approved: None,
+            approved: Approved::default(),
             untrusted: false,
         };
         let args = json!({"id": "mcp_local", "computer": "studio"});
         assert!(asks(&run(&to_studio, args.clone()).await));
-        to_studio.approved = Some("call-1".to_owned());
+        to_studio.approved = Approved::on_resume(["call-1".to_owned()]);
         let moved = run(&to_studio, args).await;
         assert!(ran(&moved), "{}", moved.output());
         assert_eq!(starts(), (2, 1));

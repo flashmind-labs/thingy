@@ -852,7 +852,7 @@ fn deploy_card(name: &str, secrets: &[String]) -> Approval {
 
 pub(crate) struct SetMcpComputerTool {
     pub(crate) user: Arc<User>,
-    pub(crate) approved: Option<String>,
+    pub(crate) approved: Approved,
     pub(crate) untrusted: bool,
 }
 
@@ -913,7 +913,7 @@ impl Tool for SetMcpComputerTool {
             Err(reason) => return Ok(ToolResult::failure(id, format!("Not moved: {reason}"))),
         };
 
-        if self.approved.as_deref() != Some(id) {
+        if !self.approved.covers(id) {
             let servers = match self.user.list_custom_mcp().await {
                 Ok(servers) => servers,
                 Err(error) => return Ok(ToolResult::failure(id, said(&error))),

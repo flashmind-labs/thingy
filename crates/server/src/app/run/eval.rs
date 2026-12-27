@@ -681,7 +681,7 @@ impl App {
         }));
         registry.register(Arc::new(mcp_servers::SetMcpComputerTool {
             user: user.clone(),
-            approved: None,
+            approved: Approved::default(),
             untrusted: false,
         }));
         registry.register(Arc::new(mcp_servers::RestartMcpServerTool {

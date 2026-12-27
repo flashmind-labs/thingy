@@ -111,7 +111,9 @@ impl Setup {
             chat: self.chat,
             sent: self.sent.clone(),
             client: self.client.clone(),
-            approved: Mutex::new(approved.map(str::to_owned)),
+            approved: Mutex::new(crate::apps::permissions::Approved::on_resume(
+                approved.map(str::to_owned),
+            )),
             owner: true,
             stop: self.stop.clone(),
         }

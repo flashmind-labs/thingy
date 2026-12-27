@@ -8,7 +8,7 @@ use super::{
 use crate::{
     account::user::User,
     apps::{
-        permissions::{ApprovalPayload, shown_text},
+        permissions::{ApprovalPayload, Approved, shown_text},
         shelf::Group,
     },
     protocol::{Approval, ApprovalField},
@@ -80,7 +80,7 @@ pub(crate) struct Meshy {
     pub(crate) sent: SentPictures,
     pub(crate) client: ThreeDClient,
     /// The call the user just allowed, until it runs: one yes pays once.
-    pub(crate) approved: Mutex<Option<String>>,
+    pub(crate) approved: Mutex<Approved>,
     /// Whether the user owns the server. The account's records show everyone's tasks.
     pub(crate) owner: bool,
     /// Ends the turn. A paid call reads this one rather than its own, to settle with Meshy.
@@ -550,8 +550,7 @@ impl Tool for MeshyTool {
             .approved
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take_if(|call| call == id)
-            .is_some();
+            .take(id);
 
         if let Some((_, action)) = paid
             && !allowed
