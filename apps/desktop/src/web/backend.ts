@@ -459,6 +459,76 @@ function shapeHistory(entries: unknown[]): unknown[] {
   const turns: unknown[] = [];
 
   for (const raw of entries) {
+    if (Array.isArray(raw)) {
+      const tag = raw[0];
+      if (tag === 0) {
+        // HistoryEntry::User { content, timestamp, auto }
+        const content = typeof raw[1] === "string" ? raw[1] : "";
+        const at = typeof raw[2] === "number" ? raw[2] : Date.now();
+        const auto = raw[3] && typeof raw[3] === "object" ? (raw[3] as Record<string, unknown>) : null;
+        turns.push({
+          role: "user",
+          text: content,
+          html: renderMarkdownHtml(content),
+          at,
+          images: [],
+          model: typeof auto?.model === "string" ? auto.model : "",
+          thinking: typeof auto?.thinking === "string" ? auto.thinking : "",
+        });
+      } else if (tag === 1) {
+        // HistoryEntry::Assistant { content, timestamp, tools, memory_score, reasoning, model }
+        const content = typeof raw[1] === "string" ? raw[1] : "";
+        const at = typeof raw[2] === "number" ? raw[2] : null;
+        const tools = Array.isArray(raw[3]) ? raw[3] : [];
+        const reasoning = typeof raw[5] === "string" ? raw[5] : "";
+        const model = typeof raw[6] === "string" ? raw[6] : "";
+        const steps: unknown[] = [];
+
+        if (reasoning) {
+          steps.push({ kind: "thinking", text: reasoning });
+        }
+
+        for (const t of tools) {
+          if (!t || typeof t !== "object") continue;
+          const tool = t as Record<string, unknown>;
+          const name = typeof tool.name === "string" ? tool.name : "";
+          const callId = typeof tool.call_id === "string" ? tool.call_id : "";
+          const output = typeof tool.output === "string" ? tool.output : "";
+          const success = Boolean(tool.success);
+          steps.push({
+            kind: "tool",
+            name,
+            label: null,
+            success,
+            route: name === "get_route" && callId ? callId : null,
+            shown: name === "show" && callId ? callId : null,
+            agent: null,
+            output,
+            arguments: null,
+          });
+        }
+
+        if (content) {
+          steps.push({ kind: "text", html: renderMarkdownHtml(content) });
+        }
+
+        turns.push({
+          role: "assistant",
+          at,
+          steps,
+          replies: [],
+          model,
+          cut_short: false,
+          stopped: null,
+        });
+      } else if (tag === 2) {
+        // HistoryEntry::Scheduled { label, timestamp }
+        const label = typeof raw[1] === "string" ? raw[1] : "";
+        turns.push({ role: "scheduled", label });
+      }
+      continue;
+    }
+
     if (!raw || typeof raw !== "object") continue;
     const entry = raw as Record<string, unknown>;
     const role = typeof entry.role === "string" ? entry.role : "";
@@ -598,6 +668,42 @@ async function computeStatus(): Promise<Record<string, unknown>> {
   };
 }
 
+let linkPollTimer: ReturnType<typeof setInterval> | null = null;
+
+function stopLinkPoll(): void {
+  if (linkPollTimer !== null) {
+    clearInterval(linkPollTimer);
+    linkPollTimer = null;
+  }
+}
+
+function startLinkPoll(expiresInSecs = 600): void {
+  stopLinkPoll();
+  const deadline = Date.now() + expiresInSecs * 1000;
+  let busy = false;
+  linkPollTimer = setInterval(() => {
+    if (signedOut || Date.now() > deadline) {
+      stopLinkPoll();
+      return;
+    }
+    if (busy) return;
+    busy = true;
+    void client
+      .reauth()
+      .then(() => {
+        if (!client.isGuestSession()) {
+          stopLinkPoll();
+          void webEmit("link-state", "linked");
+          void webEmit("reconnected", null);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        busy = false;
+      });
+  }, 2000);
+}
+
 export async function webInvoke<T = unknown>(
   cmd: string,
   args: Record<string, unknown> = {},
@@ -642,6 +748,7 @@ export async function webInvoke<T = unknown>(
     }
 
     case "sign_out": {
+      stopLinkPoll();
       signedOut = true;
       client.disconnect();
       void webEmit("link-state", "unlinked");
@@ -650,6 +757,7 @@ export async function webInvoke<T = unknown>(
 
     case "unlink":
     case "start_over": {
+      stopLinkPoll();
       signedOut = false;
       client.disconnect();
       await resetIdentity();
@@ -685,6 +793,7 @@ export async function webInvoke<T = unknown>(
         for (let i = 0; i < encoded.length; i++) bin += String.fromCharCode(encoded[i]!);
         const b64url = btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
         const uri = `thingy-link:${b64url}`;
+        startLinkPoll(600);
         return {
           uri,
           code: identity.publicHex.slice(0, 6).toUpperCase(),
@@ -732,6 +841,7 @@ export async function webInvoke<T = unknown>(
         // Proceed straight to JoinAccount even if preview fails.
       }
       await client.call("JoinAccount", { code });
+      stopLinkPoll();
       signedOut = false;
       await client.reauth();
       void webEmit("link-state", "linked");
@@ -783,8 +893,16 @@ export async function webInvoke<T = unknown>(
     case "remove_device":
       return (await client.call("RemoveDevice", { id: strArg(args, "id") })) as T;
 
-    case "use_here":
-      return undefined as T;
+    case "use_here": {
+      await client.reauth();
+      if (!client.isGuestSession()) {
+        stopLinkPoll();
+        void webEmit("link-state", "linked");
+        void webEmit("reconnected", null);
+        return undefined as T;
+      }
+      throw new Error("Scan the QR code from your phone or enter a join code to link this browser.");
+    }
 
     // ---------- Chats & Runs ----------
     case "list_sessions":
