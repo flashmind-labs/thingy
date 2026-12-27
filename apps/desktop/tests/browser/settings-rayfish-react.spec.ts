@@ -22,6 +22,7 @@ test("a network is created with an invite to share, joined, and left once confir
   const settings = await openApps(page, none, { create_rayfish_network: { ...none, networks: [home] }, invite_to_rayfish_network: { code: CODE, expires_secs: 604800 } });
   const row = settings.locator("[data-integration=rayfish]");
   await expect(row).toContainText("Reach MCP servers on your private networks");
+  await expect(row.locator("img")).toHaveJSProperty("naturalWidth", 112);
   await row.click();
   await expect(settings.locator(".dset-crumbs")).toContainText("Rayfish");
   await expect(settings.getByRole("switch")).toHaveCount(0);
