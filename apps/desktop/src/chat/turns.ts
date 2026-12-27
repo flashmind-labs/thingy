@@ -17,7 +17,7 @@ import type { ChatBody, TurnThought } from "../ui/turn.ts";
 import { body } from "./chat.ts";
 import { send, stopAgent } from "./runs.ts";
 import { invoke } from "../ui/tauri.ts";
-import { wantsLocation, type CalledCard, type MapCard } from "./shown-state.ts";
+import { wantsLocation, type CalledCard, type MapCard, type TripCard } from "./shown-state.ts";
 
 /// What a tool sent with its result, shown under the reply.
 export interface ToolOutput {
@@ -34,6 +34,8 @@ export interface ToolOutput {
   chart: Chart | null;
   /// An `open_maps` result's places.
   map: MapCard | null;
+  /// A `show_route` result's trip.
+  trip: TripCard | null;
   /// An `ask_user` result's card, answered.
   choice: AnsweredChoice | null;
 }
@@ -181,6 +183,7 @@ export function toolOutput(turn: Turn, x: ToolOutput, called: CalledCard | null)
   if (x.cards) items.push({ kind: "products", cards: { kind: "html", html: x.cards } });
   if (x.chart) items.push({ kind: "chart", chart: x.chart });
   if (x.map) items.push({ kind: "map", map: x.map });
+  if (x.trip) items.push({ kind: "trip", trip: x.trip });
   if (wantsLocation(x.name, x.success) && !items.some(item => item.kind === "location")) items.push({ kind: "location" });
   if (called) items.push(called);
   if (x.choice) items.push({ kind: "choice", choice: x.choice });

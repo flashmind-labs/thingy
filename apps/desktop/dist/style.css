@@ -1575,6 +1575,16 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .oui-map-picked-detail { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .oui-map-open { flex: none; min-height: 28px; padding: 0 11px; border-radius: 999px; font-size: 12px; cursor: pointer }
 
+/* A trip: its map, then its legs */
+.dtrip { border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev); overflow: hidden }
+.dtrip .oui-map { border: 0; border-radius: 0 }
+.dtrip ol { list-style: none; margin: 0; padding: 12px 14px; display: grid; gap: 10px; border-top: 1px solid var(--oui-line) }
+.dtrip li { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; line-height: 19px }
+.dtrip li > span:first-child { flex: none; height: 19px; display: grid; place-items: center; color: var(--accent) }
+.dtrip li > span:last-child { min-width: 0; display: grid }
+.dtrip li b { font-weight: 600 }
+.dtrip li small { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums }
+
 /* Minimal MapLibre GL layout rules scoped inside .oui-map-canvas */
 .oui-map-canvas .maplibregl-map { position: relative; width: 100%; height: 100%; overflow: hidden; font: inherit }
 .oui-map-canvas .maplibregl-canvas-container { position: relative; width: 100%; height: 100% }

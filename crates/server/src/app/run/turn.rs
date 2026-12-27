@@ -297,6 +297,12 @@ impl App {
                 chat,
             }));
         }
+        if message.draws.trips && allow_builtin(BotTool::Charts) {
+            registry.register(Arc::new(tools::ShowRouteTool {
+                transitous: self.tools.transitous.clone(),
+            }));
+        }
+
         // A turn woken by account events reads text anyone can send, so it
         // only reads: below, no app tool that acts.
         let untrusted = message.untrusted

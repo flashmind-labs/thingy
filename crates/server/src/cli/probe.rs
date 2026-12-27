@@ -58,6 +58,7 @@ pub async fn run(server: &str, command: ProbeCommand) -> Result<()> {
 async fn chat(c: &Client, message: String) -> Result<()> {
     let request = Chat {
         browser: false,
+        trips: false,
         session_id: Uuid::new_v4(),
         request_id: Uuid::new_v4(),
         message,

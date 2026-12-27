@@ -9,7 +9,7 @@ import { type Appearance, UNSET, mergeAppearance, readAppearance } from "../ui/a
 import { MOBILE } from "../ui/platform.ts";
 import type { BarEvent } from "../chat/runs.ts";
 import type { BrowserAct, BrowserView } from "../chat/browser-state.ts";
-import { parseMapCard } from "../chat/shown-state.ts";
+import { parseMapCard, parseTripCard } from "../chat/shown-state.ts";
 
 export class WebChannel<T = unknown> {
   private static nextId = 1;
@@ -485,6 +485,7 @@ function parseRunEvent(
         parent: sep > 0 ? callId.slice(0, sep) : null,
         agent: null,
         map: parseMapCard(name, success, output),
+        trip: parseTripCard(name, success, output),
         output,
       } as BarEvent);
       return;
@@ -574,6 +575,7 @@ function shapeHistory(entries: unknown[]): unknown[] {
             shown: name === "show" && callId ? callId : null,
             agent: null,
             map: parseMapCard(name, success, output),
+            trip: parseTripCard(name, success, output),
             output,
             arguments: null,
           });
@@ -1086,6 +1088,7 @@ export async function webInvoke<T = unknown>(
         secrets: true,
         choices: true,
         browser: true,
+        trips: true,
         bot_id: optStrArg(args, "botId"),
         agents: true,
       };
@@ -1195,6 +1198,7 @@ export async function webInvoke<T = unknown>(
         secrets: true,
         choices: true,
         browser: true,
+        trips: true,
       })) as T;
 
     case "answer_choice":

@@ -140,6 +140,12 @@ impl LlmProvider for ProviderStub {
                 let (action, name) = search.or_else(place)?;
                 Some(json!({"action": action, "query": name}).to_string())
             });
+        // The arguments for `show_route`, as the test writes them.
+        let trip = request
+            .messages
+            .iter()
+            .rfind(|m| m.role == Role::User)
+            .and_then(|m| m.content.strip_prefix("Draw the trip ").map(str::to_owned));
         // An event the stub finds worth telling the user about.
         let worth_it = request
             .messages
@@ -180,6 +186,11 @@ impl LlmProvider for ProviderStub {
             } else if let (false, Some(place)) = (is_tool_result, place) {
                 yield Ok(StreamEvent::ToolCallStart { index: 0, id: Uuid::new_v4().to_string(), name: "open_maps".into() });
                 yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments: place });
+                yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
+                return;
+            } else if let (false, Some(trip)) = (is_tool_result, trip) {
+                yield Ok(StreamEvent::ToolCallStart { index: 0, id: Uuid::new_v4().to_string(), name: "show_route".into() });
+                yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments: trip });
                 yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
                 return;
             } else if !is_tool_result && worth_it {
@@ -401,6 +412,7 @@ async fn saved_instructions_reach_the_next_turns_system_prompt() {
 
     let chat = Chat {
         browser: false,
+        trips: false,
         session_id: Uuid::new_v4(),
         request_id: Uuid::new_v4(),
         message: "Remember I prefer tea".into(),
@@ -442,6 +454,7 @@ async fn streams_tools_reconnects_idempotency_and_user_isolation() {
     let session = Uuid::new_v4();
     let chat = Chat {
         browser: false,
+        trips: false,
         session_id: session,
         request_id: Uuid::new_v4(),
         message: "Remember I prefer tea".into(),
@@ -570,6 +583,7 @@ async fn cancellation_busy_session_and_invalid_input() {
     let session_id = Uuid::new_v4();
     let slow = Chat {
         browser: false,
+        trips: false,
         session_id,
         request_id: Uuid::new_v4(),
         message: "slow".into(),
@@ -595,6 +609,7 @@ async fn cancellation_busy_session_and_invalid_input() {
 
     let busy = Chat {
         browser: false,
+        trips: false,
         session_id,
         request_id: Uuid::new_v4(),
         message: "again".into(),
@@ -623,6 +638,7 @@ async fn cancellation_busy_session_and_invalid_input() {
 
     let empty = Chat {
         browser: false,
+        trips: false,
         session_id: Uuid::new_v4(),
         request_id: Uuid::new_v4(),
         message: " ".into(),
@@ -875,6 +891,7 @@ async fn a_routine_sees_its_chat_and_replies_in_it() {
     let mut replies = c
         .stream(&Chat {
             browser: false,
+            trips: false,
             session_id: session,
             request_id: Uuid::new_v4(),
             message: "Remember I prefer tea".into(),
@@ -950,6 +967,7 @@ async fn chat_with_a_turn(c: &Client) -> Uuid {
     let mut replies = c
         .stream(&Chat {
             browser: false,
+            trips: false,
             session_id: session,
             request_id: Uuid::new_v4(),
             message: "Remember I prefer tea".into(),
@@ -1077,6 +1095,7 @@ async fn a_routine_waits_for_its_busy_chat_instead_of_opening_another() {
     let mut slow = c
         .stream(&Chat {
             browser: false,
+            trips: false,
             session_id: session,
             request_id: Uuid::new_v4(),
             message: "slow".into(),
@@ -1144,9 +1163,15 @@ async fn geocoder() -> Transitous {
 
 /// What `open_maps` returned for `ask`, sent from the phone, and whether it went through.
 async fn mapped(c: &Client, ask: &str) -> (String, bool) {
+    drawn(c, "open_maps", ask).await
+}
+
+/// What `tool` returned for `ask`, from an app that draws trips, and whether it went through.
+async fn drawn(c: &Client, tool: &str, ask: &str) -> (String, bool) {
     let mut replies = c
         .stream(&Chat {
             browser: false,
+            trips: true,
             session_id: Uuid::new_v4(),
             request_id: Uuid::new_v4(),
             message: ask.into(),
@@ -1178,7 +1203,7 @@ async fn mapped(c: &Client, ask: &str) -> (String, bool) {
                 output,
                 success,
                 ..
-            } if name == "open_maps" => Some((output, success)),
+            } if name == tool => Some((output, success)),
             _ => None,
         })
         .expect("the map was asked for")
@@ -1251,6 +1276,72 @@ async fn a_map_never_shows_a_place_that_only_looks_like_the_one_asked_for() {
         output["pins"],
         json!([{"label": "Corner Shop", "latitude": 41.42, "longitude": 2.2, "address": "Exampletown"}])
     );
+}
+
+#[tokio::test]
+async fn a_trip_is_drawn_only_when_every_stop_is_found() {
+    let h = Harness::with(ServerTools {
+        transitous: Some(Arc::new(geocoder().await)),
+        ..ServerTools::default()
+    })
+    .await;
+    let c = h.client().await;
+    let offered = || {
+        let tools = h.provider.tools.lock().unwrap();
+        tools.iter().any(|tool| tool == "show_route")
+    };
+
+    // An app that cannot draw a trip has no tool for one.
+    chat_with_a_turn(&c).await;
+    assert!(!offered());
+
+    let trip = |stops: serde_json::Value, legs: serde_json::Value| {
+        format!("Draw the trip {}", json!({"stops": stops, "legs": legs}))
+    };
+    let start = json!({"name": "Corner Shop, Exampletown", "label": "Exampletown", "code": "EXA"});
+    let flight = json!({"mode": "flight", "carrier": "Example Air", "number": "EX 12", "departs": "22:05", "arrives": "06:40", "arrives_days_later": 1});
+    let ask = trip(
+        json!([start, {"name": "Corner Shop, Main Street 5"}, {"name": "Far Island", "latitude": -17.5, "longitude": -149.5}]),
+        json!([{"mode": "train"}, flight]),
+    );
+    let (output, shown) = drawn(&c, "show_route", &ask).await;
+    assert!(shown, "{output}");
+    assert!(offered());
+    let output: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(
+        output["stops"],
+        json!([
+            {"label": "Exampletown", "code": "EXA", "place": "Corner Shop, Exampletown", "latitude": 41.42, "longitude": 2.2},
+            {"label": "Corner Shop, Main Street 5", "place": "Corner Shop, Main Street 5", "latitude": 41.401, "longitude": 2.2},
+            {"label": "Far Island", "place": "Far Island", "latitude": -17.5, "longitude": -149.5},
+        ])
+    );
+    assert_eq!(output["legs"], json!([{"mode": "train"}, flight]));
+
+    let one = json!([{"mode": "flight"}]);
+    for (stops, legs, says) in [
+        (
+            json!([start, {"name": "Corner Studio"}]),
+            &one,
+            "closest match was Corner Shop",
+        ),
+        (json!([start, {"name": "EXB"}]), &one, "is a code"),
+        (
+            json!([start, {"name": "Far Island", "latitude": 1.0}]),
+            &one,
+            "or neither",
+        ),
+        (json!([start]), &one, "give 2 to"),
+        (json!([start, start]), &json!([]), "need 1 legs"),
+        (
+            json!([start, start]),
+            &json!([{"mode": "flight", "departs": "9am"}]),
+            "is not a time",
+        ),
+    ] {
+        let (why, shown) = drawn(&c, "show_route", &trip(stops, legs.clone())).await;
+        assert!(!shown && why.contains(says), "{why}");
+    }
 }
 
 #[tokio::test]
@@ -1488,6 +1579,7 @@ async fn a_linked_computer_shares_the_account_until_removed() {
     // A chat from the computer gets no phone tools.
     let chat = Chat {
         browser: false,
+        trips: false,
         session_id: Uuid::new_v4(),
         request_id: Uuid::new_v4(),
         message: "hello from the desk".into(),
@@ -1534,6 +1626,7 @@ async fn a_client_follows_its_log_and_fetches_only_what_is_new() {
     let mut replies = c
         .stream(&Chat {
             browser: false,
+            trips: false,
             session_id: session,
             request_id: Uuid::new_v4(),
             message: "Remember I prefer tea".into(),
@@ -1628,6 +1721,7 @@ async fn a_spoken_message_runs_as_its_transcript_and_is_marked_spoken() {
     let session = Uuid::new_v4();
     let chat = Chat {
         browser: false,
+        trips: false,
         session_id: session,
         request_id: Uuid::new_v4(),
         message: String::new(),
@@ -1719,6 +1813,7 @@ async fn a_heic_photo_reaches_the_model_and_the_chat_as_an_upright_jpeg() {
     let mut replies = c
         .stream(&Chat {
             browser: false,
+            trips: false,
             session_id: session,
             request_id: Uuid::new_v4(),
             message: "This one".into(),
@@ -1851,6 +1946,7 @@ async fn the_agent_has_the_user_sign_in_to_its_browser() {
     let c = h.client().await;
     let ask = |browser: bool| Chat {
         browser,
+        trips: false,
         session_id: Uuid::new_v4(),
         request_id: Uuid::new_v4(),
         message: if browser { "Check my orders" } else { "Hello" }.into(),

@@ -293,6 +293,7 @@ impl Server {
     ) -> Turn {
         let chat = Chat {
             browser: false,
+            trips: false,
             session_id,
             request_id: Uuid::new_v4(),
             message: message.into(),

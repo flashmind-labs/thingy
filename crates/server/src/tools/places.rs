@@ -1,6 +1,7 @@
 pub(super) mod location;
 pub(super) mod maps;
 pub(super) mod route;
+pub(super) mod trip;
 
 use super::args::text;
 use crate::{

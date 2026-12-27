@@ -1,6 +1,9 @@
 //! Checks a finished reply before the turn ends and sends the agent back once to fix failed checks.
 
-use crate::agent::decision::{Criteria, DecisionTool};
+use crate::{
+    agent::decision::{Criteria, DecisionTool},
+    tools::SHOW_ROUTE,
+};
 use std::fmt::Write;
 
 /// Jev's probability from which a check fails; high, since false alarms cost a pass.
@@ -98,7 +101,7 @@ several options without picking one.",
         },
         fix: "Your reply sends the user somewhere but shows no map. Call open_maps with \
 action place, or directions, for that destination.",
-        settled: |draft| !draft.can_map || draft.called(MAP_TOOLS),
+        settled: |draft| !draft.can_map || draft.called(MAP_TOOLS) || draft.called(&[SHOW_ROUTE]),
     },
     Check {
         key: "claimed",

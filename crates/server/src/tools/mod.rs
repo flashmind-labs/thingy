@@ -42,6 +42,7 @@ pub(crate) use image::{NAME as SEND_IMAGE, SendImageTool};
 pub(crate) use install_skill::InstallSkillTool;
 pub(crate) use memory::recall_tool;
 pub(crate) use notify_user::{NAME as NOTIFY_USER, NotifyUserTool};
+pub(crate) use places::trip::{NAME as SHOW_ROUTE, ShowRouteTool};
 use places::{location, maps, route};
 pub(crate) use read_file::ReadFileTool;
 pub(crate) use route::GetRouteTool;

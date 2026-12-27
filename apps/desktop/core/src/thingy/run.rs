@@ -6,7 +6,7 @@ pub use crate::approvals::{Asking, Decision, Field};
 use crate::{
     chat::{
         history::{
-            AnsweredChoice, MapCard, SUGGEST_REPLIES, SentFile, SentImage, SpawnedAgent,
+            AnsweredChoice, MapCard, SUGGEST_REPLIES, SentFile, SentImage, SpawnedAgent, TripCard,
             suggested_replies, tool_step,
         },
         markdown,
@@ -86,6 +86,7 @@ impl LiveAsk {
             secrets: true,
             choices: true,
             browser: crate::link::SHOWS_BROWSER,
+            trips: true,
         }
     }
 }
@@ -160,6 +161,8 @@ pub enum BarEvent {
         chart: Option<Box<Chart>>,
         /// An `open_maps` result's places.
         map: Option<MapCard>,
+        /// A `show_route` result's trip.
+        trip: Option<TripCard>,
         /// A `code_agent` result's text, which names the session the bar
         /// shows a card for.
         code_agent: Option<String>,
@@ -452,6 +455,7 @@ impl Thingy {
             bot_id: sent.bot_id,
             agents: true,
             browser: crate::link::SHOWS_BROWSER,
+            trips: true,
         };
         let session = session_id.to_string();
         let from = RunSource::Chat(Box::new(chat));
@@ -594,6 +598,7 @@ impl Thingy {
                 secrets: true,
                 choices: true,
                 browser: crate::link::SHOWS_BROWSER,
+                trips: true,
             })
             .await?;
         Ok(run.id)
@@ -876,6 +881,7 @@ impl Thingy {
                         cards: step.cards,
                         chart: step.chart.map(Box::new),
                         map: step.map,
+                        trip: step.trip,
                         choice: step.choice.map(Box::new),
                         output: step.output,
                         call_id,

@@ -57,6 +57,7 @@ const DRAWS: Draws = Draws {
     secrets: false,
     choices: true,
     browser: false,
+    trips: true,
 };
 
 /// The longest a call's arguments run in the report's list of calls.
@@ -191,6 +192,7 @@ fn server_tool_reads(tool: &str, args: &Value) -> Option<bool> {
         "web_batch_scrape",
         "decision",
         "get_route",
+        tools::SHOW_ROUTE,
         "read_file",
         "mcp_list",
         shelf::NAME,

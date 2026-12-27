@@ -87,6 +87,7 @@ pub async fn answer(
             secrets: true,
             choices: true,
             browser: crate::link::SHOWS_BROWSER,
+            trips: true,
         })
         .await;
     match asked {

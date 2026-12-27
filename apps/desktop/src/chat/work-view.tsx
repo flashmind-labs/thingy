@@ -16,8 +16,8 @@ import { attachLive } from "./thoughtlive.ts";
 import { AgentTurnHeading, LiveLineView, tickClocks, type TurnHeading } from "./turn-heading-view.tsx";
 import { RouteView } from "./route-view.tsx";
 import { ShownView } from "./shown-view.tsx";
-import { pinDetail, type MapCard } from "./shown-state.ts";
-import { OpenUiMap } from "../ui/openui-map.tsx";
+import { legDetail, pinDetail, tripPath, type MapCard, type TripCard, type TripMode, type TripStop } from "./shown-state.ts";
+import { OpenUiMap, type MapLine } from "../ui/openui-map.tsx";
 import { Sources } from "./sources-view.tsx";
 import { AgentsCard, useArrival, WorkStepRow, WorkStepsRow } from "./step-rows.tsx";
 import { ChartView } from "./chart-view.tsx";
@@ -309,6 +309,7 @@ function SentPart({ item }: { item: SentItem }) {
     case "file": return <SentFileCard file={item.file} />;
     case "chart": return <div className="dchart"><ChartView initial={item.chart} /></div>;
     case "map": return <PlacesMap map={item.map} />;
+    case "trip": return <TripView trip={item.trip} />;
     case "location": return <LocationAsk />;
     case "route": return <div className="dchart droute"><RouteView callId={item.callId} /></div>;
     case "shown": return <ShownView callId={item.callId} File={SentFileCard} />;
@@ -325,6 +326,45 @@ function PlacesMap({ map }: { map: MapCard }) {
 
   return <OpenUiMap pins={pins} selectedId={picked} onSelect={pick} title={map.title || null} height={280}
     onOpenUrl={url => void invoke("open_url", { url }).catch(() => {})} />;
+}
+
+/// A `show_route` call's trip: its stops and legs on a map, then each leg.
+function TripView({ trip }: { trip: TripCard }) {
+  const [picked, pick] = useState<string | null>(null);
+  const { pins, lines } = useMemo(() => {
+    const path = tripPath(trip.stops);
+    // A round trip comes back to a stop it already has.
+    const pins = trip.stops.flatMap((stop, index) => {
+      const first = trip.stops.findIndex(other => other.latitude === stop.latitude && other.longitude === stop.longitude);
+      const [lng, lat] = path[index];
+      return first === index ? [{ id: String(index), label: stopName(stop), lat, lng, detail: null, tone: null }] : [];
+    });
+    const lines = trip.legs.map(({ mode }, index): MapLine => ({
+      from: path[index], to: path[index + 1], shape: mode === "flight" ? "curve" : mode === "walk" ? "dots" : "straight",
+    }));
+    return { pins, lines };
+  }, [trip]);
+  const title = `${trip.stops[0].label} to ${trip.stops[trip.stops.length - 1].label}`;
+
+  return <div className="dtrip">
+    <OpenUiMap pins={pins} lines={lines} selectedId={picked} onSelect={pick} title={title} height={280}
+      onOpenUrl={url => void invoke("open_url", { url }).catch(() => {})} />
+    <ol aria-label="Legs">{trip.legs.map((leg, index) => {
+      const detail = legDetail(leg);
+      return <li key={index}>
+        <span role="img" aria-label={TRIP_MODE_NAMES[leg.mode]} title={TRIP_MODE_NAMES[leg.mode]}><Icon name={leg.mode === "other" ? "pin" : leg.mode} /></span>
+        <span><b>{stopName(trip.stops[index])} to {stopName(trip.stops[index + 1])}</b>{detail && <small>{detail}</small>}</span>
+      </li>;
+    })}</ol>
+  </div>;
+}
+
+const TRIP_MODE_NAMES: Record<TripMode, string> = {
+  flight: "Flight", train: "Train", bus: "Bus", car: "Car", ferry: "Ferry", bicycle: "Bicycle", walk: "Walk", other: "Travel",
+};
+
+function stopName(stop: TripStop): string {
+  return stop.code ? `${stop.label} (${stop.code})` : stop.label;
 }
 
 /// Asks for the phone's location where it was missed. Draws nothing on a

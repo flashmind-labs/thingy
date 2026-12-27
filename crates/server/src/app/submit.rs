@@ -252,6 +252,7 @@ impl App {
                     secrets: false,
                     choices: false,
                     browser: false,
+                    trips: false,
                 },
                 handed: None,
                 sight: None,

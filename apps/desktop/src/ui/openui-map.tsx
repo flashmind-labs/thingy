@@ -2,7 +2,7 @@
 // Uses OpenFreeMap keyless vector styles (`fiord` and `positron`) via MapLibre GL,
 // matching Thingy's active skin and syncing clicked pins with OpenUI `$state`.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Map as MlMap, Marker as MlMarker } from "maplibre-gl";
+import type { GeoJSONSource, Map as MlMap, Marker as MlMarker } from "maplibre-gl";
 
 export type MapTone = "ok" | "warn" | "err" | "accent" | "muted";
 
@@ -15,8 +15,18 @@ export interface MapPin {
   tone: MapTone | null;
 }
 
+type LngLat = [lng: number, lat: number];
+
+/// A line between two places. Longitudes may pass 180 to stay beside the last.
+export interface MapLine {
+  from: LngLat;
+  to: LngLat;
+  shape: "straight" | "curve" | "dots";
+}
+
 export interface OpenUiMapProps {
   pins: readonly MapPin[];
+  lines?: readonly MapLine[];
   selectedId: string | null;
   onSelect: (id: string) => void;
   onOpenUrl: (url: string, label: string) => void;
@@ -26,6 +36,14 @@ export interface OpenUiMapProps {
 
 const STYLE_DARK = "https://tiles.openfreemap.org/styles/fiord";
 const STYLE_LIGHT = "https://tiles.openfreemap.org/styles/positron";
+
+const LINES = "thingy-lines";
+const NO_LINES: readonly MapLine[] = [];
+/// How far a curve rises off the straight line, as a share of its length.
+const BEND = 0.18;
+const CURVE_STEPS = 48;
+/// A trip ends at its edges, so their labels need room, clear of the zoom buttons.
+const LINE_PADDING = { top: 52, bottom: 36, left: 72, right: 104 };
 
 type MapLibreModule = typeof import("maplibre-gl");
 type MapLibreImport = MapLibreModule & { default?: MapLibreModule };
@@ -74,17 +92,84 @@ function pinKey(pins: readonly MapPin[]): string {
 }
 
 function mapsUrl(pin: MapPin): string {
-  const ll = `${pin.lat.toFixed(6)},${pin.lng.toFixed(6)}`;
+  const lng = pin.lng - 360 * Math.round(pin.lng / 360);
+  const ll = `${pin.lat.toFixed(6)},${lng.toFixed(6)}`;
   // On Android this opens the Maps app; Apple's address does not.
   if (/Android/i.test(navigator.userAgent)) return `https://www.google.com/maps/search/?api=1&query=${ll}`;
   return `https://maps.apple.com/?ll=${ll}&q=${encodeURIComponent(pin.label)}`;
 }
 
-export function OpenUiMap({ pins, selectedId, onSelect, onOpenUrl, title, height }: OpenUiMapProps) {
+/// The points a line goes through. A curve bends to the left of its way, so
+/// there and back are two lines.
+function linePoints({ from, to, shape }: MapLine): LngLat[] {
+  if (shape !== "curve") return [from, to];
+  const [x0, y0] = [from[0], mercator(from[1])], [x1, y1] = [to[0], mercator(to[1])];
+  const x = (x0 + x1) / 2 - (y1 - y0) * BEND * 2, y = (y0 + y1) / 2 + (x1 - x0) * BEND * 2;
+
+  return Array.from({ length: CURVE_STEPS + 1 }, (_, step): LngLat => {
+    const t = step / CURVE_STEPS, a = (1 - t) ** 2, b = 2 * t * (1 - t), c = t ** 2;
+    return [a * x0 + b * x + c * x1, latitudeAt(a * y0 + b * y + c * y1)];
+  });
+}
+
+/// A latitude as the map's height, in the same degrees as a longitude.
+function mercator(lat: number): number {
+  const most = Math.min(Math.max(lat, -85), 85);
+  return Math.log(Math.tan(Math.PI / 4 + most * Math.PI / 360)) * 180 / Math.PI;
+}
+
+function latitudeAt(height: number): number {
+  return Math.atan(Math.sinh(height * Math.PI / 180)) * 180 / Math.PI;
+}
+
+/// Draws `lines` under the pins, in the skin's accent. The style must be loaded.
+function drawLines(map: MlMap, lines: readonly MapLine[]) {
+  const data = {
+    type: "FeatureCollection" as const,
+    features: lines.map(line => ({
+      type: "Feature" as const,
+      properties: { dots: line.shape === "dots" },
+      geometry: { type: "LineString" as const, coordinates: linePoints(line) },
+    })),
+  };
+  const source = map.getSource<GeoJSONSource>(LINES);
+
+  if (source) {
+    source.setData(data);
+    return;
+  }
+
+  if (!lines.length) return;
+  const color = skinColor(map.getContainer(), "--accent");
+  const layout = { "line-cap": "round", "line-join": "round" } as const;
+  map.addSource(LINES, { type: "geojson", data });
+  map.addLayer({ id: LINES, type: "line", source: LINES, filter: ["!", ["get", "dots"]], layout, paint: { "line-color": color, "line-width": 2.5 } });
+  map.addLayer({ id: `${LINES}-dots`, type: "line", source: LINES, filter: ["get", "dots"], layout, paint: { "line-color": color, "line-width": 3, "line-dasharray": [0, 2] } });
+}
+
+/// A color variable as a plain color, which is all the map can read.
+function skinColor(host: HTMLElement, name: string): string {
+  const pen = document.createElement("canvas").getContext("2d");
+  const probe = document.createElement("span");
+  probe.style.color = `var(${name})`;
+  host.append(probe);
+  const color = getComputedStyle(probe).color;
+  probe.remove();
+  if (!pen) return "#888";
+  pen.fillStyle = color;
+  pen.fillRect(0, 0, 1, 1);
+  const [red, green, blue] = pen.getImageData(0, 0, 1, 1).data;
+  return `rgb(${red}, ${green}, ${blue})`;
+}
+
+export function OpenUiMap({ pins, lines = NO_LINES, selectedId, onSelect, onOpenUrl, title, height }: OpenUiMapProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MlMap | null>(null);
   const markersRef = useRef<Map<string, { marker: MlMarker; button: HTMLButtonElement }>>(new Map());
   const styleRef = useRef<string>(styleForSkin());
+  const styleLoadedRef = useRef(false);
+  const linesRef = useRef(lines);
+  linesRef.current = lines;
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
   const [ready, setReady] = useState(false);
@@ -104,17 +189,17 @@ export function OpenUiMap({ pins, selectedId, onSelect, onOpenUrl, title, height
       return;
     }
     let minLng = Infinity, maxLng = -Infinity, minLat = Infinity, maxLat = -Infinity;
-    for (const p of pins) {
-      if (p.lng < minLng) minLng = p.lng;
-      if (p.lng > maxLng) maxLng = p.lng;
-      if (p.lat < minLat) minLat = p.lat;
-      if (p.lat > maxLat) maxLat = p.lat;
+    for (const [lng, lat] of [...pins.map((p): LngLat => [p.lng, p.lat]), ...lines.flatMap(linePoints)]) {
+      if (lng < minLng) minLng = lng;
+      if (lng > maxLng) maxLng = lng;
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
     }
     map.fitBounds(
       [[minLng, minLat], [maxLng, maxLat]],
-      { padding: 48, maxZoom: 15, duration: 250 },
+      { padding: lines.length ? LINE_PADDING : 48, maxZoom: 15, duration: 250 },
     );
-  }, [pins]);
+  }, [pins, lines]);
 
   // Mount MapLibre GL lazily inside the stage div and keep its basemap in sync with the skin.
   useEffect(() => {
@@ -149,6 +234,11 @@ export function OpenUiMap({ pins, selectedId, onSelect, onOpenUrl, title, height
           return;
         }
         mapRef.current = map;
+        // A new skin's style starts without the lines.
+        map.on("style.load", () => {
+          styleLoadedRef.current = true;
+          drawLines(map, linesRef.current);
+        });
         map.on("error", event => {
           const message = event?.error instanceof Error ? event.error.message : String(event?.error ?? "unknown map error");
           console.warn(`openui-map: ${message}`);
@@ -159,7 +249,8 @@ export function OpenUiMap({ pins, selectedId, onSelect, onOpenUrl, title, height
           const next = styleForSkin();
           if (next === styleRef.current || !mapRef.current) return;
           styleRef.current = next;
-          mapRef.current.setStyle(next);
+          styleLoadedRef.current = false;
+          mapRef.current.setStyle(next, { diff: false });
         });
         observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-skin"] });
 
@@ -174,6 +265,7 @@ export function OpenUiMap({ pins, selectedId, onSelect, onOpenUrl, title, height
 
     return () => {
       disposed = true;
+      styleLoadedRef.current = false;
       observer?.disconnect();
       resizeObserver?.disconnect();
       for (const { marker } of markersRef.current.values()) marker.remove();
@@ -228,6 +320,10 @@ export function OpenUiMap({ pins, selectedId, onSelect, onOpenUrl, title, height
     return () => { cancelled = true; };
   }, [ready, coordsKey]);
 
+  useEffect(() => {
+    if (ready && mapRef.current && styleLoadedRef.current) drawLines(mapRef.current, lines);
+  }, [ready, lines]);
+
   // Update active pin highlight and pan gently when `$selected` changes.
   useLayoutEffect(() => {
     const map = mapRef.current;
@@ -253,7 +349,7 @@ export function OpenUiMap({ pins, selectedId, onSelect, onOpenUrl, title, height
       {(title || pins.length > 0) && (
         <div className="oui-map-head">
           {title ? <span className="oui-map-title">{title}</span> : <span />}
-          <span className="oui-map-count">{pins.length} {pins.length === 1 ? "pin" : "pins"}</span>
+          <span className="oui-map-count">{pins.length} {lines.length ? "stop" : "pin"}{pins.length === 1 ? "" : "s"}</span>
         </div>
       )}
 

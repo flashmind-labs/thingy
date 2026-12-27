@@ -309,7 +309,7 @@ fn nearby(found: Vec<Found>, middle: Point) -> Vec<Found> {
 /// it does not know with others that look like it, so the whole name has to be
 /// in the query and the rest of the query has to say where the place is. With
 /// nothing said about where, only the geocoder's first match counts.
-fn named(query: &str, found: &[Found]) -> Option<usize> {
+pub(super) fn named(query: &str, found: &[Found]) -> Option<usize> {
     found.iter().enumerate().position(|(rank, found)| {
         let mut rest = words(query);
         let whole_name = words(&found.name).into_iter().all(|word| {
@@ -356,7 +356,7 @@ fn words(text: &str) -> Vec<String> {
 }
 
 /// A match that did not fit, for the model to judge.
-fn closest(found: &Found) -> String {
+pub(super) fn closest(found: &Found) -> String {
     let Point {
         latitude,
         longitude,

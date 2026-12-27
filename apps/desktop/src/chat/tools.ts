@@ -58,6 +58,7 @@ export const TOOL_LABELS: Record<string, string> = {
   process: "Running code",
   desktop: "Using the Mac",
   get_route: "Planning a route",
+  show_route: "Drawing the trip",
   send_image: "Sending pictures",
   attach_file: "Sending a file",
   chat_search: "Searching this chat",

@@ -18,7 +18,7 @@ import type { LiveLine } from "./turn-steps-state.ts";
 import type { TurnHeading } from "./turn-heading-view.tsx";
 import type { ChatBody } from "../ui/turn.ts";
 import type { SecretAnswer, SecretAsk, SecretPhase } from "./secret-cards-state.ts";
-import type { CalledCard, MapCard } from "./shown-state.ts";
+import type { CalledCard, MapCard, TripCard } from "./shown-state.ts";
 import type { AnsweredChoice, ChoiceAsk, ChoicePhase, ChoiceReply } from "./choice-cards-state.ts";
 
 /// A turn of one chat's transcript.
@@ -55,6 +55,7 @@ export type SentItem =
   | { kind: "file"; file: SentFile }
   | { kind: "chart"; chart: Chart }
   | { kind: "map"; map: MapCard }
+  | { kind: "trip"; trip: TripCard }
   /// The button that shares the phone's location, for a call that lacked it.
   | { kind: "location" }
   | CalledCard

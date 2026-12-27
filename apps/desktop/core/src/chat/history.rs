@@ -50,6 +50,8 @@ const SHOW_PRODUCTS: &str = "show_products";
 const SHOW_CARDS: &str = "show_cards";
 /// Its result lists places, drawn on a map under the reply.
 const OPEN_MAPS: &str = "open_maps";
+/// Its result is a trip, drawn on a map under the reply.
+const SHOW_ROUTE: &str = "show_route";
 /// Puts emails and files in the chat; its card is fetched with `GetShownCard`.
 const SHOW: &str = "show";
 /// Its result is a question with answers to click and what the user
@@ -199,6 +201,8 @@ pub struct ToolStep {
     pub chart: Option<Chart>,
     /// An `open_maps` result's places.
     pub map: Option<MapCard>,
+    /// A `show_route` result's trip.
+    pub trip: Option<TripCard>,
     /// A `get_route` call's id, to fetch its transit card with `GetRoute`.
     pub route: Option<String>,
     /// A `show` call's id, to fetch its card of emails and files with `GetShownCard`.
@@ -235,6 +239,54 @@ pub struct PlacePin {
     /// From the user, or from the middle of the search.
     #[serde(default)]
     pub distance_m: Option<u64>,
+}
+
+/// The trip of a `show_route` result: each leg joins a stop and the next.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TripCard {
+    pub stops: Vec<TripStop>,
+    pub legs: Vec<TripLeg>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TripStop {
+    pub label: String,
+    /// The airport's or station's code.
+    #[serde(default)]
+    pub code: Option<String>,
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TripLeg {
+    pub mode: TripMode,
+    #[serde(default)]
+    pub carrier: Option<String>,
+    #[serde(default)]
+    pub number: Option<String>,
+    /// Local times like `09:05`, when a source gave them.
+    #[serde(default)]
+    pub departs: Option<String>,
+    #[serde(default)]
+    pub arrives: Option<String>,
+    #[serde(default)]
+    pub arrives_days_later: Option<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TripMode {
+    Flight,
+    Train,
+    Bus,
+    Car,
+    Ferry,
+    Bicycle,
+    Walk,
+    /// One a newer server knows.
+    #[serde(other)]
+    Other,
 }
 
 /// An agent a turn spawned, as its `spawn_agent` step shows it.
@@ -497,6 +549,9 @@ pub fn tool_step(name: &str, call_id: &str, output: &str, success: bool) -> Tool
         chart: shown_chart(name, output),
         map: (name == OPEN_MAPS && success)
             .then(|| shown_map(output))
+            .flatten(),
+        trip: (name == SHOW_ROUTE && success)
+            .then(|| serde_json::from_str(output).ok())
             .flatten(),
         choice: (name == ASK_USER && success)
             .then(|| answered_choice(output))

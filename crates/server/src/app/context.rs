@@ -342,6 +342,15 @@ fn client_block(message: &Message) -> String {
         );
     }
 
+    if message.draws.trips {
+        lines.push(
+            "Their app draws a trip on a map under your reply: when you say how to travel \
+             between cities or countries, flights included, find the connections, then call \
+             show_route."
+                .to_owned(),
+        );
+    }
+
     lines.push(sources_line(message.draws.sources).to_owned());
 
     if message.draws.cards {

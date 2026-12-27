@@ -97,7 +97,7 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
         thinking: req.thinking_pick,
         origin: cx.device,
         platform: req.platform,
-        draws: draws(&cx, req.secrets, req.choices, req.browser),
+        draws: draws(&cx, req.secrets, req.choices, req.browser, req.trips),
         handed: None,
         sight: None,
         resumed: false,
@@ -151,7 +151,7 @@ pub(super) async fn chat_live(cx: Cx, req: ChatLive, sink: Sink<Event>) -> Reply
         thinking: req.thinking_pick,
         origin: cx.device,
         platform: req.platform,
-        draws: draws(&cx, req.secrets, req.choices, req.browser),
+        draws: draws(&cx, req.secrets, req.choices, req.browser, req.trips),
         handed: None,
         sight: Some(Sight {
             source: req.source,
@@ -202,7 +202,7 @@ pub(super) async fn speak_notice(
 }
 
 /// What a run started by this caller can show; only the macOS app draws charts.
-pub(super) fn draws(cx: &Cx, secrets: bool, choices: bool, browser: bool) -> Draws {
+pub(super) fn draws(cx: &Cx, secrets: bool, choices: bool, browser: bool, trips: bool) -> Draws {
     let desktop = cx.device == (DeviceKind::Desktop {});
     Draws {
         charts: desktop,
@@ -211,6 +211,7 @@ pub(super) fn draws(cx: &Cx, secrets: bool, choices: bool, browser: bool) -> Dra
         secrets,
         choices,
         browser,
+        trips,
     }
 }
 
@@ -529,6 +530,7 @@ pub(super) async fn answer_approval(cx: Cx, req: AnswerApproval) -> Reply<Run> {
         secrets,
         choices,
         browser,
+        trips,
     } = req;
     // A call of an agent the running turn spawned waits for its answer in the turn.
     if let Some(run) = cx
@@ -558,7 +560,7 @@ pub(super) async fn answer_approval(cx: Cx, req: AnswerApproval) -> Reply<Run> {
         thinking: None,
         origin: cx.device,
         platform: None,
-        draws: draws(&cx, secrets, choices, browser),
+        draws: draws(&cx, secrets, choices, browser, trips),
         handed: None,
         sight: None,
         resumed: false,

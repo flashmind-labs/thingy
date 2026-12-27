@@ -35,6 +35,36 @@ export interface MapCard {
   pins: PlacePin[];
 }
 
+export const TRIP_MODES = ["flight", "train", "bus", "car", "ferry", "bicycle", "walk", "other"] as const;
+export type TripMode = typeof TRIP_MODES[number];
+
+/// A stop of a trip (`TripStop`).
+export interface TripStop {
+  label: string;
+  /// The airport's or station's code.
+  code: string | null;
+  latitude: number;
+  longitude: number;
+}
+
+/// How a trip goes from one stop to the next (`TripLeg`).
+export interface TripLeg {
+  /// "other" is one a newer server knows.
+  mode: TripMode;
+  carrier: string | null;
+  number: string | null;
+  /// Local times like "09:05", when a source gave them.
+  departs: string | null;
+  arrives: string | null;
+  arrives_days_later: number | null;
+}
+
+/// The trip of a `show_route` result (`TripCard`).
+export interface TripCard {
+  stops: TripStop[];
+  legs: TripLeg[];
+}
+
 /// A card a tool call names by its id and the app fetches.
 export type CalledCard = { kind: "route"; callId: string } | { kind: "shown"; callId: string };
 
@@ -147,6 +177,60 @@ export function pinDetail(pin: PlacePin): string | null {
   return [pin.address, away].filter(part => part !== null).join(" · ") || null;
 }
 
+/// The trip in the `output` of a `show_route` call, or null when it has none.
+export function parseTripCard(name: string, success: boolean, output: string): TripCard | null {
+  if (name !== "show_route" || !success) return null;
+  let value: unknown;
+
+  try {
+    value = JSON.parse(output);
+  } catch {
+    return null;
+  }
+
+  if (!isRecord(value) || !Array.isArray(value.stops) || !Array.isArray(value.legs)) return null;
+  const stops = value.stops.flatMap((item): TripStop[] => {
+    if (!isRecord(item)) return [];
+    const { label, code, latitude, longitude } = item;
+    if (typeof label !== "string" || typeof latitude !== "number" || typeof longitude !== "number") return [];
+    return [{ label, code: textOrNull(code), latitude, longitude }];
+  });
+  const legs = value.legs.flatMap((item): TripLeg[] => isRecord(item) ? [{
+    mode: TRIP_MODES.find(mode => mode === item.mode) ?? "other",
+    carrier: textOrNull(item.carrier),
+    number: textOrNull(item.number),
+    departs: textOrNull(item.departs),
+    arrives: textOrNull(item.arrives),
+    arrives_days_later: typeof item.arrives_days_later === "number" ? item.arrives_days_later : null,
+  }] : []);
+
+  // A stop left out would join the wrong ones.
+  return stops.length === value.stops.length && legs.length === stops.length - 1 ? { stops, legs } : null;
+}
+
+/// A trip's stops, each on the copy of the world nearest the one before, so a
+/// leg over the Pacific does not cross the whole map.
+export function tripPath(stops: readonly TripStop[]): [lng: number, lat: number][] {
+  const path: [number, number][] = [];
+
+  for (const { latitude, longitude } of stops) {
+    const before = path.at(-1)?.[0] ?? longitude;
+    path.push([longitude + 360 * Math.round((before - longitude) / 360), latitude]);
+  }
+
+  return path;
+}
+
+/// What a leg says under its two stops: who runs it and when.
+export function legDetail(leg: TripLeg): string | null {
+  const days = leg.arrives_days_later ? ` (+${leg.arrives_days_later} day${leg.arrives_days_later > 1 ? "s" : ""})` : "";
+  const times = leg.departs && leg.arrives ? `${leg.departs} to ${leg.arrives}${days}`
+    : leg.departs ? `leaves ${leg.departs}`
+    : leg.arrives ? `arrives ${leg.arrives}${days}` : null;
+  const service = [leg.carrier, leg.number].filter(part => part !== null).join(" ") || null;
+  return [service, times].filter(part => part !== null).join(" · ") || null;
+}
+
 /// Whether the result of a call says it lacked the phone's location, if the
 /// phone does not share it.
 export function wantsLocation(name: string, success: boolean): boolean {
@@ -161,6 +245,10 @@ function isMailApp(value: unknown): value is MailApp {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function textOrNull(value: unknown): string | null {
+  return typeof value === "string" && value ? value : null;
 }
 
 function text(value: unknown): string {

@@ -166,6 +166,8 @@ pub struct Draws {
     /// The server's browser (`WatchBrowser`), so the turn may ask the user to
     /// sign in there.
     pub browser: bool,
+    /// `show_route`.
+    pub trips: bool,
 }
 
 /// The user's answer to the tool call a session stopped on.
