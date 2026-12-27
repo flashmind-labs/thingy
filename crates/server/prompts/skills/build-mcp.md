@@ -75,6 +75,19 @@ Rules:
 - It stops when idle and starts again on the next call, so keep nothing only in memory and do not
   use it for background work.
 
-Repair: read `mcp_logs` with the server's id, fix the same file, run the check, and call
+On the user's computer: when the service is only there, such as a local app, a file or a device
+on their network, run the server there instead.
+
+1. Write it with the same template under `~/.thingy/mcp/<name>/server.py` on that computer, and
+   check that `uv` is installed there.
+2. Test it there with `run_command`, as above.
+3. Add it with `mcp_add`: command `uv`, args `run`, `--script` and the full path of the file, the
+   `computer`, and `secrets` for keys. Tell the user first that it runs as them, with their files
+   in reach, and gets the real values of those secrets. Do not use `mcp_deploy`.
+4. After a fix, call `mcp_restart` with its id. Its errors show when you run the check there.
+
+It works only while Thingy is open on that computer.
+
+Repair one you deployed: read `mcp_logs` with the server's id, fix the same file, run the check, and call
 `mcp_deploy` with the name alone. If the new code does not start, the version before it keeps
 running.

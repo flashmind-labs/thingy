@@ -100,7 +100,7 @@ export interface Device {
 }
 
 /// The devices Settings lists, and whether the server they came from answered (`list_devices`).
-interface DeviceList {
+export interface DeviceList {
   devices: Device[];
   server: Reach;
 }

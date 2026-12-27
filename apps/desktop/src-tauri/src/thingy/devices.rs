@@ -158,8 +158,7 @@ pub async fn remove_device(thingy: Service<'_>, id: String) -> Result<()> {
 /// this account. Returns the newly linked device's name.
 #[tauri::command]
 pub async fn approve_device_link(thingy: Service<'_>, value: String) -> Result<String> {
-    let offer = LinkOffer::parse(&value)
-        .map_err(|e| DesktopError::BadRequest(e.to_string()))?;
+    let offer = LinkOffer::parse(&value).map_err(|e| DesktopError::BadRequest(e.to_string()))?;
     let linked = thingy.call(LinkDevice { offer }).await?;
     Ok(linked.name)
 }

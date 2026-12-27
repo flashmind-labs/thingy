@@ -275,6 +275,7 @@ impl Sample for McpTransport {
                 args: vec!["-y".to_owned(), "server-everything".to_owned()],
                 env: McpSecretPair::samples(),
                 place,
+                computer: None,
             });
         }
         out.push(McpTransport::StdioWithSecrets {
@@ -283,6 +284,7 @@ impl Sample for McpTransport {
             env: McpSecretPair::samples(),
             secrets: vec!["GITHUB_TOKEN".to_owned()],
             place: McpPlace::Server,
+            computer: None,
         });
         out
     }
@@ -312,6 +314,7 @@ impl Sample for McpTransportInfo {
                 place: McpPlace::Mac,
                 secrets: vec!["GITHUB_TOKEN".to_owned()],
                 hosted: None,
+                computer: None,
             },
         ]
     }

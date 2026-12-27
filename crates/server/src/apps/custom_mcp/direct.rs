@@ -3,7 +3,7 @@
 
 use super::{
     hosted::Hosted,
-    transport::{Auth, EnvVar, SavedProxy, Stdio, Transport},
+    transport::{Auth, Computer, EnvVar, SavedProxy, Stdio, Transport},
 };
 use crate::{
     AsyncMutex,
@@ -128,13 +128,21 @@ impl Target {
         }
     }
 
+    /// The user's computer it runs on, when it has one of its own.
+    pub(crate) fn computer(&self) -> Option<&Computer> {
+        match self {
+            Target::Stdio(stdio) => stdio.computer.as_ref(),
+            Target::Http { .. } | Target::Hosted { .. } => None,
+        }
+    }
+
     pub(crate) fn is_stdio(&self) -> bool {
         matches!(self, Target::Stdio(_) | Target::Hosted { .. })
     }
 }
 
-/// How a server is reached when it connects: the user's Mac, when one is
-/// linked now.
+/// How a server is reached when it connects: the user's computer it runs on,
+/// when that one is linked now.
 pub(crate) type MacLink = Option<Connection>;
 
 /// Flashmind normally retries failed calls by opening another connection.
@@ -770,7 +778,14 @@ pub(crate) const MAC_NOT_LINKED: &str = "This server runs on the user's Mac, and
 /// carries the server's JSON-RPC as it is.
 async fn open_on_mac(name: &str, stdio: &Stdio, mac: MacLink) -> Result<Live> {
     let Some(connection) = mac else {
-        bail!(MAC_NOT_LINKED);
+        match &stdio.computer {
+            Some(computer) => bail!(
+                "This server runs on {}, which is not linked to Thingy right now. Tell the user \
+                 to open Thingy there and try again, or to pick another computer for it.",
+                computer.name
+            ),
+            None => bail!(MAC_NOT_LINKED),
+        }
     };
     let (send, recv) = connection
         .open_bi()

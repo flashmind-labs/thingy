@@ -106,8 +106,11 @@ export type McpAuthInfo =
 /// How Thingy reaches an added server, as the server lists it.
 export type McpTransportInfo =
   | { kind: "http"; auth: McpAuthInfo; proxy?: string | null; rayfish?: boolean }
-  | { kind: "stdio"; command: string; args: string[]; env: string[]; place: "mac" | "server" | "unknown"; secrets?: string[]; hosted: McpHosted | null }
+  | { kind: "stdio"; command: string; args: string[]; env: string[]; place: "mac" | "server" | "unknown"; secrets?: string[]; hosted: McpHosted | null; computer: McpComputer | null }
   | { kind: "unknown" };
+
+/// The user's computer a server runs on, and no other.
+export interface McpComputer { id: string; name: string }
 
 /// Where a server Thingy wrote runs: its folder and its Linux user.
 export interface McpHosted { folder: string; user: string }
@@ -928,7 +931,10 @@ export function drawMcpTools() {
   current.render(createElement(McpView, { back: backToApps(), server, tools: A.tools, perms: A.serverPerms, actions, error: A.error, confirming: A.unadd, busy: mcpBusy, toggle,
     refresh: A.refresh.get(server.id) ?? null, refreshTools: () => void refreshServer(server.id),
     waiting: A.waiting === server.id, authEdit: A.authEdit, authError: A.authError,
-    rayfish: A.rayfish, openRayfish: renderRayfish, saveProxy: (proxy: ProxyDraft) => saveProxy(server, proxy),
+    rayfish: A.rayfish, openRayfish: renderRayfish, saveProxy: (proxy: ProxyDraft) => changeServer(server, () => proxy.kind === "rayfish"
+      ? invoke<McpServer>("use_rayfish_for_mcp", { id: server.id })
+      : invoke<McpServer>("set_mcp_proxy", { id: server.id, proxy: proxy.kind === "custom" ? proxy.url : null })),
+    saveComputer: (computer: string) => changeServer(server, () => invoke<McpServer>("set_mcp_computer", { id: server.id, computer })),
     startAuth: () => { if (server.transport?.kind === "http") { A.authEdit = authDraftOf(server.transport.auth); A.authError = null; drawMcpTools(); } },
     changeAuth: (edit: Edit<AuthDraft>, redraw: boolean) => { if (!A.authEdit) return; A.authEdit = edit(A.authEdit); if (A.authError) { A.authError = null; drawMcpTools(); } else if (redraw) drawMcpTools(); },
     cancelAuth: () => { A.authEdit = null; A.authError = null; drawMcpTools(); },
@@ -943,14 +949,13 @@ export function drawMcpTools() {
     remove: () => void removeServer(server),
   }));
 }
-async function saveProxy(server: McpServer, proxy: ProxyDraft): Promise<boolean> {
+/// Changes how the open server is reached, then shows it as it connected; false when it failed.
+async function changeServer(server: McpServer, change: () => Promise<McpServer>): Promise<boolean> {
   if (mcpBusy) return false;
   const owner = mcpRoot, here = () => mcpRoot === owner && viewIs("mcp") && A.server?.id === server.id;
   mcpBusy = true; A.error = ""; drawMcpTools();
   try {
-    const changed = proxy.kind === "rayfish"
-      ? await invoke<McpServer>("use_rayfish_for_mcp", { id: server.id })
-      : await invoke<McpServer>("set_mcp_proxy", { id: server.id, proxy: proxy.kind === "custom" ? proxy.url : null });
+    const changed = await change();
     A.servers = A.servers?.map(item => item.id === server.id ? changed : item) ?? null;
     if (here()) {
       A.server = changed;

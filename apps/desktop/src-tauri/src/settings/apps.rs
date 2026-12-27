@@ -13,8 +13,8 @@ use thingy_proto::{
     AppAccount, ComposioIntegration, CreateRayfishNetwork, DisconnectApp, InviteToRayfishNetwork,
     JoinRayfishNetwork, LeaveRayfishNetwork, ListAppAccounts, ListMcpServers, ListMcpTools,
     McpAuth, McpSecretPair, McpServer, McpTools, McpTransport, RayfishInvite, RayfishState,
-    RemoveAppAccount, RemoveMcpServer, RenameMcpServer, SecretText, SetMcpProxy, SetMcpTool,
-    TelegramAuthStep, UseRayfishForMcp,
+    RemoveAppAccount, RemoveMcpServer, RenameMcpServer, SecretText, SetMcpComputer, SetMcpProxy,
+    SetMcpTool, TelegramAuthStep, UseRayfishForMcp,
 };
 
 use thingy_desktop_core::settings::apps::{AppView, Kind, PermissionsView, SignIn, ToolsView};
@@ -206,6 +206,16 @@ pub async fn use_rayfish_for_mcp(thingy: Service<'_>, id: String) -> Result<McpS
     thingy.call(UseRayfishForMcp { id }).await
 }
 
+/// Moves an added server to another of the user's computers.
+#[tauri::command]
+pub async fn set_mcp_computer(
+    thingy: Service<'_>,
+    id: String,
+    computer: String,
+) -> Result<McpServer> {
+    thingy.call(SetMcpComputer { id, computer }).await
+}
+
 #[tauri::command]
 pub async fn set_mcp_proxy(
     thingy: Service<'_>,
@@ -247,11 +257,13 @@ fn tidy_transport(transport: McpTransport) -> McpTransport {
             args,
             env,
             place,
+            computer,
         } => McpTransport::Stdio {
             command: command.trim().to_owned(),
             args,
             env: tidy_pairs(env),
             place,
+            computer,
         },
         McpTransport::StdioWithSecrets {
             command,
@@ -259,12 +271,14 @@ fn tidy_transport(transport: McpTransport) -> McpTransport {
             env,
             secrets,
             place,
+            computer,
         } => McpTransport::StdioWithSecrets {
             command: command.trim().to_owned(),
             args,
             env: tidy_pairs(env),
             secrets,
             place,
+            computer,
         },
     }
 }

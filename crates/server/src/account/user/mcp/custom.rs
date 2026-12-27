@@ -4,6 +4,7 @@ use super::{super::User, FLOW_TTL, Flow, no_sign_in, server_info, state_of};
 use crate::{
     app::{Reach, UserNotice},
     apps::{
+        custom_mcp::transport::Computer,
         custom_mcp::{
             self, Auth, LIMITS, MAX_LABEL, MAX_URL, Offered, Outcome, SavedProxy, Target,
             Transport, check_url, choose, config_of, enabled_names, host_of, hosted::Hosted, icon,
@@ -16,7 +17,7 @@ use crate::{
         rayfish::{self, RayfishError},
     },
     protocol::{
-        ApiError, MCP_APP_CALLBACK, McpAuth, McpConnect, McpPlace, McpServer, McpTools,
+        ApiError, DeviceKind, MCP_APP_CALLBACK, McpAuth, McpConnect, McpPlace, McpServer, McpTools,
         McpTransport, Notice, SecretText,
     },
     store::{CustomMcp, McpServerRow},
@@ -24,6 +25,7 @@ use crate::{
 };
 use anyhow::Result;
 use flashmind::tools::mcp::McpServerConfig;
+use iroh::EndpointId;
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 use std::time::Instant;
@@ -102,8 +104,7 @@ impl User {
     ) -> Result<McpConnect, ApiError> {
         let redirect_uri = sign_in_redirect(redirect_uri)?;
         let label = label.trim();
-        let (transport, given) = Transport::from_request(transport)
-            .map_err(|error| ApiError::bad_request(error.to_string()))?;
+        let (transport, given) = self.checked_transport(transport).await?;
 
         if label.is_empty() || label.chars().count() > MAX_LABEL || given.len() > MAX_URL {
             return Err(ApiError::bad_request(
@@ -222,6 +223,118 @@ impl User {
             .map_err(|error| ApiError::bad_request(error.to_string()))?;
         self.reroute_custom_mcp(id, proxy.map(SavedProxy::Url))
             .await
+    }
+
+    /// The user's computers, which run their stdio servers.
+    pub(crate) async fn computers(&self) -> Result<Vec<Computer>, ApiError> {
+        let keys = self
+            .account_keys()
+            .await
+            .map_err(internal("list the user's computers"))?;
+
+        Ok(keys
+            .into_iter()
+            .filter(|key| key.kind == DeviceKind::Desktop {})
+            .filter_map(|key| {
+                Some(Computer {
+                    id: key.endpoint_id.parse().ok()?,
+                    name: key.name,
+                })
+            })
+            .collect())
+    }
+
+    /// Whether the computer `id` is linked now.
+    pub(crate) fn has_link(&self, id: &EndpointId) -> bool {
+        self.desktops.link_of(self.id(), Some(id)).is_some()
+    }
+
+    /// `transport` checked, with the computer it runs on: the one it names, or
+    /// else the Mac linked last.
+    pub(crate) async fn checked_transport(
+        &self,
+        transport: McpTransport,
+    ) -> Result<(Transport, String), ApiError> {
+        let asked = match &transport {
+            McpTransport::Stdio { computer, .. }
+            | McpTransport::StdioWithSecrets { computer, .. } => computer.clone(),
+            _ => None,
+        };
+        let (mut transport, given) = Transport::from_request(transport)
+            .map_err(|error| ApiError::bad_request(error.to_string()))?;
+
+        if let Transport::Stdio(stdio) = &mut transport
+            && stdio.place == McpPlace::Mac
+        {
+            stdio.computer = match asked {
+                Some(id) => Some(self.computer(&id).await?),
+                None => match self.desktops.link_of(self.id(), None) {
+                    Some(mac) => self.computer(&mac.remote_id().to_string()).await.ok(),
+                    None => None,
+                },
+            };
+        }
+
+        Ok((transport, given))
+    }
+
+    async fn computer(&self, id: &str) -> Result<Computer, ApiError> {
+        self.computers()
+            .await?
+            .into_iter()
+            .find(|computer| computer.id.to_string() == id)
+            .ok_or_else(|| ApiError::bad_request("That computer is not linked to your account."))
+    }
+
+    /// Moves the added server `id` to the user's `computer`, which stays only if it starts there.
+    pub async fn set_mcp_computer(&self, id: &str, computer: &str) -> Result<McpServer, ApiError> {
+        let row = self.custom_row(id).await?;
+        let mut custom = row.custom.ok_or(ApiError::NotFound {})?;
+        let old = custom.transport.clone();
+        let computer = self.computer(computer).await?;
+
+        match &mut custom.transport {
+            Transport::Stdio(stdio) if stdio.place == McpPlace::Mac => {
+                stdio.computer = Some(computer);
+            }
+            _ => {
+                return Err(ApiError::bad_request(
+                    "Only a server that runs on your computer can move to another.",
+                ));
+            }
+        }
+
+        self.store
+            .set_mcp_transport(&self.key, id, &custom.transport, false)
+            .await
+            .map_err(internal("save the MCP server's computer"))?;
+        self.close_custom(id).await;
+        let moved = self.connect_custom(id, custom, MCP_APP_CALLBACK).await;
+
+        if moved.is_err() {
+            self.close_custom(id).await;
+            self.store
+                .set_mcp_transport(&self.key, id, &old, false)
+                .await
+                .map_err(internal("restore the MCP server's computer"))?;
+        }
+
+        moved.map(|connect| connect.server)
+    }
+
+    /// Starts the added server `id` again, one that runs a command, and reads its tools again.
+    pub(crate) async fn restart_mcp(&self, id: &str) -> Result<McpServer, ApiError> {
+        let row = self.custom_row(id).await?;
+
+        if row.custom.as_ref().is_none_or(is_http) {
+            return Err(ApiError::bad_request(
+                "Only a server that runs a command can be started again.",
+            ));
+        }
+
+        self.reconnect_custom_mcp(id, None)
+            .await
+            .map(|connect| connect.server)
     }
 
     /// Gives the added server `id` the image at `icon_url` as its icon. An icon it has stays
@@ -497,8 +610,11 @@ impl User {
             if matches!(
                 &custom.transport,
                 Transport::Stdio(stdio) if stdio.place == (McpPlace::Mac {})
-            ) && self.desktops.of_user(self.id()).is_none()
-            {
+                    && self
+                        .desktops
+                        .link_of(self.id(), stdio.computer.as_ref().map(|computer| &computer.id))
+                        .is_none()
+            ) {
                 continue;
             }
 
@@ -982,7 +1098,9 @@ impl User {
             }
             Target::Stdio(_) | Target::Hosted { .. } => None,
         };
-        let mac = self.desktops.of_user(self.id()).map(|mac| mac.connection);
+        let mac = self
+            .desktops
+            .link_of(self.id(), target.computer().map(|computer| &computer.id));
         let connected = self.direct_mcp.connect(name, target, mac).await;
 
         let offered = match connected {

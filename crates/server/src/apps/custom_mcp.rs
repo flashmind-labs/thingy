@@ -948,8 +948,7 @@ impl CustomTool {
                 let mac = self
                     .reach
                     .desktops
-                    .of_user(&self.user)
-                    .map(|mac| mac.connection);
+                    .link_of(&self.user, target.computer().map(|computer| &computer.id));
                 let reread = self.reach.direct.connect(server, target, mac).await;
 
                 if let (Ok(offered), Some(owner)) = (&reread, self.owner.upgrade()) {
@@ -1005,7 +1004,7 @@ impl CustomTool {
             .call(
                 server,
                 target,
-                || desktops.of_user(user).map(|mac| mac.connection),
+                || desktops.link_of(user, target.computer().map(|computer| &computer.id)),
                 &self.tool,
                 args,
             )
@@ -1123,7 +1122,7 @@ impl Tool for CustomTool {
                     .call(
                         server,
                         target,
-                        || desktops.of_user(user).map(|mac| mac.connection),
+                        || desktops.link_of(user, target.computer().map(|computer| &computer.id)),
                         &self.tool,
                         args,
                     )

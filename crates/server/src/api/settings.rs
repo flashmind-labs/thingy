@@ -618,10 +618,31 @@ pub(super) async fn add_mcp_server_with(
     cx: Cx,
     AddMcpServerWith {
         name,
-        transport,
+        mut transport,
         redirect_uri,
     }: AddMcpServerWith,
 ) -> Reply<McpConnect> {
+    // "This Mac" is the computer that asks, not the one linked last.
+    if let McpTransport::Stdio {
+        place: McpPlace::Mac,
+        computer: computer @ None,
+        ..
+    }
+    | McpTransport::StdioWithSecrets {
+        place: McpPlace::Mac,
+        computer: computer @ None,
+        ..
+    } = &mut transport
+    {
+        *computer = cx
+            .user
+            .computers()
+            .await?
+            .iter()
+            .any(|known| known.id == cx.key)
+            .then(|| cx.key.to_string());
+    }
+
     cx.user
         .add_custom_mcp_with(&name, transport, redirect_uri.as_deref())
         .await
@@ -645,6 +666,13 @@ pub(super) async fn set_mcp_proxy(
     SetMcpProxy { id, proxy }: SetMcpProxy,
 ) -> Reply<McpServer> {
     cx.user.set_custom_mcp_proxy(&id, proxy).await
+}
+
+pub(super) async fn set_mcp_computer(
+    cx: Cx,
+    SetMcpComputer { id, computer }: SetMcpComputer,
+) -> Reply<McpServer> {
+    cx.user.set_mcp_computer(&id, &computer).await
 }
 
 pub(super) async fn use_rayfish_for_mcp(
