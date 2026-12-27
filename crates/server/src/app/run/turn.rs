@@ -572,6 +572,21 @@ impl App {
             }));
         }
 
+        // The browser on the server is signed in as the user, so a turn on
+        // untrusted text gets none, and one nobody watches only reads.
+        if allow_builtin(BotTool::Shell)
+            && !untrusted
+            && let Some(browser) = self.browsers.of(user.id())
+        {
+            let sign_in = message.draws.browser.then(|| tools::browser::SignIn {
+                app: self.clone(),
+                user: user.id().to_owned(),
+                run_id: run.id.clone(),
+                session_id: run.session_id.clone(),
+            });
+            tools::browser::register(&mut registry, &browser, !background, sign_in);
+        }
+
         // Command sessions keep running between calls for this chat, on the server
         // and on a Mac that lets Thingy run commands; a turn nobody watches, or one
         // on untrusted text, gets none.

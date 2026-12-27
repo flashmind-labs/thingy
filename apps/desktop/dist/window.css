@@ -219,6 +219,13 @@ html, body.cbody { background: var(--frame) }
 .cc-pdf-pages { box-sizing: border-box; display: grid; gap: 12px; width: calc(100% * var(--zoom)); padding: 12px }
 .cc-pdf canvas { display: block; width: 100%; height: auto; background: #fff; border-radius: 2px }
 
+.cc-browser-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 18px; border-bottom: 1px solid var(--border); font-size: 12px; line-height: 17px; color: var(--muted) }
+.cc-browser-bar .dbtn { flex: none }
+.cc-browser-stage { position: relative; flex: 1; min-height: 0; overflow: hidden }
+.cc-browser-stage canvas { display: block; max-width: 100%; max-height: 100%; background: #fff; touch-action: none }
+.cc-browser-stage canvas[hidden] { display: none }
+.cc-browser-stage canvas[data-user] { box-shadow: 0 0 0 2px var(--accent) }
+.cc-browser-keys { position: absolute; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; pointer-events: none }
 .cc-beside-hint { flex: none; padding: 8px 18px; border-bottom: 1px solid var(--border); font-size: 12px; line-height: 17px; color: var(--muted) }
 /* A page brings its own colours, made for white when it names none. */
 .cc-beside-web { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; color-scheme: light }

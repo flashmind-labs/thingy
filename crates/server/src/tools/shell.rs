@@ -233,9 +233,10 @@ impl RunCommandTool {
                  (bunx), git, python3, curl, jq and agent-browser (a headless browser: \
                  agent-browser open URL, snapshot -i, click @e2, fill @e3 \"text\", close) are \
                  installed. It runs Lightpanda, which is light but draws pages without their \
-                 styling. For a screenshot, a saved profile, or a page that comes back empty or \
-                 stuck, use Chrome instead: put --session chrome --engine chrome on every \
-                 agent-browser command, and close it when done. Leave a service running with \
+                 styling. For a site with a login use the browser_ tools, not this. For a \
+                 screenshot, or a page that comes back empty or stuck, use Chrome instead: put \
+                 --session chrome --engine chrome on every agent-browser command, and close it \
+                 when done. Leave a service running with \
                  setsid nohup CMD > /data/workspace/CMD.log 2>&1 &.",
                 "On the Mac it runs with the user's login zsh (.zprofile and .zshrc, so Homebrew \
                  is on PATH) in the home folder; a brew install there shows the user a card \

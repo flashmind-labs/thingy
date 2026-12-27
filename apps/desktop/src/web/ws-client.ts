@@ -369,7 +369,7 @@ export class ThingyWsClient {
     op: string,
     payload: Record<string, unknown>,
     onFrame: (frame: T) => void,
-  ): Promise<{ cancel: () => void; done: Promise<void> }> {
+  ): Promise<{ cancel: () => void; send: (up: unknown) => void; done: Promise<void> }> {
     await this.ensureConnected();
     const ws = this.socket;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
@@ -395,7 +395,14 @@ export class ThingyWsClient {
       }
     };
 
-    return { cancel, done };
+    /// What follows a request that keeps sending (`Duplex`).
+    const send = (up: unknown) => {
+      if (this.pending.has(id) && this.socket?.readyState === WebSocket.OPEN) {
+        this.socket.send(encode({ type: "chunk", id, body: encode(up), end: false }));
+      }
+    };
+
+    return { cancel, send, done };
   }
 
   async reauth(): Promise<void> {

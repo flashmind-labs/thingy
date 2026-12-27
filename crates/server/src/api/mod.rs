@@ -23,6 +23,7 @@ use uuid::Uuid;
 
 mod alerts;
 mod bots;
+mod browser;
 mod cloudflare;
 mod credentials;
 mod crons;

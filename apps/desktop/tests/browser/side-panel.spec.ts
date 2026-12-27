@@ -283,3 +283,109 @@ test.describe("on a phone", () => {
     expect(await page.locator(".cc-pdf").evaluate(el => el.scrollLeft)).toBeGreaterThan(100);
   });
 });
+
+/// Sends `view` down the channel the last `browser_watch` gave the native side.
+async function browserSays(page: Page, view: Record<string, unknown>) {
+  await page.evaluate(sent => {
+    const call = window.__navigation.calls().filter(c => c.command === "browser_watch").at(-1);
+    const channel = call?.args.onEvent;
+    if (typeof channel !== "object" || channel === null || !("onmessage" in channel) || typeof channel.onmessage !== "function") throw new Error("no browser channel");
+    channel.onmessage(sent);
+  }, view);
+}
+const browserActs = (page: Page) => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "browser_input").map(c => c.args.act as Record<string, unknown>));
+const actsOf = async (page: Page, ...kinds: string[]) => (await browserActs(page)).filter(act => kinds.includes(String(act.kind)));
+
+test("the assistant's browser shows live, and takes clicks and keys only once taken over", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const errors = pageErrors(page);
+  await openChat(page);
+  await page.getByRole("button", { name: "Attach" }).click();
+  await page.getByRole("menuitem", { name: "Thingy's browser" }).click();
+  await expect(panel(page)).toContainText("Opening the browser");
+  await browserSays(page, { kind: "closed" });
+  await expect(panel(page)).toContainText("No page is open");
+
+  // A picture of 80 by 60 of a page of 800 by 600, blue.
+  const jpeg = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 80; canvas.height = 60;
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#00f"; context.fillRect(0, 0, 80, 60);
+    return canvas.toDataURL("image/jpeg").split(",")[1];
+  });
+  await browserSays(page, { kind: "page", url: "https://example.com/login" });
+  await browserSays(page, { kind: "frame", seq: 1, jpeg, width: 800, height: 600 });
+  await expect(panel(page)).toContainText("https://example.com/login");
+  await expect(panel(page)).toContainText("The assistant has the browser.");
+  await expect.poll(() => actsOf(page, "drawn")).toEqual([{ kind: "drawn", seq: 1 }]);
+  await expect.poll(async () => (await actsOf(page, "size")).length).toBeGreaterThan(0);
+  const shown = panel(page).getByRole("img", { name: "The page in the assistant's browser" });
+  expect(await shown.evaluate(el => el instanceof HTMLCanvasElement ? el.getContext("2d")!.getImageData(5, 5, 1, 1).data[2] : 0)).toBeGreaterThan(200);
+
+  await shown.click({ position: { x: 10, y: 10 } });
+  expect(await actsOf(page, "pointer_down")).toEqual([]);
+
+  await panel(page).getByRole("button", { name: "Take over" }).click();
+  await expect.poll(() => actsOf(page, "take_over")).toHaveLength(1);
+  await browserSays(page, { kind: "control", user: true });
+  await expect(panel(page)).toContainText("The assistant waits.");
+  const box = (await shown.boundingBox())!;
+  await shown.click({ position: { x: box.width / 2, y: box.height / 2 } });
+  const [down] = await actsOf(page, "pointer_down");
+  expect(down).toMatchObject({ right: false, clicks: 1 });
+  expect(Math.abs(Number(down.x) - 400)).toBeLessThan(12);
+  expect(Math.abs(Number(down.y) - 300)).toBeLessThan(12);
+
+  // Escape and Return go to the page, not to the panel or the chat.
+  await page.keyboard.type("hi");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  expect((await actsOf(page, "text")).map(act => act.text).join("")).toBe("hi");
+  expect((await actsOf(page, "key_down")).map(act => act.key)).toEqual(["Enter", "Escape"]);
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "pässword\n");
+    document.activeElement?.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect.poll(async () => (await actsOf(page, "text")).at(-1)?.text).toBe("pässword");
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/browser-${test.info().project.name}.png` });
+
+  await panel(page).getByRole("button", { name: "Done" }).click();
+  await expect.poll(() => actsOf(page, "hand_back")).toHaveLength(1);
+  await browserSays(page, { kind: "failed", message: "The connection to the browser was lost." });
+  await panel(page).getByRole("button", { name: "Try again" }).click();
+  await expect(panel(page)).toContainText("Opening the browser");
+  await panel(page).getByRole("button", { name: "Close" }).click();
+  await expect(panel(page)).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "browser_unwatch").length)).toBeGreaterThan(0);
+  expect(errors).toEqual([]);
+});
+
+test("the browser opens by itself on the assistant's first step there, and again to sign in", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openChat(page);
+  await page.locator("#ask").fill("Download my invoice");
+  await page.locator("#ask").press("Enter");
+  const runs = (event: Record<string, unknown>) => page.evaluate(sent => {
+    const call = window.__navigation.calls().filter(c => c.command === "send_prompt").at(-1);
+    const channel = call?.args.onEvent;
+    if (typeof channel !== "object" || channel === null || !("onmessage" in channel) || typeof channel.onmessage !== "function") throw new Error("no run channel");
+    channel.onmessage(sent);
+  }, event);
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "send_prompt").length)).toBe(1);
+  await runs({ kind: "started", run_id: "run-one", session_id: "chat-one" });
+  const step = (call_id: string, name: string, description: string) => runs({ kind: "tool_started", call_id, name, description, parent: null });
+
+  await step("c1", "browser_open", "Opening example.com in the browser");
+  await expect(panel(page)).toContainText("Browser");
+  await expect(page.locator("#ask")).toBeFocused();
+  await panel(page).getByRole("button", { name: "Close" }).click();
+  await expect(panel(page)).toHaveCount(0);
+
+  await step("c2", "browser_click", "Clicking in the browser");
+  await expect(page.locator(".cc-main")).toContainText("Used 2 tools");
+  await expect(panel(page)).toHaveCount(0);
+  await step("c3", "browser_sign_in", "Asking you to sign in to Example");
+  await expect(panel(page)).toContainText("Browser");
+});

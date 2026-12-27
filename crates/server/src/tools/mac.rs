@@ -787,7 +787,7 @@ fn element_ref(args: &Value) -> Result<ElementRef, String> {
 }
 
 /// `address` with `https://` when it has no scheme; only web addresses go to Chrome.
-fn web_address(address: &str) -> Result<String, String> {
+pub(super) fn web_address(address: &str) -> Result<String, String> {
     let address = address.trim();
     let full = match address.split_once("://") {
         Some(_) => address.to_owned(),

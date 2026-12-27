@@ -117,6 +117,10 @@ const PARTS: &[Part] = &[
         text: NO_SCREEN,
     },
     Part {
+        when: |offer| offer.has("browser_open"),
+        text: include_str!("../../../prompts/assistant/browser.md"),
+    },
+    Part {
         when: |offer| offer.has("ask_user"),
         text: include_str!("../../../prompts/assistant/choices.md"),
     },

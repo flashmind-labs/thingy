@@ -86,6 +86,7 @@ pub async fn answer(
             for_session: decision.for_session(),
             secrets: true,
             choices: true,
+            browser: crate::link::SHOWS_BROWSER,
         })
         .await;
     match asked {

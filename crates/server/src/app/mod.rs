@@ -45,6 +45,7 @@ pub(crate) use vault::VaultProxy;
 pub use voice::LiveTranscription;
 
 use crate::agent::metering::{as_agent, for_job};
+use crate::browser::{BrowserHost, Browsers};
 use crate::protocol::AgentName;
 use crate::{
     AsyncMutex,
@@ -123,6 +124,8 @@ pub struct App {
     terminals: terminals::Terminals,
     /// Choice cards of `ask_user`, waiting for the user.
     choices: choices::Choices,
+    /// The browsers agents use on this server.
+    pub(crate) browsers: Browsers,
     /// The users' Macs linked now, which the assistant can use.
     desktops: Arc<desktop::Desktops>,
     /// Routines whose waiting work is starting (see `crate::routines::waits`).
@@ -229,6 +232,8 @@ pub struct ServerTools {
     pub provider_auth: Option<Arc<ProviderAuthRuntime>>,
     /// Live configurable server service keys runtime.
     pub server_keys: Option<Arc<ServerKeysRuntime>>,
+    /// How the server runs browsers; `None` finds its own, which only its container has.
+    pub browser: Option<BrowserHost>,
 }
 
 /// The part of `ServerTools` a run registers itself.
@@ -327,6 +332,7 @@ impl App {
             server_id,
             provider_auth,
             server_keys,
+            browser,
         } = tools;
         let (notifications, _) = broadcast::channel(64);
         let provider: Arc<dyn LlmProvider> = Arc::new(RecentAttachments::new(provider));
@@ -386,6 +392,7 @@ impl App {
             device_queries: device::DeviceQueries::default(),
             terminals: terminals::Terminals::default(),
             choices: choices::Choices::default(),
+            browsers: Browsers::new(browser.or_else(BrowserHost::find)),
             desktops,
             shutting_down: AtomicBool::new(false),
             draining: AtomicBool::new(false),

@@ -8,6 +8,7 @@ import { ThingyWsClient } from "./ws-client.ts";
 import { type Appearance, UNSET, mergeAppearance, readAppearance } from "../ui/appearance-state.ts";
 import { MOBILE } from "../ui/platform.ts";
 import type { BarEvent } from "../chat/runs.ts";
+import type { BrowserAct, BrowserView } from "../chat/browser-state.ts";
 import { parseMapCard } from "../chat/shown-state.ts";
 
 export class WebChannel<T = unknown> {
@@ -336,6 +337,73 @@ function approvalDecisionWire(decision: unknown): [number] {
     }
   }
   return [2];
+}
+
+/// The panel watching the server's browser, at most one.
+let browser: { send(up: unknown): void; cancel(): void } | null = null;
+/// Counts watches, so one that opens after the panel closed ends at once.
+let browserWatches = 0;
+
+/// Shows the server's browser into `channel` until `browser_unwatch`.
+async function watchBrowser(channel: WebChannel<BrowserView>): Promise<void> {
+  const watch = ++browserWatches;
+  browser?.cancel();
+  browser = null;
+  const failed = () => { if (watch === browserWatches) channel.onmessage({ kind: "failed", message: "The connection to the browser was lost." }); };
+
+  try {
+    const opened = await client.stream<unknown>("WatchBrowser", {}, frame => {
+      const view = browserView(frame);
+      if (view) channel.onmessage(view);
+    });
+    if (watch !== browserWatches) return opened.cancel();
+    browser = opened;
+    opened.done.catch(failed);
+  } catch {
+    failed();
+  }
+}
+
+/// A `BrowserEvent`, null for one this app does not know.
+function browserView(raw: unknown): BrowserView | null {
+  if (!Array.isArray(raw)) return null;
+  const value: unknown = raw[1];
+  switch (raw[0]) {
+    case 0: {
+      if (typeof value !== "object" || value === null || !("jpeg" in value) || !(value.jpeg instanceof Uint8Array)) return null;
+      const { seq, width, height } = value as { seq?: unknown; width?: unknown; height?: unknown };
+      if (typeof seq !== "number" || typeof width !== "number" || typeof height !== "number") return null;
+      return { kind: "frame", seq, jpeg: base64(value.jpeg), width, height };
+    }
+    case 1: return typeof value === "string" ? { kind: "page", url: value } : null;
+    case 2: return { kind: "control", user: value === true };
+    case 3: return { kind: "closed" };
+    case 4: return { kind: "unavailable" };
+    default: return null;
+  }
+}
+
+function base64(bytes: Uint8Array): string {
+  let text = "";
+  for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(text);
+}
+
+/// `act` as a `BrowserInput`: its number, then its fields in order.
+function browserInput(act: BrowserAct): unknown[] {
+  switch (act.kind) {
+    case "drawn": return [0, act.seq];
+    case "size": return [1, act.width, act.height];
+    case "take_over": return [2];
+    case "hand_back": return [3];
+    case "pointer_move": return [4, act.x, act.y];
+    case "pointer_down": return [5, act.x, act.y, act.right, act.clicks];
+    case "pointer_up": return [6, act.x, act.y, act.right, act.clicks];
+    case "wheel": return [7, act.x, act.y, act.dx, act.dy];
+    case "key_down": return [8, act.key, act.code, act.modifiers];
+    case "key_up": return [9, act.key, act.code, act.modifiers];
+    case "text": return [10, act.text];
+  }
 }
 
 function parseRunEvent(
@@ -1017,6 +1085,7 @@ export async function webInvoke<T = unknown>(
         model_pick: optStrArg(args, "model"),
         secrets: true,
         choices: true,
+        browser: true,
         bot_id: optStrArg(args, "botId"),
         agents: true,
       };
@@ -1072,6 +1141,18 @@ export async function webInvoke<T = unknown>(
       return undefined as T;
     }
 
+    case "browser_watch":
+      await watchBrowser(args.onEvent as WebChannel<BrowserView>);
+      return undefined as T;
+    case "browser_input":
+      browser?.send(browserInput(args.act as BrowserAct));
+      return undefined as T;
+    case "browser_unwatch":
+      browserWatches++;
+      browser?.cancel();
+      browser = null;
+      return undefined as T;
+
     case "cancel_run":
       return (await client.call("CancelRun", { id: strArg(args, "runId") })) as T;
 
@@ -1113,6 +1194,7 @@ export async function webInvoke<T = unknown>(
         for_session: strArg(args, "decision") === "session",
         secrets: true,
         choices: true,
+        browser: true,
       })) as T;
 
     case "answer_choice":

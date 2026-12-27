@@ -6,6 +6,7 @@ pub mod agent;
 pub mod api;
 pub mod app;
 pub mod apps;
+pub mod browser;
 pub mod config;
 mod documents;
 pub mod memory;

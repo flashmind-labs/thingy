@@ -118,6 +118,14 @@ export const TOOL_LABELS: Record<string, string> = {
   end_routine: "Ending this routine",
   request_grant: "Asking to allow a routine",
   install_skill: "Installing a skill",
+  browser_open: "Opening a page in the browser",
+  browser_read: "Reading the page in the browser",
+  browser_click: "Clicking in the browser",
+  browser_type: "Typing in the browser",
+  browser_select: "Choosing an option in the browser",
+  browser_key: "Pressing a key in the browser",
+  browser_scroll: "Scrolling in the browser",
+  browser_sign_in: "Asking you to sign in",
   run_command: "Running a command",
   command_session: "Using a command session",
   read_file: "Reading a file",
@@ -171,6 +179,7 @@ export const DESCRIBED = new Set([
   "install_skill", "mac_brew_search", "mac_brew_install",
   "mac_run_command", "server_run_command", "attach_file",
   "mac_save_file", "server_save_file", "run_command", "command_session", "read_file",
+  "browser_open", "browser_sign_in",
 ]);
 /// A finished step's label in the past tense, as on the phone: "Recalling
 /// memories" becomes "Recalled memories". Unknown verbs stay as they are.
@@ -186,7 +195,7 @@ export const PAST: Record<string, string> = {
   following: "Followed", unfollowing: "Unfollowed", taking: "Took", answering: "Answered",
   clicking: "Clicked", typing: "Typed", pressing: "Pressed", scrolling: "Scrolled", writing: "Wrote",
   linking: "Linked", copying: "Copied", typesetting: "Typeset", making: "Made",
-  connecting: "Connected", adding: "Added", installing: "Installed", removing: "Removed",
+  choosing: "Chose", connecting: "Connected", adding: "Added", installing: "Installed", removing: "Removed",
 };
 export function doneLabel(label: string) {
   const text = label.replace(/[.\u2026\s]+$/, "");

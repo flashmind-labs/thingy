@@ -292,6 +292,7 @@ impl Server {
         mut steer: Option<Steer>,
     ) -> Turn {
         let chat = Chat {
+            browser: false,
             session_id,
             request_id: Uuid::new_v4(),
             message: message.into(),

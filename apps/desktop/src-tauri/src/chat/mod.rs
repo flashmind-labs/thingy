@@ -2,6 +2,7 @@
 //! how replies show (Markdown, cards, products, tool step labels).
 
 pub(crate) mod approvals;
+pub(crate) mod browser;
 pub(crate) mod clipboard;
 pub(crate) mod dictation;
 pub(crate) mod files;

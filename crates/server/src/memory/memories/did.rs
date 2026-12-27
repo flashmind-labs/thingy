@@ -5,7 +5,7 @@
 use crate::{
     apps::permissions::{self, DENIED, SKIPPED as SKIPPED_CALL, describe_action},
     protocol::SPAWN_AGENT,
-    tools::{self, mac::MacTool},
+    tools::{self, browser::BrowserTool, mac::MacTool},
 };
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
@@ -98,6 +98,13 @@ fn shorten(text: String) -> String {
 fn line(call: &DoneCall<'_>) -> String {
     if let Ok(tool) = call.name.parse::<MacTool>() {
         return mac_line(tool, call);
+    }
+
+    // What it did and nothing of the page, which may be behind a login, or of
+    // what was typed.
+    if call.name.parse::<BrowserTool>().is_ok() {
+        let what = call.description.unwrap_or("used the browser");
+        return format!("{what}: {}", outcome(call, 0));
     }
 
     match call.name {

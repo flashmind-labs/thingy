@@ -56,6 +56,7 @@ const DRAWS: Draws = Draws {
     sources: true,
     secrets: false,
     choices: true,
+    browser: false,
 };
 
 /// The longest a call's arguments run in the report's list of calls.

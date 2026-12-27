@@ -20,6 +20,9 @@ import { endAgent, nameAgent, endTool, findCall, giveArguments, heldUp, noHoldup
 import type { Step } from "../ui/turn.ts";
 import { approvalCard, deniedByMessage, dropAgentCard, type Asking } from "./approval-cards.ts";
 import { dropSecretCard, secretCard } from "./secret-cards.ts";
+import { BROWSER_SIGN_IN, usesBrowser } from "./browser-state.ts";
+import { MOBILE } from "../ui/platform.ts";
+import { showBrowser } from "./panel.ts";
 import { answerWithText, choiceCard, dropChoiceCard } from "./choice-cards.ts";
 import type { ChoiceAsk } from "./choice-cards-state.ts";
 import type { SecretAsk } from "./secret-cards-state.ts";
@@ -81,6 +84,17 @@ function holdupEvent(ev: BarEvent): HoldupEvent | null {
     default:
       return null;
   }
+}
+
+/// Turns whose browser the panel already showed, so one the user closes stays closed.
+const browsed = new WeakSet<Turn>();
+
+/// Shows the browser on a turn's first step in it, and always to sign in. The phone has no panel for it.
+function browserStep(turn: Turn, name: string) {
+  const signIn = name === BROWSER_SIGN_IN;
+  if (MOBILE || (browsed.has(turn) && !signIn)) return;
+  browsed.add(turn);
+  showBrowser(signIn);
 }
 
 export function finish(id: string | null, turn: Turn) {
@@ -251,6 +265,7 @@ export function follow(id: string | null, first: Turn) {
         return;
       case "tool_started": {
         if (QUIET_TOOLS.has(ev.name)) break;
+        if (usesBrowser(ev.name) && id !== null && id === S.session) browserStep(turn, ev.name);
         const agent = ev.name === SPAWN_AGENT && ev.parent === null ? { title: ev.description, task: ev.description, model: null, ms: null, began: Date.now(), summary: null, steps: [], dropped: 0 } : null;
         const step: Step = { id: ev.call_id, name: ev.name, label: stepLabel(ev.name, ev.description), state: "run", agent, args: null, output: null };
         if (ev.parent === null) startTool(turnState(turn).steps, step, Date.now());

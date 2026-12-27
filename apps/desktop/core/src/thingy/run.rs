@@ -85,6 +85,7 @@ impl LiveAsk {
             model_pick: None,
             secrets: true,
             choices: true,
+            browser: crate::link::SHOWS_BROWSER,
         }
     }
 }
@@ -454,6 +455,7 @@ impl Thingy {
             choices: true,
             bot_id: sent.bot_id,
             agents: true,
+            browser: crate::link::SHOWS_BROWSER,
         };
         let session = session_id.to_string();
         let from = RunSource::Chat(Box::new(chat));
@@ -595,6 +597,7 @@ impl Thingy {
                 for_session: decision.for_session(),
                 secrets: true,
                 choices: true,
+                browser: crate::link::SHOWS_BROWSER,
             })
             .await?;
         Ok(run.id)

@@ -81,6 +81,7 @@ fn message(cron_id: Option<String>) -> Message {
             sources: true,
             secrets: false,
             choices: false,
+            browser: false,
         },
         handed: None,
         sight: None,

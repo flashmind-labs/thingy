@@ -40,6 +40,14 @@ export function openPanel(content: PanelContent): boolean {
   return true;
 }
 
+/// Shows the server's browser as the assistant uses it, leaving the focus alone.
+/// It takes the place of a file or an email only when `must`.
+export function showBrowser(must: boolean) {
+  const showing = shown !== null && leaving === null;
+  if (showing && (shown?.kind === "browser" || !must)) return;
+  openPanel({ kind: "browser", quiet: true });
+}
+
 /// Slides the panel out. Focus goes back to what opened it, unless the user moved on.
 export function closePanel() {
   const host = panelHost();

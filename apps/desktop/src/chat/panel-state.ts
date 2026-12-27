@@ -9,7 +9,9 @@ export type FilePreview = "pdf" | "text" | "markdown" | "page" | "sheet" | "mode
 export type PanelContent =
   | { kind: "file"; file: SentFile; preview: FilePreview }
   | { kind: "pictures"; pictures: ViewerPic[]; at: number }
-  | { kind: "email"; email: EmailRef; title: string };
+  | { kind: "email"; email: EmailRef; title: string }
+  /// The server's browser, live. `quiet` leaves the focus where it is.
+  | { kind: "browser"; quiet: boolean };
 
 /// A text file above this opens in its own app, which scrolls it better than a page does.
 const MAX_TEXT_BYTES = 2 * 1024 * 1024;
@@ -69,6 +71,7 @@ export function panelIdentity(content: PanelContent): string {
   switch (content.kind) {
     case "file": return `file:${content.file.id}`;
     case "pictures": return `pictures:${content.pictures.map(picture => picture.file ? picture.file.id : picture.url).join(" ")}`;
+    case "browser": return "browser";
     case "email": return `email:${content.email.app}:${content.email.id}:${content.email.account ?? ""}`;
   }
 }

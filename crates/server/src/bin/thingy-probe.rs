@@ -67,6 +67,7 @@ async fn main() -> Result<()> {
 /// Sends `message` as the first turn of a new chat and prints what comes back.
 async fn chat(c: &Client, message: &str) -> Result<()> {
     let request = Chat {
+        browser: false,
         session_id: Uuid::new_v4(),
         request_id: Uuid::new_v4(),
         message: message.to_owned(),

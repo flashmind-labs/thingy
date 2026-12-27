@@ -128,6 +128,7 @@ impl Decision {
             for_session: matches!(self, Self::Session),
             secrets: true,
             choices: true,
+            browser: false,
         }
     }
 }

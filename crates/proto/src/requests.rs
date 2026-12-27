@@ -63,6 +63,8 @@ requests! {
     /// turn's questions come as text.
     /// `agents` asks for the run's `RunEvent::AgentStarted`, which older apps
     /// cannot read.
+    /// `browser` says the app shows the server's browser (`WatchBrowser`): only
+    /// then may the turn ask the user to sign in there.
     2 Chat {
         session_id: Uuid,
         request_id: Uuid,
@@ -96,6 +98,8 @@ requests! {
         bot_id: Option<String>,
         #[serde(default)]
         agents: bool,
+        #[serde(default)]
+        browser: bool,
     } => Stream<Event>
     3 GetRun { id: String } => Call<Run>
     4 CancelRun { id: String } => Call<()>
@@ -183,9 +187,9 @@ requests! {
     /// run without asking for the rest of this chat ("Allow for this
     /// session"); for a card of background work in the chat, such as a
     /// coding agent's question, its later cards of the same kind are
-    /// allowed too. Servers from before it allow once. `secrets` and
-    /// `choices` as for `Chat`, for the run it resumes.
-    40 AnswerApproval { session_id: Uuid, query_id: String, decision: ApprovalDecision, #[serde(default)] for_session: bool, #[serde(default)] secrets: bool, #[serde(default)] choices: bool } => Call<Run>
+    /// allowed too. Servers from before it allow once. `secrets`,
+    /// `choices` and `browser` as for `Chat`, for the run it resumes.
+    40 AnswerApproval { session_id: Uuid, query_id: String, decision: ApprovalDecision, #[serde(default)] for_session: bool, #[serde(default)] secrets: bool, #[serde(default)] choices: bool, #[serde(default)] browser: bool } => Call<Run>
     /// The models the caller can pick for their own turns.
     41 GetModels {} => Call<Models>
     /// Picks the model for the caller's turns.
@@ -1967,9 +1971,14 @@ requests! {
         secrets: bool,
         #[serde(default)]
         choices: bool,
+        #[serde(default)]
+        browser: bool,
     } => Stream<Event>
     /// Moves the added server `id`, one that runs on the user's computer, to
     /// `computer`, a `LinkedDevice::id`. It stays where it was when it does not
     /// start there.
     555 SetMcpComputer { id: String, computer: String } => Call<McpServer>
+    /// Shows the browser the assistant uses on the server, live, and lets the
+    /// user take it over, such as to sign in. See `Duplex` and `BrowserInput`.
+    556 WatchBrowser {} => Stream<BrowserEvent>
 }

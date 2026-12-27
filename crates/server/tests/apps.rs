@@ -353,6 +353,7 @@ async fn saved_instructions_reach_the_next_turns_system_prompt() {
     );
 
     let chat = Chat {
+        browser: false,
         session_id: Uuid::new_v4(),
         request_id: Uuid::new_v4(),
         message: "Remember I prefer tea".into(),
@@ -393,6 +394,7 @@ async fn streams_tools_reconnects_idempotency_and_user_isolation() {
 
     let session = Uuid::new_v4();
     let chat = Chat {
+        browser: false,
         session_id: session,
         request_id: Uuid::new_v4(),
         message: "Remember I prefer tea".into(),
@@ -520,6 +522,7 @@ async fn cancellation_busy_session_and_invalid_input() {
 
     let session_id = Uuid::new_v4();
     let slow = Chat {
+        browser: false,
         session_id,
         request_id: Uuid::new_v4(),
         message: "slow".into(),
@@ -544,6 +547,7 @@ async fn cancellation_busy_session_and_invalid_input() {
     let slow_run = started(&mut slow_events).await;
 
     let busy = Chat {
+        browser: false,
         session_id,
         request_id: Uuid::new_v4(),
         message: "again".into(),
@@ -571,6 +575,7 @@ async fn cancellation_busy_session_and_invalid_input() {
     ));
 
     let empty = Chat {
+        browser: false,
         session_id: Uuid::new_v4(),
         request_id: Uuid::new_v4(),
         message: " ".into(),
@@ -822,6 +827,7 @@ async fn a_routine_sees_its_chat_and_replies_in_it() {
     let session = Uuid::new_v4();
     let mut replies = c
         .stream(&Chat {
+            browser: false,
             session_id: session,
             request_id: Uuid::new_v4(),
             message: "Remember I prefer tea".into(),
@@ -896,6 +902,7 @@ async fn chat_with_a_turn(c: &Client) -> Uuid {
     let session = Uuid::new_v4();
     let mut replies = c
         .stream(&Chat {
+            browser: false,
             session_id: session,
             request_id: Uuid::new_v4(),
             message: "Remember I prefer tea".into(),
@@ -1022,6 +1029,7 @@ async fn a_routine_waits_for_its_busy_chat_instead_of_opening_another() {
     let session = Uuid::new_v4();
     let mut slow = c
         .stream(&Chat {
+            browser: false,
             session_id: session,
             request_id: Uuid::new_v4(),
             message: "slow".into(),
@@ -1091,6 +1099,7 @@ async fn geocoder() -> Transitous {
 async fn mapped(c: &Client, ask: &str) -> (String, bool) {
     let mut replies = c
         .stream(&Chat {
+            browser: false,
             session_id: Uuid::new_v4(),
             request_id: Uuid::new_v4(),
             message: ask.into(),
@@ -1397,6 +1406,7 @@ async fn a_linked_computer_shares_the_account_until_removed() {
 
     // A chat from the computer gets no phone tools.
     let chat = Chat {
+        browser: false,
         session_id: Uuid::new_v4(),
         request_id: Uuid::new_v4(),
         message: "hello from the desk".into(),
@@ -1442,6 +1452,7 @@ async fn a_client_follows_its_log_and_fetches_only_what_is_new() {
     let session = Uuid::new_v4();
     let mut replies = c
         .stream(&Chat {
+            browser: false,
             session_id: session,
             request_id: Uuid::new_v4(),
             message: "Remember I prefer tea".into(),
@@ -1535,6 +1546,7 @@ async fn a_spoken_message_runs_as_its_transcript_and_is_marked_spoken() {
     let c = h.client().await;
     let session = Uuid::new_v4();
     let chat = Chat {
+        browser: false,
         session_id: session,
         request_id: Uuid::new_v4(),
         message: String::new(),

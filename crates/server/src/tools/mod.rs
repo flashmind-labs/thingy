@@ -6,6 +6,7 @@ pub(crate) mod args;
 pub(crate) mod ask_user;
 pub(crate) mod blocked;
 pub(crate) mod bots;
+pub(crate) mod browser;
 mod cards;
 mod charts;
 pub(crate) mod chat;

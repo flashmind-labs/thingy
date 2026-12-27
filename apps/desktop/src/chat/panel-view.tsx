@@ -6,6 +6,7 @@ import { MOBILE, WINDOWS } from "../ui/platform.ts";
 import { invoke } from "../ui/tauri.ts";
 import { copyPic, copyUrl, fileKind, fileSize, GONE, savePic, saveSentFile, saveUrl, type SentFile, type ViewerPic } from "./media.ts";
 import { extensionOf, swipeCloses, type FilePreview, type PanelContent } from "./panel-state.ts";
+import { BrowserPage } from "./browser-view.tsx";
 import { EmailPage, useEmail } from "./reader-view.tsx";
 import { offersImages, readerDate, type EmailRef } from "./reader-state.ts";
 import { pictureName, ViewerImage } from "./viewer-view.tsx";
@@ -48,14 +49,15 @@ function Page({ content, show, close }: Pick<Props, "content" | "show" | "close"
   switch (content.kind) {
     case "file": return <FilePage file={content.file} preview={content.preview} close={close} />;
     case "pictures": return <PicturesPage pictures={content.pictures} at={content.at} turn={at => show({ ...content, at })} close={close} />;
+    case "browser": return <BrowserPanel quiet={content.quiet} close={close} />;
     case "email": return <EmailPanel email={content.email} title={content.title} close={close} />;
   }
 }
 
 /// The panel's title, its buttons, and the one that closes it: an X on a computer, Back on a phone.
-function Head({ title, about, close, children }: { title: string; about: string; close(): void; children?: ReactNode }) {
+function Head({ title, about, close, quiet = false, children }: { title: string; about: string; close(): void; quiet?: boolean; children?: ReactNode }) {
   const button = useRef<HTMLButtonElement>(null), { full, toggle } = useContext(FullScreen);
-  useLayoutEffect(() => { button.current?.focus({ preventScroll: true }); }, []);
+  useLayoutEffect(() => { if (!quiet) button.current?.focus({ preventScroll: true }); }, []);
   const leave = <button ref={button} type="button" className="cc-beside-act" aria-label={MOBILE ? "Back" : "Close"} title={MOBILE ? "Back" : "Close"} onClick={close}>{MOBILE ? <BackIcon /> : <Icon name="x" />}</button>;
 
   return <header className="cc-beside-head" data-tauri-drag-region="">
@@ -88,6 +90,13 @@ function Act({ label, pressed, run, children }: { label: string; pressed?: boole
 }
 
 const Note = ({ children, alert = false }: { children: ReactNode; alert?: boolean }) => <div className="dmuted dcenter dfill cc-beside-note" role={alert ? "alert" : "status"}>{children}</div>;
+
+// ---------- The server's browser ----------
+
+function BrowserPanel({ quiet, close }: { quiet: boolean; close(): void }) {
+  const [url, setUrl] = useState("");
+  return <><Head title="Browser" about={url} close={close} quiet={quiet} /><BrowserPage setUrl={setUrl} /></>;
+}
 
 // ---------- Files ----------
 

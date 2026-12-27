@@ -77,6 +77,7 @@ pub fn run_with(context: tauri::Context) {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
         .manage(Arc::new(chat::clipboard::ImageClipboard::default()))
+        .manage(Arc::new(chat::browser::BrowserWatch::default()))
         .manage(Arc::new(chat::dictation::Dictations::default()))
         .register_asynchronous_uri_scheme_protocol(
             settings::dashboard_pages::SCHEME,
@@ -248,6 +249,9 @@ pub fn run_with(context: tauri::Context) {
             desktop::commands::desktop_go_on,
             desktop::commands::desktop_go_on_said,
             desktop::commands::desktop_work,
+            chat::browser::browser_input,
+            chat::browser::browser_unwatch,
+            chat::browser::browser_watch,
             chat::dictation::dictation_cancel,
             chat::dictation::dictation_start,
             chat::dictation::dictation_stop,

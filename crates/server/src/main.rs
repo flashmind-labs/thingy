@@ -263,6 +263,7 @@ async fn main() -> Result<()> {
         provider,
         llm,
         ServerTools {
+            browser: None,
             search,
             firecrawl_key,
             decision,

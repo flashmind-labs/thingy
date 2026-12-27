@@ -55,7 +55,7 @@ test("the + picks files and pictures on a computer", async ({ page }) => {
   await openChat(page);
   await expect(page.locator(".dinput .davatar")).toHaveCount(0);
   await plus(page).click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Files…", "Draw"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Files…", "Draw", "Thingy's browser"]);
   // Above the button, and the button closes it again.
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/menu.png` });
   const menu = await page.locator(".cc-menu").boundingBox(), button = await plus(page).boundingBox();

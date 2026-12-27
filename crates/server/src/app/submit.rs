@@ -251,6 +251,7 @@ impl App {
                     sources: true,
                     secrets: false,
                     choices: false,
+                    browser: false,
                 },
                 handed: None,
                 sight: None,

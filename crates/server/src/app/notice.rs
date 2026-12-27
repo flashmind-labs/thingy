@@ -163,6 +163,9 @@ pub struct Draws {
     /// Choice cards (`DeviceQuery::Choice`): `ask_user` shows its options as
     /// buttons, rather than asking the model to write them out.
     pub choices: bool,
+    /// The server's browser (`WatchBrowser`), so the turn may ask the user to
+    /// sign in there.
+    pub browser: bool,
 }
 
 /// The user's answer to the tool call a session stopped on.
