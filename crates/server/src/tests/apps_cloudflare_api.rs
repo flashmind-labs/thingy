@@ -154,6 +154,7 @@ fn record(id: &str, kind: &str, content: &str) -> Value {
 
 impl Fake {
     pub(crate) async fn start() -> Self {
+        let _ = thingy_proto::https::crypto_provider().install_default();
         let script = Arc::new(Mutex::new(Script::default()));
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
