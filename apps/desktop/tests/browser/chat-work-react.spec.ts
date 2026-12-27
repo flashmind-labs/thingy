@@ -217,6 +217,20 @@ test("agents show as one card with their model, and stop from it", async ({ page
   expect(await pageErrors(page)).toEqual([]);
 });
 
+test("an agent counts the calls the server left out", async ({ page }) => {
+  const call = { kind: "tool", name: "run_command", label: "Running ls on the server", success: true, route: null, file: null, images: [], products: null, cards: null, chart: null, output: "", arguments: null, agent: null };
+  const agent = { ...call, name: "spawn_agent", label: "Build a server", agent: { task: "Build it", title: "Build a server", model: null, ms: 1000, state: "done", summary: "Built.", steps: [call, call], dropped: 9 } };
+  const history = [{ role: "user", text: "Build", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [agent, { kind: "text", html: "<p>Done.</p>" }], replies: [], model: "" }];
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+
+  const row = page.locator(".dteam-row");
+  await expect(row).toContainText("11 steps");
+  await row.locator(".dteam-open").click();
+  await expect(row).toContainText("9 earlier steps not kept");
+  expect(await pageErrors(page)).toEqual([]);
+});
+
 for (const [name, width] of [["wide", 900], ["narrow", 420]] as const) test(`agents read back from an older server, ${name}`, async ({ page }) => {
   await page.setViewportSize({ width, height: 700 });
   await page.emulateMedia({ colorScheme: "dark" });

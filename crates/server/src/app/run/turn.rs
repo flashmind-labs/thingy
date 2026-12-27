@@ -625,32 +625,17 @@ impl App {
             }
             (Some(_), Some(link)) => tools::MacAccess::Full(link),
         };
-        // Agents read the Mac when the turn may, and never act on it: a card for them would
-        // stop no one's turn.
-        let agent_mac = match &mac_access {
-            tools::MacAccess::Full(link) | tools::MacAccess::Reads { link, .. } => {
-                tools::MacAccess::Reads {
-                    link: link.clone(),
-                    acting: tools::devices::AGENT,
-                }
-            }
-            other => other.clone(),
-        };
         let devices = Arc::new(tools::Devices {
             server,
             workspace: tools::server_shell::WORKSPACE.into(),
             mac_name: mac_name.clone(),
             mac: mac_access,
         });
-        let agent_devices = Arc::new(tools::Devices {
-            mac: agent_mac,
-            ..(*devices).clone()
-        });
 
         // Commands on the server or the Mac use the user's secrets; on the Mac they reach the
         // server's proxy through the desktop link. A turn someone watches shows a card on a
-        // secret's first use; a routine's run and the turn's agents use only those the user
-        // allowed before.
+        // secret's first use; so do the turn's agents. A routine's run uses only those the
+        // user allowed before.
         let runs_somewhere =
             server == tools::ServerAccess::Runs || matches!(devices.mac, tools::MacAccess::Full(_));
         let secrets_offered = !untrusted && runs_somewhere && !vault.is_empty();
@@ -674,10 +659,11 @@ impl App {
             false => None,
         };
 
-        if allow_builtin(BotTool::Shell)
+        let runs_commands = allow_builtin(BotTool::Shell)
             && !untrusted
-            && (server != tools::ServerAccess::Off || desktop.is_some())
-        {
+            && (server != tools::ServerAccess::Off || desktop.is_some());
+
+        if runs_commands {
             let mut run_command =
                 tools::RunCommandTool::new(devices.clone(), allowed_once.clone(), sessions.clone());
 
@@ -750,14 +736,6 @@ impl App {
                 }
             }
         }
-
-        let send_file: Arc<dyn Tool> = Arc::new(tools::SendFileTool::new(
-            user.clone(),
-            chat,
-            agent_devices.clone(),
-            None,
-            saves_free,
-        ));
 
         // What needs the Mac waits for it. Bots without commands and files never use it.
         if let Some(routine) = message.cron_id.as_deref().and_then(|id| id.parse().ok())
@@ -832,7 +810,7 @@ impl App {
                 Arc::new(tools::ReadFileTool::new(
                     user.clone(),
                     chat,
-                    agent_devices.clone(),
+                    devices.clone(),
                 )),
             ];
 
@@ -840,26 +818,20 @@ impl App {
                 plain.push(search.clone());
             }
 
-            if server == tools::ServerAccess::Runs {
-                let mut run_command = tools::RunCommandTool::new(agent_devices.clone(), None, None);
-
-                if let Some(secrets) = &command_secrets {
-                    run_command = run_command.with_secrets(secrets.clone(), false);
-                }
-
-                plain.push(Arc::new(run_command));
-            }
             // An agent reads no secret typed into the chat's sessions either.
             let plain = tools::sessions::scrub_tools(plain, self, &owner, &vault);
             let agent_app_tools =
                 tools::sessions::scrub_tools(agent_app_tools, self, &owner, &vault);
-            let send_file =
-                tools::sessions::scrub_tools(vec![send_file], self, &owner, &vault).remove(0);
 
             agents::Toolkit {
                 app_tools: agent_app_tools,
                 groups: composio.groups.clone(),
-                send_file,
+                devices: devices.clone(),
+                commands: runs_commands,
+                secrets: command_secrets.clone(),
+                saves_free,
+                owner: owner.clone(),
+                vault: vault.clone(),
                 rules: rules.clone(),
                 hinted: composio.hinted.clone(),
                 said: said.clone(),

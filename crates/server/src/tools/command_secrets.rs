@@ -3,8 +3,8 @@
 //! which a command on the Mac reaches through the desktop link. The first
 //! use of a secret shows the user a card: Allow runs that command only, This
 //! chat keeps it allowed in the chat, and Always keeps it allowed on its
-//! hosts for good, in every chat, routine and agent. Routines and agents show no card, so they use only what the user
-//! allowed before.
+//! hosts for good, in every chat, routine and agent. A routine shows no card, so it uses only what
+//! the user allowed before; an agent waits for the answer on its card.
 //!
 //! Every tool result of a turn hides the secrets' values, should one ever
 //! come back, as `[SECRET:NAME]` ([`Vault::marks`]).
@@ -12,12 +12,12 @@
 use crate::{
     account::user::User,
     app::App,
-    apps::permissions::ApprovalPayload,
+    apps::permissions::{ApprovalPayload, Asker, CardAnswer, DENIED, SKIPPED},
     protocol::{Approval, ApprovalDecision, ApprovalField},
     store::{ChatAllow, OpenedSecret},
     vault::{Lease, proxy::Grant},
 };
-use flashmind::types::tool::ToolResult;
+use flashmind::{core::CancellationToken, types::tool::ToolResult};
 use secrecy::SecretString;
 use std::{
     collections::{HashMap, HashSet},
@@ -107,6 +107,17 @@ impl AllowFor {
     }
 }
 
+/// How a call may ask the user for a secret.
+pub(crate) struct Asking<'a> {
+    /// The call the user just allowed, after a card.
+    pub(crate) approved: Option<&'a str>,
+    /// Whether a card may show at all; without, as in a routine, the secret is refused.
+    pub(crate) asks: bool,
+    /// Waits for the card's answer in place of stopping the turn, for an agent's call.
+    pub(crate) asker: Option<&'a dyn Asker>,
+    pub(crate) cancel: &'a CancellationToken,
+}
+
 /// What the user allowed before the turn, and allows during it.
 #[derive(Default)]
 struct Allowed {
@@ -194,15 +205,13 @@ impl CommandSecrets {
 
     /// A lease of `names` for call `id` running `command`, or the result to
     /// give instead: a card when one is not allowed yet and the call is not
-    /// the one the user just allowed, or why it cannot run. Without `asks`,
-    /// as in a routine or an agent, a secret not allowed before is refused.
+    /// the one the user just allowed, or why it cannot run.
     pub(crate) async fn lease(
         &self,
         names: &[String],
         command: &str,
         id: &str,
-        approved: Option<&str>,
-        asks: bool,
+        asking: Asking<'_>,
     ) -> Result<Lease, Box<ToolResult>> {
         let mut picked = Vec::new();
 
@@ -222,38 +231,33 @@ impl CommandSecrets {
             }
         }
 
-        let asking: Vec<&OpenedSecret> = {
-            let allowed = crate::lock(&self.allowed);
-            picked
-                .iter()
-                .copied()
-                .filter(|secret| !allowed.covers(secret))
-                .collect()
-        };
+        let unallowed = self.unallowed(&picked);
 
-        if !asking.is_empty() {
-            if !asks {
+        if !unallowed.is_empty() {
+            if !asking.asks {
                 return Err(Box::new(ToolResult::failure(
                     id,
                     format!(
                         "Not allowed here: {}. Only a secret the user allowed with Always works \
                          without the user watching. Run the command in the chat's own turn, \
                          where the user is asked, or tell the user.",
-                        uses(&asking)
+                        uses(&unallowed)
                     ),
                 )));
             }
 
-            if approved != Some(id) {
+            if let Some(asker) = asking.asker {
+                self.ask(asker, &picked, command, id, asking.cancel).await?;
+            } else if asking.approved == Some(id) {
+                self.allow(&unallowed, self.answer).await;
+            } else {
                 return Err(Box::new(ToolResult::interrupt(
                     id,
                     Arc::new(ApprovalPayload {
-                        approval: card(&asking, command),
+                        approval: card(&unallowed, command),
                     }),
                 )));
             }
-
-            self.allow(&asking).await;
         }
 
         let Some(proxy) = self.app.vault_proxy().await else {
@@ -276,13 +280,57 @@ impl CommandSecrets {
         ))
     }
 
+    /// Those of `secrets` the user has not allowed yet.
+    fn unallowed<'a>(&self, secrets: &[&'a OpenedSecret]) -> Vec<&'a OpenedSecret> {
+        let allowed = crate::lock(&self.allowed);
+        secrets
+            .iter()
+            .copied()
+            .filter(|secret| !allowed.covers(secret))
+            .collect()
+    }
+
+    /// Waits for the user's yes on `secrets` for call `id`, or the result to give instead. An
+    /// answer on another card may allow them first, and then none shows.
+    async fn ask(
+        &self,
+        asker: &dyn Asker,
+        secrets: &[&OpenedSecret],
+        command: &str,
+        id: &str,
+        cancel: &CancellationToken,
+    ) -> Result<(), Box<ToolResult>> {
+        let not_done = |output: &str| Box::new(ToolResult::success(id, output));
+        let Some(_asking) = asker.turn_to_ask(cancel).await else {
+            return Err(not_done(DENIED));
+        };
+        let unallowed = self.unallowed(secrets);
+
+        if unallowed.is_empty() {
+            return Ok(());
+        }
+
+        match asker.answer(id, card(&unallowed, command), cancel).await {
+            CardAnswer::Allowed {
+                decision,
+                for_session,
+            } => {
+                self.allow(&unallowed, AllowFor::of(decision, for_session))
+                    .await;
+                Ok(())
+            }
+            CardAnswer::Denied => Err(not_done(DENIED)),
+            CardAnswer::Skipped => Err(not_done(SKIPPED)),
+        }
+    }
+
     /// Keeps `secrets` allowed as the card's answer says: not at all for
     /// Allow, for the chat, or for good on their hosts.
-    async fn allow(&self, secrets: &[&OpenedSecret]) {
+    async fn allow(&self, secrets: &[&OpenedSecret], answer: AllowFor) {
         for secret in secrets {
             let name = secret.name.to_string();
 
-            match self.answer {
+            match answer {
                 AllowFor::Once => {}
                 AllowFor::Chat => {
                     let allow = ChatAllow {

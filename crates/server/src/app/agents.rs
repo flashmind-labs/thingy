@@ -3,11 +3,12 @@
 //!
 //! An agent runs inside its `spawn_agent` call, so the turn waits for every agent it spawned in
 //! one reply and reads their summaries as the calls' results. It has the turn's app tools under
-//! the same rules: a call that asks shows its card in the turn and waits for the answer while
-//! the other agents go on. Stopping the turn stops its agents.
+//! the same rules, and commands and files on the same devices: a call that asks shows its card
+//! in the turn and waits for the answer while the other agents go on. Stopping the turn stops
+//! its agents.
 
 use super::TurnKind;
-use super::{App, device::Parked};
+use super::{App, device::Parked, terminals::ChatKey};
 use crate::agent::metering::{as_agent, for_job};
 use crate::protocol::AgentName;
 use crate::{
@@ -18,12 +19,16 @@ use crate::{
         subagents::{Busy, Decision, Ended, Failure, Kind, Pool, Spec, Watch},
     },
     apps::bound,
-    apps::permissions::{self, Asked, Asker, Rules, ServerHints, ToolSlug},
+    apps::permissions::{self, Asked, Asker, CardAnswer, Rules, ServerHints, ToolSlug},
     apps::shelf,
     config::RoleModel,
     lock,
     protocol::{Approval, ApprovalDecision, Run, RunEvent, SPAWN_AGENT, Steered, agent_step_id},
-    tools::{self, files},
+    tools::{
+        self, Devices,
+        command_secrets::{CommandSecrets, Vault},
+        files,
+    },
 };
 use async_trait::async_trait;
 use flashmind::{
@@ -40,7 +45,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{OwnedMutexGuard, mpsc, oneshot};
 use uuid::Uuid;
 
 /// What an agent is. It sets no limits of its own: the turn's own limits and Stop end it.
@@ -56,6 +61,10 @@ const HEARTBEAT: Duration = Duration::from_secs(30);
 
 /// The most of each of its calls' results an agent's step keeps for the chat to show.
 const STEP_OUTPUT_CHARS: usize = 400;
+
+/// The most of a call's line kept when the agent's record is too long: a command's line holds
+/// the whole script it ran.
+const STEP_LINE_CHARS: usize = 160;
 
 /// Tools whose results the apps draw as files or pictures sent to the user, kept whole.
 const SENDS_TO_USER: &[&str] = &[files::NAME, tools::file::NAME, tools::SEND_IMAGE];
@@ -188,11 +197,20 @@ pub(super) struct Toolkit {
     pub(super) app_tools: Vec<Arc<dyn Tool>>,
     /// The Composio apps those tools belong to.
     pub(super) groups: Vec<shelf::Group>,
-    pub(super) send_file: Arc<dyn Tool>,
+    /// The devices commands and files work on.
+    pub(super) devices: Arc<Devices>,
+    /// Whether some device runs commands.
+    pub(super) commands: bool,
+    pub(super) secrets: Option<Arc<CommandSecrets>>,
+    /// Whether saves on the Mac run without asking.
+    pub(super) saves_free: bool,
+    /// Whose secrets, saved or typed into the chat's sessions, no tool shows.
+    pub(super) owner: ChatKey,
+    pub(super) vault: Arc<Vault>,
     pub(super) rules: Rules,
     pub(super) hinted: HashSet<ToolSlug>,
     pub(super) said: ServerHints,
-    /// Tools that only read or run without asking: search, memory recall, server commands.
+    /// Tools that only read or never ask: search, memory recall, pictures.
     pub(super) plain: Vec<Arc<dyn Tool>>,
     /// The Firecrawl key, and whether the user's Chrome reads sites that block it.
     pub(super) firecrawl: Option<(String, bool)>,
@@ -210,7 +228,7 @@ pub(super) struct Turn {
     model: Choice,
     cheaper: Option<Choice>,
     /// One card at a time: a second call that asks waits for the first answer.
-    asking: tokio::sync::Mutex<()>,
+    asking: Arc<tokio::sync::Mutex<()>>,
     /// Actions the user allowed for the rest of the chat or always while the turn ran.
     allowed: Mutex<HashSet<String>>,
     /// What each agent did, by `spawn_agent` call id.
@@ -255,7 +273,7 @@ impl Turn {
             toolkit,
             model,
             cheaper,
-            asking: tokio::sync::Mutex::new(()),
+            asking: Arc::default(),
             allowed: Mutex::default(),
             records: Mutex::default(),
         })
@@ -304,22 +322,60 @@ impl Turn {
             agent: agent.to_owned(),
         });
         let mut app_tools = bound::wrap(toolkit.app_tools.clone());
-        app_tools.push(toolkit.send_file.clone());
+        app_tools.push(self.send_file(asker.clone()));
         let tools = permissions::guard_asking(
             app_tools,
             toolkit.rules.clone(),
             &toolkit.hinted,
             &toolkit.said,
-            asker,
+            asker.clone(),
         );
         let mut tools = shelf::for_agent(tools, &toolkit.groups);
         tools.extend(toolkit.plain.iter().cloned());
+        tools.extend(self.run_command(asker));
 
         if let Some((key, chrome)) = &toolkit.firecrawl {
             tools.extend(super::run::web_tools(key, *chrome));
         }
 
         tools
+    }
+
+    /// `send_file` for one agent.
+    fn send_file(&self, asker: Arc<AgentAsker>) -> Arc<dyn Tool> {
+        let toolkit = &self.toolkit;
+        let tool = tools::SendFileTool::new(
+            self.user.clone(),
+            self.chat,
+            toolkit.devices.clone(),
+            None,
+            toolkit.saves_free,
+        );
+        self.scrubbed(Arc::new(tool.waiting_for(asker)))
+    }
+
+    /// `run_command` for one agent, when some device runs commands.
+    fn run_command(&self, asker: Arc<AgentAsker>) -> Option<Arc<dyn Tool>> {
+        let toolkit = &self.toolkit;
+
+        if !toolkit.commands {
+            return None;
+        }
+
+        let mut tool =
+            tools::RunCommandTool::new(toolkit.devices.clone(), None, None).waiting_for(asker);
+
+        if let Some(secrets) = &toolkit.secrets {
+            tool = tool.with_secrets(secrets.clone(), true);
+        }
+
+        Some(self.scrubbed(Arc::new(tool)))
+    }
+
+    /// `tool`, hiding the user's secrets from the agent as from the turn.
+    fn scrubbed(&self, tool: Arc<dyn Tool>) -> Arc<dyn Tool> {
+        let Toolkit { owner, vault, .. } = &self.toolkit;
+        tools::sessions::scrub_tools(vec![tool], &self.app, owner, vault).remove(0)
     }
 
     fn record(&self, agent: &str, change: impl FnOnce(&mut Record)) {
@@ -389,9 +445,14 @@ fn kept_output(name: &str, output: &str) -> String {
         return output.to_owned();
     }
 
-    let mut kept: String = output.chars().take(STEP_OUTPUT_CHARS).collect();
+    cut(output, STEP_OUTPUT_CHARS)
+}
 
-    if kept.len() < output.len() {
+/// The first `chars` characters of `text`, marked when that is not all of it.
+fn cut(text: &str, chars: usize) -> String {
+    let mut kept: String = text.chars().take(chars).collect();
+
+    if kept.len() < text.len() {
         kept.push_str("...");
     }
 
@@ -411,6 +472,8 @@ pub(super) struct Record {
     /// Its last reply, or why it ended without one.
     summary: String,
     steps: Vec<Step>,
+    /// How many of its first calls `steps` leaves out, for size.
+    dropped: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -442,8 +505,9 @@ enum StepState {
 }
 
 impl Record {
-    /// The record as the apps read it, kept under the size a saved step holds: the results of
-    /// calls that sent nothing to the user go first, then the oldest calls.
+    /// The record as the apps read it, kept under the size a saved step holds: long lines are
+    /// cut first, then go the results of calls that sent nothing to the user, then the oldest
+    /// calls, which stay counted.
     fn shown(&self) -> String {
         let mut record = self.clone();
 
@@ -457,6 +521,14 @@ impl Record {
 
         if shown.len() > MAX_TOOL_OUTPUT {
             for step in &mut record.steps {
+                step.description = cut(&step.description, STEP_LINE_CHARS);
+            }
+
+            shown = record.to_json();
+        }
+
+        if shown.len() > MAX_TOOL_OUTPUT {
+            for step in &mut record.steps {
                 if !SENDS_TO_USER.contains(&step.name.as_str()) {
                     step.output.clear();
                 }
@@ -467,6 +539,7 @@ impl Record {
 
         while shown.len() > MAX_TOOL_OUTPUT && !record.steps.is_empty() {
             record.steps.remove(0);
+            record.dropped += 1;
             shown = record.to_json();
         }
 
@@ -488,6 +561,7 @@ impl Record {
             "status": self.status,
             "summary": self.summary,
             "steps": self.steps,
+            "dropped": self.dropped,
         })
         .to_string()
     }
@@ -614,6 +688,7 @@ impl Tool for SpawnAgentTool {
                 status: Status::Running,
                 summary: String::new(),
                 steps: Vec::new(),
+                dropped: 0,
             },
         );
 
@@ -863,14 +938,15 @@ impl Tool for CallBotTool {
             &chat_files,
         ));
 
-        if bot.has_builtin(crate::store::BotTool::Files) {
-            app_tools.push(turn.toolkit.send_file.clone());
-        }
-
         let asker = Arc::new(AgentAsker {
             turn: turn.clone(),
             agent: call.to_owned(),
         });
+
+        if bot.has_builtin(crate::store::BotTool::Files) {
+            app_tools.push(turn.send_file(asker.clone()));
+        }
+
         let mut said = mcp.said;
         said.extend(composio.said);
         let scoped_tools = permissions::guard_asking(
@@ -878,7 +954,7 @@ impl Tool for CallBotTool {
             turn.toolkit.rules.clone(),
             &composio.hinted,
             &said,
-            asker,
+            asker.clone(),
         );
         let mut scoped_tools = shelf::for_agent(scoped_tools, &composio.groups);
 
@@ -888,12 +964,15 @@ impl Tool for CallBotTool {
                 "memory" => bot.has_builtin(crate::store::BotTool::Memory),
                 "web_search" => bot.has_builtin(crate::store::BotTool::Web),
                 "read_file" | "send_image" => bot.has_builtin(crate::store::BotTool::Files),
-                "run_command" => bot.has_builtin(crate::store::BotTool::Shell),
                 _ => false,
             };
             if allow {
                 scoped_tools.push(tool.clone());
             }
+        }
+
+        if bot.has_builtin(crate::store::BotTool::Shell) {
+            scoped_tools.extend(turn.run_command(asker));
         }
 
         if bot.has_builtin(crate::store::BotTool::Web)
@@ -915,6 +994,7 @@ impl Tool for CallBotTool {
                 status: Status::Running,
                 summary: String::new(),
                 steps: Vec::new(),
+                dropped: 0,
             },
         );
 
@@ -1133,22 +1213,21 @@ impl Asker for AgentAsker {
             return Asked::Allowed;
         }
 
-        let _asking = tokio::select! {
-            asking = turn.asking.lock() => asking,
-            _ = cancel.cancelled() => return Asked::Denied,
+        let Some(_asking) = self.turn_to_ask(cancel).await else {
+            return Asked::Denied;
         };
         // Allowed for the rest of the chat while it waited for another card.
         if self.allowed(tool) {
             return Asked::Allowed;
         }
 
-        let (decision, for_session) = match self.wait(call_id, approval, cancel).await {
-            Some(Answered::Decided {
+        let (decision, for_session) = match self.answer(call_id, approval, cancel).await {
+            CardAnswer::Allowed {
                 decision,
                 for_session,
-            }) => (decision, for_session),
-            Some(Answered::Steered) => return Asked::Skipped,
-            None => return Asked::Denied,
+            } => (decision, for_session),
+            CardAnswer::Skipped => return Asked::Skipped,
+            CardAnswer::Denied => return Asked::Denied,
         };
         let user = &turn.user;
 
@@ -1179,4 +1258,38 @@ impl Asker for AgentAsker {
             ApprovalDecision::Allow {} => Asked::Allowed,
         }
     }
+
+    async fn turn_to_ask(&self, cancel: &CancellationToken) -> Option<OwnedMutexGuard<()>> {
+        tokio::select! {
+            asking = self.turn.asking.clone().lock_owned() => Some(asking),
+            _ = cancel.cancelled() => None,
+        }
+    }
+
+    async fn answer(
+        &self,
+        call_id: &str,
+        approval: Approval,
+        cancel: &CancellationToken,
+    ) -> CardAnswer {
+        match self.wait(call_id, approval, cancel).await {
+            Some(Answered::Decided {
+                decision: ApprovalDecision::Deny {},
+                ..
+            })
+            | None => CardAnswer::Denied,
+            Some(Answered::Decided {
+                decision,
+                for_session,
+            }) => CardAnswer::Allowed {
+                decision,
+                for_session,
+            },
+            Some(Answered::Steered) => CardAnswer::Skipped,
+        }
+    }
 }
+
+#[cfg(test)]
+#[path = "../tests/app_agents.rs"]
+mod tests;

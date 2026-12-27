@@ -10,7 +10,7 @@
 //! user's rules, so neither Always nor a turn's Mac allow covers them.
 
 use super::{
-    command_secrets::CommandSecrets,
+    command_secrets::{Asking, CommandSecrets},
     connect::keep_alive,
     devices::{Devices, Need, Target},
     server_shell::{self, Stopped},
@@ -19,7 +19,7 @@ use super::{
 use crate::{
     app::desktop::{MacError, ask_once},
     apps::permissions::{
-        ApprovalPayload,
+        ApprovalPayload, Asker, CardAnswer, DENIED, SKIPPED,
         safety::{self, Risk},
     },
     protocol::{
@@ -201,8 +201,10 @@ pub(crate) struct RunCommandTool {
     /// The user's secrets commands may run with; `None` where they may not.
     secrets: Option<Arc<CommandSecrets>>,
     /// Whether a secret not allowed yet shows the user a card; without,
-    /// as in a routine or an agent, it is refused.
+    /// as in a routine, it is refused.
     asks_for_secrets: bool,
+    /// Waits for a card's answer in place of stopping the turn, for an agent's calls.
+    asker: Option<Arc<dyn Asker>>,
     description: String,
 }
 
@@ -247,8 +249,15 @@ impl RunCommandTool {
             sessions,
             secrets: None,
             asks_for_secrets: false,
+            asker: None,
             description,
         }
+    }
+
+    /// The tool for an agent: a call that asks waits for `asker`'s answer.
+    pub(crate) fn waiting_for(mut self, asker: Arc<dyn Asker>) -> Self {
+        self.asker = Some(asker);
+        self
     }
 
     /// The tool, with `secrets` for commands; `asks` when a secret not
@@ -261,6 +270,9 @@ impl RunCommandTool {
              proxy, and only for its hosts, over HTTPS, until the command ends. Never print, save or \
              send the variable anywhere else.{} The user's secrets: {}.",
             match asks {
+                true if self.asker.is_some() => {
+                    " One the user has not allowed yet asks them first; if they deny it, say so."
+                }
                 true => " A stdio MCP server can use them too: add it with mcp_add's secrets.",
                 false => {
                     " Only a secret the user already allowed works here: if one is refused, \
@@ -327,8 +339,12 @@ impl Tool for RunCommandTool {
         parameters
     }
 
+    /// None when a card may wait inside the call: the command keeps its own limit.
     fn timeout_secs(&self) -> Option<u64> {
-        Some(COMMAND_TIMEOUT_MAX_SECS + 2 * REPLY_MARGIN.as_secs())
+        match self.asker {
+            Some(_) => None,
+            None => Some(COMMAND_TIMEOUT_MAX_SECS + 2 * REPLY_MARGIN.as_secs()),
+        }
     }
 
     fn humanize(&self, args: &Value) -> String {
@@ -358,6 +374,35 @@ impl Tool for RunCommandTool {
 }
 
 impl RunCommandTool {
+    fn asking<'a>(&'a self, ctx: &'a ToolContext<'_>) -> Asking<'a> {
+        Asking {
+            approved: self.approved.as_deref(),
+            asks: self.asks_for_secrets,
+            asker: self.asker.as_deref(),
+            cancel: ctx.cancel_token(),
+        }
+    }
+
+    /// Waits for the user's yes on `call`'s own card, or the result to give instead.
+    async fn ask(
+        &self,
+        ctx: &ToolContext<'_>,
+        asker: &dyn Asker,
+        call: &Call,
+    ) -> Result<(), Box<ToolResult>> {
+        let id = ctx.tool_call_id;
+        let cancel = ctx.cancel_token();
+        let Some(_asking) = asker.turn_to_ask(cancel).await else {
+            return Err(Box::new(ToolResult::success(id, DENIED)));
+        };
+
+        match asker.answer(id, call.card(), cancel).await {
+            CardAnswer::Allowed { .. } => Ok(()),
+            CardAnswer::Denied => Err(Box::new(ToolResult::success(id, DENIED))),
+            CardAnswer::Skipped => Err(Box::new(ToolResult::success(id, SKIPPED))),
+        }
+    }
+
     async fn on_server(&self, ctx: &ToolContext<'_>, call: Call) -> ToolResult {
         let id = ctx.tool_call_id;
 
@@ -377,13 +422,7 @@ impl RunCommandTool {
             (_, true) => None,
             (Some(secrets), false) => {
                 match secrets
-                    .lease(
-                        &call.secrets,
-                        &call.command,
-                        id,
-                        self.approved.as_deref(),
-                        self.asks_for_secrets,
-                    )
+                    .lease(&call.secrets, &call.command, id, self.asking(ctx))
                     .await
                 {
                     Ok(lease) => Some(lease),
@@ -459,12 +498,18 @@ impl RunCommandTool {
         }
 
         if asks && self.approved.as_deref() != Some(id) {
-            return ToolResult::interrupt(
-                id,
-                Arc::new(ApprovalPayload {
-                    approval: call.card(),
-                }),
-            );
+            let Some(asker) = &self.asker else {
+                return ToolResult::interrupt(
+                    id,
+                    Arc::new(ApprovalPayload {
+                        approval: call.card(),
+                    }),
+                );
+            };
+
+            if let Err(result) = self.ask(ctx, asker.as_ref(), &call).await {
+                return *result;
+            }
         }
 
         if interactive(&ctx.args) {
@@ -492,13 +537,7 @@ impl RunCommandTool {
                     );
                 };
                 let lease = match secrets
-                    .lease(
-                        &call.secrets,
-                        &call.command,
-                        id,
-                        self.approved.as_deref(),
-                        self.asks_for_secrets,
-                    )
+                    .lease(&call.secrets, &call.command, id, self.asking(ctx))
                     .await
                 {
                     Ok(lease) => lease,

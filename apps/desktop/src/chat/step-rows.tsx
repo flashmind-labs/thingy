@@ -8,6 +8,7 @@ import { foldsAgents, nowLine, stepCount, tally } from "./agents-state.ts";
 import { shortModelName } from "./model-state.ts";
 import { argumentsView, OUTPUT_FIRST, OUTPUT_MORE, outputView } from "./step-details-state.ts";
 import type { StepDetails, WorkAgent, WorkStep, WorkStepGroup } from "./step-rows-state.ts";
+import { plural } from "../ui/format.ts";
 import { duration, KIND_ICONS } from "./turn-format.ts";
 import { Since, StepMarkView } from "./turn-heading-view.tsx";
 
@@ -31,7 +32,7 @@ export const AgentsCard = memo(function AgentsCard({ steps }: { steps: readonly 
   const states = steps.map(step => step.state);
   const open = chosen ?? !foldsAgents(states);
   const stops = steps.flatMap(step => step.agent?.stop ?? []);
-  const calls = steps.reduce((sum, step) => sum + (step.agent?.steps.length ?? 0), 0);
+  const calls = steps.reduce((sum, step) => sum + (step.agent ? step.agent.steps.length + step.agent.dropped : 0), 0);
   return <div className="dteam" ref={card}>
     {steps.length > 1 && <div className="dteam-head">
       <button className="dteam-fold" aria-expanded={open} onClick={() => setChosen(!open)}><b>{steps.length} agents</b><span>{[tally(states), stepCount(calls)].filter(Boolean).join(" · ")}</span><span className={`cv${open ? " on" : ""}`}><Icon name="chev" /></span></button>
@@ -45,7 +46,7 @@ export const AgentsCard = memo(function AgentsCard({ steps }: { steps: readonly 
 const AgentRow = memo(function AgentRow({ step, agent }: { step: WorkStep; agent: WorkAgent }) {
   const [open, setOpen] = useState(false);
   const line = nowLine(step.state, agent.summary, agent.steps.map(call => ({ state: call.state, label: [call.verb, call.target].filter(Boolean).join(" ") })));
-  const count = stepCount(agent.steps.length);
+  const count = stepCount(agent.steps.length + agent.dropped);
   return <div className={`dteam-row${open ? " open" : ""}`}>
     <button className="dteam-open" aria-expanded={open} onClick={() => setOpen(shown => !shown)}>
       <span className="mk"><StepMarkView mark={STEP_MARKS[step.state]} /></span>
@@ -55,7 +56,7 @@ const AgentRow = memo(function AgentRow({ step, agent }: { step: WorkStep; agent
       <span className={`now${step.state === "bad" ? " bad" : ""}`}>{line}</span>
     </button>
     {agent.stop && <button className="dteam-stop" aria-label={`Stop ${agent.title}`} onClick={() => agent.stop?.()}>Stop</button>}
-    {open && <div className="dteam-body"><p className="task">{agent.task}</p>{agent.steps.map(call => <WorkStepRow key={call.key} step={call} />)}{agent.summary !== null && <div className="sum">{agent.summary}</div>}</div>}
+    {open && <div className="dteam-body"><p className="task">{agent.task}</p>{agent.dropped > 0 && <p className="task">{`${plural(agent.dropped, "earlier step", "earlier steps")} not kept`}</p>}{agent.steps.map(call => <WorkStepRow key={call.key} step={call} />)}{agent.summary !== null && <div className="sum">{agent.summary}</div>}</div>}
   </div>;
 });
 /// A call as one row. Opened, it shows its whole target and, under it,

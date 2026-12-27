@@ -50,6 +50,8 @@ export interface SpawnedAgent {
   state: "running" | "done" | "failed" | "stopped";
   summary: string;
   steps: ToolStep[];
+  /// How many earlier calls `steps` leaves out.
+  dropped: number;
 }
 
 /// The row of a saved call, or `null` for a call the chat leaves out.
@@ -65,7 +67,7 @@ export function savedCall(x: ToolStep): Step | null {
 export function agentRun(agent: SpawnedAgent): AgentRun {
   // Copies kept from before agents had these carry no key at all.
   const title = agent.title ?? agent.task.split("\n")[0];
-  return { title, task: agent.task, model: agent.model ?? null, ms: agent.ms ?? null, began: null, summary: agent.summary || null, steps: agent.steps.flatMap(step => savedCall(step) ?? []) };
+  return { title, task: agent.task, model: agent.model ?? null, ms: agent.ms ?? null, began: null, summary: agent.summary || null, steps: agent.steps.flatMap(step => savedCall(step) ?? []), dropped: agent.dropped ?? 0 };
 }
 
 /// The state of an agent's step: one still running when kept did not finish.

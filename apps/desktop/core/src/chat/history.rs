@@ -263,6 +263,8 @@ pub struct SpawnedAgent {
     pub summary: String,
     /// Its own calls, in order, labelled as they showed.
     pub steps: Vec<ToolStep>,
+    /// How many earlier calls the server left out of `steps`, for size.
+    pub dropped: usize,
 }
 
 /// A `spawn_agent` result as the server shows it to the apps.
@@ -282,6 +284,9 @@ struct AgentOutput {
     summary: String,
     #[serde(default)]
     steps: Vec<AgentCallOutput>,
+    /// None from an older server, which did not say.
+    #[serde(default)]
+    dropped: usize,
 }
 
 #[derive(Deserialize)]
@@ -321,6 +326,7 @@ fn spawned_agent(name: &str, output: &str) -> Option<Box<SpawnedAgent>> {
         state: shown.status,
         summary: shown.summary,
         steps,
+        dropped: shown.dropped,
     }))
 }
 

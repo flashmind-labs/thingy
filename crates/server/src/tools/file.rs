@@ -22,7 +22,7 @@ use super::{
 use crate::{
     account::user::User,
     app::desktop::{MacError, ask_once},
-    apps::permissions::{ApprovalPayload, shown_url},
+    apps::permissions::{ApprovalPayload, Asked, Asker, DENIED, SKIPPED, shown_url},
     protocol::{
         Approval, ApprovalField, FileRef,
         desktop::{FileBytes, MAX_SAVE_FILE, Reply, Request, SavedFile},
@@ -38,6 +38,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use tokio::time::timeout;
 use uuid::Uuid;
 
 pub(crate) const NAME: &str = "send_file";
@@ -48,6 +49,11 @@ pub(crate) const ACTION: &str = "save a file";
 
 /// How long the Mac may take to write a file and answer.
 const MAC_WAIT: Duration = Duration::from_secs(2 * 60);
+/// How long a call may take, not counting a card's wait.
+const TIME_LIMIT: Duration = Duration::from_secs(7 * 60);
+
+/// Why a file did not come in time.
+const TIMED_OUT: &str = "The file took too long to load.";
 
 /// Where the file comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,6 +188,8 @@ pub(crate) struct SendFileTool {
     approved: Option<String>,
     /// Saves on the Mac run without asking: the user allowed them in this chat or always.
     saves_free: bool,
+    /// Waits for a card's answer in place of stopping the turn, for an agent's calls.
+    asker: Option<Arc<dyn Asker>>,
     description: String,
 }
 
@@ -228,8 +236,15 @@ impl SendFileTool {
             devices,
             approved,
             saves_free,
+            asker: None,
             description,
         }
+    }
+
+    /// The tool for an agent: a save that asks waits for `asker`'s answer.
+    pub(crate) fn waiting_for(mut self, asker: Arc<dyn Asker>) -> Self {
+        self.asker = Some(asker);
+        self
     }
 }
 
@@ -281,8 +296,12 @@ impl Tool for SendFileTool {
         })
     }
 
+    /// None when a card may wait inside the call: [`Self::execute`] then times the work alone.
     fn timeout_secs(&self) -> Option<u64> {
-        Some(2 * MAC_WAIT.as_secs() + 3 * 60)
+        match self.asker {
+            Some(_) => None,
+            None => Some(TIME_LIMIT.as_secs()),
+        }
     }
 
     fn humanize(&self, args: &Value) -> String {
@@ -311,7 +330,10 @@ impl Tool for SendFileTool {
         };
 
         match to(&ctx.args) {
-            None => self.send(&ctx, source).await,
+            None => match timeout(TIME_LIMIT, self.send(&ctx, source)).await {
+                Ok(sent) => sent,
+                Err(_) => Ok(ToolResult::failure(id, TIMED_OUT)),
+            },
             Some(to) => Ok(self.save(&ctx, source, to).await),
         }
     }
@@ -382,6 +404,17 @@ impl SendFileTool {
         }
     }
 
+    async fn load_in_time(
+        &self,
+        ctx: &ToolContext<'_>,
+        source: Source<'_>,
+        max: u64,
+    ) -> Result<Loaded, String> {
+        timeout(TIME_LIMIT, self.load(ctx, source, max))
+            .await
+            .unwrap_or_else(|_| Err(TIMED_OUT.to_owned()))
+    }
+
     async fn save_on_server(
         &self,
         ctx: &ToolContext<'_>,
@@ -389,7 +422,7 @@ impl SendFileTool {
         to: To<'_>,
     ) -> ToolResult {
         let id = ctx.tool_call_id;
-        let loaded = match self.load(ctx, source, MAX_FILE).await {
+        let loaded = match self.load_in_time(ctx, source, MAX_FILE).await {
             Ok(loaded) => loaded,
             Err(reason) => return ToolResult::failure(id, reason),
         };
@@ -448,15 +481,19 @@ impl SendFileTool {
         }
 
         if !self.saves_free && self.approved.as_deref() != Some(id) {
-            return ToolResult::interrupt(
-                id,
-                Arc::new(ApprovalPayload {
-                    approval: card(source, path, to.overwrite),
-                }),
-            );
+            let approval = card(source, path, to.overwrite);
+            let Some(asker) = &self.asker else {
+                return ToolResult::interrupt(id, Arc::new(ApprovalPayload { approval }));
+            };
+
+            match asker.ask(id, NAME, approval, ctx.cancel_token()).await {
+                Asked::Allowed => {}
+                Asked::Denied => return ToolResult::success(id, DENIED),
+                Asked::Skipped => return ToolResult::success(id, SKIPPED),
+            }
         }
 
-        let loaded = match self.load(ctx, source, MAX_SAVE_FILE).await {
+        let loaded = match self.load_in_time(ctx, source, MAX_SAVE_FILE).await {
             Ok(loaded) => loaded,
             Err(reason) => return ToolResult::failure(id, reason),
         };

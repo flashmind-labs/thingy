@@ -12,7 +12,7 @@ use super::{
 use crate::{
     account::user::User,
     apps::{Acts, grants::RoutineGrants},
-    protocol::{Approval, HistoryEntry, PermissionLevel},
+    protocol::{Approval, ApprovalDecision, HistoryEntry, PermissionLevel},
     store::{AppPermissionRow, ChatAllow},
     tools::file,
 };
@@ -26,7 +26,8 @@ use flashmind::{
     },
 };
 use serde_json::Value;
-use std::{any::Any, collections::HashSet, sync::Arc};
+use std::{any::Any, collections::HashSet, sync::Arc, time::Duration};
+use tokio::{sync::OwnedMutexGuard, time::timeout};
 use uuid::Uuid;
 
 pub(super) struct Shared {
@@ -51,6 +52,32 @@ pub(crate) trait Asker: Send + Sync {
         approval: Approval,
         cancel: &CancellationToken,
     ) -> Asked;
+
+    /// Holds back the other cards, so a caller can check again whether it must ask before
+    /// [`Self::answer`]; `None` when `cancel` fired first.
+    async fn turn_to_ask(&self, cancel: &CancellationToken) -> Option<OwnedMutexGuard<()>>;
+
+    /// Shows `approval` for `call_id` and returns the answer, keeping nothing of it. The
+    /// caller holds [`Self::turn_to_ask`].
+    async fn answer(
+        &self,
+        call_id: &str,
+        approval: Approval,
+        cancel: &CancellationToken,
+    ) -> CardAnswer;
+}
+
+/// The user's answer on one card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CardAnswer {
+    /// Allowed, for as long as the button they picked says.
+    Allowed {
+        decision: ApprovalDecision,
+        for_session: bool,
+    },
+    Denied,
+    /// They sent a new message instead, which denies it.
+    Skipped,
 }
 
 /// How the user answered a call an [`Asker`] asked about.
@@ -511,6 +538,24 @@ pub(super) fn rule_of(tool: &str, is_project: bool) -> Option<(ToolApp, ToolSlug
     Some((app, slug))
 }
 
+impl Guarded {
+    /// Runs the tool, under its own time limit when the call has none.
+    async fn run(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
+        let (Some(_), Some(secs)) = (&self.shared.asker, self.tool.timeout_secs()) else {
+            return self.tool.execute(ctx).await;
+        };
+        let call = ctx.tool_call_id;
+
+        match timeout(Duration::from_secs(secs), self.tool.execute(ctx)).await {
+            Ok(result) => result,
+            Err(_) => Ok(ToolResult::failure(
+                call,
+                format!("Tool '{}' timed out after {secs}s", self.name()),
+            )),
+        }
+    }
+}
+
 #[async_trait]
 impl Tool for Guarded {
     fn name(&self) -> &str {
@@ -528,11 +573,11 @@ impl Tool for Guarded {
     async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
         // A flag or label change on mail is not a call that asks.
         if !self.acts.on(&ctx.args) {
-            return self.tool.execute(ctx).await;
+            return self.run(ctx).await;
         }
 
         match check(&self.shared.rules, &self.app, self.slug.as_ref(), &ctx.args) {
-            Check::Run => self.tool.execute(ctx).await,
+            Check::Run => self.run(ctx).await,
             Check::Refuse(reason) => Ok(ToolResult::success(ctx.tool_call_id, reason)),
             Check::Ask(_) if self.shared.approved.0.contains(ctx.tool_call_id) => {
                 self.tool.execute(ctx).await
@@ -558,7 +603,7 @@ impl Tool for Guarded {
                     let call = ctx.tool_call_id;
                     let output = match asker.ask(call, self.slug.as_ref(), approval, &cancel).await
                     {
-                        Asked::Allowed => return self.tool.execute(ctx).await,
+                        Asked::Allowed => return self.run(ctx).await,
                         Asked::Denied => DENIED,
                         Asked::Skipped => SKIPPED,
                     };
@@ -574,8 +619,12 @@ impl Tool for Guarded {
         }
     }
 
+    /// None when a card may wait inside the call: [`Guarded::run`] then times the tool alone.
     fn timeout_secs(&self) -> Option<u64> {
-        self.tool.timeout_secs()
+        match self.shared.asker {
+            Some(_) => None,
+            None => self.tool.timeout_secs(),
+        }
     }
 
     fn max_output_bytes(&self) -> usize {

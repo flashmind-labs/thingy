@@ -7,6 +7,7 @@ use super::*;
 use crate::{
     account::user::UserKey,
     app::{ServerTools, testing},
+    apps::permissions::Asked,
     store::test_turn,
     tools::{Devices, MacAccess, RunCommandTool, ServerAccess, sessions},
     vault::{Proxy, proxy::ProxyConfig},
@@ -20,6 +21,8 @@ use flashmind::{
     },
 };
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tokio::sync::OwnedMutexGuard;
 
 /// A fake value; never a real one.
 const VALUE: &str = "fake-token-5f3a9c";
@@ -252,6 +255,105 @@ async fn allow_runs_that_command_only() {
     let next = run(&tool_for(&setup, Turn::watched(CHAT)).await, call()).await;
     assert!(asks(&next), "{next:?}");
     assert!(setup.user.secret_allows().await.unwrap().is_empty());
+}
+
+/// Answers an agent's cards with `answer`, counting them.
+struct Answers {
+    answer: CardAnswer,
+    cards: AtomicUsize,
+    turn: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl Answers {
+    fn with(answer: CardAnswer) -> Arc<Self> {
+        Arc::new(Self {
+            answer,
+            cards: AtomicUsize::new(0),
+            turn: Arc::default(),
+        })
+    }
+
+    fn cards(&self) -> usize {
+        self.cards.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl Asker for Answers {
+    async fn ask(&self, _: &str, _: &str, _: Approval, _: &CancellationToken) -> Asked {
+        unreachable!("a secret's card is not kept as an app's action")
+    }
+
+    async fn turn_to_ask(&self, _: &CancellationToken) -> Option<OwnedMutexGuard<()>> {
+        Some(self.turn.clone().lock_owned().await)
+    }
+
+    async fn answer(&self, _: &str, approval: Approval, _: &CancellationToken) -> CardAnswer {
+        assert_eq!(approval.app, "Secrets");
+        self.cards.fetch_add(1, Ordering::SeqCst);
+        tokio::task::yield_now().await;
+        self.answer
+    }
+}
+
+/// `run_command` for an agent whose cards `answers` answers.
+async fn agent_tool(setup: &Setup, chat: Uuid, answers: &Arc<Answers>) -> Arc<dyn Tool> {
+    let devices = Devices {
+        server: ServerAccess::Runs,
+        workspace: "/tmp".into(),
+        mac_name: None,
+        mac: MacAccess::NotConnected,
+    };
+    let secrets = CommandSecrets::new(
+        setup.linked.app.clone(),
+        setup.user.clone(),
+        chat,
+        setup.vault.clone(),
+        AllowFor::Once,
+    )
+    .await;
+    Arc::new(
+        RunCommandTool::new(Arc::new(devices), None, None)
+            .waiting_for(answers.clone())
+            .with_secrets(Arc::new(secrets), true),
+    )
+}
+
+fn allowed(for_session: bool) -> CardAnswer {
+    CardAnswer::Allowed {
+        decision: ApprovalDecision::Allow {},
+        for_session,
+    }
+}
+
+#[tokio::test]
+async fn an_agent_waits_for_the_answer_on_a_secrets_card() {
+    let setup = setup().await;
+
+    // Denied: nothing runs, and the agent is told.
+    let denies = Answers::with(CardAnswer::Denied);
+    let tool = agent_tool(&setup, CHAT, &denies).await;
+    assert_eq!(tool.timeout_secs(), None, "the card's wait is not timed");
+    let denied = run(&tool, call()).await;
+    assert_eq!(denied.output(), DENIED);
+
+    // Allow covers one command, so the next one asks again.
+    let once = Answers::with(allowed(false));
+    let tool = agent_tool(&setup, CHAT, &once).await;
+    for _ in 0..2 {
+        let result = run(&tool, call()).await;
+        assert!(result.output().contains("thingy-secret-GITHUB_TOKEN-"));
+    }
+    assert_eq!(once.cards(), 2);
+
+    // This chat covers the call that waited behind the card, and the chat's own turns.
+    let chat = Answers::with(allowed(true));
+    let tool = agent_tool(&setup, CHAT, &chat).await;
+    let (first, second) = tokio::join!(run(&tool, call()), run(&tool, call()));
+    assert!(ran(&first) && ran(&second), "{first:?} {second:?}");
+    assert_eq!(chat.cards(), 1);
+    let own = run(&tool_for(&setup, Turn::watched(CHAT)).await, call()).await;
+    assert!(ran(&own), "{own:?}");
 }
 
 #[tokio::test]

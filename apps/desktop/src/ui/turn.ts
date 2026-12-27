@@ -31,6 +31,8 @@ export interface AgentRun {
   began: number | null;
   summary: string | null;
   steps: Step[];
+  /// How many earlier calls the server did not keep in `steps`.
+  dropped: number;
 }
 
 /// A thought of the model in a turn: its text so far, when it started and,

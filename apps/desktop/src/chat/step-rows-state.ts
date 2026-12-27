@@ -9,7 +9,7 @@ export interface WorkStep { key: string; kind: ToolKind; verb: string; target: s
 export interface StepDetails { args: string | null; output: string | null }
 /// An agent's step opens to its own calls and its report. `stop` stops it
 /// while it runs, and is `null` once it ended.
-export interface WorkAgent { title: string; task: string; model: string | null; ms: number | null; began: number | null; steps: WorkStep[]; summary: string | null; stop: (() => void) | null }
+export interface WorkAgent { title: string; task: string; model: string | null; ms: number | null; began: number | null; steps: WorkStep[]; dropped: number; summary: string | null; stop: (() => void) | null }
 /// Calls of one tool that read the same, one after another, as one row
 /// that counts them and opens to each. `failed` counts the calls that failed.
 export interface WorkStepGroup { key: string; kind: ToolKind; label: string; count: number; failed: number; state: WorkStep["state"]; steps: WorkStep[] }
@@ -35,6 +35,7 @@ export function stepRow(step: Step, index: number, stop: StopAgent): WorkStep {
     model: step.agent.model,
     ms: step.agent.ms,
     began: step.agent.began,
+    dropped: step.agent.dropped,
     steps: step.agent.steps.map((call, at) => ({ ...stepRow(call, at, stop), key: call.id || `${key}:${at}` })),
     summary: step.agent.summary,
     stop: stop && step.state === "run" && step.id ? () => stop(step.id) : null,
