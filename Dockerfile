@@ -110,6 +110,10 @@ RUN case "$(uname -m)" in \
     && groupadd --system --gid 47201 cloudflared \
     && useradd --system --uid 47201 --gid cloudflared --no-create-home --shell /usr/sbin/nologin cloudflared \
     && cloudflared --version
+# Chrome's warning about a password found in a breach takes every click and key
+# from the page, and the user watching the browser cannot see it to close it.
+RUN mkdir -p /etc/opt/chrome_for_testing/policies/managed \
+    && echo '{"PasswordLeakDetectionEnabled": false}' > /etc/opt/chrome_for_testing/policies/managed/thingy.json
 COPY --from=build /usr/local/bin/thingy-server /usr/local/bin/
 COPY --from=web /src/apps/desktop/dist /usr/local/share/thingy-web
 COPY deploy/entrypoint.sh /usr/local/bin/thingy-entrypoint
