@@ -1,30 +1,29 @@
 // Shared reactive state for the assistant's Settings > Models defaults, listed
 // OpenRouter choices, and per-chat model overrides in the composer.
 
+import { z } from "zod/v4";
 import { createStore } from "zustand";
 import { changeListeners, S, type LinkState } from "../bar/core.ts";
 import { invoke, listen } from "../ui/tauri.ts";
 import type { ListedModel, ModelProviderAuth, OwnerModelChoices, OwnerModels, ProviderAuthStatus } from "../settings/models-state.ts";
-import { adoptModel, chooseModel, modelOverrideOf, parseModelPicks, type ModelPicks } from "./model-state.ts";
-import { normalizeThinking, type ThinkingLevel } from "./thinking-state.ts";
+import { adopt, choose, normalizeThinking, overrideOf, picksOf, savePicks, storedPicks, type Picks, type ThinkingLevel } from "./thinking-state.ts";
 
 const STORE_KEY = "chat.model";
+const STORED = picksOf(z.string().min(1).max(200));
 
 export interface ChatModelsState {
   owner: OwnerModels | null;
   choices: ListedModel[] | null;
-  decisionChoices: ListedModel[] | null;
   providerAuth: ProviderAuthStatus | null;
-  picks: ModelPicks;
+  picks: Picks<string>;
   session: string | null;
 }
 
 export const chatModels = createStore<ChatModelsState>(() => ({
   owner: null,
   choices: null,
-  decisionChoices: null,
   providerAuth: null,
-  picks: stored(),
+  picks: storedPicks(STORE_KEY, STORED),
   session: S.session,
 }));
 
@@ -48,7 +47,6 @@ export function ensureChatModelsLoaded() {
     chatModels.setState(prev => ({
       owner: owner ?? prev.owner,
       choices: listed ? listed.models : prev.choices,
-      decisionChoices: listed?.decision_models ?? prev.decisionChoices,
       providerAuth: providerAuth ?? prev.providerAuth,
     }));
   });
@@ -68,8 +66,8 @@ export function syncOwnerModels(owner: OwnerModels | null) {
 }
 
 /// Keeps the composer's choices in sync whenever Settings > Models loads choices.
-export function syncModelChoices(choices: ListedModel[] | null, decisionChoices: ListedModel[] | null) {
-  chatModels.setState({ choices, decisionChoices });
+export function syncModelChoices(choices: ListedModel[] | null) {
+  chatModels.setState({ choices });
 }
 
 /// Keeps provider auth state in sync between Settings > Models and the welcome screen.
@@ -101,10 +99,10 @@ export function defaultChatModel(owner: OwnerModels | null): string | null {
 
 /// The model override a message to `session` sends; null uses Settings > Models > Chat.
 export function modelToSend(session: string | null, began: boolean): string | null {
-  let now = stored();
-  if (began && session !== null) save(now = adoptModel(now, session));
+  let now = storedPicks(STORE_KEY, STORED);
+  if (began && session !== null) savePicks(STORE_KEY, now = adopt(now, session));
   chatModels.setState({ picks: now });
-  const override = modelOverrideOf(now, session);
+  const override = overrideOf(now, session);
   const def = defaultChatModel(chatModels.getState().owner);
   return override !== null && override === def ? null : override;
 }
@@ -112,17 +110,9 @@ export function modelToSend(session: string | null, began: boolean): string | nu
 /// Switches the model for the open chat (or new chat), persisting across turns.
 export function setModelPick(model: string | null) {
   const def = defaultChatModel(chatModels.getState().owner);
-  const now = chooseModel(stored(), S.session, model, def);
-  save(now);
+  const now = choose(storedPicks(STORE_KEY, STORED), S.session, model, def);
+  savePicks(STORE_KEY, now);
   chatModels.setState({ picks: now });
-}
-
-function stored(): ModelPicks {
-  try { return parseModelPicks(localStorage.getItem(STORE_KEY)); } catch { return parseModelPicks(null); }
-}
-
-function save(now: ModelPicks) {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(now)); } catch {}
 }
 
 // Re-fetch when the app links to a server.

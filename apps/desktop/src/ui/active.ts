@@ -33,7 +33,6 @@ const changed = () => { for (const fn of told) fn(); };
 
 /// Waits for ambient views: telemetry, lists, badges, sync progress.
 export const AMBIENT_MS = 1000;
-export const SLOW_MS = 2000;
 const ambients = new Set<() => void>();
 
 /// Runs `fn` at most once per `ms`, after the call that started the wait,

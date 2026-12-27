@@ -8,6 +8,7 @@ import { action, createLibrary, defineComponent, reactive, tagSchemaId, useFormN
 import { z } from "zod/v4";
 import { ChartPlot } from "../chat/chart-plot.tsx";
 import { chartColor, type Chart } from "../chat/charts.ts";
+import { sourceSite } from "./format.ts";
 import { linePlot } from "./openui-lines.ts";
 import { OpenUiMap, type MapPin } from "./openui-map.tsx";
 
@@ -34,14 +35,6 @@ function safeWebUrl(raw: string | undefined): string | null {
     return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.toString() : null;
   } catch {
     return null;
-  }
-}
-
-function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return "";
   }
 }
 
@@ -359,7 +352,7 @@ const ProductRow = defineComponent({
     const trigger = useTriggerAction();
     const href = safeWebUrl(props.url);
     const image = safeWebUrl(props.image);
-    const detail = props.subtitle?.trim() || (href ? hostOf(href) : "");
+    const detail = props.subtitle?.trim() || (href ? sourceSite(href) : "");
     const body = (
       <>
         {image && <ProductThumb url={image} />}

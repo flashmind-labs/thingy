@@ -101,14 +101,6 @@
   .cc-main > .cc-top .chat-title-input { width: min(240px, 52vw) }
   .cc-main > .cc-top small { display: none }
 
-  .cc-view {
-    padding: 12px 12px max(16px, env(safe-area-inset-bottom));
-  }
-
-  .cc-comp {
-    padding-bottom: max(8px, env(safe-area-inset-bottom));
-  }
-
   /* Chat & welcome spacing tailored for phone screens */
   #pane-box > .dbar[data-view="chat"] {
     --col-l: 14px;
@@ -258,7 +250,6 @@ html[data-mobile="1"] .cwin > .cc-main {
 :root[data-mobile="1"][data-detail="simple"] .dbar[data-mode="window"][data-view="chat"] .turn > :not(.dcoderen) { margin-left: 0 }
 :root[data-mobile="1"] .dbar[data-mode="window"][data-view="chat"] .dcoderen.agent > .dreplyface.dreplyface { display: none }
 
-/* A held suggestion's prompt: a sheet from the bottom edge, dragged down to dismiss. */
 /* The side panel is a page over the whole app, slid in from the right, also on an unfolded phone. */
 html[data-mobile="1"] .cwin .cc-beside { --slide: 0px; position: fixed; inset: 0; z-index: 38; width: auto; margin: 0; padding: 0; transform: translateX(var(--slide)); animation-name: panel-over-in }
 html[data-mobile="1"] .cwin .cc-beside[data-leaving] { animation-name: panel-over-out }

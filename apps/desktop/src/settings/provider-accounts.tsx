@@ -17,6 +17,21 @@ export function ProviderAccounts(p: {
   const [expanded, setExpanded] = useState<ModelProviderAuth | null>(null);
   const chatgptLabel = [s.chatgpt_email, s.chatgpt_plan ? `${s.chatgpt_plan} plan` : null].filter(Boolean).join(" · ");
 
+  /// Under the providers, on the desktop and the phone.
+  const rest = <>
+    {s.can_change && s.openrouter_connected && s.openrouter_chat !== null && <div className="dtoggle">
+      <span><b>Use OpenRouter for chat</b><small>{s.chatgpt_connected || !s.openrouter_chat
+        ? "Off: chat runs only on your ChatGPT plan"
+        : "Connect ChatGPT to turn this off"}</small></span>
+      <button type="button" className="dswitch" role="switch" id="openrouter-chat" aria-label="Use OpenRouter for chat" aria-checked={s.openrouter_chat}
+        disabled={p.busy !== null || (s.openrouter_chat && !s.chatgpt_connected)} onClick={() => p.allowChat(!s.openrouter_chat)} />
+    </div>}
+    {!s.embeddings_enabled && (s.chatgpt_connected || s.openrouter_connected) && (
+      <div className="dmuted djob-note">Memory search uses keywords and recency until OpenRouter, a Google AI key or an OpenAI key is connected.</div>
+    )}
+    {p.error && <div className="derr djob-note" role="alert">{p.error}</div>}
+  </>;
+
   if (MOBILE) {
     const toggle = (id: ModelProviderAuth) => setExpanded(cur => cur === id ? null : id);
     return <>
@@ -68,18 +83,7 @@ export function ProviderAccounts(p: {
           </div>}
         </div>
 
-        {s.can_change && s.openrouter_connected && s.openrouter_chat !== null && <div className="dtoggle">
-          <span><b>Use OpenRouter for chat</b><small>{s.chatgpt_connected || !s.openrouter_chat
-            ? "Off: chat runs only on your ChatGPT plan"
-            : "Connect ChatGPT to turn this off"}</small></span>
-          <button type="button" className="dswitch" role="switch" id="openrouter-chat" aria-label="Use OpenRouter for chat" aria-checked={s.openrouter_chat}
-            disabled={p.busy !== null || (s.openrouter_chat && !s.chatgpt_connected)} onClick={() => p.allowChat(!s.openrouter_chat)} />
-        </div>}
-
-        {!s.embeddings_enabled && (s.chatgpt_connected || s.openrouter_connected) && (
-          <div className="dmuted djob-note">Memory search uses keywords and recency until OpenRouter, a Google AI key or an OpenAI key is connected.</div>
-        )}
-        {p.error && <div className="derr djob-note" role="alert">{p.error}</div>}
+        {rest}
       </div>
     </>;
   }
@@ -123,18 +127,7 @@ export function ProviderAccounts(p: {
         </div>}
       </div>
 
-      {s.can_change && s.openrouter_connected && s.openrouter_chat !== null && <div className="dtoggle">
-        <span><b>Use OpenRouter for chat</b><small>{s.chatgpt_connected || !s.openrouter_chat
-          ? "Off: chat runs only on your ChatGPT plan"
-          : "Connect ChatGPT to turn this off"}</small></span>
-        <button type="button" className="dswitch" role="switch" id="openrouter-chat" aria-label="Use OpenRouter for chat" aria-checked={s.openrouter_chat}
-          disabled={p.busy !== null || (s.openrouter_chat && !s.chatgpt_connected)} onClick={() => p.allowChat(!s.openrouter_chat)} />
-      </div>}
-
-      {!s.embeddings_enabled && (s.chatgpt_connected || s.openrouter_connected) && (
-        <div className="dmuted djob-note">Memory search uses keywords and recency until OpenRouter, a Google AI key or an OpenAI key is connected.</div>
-      )}
-      {p.error && <div className="derr djob-note" role="alert">{p.error}</div>}
+      {rest}
     </div>
   </>;
 }

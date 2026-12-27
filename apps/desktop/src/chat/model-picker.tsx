@@ -246,11 +246,6 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
         if (row) pickRow(row);
         break;
       }
-      case "Escape":
-        event.preventDefault();
-        event.stopPropagation();
-        close("ask");
-        break;
     }
   };
 

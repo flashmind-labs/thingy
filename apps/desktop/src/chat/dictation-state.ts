@@ -36,9 +36,6 @@ export type NoteStep = "start" | "finish" | "cancel";
 /// What a voice note that heard no words says.
 export const HEARD_NOTHING = "Heard nothing.";
 
-/// The plain message for a server with no voice set up.
-export const NOT_SET_UP = "Voice is not set up on your assistant yet.";
-
 /// A dictation into a prompt that holds `before`.
 export function started(before: string, purpose: Purpose): Dictation {
   return { phase: "starting", purpose, heard: { before, words: "", partial: "" } };

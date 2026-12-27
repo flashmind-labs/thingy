@@ -43,7 +43,7 @@ export function documentScopes(): ReactNode {
 }
 
 /// A scope owns its portals; updates notify only this scope's subscribers.
-export function createDocumentScope<Slot extends string>(wrap: (children: ReactNode) => ReactNode = children => children) {
+export function createDocumentScope<Slot extends string>() {
   const entries = new Map<Slot, Entry<Slot>>();
   const listeners = new Set<() => void>();
   let revision = 0, mounted = false, disposed = false;
@@ -51,9 +51,9 @@ export function createDocumentScope<Slot extends string>(wrap: (children: ReactN
     id: ++next,
     subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     snapshot: () => revision,
-    render: () => wrap(<>{[...entries.values()].map(entry => entry.host
+    render: () => <>{[...entries.values()].map(entry => entry.host
       ? createPortal(entry.content, entry.host, `${entry.slot}:${entry.identity ?? entry.slot}`)
-      : <Fragment key={`${entry.slot}:${entry.identity ?? entry.slot}`}>{entry.content}</Fragment>)}</>),
+      : <Fragment key={`${entry.slot}:${entry.identity ?? entry.slot}`}>{entry.content}</Fragment>)}</>,
   };
   const mount = () => {
     if (mounted || disposed) return;

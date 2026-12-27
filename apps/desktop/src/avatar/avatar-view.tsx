@@ -4,7 +4,7 @@ import { AppLogo } from "../chat/applogo-view.tsx";
 import { invoke, Channel, listen } from "../ui/tauri.ts";
 import { ZOOMED } from "../ui/zoom-state.ts";
 import { FRONT, type Place } from "../overlay/overlay-state.ts";
-import { asked as askedCard, caption, face, readCorner, readView, readWork, readWorkPlace, replyDone, REPLY_SHOWN_MS, type Approval, type Corner, type View } from "./avatar-state.ts";
+import { asked as askedCard, caption, face, readCorner, readWork, readWorkPlace, replyDone, REPLY_SHOWN_MS, type Approval, type Corner } from "./avatar-state.ts";
 import { earconForToast, earconForView, mayPlay, play, prime, type Earcon } from "./earcons.ts";
 import { island, panelLines, readPanelView, replyShownMs, toastMs, type PanelView, type PillToast } from "./pill-state.ts";
 import { Capsule, type Notch } from "./pill-view.tsx";
@@ -37,7 +37,7 @@ function readNotch(payload: unknown): Notch | null {
 
 
 export function Avatar() {
-  const [view, setView] = useState<View | null>(null);
+  const [view, setView] = useState<PanelView | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [toast, setToast] = useState<PillToast | null>(null);
   const [failure, setFailure] = useState("");
@@ -49,8 +49,7 @@ export function Avatar() {
   const [docked, setDocked] = useState(false);
   /// The notch of the screen it is docked on.
   const [notch, setNotch] = useState<Notch | null>(null);
-  /// Live mode's view as the pill reads it, and the last message it sent.
-  const [pillView, setPillView] = useState<PanelView | null>(null);
+  /// The last message live mode sent.
   const [sent, setSent] = useState("");
   const [corner, setCorner] = useState<Corner>({ side: "right", edge: "bottom" });
   const [life, resetLife] = useReducer((n: number) => n + 1, 0);
@@ -102,13 +101,12 @@ export function Avatar() {
   }, []);
   /// Live mode's view `event`; `loaded` when the page just loaded into a live mode already going, which plays nothing.
   const onView = useCallback((event: unknown, loaded = false) => {
-    const next = readView(event);
+    const next = readPanelView(event);
     if (!next) return;
-    const panel = readPanelView(event);
     const was = heard.current;
-    heard.current = panel;
-    if (panel && !loaded) chime(earconForView(was, panel));
-    live.current = true; setView(next); setPillView(panel); if (next.phase !== "listening") soon(null);
+    heard.current = next;
+    if (!loaded) chime(earconForView(was, next));
+    live.current = true; setView(next); if (next.phase !== "listening") soon(null);
   }, [soon, chime]);
   const ask = useCallback((w: Waiting) => {
     if (!asks.current.add(w)) return;
@@ -181,7 +179,7 @@ export function Avatar() {
       else if (event.kind === "sent") { soon(null); chime("got"); setSent(typeof event.text === "string" ? event.text : ""); }
       else if (event.kind === "left") {
         chime("off"); heard.current = null;
-        asks.current.clear(); redrawAsks(); setFailure(""); live.current = false; setView(null); setPillView(null); setSent("");
+        asks.current.clear(); redrawAsks(); setFailure(""); live.current = false; setView(null); setSent("");
         if (timer.current !== null) clearTimeout(timer.current);
         setToast(null); soon(null);
       }
@@ -210,8 +208,8 @@ export function Avatar() {
   // The capsule: a finished reply goes after a while unless the pointer is on it, and a click dismisses it.
   const [gone, setGone] = useState<string | null>(null);
   const [held, setHeld] = useState(false);
-  const lines = shown.pill && live.current && pillView ? panelLines(pillView, sent) : null;
-  const top = lines && pillView ? island(lines, pillView, toast, goal, gone, place) : null;
+  const lines = shown.pill && live.current && view ? panelLines(view, sent) : null;
+  const top = lines && view ? island(lines, view, toast, goal, gone, place) : null;
   const reply = top?.reply ?? null;
   const settled = top?.lead.kind === "reply" && !top.lead.streaming;
   const shownFor = replyShownMs(top?.rows.length ?? 0);
@@ -263,7 +261,7 @@ export function Avatar() {
   const fields = shownAsk?.fields.slice(0, 3) ?? [];
   const more = (shownAsk?.fields.length ?? 0) - fields.length;
   const replying = !view?.title && (view?.phase === "thinking" || view?.phase === "speaking");
-  const pill = lines && pillView && top ? { mode: lines.mode, island: top, holdOnly: pillView.hold_only } : null;
+  const pill = lines && view && top ? { mode: lines.mode, island: top, holdOnly: view.hold_only } : null;
   const cell = <div className={`acell${live.current && view?.phase === "holding" ? " hold" : ""}`} id="robot" ref={robot} data-mood={shown.mood} role="button" aria-label={live.current ? "Talk to Thingy, or stop it" : "Ask Thingy, or double click to talk"}
     onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { press.current = null; }}
     onContextMenu={e => { e.preventDefault(); press.current = null; void invoke("avatar_menu").catch(ignore); }}>

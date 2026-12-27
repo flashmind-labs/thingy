@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import { Combo, type ComboAfterPick } from "../settings/combo-view.tsx";
 import { formatAgo } from "../ui/format.ts";
 import { Icon } from "../ui/icons.tsx";
@@ -432,6 +432,35 @@ function UserProfileTab(p: {
   );
 }
 
+interface InlineFormProps {
+  text: string;
+  setText(text: string): void;
+  placeholder?: string;
+  maxLength: number;
+  /// A second, optional line, such as when a place was visited.
+  detail?: { placeholder: string; text: string; set(text: string): void } | null;
+  busy: boolean;
+  save(): Promise<void>;
+  cancel(): void;
+}
+
+/// One line of the profile while it is written, saved with Enter and left with Escape.
+function InlineForm({ className, text, setText, placeholder, maxLength, detail, busy, save, cancel }: InlineFormProps & { className?: string }) {
+  const keys = (event: KeyboardEvent) => { if (event.key === "Escape") cancel(); };
+  return (
+    <form className={`pf-inline-form${className ? ` ${className}` : ""}`} onSubmit={event => { event.preventDefault(); void save(); }}>
+      <div className="pf-inline-inputs">
+        <input autoFocus placeholder={placeholder} value={text} maxLength={maxLength} disabled={busy} onChange={e => setText(e.currentTarget.value)} onKeyDown={keys} />
+        {detail && <input className="pf-detail-input" placeholder={detail.placeholder} value={detail.text} maxLength={120} disabled={busy} onChange={e => detail.set(e.currentTarget.value)} onKeyDown={keys} />}
+      </div>
+      <div className="pf-inline-acts">
+        <button type="submit" className="dbtn pri small" disabled={busy || !text.trim()}>Save</button>
+        <button type="button" className="dbtn quiet small" disabled={busy} onClick={cancel}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
 function ProfileSectionBlock(p: {
   meta: SectionMeta;
   entries: readonly ProfileEntry[];
@@ -486,6 +515,12 @@ function ProfileSectionBlock(p: {
     if (ok) setEditingId(null);
   };
 
+  const editForm: InlineFormProps = {
+    text: editText, setText: setEditText, maxLength: 400, busy: p.busy,
+    detail: p.meta.detailPlaceholder ? { placeholder: p.meta.detailPlaceholder, text: editDetail, set: setEditDetail } : null,
+    save: submitEdit, cancel: () => setEditingId(null),
+  };
+
   const toneClass = p.meta.key === "likes"
     ? " tone-like"
     : p.meta.key === "dislikes"
@@ -517,80 +552,16 @@ function ProfileSectionBlock(p: {
       </div>
 
       {isAdding && (
-        <form
-          className="pf-inline-form"
-          onSubmit={event => {
-            event.preventDefault();
-            void submitAdd();
-          }}
-        >
-          <div className="pf-inline-inputs">
-            <input
-              autoFocus
-              placeholder={p.meta.placeholder}
-              value={newText}
-              maxLength={400}
-              disabled={p.busy}
-              onChange={e => setNewText(e.currentTarget.value)}
-              onKeyDown={e => { if (e.key === "Escape") closeAdd(); }}
-            />
-            {p.meta.detailPlaceholder && (
-              <input
-                className="pf-detail-input"
-                placeholder={p.meta.detailPlaceholder}
-                value={newDetail}
-                maxLength={120}
-                disabled={p.busy}
-                onChange={e => setNewDetail(e.currentTarget.value)}
-                onKeyDown={e => { if (e.key === "Escape") closeAdd(); }}
-              />
-            )}
-          </div>
-          <div className="pf-inline-acts">
-            <button type="submit" className="dbtn pri small" disabled={p.busy || !newText.trim()}>Save</button>
-            <button type="button" className="dbtn quiet small" disabled={p.busy} onClick={closeAdd}>Cancel</button>
-          </div>
-        </form>
+        <InlineForm text={newText} setText={setNewText} placeholder={p.meta.placeholder} maxLength={400} busy={p.busy}
+          detail={p.meta.detailPlaceholder ? { placeholder: p.meta.detailPlaceholder, text: newDetail, set: setNewDetail } : null}
+          save={submitAdd} cancel={closeAdd} />
       )}
 
       {p.meta.layout === "chips" ? (
         <div className="pf-tag-cloud">
           {visible.map(entry => (
             editingId === entry.id ? (
-              <form
-                key={entry.id}
-                className="pf-inline-form pf-tag-edit-form"
-                onSubmit={event => {
-                  event.preventDefault();
-                  void submitEdit();
-                }}
-              >
-                <div className="pf-inline-inputs">
-                  <input
-                    autoFocus
-                    value={editText}
-                    maxLength={400}
-                    disabled={p.busy}
-                    onChange={e => setEditText(e.currentTarget.value)}
-                    onKeyDown={e => { if (e.key === "Escape") setEditingId(null); }}
-                  />
-                  {p.meta.detailPlaceholder && (
-                    <input
-                      className="pf-detail-input"
-                      placeholder={p.meta.detailPlaceholder}
-                      value={editDetail}
-                      maxLength={120}
-                      disabled={p.busy}
-                      onChange={e => setEditDetail(e.currentTarget.value)}
-                      onKeyDown={e => { if (e.key === "Escape") setEditingId(null); }}
-                    />
-                  )}
-                </div>
-                <div className="pf-inline-acts">
-                  <button type="submit" className="dbtn pri small" disabled={p.busy || !editText.trim()}>Save</button>
-                  <button type="button" className="dbtn quiet small" disabled={p.busy} onClick={() => setEditingId(null)}>Cancel</button>
-                </div>
-              </form>
+              <InlineForm key={entry.id} className="pf-tag-edit-form" {...editForm} />
             ) : (
               <div key={entry.id} className={`pf-tag${toneClass}`}>
                 <span className="pf-tag-dot" />
@@ -614,39 +585,7 @@ function ProfileSectionBlock(p: {
           {visible.map(entry => (
             <li key={entry.id} className="pf-row">
               {editingId === entry.id ? (
-                <form
-                  className="pf-inline-form"
-                  onSubmit={event => {
-                    event.preventDefault();
-                    void submitEdit();
-                  }}
-                >
-                  <div className="pf-inline-inputs">
-                    <input
-                      autoFocus
-                      value={editText}
-                      maxLength={400}
-                      disabled={p.busy}
-                      onChange={e => setEditText(e.currentTarget.value)}
-                      onKeyDown={e => { if (e.key === "Escape") setEditingId(null); }}
-                    />
-                    {p.meta.detailPlaceholder && (
-                      <input
-                        className="pf-detail-input"
-                        placeholder={p.meta.detailPlaceholder}
-                        value={editDetail}
-                        maxLength={120}
-                        disabled={p.busy}
-                        onChange={e => setEditDetail(e.currentTarget.value)}
-                        onKeyDown={e => { if (e.key === "Escape") setEditingId(null); }}
-                      />
-                    )}
-                  </div>
-                  <div className="pf-inline-acts">
-                    <button type="submit" className="dbtn pri small" disabled={p.busy || !editText.trim()}>Save</button>
-                    <button type="button" className="dbtn quiet small" disabled={p.busy} onClick={() => setEditingId(null)}>Cancel</button>
-                  </div>
-                </form>
+                <InlineForm {...editForm} />
               ) : (
                 <>
                   <div className="pf-row-main">
@@ -996,29 +935,8 @@ function PersonDetailView(p: {
         </div>
 
         {addingNote && (
-          <form
-            className="pf-inline-form"
-            onSubmit={event => {
-              event.preventDefault();
-              void submitAddNote();
-            }}
-          >
-            <div className="pf-inline-inputs">
-              <input
-                autoFocus
-                placeholder={`Add a note about ${person.name}…`}
-                value={newNote}
-                maxLength={240}
-                disabled={p.busy}
-                onChange={e => setNewNote(e.currentTarget.value)}
-                onKeyDown={e => { if (e.key === "Escape") setAddingNote(false); }}
-              />
-            </div>
-            <div className="pf-inline-acts">
-              <button type="submit" className="dbtn pri small" disabled={p.busy || !newNote.trim()}>Save</button>
-              <button type="button" className="dbtn quiet small" disabled={p.busy} onClick={() => setAddingNote(false)}>Cancel</button>
-            </div>
-          </form>
+          <InlineForm text={newNote} setText={setNewNote} placeholder={`Add a note about ${person.name}…`} maxLength={240} busy={p.busy}
+            save={submitAddNote} cancel={() => setAddingNote(false)} />
         )}
 
         {person.facts.length === 0 && !addingNote ? (
@@ -1028,28 +946,7 @@ function PersonDetailView(p: {
             {person.facts.map((fact, idx) => (
               <li key={idx} className="pf-row">
                 {editIdx === idx ? (
-                  <form
-                    className="pf-inline-form"
-                    onSubmit={event => {
-                      event.preventDefault();
-                      void submitEditNote();
-                    }}
-                  >
-                    <div className="pf-inline-inputs">
-                      <input
-                        autoFocus
-                        value={editNote}
-                        maxLength={240}
-                        disabled={p.busy}
-                        onChange={e => setEditNote(e.currentTarget.value)}
-                        onKeyDown={e => { if (e.key === "Escape") setEditIdx(null); }}
-                      />
-                    </div>
-                    <div className="pf-inline-acts">
-                      <button type="submit" className="dbtn pri small" disabled={p.busy || !editNote.trim()}>Save</button>
-                      <button type="button" className="dbtn quiet small" disabled={p.busy} onClick={() => setEditIdx(null)}>Cancel</button>
-                    </div>
-                  </form>
+                  <InlineForm text={editNote} setText={setEditNote} maxLength={240} busy={p.busy} save={submitEditNote} cancel={() => setEditIdx(null)} />
                 ) : (
                   <>
                     <span className="pf-row-text">{fact}</span>
@@ -1105,7 +1002,6 @@ function PersonEditor(p: {
   const [relPred, setRelPred] = useState("");
   const [relTarget, setRelTarget] = useState("");
   const [relKind, setRelKind] = useState<EntityKind>("place");
-  const [relIncoming, setRelIncoming] = useState(false);
 
   const addRelation = () => {
     const predicate = relPred.trim();
@@ -1119,12 +1015,11 @@ function PersonEditor(p: {
         target_kind: relKind,
         target_entity_id: null,
         memory_id: null,
-        incoming: relIncoming,
+        incoming: false,
       },
     ]);
     setRelPred("");
     setRelTarget("");
-    setRelIncoming(false);
   };
 
   const submit = async () => {

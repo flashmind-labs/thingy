@@ -105,7 +105,7 @@ function drawBotsList() {
         deletingId,
         hints: hintModel([["esc", "back"]]),
         onNew: () => openBotSheet(null),
-        onChat: (bot: Bot) => void startBotChat(bot.id),
+        onChat: (bot: Bot) => void newChat(bot.id),
         onEdit: (bot: Bot) => openBotSheet(bot),
         onToggle: (bot: Bot) => void toggleBot(bot),
         onAskDelete: (id: string | null) => { deletingId = id; drawBotsList(); },
@@ -151,10 +151,6 @@ async function removeBot(bot: Bot) {
     deletingId = null;
     if (S.view === "bots") drawBotsList();
   }
-}
-
-export async function startBotChat(botId: string) {
-  await newChat(botId);
 }
 
 export interface BotSheetOptions {
@@ -317,7 +313,7 @@ export function openBotSheet(bot: Bot | null, options: BotSheetOptions = {}) {
   ]).then(([appsRes, mcpsRes, modelsRes, cronsRes]) => {
     if (!state.open) return;
     state.apps = appsRes.map(a => ({ slug: a.slug, name: a.name, connected: a.connected }));
-    state.mcps = mcpsRes.map(m => ({ id: m.id, name: m.name, ready: m.ready ?? true }));
+    state.mcps = mcpsRes.map(m => ({ id: m.id, name: m.name }));
     state.models = (modelsRes.choices ?? []).map(m => ({ id: m.id, name: m.name }));
     state.routines = bot ? cronsRes.filter(c => c.bot_id === bot.id) : [];
     draw();

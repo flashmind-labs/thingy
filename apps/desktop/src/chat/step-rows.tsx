@@ -20,9 +20,6 @@ export function useArrival<T extends HTMLElement>(arrived: boolean) {
 }
 
 const STEP_MARKS = { run: "running", ok: "done", bad: "failed", stop: "stopped" } as const;
-export const WorkStepRow = memo(function WorkStepRow({ step }: { step: WorkStep }) {
-  return <CallRow step={step} />;
-});
 const agentTime = (agent: WorkAgent, running: boolean) => running && agent.began !== null ? <Since start={agent.began} /> : agent.ms !== null ? <span>{duration(agent.ms)}</span> : null;
 /// The agents a turn spawned one after another, as one card: a head that
 /// counts them and stops them all, and a row each. One alone has no head.
@@ -61,7 +58,7 @@ const AgentRow = memo(function AgentRow({ step, agent }: { step: WorkStep; agent
 });
 /// A call as one row. Opened, it shows its whole target and, under it,
 /// what it was called with and what it returned, drawn only while open.
-const CallRow = memo(function CallRow({ step }: { step: WorkStep }) {
+export const WorkStepRow = memo(function WorkStepRow({ step }: { step: WorkStep }) {
   const [open, setOpen] = useState(false);
   // A call that shows up running arrived while watched, so it fades in.
   const row = useArrival<HTMLDivElement>(step.state === "run");

@@ -1,6 +1,6 @@
 // settings/: the Settings pages (general, appearance, models, apps, the server)
 // and the window's sheet (sheet.ts). Entry: this file.
-import { createElement, createRef, type ReactNode, type ReactElement } from "react";
+import { createElement, type ReactNode, type ReactElement } from "react";
 import { flushSync } from "react-dom";
 import { AppsOverview } from "./overview-view.tsx";
 import { AppLogo, ServerIcon } from "./apps-list-view.tsx";
@@ -114,7 +114,6 @@ export const SET: {
   devices: Device[] | null;
 
   /// The question the section asks before it acts.
-  confirm: false | "unlink" | "signout";
   /// Whether the server answered the last list of devices; null before it did.
   reach: Reach | null;
   path: SettingsPath | null;
@@ -147,11 +146,11 @@ export const SET: {
   instructions: string | null;
   /// What the agents used and changed.
   usage: UsageState;
-} = { root: null, token: 0, devices: null, confirm: false, reach: null, path: null, local: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, firecrawl: null, voiceModels: null, speaking: null, compaction: null, embedding: null, secrets: null, webhooks: null, instructions: null, usage: NEW_USAGE };
+} = { root: null, token: 0, devices: null, reach: null, path: null, local: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, firecrawl: null, voiceModels: null, speaking: null, compaction: null, embedding: null, secrets: null, webhooks: null, instructions: null, usage: NEW_USAGE };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
-export async function renderSettings(confirm: false | "unlink" | "signout" = false, root?: HTMLElement, page?: string | SettingsPlace) {
+export async function renderSettings(root?: HTMLElement, page?: string | SettingsPlace) {
   // A new sheet starts on `page`, or where the last one was left.
   if (root !== undefined && root !== SET.root) {
     const place = placeAt(page);
@@ -165,7 +164,6 @@ export async function renderSettings(confirm: false | "unlink" | "signout" = fal
   if (!SET.root && windowHooks) return windowHooks.openSettings();
   if (!SET.root) S.view = "settings";
   if (root && shownSheet !== root) showSheet(root, createElement(SettingsLoading));
-  SET.confirm = confirm;
   const token = ++SET.token;
   const alive = () => SET.token === token && setShown();
   // Local: answered by this Mac, never the server.
@@ -217,7 +215,7 @@ function loadServerParts(alive: () => boolean) {
     // The server sends them sorted: the suggested ones first, then by name.
     SET.modelChoices = c && c.models;
     SET.decisionChoices = c && (c.decision_models ?? null);
-    syncModelChoices(SET.modelChoices, SET.decisionChoices);
+    syncModelChoices(SET.modelChoices);
   }, e => { console.warn(e); })
     .then(() => { if (alive()) redrawSettings(); });
   invoke<ProviderAuthStatus | null>("provider_auth").then(a => {
@@ -311,9 +309,6 @@ const contentOwner: SettingsContentOwner = {
 /// The pages the sheet lists now.
 const sheetPages = () => SET.local ? settingsSections(SET.local.linked, true).map(([id]) => id) : [];
 
-/// The box of a page whose own code draws it.
-const pageHost = createRef<HTMLDivElement>();
-
 /// The sheet's frame, which Settings renders its content in. The window
 /// hands it over (sheet.ts), so the bar never loads the window's modules.
 export interface SettingsSheetOwner { close(): void; show(sheet: HTMLElement, content: ReactNode): void }
@@ -388,7 +383,7 @@ function renderShell(sheet: HTMLElement, pages: SettingsPage[], path: SettingsPa
     pages,
     version,
     connected: Boolean(SET.local?.linked && SET.reach !== "unreachable"),
-    pageName: settingsPageLabel,
+    pageName: pageLabel,
     subtitle: mobileSubtitle,
     count: navCount,
     openPage,
@@ -400,8 +395,8 @@ function renderShell(sheet: HTMLElement, pages: SettingsPage[], path: SettingsPa
     close,
     mobileRoot,
     hideNav: MOBILE,
-    navigation: createElement(SettingsNavigation, { pages, path, version, pageName: settingsPageLabel, count: navCount, openPage }),
-    breadcrumb: createElement(SettingsBreadcrumb, { path, page: settingsPageLabel(path.page), sub: path.sub ? subLabel(path.sub) : null, icon: path.sub ? subIcon(path.sub) : null, openPage, onMobileBack }),
+    navigation: createElement(SettingsNavigation, { pages, path, version, pageName: pageLabel, count: navCount, openPage }),
+    breadcrumb: createElement(SettingsBreadcrumb, { path, page: pageLabel(path.page), sub: path.sub ? subLabel(path.sub) : null, icon: path.sub ? subIcon(path.sub) : null, openPage, onMobileBack }),
     children: settingsSections(SET.local?.linked ?? false, true).find(([page]) => page === path.page)?.[1] ?? null,
   }));
 }
@@ -599,7 +594,7 @@ function drawBarSettings() {
 /// The sections of Settings, in order, each with the page it is.
 function settingsSections(linked: boolean, sheet: boolean): [SettingsPage, ReactElement][] {
   const sec = (page: LocalView & SettingsPage, title: string) => createElement(SettingsSection, { key: page, page, title, children: localView(page) });
-  const host = (page: SettingsPage) => createElement(SettingsHost, { key: page, page, loading: page === "apps" && appsWaiting, hostRef: pageHost, children: page === "apps" ? appsContent : null });
+  const host = (page: SettingsPage) => createElement(SettingsHost, { key: page, page, loading: page === "apps" && appsWaiting, children: page === "apps" ? appsContent : null });
   const set = SET.local?.set;
   const out: [SettingsPage, ReactElement][] = [["general", sec("general", "General")]];
   if (S.server && set?.mac) out.push(["computer", sec("computer", "Computer")]);
@@ -656,7 +651,6 @@ function navCount(page: SettingsPage) {
   if (page === "webhooks") return SET.webhooks?.webhooks.length ?? 0;
   return 0;
 }
-const settingsPageLabel = pageLabel;
 
 /// localStorage, or null where it cannot be reached.
 function store() {
@@ -1018,7 +1012,7 @@ async function readServedModels() {
   if (choices) {
     SET.modelChoices = choices.models;
     SET.decisionChoices = choices.decision_models ?? null;
-    syncModelChoices(SET.modelChoices, SET.decisionChoices);
+    syncModelChoices(SET.modelChoices);
   }
   if (embedding) SET.embedding = embedding;
 }
@@ -1072,7 +1066,7 @@ async function saveFirecrawl(apiKey: string | null): Promise<boolean> {
 }
 
 // The data attributes that name a Settings control when it has no id.
-const FOCUS_KEYS = ["remove", "vn", "pause", "wait", "allow", "goto"];
+const FOCUS_KEYS = ["remove", "vn", "pause", "wait", "goto"];
 
 /// What has focus inside `box`, as a selector that finds it again after
 /// a redraw; null when focus is elsewhere.
@@ -1083,7 +1077,6 @@ function focusKey(box: HTMLElement) {
   if (!a || a === document.body) return box.closest(".cc-set") ? "*" : null;
   if (a === box || !box.contains(a)) return null;
   if (a.id) return `#${CSS.escape(a.id)}`;
-  if (a.matches('#skillSyncSetting [role="switch"]')) return '#skillSyncSetting [role="switch"]';
   if (a.dataset.modePick) return `[data-mode-pick="${CSS.escape(a.dataset.modePick)}"]`;
   if (a.dataset.skinPick) return `[data-skin-pick="${CSS.escape(a.dataset.skinPick)}"]`;
   const k = FOCUS_KEYS.find(k => k in a.dataset);

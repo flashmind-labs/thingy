@@ -51,9 +51,6 @@ export interface AnswerChoiceArgs {
   typed: string | null;
 }
 
-/// The most options a card shows, so number keys 1 to 6 reach them all.
-export const MAX_OPTIONS = 6;
-
 export const ASKING: ChoicePhase = { kind: "asking", selected: [], error: null };
 
 export function answerArgs(ask: ChoiceAsk, reply: ChoiceReply): AnswerChoiceArgs {

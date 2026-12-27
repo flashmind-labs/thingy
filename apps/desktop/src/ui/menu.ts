@@ -6,56 +6,21 @@ import { flushSync } from "react-dom";
 import { createDocumentScope } from "./document-root.tsx";
 import { ConfirmView, MenuBox, RenameView, type MenuPlace } from "./menu-views.tsx";
 
-/// A line that does something; `warn` reads it in red. Untagged, as most
-/// menus hold only these.
-export interface MenuAction {
-  kind?: "action";
+/// A line that does something; `warn` reads it in red.
+export interface MenuItem {
   label: string;
   warn?: boolean;
   disabled?: boolean;
   on: () => void;
 }
 
-/// A line that switches a setting, with a check while `checked`.
-export interface MenuToggle {
-  kind: "toggle";
-  label: string;
-  checked: boolean;
-  on: () => void;
-}
-
-/// Lines under a small label.
-export interface MenuSection {
-  kind: "section";
-  label: string;
-  items: readonly MenuLine[];
-}
-
-/// A rule between groups of lines.
-export interface MenuSeparator { kind: "separator" }
-
-export type MenuLine = MenuAction | MenuToggle;
-export type MenuItem = MenuLine | MenuSection | MenuSeparator;
-
-/// The lines of `items` in order, as the menu numbers them for choosing.
-export function menuLines(items: readonly MenuItem[]): MenuLine[] {
-  return items.flatMap(item => {
-    switch (item.kind) {
-      case "section": return item.items;
-      case "separator": return [];
-      default: return [item];
-    }
-  });
-}
-
 let open: { close: () => void; by: HTMLElement | null } | null = null;
 
-/// Opens a menu titled `title` where `e` was clicked, in place of the system's. The
-/// returned function swaps in a fuller list while the menu is still open.
+/// Opens a menu titled `title` where `e` was clicked, in place of the system's.
 export function openMenu(e: MouseEvent, title: string, items: readonly MenuItem[]) {
   e.preventDefault();
   e.stopPropagation();
-  return showMenu({ x: e.clientX, y: e.clientY }, title, items);
+  showMenu({ x: e.clientX, y: e.clientY }, title, items);
 }
 
 /// Opens a menu above the button `by`, or closes the one it opened.
@@ -68,17 +33,16 @@ function showMenu(at: MenuPlace, title: string, items: readonly MenuItem[]) {
   closeMenu();
   const back = document.activeElement;
   const owner = createDocumentScope<"menu">();
-  let current = items;
   let MenuView: typeof import("./context-menu-view.tsx").ContextMenu | null = null;
   const mine = { by: at instanceof HTMLElement ? at : null, close: () => { owner.dispose(); if (open === mine) open = null; } };
   const choose = (index: number) => {
-    const item = menuLines(current)[index];
-    if (item) { mine.close(); item.on(); }
+    mine.close();
+    items[index].on();
   };
   const escape = () => { mine.close(); focusBack(back); };
   const draw = () => {
     const View = MenuView;
-    owner.set([{ slot: "menu", host: document.body, content: createElement(MenuBox, { at, close: mine.close, escape }, View ? createElement(View, { title, items: current, choose }) : null) }]);
+    owner.set([{ slot: "menu", host: document.body, content: createElement(MenuBox, { at, close: mine.close, escape }, View ? createElement(View, { title, items, choose }) : null) }]);
   };
 
   draw();
@@ -88,11 +52,6 @@ function showMenu(at: MenuPlace, title: string, items: readonly MenuItem[]) {
     MenuView = ContextMenu;
     draw();
   });
-  return (list: readonly MenuItem[]) => {
-    if (open !== mine) return;
-    current = list;
-    draw();
-  };
 }
 
 export function closeMenu() {
@@ -102,20 +61,12 @@ export function closeMenu() {
 /// What the confirm sheet says and does.
 export interface ConfirmOptions {
   title: string;
-  /// What happens, then what to know after.
+  /// What happens.
   text: string;
-  note?: string;
   /// The button that does it, such as "Remove".
   action: string;
-  /// Allow dismissal while the operation continues in the background.
-  dismissWhileBusy?: boolean;
-  /// An unticked box under the text, with `note` in place of the sheet's
-  /// note while it is ticked.
-  tick?: { label: string; note: string };
-  /// Does it, told whether the box is ticked; a failure shows in the sheet,
-  /// which stays open to try again. With the box ticked, text it gives back
-  /// stays shown in the sheet until it is closed.
-  run: (ticked: boolean) => Promise<unknown>;
+  /// Does it; a failure shows in the sheet, which stays open to try again.
+  run: () => Promise<unknown>;
 }
 
 /// Asks before `options.run`: Esc or Cancel closes the sheet, the action
@@ -123,16 +74,15 @@ export interface ConfirmOptions {
 export function confirmSheet(options: ConfirmOptions) {
   closeMenu();
   let busy = false;
-  const allowed = () => !busy || options.dismissWhileBusy === true;
   const { close: shut, render } = openSheet(options.title, "am-sheet", {
-    canClose: allowed,
+    canClose: () => !busy,
     onKey: event => {
       if (event.key === "Escape") { event.preventDefault(); close(); }
       event.stopImmediatePropagation();
       return true;
     },
   });
-  const close = () => { if (allowed()) shut(); };
+  const close = () => { if (!busy) shut(); };
   flushSync(() => render(createElement(ConfirmView, { options, close, pending: value => { busy = value; } })));
 }
 

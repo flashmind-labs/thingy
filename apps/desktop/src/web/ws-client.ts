@@ -16,12 +16,6 @@ export interface SessionToken {
 export type AppEventListener = (event: unknown) => void;
 export type ConnectionListener = (reconnecting: boolean) => void;
 
-export interface WsApiError {
-  status: number;
-  refused: string | null;
-  message: string;
-}
-
 interface PendingCall {
   kind: "call";
   resolve: (value: unknown) => void;
@@ -79,8 +73,8 @@ export class ThingyWsClient {
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private closed = false;
 
-  constructor(baseUrl?: string) {
-    this.baseUrl = (baseUrl ?? readSavedServerUrl() ?? defaultOrigin()).replace(/\/+$/, "");
+  constructor() {
+    this.baseUrl = (readSavedServerUrl() ?? defaultOrigin()).replace(/\/+$/, "");
   }
 
   getServerUrl(): string {
@@ -162,8 +156,8 @@ export class ThingyWsClient {
     return decode(bytes) as ServerInfo;
   }
 
-  private async mintSessionToken(force = false): Promise<string> {
-    if (!force && this.token && Date.now() < this.tokenExpiresAt - 60_000) {
+  private async mintSessionToken(): Promise<string> {
+    if (this.token && Date.now() < this.tokenExpiresAt - 60_000) {
       return this.token;
     }
     const info = this.serverId ? { id: this.serverId, login: false } : await this.fetchServerInfo();
@@ -188,7 +182,7 @@ export class ThingyWsClient {
   }
 
   private async connectOnce(): Promise<void> {
-    const token = await this.mintSessionToken(false);
+    const token = await this.mintSessionToken();
     const wsUrl = toWsUrl(this.baseUrl) + "/v1/ws";
 
     await new Promise<void>((resolve, reject) => {
@@ -409,7 +403,7 @@ export class ThingyWsClient {
     this.token = null;
     this.tokenExpiresAt = 0;
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-      const token = await this.mintSessionToken(true);
+      const token = await this.mintSessionToken();
       this.socket.send(
         encode({
           type: "auth",

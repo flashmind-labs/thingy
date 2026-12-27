@@ -37,11 +37,6 @@ export const MIN_REGION_PX = 12;
 /// Longest text excerpt quoted from a text or Markdown file.
 export const MAX_EXCERPT_CHARS = 1200;
 
-/// Whether the panel's preview supports region annotation.
-export function canAnnotate(preview: FilePreview): boolean {
-  return preview === "pdf" || preview === "sheet" || preview === "markdown" || preview === "text";
-}
-
 /// Maps a file preview to its annotation source kind, or null when unsupported.
 export function annotateSourceFor(preview: FilePreview, name: string): AnnotateSource | null {
   switch (preview) {

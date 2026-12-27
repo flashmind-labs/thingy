@@ -104,66 +104,25 @@ function ensureSelectedPerson() {
 }
 
 async function setTimezone(timezone: string | null) {
-  await change("set_user_timezone", { timezone });
+  await answered("set_user_timezone", { timezone });
 }
 
 async function shareLocation(on: boolean) {
   if (P.busy) return;
   // The phone stops at once, with or without a connection to delete the last position.
   if (!on && P.data) P.data = { ...P.data, location_sharing: false };
-  await change("set_location_sharing", { on });
+  await answered("set_location_sharing", { on });
 }
 
-/// Runs a command that answers with the profile as it is after it.
-async function change(command: "set_user_timezone" | "set_location_sharing", args: Record<string, unknown>) {
-  if (P.busy) return;
-  P.busy = true;
-  P.error = "";
-  drawProfile();
-
-  try {
-    P.data = await invoke<DesktopUserProfile>(command, args);
-    ensureSelectedPerson();
-  } catch (e) {
-    P.error = String(e);
-  } finally {
-    P.busy = false;
-    if (S.view === "profile") drawProfile();
-  }
-}
-
-async function curateNow() {
-  if (P.busy || P.data?.curating) return;
-  P.busy = true;
-  P.error = "";
-  drawProfile();
-
-  try {
-    P.data = await invoke<DesktopUserProfile>("curate_user_profile");
-    ensureSelectedPerson();
-    syncPolling();
-  } catch (e) {
-    P.error = String(e);
-  } finally {
-    P.busy = false;
-    if (S.view === "profile") drawProfile();
-  }
-}
-
-async function saveEntry(
-  id: string | null,
-  section: ProfileSection,
-  text: string,
-  detail: string | null,
-): Promise<boolean> {
+/// Runs `work` as the page's one change at a time; whether it worked, its error shown if not.
+async function change(work: () => Promise<void>): Promise<boolean> {
   if (P.busy) return false;
   P.busy = true;
   P.error = "";
   drawProfile();
 
   try {
-    await invoke<ProfileEntry>("upsert_profile_entry", { id, section, text, detail });
-    await refreshProfile(true);
+    await work();
     return true;
   } catch (e) {
     P.error = String(e);
@@ -174,31 +133,31 @@ async function saveEntry(
   }
 }
 
-async function deleteEntry(id: string) {
-  if (P.busy) return;
-  P.busy = true;
-  P.error = "";
-  drawProfile();
+/// Runs a command that answers with the profile as it is after it.
+const answered = (command: "set_user_timezone" | "set_location_sharing" | "curate_user_profile", args?: Record<string, unknown>) => change(async () => {
+  P.data = await invoke<DesktopUserProfile>(command, args);
+  ensureSelectedPerson();
+  if (command === "curate_user_profile") syncPolling();
+});
 
-  try {
-    await invoke("delete_profile_entry", { id });
-    await refreshProfile(true);
-  } catch (e) {
-    P.error = String(e);
-  } finally {
-    P.busy = false;
-    if (S.view === "profile") drawProfile();
-  }
+async function curateNow() {
+  if (!P.data?.curating) await answered("curate_user_profile");
 }
 
-async function savePerson(draft: PersonDraft): Promise<PersonProfile | null> {
-  if (P.busy) return null;
-  P.busy = true;
-  P.error = "";
-  drawProfile();
+const saveEntry = (id: string | null, section: ProfileSection, text: string, detail: string | null) => change(async () => {
+  await invoke<ProfileEntry>("upsert_profile_entry", { id, section, text, detail });
+  await refreshProfile(true);
+});
 
-  try {
-    const saved = await invoke<PersonProfile>("upsert_person_profile", {
+const deleteEntry = (id: string) => change(async () => {
+  await invoke("delete_profile_entry", { id });
+  await refreshProfile(true);
+});
+
+async function savePerson(draft: PersonDraft): Promise<PersonProfile | null> {
+  let saved: PersonProfile | null = null;
+  const ok = await change(async () => {
+    saved = await invoke<PersonProfile>("upsert_person_profile", {
       id: draft.id,
       entityId: draft.entity_id,
       name: draft.name,
@@ -210,33 +169,15 @@ async function savePerson(draft: PersonDraft): Promise<PersonProfile | null> {
     });
     P.selectedPersonId = saved.id;
     await refreshProfile(true);
-    return saved;
-  } catch (e) {
-    P.error = String(e);
-    return null;
-  } finally {
-    P.busy = false;
-    if (S.view === "profile") drawProfile();
-  }
+  });
+  return ok ? saved : null;
 }
 
-async function deletePerson(id: string) {
-  if (P.busy) return;
-  P.busy = true;
-  P.error = "";
-  drawProfile();
-
-  try {
-    await invoke("delete_person_profile", { id });
-    if (P.selectedPersonId === id) P.selectedPersonId = null;
-    await refreshProfile(true);
-  } catch (e) {
-    P.error = String(e);
-  } finally {
-    P.busy = false;
-    if (S.view === "profile") drawProfile();
-  }
-}
+const deletePerson = (id: string) => change(async () => {
+  await invoke("delete_person_profile", { id });
+  if (P.selectedPersonId === id) P.selectedPersonId = null;
+  await refreshProfile(true);
+});
 
 async function openChatDraft(prompt: string) {
   stopPolling();
@@ -244,19 +185,16 @@ async function openChatDraft(prompt: string) {
   setAsk(prompt);
 }
 
-async function savePersonNotes(person: PersonProfile, facts: string[]): Promise<boolean> {
-  const saved = await savePerson({
-    id: person.id,
-    entity_id: person.entity_id,
-    name: person.name,
-    relation: person.relation,
-    summary: person.summary,
-    aliases: [...person.aliases],
-    facts,
-    relations: person.relations.map(r => ({ ...r })),
-  });
-  return saved !== null;
-}
+const savePersonNotes = async (person: PersonProfile, facts: string[]) => await savePerson({
+  id: person.id,
+  entity_id: person.entity_id,
+  name: person.name,
+  relation: person.relation,
+  summary: person.summary,
+  aliases: [...person.aliases],
+  facts,
+  relations: person.relations.map(r => ({ ...r })),
+}) !== null;
 
 export function drawProfile() {
   const root = profilePage();

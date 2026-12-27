@@ -27,7 +27,7 @@ export function onSettingsChange(cb: () => void): () => void {
   settingsListeners.add(cb);
   return () => { settingsListeners.delete(cb); };
 }
-const settingsTiming = new PageTiming(() => performance.now(), callback => { requestAnimationFrame(callback); }, () => !document.hidden, (page, ms) => { if (settingsOpen) { recordTiming("page", page, ms); perfOpened("settings", ms); } });
+const settingsTiming = new PageTiming((page, ms) => { if (settingsOpen) { recordTiming("page", page, ms); perfOpened("settings", ms); } });
 
 /// Opens Settings, at `section` when given: a page by name, such as "apps", or a place on one.
 export function openSettings(section?: string | SettingsPlace) {

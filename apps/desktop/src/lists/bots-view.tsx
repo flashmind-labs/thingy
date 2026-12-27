@@ -21,7 +21,6 @@ export interface BotAppChoice {
 export interface BotMcpChoice {
   id: string;
   name: string;
-  ready: boolean;
 }
 
 export interface BotModelChoice {
@@ -35,7 +34,6 @@ export function BotAvatar({
   mood = "idle",
   still = true,
 }: {
-  name?: string;
   color: string;
   size?: number;
   mood?: Face;
@@ -98,7 +96,7 @@ export function BotsList(p: {
             if (p.deletingId === bot.id) {
               return (
                 <div key={bot.id} className="drt bot-item" role="listitem">
-                  <BotAvatar name={bot.name} color={bot.avatar_color} size={28} />
+                  <BotAvatar color={bot.avatar_color} size={28} />
                   <span className="tt">
                     <b>Delete {bot.name}?</b>
                     <span>Existing chats with this bot stay in your chat history.</span>
@@ -113,7 +111,7 @@ export function BotsList(p: {
 
             return (
               <div key={bot.id} className={`drt bot-item${bot.enabled ? "" : " off"}`} role="listitem">
-                <BotAvatar name={bot.name} color={bot.avatar_color} size={28} />
+                <BotAvatar color={bot.avatar_color} size={28} />
                 <span className="tt">
                   <b>{bot.name}</b>
                   <span>{bot.description || "Custom bot"}</span>

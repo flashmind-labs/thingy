@@ -1,5 +1,5 @@
 // Shared command-center controls, dialog lifetimes, focus and clipboard behavior.
-import { createElement, createRef, useCallback, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
+import { createElement, createRef, useCallback, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createDocumentScope } from "./document-root.tsx";
 import { pushLayer } from "./escape.ts";
 
@@ -69,17 +69,13 @@ export function sheetAbove(element: HTMLElement) {
 const dialogs = new Set<Element>();
 export const dialogOpen = () => [...dialogs].some(el => el.isConnected);
 
-/// A dialog's ref: it counts as open while drawn. `own` also gets the element.
-export function useDialogRef<T extends Element>(own: RefObject<T | null> | null = null) {
+/// A dialog's ref: it counts as open while drawn.
+export function useDialogRef<T extends Element>() {
   return useCallback((el: T | null) => {
-    if (own) own.current = el;
     if (!el) return;
     dialogs.add(el);
-    return () => {
-      dialogs.delete(el);
-      if (own) own.current = null;
-    };
-  }, [own]);
+    return () => { dialogs.delete(el); };
+  }, []);
 }
 
 interface SheetFrameOptions {

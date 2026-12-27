@@ -9,7 +9,7 @@ import { ZOOMED } from "../ui/zoom-state.ts";
 export const FLOATING = new Set(["latest", "map", "keys", "viewer", "saved", "switcher", "quoteChip", "ddrop"]);
 /// How tall the bar gets while a picture or reader is open, within the screen.
 export const VIEWER_HEIGHT = 560;
-export const scrolls = (el: Element) => el.classList.contains("dbody") || el.classList.contains("dlist") || el.classList.contains("dkeys") || el.classList.contains("agc-wrap");
+export const scrolls = (el: Element) => el.classList.contains("dbody") || el.classList.contains("dlist") || el.classList.contains("dkeys");
 const parsePx = (value: string) => parseFloat(value) || 0;
 
 function isFloating(el: HTMLElement): boolean {

@@ -82,7 +82,7 @@ export const pane = {
   /// is. It opens on `page` when given, else on the page picked last.
   async settings(el: HTMLElement, page?: string | SettingsPlace) {
     await start();
-    return renderSettings(false, el, page);
+    return renderSettings(el, page);
   },
   /// Esc in the sheet: back from a subpage to its page. False when the
   /// sheet shows a page, so Esc closes it.

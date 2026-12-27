@@ -18,8 +18,6 @@ export interface QueuedPrompt {
   files: readonly Attachment[];
 }
 
-export const textPrompt = (text: string): QueuedPrompt => ({ text, pics: [], files: [] });
-
 /// Whether `prompt` has pictures or files.
 export const carries = (prompt: QueuedPrompt) => prompt.pics.length + prompt.files.length > 0;
 

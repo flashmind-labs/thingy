@@ -12,19 +12,13 @@ export function pageName(target: PaneTarget | View): string {
 /// Times the first painted frame after the current page's mount finishes.
 export class PageTiming {
   private visit = 0;
-  private readonly now: () => number;
-  private readonly frame: (callback: () => void) => void;
-  private readonly visible: () => boolean;
   private readonly record: (page: string, ms: number) => void;
-  constructor(
-    now: () => number, frame: (callback: () => void) => void,
-    visible: () => boolean, record: (page: string, ms: number) => void,
-  ) { this.now = now; this.frame = frame; this.visible = visible; this.record = record; }
+  constructor(record: (page: string, ms: number) => void) { this.record = record; }
 
   start(page: string): (mountedPage?: string) => void {
-    const at = this.now(), visit = ++this.visit, visible = this.visible();
-    return mountedPage => this.frame(() => this.frame(() => {
-      if (visible && this.visible() && visit === this.visit) this.record(mountedPage ?? page, this.now() - at);
+    const at = performance.now(), visit = ++this.visit, visible = !document.hidden;
+    return mountedPage => requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (visible && !document.hidden && visit === this.visit) this.record(mountedPage ?? page, performance.now() - at);
     }));
   }
 }

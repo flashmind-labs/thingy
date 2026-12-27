@@ -1,37 +1,16 @@
 // The avatar: Thingy on screen while the rest of it is out of sight. What its face does, the chip beside it, whether it
 // is tucked into the screen's edge, what the line by it says while Thingy listens, works and answers, and how an
-// approval it shows reads. The native side sends `live` events (`View`) and `desktop-work` while the assistant uses
+// approval it shows reads. The native side sends `live` events (`PanelView`) and `desktop-work` while the assistant uses
 // the Mac.
 
 import { FRONT, PAUSED_LINE, readPlace, withPlace, type Place } from "../overlay/overlay-state.ts";
-
-/// What live mode is doing, as the native side names it.
-export type Phase = "listening" | "holding" | "thinking" | "speaking" | "waiting";
-
-/// What the avatar draws from a `view` event.
-export interface View {
-  phase: Phase;
-  /// Push to talk: nothing listens between holds.
-  hold_only: boolean;
-  /// What the user said so far this turn.
-  words: string;
-  /// Thingy's sentence on screen.
-  line: string | null;
-  /// The tool step running.
-  step: string | null;
-  speaking: boolean;
-  /// A voice note's title, when one is read out.
-  title: string | null;
-  finishing: boolean;
-}
+import type { PanelView } from "./pill-state.ts";
 
 /// The line by the avatar: the words heard, the step Thingy is on, or its reply.
 export type Caption =
   | { kind: "words"; text: string }
   | { kind: "step"; text: string }
   | { kind: "reply"; text: string };
-
-const PHASES: readonly Phase[] = ["listening", "holding", "thinking", "speaking", "waiting"];
 
 /// The longest caption shown whole.
 const MAX_CAPTION = 160;
@@ -52,7 +31,7 @@ export interface Corner { side: "left" | "right"; edge: "top" | "bottom" }
 /// whether the bar is up (it shows the cards then), whether it is docked at the top of the screen as live mode's
 /// pill (which shows what is said and the reply, bar or no bar), and whether a card waits in the avatar.
 export interface Scene {
-  view: View | null;
+  view: PanelView | null;
   goal: string | null;
   /// Where the assistant works on the Mac.
   place: Place;
@@ -146,27 +125,8 @@ export function readWorkPlace(payload: unknown, place: Place): Place {
   return readPlace(record.place) ?? place;
 }
 
-/// `payload` as a `View`, or null when it is not one.
-export function readView(payload: unknown): View | null {
-  if (typeof payload !== "object" || payload === null) return null;
-  const record: Record<string, unknown> = { ...payload };
-  const phase = PHASES.find(p => p === record.phase);
-  if (!phase || typeof record.words !== "string") return null;
-  const text = (value: unknown) => typeof value === "string" ? value : null;
-  return {
-    phase,
-    hold_only: record.hold_only === true,
-    words: record.words,
-    line: text(record.line),
-    step: text(record.step),
-    speaking: record.speaking === true,
-    title: text(record.title),
-    finishing: record.finishing === true,
-  };
-}
-
 /// What the line by the avatar says for `view`, or null for nothing.
-export function caption(view: View): Caption | null {
+export function caption(view: PanelView): Caption | null {
   if (view.title !== null) return null;
   const words = clip(view.words);
 
@@ -192,7 +152,7 @@ export function caption(view: View): Caption | null {
 export const REPLY_SHOWN_MS = 8000;
 
 /// Whether the reply by the avatar is finished, so it can hide after a while: live mode listens again.
-export function replyDone(view: View): boolean {
+export function replyDone(view: PanelView): boolean {
   return view.phase === "listening" || view.phase === "holding" || view.phase === "waiting";
 }
 

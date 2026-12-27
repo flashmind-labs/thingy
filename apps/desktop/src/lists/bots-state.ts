@@ -107,11 +107,6 @@ export function normalizeBotColor(raw: string | null | undefined): BotColor {
   return found ? found.id : "sky";
 }
 
-export function botColorSwatch(raw: string | null | undefined): string {
-  const color = normalizeBotColor(raw);
-  return BOT_COLORS.find(c => c.id === color)?.swatch ?? "#bfe0ff";
-}
-
 export function emptyBotDraft(): BotDraft {
   return {
     name: "",

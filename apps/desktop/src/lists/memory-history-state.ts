@@ -1,11 +1,12 @@
 // The history of memories: earlier versions kept when a memory changed, and
 // memories marked no longer true, as `list_memory_history` sends them.
 
+import { MONTHS } from "./memory-sort-state.ts";
+
 /// What a memory records, as the server names it.
 export type MemoryKind = "fact" | "preference" | "person" | "plan" | "event" | "action" | "decision";
 
 const KINDS: readonly MemoryKind[] = ["fact", "preference", "person", "plan", "event", "action", "decision"];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /// The kind the server sent, null for one this app does not know.
 export function memoryKind(kind: string | null): MemoryKind | null {

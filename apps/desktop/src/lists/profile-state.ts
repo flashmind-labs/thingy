@@ -146,15 +146,6 @@ export function entityKindColor(kind: string): string {
   return ENTITY_KINDS.find(item => item.kind === kind)?.color ?? "#8894a8";
 }
 
-export function sourceLabel(source: ProfileSource): string {
-  switch (source) {
-    case "user": return "Edited by you";
-    case "curated": return "Curated";
-    case "memory": return "From memory";
-    case "unknown": return "";
-  }
-}
-
 export type TimezoneOption =
   | { kind: "auto"; systemTimezone: string | null }
   | { kind: "zone"; timezone: string };

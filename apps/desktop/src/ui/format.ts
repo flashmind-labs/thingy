@@ -21,14 +21,12 @@ export function linkified(s: string) {
 /// How each place says how long ago `ms` was:
 /// - `short`: "now", "12 min", "3 h", "2 d"
 /// - `since`: "just now", "12 min ago", "3 h ago", "2 d ago"
-/// - `long`: "just now", "12 min ago", "3 h ago", "yesterday", "3 days ago", "last week", "2 weeks ago"
-/// - `rough`: "under 2 min", "12 min", "3 h", "4 days"
 /// - `chat`: "now", "12 min ago", "3 h ago" the same day, "Yesterday", then the date
 /// - `day`: "09:41" today, "Yesterday", "Thu" this week, then the date
 ///
 /// A time of 0 or before is one nobody knows, such as a chat with no messages
 /// left: it reads as nothing rather than a date in 1970.
-export type AgoStyle = "short" | "since" | "long" | "rough" | "chat" | "day";
+export type AgoStyle = "short" | "since" | "chat" | "day";
 
 export function formatAgo(ms: number, style: AgoStyle, now = Date.now()): string {
   if (ms <= 0) return "";
@@ -45,20 +43,6 @@ export function formatAgo(ms: number, style: AgoStyle, now = Date.now()): string
       const short = formatAgo(ms, "short", now);
       return short === "now" ? "just now" : `${short} ago`;
     }
-    case "long": {
-      if (s < 60) return "just now";
-      if (s < 3600) return `${Math.round(s / 60)} min ago`;
-      if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-      const d = Math.round(s / 86400);
-      if (d === 1) return "yesterday";
-      if (d < 7) return `${d} days ago`;
-      return d < 14 ? "last week" : `${Math.round(d / 7)} weeks ago`;
-    }
-    case "rough":
-      if (s < 90) return "under 2 min";
-      if (s < 3600 * 1.5) return `${Math.round(s / 60)} min`;
-      if (s < 86400 * 1.5) return `${Math.round(s / 3600)} h`;
-      return `${Math.round(s / 86400)} days`;
     case "chat": {
       const at = new Date(ms), mins = Math.round((now - ms) / 60000);
       if (mins < 1) return "now";
@@ -87,33 +71,9 @@ export function dayDiff(from: Date, to: Date) {
 /// "1 file", "3 files".
 export function plural(n: number, one: string, many: string) { return `${n} ${n === 1 ? one : many}`; }
 
-/// Why a call failed, cut short; a conflict means another answer won.
-export function failure(e: unknown) {
-  const text = String(e);
-  return conflict(e) ? "Already answered" : text.length > 90 ? text.slice(0, 90) + "..." : text;
-}
-export function conflict(e: unknown) { return /^conflict/i.test(String(e)); }
-
 /// A refusal as the server said it, without what the bridge puts before it.
 export function reason(e: unknown) {
   return String(e).replace(/^(bad request|error):\s*/i, "");
-}
-
-
-export function base(path: string | null | undefined) { return String(path || "").split("/").filter(Boolean).pop() || ""; }
-
-/// A size in bytes, decimal as disks are sold: "850 MB", "4.3 GB",
-/// "212 GB", "1.2 TB".
-export function bytes(n: number) {
-  const units = ["B", "KB", "MB", "GB", "TB", "PB"];
-  let i = 0;
-  while (n >= 1000 && i < units.length - 1) { n /= 1000; i++; }
-  return `${n >= 10 || i === 0 ? Math.round(n) : n.toFixed(1)} ${units[i]}`;
-}
-
-/// "$4.20".
-export function money(usd: number) {
-  return `$${(Number.isFinite(usd) ? usd : 0).toFixed(2)}`;
 }
 
 /// The site a source is on, without "www.".

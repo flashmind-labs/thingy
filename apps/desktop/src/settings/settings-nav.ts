@@ -139,10 +139,3 @@ export function rememberPath(store: Store | null | undefined, path: SettingsPath
     // Nothing kept: the next open starts on General.
   }
 }
-
-/// The breadcrumb atop the right pane: the page, then the subpage when one
-/// is open. `subLabel` names a subpage, such as an app's name.
-export function crumbs(path: SettingsPath, subLabel: (sub: SettingsSub) => string): string[] {
-  const page = pageLabel(path.page);
-  return path.sub ? [page, subLabel(path.sub)] : [page];
-}

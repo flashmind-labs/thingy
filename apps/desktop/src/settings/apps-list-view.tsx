@@ -15,7 +15,7 @@ import type { CloudflareState } from "./cloudflare-state.ts";
 import { CloudflareRow } from "./cloudflare-view.tsx";
 import type { AddFields, App, AppAccount, ComposioIntegration, ConnectError, McpRefresh, McpServer, TelegramLogin } from "./apps.ts";
 import { appRefreshKey } from "./apps.ts";
-import { AUTH_CHOICES, addRow, availableSuggestedApps, chooseAuth, editRow, parseAuthChoice, removeRow, serverIcon, serverSubtitle, type AddDraft, type AuthDraft, type FormField, type PairRow, type ProxyDraft, type SuggestedApp } from "./mcp-add-state.ts";
+import { AUTH_CHOICES, addRow, chooseAuth, editRow, parseAuthChoice, removeRow, serverIcon, serverSubtitle, type AddDraft, type AuthDraft, type FormField, type PairRow, type ProxyDraft } from "./mcp-add-state.ts";
 
 /// A mistake shown on the field it belongs to; `form` is one the server sent back.
 /// A change to a form's draft, made to the draft as it is when the change lands, since inputs
@@ -32,7 +32,7 @@ interface Props {
   /// Apps and servers whose tools are being read again, or failed to be, by key.
   refresh: ReadonlyMap<string, McpRefresh>; refreshApp(slug: string): void; refreshServer(id: string): void; refreshAll(): void;
   add(): void; startAdd(): void; cancelAdd(): void; cancelServer(): void; connectServer(id: string): void; removeServer(id: string): void; openServer(id: string): void;
-  connectApp(slug: string): void; connectSuggested(slug: string): void; openApp(slug: string): void; cancelApp(): void;
+  connectApp(slug: string): void; openApp(slug: string): void; cancelApp(): void;
   /// This Mac, when the app runs on one.
   mac: App | null;
   /// The user's Rayfish networks; null when the server is too old to have them.
@@ -123,17 +123,6 @@ function AppRow({ app, p }: { app: App; p: Props }) {
     </div>
     {showTgForm && p.telegramLogin && <TelegramLoginForm login={p.telegramLogin} change={p.changeTelegramLogin} submit={p.submitTelegramLogin} cancel={p.cancelTelegramLogin} />}
   </>;
-}
-function SuggestedAppRow({ app, p }: { app: SuggestedApp; p: Props }) {
-  const [failedLogo, setFailedLogo] = useState<string | null>(null);
-  const logo = appLogo({ slug: app.slug, logo_url: app.iconUrl });
-  const busy = p.busy === `suggested:${app.slug}`;
-  const failed = !busy && p.connectError?.slug === app.slug ? p.connectError.message : null;
-  return <div className="dappr" data-suggested={app.slug}>
-    {logo && failedLogo !== logo ? <img className="dalogo" src={logo} alt="" onError={() => setFailedLogo(logo)} /> : <span className="dalogo"><Icon name="app" size={16} /></span>}
-    <span className="tt"><b>{app.name}</b>{failed ? <small className="derr" role="alert">{failed}</small> : <small>{app.description}</small>}</span>
-    {busy ? <span className="dmuted"><Spinner /></span> : <button className="dbtn pri" disabled={!!p.busy || !!p.connecting} onClick={() => p.connectSuggested(app.slug)}>Connect</button>}
-  </div>;
 }
 function ServerRow({ server, p }: { server: McpServer; p: Props }) {
   const openable = server.connected && p.waiting !== server.id && p.busy !== server.id, open = () => p.openServer(server.id);
@@ -336,10 +325,9 @@ export function AppsListView(p: Props) {
   const servers = p.servers ?? [];
   const connectedServers = servers.filter(server => server.connected), disconnectedServers = servers.filter(server => !server.connected);
   const hasConnected = connectedApps.length > 0 || servers.length > 0;
-  const suggested = availableSuggestedApps(p.servers);
   const searching = p.appQuery.trim().length > 0;
   const shownMore = searching ? (p.searchResults ?? []) : moreApps;
-  const hasMore = shownMore.length > 0 || suggested.length > 0 || p.servers !== null || !!p.composio?.configured;
+  const hasMore = shownMore.length > 0 || p.servers !== null || !!p.composio?.configured;
   return <div className="dlist dapps" id="alist">{p.error ? <div className="derr dpad">{p.error}</div> : !p.apps && <div className="dmuted dpad"><Spinner /></div>}
     {(p.composio || p.rayfish || p.servers) && <div className="dsec dsplit dservers"><span>{p.composio || p.rayfish ? "Integrations" : ""}</span>{p.servers && !p.adding && <button type="button" className="dbtn quiet small" onClick={p.startAdd}><Icon name="add" size={12} />New connection</button>}</div>}
     {p.servers && p.adding && <AddServer p={p} />}
@@ -354,7 +342,6 @@ export function AppsListView(p: Props) {
       {searching && p.searchError && <div className="derr dpad" role="alert">{p.searchError}</div>}
       {searching && !p.searching && !p.searchError && p.searchResults && p.searchResults.length === 0 && <div className="dmuted dpad">No apps found for &ldquo;{p.appQuery.trim()}&rdquo;.</div>}
       {shownMore.map(app => <AppRow key={app.slug} app={app} p={p} />)}
-      {!searching && suggested.map(app => <SuggestedAppRow key={app.slug} app={app} p={p} />)}
       {p.composio && !p.composio.configured && <div className="dmuted dpad dblock">Configure Composio under Integrations above to connect Gmail, Calendar, Slack, Linear and 500+ apps.</div>}
       {p.servers && <div className="dmuted dpad dblock">Tools an app marks as read only run without asking; the rest ask first.</div>}
     </>}

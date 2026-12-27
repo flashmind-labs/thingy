@@ -31,7 +31,7 @@ export default function ModelStage({ bytes, extension }: { bytes: Uint8Array<Arr
       {state.kind === "failed" && <div className="dmuted dcenter dfill cc-beside-note" role="alert">{state.message}</div>}
     </div>
     {state.kind === "drawn" && <div className="cc-model-acts">
-      {state.view.anim ? <Clips animation={state.view.anim} /> : <span className="dmuted">{state.view.info.triangles.toLocaleString()} triangles</span>}
+      {state.view.anim ? <Clips animation={state.view.anim} /> : <span className="dmuted">{state.view.triangles.toLocaleString()} triangles</span>}
       <button type="button" className="dbtn small" onClick={state.view.reset}>Reset view</button>
     </div>}
   </div>;

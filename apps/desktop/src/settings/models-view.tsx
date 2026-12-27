@@ -6,7 +6,7 @@ import { type ProviderRoutingSettings, type RoutedModels } from "./providers-sta
 import { invoke } from "../ui/tauri.ts";
 import { MOBILE } from "../ui/platform.ts";
 import { Badge, Logo } from "./model-badge.tsx";
-import { CAP_CHOICES, compactionNote, parseCap, parsePercent, PERCENT_CHOICES, withChoice, type CompactionSettings, type Parsed } from "./compaction-state.ts";
+import { CAP_CHOICES, compactionNote, parseCap, parsePercent, PERCENT_CHOICES, type CompactionSettings, type Parsed } from "./compaction-state.ts";
 import { embeddingProvider, litModel, modelDimensions, modelLabel, modelPrice, moveView, pickerLocked, pickFor, searchModels, type EmbeddingModelChoice, type EmbeddingSettings } from "./embedding-state.ts";
 import { MEDIA_KEY_META, currentModel, defaultLabel, picksThinking, providerLabel, type JobThinking, type KeyGuide, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, testLine, SERVER_KEY_META, firecrawlLine, type FirecrawlIntegration, type ListedModel, type MakerLogo, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
 
@@ -199,6 +199,27 @@ function KeyRow(p: {
     if (key && await p.save(key)) setDraft(null);
   };
 
+  const edit = editing && <>
+    {p.guide && <KeySteps guide={p.guide} />}
+    <form className="dkey-edit" onSubmit={event => { event.preventDefault(); void submit(); }}>
+      <input
+        type="password"
+        className="dinput-sm"
+        id={`${p.id}-input`}
+        aria-label={p.label}
+        placeholder={p.placeholder}
+        autoComplete="off"
+        spellCheck={false}
+        autoFocus
+        disabled={p.busy}
+        value={draft}
+        onChange={event => setDraft(event.currentTarget.value)}
+      />
+      <button type="submit" className={`dbtn${MOBILE ? " pri" : ""} small`} id={`${p.id}-save`} disabled={p.locked || !draft.trim()}>{p.busy ? "Saving…" : "Save"}</button>
+      <button type="button" className="dbtn quiet small" disabled={p.busy} onClick={() => setDraft(null)}>Cancel</button>
+    </form>
+  </>;
+
   if (MOBILE) {
     const expanded = open || editing;
     const statusText = p.configured
@@ -223,24 +244,7 @@ function KeyRow(p: {
             <button type="button" className="dbtn quiet small" id={`${p.id}-remove`} disabled={p.locked} onClick={() => void p.save(null)}>{p.busy ? "Removing…" : "Disconnect"}</button>
           </> : <button type="button" className="dbtn pri small" id={`${p.id}-add`} disabled={p.locked} onClick={() => setDraft("")}>Add key</button>}
         </div>}
-        {editing && p.guide && <KeySteps guide={p.guide} />}
-        {editing && <form className="dkey-edit" onSubmit={event => { event.preventDefault(); void submit(); }}>
-          <input
-            type="password"
-            className="dinput-sm"
-            id={`${p.id}-input`}
-            aria-label={p.label}
-            placeholder={p.placeholder}
-            autoComplete="off"
-            spellCheck={false}
-            autoFocus
-            disabled={p.busy}
-            value={draft}
-            onChange={event => setDraft(event.currentTarget.value)}
-          />
-          <button type="submit" className="dbtn pri small" id={`${p.id}-save`} disabled={p.locked || !draft.trim()}>{p.busy ? "Saving…" : "Save"}</button>
-          <button type="button" className="dbtn quiet small" disabled={p.busy} onClick={() => setDraft(null)}>Cancel</button>
-        </form>}
+        {edit}
       </div>}
     </div>;
   }
@@ -258,24 +262,7 @@ function KeyRow(p: {
         <button type="button" className="dbtn quiet small" id={`${p.id}-remove`} disabled={p.locked} onClick={() => void p.save(null)}>{p.busy ? "Removing…" : "Disconnect"}</button>
       </> : <button type="button" className="dbtn small" id={`${p.id}-add`} disabled={p.locked} onClick={() => setDraft("")}>Add key</button>}
     </div>}
-    {editing && p.guide && <KeySteps guide={p.guide} />}
-    {editing && <form className="dkey-edit" onSubmit={event => { event.preventDefault(); void submit(); }}>
-      <input
-        type="password"
-        className="dinput-sm"
-        id={`${p.id}-input`}
-        aria-label={p.label}
-        placeholder={p.placeholder}
-        autoComplete="off"
-        spellCheck={false}
-        autoFocus
-        disabled={p.busy}
-        value={draft}
-        onChange={event => setDraft(event.currentTarget.value)}
-      />
-      <button type="submit" className="dbtn small" id={`${p.id}-save`} disabled={p.locked || !draft.trim()}>{p.busy ? "Saving…" : "Save"}</button>
-      <button type="button" className="dbtn quiet small" disabled={p.busy} onClick={() => setDraft(null)}>Cancel</button>
-    </form>}
+    {edit}
   </div>;
 }
 
@@ -375,12 +362,12 @@ function AutoCompact(p: { settings: CompactionSettings; model: ListedModel; busy
 
   return <div className="dslot" role="group" aria-label="Auto-compact">
     <div className="dtoggle"><span><b>Auto-compact</b><small>Summarizes a long chat's older messages so it stays fast and cheap. The chat itself keeps every message.</small></span>
-      <button type="button" className="dswitch" role="switch" id="autoCompact" aria-label="Auto-compact" aria-checked={s.enabled} disabled={p.busy} onClick={() => p.change(withChoice(s, { enabled: !s.enabled }))} /></div>
+      <button type="button" className="dswitch" role="switch" id="autoCompact" aria-label="Auto-compact" aria-checked={s.enabled} disabled={p.busy} onClick={() => p.change({ ...s, enabled: !s.enabled })} /></div>
     {s.enabled && <div className="dset-nest">
       <div className="dtoggle"><span><b>When</b><small>Share of the model's context window</small></span></div>
-      <CompactChoice label="When" field="percent" choices={PERCENT_CHOICES} current={s.percent} show={showPercent} parse={parsePercent} placeholder="Custom, e.g. 70%" busy={p.busy} pick={percent => p.change(withChoice(s, { percent }))} />
+      <CompactChoice label="When" field="percent" choices={PERCENT_CHOICES} current={s.percent} show={showPercent} parse={parsePercent} placeholder="Custom, e.g. 70%" busy={p.busy} pick={percent => p.change({ ...s, percent })} />
       <div className="dtoggle"><span><b>At most</b><small>Tokens, whatever the window</small></span></div>
-      <CompactChoice label="At most" field="cap" choices={CAP_CHOICES} current={s.cap_tokens} show={formatContext} parse={parseCap} placeholder="Custom, e.g. 1.5M" busy={p.busy} pick={cap_tokens => p.change(withChoice(s, { cap_tokens }))} />
+      <CompactChoice label="At most" field="cap" choices={CAP_CHOICES} current={s.cap_tokens} show={formatContext} parse={parseCap} placeholder="Custom, e.g. 1.5M" busy={p.busy} pick={cap_tokens => p.change({ ...s, cap_tokens })} />
     </div>}
     <div className="dmuted" role="status" id="compactNote">{compactionNote(s, p.model.name, p.model.context_length)}</div>
     {p.error && <div className="derr" role="alert">{p.error}</div>}

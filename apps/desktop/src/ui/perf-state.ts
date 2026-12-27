@@ -176,8 +176,6 @@ export class PerfRecorder {
     if (shown) this.arm(PERF_FLUSH_MS);
   }
 
-  get view(): PerfView { return this.views.current; }
-
   viewAt(time: number): PerfView { return this.views.at(time); }
 
   /// The page under any open layer.

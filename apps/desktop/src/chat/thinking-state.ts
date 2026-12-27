@@ -17,17 +17,18 @@ export const THINKING_PICKS: readonly { pick: ThinkingLevel; label: string; hint
   { pick: "high", label: "High", hint: "Thinks longest" },
 ];
 
-/// The per-chat thinking overrides, and the one a new chat takes when it begins.
+/// The per-chat overrides, and the one a new chat takes when it begins.
 /// Absence means the chat follows Settings > Models > Chat.
-export interface ThinkingPicks {
-  readonly chats: Readonly<Record<string, ThinkingLevel>>;
-  readonly fresh: ThinkingLevel | null;
+export interface Picks<T extends string> {
+  readonly chats: Readonly<Record<string, T>>;
+  readonly fresh: T | null;
 }
 
-export const NO_PICKS: ThinkingPicks = { chats: {}, fresh: null };
+const NO_PICKS: Picks<never> = { chats: {}, fresh: null };
 
-const LEVEL = z.enum(["off", "low", "medium", "high"]);
-const STORED = z.object({ chats: z.record(z.string(), LEVEL), fresh: LEVEL.nullable() });
+/// How picks of `value` are kept in storage.
+export const picksOf = <T extends string>(value: z.ZodType<T>): z.ZodType<Picks<T>> =>
+  z.object({ chats: z.record(z.string(), value), fresh: value.nullable() });
 
 /// Maps any server `ReasoningLevel` (or null) onto one of the four composer levels.
 export function normalizeThinking(level: string | null): ThinkingLevel {
@@ -44,29 +45,24 @@ export function normalizeThinking(level: string | null): ThinkingLevel {
 }
 
 /// The explicit override for chat `session` (or a new chat when null); null follows Settings.
-export function overrideOf(picks: ThinkingPicks, session: string | null): ThinkingLevel | null {
+export function overrideOf<T extends string>(picks: Picks<T>, session: string | null): T | null {
   return session === null ? picks.fresh : picks.chats[session] ?? null;
-}
-
-/// The level shown for chat `session`: its override if set, else `settingsDefault`.
-export function pickOf(picks: ThinkingPicks, session: string | null, settingsDefault: ThinkingLevel = DEFAULT_THINKING): ThinkingLevel {
-  return overrideOf(picks, session) ?? settingsDefault;
 }
 
 /// `picks` with chat `session` (a new chat when null) set to `pick`; null or picking
 /// `settingsDefault` clears the override so the chat follows Settings again.
-export function choose(picks: ThinkingPicks, session: string | null, pick: ThinkingLevel | null, settingsDefault: ThinkingLevel = DEFAULT_THINKING): ThinkingPicks {
-  const level = pick === null || pick === settingsDefault ? null : pick;
+export function choose<T extends string>(picks: Picks<T>, session: string | null, pick: T | null, settingsDefault: T | null): Picks<T> {
+  const next = pick === settingsDefault ? null : pick;
 
-  if (session === null) return { ...picks, fresh: level };
+  if (session === null) return { ...picks, fresh: next };
 
   const { [session]: _, ...others } = picks.chats;
-  return { ...picks, chats: level === null ? others : { ...others, [session]: level } };
+  return { ...picks, chats: next === null ? others : { ...others, [session]: next } };
 }
 
-/// A new chat began as `session`: it keeps the level picked for it, and
+/// A new chat began as `session`: it keeps the pick made for it, and
 /// the next new chat starts on Settings' default.
-export function adopt(picks: ThinkingPicks, session: string): ThinkingPicks {
+export function adopt<T extends string>(picks: Picks<T>, session: string): Picks<T> {
   if (picks.fresh === null) return picks;
   return { chats: { ...picks.chats, [session]: picks.fresh }, fresh: null };
 }
@@ -76,14 +72,11 @@ export function pickLabel(pick: ThinkingLevel): string {
   return THINKING_PICKS.find(choice => choice.pick === pick)?.label ?? "Low";
 }
 
-/// Picks as kept in storage; anything unreadable is none.
-export function parsePicks(raw: string | null): ThinkingPicks {
-  if (raw === null) return NO_PICKS;
+/// Picks as kept in storage under `key`; anything unreadable is none.
+export function storedPicks<T extends string>(key: string, stored: z.ZodType<Picks<T>>): Picks<T> {
+  try { return stored.safeParse(JSON.parse(localStorage.getItem(key) ?? "null")).data ?? NO_PICKS; } catch { return NO_PICKS; }
+}
 
-  try {
-    const parsed = STORED.safeParse(JSON.parse(raw));
-    return parsed.success ? parsed.data : NO_PICKS;
-  } catch {
-    return NO_PICKS;
-  }
+export function savePicks(key: string, picks: Picks<string>) {
+  try { localStorage.setItem(key, JSON.stringify(picks)); } catch {}
 }

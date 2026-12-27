@@ -199,13 +199,13 @@ function captureRegion(container: HTMLElement, selection: Rect, source: Annotate
 
 function capturePdf(container: HTMLElement, viewport: Rect, name: string): CapturedRegion | null {
   const canvases = [...container.querySelectorAll<HTMLCanvasElement>(".cc-pdf canvas")];
-  const slices: { canvas: HTMLCanvasElement; page: number; src: Rect; dstHeight: number; dstWidth: number }[] = [];
+  const slices: { canvas: HTMLCanvasElement; page: number; src: Rect }[] = [];
 
   for (let i = 0; i < canvases.length; i++) {
     const el = canvases[i];
     if (!el.width || !el.height) continue;
     const rect = el.getBoundingClientRect();
-    const hit = intersectRect(viewport, { left: rect.left, top: rect.top, width: rect.width, height: rect.height });
+    const hit = intersectRect(viewport, rect);
     if (!hit || rect.width <= 0 || rect.height <= 0) continue;
 
     const sx = ((hit.left - rect.left) / rect.width) * el.width;
@@ -214,14 +214,14 @@ function capturePdf(container: HTMLElement, viewport: Rect, name: string): Captu
     const sh = (hit.height / rect.height) * el.height;
     const match = /^Page (\d+)$/.exec(el.getAttribute("aria-label") ?? "");
     const page = match ? Number(match[1]) : i + 1;
-    slices.push({ canvas: el, page, src: { left: sx, top: sy, width: sw, height: sh }, dstWidth: sw, dstHeight: sh });
+    slices.push({ canvas: el, page, src: { left: sx, top: sy, width: sw, height: sh } });
   }
 
   if (slices.length === 0) return null;
 
   const gap = 8;
-  const totalWidth = Math.max(...slices.map(s => s.dstWidth));
-  const totalHeight = slices.reduce((sum, s) => sum + s.dstHeight, 0) + gap * (slices.length - 1);
+  const totalWidth = Math.max(...slices.map(s => s.src.width));
+  const totalHeight = slices.reduce((sum, s) => sum + s.src.height, 0) + gap * (slices.length - 1);
   const out = fitSize(totalWidth, totalHeight, PIC_SIDE);
   const scale = out.width / Math.max(1, totalWidth);
 
@@ -236,8 +236,8 @@ function capturePdf(container: HTMLElement, viewport: Rect, name: string): Captu
 
   let y = 0;
   for (const slice of slices) {
-    const dw = slice.dstWidth * scale;
-    const dh = slice.dstHeight * scale;
+    const dw = slice.src.width * scale;
+    const dh = slice.src.height * scale;
     cx.drawImage(slice.canvas, slice.src.left, slice.src.top, slice.src.width, slice.src.height, 0, y, dw, dh);
     y += dh + gap * scale;
   }
@@ -253,7 +253,7 @@ function capturePicture(container: HTMLElement, viewport: Rect, name: string): C
   if (!img || !img.naturalWidth || !img.naturalHeight) return null;
 
   const rect = img.getBoundingClientRect();
-  const hit = intersectRect(viewport, { left: rect.left, top: rect.top, width: rect.width, height: rect.height });
+  const hit = intersectRect(viewport, rect);
   if (!hit || rect.width <= 0 || rect.height <= 0) return null;
 
   const sx = ((hit.left - rect.left) / rect.width) * img.naturalWidth;
@@ -288,7 +288,7 @@ function captureSheet(container: HTMLElement, viewport: Rect, name: string): Cap
 
   for (const cell of cells) {
     const rect = cell.getBoundingClientRect();
-    if (!intersectRect(viewport, { left: rect.left, top: rect.top, width: rect.width, height: rect.height })) continue;
+    if (!intersectRect(viewport, rect)) continue;
     const rowEl = cell.closest<HTMLElement>('[role="row"]');
     const row = Number(rowEl?.getAttribute("aria-rowindex") ?? 0);
     const col = Number(cell.getAttribute("aria-colindex") ?? 0);
@@ -407,7 +407,7 @@ function captureText(container: HTMLElement, viewport: Rect, name: string): Capt
     const range = document.createRange();
     range.selectNodeContents(node);
     const rects = [...range.getClientRects()];
-    if (rects.some(r => intersectRect(viewport, { left: r.left, top: r.top, width: r.width, height: r.height }))) {
+    if (rects.some(r => intersectRect(viewport, r))) {
       lines.push(text.trim());
     }
   }

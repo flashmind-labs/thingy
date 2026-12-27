@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as ed from "@noble/ed25519";
-import { bytesToHex, getIdentity, hexToBytes, resetIdentity, signSessionStart } from "../src/web/identity.ts";
+import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
+import { getIdentity, resetIdentity, signSessionStart } from "../src/web/identity.ts";
 
 test("browser Ed25519 identity signs SessionStart matching server format", async () => {
   const id = await getIdentity();

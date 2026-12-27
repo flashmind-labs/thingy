@@ -3,7 +3,7 @@
 
 import {
   AmbientLight, type AnimationClip, AnimationMixer, Box3, Color, DirectionalLight, GridHelper, Group, HemisphereLight,
-  LoopOnce, LoopRepeat, Mesh, MeshStandardMaterial, type Object3D, PerspectiveCamera, Scene, SRGBColorSpace, Texture,
+  Mesh, MeshStandardMaterial, type Object3D, PerspectiveCamera, Scene, SRGBColorSpace, Texture,
   Vector3, WebGLRenderer,
 } from "three";
 import { onShownChange, pageShown } from "../ui/active.ts";
@@ -12,32 +12,21 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 
-/// What the viewer says of a model under it.
-export interface ModelInfo {
-  format: string;
-  triangles: number;
-  meshes: number;
-  clips: number;
-}
-
 /// A glTF's animation: its clips, the one shown, and where it is.
 export interface Animation {
   clips: { name: string; duration: number }[];
   clip: number;
   playing: boolean;
-  loop: boolean;
   time(): number;
   select(clip: number): void;
   play(on: boolean): void;
   seek(time: number): void;
-  setLoop(on: boolean): void;
-  /// Called on each change: each frame it plays, a stop at its end, and
-  /// each call above.
+  /// Called on each change: each frame it plays, and each call above.
   onchange: () => void;
 }
 
 export interface ModelView {
-  info: ModelInfo;
+  triangles: number;
   /// Frames the whole model again.
   reset(): void;
   /// Null when the model has no animation.
@@ -55,10 +44,10 @@ const clipName = (name: string, at: number) => name.trim() || `Clip ${at + 1}`;
 const gray = () => new MeshStandardMaterial({ color: 0xb8c4bd, roughness: 0.6, metalness: 0.05 });
 
 /// Parses `bytes` of a model file of extension `ext` into a scene node.
-async function parse(bytes: ArrayBuffer, ext: string): Promise<{ root: Object3D; format: string; clips: AnimationClip[] }> {
+async function parse(bytes: ArrayBuffer, ext: string): Promise<{ root: Object3D; clips: AnimationClip[] }> {
   if (ext === "stl") {
     // The loader keeps the file's own face normals.
-    return { root: new Mesh(new STLLoader().parse(bytes), gray()), format: "STL", clips: [] };
+    return { root: new Mesh(new STLLoader().parse(bytes), gray()), clips: [] };
   }
 
   if (ext === "obj") {
@@ -66,7 +55,7 @@ async function parse(bytes: ArrayBuffer, ext: string): Promise<{ root: Object3D;
     // An OBJ's materials live in an .mtl the viewer does not read.
     const material = gray();
     root.traverse(o => { if (o instanceof Mesh) o.material = material; });
-    return { root, format: "OBJ", clips: [] };
+    return { root, clips: [] };
   }
 
   const glb = ext === "gltf" ? packGltf(bytes) : bytes;
@@ -93,7 +82,7 @@ async function parse(bytes: ArrayBuffer, ext: string): Promise<{ root: Object3D;
     return { name: "thingy_bitmaps" };
   });
   const gltf = await loader.parseAsync(glb, "");
-  return { root: gltf.scene, format: ext === "gltf" ? "glTF" : "GLB", clips: gltf.animations };
+  return { root: gltf.scene, clips: gltf.animations };
 }
 
 const pad4 = (n: number) => (n + 3) & ~3;
@@ -160,7 +149,7 @@ function packGltf(bytes: ArrayBuffer): ArrayBuffer {
 
 /// Draws the model in `bytes` into `box`, filling it.
 export async function mountModel(box: HTMLElement, bytes: ArrayBuffer, ext: string): Promise<ModelView> {
-  const { root, format, clips } = await parse(bytes, ext);
+  const { root, clips } = await parse(bytes, ext);
   // A retina screen's pixels are fine enough without multisampling, which
   // would cost four samples on each of them.
   const renderer = new WebGLRenderer({ antialias: devicePixelRatio < 2, alpha: true });
@@ -194,10 +183,9 @@ export async function mountModel(box: HTMLElement, bytes: ArrayBuffer, ext: stri
   controls.enableDamping = false;
   const target = new Vector3(0, size.y / 2, 0);
 
-  let triangles = 0, meshes = 0;
+  let triangles = 0;
   root.traverse(o => {
     if (!(o instanceof Mesh)) return;
-    meshes++;
     const g = o.geometry;
     triangles += (g.index ? g.index.count : g.attributes.position?.count ?? 0) / 3;
   });
@@ -254,12 +242,10 @@ export async function mountModel(box: HTMLElement, bytes: ArrayBuffer, ext: stri
       clips: clips.map((c, i) => ({ name: clipName(c.name, i), duration: c.duration })),
       clip: 0,
       playing: false,
-      loop: true,
       time: () => actions[a.clip].time,
       select(i) {
         actions[a.clip].stop();
         a.clip = i;
-        a.setLoop(a.loop);
         actions[i].play();
         actions[i].paused = !a.playing;
         pose();
@@ -267,7 +253,6 @@ export async function mountModel(box: HTMLElement, bytes: ArrayBuffer, ext: stri
       },
       play(on) {
         const action = actions[a.clip];
-        if (on && !a.loop && action.time >= clips[a.clip].duration) action.time = 0;
         action.enabled = true;
         action.paused = !on;
         a.playing = on;
@@ -281,19 +266,8 @@ export async function mountModel(box: HTMLElement, bytes: ArrayBuffer, ext: stri
         pose();
         a.onchange();
       },
-      setLoop(on) {
-        a.loop = on;
-        actions[a.clip].setLoop(on ? LoopRepeat : LoopOnce, Infinity);
-        actions[a.clip].clampWhenFinished = true;
-        a.onchange();
-      },
       onchange: () => {},
     };
-    // Played through once, it holds its last pose.
-    mixer.addEventListener("finished", () => {
-      a.playing = false;
-      a.onchange();
-    });
     a.select(0);
   }
 
@@ -310,7 +284,7 @@ export async function mountModel(box: HTMLElement, bytes: ArrayBuffer, ext: stri
   shownAgain.add(resume);
 
   return {
-    info: { format, triangles: Math.round(triangles), meshes, clips: clips.length },
+    triangles: Math.round(triangles),
     reset,
     anim,
     dispose() {

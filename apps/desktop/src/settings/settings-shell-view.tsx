@@ -1,6 +1,6 @@
 import { Icon, type IconName } from "../ui/icons.tsx";
 import { HintView, type HintViewModel } from "../bar/hints-view.tsx";
-import { type ReactNode, type Ref } from "react";
+import { type ReactNode } from "react";
 import { type SettingsPage, type SettingsPath } from "./settings-nav.ts";
 import { MOBILE } from "../ui/platform.ts";
 
@@ -165,8 +165,8 @@ export function SettingsSection({ page, title, children }: { page: SettingsPage;
 }
 
 /// A page drawn by its own code: Apps renders here as children.
-export function SettingsHost({ page, loading, hostRef, children }: { page: SettingsPage; loading: boolean; hostRef: Ref<HTMLDivElement>; children: ReactNode }) {
-  return <section id={`set-${page}-sec`} data-sec={page}><div className="dset-host" id={`set-${page}-host`} ref={hostRef}>{loading && <div className="dskel-rows">{[78, 56, 68].map(width => <div key={width} className="dskel" style={{ width: `${width}%` }} />)}</div>}{children}</div></section>;
+export function SettingsHost({ page, loading, children }: { page: SettingsPage; loading: boolean; children: ReactNode }) {
+  return <section id={`set-${page}-sec`} data-sec={page}><div className="dset-host" id={`set-${page}-host`}>{loading && <div className="dskel-rows">{[78, 56, 68].map(width => <div key={width} className="dskel" style={{ width: `${width}%` }} />)}</div>}{children}</div></section>;
 }
 
 

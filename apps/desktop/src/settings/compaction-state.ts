@@ -65,8 +65,3 @@ export function compactionNote(settings: CompactionSettings, model: string, wind
   const at = compactsAt(settings, window) ?? 0;
   return `Chats on ${model} (${tokens(window)} window) compact at ${tokens(at)} tokens: ${rule}.`;
 }
-
-/// The settings shown with one part changed.
-export function withChoice(settings: CompactionSettings, change: Partial<CompactionSettings>): CompactionSettings {
-  return { ...settings, ...change };
-}

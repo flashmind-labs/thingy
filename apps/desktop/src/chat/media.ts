@@ -100,7 +100,6 @@ export function loadPic(id: string, mime: string) {
 
 /// The pictures the viewer goes through, and the one it shows.
 export const V: { pics: ViewerPic[]; at: number } = { pics: [], at: 0 };
-let viewerHost = bar;
 let viewerFocus: HTMLElement | null = null;
 /// The viewer and its notes, drawn at the end of the element they cover.
 const overlays = createDocumentScope<"viewer" | "notice">();
@@ -114,12 +113,11 @@ function disposeViewer() {
   overlays.remove(["viewer"]);
 }
 
-/// Opens `pics` at picture `at`: in the window's side panel, or over `host` where there is none.
-export function openViewer(pics: ViewerPic[], at: number, host = bar) {
-  if (host === bar && openPanel({ kind: "pictures", pictures: pics, at })) return;
+/// Opens `pics` at picture `at`: in the window's side panel, or over the bar where there is none.
+export function openViewer(pics: ViewerPic[], at: number) {
+  if (openPanel({ kind: "pictures", pictures: pics, at })) return;
   viewerFocus = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
   disposeViewer();
-  viewerHost = host;
   Object.assign(V, { pics, at });
   $("#keys")?.remove();
   drawViewer();
@@ -137,7 +135,7 @@ type ViewerAct = "prev" | "next" | "close" | "save" | "copy" | "open";
 /// The open picture over the whole bar, with arrows when there are more.
 export function drawViewer() {
   viewerOpen = true;
-  overlays.set([{ slot: "viewer", host: viewerHost, content: createElement(Viewer, { pictures: V.pics, at: V.at }) }]);
+  overlays.set([{ slot: "viewer", host: bar, content: createElement(Viewer, { pictures: V.pics, at: V.at }) }]);
 }
 
 export function viewerAct(a: ViewerAct) {
@@ -237,6 +235,6 @@ let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 export function notice(text: string, { path, bad }: { path?: string; bad?: boolean } = {}) {
   clearTimeout(noticeTimer);
   overlays.remove(["notice"]);
-  overlays.set([{ slot: "notice", host: viewerOpen ? viewerHost : openPanelElement() ?? bar, content: createElement(ViewerNotice, { text, path: path ?? null, bad: !!bad }) }]);
+  overlays.set([{ slot: "notice", host: viewerOpen ? bar : openPanelElement() ?? bar, content: createElement(ViewerNotice, { text, path: path ?? null, bad: !!bad }) }]);
   noticeTimer = setTimeout(() => overlays.remove(["notice"]), 5000);
 }

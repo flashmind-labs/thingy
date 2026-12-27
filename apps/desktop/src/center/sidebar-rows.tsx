@@ -52,7 +52,7 @@ export function SidebarChatRow({
       <button type="button" className="open" title={chat.title} aria-label={unread ? `${chat.title}, unread` : chat.title} aria-current={current ? "true" : undefined}>
         <span className="sidebar-icon" style={{ display: "contents" }}><Icon name={pinned ? "pin" : "chat"} /></span>
         <span className="tt">{chat.title}</span>
-        {bot && <span className="cc-chat-bot" title={bot.name}><BotAvatar name={bot.name} color={bot.avatar_color} size={16} /></span>}
+        {bot && <span className="cc-chat-bot" title={bot.name}><BotAvatar color={bot.avatar_color} size={16} /></span>}
         {!answering && age && <span className="n cc-age">{age}</span>}
       </button>
       <Archive archived={chat.archived} archive={archive} />
@@ -113,7 +113,7 @@ export function SidebarBotGroup({
           </svg>
         </button>
         <button type="button" className="cc-bot-open" title={bot.description || bot.name} onClick={onOpenBot}>
-          <BotAvatar name={bot.name} color={bot.avatar_color} size={20} />
+          <BotAvatar color={bot.avatar_color} size={20} />
           <span className="tt">{bot.name}</span>
           {chats.length > 0 && <span className="n">{chats.length}</span>}
         </button>

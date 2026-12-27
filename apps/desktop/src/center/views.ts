@@ -22,7 +22,7 @@ import { syncMobileBack } from "./mobile-back.ts";
 let currentPage: Location | null = null;
 /// Set while ⌘[ or ⌘] moves, so the move is not a new visit.
 let moving = false;
-const pageTiming = new PageTiming(() => performance.now(), callback => { requestAnimationFrame(callback); }, () => !document.hidden, (page, ms) => { recordTiming("page", page, ms); perfOpened(perfViewOf(page), ms); });
+const pageTiming = new PageTiming((page, ms) => { recordTiming("page", page, ms); perfOpened(perfViewOf(page), ms); });
 
 /// The page showing, as `go` opens it again.
 export function currentLocation(): Location | null {

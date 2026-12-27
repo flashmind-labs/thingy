@@ -21,7 +21,6 @@ button { font: inherit; color: inherit; cursor: default }
 .dinput input::placeholder { color: var(--dim) }
 .dinput textarea { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; caret-color: var(--accent); padding: 0; resize: none; overflow-y: auto; scrollbar-width: none; align-self: center }
 .dinput textarea::placeholder { color: var(--dim) }
-.dinput .txt, .agtr .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 /* Thingy's avatar: a round face that plays the loop for its mood (src/ui/avatar.tsx). */
 .davatar { width: 30px; height: 30px; flex: none; -webkit-user-select: none; user-select: none; transition: width .25s var(--ease), height .25s var(--ease) }
 .dinput .davatar { align-self: flex-start }
@@ -68,8 +67,6 @@ button { font: inherit; color: inherit; cursor: default }
 .bot .meter .lv:nth-child(5) { --k: .6 }
 .bot.davatar { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .3)) }
 .dinput .davatar.big { width: 52px; height: 52px }
-.dlogo { width: 28px; height: 28px; border-radius: var(--radius-sm); background: var(--hot); color: var(--on-accent); display: grid; place-items: center; flex: none;
-  font-family: var(--display); font-weight: 800; font-size: 16px }
 
 .dbody { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 2px 26px 16px 16px; display: flex; flex-direction: column; gap: 10px;
   font-size: 14px; line-height: 21px; scrollbar-width: none; -webkit-user-select: text; user-select: text; cursor: auto }
@@ -81,12 +78,12 @@ button { font: inherit; color: inherit; cursor: default }
 .dbody strong { font-weight: 600 }
 .dbody a { color: var(--accent); overflow-wrap: anywhere }
 .dbody code { font-family: var(--mono); font-size: 12.5px; background: var(--elev); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px }
-.dbody pre, .agartmd pre { margin: 0 0 8px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--elev); border: 1px solid var(--border); overflow: auto }
-.dbody pre code, .agartmd pre code { border: 0; padding: 0; background: none }
+.dbody pre { margin: 0 0 8px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--elev); border: 1px solid var(--border); overflow: auto }
+.dbody pre code { border: 0; padding: 0; background: none }
 .dbody table { border-collapse: collapse; font-size: 13px; margin-bottom: 8px }
 .dbody th, .dbody td { border: 1px solid var(--border); padding: 3px 8px; text-align: left }
 .dbody h1, .dbody h2, .dbody h3, .dbody h4 { font-size: 15px; margin: 4px 0; font-weight: 600 }
-.dbody blockquote, .agartmd blockquote { margin: 0 0 8px; padding-left: 10px; border-left: 2px solid var(--border); color: var(--muted) }
+.dbody blockquote { margin: 0 0 8px; padding-left: 10px; border-left: 2px solid var(--border); color: var(--muted) }
 .dbody hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0 12px; width: 100% }
 .reply img:not(.dprods img, .drecs img, .oui-block img) { max-width: 100%; max-height: 60vh; height: auto; object-fit: contain }
 .reply img:not(a img, .dprods img, .drecs img, .oui-block img) { cursor: zoom-in }
@@ -105,14 +102,7 @@ kbd { font-family: var(--body); font-size: 11px; line-height: 16px; min-width: 1
   border: 1px solid var(--border); color: var(--fg); display: inline-flex; align-items: center; gap: 2px; justify-content: center }
 .ddot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: inline-block; flex: none }
 .ddot.off { background: var(--dim) } .ddot.bad { background: var(--err) }
-/* Connecting: shown from what the app kept, the machine not reached yet. A static ring. */
-.ddot.dial { background: transparent; box-shadow: inset 0 0 0 1.5px var(--dim) }
 .dchat.wait .t, .dchat.wait .w { opacity: .55 }
-/* Shows only once a read takes longer than a moment, so a quick answer never flashes it. One-shot, no loop. */
-.dlate { animation: dlate .15s ease-out .8s backwards }
-@keyframes dlate { from { opacity: 0 } }
-
-.dsteps { display: grid; gap: 4px }
 .dstep { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); line-height: 20px; min-width: 0 }
 .dstep > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .dstep .s { width: 16px; height: 16px; display: grid; place-items: center; flex: none }
@@ -121,11 +111,7 @@ kbd { font-family: var(--body); font-size: 11px; line-height: 16px; min-width: 1
 /* One turn takes SPIN_MS in ui/kit.tsx, whose Spinner starts each one at the page clock's point in the turn. */
 .dspin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); display: inline-block; animation: spin .8s linear infinite }
 .drun { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--border); border-top-color: var(--accent); display: inline-block; flex: none; animation: spin .8s linear infinite }
-.dspin.sw-spin, .drun.sw-spin { width: 9px; height: 9px; border-width: 1.5px; flex: none }
-.cc-running .dspin, .cc-running .drun { width: 10px; height: 10px; flex: none }
 .chip .dspin, .chip .drun { width: 9px; height: 9px }
-.rr-st .dspin, .rr-st .drun { width: 11px; height: 11px }
-.ag-tasks .dspin, .ag-task .dspin { flex: none; width: 10px; height: 10px }
 /* The start is written out: without it, WebKit starts a turn from wherever the ring
    stands when a style it inherits changes, such as its color, and it only twitches from then on. */
 @keyframes spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }
@@ -168,7 +154,7 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dbtn.warn { color: var(--err) }
 .dbtn:disabled { opacity: .5 }
 /* The one small size, in rows and section heads. */
-.dbtn.small, .dchat .acts .dbtn, .dmem .acts .dbtn, .drt .acts .dbtn, .pj-issue .acts .dbtn, .rv-side .dbtn, .tl-m h5 .dbtn, .pj-org h3 .gp-acts .dbtn, .gp-path .dbtn { min-height: 22px; padding: 0 9px; font-size: 12px; gap: 4px }
+.dbtn.small, .dchat .acts .dbtn, .dmem .acts .dbtn, .drt .acts .dbtn { min-height: 22px; padding: 0 9px; font-size: 12px; gap: 4px }
 /* Shown while the user reads back; it jumps to the newest text. */
 .dlatest { position: absolute; left: 50%; transform: translateX(-50%); z-index: 2; border-radius: 999px; box-shadow: var(--shadow-pop) }
 .dlatest .down { display: grid; transform: rotate(90deg) }
@@ -197,7 +183,6 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 /* A turn the server started, such as an agent reporting back or a routine. */
 .dsystem { display: flex; align-items: center; gap: 10px; align-self: stretch; margin: 12px 0 4px; font-size: 11.5px; line-height: 16px; color: var(--muted) }
 .dsystem::before, .dsystem::after { content: ""; flex: 1; height: 1px; background: var(--border) }
-.dcodercard { flex: none }
 
 .dcard { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; -webkit-user-select: none; user-select: none }
 .dcard .head { display: flex; align-items: center; gap: 12px; padding: 12px 12px 0 }
@@ -273,7 +258,7 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dchat { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: var(--radius-sm); border: 0; background: transparent; text-align: left; width: 100%; color: var(--fg) }
 .dchat .t { flex: 1; min-width: 0; display: grid }
 .dchat .t span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px }
-.dchat .t small, .dappr .tt small, .dlevel .tt small, .dgit .acct { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--muted) }
+.dchat .t small, .dappr .tt small, .dlevel .tt small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--muted) }
 .dappr .tt small.derr { color: var(--err); white-space: normal }
 .dchat .pin { color: var(--hot); display: grid; flex: none }
 .dchat .run { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--accent); flex: 0 1 auto; min-width: 0; max-width: 45% }
@@ -336,19 +321,6 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dhead .tt b { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .dhead .tt small { font-size: 12px; color: var(--muted) }
 .dhead .tt small.derr { color: var(--err) }
-.agproj { padding: 0; border: 0; background: none; color: var(--fg); font: inherit; cursor: pointer }
-.agproj:hover { text-decoration: underline }
-.dhead .aglocation { display: flex; align-items: baseline; gap: 4px; min-width: 0 }
-.aglocation .agfolder { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.aglocation .agproj { color: inherit }
-body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
-.aglocation #aghere { flex: none; white-space: nowrap }
-#agdraft { flex: none }
-#agdraft > .cc-pjc { margin-inline: 16px }
-.dhead .aguse { flex: 0 1 auto; min-width: 0; max-width: 48%; margin: 0; font-size: 11px; line-height: 16px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; text-wrap: balance; overflow-wrap: anywhere }
-.dhead .aguse:empty { display: none }
-.dhead .agedit { flex: none; display: flex; gap: 2px }
-.dhead .agedit:empty { display: none }
 .cc-menu { position: fixed; z-index: 40; min-width: 150px; width: max-content; max-width: min(360px, calc(100vw - 8px)); padding: 4px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--elev); box-shadow: 0 12px 32px color-mix(in srgb, var(--shade) 50%, transparent); display: grid }
 .cc-menu :is(button, [role="menuitem"], [role="menuitemcheckbox"]) { all: unset; padding: 5px 10px; border-radius: var(--radius-sm); font-size: 12.5px; color: var(--fg); cursor: default }
 .cc-menu :is(button, [role="menuitem"], [role="menuitemcheckbox"]):hover, .cc-menu :is(button, [role="menuitem"], [role="menuitemcheckbox"]):focus-visible { background: color-mix(in srgb, var(--fg) 7%, transparent) }
@@ -441,10 +413,6 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 }
 .dslot { display: grid; gap: 8px; padding: 14px 0 }
 .dslot + .dslot { border-top: 1px solid var(--border) }
-.dslot-head { display: flex; gap: 16px; align-items: center }
-.dslot-title { flex: 1; min-width: 0; display: grid; line-height: 19px }
-.dslot-title b { font-weight: 500; font-size: 13.5px }
-.dslot-title small { font-size: 12.5px; color: var(--muted) }
 .dslot-actions { flex: none; display: flex; gap: 8px; align-items: center }
 .dslot-ok { color: var(--accent) }
 .dvendor { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; color: var(--fg) }
@@ -489,8 +457,6 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 /* Stacked settings rows: room between one row's text and the next title. */
 .dtoggle + .dtoggle { margin-top: 10px }
 .dsec.flat { padding: 0; border: 0 }
-.dshare { display: grid; gap: 8px; padding: 10px 12px; margin: 2px 2px 6px }
-.dshare .code { font-size: 12.5px; letter-spacing: 0; overflow-wrap: anywhere }
 
 /* Product cards: a row that scrolls sideways. */
 .dprods { flex: none; display: flex; gap: 10px; overflow-x: auto; scrollbar-width: none; padding-bottom: 4px; margin: 2px 0 8px; -webkit-user-select: none; user-select: none }
@@ -543,7 +509,7 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dmem { display: grid; gap: 2px; padding: 6px 10px; border-radius: var(--radius-sm); color: var(--fg) }
 .dmem .top { display: flex; align-items: flex-start; gap: 10px }
 .dmem .c { flex: 1; min-width: 0; font-size: 14px; line-height: 20px }
-.dmem .m, .dmach small { font-size: 12px; color: var(--muted); line-height: 17px }
+.dmem .m { font-size: 12px; color: var(--muted); line-height: 17px }
 .dmem q { font-style: italic; color: var(--muted); font-size: 12px; line-height: 17px; quotes: "\201C" "\201D" }
 .dmem.ended .c, .dmem.ended q { opacity: .55 }
 .dhist summary { font-size: 12px; cursor: pointer; width: max-content }
@@ -645,9 +611,7 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dcard-foot { display: flex; align-items: center; gap: 8px }
 .dcard-served { margin: 0; font-size: 12px }
 .dchip.day { min-width: 34px; padding: 0 8px }
-.dembed:disabled { opacity: .5 }
 .dchip:disabled { opacity: .5 }
-#setModel { flex: none; max-width: 46%; min-height: 28px; padding: 0 8px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 12.5px }
 .dfield textarea { padding: 6px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 14px; line-height: 20px; outline: 0; resize: none; caret-color: var(--accent) }
 .dfield select { min-height: 32px; padding: 4px 8px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 13.5px; outline: 0 }
 .dfield select:focus { border-color: var(--accent) }
@@ -663,7 +627,6 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .bot-routine-row > span { display: grid; gap: 1px; min-width: 0 }
 .bot-routine-row b { font-size: 13px; font-weight: 600 }
 .bot-routine-row small { font-size: 11.5px; color: var(--muted) }
-
 
 /* Over the whole bar: the shortcut sheet and the picture viewer. */
 .dover { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; background: var(--deep) }
@@ -728,28 +691,14 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .turn > .dmessage-time { align-self: flex-end; margin: -6px 3px 0 0 }
 .dreplyacts { display: flex; margin: -4px 0 0 -6px }
 .dreplyacts:has(.dmessage-time) { margin-left: 0; align-items: center; gap: 6px }
-/* Prompts queued during a reply, above the hints; each sends once the reply before it finishes. */
 /* Background work: a strip above the field while agents or jobs run; it opens to list them. */
 .dcopy { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: var(--muted); font-size: 12px; padding: 3px 6px; border-radius: var(--radius-sm) }
 .dcopy:hover { color: var(--fg); background: var(--elev) }
-.dcopy .dchev { display: grid; transform: rotate(90deg) }
 .dcopy svg { flex: none }
-.dmenu { width: 350px; padding: 5px; border-radius: var(--radius); background: var(--elev); border: 1px solid var(--border); box-shadow: 0 14px 40px color-mix(in srgb, var(--shade) 50%, transparent) }
-.dmenu .mi { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; width: 100%; padding: 6px 9px; border: 0; background: transparent; border-radius: var(--radius-sm); text-align: left; color: var(--fg); font-size: 13px; line-height: 18px }
-.dmenu .mi b { font-weight: 500 }
-.dmenu .mi small { grid-column: 1; font-size: 11.5px; color: var(--muted) }
-.dmenu .mi .ok { grid-row: span 2; align-self: center; color: var(--accent); display: grid }
-.dmenu .mi:hover { background: color-mix(in srgb, var(--accent) 28%, transparent) }
-.dmenu .mi[aria-current="true"] b { color: var(--accent) }
-.dmenu .think { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 9px 4px; border-top: 1px solid var(--border); margin-top: 4px; font-size: 11.5px; color: var(--muted) }
-.dmenu .think .dchips { gap: 4px; flex-wrap: nowrap }
-.dmenu .think .dchip { min-height: 22px; padding: 0 8px; font-size: 11.5px }
 /* The model and thinking every turn uses, in the hint row; opens the model view. */
 .dmodel { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: var(--muted); font-size: 11.5px; padding: 0; margin-left: auto }
 .dmodel:hover { color: var(--fg) }
 .dmodel + .st { margin-left: 12px }
-.dmrow { width: 100%; border: 0; background: transparent; text-align: left }
-.dmrow[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 28%, transparent) }
 
 /* Charts from show_chart and show_stock_chart. Hover reads a point; a stock's range buttons fetch it again. */
 .dchart { border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev); padding: 12px 14px 10px; display: grid; gap: 8px; -webkit-user-select: none; user-select: none }
@@ -866,7 +815,6 @@ body:not(.mobile) .aglocation #agbranch:not(:empty)::before { content: " · " }
 .dform.dmcp { padding: 6px 10px 4px; gap: 10px }
 .dfield input.url { font-family: var(--mono); font-size: 12.5px }
 .dappr .dtag, .dappr .dbtn { flex: none; white-space: nowrap }
-.dpairs { gap: 6px }
 .dpair { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: 6px; align-items: center }
 .dpair input { min-width: 0 }
 .dfield small.note { font-size: 12px; color: var(--muted) }
@@ -960,7 +908,6 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dachips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end }
 .dachips .dachip { height: 40px; border-radius: var(--radius-sm) }
 
-
 /* Live mode: the orb, status word and captions in the dock */
 .dorb { --lvl: 0; --c2: var(--accent); width: 116px; height: 116px; margin-top: 10px; position: relative; display: grid; place-items: center; border: 0; padding: 0; background: none }
 .dorb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 50% }
@@ -985,20 +932,13 @@ button.dachip:hover { border-color: var(--border-hi) }
 .ddock .word .tt { text-transform: none; letter-spacing: 0; color: var(--fg) }
 .ddock .cap { min-height: 22px; max-height: 88px; overflow-y: auto; scrollbar-width: none; font-size: 15px; line-height: 22px; color: var(--fg); text-wrap: pretty }
 .ddock .cap .prev { display: block; font-size: 12.5px; line-height: 18px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.ddock .cap .ph { color: var(--dim) }
 .ddock .cap .pt { color: var(--dim) }
-.ddock .cap .lyou, .ddock .cap .lthingy { display: block }
 .ddock .cap .said { color: var(--muted) }
-.ddock .cap .lthingy .step { margin-top: 2px }
-.ddock .stepw { display: flex; margin-top: 2px }
 .ddock .step { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted) }
 .ddock .dleave { flex: none; align-self: flex-start; width: 28px; height: 28px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--elev); color: var(--muted); display: grid; place-items: center; padding: 0 }
 .ddock .dleave:hover { color: var(--fg) }
-.ddock .dfoot { display: flex; align-items: center; gap: 10px; padding-left: 58px; min-height: 24px }
 .ddock .hint { flex: 1; min-width: 0; font-size: 11.5px; color: var(--dim) }
 .ddock .dsoon { width: 90px; flex: none }
-.ddock .lcancel { flex: none; min-height: 24px }
-.ddock .ltoast { position: absolute; top: 8px; right: 50px; padding: 3px 10px; border-radius: 999px; background: var(--elev); border: 1px solid var(--border); font-size: 12px; font-weight: 500; color: var(--fg); white-space: nowrap; animation: dover .22s var(--ease) }
 .ddock + .dbody { padding-top: 10px }
 /* Live mode that watches the screen: a panel in its corner, with the chat over the field. */
 .dpanel { order: 2; gap: 8px; border-bottom: 0; border-top: 1px solid var(--border) }
@@ -1036,49 +976,7 @@ button.dachip:hover { border-color: var(--border-hi) }
 /* What a memory is about when it is not the user, before its meta line. */
 .dscope { display: inline-flex; align-items: center; gap: 4px; color: var(--fg); font-weight: 500 }
 .dchips .dsep { width: 1px; align-self: stretch; background: var(--border); margin: 3px 2px }
-/* A machine running beep-node: its state, system and coding tools. */
-.dmach { display: grid; gap: 1px; padding: 8px 10px }
-.dmach + .dmach { border-top: 1px solid var(--border) }
-.dmach .nm { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600 }
-.dmach .nm .dbtn { margin-left: auto; padding: 1px 9px; font-size: 11.5px; min-height: 0; font-weight: 400 }
-.dmach .ask { display: grid; gap: 8px; margin-top: 6px; padding: 9px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); font-size: 12.5px }
-.dmach .ask .acts { display: flex; gap: 8px }
-/* The Machines list: one grid across machines, so each coding agent keeps
-   its column and the versions line up. Line 1 name, spec and beep-node;
-   line 2 the agents; line 3 the other tools. */
-.dmt { display: grid; grid-template-columns: repeat(var(--ag, 0), max-content) minmax(0, 1fr) auto }
-.dmt > .dmach { grid-column: 1 / -1; grid-template-columns: subgrid; column-gap: 6px; row-gap: 6px; align-items: center; padding: 10px 10px 10px 12px }
-.dmt .l1 { grid-column: 1 / -2; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px }
-.dmt .l1 b { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 0 auto; max-width: 55% }
-.dmt .l1 .seen { font-size: 11.5px; color: var(--dim); white-space: nowrap; flex: none }
-.dmt .l1 .clockoff { font-size: 11.5px; color: var(--warn); white-space: nowrap; flex: none }
-.fs-m .clockoff { color: var(--warn) }
-.dmt .l1 .spec { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-variant-numeric: tabular-nums }
-.dmt .l1 .dbtn { flex: none; padding: 1px 9px; font-size: 11.5px; min-height: 0; font-weight: 400 }
-.dmt .ch { grid-column: -2; grid-row: 1 / span 3; color: var(--muted); display: grid }
-.dmnv { flex: none; display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0 6px; line-height: 18px; white-space: nowrap }
-.dmnv .up { color: var(--hot); font-weight: 600 }
-.dmag { grid-row: 2; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px 0 3px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-family: var(--mono); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 0 }
-.dmag-ic { width: 15px; height: 15px; display: grid; place-items: center; flex: none; font-family: var(--sans, inherit); font-size: 7.5px; font-weight: 700; color: var(--muted) }
-.dmag-ic svg { width: 13px; height: 13px }
-.dmag .in, .dmag .out { width: 6px; height: 6px; border-radius: 50%; margin-left: auto; flex: none }
-.dmag .in { background: var(--accent) }
-.dmag .out { background: var(--err) }
-.dmt .none { grid-row: 2; grid-column: 1 / -2; font-size: 12px; color: var(--dim) }
-.dmt .l3 { grid-row: 3; grid-column: 1 / -2; display: flex; gap: 4px; overflow: hidden; white-space: nowrap; min-width: 0 }
-.dmt-t { flex: none; font-family: var(--mono); font-size: 10.5px; color: var(--muted); background: var(--elev); border-radius: 5px; padding: 0 6px; line-height: 17px }
-.dmt .ask { grid-column: 1 / -1 }
-.dmt .dmad { grid-column: 1 / -2 }
-.dmad { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); min-width: 0; white-space: nowrap }
-.dmad.bad { color: var(--err) }
-.dmad > span { overflow: hidden; text-overflow: ellipsis; min-width: 0 }
-.dmad .dbtn { flex: none }
-.dmc-head { display: flex; align-items: center; gap: 12px; padding: 0 0 10px }
-.dmc-head .dmuted { flex: 1; display: block }
 .dagent { align-self: center; font-size: 11px; color: var(--dim); padding-left: 8px }
-.dmodelform { flex: 1; min-height: 0; overflow: auto; scrollbar-width: none }
-.dsec.dagents { padding-top: 4px; display: flex; gap: 6px; align-items: center }
-.dagentlist { display: block }
 /* Sources: the web pages a reply used, as chips under it. */
 .dsources { display: flex; flex-wrap: wrap; gap: 6px }
 .dsrc { display: inline-flex; align-items: center; gap: 6px; height: 24px; max-width: 200px; padding: 0 9px 0 3px; border-radius: 999px; border: 1px solid var(--border); background: var(--elev); color: var(--muted); font-size: 11.5px; font-weight: 500; cursor: pointer }
@@ -1086,8 +984,6 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dsrc i { width: 18px; height: 18px; flex: none; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--fg); display: grid; place-items: center; font-style: normal; font-size: 10px; font-weight: 600 }
 .dsrc.more { padding: 0 9px }
 .dsrc:hover { color: var(--fg); border-color: var(--border-hi) }
-
-/* The bar's row that hands the open chat to the command center window. */
 
 /* The same page as a pane in the command center: it fills its column with no
    frame of its own. The transcript is a column that grows with the window
@@ -1106,198 +1002,11 @@ button.dachip:hover { border-color: var(--border-hi) }
   background: color-mix(in srgb, var(--elev) 92%, transparent); font-size: 14px; line-height: 22px }
 .dbar[data-mode="window"] > .dhints { order: 2; justify-content: center; gap: 4px 14px; margin: -6px var(--col) 10px; padding: 0; border-top: 0; background: transparent; color: var(--dim) }
 .dbar[data-mode="window"] > .dhints .dmodel { margin-left: 0 }
-
-/* Coding agents: the start form, one session and the list (dAgent in the mock). */
-.dups { display: flex; flex-wrap: wrap; gap: 8px }
-.dstate { font-size: 11px; font-weight: 600; padding: 0 8px; line-height: 19px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); flex: none; white-space: nowrap }
-.dstate.run { border-color: color-mix(in srgb, var(--accent) 50%, transparent); color: var(--accent) }
-.dstate.ask { border-color: color-mix(in srgb, var(--hot) 50%, transparent); color: var(--hot) }
-.dapp.dcoderav { width: 28px; height: 28px; border-radius: var(--radius-sm); font-size: 10.5px; background: var(--elev) }
-.dapp.dcoderav.claude { color: #F2A27A } .dapp.dcoderav.codex { color: var(--fg) }
-.dcard.dcoder { flex: none; -webkit-user-select: text; user-select: text }
-.dcoder .row { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px }
-.dcoder .sec { font-size: var(--label-size); font-weight: 600; letter-spacing: var(--label-track); text-transform: var(--label-case); color: var(--dim); padding: 8px 12px 2px }
-.dcoder .plan { display: grid; gap: 2px; padding: 0 12px }
-.dcoder .files { display: grid; gap: 1px; padding: 0 12px; font-family: var(--mono); font-size: 12px }
-.dcoder .files span { display: flex; gap: 10px } .dcoder .files b { flex: 1; font-weight: 400; overflow-wrap: anywhere }
-.dcoder .q { margin: 10px 12px 0; padding: 10px; border-radius: var(--radius-sm); background: var(--surface); display: grid; gap: 6px; font-size: 13px; line-height: 19px }
-/* The session's log reads in one column, as wide as the chat's. */
-#agbody { container-type: inline-size }
-/* The session fills its space: the conversation, the bottom dock under it
-   and the right dock beside both (dAgentSession in the mock). The log
-   keeps a readable column in the middle of the conversation. */
-.agshell { flex: 1 1 auto; min-height: 0; display: flex; position: relative }
-.agmain, .agconv { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column }
-.agshell.resizing { -webkit-user-select: none; user-select: none; cursor: col-resize } .agshell.resizing-bottom { cursor: row-resize }
-.agshell:is(.resizing, .tabdrag) .agpviews { pointer-events: none }
-#agbody { padding: 12px 20px 12px }
-.agdiv { flex: none; width: 7px; margin: 0 -3px; cursor: col-resize; position: relative; z-index: 2; outline: 0 }
-.agdiv::after { content: ""; position: absolute; inset: 0 3px; background: var(--border); transition: background .15s }
-.agdiv:hover::after, .agdiv:focus-visible::after, .agdiv.active::after { background: var(--accent) }
-.agmain > .agdiv { width: auto; height: 7px; margin: -3px 0; cursor: row-resize }
-.agmain > .agdiv::after { inset: 3px 0 }
-.agdiv[hidden], .agpane[hidden], .agpstrip[hidden] { display: none }
-.agpane { flex: 0 0 42%; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: color-mix(in srgb, var(--ink) 35%, transparent) }
-.agpane-content { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column }
-.agphead { flex: none; display: flex; align-items: center; gap: 2px; padding: 6px 6px 6px 8px; border-bottom: 1px solid var(--border) }
-.agtabs { flex: 1; min-width: 0; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none }
-.agtabs::-webkit-scrollbar { display: none }
-.agtab { all: unset; cursor: pointer; flex: 0 1 auto; min-width: 54px; max-width: 200px; display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 8px; border-radius: var(--radius-sm); font-size: 12px; color: var(--muted) }
-.agtab svg { flex: none }
-.agtab span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11.5px var(--mono) }
-.agtab small { color: var(--dim) }
-.agtab em { display: grid; opacity: 0; padding: 2px; border-radius: 4px } .agtab em svg { width: 10px; height: 10px }
-.agtab:hover em, .agtab.on em { opacity: .7 } .agtab em:hover { opacity: 1; background: color-mix(in srgb, var(--fg) 8%, transparent) }
-.agtab:hover { color: var(--fg) } .agtab.on { background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg) }
-.agpbtn { all: unset; cursor: pointer; flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--radius-sm); color: var(--muted) }
-.agpbtn:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); color: var(--fg) }
-.agshell.narrow [data-pact="dock"] { display: none }
-/* A tab dragged to the right or bottom edge docks there; the zone shows where. */
-.agshell.tabdrag { -webkit-user-select: none; user-select: none; cursor: grabbing }
-.agtab.dragging { opacity: .4 }
-.agtabghost { position: fixed; left: 0; top: 0; transform: translate(var(--x, 0), var(--y, 0)); z-index: 50; pointer-events: none; background: var(--elev, var(--elev)); color: var(--fg); box-shadow: 0 6px 18px color-mix(in srgb, var(--shade) 45%, transparent) }
-.agdropzone { position: absolute; z-index: 4; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 8px; border-radius: var(--radius); border: 1px dashed var(--accent); background: color-mix(in srgb, var(--ok) 10%, transparent); color: var(--accent); font-size: 12px; pointer-events: none }
-.agdropzone[hidden] { display: none }
-.agpviews, .agpview { flex: 1; min-height: 0; display: flex; flex-direction: column }
-.agpview[hidden] { display: none !important }
-/* Files and Changes keep their layout and rows behind another tab, so switching
-   back lays out and draws almost nothing again. */
-.agpane-content > .agpviews { position: relative }
-.agpview:is(.files, .changes)[hidden] { display: flex !important; position: absolute; inset: 0; visibility: hidden; pointer-events: none; content-visibility: hidden }
-.agpview.subs { overflow: auto; padding: 6px; gap: 2px; display: grid; align-content: start }
-.agpview.subs .dsubrow { grid-template-columns: 16px minmax(0, 1fr) 16px }
-.dsubrow .x { display: grid; place-items: center; height: 20px; color: var(--muted); font-style: normal; visibility: hidden }
-.dsubrow:hover .x { visibility: visible }
-.dsubrow .x:hover { color: var(--fg) }
-.dsubrow.stoppable, .agpview.subs .dsubrow.stoppable { grid-template-columns: 16px minmax(0, 1fr) auto }
-.dsubrow .kstop { align-self: center; font-style: normal; font-size: 12px; line-height: 18px; padding: 0 8px; color: var(--muted); border: 1px solid var(--border); border-radius: var(--radius-sm) }
-.dsubrow .kstop:hover { color: var(--fg) }
-.agpstage { flex: 1; min-height: 0; position: relative; overflow: hidden; display: grid; place-items: center; background: var(--deep) }
-.agpstage.img { display: block; cursor: grab; touch-action: none } .agpstage.img.drag { cursor: grabbing }
-.agpstage.img img { position: absolute; left: 0; top: 0; transform: translate3d(var(--x, 0), var(--y, 0), 0) scale(var(--scale, 1)); transform-origin: 0 0; max-width: none; image-rendering: auto; -webkit-user-select: none; user-select: none; -webkit-user-drag: none }
-.agpstage.img.drag img, .agpstage.img.zooming img { will-change: transform }
-.agpstage video { max-width: 100%; max-height: 100%; outline: 0 }
-.agpstage.pdf { display: flex } .agpstage.pdf iframe { flex: 1; border: 0; background: #fff }
-.agpstage.model canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none }
-.agpmsg { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; padding: 20px; font-size: 13px; color: var(--muted); text-align: center }
-.agpmsg.derr { color: var(--hot) }
-.agpload { flex-basis: 100%; height: 3px; max-width: 220px; border-radius: 2px; background: var(--border); overflow: hidden }
-.agpload i { display: block; width: 100%; height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform .2s var(--ease) }
-.agpacts { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--muted) }
-.agpacts .dbtn { padding: 2px 10px; min-height: 0; font-size: 12px } .agpacts .dbtn.on { border-color: var(--accent) }
-.agpacts .dbtn.ibtn { width: 26px; height: 26px; padding: 0; justify-content: center } .agpacts .dbtn.ibtn.on { color: var(--accent) }
-.agpacts .sp { flex: 1 } .agpacts .hint { color: var(--dim) } .agpacts .zoom { font-family: var(--mono); min-width: 4ch }
-.agpacts.anim[hidden] { display: none } .agpacts.anim input[type=range] { flex: 1; min-width: 80px; accent-color: var(--accent) } .agpacts.anim .time { font-family: var(--mono); color: var(--muted) }
-.agpacts.anim select { padding: 1px 6px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 12px }
-@container (max-width: 520px) { .agpacts .hint { display: none } }
-.agpane-content { container-type: inline-size }
-.dcoderen.agent .agwarn { color: var(--warn) }
-.agpane:focus { outline: 0 }
-.agpstrip { all: unset; cursor: pointer; flex: none; width: 30px; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px 0; border-left: 1px solid var(--border); color: var(--muted); font-size: 11.5px }
-.agpstrip span { writing-mode: vertical-rl } .agpstrip small { color: var(--dim) } .agpstrip:hover { color: var(--fg) }
-.agmain > .agpstrip { width: auto; flex-direction: row; justify-content: center; padding: 6px 0; border-left: 0; border-top: 1px solid var(--border) }
 /* The Files tab: filter, tree with git marks, drop targets, right-click menu. */
-.agaddterm { width: auto; padding: 0 8px; font-size: 11.5px; white-space: nowrap }
-.agtab[data-mtab="files"] { flex: none }
-.agpview.files { position: relative }
-.agfbar { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--border) }
-.agffind { flex: 1; min-width: 0; background: color-mix(in srgb, var(--fg) 5%, transparent); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 4px 8px; color: var(--fg); font-size: 12px; outline: 0 }
-.agffind:focus { border-color: var(--accent) }
-.agfign { font-size: 11.5px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; cursor: pointer }
-.agtree { flex: 1; min-height: 0; overflow: auto; padding: 4px; outline: 0 }
-.agtrows { position: relative } .agtrows > .agtr { position: absolute; top: 0; left: 0; right: 0 }
-.agtree.dropping { outline: 1px dashed var(--accent); outline-offset: -4px }
-.agtr { display: flex; align-items: center; gap: 6px; padding: 3px 8px 3px calc(8px + var(--d) * 16px); border-radius: 5px; font: 12px var(--mono); color: var(--fg); cursor: pointer; -webkit-user-select: none; user-select: none }
-.agtr:hover { background: color-mix(in srgb, var(--fg) 5%, transparent) } .agtr.on { background: color-mix(in srgb, var(--fg) 9%, transparent) }
-.agtr.drop { background: color-mix(in srgb, var(--ok) 14%, transparent); box-shadow: inset 0 0 0 1px var(--accent) }
-.agtr.ign { opacity: .5 } .agtr svg { flex: none; color: var(--muted) }
-.agtr.note { cursor: default; color: var(--dim); font-family: inherit; font-size: 11.5px } .agtr.note:hover { background: none } .agtr.note.derr { color: var(--hot) }
-.agtr .tw { width: 10px; display: grid; place-items: center } .agtr .tw.open svg { transform: rotate(90deg) }
-.agtr .tw .dspin { width: 8px; height: 8px }
-.agtr .gm { font-size: 10.5px; font-weight: 600 }
-.gm.modified { color: var(--warn) } .gm.added { color: var(--accent) } .gm.untracked { color: #6FA8DC } .gm.conflicted { color: var(--hot) }
 .agctx { position: absolute; z-index: 5; min-width: 180px; padding: 4px; border-radius: var(--radius-sm); background: var(--elev, var(--elev)); border: 1px solid var(--border); box-shadow: 0 8px 24px color-mix(in srgb, var(--shade) 40%, transparent) }
 .agctx :is(button, [role="menuitem"]) { all: unset; display: block; box-sizing: border-box; width: 100%; cursor: pointer; padding: 5px 10px; border-radius: 5px; font-size: 12px; color: var(--fg) }
 .agctx :is(button, [role="menuitem"]):hover, .agctx :is(button, [role="menuitem"]):focus { background: color-mix(in srgb, var(--fg) 8%, transparent) }
 .agctx :is(hr, [role="separator"]) { border: 0; border-top: 1px solid var(--border); margin: 4px 2px }
-/* The Artifacts tab: what the agent published or wrote, newest first, then the picked one rendered. */
-.agtab[data-mtab="artifacts"] { flex: none }
-.agpview.arts [hidden] { display: none !important }
-.agartlist { flex: none; max-height: 34%; overflow: auto; display: grid; align-content: start; gap: 1px; padding: 4px; border-bottom: 1px solid var(--border) }
-.agartlist .agpmsg { padding: 12px }
-.agpview.arts.folded .agartlist { flex: 1; max-height: none; border-bottom: 0 }
-.agart { all: unset; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: var(--radius-sm) }
-.agart:hover { background: color-mix(in srgb, var(--fg) 5%, transparent) } .agart.on { background: color-mix(in srgb, var(--fg) 9%, transparent) }
-.agart .k { flex: none; width: 62px; text-align: center; padding: 1px 0; border-radius: 4px; font-size: 10.5px; font-weight: 600; border: 1px solid var(--border); color: var(--muted) }
-.agart .k.html { color: var(--warn) } .agart .k.md { color: #6FA8DC } .agart .k.svg { color: var(--accent) }
-.agart .t { flex: 1; min-width: 0; display: grid }
-.agart .t b { font: 600 12px var(--mono); color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.agart .t small { font: 11px var(--mono); color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.agart .r { flex: none; display: grid; justify-items: end; font-size: 11px; color: var(--muted) } .agart .r small { color: var(--dim) }
-.agart .pub { font-size: 10.5px; color: var(--accent) }
-.agart .k.pdf { color: var(--err) }
-.agart.gone .k, .agart.gone .t, .agart.gone .r > span:not(.pub) { opacity: .5 }
-.agartshow { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto }
-.agartframe-box { flex: 1; min-height: 0; display: flex; background: #fff }
-.agartframe { flex: 1; border: 0; background: #fff }
-.agartimg { flex: 1; min-height: 0; display: grid; place-items: center; padding: 10px; background: var(--deep) }
-.agartimg img { max-width: 100%; max-height: 100%; object-fit: contain }
-.agartmd { padding: 12px 16px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere }
-.agartmd :is(h1, h2) { font-size: 15px; margin: 12px 0 6px; font-weight: 600 } .agartmd :is(h3, h4, h5, h6) { font-size: 14px; margin: 10px 0 4px; font-weight: 600 }
-.agartmd p { margin: 0 0 8px } .agartmd :is(ul, ol) { margin: 0 0 8px; padding-left: 18px }
-.agartmd a { color: var(--accent) }
-.agartmd code, .agc-help code { font-family: var(--mono); font-size: 12px; background: var(--elev); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px }
-.agartmd table { border-collapse: collapse; margin-bottom: 8px; font-size: 12.5px } .agartmd :is(th, td) { border: 1px solid var(--border); padding: 3px 8px; text-align: left }
-.agartmd img { max-width: 100% }
-.dcoderen.tool.artifact .tt { text-decoration: underline dotted var(--dim); text-underline-offset: 3px }
-/* A file of the Files tab as text, and a terminal tab. */
-.agcode { flex: 1; min-height: 0; overflow: auto }
-.agcode pre { margin: 0; padding: 8px 10px; font: 11.5px/17px var(--mono); color: var(--fg); white-space: pre; tab-size: 4 }
-.agcode .ln { display: inline-block; width: var(--lnw, 3ch); margin-right: 12px; text-align: right; color: var(--dim); -webkit-user-select: none; -webkit-user-select: none; user-select: none }
-.agcode .k, .dcoderen .cmd .k { color: #C792EA } .agcode .s, .dcoderen .cmd .s { color: #A5D6A7 } .agcode .c, .dcoderen .cmd .c { color: var(--dim); font-style: italic } .agcode .n, .dcoderen .cmd .n { color: #F2B482 }
-.agpview.term .tm-term { flex: 1; min-height: 0; height: auto; padding: 6px 8px; background: var(--deep) }
-/* A terminal screen (terminals/termview.ts): its canvas, and the hidden field keys and IME type into. */
-.tm-term { position: relative; overflow: hidden; cursor: text }
-.tm-term .tm-canvas { display: block; touch-action: none }
-.tm-term .tm-keys-input { position: absolute; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; overflow: hidden; pointer-events: none; caret-color: transparent }
-/* Paths mentioned in the next message, uploads on their way, and where a drop goes. */
-.agment { display: inline-flex; align-items: center; gap: 6px; max-width: 280px; padding: 3px 4px 3px 8px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--link) 12%, transparent); border: 1px solid color-mix(in srgb, var(--link) 30%, transparent); font: 11.5px var(--mono); color: var(--fg) }
-.agment .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left }
-.agment small { color: var(--muted) } .agment .dspin { width: 9px; height: 9px }
-.agment button { border: 0; background: transparent; color: var(--muted); padding: 2px; display: grid; cursor: pointer } .agment button:hover { color: var(--fg) }
-.agupask { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted) }
-.agupask .dbtn { padding: 2px 10px; min-height: 0; font-size: 12px }
-#agfield.dropping { box-shadow: 0 0 0 1px var(--accent) }
-#agfield button[aria-label="Attach files"] { width: 26px; padding: 0; justify-content: center; margin-right: -8px }
-.agmain > .agpstrip span { writing-mode: initial }
-/* A step's media files, as buttons that open them in the pane. */
-.dcoderen.tool .dmedia { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 3px }
-.dcoderen.tool .dmedia button { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border-radius: var(--radius-sm); border: 1px solid var(--border); font: 11.5px var(--mono); color: var(--muted) }
-.dcoderen.tool .dmedia button:hover { color: var(--fg); border-color: var(--border-hi) } .dcoderen.tool .dmedia svg { width: 12px; height: 12px }
-.dagmain { display: flex; flex-direction: column; gap: 10px; min-width: 0 }
-.dagmain > :is(.dcoderlog, .dcoder, .dmuted, .derr) { width: 100%; max-width: 800px; margin-inline: auto }
-.dsubgrp > .h { display: flex; align-items: center; gap: 8px; padding: 6px 8px; font-size: 12.5px; color: var(--muted) }
-.dsubgrp > .h b { color: var(--fg); font-weight: 600 }
-.dsubgrp { display: grid; gap: 2px; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius); white-space: normal }
-.dsubrow { all: unset; cursor: pointer; display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 8px; padding: 6px 8px; border-radius: var(--radius-sm) }
-.dchat.kid { margin-left: calc(var(--depth, 1) * 22px); width: calc(100% - var(--depth, 1) * 22px); border-left: 1px solid var(--border); border-radius: 0 var(--radius-sm) var(--radius-sm) 0 }
-.dsubrow:hover { background: color-mix(in srgb, var(--fg) 5%, transparent) }
-.dsubrow .mk { height: 20px; display: grid; place-items: center } .dsubrow .mk .dspin { width: 11px; height: 11px }
-.dsubrow .t { display: grid; min-width: 0; line-height: 20px }
-.dsubrow .t b { font-weight: 500; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.dsubrow .t small { font-size: 11.5px; line-height: 16px; color: var(--muted) }
-.dsubrow .t b .kind { margin-left: 6px; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; font: 500 11px/16px var(--mono, monospace); color: var(--muted) }
-.dsubprompt { display: grid; min-width: 0 }
-.dsubprompt .prompt-toggle { justify-self: start; display: flex; align-items: center; gap: 4px; margin: 0 0 4px 32px; padding: 0; background: none; border: 0; color: var(--muted); font: inherit; cursor: pointer }
-.dsubprompt .prompt-toggle:hover { color: var(--fg) }
-.dsubprompt .prompt-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
-.dsubprompt .prompt-toggle svg { width: 12px; height: 12px }
-.dsubprompt .prompt-toggle[aria-expanded="true"] svg { transform: rotate(90deg) }
-.dsubprompt pre { margin: 4px 8px 8px 32px; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/20px var(--mono); color: var(--muted); -webkit-user-select: text; user-select: text }
-.dcrumb { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 16px; color: var(--muted); margin-bottom: 16px; white-space: nowrap }
-.dcrumb button:not(.dbtn) { all: unset; cursor: pointer; overflow: hidden; text-overflow: ellipsis } .dcrumb button:not(.dbtn):hover { color: var(--fg) }
-.dcrumb button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
-.dcrumb b { font-weight: 500; color: var(--fg); overflow: hidden; text-overflow: ellipsis } .dcrumb .sp { flex: 1 }
 /* A call as one row: kind icon, verb, target, what the right side says, status. Opened, its body under it. */
 .dcoderen.tool.row { grid-template-columns: 16px auto minmax(0, 1fr) auto 16px; column-gap: 8px; align-items: center; margin-inline: -6px; padding: 1px 6px; border-radius: var(--radius-sm) }
 .dcoderen.tool.row[data-at]:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) }
@@ -1305,14 +1014,12 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dcoderen.tool.row .vb { color: var(--fg); font-size: 12.5px; white-space: nowrap }
 .dcoderen.tool.row .rm { display: flex; gap: 6px; font: 11px/20px var(--mono); color: var(--dim); white-space: nowrap }
 .dcoderen.tool.row .rm.bad { color: var(--hot) }
-.dcoderen.tool .pl { color: var(--accent) } .dcoderen.tool .mi { color: var(--hot) }
 .dbody .dcoderen.tool.row.open .tt { white-space: nowrap }
 /* A plain step opens on click to show its whole target, such as a long command. */
 .dbody .dcoderen.tool.row.step { cursor: pointer }
 .dbody .dcoderen.tool.row.step.full { align-items: start }
 .dbody .dcoderen.tool.row.step.full .tt { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 20px; cursor: text; -webkit-user-select: text; user-select: text }
 .dbody .dcoderen.tool.row .out.box { max-height: 260px; overflow: auto; white-space: pre; overflow-wrap: normal; margin-top: 5px; border: 1px solid var(--border); cursor: text; -webkit-user-select: text; user-select: text }
-.dbody .dcoderen.tool .cmd { cursor: text; -webkit-user-select: text; user-select: text }
 /* An open step's details under its row: what it was called with, then what it returned. */
 .dstepd { display: grid; gap: 4px; margin: 2px 0 6px 18px; padding: 6px 0 6px 10px; border-left: 1px solid var(--border); font-size: 12px; line-height: 18px; color: var(--muted); cursor: text; -webkit-user-select: text; user-select: text }
 .dstepd .hd { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 500; color: var(--dim); text-transform: uppercase; letter-spacing: .04em }
@@ -1328,12 +1035,6 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dstepd .cp { display: grid; place-items: center; width: 18px; height: 18px }
 .dstepd .cp svg { width: 12px; height: 12px }
 .dstepd .more { justify-self: start; font-size: 12px; color: var(--accent) }
-.ddiff { grid-column: 2 / -1; margin-top: 5px; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: auto; max-height: 320px; font: 11.5px/18px var(--mono); cursor: text; -webkit-user-select: text; user-select: text }
-.ddiff + .ddiff { margin-top: 6px }
-.ddiff .dh { padding: 3px 10px; border-bottom: 1px solid var(--border); background: var(--surface); color: var(--dim) }
-.ddiff > div:not(.dh) { padding: 0 10px; white-space: pre; color: var(--muted); min-width: max-content }
-.ddiff .da { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--ok) } .ddiff .dr { background: color-mix(in srgb, var(--hot) 12%, transparent); color: var(--err) }
-.ddiff .dm { color: var(--dim); font-family: var(--body); font-size: 11.5px }
 /* Calls of one kind in a row as one line that opens to them. */
 .dtrun { display: grid; margin-inline: -6px }
 .dtrun + .dcoderen.tool, .dcoderen.tool + .dtrun, .dtrun + .dtrun { margin-top: -9px }
@@ -1341,7 +1042,7 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dtrun > button:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) }
 .dtrun > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
 .dtrun .ki { display: grid; place-items: center; color: var(--dim) }
-.dtrun .sm, .dthink .ln { min-width: 0; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.dtrun .sm { min-width: 0; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .dtrun .cv { display: grid; place-items: center; color: var(--dim); transition: transform .2s var(--ease) }
 .dtrun .cv svg { width: 12px; height: 12px }
 .dtrun.open .cv { transform: rotate(90deg) }
@@ -1389,20 +1090,6 @@ button.dachip:hover { border-color: var(--border-hi) }
 @media (max-width: 520px) { .dteam-open .meta .model { display: none } }
 .dcoderturn .stats { min-width: 0; color: var(--dim); margin-left: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .dcoderturn .hd { min-width: 0 } .dcoderturn .hd > span:first-child, .dcoderturn .hd > svg, .dcoderturn .when { flex: none }
-/* The newest entry, when the reader scrolled up. */
-.dagjump { position: sticky; bottom: 6px; z-index: 2; align-self: center; flex: none; display: inline-flex; align-items: center; gap: 6px; margin-top: auto; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--elev); color: var(--fg); font: inherit; font-size: 12px; line-height: 18px; box-shadow: 0 6px 18px color-mix(in srgb, var(--shade) 35%, transparent); cursor: pointer }
-.dagjump { margin-bottom: -28px }
-.dagjump[hidden] { display: none }
-/* The conversation's scrollbar: the view's place and a tick at each message the user sent. */
-.agbodyw { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column }
-.agrail { position: absolute; top: 4px; bottom: 4px; right: 3px; width: 12px; z-index: 3; cursor: default }
-.agrail.off { visibility: hidden; pointer-events: none }
-.agrail .th { position: absolute; left: 3px; right: 3px; border-radius: 3px; background: color-mix(in srgb, var(--fg) 16%, transparent) }
-.agrail:hover .th { background: color-mix(in srgb, var(--fg) 28%, transparent) }
-.agrail .tk { all: unset; position: absolute; left: 0; right: 0; height: 2px; border-radius: 1px; background: var(--accent); opacity: .75; cursor: pointer }
-.agrail .tk:hover, .agrail .tk:focus-visible { opacity: 1; height: 4px; margin-top: -1px }
-.agpeek { position: absolute; right: 18px; width: max-content; max-width: min(420px, 70vw); transform: translateY(-50%); padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--elev); box-shadow: 0 6px 20px rgb(0 0 0 / .28); font-size: 12.5px; line-height: 18px; color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; pointer-events: none }
-.dagjump:hover { border-color: var(--border-hi) }
 /* Code blocks in replies, with a copy button; tables. */
 /* Wide code and tables: a thin bar of their own, not the system's, which grows over the last line. */
 html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-webkit-scrollbar { width: 5px; height: 5px }
@@ -1421,7 +1108,6 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .derrcard { display: grid; gap: 3px; padding: 10px 12px; border-radius: var(--radius); border: 1px solid color-mix(in srgb, var(--err) 45%, transparent); background: color-mix(in srgb, var(--err) 7%, transparent); width: 100%; max-width: 800px; margin-inline: auto }
 .derrcard b { color: var(--hot); font-weight: 600; font-size: 13px }
 .derrcard span { font-size: 12.5px; line-height: 18px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere }
-.dcoder .q { border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 6%, transparent) }
 /* A thought: one line, "Thinking" with a sweep while it arrives, "Thought for 12s" once done; a click opens its text. */
 .dthink { display: grid; min-width: 0 }
 .dthink > button { all: unset; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 1px 0; font-size: 12.5px; color: var(--muted); cursor: pointer }
@@ -1452,8 +1138,6 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .dthink.dstep .lb { font-size: 12px; line-height: 16px }
 .dthink.dstep .tx { border-left-width: 1px; font-size: 12px }
 @media (prefers-reduced-motion: reduce) { .dthink.live .lb { animation: none; background: none; color: var(--muted) } .dthink .bd, .dthink .cv { transition: none } }
-.dcoderen.qa { display: grid; gap: 2px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); white-space: normal }
-.dcoderen.qa .q { font-size: 12.5px; color: var(--muted) } .dcoderen.qa .a { font-size: 13.5px }
 .dcoderen img.pic:not([src]) { width: 120px; height: 80px; background: var(--surface) }
 .ag-queue { display: grid; grid-template-columns: minmax(0, 1fr) }
 .ag-queue .it { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--dim) }
@@ -1469,35 +1153,17 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .ag-queue .it.failed .w { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--err) } .ag-queue button:disabled { cursor: default; opacity: .5 }
 .ag-queue .qpic { flex: none; width: 24px; height: 24px; object-fit: cover; border: 1px solid var(--border); border-radius: 5px }
 .ag-queue .qatt { flex: 0 1 auto; min-width: 40px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 6px; border: 1px solid var(--border); border-radius: 5px; font: 11px/16px var(--mono); color: var(--fg) }
-#agstop[disabled] { opacity: .6; cursor: default }
 /* Enter sends on a desktop; the phone layout shows a button. */
-#agsend { display: none }
-#agmodel { flex: none; display: flex } #agmodel .agc-pill.agm { font-size: 12px; max-width: 260px; overflow: hidden; white-space: nowrap }
-#agmodel .agc-pill.agm[disabled] { opacity: .55; cursor: default }
-#agmode { flex: none; display: flex } #agmode:empty { display: none }
-#agmode .agmode { font-size: 12px; white-space: nowrap; color: var(--muted); border: 1px solid transparent }
-#agmode .agmode.on { color: var(--fg); border-color: var(--ok) }
-.ag-plan { display: grid; gap: 10px; margin: 10px 16px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface) }
-.ag-plan .h { display: flex; gap: 8px; align-items: baseline }
-.ag-plan .h small { color: var(--muted); font-size: 12px }
-.ag-plan .md { max-height: 40vh; overflow-y: auto }
-.ag-plan .acts { display: flex; gap: 8px }
 .dcoderen.agent > .pics { flex-wrap: nowrap; overflow-x: auto; gap: 8px; margin-top: 8px }
 .dcoderen.agent > .pics .pic { height: 160px; max-height: 160px; width: auto; max-width: none; border-radius: var(--radius-sm); flex: none }
 .dcoderen.agent > .pics img.pic:not([src]) { width: 240px }
-.dcoderen.agent a.imgl { font-family: var(--mono); font-size: 12.5px; color: var(--accent); text-decoration: underline; cursor: pointer }
-.dcoderen.tool .pics .pic, .dfoldpics .pic { height: 44px; max-height: 44px; width: auto; border-radius: 5px; opacity: .6 }
-.dcoderen.tool .pics img.pic:not([src]), .dfoldpics img.pic:not([src]) { width: 66px }
-.dfoldpics { margin-top: -6px; padding-left: 24px }
+.dcoderen.tool .pics .pic { height: 44px; max-height: 44px; width: auto; border-radius: 5px; opacity: .6 }
+.dcoderen.tool .pics img.pic:not([src]) { width: 66px }
 .dhints.slim { padding: 2px 16px 6px; border-top: 0; background: none; font-size: 11px; color: var(--dim); gap: 4px 12px }
 .dhints.slim kbd { font-size: 10.5px }
 .dcoderlog { display: flex; flex-direction: column; gap: 12px; font-size: 14px; line-height: 21px }
 /* A session's log draws only the turns near the view, one .agturn each,
    and spacers for the rest (logwindow.ts), which keeps the view in place itself. */
-#agbody { overflow-anchor: none }
-.agturn { display: flex; flex-direction: column; gap: 12px; min-width: 0 }
-.agturn[hidden], .agspace[hidden] { display: none }
-.agspace { flex: none }
 .dcoderen { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0 }
 /* The prompt is a bubble on the right, so it stands apart from the reply; its "You" label is for screen readers. */
 .dcoderen.user { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; align-self: flex-end; max-width: 78%; padding: 8px 13px; border-radius: 16px 16px 5px 16px;
@@ -1511,30 +1177,7 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .dprompt-edit textarea { width: 100%; max-height: 320px; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--fg); font: inherit; -webkit-user-select: text; user-select: text }
 .dprompt-edit .note { font-size: 12px; line-height: 16px; color: var(--muted) }
 .dprompt-edit .acts { display: flex; justify-content: flex-end; gap: 6px }
-.dcoderen.fromsession { display: grid; gap: 2px; padding: 6px 10px; border-left: 2px solid var(--border); font-size: 13px; line-height: 19px; white-space: pre-wrap }
-.dcoderen.fromsession b { font-size: 11.5px; font-weight: 600; color: var(--muted) }
-.dcoderen.fromsession .who { margin-left: 6px; font-weight: 500 }
 /* A child's reply has its own session header and the usual Markdown body. */
-.dcoderen.kidreply { display: grid; border: 1px solid var(--border); border-radius: 8px; white-space: normal }
-.kidreply .kh { all: unset; cursor: pointer; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px; border-bottom: 1px solid var(--border); border-radius: 8px 8px 0 0; font-size: 12.5px; color: var(--muted) }
-.kidreply .kh:hover { background: var(--elev) }
-.kidreply .kh:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
-.kidreply .kh > .dcoderav { width: 20px; height: 20px; border-radius: 4px; font-size: 8px; flex: none }
-.kidreply .kh > svg { flex: none }
-.kidreply .kh > b { color: var(--fg); font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0 }
-.kidreply .kh .m { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 }
-.kidreply .kh .ks { margin-left: auto; flex: none; font-size: 12px }
-.kidreply .dcoderen.agent.md { padding: 10px 12px; overflow: hidden }
-.kidreply .md :is(p, ul, ol) { margin: 0 0 8px }
-.kidreply .md :is(ul, ol) { padding-left: 20px }
-.kidreply .md :not(pre) > code { font-family: var(--mono); font-size: 12.5px; background: var(--elev); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px }
-.kidreply .md a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px }
-.kidreply .dcoderen.agent.md pre.dcode { display: flex; align-items: flex-start; gap: 8px; overflow: hidden }
-.kidreply .dcoderen.agent.md pre.dcode .dcopy { position: static; order: 1; flex: none; opacity: 1 }
-.kidreply .md pre code { display: block; flex: 1; min-width: 0; overflow-x: auto; white-space: pre; overflow-wrap: normal }
-.dcoderen.thingyctx { font-size: 12px; color: var(--muted) }
-.dcoderen.thingyctx summary { cursor: pointer; width: max-content }
-.dcoderen.thingyctx pre { margin: 4px 0 0; padding: 6px 8px; max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); font: 11.5px/16px var(--mono, monospace); white-space: pre-wrap }
 .dcoderen.user details.paste { display: block; margin: 4px 0; border: 1px solid var(--border); border-radius: var(--radius-sm); white-space: normal }
 .dcoderen.user details.paste summary { cursor: pointer; padding: 3px 8px; font-size: 12px; color: var(--muted) }
 /* What the user wrote, from Markdown, as the agent's below. */
@@ -1563,16 +1206,8 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .dbody .dcoderen.tool .out { grid-column: 2 / -1; margin: 3px 0 0; padding: 6px 9px; border-radius: var(--radius-sm); background: var(--surface); font-family: var(--mono); font-size: 11.5px; line-height: 17px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere }
 .dbody .dcoderen.tool.open .out { color: var(--dim) }
 .dbody .dcoderen.tool .out.all { max-height: 320px; overflow: auto; color: var(--muted) }
-.dbody .dcoderen.tool .cmd { grid-column: 2 / -1; margin: 3px 0 0; padding: 0; border: 0; background: none; font: 11.5px/17px var(--mono); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere }
-.dcoderen.tool .exit { font: 11px/20px var(--mono); color: var(--hot) }
 /* A call to the session's Thingy tools: what it did, the machine, the command or prompt, the file count and how it stands. */
-.dbody .dcoderen.tool.thingy .tt.bp { display: flex; align-items: center; gap: 6px; min-width: 0; font-family: inherit }
-.dcoderen.tool.thingy .bi { flex: none; display: grid; color: var(--accent) }
 .dcoderen.tool.thingy .v { flex: none; color: var(--fg) }
-.dcoderen.tool.thingy .mc { flex: none; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; font-size: 11.5px; line-height: 17px; color: var(--fg) }
-.dcoderen.tool.thingy .bp code { min-width: 0; font: 12px var(--mono); color: var(--muted); background: none; border: 0; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.dcoderen.tool.thingy .bs { font-size: 11px; line-height: 20px; color: var(--dim); white-space: nowrap }
-.dcoderen.tool.thingy.failed .bs { color: var(--hot) }
 .dcoderen.tool button.more { all: unset; cursor: pointer; grid-column: 2 / -1 }
 .dbody .dcoderen.tool.failed .out { border-color: color-mix(in srgb, var(--err) 35%, transparent) }
 .dcoderen.tool .more { grid-column: 2 / -1; font-size: 11.5px; line-height: 18px; padding-top: 2px; color: var(--dim) }
@@ -1582,41 +1217,13 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .dcoderen.compacted { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 12px; line-height: 16px; margin: 16px 0 }
 .dcoderen.compacted::after { content: ""; height: 1px; flex: 1; background: var(--border) }
 /* The files a turn made: one name, or a folded row that opens to them by kind. */
-.dcoderen.mf { white-space: normal; margin: 6px 0 10px }
-.dcoderen.mf .mf-head { all: unset; cursor: pointer; display: inline-flex; align-items: baseline; gap: 6px; color: var(--muted) }
-.dcoderen.mf .mf-head:hover { color: var(--fg) }
-.dcoderen.mf .mf-head small { font-size: 12px; opacity: .75 }
-.dcoderen.mf .mf-car { width: 10px; display: inline-block; transition: transform .12s }
-.dcoderen.mf.open .mf-car { transform: rotate(90deg) }
-.dcoderen.mf .mf-grp { display: none; margin: 8px 0 0 16px }
-.dcoderen.mf.open .mf-grp { display: block }
-.dcoderen.mf .mf-grp > small { display: block; color: var(--muted); font-size: 11px; margin-bottom: 4px }
-.dcoderen.mf .mf-chips { display: flex; flex-wrap: wrap; gap: 4px }
-.dcoderen.mf .mf-chip { all: unset; cursor: pointer; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; font: 11.5px var(--mono); color: var(--fg) }
-.dcoderen.mf .mf-chip:hover { background: color-mix(in srgb, var(--fg) 6%, transparent) }
-.dcoderen.mf .mf-name { all: unset; cursor: pointer; font-family: var(--mono); color: var(--fg); text-decoration: underline dotted var(--dim); text-underline-offset: 3px }
-.dcoderen.mf .mf-name:hover { text-decoration-color: var(--fg) }
 .dcoderturn { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--border) }
 /* The running turn's clock stays in view as its steps scroll. */
 .dcoderturn .hd { all: unset; display: inline-flex; min-width: 0; align-items: center; gap: 6px; font-size: 13px; line-height: 20px; color: var(--muted); font-variant-numeric: tabular-nums }
 .dcoderturn button.hd { cursor: pointer } .dcoderturn button.hd:hover { color: var(--fg) }
 .dcoderturn button.hd svg { transition: transform .15s var(--ease) } .dcoderturn button.hd.open svg { transform: rotate(90deg) }
 .dcoderturn .when { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums }
-.dprogress-collapse { all: unset; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 4px; color: var(--muted); cursor: pointer }
-.dprogress-collapse svg { transform: rotate(-90deg) }
-.dprogress-collapse:hover { color: var(--fg); background: var(--elev) }
-.dprogress-collapse:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
-#agentGo { flex: none; align-self: center; font-size: 12.5px }
 /* Images waiting to go to a coding agent, and those sent, as in the mock. */
-.ag-att { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 16px 12px; align-items: center }
-.ag-att .att { position: relative; display: flex; align-items: center; gap: 8px; max-width: 240px; padding: 4px 26px 4px 4px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--elev); font-size: 12px; color: var(--muted) }
-.ag-att .att img { display: block; width: 36px; height: 26px; border-radius: 5px; object-fit: cover; flex: none }
-.ag-att .att .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.ag-att .att button { position: absolute; right: 5px; border: 0; background: transparent; color: var(--muted); padding: 2px; display: grid }
-.ag-att .att button:hover { color: var(--fg) }
-.ag-att .att .preview { position: static; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0; color: inherit; font: inherit; text-align: left; cursor: zoom-in }
-.ag-att .att .preview:hover { color: var(--fg) }
-.ag-att .att button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-sm) }
 .dcoderen .pics { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; white-space: normal }
 .dcoderen .pic { display: block; max-width: 160px; max-height: 110px; border-radius: var(--radius-sm); border: 1px solid var(--border); object-fit: cover; cursor: zoom-in }
 .dcoderen .pic.none { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; font-size: 12px; color: var(--muted); background: var(--surface) }
@@ -1624,106 +1231,6 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 /* Rows standing in for a part of a page the server has not answered yet. */
 .dskel-rows { display: grid; gap: 12px; padding: 10px 0 12px }
 .dskel { height: 10px; border-radius: 5px; background: var(--elev) }
-
-/* At most 760px wide, centered; a narrow window keeps the 16px gutter. */
-.cc-pjc { flex: none; margin: 0 max(16px, calc((100% - 760px) / 2)) 14px; display: grid; gap: 6px }
-.cc-pjc .box { position: relative; border: 1px solid var(--border); border-radius: var(--radius); background: color-mix(in srgb, var(--elev) 92%, transparent); padding: 10px 10px 8px 12px; display: grid; gap: 8px }
-.cc-pjc .box:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, transparent) }
-.cc-pjc textarea { display: block; width: 100%; resize: none; min-height: 21px; max-height: 200px; line-height: 21px; overflow-y: hidden; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin }
-.cc-pjc input, .cc-pjc textarea { border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; font-size: 14px; caret-color: var(--accent); padding: 0; min-width: 0; -webkit-user-select: text; user-select: text }
-.cc-pjc input::placeholder, .cc-pjc textarea::placeholder { color: var(--dim) }
-.cc-pjc .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap }
-.cc-pjc .choices { display: contents }
-.cc-pjc .sp { flex: 1 }
-.cc-pjc .pill { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: transparent; color: var(--fg); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; max-width: 100% }
-.cc-pjc .pill[hidden] { display: none }
-.cc-pjc .pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
-.cc-pjc .pill:hover { background: color-mix(in srgb, var(--fg) 6%, transparent) }
-.cc-pjc .pill[disabled] { color: var(--dim); cursor: default; background: transparent }
-.cc-pjc .pill small { color: var(--muted); font-size: 12px }
-.cc-pjc .pill .cc-ag { display: grid; place-items: center; border: 1px solid var(--border); background: var(--elev); width: 18px; height: 18px; border-radius: 5px; font-size: 8.5px; flex: none }
-.cc-pjc .pill svg { color: var(--muted); flex: none }
-.cc-pjc .pill .cc-ag.claude { color: #F2A27A }
-.cc-pjc .pill .cc-ag.codex svg { color: inherit }
-.cc-pjc .pill[aria-expanded="true"] { background: color-mix(in srgb, var(--fg) 6%, transparent) }
-.cc-pjc .note { padding: 0 4px; font-size: 11.5px; color: var(--muted) }
-.cc-pjc .cc-err { color: var(--err); font-size: 12px }
-.cc-pjc .cc-err:empty { display: none }
-.cc-pjc .ag-att { padding: 0 }
-.cc-pjc .ag-att[hidden] { display: none }
-.cc-pjc .box.dropping { border-color: var(--accent) }
-.cc-pjc input.branch { height: 28px; width: 30ch; max-width: 100%; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace }
-.cc-pjc input.branch:focus { border-color: color-mix(in srgb, var(--accent) 60%, transparent) }
-
-/* Harness picker and start menus. */
-.agc-pill { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: var(--radius-sm); font-size: 13px; color: var(--fg); min-width: 0; white-space: nowrap }
-.agc-pill:hover, .agc-pill[aria-expanded="true"] { background: color-mix(in srgb, var(--fg) 6%, transparent) }
-.agc-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
-.agc-pill[disabled], .agc-menu button[disabled] { color: var(--dim); cursor: default; background: transparent }
-.agc-pill small { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis }
-.agc-pill svg { color: var(--muted); flex: none }
-.agc-pill .mono, .agc-menu .mono, .agc-list .mono { font-family: var(--mono); font-size: 12px }
-.cc-pjc .cc-ag, :is(#agmodel, #agpickm) .cc-ag { width: 22px; height: 22px; border-radius: var(--radius-sm); display: grid; place-items: center; font-size: 9.5px; font-weight: 600; border: 1px solid var(--border); background: var(--elev); flex: none }
-.cc-pjc .cc-ag.claude, :is(#agmodel, #agpickm) .cc-ag.claude { color: #F2A27A } .cc-pjc .cc-ag.codex, :is(#agmodel, #agpickm) .cc-ag.codex { color: var(--fg) }
-.agc-pill .cc-ag.codex svg { color: inherit }
-.agc-type { position: relative; flex: 1; min-width: 200px }
-.agc-type input { width: 100%; box-sizing: border-box; padding: 5px 9px; border-radius: var(--radius-sm); border: 1px solid var(--accent); background: var(--surface); color: var(--fg); font-family: var(--mono); font-size: 12.5px; outline: 0; caret-color: var(--accent) }
-.agc-type .agc-menu { left: 0; right: 0 }
-.agc-type.base { flex: 0 1 220px; min-width: 160px }
-.agc-why { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-radius: var(--radius); border: 1px solid var(--border); font-size: 12.5px; color: var(--muted) }
-.agc-why[hidden] { display: none }
-.agc-why b { color: var(--fg); font-weight: 500 }
-.agc-note { display: flex; gap: 8px; align-items: center; padding: 0 6px; font-size: 12.5px; color: var(--muted) }
-.agc-help { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; display: grid; gap: 8px; font-size: 13px }
-.agc-help ol { margin: 0; padding-left: 18px; color: var(--muted); display: grid; gap: 3px }
-.agc-pick { position: fixed; top: 0; left: 0; z-index: 30; width: min(640px, calc(100vw - 16px)); box-sizing: border-box; display: grid; grid-template-columns: 58px minmax(0, 1fr) 184px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--deep); box-shadow: 0 18px 50px color-mix(in srgb, var(--shade) 50%, transparent); --pick-h: 340px; max-height: var(--pick-h); overflow: hidden auto; scrollbar-width: thin }
-.agc-rail { display: grid; align-content: start; gap: 8px; padding: 12px 11px; border-right: 1px solid var(--border); box-sizing: border-box; max-height: calc(var(--pick-h) - 2px); overflow-y: auto; scrollbar-width: none }
-.agc-rail button { all: unset; cursor: pointer; width: 34px; height: 34px; border-radius: var(--radius-sm); display: grid; place-items: center; position: relative }
-.agc-rail button[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent) }
-.agc-rail button[aria-pressed="true"]::after { content: ""; position: absolute; right: -9px; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--accent) }
-.agc-rail button[disabled] { opacity: .35; cursor: default }
-.agc-rail .cc-ag { width: 26px; height: 26px; font-size: 10px }
-.agc-list { display: grid; align-content: start; max-height: calc(var(--pick-h) - 2px); overflow-y: auto; scrollbar-width: thin; min-width: 0; padding-bottom: 8px; box-sizing: border-box }
-.agc-find { position: sticky; top: 0; z-index: 1; padding: 12px 12px 8px; background: var(--deep) }
-.agc-models { display: grid; align-content: start; min-width: 0 }
-.agc-search { display: block; width: 100%; box-sizing: border-box; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--fg) 4%, transparent); color: var(--fg); font: inherit; font-size: 13px; outline: 0; caret-color: var(--accent) }
-.agc-search::placeholder { color: var(--dim) }
-.agc-search:focus { border-color: color-mix(in srgb, var(--accent) 70%, transparent) }
-#agmodels { display: grid }
-.agc-list button { all: unset; cursor: pointer; display: flex; align-items: center; gap: 8px; min-height: 22px; margin: 0 6px; padding: 6px 10px; border-radius: var(--radius-sm); font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.agc-list button:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) }
-.agc-list button.hi { background: color-mix(in srgb, var(--fg) 8%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent) }
-.agc-list button.on { background: color-mix(in srgb, var(--accent) 14%, transparent) }
-.agc-list button small { color: var(--muted); font-size: 11.5px; margin-left: auto; overflow: hidden; text-overflow: ellipsis }
-.agc-list .none, .agc-think .none { margin: 8px 16px; font-size: 12px; color: var(--dim); line-height: 17px; display: flex; gap: 6px; align-items: center }
-.agc-think { border-left: 1px solid var(--border); padding: 14px 0 10px; display: grid; align-content: start; box-sizing: border-box; max-height: calc(var(--pick-h) - 2px); overflow-y: auto; scrollbar-width: thin }
-.agc-think h5 { margin: 0 16px 8px; font-size: 12px; font-weight: 500; color: var(--muted); display: flex; justify-content: space-between; gap: 6px }
-.agc-think button { all: unset; cursor: pointer; display: flex; justify-content: space-between; align-items: center; min-height: 22px; margin: 0 6px; padding: 6px 10px; border-radius: var(--radius-sm); font-size: 13px }
-.agc-think button:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) }
-.agc-think button.on { background: color-mix(in srgb, var(--accent) 14%, transparent) }
-.agc-think button svg { color: var(--accent) }
-.agc-menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 8; min-width: 240px; max-width: calc(100vw - 32px); max-height: 320px; overflow-y: auto; padding: 4px 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--deep); box-shadow: 0 14px 40px color-mix(in srgb, var(--shade) 45%, transparent) }
-.agc-menu.base { left: auto; right: 0 }
-.agc-menu button { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 8px; align-items: center; width: 100%; padding: 7px 12px; font-size: 13px; color: var(--fg) }
-.agc-menu button > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.agc-menu button:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) }
-.agc-menu button small { color: var(--muted); font-size: 11.5px }
-.agc-menu button.on { background: color-mix(in srgb, var(--accent) 14%, transparent) }
-.agc-menu .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent) }
-.agc-menu .dot.off { background: var(--dim) }
-.agc-menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0 }
-/* Placed by its pill over the page (placeMenu), so no box clips it. */
-.agc-menu.float { position: fixed; z-index: 40; right: auto; bottom: auto; overscroll-behavior: contain }
-/* The machine menu's harness column lines up across rows. */
-.agc-menu.cols { display: grid; grid-template-columns: 10px auto minmax(0, 1fr); column-gap: 8px }
-.agc-menu.cols > button { grid-column: 1 / -1; grid-template-columns: subgrid }
-.agc-menu.cols > hr { grid-column: 1 / -1; width: 100% }
-.agc-menu.cols small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-@media (max-width: 520px) { .agc-pick { grid-template-columns: 48px minmax(0, 1fr) } .agc-think { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--border) } }
-/* Harness badges show each agent's own logo; OpenCode keeps letters. */
-.cc-ag.mark, .dcoderav.mark { padding: 0 }
-.cc-ag.mark svg, .dcoderav.mark svg { width: 58%; height: 58%; display: block }
-.agkeys.away { visibility: hidden }
 /* Composers (chat/compose.ts): a long paste is a pill, the part sent as code
    has a dim outline. Both are drawn on a layer behind the field's own text. */
 .cx-field { position: relative; z-index: 1 }
@@ -1737,20 +1244,6 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .cx-pop .h b { color: var(--fg); font-weight: 500 }
 .cx-pop .h .sp { flex: 1 }
 .cx-pop pre { margin: 0; padding: 8px 12px; max-height: 220px; overflow: auto; font: 11.5px/17px var(--mono); color: var(--muted); white-space: pre }
-
-/* Settings, Git hosts: one row per host, chips under it. */
-.dgit { display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 8px; row-gap: 6px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px }
-.dgit > :not(.ic) { grid-column: 2 }
-.dgit .ic { display: grid; place-items: center; color: var(--fg) }
-.dgit.off .ic { opacity: .45 }
-.dgit .l1 { display: flex; align-items: center; gap: 8px; min-width: 0 }
-.dgit .l1 b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.dgit .acts { margin-left: auto; display: flex; gap: 4px; align-items: center; flex: none }
-.dgit .l2 { display: flex; flex-wrap: wrap; gap: 4px }
-.dgchip { font-size: 11px; line-height: 18px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); white-space: nowrap; flex: none }
-.dgchip.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent) }
-.dgchip.err { color: var(--err); border-color: color-mix(in srgb, var(--err) 45%, transparent) }
-.dbtn.dico { width: 26px; min-height: 24px; padding: 0; justify-content: center }
 
 /* Settings, Appearance: the skins as swatches, dark then light. */
 .dappearance {
@@ -1797,40 +1290,30 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
   .dpalettes { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
 
-
 /* Pieces shared by the views built from HTML strings. */
 .dline { display: flex; align-items: center; gap: 8px }
 .dline.tight { gap: 6px }
-.dline.wrap { flex-wrap: wrap }
 .dpush { margin-left: auto }
-.dacts { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: none }
 .dcol { flex: 1; min-width: 0; display: grid }
 .dcol0 { min-width: 0 }
-.dstack { display: grid; gap: 2px; min-width: 0 }
 .dfill { flex: 1 }
 .dgrid6 { display: grid; gap: 6px }
 .dgrid8 { display: grid; gap: 8px }
 .dtwo { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
 .dmut { color: var(--muted) }
-.dsub { font-size: 11.5px; color: var(--muted) }
 .dfine { font-size: 12px; color: var(--muted) }
-.dsm { font-size: 12.5px }
 .dtitle { font-size: 13.5px }
 .dbig { font-size: 14px }
 .dlink { color: var(--accent) }
 /* A turn opened at from a memory, lit for a moment. */
 .turn.jumped { animation: turn-jumped 2s ease-out }
 @keyframes turn-jumped { 0%, 40% { background: color-mix(in srgb, var(--accent) 18%, transparent) } 100% { background: transparent } }
-.dell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .dblock { display: block }
 .dmuted.dinline { display: inline }
 .dmuted.dcenter, .dline.dcenter { justify-content: center }
 .dpad { padding: 8px 10px }
 .dpadx { padding: 8px 18px 0 }
-.dpy { padding: 6px 0 }
 .dpt { padding-top: 10px }
-.dind { padding-left: 15px }
-.dmt6 { margin-top: 6px }
 .dm8 { margin: 8px }
 .dcardm { margin: 12px 16px 0 }
 .dgap { margin: 6px 0 10px }
@@ -1841,15 +1324,12 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .dalignt { align-items: flex-start }
 .dpull { margin-top: -6px }
 .dicon { color: var(--dim); display: grid }
-.dmark { width: 16px; display: grid; place-items: center }
 .dstopico { width: 9px; height: 9px; border-radius: 2px; background: currentColor }
 .ddot.hot { background: var(--hot) }
 .code.big { font-size: 22px; font-weight: 600 }
 .dfield input.mono.plain { text-transform: none }
 .dlist.top { padding-top: 8px }
 /* The waiting list takes the keys itself; its selected row shows where they go. */
-#wtlist:focus { outline: none }
-#wtlist .dmuted { padding: 8px 10px }
 .dsec.flat.top { padding-top: 6px }
 .dsec.bare { border: 0; padding-left: 10px }
 .dbody.pt { padding-top: 12px }
@@ -1858,9 +1338,6 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .dchips.dchipbar { padding: 8px 16px 2px }
 .dsave { flex: none; display: inline-flex; gap: 4px; align-items: center }
 .dtext { font-size: 13.5px; line-height: 18px; color: var(--fg) }
-.dbanner { padding: 10px 16px; border-top: 1px solid var(--border) }
-.dbanner.dtakeover { display: flex; align-items: center; gap: 8px }
-.dtakeover > span:first-child { flex: 1 }
 .dfile .go { color: var(--muted); display: grid }
 .dworkq > .dmuted { justify-content: center; font-size: 11.5px; color: var(--dim) }
 #kbody { font-size: 13px; line-height: 19px }
@@ -1871,186 +1348,26 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 /* A card asking before something (confirmCard). */
 .dask { padding: 10px 12px; display: grid; gap: 8px }
 .dask.dline { display: flex }
-/* A coding agent's card, in a chat and on its page. */
-.dcoder { padding-bottom: 12px }
-.dcoder .head { background: color-mix(in srgb, var(--accent) 10%, transparent) }
-.dcoder .row.note { padding: 8px 12px 0; color: var(--muted) }
-.dcoder > .dups { padding: 10px 12px 0 }
-.dcoder .q b { font-weight: 600 }
-.dcoder .q code { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere }
 /* Settings: sign-ins and keys. */
-.dcreds { display: grid }
-.dcreds b, .dbox b { font-weight: 600 }
-.dcreds code, .dbox code { font-size: 11px }
-.dbox { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; margin-top: 12px }
-.dbox > .dline { gap: 10px }
-.dlead { font-size: 12.5px; color: var(--muted); margin: 4px 0 8px; max-width: 60ch }
 .dsecret { flex: 1; font-family: var(--mono); font-size: 12.5px }
-.dcred-form { padding: 10px 0; border-bottom: 1px solid var(--border); display: grid; gap: 8px; font-size: 13px }
-.dflow { padding: 8px 10px; margin: 4px 0; border-radius: var(--radius-sm); background: var(--elev); border: 1px solid var(--border); font-size: 12.5px; display: grid; gap: 6px }
-.dflowcode { font-family: var(--mono); font-size: 18px; font-weight: 600; letter-spacing: .1em; -webkit-user-select: all; user-select: all; cursor: text }
 /* A state chip: neutral, or coloured by what it says. Built by stateChip. */
 .chip { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); font-size: 10.5px; font-weight: 600; line-height: 17px; white-space: nowrap }
 .chip.running, .chip.run, .chip.done { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent) }
 .chip.blocked, .chip.wait, .chip.medium { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent) }
 .chip.bad, .chip.high { color: var(--err); border-color: color-mix(in srgb, var(--err) 45%, transparent) }
 .chip.review { color: var(--link); border-color: color-mix(in srgb, var(--link) 45%, transparent) }
-.chip.term { color: var(--fg) }
 .chip.dropped { color: var(--dim); text-decoration: line-through }
-/* A running research's steps. */
-.cc-rsteps { display: flex; gap: 3px; width: 54px; flex: none }
-.cc-rsteps i { flex: 1; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--fg) 8%, transparent) }
-.cc-rsteps i.done { background: color-mix(in srgb, var(--ok) 70%, transparent) }
-.cc-rsteps i.now { background: var(--accent) }
-/* ⇧esc: a dock fills the session over the conversation; its width and place are untouched. */
-.agpane.zoomed > .agpane-content { position: absolute; inset: 0; z-index: 3; background: var(--surface) }
-.agshell.zoomed .agdiv { visibility: hidden; pointer-events: none }
-#agtasks:empty { display: none }
-/* Queued steers never take more than about a third of the session. */
-.ag-worklist { max-height: 30vh; overflow-y: auto; overscroll-behavior: contain }
-.ag-workline { display: none }
-/* Background commands are one line; their rows and Stop buttons are in the Running tab. */
-.ag-tasks { display: inline-flex; align-items: center; gap: 8px; margin: 6px 16px 0; padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font: inherit; font-size: 12px; color: var(--muted); cursor: pointer }
-.ag-tasks:hover { color: var(--fg) }
-/* The worktree dropdown in a dock's header. */
-.agwtw { position: relative; margin-left: auto; flex: none }
-.agwtw[hidden] { display: none }
-.agwt { display: inline-flex; align-items: center; gap: 4px; width: auto; padding: 0 6px; max-width: 150px }
-.agwt code { font: 11.5px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.agwtm { position: absolute; top: calc(100% + 4px); right: 0; z-index: 9; width: 250px; padding: 4px; display: grid; gap: 1px; border: 1px solid var(--border); border-radius: 8px; background: var(--elev); box-shadow: 0 10px 30px color-mix(in srgb, var(--shade) 40%, transparent) }
-.agwtm button { all: unset; cursor: pointer; position: relative; display: grid; gap: 1px; padding: 5px 8px; border-radius: 5px; font-size: 12.5px; color: var(--fg) }
-.agwtm button:hover, .agwtm button:focus-visible { background: color-mix(in srgb, var(--fg) 8%, transparent) }
-.agwtm button[aria-checked="true"]::after { content: "\2713"; position: absolute; right: 8px; top: 6px; color: var(--muted) }
-.agwtm code { font: 12px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.agwtm small { color: var(--dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.agwtm hr { border: 0; border-top: 1px solid var(--border); margin: 3px 0 }
-.cm-menu { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 20; max-height: 264px; overflow: auto; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev); box-shadow: 0 10px 30px color-mix(in srgb, var(--shade) 35%, transparent); font-size: 13px; line-height: 18px; scrollbar-width: thin }
-.cm-menu[hidden] { display: none }
-.cm-row { display: flex; align-items: baseline; gap: 10px; padding: 4px 8px; border-radius: 6px; cursor: pointer; min-width: 0 }
-.cm-row.on, .cm-row:hover { background: color-mix(in srgb, var(--accent) 16%, transparent) }
-.cm-row .n { flex: none; color: var(--fg); font-weight: 500 }
-.cm-row .d { flex: 1; min-width: 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.cm-row small { flex: none; color: var(--dim); font-size: 11.5px }
 
 /* Moving a session to another machine: the machine menu in the head, the steps above the composer. */
 .dhead { position: relative }
-.mvb { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; padding: 0 5px; margin-left: -5px; border-radius: 5px; font-size: 12px; color: var(--muted) }
-.mvb:hover:not(:disabled), .mvb[aria-expanded="true"] { background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg) }
-.mvb:disabled { cursor: default }
-.mvb svg { opacity: .7 }
-.mvm { left: 50px; right: auto; top: calc(100% - 8px); width: 300px }
-.mvm .mvh { padding: 4px 8px 3px; font-size: 11px; color: var(--dim) }
-.mvm button[disabled] { opacity: .45; cursor: default }
-.mvm button[disabled]:hover { background: none }
-.mvm b { font-weight: 500 }
-#agmovebox { position: relative }
-.mvwarning { position: absolute; bottom: 0; left: 16px; right: 16px; z-index: 3; padding: 10px 12px; background: var(--elev); border: 1px solid var(--border); border-radius: 6px; color: var(--fg); font-size: 12px }
-.mvs { flex: none; display: grid; gap: 5px; padding: 8px 16px; border-top: 1px solid var(--border); font-size: 12.5px }
-.mvs .h { display: flex; align-items: center; gap: 8px; min-height: 24px }
-.mvs .h b { font-weight: 500 }
-.mvs .sp { flex: 1 }
-.mvs .t { color: var(--muted) }
-.mvs .r { display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums }
-.mvs .r.todo { color: var(--dim) }
-.mvs .mk { width: 14px; height: 14px; display: inline-grid; place-items: center; flex: none; color: var(--ok) }
-.mvs .r.todo .mk::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--dim) }
-.mvs .mk .dspin { width: 11px; height: 11px }
-.mvs.bar { display: flex; align-items: center; gap: 8px }
-/* The sessions and the copies scroll as one: two .dlist scrollers side by side
-   would split the height and squeeze the sessions to a row or two. */
-.dagscroll { flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-width: none; display: flex; flex-direction: column }
-.dagscroll::-webkit-scrollbar { display: none }
-.dagscroll > .dlist { flex: none; overflow: visible }
-
-.agrunninglist { flex: 1; min-height: 0; overflow: auto; padding: 4px }
-.agrunningrow { cursor: default }
-.agrunningrow .t { cursor: pointer }
-.agrunningrow.whole .t b { white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text }
-.agrunningrow .r { display: flex; gap: 6px; align-items: center }
-.agrunningrow .dbtn { padding: 2px 10px; min-height: 0; font-size: 12px }
-.agrunningerror { padding: 8px }
 
 /* Session shortcuts under the composer. */
-.agkeys { position: relative; flex: none; min-width: 0 }
-.agkeys .dhints.slim { padding-right: 84px }
-.agkeys .dhints span.lo { display: inline-flex }
-.agkeys details > summary { position: absolute; right: 16px; top: 2px; cursor: pointer; color: var(--dim); font-size: 11px; list-style: none }
-.agkeys details > summary::-webkit-details-marker { display: none }
-.agkeys details > summary:hover, .agkeys details > summary:focus-visible { color: var(--fg) }
-.agkeys details[open] > summary { font-size: 0 }
-.agkeys details[open] > summary::after { content: "Show less"; font-size: 11px }
-.agkeys-list { max-height: 220px; overflow: auto; padding: 8px 16px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 16px; color: var(--dim); font-size: 11px }
-.agkeys-list section { display: grid; align-content: start; gap: 6px }
-.agkeys-list section > b { color: var(--fg) }
-.agkeys-list section > span { display: flex; align-items: center; gap: 6px }
-
-.agfbar { flex-wrap: wrap }
-.agtree:focus-visible .agtr[aria-selected="true"] { outline: 1px solid var(--accent); outline-offset: -1px }
 .agctx :is(button, [role="menuitem"]).warn { color: var(--hot) }
 
 /* Centered new-agent composer, also used with a preset project. */
 .agc-wrap { flex: 1; min-height: 0; overflow: auto; scrollbar-width: none; padding: 16px; display: flex; flex-direction: column }
-.cc-pjc.centered { width: 100%; max-width: 760px; box-sizing: border-box; margin: auto; gap: 16px; padding-block: 32px }
-.cc-pjc.centered .agc-intro { text-align: center; padding: 0 16px 24px }
-.cc-pjc.centered .agc-intro h3 { max-width: 680px; margin: 0 auto; font-size: 48px; line-height: 1; font-weight: 500; letter-spacing: -.04em; text-wrap: balance }
-.cc-pjc.centered .agc-intro p { margin: 24px 0 0; font-size: 14px; line-height: 20px; color: var(--muted); text-wrap: pretty }
-.cc-pjc.centered .box { border-radius: 16px; background: var(--surface); padding: 14px 14px 10px; gap: 8px }
-.cc-pjc.centered textarea { min-height: 58px }
-.cc-pjc.centered > .choices { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; position: relative; padding: 0 6px }
-.cc-pjc.centered .pill { border: 0; padding: 4px 8px; height: auto; gap: 8px; font-size: 13px }
-.cc-pjc.centered > .choices .pill { color: var(--muted); font-size: 12.5px }
-.cc-pjc.centered > .choices .pill small { color: var(--dim); font-size: 11.5px }
-.cc-pjc.centered .pill .cc-ag { width: 22px; height: 22px; border-radius: var(--radius-sm) }
-.agc-send { all: unset; cursor: pointer; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); flex: none }
-.agc-send[disabled] { background: var(--elev); color: var(--dim); cursor: default }
-.agc-send:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px }
-.agc-word { display: inline-block; animation: session-word 700ms cubic-bezier(.22,1,.36,1) both; animation-delay: calc(var(--word) * 80ms) }
-@keyframes session-word { from { opacity: 0; transform: translateY(16px) } to { opacity: 1; transform: translateY(0) } }
-@media (max-width: 850px) { .cc-pjc.centered .agc-intro h3 { font-size: 36px; line-height: 40px } }
-@media (prefers-reduced-motion: reduce) { .agc-word { animation: none } }
-#agunder { display: contents }
-#agcomposer .box.err { border-color: var(--err) }
-.agnew-notes:has(.agc-why[hidden]):has(#aghelp:empty) { display: none }
-.agdraft-body { display: flex; flex-direction: column }
-#agdraft { flex: 1; display: flex; padding: 16px; box-sizing: border-box }
-#agdraft > .cc-pjc.centered { margin: auto }
-#agdraft .agc-intro h3 { font-size: 36px; line-height: 40px }
-
-#agtitle { cursor: text; border-radius: 4px }
-#agtitle:focus-visible { outline: 2px solid var(--emerald) }
-.agtitle-input { width: 100%; min-width: 0; box-sizing: border-box; font: inherit; font-size: 14px; font-weight: 600; line-height: 20px; color: var(--fg); background: var(--surface); border: 1px solid var(--emerald); border-radius: 4px; padding: 0 4px; outline: 2px solid var(--emerald) }
-.dhead .tt .agtitle-error { color: var(--coral); white-space: normal }
 
 /* Project prompt stash. */
-.prompt-stash-slot { position: absolute; right: 98px; top: 2px; color: var(--dim); font-size: 11px; line-height: 16px }
-.prompt-stash-count { all: unset; cursor: pointer }
-.prompt-stash-count:hover, .prompt-stash-count:focus-visible { color: var(--fg) }
-.prompt-stash-count:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
-.agkeys:has(.prompt-stash-count) .dhints.slim { padding-right: 164px }
-.agkeys-list section > button { all: unset; display: flex; gap: 6px; align-items: center; cursor: pointer }
-.agkeys-list section > button:hover { color: var(--fg) }
-.agkeys-list section > button:focus-visible { outline: 2px solid var(--accent) }
-.prompt-stash-panel { position: fixed; z-index: 2000; overflow: auto; box-sizing: border-box; background: var(--surface); color: var(--fg); border: 1px solid var(--border); border-radius: 8px; font-size: 12px; line-height: 16px }
-.prompt-stash-panel header { display: flex; justify-content: space-between; align-items: center; padding: 16px }
-.prompt-stash-panel header b { display: block; font-size: 14px; line-height: 20px; font-weight: 600 }
-.prompt-stash-panel header small { display: block; margin-top: 4px; color: var(--dim) }
-.prompt-stash-items { padding: 0 16px 8px }
-.prompt-stash-items article { position: relative; padding: 12px 0 }
-.prompt-stash-items article + article::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; background: var(--border) }
-.prompt-stash-items p { margin: 0 0 8px; font-size: 14px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden }
-.prompt-stash-files { display: flex; flex-wrap: wrap; gap: 8px; color: var(--dim); overflow-wrap: anywhere }
-.prompt-stash-panel footer { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px }
-.prompt-stash-panel button { background: none; border: 0; border-radius: 4px; color: var(--dim); font: inherit; padding: 4px 8px; cursor: pointer }
-.prompt-stash-panel button:hover { background: var(--elev); color: var(--fg) }
-.prompt-stash-panel button:focus-visible { outline: 2px solid var(--accent) }
-.prompt-stash-panel button:disabled { opacity: .4; cursor: default }
-.prompt-stash-note { padding: 8px 16px; color: var(--dim); font-size: 12px; line-height: 16px }
-.dcoderen.tool .call-details { grid-column: 2 / -1; min-width: 0; cursor: text; -webkit-user-select: text; user-select: text }
-.call-details dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin: 8px 0; font-size: 12px; line-height: 16px }
-.call-details dt, .call-details h4 { color: var(--dim); font-size: 12px; line-height: 16px; font-weight: 400 }
-.call-details dd { margin: 0; overflow-wrap: anywhere }
-.call-details h4 { margin: 8px 0 4px }
-.call-details pre { margin: 0; padding: 8px; border: 1px solid var(--border); border-radius: 4px; font: 12px/16px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto }
 .dcoderen.tool.row[tabindex]:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px }
 
 .chat-find-layer{position:relative;flex:none;height:0;z-index:10}
@@ -2075,33 +1392,13 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .dcoderen.md :is(ul, ol) { display: block; min-width: 0; padding-left: 20px }
 .dcoderen.md li { min-width: 0; white-space: normal; overflow-wrap: anywhere }
 
-.agwtm { max-height: min(70vh, 560px); overflow-y: auto }
-.agwtm [hidden] { display: none }
-.agwt-search { box-sizing: border-box; width: 100%; padding: 5px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); font: inherit; font-size: 12.5px; line-height: 18px }
-.agwt-search:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
-.agwt-empty { padding: 8px }
-
-/* Compact checkbox, retaining native input semantics and keyboard support. */
-.dcheck { appearance: none; -webkit-appearance: none; box-sizing: border-box; width: 14px; height: 14px; flex: none; display: inline-grid; place-content: center; padding: 0; margin: 0; border: 1px solid var(--dim); border-radius: 2px; background: var(--deep); color: #fff; cursor: pointer; vertical-align: middle }
-.dcheck:hover:not(:disabled) { border-color: var(--fg) }
-.dcheck:checked, .dcheck:indeterminate { background: var(--accent); border-color: var(--accent) }
-.dcheck:checked::after { content: ""; width: 3px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-1px) rotate(45deg) }
-.dcheck:indeterminate::after { content: ""; width: 6px; height: 2px; background: currentColor; transform: none; border: 0 }
-.dcheck:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
-.dcheck:disabled { opacity: .45; cursor: default }
-
 .md blockquote + .dquote-copy { background: transparent; border: 0; box-shadow: none; display: flex; margin: 8px 0 16px; padding: 8px; cursor: pointer }
 .md blockquote + .dquote-copy:focus-visible { outline: 2px solid currentColor; outline-offset: 2px }
 
 .md blockquote + .dquote-copy:hover, .md blockquote + .dquote-copy:active { background: transparent; box-shadow: none }
 
 /* The folded group of ended coding agent sessions. */
-.dagfold { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 8px 10px 6px; border: 0; border-top: 1px solid var(--border); background: transparent; color: var(--dim); font-size: 12px; font-weight: 600; text-align: left; cursor: pointer }
-.dagfold:hover { color: var(--fg) }
-.dagfold .chev { width: 10px; display: inline-grid; place-items: center }
-.dagfold .n { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums }
 .dchat.gone .t span { color: var(--muted) }
-.dagquiet { padding: 10px; font-size: 13px; color: var(--muted) }
 
 /* ---------- OpenUI blocks in a reply (ui/openui.tsx) ---------- */
 /* Every colour, font and corner is a skin token, so a block follows the skin. */
@@ -2427,8 +1724,6 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .dconnect .davatar { width: 96px; height: 96px; margin-bottom: 8px }
 .dconnect h1 { margin: 0; font: 600 24px/32px var(--display); letter-spacing: -.01em; text-wrap: balance }
 .dconnect p { margin: 0; font-size: 14px; line-height: 20px; color: var(--muted); text-wrap: pretty }
-.dconnect-create { justify-content: center; width: 100%; min-height: 40px; margin-top: 8px; border-radius: var(--radius-sm); font-size: 14px; cursor: pointer }
-.dconnect-create:hover { filter: brightness(1.08) }
 .dconnect .dbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 .dconnect-paste { display: grid; gap: 8px; width: 100%; margin-top: 12px; text-align: left }
 .dconnect-paste .dfield { min-width: 0; font-size: 12px; gap: 4px }
