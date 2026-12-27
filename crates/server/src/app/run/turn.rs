@@ -1111,7 +1111,7 @@ impl App {
             // A routine's turn joins its chat only once it ends.
             // Nor does an event's turn in a chat that was there before.
             let joined = message.woken.as_ref().is_some_and(|woken| woken.joined);
-            let mut checkpoints = (chat_context.is_none() && !joined).then(|| {
+            let mut checkpoints = (!is_cron && !joined).then(|| {
                 recover::Checkpoints::new(turn_started, model.to_string(), message.thinking)
             });
 
@@ -1714,17 +1714,17 @@ impl App {
 
         if let Some(run) = &past_run {
             history::tag(&mut conversation, run);
-        } else if answer.is_some() {
+        } else if resuming {
             history::finish_answered(&mut conversation, outcome, &routine_output);
         }
 
         let shift = used.len();
-        let insert_at = usize::from(
-            saved
-                .steps
-                .first()
-                .is_some_and(|step| step.body.opens_turn()),
-        );
+        // The result of a card's call this turn closed comes before the turn opens.
+        let insert_at = saved
+            .steps
+            .iter()
+            .position(|step| step.body.opens_turn())
+            .map_or(0, |opening| opening + 1);
         saved.steps.splice(
             insert_at..insert_at,
             used.into_iter().map(|used| Step {
@@ -1821,7 +1821,6 @@ impl App {
             // Zero means no call measured it, which must not hide the last count.
             prompt_tokens: (stored.is_none() && prompt_tokens > 0).then_some(prompt_tokens),
             steps: &saved.steps,
-            stands_alone: completed_cron,
             bump: !silent,
             carried: TurnRecord {
                 reasoning: saved.carried_reasoning.clone(),
@@ -1994,7 +1993,6 @@ impl App {
                 context: &conversation,
                 prompt_tokens: None,
                 steps: &saved.steps,
-                stands_alone: false,
                 bump: true,
                 carried: TurnRecord::default(),
                 thoughts: &saved.thoughts,

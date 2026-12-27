@@ -5,7 +5,9 @@ use flashmind::types::ToolCall;
 /// A finished run of `routine`, as its turn is saved.
 fn run(routine: &str, outcome: Outcome, result: &str) -> Conversation {
     let mut run = Conversation::new();
-    run.add(turn_context(&scheduled_context("Check", Sees::Chat)));
+    let mut opening = turn_context(&scheduled_context("Check", Sees::Chat));
+    opening.timestamp = "2026-12-27T10:55:00Z".parse().expect("a time");
+    run.add(opening);
     run.add(ConversationEntry::user("Check the build"));
     run.add(ConversationEntry::assistant_with_tool_calls(
         "",
@@ -66,7 +68,7 @@ fn a_past_run_shrinks_to_its_result() {
 
     assert_eq!(
         contents(&chat),
-        ["Routine run (Check), the result:\nIt passed."]
+        ["Routine run (Check) on 2026-12-27 10:55 UTC, the result:\nIt passed."]
     );
 }
 
@@ -85,7 +87,7 @@ fn messages_between_runs_survive() {
         contents(&chat),
         [
             "Watch the build",
-            "Routine run (Check), the result:\nIt passed.",
+            "Routine run (Check) on 2026-12-27 10:55 UTC, the result:\nIt passed.",
             "Time: noon",
             "Thanks, which one?",
             "The nightly one.",
@@ -107,8 +109,8 @@ fn only_the_newest_quiet_result_stays() {
     assert_eq!(
         contents(&chat),
         [
-            "Routine run (Check), the result:\nIt broke.",
-            "Routine run (Check), the result:\nQuiet 50",
+            "Routine run (Check) on 2026-12-27 10:55 UTC, the result:\nIt broke.",
+            "Routine run (Check) on 2026-12-27 10:55 UTC, the result:\nQuiet 50",
         ]
     );
 }
@@ -123,19 +125,72 @@ fn routines_with_one_label_shrink_apart() {
     shrink(&mut chat, "a");
 
     let after = contents(&chat);
-    assert_eq!(after[0], "Routine run (Check), the result:\nFirst of b");
-    assert_eq!(after[1], "Routine run (Check), the result:\nOnly a");
+    assert_eq!(
+        after[0],
+        "Routine run (Check) on 2026-12-27 10:55 UTC, the result:\nFirst of b"
+    );
+    assert_eq!(
+        after[1],
+        "Routine run (Check) on 2026-12-27 10:55 UTC, the result:\nOnly a"
+    );
     assert_eq!(after[2..].len(), 5, "b's run is whole: {after:?}");
     assert_eq!(after[6], "Second of b");
 }
 
 #[test]
 fn an_unfinished_run_says_so() {
-    let mut chat = run("a", Outcome::Unfinished, "Half an ans");
+    let mut chat = run("a", Outcome::Unfinished, "");
 
     shrink(&mut chat, "a");
 
-    assert_eq!(contents(&chat), ["Routine run (Check) did not finish."]);
+    assert_eq!(
+        contents(&chat),
+        ["Routine run (Check) on 2026-12-27 10:55 UTC did not finish."]
+    );
+}
+
+#[test]
+fn an_unfinished_run_keeps_what_it_did() {
+    let mut chat = run("a", Outcome::Unfinished, "Sent the mail to Ana.");
+
+    shrink(&mut chat, "a");
+
+    assert_eq!(
+        contents(&chat),
+        [
+            "Routine run (Check) on 2026-12-27 10:55 UTC did not finish. \
+          What it did and said before it stopped:\nSent the mail to Ana."
+        ]
+    );
+}
+
+#[test]
+fn an_answered_run_keeps_what_it_did_before_it_asked() {
+    let mut chat = run("a", Outcome::Unfinished, "Sent the mail to Ana.");
+
+    finish_answered(&mut chat, Outcome::Told, "Deleted the draft.");
+    shrink(&mut chat, "a");
+
+    assert_eq!(
+        contents(&chat),
+        ["Routine run (Check) on 2026-12-27 10:55 UTC, the result:\n\
+          Sent the mail to Ana.\n\nDeleted the draft."]
+    );
+}
+
+#[test]
+fn an_answer_to_the_users_own_turn_leaves_an_earlier_run_as_it_was() {
+    let mut chat = run("a", Outcome::Quiet, "Nothing new.");
+    chat.add(ConversationEntry::user("Send it"));
+    chat.add(ConversationEntry::assistant("Sent."));
+
+    finish_answered(&mut chat, Outcome::Told, "Sent.");
+    shrink(&mut chat, "a");
+
+    assert_eq!(
+        contents(&chat)[0],
+        "Routine run (Check) on 2026-12-27 10:55 UTC, the result:\nNothing new."
+    );
 }
 
 #[test]

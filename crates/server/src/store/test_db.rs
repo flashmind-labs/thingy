@@ -140,7 +140,6 @@ pub async fn test_turn_with(
                 context: &context,
                 prompt_tokens: Some(0),
                 steps: &steps,
-                stands_alone: false,
                 bump: true,
                 carried: TurnRecord::default(),
                 thoughts: &[],

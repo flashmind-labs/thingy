@@ -36,18 +36,22 @@ pub(crate) struct PastRun {
 }
 
 impl PastRun {
-    /// What the model reads in place of the run.
-    fn note(&self) -> String {
+    /// What the model reads in place of the run, which started at `started`.
+    fn note(&self, started: DateTime<Utc>) -> String {
         let label = self.label.trim();
         let run = if label.is_empty() {
             "Routine run".to_owned()
         } else {
             format!("Routine run ({label})")
         };
+        let run = format!("{run} on {}", started.format("%Y-%m-%d %H:%M UTC"));
         let result = self.result.trim();
 
         match (self.outcome, result) {
-            (Outcome::Unfinished, _) => format!("{run} did not finish."),
+            (Outcome::Unfinished, "") => format!("{run} did not finish."),
+            (Outcome::Unfinished, result) => {
+                format!("{run} did not finish. What it did and said before it stopped:\n{result}")
+            }
             (_, "") => format!("{run} completed with no text output."),
             (_, result) => format!("{run}, the result:\n{result}"),
         }
@@ -57,7 +61,7 @@ impl PastRun {
     pub(crate) fn entry(&self, timestamp: DateTime<Utc>) -> ConversationEntry {
         ConversationEntry {
             kind: EntryKind::Developer {
-                content: self.note(),
+                content: self.note(timestamp),
                 tag: None,
                 metadata: Some(json!({ RUN_KEY: self })),
             },
@@ -101,8 +105,8 @@ pub(crate) fn tag(conversation: &mut Conversation, run: &PastRun) {
     }
 }
 
-/// Records how a run that stopped to ask the user ended once they answered. Does nothing when the
-/// answered turn is not a routine's.
+/// Records how a run that stopped to ask the user ended once they answered, after what it did
+/// before. Does nothing when the answered turn is not a routine's.
 pub(crate) fn finish_answered(conversation: &mut Conversation, outcome: Outcome, result: &str) {
     let entries = conversation.entries();
     let Some(start) = entries.iter().rposition(opens_run) else {
@@ -114,9 +118,14 @@ pub(crate) fn finish_answered(conversation: &mut Conversation, outcome: Outcome,
     }
 
     if let Some(run) = PastRun::of(&entries[start]) {
+        let result = [run.result.trim(), result.trim()]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
         let run = PastRun {
             outcome,
-            result: result.to_owned(),
+            result,
             ..run
         };
         tag(conversation, &run);

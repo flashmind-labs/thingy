@@ -38,8 +38,6 @@ pub struct FinishedTurn<'a> {
     pub prompt_tokens: Option<u32>,
     /// The turn's steps as apps show them; steps before the first opener carry on the latest turn.
     pub steps: &'a [Step],
-    /// Whether non-opening steps stand alone (a routine notice) instead of carrying on the latest turn.
-    pub stands_alone: bool,
     /// Whether saving this turn bumps `chats.updated_at`; false for quiet routine runs.
     pub bump: bool,
     /// Added to the carried-on turn: its reasoning and a resumed turn's memory score.
@@ -691,7 +689,7 @@ impl Store {
                 .steps
                 .first()
                 .is_some_and(|step| step.body.opens_turn());
-            let carried = if opens || turn.stands_alone {
+            let carried = if opens {
                 None
             } else {
                 latest_turn(&mut tx, chat).await?

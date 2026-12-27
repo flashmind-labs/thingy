@@ -218,7 +218,6 @@ impl App {
             context: &context,
             prompt_tokens: None,
             steps: &saved.steps,
-            stands_alone: false,
             bump: true,
             carried: TurnRecord {
                 reasoning: saved.carried_reasoning.clone(),
