@@ -4,8 +4,8 @@
 // keeps a copy for each window's first paint.
 
 import {
-  LIGHT_SKINS, type Appearance, type Mode, type SkinId, type Themes, UNSET,
-  clampWidth, importChange, pickSkin, readAppearance, readDetail, readThemes, shownSkin, themesChange,
+  LIGHT_SKINS, type Appearance, type Mode, type Reading, type SkinId, type Themes, UNSET,
+  clampWidth, importChange, pickSkin, readAppearance, readDetail, readReading, readThemes, shownSkin, themesChange,
 } from "./appearance-state.ts";
 import { OWN_TITLE_BAR } from "./platform.ts";
 import { type WindowTheme, invoke, listen, listenWindowTheme, setWindowTheme } from "./tauri.ts";
@@ -16,6 +16,7 @@ const LIGHT_KEY = "thingy.skin.light";
 const DARK_KEY = "thingy.skin.dark";
 
 const DETAIL = "thingy.detail";
+const READING = "thingy.reading";
 const SIDE_WIDTH = "thingy.sideWidth";
 
 const readKept = (): Themes => readThemes({ ...UNSET, skin: stored(KEY), light_skin: stored(LIGHT_KEY), dark_skin: stored(DARK_KEY) });
@@ -35,6 +36,16 @@ export function detailed(): boolean {
 /// Shows everything, or only what a chat needs, in every window.
 export function setDetailed(on: boolean) {
   save({ ...UNSET, detail: on ? "full" : "simple" });
+}
+
+/// How a long reply reads. It scrolls until the user picks pages.
+export function reading(): Reading {
+  return readReading(stored(READING)) ?? "scroll";
+}
+
+/// Reads long replies as `reading`, in every chat and window.
+export function setReading(reading: Reading) {
+  save({ ...UNSET, reading });
 }
 
 /// Listeners notified when the active skin changes.
@@ -119,7 +130,7 @@ export function followSkin() {
     apply();
   });
   if (OWN_TITLE_BAR) void listenWindowTheme(takeNativeTheme).catch(() => {});
-  addEventListener("storage", e => { if (e.key === KEY || e.key === LIGHT_KEY || e.key === DARK_KEY || e.key === DETAIL) apply(); });
+  addEventListener("storage", e => { if (e.key === KEY || e.key === LIGHT_KEY || e.key === DARK_KEY || e.key === DETAIL || e.key === READING) apply(); });
   void listen<unknown>("appearance", e => { const saved = readAppearance(e.payload); if (saved) keep(saved); }).catch(() => {});
   void loadSaved();
 }
@@ -148,6 +159,7 @@ function kept(): Appearance {
     light_skin: stored(LIGHT_KEY),
     dark_skin: stored(DARK_KEY),
     detail: readDetail(stored(DETAIL)),
+    reading: readReading(stored(READING)),
     side_width: width === null ? null : clampWidth(width),
   };
 }
@@ -159,6 +171,7 @@ function keep(appearance: Appearance) {
     if (appearance.light_skin !== null) localStorage.setItem(LIGHT_KEY, appearance.light_skin);
     if (appearance.dark_skin !== null) localStorage.setItem(DARK_KEY, appearance.dark_skin);
     if (appearance.detail !== null) localStorage.setItem(DETAIL, appearance.detail);
+    if (appearance.reading !== null) localStorage.setItem(READING, appearance.reading);
     if (appearance.side_width !== null) localStorage.setItem(SIDE_WIDTH, String(appearance.side_width));
   } catch { /* kept for this launch only */ }
   apply();

@@ -175,12 +175,12 @@ test("a video that cannot play says so", async ({ page }) => {
   await expect(page.getByRole("alert")).toHaveText("This cannot play here.");
 });
 
-test("the chat sits in the middle of a wide window", async ({ page }) => {
+test("the chat and the room for a long reply's sections sit in the middle of a wide window", async ({ page }) => {
   await page.setViewportSize({ width: 1800, height: 900 });
   await openChat(page, [{ name: "one.wav", mime: "audio/wav", data: wav() }]);
   const room = (await page.locator("#main").boundingBox())!, prompt = (await page.locator("#bar .dinput.dgrow").boundingBox())!;
-  expect(prompt.width).toBeCloseTo(808, 0);
-  expect(Math.abs(prompt.x + prompt.width / 2 - room.x - room.width / 2)).toBeLessThan(2);
+  expect(prompt.width).toBeCloseTo(680, 0);
+  expect(Math.abs(prompt.x + 908 / 2 - room.x - room.width / 2)).toBeLessThan(2);
   await shot(page, "wide");
 });
 

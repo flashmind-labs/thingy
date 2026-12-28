@@ -2,6 +2,7 @@ import { createElement, createRef } from "react";
 import { flushSync } from "react-dom";
 import { createDocumentView } from "../ui/document-root.tsx";
 import { FindView } from "./find-view.tsx";
+import { ALL_PAGES, turnToPageOf } from "./reply-sections.tsx";
 import { nextMatch, searchPattern, textMatches } from "./find-state.ts";
 
 export interface ChatSearch {
@@ -100,7 +101,10 @@ export function openChatFind(chat: ChatSearch) {
       error = e instanceof Error ? e.message : String(e);
     }
 
+    // Text on a long reply's other pages counts too.
+    body.setAttribute(ALL_PAGES, "");
     matches = matchingRanges(body, pattern);
+    body.removeAttribute(ALL_PAGES);
     // The same place in the text stays current when matches come or go before it.
     const kept = chosen ? matches.findIndex(([start]) => start.startContainer === chosen.startContainer && start.startOffset === chosen.startOffset) : -1;
     current = matches.length ? jump ? 0 : kept >= 0 ? kept : Math.min(Math.max(0, current), matches.length - 1) : -1;
@@ -113,6 +117,7 @@ export function openChatFind(chat: ChatSearch) {
     const selected = matches[current]?.[0];
     if (!selected) return;
 
+    turnToPageOf(selected.startContainer);
     body.stuck = false;
 
     // Open command output and thoughts can scroll inside the conversation.

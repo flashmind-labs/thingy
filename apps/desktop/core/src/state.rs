@@ -4,7 +4,7 @@ use crate::{
     address::AssistantAddress,
     desktop::{background, privacy::Shield},
 };
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeSet,
     fs,
@@ -145,6 +145,15 @@ pub enum Detail {
     Full,
 }
 
+/// How a long reply reads: all of it by scrolling, or one section at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Reading {
+    #[default]
+    Scroll,
+    Pages,
+}
+
 /// The main window's sidebar width in logical pixels, from 180 to 420.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -182,8 +191,10 @@ pub struct Appearance {
     pub light_skin: Option<SkinId>,
     #[serde(default)]
     pub dark_skin: Option<SkinId>,
-    #[serde(default, deserialize_with = "detail_or_none")]
+    #[serde(default, deserialize_with = "known_or_none")]
     pub detail: Option<Detail>,
+    #[serde(default, deserialize_with = "known_or_none")]
+    pub reading: Option<Reading>,
     #[serde(default)]
     pub side_width: Option<SideWidth>,
 }
@@ -202,6 +213,9 @@ impl Appearance {
         }
         if change.detail.is_some() {
             self.detail = change.detail;
+        }
+        if change.reading.is_some() {
+            self.reading = change.reading;
         }
         if change.side_width.is_some() {
             self.side_width = change.side_width;
@@ -322,7 +336,11 @@ fn address_or_none<'de, D: Deserializer<'de>>(
 }
 
 /// A detail level this app does not know is none, as if never picked.
-fn detail_or_none<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Detail>, D::Error> {
+fn known_or_none<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
     let value = Option::<serde_json::Value>::deserialize(deserializer)?;
     Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }

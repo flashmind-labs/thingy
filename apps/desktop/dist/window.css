@@ -62,8 +62,9 @@ html, body.cbody { background: var(--frame) }
 .cc-side .cc-chat.unread .open::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent) }
 .cc-side .cc-chat.unread .open .cc-age { color: var(--accent) }
 
-/* The chat's column: 768px of text beside the 40px of Thingy's face. */
-#pane-box > .dbar[data-view="chat"] { --col-l: max(24px, calc((100% - 808px) / 2)); --col-r: var(--col-l) }
+/* The chat's column: 640px of text beside the 40px of Thingy's face. It is centred with the 228px
+   a long reply's sections take on its right, so it stays put when they show. */
+#pane-box > .dbar[data-view="chat"] { --col-l: max(24px, calc((100% - 908px) / 2)); --col-r: max(24px, calc(100% - 680px - var(--col-l))) }
 
 /* ---------- New chat: the greeting, the prompt and the starters as one centred group ---------- */
 #pane-box > .dbar[data-view="chat"]:has(.dwelcome) { --col-l: max(24px, calc((100% - 680px) / 2)); --col-r: var(--col-l) }
@@ -96,25 +97,27 @@ html, body.cbody { background: var(--frame) }
 #pane-box .dinput textarea:placeholder-shown ~ .dsend { opacity: 1; background: var(--elev); color: var(--dim) }
 
 /* ---------- Chat ---------- */
-/* A reply reads as a page: 16px text on 28px lines, in a column 768px wide beside Thingy's face. */
-#pane-box > .dbar[data-view="chat"] .dcoderen.agent { font-size: 16px; line-height: 28px }
+/* A reply reads as a page: 16px text on 26px lines, in a column 640px wide beside Thingy's face. */
+#pane-box > .dbar[data-view="chat"] .dcoderen.agent { font-size: 16px; line-height: 26px }
 #pane-box > .dbar[data-view="chat"] .dcoderen.user { font-size: 16px; line-height: 24px }
 #pane-box > .dbar[data-view="chat"] .dcoderen.user:not(.dprompt-edit) { padding: 10px 18px; border: 0; border-radius: 22px; background: var(--elev) }
 #pane-box .dcoderen.agent.md :is(h1, h2, h3, h4, h5, h6) { font-weight: 600; text-wrap: balance }
 #pane-box .dcoderen.agent.md h1 { margin: 36px 0 12px; font-size: 24px; line-height: 32px; letter-spacing: -.02em }
-#pane-box .dcoderen.agent.md h2 { margin: 32px 0 12px; font-size: 20px; line-height: 28px; letter-spacing: -.015em }
-#pane-box .dcoderen.agent.md h3 { margin: 28px 0 8px; font-size: 18px; line-height: 28px; letter-spacing: -.01em }
-#pane-box .dcoderen.agent.md :is(h4, h5, h6) { margin: 20px 0 4px; font-size: 16px; line-height: 28px }
-#pane-box .dcoderen.agent.md .dreplytext > :is(p, ul, ol) { margin-bottom: 16px }
+/* A rule and room above set each section apart. */
+#pane-box .dcoderen.agent.md h2 { margin: 40px 0 12px; padding-top: 24px; border-top: 1px solid var(--border); font-size: 22px; line-height: 30px; letter-spacing: -.015em }
+#pane-box .dcoderen.agent.md .dreplytext > hr + h2 { margin-top: 0; padding-top: 0; border-top: 0 }
+#pane-box .dcoderen.agent.md h3 { margin: 24px 0 6px; font-size: 18px; line-height: 26px; letter-spacing: -.01em }
+#pane-box .dcoderen.agent.md :is(h4, h5, h6) { margin: 20px 0 4px; font-size: 16px; line-height: 26px }
+#pane-box .dcoderen.agent.md .dreplytext > :is(p, ul, ol) { margin-bottom: 14px }
 #pane-box .dcoderen.agent.md .dreplytext :is(ul, ol) { padding-left: 26px }
-#pane-box .dcoderen.agent.md .dreplytext li > :is(ul, ol) { margin-top: 8px }
+#pane-box .dcoderen.agent.md .dreplytext li > :is(ul, ol) { margin-top: 4px }
 #pane-box .dcoderen.agent.md li { padding-left: 4px }
-#pane-box .dcoderen.agent.md li + li { margin-top: 8px }
+#pane-box .dcoderen.agent.md li + li { margin-top: 2px }
 #pane-box .dcoderen.agent.md li::marker { color: var(--muted) }
 #pane-box .dcoderen.agent.md .dreplytext a { text-decoration-thickness: 1px; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px }
 /* A table is ruled rows with no box. Separate borders: WebKit drops the rules between rows of a collapsed table drawn as a block. */
-#pane-box .dcoderen.agent.md .dreplytext > table { width: fit-content; border-collapse: separate; border-spacing: 0; margin: 20px 0 24px; font-size: 14.5px; line-height: 22px }
-#pane-box .dcoderen.agent.md .dreplytext > table :is(th, td) { padding: 10px 28px 10px 0; border: 0; border-bottom: 1px solid var(--border) }
+#pane-box .dcoderen.agent.md .dreplytext > table { width: fit-content; border-collapse: separate; border-spacing: 0; margin: 14px 0 20px; font-size: 14.5px; line-height: 21px; font-variant-numeric: tabular-nums }
+#pane-box .dcoderen.agent.md .dreplytext > table :is(th, td) { padding: 5px 28px 5px 0; border: 0; border-bottom: 1px solid var(--border) }
 #pane-box .dcoderen.agent.md .dreplytext > table :is(th, td):last-child { padding-right: 0 }
 #pane-box .dcoderen.agent.md .dreplytext > table thead th { border-bottom-color: var(--border-hi); background: transparent; color: var(--fg); font-weight: 600 }
 #pane-box .dcoderen.agent.md .dreplytext > table tbody tr:last-child td { border-bottom: 0 }
@@ -123,8 +126,48 @@ html, body.cbody { background: var(--frame) }
 #pane-box .dcoderen.agent.md .dreplytext :not(pre) > code { padding: 2px 5px; border: 0; border-radius: 6px; font-size: .875em }
 #pane-box .dcoderen.agent.md .dreplytext > blockquote { margin: 16px 0; padding: 2px 0 2px 18px; border-left-width: 3px }
 #pane-box .dcoderen.agent.md .dreplytext > hr { margin: 28px 0 }
-#pane-box .dcoderen.agent.md .dreplytext > :first-child { margin-top: 0 }
+#pane-box .dcoderen.agent.md .dreplytext > :is(:first-child, [data-off-page] + :not([data-off-page])) { margin-top: 0; padding-top: 0; border-top: 0 }
 #pane-box .dcoderen.agent.md .dreplytext > :last-child { margin-bottom: 0 }
+
+/* A long reply's sections: beside it where there is room, else one line above it that opens the list. */
+.dbody:not([data-all-pages]) .dreplytext > [data-off-page] { display: none }
+.dsections { position: sticky; top: -24px; z-index: 2; margin-bottom: 12px; border-bottom: 1px solid var(--border); background: var(--ink); font-size: 13px; line-height: 19px; white-space: normal; -webkit-user-select: none; user-select: none }
+.dsections button, .dreplypager button { border: 0; background: transparent; color: var(--muted); font: inherit; text-align: left; cursor: pointer }
+:is(.dsections, .dreplypager) button:hover:not(:disabled) { color: var(--fg) }
+.dsections-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px }
+.dsections-name { display: none; color: var(--muted) }
+.dsections-now { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0; white-space: nowrap }
+.dsections-now b { overflow: hidden; text-overflow: ellipsis; color: var(--fg); font-weight: 500 }
+.dsections-now svg { flex: none; transition: transform .15s }
+.dsections.open .dsections-now svg { transform: rotate(90deg) }
+.dreading { flex: none; display: flex; padding: 2px; border-radius: var(--radius-sm); background: var(--elev) }
+.dreading button { display: grid; place-items: center; width: 28px; height: 22px; padding: 0; border-radius: calc(var(--radius-sm) - 2px) }
+.dreading button[aria-pressed="true"] { background: var(--ink); color: var(--fg) }
+.dsections-list { display: none; position: absolute; inset: 100% 0 auto; max-height: min(50vh, 420px); overflow-y: auto; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-pop) }
+.dsections.open .dsections-list { display: grid }
+.dsections-list button { padding: 7px 10px; border-radius: var(--radius-sm) }
+.dsections-list button[aria-current] { color: var(--fg); font-weight: 500 }
+.dreplypager { position: sticky; bottom: -16px; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; margin-top: 16px; border-top: 1px solid var(--border); background: var(--ink); color: var(--muted); font-size: 13px; line-height: 20px; white-space: nowrap; -webkit-user-select: none; user-select: none }
+.dreplypager button { justify-self: start; display: flex; align-items: center; gap: 6px; max-width: 100%; min-height: 40px; padding: 0 }
+.dreplypager button span { overflow: hidden; text-overflow: ellipsis }
+.dreplypager button svg { flex: none }
+.dreplypager button:disabled { opacity: .45; cursor: default }
+.dreplypager .prev svg { transform: rotate(180deg) }
+.dreplypager .next { justify-self: end; color: var(--fg) }
+/* "Latest" sits above the pages' row. */
+.dbar:has(.dreplypager) .dlatest { margin-top: -40px }
+@container (min-width: 956px) {
+  /* The list takes no width of the column: it reaches into the room on its right. */
+  .dcoderen.agent.sectioned { display: grid; grid-template-columns: minmax(0, 1fr) 0 }
+  .dcoderen.agent.sectioned > :is(.dreplytext, .dreplypager) { grid-column: 1 }
+  .dcoderen.agent.sectioned > .dreplytext { grid-row: 1; min-width: 0 }
+  .dcoderen.agent.sectioned > .dsections { grid-area: 1 / 2 / span 2; align-self: start; top: 0; width: 200px; margin: 0 0 0 28px; border: 0; background: none }
+  .dsections-name { display: block }
+  .dsections-now { display: none }
+  .dsections .dsections-list { display: grid; position: static; max-height: calc(100vh - 320px); margin-top: 4px; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none }
+  .dsections-list button { padding: 5px 0 5px 12px; border-left: 2px solid var(--border); border-radius: 0 }
+  .dsections-list button[aria-current] { border-left-color: var(--accent); font-weight: 400 }
+}
 
 /* New words fade in as they are typed: ui/text-fade.ts moves them through these by age. */
 ::highlight(reply-new-1) { color: color-mix(in srgb, currentColor 8%, transparent) }

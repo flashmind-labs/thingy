@@ -30,6 +30,7 @@ import { paneShown } from "../ui/active.ts";
 import { fadeIn, reducedMotion } from "../ui/dom.ts";
 import { patchHtml, textLength } from "../ui/patch-html.ts";
 import { chatAsk } from "./chat-shell.tsx";
+import { ReplyPager, SectionList, useReplySections } from "./reply-sections.tsx";
 import { setAsk } from "./queue.ts";
 import { endTextFade, fadeNewText } from "../ui/text-fade.ts";
 import { typeOn } from "./typing-state.ts";
@@ -160,7 +161,14 @@ const Reply = memo(function Reply({ html, face, writing, last, running }: { html
     return () => { if (element) { stopTyping(element); dropOpenUi(element); } };
   }, []);
 
-  return <div className={`dcoderen agent md${writing ? " writing" : ""}${running ? " running" : ""}`}>{face && <ReplyFace />}<div className="dreplytext" ref={box} /></div>;
+  const parts = useReplySections(box);
+
+  return <div className={`dcoderen agent md${writing ? " writing" : ""}${running ? " running" : ""}${parts ? " sectioned" : ""}`}>
+    {face && <ReplyFace />}
+    {parts && <SectionList parts={parts} running={running} />}
+    <div className="dreplytext" ref={box} />
+    {parts?.reading === "pages" && <ReplyPager parts={parts} running={running} />}
+  </div>;
 });
 
 /// Thingy's face beside a reply, still: only the prompt's face moves. The simple look shows it.

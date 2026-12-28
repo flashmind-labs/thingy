@@ -41,6 +41,8 @@ export interface Themes {
 }
 
 export type Detail = "simple" | "full";
+/// How a long reply reads: all of it by scrolling, or one section at a time.
+export type Reading = "scroll" | "pages";
 
 export interface Appearance {
   /// `system`, or the skin the windows keep to.
@@ -48,6 +50,7 @@ export interface Appearance {
   light_skin: string | null;
   dark_skin: string | null;
   detail: Detail | null;
+  reading: Reading | null;
   side_width: number | null;
 }
 
@@ -55,7 +58,7 @@ export const SIDE_MIN = 180;
 export const SIDE_MAX = 420;
 export const SIDE_DEFAULT = 224;
 
-export const UNSET: Appearance = { skin: null, light_skin: null, dark_skin: null, detail: null, side_width: null };
+export const UNSET: Appearance = { skin: null, light_skin: null, dark_skin: null, detail: null, reading: null, side_width: null };
 
 function lightSkin(id: string | null): LightSkin | null {
   return LIGHT_SKINS.find(s => s.id === id)?.id ?? null;
@@ -112,6 +115,10 @@ export function readDetail(value: unknown): Detail | null {
   return value === "simple" || value === "full" ? value : null;
 }
 
+export function readReading(value: unknown): Reading | null {
+  return value === "scroll" || value === "pages" ? value : null;
+}
+
 /// The appearance in `value` as the app sends it, null when it is not one.
 export function readAppearance(value: unknown): Appearance | null {
   if (typeof value !== "object" || value === null) return null;
@@ -125,6 +132,7 @@ export function readAppearance(value: unknown): Appearance | null {
     light_skin: text("light_skin"),
     dark_skin: text("dark_skin"),
     detail: readDetail(Reflect.get(value, "detail")),
+    reading: readReading(Reflect.get(value, "reading")),
     side_width: typeof width === "number" ? clampWidth(width) : null,
   };
 }
@@ -136,6 +144,7 @@ export function mergeAppearance(saved: Appearance, change: Appearance): Appearan
     light_skin: change.light_skin ?? saved.light_skin,
     dark_skin: change.dark_skin ?? saved.dark_skin,
     detail: change.detail ?? saved.detail,
+    reading: change.reading ?? saved.reading,
     side_width: change.side_width ?? saved.side_width,
   };
 }
@@ -148,6 +157,7 @@ export function importChange(saved: Appearance, kept: Appearance): Appearance | 
     light_skin: saved.light_skin === null ? kept.light_skin : null,
     dark_skin: saved.dark_skin === null ? kept.dark_skin : null,
     detail: saved.detail === null ? kept.detail : null,
+    reading: saved.reading === null ? kept.reading : null,
     side_width: saved.side_width === null ? kept.side_width : null,
   };
   return Object.values(change).every(part => part === null) ? null : change;

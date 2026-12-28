@@ -46,8 +46,19 @@ function grow(live: Node, next: Node) {
   while (live.childNodes.length > wanted.length) live.lastChild?.remove();
 }
 
+/// Marks a block of a reply that is on another of its pages. The page sets it
+/// on what shows; the markup never has it.
+export const OFF_PAGE = "data-off-page";
+
+/// A node without what it holds or its page mark.
+function shell(node: Node): Node {
+  const copy = node.cloneNode(false);
+  if (isElement(copy)) copy.removeAttribute(OFF_PAGE);
+  return copy;
+}
+
 /// Whether two nodes differ only in what they hold.
-const alike = (a: Node, b: Node) => a.nodeType === b.nodeType && (a.nodeType !== 1 || a.cloneNode(false).isEqualNode(b.cloneNode(false)));
+const alike = (a: Node, b: Node) => a.nodeType === b.nodeType && (a.nodeType !== 1 || shell(a).isEqualNode(shell(b)));
 
 /// How many characters `node`, a block, types out: none when it shows whole.
 const typedLength = (node: Node) => whole(node) ? 0 : node.textContent?.length ?? 0;
