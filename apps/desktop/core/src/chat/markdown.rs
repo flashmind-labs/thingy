@@ -228,8 +228,8 @@ fn message_cleaner(mark: &Mark) -> ammonia::Builder<'static> {
     cleaner
 }
 
-/// Cleans one formula before it joins the message. pulldown-latex copies some
-/// LaTeX through unescaped, so only MathML may come out of it.
+/// Cleans one formula before it joins the message. Only MathML may come out of
+/// a formula.
 fn formula_cleaner(mark: &Mark) -> ammonia::Builder<'static> {
     let mark = mark.clone();
     let mut cleaner = ammonia::Builder::empty();

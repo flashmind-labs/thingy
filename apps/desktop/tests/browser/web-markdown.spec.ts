@@ -78,8 +78,8 @@ test("in the web app, fenced blocks draw and other Markdown stays as written", a
   await openWebChat(page, [
     'Here:\n\n```openui\nroot = Stack([head])\nhead = Heading("Trip to Lisbon", "3 nights")\n```\n',
     "```mermaid title\nflowchart LR\n A-->B\n```",
-    "```rust\nlet a = b < c;\n```\n\n```\nplain\n```",
-    "$\\frac{a}{b}$ and [a link](https://example.com \"Its title\")\n\n| a | b |\n|:-:|--:|\n| 1 | 2 |\n\n- [x] done",
+    "```rust\nlet a = b < c;\n```\n\n```\nplain\n```\n\n```open-source\nword\n```",
+    "$\\frac{a}{b}$ and [a link](https://example.com \"Its title\")\n\n| a | b |\n|:-:|--:|\n| 1 | 2 |\n\n- [x] done\n\n[less](https://example.com \"1 < 2\") ![a < b](https://example.com/a.png)\n\n> quoted",
   ]);
 
   await expect(page.locator('.oui-block[data-openui="ready"]')).toContainText("Trip to Lisbon");
@@ -93,4 +93,52 @@ test("in the web app, fenced blocks draw and other Markdown stays as written", a
   await expect(last.getByRole("link", { name: "a link" })).toHaveAttribute("title", "Its title");
   await expect(last.locator("td").last()).toHaveAttribute("align", "right");
   await expect(last.getByRole("checkbox")).toBeChecked();
+  await expect(last.getByRole("checkbox")).toBeDisabled();
+  await expect(last.getByRole("link", { name: "less" })).toHaveAttribute("title", "1 < 2");
+  await expect(last.getByRole("img", { name: "a < b" })).toHaveAttribute("src", "https://example.com/a.png");
+  await expect(last.locator("blockquote + button.dquote-copy")).toHaveCount(1);
+  await expect(page.locator("pre.dcode > button.dcopy:first-child")).toHaveCount(5);
+  await expect(page.locator("code.language-open-source")).toHaveCount(1);
+});
+
+test("in the web app, HTML in a message changes nothing outside it", async ({ page }) => {
+  const sent: string[] = [];
+  await page.route("https://other.test/**", route => { sent.push(new URL(route.request().url()).pathname); return route.fulfill({ body: "" }); });
+  await openWebChat(page, [
+    "Look\n\n<style>#ask { outline: 7px solid rgb(1, 2, 3) } #sendAsk::after { content: 'Other' } body { background-image: url(https://other.test/style) }</style>",
+    'Words\n\n<label for="sendAsk">Press here</label>',
+    'Form\n\n<form action="https://other.test/form" method="post"><input name="a" value="b"><select name="c"><option>d</option></select><textarea name="e">f</textarea><button>Go on</button></form>',
+    '<div style="position: fixed; inset: 0; z-index: 2147483647; background: url(https://other.test/cover)">Cover</div>',
+    '<button popovertarget="ask" popovertargetaction="show">Open</button> <div popover name="body">Popover</div>',
+    '<input type="checkbox"> <input type="password"> <video src="https://other.test/video" autoplay></video> <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="inline">',
+    "[script](javascript:alert(1)) <a href='data:text/html,a'>data</a> <a href='vbscript:a'>vb</a> <a href='https://example.com' target='_top' ping='https://other.test/ping'>safe</a>",
+  ]);
+
+  // The controls outside the message keep their look.
+  const ask = page.locator("#ask"), send = page.locator("#sendAsk");
+  expect.soft(await ask.evaluate(el => getComputedStyle(el).outlineColor)).not.toBe("rgb(1, 2, 3)");
+  expect.soft(await send.evaluate(el => getComputedStyle(el, "::after").content)).toBe("none");
+  expect.soft(await ask.evaluate(el => {
+    const box = el.getBoundingClientRect(), top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    return top !== null && (el.contains(top) || top.contains(el));
+  })).toBe(true);
+
+  // No click in a message presses them, or leaves the page.
+  await ask.evaluate(el => { el.textContent = "A draft"; el.dispatchEvent(new InputEvent("input", { bubbles: true })); });
+  await send.evaluate(el => { el.removeAttribute("disabled"); el.addEventListener("click", event => { event.stopImmediatePropagation(); el.dataset.pressed = ""; }, true); });
+  await page.getByText("Press here").evaluate((el: HTMLElement) => el.click());
+  expect.soft(await send.getAttribute("data-pressed")).toBeNull();
+  await page.getByText("Go on").evaluate((el: HTMLElement) => el.click());
+  await page.waitForLoadState("networkidle");
+  expect.soft(sent).toEqual([]);
+  expect.soft(page.url()).toContain("https://app.test/");
+
+  const messages = page.locator(".dreplytext");
+  const left = await messages.evaluateAll(all => all.flatMap(reply => [
+    ...[...reply.querySelectorAll("style, form, label, input, select, textarea, button, video")].map(el => el.localName),
+    ...[...reply.querySelectorAll("*")].flatMap(el => el.getAttributeNames()).filter(name => !["href", "alt", "title", "src"].includes(name)),
+  ]));
+  expect.soft(left).toEqual([]);
+  expect.soft(await messages.locator("a[href]").evaluateAll(links => links.map(link => link.getAttribute("href")))).toEqual(["https://example.com"]);
+  expect.soft(await messages.locator("img[src]").count()).toBe(0);
 });
