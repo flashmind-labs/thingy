@@ -62,9 +62,9 @@ html, body.cbody { background: var(--frame) }
 .cc-side .cc-chat.unread .open::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent) }
 .cc-side .cc-chat.unread .open .cc-age { color: var(--accent) }
 
-/* The chat's column: 640px of text beside the 40px of Thingy's face. It is centred with the 228px
-   a long reply's sections take on its right, so it stays put when they show. */
-#pane-box > .dbar[data-view="chat"] { --col-l: max(24px, calc((100% - 908px) / 2)); --col-r: max(24px, calc(100% - 680px - var(--col-l))) }
+/* The chat's column: 640px of text beside the 40px of Thingy's face. It starts a little
+   right of the chat's title, and a long reply's sections go in the room on its right. */
+#pane-box > .dbar[data-view="chat"] { --col-l: clamp(24px, calc((100% - 680px) / 2), 48px); --col-r: max(24px, calc(100% - 680px - var(--col-l))) }
 
 /* ---------- New chat: the greeting, the prompt and the starters as one centred group ---------- */
 #pane-box > .dbar[data-view="chat"]:has(.dwelcome) { --col-l: max(24px, calc((100% - 680px) / 2)); --col-r: var(--col-l) }
