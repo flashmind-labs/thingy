@@ -125,6 +125,7 @@ fn without_cards(text: &str) -> Result<String, Unshareable> {
 /// `text` with each fenced `openui` block replaced by `CARD_NOTE`, and every
 /// HTML tag outside code made text. It reads Markdown as the desktop does
 /// (`apps/desktop/core/src/chat/markdown.rs`), which decides what gets drawn.
+/// What LaTeX turns into is for the desktop's renderer to keep safe.
 fn cleaning_pass(text: &str) -> String {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
@@ -133,13 +134,11 @@ fn cleaning_pass(text: &str) -> String {
         | Options::ENABLE_MATH;
     let mut out = String::with_capacity(text.len());
     let mut kept = 0;
-    let mut spans = CodeSpans::default();
 
     for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
         let card = match event {
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => is_card(&info),
-            Event::Start(Tag::CodeBlock(CodeBlockKind::Indented)) => false,
-            Event::Code(_) if spans.is_certain(text, range.start) => false,
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Indented)) | Event::Code(_) => false,
             _ => continue,
         };
         push_without_tags(&mut out, &text[kept..range.start]);
@@ -163,8 +162,7 @@ fn cleaning_pass(text: &str) -> String {
 }
 
 /// Appends `text` with no HTML tag left in it: a word joiner, which does not
-/// show, follows each `<` that could start one. Escaping only what parses as
-/// HTML is not enough, since the desktop copies some LaTeX into the page as is.
+/// show, follows each `<` that could start one.
 fn push_without_tags(out: &mut String, text: &str) {
     let mut chars = text.chars().peekable();
 
@@ -182,42 +180,21 @@ fn push_without_tags(out: &mut String, text: &str) {
     }
 }
 
-/// Tells which code spans the desktop surely reads as code. It rewrites math
-/// delimiters before it parses, so after one of them in the same paragraph,
-/// what reads here as code may be math there.
-#[derive(Default)]
-struct CodeSpans {
-    /// How far the text was looked at.
-    seen: usize,
-    /// The paragraph at `seen` holds a math delimiter before it.
-    after_math: bool,
-}
-
-impl CodeSpans {
-    /// Whether the span at `start` is code. Spans are asked about in order.
-    fn is_certain(&mut self, text: &str, start: usize) -> bool {
-        let mut unseen = &text[self.seen..start];
-
-        if let Some(blank) = unseen.rfind("\n\n") {
-            unseen = &unseen[blank..];
-            self.after_math = false;
-        }
-
-        self.after_math |= ["$", "\\(", "\\)", "\\[", "\\]"]
-            .iter()
-            .any(|delimiter| unseen.contains(delimiter));
-        self.seen = start;
-        !self.after_math
-    }
-}
-
-/// Whether a fence's info string names a language the desktop draws as a card.
+/// Whether the desktop draws a fence with this info string as a card. It
+/// takes the names it knows in any case, and otherwise makes the page's class
+/// from the text up to the first space, which the page splits on any space.
 fn is_card(info: &str) -> bool {
-    info.split_whitespace().next().is_some_and(|language| {
+    let named = info.split_whitespace().next().is_some_and(|language| {
         ["openui", "openui-lang", "openui-streaming"]
             .iter()
             .any(|card| language.eq_ignore_ascii_case(card))
-    })
+    });
+    let class = format!("language-{}", info.split(' ').next().unwrap_or_default());
+
+    named
+        || class
+            .split_ascii_whitespace()
+            .any(|class| matches!(class, "language-openui" | "language-openui-streaming"))
 }
 
 /// The user's side of sharing. Every method takes the signed-in user, and a

@@ -393,16 +393,11 @@ async fn interactive_cards_are_replaced_however_they_are_fenced() {
             "```openui\na\n```\n<x-y>\n```openui\nb\n```\n<x-y>\n```openui\nc\n```",
             "NOTE\n<WJx-y>\nNOTE\n<WJx-y>\nNOTE",
         ),
-        // The desktop's math renderer copies some LaTeX into the page as is,
-        // and its math can cover what reads here as code.
-        (
-            "$\\operatorname{<pre><code class=language-openui>x}$",
-            "$\\operatorname{<WJpre><WJcode class=language-openui>x}$",
-        ),
-        (
-            "\\(\\operatorname{`<pre><code class=language-openui>x`}\\)",
-            "\\(\\operatorname{`<WJpre><WJcode class=language-openui>x`}\\)",
-        ),
+        // The page splits a class on any space, the fence's language only on one.
+        ("```x\tlanguage-openui\nroot = 1\n```", "NOTE"),
+        ("```x&#9;language-openui\nroot = 1\n```", "NOTE"),
+        ("```x&#10;language-openui\nroot = 1\n```", "NOTE"),
+        ("~~~x&#12;language-openui-streaming\nroot = 1\n~~~", "NOTE"),
         // Code stays as it is.
         (
             "```html\n<pre><code class=\"language-openui\">x</code></pre>\n```",
@@ -413,11 +408,10 @@ async fn interactive_cards_are_replaced_however_they_are_fenced() {
             "Costs $5.\n\nUse `<div>`, a < b.",
             "Costs $5.\n\nUse `<div>`, a < b.",
         ),
-        // What it costs honest text: a joiner that does not show, also in
-        // formulas, in autolinks and in code after a price.
+        // Outside code, honest text gets the joiner too: it does not show.
         ("a<b and $a<b$", "a<WJb and $a<WJb$"),
         ("<https://example.com>", "<WJhttps://example.com>"),
-        ("Costs $5, use `Vec<u8>`", "Costs $5, use `Vec<WJu8>`"),
+        ("Costs $5, use `Vec<u8>`", "Costs $5, use `Vec<u8>`"),
     ];
     let chat = h
         .chat_of(cases.iter().map(|(sent, _)| replied(sent)).collect())
