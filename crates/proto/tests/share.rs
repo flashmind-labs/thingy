@@ -169,3 +169,19 @@ fn a_reply_from_a_newer_server_is_an_error() {
         assert!(http::decode::<PeerReply>(&bytes).is_err());
     }
 }
+
+#[test]
+fn printing_a_made_share_does_not_show_its_link() {
+    let made = MadeShare {
+        id: uuid::Uuid::nil(),
+        session_id: uuid::Uuid::nil(),
+        title: "Trip".to_owned(),
+        url: Some(SecretText::new(ticket().web_url())),
+        state: ShareState::Open,
+        expires_at: 1,
+    };
+    let printed = format!("{made:?}");
+
+    assert!(!printed.contains(&body(&ticket())));
+    assert!(printed.contains("SecretText(hidden)"));
+}

@@ -5,7 +5,7 @@
 //! sender approves the recipient's key, after both users compare `share_code`,
 //! and the recipient gets a `SharedCopy`.
 
-use crate::{link::CODE_ALPHABET, report::base32};
+use crate::{SecretText, link::CODE_ALPHABET, report::base32};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use iroh::EndpointId;
 use serde::{Deserialize, Serialize};
@@ -195,8 +195,8 @@ ffi_structs! {
         pub session_id: Uuid,
         pub title: String,
         /// The web link, only in the reply to `MakeShare`: the server keeps
-        /// no copy of its secret. Never log it.
-        pub url: Option<String>,
+        /// no copy of its secret.
+        pub url: Option<SecretText>,
         pub state: ShareState,
         /// In milliseconds since the Unix epoch.
         pub expires_at: i64,
