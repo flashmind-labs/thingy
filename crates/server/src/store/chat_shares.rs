@@ -38,15 +38,9 @@ pub(crate) enum CancelledShare {
     NotFound,
 }
 
+/// A state as the `state` column names it.
 fn share_state(name: &str) -> ShareState {
-    match name {
-        "open" => ShareState::Open,
-        "bound" => ShareState::Bound,
-        "delivered" => ShareState::Delivered,
-        "cancelled" => ShareState::Cancelled,
-        "expired" => ShareState::Expired,
-        _ => ShareState::Unknown,
-    }
+    name.parse().unwrap_or(ShareState::Unknown)
 }
 
 impl Store {
@@ -69,8 +63,8 @@ impl Store {
         share: NewShare<'_>,
     ) -> Result<()> {
         let state = match share.bound_key {
-            Some(_) => "bound",
-            None => "open",
+            Some(_) => ShareState::Bound,
+            None => ShareState::Open,
         };
 
         sqlx::query(
@@ -84,7 +78,7 @@ impl Store {
         .bind(share.title)
         .bind(share.copy)
         .bind(share.secret_hash)
-        .bind(state)
+        .bind(<&str>::from(state))
         .bind(share.bound_key.map(|key| key.as_bytes().to_vec()))
         .bind(share.expires_at)
         .execute(&self.pool)

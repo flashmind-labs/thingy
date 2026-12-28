@@ -46,6 +46,11 @@ impl Sharing {
     }
 }
 
+/// What the server keeps of a link's secret, to know it again.
+pub(crate) fn secret_hash(secret: &ShareSecret) -> [u8; 32] {
+    blake3::hash(&secret.0).into()
+}
+
 /// Why a chat's text is not one that can be shared.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Unshareable {
@@ -194,7 +199,7 @@ impl Shares {
             chat,
             title: &copy.title,
             copy: &encoded,
-            secret_hash: blake3::hash(&secret.0).as_bytes(),
+            secret_hash: &secret_hash(&secret),
             bound_key,
             expires_at,
         })
