@@ -125,6 +125,7 @@ const CLASSES: &[(&str, Acts)] = &[
     ("OUTLOOK_GET_CALENDAR_VIEW", READS),
     ("OUTLOOK_SEND_EMAIL", WRITES),
     ("OUTLOOK_REPLY_EMAIL", WRITES),
+    ("OUTLOOK_UPDATE_EMAIL", WRITES),
     ("OUTLOOK_MOVE_MESSAGE", WRITES),
     ("OUTLOOK_BATCH_MOVE_MESSAGES", WRITES),
     ("OUTLOOK_CALENDAR_CREATE_EVENT", WRITES),
@@ -519,5 +520,124 @@ async fn an_answer_runs_every_call_its_card_listed_and_no_other() {
             .await
             .unwrap();
         assert_eq!(result.is_interrupt(), asks, "{id}");
+    }
+}
+
+#[tokio::test]
+async fn a_card_names_the_emails_a_mailbox_tool_changes() {
+    let call = |tool: &str, arguments: Value| ToolCall {
+        id: "c1".into(),
+        name: tool.into(),
+        arguments,
+    };
+    let message = json!({
+        "id": "AAkALg1",
+        "subject": "Invoice overdue",
+        "from": {"emailAddress": {"name": "Jo", "address": "jo@example.com"}},
+    });
+
+    // A tool the catalog has, and ones it does not.
+    for (tool, args) in [
+        (
+            "outlook_update_email",
+            json!({"message_id": "AAkALg1", "importance": "high"}),
+        ),
+        ("outlook_delete_message", json!({"message_id": "AAkALg1"})),
+        (
+            "gmail_batch_delete_messages",
+            json!({"messageIds": ["AAkALg1"]}),
+        ),
+    ] {
+        let call = call(tool, args);
+        let lookup = lookup_for(&call).unwrap_or_else(|| panic!("{tool} reads nothing back"));
+        let shown = named_items(&call, lookup, &[], |args| {
+            let message = message.clone();
+            async move {
+                assert_eq!(args.get("message_id"), Some(&json!("AAkALg1")));
+                Ok(message)
+            }
+        })
+        .await;
+        let values: Vec<&str> = shown.iter().map(|field| field.value.as_str()).collect();
+        assert_eq!(values, ["Invoice overdue", "Jo <jo@example.com>"], "{tool}");
+        assert!(shown.iter().all(|field| field.email.is_some()), "{tool}");
+    }
+
+    // A mailbox tool that names no email is not read as one.
+    let folder = call(
+        "outlook_delete_mail_folder",
+        json!({"mail_folder_id": "f1"}),
+    );
+    assert!(lookup_for(&folder).is_none());
+
+    // The title says what several updates do, and only when it says all of it.
+    let (app, _) = lookup("outlook_update_email").unwrap();
+    let title = |args: &Value| approval_for(&app, "outlook_update_email", args).action;
+    let update = call(
+        "outlook_update_email",
+        json!({"message_id": "AAkALg1", "importance": "high", "user_id": "me"}),
+    );
+    assert_eq!(title(&update.arguments), "Mark this email as important");
+    assert_eq!(
+        group_title(&app, &[&update, &update, &update], &Default::default()),
+        "Mark 3 emails as important"
+    );
+    assert!(call_fields(&app, &update.name, &update.arguments, &Default::default()).is_empty());
+    assert_eq!(
+        title(&json!({"message_id": "AAkALg1", "importance": "high", "subject": "New"})),
+        "update email"
+    );
+}
+
+#[test]
+fn a_fastmail_card_says_what_happens_to_the_emails() {
+    let (app, _) = lookup("fastmail_update_email").unwrap();
+    let names = FolderNames::from_results(&[json!([{"id": "P2F", "name": "Taxes"}])]);
+
+    // The card's title, and the fields it leaves for the user to read.
+    for (tool, args, title, left) in [
+        (
+            "archive_email",
+            json!({"ids": ["a", "b"]}),
+            "Archive 2 emails",
+            vec![],
+        ),
+        (
+            "delete_email",
+            json!({"ids": ["a"]}),
+            "Delete this email",
+            vec!["Warning"],
+        ),
+        (
+            "update_email",
+            json!({"ids": ["a", "b"], "folder": "Trash"}),
+            "Move 2 emails to Trash",
+            vec!["Warning"],
+        ),
+        (
+            "update_email",
+            json!({"ids": ["a"], "folder": "P2F"}),
+            "Move this email to 'Taxes'",
+            vec![],
+        ),
+        // Anything the title does not say stays on the card.
+        (
+            "update_email",
+            json!({"ids": ["a"], "folder": "taxes", "is_read": true}),
+            "Move this email to 'Taxes'",
+            vec!["Is read"],
+        ),
+        (
+            "update_email",
+            json!({"ids": ["a"], "folder": "P9"}),
+            "Move this email to another folder",
+            vec!["Folder"],
+        ),
+    ] {
+        let tool = format!("FASTMAIL_{}", tool.to_uppercase());
+        assert_eq!(call_title(&app, &tool, &args, &names), title);
+        let fields = call_fields(&app, &tool, &args, &names);
+        let labels: Vec<&str> = fields.iter().map(|field| field.label.as_str()).collect();
+        assert_eq!(labels, left, "{title}");
     }
 }

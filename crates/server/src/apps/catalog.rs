@@ -137,6 +137,7 @@ pub(crate) const CATALOG: &[CatalogApp] = &[
             read("OUTLOOK_QUERY_EMAILS"),
             act("OUTLOOK_SEND_EMAIL"),
             act("OUTLOOK_REPLY_EMAIL"),
+            act("OUTLOOK_UPDATE_EMAIL"),
             act("OUTLOOK_MOVE_MESSAGE"),
             act("OUTLOOK_BATCH_MOVE_MESSAGES"),
             read("OUTLOOK_GET_CALENDAR_VIEW"),

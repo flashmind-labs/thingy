@@ -185,18 +185,34 @@ pub(super) fn chat_results(conversation: &Conversation) -> Vec<Value> {
         .collect()
 }
 
-/// How to read back what `call` names, when an app's own tool can.
-fn lookup_for(call: &ToolCall) -> Option<&'static Lookup> {
+/// How to read back what `call` names, when an app's own tool can: by its entry in
+/// [`LOOKUPS`], else as the emails it names, for a mailbox tool with no entry.
+pub(super) fn lookup_for(call: &ToolCall) -> Option<&'static Lookup> {
     let tool = ToolSlug::new(&call.name);
+    let tool = tool.as_ref();
+
     LOOKUPS
         .iter()
-        .find(|lookup| lookup.tools.contains(&tool.as_ref()))
+        .find(|lookup| lookup.tools.contains(&tool))
+        .or_else(|| {
+            MAIL_LOOKUPS
+                .iter()
+                .find(|(app, _)| tool.starts_with(app))
+                .map(|(_, lookup)| lookup)
+                .filter(|lookup| !read_args(lookup, &call.arguments).is_empty())
+        })
 }
 
 /// The records `call` names that `known` results have, each with the email it is when it is
 /// one, then how many more it names.
 pub(super) fn known_records(call: &ToolCall, known: &[Value]) -> Vec<ApprovalField> {
     let lookup = lookup_for(call);
+    // A call can also name a folder or an attachment, which is no email to open.
+    let reads = lookup.map_or_else(Vec::new, |lookup| read_args(lookup, &call.arguments));
+    let read_ids: HashSet<&str> = lookup
+        .into_iter()
+        .flat_map(|lookup| reads.iter().filter_map(|args| read_id(lookup, args)))
+        .collect();
     let found: Vec<(&str, &Value)> = record_ids(&call.arguments)
         .into_iter()
         .filter_map(|id| Some((id, known.iter().find_map(|result| find_record(result, id))?)))
@@ -206,7 +222,9 @@ pub(super) fn known_records(call: &ToolCall, known: &[Value]) -> Vec<ApprovalFie
         .iter()
         .zip(1..)
         .flat_map(|((id, record), item)| {
-            let email = lookup.and_then(|lookup| email_ref(lookup, call, (*id).to_owned()));
+            let email = lookup
+                .filter(|_| read_ids.contains(id))
+                .and_then(|lookup| email_ref(lookup, call, (*id).to_owned()));
             let fields = record_fields(record, call)
                 .into_iter()
                 .map(move |field| ApprovalField {
@@ -398,7 +416,11 @@ pub(super) const LOOKUPS: &[Lookup] = &[
         args: &[("event_id", "event_id"), ("calendar_id", "calendar_id")],
     },
     Lookup {
-        tools: &["OUTLOOK_REPLY_EMAIL", "OUTLOOK_MOVE_MESSAGE"],
+        tools: &[
+            "OUTLOOK_REPLY_EMAIL",
+            "OUTLOOK_UPDATE_EMAIL",
+            "OUTLOOK_MOVE_MESSAGE",
+        ],
         read: "OUTLOOK_GET_MESSAGE",
         args: &[("message_id", "message_id")],
     },
@@ -454,6 +476,31 @@ pub(super) const LOOKUPS: &[Lookup] = &[
             ("issue_number", "issue_number"),
         ],
     },
+];
+
+/// How to read the emails named by a mailbox tool [`LOOKUPS`] does not have, by the start of
+/// its name.
+const MAIL_LOOKUPS: &[(&str, Lookup)] = &[
+    (
+        "OUTLOOK_",
+        Lookup {
+            tools: &[],
+            read: "OUTLOOK_GET_MESSAGE",
+            args: &[("message_id", "message_id"), ("message_ids", "message_id")],
+        },
+    ),
+    (
+        "GMAIL_",
+        Lookup {
+            tools: &[],
+            read: "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID",
+            args: &[
+                ("message_id", "message_id"),
+                ("messageIds", "message_id"),
+                ("message_ids", "message_id"),
+            ],
+        },
+    ),
 ];
 
 /// What the records of `call_id` are, from earlier results or read back with the app's tool.

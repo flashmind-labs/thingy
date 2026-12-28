@@ -30,6 +30,16 @@ impl FolderNames {
     fn get(&self, id: &str) -> Option<&str> {
         self.0.get(id).map(String::as_str)
     }
+
+    /// The folder `named` is, given its ID or its name.
+    fn folder(&self, named: &str) -> Option<&str> {
+        self.get(named).or_else(|| {
+            self.0
+                .values()
+                .map(String::as_str)
+                .find(|name| name.eq_ignore_ascii_case(named))
+        })
+    }
 }
 
 /// Every object in `value` with an `id` and a `name` or `displayName`.
@@ -66,6 +76,26 @@ enum MailTool {
     },
     /// Outlook's folder to move to.
     Move,
+    /// Outlook's importance and read state.
+    Update,
+    /// Fastmail's archive.
+    Archive,
+    /// Fastmail's delete.
+    Delete,
+    /// Fastmail's update, when it names a folder to move to.
+    Refile,
+}
+
+impl MailTool {
+    /// The arguments besides [`SAID`] that this tool's title says.
+    fn said(&self) -> &'static [&'static str] {
+        match self {
+            MailTool::Labels { .. } | MailTool::Move => &[],
+            MailTool::Update => &["importance", "is_read"],
+            MailTool::Archive | MailTool::Delete => &["ids"],
+            MailTool::Refile => &["ids", "folder"],
+        }
+    }
 }
 
 fn mail_tool(tool: &str) -> Option<MailTool> {
@@ -79,6 +109,10 @@ fn mail_tool(tool: &str) -> Option<MailTool> {
             remove: "remove_label_ids",
         }),
         "OUTLOOK_MOVE_MESSAGE" | "OUTLOOK_BATCH_MOVE_MESSAGES" => Some(MailTool::Move),
+        "OUTLOOK_UPDATE_EMAIL" => Some(MailTool::Update),
+        "FASTMAIL_ARCHIVE_EMAIL" => Some(MailTool::Archive),
+        "FASTMAIL_DELETE_EMAIL" => Some(MailTool::Delete),
+        "FASTMAIL_UPDATE_EMAIL" => Some(MailTool::Refile),
         _ => None,
     }
 }
@@ -102,14 +136,18 @@ const ACCOUNT: &[&str] = &["userId", "user_id"];
 /// One thing a call does to the mail it names, in the order a title says them.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Change {
+    /// Fastmail's delete, which may bin the mail or remove it for good.
+    Delete,
     Trash,
     Spam,
     Archive,
     ToInbox,
     OutOfTrash,
     NotSpam,
-    /// To an Outlook folder, by the name the title gives it.
+    /// To an Outlook or Fastmail folder, by the name the title gives it.
     MoveTo(String),
+    /// To a folder the title cannot name, which the card's fields show instead.
+    Elsewhere,
     ToCategory(&'static str),
     OutOfCategory(&'static str),
     Read,
@@ -129,6 +167,7 @@ impl Change {
         let pair = |verb: &str, tail: &str| (verb.to_owned(), tail.to_owned());
 
         match self {
+            Change::Delete => pair("Delete", ""),
             Change::Trash => pair("Move", " to Trash"),
             Change::Spam => pair("Mark", " as spam"),
             Change::Archive => pair("Archive", ""),
@@ -136,6 +175,7 @@ impl Change {
             Change::OutOfTrash => pair("Move", " out of Trash"),
             Change::NotSpam => pair("Mark", " as not spam"),
             Change::MoveTo(folder) => pair("Move", &format!(" to {folder}")),
+            Change::Elsewhere => pair("Move", " to another folder"),
             Change::ToCategory(tab) => pair("Move", &format!(" to {tab}")),
             Change::OutOfCategory(tab) => pair("Move", &format!(" out of {tab}")),
             Change::Read => pair("Mark", " as read"),
@@ -252,6 +292,10 @@ pub(super) fn mail_effect(tool: &str, args: &Value, names: &FolderNames) -> Opti
             label_changes(&labels(args, add), &labels(args, remove), names)?
         }
         MailTool::Move => vec![move_change(args.get("destination_id")?.as_str()?, names)?],
+        MailTool::Update => update_changes(args)?,
+        MailTool::Archive => vec![Change::Archive],
+        MailTool::Delete => vec![Change::Delete],
+        MailTool::Refile => vec![refile_change(args.get("folder")?.as_str()?, names)],
     };
     let count = named_count(args).unwrap_or(1);
 
@@ -288,14 +332,16 @@ pub(super) fn unsaid<'a>(tool: &str, args: &'a Value, names: &FolderNames) -> Co
         return Cow::Borrowed(args);
     };
 
-    if mail_effect(tool, args, names).is_none() {
+    let (Some(kind), Some(effect)) = (mail_tool(tool), mail_effect(tool, args, names)) else {
         return Cow::Borrowed(args);
-    }
+    };
+    let unnamed = effect.changes.contains(&Change::Elsewhere);
 
     let left = map
         .iter()
         .filter(|(key, value)| {
-            !SAID.contains(&key.as_str())
+            let said = SAID.contains(&key.as_str()) || kind.said().contains(&key.as_str());
+            (!said || (unnamed && key.as_str() == "folder"))
                 && !(ACCOUNT.contains(&key.as_str()) && value.as_str() == Some("me"))
         })
         .map(|(key, value)| (key.clone(), value.clone()))
@@ -390,6 +436,42 @@ fn label_changes(add: &[&str], remove: &[&str], names: &FolderNames) -> Option<V
     (!changes.is_empty()).then_some(changes)
 }
 
+/// What an Outlook update does, or `None` when it sets anything besides importance and read
+/// state, such as a draft's text, or a level a title has no words for.
+fn update_changes(args: &Value) -> Option<Vec<Change>> {
+    const TITLED: &[&str] = &["message_id", "importance", "is_read"];
+    let mut changes = Vec::new();
+
+    let only_titled = args.as_object()?.iter().all(|(key, value)| {
+        let key = key.as_str();
+        value.is_null() || TITLED.contains(&key) || ACCOUNT.contains(&key)
+    });
+
+    if !only_titled {
+        return None;
+    }
+
+    match args.get("is_read") {
+        None | Some(Value::Null) => {}
+        Some(Value::Bool(true)) => changes.push(Change::Read),
+        Some(Value::Bool(false)) => changes.push(Change::Unread),
+        Some(_) => return None,
+    }
+
+    match args.get("importance") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(level)) if level.eq_ignore_ascii_case("high") => {
+            changes.push(Change::Important);
+        }
+        Some(Value::String(level)) if level.eq_ignore_ascii_case("normal") => {
+            changes.push(Change::NotImportant);
+        }
+        Some(_) => return None,
+    }
+
+    (!changes.is_empty()).then_some(changes)
+}
+
 /// Where an Outlook move goes: a folder every mailbox has, or one `names` names.
 fn move_change(destination: &str, names: &FolderNames) -> Option<Change> {
     let destination = destination.trim();
@@ -403,5 +485,24 @@ fn move_change(destination: &str, names: &FolderNames) -> Option<Change> {
         "drafts" => known("Drafts"),
         "sentitems" => known("Sent Items"),
         _ => known(&format!("'{}'", names.get(destination)?)),
+    }
+}
+
+/// Where a Fastmail update files mail: a folder every mailbox has, or one `names` names, by
+/// its ID or its name.
+fn refile_change(folder: &str, names: &FolderNames) -> Change {
+    let folder = folder.trim();
+    let named = names.folder(folder);
+
+    match named.unwrap_or(folder).to_ascii_lowercase().as_str() {
+        "archive" => Change::Archive,
+        "inbox" => Change::ToInbox,
+        "trash" => Change::Trash,
+        "spam" | "junk" => Change::Spam,
+        "drafts" => Change::MoveTo("Drafts".to_owned()),
+        "sent" => Change::MoveTo("Sent".to_owned()),
+        _ => named.map_or(Change::Elsewhere, |name| {
+            Change::MoveTo(format!("'{name}'"))
+        }),
     }
 }
