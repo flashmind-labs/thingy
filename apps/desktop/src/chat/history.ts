@@ -21,7 +21,7 @@ import { QUIET_TOOLS, stepLabel } from "./tools.ts";
 import { HISTORY_CHUNK, chatGone, windowStart } from "./history-state.ts";
 import { keepWaitingQuestions } from "../bar/work.ts";
 import { invoke } from "../ui/tauri.ts";
-import type { AgentRun, ChatBody, Step } from "../ui/turn.ts";
+import type { AgentRun, ChatBody, Step, StepOutput } from "../ui/turn.ts";
 
 /// A tool call of a saved reply (`ToolStep`).
 export interface ToolStep extends ToolOutput {
@@ -39,6 +39,8 @@ export interface ToolStep extends ToolOutput {
   agent: SpawnedAgent | null;
   /// What it returned, with secrets blanked and cut short.
   output: string;
+  /// The message to load `output` by, when the server left it out.
+  unloaded: number | null;
   /// What it was called with, as JSON; `null` when the server kept none.
   arguments: string | null;
 }
@@ -56,11 +58,16 @@ export interface SpawnedAgent {
   dropped: number;
 }
 
+function savedOutput(x: ToolStep): StepOutput {
+  if (typeof x.unloaded === "number") return { kind: "unloaded", message: x.unloaded };
+  return typeof x.output === "string" ? { kind: "text", text: x.output } : { kind: "none" };
+}
+
 /// The row of a saved call, or `null` for a call the chat leaves out.
 export function savedCall(x: ToolStep): Step | null {
   if (QUIET_TOOLS.has(x.name)) return null;
   // Copies from before details carried neither.
-  const details = { args: typeof x.arguments === "string" ? x.arguments : null, output: typeof x.output === "string" ? x.output : null };
+  const details = { args: typeof x.arguments === "string" ? x.arguments : null, output: savedOutput(x) };
   // Copies from before steps had their call's id carry none.
   const id = x.call_id ?? "";
   if (!x.agent) return { id, name: x.name, label: stepLabel(x.name, x.label), state: x.success ? "ok" : "bad", agent: null, ...details };

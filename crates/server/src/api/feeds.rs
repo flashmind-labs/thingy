@@ -2,6 +2,7 @@
 
 use super::Reply;
 use crate::{
+    agent::steps::Detail,
     api::router::Cx,
     protocol::*,
     tools::stocks::{self, StockError, Symbol},
@@ -33,8 +34,11 @@ pub(super) async fn suggest_prompts(
 }
 
 /// The caller's updates after `after`, a page at a time.
-pub(super) async fn get_updates(cx: Cx, GetUpdates { after }: GetUpdates) -> Reply<UpdatePage> {
-    Ok(cx.user.updates_page(after).await?)
+pub(super) async fn get_updates(
+    cx: Cx,
+    GetUpdates { after, slim }: GetUpdates,
+) -> Reply<UpdatePage> {
+    Ok(cx.user.updates_page(after, Detail::from(slim)).await?)
 }
 
 /// Notes that the caller's app took a notice off its events stream.

@@ -285,6 +285,7 @@ pub fn run_with(context: tauri::Context) {
             chat::sessions::new_chat,
             chat::sessions::open_session,
             chat::sessions::session_tool_arguments,
+            chat::sessions::tool_output,
             chat::sessions::pin_session,
             chat::sessions::archive_session,
             chat::highlights::list_highlights,

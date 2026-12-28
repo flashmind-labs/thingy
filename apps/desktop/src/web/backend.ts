@@ -570,6 +570,7 @@ function shapeHistory(entries: unknown[]): unknown[] {
             map: parseMapCard(name, success, output),
             trip: parseTripCard(name, success, output),
             output,
+            unloaded: typeof tool.message === "number" ? tool.message : null,
             arguments: null,
           });
         }
@@ -1003,8 +1004,13 @@ export async function webInvoke<T = unknown>(
     case "open_session": {
       const id = strArg(args, "id");
       currentSession = id;
-      const entries = await client.call<unknown[]>("GetSession", { id });
+      const entries = await client.call<unknown[]>("GetSession", { id, slim: true });
       return shapeHistory(Array.isArray(entries) ? entries : []) as T;
+    }
+
+    case "tool_output": {
+      const reply = await client.call<Record<string, unknown>>("GetToolOutput", { message_id: numArg(args, "message") });
+      return (typeof reply.output === "string" ? reply.output : "") as T;
     }
 
     case "file_data":

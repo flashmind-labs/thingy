@@ -1,12 +1,12 @@
 // A turn's tool calls as their rows show them, on the desktop and the phone.
-import type { Step } from "../ui/turn.ts";
+import type { Step, StepOutput } from "../ui/turn.ts";
 import type { ToolKind } from "./turn-format.ts";
 import { stepKind } from "./turn-steps-state.ts";
 import { DESCRIBED, doneLabel, stepDetail, toolLabel } from "./tools.ts";
 
 export interface WorkStep { key: string; kind: ToolKind; verb: string; target: string; label: string; state: "run" | "ok" | "bad" | "stop"; agent: WorkAgent | null; details: StepDetails | null }
 /// What a call was called with and returned, shown when its row opens.
-export interface StepDetails { args: string | null; output: string | null }
+export interface StepDetails { args: string | null; output: StepOutput }
 /// An agent's step opens to its own calls and its report. `stop` stops it
 /// while it runs, and is `null` once it ended.
 export interface WorkAgent { title: string; task: string; model: string | null; ms: number | null; began: number | null; steps: WorkStep[]; dropped: number; summary: string | null; stop: (() => void) | null }

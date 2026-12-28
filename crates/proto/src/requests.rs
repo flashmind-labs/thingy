@@ -123,7 +123,10 @@ requests! {
     /// Returns whether a run was still waiting for this answer.
     6 DeviceResult { run_id: String, query_id: String, answer: DeviceAnswer } => Call<bool>
     7 ListSessions {} => Call<Vec<Session>>
-    8 GetSession { id: String } => Call<Vec<HistoryEntry>>
+    /// With `slim`, a tool whose output the chat does not draw comes without
+    /// it, and `HistoryTool::message` says what to load it by. Servers from
+    /// before `slim` send every output.
+    8 GetSession { id: String, #[serde(default)] slim: bool } => Call<Vec<HistoryEntry>>
     9 RenameSession { id: String, title: String } => Call<()>
     10 DeleteSession { id: String } => Call<()>
     11 PinSession { id: String, pinned: bool } => Call<()>
@@ -300,7 +303,9 @@ requests! {
     /// The caller's updates after `after`, the last update id the client
     /// holds, oldest first. A client starts from 0 and calls again with
     /// `UpdatePage::last` while `more` is set.
-    79 GetUpdates { after: i64 } => Call<UpdatePage>
+    /// With `slim`, tool calls come as `MessageBody::ToolStep` and reasoning
+    /// comes once; servers from before `slim` send `MessageBody::Tool`.
+    79 GetUpdates { after: i64, #[serde(default)] slim: bool } => Call<UpdatePage>
     /// The caller's skills, most recently used first.
     81 ListSkills {} => Call<Vec<Skill>>
     /// Changes what is given; the old version stays for `UndoSkill`.
@@ -1457,7 +1462,8 @@ requests! {
     /// server kept them are left out, as are a sub-agent's own calls.
     /// `NotFound` when the caller has no such session. Servers from before
     /// it do not answer it, and the app shows steps without their arguments.
-    442 GetToolArguments { session_id: Uuid } => Call<Vec<ToolArguments>>
+    /// With `slim`, they come as in `MessageBody::ToolStep`.
+    442 GetToolArguments { session_id: Uuid, #[serde(default)] slim: bool } => Call<Vec<ToolArguments>>
     /// Adds an MCP server reached over `transport`: Streamable HTTP with
     /// any of `McpAuth`'s methods, or a stdio process on the user's Mac or
     /// on the server. Answers as `AddMcpServer` does, with `redirect_uri`
@@ -2033,4 +2039,8 @@ requests! {
     } => Call<Highlight>
     /// Removes a highlight; one already gone is fine.
     569 RemoveHighlight { id: Uuid } => Call<()>
+    /// What the tool call of message `message_id` returned, for a step whose
+    /// output was left out. `NotFound` when none of the caller's sessions
+    /// has such a call.
+    581 GetToolOutput { message_id: i64 } => Call<ToolOutput>
 }

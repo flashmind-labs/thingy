@@ -14,8 +14,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, sync::Arc};
 use thingy_proto::{
-    Chart, GetSession, GetSessionImages, GetToolArguments, GetToolLabels, HistoryEntry, ImageRef,
-    SPAWN_AGENT, SentImages,
+    Chart, GetSession, GetSessionImages, GetToolArguments, GetToolLabels, GetToolOutput,
+    HistoryEntry, ImageRef, SPAWN_AGENT, SentImages,
 };
 use thingy_report::RedactError;
 use tokio::join;
@@ -214,8 +214,11 @@ pub struct ToolStep {
     pub code_agent: Option<String>,
     /// A `spawn_agent` result's agent: its task, how it ended and its calls.
     pub agent: Option<Box<SpawnedAgent>>,
-    /// What the call returned, as `detail` shows it.
+    /// What the call returned, as `detail` shows it. Empty while `unloaded`.
     pub output: String,
+    /// The message to load `output` by, with `Thingy::tool_output`, when the
+    /// server left it out.
+    pub unloaded: Option<i64>,
     /// What the call was called with, from `GetToolArguments`, as `detail`
     /// shows it. `None` when the server did not keep them.
     pub arguments: Option<String>,
@@ -442,6 +445,11 @@ impl Thingy {
         if let Some(id) = session_id
             && let Some(turns) = self.chats().session(id)
         {
+            // A server that sends slim steps sent their details with them.
+            if !self.chats().lacks_tool_details(id) {
+                return Ok(turns);
+            }
+
             let ToolDetails { labels, arguments } = self.chats().tool_details(id);
             let thingy = Arc::clone(self);
             tokio::spawn(async move { thingy.refresh_tool_details(id).await });
@@ -449,7 +457,10 @@ impl Thingy {
         }
 
         let (entries, images, labels, arguments) = join!(
-            self.call(GetSession { id: id.clone() }),
+            self.call(GetSession {
+                id: id.clone(),
+                slim: false,
+            }),
             self.call(GetSessionImages { session_id: id }),
             self.tool_labels(session_id),
             self.tool_arguments(session_id),
@@ -482,7 +493,13 @@ impl Thingy {
             return HashMap::new();
         };
 
-        match self.call(GetToolArguments { session_id }).await {
+        match self
+            .call(GetToolArguments {
+                session_id,
+                slim: true,
+            })
+            .await
+        {
             Ok(calls) => calls
                 .into_iter()
                 .map(|call| (call.call_id, arguments_detail(&call.arguments)))
@@ -492,6 +509,12 @@ impl Thingy {
                 HashMap::new()
             }
         }
+    }
+
+    /// What the tool call of message `message_id` returned, as `detail` shows it.
+    pub async fn tool_output(&self, message_id: i64) -> Result<String> {
+        let output = self.call(GetToolOutput { message_id }).await?.output;
+        Ok(detail(&output))
     }
 
     /// What each tool step of chat `session_id` showed while it ran, by
@@ -560,7 +583,27 @@ pub fn tool_step(name: &str, call_id: &str, output: &str, success: bool) -> Tool
         code_agent: (name == CODE_AGENT && success).then(|| output.to_owned()),
         agent: spawned_agent(name, output),
         output: detail(output),
+        unloaded: None,
         arguments: None,
+    }
+}
+
+/// The `MessageBody::ToolStep` of message `message` as a step of a reply.
+pub fn slim_step(
+    message: i64,
+    name: &str,
+    call_id: &str,
+    success: bool,
+    label: &str,
+    arguments: &str,
+    output: Option<&str>,
+) -> ToolStep {
+    let step = tool_step(name, call_id, output.unwrap_or_default(), success);
+    ToolStep {
+        label: (!label.is_empty()).then(|| label.to_owned()).or(step.label),
+        unloaded: output.is_none().then_some(message),
+        arguments: (!arguments.is_empty()).then(|| arguments_detail(arguments)),
+        ..step
     }
 }
 
@@ -725,8 +768,10 @@ fn with_arguments(mut turns: Vec<Turn>, mut arguments: HashMap<String, String>) 
         };
 
         for step in steps {
-            if let ReplyStep::Tool(step) = step {
-                step.arguments = arguments.remove(&step.call_id);
+            if let ReplyStep::Tool(step) = step
+                && let Some(arguments) = arguments.remove(&step.call_id)
+            {
+                step.arguments = Some(arguments);
             }
         }
     }

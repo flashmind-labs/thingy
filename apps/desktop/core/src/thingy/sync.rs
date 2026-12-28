@@ -81,8 +81,9 @@ struct PendingPin {
 }
 
 /// Raised when `ChatInfo` gains a field the server may already have set: an
-/// older copy is then read again from the start. 1 added `archived`.
-const INDEX_VERSION: u32 = 1;
+/// older copy is then read again from the start. 1 added `archived`. 2 left
+/// out the tool outputs a chat does not draw.
+const INDEX_VERSION: u32 = 2;
 
 /// `index.json`: the cursor and the chats, without their messages.
 #[derive(Serialize, Deserialize)]
@@ -297,6 +298,16 @@ impl Chats {
         {
             log::warn!("dropping the chats: {e}");
         }
+    }
+
+    /// Whether chat `id` has tool calls from a server that sends their labels
+    /// and arguments apart.
+    pub fn lacks_tool_details(&self, id: Uuid) -> bool {
+        self.synced().messages.get(&id).is_some_and(|messages| {
+            messages
+                .values()
+                .any(|message| matches!(message.body, MessageBody::Tool { .. }))
+        })
     }
 
     /// The tool details last fetched for chat `id`.
@@ -613,7 +624,12 @@ fn turns<'a>(messages: impl IntoIterator<Item = &'a ChatMessage>) -> Vec<Turn> {
                     text: content.clone(),
                 });
             }
-            MessageBody::Tool { name, output, .. } if name == history::SUGGEST_REPLIES => {
+            MessageBody::Tool { name, output, .. }
+            | MessageBody::ToolStep {
+                name,
+                output: Some(output),
+                ..
+            } if name == history::SUGGEST_REPLIES => {
                 open.think_before(message.id);
                 if let Some(replies) = history::suggested_replies(output) {
                     open.replies = replies;
@@ -628,6 +644,25 @@ fn turns<'a>(messages: impl IntoIterator<Item = &'a ChatMessage>) -> Vec<Turn> {
                 open.think_before(message.id);
                 open.steps.push(ReplyStep::Tool(Box::new(history::tool_step(
                     name, call_id, output, *success,
+                ))));
+            }
+            MessageBody::ToolStep {
+                call_id,
+                name,
+                success,
+                label,
+                arguments,
+                output,
+            } => {
+                open.think_before(message.id);
+                open.steps.push(ReplyStep::Tool(Box::new(history::slim_step(
+                    message.id,
+                    name,
+                    call_id,
+                    *success,
+                    label,
+                    arguments,
+                    output.as_deref(),
                 ))));
             }
             MessageBody::Approval { query_id, approval } => {
@@ -766,7 +801,7 @@ async fn catch_up(thingy: &Thingy) -> Result<()> {
     loop {
         let since = thingy.chats().cleared();
         let after = thingy.chats().last();
-        let page = thingy.call(GetUpdates { after }).await?;
+        let page = thingy.call(GetUpdates { after, slim: true }).await?;
         let more = page.more;
         let Some(changed) = thingy.chats().apply_since(since, page) else {
             return Ok(());

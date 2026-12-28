@@ -3,12 +3,12 @@
 
 use super::{
     Store,
-    messages::StoredBody,
     updates::{Bumped, Readers, UpdateOp, log_chat},
 };
 use crate::{
     account::user::UserKey,
-    protocol::{ChatInfo, ChatKind, Update, UpdatePage},
+    agent::steps::Detail,
+    protocol::{ChatInfo, ChatKind, MessageBody, TurnInfo, Update, UpdatePage},
 };
 use anyhow::Result;
 use sqlx::{PgConnection, Row};
@@ -198,7 +198,12 @@ impl Store {
 
     /// `user`'s updates after `after`, oldest first, one page.
     /// A client behind dropped tombstones or ahead of the log gets `reset`; a negative cursor continues a rebuild.
-    pub(crate) async fn updates_page(&self, user: &UserKey, after: i64) -> Result<UpdatePage> {
+    pub(crate) async fn updates_page(
+        &self,
+        user: &UserKey,
+        after: i64,
+        detail: Detail,
+    ) -> Result<UpdatePage> {
         let rebuilding = after < 0;
         let after = after.saturating_abs();
         let counters =
@@ -293,11 +298,12 @@ impl Store {
                     let Some(message) = messages.remove(&id) else {
                         continue;
                     };
+                    let message = message.to_wire(user.as_ref(), detail);
                     bytes += size(&message.body) + 64;
                     Update::Message {
                         update_id: row.update_id,
                         chat_id: row.chat_id,
-                        message: message.to_wire(user.as_ref()),
+                        message,
                     }
                 }
                 (UpdateOp::Deleted, Some(message_id)) => Update::Deleted {
@@ -336,18 +342,26 @@ impl Store {
 }
 
 /// About how many bytes `body` takes on the wire.
-fn size(body: &StoredBody) -> usize {
+fn size(body: &MessageBody) -> usize {
     match body {
-        StoredBody::User { content, turn } => content.len() + turn.reasoning.len(),
-        StoredBody::Scheduled { label, turn } => label.len() + turn.reasoning.len(),
-        StoredBody::Assistant { content }
-        | StoredBody::Member { content, .. }
-        | StoredBody::Thingy { content } => content.len(),
-        StoredBody::Tool { output, .. } => output.len(),
-        StoredBody::Approval { approval, .. } => approval
+        MessageBody::User { content, turn, .. } => content.len() + turn_size(turn),
+        MessageBody::Scheduled { label, turn } => label.len() + turn_size(turn),
+        MessageBody::Assistant { content }
+        | MessageBody::Member { content, .. }
+        | MessageBody::Thingy { content } => content.len(),
+        MessageBody::Tool { output, .. } => output.len(),
+        MessageBody::ToolStep {
+            arguments, output, ..
+        } => arguments.len() + output.as_ref().map_or(0, String::len),
+        MessageBody::Approval { approval, .. } => approval
             .fields
             .iter()
             .map(|field| field.label.len() + field.value.len())
             .sum(),
     }
+}
+
+fn turn_size(turn: &TurnInfo) -> usize {
+    let thoughts: usize = turn.thoughts.iter().map(|thought| thought.text.len()).sum();
+    turn.reasoning.len() + thoughts
 }

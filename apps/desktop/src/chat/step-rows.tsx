@@ -4,6 +4,8 @@ import { Badge } from "../settings/model-badge.tsx";
 import { ICON, Icon } from "../ui/icons.tsx";
 import { fadeIn } from "../ui/dom.ts";
 import { writeClipboard } from "../ui/parts.ts";
+import { invoke } from "../ui/tauri.ts";
+import type { StepOutput } from "../ui/turn.ts";
 import { foldsAgents, nowLine, stepCount, tally } from "./agents-state.ts";
 import { shortModelName } from "./model-state.ts";
 import { argumentsView, OUTPUT_FIRST, OUTPUT_MORE, outputView } from "./step-details-state.ts";
@@ -60,34 +62,64 @@ const AgentRow = memo(function AgentRow({ step, agent }: { step: WorkStep; agent
 /// what it was called with and what it returned, drawn only while open.
 export const WorkStepRow = memo(function WorkStepRow({ step }: { step: WorkStep }) {
   const [open, setOpen] = useState(false);
+  const { output, retry } = useOutput(step.details?.output ?? NO_OUTPUT, open);
   // A call that shows up running arrived while watched, so it fades in.
   const row = useArrival<HTMLDivElement>(step.state === "run");
   const panel = useId();
   const toggle = () => { if (!window.getSelection()?.toString()) setOpen(shown => !shown); };
   return <>
     <div className={`dcoderen tool row step${open ? " full" : ""}`} ref={row} role="button" tabIndex={0} aria-expanded={open} aria-controls={open && step.details ? panel : undefined} onClick={toggle} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setOpen(shown => !shown); } }}><span className="ki" dangerouslySetInnerHTML={{ __html: KIND_ICONS[step.kind] }} /><span className="vb">{step.verb}</span><code className="tt" title={step.label}>{step.target}</code><span className={`rm${step.state === "bad" ? " bad" : ""}`}>{step.state === "bad" ? "failed" : ""}</span><span className="mk"><StepMarkView mark={STEP_MARKS[step.state]} /></span></div>
-    {open && step.details && <StepDetailsView id={panel} details={step.details} running={step.state === "run"} />}
+    {open && step.details && <StepDetailsView id={panel} args={step.details.args} output={output} retry={retry} running={step.state === "run"} />}
   </>;
 });
+const NO_OUTPUT: StepOutput = { kind: "none" };
+/// An output as an open row shows it: one the server left out loads first.
+type ShownOutput = Exclude<StepOutput, { kind: "unloaded" }> | { kind: "loading" } | { kind: "failed" };
+/// `output`, loaded once the row opens and kept while it is on the page.
+function useOutput(output: StepOutput, open: boolean): { output: ShownOutput; retry: () => void } {
+  const message = output.kind === "unloaded" ? output.message : null;
+  const [loaded, setLoaded] = useState<{ message: number; output: ShownOutput } | null>(null);
+  const current = loaded !== null && loaded.message === message ? loaded.output : null;
+  const wanted = open && message !== null && current === null;
+  useEffect(() => {
+    if (!wanted) return;
+    let active = true;
+    const show = (output: ShownOutput) => { if (active) setLoaded({ message, output }); };
+    void invoke<string>("tool_output", { message }).then(text => show({ kind: "text", text }), error => { console.warn("loading a step's output:", error); show({ kind: "failed" }); });
+    return () => { active = false; };
+  }, [message, wanted]);
+  return { output: output.kind === "unloaded" ? current ?? { kind: "loading" } : output, retry: () => setLoaded(null) };
+}
 /// What an open call was called with and what it returned, its output cut
 /// short until "Show more", and never past `OUTPUT_MORE`.
-function StepDetailsView({ id, details, running }: { id: string; details: StepDetails; running: boolean }) {
-  const [limit, setLimit] = useState(OUTPUT_FIRST);
-  const args = argumentsView(details.args);
-  const output = details.output === null ? null : outputView(details.output, limit);
+function StepDetailsView({ id, args: called, output, retry, running }: { id: string; args: StepDetails["args"]; output: ShownOutput; retry: () => void; running: boolean }) {
+  const args = argumentsView(called);
   return <div className="dstepd" id={id} role="region" aria-label="Step details">
     <div className="hd">Called with</div>
     {args.kind === "lines" ? <dl>{args.lines.map(line => <Fragment key={line.key}><dt>{line.key}</dt><dd>{line.value}</dd></Fragment>)}</dl>
       : args.kind === "text" ? <pre>{args.text}</pre>
       : <div className="none">{running ? "Shows once the reply finishes" : "Not kept for this step"}</div>}
-    <div className="hd">Returned{output !== null && output.text.trim() !== "" && details.output !== null && <CopyText text={details.output} />}</div>
-    {output === null ? <div className="none">{running ? "Still running" : "Nothing kept"}</div>
-      : output.text.trim() === "" ? <div className="none">Nothing</div>
-      : <pre>{output.text}</pre>}
-    {output !== null && output.more > 0 && (limit < OUTPUT_MORE
-      ? <button className="more" onClick={() => setLimit(OUTPUT_MORE)}>Show more</button>
-      : <div className="none">Cut short</div>)}
+    <div className="hd">Returned{output.kind === "text" && output.text.trim() !== "" && <CopyText text={output.text} />}</div>
+    <OutputView output={output} retry={retry} running={running} />
   </div>;
+}
+function OutputView({ output, retry, running }: { output: ShownOutput; retry: () => void; running: boolean }) {
+  const [limit, setLimit] = useState(OUTPUT_FIRST);
+  switch (output.kind) {
+    case "none": return <div className="none">{running ? "Still running" : "Nothing kept"}</div>;
+    case "loading": return <div className="none" role="status"><span className="dspin" />Loading</div>;
+    case "failed": return <><div className="none">This output could not be loaded</div><button className="more" onClick={retry}>Try again</button></>;
+    case "text": {
+      const view = outputView(output.text, limit);
+      if (view.text.trim() === "") return <div className="none">Nothing</div>;
+      return <>
+        <pre>{view.text}</pre>
+        {view.more > 0 && (limit < OUTPUT_MORE
+          ? <button className="more" onClick={() => setLimit(OUTPUT_MORE)}>Show more</button>
+          : <div className="none">Cut short</div>)}
+      </>;
+    }
+  }
 }
 /// Copies `text`, then shows a check for a moment.
 function CopyText({ text }: { text: string }) {

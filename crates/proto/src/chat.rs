@@ -116,6 +116,12 @@ ffi_structs! {
         pub arguments: String,
     }
 
+    /// What a tool call returned, as `GetToolOutput` answers it.
+    pub struct ToolOutput {
+        /// Cut to at most 16 KiB.
+        pub output: String,
+    }
+
     /// A sub-agent or background job of a chat, as `ListWork` lists it.
     pub struct WorkItem {
         /// As the agent writes it, such as "w12". `CancelWork` takes it.
@@ -425,6 +431,10 @@ ffi_structs! {
         /// The tool output, cut to at most 16 KiB.
         pub output: String,
         pub success: bool,
+        /// The message to load `output` by with `GetToolOutput`, when it was
+        /// left out.
+        #[serde(default)]
+        pub message: Option<i64>,
     }
 
     /// A conversation starter: `title` goes on a chip, `prompt` is sent when tapped.
@@ -601,7 +611,11 @@ ffi_structs! {
 
 ffi_enum! {
     /// `User` and `Scheduled` open a turn and carry it. `Member` and `Thingy`
-    /// are group messages; `you` marks the caller's own.
+    /// are group messages; `you` marks the caller's own. `ToolStep` stands for
+    /// `Tool` in a slim `GetUpdates`: `label` is what the call showed while it
+    /// ran, `arguments` its arguments as JSON with secrets blanked and long
+    /// values cut, both empty when not kept, and `output` is `None` when it
+    /// was left out, to load with `GetToolOutput`.
     #[derive(Debug, Clone, PartialEq)]
     pub enum MessageBody {
         0 User { content: String, images: Vec<ImageRef>, turn: TurnInfo }
@@ -611,6 +625,7 @@ ffi_enum! {
         4 Approval { query_id: String, approval: Approval }
         5 Member { name: String, you: bool, content: String, images: Vec<ImageRef> }
         6 Thingy { content: String }
+        7 ToolStep { call_id: String, name: String, success: bool, label: String, arguments: String, output: Option<String> }
     }
 }
 

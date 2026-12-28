@@ -2,7 +2,7 @@
 
 use super::{Reply, chat_id, found};
 use crate::{
-    agent::steps,
+    agent::steps::{self, Detail},
     api::router::Cx,
     protocol::{search::match_snippet, *},
     store::{DeletedTurn, FoundSession, Listing, TurnsToDelete},
@@ -18,13 +18,16 @@ pub(super) async fn list_chats(cx: Cx, _: ListChats) -> Reply<Vec<Session>> {
     Ok(cx.user.chats().await?)
 }
 
-pub(super) async fn get_session(cx: Cx, GetSession { id }: GetSession) -> Reply<Vec<HistoryEntry>> {
+pub(super) async fn get_session(
+    cx: Cx,
+    GetSession { id, slim }: GetSession,
+) -> Reply<Vec<HistoryEntry>> {
     let messages = cx
         .user
         .session_messages(chat_id(&id)?)
         .await?
         .ok_or(ApiError::NotFound {})?;
-    Ok(steps::history(&messages))
+    Ok(steps::history(&messages, Detail::from(slim)))
 }
 
 pub(super) async fn sync_session(cx: Cx, req: SyncSession) -> Reply<SessionPage> {
@@ -76,12 +79,33 @@ pub(super) async fn get_tool_labels(
 
 pub(super) async fn get_tool_arguments(
     cx: Cx,
-    GetToolArguments { session_id }: GetToolArguments,
+    GetToolArguments { session_id, slim }: GetToolArguments,
 ) -> Reply<Vec<ToolArguments>> {
-    cx.user
+    let mut calls = cx
+        .user
         .tool_arguments(session_id)
         .await?
-        .ok_or(ApiError::NotFound {})
+        .ok_or(ApiError::NotFound {})?;
+
+    if slim {
+        for call in &mut calls {
+            call.arguments = steps::brief_arguments(&call.arguments);
+        }
+    }
+
+    Ok(calls)
+}
+
+pub(super) async fn get_tool_output(
+    cx: Cx,
+    GetToolOutput { message_id }: GetToolOutput,
+) -> Reply<ToolOutput> {
+    let output = cx
+        .user
+        .tool_output(message_id)
+        .await?
+        .ok_or(ApiError::NotFound {})?;
+    Ok(ToolOutput { output })
 }
 
 /// How full the context of one of the caller's chats is.

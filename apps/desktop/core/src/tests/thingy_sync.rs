@@ -201,3 +201,62 @@ fn only_this_user_can_open_the_copy() {
     assert_eq!(mode(&fresh), 0o700);
     chats.clear();
 }
+
+/// Outputs the server left out load by their message, and nothing about such
+/// a chat's calls is fetched apart.
+#[test]
+fn a_slim_step_names_the_message_to_load_its_output_by() {
+    let chats = Chats::load(dir("slim"));
+    let id = Uuid::new_v4();
+    let update = |update_id, message| Update::Message {
+        update_id,
+        chat_id: id,
+        message,
+    };
+    let step = |output: Option<&str>| MessageBody::ToolStep {
+        call_id: "c".into(),
+        name: "search_mail".into(),
+        success: true,
+        label: "Searching mail".into(),
+        arguments: r#"{"query":"lunch"}"#.into(),
+        output: output.map(str::to_owned),
+    };
+    chats.apply(page(
+        4,
+        vec![
+            Update::Chat {
+                update_id: 1,
+                chat: info(id, ChatKind::Session {}, "Lunch"),
+            },
+            update(2, user(2, "Find lunch")),
+            update(3, in_turn(2, message(3, step(None)))),
+            update(4, in_turn(2, message(4, step(Some("found"))))),
+        ],
+    ));
+
+    let turns = chats.session(id).expect("the chat is kept");
+    let Some(Turn::Assistant { steps, .. }) = turns.last() else {
+        panic!("no reply: {turns:?}");
+    };
+    let shown: Vec<_> = steps
+        .iter()
+        .filter_map(|step| match step {
+            ReplyStep::Tool(step) => Some((
+                step.unloaded,
+                step.output.as_str(),
+                step.label.as_deref(),
+                step.arguments.as_deref(),
+            )),
+            _ => None,
+        })
+        .collect();
+    let (label, arguments) = (Some("Searching mail"), Some(r#"{"query":"lunch"}"#));
+    assert_eq!(
+        shown,
+        [
+            (Some(3), "", label, arguments),
+            (None, "found", label, arguments)
+        ]
+    );
+    assert!(!chats.lacks_tool_details(id));
+}

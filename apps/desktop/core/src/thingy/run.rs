@@ -562,7 +562,7 @@ impl Thingy {
     /// chat it does not have. Asks the server, as this computer's copy of
     /// the chat can lack a prompt sent just now.
     pub async fn saved_prompts(&self, id: String) -> Result<Vec<SavedPrompt>> {
-        let entries = match self.call(GetSession { id }).await {
+        let entries = match self.call(GetSession { id, slim: true }).await {
             Ok(entries) => entries,
             Err(DesktopError::Api(ApiError::NotFound {})) => return Ok(Vec::new()),
             Err(e) => return Err(e),

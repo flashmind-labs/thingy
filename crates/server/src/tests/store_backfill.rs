@@ -1,5 +1,6 @@
 use crate::{
     account::user::UserKey,
+    agent::steps::Detail,
     protocol::Update,
     store::{StoredBody, TestDb},
 };
@@ -116,7 +117,7 @@ async fn old_sessions_and_groups_become_chats_with_messages() {
         .unwrap();
     assert_eq!(shares, 1);
 
-    let page = store.updates_page(&alice, 0).await.unwrap();
+    let page = store.updates_page(&alice, 0, Detail::Full).await.unwrap();
     let chats = page
         .updates
         .iter()
@@ -133,7 +134,7 @@ async fn old_sessions_and_groups_become_chats_with_messages() {
     // Group chats were removed: their rows stay, out of every log.
     assert!(
         store
-            .updates_page(&bob, 0)
+            .updates_page(&bob, 0, Detail::Full)
             .await
             .unwrap()
             .updates

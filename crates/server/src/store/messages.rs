@@ -4,9 +4,13 @@ use super::{
     Store, pg_text,
     updates::{Bumped, Readers, UpdateOp, log_messages},
 };
-use crate::protocol::{
-    Approval, ApprovalField, AutoPick, ChatMessage, ImageRef, MessageBody, SessionPage,
-    SyncSession, SyncedTurn, ToolArguments, ToolLabel, TurnInfo, TurnRevision, TurnThought,
+use crate::{
+    account::user::UserKey,
+    agent::steps::{self, Detail, brief_arguments, leaves_output},
+    protocol::{
+        Approval, ApprovalField, AutoPick, ChatMessage, ImageRef, MessageBody, SessionPage,
+        SyncSession, SyncedTurn, ToolArguments, ToolLabel, TurnInfo, TurnRevision, TurnThought,
+    },
 };
 use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Utc};
@@ -55,14 +59,20 @@ pub struct TurnRecord {
 }
 
 impl TurnRecord {
-    fn to_wire(&self) -> TurnInfo {
+    /// The reasoning whole and in pieces; slim, only once.
+    fn to_wire(&self, detail: Detail) -> TurnInfo {
+        let twice = detail == Detail::Slim && !self.thoughts.is_empty();
         TurnInfo {
             model: self.model.clone(),
             auto: self.auto_thinking.map(|thinking| AutoPick {
                 model: self.model.clone(),
                 thinking,
             }),
-            reasoning: self.reasoning.clone(),
+            reasoning: if twice {
+                String::new()
+            } else {
+                self.reasoning.clone()
+            },
             memory_score: self.memory_score,
             thoughts: self.thoughts.clone(),
         }
@@ -233,6 +243,8 @@ pub enum StoredBody {
         success: bool,
         /// What it showed while running, such as "Recalling memories"; empty when not recorded.
         description: String,
+        /// What it was called with, as JSON; empty when not recorded.
+        arguments: String,
     },
     Approval {
         query_id: String,
@@ -261,13 +273,14 @@ impl From<StepBody> for StoredBody {
                 output,
                 success,
                 description,
-                ..
+                arguments,
             } => Self::Tool {
                 call_id,
                 name,
                 output,
                 success,
                 description,
+                arguments,
             },
             StepBody::Approval { query_id, approval } => Self::Approval { query_id, approval },
         }
@@ -281,16 +294,16 @@ impl StoredMessage {
     }
 
     /// The message as `viewer` reads it.
-    pub fn to_wire(&self, viewer: &str) -> ChatMessage {
+    pub fn to_wire(&self, viewer: &str, detail: Detail) -> ChatMessage {
         let body = match &self.body {
             StoredBody::User { content, turn } => MessageBody::User {
                 content: content.clone(),
                 images: self.images.clone(),
-                turn: turn.to_wire(),
+                turn: turn.to_wire(detail),
             },
             StoredBody::Scheduled { label, turn } => MessageBody::Scheduled {
                 label: label.clone(),
-                turn: turn.to_wire(),
+                turn: turn.to_wire(detail),
             },
             StoredBody::Assistant { content } => MessageBody::Assistant {
                 content: content.clone(),
@@ -300,12 +313,23 @@ impl StoredMessage {
                 name,
                 output,
                 success,
-                ..
-            } => MessageBody::Tool {
-                call_id: call_id.clone(),
-                name: name.clone(),
-                output: output.clone(),
-                success: *success,
+                description,
+                arguments,
+            } => match detail {
+                Detail::Full => MessageBody::Tool {
+                    call_id: call_id.clone(),
+                    name: name.clone(),
+                    output: output.clone(),
+                    success: *success,
+                },
+                Detail::Slim => MessageBody::ToolStep {
+                    call_id: call_id.clone(),
+                    name: name.clone(),
+                    success: *success,
+                    label: description.clone(),
+                    arguments: brief_arguments(arguments),
+                    output: (!leaves_output(name, description)).then(|| output.clone()),
+                },
             },
             StoredBody::Approval { query_id, approval } => MessageBody::Approval {
                 query_id: query_id.clone(),
@@ -334,7 +358,7 @@ impl StoredMessage {
 const COLUMNS: &str = "m.id, m.chat_id, m.turn_id, m.sent_at, m.author_id, m.author_name,
     m.role::text, m.content, t.model, t.auto_thinking::text, t.reasoning, t.memory_score,
     c.call_id, c.name, c.output, c.success, a.query_id, a.app, a.action,
-    c.description, t.thoughts, a.arguments";
+    c.description, t.thoughts, a.arguments, c.arguments";
 
 const JOINS: &str = "messages m
     LEFT JOIN turns t ON t.message_id = m.id
@@ -393,6 +417,7 @@ fn stored(row: &PgRow) -> Result<StoredMessage> {
             output: row.try_get(14)?,
             success: row.try_get(15)?,
             description: row.try_get(19)?,
+            arguments: row.try_get(22)?,
         },
         Role::Approval => StoredBody::Approval {
             query_id: row.try_get(16)?,
@@ -822,6 +847,21 @@ impl Store {
             .collect()
     }
 
+    /// What the call of message `message` returned, in a session of `user`.
+    pub(crate) async fn tool_output(&self, user: &UserKey, message: i64) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT t.output FROM tool_calls t
+             JOIN messages m ON m.id = t.message_id
+             JOIN chats c ON c.id = m.chat_id
+             JOIN chat_members u ON u.chat_id = c.id
+             WHERE m.id = $1 AND c.kind = 'session' AND u.user_id = $2",
+        )
+        .bind(message)
+        .bind(user.as_ref())
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
     /// Page by whole turns so tools and approvals stay with their reply.
     /// Only read bodies for revisions missing from the caller's snapshot.
     pub(crate) async fn session_page(&self, user: &str, req: SyncSession) -> Result<SessionPage> {
@@ -890,7 +930,7 @@ impl Store {
                     i64::try_from(messages.len())? == turn.revision.count,
                     "Turn changed during sync"
                 );
-                *entries = crate::agent::steps::history(messages);
+                *entries = steps::history(messages, Detail::Full);
             }
         }
 

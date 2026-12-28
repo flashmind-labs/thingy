@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use std::{str::FromStr, sync::Arc};
 use strum::{EnumString, IntoStaticStr};
 
-const NAME: &str = "show_cards";
+pub(crate) const NAME: &str = "show_cards";
 const MAX_CARDS: usize = 6;
 const MAX_TITLE: usize = 120;
 const MAX_SUBTITLE: usize = 80;

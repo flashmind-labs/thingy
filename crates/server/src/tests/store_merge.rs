@@ -1,5 +1,8 @@
 use super::*;
-use crate::store::{NewGitHubAccount, SignIn, TestDb, test_chat, test_turn};
+use crate::{
+    agent::steps::Detail,
+    store::{NewGitHubAccount, SignIn, TestDb, test_chat, test_turn},
+};
 use iroh::SecretKey;
 use secrecy::SecretString;
 
@@ -135,10 +138,16 @@ async fn a_phone_joins_a_computers_account_with_its_data() {
             .await
             .unwrap();
     assert!(logged > 0);
-    let page = store.updates_page(&target_key, 1).await.unwrap();
+    let page = store
+        .updates_page(&target_key, 1, Detail::Full)
+        .await
+        .unwrap();
     assert!(page.reset, "clients of either account start over");
     assert_eq!(page.updates.len(), 6, "both chats, each with a turn");
-    let again = store.updates_page(&target_key, page.last).await.unwrap();
+    let again = store
+        .updates_page(&target_key, page.last, Detail::Full)
+        .await
+        .unwrap();
     assert!(!again.reset && again.updates.is_empty());
 
     // Routines point at the target's Home and the moved Gym.

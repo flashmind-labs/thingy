@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fmt::Write;
 
-const STOCK: &str = "show_stock_chart";
-const CHART: &str = "show_chart";
+pub(crate) const STOCK: &str = "show_stock_chart";
+pub(crate) const CHART: &str = "show_chart";
 const MAX_SERIES: usize = 4;
 const MAX_POINTS: usize = 500;
 const MAX_TITLE: usize = 120;

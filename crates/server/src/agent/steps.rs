@@ -12,6 +12,8 @@ use flashmind::{
     core::{ConversationEntry, EntryKind},
     types::ToolCall,
 };
+use serde::Serialize;
+use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     mem,
@@ -226,6 +228,100 @@ fn sends(tool: &str) -> bool {
     SENT_TOOLS.contains(&tool) || tools::media::makes_files(tool)
 }
 
+/// The most characters of one argument the apps show, and one more, so that
+/// they see it was cut.
+const BRIEF_VALUE: usize = 301;
+/// The same for arguments that are not a JSON object.
+const BRIEF_TEXT: usize = 1201;
+
+/// How much of a chat's tool calls to send.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Detail {
+    Full,
+    /// Without the outputs the chat does not draw.
+    Slim,
+}
+
+impl From<bool> for Detail {
+    fn from(slim: bool) -> Self {
+        if slim { Self::Slim } else { Self::Full }
+    }
+}
+
+/// Whether a call of `tool` labelled `label` reads the same without its
+/// output. The apps read the label of a call saved without one off its output.
+pub fn leaves_output(tool: &str, label: &str) -> bool {
+    // The apps look for files in any 3D tool's result.
+    let makes_3d = tool.ends_with("_3d") || tool.starts_with("meshy_");
+    !(label.is_empty() || tools::drawn(tool) || sends(tool) || makes_3d)
+}
+
+/// `arguments` with secrets blanked and long values cut to what a step's
+/// details show. Secrets go first, as half of one no longer looks like one.
+pub fn brief_arguments(arguments: &str) -> String {
+    if arguments.is_empty() {
+        return String::new();
+    }
+
+    let brief = match serde_json::from_str(arguments) {
+        Ok(fields @ Value::Object(_)) => thingy_report::blanked_json(fields).map(|fields| {
+            match fields {
+                Value::Object(fields) => fields
+                    .into_iter()
+                    .map(|(key, value)| (key, brief_value(value)))
+                    .collect::<Value>(),
+                other => other,
+            }
+            .to_string()
+        }),
+        _ => thingy_report::detail(arguments).map(|text| first_chars(&text, BRIEF_TEXT)),
+    };
+    brief.unwrap_or_else(|error| {
+        log::warn!("a tool call's arguments were left out: {error}");
+        String::new()
+    })
+}
+
+fn brief_value(value: Value) -> Value {
+    match value {
+        // The apps show a value on one line, so its spaces go before the cut.
+        Value::String(text) if text.len() > BRIEF_VALUE => {
+            let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            Value::String(first_chars(&line, BRIEF_VALUE))
+        }
+        // It stays a list, as a row names the first item.
+        Value::Array(items) if is_long(&items) => {
+            let mut left = BRIEF_VALUE;
+            let mut kept = Vec::new();
+
+            for item in items {
+                if left == 0 {
+                    kept.push(Value::String("…".to_owned()));
+                    break;
+                }
+
+                let item = brief_value(item);
+                left = left.saturating_sub(item.to_string().len());
+                kept.push(item);
+            }
+
+            Value::Array(kept)
+        }
+        Value::Object(fields) if is_long(&fields) => {
+            Value::String(first_chars(&Value::Object(fields).to_string(), BRIEF_VALUE))
+        }
+        value => value,
+    }
+}
+
+fn is_long(value: &impl Serialize) -> bool {
+    serde_json::to_string(value).is_ok_and(|text| text.len() > BRIEF_VALUE)
+}
+
+fn first_chars(text: &str, max: usize) -> String {
+    text.chars().take(max).collect()
+}
+
 /// What a routine told the user: its `notify_user` text, else its last reply.
 pub fn routine_reply(entries: &[ConversationEntry], since: Option<DateTime<Utc>>) -> Option<Step> {
     let turn: Vec<&ConversationEntry> = entries
@@ -295,7 +391,7 @@ fn finish(out: &mut Steps, opener: Option<usize>, reasoning: &mut String) {
 }
 
 /// The history old requests answer with; a turn with tools but no reply gets an empty one.
-pub fn history(messages: &[StoredMessage]) -> Vec<HistoryEntry> {
+pub fn history(messages: &[StoredMessage], detail: Detail) -> Vec<HistoryEntry> {
     let mut history = Vec::new();
     let mut turn = Turn::default();
 
@@ -345,14 +441,21 @@ pub fn history(messages: &[StoredMessage]) -> Vec<HistoryEntry> {
                 name,
                 output,
                 success,
+                description,
                 ..
             } => {
+                let left_out = detail == Detail::Slim && leaves_output(name, description);
                 turn.last_tool = timestamp;
                 turn.tools.push(HistoryTool {
                     name: name.clone(),
                     call_id: call_id.clone(),
-                    output: output.clone(),
+                    output: if left_out {
+                        String::new()
+                    } else {
+                        output.clone()
+                    },
                     success: *success,
+                    message: left_out.then_some(message.id),
                 });
             }
             StoredBody::Approval { query_id, approval } => {

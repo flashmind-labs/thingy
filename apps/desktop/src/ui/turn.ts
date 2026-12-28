@@ -13,9 +13,15 @@ export interface Step {
   /// What it was called with, as JSON with secrets blanked; `null` until
   /// the server lists it, or when it kept none.
   args: string | null;
-  /// What it returned, with secrets blanked and cut short; `null` while it runs.
-  output: string | null;
+  output: StepOutput;
 }
+
+/// What a call returned, with secrets blanked and cut short: nothing while it
+/// runs or when none was kept, its text, or the `message` to load it by.
+export type StepOutput =
+  | { kind: "none" }
+  | { kind: "text"; text: string }
+  | { kind: "unloaded"; message: number };
 
 /// An agent a turn spawned: its task, its own calls and, once it ended, its
 /// report or why it ended without one.

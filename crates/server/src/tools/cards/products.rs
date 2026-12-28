@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-const NAME: &str = "show_products";
+pub(crate) const NAME: &str = "show_products";
 const MAX_PRODUCTS: usize = 6;
 const MAX_TITLE: usize = 200;
 const MAX_NOTE: usize = 120;

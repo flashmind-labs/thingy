@@ -57,11 +57,30 @@ pub(crate) use suggest::{
 use crate::{
     account::user::User,
     app::{App, Draws},
-    protocol::{DeviceAnswer, DeviceKind, Run},
+    protocol::{DeviceAnswer, DeviceKind, Run, SPAWN_AGENT},
 };
 use flashmind::types::{ToolRegistry, tool::ToolResult};
 use search::WebAccess;
 use std::sync::Arc;
+
+/// Whether the apps draw the result of `tool` in the chat, beside the tools
+/// that send files: its output is never left out of a chat.
+pub(crate) fn drawn(tool: &str) -> bool {
+    [
+        ask_user::NAME,
+        cards::NAME,
+        charts::CHART,
+        charts::STOCK,
+        maps::NAME,
+        products::NAME,
+        SHOW_ROUTE,
+        SPAWN_AGENT,
+        SUGGEST_REPLIES,
+        // The server no longer has it; older chats do.
+        "code_agent",
+    ]
+    .contains(&tool)
+}
 
 /// The tool result for what the phone answered a query.
 fn device_result(call_id: &str, answer: anyhow::Result<DeviceAnswer>) -> ToolResult {

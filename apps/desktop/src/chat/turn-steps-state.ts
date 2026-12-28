@@ -107,7 +107,7 @@ export function endTool(steps: TurnStep[], id: string, ok: boolean, output: stri
   const call = findCall(steps, id);
   if (!call) return;
   call.state = ok ? "ok" : "bad";
-  call.output = output;
+  call.output = { kind: "text", text: output };
 }
 
 /// The calls the server lists, `args` by call id, take what they were

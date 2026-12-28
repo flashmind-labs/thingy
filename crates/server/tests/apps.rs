@@ -27,13 +27,15 @@ use thingy_server::{
         AddHighlight, ApiError, AppEvent, BrowserEvent, BrowserInput, CancelRun, Chat, CreateCron,
         DeleteLocation, DeletePlace, DeleteTurnsFrom, DeviceKind, DeviceQuery, Event,
         ExistingSessions, GetAgents, GetCustomInstructions, GetEvents, GetRun, GetSession,
-        GetSessionAgents, GetSessionFiles, GetSessionImages, GetUpdates, Health, Highlight,
-        HistoryEntry, InviteDevice, LinkDevice, ListCrons, ListDevices, ListHighlights, ListPlaces,
-        ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES, MemorySource, MessageBody, Notice, PeekInvite,
-        RemoveDevice, RemoveHighlight, RunEvent, Session, SetAgents, SetCustomInstructions,
-        SpokenTurns, SuggestPrompts, Update, UpdateLocation, UpdatePlace, Upload, WatchBrowser,
+        GetSessionAgents, GetSessionFiles, GetSessionImages, GetToolOutput, GetUpdates, Health,
+        Highlight, HistoryEntry, InviteDevice, LinkDevice, ListCrons, ListDevices, ListHighlights,
+        ListPlaces, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES, MemorySource, MessageBody, Notice,
+        PeekInvite, RemoveDevice, RemoveHighlight, RunEvent, Session, SetAgents,
+        SetCustomInstructions, SpokenTurns, SuggestPrompts, Update, UpdateLocation, UpdatePlace,
+        Upload, WatchBrowser,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
+        http as wire,
         link::{LinkOffer, OFFER_TTL, pairing_uri, read_sign_in},
     },
     push::Pulse,
@@ -584,6 +586,7 @@ async fn streams_tools_reconnects_idempotency_and_user_isolation() {
     let entries = c
         .call(&GetSession {
             id: session.to_string(),
+            slim: false,
         })
         .await
         .unwrap();
@@ -1314,6 +1317,7 @@ async fn a_quiet_routine_keeps_its_separator_and_output_without_bumping_the_chat
     let history = async || {
         c.call(&GetSession {
             id: session.to_string(),
+            slim: false,
         })
         .await
         .unwrap()
@@ -1362,6 +1366,7 @@ async fn a_quiet_routine_keeps_its_separator_and_output_without_bumping_the_chat
     let loose_entries = c
         .call(&GetSession {
             id: run.session_id.clone(),
+            slim: false,
         })
         .await
         .unwrap();
@@ -1906,7 +1911,13 @@ async fn a_client_follows_its_log_and_fetches_only_what_is_new() {
     let c = h.client().await;
     let mut newest = c.events(None).await.unwrap();
     let start = next_updated(&mut newest).await;
-    let empty = c.call(&GetUpdates { after: start }).await.unwrap();
+    let empty = c
+        .call(&GetUpdates {
+            after: start,
+            slim: false,
+        })
+        .await
+        .unwrap();
     assert!(empty.updates.is_empty() && !empty.more);
 
     let session = Uuid::new_v4();
@@ -1947,7 +1958,13 @@ async fn a_client_follows_its_log_and_fetches_only_what_is_new() {
         })
     };
     let page = loop {
-        let page = c.call(&GetUpdates { after: start }).await.unwrap();
+        let page = c
+            .call(&GetUpdates {
+                after: start,
+                slim: false,
+            })
+            .await
+            .unwrap();
 
         if replied(&page.updates) {
             break page;
@@ -1982,23 +1999,157 @@ async fn a_client_follows_its_log_and_fetches_only_what_is_new() {
         ["Remember I prefer tea", "I remember your preference."]
     );
     assert!(
-        c.call(&GetUpdates { after: last })
-            .await
-            .unwrap()
-            .updates
-            .is_empty()
+        c.call(&GetUpdates {
+            after: last,
+            slim: false
+        })
+        .await
+        .unwrap()
+        .updates
+        .is_empty()
     );
 
     // Older apps still read the same chat the old way.
     let history = c
         .call(&GetSession {
             id: session.to_string(),
+            slim: false,
         })
         .await
         .unwrap();
     assert!(
         matches!(history.first(), Some(HistoryEntry::User { content, .. }) if content == "Remember I prefer tea")
     );
+}
+
+/// The tool calls of a slim sync of all `c`'s chats, each with its message's id.
+async fn slim_steps(c: &Client) -> Vec<(i64, MessageBody)> {
+    let sync = GetUpdates {
+        after: 0,
+        slim: true,
+    };
+    let page = c.call(&sync).await.unwrap();
+    page.updates
+        .into_iter()
+        .filter_map(|update| match update {
+            Update::Message { message, .. } => Some((message.id, message.body)),
+            _ => None,
+        })
+        .filter(|(_, body)| {
+            matches!(
+                body,
+                MessageBody::Tool { .. } | MessageBody::ToolStep { .. }
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_slim_sync_leaves_out_outputs_the_chat_does_not_draw() {
+    let h = Harness::new().await;
+    let c = h.client().await;
+    let long = "tea ".repeat(500);
+    let store = json!({"action": "store", "content": long, "password": "hunter2"});
+    drawn(&c, "memory", &format!("Memory {store}")).await;
+    let stops = json!([
+        {"name": "Far Island", "latitude": -17.5, "longitude": -149.5},
+        {"name": "Near Island", "latitude": -16.5, "longitude": -151.5},
+    ]);
+    let trip = json!({"stops": stops, "legs": [{"mode": "ferry"}]});
+    drawn(&c, "show_route", &format!("Draw the trip {trip}")).await;
+
+    // The turns are saved after their streams end.
+    let steps = timeout(Duration::from_secs(4), async {
+        loop {
+            let steps = slim_steps(&c).await;
+
+            if steps.len() == 2 {
+                return steps;
+            }
+
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("both calls are saved");
+
+    let mut memory = None;
+    for (id, body) in steps {
+        let MessageBody::ToolStep {
+            name,
+            label,
+            arguments,
+            output,
+            ..
+        } = body
+        else {
+            panic!("a whole call in a slim sync: {body:?}");
+        };
+        assert!(!label.is_empty());
+
+        if name == "show_route" {
+            assert!(output.unwrap().contains("Far Island"));
+        } else {
+            assert_eq!(output, None);
+            assert!(!arguments.contains("hunter2"));
+            let arguments: serde_json::Value = serde_json::from_str(&arguments).unwrap();
+            let content = arguments["content"].as_str().unwrap();
+            assert!(long.starts_with(content) && content.len() < 400);
+            memory = Some(id);
+        }
+    }
+    let message_id = memory.expect("the memory call");
+
+    // An app from before slim syncs still gets every output.
+    let old = GetUpdates {
+        after: 0,
+        slim: false,
+    };
+    let whole = c.call(&old).await.unwrap().updates;
+    let kept = whole.iter().find_map(|update| match update {
+        Update::Message { message, .. } if message.id == message_id => match &message.body {
+            MessageBody::Tool { output, .. } => Some(output.clone()),
+            _ => None,
+        },
+        _ => None,
+    });
+    let loaded = c.call(&GetToolOutput { message_id }).await.unwrap().output;
+    assert!(!loaded.is_empty());
+    assert_eq!(kept, Some(loaded));
+
+    // Recalling returns the whole memory each time, which only the old sync carries.
+    let recall = json!({"action": "recall", "query": "tea"});
+    for _ in 0..3 {
+        drawn(&c, "memory", &format!("Memory {recall}")).await;
+    }
+    timeout(Duration::from_secs(4), async {
+        while slim_steps(&c).await.len() < 5 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the recalls are saved");
+    let slim = GetUpdates {
+        after: 0,
+        slim: true,
+    };
+    let whole = wire::encode(&c.call(&old).await.unwrap()).unwrap().len();
+    let slim = wire::encode(&c.call(&slim).await.unwrap()).unwrap().len();
+    println!("sync bytes: whole {whole}, slim {slim}");
+    assert!(slim < whole, "whole {whole}, slim {slim}");
+
+    let bob = User::for_test(h.app.store.clone(), "bob");
+    assert_eq!(bob.tool_output(message_id).await.unwrap(), None);
+    let missing = GetToolOutput {
+        message_id: i64::MAX,
+    };
+    assert!(matches!(
+        c.call(&missing)
+            .await
+            .unwrap_err()
+            .downcast_ref::<ApiError>(),
+        Some(ApiError::NotFound {})
+    ));
 }
 
 #[tokio::test]
@@ -2047,6 +2198,7 @@ async fn a_spoken_message_runs_as_its_transcript_and_is_marked_spoken() {
     let history = c
         .call(&GetSession {
             id: session.to_string(),
+            slim: false,
         })
         .await
         .unwrap();

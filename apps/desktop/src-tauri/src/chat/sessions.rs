@@ -289,6 +289,13 @@ pub async fn session_tool_arguments(
     Ok(thingy.tool_arguments(Uuid::parse_str(&id).ok()).await)
 }
 
+/// What the tool call of message `message` returned, with secrets blanked,
+/// for a step whose output the server left out.
+#[tauri::command]
+pub async fn tool_output(thingy: Service<'_>, message: i64) -> Result<String> {
+    thingy.tool_output(message).await
+}
+
 /// The files other than pictures sent in a session, by the `at` of the
 /// user turn they came with.
 #[tauri::command]

@@ -2,7 +2,7 @@
 
 use super::User;
 use crate::{
-    agent::images::Picture,
+    agent::{images::Picture, steps::Detail},
     app::UserNotice,
     protocol::{
         AddHighlight, FilePart, FileRef, Highlight, ImageRef, RouteCard, Run, SentFiles,
@@ -352,6 +352,11 @@ impl User {
         Ok(Some(self.store.tool_arguments(session).await?))
     }
 
+    /// What the call of message `message` returned; `None` when no session of the user has it.
+    pub async fn tool_output(&self, message: i64) -> Result<Option<String>> {
+        self.store.tool_output(&self.key, message).await
+    }
+
     /// Adds the web pages the reply to message `turn` used.
     pub(crate) async fn save_sources(
         &self,
@@ -382,8 +387,8 @@ impl User {
     }
 
     /// The user's updates after `after`, a page at a time.
-    pub async fn updates_page(&self, after: i64) -> Result<UpdatePage> {
-        self.store.updates_page(&self.key, after).await
+    pub async fn updates_page(&self, after: i64, detail: Detail) -> Result<UpdatePage> {
+        self.store.updates_page(&self.key, after, detail).await
     }
 
     /// The user's newest update id, now and as it moves.

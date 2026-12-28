@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
+pub(crate) const NAME: &str = "open_maps";
 /// The most pins one map gets.
 const MAX_PINS: usize = 8;
 /// A match farther than this from where a search looks is not near it.
@@ -120,7 +121,7 @@ struct Near {
 #[async_trait]
 impl Tool for OpenMapsTool {
     fn name(&self) -> &str {
-        "open_maps"
+        NAME
     }
 
     fn description(&self) -> &str {
