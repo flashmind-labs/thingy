@@ -5,6 +5,7 @@ use crate::{
     account::user::User,
     apps::{
         feeds::mail::{addresses, recipients, timestamp},
+        markdown::is_html,
         permissions::read_record,
     },
     protocol::{
@@ -40,6 +41,9 @@ const OUTLOOK_FIELDS: &[&str] = &[
 ];
 /// The most attachments listed.
 const MAX_ATTACHMENTS: usize = 50;
+
+/// What Composio puts in place of a link it takes for a secret.
+const COMPOSIO_MASK: &str = "***REDACTED***";
 
 /// The start of the ID of a file Gmail sent inside its message, followed by its part ID.
 const GMAIL_PART: &str = "part:";
@@ -317,6 +321,105 @@ pub(crate) fn gmail_email(data: &Value) -> Email {
         date,
         body: capped(body),
         attachments,
+    }
+}
+
+/// Puts the text Gmail sent back into every Gmail message under `value`, and says whether it
+/// changed one. Composio masks links such as unsubscribe ones in `messageText` and in the
+/// headers, but not in the base64 body under `payload`.
+pub(crate) fn restore_gmail_text(value: &mut Value) -> bool {
+    match value {
+        // Counted rather than `any`, which would stop at the first one.
+        Value::Array(items) => {
+            items
+                .iter_mut()
+                .map(restore_gmail_text)
+                .filter(|&restored| restored)
+                .count()
+                > 0
+        }
+        Value::Object(fields)
+            if fields.get("messageText").is_some_and(Value::is_string)
+                && fields.get("payload").is_some_and(Value::is_object) =>
+        {
+            restore_message(fields)
+        }
+        Value::Object(fields) => {
+            fields
+                .values_mut()
+                .map(restore_gmail_text)
+                .filter(|&restored| restored)
+                .count()
+                > 0
+        }
+        _ => false,
+    }
+}
+
+/// Replaces the `messageText` of one Gmail message with its decoded body, in the format
+/// Composio chose. The base64 copies and the masked headers are then of no use to the model.
+fn restore_message(message: &mut Map<String, Value>) -> bool {
+    let payload = &message["payload"];
+    let kinds = if is_html(message["messageText"].as_str().unwrap_or_default()) {
+        ["text/html", "text/plain"]
+    } else {
+        ["text/plain", "text/html"]
+    };
+    let body = kinds
+        .into_iter()
+        .filter_map(|kind| gmail_part(payload, kind))
+        .find(|text| !text.trim().is_empty());
+    let restored = body.is_some();
+
+    if let Some(body) = body {
+        message.insert("messageText".to_owned(), Value::from(body));
+    }
+
+    let Some(payload) = message.get_mut("payload") else {
+        return restored;
+    };
+    let unmasked = drop_masked_headers(payload);
+
+    if restored {
+        drop_text_data(payload);
+    }
+
+    restored || unmasked
+}
+
+/// Drops the headers of a Gmail `payload` whose value Composio masked, and says whether there
+/// was one: the model took a masked `List-Unsubscribe` for the link in the body.
+fn drop_masked_headers(payload: &mut Value) -> bool {
+    let Some(headers) = payload["headers"].as_array_mut() else {
+        return false;
+    };
+    let all = headers.len();
+    headers.retain(|header| {
+        !header["value"]
+            .as_str()
+            .is_some_and(|value| value.contains(COMPOSIO_MASK))
+    });
+    headers.len() < all
+}
+
+/// Drops the base64 of the text parts in `part`, keeping that of files.
+fn drop_text_data(part: &mut Value) {
+    let is_text = part["mimeType"].as_str().is_some_and(|kind| {
+        kind.eq_ignore_ascii_case("text/html") || kind.eq_ignore_ascii_case("text/plain")
+    });
+    let is_file = part["filename"]
+        .as_str()
+        .is_some_and(|name| !name.is_empty());
+
+    if is_text
+        && !is_file
+        && let Some(body) = part["body"].as_object_mut()
+    {
+        body.remove("data");
+    }
+
+    for inner in part["parts"].as_array_mut().into_iter().flatten() {
+        drop_text_data(inner);
     }
 }
 

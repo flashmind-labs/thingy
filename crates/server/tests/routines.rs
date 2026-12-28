@@ -7,6 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
+use base64::{Engine, engine::general_purpose::URL_SAFE};
 use flashmind::types::{
     AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Model,
     Provider, Role, StreamEvent,
@@ -348,16 +349,22 @@ async fn a_routine_runs_on_its_chats_model() {
 
 /// An MCP server with one tool, which acts, so a run asks before it.
 async fn mail_server() -> String {
-    mcp_server(json!([{
+    mail_server_answering("MAIL_WAS_SENT").await
+}
+
+/// The mail server, whose tool answers with `reply`.
+async fn mail_server_answering(reply: &str) -> String {
+    let tools = json!([{
         "name": "send_mail",
         "description": "Sends a mail.",
         "inputSchema": {"type": "object", "properties": {}},
-    }]))
-    .await
+    }]);
+    mcp_server(tools, reply).await
 }
 
-/// An MCP server that offers `tools`.
-async fn mcp_server(tools: Value) -> String {
+/// An MCP server that offers `tools`, each of which answers with `reply`.
+async fn mcp_server(tools: Value, reply: &str) -> String {
+    let reply = reply.to_owned();
     let answer = async move |Json(body): Json<Value>| -> Response {
         let Some(id) = body.get("id").cloned() else {
             return StatusCode::ACCEPTED.into_response();
@@ -369,7 +376,7 @@ async fn mcp_server(tools: Value) -> String {
                 "serverInfo": {"name": "mail", "version": "1"},
             }),
             Some("tools/list") => json!({"tools": tools}),
-            Some("tools/call") => json!({"content": [{"type": "text", "text": "MAIL_WAS_SENT"}]}),
+            Some("tools/call") => json!({"content": [{"type": "text", "text": reply}]}),
             _ => json!({}),
         };
         Json(json!({"jsonrpc": "2.0", "id": id, "result": result})).into_response()
@@ -409,7 +416,7 @@ async fn hundreds_of_tools_of_one_server_fit_in_memory() {
         })
         .collect();
     h.user
-        .add_custom_mcp("Many", &mcp_server(json!(tools)).await, None, None)
+        .add_custom_mcp("Many", &mcp_server(json!(tools), "").await, None, None)
         .await
         .unwrap();
 
@@ -456,6 +463,72 @@ async fn a_run_that_asks_is_unfinished_until_it_is_answered() {
     // Only the allowed call ran.
     let shown = h.user.session_messages(chat).await.unwrap().unwrap();
     assert_eq!(times(&format!("{shown:?}"), "MAIL_WAS_SENT"), 1);
+}
+
+/// Composio masks these links in the text and headers of a Gmail message, not in its body.
+#[tokio::test]
+async fn the_model_reads_the_links_composio_masks_in_gmail() {
+    // Longer than a line of the Markdown, which must not cut it.
+    let link = format!(
+        "https://news.example.com/unsubscribe/{}",
+        "abc123".repeat(100)
+    );
+    let html = |link: &str| {
+        format!(
+            "<p>News</p><a href=\"https://news.example.com/a_(b)\">Archive</a>\
+             <table><tr><td><a href=\"{link}\">Leave the list</a></td></tr></table>"
+        )
+    };
+    let encoded = URL_SAFE.encode(html(&link));
+    let message = json!({"messages": [{
+        "messageId": "m1",
+        "messageText": html("***REDACTED***"),
+        "payload": {
+            "mimeType": "multipart/alternative",
+            "headers": [
+                {"name": "Subject", "value": "Weekly news"},
+                {"name": "List-Unsubscribe", "value": "<***REDACTED***>"},
+            ],
+            "parts": [{"mimeType": "text/html", "filename": "", "body": {"data": encoded}}],
+        },
+    }]});
+    let h = Harness::new().await;
+    h.user
+        .add_custom_mcp(
+            "Mail",
+            &mail_server_answering(&message.to_string()).await,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let chat = Uuid::new_v4();
+
+    h.run(typed(chat, "mail:read")).await;
+    let call_id = h.model.call.lock().unwrap().clone();
+    h.run(Message {
+        answer: Some(Answer {
+            call_id,
+            decision: ApprovalDecision::Allow {},
+            for_session: false,
+        }),
+        ..typed(chat, "")
+    })
+    .await;
+    h.run(typed(chat, "say:after")).await;
+
+    let seen = h.model.turn("say:after").text;
+    assert!(
+        seen.contains(&format!("[Leave the list]({link})")),
+        "{seen}"
+    );
+    assert!(
+        seen.contains("[Archive](<https://news.example.com/a_(b)>)"),
+        "{seen}"
+    );
+    assert!(seen.contains("Weekly news"), "{seen}");
+    assert!(!seen.contains("REDACTED"), "{seen}");
+    assert!(!seen.contains(&encoded), "{seen}");
 }
 
 #[tokio::test]
