@@ -30,8 +30,8 @@ use tokio::{
 };
 use uuid::Uuid;
 
-/// How long anything here may take.
-const WAIT: Duration = Duration::from_secs(4);
+/// How long to wait before a test fails, however busy the machine is.
+const WAIT: Duration = Duration::from_secs(20);
 
 impl Harness {
     /// Makes this server able to dial `other`.
@@ -405,41 +405,47 @@ async fn a_refused_key_stays_refused_and_others_can_still_ask() {
 
 #[tokio::test]
 async fn wrong_expired_cancelled_and_used_links_look_the_same() {
-    let sender = Harness::new().await;
-    let brief = Harness::with(Setup {
-        times: ShareTimes {
-            life: Duration::from_millis(400),
-            ..ShareTimes::default()
-        },
-        ..Setup::default()
-    })
-    .await;
     let peer = Peer::new().await;
+    let expired = async {
+        let brief = Harness::with(Setup {
+            times: ShareTimes {
+                life: Duration::from_secs(1),
+                ..ShareTimes::default()
+            },
+            ..Setup::default()
+        })
+        .await;
+        // It expires while its request waits.
+        let (_, ticket) = brief.share_of("one").await;
+        let mut line = peer.ask(&brief, &ticket.secret).await;
+        assert_eq!(line.reply().await, Some(PeerReply::Waiting));
+        assert_eq!(line.reply().await, Some(PeerReply::Unavailable));
+        assert!(brief.requests().await.is_empty());
+        (brief, ticket)
+    };
+    let cancelled_and_used = async {
+        let sender = Harness::new().await;
+        let (cancelled, cancelled_ticket) = sender.share_of("two").await;
+        let mut line = peer.ask(&sender, &cancelled_ticket.secret).await;
+        assert_eq!(line.reply().await, Some(PeerReply::Waiting));
+        let cancel = CancelShare { id: cancelled.id };
+        sender.client().call(&cancel).await.expect("cancelled");
+        assert_eq!(line.reply().await, Some(PeerReply::Unavailable));
 
-    let (cancelled, cancelled_ticket) = sender.share_of("one").await;
-    let mut held = peer.ask(&sender, &cancelled_ticket.secret).await;
-    assert_eq!(held.reply().await, Some(PeerReply::Waiting));
-    let cancel = CancelShare { id: cancelled.id };
-    sender.client().call(&cancel).await.expect("cancelled");
-    assert_eq!(held.reply().await, Some(PeerReply::Unavailable));
-
-    let (used, used_ticket) = sender.share_of("two").await;
-    let mut line = peer.ask(&sender, &used_ticket.secret).await;
-    assert_eq!(line.reply().await, Some(PeerReply::Waiting));
-    let request = sender.request().await;
-    sender.answer(request.id, true, None).await;
-    line.copy().await;
-    write_frame(&mut line.send, &PeerReceipt {})
-        .await
-        .expect("sent");
-    sender.share_in(used.id, ShareState::Delivered).await;
-
-    // One that expires while its request waits.
-    let (_, expired_ticket) = brief.share_of("three").await;
-    let mut line = peer.ask(&brief, &expired_ticket.secret).await;
-    assert_eq!(line.reply().await, Some(PeerReply::Waiting));
-    assert_eq!(line.reply().await, Some(PeerReply::Unavailable));
-    assert!(brief.requests().await.is_empty());
+        let (used, used_ticket) = sender.share_of("three").await;
+        let mut line = peer.ask(&sender, &used_ticket.secret).await;
+        assert_eq!(line.reply().await, Some(PeerReply::Waiting));
+        let request = sender.request().await;
+        sender.answer(request.id, true, None).await;
+        line.copy().await;
+        write_frame(&mut line.send, &PeerReceipt {})
+            .await
+            .expect("sent");
+        sender.share_in(used.id, ShareState::Delivered).await;
+        (sender, cancelled_ticket, used_ticket)
+    };
+    let ((brief, expired_ticket), (sender, cancelled_ticket, used_ticket)) =
+        tokio::join!(expired, cancelled_and_used);
 
     for (server, secret) in [
         (&sender, &ShareSecret([9; 32])),
@@ -782,7 +788,8 @@ async fn one_key_holds_only_so_many_silent_connections() {
 
     // One is closed at once, the others when their time is over.
     let closed = select_all(silent.iter().map(|line| Box::pin(line.connection.closed())));
-    timeout(WAIT, closed).await.expect("one too many is closed");
+    let soon = Duration::from_secs(5);
+    timeout(soon, closed).await.expect("one too many is closed");
     let open = silent
         .iter()
         .filter(|line| line.connection.close_reason().is_none());

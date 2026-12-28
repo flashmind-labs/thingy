@@ -14,6 +14,7 @@ use flashmind::{
         StreamEvent,
     },
 };
+use futures::future::join_all;
 use html5ever::tokenizer::{
     BufferQueue, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
 };
@@ -668,13 +669,15 @@ async fn sharing_needs_iroh_and_a_saved_key() {
         secret: ShareSecret([7; 32]),
     };
 
-    for (sharing, iroh, says) in [
+    let cases = [
         (Sharing::new(false, true), false, "iroh = true"),
         (Sharing::new(false, false), false, "iroh = true"),
         (Sharing::new(true, false), true, "secret_key"),
         // The endpoint did not start.
         (Sharing::new(true, true), false, "could not start iroh"),
-    ] {
+    ];
+
+    join_all(cases.map(async |(sharing, iroh, says)| {
         let h = Harness::with(Setup {
             sharing,
             iroh,
@@ -706,5 +709,6 @@ async fn sharing_needs_iroh_and_a_saved_key() {
             .await
             .expect("a preview");
         assert!(client.call(&ListShares {}).await.expect("none").is_empty());
-    }
+    }))
+    .await;
 }
