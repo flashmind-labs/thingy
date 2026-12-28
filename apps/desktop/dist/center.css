@@ -417,7 +417,5 @@ html, body.cbody { background: var(--ink) }
 /* The section already says what a row is; its icon shows on the collapsed rail only. In Chats it tells a pinned one. */
 .cwin:not(.side-collapsed) :is(.cc-bot-chat, .cc-dash) .sidebar-icon { display: none !important }
 .cc-chat .sidebar-icon svg { flex: none; width: 14px; height: 14px; color: var(--dim) }
-.cc-chat.pinned .sidebar-icon svg { color: var(--fg) }
-.cc-chat.pinned .tt { color: var(--fg); font-weight: 600 }
 .cc-chat-bot { flex: none; display: grid; margin-left: auto }
 .cc-chat-bot + .cc-age.cc-age { margin-left: 0 }

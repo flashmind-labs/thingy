@@ -127,6 +127,12 @@ test("pinned chats head the one chat list, with a pin and their bot", async ({ p
   await expect(side.getByRole("heading", { name: "Pinned" })).toHaveCount(0);
   await expect(side.locator(".cc-chat.pinned")).toHaveCount(2);
   await expect(rows.nth(1).getByTitle("Researcher")).toBeVisible();
+  // A pinned chat that is read looks like any other: only its icon differs.
+  const looks = await rows.evaluateAll(all => all.map(row => [".tt", ".sidebar-icon svg"].map(part => {
+    const style = getComputedStyle(row.querySelector(part)!);
+    return `${style.color} ${style.fontWeight}`;
+  })));
+  expect(looks[1]).toEqual(looks[2]);
   const left = await rows.locator(".tt").evaluateAll(all => all.map(el => Math.round(el.getBoundingClientRect().left)));
   expect(new Set(left).size).toBe(1);
 });
