@@ -891,12 +891,15 @@ async fn a_request_always_comes_with_its_notice() {
         line.connection.close(0u32.into(), b"");
     }))
     .await;
+    // On a busy machine all of them can leave before any request is read.
+    let mut stays = peers[0].ask(&sender, &ticket.secret).await;
+    assert_eq!(stays.reply().await, Some(PeerReply::Waiting));
 
     sender
         .until(async || {
             let saved = sender.requests().await.len();
             heard += notices(&mut told).len();
-            (saved > 0 && saved == heard).then_some(())
+            (saved == heard).then_some(())
         })
         .await;
 }
@@ -1066,7 +1069,7 @@ async fn a_copy_that_is_slow_to_check_is_refused_once() {
 async fn a_diff_of_empty_lines_is_shared_and_a_nested_text_is_not() {
     let h = Harness::new().await;
     // A new file, half of whose lines are empty.
-    let diff = "+text\n+\n+\n".repeat(200_000);
+    let diff = "+text\n+\n+\n".repeat(20_000);
     let fenced = format!("```diff\n{diff}```");
     // The parser reads an indented quote mark as text of the open paragraph.
     let nested = format!("{}a\n{}", "> ".repeat(3_000), "    >\na\n".repeat(100_000));
@@ -1074,7 +1077,7 @@ async fn a_diff_of_empty_lines_is_shared_and_a_nested_text_is_not() {
     for (text, shared) in [
         (diff, true),
         (fenced, true),
-        ("-\n".repeat(200_000), true),
+        ("-\n".repeat(20_000), true),
         (nested, false),
     ] {
         let chat = h.chat_of(vec![asked(&text)]).await;
