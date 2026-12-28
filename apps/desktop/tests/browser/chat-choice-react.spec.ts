@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openDesktop, pageErrors } from "./harness.ts";
+import { openDesktop, pageErrors, runEvents, startReply } from "./harness.ts";
 
 const ASK = {
   kind: "choice", run_id: "run-1", query_id: "choice-1", question: "Which account?", multi_select: false,
@@ -7,30 +7,13 @@ const ASK = {
 };
 const ANSWERED = { question: ASK.question, options: ASK.options, multi_select: false, picked: ["Work"], typed: null };
 const RESULT = { kind: "tool_result", call_id: "call-1", name: "ask_user", success: true, parent: null, agent: null, file: null, images: [], products: null, cards: null, chart: null, choice: ANSWERED, output: "" };
-const STATUS = { link: "linked", signed_out: false, server: true, live: false, session: null };
-
-const runEvent = (page: Page, event: object) => page.evaluate(e => Reflect.get(window, "runEvent")(e), event);
 
 /// Opens a chat, sends a prompt and delivers `ask` into its run.
 async function askChoice(page: Page, ask: object = ASK) {
-  await openDesktop(page, { status: STATUS, open_session: [], session_agents: [], session_files: [], session_sources: [], answer_choice: true, steer_run: "taken" });
-  await page.evaluate(() => {
-    const invoke = window.__TAURI__.core.invoke;
-    window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
-      if (command === "send_prompt" && args?.onEvent && typeof args.onEvent === "object" && "onmessage" in args.onEvent) {
-        const channel = args.onEvent;
-        Reflect.set(window, "runEvent", (event: unknown) => { if (typeof channel.onmessage === "function") channel.onmessage(event); });
-        return new Promise<T>(() => {});
-      }
-      return invoke<T>(command, args);
-    };
-  });
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "live-chat" } }));
-  await page.locator("#ask").fill("Check my mail");
-  await page.locator("#ask").press("Enter");
-  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "runEvent"))).toBe("function");
-  await runEvent(page, { kind: "started", run_id: "run-1", session_id: "live-chat" });
-  await page.evaluate(event => Reflect.get(window, "runEvent")(event), ask);
+  await openDesktop(page, { open_session: [], session_agents: [], session_files: [], session_sources: [], answer_choice: true, steer_run: "taken" });
+  const send = await startReply(page, "Check my mail");
+  await send({ kind: "started", run_id: "run-1", session_id: "live-chat" });
+  await send(ask);
 
   const card = page.locator(".dchoice[data-waiting]");
   await expect(card).toContainText("Which account?");
@@ -54,7 +37,8 @@ test("clicking an option answers the card, which then shows the answer, disabled
   await expect(page.locator(".dchoice[data-waiting]")).toHaveCount(0);
 
   // The call's result takes the card's place with the answer the server kept.
-  await runEvent(page, RESULT);
+  const send = await runEvents(page);
+  await send(RESULT);
   await expect(page.locator(".dchoice-answered")).toHaveCount(1);
   await expect(page.locator(".dchoice-answered")).toContainText("You picked: Work");
   expect(errors).toEqual([]);

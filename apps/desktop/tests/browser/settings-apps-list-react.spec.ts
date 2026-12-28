@@ -1,13 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { openDesktop } from "./harness.ts";
+import { openDesktop, openSettings } from "./harness.ts";
 
 const app = { slug: "mail", name: "Mail", description: "Messages", logo_url: null, connected: true, configured: true, kind: "composio" };
 const server = { id: "notes", name: "Notes", url: "https://example.test/mcp", connected: true, sign_in: false, tools: ["search"], icon_url: null };
 
 test("a token typed into the add form is sent once and not kept", async ({ page }) => {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], add_mcp_server_with: server });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  await openDesktop(page, { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], add_mcp_server_with: server });
+  const settings = await openSettings(page);
   await settings.getByRole("button", { name: /^Apps/ }).click();
   await settings.getByRole("button", { name: "New connection" }).click();
   await settings.getByRole("textbox", { name: "Name" }).fill("My notes");
@@ -26,9 +25,8 @@ test("a token typed into the add form is sent once and not kept", async ({ page 
 
 test("a server row refreshes its tools in place and says when that fails", async ({ page }) => {
   const off = { id: "wiki", name: "Wiki", url: "https://wiki.test/mcp", connected: false, sign_in: true, tools: [], icon_url: null };
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server, off] });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  await openDesktop(page, { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server, off] });
+  const settings = await openSettings(page);
   await settings.getByRole("button", { name: /^Apps/ }).click();
   const row = settings.locator("[data-mopen=notes]");
   await expect(row.getByText("1 tool")).toBeVisible();
@@ -52,9 +50,8 @@ test("a server row refreshes its tools in place and says when that fails", async
 });
 
 test("custom headers and basic auth are sent with their values, then forgotten", async ({ page }) => {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], add_mcp_server_with: server });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  await openDesktop(page, { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], add_mcp_server_with: server });
+  const settings = await openSettings(page);
   await settings.getByRole("button", { name: /^Apps/ }).click();
   await settings.getByRole("button", { name: "New connection" }).click();
   await settings.getByRole("textbox", { name: "Server URL" }).fill("https://notes.example.com/mcp");
@@ -81,11 +78,13 @@ test("custom headers and basic auth are sent with their values, then forgotten",
   expect(await page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server_with").map(call => call.args)[1])).toEqual({ name: "Wiki", transport: { kind: "http", url: "https://wiki.example.com/mcp", auth: { kind: "basic", user: "jo", password: "pw" } } });
 });
 
-test("a command server is split into its words and runs on this Mac unless moved", async ({ page }) => {
+for (const { name, secrets } of [
+  { name: "a command server is split into its words and runs on this Mac unless moved", secrets: [] },
+  { name: "a command server gets the saved secrets picked for it", secrets: ["GITHUB_TOKEN"] },
+]) test(name, async ({ page }) => {
   const stdio = { ...server, id: "files", name: "Filesystem", url: "npx -y @modelcontextprotocol/server-filesystem '/srv/my files'", transport: { kind: "stdio", command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/my files"], env: ["API_KEY"], place: "mac" }, process: { kind: "stopped" } };
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], add_mcp_server_with: stdio });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  await openDesktop(page, { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], add_mcp_server_with: stdio, list_secrets: secrets.length ? secrets.map(name => ({ name, hosts: ["api.github.com"], created_at: 0, updated_at: 0, unreadable: false, always: [] })) : null });
+  const settings = await openSettings(page);
   await settings.getByRole("button", { name: /^Apps/ }).click();
   await settings.getByRole("button", { name: "New connection" }).click();
   await settings.getByRole("textbox", { name: "Server URL" }).fill("https://notes.example.com/mcp");
@@ -96,6 +95,7 @@ test("a command server is split into its words and runs on this Mac unless moved
   await expect(settings.getByText("Works only while this Mac is linked to Thingy.")).toBeVisible();
   await line.fill("npx -y @modelcontextprotocol/server-filesystem '/srv/my files'");
   await expect(settings.getByRole("textbox", { name: "Name" })).toHaveValue("Filesystem");
+  for (const secret of secrets) await settings.getByRole("checkbox", { name: secret }).check();
   await settings.getByRole("button", { name: "Add variable" }).click();
   await settings.getByRole("textbox", { name: "Variable 1 name" }).fill("API_KEY");
   await settings.getByLabel("Variable 1 value").fill("secret");
@@ -104,35 +104,8 @@ test("a command server is split into its words and runs on this Mac unless moved
   await settings.getByRole("radio", { name: "This Mac" }).click();
   await page.evaluate(value => window.__navigation.respond("list_mcp_servers", value), [server, stdio]);
   await line.press("Enter");
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server_with").map(call => call.args))).toEqual([{ name: "Filesystem", transport: { kind: "stdio", command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/my files"], env: [{ name: "API_KEY", value: "secret" }], place: "mac", computer: null } }]);
-  await expect(settings.locator("[data-mopen=files]")).toContainText("npx -y @modelcontextprotocol/server-filesystem '/srv/my files'");
-});
-
-test("a command server gets the saved secrets picked for it", async ({ page }) => {
-  const stdio = { ...server, id: "files", name: "Filesystem", url: "npx -y @modelcontextprotocol/server-filesystem '/srv/my files'", transport: { kind: "stdio", command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/my files"], env: ["API_KEY"], place: "mac" }, process: { kind: "stopped" } };
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], add_mcp_server_with: stdio, list_secrets: [{ name: "GITHUB_TOKEN", hosts: ["api.github.com"], created_at: 0, updated_at: 0, unreadable: false, always: [] }] });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: /^Apps/ }).click();
-  await settings.getByRole("button", { name: "New connection" }).click();
-  await settings.getByRole("textbox", { name: "Server URL" }).fill("https://notes.example.com/mcp");
-  await settings.getByRole("radio", { name: "Command", exact: true }).click();
-  const line = settings.getByRole("textbox", { name: "Command" });
-  await expect(line).toBeFocused();
-  await expect(line).toHaveValue("");
-  await expect(settings.getByText("Works only while this Mac is linked to Thingy.")).toBeVisible();
-  await line.fill("npx -y @modelcontextprotocol/server-filesystem '/srv/my files'");
-  await expect(settings.getByRole("textbox", { name: "Name" })).toHaveValue("Filesystem");
-  await settings.getByRole("checkbox", { name: "GITHUB_TOKEN" }).check();
-  await settings.getByRole("button", { name: "Add variable" }).click();
-  await settings.getByRole("textbox", { name: "Variable 1 name" }).fill("API_KEY");
-  await settings.getByLabel("Variable 1 value").fill("secret");
-  await settings.getByRole("radio", { name: "Thingy server" }).click();
-  await expect(settings.getByText("Works only while this Mac is linked to Thingy.")).toHaveCount(0);
-  await settings.getByRole("radio", { name: "This Mac" }).click();
-  await page.evaluate(value => window.__navigation.respond("list_mcp_servers", value), [server, stdio]);
-  await line.press("Enter");
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server_with").map(call => call.args))).toEqual([{ name: "Filesystem", transport: { kind: "stdio_with_secrets", command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/my files"], env: [{ name: "API_KEY", value: "secret" }], place: "mac", computer: null, secrets: ["GITHUB_TOKEN"] } }]);
+  const launch = { command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/my files"], env: [{ name: "API_KEY", value: "secret" }], place: "mac", computer: null };
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server_with").map(call => call.args))).toEqual([{ name: "Filesystem", transport: secrets.length ? { kind: "stdio_with_secrets", ...launch, secrets } : { kind: "stdio", ...launch } }]);
   await expect(settings.locator("[data-mopen=files]")).toContainText("npx -y @modelcontextprotocol/server-filesystem '/srv/my files'");
 });
 
@@ -141,7 +114,6 @@ test("Composio integration saves and removes a personal API key and enables app 
   const configured = { configured: true, user_key: true, last4: "9z1a" };
   const linear = { slug: "linear", name: "Linear", description: "Issues and projects", logo_url: null, connected: false, configured: true, kind: "composio" };
   await openDesktop(page, {
-    status: { link: "linked", signed_out: false, server: true, live: false, session: null },
     settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false },
     list_apps: [app],
     list_mcp_servers: [],
@@ -149,8 +121,7 @@ test("Composio integration saves and removes a personal API key and enables app 
     set_composio_integration: configured,
     search_apps: [linear],
   });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = await openSettings(page);
   await settings.getByRole("button", { name: /^Apps/ }).click();
 
   const row = settings.locator("[data-integration=composio]");
@@ -185,9 +156,8 @@ test("Composio integration saves and removes a personal API key and enables app 
 
 test("connected apps show tool counts and refresh in place like MCP servers", async ({ page }) => {
   const gmail = { slug: "gmail", name: "Gmail", description: "Read, search and send email", logo_url: null, connected: true, configured: true, kind: "composio", tool_count: 5 };
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [gmail], list_mcp_servers: [] });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  await openDesktop(page, { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [gmail], list_mcp_servers: [] });
+  const settings = await openSettings(page);
   await settings.getByRole("button", { name: /^Apps/ }).click();
 
   const row = settings.locator("[data-open=gmail]");

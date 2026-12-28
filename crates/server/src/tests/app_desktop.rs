@@ -2,18 +2,14 @@ use super::*;
 use crate::{
     agent::models::ModelChoices,
     api::peer,
-    app::ServerTools,
+    app::{ServerTools, testing::NoModel},
     protocol::desktop::{DESKTOP_ALPN, Tree, Window},
     store::TestDb,
     tools::mac::{self, ALLOWED, Mac, MacTool},
 };
-use async_trait::async_trait;
 use flashmind::{
     core::CancellationToken,
-    types::{
-        AgentLlmConfig, CompletionRequest, CompletionStream, LlmProvider, Provider, ToolCall,
-        ToolRegistry, tool::ToolResult,
-    },
+    types::{AgentLlmConfig, ToolCall, ToolRegistry, tool::ToolResult},
 };
 use iroh::{
     Endpoint, EndpointAddr, SecretKey,
@@ -25,22 +21,6 @@ use std::{collections::HashSet, future::Future, sync::Arc};
 use tokio::sync::mpsc;
 
 const WAIT: Duration = Duration::from_secs(20);
-
-/// These tests never run a model turn.
-struct NoModel;
-
-#[async_trait]
-impl LlmProvider for NoModel {
-    fn name(&self) -> &str {
-        "none"
-    }
-    fn provider(&self) -> Provider {
-        Provider::OpenAi
-    }
-    fn complete(&self, _request: CompletionRequest) -> CompletionStream {
-        unreachable!("the desktop tests make no model calls")
-    }
-}
 
 /// Hands each connection that dials in to the test, and holds it until it closes.
 #[derive(Debug, Clone)]

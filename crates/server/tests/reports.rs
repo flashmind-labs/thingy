@@ -150,48 +150,50 @@ async fn a_signed_report_is_stored_and_gets_a_reference() {
 }
 
 #[tokio::test]
-async fn a_report_signed_six_minutes_ago_is_refused_with_the_clock_words() {
-    let server = serve(ReportsConfig::default()).await;
-    let key = SecretKey::generate();
-    let body = report(key.public(), None, "late");
-    let post = Post {
-        at_ms: now_ms() - 6 * 60_000,
-        ..Post::by(&key)
-    };
-    let (status, text) = post.send(&server.url, body).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(text.contains("clock is off"), "{text}");
-    assert_eq!(
-        text,
-        "This computer's clock is off by 6 minutes; set it right and send again."
-    );
-    assert!(server.is_empty());
-}
-
-#[tokio::test]
-async fn a_report_with_a_wrong_signature_is_refused() {
+async fn a_late_forged_or_oversized_report_is_refused_and_not_stored() {
     let server = serve(ReportsConfig::default()).await;
     let key = SecretKey::generate();
     let other = SecretKey::generate();
-    let body = report(key.public(), None, "forged");
-    let post = Post {
+    let late = Post {
+        at_ms: now_ms() - 6 * 60_000,
+        ..Post::by(&key)
+    };
+    let forged = Post {
         signer: &other,
         ..Post::by(&key)
     };
-    let (status, _) = post.send(&server.url, body).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(server.is_empty());
-}
+    let clock = "This computer's clock is off by 6 minutes; set it right and send again.";
 
-#[tokio::test]
-async fn a_body_over_five_megabytes_is_refused() {
-    let server = serve(ReportsConfig::default()).await;
-    let key = SecretKey::generate();
-    let (status, _) = Post::by(&key)
-        .send(&server.url, vec![0; MAX_BODY + 1])
-        .await;
-    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
-    assert!(server.is_empty());
+    for (name, post, body, refusal, words) in [
+        (
+            "late",
+            late,
+            report(key.public(), None, "late"),
+            StatusCode::BAD_REQUEST,
+            Some(clock),
+        ),
+        (
+            "forged",
+            forged,
+            report(key.public(), None, "forged"),
+            StatusCode::BAD_REQUEST,
+            None,
+        ),
+        (
+            "oversized",
+            Post::by(&key),
+            vec![0; MAX_BODY + 1],
+            StatusCode::PAYLOAD_TOO_LARGE,
+            None,
+        ),
+    ] {
+        let (status, text) = post.send(&server.url, body).await;
+        assert_eq!(status, refusal, "{name}");
+        if let Some(words) = words {
+            assert_eq!(text, words, "{name}");
+        }
+        assert!(server.is_empty(), "{name}");
+    }
 }
 
 #[tokio::test]

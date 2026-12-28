@@ -22,25 +22,24 @@ fn names_are_environment_variables_thingy_does_not_set() {
 }
 
 #[test]
-fn a_wildcard_matches_names_under_it_only() {
-    let pattern: HostPattern = "*.GitHub.com.".parse().unwrap();
+fn a_pattern_matches_only_the_names_it_covers() {
+    let wildcard: HostPattern = "*.GitHub.com.".parse().unwrap();
+    let exact: HostPattern = "api.github.com".parse().unwrap();
+    assert_eq!(wildcard.as_ref(), "*.github.com");
 
-    assert_eq!(pattern.as_ref(), "*.github.com");
-    assert!(pattern.matches("api.github.com"));
-    assert!(pattern.matches("a.b.github.com"));
-    assert!(pattern.matches("API.GITHUB.COM."));
-    assert!(!pattern.matches("github.com"));
-    assert!(!pattern.matches("evil-github.com"));
-    assert!(!pattern.matches("github.com.evil.net"));
-}
-
-#[test]
-fn an_exact_host_matches_itself_only() {
-    let pattern: HostPattern = "api.github.com".parse().unwrap();
-
-    assert!(pattern.matches("api.github.com"));
-    assert!(!pattern.matches("x.api.github.com"));
-    assert!(!pattern.matches("github.com"));
+    for (pattern, host, matches) in [
+        (&wildcard, "api.github.com", true),
+        (&wildcard, "a.b.github.com", true),
+        (&wildcard, "API.GITHUB.COM.", true),
+        (&wildcard, "github.com", false),
+        (&wildcard, "evil-github.com", false),
+        (&wildcard, "github.com.evil.net", false),
+        (&exact, "api.github.com", true),
+        (&exact, "x.api.github.com", false),
+        (&exact, "github.com", false),
+    ] {
+        assert_eq!(pattern.matches(host), matches, "{pattern:?} {host}");
+    }
 }
 
 #[test]

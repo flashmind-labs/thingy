@@ -5,31 +5,13 @@ use super::*;
 use crate::{
     account::user::User,
     agent::models::ModelChoices,
-    app::{App, ServerTools},
+    app::{App, ServerTools, testing::NoModel},
     protocol::DeviceKind,
     store::TestDb,
 };
-use async_trait::async_trait;
-use flashmind::types::{
-    AgentLlmConfig, CompletionRequest, CompletionStream, LlmProvider, Provider,
-};
+use flashmind::types::AgentLlmConfig;
 use iroh::SecretKey;
 use std::sync::Arc;
-
-struct NoModel;
-
-#[async_trait]
-impl LlmProvider for NoModel {
-    fn name(&self) -> &str {
-        "none"
-    }
-    fn provider(&self) -> Provider {
-        Provider::OpenAi
-    }
-    fn complete(&self, _request: CompletionRequest) -> CompletionStream {
-        unreachable!("these tests make no model calls")
-    }
-}
 
 fn cx(app: &Arc<App>, user: &str) -> Cx {
     Cx {

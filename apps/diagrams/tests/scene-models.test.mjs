@@ -1,21 +1,12 @@
-import { after, before, test } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chromium, webkit } from "playwright";
-import { box, countPixels, giveFile, glb, openScene, says } from "./glb.mjs";
+import { box, countPixels, cube, front, giveFile, glb, lit, openScene, says, sharedBrowser } from "./glb.mjs";
 
-const engine = process.env.DIAGRAM_ENGINE === "webkit" ? webkit : chromium;
-let browser;
-before(async () => { browser = await engine.launch({ executablePath: process.env.DIAGRAM_BROWSER }); });
-after(async () => { await browser?.close(); });
+const browser = sharedBrowser({ chromium, webkit });
 
-const cube = glb({ nodes: [{ name: "cube", positions: box([0, 0, 0], [1, 1, 1]) }] });
-
-const scene = (t, spec, files) => openScene(browser, t, spec, files);
+const scene = (t, spec, files) => openScene(browser(), t, spec, files);
 const actions = page => page.evaluate(() => window.messages.map(m => m.action));
-
-/// Looks straight along -z at a flat scene on black, 8 units high.
-const front = { background: "#000000", grid: false, camera: { position: [0, 0, 10], target: [0, 0, 0], fov: 43.6 } };
-const lit = (r, g, b) => r + g + b > 60;
 
 test("a scene shows its shapes first, then the model it is given", async t => {
   const page = await scene(t, { objects: [{ type: "box" }, { type: "model", file: "f1" }] });
@@ -88,7 +79,7 @@ test("a repeat render, as on a skin change, keeps the models", async t => {
 });
 
 test("a file that comes while the engine still loads is not lost", async t => {
-  const page = await browser.newPage();
+  const page = await browser().newPage();
   t.after(() => page.close());
   await page.goto(new URL("../assets/scene3d.html", import.meta.url).href);
   await page.evaluate(({ source, base64 }) => {

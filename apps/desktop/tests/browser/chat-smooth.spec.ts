@@ -1,7 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openDesktop, pageErrors } from "./harness.ts";
+import { captureRun, openDesktop, pageErrors, runEvents } from "./harness.ts";
 
-const linked = { link: "linked", signed_out: false, server: true, live: false, session: null };
 const LINE = "The printer sprays ink onto a belt and dries it. ";
 
 function earlier(count: number) {
@@ -11,27 +10,17 @@ function earlier(count: number) {
   ]).flat();
 }
 
-/// Opens a chat that scrolls and sends a prompt whose run's events `window.sendChatEvent` gives.
+/// Opens a chat that scrolls and sends a prompt whose run's events `window.runEvent` gives.
 async function openRun(page: Page) {
-  await openDesktop(page, { status: linked, open_session: earlier(4), session_agents: [], session_files: [], session_sources: [], list_apps: [] });
+  await openDesktop(page, { open_session: earlier(4), session_agents: [], session_files: [], session_sources: [], list_apps: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
-  await page.evaluate(() => {
-    const invoke = window.__TAURI__.core.invoke;
-    window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
-      if (command === "send_prompt" && args?.onEvent && typeof args.onEvent === "object" && "onmessage" in args.onEvent) {
-        const channel = args.onEvent;
-        Reflect.set(window, "sendChatEvent", (event: unknown) => { if (typeof channel.onmessage === "function") channel.onmessage(event); });
-        return new Promise<T>(() => {});
-      }
-      return invoke<T>(command, args);
-    };
-  });
+  await captureRun(page);
   await page.locator("#ask").fill("How does it work?");
   await page.locator("#ask").press("Enter");
-  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "sendChatEvent"))).toBe("function");
+  await runEvents(page);
 }
 
-const send = (page: Page, event: unknown) => page.evaluate(value => Reflect.get(window, "sendChatEvent")(value), event);
+const send = (page: Page, event: unknown) => page.evaluate(value => Reflect.get(window, "runEvent")(value), event);
 
 /// The reply's length and the log's scroll in each frame while `bursts` pieces of `size` lines arrive, `wait` ms apart.
 function watchBursts(page: Page, bursts: number, size: number, wait: number) {
@@ -45,7 +34,7 @@ function watchBursts(page: Page, bursts: number, size: number, wait: number) {
       if (now > until && sent === bursts) { resolve(seen); return; }
       if (sent < bursts && now >= from + sent * wait) {
         sent++;
-        Reflect.get(window, "sendChatEvent")({ kind: "text", segment: 1, html: `<p>${line.repeat(size * sent)}</p>` });
+        Reflect.get(window, "runEvent")({ kind: "text", segment: 1, html: `<p>${line.repeat(size * sent)}</p>` });
       }
       requestAnimationFrame(frame);
     };

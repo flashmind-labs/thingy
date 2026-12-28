@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { openDesktop } from "./harness.ts";
+import { openDesktop, openSettings } from "./harness.ts";
 
-const linked = { link: "linked", signed_out: false, server: true, live: false, session: null };
 const settings = { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false };
 const job = { model: "vendor/chat", default: "vendor/chat", picked: false, thinking: null, default_thinking: null };
 const owner = { can_change: true, chat: job, voice: job, suggested: [], jobs: [] };
@@ -26,13 +25,12 @@ const voiceModels = {
   ],
 };
 const shots = process.env.MODELS_SCREENS;
-const base = { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, owner_model_choices: { models: [] } };
+const base = { settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, owner_model_choices: { models: [] } };
 
 test("voice input lists every model with its languages, sorts them and picks one", async ({ page }) => {
   const picked = { ...voiceModels, input: { ...voiceModels.input, model: "openai/whisper-large-v3", name: "OpenAI: Whisper Large V3", picked: true } };
   await openDesktop(page, { ...base, voice_models: voiceModels, set_voice_model: picked });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Settings" });
+  const sheet = await openSettings(page);
   await sheet.getByRole("button", { name: /^Voice/ }).click();
   const field = sheet.locator("#voice-model-input");
   await expect(field).toHaveAccessibleName(`Voice input: Server default (${scribe})`);
@@ -62,8 +60,7 @@ test("voice input lists every model with its languages, sorts them and picks one
 test("the spoken voice picks a voice and plays it", async ({ page }) => {
   const speech = { ...voiceModels.speech, model: "mistralai/voxtral-mini-tts-3-1", name: "Mistral: Voxtral Mini TTS 3.1", picked: true, voice: "en_paul_neutral" };
   await openDesktop(page, { ...base, voice_models: { ...voiceModels, speech }, set_voice_model: { ...voiceModels, speech: { ...speech, voice: "gb_jane_sarcasm" } }, voice_sample: [73, 68, 51] });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Settings" });
+  const sheet = await openSettings(page);
   await sheet.getByRole("button", { name: /^Voice/ }).click();
   const voice = sheet.locator("#speech-voice");
   await expect(voice).toHaveAccessibleName("Voice: En paul neutral");
@@ -81,8 +78,7 @@ test("the spoken voice picks a voice and plays it", async ({ page }) => {
 
 test("an older server shows no voice rows", async ({ page }) => {
   await openDesktop(page, { ...base, voice_models: null });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Settings" });
+  const sheet = await openSettings(page);
   await sheet.getByRole("button", { name: /^Voice/ }).click();
   await expect(sheet.getByRole("group", { name: "Notes" })).toBeVisible();
   await expect(sheet.locator("#voice-model-input")).toHaveCount(0);
@@ -92,8 +88,7 @@ test("a maker without a bundled logo shows the one from the server", async ({ pa
   const choices = [model("madeup/one", "Made Up: One")];
   const maker_icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2" fill="#000"><path d="M0 0h2v2H0z"/></svg>';
   await openDesktop(page, { ...base, voice_models: { ...voiceModels, input_choices: choices }, maker_icon });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Settings" });
+  const sheet = await openSettings(page);
   await sheet.getByRole("button", { name: /^Voice/ }).click();
   await sheet.locator("#voice-model-input").click();
   await expect(sheet.getByRole("option", { name: /Made Up/ }).locator(".dvendor[data-logo=madeup] img")).toBeVisible();

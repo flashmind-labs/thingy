@@ -1,5 +1,7 @@
 // Small GLB files for tests, and what a drawn scene looks like.
 
+import { after, before } from "node:test";
+
 const MODES = { points: 0, lines: 1, triangles: 4 };
 
 /// A GLB of named nodes, each one drawable. `positions` is a list of points or a flat
@@ -74,13 +76,36 @@ export function box([x0, y0, z0], [x1, y1, z1]) {
 export const giveFile = (page, id, bytes) => page.evaluate(({ id, base64 }) =>
   window.sceneFile({ id, bytes: Uint8Array.from(atob(base64), char => char.charCodeAt(0)).buffer }), { id, base64: bytes.toString("base64") });
 
+/// The browser a file's tests share. Call it at the top of the file, and what it returns in a test.
+/// Takes Playwright's engines, since the desktop's specs use this file with their own Playwright.
+export function sharedBrowser({ chromium, webkit }) {
+  const engine = process.env.DIAGRAM_ENGINE === "webkit" ? webkit : chromium;
+  let browser;
+  before(async () => { browser = await engine.launch({ executablePath: process.env.DIAGRAM_BROWSER }); });
+  after(async () => { await browser?.close(); });
+  return () => browser;
+}
+
+/// A page of `asset` that keeps what it tells its host in `window.messages`.
+export async function hostedPage(browser, t, asset, options = {}) {
+  const page = await browser.newPage(options);
+  t.after(() => page.close());
+  await page.addInitScript(() => { window.messages = []; window.thingyDiagram = { postMessage: text => window.messages.push(JSON.parse(text)) }; });
+  await page.goto(new URL(`../assets/${asset}`, import.meta.url).href);
+  return page;
+}
+
+/// A file of one cube.
+export const cube = glb({ nodes: [{ name: "cube", positions: box([0, 0, 0], [1, 1, 1]) }] });
+
+/// Looks straight along -z at a flat scene on black, 8 units high.
+export const front = { background: "#000000", grid: false, camera: { position: [0, 0, 10], target: [0, 0, 0], fov: 43.6 } };
+export const lit = (r, g, b) => r + g + b > 60;
+
 /// A page that drew `spec` and was then given `files`, by id. It is small, since tests draw
 /// without a graphics card.
 export async function openScene(browser, t, spec, files = {}) {
-  const page = await browser.newPage({ viewport: { width: 480, height: 400 } });
-  t.after(() => page.close());
-  await page.addInitScript(() => { window.messages = []; window.thingyDiagram = { postMessage: text => window.messages.push(JSON.parse(text)) }; });
-  await page.goto(new URL("../assets/scene3d.html", import.meta.url).href);
+  const page = await hostedPage(browser, t, "scene3d.html", { viewport: { width: 480, height: 400 } });
   await page.evaluate(source => window.renderScene3D({ source, expanded: true }), JSON.stringify(spec));
   for (const [id, bytes] of Object.entries(files)) await giveFile(page, id, bytes);
   if (Object.keys(files).length) await page.waitForFunction(() => document.getElementById("status").textContent !== "Loading model...");

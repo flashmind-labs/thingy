@@ -6,7 +6,10 @@
 use super::*;
 use crate::{
     account::user::UserKey,
-    app::{ServerTools, testing},
+    app::{
+        ServerTools,
+        testing::{self, NoModel},
+    },
     apps::permissions::Asked,
     store::test_turn,
     tools::{Devices, MacAccess, RunCommandTool, ServerAccess, sessions},
@@ -15,10 +18,7 @@ use crate::{
 use async_trait::async_trait;
 use flashmind::{
     core::CancellationToken,
-    types::{
-        CompletionRequest, CompletionStream, LlmProvider, Provider,
-        tool::{Tool, ToolContext},
-    },
+    types::tool::{Tool, ToolContext},
 };
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -28,21 +28,6 @@ use tokio::sync::OwnedMutexGuard;
 const VALUE: &str = "fake-token-5f3a9c";
 const CHAT: Uuid = Uuid::from_u128(11);
 const OTHER_CHAT: Uuid = Uuid::from_u128(12);
-
-struct NoModel;
-
-#[async_trait]
-impl LlmProvider for NoModel {
-    fn name(&self) -> &str {
-        "none"
-    }
-    fn provider(&self) -> Provider {
-        Provider::OpenAi
-    }
-    fn complete(&self, _request: CompletionRequest) -> CompletionStream {
-        unreachable!("these tests make no model calls")
-    }
-}
 
 /// Returns its `text` argument, as a tool that reads or sends text would.
 struct Echo;

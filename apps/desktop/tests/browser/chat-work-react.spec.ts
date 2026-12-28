@@ -1,9 +1,9 @@
 import { expect, test } from "@playwright/test";
-import { openDesktop, pageErrors } from "./harness.ts";
+import { openDesktop, pageErrors, startReply } from "./harness.ts";
 
 test("reply files stay mounted during refresh and open in the side panel", async ({ page }) => {
   const history = [{ role: "user", text: "Make a file", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "tool", name: "send_file", label: "Send file", success: true, route: null, file: { id: "result-1", name: "result.txt", mime: "text/plain", size: 6 }, images: [], products: null, cards: null, chart: null }, { kind: "text", html: "<p>Done.</p>" }], replies: [], model: "" }];
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [], file_data: "SGVsbG8K" });
+  await openDesktop(page, { open_session: history, session_agents: [], session_files: [], session_sources: [], file_data: "SGVsbG8K" });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const card = page.locator(".dfile");
   await expect(card).toContainText("result.txt");
@@ -24,7 +24,7 @@ test("reply files stay mounted during refresh and open in the side panel", async
 test("reply pictures open in the side panel after a history refresh", async ({ page }) => {
   const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==";
   const history = [{ role: "user", text: "Show an image", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "tool", name: "send_image", label: "Show image", success: true, route: null, file: null, images: [{ url: image, caption: "Example" }, { url: image, caption: "Second" }], products: null, cards: null, chart: null }, { kind: "text", html: "<p>Here.</p>" }], replies: [], model: "" }];
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
+  await openDesktop(page, { open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const picture = page.locator(".drpics button.pic").first();
   await expect(picture).toBeVisible();
@@ -48,23 +48,10 @@ test("reply pictures open in the side panel after a history refresh", async ({ p
 });
 
 test("live chat notices show errors and retain the retry action", async ({ page }) => {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
-  await page.evaluate(() => {
-    const invoke = window.__TAURI__.core.invoke;
-    window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
-      if (command === "send_prompt" && args?.onEvent && typeof args.onEvent === "object" && "onmessage" in args.onEvent) {
-        const channel = args.onEvent;
-        Reflect.set(window, "noticeEvent", (event: unknown) => { if (typeof channel.onmessage === "function") channel.onmessage(event); });
-        return new Promise<T>(() => {});
-      }
-      return invoke<T>(command, args);
-    };
-  });
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "live-chat" } }));
-  await page.locator("#ask").fill("Try this");
-  await page.locator("#ask").press("Enter");
-  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "noticeEvent"))).toBe("function");
-  await page.evaluate(() => { const send = Reflect.get(window, "noticeEvent"); send({ kind: "error", message: "Example failure" }); send({ kind: "finished", status: "cancelled" }); });
+  await openDesktop(page, { open_session: [], session_agents: [], session_files: [], session_sources: [] });
+  const send = await startReply(page, "Try this");
+  await send({ kind: "error", message: "Example failure" });
+  await send({ kind: "finished", status: "cancelled" });
   await expect(page.locator(".derrcard")).toContainText("Example failure");
   const retry = page.locator(".dstopped").getByRole("button", { name: "Retry" });
   await expect(retry).toBeVisible();
@@ -73,47 +60,18 @@ test("live chat notices show errors and retain the retry action", async ({ page 
 });
 
 test("live approval shows its answer after the card is removed", async ({ page }) => {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
-  await page.evaluate(() => {
-    const invoke = window.__TAURI__.core.invoke;
-    window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
-      if (command === "send_prompt" && args?.onEvent && typeof args.onEvent === "object" && "onmessage" in args.onEvent) {
-        const channel = args.onEvent;
-        Reflect.set(window, "approvalEvent", (event: unknown) => { if (typeof channel.onmessage === "function") channel.onmessage(event); });
-        return new Promise<T>(() => {});
-      }
-      return invoke<T>(command, args);
-    };
-  });
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "live-chat" } }));
-  await page.locator("#ask").fill("Do this");
-  await page.locator("#ask").press("Enter");
-  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "approvalEvent"))).toBe("function");
-  await page.evaluate(() => Reflect.get(window, "approvalEvent")({ kind: "approval", query_id: "query-1", app: "Example", action: "Update", fields: [] }));
+  await openDesktop(page, { open_session: [], session_agents: [], session_files: [], session_sources: [] });
+  const send = await startReply(page, "Do this");
+  await send({ kind: "approval", query_id: "query-1", app: "Example", action: "Update", fields: [] });
   await page.locator(".dcard").getByRole("button", { name: /^Allow in this chat/ }).click();
   await expect(page.locator(".turn .dmuted")).toContainText("Allowed for the rest of this chat");
   await expect(page.locator(".dcard")).toHaveCount(0);
 });
 
 test("the live line says when the chat is summarized and when the server is out of reach", async ({ page }) => {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
-  await page.evaluate(() => {
-    const invoke = window.__TAURI__.core.invoke;
-    window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
-      if (command === "send_prompt" && args?.onEvent && typeof args.onEvent === "object" && "onmessage" in args.onEvent) {
-        const channel = args.onEvent;
-        Reflect.set(window, "runEvent", (event: unknown) => { if (typeof channel.onmessage === "function") channel.onmessage(event); });
-        return new Promise<T>(() => {});
-      }
-      return invoke<T>(command, args);
-    };
-  });
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "live-chat" } }));
-  await page.locator("#ask").fill("Plan my week");
-  await page.locator("#ask").press("Enter");
-  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "runEvent"))).toBe("function");
+  await openDesktop(page, { open_session: [], session_agents: [], session_files: [], session_sources: [] });
+  const send = await startReply(page, "Plan my week");
   const line = page.locator(".dlive .lb");
-  const send = (event: unknown) => page.evaluate(event => Reflect.get(window, "runEvent")(event), event);
   await expect(line).toHaveText("Thinking");
 
   await send({ kind: "compacting" });
@@ -138,7 +96,7 @@ test("a step opens to what it was called with and what it returned", async ({ pa
   const output = JSON.stringify({ results: Array.from({ length: 80 }, (_, i) => ({ title: `Result ${i}`, url: `https://example.com/${i}` })) });
   const step = (query: string) => ({ kind: "tool", name: "web_search", label: null, success: true, route: null, file: null, images: [], products: null, cards: null, chart: null, agent: null, output, arguments: JSON.stringify({ query }) });
   const history = [{ role: "user", text: "Find tea", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [step("green tea"), step("oolong"), { kind: "text", html: "<p>Done.</p>" }], replies: [], model: "", cut_short: false }];
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
+  await openDesktop(page, { open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   await page.locator("#body .tools .hd[data-turn]").click();
 
@@ -169,7 +127,7 @@ test("a step opens to what it was called with and what it returned", async ({ pa
 test("a saved turn a restart cut off says so under it, with Retry", async ({ page }) => {
   const step = { kind: "tool", name: "web_search", label: null, success: true, route: null, file: null, images: [], products: null, cards: null, chart: null, agent: null, output: "[]", arguments: null };
   const history = [{ role: "user", text: "Find tea", html: "<p>Find tea</p>", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [step], replies: [], model: "", cut_short: true, stopped: "cut_off" }];
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
+  await openDesktop(page, { open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
 
   const stopped = page.locator("#body .dstopped");
@@ -179,31 +137,14 @@ test("a saved turn a restart cut off says so under it, with Retry", async ({ pag
 });
 
 test("agents show as one card with their model, and stop from it", async ({ page }) => {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
-  await page.evaluate(() => {
-    const invoke = window.__TAURI__.core.invoke;
-    window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
-      if (command === "send_prompt" && args?.onEvent && typeof args.onEvent === "object" && "onmessage" in args.onEvent) {
-        const channel = args.onEvent;
-        Reflect.set(window, "agentEvent", (event: unknown) => { if (typeof channel.onmessage === "function") channel.onmessage(event); });
-        return new Promise<T>(() => {});
-      }
-      return invoke<T>(command, args);
-    };
-  });
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "live-chat" } }));
-  await page.locator("#ask").fill("Compare two things");
-  await page.locator("#ask").press("Enter");
-  await page.waitForFunction(() => Reflect.has(window, "agentEvent"));
-  await page.evaluate(() => {
-    const emit = Reflect.get(window, "agentEvent") as (event: unknown) => void;
-    emit({ kind: "started", run_id: "run-1" });
-    for (const [id, title, model] of [["a1", "Check travel card terms", "anthropic/claude-sonnet-5.6"], ["a2", "Compare cards with no foreign exchange fee across every bank in the list", "openai/gpt-6.3-astra"]]) {
-      emit({ kind: "tool_started", call_id: id, name: "spawn_agent", description: title, parent: null });
-      emit({ kind: "agent_started", call_id: id, model, task: `${title}. Use official terms and be concise.` });
-    }
-    emit({ kind: "tool_started", call_id: "a1::c1", name: "web_search", description: "Searching the official terms", parent: "a1" });
-  });
+  await openDesktop(page, { open_session: [], session_agents: [], session_files: [], session_sources: [] });
+  const send = await startReply(page, "Compare two things");
+  await send({ kind: "started", run_id: "run-1" });
+  for (const [id, title, model] of [["a1", "Check travel card terms", "anthropic/claude-sonnet-5.6"], ["a2", "Compare cards with no foreign exchange fee across every bank in the list", "openai/gpt-6.3-astra"]]) {
+    await send({ kind: "tool_started", call_id: id, name: "spawn_agent", description: title, parent: null });
+    await send({ kind: "agent_started", call_id: id, model, task: `${title}. Use official terms and be concise.` });
+  }
+  await send({ kind: "tool_started", call_id: "a1::c1", name: "web_search", description: "Searching the official terms", parent: "a1" });
 
   const card = page.locator(".dteam");
   await expect(card).toContainText("2 agents");
@@ -221,7 +162,7 @@ test("an agent counts the calls the server left out", async ({ page }) => {
   const call = { kind: "tool", name: "run_command", label: "Running ls on the server", success: true, route: null, file: null, images: [], products: null, cards: null, chart: null, output: "", arguments: null, agent: null };
   const agent = { ...call, name: "spawn_agent", label: "Build a server", agent: { task: "Build it", title: "Build a server", model: null, ms: 1000, state: "done", summary: "Built.", steps: [call, call], dropped: 9 } };
   const history = [{ role: "user", text: "Build", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [agent, { kind: "text", html: "<p>Done.</p>" }], replies: [], model: "" }];
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
+  await openDesktop(page, { open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
 
   const row = page.locator(".dteam-row");
@@ -239,7 +180,7 @@ for (const [name, width] of [["wide", 900], ["narrow", 420]] as const) test(`age
   const long = "Compare every card with no foreign exchange fee across all of the banks in the list, using official terms";
   const turn = (steps: unknown[]) => [{ role: "user", text: "Compare", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [...steps, { kind: "text", html: "<p>Done.</p>" }], replies: [], model: "" }];
   const history = [...turn([step(long, "done", long), step("Check terms", "done", "No fee.")]), ...turn([step(long, "failed", `The agent failed: ${long}.`), step("Check terms", "stopped", "")])];
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
+  await openDesktop(page, { open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
 
   const cards = page.locator(".dteam");

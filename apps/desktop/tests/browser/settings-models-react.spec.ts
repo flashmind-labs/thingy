@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { openDesktop } from "./harness.ts";
+import { openDesktop, openSettings } from "./harness.ts";
 
-const linked = { link: "linked", signed_out: false, server: true, live: false, session: null };
 const settings = { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false };
 const setting = (model: string, picked: boolean) => ({ model, default: "deepseek/deepseek-v4.1-flash-1214", picked, thinking: null, default_thinking: null });
 const owner = { can_change: true, chat: setting("deepseek/deepseek-v4.1-flash-1214", false), voice: setting("xiaomi/mimo-v2.6-flash", true), suggested: ["deepseek/deepseek-v4.1-flash-1214", "xiaomi/mimo-v2.6-flash"], jobs: [] };
@@ -19,9 +18,8 @@ const choices = { models: [
 const shots = process.env.MODELS_SCREENS;
 
 test("a model slot is a searchable dropdown that picks with the keyboard", async ({ page }) => {
-  await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, owner_model_choices: choices, set_owner_model: { ...owner, chat: setting("openai/gpt-6.3-astra", true) } });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Settings" });
+  await openDesktop(page, { settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, owner_model_choices: choices, set_owner_model: { ...owner, chat: setting("openai/gpt-6.3-astra", true) } });
+  const sheet = await openSettings(page);
   await sheet.getByRole("button", { name: /^Models/ }).click();
   const chat = sheet.locator("#model-chat");
   await expect(chat).toHaveAccessibleName("Chat: Server default (DeepSeek: V4.1 Flash)");
@@ -67,9 +65,8 @@ test("each job lists what it does and picks its own model, following another's u
   ];
   const perJob = { ...owner, background: setting(flash, false), jobs };
   const picked = { ...perJob, jobs: jobs.map(entry => entry.job === "sub_agents" ? job("sub_agents", "chat", "anthropic/claude-haiku-5.5", true) : entry) };
-  await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: perJob, owner_model_choices: choices, set_owner_model: picked });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Settings" });
+  await openDesktop(page, { settings, list_devices: { devices: [], server: "answered" }, owner_models: perJob, owner_model_choices: choices, set_owner_model: picked });
+  const sheet = await openSettings(page);
   await sheet.getByRole("button", { name: /^Models/ }).click();
 
   const rows = sheet.locator(".djobs > .djob .djob-k");
@@ -118,9 +115,8 @@ test("each job lists what it does and picks its own model, following another's u
 
 test("Auto-compact turns off and picks when, with what it gives on the chat model", async ({ page }) => {
   const on = { enabled: true, percent: 80, cap_tokens: 250_000 };
-  await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, owner_model_choices: choices, compaction_settings: on, set_compaction_settings: { ...on, percent: 50 } });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Settings" });
+  await openDesktop(page, { settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, owner_model_choices: choices, compaction_settings: on, set_compaction_settings: { ...on, percent: 50 } });
+  const sheet = await openSettings(page);
   await sheet.getByRole("button", { name: /^Models/ }).click();
   const note = sheet.locator("#compactNote");
   await expect(note).toHaveText("Chats on DeepSeek: V4.1 Flash (164K window) compact at 131K tokens: 80% of the model's window, at most 250K tokens.");
@@ -145,10 +141,9 @@ const embedding = (moving: { to: string; done: number; total: number; error: str
   ({ models: [gemini, small], default: gemini.id, picked, current, moving });
 
 test("switching the memory search model greys its picker out, shows the move and opens it again when done", async ({ page }) => {
-  await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, owner_model_choices: choices,
+  await openDesktop(page, { settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, owner_model_choices: choices,
     embedding_settings: embedding(null), set_embedding_model: embedding({ to: small.id, done: 0, total: 3800, error: null }, gemini.id, small.id) });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Settings" });
+  const sheet = await openSettings(page);
   await sheet.getByRole("button", { name: /^Models/ }).click();
   const tile = sheet.getByRole("group", { name: "Memory search", exact: true });
   const picker = tile.locator("#embedding-model");
@@ -209,7 +204,6 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
     ],
   };
   await openDesktop(page, {
-    status: linked,
     settings,
     list_devices: { devices: [], server: "answered" },
     owner_models: owner,
@@ -219,8 +213,7 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
     server_keys: serverKeys,
     set_server_key: savedKeys,
   });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Settings" });
+  const sheet = await openSettings(page);
   await sheet.getByRole("button", { name: /^Models/ }).click();
   for (const [name, logo] of [["ChatGPT plan", "openai"], ["OpenRouter", "openrouter"], ["Firecrawl", "firecrawl"], ["Google AI", "gemini"]] as const) {
     await expect(sheet.getByRole("group", { name, exact: true }).locator(".dvendor svg")).toBeVisible();
@@ -250,7 +243,7 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
 
 for (const [server, media] of [["a server that makes media", ["fal", "venice", "zai", "meshy"]], ["an older server", []]] as const) test(`${server} lists the keys it takes`, async ({ page }) => {
   const keys = ["firecrawl", ...media].map(service => ({ service, configured: false, source: "none", last4: null }));
-  await openDesktop(page, { status: linked, settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, server_keys: { can_change: true, keys } });
+  await openDesktop(page, { settings, list_devices: { devices: [], server: "answered" }, owner_models: owner, server_keys: { can_change: true, keys } });
   await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: /^Models/ }).click();
   await expect(page.getByText("Service API keys")).toBeVisible();
@@ -265,14 +258,13 @@ test("the owner keeps chat off OpenRouter only with ChatGPT connected, and adds 
   };
   const google = (configured: boolean) => ({ can_change: true, keys: [{ service: "google", configured, source: configured ? "saved" : "none", last4: configured ? "1234" : null }] });
   await openDesktop(page, {
-    status: linked, settings, list_devices: { devices: [], server: "answered" },
+    settings, list_devices: { devices: [], server: "answered" },
     owner_models: owner, owner_model_choices: choices,
     provider_auth: auth, connect_provider_auth: { ...auth, chatgpt_connected: true },
     set_openrouter_chat: { ...auth, chatgpt_connected: true, openrouter_chat: false },
     server_keys: google(false), set_server_key: google(true),
   });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Settings" });
+  const sheet = await openSettings(page);
   await sheet.getByRole("button", { name: /^Models/ }).click();
 
   const chat = sheet.getByRole("switch", { name: "Use OpenRouter for chat" });
@@ -302,7 +294,6 @@ test("the owner keeps chat off OpenRouter only with ChatGPT connected, and adds 
 test("a user who does not own the server adds and removes their own Firecrawl key", async ({ page }) => {
   const none = { user_key: false, server_key: true, last4: null };
   await openDesktop(page, {
-    status: linked,
     settings,
     list_devices: { devices: [], server: "answered" },
     owner_models: { ...owner, can_change: false },
@@ -311,8 +302,7 @@ test("a user who does not own the server adds and removes their own Firecrawl ke
     firecrawl_integration: none,
     set_firecrawl_integration: { user_key: true, server_key: true, last4: "9z1a" },
   });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Settings" });
+  const sheet = await openSettings(page);
   await sheet.getByRole("button", { name: /^Models/ }).click();
 
   const row = sheet.locator(".dprovider", { has: page.locator("[id^=own-firecrawl]") });

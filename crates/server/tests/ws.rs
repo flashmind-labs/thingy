@@ -1,9 +1,9 @@
 //! End-to-end tests for the `/v1/ws` multiplexed msgpack WebSocket endpoint.
 
-use async_trait::async_trait;
-use flashmind::types::{
-    AgentLlmConfig, CompletionRequest, CompletionStream, LlmProvider, Provider,
-};
+mod common;
+
+use common::NoModel;
+use flashmind::types::AgentLlmConfig;
 use futures::{SinkExt, StreamExt};
 use iroh::SecretKey;
 use serde::{Deserialize, Serialize};
@@ -28,21 +28,6 @@ use thingy_server::{
 };
 use tokio::time::timeout;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
-
-struct NoModel;
-
-#[async_trait]
-impl LlmProvider for NoModel {
-    fn name(&self) -> &str {
-        "none"
-    }
-    fn provider(&self) -> Provider {
-        Provider::OpenAi
-    }
-    fn complete(&self, _request: CompletionRequest) -> CompletionStream {
-        unreachable!("ws tests make no model calls")
-    }
-}
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -82,32 +67,91 @@ enum ServerMsg {
     Pong {},
 }
 
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// A server with no owner, and what a device needs to talk to it.
+struct Server {
+    _db: TestDb,
+    app: Arc<App>,
+    key: SecretKey,
+    local: http::Local,
+}
+
+impl Server {
+    async fn start() -> Self {
+        let db = TestDb::new().await.expect("test database");
+        let store = db.store().await.expect("test store");
+        let app = App::new(
+            store,
+            Arc::new(NoModel),
+            AgentLlmConfig::new("openai:test".parse().expect("valid model")),
+            ServerTools::default(),
+            ModelChoices::only("openai:test".parse().expect("valid model")),
+        );
+        let key = SecretKey::generate();
+        let local = http::Local::start(app.clone(), &key, Pulse::manual())
+            .await
+            .expect("local http starts");
+
+        Self {
+            _db: db,
+            app,
+            key,
+            local,
+        }
+    }
+
+    /// Buys `device` a session token and opens a socket that has not used it yet.
+    async fn connect(&self, device: &SecretKey) -> (SessionToken, Socket) {
+        let at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let sig = device.sign(&session_message(&self.key.public(), &device.public(), at));
+        let start = SessionStart {
+            key: device.public().to_string(),
+            at,
+            signature: sig.to_bytes().to_vec(),
+        };
+        let token = thingy_proto::https::client()
+            .build()
+            .unwrap()
+            .post(format!("{}{}", self.local.url(), SESSION_PATH))
+            .header("content-type", wire::CONTENT_TYPE)
+            .body(wire::encode(&start).expect("encode start"))
+            .send()
+            .await
+            .expect("session start")
+            .bytes()
+            .await
+            .expect("token bytes");
+        let url = format!(
+            "{}{}",
+            self.local.url().replace("http://", "ws://"),
+            WS_PATH
+        );
+        let (ws, _) = connect_async(&url).await.expect("ws connect");
+
+        (wire::decode(&token).expect("decode token"), ws)
+    }
+}
+
 #[tokio::test]
 async fn ws_auth_call_ping_and_events() {
-    let db = TestDb::new().await.expect("test database");
-    let store = db.store().await.expect("test store");
-    let app = App::new(
-        store,
-        Arc::new(NoModel),
-        AgentLlmConfig::new("openai:test".parse().expect("valid model")),
-        ServerTools::default(),
-        ModelChoices::only("openai:test".parse().expect("valid model")),
-    );
-    let pulse = Pulse::manual();
-    let server_key = SecretKey::generate();
-    let local = http::Local::start(app.clone(), &server_key, pulse)
-        .await
-        .expect("local http starts");
-
+    let server = Server::start().await;
     let device_key = SecretKey::generate();
-    app.sign_in(&device_key.public())
+    server
+        .app
+        .sign_in(&device_key.public())
         .await
         .expect("sign in")
         .expect("admitted");
 
-    let client = thingy_proto::https::client().build().unwrap();
-    let info_bytes = client
-        .get(format!("{}{}", local.url(), SERVER_PATH))
+    let info_bytes = thingy_proto::https::client()
+        .build()
+        .unwrap()
+        .get(format!("{}{}", server.local.url(), SERVER_PATH))
         .send()
         .await
         .expect("server info")
@@ -115,35 +159,7 @@ async fn ws_auth_call_ping_and_events() {
         .await
         .expect("bytes");
     let info: ServerInfo = wire::decode(&info_bytes).expect("decode ServerInfo");
-
-    let at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let sig = device_key.sign(&session_message(
-        &server_key.public(),
-        &device_key.public(),
-        at,
-    ));
-    let start = SessionStart {
-        key: device_key.public().to_string(),
-        at,
-        signature: sig.to_bytes().to_vec(),
-    };
-    let token_bytes = client
-        .post(format!("{}{}", local.url(), SESSION_PATH))
-        .header("content-type", wire::CONTENT_TYPE)
-        .body(wire::encode(&start).expect("encode start"))
-        .send()
-        .await
-        .expect("session start")
-        .bytes()
-        .await
-        .expect("token bytes");
-    let session: SessionToken = wire::decode(&token_bytes).expect("decode token");
-
-    let ws_url = format!("{}{}", local.url().replace("http://", "ws://"), WS_PATH);
-    let (mut ws, _) = connect_async(&ws_url).await.expect("ws connect");
+    let (session, mut ws) = server.connect(&device_key).await;
 
     // Unauthenticated request returns 401.
     ws.send(Message::Binary(
@@ -234,51 +250,8 @@ async fn ws_auth_call_ping_and_events() {
 
 #[tokio::test]
 async fn ws_auth_does_not_claim_unowned_server() {
-    let db = TestDb::new().await.expect("test database");
-    let store = db.store().await.expect("test store");
-    let app = App::new(
-        store,
-        Arc::new(NoModel),
-        AgentLlmConfig::new("openai:test".parse().expect("valid model")),
-        ServerTools::default(),
-        ModelChoices::only("openai:test".parse().expect("valid model")),
-    );
-    let pulse = Pulse::manual();
-    let server_key = SecretKey::generate();
-    let local = http::Local::start(app.clone(), &server_key, pulse)
-        .await
-        .expect("local http starts");
-
-    let browser_key = SecretKey::generate();
-    let client = thingy_proto::https::client().build().unwrap();
-    let at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let sig = browser_key.sign(&session_message(
-        &server_key.public(),
-        &browser_key.public(),
-        at,
-    ));
-    let start = SessionStart {
-        key: browser_key.public().to_string(),
-        at,
-        signature: sig.to_bytes().to_vec(),
-    };
-    let token_bytes = client
-        .post(format!("{}{}", local.url(), SESSION_PATH))
-        .header("content-type", wire::CONTENT_TYPE)
-        .body(wire::encode(&start).expect("encode start"))
-        .send()
-        .await
-        .expect("session start")
-        .bytes()
-        .await
-        .expect("token bytes");
-    let session: SessionToken = wire::decode(&token_bytes).expect("decode token");
-
-    let ws_url = format!("{}{}", local.url().replace("http://", "ws://"), WS_PATH);
-    let (mut ws, _) = connect_async(&ws_url).await.expect("ws connect");
+    let server = Server::start().await;
+    let (session, mut ws) = server.connect(&SecretKey::generate()).await;
 
     ws.send(Message::Binary(
         wire::encode(&ClientMsg::Auth {
@@ -303,16 +276,17 @@ async fn ws_auth_does_not_claim_unowned_server() {
     }
 
     assert!(
-        app.instance_owner().await.expect("owner lookup").is_none(),
+        server
+            .app
+            .instance_owner()
+            .await
+            .expect("owner lookup")
+            .is_none(),
         "browser websocket auth must not claim an unowned server"
     );
 }
 
-async fn recv_server_msg(
-    ws: &mut tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
-) -> ServerMsg {
+async fn recv_server_msg(ws: &mut Socket) -> ServerMsg {
     let frame = timeout(Duration::from_secs(5), ws.next())
         .await
         .expect("ws receive timeout")

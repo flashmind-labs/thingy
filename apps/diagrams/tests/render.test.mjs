@@ -1,23 +1,16 @@
-import { test, before, after } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chromium, webkit } from "playwright";
-const engine = process.env.DIAGRAM_ENGINE === "webkit" ? webkit : chromium;
-let browser;
-before(async () => { browser = await engine.launch({ executablePath: process.env.DIAGRAM_BROWSER }); });
-after(async () => { await browser?.close(); });
+import { hostedPage, sharedBrowser } from "./glb.mjs";
+
+const browser = sharedBrowser({ chromium, webkit });
 async function pageFor(t, source, expanded = false, extra = {}) {
-  const page = await browser.newPage();
-  t.after(() => page.close());
-  await page.addInitScript(() => { window.messages = []; window.thingyDiagram = { postMessage: text => window.messages.push(JSON.parse(text)) }; });
-  await page.goto(new URL("../assets/index.html", import.meta.url).href);
+  const page = await hostedPage(browser(), t, "index.html");
   await page.evaluate(input => window.renderDiagram(input), { source, expanded, ...extra });
   return page;
 }
 async function scenePageFor(t, source, expanded = false) {
-  const page = await browser.newPage();
-  t.after(() => page.close());
-  await page.addInitScript(() => { window.messages = []; window.thingyDiagram = { postMessage: text => window.messages.push(JSON.parse(text)) }; });
-  await page.goto(new URL("../assets/scene3d.html", import.meta.url).href);
+  const page = await hostedPage(browser(), t, "scene3d.html");
   await page.evaluate(input => window.renderScene3D(input), { source, expanded });
   return page;
 }
@@ -121,10 +114,7 @@ test('renders interactive 3D scene with controls, animation toggle, and PNG expo
 });
 
 async function movingScene(t, spec, reducedMotion = 'no-preference') {
-  const page = await browser.newPage({ reducedMotion });
-  t.after(() => page.close());
-  await page.addInitScript(() => { window.messages = []; window.thingyDiagram = { postMessage: text => window.messages.push(JSON.parse(text)) }; });
-  await page.goto(new URL('../assets/scene3d.html', import.meta.url).href);
+  const page = await hostedPage(browser(), t, 'scene3d.html', { reducedMotion });
   await page.evaluate(source => window.renderScene3D({ source, expanded: true }), JSON.stringify(spec));
   assert.ok(await page.evaluate(() => window.messages.some(m => m.action === 'rendered')));
   return page;

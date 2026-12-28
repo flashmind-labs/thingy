@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { extname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import type { CenterTarget } from "../../src/center/pane.ts";
 
 interface NativeCall { command: string; args: Record<string, unknown> }
@@ -68,6 +68,42 @@ export async function openDesktop(page: Page, responses: Record<string, unknown>
   await page.addInitScript(kept => { if (localStorage.getItem("thingy.detail") === null) localStorage.setItem("thingy.detail", kept); }, detail);
   await page.goto("https://app.test/center.html");
   await page.waitForFunction(() => window.__navigation.ready());
+}
+
+/// Keeps the next call of `command` that streams open, for `runEvents` to send its events.
+export async function captureRun(page: Page, command = "send_prompt"): Promise<void> {
+  await page.evaluate(name => {
+    const invoke = window.__TAURI__.core.invoke;
+    window.__TAURI__.core.invoke = async <T>(called: string, args?: Record<string, unknown>) => {
+      if (called === name && args?.onEvent && typeof args.onEvent === "object" && "onmessage" in args.onEvent) {
+        const channel = args.onEvent;
+        Reflect.set(window, "runEvent", (event: unknown) => { if (typeof channel.onmessage === "function") channel.onmessage(event); });
+        return new Promise<T>(() => {});
+      }
+      return invoke<T>(called, args);
+    };
+  }, command);
+}
+
+/// Waits for the call `captureRun` keeps, and returns what sends its events.
+export async function runEvents(page: Page): Promise<(event: unknown) => Promise<void>> {
+  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "runEvent"))).toBe("function");
+  return event => page.evaluate(value => Reflect.get(window, "runEvent")(value), event);
+}
+
+/// Sends `prompt` in a new chat and returns what sends its reply's events.
+export async function startReply(page: Page, prompt: string): Promise<(event: unknown) => Promise<void>> {
+  await captureRun(page);
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "live-chat" } }));
+  await page.locator("#ask").fill(prompt);
+  await page.locator("#ask").press("Enter");
+  return runEvents(page);
+}
+
+/// Opens Settings from the sidebar.
+export async function openSettings(page: Page): Promise<Locator> {
+  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
+  return page.getByRole("dialog", { name: "Settings" });
 }
 
 function installNativeBoundary(responses: Record<string, unknown>): void {

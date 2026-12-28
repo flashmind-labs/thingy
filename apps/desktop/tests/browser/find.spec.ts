@@ -1,7 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { openDesktop, pageErrors } from "./harness.ts";
+import { captureRun, openDesktop, pageErrors, runEvents } from "./harness.ts";
 
-const linked = { link: "linked", signed_out: false, server: true, live: false, session: null };
 const asked = (text: string, at: number) => ({ role: "user", text, at, images: [], model: "", thinking: "" });
 const said = (...steps: unknown[]) => ({ role: "assistant", steps, replies: [], model: "" });
 const text = (html: string) => ({ kind: "text", html });
@@ -9,7 +8,7 @@ const step = (label: string) => ({ kind: "tool", name: "run_command", label, suc
 const filler = (from: number, count: number) => Array.from({ length: count }, (_, i) => [asked(`Question ${from + i}`, from + i), said(text(`<p>${"A long answer. ".repeat(120)}</p>`))]).flat();
 
 async function openChat(page: Page, turns: unknown[], detail: "full" | "simple" = "full") {
-  await openDesktop(page, { status: linked, open_session: turns, session_agents: [], session_files: [], session_sources: [], list_apps: [] }, detail);
+  await openDesktop(page, { open_session: turns, session_agents: [], session_files: [], session_sources: [], list_apps: [] }, detail);
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   await expect(page.locator("#body .turn").first()).toBeVisible();
 }
@@ -125,7 +124,7 @@ test("only text the chat can show is counted, and text cut short comes into view
 });
 
 test("the sources under a reply are found", async ({ page }) => {
-  await openDesktop(page, { status: linked, open_session: [asked("Look it up", 1), said(text("<p>Here.</p>"))], session_agents: [], session_files: [], list_apps: [],
+  await openDesktop(page, { open_session: [asked("Look it up", 1), said(text("<p>Here.</p>"))], session_agents: [], session_files: [], list_apps: [],
     session_sources: [{ message: 1, sources: [{ title: "One", url: "https://walrus.example/one" }, { title: "Two", url: "https://walrus.example/two" }] }] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   await expect(page.locator("#body .dsrc")).toHaveCount(2);
@@ -141,22 +140,12 @@ test("a reply that streams in keeps its text and the current match while find is
   test.slow();
   const errors = pageErrors(page);
   await openChat(page, [asked("Where is the walrus?", 1), said(text("<p>The walrus is here.</p>")), ...filler(2, 5)]);
-  await page.evaluate(() => {
-    const invoke = window.__TAURI__.core.invoke;
-    window.__TAURI__.core.invoke = async <T>(called: string, args?: Record<string, unknown>) => {
-      if (called === "send_prompt" && args?.onEvent && typeof args.onEvent === "object" && "onmessage" in args.onEvent) {
-        const channel = args.onEvent;
-        Reflect.set(window, "sendChatEvent", (event: unknown) => { if (typeof channel.onmessage === "function") channel.onmessage(event); });
-        return new Promise<T>(() => {});
-      }
-      return invoke<T>(called, args);
-    };
-  });
+  await captureRun(page);
   await page.locator("#ask").fill("Another walrus");
   await page.locator("#ask").press("Enter");
-  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "sendChatEvent"))).toBe("function");
-  const arrive = (html: string) => page.evaluate(html => Reflect.get(window, "sendChatEvent")({ kind: "text", segment: 0, html }), html);
-  await page.evaluate(() => Reflect.get(window, "sendChatEvent")({ kind: "started", run_id: "run-1" }));
+  const send = await runEvents(page);
+  const arrive = (html: string) => send({ kind: "text", segment: 0, html });
+  await send({ kind: "started", run_id: "run-1" });
   await arrive("<p>One walrus</p>");
 
   const { input, status } = await openFind(page);
@@ -183,7 +172,7 @@ test("a reply that streams in keeps its text and the current match while find is
 test("search keeps its field and draft while results and regex mode change", async ({ page }, info) => {
   const user = { role: "user", text: "Find the answer", at: 1, images: [], model: "", thinking: "" };
   const answer = { role: "assistant", steps: [{ kind: "text", html: "<p>First answer and second answer.</p>" }], replies: [], model: "" };
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
+  await openDesktop(page, { open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   await expect(page.locator("#body")).toContainText("second answer");
   await page.keyboard.press(info.project.name === "Windows" ? "Control+f" : "Meta+f");

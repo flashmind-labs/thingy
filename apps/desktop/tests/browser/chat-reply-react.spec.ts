@@ -1,24 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { openDesktop } from "./harness.ts";
+import { openDesktop, startReply } from "./harness.ts";
 
 test("streamed replies retain selection and host identity until selection clears", async ({ page }) => {
-  await openDesktop(page, { status: { link: 'linked', signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
-  await page.evaluate(() => {
-    const invoke = window.__TAURI__.core.invoke;
-    window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
-      if (command === 'send_prompt' && args?.onEvent && typeof args.onEvent === 'object' && 'onmessage' in args.onEvent) {
-        const channel = args.onEvent;
-        Reflect.set(window, 'sendChatEvent', (event: unknown) => { if (typeof channel.onmessage === 'function') channel.onmessage(event); });
-        return new Promise<T>(() => {});
-      }
-      return invoke<T>(command, args);
-    };
-  });
-  await page.evaluate(() => window.__navigation.open({ chat: { session: 'live-chat' } }));
-  await page.locator('#ask').fill('Explain');
-  await page.locator('#ask').press('Enter');
-  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, 'sendChatEvent'))).toBe('function');
-  await page.evaluate(() => Reflect.get(window, 'sendChatEvent')({ kind: 'text', segment: 0, html: '<p>First reply</p>' }));
+  await openDesktop(page, { open_session: [], session_agents: [], session_files: [], session_sources: [] });
+  const send = await startReply(page, 'Explain');
+  await send({ kind: 'text', segment: 0, html: '<p>First reply</p>' });
   const reply = page.locator('.dcoderen.agent');
   await expect(reply).toContainText('First reply');
   await reply.evaluate(el => {
@@ -29,7 +15,7 @@ test("streamed replies retain selection and host identity until selection clears
     selection?.removeAllRanges();
     selection?.addRange(range);
   });
-  await page.evaluate(() => Reflect.get(window, 'sendChatEvent')({ kind: 'text', segment: 0, html: '<p>Updated reply</p>' }));
+  await send({ kind: 'text', segment: 0, html: '<p>Updated reply</p>' });
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await expect(reply).toContainText('First reply');
   expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('First reply');
@@ -41,7 +27,7 @@ test("streamed replies retain selection and host identity until selection clears
 test("changed follow-ups replace old actions and send the new choice", async ({ page }) => {
   const user = { role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" };
   const answer = { role: "assistant", steps: [{ kind: "text", html: "<p>Answer</p>" }], replies: ["Old suggestion"], model: "" };
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
+  await openDesktop(page, { open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   await expect(page.getByRole("button", { name: "Old suggestion" })).toBeVisible();
   await page.evaluate(data => { window.__navigation.respond("open_session", data); window.__navigation.emit("sessions-changed", "chat-example"); }, [user, { ...answer, replies: ["New suggestion"] }]);
@@ -57,7 +43,7 @@ test("changed follow-ups replace old actions and send the new choice", async ({ 
 test("approval cards remain stable during refresh and clean up on answer", async ({ page }) => {
   const user = { role: "user", text: "Please proceed", at: 1, images: [], model: "", thinking: "" };
   const approval = { role: "approval", query_id: "query-1", app: "Example app", action: "Update item", fields: [{ label: "Item", value: "Example" }] };
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, approval], session_agents: [], session_files: [], session_sources: [] });
+  await openDesktop(page, { open_session: [user, approval], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const card = page.locator(".dcard");
   await expect(card).toContainText("Update item?");
@@ -77,7 +63,7 @@ test("approval cards remain stable during refresh and clean up on answer", async
 test("an approval answered elsewhere releases its card", async ({ page }) => {
   const user = { role: "user", text: "Please proceed", at: 1, images: [], model: "", thinking: "" };
   const approval = { role: "approval", query_id: "query-2", app: "Example app", action: "Update item", fields: [] };
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [user, approval], session_agents: [], session_files: [], session_sources: [] });
+  await openDesktop(page, { open_session: [user, approval], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const card = page.locator(".dcard");
   await expect(card).toBeVisible();
@@ -89,7 +75,7 @@ test("an approval answered elsewhere releases its card", async ({ page }) => {
 
 test("reply copy reports success and failure without replacing its focused button", async ({ page }) => {
   const history = [{ role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "text", html: "<p>Answer</p>" }], replies: [], model: "" }];
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
+  await openDesktop(page, { open_session: history, session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   const button = page.locator('.dreplyacts [data-act="copyReply"]');
   await expect(button).toBeVisible();

@@ -28,7 +28,6 @@ async function openChat(page: Page, file = pdf(), replies: Record<string, unknow
   const show = { kind: "tool", name: "show", label: "Showing", success: true, route: null, shown: "call-1", file: null, images: [], products: null, cards: null, chart: null, agent: null, output: "", arguments: null };
   const history = [{ role: "user", text: "Show me the invoice", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [show, { kind: "text", html: "<p>Here it is.</p>" }], replies: [], model: "" }];
   await openDesktop(page, {
-    status: { link: "linked", signed_out: false, server: true, live: false, session: null },
     list_sessions: [{ id: "chat-one", title: "Invoices", pinned: false, updated_at: now }, { id: "chat-two", title: "Other chat", pinned: false, updated_at: now - 1000 }],
     open_session: history, session_agents: [], session_files: [], session_sources: [], list_apps: [], shown_card: CARD, read_email: EMAIL, file_data: file, open_file: null, open_file_page: null, ...replies,
   }, "simple", csp);
@@ -234,18 +233,13 @@ test.describe("on a phone", () => {
     return left;
   }, by);
 
-  test("a panel that fills the screen has no full screen button", async ({ page }) => {
-    await openChat(page);
-    await pdfCard(page).click();
-    await expect(panel(page).getByRole("button", { name: "Back" })).toBeVisible();
-    await expect(panel(page).getByRole("button", { name: "Full screen" })).toHaveCount(0);
-  });
-
-  test("a file fills the screen, follows a swipe and closes with it or with Back", async ({ page }) => {
+  test("a file fills the screen, with no full screen button, follows a swipe and closes with it or with Back", async ({ page }) => {
     const errors = pageErrors(page);
     await openChat(page);
     await pdfCard(page).click();
     await expect.poll(() => panel(page).boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 780 });
+    await expect(panel(page).getByRole("button", { name: "Back" })).toBeVisible();
+    await expect(panel(page).getByRole("button", { name: "Full screen" })).toHaveCount(0);
     await expect.poll(() => drawn(page, 0)).toBe("drawn");
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/panel-phone-${test.info().project.name}.png` });
 

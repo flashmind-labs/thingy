@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from "@playwright/test";
-import { openDesktop } from "./harness.ts";
+import { openDesktop, openSettings } from "./harness.ts";
 
 /// Picks a page in the Settings sheet's left pane.
 const goTo = (settings: Locator, name: string) => settings.getByRole("navigation", { name: "Settings pages" }).getByRole("button", { name, exact: true }).click();
@@ -10,8 +10,7 @@ const liveStatus = { link: "linked", signed_out: false, server: true, live: true
 test("voice, pause and autostart controls send the expected settings", async ({ page }) => {
   const current = responses.settings;
   await openDesktop(page, { ...responses, status: liveStatus });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = await openSettings(page);
   const launch = settings.getByRole("switch", { name: "Launch at login" });
   await page.evaluate(value => window.__navigation.respond("settings", value), { ...current, autostart: true });
   await launch.click();
@@ -31,8 +30,7 @@ test("voice, pause and autostart controls send the expected settings", async ({ 
 test("commands and the screen switch apart, and the screen's options follow the screen", async ({ page }) => {
   const mac = { ...responses.settings, mac: true, mac_access: { commands: true, screen: true }, background: { on: false, bring_forward: true } };
   await openDesktop(page, { ...responses, settings: mac });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = await openSettings(page);
   await goTo(settings, "Computer");
   const commands = settings.getByRole("switch", { name: "Run commands and use files" });
   const screen = settings.getByRole("switch", { name: "See and control the screen" });
@@ -58,8 +56,7 @@ test("commands and the screen switch apart, and the screen's options follow the 
 test("the privacy shield sits on the Computer page with a compact list of blocked apps", async ({ page }) => {
   const shielded = { ...responses.settings, mac: true, mac_access: { commands: true, screen: true }, privacy: { on: true, blocked: ["Signal", "1Password"] } };
   await openDesktop(page, { ...responses, settings: shielded });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = await openSettings(page);
   await expect(settings.getByRole("switch", { name: "Privacy shield" })).toHaveCount(0);
   await goTo(settings, "Computer");
   const blocked = settings.getByRole("list", { name: "Blocked apps" });

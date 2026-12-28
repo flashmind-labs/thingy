@@ -1,7 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { openDesktop, pageErrors } from "./harness.ts";
+import { captureRun, openDesktop, pageErrors, runEvents } from "./harness.ts";
 
-const linked = { link: "linked", signed_out: false, server: true, live: false, session: null };
 const search = { name: "web_search", label: "Search mail", success: true, route: null, file: null, images: [], products: null, cards: null, chart: null };
 
 /// Earlier turns long enough that the chat scrolls.
@@ -13,7 +12,7 @@ function earlier(count: number, from = 0) {
 }
 
 async function openChat(page: Page, turns: unknown[]) {
-  await openDesktop(page, { status: linked, open_session: turns, session_agents: [], session_files: [], session_sources: [], list_apps: [] });
+  await openDesktop(page, { open_session: turns, session_agents: [], session_files: [], session_sources: [], list_apps: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
 }
 
@@ -58,27 +57,12 @@ test("opening a turn's steps after scrolling up leaves the view where it was", a
 
 const asked = (text: string) => ({ role: "user", text, at: 10, images: [], model: "", thinking: "" });
 
-/// Hands the channel of the next `command` to `window.sendChatEvent`, leaving the call open.
-async function captureChannel(page: Page, command: string) {
-  await page.evaluate(name => {
-    const invoke = window.__TAURI__.core.invoke;
-    window.__TAURI__.core.invoke = async <T>(called: string, args?: Record<string, unknown>) => {
-      if (called === name && args?.onEvent && typeof args.onEvent === "object" && "onmessage" in args.onEvent) {
-        const channel = args.onEvent;
-        Reflect.set(window, "sendChatEvent", (event: unknown) => { if (typeof channel.onmessage === "function") channel.onmessage(event); });
-        return new Promise<T>(() => {});
-      }
-      return invoke<T>(called, args);
-    };
-  }, command);
-}
-
 // WebKit pulled the log up as the card's buttons went, and the scroll that
 // came once the card was redrawn read as the reader's.
 test("allowing a card at the end of the chat keeps following the reply after it", async ({ page }) => {
   const errors = pageErrors(page);
   await openChat(page, [...earlier(4), asked("Send it"), { role: "approval", query_id: "send-1", app: "Fastmail", action: "send email", fields: [{ label: "To", value: "sam@example.com", item: null }, { label: "Subject", value: "Hello", item: null }] }]);
-  await captureChannel(page, "answer_approval");
+  await captureRun(page, "answer_approval");
   const allow = page.locator(".dcard button[data-d='allow']");
   await expect(allow).toBeVisible();
   await settle(page);
@@ -90,9 +74,9 @@ test("allowing a card at the end of the chat keeps following the reply after it"
   expect(await gap(page)).toBeLessThan(2);
   await expect(page.locator("#latest")).toHaveCount(0);
 
-  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "sendChatEvent"))).toBe("function");
-  await page.evaluate(() => Reflect.get(window, "sendChatEvent")({ kind: "started", run_id: "run-1" }));
-  await page.evaluate(() => Reflect.get(window, "sendChatEvent")({ kind: "text", segment: 0, html: `<p>${"Sent. ".repeat(300)}</p>` }));
+  const send = await runEvents(page);
+  await send({ kind: "started", run_id: "run-1" });
+  await send({ kind: "text", segment: 0, html: `<p>${"Sent. ".repeat(300)}</p>` });
   await settle(page);
   await expect.poll(() => gap(page)).toBeLessThan(2);
   await expect(page.locator("#latest")).toHaveCount(0);
@@ -105,11 +89,11 @@ test("allowing a card at the end of the chat keeps following the reply after it"
 test("a reader inside a reply still arriving stays where they scrolled", async ({ page }) => {
   const errors = pageErrors(page);
   await openChat(page, earlier(4));
-  await captureChannel(page, "send_prompt");
+  await captureRun(page);
   await page.locator("#ask").fill("Plan a trip");
   await page.locator("#ask").press("Enter");
-  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "sendChatEvent"))).toBe("function");
-  const arrive = (rows: number) => page.evaluate(html => Reflect.get(window, "sendChatEvent")({ kind: "text", segment: 0, html }), `<table><tbody>${"<tr><td>Row</td></tr>".repeat(rows)}</tbody></table>`);
+  const send = await runEvents(page);
+  const arrive = (rows: number) => send({ kind: "text", segment: 0, html: `<table><tbody>${"<tr><td>Row</td></tr>".repeat(rows)}</tbody></table>` });
   await arrive(100);
   await settle(page);
 
@@ -169,13 +153,13 @@ test("a chat whose pictures arrive late opens at its end", async ({ page }) => {
 test("a reply with pictures keeps the chat at its end while its text arrives", async ({ page }) => {
   await slowPictures(page, 40);
   await openChat(page, earlier(4));
-  await captureChannel(page, "send_prompt");
+  await captureRun(page);
   await page.locator("#ask").fill("How does it work?");
   await page.locator("#ask").press("Enter");
-  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "sendChatEvent"))).toBe("function");
+  const send = await runEvents(page);
 
   for (let lines = 0; lines < 12; lines++) {
-    await page.evaluate(html => Reflect.get(window, "sendChatEvent")({ kind: "text", segment: 0, html }), pictured(lines));
+    await send({ kind: "text", segment: 0, html: pictured(lines) });
     await page.waitForTimeout(lines % 3 ? 30 : 200);
   }
   await picturesDrawn(page);
@@ -186,11 +170,11 @@ test("a reply with pictures keeps the chat at its end while its text arrives", a
 test("Latest goes to the end of a reply whose pictures are redrawn", async ({ page }) => {
   await slowPictures(page, 40);
   await openChat(page, earlier(4));
-  await captureChannel(page, "send_prompt");
+  await captureRun(page);
   await page.locator("#ask").fill("How does it work?");
   await page.locator("#ask").press("Enter");
-  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "sendChatEvent"))).toBe("function");
-  const arrive = (lines: number) => page.evaluate(html => Reflect.get(window, "sendChatEvent")({ kind: "text", segment: 0, html }), pictured(lines));
+  const send = await runEvents(page);
+  const arrive = (lines: number) => send({ kind: "text", segment: 0, html: pictured(lines) });
   await arrive(3);
   await picturesDrawn(page);
   await page.locator("#body").evaluate(body => { body.scrollTop -= 500; });
@@ -213,10 +197,10 @@ test("Latest goes to the end of a reply whose pictures are redrawn", async ({ pa
 // end, and that scroll read as the reader's.
 test("a picture made again in one frame does not take the chat off its end", async ({ page }) => {
   await openChat(page, earlier(4));
-  await captureChannel(page, "send_prompt");
+  await captureRun(page);
   await page.locator("#ask").fill("How does it work?");
   await page.locator("#ask").press("Enter");
-  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "sendChatEvent"))).toBe("function");
+  const send = await runEvents(page);
   await page.evaluate(() => {
     const native = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
     const write = native?.set;
@@ -229,7 +213,7 @@ test("a picture made again in one frame does not take the chat off its end", asy
       sized.port2.postMessage(null);
     } });
   });
-  const arrive = (lines: number) => page.evaluate(html => Reflect.get(window, "sendChatEvent")({ kind: "text", segment: 0, html }), `<div class="picture"></div>${"<p>It sprays ink onto a belt.</p>".repeat(lines)}`);
+  const arrive = (lines: number) => send({ kind: "text", segment: 0, html: `<div class="picture"></div>${"<p>It sprays ink onto a belt.</p>".repeat(lines)}` });
 
   for (let lines = 1; lines < 9; lines++) {
     await arrive(lines);

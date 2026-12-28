@@ -1,28 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openDesktop, pageErrors } from "./harness.ts";
+import { openDesktop, pageErrors, startReply } from "./harness.ts";
 
 const SECRET = "s3cret-Code-829104";
 const ASK = { kind: "secret", run_id: "run-1", query_id: "secret-1", prompt: "Enter the login code Telegram sent you", session: "mac-3", host: "mac", command: "tgcli login", cwd: "" };
 
 /// Opens a chat, sends a prompt and delivers a secret card into its run.
 async function askForSecret(page: Page) {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [], answer_secret: true });
-  await page.evaluate(() => {
-    const invoke = window.__TAURI__.core.invoke;
-    window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
-      if (command === "send_prompt" && args?.onEvent && typeof args.onEvent === "object" && "onmessage" in args.onEvent) {
-        const channel = args.onEvent;
-        Reflect.set(window, "runEvent", (event: unknown) => { if (typeof channel.onmessage === "function") channel.onmessage(event); });
-        return new Promise<T>(() => {});
-      }
-      return invoke<T>(command, args);
-    };
-  });
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "live-chat" } }));
-  await page.locator("#ask").fill("Log in to Telegram");
-  await page.locator("#ask").press("Enter");
-  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "runEvent"))).toBe("function");
-  await page.evaluate(ask => Reflect.get(window, "runEvent")(ask), ASK);
+  await openDesktop(page, { open_session: [], session_agents: [], session_files: [], session_sources: [], answer_secret: true });
+  const send = await startReply(page, "Log in to Telegram");
+  await send(ASK);
 
   const card = page.locator(".dsecret");
   await expect(card).toContainText(ASK.prompt);

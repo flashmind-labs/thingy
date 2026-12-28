@@ -1,20 +1,11 @@
-import { after, before, test } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chromium, webkit } from "playwright";
-import { box, countPixels, glb, openScene, says } from "./glb.mjs";
+import { box, countPixels, cube, front, glb, lit, openScene, says, sharedBrowser } from "./glb.mjs";
 
-const engine = process.env.DIAGRAM_ENGINE === "webkit" ? webkit : chromium;
-let browser;
-before(async () => { browser = await engine.launch({ executablePath: process.env.DIAGRAM_BROWSER }); });
-after(async () => { await browser?.close(); });
+const browser = sharedBrowser({ chromium, webkit });
 
-const cube = glb({ nodes: [{ name: "cube", positions: box([0, 0, 0], [1, 1, 1]) }] });
-
-const scene = (t, spec, files) => openScene(browser, t, spec, files);
-
-/// Looks straight along -z at a flat scene on black, 8 units high.
-const front = { background: "#000000", grid: false, camera: { position: [0, 0, 10], target: [0, 0, 0], fov: 43.6 } };
-const lit = (r, g, b) => r + g + b > 60;
+const scene = (t, spec, files) => openScene(browser(), t, spec, files);
 
 /// A horizontal line 6 units long at height `y`.
 const line = (y, color) => ({ mode: "lines", positions: [[-3, y, 0], [3, y, 0]], color });

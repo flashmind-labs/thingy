@@ -1,12 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { openDesktop } from "./harness.ts";
+import { openDesktop, openSettings } from "./harness.ts";
 
 const server = { id: "notes", name: "Notes", url: "https://example.test/mcp", connected: true, sign_in: false, tools: ["search", "write"], icon_url: null };
 const tools = { tools: [{ name: "search", description: "Search notes", enabled: true, usable: true }, { name: "write", description: "Write notes", enabled: false, usable: true }] };
 async function openServer(page: import("@playwright/test").Page, entry: typeof server = server) {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [], list_mcp_servers: [entry], list_mcp_tools: tools });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  await openDesktop(page, { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [], list_mcp_servers: [entry], list_mcp_tools: tools });
+  const settings = await openSettings(page);
   await settings.getByRole("button", { name: /^Apps/ }).click();
   await settings.locator("[data-mopen=notes]").click();
   await expect(settings.getByRole("switch", { name: "Use Search" })).toBeVisible();
@@ -40,9 +39,8 @@ test("MCP tools update in place, turn on without a cap and remove", async ({ pag
 
 test("a Connect that fails says so on the app's row", async ({ page }) => {
   const fastmail = { slug: "fastmail", name: "Fastmail", description: "Mail, calendar and contacts", logo_url: null, connected: false, configured: true, kind: "fastmail" };
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [fastmail], list_mcp_servers: [] });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  await openDesktop(page, { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [fastmail], list_mcp_servers: [] });
+  const settings = await openSettings(page);
   await settings.getByRole("button", { name: "Apps", exact: true }).click();
   await page.evaluate(() => window.__navigation.rejectOnce("connect_app"));
   const fastmailRow = settings.locator(".dappr", { hasText: "Fastmail" });
@@ -58,8 +56,7 @@ test("a server's tools are grouped by its hints and set to Allow or Ask", async 
   const perms = { level: "ask", tools: [{ tool: "MCP_NOTES_SEARCH", name: "search", label: "Search", kind: "reads", allowed: true }, { tool: "MCP_NOTES_WRITE", name: "write", label: "Write", kind: "acts", allowed: false }] };
   const both = { ...tools, tools: tools.tools.map(tool => ({ ...tool, enabled: true })) };
   await openDesktop(page, { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [], list_mcp_servers: [server], list_mcp_tools: both, app_tools: perms });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = await openSettings(page);
   await settings.getByRole("button", { name: /^Apps/ }).click();
   await settings.locator("[data-mopen=notes]").click();
   await expect(settings.locator(".dsec", { hasText: "Runs without asking" })).toBeVisible();
@@ -71,9 +68,8 @@ test("a server's tools are grouped by its hints and set to Allow or Ask", async 
 
 test("an HTTP server shows its sign-in by name and changes it", async ({ page }) => {
   const headers = { ...server, transport: { kind: "http", auth: { kind: "headers", names: ["X-API-Key"] } }, process: null };
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [], list_mcp_servers: [headers], list_mcp_tools: tools });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  await openDesktop(page, { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [], list_mcp_servers: [headers], list_mcp_tools: tools });
+  const settings = await openSettings(page);
   await settings.getByRole("button", { name: /^Apps/ }).click();
   await settings.locator("[data-mopen=notes]").click();
   await expect(settings.getByText("Custom headers: X-API-Key")).toBeVisible();
@@ -157,9 +153,8 @@ test("a server on a computer shows which, and moves to another", async ({ page }
 });
 
 test("a new command server can run on another computer", async ({ page }) => {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_devices: computers, list_apps: [], list_mcp_servers: [], add_mcp_server_with: { server, auth_url: null } });
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  await openDesktop(page, { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_devices: computers, list_apps: [], list_mcp_servers: [], add_mcp_server_with: { server, auth_url: null } });
+  const settings = await openSettings(page);
   await settings.getByRole("button", { name: /^Apps/ }).click();
   await settings.getByRole("button", { name: "New connection" }).click();
   await settings.getByRole("radio", { name: "Command" }).click();

@@ -2,15 +2,12 @@ use super::*;
 use crate::{
     agent::models::ModelChoices,
     api::http,
-    app::{App, ServerTools},
+    app::{App, ServerTools, testing::NoModel},
     protocol::{BrowserEvent, BrowserInput, WatchBrowser, client::Client},
     push::Pulse,
     store::TestDb,
 };
-use async_trait::async_trait;
-use flashmind::types::{
-    AgentLlmConfig, CompletionRequest, CompletionStream, LlmProvider, Provider,
-};
+use flashmind::types::AgentLlmConfig;
 use futures::{SinkExt, StreamExt};
 use iroh::SecretKey;
 use std::os::unix::fs::PermissionsExt;
@@ -21,21 +18,6 @@ use uuid::Uuid;
 /// Stands in for `agent-browser batch`: it logs each command, and Chrome runs
 /// from an `open` to a `close`.
 const FAKE: &str = include_str!("../../tests/fixtures/agent-browser");
-
-struct NoModel;
-
-#[async_trait]
-impl LlmProvider for NoModel {
-    fn name(&self) -> &str {
-        "none"
-    }
-    fn provider(&self) -> Provider {
-        Provider::OpenAi
-    }
-    fn complete(&self, _request: CompletionRequest) -> CompletionStream {
-        unreachable!("the browser tests make no model calls")
-    }
-}
 
 /// Serves one viewer: an agent's command that typed a secret, then a frame.
 /// Passes on what the viewer sends.

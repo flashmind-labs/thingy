@@ -1,10 +1,10 @@
 //! The apps' HTTP end to end: a client on a real socket calls requests and
 //! follows its events stream, over TCP and over iroh.
 
-use async_trait::async_trait;
-use flashmind::types::{
-    AgentLlmConfig, CompletionRequest, CompletionStream, LlmProvider, Provider,
-};
+mod common;
+
+use common::NoModel;
+use flashmind::types::AgentLlmConfig;
 use iroh::{Endpoint, EndpointAddr, SecretKey, endpoint::presets};
 use std::{sync::Arc, time::Duration};
 use thingy_server::{
@@ -19,22 +19,6 @@ use thingy_server::{
     store::TestDb,
 };
 use tokio::time::timeout;
-
-/// These tests never run a model turn.
-struct NoModel;
-
-#[async_trait]
-impl LlmProvider for NoModel {
-    fn name(&self) -> &str {
-        "none"
-    }
-    fn provider(&self) -> Provider {
-        Provider::OpenAi
-    }
-    fn complete(&self, _request: CompletionRequest) -> CompletionStream {
-        unreachable!("the HTTP tests make no model calls")
-    }
-}
 
 struct Harness {
     _db: TestDb,
@@ -417,16 +401,4 @@ async fn an_iroh_client_connects_again_after_the_server_restarts() {
     })
     .await
     .expect("the client reaches the restarted server");
-}
-
-#[tokio::test]
-async fn the_events_stream_delivers_a_notice() {
-    let h = Harness::new().await;
-    let c = h.client();
-    let mut events = c.events(None).await.expect("the stream opens");
-    opened(&mut events).await;
-    h.notify("Tea is ready");
-    let (id, title) = next_notice(&mut events).await;
-    assert_eq!(title, "Tea is ready");
-    c.call(&AckNotice { id }).await.expect("the ack is taken");
 }

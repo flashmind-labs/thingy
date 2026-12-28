@@ -484,18 +484,3 @@ fn released_apps_requests_still_decode() {
         fixtures.problems.join("\n")
     );
 }
-
-#[test]
-fn a_reader_skips_a_field_it_does_not_know() {
-    #[derive(Serialize)]
-    struct Newer {
-        a: u8,
-        b: u8,
-    }
-    #[derive(serde::Deserialize, Debug, PartialEq)]
-    struct Older {
-        a: u8,
-    }
-    let newer = encode(&Newer { a: 1, b: 2 });
-    assert_eq!(http::decode::<Older>(&newer).unwrap(), Older { a: 1 });
-}

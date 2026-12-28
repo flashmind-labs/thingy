@@ -10,12 +10,31 @@ use crate::{
     },
     store::TestDb,
 };
-use flashmind::types::{AgentLlmConfig, LlmProvider};
+use async_trait::async_trait;
+use flashmind::types::{
+    AgentLlmConfig, CompletionRequest, CompletionStream, LlmProvider, Provider,
+};
 use iroh::{SecretKey, endpoint::Connection, protocol::Router};
 use std::{sync::Arc, time::Duration};
 use tokio::time::timeout;
 
 pub(crate) const WAIT: Duration = Duration::from_secs(30);
+
+/// The model of tests that never run a turn.
+pub(crate) struct NoModel;
+
+#[async_trait]
+impl LlmProvider for NoModel {
+    fn name(&self) -> &str {
+        "none"
+    }
+    fn provider(&self) -> Provider {
+        Provider::OpenAi
+    }
+    fn complete(&self, _request: CompletionRequest) -> CompletionStream {
+        unreachable!("these tests make no model calls")
+    }
+}
 
 pub(crate) struct Linked {
     pub _db: TestDb,

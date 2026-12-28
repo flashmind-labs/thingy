@@ -1,9 +1,9 @@
 //! The server's one owner: who may sign in.
 
-use async_trait::async_trait;
-use flashmind::types::{
-    AgentLlmConfig, CompletionRequest, CompletionStream, LlmProvider, Provider,
-};
+mod common;
+
+use common::NoModel;
+use flashmind::types::AgentLlmConfig;
 use iroh::SecretKey;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,22 +14,6 @@ use thingy_server::{
     protocol::DeviceKind,
     store::{NewKey, SignIn, Store, TestDb},
 };
-
-/// The instance tests never run a model turn.
-struct NoModel;
-
-#[async_trait]
-impl LlmProvider for NoModel {
-    fn name(&self) -> &str {
-        "none"
-    }
-    fn provider(&self) -> Provider {
-        Provider::OpenAi
-    }
-    fn complete(&self, _request: CompletionRequest) -> CompletionStream {
-        unreachable!("the instance tests make no model calls")
-    }
-}
 
 fn instance(text: &str) -> InstanceConfig {
     toml::from_str(text).expect("a valid instance table")
@@ -174,6 +158,15 @@ async fn an_account_from_before_claims_the_instance() {
     let before = account(store.sign_in(&phone.public()).await.expect("an account"));
     let other_before = account(store.sign_in(&other.public()).await.expect("an account"));
     assert_ne!(before, other_before);
+
+    let listed: Vec<String> = store
+        .accounts()
+        .await
+        .expect("the accounts")
+        .into_iter()
+        .map(|account| account.id)
+        .collect();
+    assert!(listed.contains(&before) && listed.contains(&other_before));
 
     let app = app(store, InstanceConfig::default()).await;
     assert_eq!(signed_in(&app, &phone).await.user.id(), before);

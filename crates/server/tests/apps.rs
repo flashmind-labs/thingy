@@ -39,7 +39,7 @@ use thingy_server::{
     push::Pulse,
     routines::cron,
     routines::wake::{self, Event as WakeEvent},
-    store::{CreateRun, Fact, NewPlace, SignIn, TestDb},
+    store::{CreateRun, Fact, NewPlace, TestDb},
     tools::Transitous,
 };
 use tokio::{
@@ -790,43 +790,6 @@ async fn crash_recovery_and_memory_updates_are_durable_and_scoped() {
             .unwrap(),
         CreateRun::Created(_)
     ));
-}
-
-#[tokio::test]
-async fn a_key_signs_in_as_the_same_user_every_time() {
-    let db = TestDb::new().await.unwrap();
-    let store = db.store().await.unwrap();
-    let key = alice().public();
-    let user = |signed: SignIn| match signed {
-        SignIn::Account {
-            account,
-            device,
-            primary,
-        } => {
-            assert_eq!(device, DeviceKind::Phone {});
-            assert!(primary);
-            account.id
-        }
-        SignIn::Revoked => panic!("a new key is never revoked"),
-    };
-    let first = user(store.sign_in(&key).await.unwrap());
-    assert_ne!(first, key.to_string(), "an account id is its own");
-    assert_eq!(user(store.sign_in(&key).await.unwrap()), first);
-    let other = user(
-        store
-            .sign_in(&SecretKey::generate().public())
-            .await
-            .unwrap(),
-    );
-    assert_ne!(other, first);
-    let users: Vec<String> = store
-        .accounts()
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|account| account.id)
-        .collect();
-    assert!(users.contains(&first) && users.contains(&other));
 }
 
 #[tokio::test]

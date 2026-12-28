@@ -327,14 +327,17 @@ mod live_watch {
     }
 
     impl Seen {
-        /// The main turn's first request, as JSON.
-        fn main(&self) -> String {
-            let request = self
-                .requests
+        /// The main turn's first request.
+        fn asked(&self) -> &CompletionRequest {
+            self.requests
                 .iter()
                 .find(|request| request.tools.iter().any(|tool| tool.name == "memory"))
-                .expect("the main turn asked the model");
-            format!("{:?}", request.messages)
+                .expect("the main turn asked the model")
+        }
+
+        /// The messages of [`Self::asked`], as text.
+        fn main(&self) -> String {
+            format!("{:?}", self.asked().messages)
         }
     }
 
@@ -414,11 +417,12 @@ mod live_watch {
     }
 
     #[tokio::test]
-    async fn live_turn_skips_the_planner_and_mac_screen_tools() {
+    async fn live_turn_runs_on_the_chat_model_without_the_planner_or_mac_screen_tools() {
         let seen = watch(true, Answers::AtOnce, true).await;
 
         // The planner would have answered by itself, with no main turn.
         assert!(seen.main().contains("what do I press?"));
+        assert_eq!(seen.asked().model.to_string(), "openai:test");
 
         for request in &seen.requests {
             assert!(
@@ -428,18 +432,6 @@ mod live_watch {
                     .any(|tool| tool.name.starts_with("mac_") || tool.name.starts_with("chrome_"))
             );
         }
-    }
-
-    #[tokio::test]
-    async fn live_turn_runs_on_the_chat_model() {
-        let seen = watch(true, Answers::AtOnce, true).await;
-        let main = seen
-            .requests
-            .iter()
-            .find(|request| request.tools.iter().any(|tool| tool.name == "memory"))
-            .expect("the main turn asked the model");
-
-        assert_eq!(main.model.to_string(), "openai:test");
     }
 
     #[tokio::test]

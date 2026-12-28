@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openDesktop, servePages } from "./harness.ts";
+import { openDesktop, openSettings, servePages } from "./harness.ts";
 
 const responses = { status: { link: "unlinked", signed_out: true, server: false, live: false, session: null }, settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, mac_control: { id: "one", name: "build-box", enabled: true, status: "connected", error: null, permissions: { screen_recording: false, accessibility: false } } };
 
@@ -8,8 +8,7 @@ test("System follows the OS live, keeps explicit themes and saves the preference
   await openDesktop(page, responses);
   const root = page.locator("html");
   await expect(root).toHaveAttribute("data-skin", "classic-light");
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = await openSettings(page);
   await settings.getByRole("button", { name: "Appearance", exact: true }).click();
   const system = settings.getByRole("button", { name: "System", exact: true });
   await expect(system).toHaveAttribute("aria-pressed", "true");
@@ -38,8 +37,7 @@ test("System switches between the light and dark themes the user picked", async 
   await page.emulateMedia({ colorScheme: "light" });
   await openDesktop(page, responses);
   const root = page.locator("html");
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = await openSettings(page);
   await settings.getByRole("button", { name: "Appearance", exact: true }).click();
   const system = settings.getByRole("button", { name: "System", exact: true });
 
@@ -65,8 +63,7 @@ test("The title bar takes a fixed theme, and the window says what the system is 
   await openDesktop(page, { ...responses, window_theme: "dark", appearance: { skin: "paper", dark_skin: "nord", detail: "full" } });
   const root = page.locator("html");
   await expect(root).toHaveAttribute("data-skin", "paper");
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = await openSettings(page);
   await settings.getByRole("button", { name: "Appearance", exact: true }).click();
 
   await settings.getByRole("button", { name: "System", exact: true }).click();
@@ -92,8 +89,7 @@ test("The web app follows the system, drops the theme it never picked and keeps 
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(root).toHaveAttribute("data-skin", "classic");
 
-  await page.locator("#side").getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = await openSettings(page);
   await settings.getByRole("button", { name: "Appearance", exact: true }).click();
   await settings.getByRole("button", { name: "Nord" }).click();
   await expect(root).toHaveAttribute("data-skin", "nord");
