@@ -3,20 +3,18 @@
 //! becomes MathML, which WebKit draws natively. ```product blocks become
 //! product cards.
 
-use std::ops::Range;
+use std::{cell::LazyCell, ops::Range};
 
 use pulldown_cmark::{
     CodeBlockKind, CowStr, Event, LinkType, Options, Parser, Tag, TagEnd, TextMergeStream, html,
 };
 use pulldown_latex::{ParserError, RenderConfig, Storage, config::DisplayMode, push_mathml};
+use uuid::Uuid;
 
 use crate::chat::products::{self, Product};
 
-// Stands in for a row of product cards until the HTML is cleaned. A
-// private-use character, removed from the reply first so it cannot fake one.
-const ROW_MARK: char = '\u{E000}';
-
-// MathML Core elements, and the attributes pulldown-latex writes on them.
+// MathML Core elements, and the attributes pulldown-latex writes on them,
+// next to `class`.
 const MATH_TAGS: &[&str] = &[
     "math",
     "mi",
@@ -49,7 +47,6 @@ const MATH_TAGS: &[&str] = &[
     "annotation",
 ];
 const MATH_ATTRIBUTES: &[&str] = &[
-    "class",
     "depth",
     "display",
     "displaystyle",
@@ -71,6 +68,58 @@ const MATH_ATTRIBUTES: &[&str] = &[
 ];
 // The only properties pulldown-latex puts in a style attribute.
 const STYLE_PROPERTIES: &[&str] = &["color", "border-color", "margin-left", "height"];
+
+/// Tells what the renderer wrote from what the message did. The page draws
+/// cards, diagrams and layouts by class, so a class stays only on markup that
+/// carries this mark. It is new for each render, so no text can hold it, and
+/// it is gone from the HTML the page gets.
+#[derive(Debug, Clone)]
+struct Mark(String);
+
+impl Mark {
+    fn new() -> Self {
+        Self(Uuid::new_v4().simple().to_string())
+    }
+
+    /// The info string the writer turns into a marked class. A block without
+    /// a language gets no class.
+    fn fence(&self, language: &str) -> String {
+        if language.is_empty() {
+            return String::new();
+        }
+
+        format!("{}{language}", self.0)
+    }
+
+    /// The class of a formula's element, keeping only the ones
+    /// pulldown-latex writes.
+    fn formula(&self, class: &str) -> Option<String> {
+        class
+            .split_ascii_whitespace()
+            .all(is_math_class)
+            .then(|| format!("math-{}{class}", self.0))
+    }
+
+    /// Stands in for a row of product cards until the HTML is cleaned.
+    fn row(&self, i: usize) -> String {
+        format!("row-{}-{i};", self.0)
+    }
+
+    /// The class without its mark, or None for one the message wrote. The
+    /// mark must open the value: quotes the message left open can put marked
+    /// markup later in a value of its own.
+    fn class(&self, value: &str) -> Option<String> {
+        if let Some(class) = value
+            .strip_prefix("math-")
+            .and_then(|rest| rest.strip_prefix(&self.0))
+        {
+            return Some(class.to_owned());
+        }
+
+        let language = value.strip_prefix("language-")?.strip_prefix(&self.0)?;
+        Some(format!("language-{language}"))
+    }
+}
 
 /// What wrote the Markdown, which decides how it is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,69 +157,42 @@ fn render(markdown: &str, author: Author) -> String {
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_GFM
         | Options::ENABLE_MATH;
-    let source = dollar_delimiters(&markdown.replace(ROW_MARK, ""));
+    let mark = Mark::new();
+    let source = dollar_delimiters(markdown);
     let mut rows = Vec::new();
     let parsed = Parser::new_ext(&source, options)
         .into_offset_iter()
         .map(|(event, range)| {
             let event = match event {
-                // A pasted visual stays its source: the page draws every
-                // `language-mermaid`, `language-svg` and `language-3d` block it finds.
-                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang)))
-                    if author != Author::Thingy =>
-                {
-                    if let Some(kind) = visual_fence(&lang) {
-                        Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(
-                            format!("{kind}-source").into(),
-                        )))
-                    } else {
-                        Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang)))
-                    }
-                }
-                _ if author != Author::Thingy => event,
-                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang)))
-                    if visual_fence(&lang).is_some() =>
-                {
-                    let kind = visual_fence(&lang).unwrap_or("mermaid");
-                    let class = if closed(&source[range.clone()]) {
-                        kind.to_owned()
-                    } else {
-                        format!("{kind}-pending")
-                    };
-                    Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(class.into())))
-                }
-                // An OpenUI block draws as it streams, so the page is told whether it is whole.
-                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang))) if is_openui(&lang) => {
-                    let class = if closed(&source[range.clone()]) {
-                        "openui"
-                    } else {
-                        "openui-streaming"
-                    };
-                    Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(class.into())))
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
+                    let language = fence_language(&info, author, &source[range.clone()]);
+                    Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(language.into())))
                 }
                 other => other,
             };
             (event, range)
         });
     let events = match author {
-        Author::Thingy => product_rows(&source, parsed, &mut rows),
+        Author::Thingy => product_rows(&source, parsed, &mut rows, &mark),
         Author::User | Author::File => parsed.map(|(event, _)| event).collect(),
     };
+    let formulas = LazyCell::new(|| formula_cleaner(&mark));
     let events = autolink(TextMergeStream::new(events.into_iter()))
         .into_iter()
         .map(|event| {
-            if author == Author::User && matches!(event, Event::SoftBreak) {
-                return Event::HardBreak;
-            }
-
             let (latex, display, delim) = match &event {
+                Event::SoftBreak if author == Author::User => return Event::HardBreak,
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(language))) => {
+                    let marked = mark.fence(language);
+                    return Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(marked.into())));
+                }
                 Event::InlineMath(latex) => (latex, DisplayMode::Inline, "$"),
                 Event::DisplayMath(latex) => (latex, DisplayMode::Block, "$$"),
                 _ => return event,
             };
 
             match mathml(latex, display) {
-                Some(mathml) => Event::InlineHtml(mathml.into()),
+                Some(mathml) => Event::InlineHtml(formulas.clean(&mathml).to_string().into()),
                 // Show what the model wrote rather than nothing.
                 None => Event::Code(format!("{delim}{latex}{delim}").into()),
             }
@@ -178,28 +200,95 @@ fn render(markdown: &str, author: Author) -> String {
     let mut out = String::with_capacity(markdown.len() * 3 / 2);
     html::push_html(&mut out, events);
     let out = restore_ip_hosts(out);
-    // The renderer copies some LaTeX through unescaped (`\operatorname{<b>}`),
-    // so its MathML goes through the cleaner like everything else.
-    let mut clean = ammonia::Builder::default()
-        .add_tags(MATH_TAGS)
-        .add_generic_attributes(MATH_ATTRIBUTES)
-        .attribute_filter(|_, attribute, value| match attribute {
-            "style" if !safe_style(value) => None,
-            _ => Some(value.into()),
-        })
-        .clean(&out)
-        .to_string();
+    let mut clean = message_cleaner(&mark).clean(&out).to_string();
     // The cards are built from escaped fields, so they go in after cleaning.
     for (i, cards) in rows.iter().enumerate() {
-        clean = clean.replacen(&row_mark(i), &products::row(cards), 1);
+        clean = clean.replacen(&mark.row(i), &products::row(cards), 1);
     }
 
-    clean
+    // Markup a message left open can turn marked markup into text.
+    clean.replace(&mark.0, "")
 }
 
-/// Whether a fence's info string names an inline visual block (`mermaid`, `svg`, or `3d`).
+/// Cleans a whole message. Of the classes only the marked ones stay, and no
+/// other attribute may hold a mark, so no card goes inside one.
+fn message_cleaner(mark: &Mark) -> ammonia::Builder<'static> {
+    let mark = mark.clone();
+    let mut cleaner = ammonia::Builder::default();
+    cleaner
+        .add_tags(MATH_TAGS)
+        .add_generic_attributes(MATH_ATTRIBUTES)
+        .add_generic_attributes(["class"])
+        .attribute_filter(move |_, attribute, value| match attribute {
+            "class" => mark.class(value).map(Into::into),
+            _ if value.contains(&mark.0) => None,
+            "style" if !safe_style(value) => None,
+            _ => Some(value.into()),
+        });
+    cleaner
+}
+
+/// Cleans one formula before it joins the message. pulldown-latex copies some
+/// LaTeX through unescaped, so only MathML may come out of it.
+fn formula_cleaner(mark: &Mark) -> ammonia::Builder<'static> {
+    let mark = mark.clone();
+    let mut cleaner = ammonia::Builder::empty();
+    cleaner
+        .add_tags(MATH_TAGS)
+        .add_generic_attributes(MATH_ATTRIBUTES)
+        .add_generic_attributes(["class"])
+        .attribute_filter(move |_, attribute, value| match attribute {
+            "class" => mark.formula(value).map(Into::into),
+            "style" if !safe_style(value) => None,
+            _ => Some(value.into()),
+        });
+    cleaner
+}
+
+/// Whether pulldown-latex writes `class` on its MathML.
+fn is_math_class(class: &str) -> bool {
+    class.starts_with("menv-")
+        || matches!(class, "cell-left" | "cell-right" | "mop-negated" | "small")
+}
+
+/// The one language a fence is drawn by: the first word of its info string,
+/// or what tells the page how to draw it. Empty for a fence without one.
+fn fence_language(info: &str, author: Author, block: &str) -> String {
+    let Some(word) = info.split_whitespace().next() else {
+        return String::new();
+    };
+
+    if is_drawing_state(word) {
+        return String::new();
+    }
+
+    match (visual_fence(word), author) {
+        (Some(kind), Author::Thingy) if closed(block) => kind.to_owned(),
+        (Some(kind), Author::Thingy) => format!("{kind}-pending"),
+        // A pasted visual stays its source: the page draws every
+        // `language-mermaid`, `language-svg` and `language-3d` block it finds.
+        (Some(kind), Author::User | Author::File) => format!("{kind}-source"),
+        // An OpenUI block draws as it streams, so the page is told whether it is whole.
+        (None, Author::Thingy) if is_openui(word) && closed(block) => "openui".to_owned(),
+        (None, Author::Thingy) if is_openui(word) => "openui-streaming".to_owned(),
+        (None, _) => word.to_owned(),
+    }
+}
+
+/// Whether a fence's word is one of the names `fence_language` gives a block
+/// the page draws, which are not languages.
+fn is_drawing_state(word: &str) -> bool {
+    word.rsplit_once('-').is_some_and(|(language, state)| {
+        matches!(
+            state.to_ascii_lowercase().as_str(),
+            "pending" | "streaming" | "source"
+        ) && (visual_fence(language).is_some() || is_openui(language))
+    })
+}
+
+/// Whether a fence's language names an inline visual block (`mermaid`, `svg`, or `3d`).
 fn visual_fence(lang: &str) -> Option<&'static str> {
-    match lang.trim().to_ascii_lowercase().as_str() {
+    match lang.to_ascii_lowercase().as_str() {
         "mermaid" => Some("mermaid"),
         "svg" => Some("svg"),
         "3d" | "scene3d" => Some("3d"),
@@ -207,16 +296,9 @@ fn visual_fence(lang: &str) -> Option<&'static str> {
     }
 }
 
-/// Whether a fence's info string names OpenUI Lang.
+/// Whether a fence's language is OpenUI Lang.
 fn is_openui(lang: &str) -> bool {
-    matches!(
-        lang.trim().to_ascii_lowercase().as_str(),
-        "openui" | "openui-lang"
-    )
-}
-
-fn row_mark(i: usize) -> String {
-    format!("{ROW_MARK}{i}{ROW_MARK}")
+    matches!(lang.to_ascii_lowercase().as_str(), "openui" | "openui-lang")
 }
 
 /// Replaces ```product blocks with row marks, collecting each row's cards.
@@ -226,6 +308,7 @@ fn product_rows<'a>(
     source: &str,
     parsed: impl Iterator<Item = (Event<'a>, Range<usize>)>,
     rows: &mut Vec<Vec<String>>,
+    mark: &Mark,
 ) -> Vec<Event<'a>> {
     let mut out = Vec::new();
     // Set while the last event out is a row mark, so the next card joins it.
@@ -236,7 +319,7 @@ fn product_rows<'a>(
         let Some((events, _)) = block.as_mut() else {
             match &event {
                 Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang)))
-                    if lang.trim() == "product" =>
+                    if lang.as_ref() == "product" =>
                 {
                     block = Some((vec![event], range));
                 }
@@ -275,7 +358,7 @@ fn product_rows<'a>(
         };
 
         if !open_row {
-            out.push(Event::Text(CowStr::from(row_mark(rows.len()))));
+            out.push(Event::Text(CowStr::from(mark.row(rows.len()))));
             rows.push(Vec::new());
             open_row = true;
         }
@@ -445,9 +528,9 @@ fn find_url(text: &str) -> Option<Range<usize>> {
     Some(start..start + url.len())
 }
 
-/// Whether a code block's info string names no language, or plain text.
+/// Whether a code block's language is none, or plain text.
 fn plain_lang(lang: &str) -> bool {
-    matches!(lang.trim(), "" | "text" | "txt" | "plain" | "url")
+    matches!(lang, "" | "text" | "txt" | "plain" | "url")
 }
 
 /// Whether a fenced block's source ends with its closing fence.
