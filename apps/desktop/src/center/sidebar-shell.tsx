@@ -5,6 +5,7 @@ import { MOBILE, WINDOWS, commandKey } from "../ui/platform.ts";
 import type { GroupSlot } from "./state.ts";
 import { scrollEdges, type ScrollEdges } from "./sidebar-scroll-state.ts";
 import { useTickScroll } from "../ui/tick-scroll.ts";
+import { BotsGrip } from "./bots-height.tsx";
 
 export interface SideLink { label: string; svg: string; current: boolean; shortcut: string; className: string; open(): void }
 export interface SideFooter { text: string; dot: "off" | "bad" | "on"; action: "signin" | null }
@@ -39,16 +40,25 @@ export function SidebarGroup({ name, group }: { name: string; group: GroupSlot<u
   </>;
 
   return <div className={`cc-grp ${name}${name === "views" ? " cc-nav" : ""}`}>
+    {name === "bots" && !MOBILE && <BotsGrip />}
     <h3>
       {head.onTitle ? <button type="button" className="cc-gt" onClick={head.onTitle}>{head.back && "‹ "}{head.title}</button> : head.title}
       {head.actions.length > 0 && <span className="cc-acts">{head.actions.map(action => <button key={action.label} type="button" aria-label={action.label} title={action.label} aria-pressed={action.icon === "archive" ? action.pressed : undefined} onClick={event => { event.stopPropagation(); action.run(); }}>{action.icon === "new" ? <span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: IC.plus }} /> : <Icon name="archive" size={13} />}</button>)}</span>}
     </h3>
     <div key={head.title} className={`cc-list ${slide}`}>
       {!items.length && none && <span className="cc-si none">{none}</span>}
-      {name === "chats" ? <ChatScroll>{rows}</ChatScroll> : rows}
+      {name === "chats" ? <ChatScroll>{rows}</ChatScroll> : name === "bots" ? <BotScroll>{rows}</BotScroll> : rows}
     </div>
   </div>;
 }
+
+/// The bots, which scroll on their own once the section has a height of its own.
+function BotScroll({ children }: { children: ReactNode }) {
+  const list = useRef<HTMLDivElement>(null);
+  useTickScroll(list, ".cc-si", true);
+  return <div className="cc-bot-scroll" ref={list}>{children}</div>;
+}
+
 /// How many chats show before the list scrolls, under the pinned ones.
 const VISIBLE_CHATS = 10;
 
@@ -76,9 +86,9 @@ function ChatScroll({ children }: { children: ReactNode }) {
     const resize = () => {
       if (limitRow) {
         const height = limitRow.getBoundingClientRect().bottom - el.getBoundingClientRect().top + el.scrollTop;
-        if (height > 0) el.style.maxHeight = `${height}px`;
+        if (height > 0) el.style.setProperty("--chats-h", `${height}px`);
       } else {
-        el.style.maxHeight = "";
+        el.style.removeProperty("--chats-h");
       }
       updateEdges();
     };

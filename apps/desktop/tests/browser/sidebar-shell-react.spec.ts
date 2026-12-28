@@ -136,3 +136,55 @@ test("pinned chats head the one chat list, with a pin and their bot", async ({ p
   const left = await rows.locator(".tt").evaluateAll(all => all.map(el => Math.round(el.getBoundingClientRect().left)));
   expect(new Set(left).size).toBe(1);
 });
+
+test("the Bots section resizes from its top edge, keeps its height, and resets", async ({ page }) => {
+  const responses = {
+    status: { link: "linked", signed_out: false, server: true, live: false, session: null },
+    list_bots: Array.from({ length: 12 }, (_, i) => ({ id: `bot-${i}`, name: `Bot ${i}`, description: "", instructions: "", avatar_color: "purple", enabled: true })),
+    list_sessions: Array.from({ length: 30 }, (_, i) => ({ id: `chat-${i}`, title: `Chat ${i}`, pinned: false, updated_at: 100 - i })),
+  };
+  await openDesktop(page, responses);
+  const list = page.locator("#side .cc-side-list"), bots = list.locator(".cc-grp.bots"), chats = list.locator(".cc-chat-scroll");
+  const grip = page.getByRole("separator", { name: "Resize the bots" });
+  const top = () => bots.evaluate(el => Math.round(el.getBoundingClientRect().top));
+  const height = (of: typeof chats) => of.evaluate(el => el.clientHeight);
+  const drag = async (by: number) => {
+    const box = await grip.boundingBox();
+    if (!box) throw new Error("no grip");
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + by, { steps: 4 });
+    await page.mouse.up();
+  };
+  await expect(bots.locator(".cc-bot-row")).toHaveCount(12);
+  const start = await top(), shown = await height(chats);
+
+  // Up: the edge follows the pointer, and the chats give up the room.
+  await drag(-100);
+  await expect.poll(top).toBe(start - 100);
+  expect(await height(chats)).toBe(shown - 100);
+
+  // Down past where it began: more than ten chats show, and the bots scroll on their own.
+  await drag(260);
+  await expect.poll(top).toBe(start + 160);
+  expect(await height(chats)).toBeGreaterThan(shown + 100);
+  expect(await bots.locator(".cc-bot-scroll").evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+  expect(await list.evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true);
+
+  // Neither section can be dragged away.
+  await drag(900);
+  await expect(bots.getByRole("button", { name: "New bot" })).toBeInViewport();
+  await drag(-900);
+  await expect(list.locator(".cc-chat").first()).toBeInViewport();
+  const kept = await top();
+
+  await page.reload();
+  await expect.poll(top).toBe(kept);
+  await grip.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(top).toBe(kept + 16);
+
+  await grip.dblclick();
+  await expect.poll(top).toBe(start);
+});

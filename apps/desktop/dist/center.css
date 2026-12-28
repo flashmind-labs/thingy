@@ -8,7 +8,7 @@ html, body.cbody { background: var(--ink) }
 .cc-side-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding-bottom: 10px; overflow-y: auto; scrollbar-width: none }
 .cc-side-bottom { flex: none; display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid var(--border) }
 .cc-side-bottom .cc-foot { margin-top: 0 }
-.cc-chat-scroll { display: grid; grid-template-columns: minmax(0, 1fr); gap: inherit; overflow-y: auto; scrollbar-width: none }
+.cc-chat-scroll { display: grid; grid-template-columns: minmax(0, 1fr); gap: inherit; max-height: var(--chats-h, none); overflow-y: auto; scrollbar-width: none }
 .cc-brand { display: flex; align-items: center; gap: 10px; padding: 0 6px }
 .cc-brand b { font-family: var(--display); font-weight: 800; font-size: 18px; letter-spacing: -0.03em }
 .cc-mark { display: flex; align-items: center; gap: 9px; min-width: 0 }
@@ -108,6 +108,7 @@ html, body.cbody { background: var(--ink) }
 .cc-scroll-top:hover, .cc-scroll-top:focus-visible { color: var(--fg); background: var(--elev) }
 
 /* Sidebar Bots group with nested bot chats. */
+.cc-bot-scroll { display: grid; grid-template-columns: minmax(0, 1fr); gap: inherit; min-width: 0 }
 .cc-bot-block { display: grid; gap: 1px; min-width: 0 }
 .cc-si.cc-bot-row { padding: 0 4px 0 2px; gap: 0; align-items: center }
 .cc-si.cc-bot-row.off { opacity: .6 }
@@ -132,6 +133,23 @@ html, body.cbody { background: var(--ink) }
 .cc-grip::after { content: ""; position: absolute; top: 0; bottom: 0; left: 2px; width: 2px; background: transparent; transition: background .12s }
 .cc-grip:hover::after, .cc-grip:focus-visible::after, .cwin.resizing .cc-grip::after { background: var(--accent) }
 .cwin.resizing { cursor: col-resize; -webkit-user-select: none; user-select: none }
+/* The Bots section's top edge. Once dragged, the section keeps its height at the
+   list's end, the chats fill the rest, and each scrolls on its own. */
+.cc-grp.bots { position: relative }
+.cc-bots-grip { position: absolute; left: 0; right: 0; top: -12px; height: 10px; z-index: 5; cursor: row-resize; touch-action: none; outline: 0 }
+.cc-bots-grip::after { content: ""; position: absolute; left: 8px; right: 8px; top: 4px; height: 2px; border-radius: 1px; background: transparent; transition: background .12s }
+.cc-bots-grip:is(:hover, :active, :focus-visible)::after { background: var(--accent) }
+/* Not in the drawer, which has no grip (mobile.css). */
+@media (min-width: 720.02px) { @media (hover: hover), (pointer: fine), (pointer: none) {
+  .cwin:not(.side-collapsed) .bots-sized > :is(.chats, .bots) { display: flex; flex-direction: column }
+  .cwin:not(.side-collapsed) .bots-sized > .chats { flex: 1 0 0; min-height: 90px }
+  .cwin:not(.side-collapsed) .bots-sized > .bots { flex: 0 1 var(--bots-h); min-height: 60px; margin-top: auto }
+  .cwin:not(.side-collapsed) .bots-sized > :is(.chats, .bots) > h3 { flex: none }
+  .cwin:not(.side-collapsed) .bots-sized > :is(.chats, .bots) > .cc-list { flex: 1; min-height: 0; display: flex; flex-direction: column }
+  .cwin:not(.side-collapsed) .bots-sized .cc-chat-scroll-wrap { min-height: 0 }
+  .cwin:not(.side-collapsed) .bots-sized .cc-chat-scroll { max-height: none }
+  .cwin:not(.side-collapsed) .bots-sized .cc-bot-scroll { overflow-y: auto; scrollbar-width: none }
+} }
 
 /* Adding machines and projects: the empty groups' rows, the + buttons. */
 .cc-foot > button { margin-left: auto; min-height: 22px; padding: 0 5px; display: grid; place-items: center }
@@ -350,7 +368,7 @@ html, body.cbody { background: var(--ink) }
    Search, and the pages with Settings at the bottom. Every item is the same 32px square; the
    chats are in the open sidebar only. */
 .cwin.side-collapsed { grid-template-columns: 52px minmax(0, 1fr) }
-.side-collapsed .cc-mark, .side-collapsed > .cc-grip,
+.side-collapsed .cc-mark, .side-collapsed > .cc-grip, .side-collapsed .cc-bots-grip,
 .side-collapsed .cc-foot, .side-collapsed .cc-grp h3,
 .side-collapsed .cc-si > :not(svg):not(.sidebar-icon) { display: none }
 :root .cwin.side-collapsed > .cc-side { padding: 0 10px; align-items: center }

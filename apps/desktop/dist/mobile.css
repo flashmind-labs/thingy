@@ -51,6 +51,7 @@
   .cc-drawer-scrim:not([hidden]) { display: block }
 
   .cc-grip,
+  .cc-bots-grip,
   .cc-head,
   .cc-side-toggle,
   .cc-si kbd,
