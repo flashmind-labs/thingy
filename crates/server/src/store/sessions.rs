@@ -199,6 +199,7 @@ fn session(r: &PgRow) -> Result<Session> {
         bot_id: r.try_get(4)?,
         archived: r.try_get(5)?,
         unread: r.try_get(6)?,
+        shared_from: None,
     })
 }
 

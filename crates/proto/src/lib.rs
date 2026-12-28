@@ -32,6 +32,7 @@ mod projects;
 pub mod report;
 mod requests;
 pub mod secret;
+mod share;
 mod transport;
 mod urls;
 
@@ -49,5 +50,6 @@ pub use metrics::*;
 pub use projects::*;
 pub use requests::*;
 pub use secret::SecretText;
+pub use share::*;
 pub use transport::*;
 pub use urls::*;

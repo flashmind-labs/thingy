@@ -2046,6 +2046,33 @@ requests! {
     } => Call<Highlight>
     /// Removes a highlight; one already gone is fine.
     569 RemoveHighlight { id: Uuid } => Call<()>
+    /// The text `MakeShare` would send of chat `session_id`. Servers from
+    /// before sharing between servers do not answer 570 to 580.
+    570 PreviewShare { session_id: Uuid } => Call<SharedCopy>
+    /// Freezes that text and makes a link for it. With `person`, a
+    /// `SharePerson::id`, the link works only for them and needs no approval.
+    571 MakeShare { session_id: Uuid, person: Option<Uuid> } => Call<MadeShare>
+    /// The shares the caller made.
+    572 ListShares {} => Call<Vec<MadeShare>>
+    /// Cancels share `id`, unless it was delivered.
+    573 CancelShare { id: Uuid } => Call<()>
+    /// The servers that wait for the caller's approval.
+    574 ListShareRequests {} => Call<Vec<ShareRequest>>
+    /// Approves or refuses request `id`. Approving with `save_as` saves the
+    /// requester's key under that name.
+    575 AnswerShareRequest { id: Uuid, approve: bool, save_as: Option<String> } => Call<()>
+    /// The keys the caller saved.
+    576 ListSharePeople {} => Call<Vec<SharePerson>>
+    /// Forgets saved person `id`.
+    577 RemoveSharePerson { id: Uuid } => Call<()>
+    /// Asks the sender of share `link`, in any form `ShareTicket` reads, for
+    /// its copy.
+    578 OpenShare { link: SecretText } => Call<IncomingShare>
+    /// The shares the caller opened and has not answered.
+    579 ListIncomingShares {} => Call<Vec<IncomingShare>>
+    /// Adds the copy of incoming share `id` as a chat and answers with it, or
+    /// discards the share and answers `None`.
+    580 AnswerIncomingShare { id: Uuid, add: bool } => Call<Option<Session>>
     /// What the tool call of message `message_id` returned, for a step whose
     /// output was left out. `NotFound` when none of the caller's sessions
     /// has such a call.

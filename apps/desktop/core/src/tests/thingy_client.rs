@@ -49,6 +49,7 @@ fn keep_a_chat(chats: &Chats) -> Uuid {
                     bot_id: None,
                     archived: false,
                     unread: false,
+                    shared_from: None,
                 },
             },
             message(

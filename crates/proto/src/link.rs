@@ -28,7 +28,7 @@ pub const MAX_NAME: usize = 64;
 
 const CONTEXT: &[u8] = b"thingy-link/1";
 /// Crockford's base32, which leaves out letters that look like digits.
-const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+pub(crate) const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const SCHEME: &str = "thingy-link:";
 const JOIN_SCHEME: &str = "thingy-join:";
 

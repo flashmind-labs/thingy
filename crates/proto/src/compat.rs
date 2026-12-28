@@ -105,6 +105,11 @@ sample_values! {
     CreditScope => [CreditScope::Account, CreditScope::ApiKey, CreditScope::Budget, CreditScope::Unknown]
     LiveEngine => [LiveEngine::ElevenLabs, LiveEngine::OpenaiRealtime, LiveEngine::Unknown]
     LiveSource => [LiveSource::Screen, LiveSource::Camera, LiveSource::Unknown]
+    Speaker => [Speaker::User, Speaker::Assistant]
+    ShareState => [ShareState::Open, ShareState::Bound, ShareState::Delivered,
+        ShareState::Cancelled, ShareState::Expired, ShareState::Unknown]
+    IncomingState => [IncomingState::Waiting, IncomingState::Ready,
+        IncomingState::Unavailable, IncomingState::Unknown]
     ModelUse => [ModelUse::Chat, ModelUse::Voice, ModelUse::Unknown]
     AgentName => [AgentName::ChatTurn, AgentName::MemoryKeeper, AgentName::Unknown]
     UsageGroup => [UsageGroup::Agent, UsageGroup::Model, UsageGroup::Provider, UsageGroup::Chat]

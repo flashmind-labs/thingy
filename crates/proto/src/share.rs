@@ -1,0 +1,235 @@
+//! Sending a text copy of a chat from one server straight to another.
+//!
+//! The sender makes a link that holds a `ShareTicket`. The recipient's server
+//! dials the sender's server on `SHARE_ALPN` and sends a `PeerRequest`. The
+//! sender approves the recipient's key, after both users compare `share_code`,
+//! and the recipient gets a `SharedCopy`.
+
+use crate::{link::CODE_ALPHABET, report::base32};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use iroh::EndpointId;
+use serde::{Deserialize, Serialize};
+use std::{fmt, str::FromStr};
+use uuid::Uuid;
+
+/// The protocol one server speaks to another to fetch a shared chat.
+pub const SHARE_ALPN: &[u8] = b"thingy-share/1";
+
+const WEB_PREFIX: &str = "https://thingy.flashmind.com/s#";
+const APP_PREFIX: &str = "thingy://share#";
+const TICKET_VERSION: u8 = 1;
+/// The version, the server's ID and the secret.
+const TICKET_BYTES: usize = 1 + 32 + 32;
+const CODE_CONTEXT: &str = "thingy-share-code/1";
+
+/// The random part of a share link. Whoever holds it may ask for the chat.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ShareSecret(#[serde(with = "serde_bytes")] pub [u8; 32]);
+
+impl fmt::Debug for ShareSecret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ShareSecret(hidden)")
+    }
+}
+
+/// What a share link holds: the sender's server and the share's secret. It
+/// never holds an IP address or a relay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShareTicket {
+    pub server: EndpointId,
+    pub secret: ShareSecret,
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum TicketError {
+    #[error("not a share link")]
+    Malformed,
+    #[error("the share link needs a newer version of Thingy")]
+    Version,
+}
+
+impl ShareTicket {
+    /// The link to send to a person. The ticket is in the fragment, so a
+    /// browser does not send it to the website.
+    pub fn web_url(&self) -> String {
+        format!("{WEB_PREFIX}{}", self.encode())
+    }
+
+    /// The link that opens the app.
+    pub fn app_url(&self) -> String {
+        format!("{APP_PREFIX}{}", self.encode())
+    }
+
+    fn encode(&self) -> String {
+        let mut bytes = Vec::with_capacity(TICKET_BYTES);
+        bytes.push(TICKET_VERSION);
+        bytes.extend_from_slice(self.server.as_bytes());
+        bytes.extend_from_slice(&self.secret.0);
+        URL_SAFE_NO_PAD.encode(bytes)
+    }
+}
+
+/// Reads a web link, an app link or the bare ticket.
+impl FromStr for ShareTicket {
+    type Err = TicketError;
+
+    fn from_str(link: &str) -> Result<Self, TicketError> {
+        let link = link.trim();
+        let ticket = link
+            .strip_prefix(WEB_PREFIX)
+            .or_else(|| link.strip_prefix(APP_PREFIX))
+            .unwrap_or(link);
+        let bytes = URL_SAFE_NO_PAD
+            .decode(ticket)
+            .map_err(|_| TicketError::Malformed)?;
+
+        // The version comes first: a newer ticket may have another length.
+        let (&version, rest) = bytes.split_first().ok_or(TicketError::Malformed)?;
+        if version != TICKET_VERSION {
+            return Err(TicketError::Version);
+        }
+
+        let (server, secret) = rest
+            .split_first_chunk::<32>()
+            .ok_or(TicketError::Malformed)?;
+        Ok(Self {
+            server: EndpointId::from_bytes(server).map_err(|_| TicketError::Malformed)?,
+            secret: ShareSecret(secret.try_into().map_err(|_| TicketError::Malformed)?),
+        })
+    }
+}
+
+/// The code both users compare before the sender approves, such as
+/// `K7QF-9M2T-XR4D`: the first 60 bits of a hash of both servers' IDs and
+/// the secret.
+pub fn share_code(sender: &EndpointId, requester: &EndpointId, secret: &ShareSecret) -> String {
+    let mut hasher = blake3::Hasher::new_derive_key(CODE_CONTEXT);
+    hasher.update(sender.as_bytes());
+    hasher.update(requester.as_bytes());
+    hasher.update(&secret.0);
+
+    // Eight bytes make twelve whole characters.
+    let code = base32(&hasher.finalize().as_bytes()[..8], CODE_ALPHABET);
+    format!("{}-{}-{}", &code[..4], &code[4..8], &code[8..])
+}
+
+/// What the recipient's server sends to ask for a share. Its key is the one
+/// the connection proves, never a field.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PeerRequest {
+    pub secret: ShareSecret,
+    /// What the requester calls themself. Nothing checks it.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// What the sender's server answers. A variant this version does not know
+/// fails to decode.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum PeerReply {
+    /// The sender has not approved yet. The stream stays open.
+    Waiting,
+    Copy(SharedCopy),
+    /// The one answer to every refusal, so a peer learns nothing from it.
+    Unavailable,
+}
+
+/// The recipient's server stored the copy, so the share is used.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PeerReceipt {}
+
+/// Who wrote a shared message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Speaker {
+    User,
+    Assistant,
+}
+
+/// Where a share the caller made stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareState {
+    /// Nobody is approved yet.
+    Open,
+    /// Only the approved key may fetch it.
+    Bound,
+    Delivered,
+    Cancelled,
+    Expired,
+    #[serde(other)]
+    Unknown,
+}
+
+/// Where a share the caller opened stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IncomingState {
+    /// The sender has not approved yet, or their server is not reached.
+    Waiting,
+    /// The copy is here to add or discard.
+    Ready,
+    Unavailable,
+    #[serde(other)]
+    Unknown,
+}
+
+ffi_structs! {
+    /// The text of a chat, as it is sent.
+    pub struct SharedCopy {
+        pub title: String,
+        pub messages: Vec<SharedText>,
+    }
+
+    pub struct SharedText {
+        pub from: Speaker,
+        pub text: String,
+        /// In milliseconds since the Unix epoch.
+        pub sent_at: i64,
+    }
+
+    /// A share the caller made.
+    pub struct MadeShare {
+        pub id: Uuid,
+        pub session_id: Uuid,
+        pub title: String,
+        /// The web link, only in the reply to `MakeShare`: the server keeps
+        /// no copy of its secret. Never log it.
+        pub url: Option<String>,
+        pub state: ShareState,
+        /// In milliseconds since the Unix epoch.
+        pub expires_at: i64,
+    }
+
+    /// A server that waits for the caller to approve it.
+    pub struct ShareRequest {
+        pub id: Uuid,
+        pub share_id: Uuid,
+        pub title: String,
+        /// `share_code`, to compare with the requester.
+        pub code: String,
+        /// The name the requester gave, which nothing checks.
+        pub claimed_name: Option<String>,
+        /// The name the caller saved this key under.
+        pub person: Option<String>,
+    }
+
+    /// A key the caller saved under a name.
+    pub struct SharePerson {
+        pub id: Uuid,
+        pub name: String,
+    }
+
+    /// A share the caller opened from someone's link.
+    pub struct IncomingShare {
+        pub id: Uuid,
+        /// `share_code`, which the sender sees too.
+        pub code: String,
+        pub state: IncomingState,
+        /// Present once `Ready`.
+        pub copy: Option<SharedCopy>,
+        /// The name the caller saved the sender's key under.
+        pub from: Option<String>,
+    }
+}

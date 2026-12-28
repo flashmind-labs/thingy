@@ -1,0 +1,154 @@
+//! Tests of chat share links, codes and peer messages through the public API.
+
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use iroh::{EndpointId, SecretKey};
+use serde::Serialize;
+use thingy_proto::*;
+
+const WEB: &str = "https://thingy.flashmind.com/s#";
+const APP: &str = "thingy://share#";
+
+fn id(seed: u8) -> EndpointId {
+    SecretKey::from_bytes(&[seed; 32]).public()
+}
+
+fn secret() -> ShareSecret {
+    ShareSecret(std::array::from_fn(|i| 100 + i as u8))
+}
+
+fn ticket() -> ShareTicket {
+    ShareTicket {
+        server: id(4),
+        secret: secret(),
+    }
+}
+
+fn body(ticket: &ShareTicket) -> String {
+    ticket.web_url().strip_prefix(WEB).unwrap().to_owned()
+}
+
+#[test]
+fn a_share_link_holds_the_version_the_server_and_the_secret() {
+    let ticket = ticket();
+    let bytes = URL_SAFE_NO_PAD.decode(body(&ticket)).unwrap();
+    assert_eq!(bytes.len(), 65);
+    assert_eq!(bytes[0], 1);
+    assert_eq!(&bytes[1..33], ticket.server.as_bytes());
+    assert_eq!(bytes[33..], ticket.secret.0);
+    assert_eq!(ticket.app_url(), format!("{APP}{}", body(&ticket)));
+}
+
+#[test]
+fn every_share_link_form_reads_as_the_same_ticket() {
+    let ticket = ticket();
+    let pasted = format!("  {}\n", ticket.web_url());
+
+    for link in [ticket.web_url(), ticket.app_url(), body(&ticket), pasted] {
+        assert_eq!(link.parse::<ShareTicket>(), Ok(ticket.clone()), "{link}");
+    }
+}
+
+#[test]
+fn a_share_link_of_another_version_length_or_host_is_refused() {
+    let good = URL_SAFE_NO_PAD.decode(body(&ticket())).unwrap();
+    let read = |bytes: &[u8]| URL_SAFE_NO_PAD.encode(bytes).parse::<ShareTicket>();
+
+    let mut newer = good.clone();
+    newer[0] = 2;
+    assert_eq!(read(&newer), Err(TicketError::Version));
+    assert_eq!(read(&good[..64]), Err(TicketError::Malformed));
+    assert_eq!(
+        read(&[&good[..], &[0]].concat()),
+        Err(TicketError::Malformed)
+    );
+    assert_eq!(read(&[]), Err(TicketError::Malformed));
+
+    let body = body(&ticket());
+    for link in [
+        format!("https://example.com/s#{body}"),
+        format!("https://thingy.flashmind.com/x#{body}"),
+        format!("thingy://other#{body}"),
+        "not a link".to_owned(),
+    ] {
+        assert_eq!(
+            link.parse::<ShareTicket>(),
+            Err(TicketError::Malformed),
+            "{link}"
+        );
+    }
+}
+
+#[test]
+fn printing_a_ticket_does_not_show_its_secret() {
+    let ticket = ticket();
+    let printed = format!("{ticket:?} {ticket:#?}");
+    let list = format!("{:?}", ticket.secret.0);
+
+    assert!(!printed.contains(&list[1..list.len() - 1]));
+    assert!(!printed.contains("100,"));
+    assert!(!printed.contains(&body(&ticket)));
+    assert!(printed.contains("ShareSecret(hidden)"));
+}
+
+#[test]
+fn both_servers_get_the_same_share_code() {
+    let (sender, requester, secret) = (id(4), id(5), secret());
+    let code = share_code(&sender, &requester, &secret);
+
+    let input = [sender.as_bytes(), requester.as_bytes(), &secret.0]
+        .map(|part| &part[..])
+        .concat();
+    let hash = blake3::derive_key("thingy-share-code/1", &input);
+    let bits = u64::from_be_bytes(hash[..8].try_into().unwrap());
+    let chars: String = (0..12)
+        .map(|i| {
+            char::from(b"0123456789ABCDEFGHJKMNPQRSTVWXYZ"[(bits >> (59 - 5 * i)) as usize & 31])
+        })
+        .collect();
+    assert_eq!(
+        code,
+        format!("{}-{}-{}", &chars[..4], &chars[4..8], &chars[8..])
+    );
+    assert_eq!(code, share_code(&sender, &requester, &secret));
+
+    for other in [
+        share_code(&id(6), &requester, &secret),
+        share_code(&sender, &id(6), &secret),
+        share_code(&sender, &requester, &ShareSecret([9; 32])),
+        share_code(&requester, &sender, &secret),
+    ] {
+        assert_ne!(code, other);
+    }
+}
+
+#[test]
+fn a_share_request_sends_its_secret_as_bytes_and_hides_it_in_logs() {
+    let request = PeerRequest {
+        secret: ShareSecret([7; 32]),
+        name: None,
+    };
+    let bytes = http::encode(&request).unwrap();
+
+    // A map of two: "secret" is a 32-byte binary, "name" is nil.
+    let mut expected = b"\x82\xa6secret\xc4\x20".to_vec();
+    expected.extend([7; 32]);
+    expected.extend(b"\xa4name\xc0");
+    assert_eq!(bytes, expected);
+
+    assert_eq!(http::decode::<PeerRequest>(&bytes).unwrap(), request);
+    assert!(!format!("{request:?}").contains("7, 7"));
+}
+
+#[test]
+fn a_reply_from_a_newer_server_is_an_error() {
+    #[derive(Serialize)]
+    enum Newer {
+        Later,
+        Partial(u32),
+    }
+
+    for newer in [Newer::Later, Newer::Partial(1)] {
+        let bytes = http::encode(&newer).unwrap();
+        assert!(http::decode::<PeerReply>(&bytes).is_err());
+    }
+}

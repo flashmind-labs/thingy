@@ -511,6 +511,7 @@ impl Synced {
             bot_id: chat.bot_id.clone(),
             archived: chat.archived,
             unread: chat.unread,
+            shared_from: chat.shared_from.clone(),
         }
     }
 

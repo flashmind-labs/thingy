@@ -58,6 +58,7 @@ fn info(id: Uuid, kind: ChatKind, title: &str) -> ChatInfo {
         bot_id: None,
         archived: false,
         unread: false,
+        shared_from: None,
     }
 }
 

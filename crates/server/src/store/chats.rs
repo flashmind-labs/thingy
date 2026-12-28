@@ -191,6 +191,7 @@ impl Store {
                     bot_id: row.try_get(3)?,
                     archived: row.try_get(4)?,
                     unread: row.try_get(5)?,
+                    shared_from: None,
                 })
             })
             .collect()

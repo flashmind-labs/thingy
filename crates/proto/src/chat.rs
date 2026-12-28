@@ -492,6 +492,9 @@ ffi_structs! {
         /// Thingy replied since the caller last read it.
         #[serde(default)]
         pub unread: bool,
+        /// Who the chat was copied from, a saved name or a share code.
+        #[serde(default)]
+        pub shared_from: Option<String>,
     }
 
     /// A shared copy of a session. Sharing was removed; released apps still read it.
@@ -569,6 +572,9 @@ ffi_structs! {
         /// Thingy replied since the caller last read it.
         #[serde(default)]
         pub unread: bool,
+        /// Who the chat was copied from, as `Session::shared_from`.
+        #[serde(default)]
+        pub shared_from: Option<String>,
     }
 
     /// One step of a chat: a message, a tool call, an approval card.

@@ -32,23 +32,28 @@ pub fn signed_message(body: &[u8], at_ms: u64) -> Vec<u8> {
 /// The report's name: 16 base32 characters of its hash. The same body gives
 /// the same id, so a replay inside `MAX_AGE` overwrites itself.
 pub fn report_id(body: &[u8]) -> String {
-    let hash = blake3::hash(body);
+    base32(&blake3::hash(body).as_bytes()[..10], ALPHABET)
+}
+
+/// `bytes` five bits at a time, as characters of `alphabet`. Bits left over
+/// at the end are dropped.
+pub(crate) fn base32(bytes: &[u8], alphabet: &[u8; 32]) -> String {
     let mut bits = 0u32;
     let mut held = 0u32;
-    let mut id = String::with_capacity(16);
+    let mut out = String::with_capacity(bytes.len() * 8 / 5);
 
-    for byte in &hash.as_bytes()[..10] {
+    for byte in bytes {
         bits = (bits << 8) | u32::from(*byte);
         held += 8;
 
         while held >= 5 {
             held -= 5;
-            id.push(char::from(ALPHABET[((bits >> held) & 31) as usize]));
+            out.push(char::from(alphabet[((bits >> held) & 31) as usize]));
         }
         bits &= (1 << held) - 1;
     }
 
-    id
+    out
 }
 
 /// The server's answer to an accepted report.
