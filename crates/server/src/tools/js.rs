@@ -63,7 +63,7 @@ const DESCRIPTION: &str = "Run a JavaScript async function body in a sandbox (to
      - `return value`, `text(...values)` or `console.log(...)` send output back to you: only what \
      you need, not whole results. Pictures a tool returns are left out.\n\
      - `store(key, value)` / `load(key)` keep JSON values across `js` calls in this turn. \
-     `listTools()` lists what you can call; load an app's tools before the script.\n\
+     `listTools()` lists what you can call; find an app's tools with `tool_search` first, to know their arguments.\n\
      - No files, network, processes, timers or imports except through `tools`.";
 
 /// The `js` call whose script made call `call_id`.
@@ -73,11 +73,10 @@ pub(crate) fn script_of(call_id: &str) -> Option<&str> {
 
 /// The tools an agent's scripts call: the ones the agent has, as it has them.
 #[derive(Clone, Default)]
-pub(crate) struct ScriptTools(Arc<Mutex<ToolRegistry>>);
+struct ScriptTools(Arc<Mutex<ToolRegistry>>);
 
 impl ScriptTools {
-    /// Adds a tool the agent got after its first ones.
-    pub(crate) fn add(&self, tool: Arc<dyn Tool>) {
+    fn add(&self, tool: Arc<dyn Tool>) {
         crate::lock(&self.0).register(tool);
     }
 
@@ -109,14 +108,9 @@ pub(crate) struct Asks {
 
 /// Gives `registry` a `js` whose scripts call the tools it has now. Without `asks`, a call that
 /// stops to ask fails. Register it last, once the tools have their rules on them.
-pub(crate) fn register(
-    registry: &mut ToolRegistry,
-    follow: Arc<dyn Follow>,
-    asks: Option<Asks>,
-) -> ScriptTools {
+pub(crate) fn register(registry: &mut ToolRegistry, follow: Arc<dyn Follow>, asks: Option<Asks>) {
     let tools = ScriptTools(Arc::new(Mutex::new(registry.clone())));
-    registry.register(Arc::new(ScriptTool::new(tools.clone(), follow, asks)));
-    tools
+    registry.register(Arc::new(ScriptTool::new(tools, follow, asks)));
 }
 
 /// `js` for an agent with `tools`, whose app calls that ask wait by themselves.
@@ -302,7 +296,7 @@ impl Tool for ScriptTool {
         let mut callable = ToolRegistry::new();
 
         for name in tools.list() {
-            // Loading changes the tools the model is offered, so the model does it itself.
+            // Searching changes the tools the model is offered, so the model does it itself.
             if name == shelf::NAME {
                 continue;
             }

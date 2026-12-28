@@ -460,6 +460,11 @@ pub(crate) const FASTMAIL_TOOLS: &[(&str, Acts)] = &[
     ("delete_contact", Acts::Always),
 ];
 
+/// What the agent knows Fastmail's `tool` by, such as `FASTMAIL_READ_EMAIL`.
+pub(crate) fn tool_name(tool: &str) -> String {
+    format!("{FASTMAIL}_{tool}").to_uppercase()
+}
+
 /// One remote tool named like Composio's (`FASTMAIL_READ_EMAIL`), with `account` when there are several.
 pub(crate) struct AppTool {
     slot: Arc<McpSlot>,
@@ -500,7 +505,7 @@ pub(crate) fn app_tools(
             registry: registry.clone(),
             accounts: accounts.to_vec(),
             tool: name,
-            name: format!("{FASTMAIL}_{name}").to_uppercase(),
+            name: tool_name(name),
             description,
             schema,
         }));

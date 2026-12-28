@@ -86,7 +86,8 @@ impl Costs {
     pub fn of(definitions: &[ToolDefinition]) -> Self {
         let mut costs = Self::default();
 
-        for definition in definitions {
+        // A deferred tool costs nothing until it is found.
+        for definition in definitions.iter().filter(|tool| !tool.deferred) {
             let bytes = size(definition);
 
             match Source::of(&definition.name) {

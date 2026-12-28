@@ -198,7 +198,7 @@ impl App {
 pub(super) struct Toolkit {
     /// The turn's app tools before its rules and its bound on calls at once were put on them.
     pub(super) app_tools: Vec<Arc<dyn Tool>>,
-    /// The Composio apps those tools belong to.
+    /// The apps and added servers those tools belong to.
     pub(super) groups: Vec<shelf::Group>,
     /// The devices commands and files work on.
     pub(super) devices: Arc<Devices>,
@@ -336,7 +336,7 @@ impl Turn {
             &toolkit.said,
             asker.clone(),
         );
-        let mut tools = shelf::for_agent(tools, &toolkit.groups);
+        let mut tools = shelf::for_agent(tools, toolkit.groups.clone());
         tools.extend(toolkit.plain.iter().cloned());
         tools.extend(self.run_command(asker));
 
@@ -1106,7 +1106,8 @@ impl Tool for CallBotTool {
             &said,
             asker.clone(),
         );
-        let mut scoped_tools = shelf::for_agent(scoped_tools, &composio.groups);
+        let groups = composio.groups.into_iter().chain(mcp.groups).collect();
+        let mut scoped_tools = shelf::for_agent(scoped_tools, groups);
 
         for tool in &turn.toolkit.plain {
             let allow = match tool.name() {

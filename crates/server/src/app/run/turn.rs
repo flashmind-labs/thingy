@@ -37,7 +37,7 @@ use crate::{
     agent::tool_cost,
     apps::grants::{RequestGrantTool, RoutineGrants},
     apps::permissions::{self, ApprovalPayload, Approved, Rules},
-    apps::shelf::{Group, LoadTools, Shelf},
+    apps::shelf::{Group, Shelf},
     apps::{bound, kept, markdown},
     config::RoleModel,
     memory::memories::{self, Exchange, Turn, did},
@@ -850,7 +850,7 @@ impl App {
 
             agents::Toolkit {
                 app_tools: agent_app_tools,
-                groups: composio.groups.clone(),
+                groups: composio.groups.iter().chain(&mcp.groups).cloned().collect(),
                 devices: devices.clone(),
                 commands: runs_commands,
                 secrets: command_secrets.clone(),
@@ -931,21 +931,15 @@ impl App {
         }));
         // No tool result shows a secret typed into the chat's sessions.
         tools::sessions::scrub(&mut registry, self, &owner, &vault);
-        // Apps and added servers with many tools wait as one line of context each until the
-        // model loads them; what the chat loaded before stays loaded.
+        // Apps and added servers with many tools are one line of context each until the model
+        // finds the tools it needs; what the chat found before stays loaded.
         let groups: Vec<Group> = composio
             .groups
             .into_iter()
             .chain(mcp.groups)
             .chain(meshy_group)
             .collect();
-        let shelf = Arc::new(Shelf::take(&mut registry, groups, &conversation));
-
-        if !shelf.is_empty() {
-            registry.register(Arc::new(LoadTools {
-                shelf: shelf.clone(),
-            }));
-        }
+        let shelf = Shelf::take(&mut registry, groups, &conversation);
 
         // Last of the tools: scripts call the others as the model does, with their rules on. A
         // turn nobody watches has no one to answer a card while a script waits.
@@ -958,7 +952,7 @@ impl App {
             asker: agent_turn.script_asker(),
             approved: allowed_once.clone(),
         });
-        shelf.share_with(tools::js::register(&mut registry, scripts.clone(), asks));
+        tools::js::register(&mut registry, scripts.clone(), asks);
 
         if let Some(js) = registry.get(tools::js::NAME).cloned() {
             for js in tools::sessions::scrub_tools(vec![js], self, &owner, &vault) {
@@ -1240,7 +1234,6 @@ impl App {
                         cancel.clone(),
                         mem::take(&mut input),
                         live,
-                        &shelf,
                         turn_started,
                         Some(reader),
                     );

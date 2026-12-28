@@ -68,13 +68,18 @@ fn keep_recent(messages: &mut [Message]) {
     }
 }
 
+/// Whether `part` is a file, not a tool that a search loaded: the chat keeps those.
+fn is_attachment(part: &ContentPart) -> bool {
+    !matches!(part, ContentPart::ToolReference { .. })
+}
+
 /// Drops every tool result's attachments, noting it in the output.
 pub(crate) fn drop_attachments(conversation: &mut Conversation) {
     for entry in conversation.entries_mut() {
         if let EntryKind::Tool { output, parts, .. } = &mut entry.kind
-            && !parts.is_empty()
+            && parts.iter().any(is_attachment)
         {
-            parts.clear();
+            parts.retain(|part| !is_attachment(part));
             if !output.is_empty() {
                 output.push('\n');
             }

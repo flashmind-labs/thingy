@@ -9,8 +9,8 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE};
 use flashmind::types::{
-    AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Model,
-    Provider, Role, StreamEvent,
+    AgentLlmConfig, CompletionRequest, CompletionStream, ContentPart, FinishReason, LlmProvider,
+    Model, Provider, Role, StreamEvent,
 };
 use iroh::SecretKey;
 use serde_json::{Value, json};
@@ -40,6 +40,10 @@ struct Seen {
     model: String,
     /// All the messages it held, as one text.
     text: String,
+    /// The tools whose schemas the model does not get until they are found.
+    deferred: Vec<String>,
+    /// The tools a search in the chat found.
+    found: Vec<String>,
 }
 
 /// Does what the message says, `<action>:<name> <the rest>`, and ends on `Result of <name>`.
@@ -91,6 +95,7 @@ impl LlmProvider for Scripted {
         let call = match (main && last != Some(Role::Tool), action) {
             (true, "news") => Some(("notify_user".to_owned(), json!({}))),
             (true, "mail") => Some((mail.expect("the mail tool is offered"), json!({}))),
+            (true, "find") => Some(("tool_search".to_owned(), json!({"query": rest}))),
             (true, "page") => Some((
                 "send_file".to_owned(),
                 json!({"source": {"text": "<!doctype html><h1>Trip</h1>"}, "name": "Trip plan.html"}),
@@ -112,6 +117,21 @@ impl LlmProvider for Scripted {
             self.seen.lock().unwrap().push(Seen {
                 model: request.model.to_string(),
                 text: texts.collect::<Vec<_>>().join("\n---\n"),
+                deferred: request
+                    .tools
+                    .iter()
+                    .filter(|tool| tool.deferred)
+                    .map(|tool| tool.name.clone())
+                    .collect(),
+                found: request
+                    .messages
+                    .iter()
+                    .flat_map(|message| message.parts.iter().flatten())
+                    .filter_map(|part| match part {
+                        ContentPart::ToolReference { tool_name } => Some(tool_name.clone()),
+                        _ => None,
+                    })
+                    .collect(),
                 asked: asked.clone(),
             });
         }
@@ -359,11 +379,11 @@ async fn mail_server_answering(reply: &str) -> String {
         "description": "Sends a mail.",
         "inputSchema": {"type": "object", "properties": {}},
     }]);
-    mcp_server(tools, reply).await
+    mcp_server(tools, reply, None).await
 }
 
-/// An MCP server that offers `tools`, each of which answers with `reply`.
-async fn mcp_server(tools: Value, reply: &str) -> String {
+/// An MCP server that offers `tools`, each of which answers with `reply`, and may say how to use it.
+async fn mcp_server(tools: Value, reply: &str, instructions: Option<&'static str>) -> String {
     let reply = reply.to_owned();
     let answer = async move |Json(body): Json<Value>| -> Response {
         let Some(id) = body.get("id").cloned() else {
@@ -374,6 +394,7 @@ async fn mcp_server(tools: Value, reply: &str) -> String {
                 "protocolVersion": body["params"]["protocolVersion"],
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "mail", "version": "1"},
+                "instructions": instructions,
             }),
             Some("tools/list") => json!({"tools": tools}),
             Some("tools/call") => json!({"content": [{"type": "text", "text": reply}]}),
@@ -416,7 +437,12 @@ async fn hundreds_of_tools_of_one_server_fit_in_memory() {
         })
         .collect();
     h.user
-        .add_custom_mcp("Many", &mcp_server(json!(tools), "").await, None, None)
+        .add_custom_mcp(
+            "Many",
+            &mcp_server(json!(tools), "", None).await,
+            None,
+            None,
+        )
         .await
         .unwrap();
 
@@ -426,6 +452,51 @@ async fn hundreds_of_tools_of_one_server_fit_in_memory() {
 
     assert_eq!(offered.tools.len(), 768);
     assert!(grown < 200, "the tools took {grown} MB");
+}
+
+#[tokio::test]
+async fn a_tool_of_a_large_server_is_found_and_stays_loaded_with_its_card() {
+    let h = Harness::new().await;
+    let schema = json!({"type": "object", "properties": {}});
+    let mut tools: Vec<Value> = (0..40)
+        .map(|n| json!({"name": format!("report_{n}"), "description": "Reads a report.", "inputSchema": schema}))
+        .collect();
+    tools.push(json!({"name": "send_mail", "description": "Sends a mail.", "inputSchema": schema}));
+    let server = mcp_server(json!(tools), "MAIL_WAS_SENT", Some("Sign every mail.")).await;
+    h.user
+        .add_custom_mcp("Office", &server, None, None)
+        .await
+        .unwrap();
+    let chat = Uuid::new_v4();
+
+    h.run(typed(chat, "find:+office send")).await;
+    h.run(typed(chat, "mail:later")).await;
+
+    let first = h.model.turn("find:+office send");
+    assert_eq!(first.deferred.len(), 41);
+    assert!(first.found.is_empty());
+    assert!(first.text.contains("- Office (`MCP_OFFICE_`, 41 tools)"));
+    assert!(!first.text.contains("Sign every mail."));
+
+    let second = h.model.turn("mail:later");
+    assert_eq!(second.found, ["MCP_OFFICE_SEND_MAIL"]);
+    assert_eq!(times(&second.text, "Sign every mail."), 1);
+
+    // The tool still asks under its own name, and runs once allowed.
+    let call_id = h.model.call.lock().unwrap().clone();
+    let shown = h.user.session_messages(chat).await.unwrap().unwrap();
+    assert_eq!(times(&format!("{shown:?}"), "MAIL_WAS_SENT"), 0);
+    let allow = Message {
+        answer: Some(Answer {
+            call_id,
+            decision: ApprovalDecision::Allow {},
+            for_session: false,
+        }),
+        ..typed(chat, "")
+    };
+    h.run(allow).await;
+    let shown = h.user.session_messages(chat).await.unwrap().unwrap();
+    assert_eq!(times(&format!("{shown:?}"), "MAIL_WAS_SENT"), 1);
 }
 
 #[tokio::test]

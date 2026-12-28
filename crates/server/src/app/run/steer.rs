@@ -5,7 +5,7 @@
 //! tool calls running now finish, or when the model would end the turn.
 
 use super::attached::{Describing, Reader, Reading};
-use crate::{agent::live::LiveRun, apps::shelf::Shelf, protocol::Upload};
+use crate::{agent::live::LiveRun, protocol::Upload};
 use anyhow::anyhow;
 use chrono::{DateTime, TimeDelta, Utc};
 use flashmind::{
@@ -137,20 +137,14 @@ pub(super) fn recovery_compacts(event: &AgentEvent) -> bool {
 
 /// Runs the agent on `conversation` from `input`, like `Agent::start`, and
 /// adds each message sent into `live` as a user message at the next pause.
-/// Tools loaded from `shelf` join the agent's before its next request. At
-/// each checkpoint it streams the entries from `since` on. `reader` reads the
+/// At each checkpoint it streams the entries from `since` on. `reader` reads the
 /// pictures and files of those messages; a run nobody sends any to has none.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the turn's parts, each borrowed for the stream's life"
-)]
 pub(super) fn run<'a>(
     agent: &'a mut Agent,
     conversation: &'a mut Conversation,
     cancel: CancellationToken,
     input: AgentInput,
     live: &'a LiveRun,
-    shelf: &'a Shelf,
     since: DateTime<Utc>,
     reader: Option<Reader<'a>>,
 ) -> impl Stream<Item = Pass> + 'a {
@@ -183,10 +177,6 @@ pub(super) fn run<'a>(
 
             match boundary {
                 Ok(RunBoundary::BeforeModel) => {
-                    for tool in shelf.take_loaded() {
-                        agent.tools_mut().register(tool);
-                    }
-
                     if let Some(taken) = take(live, conversation, reader.as_ref()).await {
                         yield Pass::Steered(taken);
                         yield Pass::Checkpoint(Snapshot::of(conversation, since, compacted));

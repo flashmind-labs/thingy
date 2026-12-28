@@ -20,7 +20,7 @@ use crate::{
     apps::{
         bound, markdown,
         permissions::{self, Approved, Rules, ServerHints, ToolSlug},
-        shelf::{self, Group, LoadTools, Shelf},
+        shelf::{self, Group, Shelf},
     },
     protocol::{AppIntegration, DeviceKind, Run},
     store::{StoredBody, StoredMessage},
@@ -557,7 +557,6 @@ impl App {
                     cancel.clone(),
                     mem::take(&mut input),
                     &live,
-                    &shelf,
                     chrono::Utc::now(),
                     None,
                 );
@@ -624,7 +623,7 @@ impl App {
         conversation: &Conversation,
         apps: &Apps,
         blocked: Arc<Mutex<Refused>>,
-    ) -> (ToolRegistry, Arc<Shelf>) {
+    ) -> (ToolRegistry, Shelf) {
         let run = Run {
             id: format!("eval-{}", Uuid::new_v4()),
             session_id: chat.to_string(),
@@ -761,21 +760,10 @@ impl App {
         }
 
         dry_run(&mut registry, apps.judge.clone(), blocked);
-        // Apps with many tools wait to be loaded, as in a turn; loaded ones are dry too.
-        let shelf = Arc::new(Shelf::take(
-            &mut registry,
-            apps.groups.clone(),
-            conversation,
-        ));
-
-        if !shelf.is_empty() {
-            registry.register(Arc::new(LoadTools {
-                shelf: shelf.clone(),
-            }));
-        }
-
+        // Apps with many tools are deferred, as in a turn.
+        let shelf = Shelf::take(&mut registry, apps.groups.clone(), conversation);
         // Last, so that scripts call the dry tools.
-        shelf.share_with(tools::js::register(&mut registry, Arc::new(()), None));
+        tools::js::register(&mut registry, Arc::new(()), None);
 
         (registry, shelf)
     }

@@ -1932,9 +1932,9 @@ dependencies = [
 
 [[package]]
 name = "flashmind-llm"
-version = "0.7.2"
+version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "36c02d80f4fcb56984d02a8ca7d3816b94ed29e68eb1545f7f139867a64bc492"
+checksum = "0049e453b180572e5593b71fd28ae2a4732c15063e30c75333b7dc8439b0f8da"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -1994,9 +1994,9 @@ dependencies = [
 
 [[package]]
 name = "flashmind-tools"
-version = "0.7.2"
+version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1bfe58080bd940b2aab3aef25ee9f916bda664d54559b43ac52f4fa4b98364d4"
+checksum = "ad44860a0e5d01a8c7bbc996c746afa0c5bad9a6e4e6268bbfae68b5554c9ffc"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7667,7 +7667,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
