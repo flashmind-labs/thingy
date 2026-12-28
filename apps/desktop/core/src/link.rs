@@ -29,9 +29,6 @@ pub fn server_choice(
     })
 }
 
-/// Whether this app has a panel for the server's browser; the phone's has no room for it.
-pub(crate) const SHOWS_BROWSER: bool = cfg!(not(any(target_os = "android", target_os = "ios")));
-
 /// The platform this build runs on.
 pub fn current_platform() -> Platform {
     #[cfg(target_os = "android")]

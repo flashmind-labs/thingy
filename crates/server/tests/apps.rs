@@ -1954,10 +1954,7 @@ async fn the_agent_has_the_user_sign_in_to_its_browser() {
             _ => {}
         }
     };
-    assert_eq!(
-        question,
-        "Sign in to Example in the browser beside the chat."
-    );
+    assert_eq!(question, "Sign in to Example in Thingy's browser.");
     assert!(offers("browser_sign_in"));
 
     // The user has the browser with no step of theirs, and hands it back when done.

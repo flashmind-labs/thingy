@@ -49,14 +49,31 @@ export function seen(panel: BrowserPanel, view: BrowserView): BrowserPanel {
   }
 }
 
-/// Pages under this width turn to their phone layouts, so a narrow panel shows them smaller.
-const MIN_PAGE_WIDTH = 800;
+/// Pages under this width turn to their phone layouts, so a computer's narrow panel shows
+/// them smaller. A phone wants those layouts.
+const MIN_PAGE_WIDTH = 800, MIN_PHONE_PAGE_WIDTH = 320;
 
 /// The page size for a panel `width` by `height`, in its own shape.
-export function pageSize(width: number, height: number): { width: number; height: number } {
-  const page = Math.max(Math.round(width), MIN_PAGE_WIDTH);
+export function pageSize(width: number, height: number, phone: boolean): { width: number; height: number } {
+  const page = Math.max(Math.round(width), phone ? MIN_PHONE_PAGE_WIDTH : MIN_PAGE_WIDTH);
   return { width: page, height: Math.round(height * page / width) };
 }
+
+/// What the focus is in on the page, as `TypesInto` in Rust.
+export type TypesInto = "nothing" | "text" | "password";
+
+/// How a phone's keyboard changed its field from `before` to `after`: characters taken off
+/// the end, then `text` added. It rewrites words as it guesses them, and says nothing of keys.
+export function edits(before: string, after: string): { erased: number; text: string } {
+  const old = [...before], now = [...after];
+  let same = 0;
+  while (same < old.length && same < now.length && old[same] === now[same]) same++;
+  return { erased: old.length - same, text: now.slice(same).join("") };
+}
+
+/// How far up a page `full` high moves so that a tap at `y` stays above the keyboard,
+/// with `visible` of it left to see.
+export const liftFor = (y: number, full: number, visible: number) => Math.min(Math.max(y - visible * .6, 0), Math.max(full - visible, 0));
 
 type Keys = Pick<KeyboardEvent, "key" | "code" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey">;
 

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { openDesktop, pageErrors } from "./harness.ts";
+import { openDesktop, pageErrors, actsOf, browserSays } from "./harness.ts";
 
 const csp: string = JSON.parse(readFileSync(new URL("../../src-tauri/tauri.conf.json", import.meta.url), "utf8")).app.security.csp;
 
@@ -277,18 +277,6 @@ test.describe("on a phone", () => {
     expect(await page.locator(".cc-pdf").evaluate(el => el.scrollLeft)).toBeGreaterThan(100);
   });
 });
-
-/// Sends `view` down the channel the last `browser_watch` gave the native side.
-async function browserSays(page: Page, view: Record<string, unknown>) {
-  await page.evaluate(sent => {
-    const call = window.__navigation.calls().filter(c => c.command === "browser_watch").at(-1);
-    const channel = call?.args.onEvent;
-    if (typeof channel !== "object" || channel === null || !("onmessage" in channel) || typeof channel.onmessage !== "function") throw new Error("no browser channel");
-    channel.onmessage(sent);
-  }, view);
-}
-const browserActs = (page: Page) => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "browser_input").map(c => c.args.act as Record<string, unknown>));
-const actsOf = async (page: Page, ...kinds: string[]) => (await browserActs(page)).filter(act => kinds.includes(String(act.kind)));
 
 test("the assistant's browser shows live, and takes clicks and keys only once taken over", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });

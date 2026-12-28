@@ -177,3 +177,15 @@ export const PHONES = {
   "a phone": { userAgent: ANDROID, viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true },
   "an unfolded phone": { userAgent: ANDROID, viewport: { width: 750, height: 832 }, hasTouch: true, isMobile: false },
 };
+
+/// Sends `view` down the channel the last `browser_watch` gave the native side.
+export async function browserSays(page: Page, view: Record<string, unknown>) {
+  await page.evaluate(sent => {
+    const call = window.__navigation.calls().filter(c => c.command === "browser_watch").at(-1);
+    const channel = call?.args.onEvent;
+    if (typeof channel !== "object" || channel === null || !("onmessage" in channel) || typeof channel.onmessage !== "function") throw new Error("no browser channel");
+    channel.onmessage(sent);
+  }, view);
+}
+const browserActs = (page: Page) => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "browser_input").map(c => c.args.act as Record<string, unknown>));
+export const actsOf = async (page: Page, ...kinds: string[]) => (await browserActs(page)).filter(act => kinds.includes(String(act.kind)));

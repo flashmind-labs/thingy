@@ -85,7 +85,7 @@ impl LiveAsk {
             model_pick: None,
             secrets: true,
             choices: true,
-            browser: crate::link::SHOWS_BROWSER,
+            browser: true,
             trips: true,
         }
     }
@@ -454,7 +454,7 @@ impl Thingy {
             choices: true,
             bot_id: sent.bot_id,
             agents: true,
-            browser: crate::link::SHOWS_BROWSER,
+            browser: true,
             trips: true,
         };
         let session = session_id.to_string();
@@ -597,7 +597,7 @@ impl Thingy {
                 for_session: decision.for_session(),
                 secrets: true,
                 choices: true,
-                browser: crate::link::SHOWS_BROWSER,
+                browser: true,
                 trips: true,
             })
             .await?;

@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { createStore } from "zustand";
 import { createDocumentScope } from "../ui/document-root.tsx";
 import { pushLayer } from "../ui/escape.ts";
+import { MOBILE } from "../ui/platform.ts";
 import type { SentFile } from "./media.ts";
 import { giveRoomBack, makeRoom, roomDone } from "./panel-room.ts";
 import { panelIdentity, type PanelContent } from "./panel-state.ts";
@@ -54,6 +55,8 @@ export function openPanel(content: PanelContent): boolean {
 export function showBrowser(must: boolean) {
   const showing = shown !== null && leaving === null;
   if (showing && (shown?.kind === "browser" || !must)) return;
+  // The keyboard would stay up over a phone's page.
+  if (MOBILE && document.activeElement instanceof HTMLElement) document.activeElement.blur();
   openPanel({ kind: "browser", quiet: true });
 }
 

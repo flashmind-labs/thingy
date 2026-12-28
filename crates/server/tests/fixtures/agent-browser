@@ -16,6 +16,8 @@ if command[0] == "open":
         with open(os.path.join(profile, "DevToolsActivePort"), "w") as port: port.write("1\n/devtools/browser/x")
 elif command[0] == "close":
     if os.path.exists(page): os.remove(page)
+elif command[0] == "eval":
+    result = {"result": "password"}
 elif command == ["tab", "list"]:
     result = {"tabs": [{"active": True, "targetId": "tab-" + session}]}
 elif command[:2] == ["stream", "status"]:

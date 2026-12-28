@@ -206,7 +206,7 @@ html[data-mobile="1"][data-detail="simple"] .turn:not([data-touched]) .dreplyact
 /* A finger needs more room than a pointer: buttons grow, small ones past their drawing. */
 html[data-mobile="1"] :is(#pane-box, .cc-set, body) .dbtn { min-height: 36px; min-width: 36px }
 html[data-mobile="1"] :is(#pane-box, body) :is(.dsend, .dmic, .dattach) { width: 36px; height: 36px }
-html[data-mobile="1"] .cwin .nt-bell, html[data-mobile="1"] :is(.dset-close, .dhead-back, .cc-set .dset-back) { width: 40px; height: 40px }
+html[data-mobile="1"] .cwin :is(.nt-bell, .cc-top-act), html[data-mobile="1"] :is(.dset-close, .dhead-back, .cc-set .dset-back) { width: 40px; height: 40px }
 html[data-mobile="1"] .nt-n { top: 1px; right: 1px }
 html[data-mobile="1"] .cc-top .chat-title { padding: 8px 0 }
 html[data-mobile="1"] #pane-box .dcopy { min-height: 32px }
@@ -257,6 +257,9 @@ html[data-mobile="1"] .cc-beside-page { width: 100%; border-radius: 0; box-shado
 html[data-mobile="1"] .cc-beside-head { padding: max(6px, env(safe-area-inset-top)) 8px 6px }
 html[data-mobile="1"] .cc-beside-head b { font-size: 15px; line-height: 20px }
 html[data-mobile="1"] .cc-beside-act { width: 40px; height: 40px }
+html[data-mobile="1"] .cwin:not(:has(#pane-box > .dbar[data-view="chat"])) .cc-top-act { display: none }
+html[data-mobile="1"] .cc-browser-bar { padding: 6px 12px }
+html[data-mobile="1"] .cc-browser-bar .dbtn { min-height: 40px; min-width: 40px }
 html[data-mobile="1"] .cc-beside-page > :last-child { padding-bottom: env(safe-area-inset-bottom) }
 
 html[data-mobile="1"] .dstarters .dbtn { transition: transform 160ms var(--ease), background 160ms ease; -webkit-tap-highlight-color: transparent }

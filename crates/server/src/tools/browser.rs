@@ -1,5 +1,5 @@
 //! `browser_…`: the browser on the server (`crate::browser`), with sign-ins
-//! of its own that stay. The user sees it live beside the chat and signs in
+//! of its own that stay. The user sees it live in the app and signs in
 //! there themselves.
 //!
 //! Like the `chrome_` tools it runs without asking; the prompt says what to
@@ -68,7 +68,7 @@ impl BrowserTool {
         match self {
             Self::Open => {
                 "Open a web address in your own browser on the server, which stays signed in to \
-                 sites the user signed in to there. The user can watch it beside the chat. Use \
+                 sites the user signed in to there. The user can watch it live in the app. Use \
                  it for a site that needs a login or steps on the page; web_scrape is lighter \
                  for a public page."
             }
@@ -92,7 +92,7 @@ impl BrowserTool {
             Self::Scroll => "Scroll the page, to load or show more of it.",
             Self::SignIn => {
                 "Have the user sign in to the site open in your browser: open its sign-in page \
-                 first. They do it themselves beside the chat, codes included, while your other \
+                 first. They do it themselves in the app, codes included, while your other \
                  browser tools wait. The site stays signed in for later. Use it whenever a page \
                  asks for a login, a code or a check that you are human."
             }
@@ -491,7 +491,7 @@ impl Tool for SignInTool {
             description: String::new(),
         };
         let ask = ChoiceAsk {
-            question: format!("Sign in to {site} in the browser beside the chat."),
+            question: format!("Sign in to {site} in Thingy's browser."),
             options: vec![option(DONE), option(NOT_NOW)],
             multi_select: false,
         };

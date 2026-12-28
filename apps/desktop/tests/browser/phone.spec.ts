@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openDesktop, PHONES } from "./harness.ts";
+import { actsOf, browserSays, openDesktop, PHONES } from "./harness.ts";
 
 // On a phone nothing shows that a browser draws the app. These look at every page and popup,
 // so a new one is held to the same.
@@ -195,6 +195,116 @@ for (const [phone, use] of Object.entries(PHONES)) test.describe(`on ${phone}`, 
 
     await page.getByRole("button", { name: "Back", exact: true }).tap();
     await expect(pill).toBeVisible();
+  });
+
+  test("the assistant's browser fills the screen, and takes a finger and the keyboard", async ({ page }) => {
+    await openApp(page, { browser_field: "password" });
+    const globe = page.getByRole("button", { name: "Thingy's browser" }), panel = page.locator("#side-panel"), keys = panel.getByLabel("Type in the page");
+    await globe.tap();
+    const { width, height } = page.viewportSize()!;
+    await expect.poll(async () => (await panel.boundingBox())?.width).toBe(width);
+    await browserSays(page, { kind: "page", url: "https://example.com/login" });
+
+    // The page takes the screen's own width, so it shows its phone layout.
+    await expect.poll(async () => (await actsOf(page, "size")).at(-1)?.width).toBe(width);
+    /// Answers the last size asked for with a picture of the page, at double size as the server's are.
+    const picture = async (seq: number) => {
+      const tall = Number((await actsOf(page, "size")).at(-1)!.height);
+      const jpeg = await page.evaluate(([w, h]) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = w * 2; canvas.height = h * 2;
+        canvas.getContext("2d")!.fillRect(0, h, w * 2, h);
+        return canvas.toDataURL("image/jpeg").split(",")[1];
+      }, [width, tall]);
+      await browserSays(page, { kind: "frame", seq, jpeg, width, height: tall });
+      return tall;
+    };
+    // The bar over the page comes with the first picture, and leaves the page less room.
+    const first = await picture(1);
+    await expect.poll(async () => Number((await actsOf(page, "size")).at(-1)!.height)).toBeLessThan(first);
+    const tall = await picture(2);
+    const shown = panel.getByRole("img", { name: "The page in the assistant's browser" });
+    await expect.poll(async () => (await shown.boundingBox())?.width).toBe(width);
+    await panel.getByRole("button", { name: "Take over" }).tap();
+    await browserSays(page, { kind: "control", user: true });
+    await expect(keys).not.toBeFocused();
+
+    // A drag scrolls the page and clicks nothing.
+    const box = (await shown.boundingBox())!;
+    const touch = await page.context().newCDPSession(page);
+    const finger = (type: "touchStart" | "touchMove" | "touchEnd", y: number) => touch.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: 100, y }] });
+    await finger("touchStart", box.y + 300);
+    for (const by of [40, 80, 120]) await finger("touchMove", box.y + 300 - by);
+    await finger("touchEnd", 0);
+    await expect.poll(async () => (await actsOf(page, "wheel")).reduce((sum, act) => sum + Number(act.dy), 0)).toBeGreaterThanOrEqual(119);
+    expect(await actsOf(page, "pointer_down")).toEqual([]);
+
+    // A tap low on the page clicks there and opens the keyboard for the password it is in.
+    const low = tall - 40;
+    await shown.tap({ position: { x: 50, y: low } });
+    await expect(keys).toBeFocused();
+    await expect(keys).toHaveAttribute("type", "password");
+    const [down] = await actsOf(page, "pointer_down");
+    expect(Math.abs(Number(down.x) - 50) + Math.abs(Number(down.y) - low)).toBeLessThan(4);
+
+    // The keyboard covers the page: it keeps its layout, and what was tapped stays in sight.
+    const sizes = (await actsOf(page, "size")).length;
+    await page.setViewportSize({ width, height: height - 300 });
+    await expect.poll(async () => { const at = (await shown.boundingBox())!; return at.y + low < height - 300 && Math.round(at.width) === width; }).toBe(true);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${phone.replace(/ /g, "-")}-browser.png` });
+
+    // A phone's keyboard rewrites the word it guesses, and tells no keys.
+    await keys.evaluate((el: HTMLInputElement) => {
+      const says = (value: string) => { el.value = value; el.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true })); };
+      const before = el.value;
+      for (const word of ["t", "te", "teh", "the "]) says(before + word);
+      says(before.slice(1));
+    });
+    const typed = (await actsOf(page, "text", "key_down")).map(act => act.kind === "text" ? act.text : act.key);
+    expect(typed).toEqual(["t", "e", "h", "Backspace", "Backspace", "he ", ...Array(5).fill("Backspace")]);
+    expect((await actsOf(page, "size")).length).toBe(sizes);
+
+    // Back drops the keyboard, then the browser, and stays in the chat.
+    await page.goBack();
+    await expect(keys).not.toBeFocused();
+    await page.setViewportSize({ width, height });
+    await expect(panel).toBeVisible();
+    await page.goBack();
+    await expect(panel).toHaveCount(0);
+    await expect(page.locator(".cc-top h2")).toHaveText("Example chat");
+
+    // Home has no page to show.
+    await page.getByRole("button", { name: "Back", exact: true }).tap();
+    await expect(globe).toBeHidden();
+  });
+
+  test("the browser opens by itself, but never over a message being written unless to sign in", async ({ page }) => {
+    await openApp(page);
+    const ask = page.locator("#ask"), panel = page.locator("#side-panel");
+    await ask.fill("Download my invoice");
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "send_prompt").length)).toBe(1);
+    const runs = (event: Record<string, unknown>) => page.evaluate(sent => {
+      const channel = window.__navigation.calls().filter(c => c.command === "send_prompt").at(-1)?.args.onEvent;
+      if (typeof channel !== "object" || channel === null || !("onmessage" in channel) || typeof channel.onmessage !== "function") throw new Error("no run channel");
+      channel.onmessage(sent);
+    }, event);
+    await runs({ kind: "started", run_id: "run-one", session_id: "chat-one" });
+    const step = (call_id: string, name: string) => runs({ kind: "tool_started", call_id, name, description: name, parent: null });
+
+    await ask.fill("And the");
+    await step("c1", "browser_open");
+    await expect(panel).toHaveCount(0);
+    await ask.fill("");
+    await step("c2", "browser_click");
+    await expect(panel).toContainText("Browser");
+    await expect(ask).not.toBeFocused();
+    await page.goBack();
+    await expect(panel).toHaveCount(0);
+
+    await ask.fill("And the");
+    await step("c3", "browser_sign_in");
+    await expect(panel).toContainText("Browser");
   });
 
   test("a tap leaves nothing hovered, ringed or selected", async ({ page }) => {

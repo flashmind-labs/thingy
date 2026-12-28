@@ -9,7 +9,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tauri::{State, async_runtime::JoinHandle, ipc::Channel};
-use thingy_proto::{BrowserEvent, BrowserInput, WatchBrowser};
+use thingy_proto::{BrowserEvent, BrowserField, BrowserInput, GetBrowserField, WatchBrowser};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
@@ -215,6 +215,37 @@ pub fn browser_input(watch: State<'_, Arc<BrowserWatch>>, act: BrowserAct) {
     {
         log::debug!("the browser took no more input: {}", why(&error));
     }
+}
+
+/// What the user would type into on the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TypesInto {
+    Nothing,
+    Text,
+    Password,
+}
+
+impl From<BrowserField> for TypesInto {
+    fn from(field: BrowserField) -> Self {
+        match field {
+            BrowserField::None {} => Self::Nothing,
+            BrowserField::Text {} => Self::Text,
+            BrowserField::Password {} => Self::Password,
+        }
+    }
+}
+
+/// Asks what the focus is in on the page of chat `session`, so the phone's
+/// keyboard opens only for a field.
+#[tauri::command]
+pub async fn browser_field(thingy: Service<'_>, session: Uuid) -> Result<TypesInto> {
+    let field = thingy
+        .call(GetBrowserField {
+            session_id: session,
+        })
+        .await?;
+    Ok(field.into())
 }
 
 /// What went wrong, without the input, which may be a password.

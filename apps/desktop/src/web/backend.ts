@@ -1150,6 +1150,10 @@ export async function webInvoke<T = unknown>(
     case "browser_input":
       browser?.send(browserInput(args.act as BrowserAct));
       return undefined as T;
+    case "browser_field": {
+      const field = await client.call<unknown>("GetBrowserField", { session_id: strArg(args, "session") });
+      return (["nothing", "text", "password"][Array.isArray(field) && typeof field[0] === "number" ? field[0] : 0] ?? "nothing") as T;
+    }
     case "browser_unwatch":
       browserWatches++;
       browser?.cancel();

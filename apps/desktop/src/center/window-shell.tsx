@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { createStore, useStore } from "zustand";
 import { SideGrip } from "./sidewidth.tsx";
+import { chatModels } from "../chat/model.ts";
 import { closePanel, openPanel, panelKind } from "../chat/panel.ts";
 import { Icon } from "../ui/icons.tsx";
 import { MOBILE } from "../ui/platform.ts";
@@ -72,9 +73,12 @@ export function windowHost(name: Host): HTMLElement {
   return host;
 }
 
-/// Shows Thingy's own browser in the side panel, or closes it.
+/// Shows Thingy's own browser in the side panel, or closes it. A phone has it only in a
+/// chat, whose page it is.
 function BrowserButton() {
+  const session = useStore(chatModels, chat => chat.session);
   const open = useStore(panelKind, panel => panel.kind === "browser");
+  if (MOBILE && session === null) return null;
   return <button type="button" className="cc-top-act" title="Thingy's browser" aria-label="Thingy's browser" aria-pressed={open} onClick={() => { if (open) closePanel(); else openPanel({ kind: "browser", quiet: false }); }}><Icon name="globe" /></button>;
 }
 
@@ -102,7 +106,7 @@ export function CenterWindow() {
         <span className="tools" id="tools">{parts.tools}</span>
         <span id="chat-routines" className="rt" ref={refs.routines} hidden={!parts.routines}>{parts.routines}</span>
         <span id="credits" className="cr" ref={refs.credits} hidden={!parts.credits}>{parts.credits}</span>
-        {!MOBILE && <BrowserButton />}
+        <BrowserButton />
         <span id="bell" className="nt" ref={refs.bell}>{parts.notices}</span>
       </div>
       <div className="cc-box" id="pane-box" hidden={!shown} ref={refs.paneBox} />

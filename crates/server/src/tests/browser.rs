@@ -3,7 +3,9 @@ use crate::{
     agent::models::ModelChoices,
     api::http,
     app::{App, ServerTools, testing::NoModel},
-    protocol::{BrowserEvent, BrowserInput, WatchBrowser, client::Client},
+    protocol::{
+        BrowserEvent, BrowserField, BrowserInput, GetBrowserField, WatchBrowser, client::Client,
+    },
     push::Pulse,
     store::TestDb,
 };
@@ -94,10 +96,18 @@ async fn a_user_watches_takes_over_and_gives_back() {
         .expect("watching");
     let mut next = async || said.next().await.expect("no error").expect("an event");
 
+    let field = async || {
+        client
+            .call(&GetBrowserField { session_id: chat })
+            .await
+            .expect("the field")
+    };
+
     // Nothing is open yet, and a lock an earlier Chrome left does not stop the first page.
     assert_eq!(next().await, BrowserEvent::Control { user: false });
     assert_eq!(next().await, BrowserEvent::Closed {});
     assert!(browser.command(json!(["snapshot"])).await.is_err());
+    assert_eq!(field().await, BrowserField::None {});
     std::fs::create_dir_all(&browser.chrome.profile).expect("a profile");
     let lock = browser.chrome.profile.join(chrome::LOCKS[0]);
     std::os::unix::fs::symlink("gone-1", &lock).expect("a stale lock");
@@ -139,6 +149,9 @@ async fn a_user_watches_takes_over_and_gives_back() {
     assert_eq!(page.recv().await.expect("an ack")["type"], "ack");
     assert_eq!(page.recv().await.expect("a key")["text"], "é");
     assert_eq!(next().await, BrowserEvent::Control { user: true });
+
+    // A phone asks what its keyboard would type into while the user has the page.
+    assert_eq!(field().await, BrowserField::Password {});
 
     // The agent waits for the user, and reads nothing meanwhile.
     let command = browser.command(json!(["snapshot"]));

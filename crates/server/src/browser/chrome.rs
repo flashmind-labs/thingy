@@ -7,6 +7,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
+    ffi::OsStr,
     io::ErrorKind,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, Weak},
@@ -17,6 +18,9 @@ use uuid::Uuid;
 
 /// What Chrome leaves in a profile it did not close, which stops the next start.
 pub(super) const LOCKS: [&str; 3] = ["SingletonLock", "SingletonCookie", "SingletonSocket"];
+/// Chrome draws every page at double size, so its live pictures are sharp. The
+/// pages do not notice.
+const ARGS: &str = "--force-device-scale-factor=2";
 /// Where Chrome says how to reach it: a port, then the path of its socket.
 const ADDRESS: &str = "DevToolsActivePort";
 
@@ -152,7 +156,10 @@ impl Chrome {
         agent_browser(
             &self.program,
             &self.session,
-            &[("AGENT_BROWSER_PROFILE", profile)],
+            &[
+                ("AGENT_BROWSER_PROFILE", profile),
+                ("AGENT_BROWSER_ARGS", OsStr::new(ARGS)),
+            ],
             command,
         )
         .await

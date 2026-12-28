@@ -22,6 +22,7 @@ import { approvalCard, deniedByMessage, dropAgentCard, type Asking } from "./app
 import { dropSecretCard, secretCard } from "./secret-cards.ts";
 import { BROWSER_SIGN_IN, usesBrowser } from "./browser-state.ts";
 import { MOBILE } from "../ui/platform.ts";
+import { chatAsk } from "./chat-shell.tsx";
 import { showBrowser, showPage } from "./panel.ts";
 import { answerWithText, choiceCard, dropChoiceCard } from "./choice-cards.ts";
 import type { ChoiceAsk } from "./choice-cards-state.ts";
@@ -89,10 +90,11 @@ function holdupEvent(ev: BarEvent): HoldupEvent | null {
 /// Turns whose browser the panel already showed, so one the user closes stays closed.
 const browsed = new WeakSet<Turn>();
 
-/// Shows the browser on a turn's first step in it, and always to sign in. The phone has no panel for it.
+/// Shows the browser on a turn's first step in it, and always to sign in. On a phone
+/// it covers the chat, so it leaves a message being written alone.
 function browserStep(turn: Turn, name: string) {
   const signIn = name === BROWSER_SIGN_IN;
-  if (MOBILE || (browsed.has(turn) && !signIn)) return;
+  if (!signIn && (browsed.has(turn) || (MOBILE && chatAsk.current?.value))) return;
   browsed.add(turn);
   showBrowser(signIn);
 }

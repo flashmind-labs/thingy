@@ -256,6 +256,7 @@ pub fn run_with(context: tauri::Context) {
             desktop::commands::desktop_go_on,
             desktop::commands::desktop_go_on_said,
             desktop::commands::desktop_work,
+            chat::browser::browser_field,
             chat::browser::browser_input,
             chat::browser::browser_unwatch,
             chat::browser::browser_watch,

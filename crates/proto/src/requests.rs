@@ -2005,4 +2005,7 @@ requests! {
     /// Gives the assistant Cloudflare's tools with the owner's sign-in, or takes them away.
     /// Calls that act still ask. Signing out turns it off. Owner only.
     564 SetCloudflareAssistant { on: bool } => Call<CloudflareState>
+    /// What the user would type into on the page chat `session_id` has in the server's
+    /// browser, so a phone opens its keyboard only for a field.
+    565 GetBrowserField { session_id: Uuid } => Call<BrowserField>
 }

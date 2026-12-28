@@ -1,16 +1,28 @@
 // The chat's page in the server's browser, live in the side panel. The user watches the assistant
 // use it, and takes it over to sign in; the pictures come from the server and
-// clicks and keys go back.
+// clicks and keys go back. On a phone a finger does both (`browser-touch.ts`).
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent } from "react";
+import { flushSync } from "react-dom";
 import { useStore } from "zustand";
+import { Icon } from "../ui/icons.tsx";
+import { MOBILE } from "../ui/platform.ts";
 import { Channel, invoke } from "../ui/tauri.ts";
-import { modifiers, OPENING, pageSize, seen, sendsKey, type BrowserAct, type BrowserPanel, type BrowserView } from "./browser-state.ts";
+import { followFinger } from "./browser-touch.ts";
+import { edits, liftFor, modifiers, OPENING, pageSize, seen, sendsKey, type BrowserAct, type BrowserPanel, type BrowserView, type TypesInto } from "./browser-state.ts";
 import { chatModels } from "./model.ts";
 
 /// The pointer moves the page is sent, at most one in this many ms.
 const MOVE_MS = 33;
 /// How long the panel's size rests before the page takes it.
 const SIZE_MS = 250;
+/// How long after a tap the page is asked what it is in, and again when it was nothing yet.
+const ASK_MS = [120, 500];
+/// The least a phone's keyboard takes of the screen's height.
+const KEYBOARD_PX = 100;
+/// What a phone's hidden field holds, so its keyboard has something to erase.
+const PAD = " ".repeat(20);
+/// The field starts again before it gets this long.
+const LONG = 400;
 
 const send = (act: BrowserAct) => { invoke("browser_input", { act }).catch(() => {}); };
 
@@ -24,10 +36,18 @@ export function BrowserPage({ setUrl }: { setUrl(url: string): void }) {
   const [attempt, setAttempt] = useState(0);
   /// The chat whose page shows; a new one has none until its first message.
   const session = useStore(chatModels, chat => chat.session);
-  const canvas = useRef<HTMLCanvasElement>(null), stage = useRef<HTMLDivElement>(null), keys = useRef<HTMLTextAreaElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null), stage = useRef<HTMLDivElement>(null), keys = useRef<HTMLTextAreaElement & HTMLInputElement>(null);
   /// The page's own size, which points are sent in.
   const page = useRef({ width: 1, height: 1 });
   const moved = useRef(0);
+  /// The room the page has with no keyboard up, and where in it the last tap was.
+  const room = useRef({ width: 0, height: 0 }), tapped = useRef(0);
+  /// Counts taps, so only the last one asks for a keyboard.
+  const taps = useRef(0);
+  /// Whether a phone's keyboard is up for the page.
+  const [typing, setTyping] = useState(false);
+  /// The kind of field it types into. A keyboard learns nothing from a password.
+  const [into, setInto] = useState<Exclude<TypesInto, "nothing">>("text");
 
   useEffect(() => {
     let active = true;
@@ -40,6 +60,7 @@ export function BrowserPage({ setUrl }: { setUrl(url: string): void }) {
           page.current = { width: view.width, height: view.height };
           if (target.width !== image.width) target.width = image.width;
           if (target.height !== image.height) target.height = image.height;
+          target.style.setProperty("--shape", String(view.width / view.height));
           target.getContext("2d")?.drawImage(image, 0, 0);
         }
         image.close();
@@ -62,7 +83,7 @@ export function BrowserPage({ setUrl }: { setUrl(url: string): void }) {
 
   useEffect(() => setUrl(panel.url), [panel.url, setUrl]);
   const live = panel.phase.kind === "live", has = live && panel.user;
-  useEffect(() => { if (has) keys.current?.focus({ preventScroll: true }); }, [has]);
+  useEffect(() => { if (has && !MOBILE) keys.current?.focus({ preventScroll: true }); }, [has]);
 
   // The page takes the panel's shape, once a page is open to take it.
   const open = panel.url !== "";
@@ -72,9 +93,20 @@ export function BrowserPage({ setUrl }: { setUrl(url: string): void }) {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const watcher = new ResizeObserver(() => {
       if (timer !== null) clearTimeout(timer);
+      // A keyboard covers the page instead of making it shorter: the page keeps its
+      // layout, and moves up to show what was tapped.
+      const { clientWidth: width, clientHeight: height } = box, full = room.current;
+      if (MOBILE && document.activeElement === keys.current && width === full.width && full.height - height > KEYBOARD_PX) {
+        box.style.setProperty("--full", `${full.height}px`);
+        box.style.setProperty("--lift", String(liftFor(tapped.current, full.height, height)));
+        return;
+      }
+      box.style.removeProperty("--full");
+      box.style.removeProperty("--lift");
+      room.current = { width, height };
       timer = setTimeout(() => {
         const { clientWidth, clientHeight } = box;
-        if (clientWidth > 0 && clientHeight > 0) send({ kind: "size", ...pageSize(clientWidth, clientHeight) });
+        if (clientWidth > 0 && clientHeight > 0) send({ kind: "size", ...pageSize(clientWidth, clientHeight, MOBILE) });
       }, SIZE_MS);
     });
     watcher.observe(box);
@@ -87,14 +119,14 @@ export function BrowserPage({ setUrl }: { setUrl(url: string): void }) {
     return { x: (event.clientX - box.x) * page.current.width / box.width, y: (event.clientY - box.y) * page.current.height / box.height };
   };
   const press = (kind: "pointer_down" | "pointer_up") => (event: PointerEvent<HTMLCanvasElement>) => {
-    if (!has || event.button === 1) return;
+    if (MOBILE || !has || event.button === 1) return;
     event.preventDefault();
     if (kind === "pointer_down") event.currentTarget.setPointerCapture(event.pointerId);
     keys.current?.focus({ preventScroll: true });
     send({ kind, ...at(event), right: event.button === 2, clicks: clicksOf(kind, event) });
   };
   const move = (event: PointerEvent<HTMLCanvasElement>) => {
-    if (!has || event.timeStamp - moved.current < MOVE_MS) return;
+    if (MOBILE || !has || event.timeStamp - moved.current < MOVE_MS) return;
     moved.current = event.timeStamp;
     send({ kind: "pointer_move", ...at(event) });
   };
@@ -111,20 +143,78 @@ export function BrowserPage({ setUrl }: { setUrl(url: string): void }) {
     return () => target.removeEventListener("wheel", wheel);
   }, [has, wheel]);
 
+  /// Opens a phone's keyboard, from a tap or once the page said it is in a field.
+  const openKeyboard = (next: Exclude<TypesInto, "nothing">) => {
+    const field = keys.current;
+    if (!field) return;
+    // The keyboard reads the kind as the field takes the focus.
+    flushSync(() => setInto(next));
+    pad(field);
+    field.focus({ preventScroll: true });
+  };
+  const tap = async (event: globalThis.PointerEvent) => {
+    const point = at(event), top = stage.current?.getBoundingClientRect().top ?? 0, tap = ++taps.current;
+    const lift = Number(stage.current?.style.getPropertyValue("--lift") || 0);
+    tapped.current = event.clientY - top + lift;
+    const clicks = clicksOf("pointer_down", event);
+    send({ kind: "pointer_move", ...point });
+    send({ kind: "pointer_down", ...point, right: false, clicks });
+    send({ kind: "pointer_up", ...point, right: false, clicks });
+
+    for (const wait of ASK_MS) {
+      await new Promise(resolve => setTimeout(resolve, wait));
+      if (tap !== taps.current) return;
+      const focus = await invoke<TypesInto>("browser_field", { session }).catch((): TypesInto => "nothing");
+      if (tap !== taps.current) return;
+      if (focus !== "nothing") return openKeyboard(focus);
+    }
+    keys.current?.blur();
+  };
+  const finger = useRef(tap);
+  finger.current = tap;
+  useEffect(() => {
+    const target = canvas.current;
+    if (!MOBILE || !target || !has) return;
+    const leave = followFinger(target, {
+      tap: event => { void finger.current(event); },
+      scroll: (from, dx, dy) => {
+        const box = target.getBoundingClientRect(), scale = box.width ? page.current.width / box.width : 1;
+        send({ kind: "wheel", ...at(from), dx: dx * scale, dy: dy * scale });
+      },
+    });
+    return () => { taps.current++; leave(); };
+  }, [has]);
+
+  /// What a phone's field held when the page last had all of it.
+  const held = useRef(PAD);
+  const pad = (field: HTMLInputElement) => {
+    field.value = held.current = PAD;
+    field.setSelectionRange(PAD.length, PAD.length);
+  };
+  const typeOnPhone = (composing: boolean) => {
+    const field = keys.current;
+    if (!field) return;
+    const { erased, text } = edits(held.current, field.value);
+    held.current = field.value;
+    for (let n = 0; n < erased; n++) for (const kind of ["key_down", "key_up"] as const) send({ kind, key: "Backspace", code: "Backspace", modifiers: 0 });
+    if (text) send({ kind: "text", text });
+    if (!composing && (field.value.length < PAD.length / 2 || field.value.length > LONG)) pad(field);
+  };
+
   const type = () => {
     const field = keys.current;
     if (!field?.value) return;
     send({ kind: "text", text: field.value });
     field.value = "";
   };
-  const key = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+  const key = (event: KeyboardEvent<HTMLElement>) => {
     if (event.nativeEvent.isComposing || !sendsKey(event)) return;
     event.preventDefault();
     const pressed = { key: event.key, code: event.code, modifiers: modifiers(event) };
     send({ kind: "key_down", ...pressed });
     send({ kind: "key_up", ...pressed });
   };
-  const paste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+  const paste = (event: ClipboardEvent<HTMLElement>) => {
     event.preventDefault();
     // A copied password often ends in a line break, which would send the form.
     const text = event.clipboardData.getData("text/plain").replace(/[\r\n]+$/, "");
@@ -134,13 +224,20 @@ export function BrowserPage({ setUrl }: { setUrl(url: string): void }) {
   return <div className="cc-beside-body cc-browser">
     {live && <div className="cc-browser-bar">
       <span role="status">{panel.user ? "You have the browser. The assistant waits." : "The assistant has the browser."}</span>
-      <button type="button" className={panel.user ? "dbtn pri" : "dbtn"} onClick={() => send({ kind: panel.user ? "hand_back" : "take_over" })}>{panel.user ? "Done" : "Take over"}</button>
+      <div>
+        {/* A page can hide its fields from the app, so the keyboard has a button too. */}
+        {MOBILE && has && <button type="button" className="dbtn" aria-label="Keyboard" aria-pressed={typing} onMouseDown={event => event.preventDefault()} onClick={() => { if (typing) keys.current?.blur(); else openKeyboard("text"); }}><Icon name="keyboard" /></button>}
+        <button type="button" className={panel.user ? "dbtn pri" : "dbtn"} onClick={() => send({ kind: panel.user ? "hand_back" : "take_over" })}>{panel.user ? "Done" : "Take over"}</button>
+      </div>
     </div>}
     <div ref={stage} className="cc-browser-stage">
-      <canvas ref={canvas} hidden={!live} role="img" aria-label="The page in the assistant's browser" data-user={has ? "" : undefined}
+      <canvas ref={canvas} hidden={!live} role="img" aria-label="The page in the assistant's browser" data-user={has ? "" : undefined} data-owns-touch={has ? "" : undefined}
         onPointerDown={press("pointer_down")} onPointerUp={press("pointer_up")} onPointerMove={move} onContextMenu={event => event.preventDefault()} />
       {/* Holds the keyboard, and Escape with it, while the user has the browser. */}
-      {has && <textarea ref={keys} className="cc-browser-keys" aria-label="Type in the page" data-keeps-escape="" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
+      {has && MOBILE && <input ref={keys} type={into} className="cc-browser-keys" aria-label="Type in the page" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
+        onFocus={() => setTyping(true)} onBlur={() => setTyping(false)}
+        onInput={event => typeOnPhone(event.nativeEvent instanceof InputEvent && event.nativeEvent.isComposing)} onKeyDown={key} onPaste={paste} />}
+      {has && !MOBILE && <textarea ref={keys} className="cc-browser-keys" aria-label="Type in the page" data-keeps-escape="" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
         onInput={event => { if (!(event.nativeEvent instanceof InputEvent && event.nativeEvent.isComposing)) type(); }} onCompositionEnd={type} onKeyDown={key} onPaste={paste} />}
       {!live && <Waiting panel={panel} again={() => setAttempt(n => n + 1)} />}
     </div>
@@ -149,7 +246,7 @@ export function BrowserPage({ setUrl }: { setUrl(url: string): void }) {
 
 /// Clicks in a row at one place: pointer events do not count them.
 let last = { at: 0, x: 0, y: 0, clicks: 0 };
-function clicksOf(kind: "pointer_down" | "pointer_up", event: PointerEvent): number {
+function clicksOf(kind: "pointer_down" | "pointer_up", event: Pick<PointerEvent, "timeStamp" | "clientX" | "clientY">): number {
   if (kind === "pointer_down") {
     const near = event.timeStamp - last.at < 400 && Math.hypot(event.clientX - last.x, event.clientY - last.y) < 6;
     last = { at: event.timeStamp, x: event.clientX, y: event.clientY, clicks: near ? Math.min(last.clicks + 1, 3) : 1 };

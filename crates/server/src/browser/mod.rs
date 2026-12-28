@@ -10,7 +10,7 @@ mod stream;
 
 pub(crate) use stream::watch;
 
-use crate::tools::server_shell;
+use crate::{protocol::BrowserField, tools::server_shell};
 use chrome::Chrome;
 use serde_json::{Value, json};
 use std::{
@@ -35,6 +35,25 @@ const ROOT: &str = "/data/browser";
 const IDLE: Duration = Duration::from_secs(15 * 60);
 /// How long one command may take.
 const COMMAND: Duration = Duration::from_secs(60);
+/// The most pixels a live picture has each way, and its quality as a JPEG:
+/// sharp on a phone, at about the size of a plain one.
+const PICTURE_SIDE: &str = "1600";
+const PICTURE_QUALITY: &str = "55";
+/// Says what kind of field the page's focus is in, also inside a frame of the
+/// same site. One of another site cannot be read.
+const FIELD: &str = r#"(() => {
+    let at = document.activeElement;
+    try {
+        for (let next = at; next; next = at.shadowRoot?.activeElement ?? at.contentDocument?.activeElement) at = next;
+    } catch {}
+    if (!at || at.disabled || at.readOnly) return "none";
+    if (at.tagName === "INPUT") {
+        if (at.type === "password") return "password";
+        return ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"].includes(at.type) ? "none" : "text";
+    }
+    return at.tagName === "TEXTAREA" || at.isContentEditable ? "text" : "none";
+})()"#;
+
 /// How this server runs browsers.
 #[derive(Clone, Debug)]
 pub struct BrowserHost {
@@ -201,6 +220,26 @@ impl Browser {
             && let Err(error) = self.send(page, &size).await
         {
             log::debug!("resizing a browser: {error}");
+        }
+    }
+
+    /// What the user would type into.
+    pub(crate) async fn field(&self) -> BrowserField {
+        let open = self.open.lock().await;
+        let Some(page) = open.as_ref() else {
+            return BrowserField::None {};
+        };
+
+        match self.send(page, &json!(["eval", FIELD])).await {
+            Ok(said) => match said["result"].as_str() {
+                Some("text") => BrowserField::Text {},
+                Some("password") => BrowserField::Password {},
+                _ => BrowserField::None {},
+            },
+            Err(error) => {
+                log::debug!("asking a browser for its field: {error}");
+                BrowserField::None {}
+            }
         }
     }
 
@@ -372,6 +411,9 @@ impl Browser {
         let settings = [
             ("AGENT_BROWSER_CDP", OsStr::new(&page.port)),
             ("AGENT_BROWSER_PIN_TAB", OsStr::new("1")),
+            ("AGENT_BROWSER_STREAM_MAX_WIDTH", OsStr::new(PICTURE_SIDE)),
+            ("AGENT_BROWSER_STREAM_MAX_HEIGHT", OsStr::new(PICTURE_SIDE)),
+            ("AGENT_BROWSER_STREAM_QUALITY", OsStr::new(PICTURE_QUALITY)),
         ];
         agent_browser(&self.chrome.program, &page.session, &settings, command).await
     }

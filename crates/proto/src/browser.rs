@@ -34,6 +34,17 @@ ffi_enum! {
 }
 
 ffi_enum! {
+    /// Where the page's focus is: in no field, in one for text, or in one for
+    /// a password, which a keyboard must not learn from.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum BrowserField {
+        0 None {}
+        1 Text {}
+        2 Password {}
+    }
+}
+
+ffi_enum! {
     /// What the user does in the browser. Only `Drawn`, `Size` and `TakeOver`
     /// count before they have it. `Drawn` says a frame is on screen, and the
     /// next comes only then. `modifiers` adds up Alt 1, Control 2, Meta 4 and
