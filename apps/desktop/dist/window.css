@@ -297,6 +297,7 @@ html, body.cbody { background: var(--frame) }
 
 .cc-browser-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 18px; border-bottom: 1px solid var(--border); font-size: 12px; line-height: 17px; color: var(--muted) }
 .cc-browser-bar .dbtn { flex: none }
+.cc-browser-bar[role="alertdialog"] { color: var(--fg) }
 .cc-browser-bar > div { flex: none; display: flex; align-items: center; gap: 8px }
 .cc-browser-bar .cc-beside-act:disabled { opacity: .4; cursor: default }
 .cc-browser-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; container-type: size }

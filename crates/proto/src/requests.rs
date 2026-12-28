@@ -1988,12 +1988,15 @@ requests! {
     /// user take it over, such as to sign in. See `Duplex` and `BrowserInput`.
     /// Each chat has its own page, with the same sign-ins: `session_id` is the
     /// chat, and without one no page is open. `stuck` says the app shows
-    /// `BrowserEvent::Stuck`, which older apps cannot read.
+    /// `BrowserEvent::Stuck`, and `dialogs` that it shows `BrowserEvent::Dialog`,
+    /// which older apps cannot read.
     556 WatchBrowser {
         #[serde(default)]
         session_id: Option<Uuid>,
         #[serde(default)]
         stuck: bool,
+        #[serde(default)]
+        dialogs: bool,
     } => Stream<BrowserEvent>
     /// The caller's Tailscale. A server without Tailscale says why in `unavailable`.
     560 GetTailscale {} => Call<TailscaleState>

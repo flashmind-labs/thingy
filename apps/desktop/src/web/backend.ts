@@ -352,7 +352,7 @@ async function watchBrowser(session: string | null, channel: WebChannel<BrowserV
   const failed = () => { if (watch === browserWatches) channel.onmessage({ kind: "failed", message: "The connection to the browser was lost." }); };
 
   try {
-    const opened = await client.stream<unknown>("WatchBrowser", { session_id: session, stuck: true }, frame => {
+    const opened = await client.stream<unknown>("WatchBrowser", { session_id: session, stuck: true, dialogs: true }, frame => {
       const view = browserView(frame);
       if (view) channel.onmessage(view);
     });
@@ -380,6 +380,7 @@ function browserView(raw: unknown): BrowserView | null {
     case 3: return { kind: "closed" };
     case 4: return { kind: "unavailable" };
     case 5: return { kind: "stuck" };
+    case 6: return { kind: "dialog", message: typeof value === "string" ? value : null };
     default: return null;
   }
 }
@@ -404,6 +405,7 @@ function browserInput(act: BrowserAct): unknown[] {
     case "key_down": return [8, act.key, act.code, act.modifiers];
     case "key_up": return [9, act.key, act.code, act.modifiers];
     case "text": return [10, act.text];
+    case "answer_dialog": return [11, act.accept];
   }
 }
 

@@ -20,7 +20,13 @@ pub(super) async fn watch_browser(
     let chat = req.session_id.map(|id| id.to_string()).unwrap_or_default();
 
     match cx.app.browsers.of(cx.user.id(), &chat) {
-        Some(browser) => browser::watch(browser, req.stuck, uplink, sink).await,
+        Some(browser) => {
+            let shows = browser::Shows {
+                stuck: req.stuck,
+                dialogs: req.dialogs,
+            };
+            browser::watch(browser, shows, uplink, sink).await
+        }
         None => Ok(sink.send(&BrowserEvent::Unavailable {}).await?),
     }
 }

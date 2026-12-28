@@ -11,7 +11,7 @@ command = json.load(sys.stdin)[0]
 with open(at("log"), "a") as log:
     log.write(session + " " + json.dumps(command) + "\n")
 if command == ["snapshot"] and os.path.exists(at("hangs")): time.sleep(60)
-if command == ["dialog", "dismiss"]: sys.exit(1)
+if command == ["dialog", "dismiss"] and not os.path.exists(at("dialog")): sys.exit(1)
 chrome = open(at("devtools")).read() if os.path.exists(at("devtools")) else "1"
 result = {}
 if command[0] == "open":
@@ -26,4 +26,10 @@ elif command == ["tab", "list"]:
     result = {"tabs": [{"active": True, "targetId": "tab-" + session}]}
 elif command[:2] == ["stream", "status"]:
     result = {"connected": os.path.exists(page), "port": int(open(at("port")).read())}
+elif command[0] == "dialog":
+    asks = os.path.exists(at("dialog"))
+    if command[1] == "status":
+        result = {"hasDialog": asks, "message": open(at("dialog")).read() if asks else None}
+    elif asks:
+        os.remove(at("dialog"))
 print(json.dumps([{"command": command, "error": None, "result": result, "success": True}]))

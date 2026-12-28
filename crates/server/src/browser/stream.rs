@@ -10,15 +10,19 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use futures::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::Arc;
-use tokio::net::TcpStream;
+use std::{sync::Arc, time::Duration};
+use tokio::{net::TcpStream, sync::watch as channel, time::sleep};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
+use tokio_util::task::AbortOnDropHandle;
 
 type Pictures = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// The page sizes an app may ask for.
 const WIDTHS: std::ops::RangeInclusive<u32> = 320..=2560;
 const HEIGHTS: std::ops::RangeInclusive<u32> = 240..=2000;
+/// How often a page the user has is asked for a box that blocks it, which the
+/// pictures do not show.
+const DIALOGS: Duration = Duration::from_millis(500);
 /// The longest name of a key.
 const MAX_KEY: usize = 32;
 
@@ -68,6 +72,8 @@ struct Viewer {
     browser: Arc<Browser>,
     uplink: Uplink<BrowserInput>,
     sink: Sink<BrowserEvent>,
+    /// What the page asks in a box that blocks it.
+    dialog: channel::Receiver<Option<String>>,
     /// The browser, while this app's user has it.
     hold: Option<Hold>,
     /// What the app was last told of who has it.
@@ -76,17 +82,30 @@ struct Viewer {
     url: String,
 }
 
-/// Shows `browser` to an app until it stops watching. `shows_stuck` says it can
-/// show that a page was stuck.
+/// What an app can show besides the page, which older ones cannot.
+#[derive(Clone, Copy)]
+pub(crate) struct Shows {
+    /// That a page was stuck.
+    pub(crate) stuck: bool,
+    /// What a page asks in a box that blocks it.
+    pub(crate) dialogs: bool,
+}
+
+/// Shows `browser` to an app until it stops watching.
 pub(crate) async fn watch(
     browser: Arc<Browser>,
-    shows_stuck: bool,
+    shows: Shows,
     uplink: Uplink<BrowserInput>,
     sink: Sink<BrowserEvent>,
 ) -> Result<(), ApiError> {
     let mut state = browser.state.subscribe();
+    let (asked, dialog) = channel::channel(None);
+    let _asking = shows
+        .dialogs
+        .then(|| AbortOnDropHandle::new(tokio::spawn(ask(browser.clone(), asked))));
     let mut viewer = Viewer {
         browser,
+        dialog,
         uplink,
         sink,
         hold: None,
@@ -104,7 +123,7 @@ pub(crate) async fn watch(
 
         let Some(port) = port else {
             viewer.url.clear();
-            let closed = if stuck && shows_stuck {
+            let closed = if stuck && shows.stuck {
                 BrowserEvent::Stuck {}
             } else {
                 BrowserEvent::Closed {}
@@ -148,13 +167,34 @@ pub(crate) async fn watch(
     }
 }
 
+/// Keeps `asked` at what the page asks while the user has it.
+async fn ask(browser: Arc<Browser>, asked: channel::Sender<Option<String>>) {
+    let _asker = browser.askers.clone();
+    let mut state = browser.state.subscribe();
+
+    // The sender lives as long as `browser`.
+    while state
+        .wait_for(|state| state.holds > 0 && state.port.is_some())
+        .await
+        .is_ok()
+    {
+        let dialog = browser.dialog().await;
+        asked.send_if_modified(|asked| {
+            let changed = *asked != dialog;
+            *asked = dialog;
+            changed
+        });
+        sleep(DIALOGS).await;
+    }
+}
+
 impl Viewer {
     /// Passes the pictures of `port` on until they or the watching end.
     async fn show(
         &mut self,
         port: u16,
         mut pictures: Pictures,
-        state: &mut tokio::sync::watch::Receiver<State>,
+        state: &mut channel::Receiver<State>,
     ) -> Result<Ended, ApiError> {
         loop {
             tokio::select! {
@@ -173,6 +213,7 @@ impl Viewer {
                         Some(event) => {
                             if let BrowserEvent::Page { url } = &event {
                                 self.url.clone_from(url);
+                                self.browser.seen_at(url);
                             }
 
                             self.sink.send(&event).await?;
@@ -186,6 +227,10 @@ impl Viewer {
                     if state.borrow_and_update().port != Some(port) {
                         return Ok(Ended::Pictures);
                     }
+                }
+                Ok(()) = self.dialog.changed() => {
+                    let message = self.dialog.borrow_and_update().clone();
+                    self.sink.send(&BrowserEvent::Dialog { message }).await?;
                 }
                 input = self.uplink.next() => {
                     let Some(input) = input? else {
@@ -237,6 +282,13 @@ impl Viewer {
                 Vec::new()
             }
             BrowserInput::Drawn { .. } => to_page(input),
+            BrowserInput::AnswerDialog { accept } => {
+                if self.browser.state.borrow().holds > 0 {
+                    let browser = self.browser.clone();
+                    tokio::spawn(async move { browser.answer_dialog(accept).await });
+                }
+                Vec::new()
+            }
             _ if self.browser.state.borrow().holds > 0 => {
                 self.browser.touch();
                 to_page(input)
@@ -342,6 +394,7 @@ fn to_page(input: BrowserInput) -> Vec<Value> {
         | BrowserInput::KeyUp { .. }
         | BrowserInput::Size { .. }
         | BrowserInput::TakeOver {}
-        | BrowserInput::HandBack {} => Vec::new(),
+        | BrowserInput::HandBack {}
+        | BrowserInput::AnswerDialog { .. } => Vec::new(),
     }
 }

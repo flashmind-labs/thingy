@@ -251,6 +251,13 @@ export function BrowserPage({ setUrl }: { setUrl(url: string): void }) {
         <button type="button" className={panel.user ? "dbtn pri" : "dbtn"} onClick={() => send({ kind: panel.user ? "hand_back" : "take_over" })}>{panel.user ? "Done" : "Take over"}</button>
       </div>
     </div>}
+    {has && panel.dialog !== null && <div className="cc-browser-bar" role="alertdialog" aria-label="The page asks">
+      <span>{panel.dialog || "The page asks you to confirm."}</span>
+      <div>
+        <button type="button" className="dbtn" onClick={() => send({ kind: "answer_dialog", accept: false })}>Cancel</button>
+        <button type="button" className="dbtn pri" onClick={() => send({ kind: "answer_dialog", accept: true })}>OK</button>
+      </div>
+    </div>}
     <div ref={stage} className="cc-browser-stage">
       <canvas ref={canvas} hidden={!live} role="img" aria-label="The page in the assistant's browser" data-user={has ? "" : undefined} data-owns-touch={has ? "" : undefined}
         onPointerDown={press("pointer_down")} onPointerUp={press("pointer_up")} onPointerMove={move} onContextMenu={event => event.preventDefault()} />

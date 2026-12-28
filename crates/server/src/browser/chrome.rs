@@ -1,7 +1,7 @@
 //! A user's Chrome: one process with their sign-ins, in which every chat has
 //! its own page ([`Browser`]). It runs while a page is open.
 
-use super::{Browser, BrowserHost, Page, agent_browser, end_session, kill};
+use super::{Browser, BrowserHost, Page, agent_browser, end_program, end_session};
 use futures::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::json;
@@ -137,12 +137,7 @@ impl Chrome {
         *running = None;
         end_session(&self.session).await;
 
-        // The lock is a link to the name of the machine and the process.
-        if let Ok(lock) = tokio::fs::read_link(self.profile.join(LOCKS[0])).await
-            && let Some((_, process)) = lock.to_string_lossy().rsplit_once('-')
-        {
-            kill(process).await;
-        }
+        end_program(&format!("--user-data-dir={}", self.profile.display())).await;
     }
 
     async fn alive(&self) -> bool {
@@ -199,6 +194,8 @@ enum Said {
     Created { target_info: Target },
     #[serde(rename = "Target.targetDestroyed", rename_all = "camelCase")]
     Destroyed { target_id: String },
+    #[serde(rename = "Target.targetCrashed", rename_all = "camelCase")]
+    Crashed { target_id: String },
 }
 
 #[derive(Deserialize)]
@@ -210,7 +207,8 @@ struct Target {
 }
 
 /// Follows the tabs of the Chrome at `address`: one a page opens, such as a
-/// sign-in window, shows in its chat until it closes.
+/// sign-in window, shows in its chat until it closes. It ends when Chrome dies,
+/// and is stopped before Chrome is closed.
 async fn follow(chrome: Weak<Chrome>, address: String) {
     let ask =
         json!({ "id": 1, "method": "Target.setDiscoverTargets", "params": { "discover": true } });
@@ -247,6 +245,12 @@ async fn follow(chrome: Weak<Chrome>, address: String) {
                             .is_some_and(|opener| page.tab_opened(&tab.target_id, opener))
                 }
                 Said::Destroyed { target_id } => page.tab_closed(target_id),
+                Said::Crashed { target_id } => {
+                    if page.shows(target_id) {
+                        tokio::spawn(page.clone().crashed());
+                    }
+                    false
+                }
             };
 
             if changed {
@@ -254,6 +258,14 @@ async fn follow(chrome: Weak<Chrome>, address: String) {
                 tokio::spawn(async move { page.show_last_tab().await });
             }
         }
+    }
+
+    let Some(chrome) = chrome.upgrade() else {
+        return;
+    };
+
+    for page in chrome.pages() {
+        tokio::spawn(page.crashed());
     }
 }
 

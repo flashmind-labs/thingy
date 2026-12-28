@@ -17,7 +17,10 @@ use std::{
     os::unix::fs::PermissionsExt,
     sync::atomic::{AtomicBool, Ordering},
 };
-use tokio::{net::TcpListener, sync::mpsc};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::mpsc,
+};
 use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
 
@@ -25,10 +28,16 @@ use uuid::Uuid;
 /// from an `open` to a `close`.
 const FAKE: &str = include_str!("../../tests/fixtures/agent-browser");
 
-/// Serves one viewer: an agent's command that typed a secret, then a frame.
-/// Passes on what the viewer sends.
+/// Serves viewers: an agent's command that typed a secret, then a frame.
+/// Passes on what a viewer sends.
 async fn pictures(listener: TcpListener, got: mpsc::UnboundedSender<Value>) {
-    let (socket, _) = listener.accept().await.expect("a viewer");
+    loop {
+        let (socket, _) = listener.accept().await.expect("a viewer");
+        tokio::spawn(show(socket, got.clone()));
+    }
+}
+
+async fn show(socket: TcpStream, got: mpsc::UnboundedSender<Value>) {
     let mut stream = tokio_tungstenite::accept_async(socket)
         .await
         .expect("a websocket");
@@ -64,7 +73,8 @@ async fn a_user_watches_takes_over_and_gives_back() {
     let chrome_port = devtools.local_addr().expect("an address").port();
     std::fs::write(dir.path().join("devtools"), chrome_port.to_string()).expect("the port");
     let stuck = Arc::new(AtomicBool::new(false));
-    let chrome_runs = tokio::spawn(chrome_pages(devtools, stuck.clone()));
+    let dies = Arc::new(Notify::new());
+    let chrome_runs = tokio::spawn(chrome_pages(devtools, stuck.clone(), dies.clone()));
     let (got, mut page) = mpsc::unbounded_channel();
     let serving = tokio::spawn(pictures(listener, got));
 
@@ -103,6 +113,7 @@ async fn a_user_watches_takes_over_and_gives_back() {
         .duplex(&WatchBrowser {
             session_id: Some(chat),
             stuck: true,
+            dialogs: true,
         })
         .await
         .expect("watching");
@@ -146,7 +157,7 @@ async fn a_user_watches_takes_over_and_gives_back() {
 
     // The agent's typed text stays on the server.
     let url = "https://example.com/login".to_owned();
-    assert_eq!(next().await, BrowserEvent::Page { url });
+    assert_eq!(next().await, BrowserEvent::Page { url: url.clone() });
     let BrowserEvent::Frame { frame } = next().await else {
         panic!("a frame comes after the address");
     };
@@ -168,6 +179,24 @@ async fn a_user_watches_takes_over_and_gives_back() {
     // A phone asks what its keyboard would type into while the user has the page.
     assert_eq!(field().await, BrowserField::Password {});
 
+    // A box that blocks the page asks the user, who answers it.
+    std::fs::write(dir.path().join("dialog"), "Sure?").expect("a box");
+    let message = Some("Sure?".to_owned());
+    assert_eq!(next().await, BrowserEvent::Dialog { message });
+    up.send(&BrowserInput::AnswerDialog { accept: true })
+        .await
+        .expect("sent");
+    assert_eq!(next().await, BrowserEvent::Dialog { message: None });
+    let log = std::fs::read_to_string(dir.path().join("log")).expect("the log");
+    assert!(log.contains(r#"["dialog", "accept"]"#), "{log}");
+
+    // Chrome dies, which its pictures do not say. The page comes back while the
+    // user still has it.
+    dies.notify_one();
+    assert_eq!(next().await, BrowserEvent::Stuck {});
+    assert_eq!(next().await, BrowserEvent::Page { url });
+    assert!(matches!(next().await, BrowserEvent::Frame { .. }));
+
     // The agent waits for the user, and reads nothing meanwhile.
     let command = browser.command(json!(["snapshot"]));
     tokio::pin!(command);
@@ -179,10 +208,19 @@ async fn a_user_watches_takes_over_and_gives_back() {
     assert_eq!(next().await, BrowserEvent::Control { user: false });
     command.await.expect("the command runs once it is back");
 
-    // An app that goes away gives the browser back too.
+    // A page that crashes again at once stays closed. An app that goes away
+    // gives the browser back too.
     up.send(&BrowserInput::TakeOver {}).await.expect("sent");
     assert_eq!(next().await, BrowserEvent::Control { user: true });
+    dies.notify_one();
+    assert_eq!(next().await, BrowserEvent::Stuck {});
     up.finish().expect("finished");
+    let told = browser.command(json!(["snapshot"])).await;
+    assert_eq!(told.expect_err("it is closed"), STUCK);
+    browser
+        .open("https://example.com/login")
+        .await
+        .expect("opens");
     browser
         .command(json!(["snapshot"]))
         .await
@@ -193,6 +231,7 @@ async fn a_user_watches_takes_over_and_gives_back() {
         .duplex(&WatchBrowser {
             session_id: Some(chat),
             stuck: true,
+            dialogs: true,
         })
         .await
         .expect("watching");
@@ -233,10 +272,11 @@ async fn a_user_watches_takes_over_and_gives_back() {
     serving.abort();
 }
 
-/// Chrome's pages: each says it answers until `stuck`.
-async fn chrome_pages(listener: TcpListener, stuck: Arc<AtomicBool>) {
+/// Chrome's pages: each says it answers until `stuck`. Its own socket, which
+/// tells of tabs, ends when it `dies`.
+async fn chrome_pages(listener: TcpListener, stuck: Arc<AtomicBool>, dies: Arc<Notify>) {
     while let Ok((socket, _)) = listener.accept().await {
-        let stuck = stuck.clone();
+        let (stuck, dies) = (stuck.clone(), dies.clone());
         tokio::spawn(async move {
             // What is not a page's socket, such as the list of tabs, gets no answer.
             let Ok(mut page) = tokio_tungstenite::accept_async(socket).await else {
@@ -245,6 +285,10 @@ async fn chrome_pages(listener: TcpListener, stuck: Arc<AtomicBool>) {
 
             while let Some(Ok(Message::Text(text))) = page.next().await {
                 let asked: Value = serde_json::from_str(&text).expect("JSON");
+
+                if asked["method"] == "Target.setDiscoverTargets" {
+                    return dies.notified().await;
+                }
 
                 if stuck.load(Ordering::SeqCst) {
                     continue;

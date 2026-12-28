@@ -7,6 +7,7 @@ export type BrowserView =
   | { kind: "control"; user: boolean }
   | { kind: "closed" }
   | { kind: "stuck" }
+  | { kind: "dialog"; message: string | null }
   | { kind: "unavailable" }
   | { kind: "failed"; message: string };
 
@@ -20,7 +21,8 @@ export type BrowserAct =
   | { kind: "pointer_down" | "pointer_up"; x: number; y: number; right: boolean; clicks: number }
   | { kind: "wheel"; x: number; y: number; dx: number; dy: number }
   | { kind: "key_down" | "key_up"; key: string; code: string; modifiers: number }
-  | { kind: "text"; text: string };
+  | { kind: "text"; text: string }
+  | { kind: "answer_dialog"; accept: boolean };
 
 export type BrowserPhase =
   | { kind: "opening" }
@@ -36,9 +38,11 @@ export interface BrowserPanel {
   url: string;
   /// Whether the user has the browser; the assistant waits while they do.
   user: boolean;
+  /// What the page asks in a box that blocks it, null without one.
+  dialog: string | null;
 }
 
-export const OPENING: BrowserPanel = { phase: { kind: "opening" }, url: "", user: false };
+export const OPENING: BrowserPanel = { phase: { kind: "opening" }, url: "", user: false, dialog: null };
 
 /// The panel after `view`. A frame shows the page is live.
 export function seen(panel: BrowserPanel, view: BrowserView): BrowserPanel {
@@ -46,8 +50,9 @@ export function seen(panel: BrowserPanel, view: BrowserView): BrowserPanel {
     case "frame": return panel.phase.kind === "live" ? panel : { ...panel, phase: { kind: "live" } };
     case "page": return { ...panel, url: view.url };
     case "control": return { ...panel, user: view.user };
+    case "dialog": return { ...panel, dialog: view.message };
     case "closed":
-    case "stuck": return { ...panel, phase: { kind: view.kind }, url: "" };
+    case "stuck": return { ...panel, phase: { kind: view.kind }, url: "", dialog: null };
     case "unavailable": return { ...OPENING, phase: { kind: "stopped", message: "Your server has no browser.", again: false } };
     case "failed": return { ...OPENING, phase: { kind: "stopped", message: view.message, again: true } };
   }

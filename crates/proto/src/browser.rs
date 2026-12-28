@@ -24,7 +24,9 @@ ffi_enum! {
     /// `Closed` says no page is open; one that opens later follows on the same
     /// request. `Unavailable` alone says the server has no browser. `Stuck`
     /// is a page that was closed as it stopped responding, in place of `Closed`
-    /// for an app that asked for it.
+    /// for an app that asked for it. `Dialog` is what the page asks in a box
+    /// that blocks it until `AnswerDialog`, `None` once it is gone; it comes only
+    /// while the user has the browser, to an app that asked for it.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum BrowserEvent {
         0 Frame { frame: BrowserFrame }
@@ -33,6 +35,7 @@ ffi_enum! {
         3 Closed {}
         4 Unavailable {}
         5 Stuck {}
+        6 Dialog { message: Option<String> }
     }
 }
 
@@ -63,7 +66,8 @@ ffi_enum! {
     /// count before they have it. `Drawn` says a frame is on screen, and the
     /// next comes only then. `modifiers` adds up Alt 1, Control 2, Meta 4 and
     /// Shift 8. `HandBack` gives the browser back to the assistant, and so
-    /// does ending the request.
+    /// does ending the request. `AnswerDialog` presses OK in the page's box, or
+    /// Cancel.
     #[derive(Debug, Clone, PartialEq)]
     pub enum BrowserInput {
         0 Drawn { seq: u64 }
@@ -77,6 +81,7 @@ ffi_enum! {
         8 KeyDown { key: String, code: String, modifiers: u32 }
         9 KeyUp { key: String, code: String, modifiers: u32 }
         10 Text { text: String }
+        11 AnswerDialog { accept: bool }
     }
 }
 

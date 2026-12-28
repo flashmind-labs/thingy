@@ -35,8 +35,8 @@ FROM oven/bun:1.5.0-slim AS bun
 FROM ubuntu:26.04
 # The tools server_run_command offers: a shell with the usual tools, Node,
 # uv and Bun (for npx, uvx and bunx MCP servers) and agent-browser with
-# Lightpanda, plus Chrome for Testing for what Lightpanda cannot do. tini
-# reaps what commands leave behind.
+# Lightpanda, plus Chrome for what Lightpanda cannot do. tini reaps what
+# commands leave behind.
 RUN export DEBIAN_FRONTEND=noninteractive \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -54,12 +54,22 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
     && npm install -g agent-browser@0.45.1 \
     && npm cache clean --force \
-    && agent-browser install \
-    && ln -s "$(find /root/.agent-browser/browsers -type f -name chrome -print -quit)" /usr/bin/chromium \
-    && chromium --version \
-    && rm -rf /var/lib/apt/lists/* \
     && agent-browser --version \
     && printf '%s\n' 'PATH="/data/workspace/.npm-global/bin:/data/workspace/.uv/bin:/data/workspace/.bun/bin:$PATH"' > /etc/profile.d/thingy.sh
+# Chrome without its window: lighter, and with none of its own pop-ups, which
+# take the clicks from a page and do not show in its pictures. `agent-browser`
+# finds it as `chromium`.
+RUN case "$(uname -m)" in \
+        x86_64) arch=linux64 sum=698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802 ;; \
+        aarch64) arch=linux-arm64 sum=c9133d3f2ab193c266b6b5611e65d30813c8168896e15d00440df4030757bd00 ;; \
+        *) echo "no Chrome build for $(uname -m)" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL -o /tmp/chrome.zip "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/$arch/chrome-headless-shell-$arch.zip" \
+    && echo "$sum  /tmp/chrome.zip" | sha256sum -c - \
+    && unzip -q /tmp/chrome.zip -d /opt \
+    && rm /tmp/chrome.zip \
+    && ln -s "/opt/chrome-headless-shell-$arch/chrome-headless-shell" /usr/bin/chromium \
+    && chromium --version
 RUN case "$(uname -m)" in \
         x86_64) sum=72b2d02b9deddbd168e9aef5ee57636fd016585413d26f6d5846d48944343e82 ;; \
         aarch64) sum=3e48324f29e8894e37794f32d6169b8f5a69bbbeda4744389f8511f0ce6c1260 ;; \
@@ -110,10 +120,6 @@ RUN case "$(uname -m)" in \
     && groupadd --system --gid 47201 cloudflared \
     && useradd --system --uid 47201 --gid cloudflared --no-create-home --shell /usr/sbin/nologin cloudflared \
     && cloudflared --version
-# Chrome's warning about a password found in a breach takes every click and key
-# from the page, and the user watching the browser cannot see it to close it.
-RUN mkdir -p /etc/opt/chrome_for_testing/policies/managed \
-    && echo '{"PasswordLeakDetectionEnabled": false}' > /etc/opt/chrome_for_testing/policies/managed/thingy.json
 COPY --from=build /usr/local/bin/thingy-server /usr/local/bin/
 COPY --from=web /src/apps/desktop/dist /usr/local/share/thingy-web
 COPY deploy/entrypoint.sh /usr/local/bin/thingy-entrypoint

@@ -44,6 +44,10 @@ pub enum BrowserView {
     /// It stopped responding, so the server closed it.
     Stuck,
     Unavailable,
+    /// What the page asks in a box that blocks it, none once it is gone.
+    Dialog {
+        message: Option<String>,
+    },
     Failed {
         message: String,
     },
@@ -63,6 +67,7 @@ impl From<BrowserEvent> for BrowserView {
             BrowserEvent::Closed {} => Self::Closed,
             BrowserEvent::Stuck {} => Self::Stuck,
             BrowserEvent::Unavailable {} => Self::Unavailable,
+            BrowserEvent::Dialog { message } => Self::Dialog { message },
         }
     }
 }
@@ -114,6 +119,9 @@ pub enum BrowserAct {
     },
     Text {
         text: String,
+    },
+    AnswerDialog {
+        accept: bool,
     },
 }
 
@@ -167,6 +175,7 @@ impl From<BrowserAct> for BrowserInput {
                 modifiers,
             },
             BrowserAct::Text { text } => Self::Text { text },
+            BrowserAct::AnswerDialog { accept } => Self::AnswerDialog { accept },
         }
     }
 }
@@ -318,6 +327,7 @@ async fn show(
         .duplex(WatchBrowser {
             session_id,
             stuck: true,
+            dialogs: true,
         })
         .await;
     let (mut uplink, mut events) = opened.map_err(|error| {

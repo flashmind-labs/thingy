@@ -321,6 +321,17 @@ test("the assistant's browser shows live, and takes clicks and keys only once ta
   expect(Math.abs(Number(down.x) - 400)).toBeLessThan(12);
   expect(Math.abs(Number(down.y) - 300)).toBeLessThan(12);
 
+  // A box that blocks the page does not show in its pictures, so the panel asks.
+  await browserSays(page, { kind: "dialog", message: "Delete this order?" });
+  const asks = panel(page).getByRole("alertdialog");
+  await expect(asks).toContainText("Delete this order?");
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/browser-asks-${test.info().project.name}.png` });
+  await asks.getByRole("button", { name: "OK" }).click();
+  await expect.poll(() => actsOf(page, "answer_dialog")).toEqual([{ kind: "answer_dialog", accept: true }]);
+  await browserSays(page, { kind: "dialog", message: null });
+  await expect(asks).toHaveCount(0);
+  await shown.click({ position: { x: 10, y: 10 } });
+
   // Escape and Return go to the page, not to the panel or the chat.
   await page.keyboard.type("hi");
   await page.keyboard.press("Enter");

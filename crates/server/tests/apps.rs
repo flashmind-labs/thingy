@@ -2199,6 +2199,7 @@ async fn the_agent_has_the_user_sign_in_to_its_browser() {
     let watch = WatchBrowser {
         session_id: Some(chat),
         stuck: false,
+        dialogs: false,
     };
     let (mut up, mut watching) = c.duplex(&watch).await.unwrap();
     let mut replies = c.stream(&ask(true, chat)).await.unwrap();

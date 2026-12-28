@@ -13,13 +13,14 @@ mod chrome;
 mod devtools;
 mod stream;
 
-pub(crate) use stream::watch;
+pub(crate) use stream::{Shows, watch};
 
 use crate::{
     protocol::{BrowserField, BrowserPageAct},
     tools::server_shell,
 };
 use chrome::Chrome;
+use futures::{FutureExt, future::BoxFuture};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -46,6 +47,8 @@ const IDLE: Duration = Duration::from_secs(15 * 60);
 const COMMAND: Duration = Duration::from_secs(60);
 /// How long a page may take to answer before it counts as stuck.
 const PATIENCE: Duration = Duration::from_secs(15);
+/// A page that crashes again this soon after it was brought back stays closed.
+const CRASHED_AGAIN: Duration = Duration::from_secs(60);
 /// How long `agent-browser` may take to dismiss a dialog; a stuck one never does.
 const DIALOG: Duration = Duration::from_secs(5);
 const STUCK: &str = "The page stopped responding, so it was closed. Open it again with \
@@ -165,6 +168,10 @@ pub(crate) struct Browser {
     tabs: Mutex<Vec<String>>,
     /// The address last opened or last seen, to open it again.
     address: Mutex<Option<String>>,
+    /// When it was last brought back after a crash.
+    brought_back: Mutex<Option<Instant>>,
+    /// Held by each app that shows the user what the page asks.
+    askers: Arc<()>,
     state: channel::Sender<State>,
     used: Mutex<Instant>,
     handed_back: Notify,
@@ -179,6 +186,8 @@ impl Browser {
             open: AsyncMutex::default(),
             tabs: Mutex::default(),
             address: Mutex::default(),
+            brought_back: Mutex::default(),
+            askers: Arc::default(),
             state: channel::Sender::default(),
             used: Mutex::new(Instant::now()),
             handed_back: Notify::new(),
@@ -250,6 +259,78 @@ impl Browser {
         // A page that failed to load is still open, to watch.
         self.refresh(open).await;
         opened.map(drop)
+    }
+
+    /// Those who watch it see it at `url`.
+    fn seen_at(&self, url: &str) {
+        if url.starts_with("http") {
+            *crate::lock(&self.address) = Some(url.to_owned());
+        }
+    }
+
+    /// The page crashed, alone or with its Chrome. `agent-browser` does not say:
+    /// its pictures only stop. The page opens again for those who watch it, and
+    /// stays closed as a stuck one when it crashes again at once.
+    fn crashed(self: Arc<Self>) -> BoxFuture<'static, ()> {
+        // Boxed, as opening a page starts what calls this.
+        async move {
+            if self.state.borrow().port.is_none() {
+                return;
+            }
+
+            log::warn!("a browser's page crashed");
+            self.clone().end(Ending::Stuck).await;
+
+            if self.state.receiver_count() > 0
+                && self.may_bring_back()
+                && let Err(error) = self.use_page(BrowserPageAct::Reopen {}).await
+            {
+                log::warn!("a crashed page did not open again: {error}");
+            }
+        }
+        .boxed()
+    }
+
+    /// Whether a crash may be mended now, which counts as one.
+    fn may_bring_back(&self) -> bool {
+        let mut last = crate::lock(&self.brought_back);
+        let may = last.is_none_or(|last| last.elapsed() >= CRASHED_AGAIN);
+
+        if may {
+            *last = Some(Instant::now());
+        }
+
+        may
+    }
+
+    /// What the page asks in a box that blocks it.
+    async fn dialog(&self) -> Option<String> {
+        let open = self.open.lock().await;
+        let said = self
+            .send(open.as_ref()?, &json!(["dialog", "status"]))
+            .await
+            .ok()?;
+
+        (said["hasDialog"] == true).then(|| said["message"].as_str().unwrap_or_default().to_owned())
+    }
+
+    /// Presses OK in the page's box, or Cancel.
+    async fn answer_dialog(&self, accept: bool) {
+        let open = self.open.lock().await;
+        let answer = if accept { "accept" } else { "dismiss" };
+        self.touch();
+
+        if let Some(page) = open.as_ref()
+            && let Err(error) = self.send(page, &json!(["dialog", answer])).await
+        {
+            log::debug!("answering a page's box: {error}");
+        }
+    }
+
+    /// Whether the page waits for the user to answer a box they see.
+    async fn asks_user(&self) -> bool {
+        let shown = self.state.borrow().holds > 0 && Arc::strong_count(&self.askers) > 1;
+        shown && matches!(timeout(DIALOG, self.dialog()).await, Ok(Some(_)))
     }
 
     /// Does what the user asks with the page as a whole, also while they have it.
@@ -403,6 +484,7 @@ impl Browser {
 
             if let Some(tab) = tab
                 && !devtools::answers(&page.port, &tab, patience).await
+                && !self.asks_user().await
                 && !self.dismiss_dialog(&page).await
             {
                 log::warn!("a browser's page stopped responding");
@@ -428,11 +510,23 @@ impl Browser {
 
     /// Closes the page now, whatever runs in it.
     async fn end(self: Arc<Self>, why: Ending) {
-        self.state.send_modify(|state| {
-            state.port = None;
-            state.ending = Some(why);
-            state.stuck = why == Ending::Stuck;
+        let first = self.state.send_if_modified(|state| {
+            let first = state.ending.is_none();
+
+            if first {
+                state.port = None;
+                state.ending = Some(why);
+                state.stuck = why == Ending::Stuck;
+            }
+
+            first
         });
+
+        // It ends already, and may open again before this one's turn.
+        if !first {
+            return;
+        }
+
         let mut open = self.open.lock().await;
         self.abandon(&mut open).await;
         self.state.send_modify(|state| state.ending = None);
@@ -493,6 +587,13 @@ impl Browser {
         let before = tabs.len();
         tabs.retain(|open| open != tab);
         tabs.len() < before
+    }
+
+    /// Whether `tab` is the one that shows.
+    fn shows(&self, tab: &str) -> bool {
+        crate::lock(&self.tabs)
+            .last()
+            .is_some_and(|last| last == tab)
     }
 
     /// Shows the last of its tabs, once the command that runs is done.
@@ -610,6 +711,20 @@ async fn kill(process: &str) {
 
     if let Err(error) = killed {
         log::warn!("a browser's process did not end: {error}");
+    }
+}
+
+/// Ends every process started with `argument`: the headless Chrome leaves no
+/// lock that names its own.
+async fn end_program(argument: &str) {
+    let ended = Command::new("pkill")
+        .args(["-KILL", "-f", "--", argument])
+        .stderr(Stdio::null())
+        .status()
+        .await;
+
+    if let Err(error) = ended {
+        log::warn!("a browser did not end: {error}");
     }
 }
 
