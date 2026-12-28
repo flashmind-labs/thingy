@@ -413,6 +413,11 @@ async fn interactive_cards_are_replaced_however_they_are_fenced() {
             "Costs $5.\n\nUse `<div>`, a < b.",
             "Costs $5.\n\nUse `<div>`, a < b.",
         ),
+        // What it costs honest text: a joiner that does not show, also in
+        // formulas, in autolinks and in code after a price.
+        ("a<b and $a<b$", "a<WJb and $a<WJb$"),
+        ("<https://example.com>", "<WJhttps://example.com>"),
+        ("Costs $5, use `Vec<u8>`", "Costs $5, use `Vec<WJu8>`"),
     ];
     let chat = h
         .chat_of(cases.iter().map(|(sent, _)| replied(sent)).collect())
