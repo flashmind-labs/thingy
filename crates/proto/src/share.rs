@@ -20,6 +20,8 @@ const APP_PREFIX: &str = "thingy://share#";
 const TICKET_VERSION: u8 = 1;
 /// The version, the server's ID and the secret.
 const TICKET_BYTES: usize = 1 + 32 + 32;
+/// The shortest text read as a ticket: the version and the server's ID.
+const MIN_TICKET_BYTES: usize = 1 + 32;
 const CODE_CONTEXT: &str = "thingy-share-code/1";
 
 /// The random part of a share link. Whoever holds it may ask for the chat.
@@ -84,10 +86,14 @@ impl FromStr for ShareTicket {
             .decode(ticket)
             .map_err(|_| TicketError::Malformed)?;
 
-        // The version comes first: a newer ticket may have another length.
+        // The version comes before the length: a newer ticket may be longer.
+        // Shorter text than a version and an ID is not a ticket at all.
         let (&version, rest) = bytes.split_first().ok_or(TicketError::Malformed)?;
         if version != TICKET_VERSION {
-            return Err(TicketError::Version);
+            return Err(match bytes.len() {
+                ..MIN_TICKET_BYTES => TicketError::Malformed,
+                _ => TicketError::Version,
+            });
         }
 
         let (server, secret) = rest

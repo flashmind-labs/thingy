@@ -62,6 +62,8 @@ fn a_share_link_of_another_version_length_or_host_is_refused() {
         Err(TicketError::Malformed)
     );
     assert_eq!(read(&[]), Err(TicketError::Malformed));
+    assert_eq!(read(&newer[..33]), Err(TicketError::Version));
+    assert_eq!(read(&newer[..32]), Err(TicketError::Malformed));
 
     let body = body(&ticket());
     for link in [
@@ -69,6 +71,8 @@ fn a_share_link_of_another_version_length_or_host_is_refused() {
         format!("https://thingy.flashmind.com/x#{body}"),
         format!("thingy://other#{body}"),
         "not a link".to_owned(),
+        // Valid base64 of another first byte, too short to be a ticket.
+        "test".to_owned(),
     ] {
         assert_eq!(
             link.parse::<ShareTicket>(),
@@ -140,6 +144,37 @@ fn a_share_request_sends_its_secret_as_bytes_and_hides_it_in_logs() {
 }
 
 #[test]
+fn replies_and_receipts_keep_their_bytes() {
+    let copy = SharedCopy {
+        title: "Trip".to_owned(),
+        messages: vec![SharedText {
+            from: Speaker::User,
+            text: "hi".to_owned(),
+            sent_at: 1,
+        }],
+    };
+
+    // A variant without data is its name alone.
+    assert_eq!(
+        http::encode(&PeerReply::Unavailable).unwrap(),
+        b"\xabUnavailable"
+    );
+
+    // A map of one: the variant's name, then the copy's fields by name.
+    let expected = [
+        &b"\x81\xa4Copy"[..],
+        b"\x82\xa5title\xa4Trip",
+        b"\xa8messages\x91",
+        b"\x83\xa4from\xa4user\xa4text\xa2hi\xa7sent_at\x01",
+    ]
+    .concat();
+    assert_eq!(http::encode(&PeerReply::Copy(copy)).unwrap(), expected);
+
+    // An empty map.
+    assert_eq!(http::encode(&PeerReceipt {}).unwrap(), b"\x80");
+}
+
+#[test]
 fn a_reply_from_a_newer_server_is_an_error() {
     #[derive(Serialize)]
     enum Newer {
@@ -184,4 +219,14 @@ fn printing_a_made_share_does_not_show_its_link() {
 
     assert!(!printed.contains(&body(&ticket())));
     assert!(printed.contains("SecretText(hidden)"));
+}
+
+/// `report_id` shares its base32 with `share_code`, and stored reports are
+/// named by it, so it may not change.
+#[test]
+fn a_report_keeps_its_id() {
+    assert_eq!(
+        thingy_proto::report::report_id(b"a report"),
+        "gplqeva7kfblfezj"
+    );
 }
