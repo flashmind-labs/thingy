@@ -119,6 +119,10 @@ const MOVED: &[(&str, &[&str])] = &[
     ("user_profile_entries", &[]),
     // So do person profiles; one of nobody linked never clashes.
     ("person_profiles", &["entity_id"]),
+    // Chats move with the account, and so do the shares of them.
+    ("chat_shares", &[]),
+    ("share_people", &["key"]),
+    ("incoming_shares", &[]),
 ];
 
 /// Characters unambiguous aloud and in any font: no 0/O, 1/I/L or U/V.

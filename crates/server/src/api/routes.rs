@@ -52,7 +52,7 @@ use super::{
         start_provider_auth, start_telegram_auth, submit_telegram_code, submit_telegram_password,
         test_owner_model, use_rayfish_for_mcp, use_tailscale_for_mcp,
     },
-    *,
+    shares, *,
 };
 use crate::api::router::Router;
 
@@ -313,4 +313,8 @@ pub fn router() -> Router {
         .call(super::people::delete_member_data)
         .call(super::people::set_shared_use)
         .call(list_active_runs)
+        .call(shares::preview_share)
+        .call(shares::make_share)
+        .call(shares::list_shares)
+        .call(shares::cancel_share)
 }

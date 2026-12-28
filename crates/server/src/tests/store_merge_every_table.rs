@@ -209,6 +209,13 @@ const BOTH: &[&str] = &[
      VALUES ($1, 'gmail', 'same', '{chat}')",
     "INSERT INTO routine_waits (id, user_id, cron_id, chat_id, wait_for, label, task, stands_alone, left_to_do)
      VALUES (gen_random_uuid(), $1, gen_random_uuid(), '{chat}', 'mac_connected', 'l', 't', false, 'rest')",
+    "INSERT INTO chat_shares (id, user_id, chat_id, title, copy, secret_hash, state, expires_at)
+     VALUES (gen_random_uuid(), $1, '{chat}', 'Trip', decode('80', 'hex'), convert_to('{t}', 'UTF8'),
+         'open', now())",
+    "INSERT INTO share_people (id, user_id, key, name)
+     VALUES (gen_random_uuid(), $1, decode('00', 'hex'), 'Ana {t}')",
+    "INSERT INTO incoming_shares (id, user_id, sender_key, secret, state, expires_at)
+     VALUES (gen_random_uuid(), $1, decode('00', 'hex'), decode('00', 'hex'), 'waiting', now())",
 ];
 
 /// Rows only the source has, none clashing with the target's but the one grant.
@@ -247,6 +254,7 @@ const DROPPED: &[(&str, i64)] = &[
     ("credentials", 1),
     ("devices", 1),
     ("secrets", 1),
+    ("share_people", 1),
     ("event_polls", 1),
     ("event_topics", 1),
     ("event_triggers", 1),

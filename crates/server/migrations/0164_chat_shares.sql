@@ -1,0 +1,55 @@
+-- A copy of a chat's text, frozen when the user shares it, for another server to fetch.
+CREATE TABLE chat_shares (
+    id UUID PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users (id) ON UPDATE CASCADE ON DELETE CASCADE,
+    chat_id UUID NOT NULL REFERENCES chats (id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    -- A `SharedCopy` in named msgpack, as it is sent.
+    copy BYTEA NOT NULL,
+    -- A hash of the link's secret; the secret itself is not kept.
+    secret_hash BYTEA NOT NULL UNIQUE,
+    -- 'expired' is what an open or bound share past `expires_at` is read as.
+    state TEXT NOT NULL CHECK (state IN ('open', 'bound', 'delivered', 'cancelled')),
+    -- The one server key that may fetch it, once there is one.
+    bound_key BYTEA,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX chat_shares_user ON chat_shares (user_id, created_at);
+CREATE INDEX chat_shares_chat ON chat_shares (chat_id);
+
+-- A server that waits for the user to approve its key.
+CREATE TABLE chat_share_requests (
+    id UUID PRIMARY KEY,
+    share_id UUID NOT NULL REFERENCES chat_shares (id) ON DELETE CASCADE,
+    requester_key BYTEA NOT NULL,
+    claimed_name TEXT,
+    UNIQUE (share_id, requester_key)
+);
+
+-- A server key the user saved under a name.
+CREATE TABLE share_people (
+    id UUID PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users (id) ON UPDATE CASCADE ON DELETE CASCADE,
+    key BYTEA NOT NULL,
+    name TEXT NOT NULL,
+    UNIQUE (user_id, key)
+);
+
+-- A share the user opened from someone's link.
+CREATE TABLE incoming_shares (
+    id UUID PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users (id) ON UPDATE CASCADE ON DELETE CASCADE,
+    sender_key BYTEA NOT NULL,
+    -- The link's secret, sealed: it is sent again until the copy is here.
+    secret BYTEA NOT NULL,
+    state TEXT NOT NULL,
+    copy BYTEA,
+    chat_id UUID REFERENCES chats (id) ON DELETE SET NULL,
+    expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX incoming_shares_user ON incoming_shares (user_id);
+
+-- Who a copied chat came from, and the messages that came with it.
+ALTER TABLE chats ADD COLUMN shared_from TEXT;
+ALTER TABLE messages ADD COLUMN copied BOOLEAN NOT NULL DEFAULT FALSE;

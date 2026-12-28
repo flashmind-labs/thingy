@@ -1,0 +1,487 @@
+//! Sharing a chat, end to end: an app previews, makes, lists and cancels a
+//! share over HTTP, and the server keeps only the chat's text.
+
+use async_trait::async_trait;
+use chrono::{TimeDelta, Utc};
+use flashmind::{
+    core::Conversation,
+    types::{
+        AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider,
+        StreamEvent,
+    },
+};
+use iroh::{EndpointId, SecretKey};
+use std::sync::Arc;
+use thingy_server::{
+    account::user::User,
+    agent::models::ModelChoices,
+    api::http,
+    app::{App, ServerTools, Sharing},
+    protocol::{
+        ApiError, Approval, CancelShare, Chat, DeleteSession, ListShares, MakeShare, PreviewShare,
+        RenameSession, ShareState, ShareTicket, SharedCopy, Speaker, Upload, client::Client,
+    },
+    push::Pulse,
+    store::{CreateRun, FinishedTurn, RunStatus, Step, StepBody, TestDb, TurnRecord},
+};
+use uuid::Uuid;
+
+/// A reply with an interactive block, which must not travel.
+const CARD_REPLY: &str = "Here:\n\n```openui\nroot = Stack([])\n```\n\nEnjoy.";
+const NOTE: &str = "[Interactive card, not shared]";
+
+/// A model that gives every call the same reply.
+struct Replies;
+
+#[async_trait]
+impl LlmProvider for Replies {
+    fn name(&self) -> &str {
+        "test"
+    }
+    fn provider(&self) -> Provider {
+        Provider::OpenAi
+    }
+    fn complete(&self, _request: CompletionRequest) -> CompletionStream {
+        Box::pin(async_stream::stream! {
+            yield Ok(StreamEvent::ContentDelta(CARD_REPLY.to_owned()));
+            yield Ok(StreamEvent::Finished(FinishReason::Stop));
+        })
+    }
+}
+
+struct Harness {
+    _db: TestDb,
+    app: Arc<App>,
+    apps: http::Local,
+    server: EndpointId,
+    /// The account the app is signed in to.
+    user: Arc<User>,
+}
+
+impl Harness {
+    async fn new() -> Self {
+        let server = SecretKey::generate().public();
+        Self::sharing(Sharing::new(true, true, server), server).await
+    }
+
+    async fn sharing(sharing: Sharing, server: EndpointId) -> Self {
+        let db = TestDb::new().await.expect("test database");
+        let tools = ServerTools {
+            sharing,
+            ..ServerTools::default()
+        };
+        let app = App::new(
+            db.store().await.expect("test store"),
+            Arc::new(Replies),
+            AgentLlmConfig::new("openai:test".parse().expect("a model")),
+            tools,
+            ModelChoices::only("openai:test".parse().expect("a model")),
+        );
+        let apps = http::Local::start(app.clone(), &SecretKey::generate(), Pulse::manual())
+            .await
+            .expect("the apps' HTTP starts");
+        let user = app
+            .sign_in(&phone().public())
+            .await
+            .expect("signing in")
+            .expect("the first key owns the server")
+            .user;
+        Self {
+            _db: db,
+            app,
+            apps,
+            server,
+            user,
+        }
+    }
+
+    fn client(&self) -> Client {
+        Client::new(self.apps.url(), phone()).expect("a client")
+    }
+
+    /// Another account on the same server.
+    async fn other(&self) -> Arc<User> {
+        let account = self.app.store.account("bob").await.expect("the store");
+        self.app.user_for(&account.expect("bob has an account"))
+    }
+
+    /// A new chat of the user's that holds `steps`.
+    async fn chat_of(&self, steps: Vec<StepBody>) -> Uuid {
+        let chat = Uuid::new_v4();
+        self.add(chat, steps).await;
+        chat
+    }
+
+    /// Saves a turn of `steps` in `chat`.
+    async fn add(&self, chat: Uuid, steps: Vec<StepBody>) {
+        let request = Uuid::new_v4().to_string();
+        let created = self.user.create_run(chat, &request, "asked").await;
+        let CreateRun::Created(run) = created.expect("the run is saved") else {
+            panic!("the run was not created");
+        };
+        let start = Utc::now();
+        let steps: Vec<Step> = steps
+            .into_iter()
+            .zip(0..)
+            .map(|(body, at)| Step {
+                sent_at: start + TimeDelta::milliseconds(at),
+                body,
+            })
+            .collect();
+        let turn = FinishedTurn {
+            context: &Conversation::new(),
+            prompt_tokens: None,
+            steps: &steps,
+            bump: true,
+            carried: TurnRecord::default(),
+            thoughts: &[],
+        };
+        self.user
+            .finish(&run, Some(turn), RunStatus::Completed)
+            .await
+            .expect("the turn is saved");
+    }
+
+    /// The error `PreviewShare` and `MakeShare` both give for `chat`.
+    async fn refusal(&self, chat: Uuid) -> ApiError {
+        let client = self.client();
+        let preview = api_error(client.call(&PreviewShare { session_id: chat }).await);
+        let make = MakeShare {
+            session_id: chat,
+            person: None,
+        };
+        assert_eq!(api_error(client.call(&make).await), preview);
+        preview
+    }
+}
+
+fn phone() -> SecretKey {
+    SecretKey::from_bytes(&[3; 32])
+}
+
+fn api_error<T: std::fmt::Debug>(reply: anyhow::Result<T>) -> ApiError {
+    reply
+        .expect_err("the request is refused")
+        .downcast()
+        .expect("an API error")
+}
+
+fn asked(content: &str) -> StepBody {
+    StepBody::User {
+        content: content.to_owned(),
+        turn: TurnRecord::default(),
+    }
+}
+
+fn replied(content: &str) -> StepBody {
+    StepBody::Assistant {
+        content: content.to_owned(),
+    }
+}
+
+fn texts(copy: &SharedCopy) -> Vec<(Speaker, &str)> {
+    copy.messages
+        .iter()
+        .map(|message| (message.from, message.text.as_str()))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_share_holds_only_text() {
+    let h = Harness::new().await;
+    let client = h.client();
+    let chat = Uuid::new_v4();
+    // A real turn with an attached file.
+    let mut replies = client
+        .stream(&Chat {
+            browser: false,
+            trips: false,
+            session_id: chat,
+            request_id: Uuid::new_v4(),
+            message: "Plan the trip".into(),
+            images: Vec::new(),
+            model: None,
+            thinking: None,
+            platform: None,
+            files: vec![Upload {
+                name: "notes.txt".into(),
+                mime: "text/plain".into(),
+                data: b"FILE-CONTENTS".to_vec(),
+            }],
+            research: false,
+            voice: None,
+            spoken: false,
+            screen: None,
+            progress: false,
+            secrets: false,
+            choices: false,
+            agents: false,
+            thinking_pick: None,
+            model_pick: None,
+            bot_id: None,
+        })
+        .await
+        .expect("the chat starts");
+    while replies.next().await.expect("the stream reads").is_some() {}
+    let rename = RenameSession {
+        id: chat.to_string(),
+        title: "Trip".into(),
+    };
+    client.call(&rename).await.expect("renamed");
+    h.add(
+        chat,
+        vec![
+            asked("Send it"),
+            StepBody::Tool {
+                call_id: "call-1".into(),
+                name: "read_email".into(),
+                output: "TOOL-OUTPUT".into(),
+                success: true,
+                description: "Reading TOOL-OUTPUT".into(),
+                arguments: "{\"id\":\"TOOL-ARGUMENTS\"}".into(),
+            },
+            StepBody::Approval {
+                query_id: "query-1".into(),
+                approval: Approval {
+                    app: "Mail".into(),
+                    action: "send APPROVAL".into(),
+                    fields: Vec::new(),
+                    arguments: String::new(),
+                },
+            },
+            replied("Done."),
+        ],
+    )
+    .await;
+
+    let copy = client
+        .call(&PreviewShare { session_id: chat })
+        .await
+        .expect("a preview");
+    let card = format!("Here:\n\n{NOTE}\n\nEnjoy.");
+    assert_eq!(
+        texts(&copy),
+        [
+            (Speaker::User, "Plan the trip"),
+            (Speaker::Assistant, card.as_str()),
+            (Speaker::User, "Send it"),
+            (Speaker::Assistant, "Done."),
+        ]
+    );
+    assert_eq!(copy.title, "Trip");
+    assert!(copy.messages.iter().all(|message| message.sent_at > 0));
+
+    let before = Utc::now();
+    let make = MakeShare {
+        session_id: chat,
+        person: None,
+    };
+    let made = client.call(&make).await.expect("a share");
+    assert_eq!(made.session_id, chat);
+    assert_eq!(made.title, copy.title);
+    assert_eq!(made.state, ShareState::Open);
+    let week = TimeDelta::days(7);
+    assert!(made.expires_at >= (before + week).timestamp_millis());
+    assert!(made.expires_at <= (Utc::now() + week).timestamp_millis());
+
+    let url = made.url.expect("the new share has a link");
+    let ticket: ShareTicket = url.expose().parse().expect("a share link");
+    assert_eq!(ticket.server, h.server);
+    assert_eq!(url.expose(), ticket.web_url());
+
+    // The link is given once.
+    let listed = client.call(&ListShares {}).await.expect("the shares");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, made.id);
+    assert_eq!(listed[0].url, None);
+}
+
+#[tokio::test]
+async fn interactive_cards_are_replaced_however_they_are_fenced() {
+    let h = Harness::new().await;
+    let cases = [
+        ("a\n\n~~~openui\nroot = 1\n~~~\n\nb", "a\n\nNOTE\n\nb"),
+        ("a\n```openui\nroot = 1\n```\nb", "a\nNOTE\nb"),
+        ("a\n\n```openui\nroot = 1\n\nstill the card", "a\n\nNOTE"),
+        ("````OpenUI-Lang\n```\nroot = 1\n````", "NOTE"),
+        ("``` openui extra\nroot = 1\n```", "NOTE"),
+        ("> ```openui\n> root = 1\n> ```\n\nb", "> NOTE\n\nb"),
+        ("- ```openui\n  root = 1\n  ```\n- b", "- NOTE\n- b"),
+        ("```openui\n1\n```\n\n```openui\n2\n```", "NOTE\n\nNOTE"),
+        // The desktop drops this character before it reads the fences.
+        ("``\u{E000}`openui\nroot = 1\n```", "NOTE"),
+        ("```rust\nfn main() {}\n```", "```rust\nfn main() {}\n```"),
+        ("Write ```openui``` blocks.", "Write ```openui``` blocks."),
+    ];
+    let chat = h
+        .chat_of(cases.iter().map(|(sent, _)| replied(sent)).collect())
+        .await;
+
+    let copy = h
+        .client()
+        .call(&PreviewShare { session_id: chat })
+        .await
+        .expect("a preview");
+
+    let shared: Vec<&str> = copy.messages.iter().map(|m| m.text.as_str()).collect();
+    let expected: Vec<String> = cases
+        .iter()
+        .map(|(_, shared)| shared.replace("NOTE", NOTE))
+        .collect();
+    assert_eq!(shared, expected);
+}
+
+#[tokio::test]
+async fn an_empty_or_oversized_chat_is_not_shared() {
+    let h = Harness::new().await;
+    let empty = h.chat_of(vec![asked("")]).await;
+    // One byte of text more than a whole copy may hold.
+    let long = "a".repeat(4 * 1024 * 1024 + 1);
+    let oversized = h.chat_of(vec![asked(&long)]).await;
+
+    for (chat, says) in [(empty, "no text"), (oversized, "too long")] {
+        let refusal = h.refusal(chat).await;
+        assert!(
+            matches!(&refusal, ApiError::BadRequest { message } if message.contains(says)),
+            "{refusal:?}"
+        );
+    }
+
+    assert_eq!(h.refusal(Uuid::new_v4()).await, ApiError::NotFound {});
+    let listed = h.client().call(&ListShares {}).await.expect("the shares");
+    assert!(listed.is_empty());
+}
+
+#[tokio::test]
+async fn deleting_a_chat_cancels_its_share() {
+    let h = Harness::new().await;
+    let client = h.client();
+    let chat = h.chat_of(vec![asked("hi")]).await;
+    let kept = h.chat_of(vec![asked("there")]).await;
+
+    for session_id in [chat, kept] {
+        let make = MakeShare {
+            session_id,
+            person: None,
+        };
+        client.call(&make).await.expect("a share");
+    }
+
+    let delete = DeleteSession {
+        id: chat.to_string(),
+    };
+    client.call(&delete).await.expect("the chat is deleted");
+
+    let listed = client.call(&ListShares {}).await.expect("the shares");
+    let chats: Vec<Uuid> = listed.iter().map(|share| share.session_id).collect();
+    assert_eq!(chats, [kept]);
+}
+
+#[tokio::test]
+async fn a_cancelled_share_is_listed_as_cancelled() {
+    let h = Harness::new().await;
+    let client = h.client();
+    let chat = h.chat_of(vec![asked("hi")]).await;
+    let make = MakeShare {
+        session_id: chat,
+        person: None,
+    };
+    let older = client.call(&make).await.expect("a share");
+    let made = client.call(&make).await.expect("another share");
+
+    let cancel = CancelShare { id: made.id };
+    client.call(&cancel).await.expect("cancelled");
+    client
+        .call(&cancel)
+        .await
+        .expect("cancelling again is fine");
+
+    let listed = client.call(&ListShares {}).await.expect("the shares");
+    let states: Vec<_> = listed.iter().map(|s| (s.id, s.state)).collect();
+    assert_eq!(
+        states,
+        [
+            (made.id, ShareState::Cancelled),
+            (older.id, ShareState::Open)
+        ]
+    );
+
+    let unknown = CancelShare { id: Uuid::new_v4() };
+    assert_eq!(
+        api_error(client.call(&unknown).await),
+        ApiError::NotFound {}
+    );
+}
+
+#[tokio::test]
+async fn a_share_of_another_account_is_not_found() {
+    let h = Harness::new().await;
+    let chat = h.chat_of(vec![asked("hi")]).await;
+    let make = MakeShare {
+        session_id: chat,
+        person: None,
+    };
+    let made = h.client().call(&make).await.expect("a share");
+    let other = h.other().await;
+    let shares = h.app.shares();
+
+    assert_eq!(
+        shares.preview(&other, chat).await.expect_err("not theirs"),
+        ApiError::NotFound {}
+    );
+    assert_eq!(
+        shares
+            .make(&other, chat, None)
+            .await
+            .expect_err("not theirs"),
+        ApiError::NotFound {}
+    );
+    assert_eq!(
+        shares.cancel(&other, made.id).await,
+        Err(ApiError::NotFound {})
+    );
+    assert!(shares.list(&other).await.expect("their shares").is_empty());
+
+    let unknown_person = MakeShare {
+        session_id: chat,
+        person: Some(Uuid::new_v4()),
+    };
+    assert_eq!(
+        api_error(h.client().call(&unknown_person).await),
+        ApiError::NotFound {}
+    );
+    let listed = h.client().call(&ListShares {}).await.expect("the shares");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].state, ShareState::Open);
+}
+
+#[tokio::test]
+async fn sharing_needs_iroh_and_a_saved_key() {
+    let server = SecretKey::generate().public();
+
+    for (sharing, setting) in [
+        (Sharing::new(false, true, server), "iroh"),
+        (Sharing::new(false, false, server), "iroh"),
+        (Sharing::new(true, false, server), "secret_key"),
+    ] {
+        let h = Harness::sharing(sharing, server).await;
+        let chat = h.chat_of(vec![asked("hi")]).await;
+        let client = h.client();
+        let make = MakeShare {
+            session_id: chat,
+            person: None,
+        };
+
+        let refusal = api_error(client.call(&make).await);
+        assert!(
+            matches!(&refusal, ApiError::BadRequest { message } if message.contains(setting)),
+            "{refusal:?}"
+        );
+        // The text can still be looked at, and nothing was shared.
+        client
+            .call(&PreviewShare { session_id: chat })
+            .await
+            .expect("a preview");
+        assert!(client.call(&ListShares {}).await.expect("none").is_empty());
+    }
+}

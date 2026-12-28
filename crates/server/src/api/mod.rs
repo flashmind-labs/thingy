@@ -43,6 +43,7 @@ pub(crate) mod retired;
 mod secrets;
 mod sessions;
 mod settings;
+mod shares;
 mod transcribe;
 mod updates;
 pub(crate) mod webhooks;

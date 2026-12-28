@@ -6820,6 +6820,7 @@ dependencies = [
  "mime_guess",
  "pdf-extract",
  "pgvector",
+ "pulldown-cmark",
  "qrcode",
  "rand 0.10.5",
  "ray-proto",

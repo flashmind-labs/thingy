@@ -23,6 +23,7 @@ mod rayfish;
 mod routines;
 mod runs;
 mod sessions;
+mod shares;
 mod starters;
 mod tailscale;
 

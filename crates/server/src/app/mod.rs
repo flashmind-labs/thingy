@@ -28,6 +28,7 @@ pub use provider_routing::BackgroundModel;
 pub(crate) use server_keys::clean_key;
 pub use server_keys::{ConfigServiceKeys, ServerKeysRuntime, build_realtime, build_speaker};
 mod run;
+pub(crate) mod shares;
 mod skills;
 mod starters;
 mod submit;
@@ -39,6 +40,7 @@ mod voice;
 pub use live_talk::TalkError;
 pub use notice::{Answer, Draws, Message, Reach, Sight, UserNotice};
 pub(crate) use owner_models::openrouter_model;
+pub use shares::{Shares, Sharing};
 pub(crate) use vault::VaultProxy;
 pub use voice::LiveTranscription;
 
@@ -162,6 +164,8 @@ pub struct App {
     pub subagents: crate::agent::subagents::Subagents,
     /// The agents running in chat turns, and their calls waiting for the user.
     agents: agents::Agents,
+    /// Chat text shared with other servers.
+    shares: Shares,
     /// The server's one owner (see `crate::account::instance`).
     instance: Instance,
     /// Agents that read finished chats over (see `crate::memory::watchers`).
@@ -231,6 +235,8 @@ pub struct ServerTools {
     pub http_listen: Option<SocketAddr>,
     /// The server's public endpoint ID, returned by `GET /server`.
     pub server_id: Option<EndpointId>,
+    /// Whether chats can be shared with other servers; off by default.
+    pub sharing: Sharing,
     /// Live OAuth provider runtime (ChatGPT + OpenRouter hot-swap).
     pub provider_auth: Option<Arc<ProviderAuthRuntime>>,
     /// Live configurable server service keys runtime.
@@ -333,6 +339,7 @@ impl App {
             public_url,
             http_listen,
             server_id,
+            sharing,
             provider_auth,
             server_keys,
             browser,
@@ -420,6 +427,7 @@ impl App {
             listeners: crate::routines::listeners::Hub::default(),
             subagents,
             agents: agents::Agents::default(),
+            shares: Shares::new(sharing),
             instance: Instance::new(instance),
             watchers: crate::memory::watchers::Hub::default(),
             credential_key,
@@ -537,6 +545,10 @@ impl App {
     /// The server's public endpoint ID (returned by `GET /server`), when known.
     pub fn server_id(&self) -> Option<EndpointId> {
         self.server_id
+    }
+
+    pub fn shares(&self) -> &Shares {
+        &self.shares
     }
 
     /// The signed in user with `id`.
