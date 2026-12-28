@@ -285,17 +285,21 @@ function WorkBox({ work, box: name, ...value }: WorkBoxValue & { work: WorkView;
     tickClocks();
   }, [shown]);
   if (!shown.heading && !shown.fold && !shown.rows.length && !shown.live) return null;
+
+  const drawRow = (row: WorkRow): ReactNode => {
+    switch (row.kind) {
+      case "thinking": return <Thought key={row.thought.key} value={row.thought} onToggle={open => work.toggleThought(row.thought.index, open)} />;
+      case "agents": return <AgentsCard key={row.key} steps={row.steps} />;
+      case "tool": return <WorkStepRow key={row.step.key} step={row.step} />;
+      case "tools": return <WorkStepsRow key={row.group.key} group={row.group} />;
+      case "script": return <div key={row.step.key} className="dscript"><WorkStepRow step={row.step} /><div className="in" role="group" aria-label="Calls the script made">{row.calls.map(drawRow)}</div></div>;
+    }
+  };
+
   return <div className="tools dcoderlog" data-key={work.key} ref={box}>
     {shown.heading && <AgentTurnHeading value={shown.heading} />}
     {shown.fold && <AgentTurnHeading value={shown.fold} onToggle={() => work.toggleSteps(name)} />}
-    {shown.rows.map(row => {
-      switch (row.kind) {
-        case "thinking": return <Thought key={row.thought.key} value={row.thought} onToggle={open => work.toggleThought(row.thought.index, open)} />;
-        case "agents": return <AgentsCard key={row.key} steps={row.steps} />;
-        case "tool": return <WorkStepRow key={row.step.key} step={row.step} />;
-        case "tools": return <WorkStepsRow key={row.group.key} group={row.group} />;
-      }
-    })}
+    {shown.rows.map(drawRow)}
     {shown.live && <LiveLineView value={shown.live} />}
   </div>;
 }

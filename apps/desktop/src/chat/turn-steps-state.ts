@@ -217,8 +217,46 @@ export type WorkRowAt =
   | { kind: "thinking"; index: number; thought: TurnThought }
   | { kind: "tool"; index: number; step: Step }
   | { kind: "tools"; index: number; steps: Step[] }
+  /// A script, with the rows of the calls it made inside it.
+  | { kind: "script"; index: number; step: Step; calls: WorkRowAt[] }
   /// Agents spawned one after another share a card.
   | { kind: "agents"; index: number; steps: Step[] };
+
+/// The call whose script made call `id`, as the server names such calls.
+const scriptOf = (id: string): string | null => /^(.+):js:\d+$/.exec(id)?.[1] ?? null;
+
+/// How many calls of a script show one by one; those of a longer script
+/// share a row where they repeat, so a loop does not fill the box.
+const SCRIPT_CALLS_APART = 5;
+
+type IndexedCall = { index: number; step: Step };
+
+/// The calls among `shown` that a script also in `shown` made, by the
+/// script's id. Agents keep their own card.
+function callsByScript(shown: readonly IndexedCall[]): Map<string, IndexedCall[]> {
+  const ids = new Set(shown.map(call => call.step.id));
+  const calls = new Map<string, IndexedCall[]>();
+
+  for (const call of shown) {
+    const script = scriptOf(call.step.id);
+    if (script === null || !ids.has(script) || call.step.agent) continue;
+    calls.set(script, [...calls.get(script) ?? [], call]);
+  }
+
+  return calls;
+}
+
+/// The row of the script `step` at `index`, which made `calls`.
+function scriptRow(index: number, step: Step, calls: readonly IndexedCall[]): WorkRowAt {
+  const rows: WorkRowAt[] = [];
+
+  for (const call of calls) {
+    if (calls.length > SCRIPT_CALLS_APART) addTool(rows, call.index, call.step);
+    else rows.push({ kind: "tool", ...call });
+  }
+
+  return { kind: "script", index, step, calls: rows };
+}
 
 /// Whether `step` joins the calls of `row`: the same tool, reading the same.
 function joins(row: WorkRowAt | undefined, step: Step): row is Extract<WorkRowAt, { kind: "tool" | "tools" }> {
@@ -292,12 +330,22 @@ export function layout(steps: readonly TurnStep[], phase: TurnPhase, openBoxes: 
     const hides = thinking || each.at.some(index => steps[index].kind === "tool" && !kept(index));
     const opened = openBoxes.has(each.key);
     const shown = opened ? each.at : each.at.filter(index => kept(index) || (!hides && steps[index].kind === "thinking" && !live(index)));
+    const scripts = callsByScript(shown.flatMap(index => {
+      const step = steps[index];
+      return step.kind === "tool" ? [{ index, step: step.step }] : [];
+    }));
+    const nested = new Set([...scripts.values()].flat().map(call => call.index));
     const rows: WorkRowAt[] = [];
 
     for (const index of shown) {
       const step = steps[index];
+
       if (step.kind === "thinking") rows.push({ kind: "thinking", index, thought: step.thought });
-      else if (step.kind === "tool") addTool(rows, index, step.step);
+      else if (step.kind === "tool" && !nested.has(index)) {
+        const calls = scripts.get(step.step.id);
+        if (calls) rows.push(scriptRow(index, step.step, calls));
+        else addTool(rows, index, step.step);
+      }
     }
 
     const fold = hides ? { summary: progressSummary(each.at.map(index => steps[index]), thinking), opened } : null;

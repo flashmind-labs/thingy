@@ -124,6 +124,30 @@ test("a step opens to what it was called with and what it returned", async ({ pa
   expect(pageErrors(page)).toEqual([]);
 });
 
+test("calls a script made show inside its step, live and read back", async ({ page }) => {
+  const saved = (call_id: string, name: string, label: string) => ({ kind: "tool", call_id, name, label, success: true, route: null, file: null, images: [], products: null, cards: null, chart: null, agent: null, output: "", arguments: null });
+  const loop = Array.from({ length: 6 }, (_, i) => saved(`s2:js:${i}`, "web_scrape", "Scraping: https://example.net"));
+  const history = [{ role: "user", text: "Read them", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [saved("s1", "js", "Js"), saved("s1:js:0", "web_scrape", "Scraping: https://example.com"), saved("s1:js:1", "web_scrape", "Scraping: https://example.org"), saved("s2", "js", "Js"), ...loop, saved("c1", "web_search", "Searching the web"), { kind: "text", html: "<p>Done.</p>" }], replies: [], model: "", cut_short: false }];
+  await openDesktop(page, { open_session: history, session_agents: [], session_files: [], session_sources: [] });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+  await page.locator("#body .tools .hd[data-turn]").click();
+
+  const scripts = page.locator("#body .dscript");
+  await expect(scripts).toHaveCount(2);
+  await expect(scripts.first().locator("> .in > .dcoderen.tool")).toHaveCount(2);
+  await expect(scripts.last().locator("> .in > .dtrun")).toContainText("×6");
+  await expect(page.locator("#body .dcoderlog > .dcoderen.tool")).toHaveCount(1);
+  await page.locator("#body .dcoderlog").first().screenshot({ path: "test-results/scripts.png" });
+
+  await page.evaluate(() => window.__navigation.open({ chat: { session: null } }));
+  const send = await startReply(page, "Read it");
+  await send({ kind: "tool_started", call_id: "l1", name: "js", description: "Js", parent: null });
+  await send({ kind: "tool_started", call_id: "l1:js:0", name: "web_scrape", description: "Scraping: https://example.com", parent: null });
+  await page.locator("#body .tools .hd[data-turn]").last().click();
+  await expect(page.locator("#body .dscript").last().locator("> .in > .dcoderen.tool")).toHaveCount(1);
+  expect(pageErrors(page)).toEqual([]);
+});
+
 test("a saved turn a restart cut off says so under it, with Retry", async ({ page }) => {
   const step = { kind: "tool", name: "web_search", label: null, success: true, route: null, file: null, images: [], products: null, cards: null, chart: null, agent: null, output: "[]", arguments: null };
   const history = [{ role: "user", text: "Find tea", html: "<p>Find tea</p>", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [step], replies: [], model: "", cut_short: true, stopped: "cut_off" }];

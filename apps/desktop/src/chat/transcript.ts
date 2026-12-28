@@ -30,7 +30,7 @@ export interface Turn {
 /// A thought of the turn; `index` is its place in the turn's steps.
 export interface WorkThought { key: string; index: number; text: string; ms: number | null; live: boolean; open: boolean; folding: boolean }
 export type WorkLive = LiveLine;
-export type WorkRow = { kind: "thinking"; thought: WorkThought } | { kind: "agents"; key: string; steps: WorkStep[] } | { kind: "tool"; step: WorkStep } | { kind: "tools"; group: WorkStepGroup };
+export type WorkRow = { kind: "thinking"; thought: WorkThought } | { kind: "agents"; key: string; steps: WorkStep[] } | { kind: "tool"; step: WorkStep } | { kind: "tools"; group: WorkStepGroup } | { kind: "script"; step: WorkStep; calls: WorkRow[] };
 /// A box of thoughts and tool calls, or a text the turn wrote between them.
 /// `face` marks the turn's first text, which Thingy's face sits beside; a
 /// box's `fold` is the line that opens and folds its steps.

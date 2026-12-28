@@ -569,6 +569,7 @@ function shapeHistory(entries: unknown[]): unknown[] {
           const success = Boolean(tool.success);
           steps.push({
             kind: "tool",
+            call_id: callId,
             name,
             label: null,
             success,

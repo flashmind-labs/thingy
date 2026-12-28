@@ -186,8 +186,8 @@ pub struct ToolStep {
     /// the server kept none for, what a tool that takes an `action` did,
     /// read from its result.
     pub label: Option<String>,
-    /// The call's id, to match the step with its `GetToolLabels` entry.
-    #[serde(skip)]
+    /// The call's id, to match the step with its `GetToolLabels` entry and
+    /// with the script that made it.
     call_id: String,
     pub success: bool,
     pub file: Option<SentFile>,

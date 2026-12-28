@@ -25,6 +25,8 @@ import type { AgentRun, ChatBody, Step } from "../ui/turn.ts";
 
 /// A tool call of a saved reply (`ToolStep`).
 export interface ToolStep extends ToolOutput {
+  /// The call's id, which names the script that made it; empty for an agent's call.
+  call_id: string;
   name: string;
   /// What the step showed while it ran, or what it did, when the server kept it.
   label: string | null;
@@ -59,8 +61,10 @@ export function savedCall(x: ToolStep): Step | null {
   if (QUIET_TOOLS.has(x.name)) return null;
   // Copies from before details carried neither.
   const details = { args: typeof x.arguments === "string" ? x.arguments : null, output: typeof x.output === "string" ? x.output : null };
-  if (!x.agent) return { id: "", name: x.name, label: stepLabel(x.name, x.label), state: x.success ? "ok" : "bad", agent: null, ...details };
-  return { id: "", name: x.name, label: stepLabel(x.name, x.label ?? x.agent.task), state: agentState(x.agent), agent: agentRun(x.agent), ...details };
+  // Copies from before steps had their call's id carry none.
+  const id = x.call_id ?? "";
+  if (!x.agent) return { id, name: x.name, label: stepLabel(x.name, x.label), state: x.success ? "ok" : "bad", agent: null, ...details };
+  return { id, name: x.name, label: stepLabel(x.name, x.label ?? x.agent.task), state: agentState(x.agent), agent: agentRun(x.agent), ...details };
 }
 
 /// What the chat shows of an agent the server kept.

@@ -1038,6 +1038,7 @@ button.dachip:hover { border-color: var(--border-hi) }
 /* Calls of one kind in a row as one line that opens to them. */
 .dtrun { display: grid; margin-inline: -6px }
 .dtrun + .dcoderen.tool, .dcoderen.tool + .dtrun, .dtrun + .dtrun { margin-top: -9px }
+.dscript + .dcoderen.tool, .dcoderen.tool + .dscript, .dscript + .dtrun, .dtrun + .dscript, .dscript + .dscript { margin-top: -9px }
 .dtrun > button { all: unset; cursor: pointer; display: grid; grid-template-columns: 16px auto minmax(0, 1fr) 16px; column-gap: 8px; align-items: center; padding: 1px 6px; border-radius: var(--radius-sm); font-size: 12.5px; line-height: 20px; color: var(--fg) }
 .dtrun > button:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) }
 .dtrun > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
@@ -1050,8 +1051,9 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dtrun.open .bd { grid-template-rows: 1fr; opacity: 1 }
 .dtrun .bd > div { overflow: hidden; min-height: 0 }
 .dtrun:not(.open) .bd, .dthink:not(.open) .bd { visibility: hidden; transition: grid-template-rows .22s ease, opacity .22s ease, visibility 0s .22s }
-.dtrun .in { display: flex; flex-direction: column; margin: 2px 0 2px 13px; padding-left: 8px; border-left: 1px solid var(--border) }
+.dtrun .in, .dscript > .in { display: flex; flex-direction: column; margin: 2px 0 2px 13px; padding-left: 8px; border-left: 1px solid var(--border) }
 .dtrun .in .dcoderen.tool + .dcoderen.tool { margin-top: 0 }
+.dscript > .in > :is(.dcoderen.tool, .dtrun) + :is(.dcoderen.tool, .dtrun) { margin-top: 0 }
 @media (prefers-reduced-motion: reduce) { .dtrun .bd, .dtrun .cv { transition: none } }
 /* The agents a turn spawned, as one card. */
 .dteam { border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev); overflow: hidden; font-size: 12.5px; line-height: 18px }

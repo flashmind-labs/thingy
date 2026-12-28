@@ -2,7 +2,7 @@
 // what tools sent under it.
 import { turnState } from "./turn-state.ts";
 import { appendTurn, createTurn, setView, turnsOf, viewOf, type Sent, type SentItem, type Turn, type WorkBlock, type WorkRow, type WorkThought, type WorkView } from "./transcript.ts";
-import { endThinking, layout, liveLine, think, write } from "./turn-steps-state.ts";
+import { endThinking, layout, liveLine, think, write, type WorkRowAt } from "./turn-steps-state.ts";
 import type { AskFile } from "./attach.ts";
 import { type Chart } from "./charts.ts";
 import type { AnsweredChoice } from "./choice-cards-state.ts";
@@ -103,19 +103,21 @@ export function drawWork(turn: Turn) {
   const drawn = new Set(laid.flatMap(block => block.kind === "work" ? block.rows.map(row => row.index) : []));
   // A thought written while folded away never showed open, so it does not fold once it ends.
   for (const [index, step] of steps.entries()) if (step.kind === "thinking" && !drawn.has(index)) step.thought.ended = true;
+  const drawRow = (row: WorkRowAt): WorkRow => {
+    switch (row.kind) {
+      case "tool": return { kind: "tool", step: stepRow(row.step, row.index, stop) };
+      case "tools": return { kind: "tools", group: stepsRow(row.steps, row.index, stop) };
+      case "script": return { kind: "script", step: stepRow(row.step, row.index, stop), calls: row.calls.map(drawRow) };
+      case "agents": {
+        const steps = row.steps.map((step, at) => ({ ...stepRow(step, row.index, stop), key: step.id || `step:${row.index}:${at}` }));
+        return { kind: "agents", key: `agents:${steps[0].key}`, steps };
+      }
+      case "thinking": return { kind: "thinking", thought: thoughtRow(row.thought, `chat:${key}:${row.index}`, row.index, running) };
+    }
+  };
   const blocks = laid.map((block): WorkBlock => block.kind === "text"
     ? { kind: "text", key: block.key, html: block.html, face: block.index === firstText }
-    : { kind: "work", key: block.key, fold: block.fold && turnHeading({ state: "working", start: null, ms: null, stats: block.fold.summary, turn: `${key}:${block.key}`, opened: block.fold.opened }), rows: block.rows.map((row): WorkRow => {
-      switch (row.kind) {
-        case "tool": return { kind: "tool", step: stepRow(row.step, row.index, stop) };
-        case "tools": return { kind: "tools", group: stepsRow(row.steps, row.index, stop) };
-        case "agents": {
-          const steps = row.steps.map((step, at) => ({ ...stepRow(step, row.index, stop), key: step.id || `step:${row.index}:${at}` }));
-          return { kind: "agents", key: `agents:${steps[0].key}`, steps };
-        }
-        case "thinking": return { kind: "thinking", thought: thoughtRow(row.thought, `chat:${key}:${row.index}`, row.index, running) };
-      }
-    }) });
+    : { kind: "work", key: block.key, fold: block.fold && turnHeading({ state: "working", start: null, ms: null, stats: block.fold.summary, turn: `${key}:${block.key}`, opened: block.fold.opened }), rows: block.rows.map(drawRow) });
 
   const ms = data.begun == null ? null : (data.ended ?? Date.now()) - data.begun;
   const thoughtAt = (index: number) => {
