@@ -1225,6 +1225,7 @@ async fn a_highlight_is_kept_with_its_turn_and_only_for_its_user() {
     let history = c
         .call(&GetSession {
             id: session.to_string(),
+            slim: false,
         })
         .await
         .unwrap();
