@@ -242,7 +242,6 @@ test.describe("on a phone", () => {
     const side = page.locator("#side");
     await expect(side).toHaveCSS("box-shadow", "none");
     await page.getByRole("button", { name: "Back", exact: true }).click();
-    await page.getByRole("button", { name: "Menu" }).click();
     await expect(side).not.toHaveCSS("box-shadow", "none");
   });
 });

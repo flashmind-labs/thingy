@@ -7,7 +7,7 @@ import { layerOpen, onLayerChange, popTopLayer } from "../ui/escape.ts";
 import { closeSettings, onSettingsChange, settingsIsOpen } from "../settings/sheet.ts";
 import { pane } from "../bar/pane.ts";
 import { S } from "../bar/core.ts";
-import { closeDrawer, isDrawerOpen, setMobileBackHandler, shell } from "./window-shell.tsx";
+import { closeDrawer, isDrawerOpen, openDrawer, setMobileBackHandler, shell, sidebarIsDrawer } from "./window-shell.tsx";
 import { windowHistory } from "./window-router.ts";
 import { currentLocation, go, goHome } from "./views.ts";
 
@@ -54,6 +54,14 @@ export function canHandleBack(): boolean {
     isDrawerOpen() ||
     awayFromHome()
   );
+}
+
+/// Leaves the page for Home. A chat goes back to the list it is in: the sidebar, open over Home.
+export function leavePage() {
+  const fromChat = S.view === "chat" && awayFromHome();
+  goHome();
+
+  if (fromChat && sidebarIsDrawer()) openDrawer();
 }
 
 /// Keeps the native Android back callback (or browser history sentinel) in sync
@@ -128,7 +136,7 @@ function handleBackAction() {
   if (awayFromHome()) {
     if (S.view === "appperms" || S.view === "mcp") go("apps");
     else if (S.view === "rnew") go("routines");
-    else goHome();
+    else leavePage();
     syncMobileBack();
   }
 }

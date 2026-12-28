@@ -25,6 +25,11 @@ interface Shell {
 
 export const shell = createStore<Shell>(() => ({ shown: false, drawerOpen: false, away: false, parts: { title: "Thingy" } }));
 
+/// Whether the sidebar is a drawer now. On a wide screen it stays beside the page.
+export function sidebarIsDrawer(): boolean {
+  return window.matchMedia("(max-width: 720px), (hover: none) and (pointer: coarse)").matches;
+}
+
 export function openDrawer() {
   if (!shell.getState().drawerOpen) shell.setState({ drawerOpen: true });
 }

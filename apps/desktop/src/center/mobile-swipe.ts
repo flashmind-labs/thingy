@@ -3,8 +3,8 @@
 import { MOBILE } from "../ui/platform.ts";
 import { layerOpen } from "../ui/escape.ts";
 import { settingsIsOpen } from "../settings/sheet.ts";
-import { closeDrawer, isDrawerOpen, openDrawer } from "./window-shell.tsx";
-import { awayFromHome } from "./mobile-back.ts";
+import { closeDrawer, isDrawerOpen, openDrawer, sidebarIsDrawer } from "./window-shell.tsx";
+import { awayFromHome, leavePage } from "./mobile-back.ts";
 import { goHome } from "./views.ts";
 
 const IGNORE_SELECTOR =
@@ -74,8 +74,7 @@ export function initMobileSwipe() {
       return;
     }
     // Only enable drawer swipe when the viewport is in narrow drawer mode.
-    const narrow = window.matchMedia("(max-width: 720px), (hover: none) and (pointer: coarse)").matches;
-    if (!narrow) return;
+    if (!sidebarIsDrawer()) return;
 
     drag = {
       x: touch.clientX,
@@ -149,8 +148,10 @@ export function initMobileSwipe() {
 
     clearDragStyles(current);
 
-    if (current.action === "new" || current.action === "back") {
+    if (current.action === "new") {
       if (commit) goHome();
+    } else if (current.action === "back") {
+      if (commit) leavePage();
     } else if (current.action === "open" && commit && !visible) {
       openDrawer();
     } else if (current.action === "close" && commit && visible) {

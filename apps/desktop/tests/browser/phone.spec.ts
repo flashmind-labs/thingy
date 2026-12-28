@@ -36,11 +36,10 @@ async function openApp(page: Page, responses: Record<string, unknown> = {}) {
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-one" } }));
   await expect(page.locator(".dreplytext").first()).toBeVisible();
 }
-/// Shows the sidebar, a drawer that opens from Home: in a chat the same button goes back there.
+/// Shows the sidebar: Back in a chat opens it, over Home.
 async function openSide(page: Page) {
   await page.getByRole("button", { name: "Back", exact: true }).tap();
   await expect(menuButton(page)).toHaveAccessibleName("Menu");
-  await menuButton(page).tap();
   await expect(page.locator("#side .cc-chat").first()).toBeInViewport();
 }
 /// Shows Settings: the list of its pages, or the page `section` names.
@@ -159,11 +158,24 @@ for (const [phone, use] of Object.entries(PHONES)) test.describe(`on ${phone}`, 
     await expect(page.locator("#ask")).toBeVisible();
   });
 
-  test("the header's Back goes from a chat to Home and stays in the app", async ({ page }) => {
+  /// The ways back from a chat: the system's gesture, a swipe over the chat and the header's arrow.
+  const BACKS: Record<string, (page: Page) => Promise<unknown>> = {
+    "the system's Back": page => page.goBack(),
+    "a swipe right": page => page.locator("#pane-box").evaluate(el => {
+      const send = (type: string, x: number) => el.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { touches: type === "touchend" ? [] : [{ clientX: x, clientY: 300 }] }));
+      send("touchstart", 60); send("touchmove", 160); send("touchmove", 260); send("touchend", 260);
+    }),
+    "the header's Back": page => page.getByRole("button", { name: "Back", exact: true }).tap(),
+  };
+  for (const [name, back] of Object.entries(BACKS)) test(`${name} goes from a chat to the list of chats, then Home, and stays in the app`, async ({ page }) => {
     await openApp(page);
-    await page.getByRole("button", { name: "Back", exact: true }).tap();
+    await back(page);
+    await expect(page.locator("#side .cc-chat").first()).toBeInViewport();
     await expect(menuButton(page)).toHaveAccessibleName("Menu");
-    await page.waitForTimeout(300);
+
+    await expect.poll(() => page.evaluate(() => (window.history.state as { thingyBack?: boolean } | null)?.thingyBack)).toBe(true);
+    await page.goBack();
+    await expect(page.locator("#side .cc-chat").first()).not.toBeInViewport();
     expect(page.url()).toBe("https://app.test/center.html");
     await expect(page.locator("#ask")).toBeVisible();
   });
