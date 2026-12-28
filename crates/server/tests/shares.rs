@@ -412,6 +412,20 @@ async fn interactive_cards_are_replaced_however_they_are_fenced() {
         ("a<b and $a<b$", "a<WJb and $a<WJb$"),
         ("<https://example.com>", "<WJhttps://example.com>"),
         ("Costs $5, use `Vec<u8>`", "Costs $5, use `Vec<u8>`"),
+        // A price does not pair with a `$` inside later code.
+        (
+            "Costs $5. Run `cd \"$HOME\" && ls <dir>`",
+            "Costs $5. Run `cd \"$HOME\" && ls <dir>`",
+        ),
+        (
+            "Costs $5. Match it with `^<tag>$`.",
+            "Costs $5. Match it with `^<tag>$`.",
+        ),
+        (
+            "It is $5, then run `grep 'Vec<u8>$' a.rs`",
+            "It is $5, then run `grep 'Vec<u8>$' a.rs`",
+        ),
+        ("$$\n```openui\nroot = 1\n```\n$$", "$$\nNOTE\n$$"),
     ];
     let chat = h
         .chat_of(cases.iter().map(|(sent, _)| replied(sent)).collect())

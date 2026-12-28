@@ -123,15 +123,16 @@ fn without_cards(text: &str) -> Result<String, Unshareable> {
 }
 
 /// `text` with each fenced `openui` block replaced by `CARD_NOTE`, and every
-/// HTML tag outside code made text. It reads Markdown as the desktop does
-/// (`apps/desktop/core/src/chat/markdown.rs`), which decides what gets drawn.
-/// What LaTeX turns into is for the desktop's renderer to keep safe.
+/// HTML tag outside code made text. It finds blocks and code as the desktop's
+/// renderer does (`apps/desktop/core/src/chat/markdown.rs`), with one
+/// difference: it does not read math, which is inline and moves no fence, so a
+/// `$` price never turns later code into a formula. What math turns into is
+/// for the desktop's renderer to keep safe.
 fn cleaning_pass(text: &str) -> String {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_GFM
-        | Options::ENABLE_MATH;
+        | Options::ENABLE_GFM;
     let mut out = String::with_capacity(text.len());
     let mut kept = 0;
 
