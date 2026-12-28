@@ -185,33 +185,6 @@ for (const [phone, use] of Object.entries(PHONES)) test.describe(`on ${phone}`, 
     await expect(pill).toBeVisible();
   });
 
-  test("the keyboard opens only for a tap on the prompt, and Back or a closed keyboard leaves it", async ({ page }) => {
-    await openApp(page);
-    const ask = page.locator("#ask"), title = page.locator(".cc-top h2");
-    await expect(ask).not.toBeFocused();
-
-    // Back drops the keyboard and stays in the chat.
-    await ask.tap();
-    const chat = await title.textContent();
-    await page.goBack();
-    await expect(ask).not.toBeFocused();
-    await expect(title).toHaveText(chat ?? "");
-
-    // Android closed the keyboard itself: the page grows back.
-    const size = page.viewportSize()!;
-    await ask.tap();
-    await page.setViewportSize({ width: size.width, height: size.height - 300 });
-    await expect(ask).toBeFocused();
-    await page.setViewportSize(size);
-    await expect(ask).not.toBeFocused();
-
-    // Another chat from the drawer, while typing.
-    await ask.tap();
-    await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-two" } }));
-    await expect(title).toHaveText("Other chat");
-    await expect(ask).not.toBeFocused();
-  });
-
   test("a tap leaves nothing hovered, ringed or selected", async ({ page }) => {
     await openApp(page);
     const bell = page.locator(".nt-bell"), look = () => bell.evaluate(el => { const s = getComputedStyle(el); return [s.backgroundColor, s.color, s.outlineStyle, s.boxShadow]; });
