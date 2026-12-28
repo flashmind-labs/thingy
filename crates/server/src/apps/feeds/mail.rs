@@ -152,6 +152,7 @@ impl Email {
             id: self.id.clone(),
             query: format!("{}\n{}", self.subject, clip(&self.body, 300)),
             text: format!("Email:\n{}", self.render(LEARN_EMAIL_CHARS)),
+            at: self.received,
             refs: vec![MemoryRef {
                 kind: MemoryRefKind::Email,
                 id: self.id.clone(),

@@ -18,6 +18,7 @@ pub(crate) mod graph;
 pub mod moves;
 mod needs;
 pub(crate) mod routed_embedding;
+mod sort;
 
 pub(crate) mod did;
 pub(crate) mod keeper;
@@ -203,6 +204,13 @@ impl Hit {
             (Some(from), None) => meta.push(format!("valid_from: {from}")),
             (None, Some(until)) => meta.push(format!("valid_until: {until}")),
             (None, None) => {}
+        }
+
+        if self
+            .valid
+            .ended(Utc::now().with_timezone(&zone).date_naive())
+        {
+            meta.push("over".to_owned());
         }
 
         if let Some(chat) = self.chat {

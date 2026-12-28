@@ -177,7 +177,7 @@ impl Store {
         .await?;
         let mut rows = self.memories_by_ids(user, &ids).await?;
         rows.sort_by_key(|row| ids.iter().position(|id| id == &row.id));
-        rows.retain(|row| !row.kind.is_log());
+        rows.retain(|row| !row.kind.is_episode());
         Ok(rows)
     }
 

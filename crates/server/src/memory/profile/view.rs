@@ -92,7 +92,7 @@ pub fn person_view(row: PersonProfileRow) -> PersonProfile {
 
 /// Heuristic fallback mapping an uncurated user memory into a profile section.
 pub fn classify_memory(row: &MemoryRow, today: NaiveDate) -> Option<ProfileSection> {
-    if row.scope != Scope::User || row.kind.is_log() || looks_operational_noise(&row.content) {
+    if row.scope != Scope::User || row.kind.is_episode() || looks_operational_noise(&row.content) {
         return None;
     }
 

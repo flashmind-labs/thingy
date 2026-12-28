@@ -12,11 +12,12 @@ use crate::{
         AgentAction, AgentName, CompactionSettings, LanguageChoice, Memory, ModelUse,
         SpeakingLanguages,
     },
-    store::{Fact, MEMORY_CATEGORIES, MemoryRow, Noted, SkillPatch, SkillRow},
+    store::{Fact, MEMORY_CATEGORIES, MemoryKind, MemoryRow, Noted, SkillPatch, SkillRow},
     tools::skill_folder,
     voice::stt::{Languages, SPEAKING_CHOICES},
 };
 use anyhow::Result;
+use chrono::{DateTime, Utc};
 use flashmind::llm::openrouter::JevUsage;
 use flashmind::types::TokenUsage;
 use futures::{StreamExt, stream};
@@ -91,15 +92,14 @@ impl User {
         Ok(id)
     }
 
-    /// Replaces a memory's text and refiles it; a stated memory stays stated. Whether it exists.
-    pub async fn update_memory(&self, id: &str, fact: Fact<'_>) -> Result<bool> {
-        let fact = Fact {
-            category: self.category_of(&fact).await,
-            ..fact
-        };
-        let updated = self.store.update_memory(&self.key, id, fact).await?;
-        self.queue_indexing(id);
-        Ok(updated)
+    /// Files a memory as `kind`, which happened at `at`; returns whether it changed.
+    pub(crate) async fn set_memory_kind(
+        &self,
+        id: &str,
+        kind: MemoryKind,
+        at: DateTime<Utc>,
+    ) -> Result<bool> {
+        self.store.set_kind(&self.key, id, kind, at).await
     }
 
     /// Replaces a memory's text from the Memories screen; it then counts as stated by the user.

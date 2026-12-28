@@ -5,7 +5,7 @@ use crate::{
     protocol::MemorySource,
     store::{MemoryRef, MemoryRow, Scope},
 };
-use chrono::{NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use std::fmt::Write;
 
 /// The memories shown to a learner, with ids it can update or forget.
@@ -62,6 +62,8 @@ pub struct Reading {
     pub query: String,
     /// What the learner reads, headed by what it is.
     pub text: String,
+    /// When it was written.
+    pub at: DateTime<Utc>,
     /// Structured references pointing back to this email or Slack thread.
     pub refs: Vec<MemoryRef>,
 }

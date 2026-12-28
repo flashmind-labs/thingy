@@ -36,14 +36,14 @@ Start with read_new, and read every page of it. Then store one memory per fact, 
 - facts about the user and the people, pets, places and things in their life
 - preferences, and how they want Thingy to behave
 - plans, appointments and deadlines, with valid_until when they end
-- events and experiences they mention
+- events and experiences they mention, each as its own event memory with the time it happened
 - decisions they made, and promises they or others made
 - actions Thingy took with a real outcome or lasting effect (email or message sent to whom about what, event booked or changed, purchase made, files created/moved/edited/deleted, settings or config changed, tasks or issues created)
 - information they looked up and then used, or findings from their own data that matter later
 
 Fold repeated steps into one memory (\"Thingy moved 22 emails from Ana to Archive.\"), use a step's time for at, and store unresolved failures that matter (\"Thingy could not book the table at Sala; the site was down.\").
 
-Actions and events are a log: the memory tool finds them when the user asks what happened, but they are left out of what Thingy recalls by itself, and once the chat is over one task's log is merged into a single summary. So store one action memory per task and outcome, not one per step, and store anything a later chat needs to know as its own fact, preference, person, plan or decision memory, such as a new contact, a booking that still holds, or where the user files their receipts.
+kind event is for what happened in the user's life, and kind action only for what Thingy did. Actions are a log: the memory tool finds them when the user asks what happened, but they are left out of what Thingy recalls by itself, and once the chat is over one task's log is merged into a single summary. So store one action memory per task and outcome, not one per step, and store anything a later chat needs to know as its own fact, preference, person, plan or decision memory, such as a new contact, a booking that still holds, or where the user files their receipts.
 
 Past chats stay searchable by keyword, so skip ephemeral noise:
 - small talk, thanks, greetings, and general knowledge they did not act on
@@ -731,6 +731,8 @@ impl RememberTool {
             .ok_or_else(|| anyhow!("kind must be one of {}", keeper_kinds().join(", ")))?;
         let from = day_arg(args, "valid_from")?;
         let until = day_arg(args, "valid_until")?;
+        let valid = Validity { from, until };
+        let kind = kind.on(&valid);
         let refs = match args.get("refs") {
             Some(value) if !value.is_null() => MemoryRef::parse_list(value)?,
             _ => Vec::new(),
@@ -748,7 +750,7 @@ impl RememberTool {
             content: &text,
             category: None,
             source: MemorySource::Learned {},
-            valid: Some(Validity { from, until }),
+            valid: Some(valid),
             origin: Some(Origin {
                 reference: ledger.session_id.clone(),
                 quote: None,
@@ -773,6 +775,19 @@ impl RememberTool {
 
             return Err(anyhow!(
                 "{old} is not one of the user's memories; leave replaces out to store a new one"
+            ));
+        }
+
+        // The chat's own `memory` call may have stored the event already.
+        if kind == MemoryKind::Event
+            && let Some(known) = ledger.user.known_memory(&fact).await?.filter(|known| {
+                let day = |at: DateTime<Utc>| at.with_timezone(&ledger.zone).date_naive();
+                known.kind == kind && day(known.at) == day(at)
+            })
+        {
+            return Ok(format!(
+                "Not stored: already known as [{}] {}.",
+                known.id, known.content
             ));
         }
 
@@ -826,8 +841,8 @@ impl RememberTool {
     }
 }
 
-/// The kinds the keeper stores; summaries are written when a chat's logs are merged.
-fn keeper_kinds() -> Vec<&'static str> {
+/// The kinds a model may store; summaries are written when a chat's logs are merged.
+pub(crate) fn keeper_kinds() -> Vec<&'static str> {
     let summary: &str = MemoryKind::Summary.as_ref();
     MemoryKind::VARIANTS
         .iter()

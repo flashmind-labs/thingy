@@ -31,7 +31,7 @@ impl User {
             .memories_by_ids(std::slice::from_ref(&request.id))
             .await?
             .pop()
-            .filter(|row| !row.kind.is_log() && row.content == request.content)
+            .filter(|row| !row.kind.is_episode() && row.content == request.content)
             .ok_or_else(conflict)?;
         let scope = row.scope.stored().unwrap_or_default();
         let mut observation = request
@@ -112,7 +112,7 @@ impl User {
         };
         ensure!(
             rows.iter()
-                .all(|row| row.scope == first.scope && !row.kind.is_log()),
+                .all(|row| row.scope == first.scope && !row.kind.is_episode()),
             "choose facts from one scope"
         );
 
@@ -163,7 +163,7 @@ impl User {
     pub(crate) async fn inspect_memory(&self, id: &str) -> Result<Batch> {
         let rows = self.memories_by_ids(&[id.to_owned()]).await?;
         ensure!(
-            rows.first().is_some_and(|r| !r.kind.is_log()),
+            rows.first().is_some_and(|r| !r.kind.is_episode()),
             "memory not found or is an action log"
         );
         let known = self.store.known_observations(&self.key, &rows).await?;

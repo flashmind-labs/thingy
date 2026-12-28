@@ -86,7 +86,7 @@ impl Lookup {
                 Ok(hits
                     .into_iter()
                     .filter(|hit| {
-                        !hit.kind.is_log() && !self.batch.rows.iter().any(|r| r.id == hit.id)
+                        !hit.kind.is_episode() && !self.batch.rows.iter().any(|r| r.id == hit.id)
                     })
                     .take(5)
                     .map(|hit| clip(&hit.content, 600))

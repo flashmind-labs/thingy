@@ -1,8 +1,14 @@
 use crate::{
     account::user::User,
-    memory::memories::{Hit, hit, keeper::parse_at},
+    memory::memories::{
+        Hit, hit,
+        keeper::{keeper_kinds, parse_at},
+    },
     protocol::MemorySource,
-    store::{Fact, MEMORY_CATEGORIES, MemoryRef, NodeRow, Origin, Scope, Validity, kept_before},
+    store::{
+        Fact, MEMORY_CATEGORIES, MemoryKind, MemoryRef, NodeRow, Origin, Scope, Validity,
+        kept_before,
+    },
 };
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
@@ -217,8 +223,8 @@ fn date(args: &Value, name: &str) -> Result<Option<NaiveDate>> {
         .map_err(|_| anyhow!("{name} must be YYYY-MM-DD"))
 }
 
-/// The fact to store or update, from the shared argument names.
-pub(super) fn fact(args: &Value, source: MemorySource, origin: Option<Origin>) -> Result<Fact<'_>> {
+/// The fact to store or update, from the shared argument names, its `at` in `zone`.
+fn fact(args: &Value, origin: Origin, zone: Tz) -> Result<Fact<'_>> {
     let valid = Validity {
         from: date(args, "valid_from")?,
         until: date(args, "valid_until")?,
@@ -227,32 +233,43 @@ pub(super) fn fact(args: &Value, source: MemorySource, origin: Option<Origin>) -
         Some(value) if !value.is_null() => MemoryRef::parse_list(value)?,
         _ => Vec::new(),
     };
+    let given = |name| opt_arg(args, name).map(str::trim).filter(|t| !t.is_empty());
+    let kind = given("kind")
+        .map(|kind| {
+            kind.parse::<MemoryKind>()
+                .ok()
+                .filter(|kind| *kind != MemoryKind::Summary)
+                .ok_or_else(|| anyhow!("kind must be one of {}", keeper_kinds().join(", ")))
+        })
+        .transpose()?;
+    let kind = match kind {
+        Some(kind) => Some(kind.on(&valid)),
+        // Without days either, an update keeps the kind it has.
+        None => valid.until.map(|_| MemoryKind::Plan),
+    };
     Ok(Fact {
         content: arg(args, "content")?,
         category: None,
-        source,
+        source: MemorySource::User {},
         valid: (valid != Validity::default()).then_some(valid),
-        origin,
+        origin: Some(origin),
         scope: None,
-        at: None,
-        kind: None,
+        at: given("at").map(|at| parse_at(at, zone)).transpose()?,
+        kind,
         refs,
     })
 }
 
-pub(super) fn fact_schema(required: &[&str], extra: Value) -> Value {
-    let mut properties = json!({
+/// The arguments of `store` and `update` that say what to keep.
+fn fact_properties() -> Value {
+    json!({
         "content":{"type":"string","description":"One short self-contained sentence expressing one independently useful fact."},
+        "kind":{"type":"string","enum":keeper_kinds(),"description":"store and update: event for something that happened in the user's life, action for something Thingy did, plan for something ahead or with days, fact by default."},
+        "at":{"type":"string","description":"store and update: when it happened, in the user's local time, YYYY-MM-DD or YYYY-MM-DD HH. Always give it for an event; leave it out for now."},
         "valid_from":{"type":"string","description":"YYYY-MM-DD the fact starts holding, for temporary facts like a trip."},
         "valid_until":{"type":"string","description":"YYYY-MM-DD of the last day the fact holds. Leave out for lasting facts."},
         "refs": MemoryRef::schema()
-    });
-
-    if let (Some(properties), Some(extra)) = (properties.as_object_mut(), extra.as_object()) {
-        properties.extend(extra.clone());
-    }
-
-    json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
+    })
 }
 
 pub(super) fn reply(ctx: &ToolContext<'_>, output: impl Into<String>) -> Result<ToolResult> {
@@ -269,24 +286,24 @@ impl Tool for MemoryTool {
             Some(_) => {
                 "The user's memories, including what Thingy did for them and when. `recall` searches them by \
                  meaning, best first; an empty query lists the most recent. With from and/or to it keeps \
-                 only what happened then, in the user's local time, so \"what did I do Tuesday at 3pm\" is \
+                 only what happened or was planned for then, in the user's local time, so \"what did I do Tuesday at 3pm\" is \
                  from and to on that hour. Each result has an id, its kind (fact, preference, person, plan, \
                  event, action, decision), at (local date and hour it happened or was said), a source (user, \
-                 or learned from a chat, email or slack), its last change date, days for temporary facts, a quote when known, the chat it came from \
+                 or learned from a chat, email or slack), its last change date, days for temporary facts and plans (`over` once they have passed), a quote when known, the chat it came from \
                  (chat_read with chat and at shows what was said), email id when known, related refs (chats, emails with provider, MCP server records, apps, files, URLs), and a scope \
                  when it is about a machine, project or account. `store` remembers one short \
                  self-contained sentence for one independently useful fact, naming its subject; distinct \
                  facts belong in separate memories. Pass `refs` when it points to a specific email, MCP record, file, URL or chat. Identical text in the same scope is reused; \
                  give valid_from/valid_until for facts that hold for a while, like \
-                 a trip. Never store secrets. `update` replaces a memory's text by id with the full new \
-                 sentence (days and scope stay unless given), `forget` deletes one by id, and `history` \
+                 a trip, and kind `event` with `at` for something that happened, like \"met Ana yesterday\". Never store secrets. `update` replaces a memory's text by id with the full new \
+                 sentence (days, kind, time and scope stay unless given) and keeps the earlier version, `forget` deletes one by id, and `history` \
                  lists its earlier versions, newest first, for when something changed."
             }
             None => {
                 "The user's memories, read only. `recall` searches them by meaning, best first; an empty \
                  query lists the most recent; from and/or to (local YYYY-MM-DD or YYYY-MM-DD HH) keep only \
-                 what happened then. Each result has an id, its kind, at (local date and hour), a source, its last change date, days \
-                 for temporary facts, the chat or email id it came from when known, related refs (chats, emails with provider, MCP server records, apps, files, URLs), and a scope when it is about a machine, project or account. \
+                 what happened or was planned for then. Each result has an id, its kind, at (local date and hour), a source, its last change date, days \
+                 for temporary facts and plans (`over` once they have passed), the chat or email id it came from when known, related refs (chats, emails with provider, MCP server records, apps, files, URLs), and a scope when it is about a machine, project or account. \
                  `history` lists a memory's earlier versions by id, newest first."
             }
         }
@@ -304,10 +321,8 @@ impl Tool for MemoryTool {
         });
 
         if self.writer.is_some()
-            && let (Some(properties), Some(fact)) = (
-                properties.as_object_mut(),
-                fact_schema(&[], json!({}))["properties"].as_object(),
-            )
+            && let (Some(properties), Some(fact)) =
+                (properties.as_object_mut(), fact_properties().as_object())
         {
             properties.extend(fact.clone());
         }
@@ -391,7 +406,8 @@ fn action(args: &Value) -> Result<Action> {
 impl MemoryTool {
     async fn store(&self, ctx: &ToolContext<'_>, writer: &MemoryWriter) -> Result<ToolResult> {
         let names = ScopeNames::load(&self.user).await?;
-        let mut fact = match fact(&ctx.args, MemorySource::User {}, Some(writer.origin())) {
+        let zone = self.user.zone().await;
+        let mut fact = match fact(&ctx.args, writer.origin(), zone) {
             Ok(fact) => fact,
             Err(error) => return Ok(ToolResult::failure(ctx.tool_call_id, error.to_string())),
         };
@@ -430,11 +446,15 @@ impl MemoryTool {
 
         let mut hits = self
             .user
-            .search_memories(query, category, scope, limit)
+            .search_all_memories(query, category, scope, limit)
             .await?;
         // The model may guess the wrong category, so other categories follow.
         if category.is_some() && hits.len() < limit {
-            for hit in self.user.search_memories(query, None, scope, limit).await? {
+            for hit in self
+                .user
+                .search_all_memories(query, None, scope, limit)
+                .await?
+            {
                 if hits.len() == limit {
                     break;
                 }
@@ -470,7 +490,10 @@ impl MemoryTool {
             .collect();
 
         if !query.trim().is_empty() {
-            let matching = self.user.search_memories(query, None, scope, LIMIT).await?;
+            let matching = self
+                .user
+                .search_all_memories(query, None, scope, LIMIT)
+                .await?;
             let rank = |h: &Hit| {
                 matching
                     .iter()
@@ -487,7 +510,8 @@ impl MemoryTool {
 
     async fn update(&self, ctx: &ToolContext<'_>, writer: &MemoryWriter) -> Result<ToolResult> {
         let names = ScopeNames::load(&self.user).await?;
-        let mut fact = match fact(&ctx.args, MemorySource::User {}, Some(writer.origin())) {
+        let zone = self.user.zone().await;
+        let mut fact = match fact(&ctx.args, writer.origin(), zone) {
             Ok(fact) => fact,
             Err(error) => return Ok(ToolResult::failure(ctx.tool_call_id, error.to_string())),
         };
@@ -497,7 +521,7 @@ impl MemoryTool {
         };
         let content = fact.content;
         let id = arg(&ctx.args, "id")?;
-        let updated = self.user.update_memory(id, fact).await?;
+        let updated = self.user.replace_memory(id, fact).await?;
         let text = if updated {
             format!("Updated memory {id}: {content}")
         } else {

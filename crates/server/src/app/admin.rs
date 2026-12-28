@@ -5,6 +5,8 @@
 //! drops stale facts across all of one user's memories, then picks their profile again;
 //! `merge-logs USER_ID [apply]` counts, or with `apply` merges, the logs of finished tasks into
 //! one summary each.
+//! `sort-memories USER_ID [apply]` says, or with `apply` changes, what kind of memory each older
+//! one is and when it happened.
 //! `reembed-memories [USER_ID]` moves memories to the embedding model each user wants,
 //! or embeds them again in the model they are in.
 //! `eval-models JSON` runs one prompt on several models in a chat without acting; `JSON` is
@@ -14,7 +16,7 @@
 use super::{App, run::History};
 use crate::{account::user::Merge, memory::memories::LOG_IDLE, memory::profile};
 
-const USAGE: &str = "usage: rescan [USER_ID] | split-memories USER_ID | tidy-memories USER_ID | merge-logs USER_ID [apply] | reembed-memories [USER_ID] | eval-models JSON";
+const USAGE: &str = "usage: rescan [USER_ID] | split-memories USER_ID | tidy-memories USER_ID | merge-logs USER_ID [apply] | sort-memories USER_ID [apply] | reembed-memories [USER_ID] | eval-models JSON";
 /// The admin command that runs an [`EvalModels`].
 pub const EVAL_MODELS: &str = "eval-models";
 use anyhow::{Context, Result};
@@ -88,6 +90,8 @@ async fn answer(app: &Arc<App>, stream: UnixStream) -> Result<()> {
         ["tidy-memories", user] => tidy_memories(app, user).await,
         ["merge-logs", user] => merge_logs(app, user, false).await,
         ["merge-logs", user, "apply"] => merge_logs(app, user, true).await,
+        ["sort-memories", user] => sort_memories(app, user, false).await,
+        ["sort-memories", user, "apply"] => sort_memories(app, user, true).await,
         ["reembed-memories"] => reembed_memories(app, None).await,
         ["reembed-memories", user] => reembed_memories(app, Some(user)).await,
         _ => Ok(vec![USAGE.to_owned()]),
@@ -285,6 +289,25 @@ async fn merge_logs(app: &Arc<App>, id: &str, apply: bool) -> Result<Vec<String>
         "{mode}: {} log clusters, {} logs, {} summaries written",
         merged.clusters, merged.logs, merged.summaries
     )])
+}
+
+/// Gives a user's older memories their kind and day; a dry run only lists the changes.
+/// Prints ids, kinds and dates, never memory text.
+async fn sort_memories(app: &Arc<App>, id: &str, apply: bool) -> Result<Vec<String>> {
+    let Some(user) = app.users().into_iter().find(|user| user.id() == id) else {
+        return Ok(vec!["no such user".to_owned()]);
+    };
+    let sorted = app.sort_memories(&user, apply).await?;
+    let mut lines: Vec<String> = sorted.changes.iter().map(ToString::to_string).collect();
+    let mode = if apply { "sorted" } else { "dry run" };
+    lines.push(format!(
+        "{mode}: {} read, {} changed, {} events taken out of summaries, {} not sorted",
+        sorted.read,
+        sorted.changes.len(),
+        sorted.freed,
+        sorted.failed
+    ));
+    Ok(lines)
 }
 
 /// Starts re-embedding the memories of `only`, or of every user; the mover does the work.

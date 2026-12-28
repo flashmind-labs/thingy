@@ -398,10 +398,24 @@ impl MemoryKind {
         )
     }
 
-    /// The step by step log of what happened, which automatic recall leaves to the `memory`
+    /// The step by step log of what Thingy did, which automatic recall leaves to the `memory`
     /// tool; a summary of it is recalled instead.
     pub fn is_log(self) -> bool {
+        self == MemoryKind::Action
+    }
+
+    /// Something that happened once, which says nothing lasting for the profile and the graph.
+    pub fn is_episode(self) -> bool {
         matches!(self, MemoryKind::Event | MemoryKind::Action)
+    }
+
+    /// The kind to keep for something that holds on `valid`: a fact with a last day is a plan,
+    /// which stays as history once it is over.
+    pub fn on(self, valid: &Validity) -> Self {
+        match self {
+            MemoryKind::Fact if valid.until.is_some() => MemoryKind::Plan,
+            kind => kind,
+        }
     }
 
     /// Whether the store deletes it a while after its days end; records and plans stay as history.

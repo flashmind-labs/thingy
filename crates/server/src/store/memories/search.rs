@@ -6,7 +6,8 @@ use super::{
 };
 use crate::{account::user::UserKey, memory::memories::embeddings::Cut, store::MemoryRow};
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
+use chrono_tz::Tz;
 use sqlx::Row;
 
 impl Store {
@@ -176,23 +177,30 @@ impl Store {
         .await
     }
 
-    /// The user's memories that happened in `from..to`, newest first, at most `limit`.
+    /// The user's memories that happened or were said in `from..to`, or whose days in `zone` touch
+    /// it, newest first, at most `limit`. With only a first or a last day, that day counts.
     /// `at` is metadata text that sorts like the time, so the range is read in SQL.
     pub(crate) async fn memories_between(
         &self,
         user: &UserKey,
         from: DateTime<Utc>,
         to: DateTime<Utc>,
+        zone: Tz,
         limit: usize,
     ) -> Result<Vec<MemoryRow>> {
+        let day = |at: DateTime<Utc>| at.with_timezone(&zone).date_naive().to_string();
         let query = sqlx::query(
             "SELECT m.id, m.content, array_agg(mm.key) AS keys, array_agg(mm.value) AS vals
              FROM memories m
              JOIN memory_meta mm ON mm.memory_id = m.id
              WHERE m.id IN (
-                 SELECT a.memory_id FROM memory_meta a
-                 JOIN memory_meta u ON u.memory_id = a.memory_id AND u.key = $1 AND u.value = $2
-                 WHERE a.key = $3 AND a.value >= $4 AND a.value < $5
+                 SELECT u.memory_id FROM memory_meta u
+                 LEFT JOIN memory_meta a ON a.memory_id = u.memory_id AND a.key = $3
+                 LEFT JOIN memory_meta f ON f.memory_id = u.memory_id AND f.key = $7
+                 LEFT JOIN memory_meta l ON l.memory_id = u.memory_id AND l.key = $8
+                 WHERE u.key = $1 AND u.value = $2
+                   AND ((a.value >= $4 AND a.value < $5)
+                     OR (coalesce(f.value, l.value) <= $10 AND coalesce(l.value, f.value) >= $9))
              )
                AND (m.expires_at IS NULL OR m.expires_at > $6)
              GROUP BY m.id, m.content",
@@ -202,7 +210,12 @@ impl Store {
         .bind(AT)
         .bind(time_text(from))
         .bind(time_text(to))
-        .bind(Utc::now().timestamp());
+        .bind(Utc::now().timestamp())
+        .bind(VALID_FROM)
+        .bind(VALID_UNTIL)
+        .bind(day(from))
+        // `to` itself is out of the range.
+        .bind(day(to - Duration::microseconds(1)));
         let mut found = self.read_rows(query).await?;
         found.sort_by_key(|row| std::cmp::Reverse(row.at));
         found.truncate(limit);

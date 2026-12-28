@@ -93,6 +93,13 @@ pub enum MemoriesCommand {
         #[arg(long)]
         apply: bool,
     },
+    /// List which older memories are events, plans or facts, and when each happened
+    Sort {
+        user: String,
+        /// Change them instead of listing them
+        #[arg(long)]
+        apply: bool,
+    },
     /// Move memories to the embedding model each user wants
     Reembed { user: Option<String> },
 }

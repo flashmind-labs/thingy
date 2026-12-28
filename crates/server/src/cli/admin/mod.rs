@@ -37,6 +37,8 @@ fn line(command: &MemoriesCommand) -> String {
         MemoriesCommand::Tidy { user } => format!("tidy-memories {user}"),
         MemoriesCommand::MergeLogs { user, apply: false } => format!("merge-logs {user}"),
         MemoriesCommand::MergeLogs { user, apply: true } => format!("merge-logs {user} apply"),
+        MemoriesCommand::Sort { user, apply: false } => format!("sort-memories {user}"),
+        MemoriesCommand::Sort { user, apply: true } => format!("sort-memories {user} apply"),
         MemoriesCommand::Reembed { user } => for_users("reembed-memories", user.as_deref()),
     }
 }

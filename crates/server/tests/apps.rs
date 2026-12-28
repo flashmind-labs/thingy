@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use axum::{Json, Router, routing::get};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use chrono::Utc;
+use chrono::{Days, Utc};
 use flashmind::cron::{CronJob, CronRegistry, JobSchedule};
 use flashmind::types::{
     AgentLlmConfig, CompletionRequest, CompletionStream, ContentPart, FinishReason, LlmProvider,
@@ -21,7 +21,7 @@ use thingy_server::{
     account::user::User,
     agent::models::ModelChoices,
     api::http,
-    app::{App, Reach, ServerTools, UserNotice},
+    app::{App, Reach, ServerTools, UserNotice, admin},
     browser::BrowserHost,
     protocol::{
         ApiError, AppEvent, BrowserEvent, BrowserInput, CancelRun, Chat, CreateCron,
@@ -39,11 +39,12 @@ use thingy_server::{
     push::Pulse,
     routines::cron,
     routines::wake::{self, Event as WakeEvent},
-    store::{CreateRun, Fact, NewPlace, TestDb},
+    store::{CreateRun, Fact, MemoryKind, NewPlace, TestDb},
     tools::Transitous,
 };
 use tokio::{
-    net::TcpListener,
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, UnixStream},
     sync::{Notify, mpsc},
     time::timeout,
 };
@@ -64,6 +65,8 @@ struct ProviderStub {
     parts: Mutex<Vec<ContentPart>>,
     /// The system prompt of the last chat turn.
     system: Mutex<String>,
+    /// Everything but the system prompt that the last chat turn started with.
+    context: Mutex<String>,
     /// How many sets of suggestions it wrote.
     starters: AtomicUsize,
 }
@@ -87,6 +90,51 @@ impl LlmProvider for ProviderStub {
             return Box::pin(async_stream::stream! {
                 yield Ok(StreamEvent::ContentDelta(r#"{"ops":[]}"#.into()));
                 yield Ok(StreamEvent::Finished(FinishReason::Stop));
+            });
+        }
+
+        // The ids of the memories listed for tidying or sorting, each with its line.
+        let listed: Vec<(String, String)> = request
+            .messages
+            .iter()
+            .filter(|m| m.role == Role::User)
+            .flat_map(|m| m.content.lines())
+            .filter_map(|line| {
+                let (id, _) = line.strip_prefix("- ")?.split_once(" [")?;
+                Some((id.to_owned(), line.to_owned()))
+            })
+            .collect();
+
+        // Forgets all it is shown.
+        if system.starts_with("You tidy the long-term memory") {
+            let ops: Vec<_> = listed
+                .iter()
+                .map(|(id, _)| json!({"op": "forget", "id": id}))
+                .collect();
+            return Box::pin(async_stream::stream! {
+                yield Ok(StreamEvent::ContentDelta(json!({"ops": ops}).to_string()));
+                yield Ok(StreamEvent::Finished(FinishReason::Stop));
+            });
+        }
+
+        if system.contains("You sort the memories") {
+            let done = request.messages.iter().any(|m| m.role == Role::Tool);
+            return Box::pin(async_stream::stream! {
+                if done {
+                    yield Ok(StreamEvent::ContentDelta("Done.".into()));
+                    yield Ok(StreamEvent::Finished(FinishReason::Stop));
+                    return;
+                }
+
+                for (index, (id, line)) in listed.into_iter().enumerate() {
+                    let arguments = match line.contains("Lisbon") {
+                        true => json!({"id": id, "kind": "event", "at": "2025-03-14"}),
+                        false => json!({"id": id, "kind": "fact"}),
+                    };
+                    yield Ok(StreamEvent::ToolCallStart { index, id: Uuid::new_v4().to_string(), name: "sort_memory".into() });
+                    yield Ok(StreamEvent::ToolCallDelta { index, arguments: arguments.to_string() });
+                }
+                yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
             });
         }
 
@@ -125,6 +173,21 @@ impl LlmProvider for ProviderStub {
             .messages
             .last()
             .is_some_and(|m| m.role == Role::Tool);
+        if !is_tool_result {
+            *self.context.lock().unwrap() = request.messages[1..]
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
+
+        // The arguments for `memory`, as the test writes them.
+        let memory = request
+            .messages
+            .iter()
+            .rfind(|m| m.role == Role::User)
+            .and_then(|m| m.content.strip_prefix("Memory ").map(str::to_owned))
+            .unwrap_or_else(|| json!({"action":"store","content":"Prefers tea"}).to_string());
         // The place a "Find ..." or "Where is ..." message looks for on the map.
         let place = request
             .messages
@@ -200,7 +263,7 @@ impl LlmProvider for ProviderStub {
                 return;
             } else if !is_tool_result {
                 yield Ok(StreamEvent::ToolCallStart { index: 0, id: Uuid::new_v4().to_string(), name: "memory".into() });
-                yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments: json!({"action":"store","content":"Prefers tea"}).to_string() });
+                yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments: memory });
                 yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
                 return;
             }
@@ -245,6 +308,7 @@ impl Harness {
             asked: Mutex::default(),
             parts: Mutex::default(),
             system: Mutex::default(),
+            context: Mutex::default(),
             starters: AtomicUsize::new(0),
         });
         let app = App::new(
@@ -790,6 +854,199 @@ async fn crash_recovery_and_memory_updates_are_durable_and_scoped() {
             .unwrap(),
         CreateRun::Created(_)
     ));
+}
+
+/// Runs one `memory` call in a new chat and returns what it said.
+async fn memory(c: &Client, arguments: serde_json::Value) -> String {
+    let chat = Chat {
+        browser: false,
+        trips: false,
+        session_id: Uuid::new_v4(),
+        request_id: Uuid::new_v4(),
+        message: format!("Memory {arguments}"),
+        images: Vec::new(),
+        model: None,
+        thinking: None,
+        platform: None,
+        files: Vec::new(),
+        research: false,
+        voice: None,
+        spoken: false,
+        screen: None,
+        progress: false,
+        secrets: false,
+        choices: false,
+        agents: false,
+        thinking_pick: None,
+        model_pick: None,
+        bot_id: None,
+    };
+    let mut replies = c.stream(&chat).await.unwrap();
+    drain(&mut replies)
+        .await
+        .into_iter()
+        .find_map(|event| match event {
+            RunEvent::ToolResult { name, output, .. } if name == "memory" => Some(output),
+            _ => None,
+        })
+        .expect("the memory tool runs")
+}
+
+/// Sends `command` to the admin socket at `path` and returns the whole reply.
+async fn admin_reply(path: &std::path::Path, command: &str) -> String {
+    let mut socket = UnixStream::connect(path).await.unwrap();
+    socket
+        .write_all(format!("{command}\n").as_bytes())
+        .await
+        .unwrap();
+    let mut reply = String::new();
+    socket.read_to_string(&mut reply).await.unwrap();
+    reply
+}
+
+#[tokio::test]
+async fn past_plans_and_events_are_found_by_when_they_happened() {
+    let h = Harness::new().await;
+    let c = h.client().await;
+    let folder = tempfile::tempdir().unwrap();
+    let socket = folder.path().join("admin.sock");
+    admin::serve(h.app.clone(), socket.clone()).unwrap();
+    let alice = &h.alice_id;
+    let today = Utc::now().date_naive();
+    // Over for longer than an ended fact is kept.
+    let visit = (today - Days::new(40)).to_string();
+    let met = (today - Days::new(20)).to_string();
+    let other = (today - Days::new(30)).to_string();
+
+    memory(&c, json!({"action": "store", "content": "Dentist appointment with Doctor Vidal", "valid_from": visit, "valid_until": visit})).await;
+    memory(&c, json!({"action": "store", "content": "Met Ana beside the harbour", "kind": "event", "at": met})).await;
+    // Only what the user did not say themselves may be tidied away.
+    h.app
+        .user(alice)
+        .unwrap()
+        .add_memory(Fact {
+            content: "Collects stamps",
+            category: None,
+            source: MemorySource::Learned {},
+            valid: None,
+            origin: None,
+            scope: None,
+            at: None,
+            kind: None,
+            refs: Vec::new(),
+        })
+        .await
+        .unwrap();
+
+    // Tidying drops the fact but not what already happened.
+    let tidied = admin_reply(&socket, &format!("tidy-memories {alice}")).await;
+    assert_eq!(tidied, "tidied memories: 1 changes\n");
+    let left = memory(&c, json!({"action": "recall", "query": "collects stamps"})).await;
+    assert!(!left.contains("stamps"), "{left}");
+
+    let about = memory(
+        &c,
+        json!({"action": "recall", "query": "dentist appointment"}),
+    )
+    .await;
+    assert!(
+        about.contains("Doctor Vidal") && about.contains("over"),
+        "{about}"
+    );
+
+    let on =
+        async |day: &str| memory(&c, json!({"action": "recall", "from": day, "to": day})).await;
+    let then = on(&visit).await;
+    assert!(
+        then.contains("Doctor Vidal") && !then.contains("harbour"),
+        "{then}"
+    );
+    let then = on(&met).await;
+    assert!(
+        then.contains("harbour") && !then.contains("Doctor Vidal"),
+        "{then}"
+    );
+    assert_eq!(on(&other).await, "No matching memories.");
+
+    // The event comes up by itself in another chat, and an update keeps what it said.
+    let found = memory(
+        &c,
+        json!({"action": "recall", "query": "Ana beside the harbour"}),
+    )
+    .await;
+    let context = h.provider.context.lock().unwrap().clone();
+    assert!(
+        context.contains("Relevant memory") && context.contains("Met Ana"),
+        "{context}"
+    );
+    let id = found
+        .lines()
+        .find(|line| line.contains("harbour"))
+        .and_then(|line| line.split(['[', ']']).nth(1))
+        .unwrap()
+        .to_owned();
+    memory(
+        &c,
+        json!({"action": "update", "id": id, "content": "Met Ana and Luis beside the harbour"}),
+    )
+    .await;
+    let history = memory(&c, json!({"action": "history", "id": id})).await;
+    assert!(history.contains("Met Ana beside the harbour"), "{history}");
+    assert!(on(&met).await.contains("Luis"));
+
+    h.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn sorting_dates_older_memories_only_when_applied() {
+    let h = Harness::new().await;
+    let folder = tempfile::tempdir().unwrap();
+    let socket = folder.path().join("admin.sock");
+    admin::serve(h.app.clone(), socket.clone()).unwrap();
+    let user = h.app.user(&h.alice_id).unwrap();
+
+    for content in ["Went to Lisbon on 2025-03-14", "Works at Acme"] {
+        user.add_memory(Fact {
+            content,
+            category: None,
+            source: MemorySource::User {},
+            valid: None,
+            origin: None,
+            scope: None,
+            at: None,
+            kind: None,
+            refs: Vec::new(),
+        })
+        .await
+        .unwrap();
+    }
+
+    let lisbon = async || {
+        let rows = user.memory_rows().await.unwrap();
+        assert!(
+            rows.iter()
+                .any(|row| row.content == "Works at Acme" && row.kind == MemoryKind::Fact)
+        );
+        rows.into_iter()
+            .find(|row| row.content.contains("Lisbon"))
+            .unwrap()
+    };
+    let before = lisbon().await;
+    let command = format!("sort-memories {}", h.alice_id);
+
+    let reply = admin_reply(&socket, &command).await;
+    assert!(reply.contains("dry run: 2 read, 1 changed"), "{reply}");
+    assert!(!reply.contains("Lisbon"), "{reply}");
+    assert_eq!(lisbon().await.kind, MemoryKind::Fact);
+
+    let reply = admin_reply(&socket, &format!("{command} apply")).await;
+    assert!(reply.contains("sorted: 2 read, 1 changed"), "{reply}");
+    let after = lisbon().await;
+    assert_eq!(after.kind, MemoryKind::Event);
+    assert_eq!(after.at.date_naive().to_string(), "2025-03-14");
+    assert_eq!((after.id, after.updated_at), (before.id, before.updated_at));
+
+    h.app.shutdown().await;
 }
 
 #[tokio::test]

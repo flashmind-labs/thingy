@@ -487,6 +487,28 @@ impl Store {
             .await
     }
 
+    /// Files a memory as `kind`, which happened at `at`, keeping its text and change date; returns
+    /// whether it changed. What happened once leaves the profile, and an event stands on its own
+    /// instead of in a summary.
+    pub(crate) async fn set_kind(
+        &self,
+        user: &UserKey,
+        id: &str,
+        kind: MemoryKind,
+        at: DateTime<Utc>,
+    ) -> Result<bool> {
+        self.retag(user, id, |row| {
+            row.kind = kind;
+            row.at = at;
+            row.core &= !kind.is_record();
+
+            if !kind.is_log() {
+                row.merged_into = None;
+            }
+        })
+        .await
+    }
+
     /// Puts a memory in or out of the profile, keeping its change date; returns whether it changed.
     pub(crate) async fn set_core(&self, user: &UserKey, id: &str, core: bool) -> Result<bool> {
         self.retag(user, id, |row| row.core = core).await
@@ -514,10 +536,19 @@ impl Store {
             return Ok(false);
         };
         let mut row = MemoryRow::from(record);
-        let before = (row.core, row.category.clone(), row.merged_into.clone());
+        let tags = |row: &MemoryRow| {
+            (
+                row.core,
+                row.category.clone(),
+                row.merged_into.clone(),
+                row.kind,
+                row.at,
+            )
+        };
+        let before = tags(&row);
         change(&mut row);
 
-        if (row.core, row.category.clone(), row.merged_into.clone()) == before {
+        if tags(&row) == before {
             return Ok(false);
         }
 
@@ -525,7 +556,12 @@ impl Store {
         let pairs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (*k, v.as_str())).collect();
         self.memories
             .any()
-            .update(&row.id, None, Some(&pairs), None)
+            .update(
+                &row.id,
+                None,
+                Some(&pairs),
+                Some(expiry(&row.valid, row.kind)),
+            )
             .await?;
         Ok(true)
     }

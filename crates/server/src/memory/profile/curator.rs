@@ -182,7 +182,7 @@ async fn needs_curation(user: &User) -> Result<bool> {
     )?;
     let changed_at: Vec<Option<DateTime<Utc>>> = rows
         .iter()
-        .filter(|row| row.scope == Scope::User && !row.kind.is_log())
+        .filter(|row| row.scope == Scope::User && !row.kind.is_episode())
         .map(MemoryRow::changed_at)
         .collect();
     let relations = audit.links.iter().filter(|l| l.scope.is_empty()).count();
@@ -303,7 +303,7 @@ async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Resu
 
     let user_memories: Vec<MemoryRow> = rows
         .into_iter()
-        .filter(|row| row.scope == Scope::User && !row.kind.is_log())
+        .filter(|row| row.scope == Scope::User && !row.kind.is_episode())
         .collect();
     let user_links: Vec<MemoryLink> = audit
         .links
@@ -459,7 +459,7 @@ async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Resu
                     i32::try_from(
                         final_rows
                             .iter()
-                            .filter(|row| row.scope == Scope::User && !row.kind.is_log())
+                            .filter(|row| row.scope == Scope::User && !row.kind.is_episode())
                             .count(),
                     )
                     .unwrap_or(i32::MAX),

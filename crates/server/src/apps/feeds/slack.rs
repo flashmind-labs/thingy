@@ -177,6 +177,12 @@ impl Window {
             id: id.clone(),
             query: clip(&query.join("\n"), 300),
             text: self.render(names, LEARN_WINDOW_CHARS),
+            at: self
+                .messages
+                .iter()
+                .map(|message| message.at)
+                .max()
+                .unwrap_or_else(Utc::now),
             refs: vec![MemoryRef {
                 kind: MemoryRefKind::Slack,
                 id,

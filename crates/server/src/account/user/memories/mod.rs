@@ -15,8 +15,8 @@ use crate::{
     memory::starters::{Generator, background_paused},
     protocol::{EmbeddingSettings, MemorySource},
     store::{
-        Candidates, Fact, MAX_MEMORY_ROWS, MemoryRef, MemoryRow, Moved, Origin, Scope, Scored,
-        Superseded, merge_refs, time_text,
+        Candidates, Fact, MAX_MEMORY_ROWS, MemoryKind, MemoryRef, MemoryRow, Moved, Origin, Scope,
+        Scored, Superseded, merge_refs, time_text,
     },
 };
 use anyhow::{Result, ensure};
@@ -36,6 +36,8 @@ struct LearnProvenance<'a> {
     source: MemorySource,
     origin: Origin,
     refs: &'a [MemoryRef],
+    /// When what it says was written; `None` for now.
+    at: Option<DateTime<Utc>>,
 }
 
 /// What automatic recall looks for, in which chat.
@@ -105,6 +107,7 @@ impl User {
         let floor = model.score(Cut::Recall);
         let with_context = recall.with_context.trim();
         let today = self.today().await;
+        let zone = self.zone().await;
         let alone = async {
             let Some(query) = self.store.recall_vector(&self.key, message).await? else {
                 return Ok::<_, anyhow::Error>((None, Vec::new()));
@@ -137,7 +140,7 @@ impl User {
             match recall.span {
                 Some((from, to)) => {
                     self.store
-                        .memories_between(&self.key, from, to, SPAN_CANDIDATES)
+                        .memories_between(&self.key, from, to, zone, SPAN_CANDIDATES)
                         .await
                 }
                 None => Ok(Vec::new()),
@@ -162,7 +165,8 @@ impl User {
                 && row.valid.from.is_none_or(|from| from <= today)
                 && !recall.echoes(row)
         };
-        let recalled = |row: &MemoryRow| shown(row) && !row.kind.is_log();
+        let recalled =
+            |row: &MemoryRow| shown(row) && !row.kind.is_log() && row.merged_into.is_none();
         let by_meaning: Vec<&str> = close
             .iter()
             .filter(|found| recalled(&found.row))
@@ -288,6 +292,36 @@ impl User {
         scope: Option<&Scope>,
         limit: usize,
     ) -> Result<Vec<Hit>> {
+        self.find_memories(query, category, scope, limit, false)
+            .await
+    }
+
+    /// [`Self::search_memories`] that also finds what is over, after what still holds. An empty
+    /// query lists only what holds.
+    pub(crate) async fn search_all_memories(
+        &self,
+        query: &str,
+        category: Option<&str>,
+        scope: Option<&Scope>,
+        limit: usize,
+    ) -> Result<Vec<Hit>> {
+        let mut hits = self
+            .find_memories(query, category, scope, limit, true)
+            .await?;
+        let today = self.today().await;
+        // Stable, so each part stays best first.
+        hits.sort_by_key(|hit| hit.valid.ended(today));
+        Ok(hits)
+    }
+
+    async fn find_memories(
+        &self,
+        query: &str,
+        category: Option<&str>,
+        scope: Option<&Scope>,
+        limit: usize,
+        ended: bool,
+    ) -> Result<Vec<Hit>> {
         let query = query.trim();
         let today = self.today().await;
         let holds = |row: &MemoryRow| !row.valid.ended(today);
@@ -315,7 +349,9 @@ impl User {
 
         Ok(found
             .into_iter()
-            .filter(|found| found.score >= found.model.score(Cut::Recallable) && holds(&found.row))
+            .filter(|found| {
+                found.score >= found.model.score(Cut::Recallable) && (ended || holds(&found.row))
+            })
             .take(limit)
             .map(|found| hit(found.row))
             .collect())
@@ -432,7 +468,7 @@ impl User {
         self.store.retract_memory(&self.key, id, reason).await
     }
 
-    /// Memories that happened in `from..to`, newest first, ended ones included.
+    /// Memories that happened in `from..to`, or hold then, newest first, ended ones included.
     pub(crate) async fn memories_between(
         &self,
         from: DateTime<Utc>,
@@ -441,7 +477,7 @@ impl User {
     ) -> Result<Vec<Hit>> {
         Ok(self
             .store
-            .memories_between(&self.key, from, to, limit)
+            .memories_between(&self.key, from, to, self.zone().await, limit)
             .await?
             .into_iter()
             .map(hit)
@@ -516,6 +552,7 @@ impl User {
                     reading.kind.source(),
                     &reading.id,
                     &reading.refs,
+                    Some(reading.at),
                     &|_| None,
                 )
                 .await,
@@ -537,7 +574,9 @@ impl User {
     }
 
     /// Applies the learner's `ops`, filing them in one Jev request; a failed op leaves the others.
-    /// A `None` scope keeps an updated memory's scope and makes a new one about the user.
+    /// A `None` scope keeps an updated memory's scope and makes a new one about the user. `at` is
+    /// when what they teach was written, `None` for now.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn apply_all(
         &self,
         known: &[Hit],
@@ -545,6 +584,7 @@ impl User {
         source: MemorySource,
         reference: &str,
         refs: &[MemoryRef],
+        at: Option<DateTime<Utc>>,
         scope: &(dyn Fn(&LearnOp) -> Option<Scope> + Sync),
     ) -> Vec<Learned> {
         let facts: Vec<&str> = ops.iter().filter_map(LearnOp::fact).collect();
@@ -561,6 +601,7 @@ impl User {
                 source,
                 origin: op.origin(reference),
                 refs,
+                at,
             };
             let scope = scope(&op);
 
@@ -605,15 +646,19 @@ impl User {
         let Some(content) = op.fact() else {
             return Ok(None);
         };
+        let valid = op.validity();
         let fact = Fact {
             content,
             category,
             source: provenance.source,
-            valid: op.validity(),
+            valid,
             origin: Some(provenance.origin),
             scope,
-            at: None,
-            kind: None,
+            at: provenance.at,
+            // An update without days keeps the kind it has.
+            kind: valid
+                .map(|valid| MemoryKind::Fact.on(&valid))
+                .filter(|kind| *kind != MemoryKind::Fact),
             refs: provenance.refs.to_vec(),
         };
         // An update of a memory it was not shown is a new fact.
@@ -649,13 +694,17 @@ impl User {
         }))
     }
 
-    /// The memories curation tidies: records of what happened stay as they are.
+    /// The memories curation tidies: records of what happened and plans that are over stay as
+    /// they are.
     async fn curated_rows(&self) -> Result<Vec<MemoryRow>> {
+        let today = self.today().await;
         Ok(self
             .memory_rows()
             .await?
             .into_iter()
-            .filter(|row| !row.kind.is_record())
+            .filter(|row| {
+                !row.kind.is_record() && !(row.kind == MemoryKind::Plan && row.valid.ended(today))
+            })
             .collect())
     }
 
