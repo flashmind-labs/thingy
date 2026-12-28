@@ -147,6 +147,23 @@ fn a_reply_from_a_newer_server_is_an_error() {
         Partial(u32),
     }
 
+    let copy = SharedCopy {
+        title: "Trip".to_owned(),
+        messages: vec![SharedText {
+            from: Speaker::User,
+            text: "hi".to_owned(),
+            sent_at: 1,
+        }],
+    };
+    for known in [
+        PeerReply::Waiting,
+        PeerReply::Copy(copy),
+        PeerReply::Unavailable,
+    ] {
+        let bytes = http::encode(&known).unwrap();
+        assert_eq!(http::decode::<PeerReply>(&bytes).unwrap(), known);
+    }
+
     for newer in [Newer::Later, Newer::Partial(1)] {
         let bytes = http::encode(&newer).unwrap();
         assert!(http::decode::<PeerReply>(&bytes).is_err());
