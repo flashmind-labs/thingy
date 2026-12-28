@@ -21,13 +21,17 @@ use std::{
     sync::{Arc, Mutex, Weak},
     time::Duration,
 };
-use tokio::sync::broadcast;
+use tokio::sync::{Semaphore, broadcast};
 use uuid::Uuid;
 
 pub(crate) use exchange::ShareExchange;
 
 /// The longest name of a server that a request carries, in characters.
 const MAX_NAME_CHARS: usize = 64;
+
+/// Copies from other servers that are checked at once. Each takes a core for up
+/// to about a second, so more wait their turn.
+const MAX_CHECKS: usize = 2;
 
 /// Whether the config lets this server share: a link names its iroh endpoint
 /// ID, which must be the same after a restart.
@@ -61,6 +65,8 @@ pub struct ShareTimes {
     /// to `redial_most`.
     pub redial: Duration,
     pub redial_most: Duration,
+    /// How long a server that dialed in has to send its request.
+    pub request: Duration,
 }
 
 impl Default for ShareTimes {
@@ -69,6 +75,7 @@ impl Default for ShareTimes {
             life: Duration::from_secs(7 * 24 * 60 * 60),
             redial: Duration::from_secs(5),
             redial_most: Duration::from_secs(5 * 60),
+            request: Duration::from_secs(10),
         }
     }
 }
@@ -89,6 +96,8 @@ pub struct Shares {
     credential_key: Arc<CredentialKey>,
     /// What this server calls itself to one it asks.
     name: Option<String>,
+    /// Bounds the checks of copies from other servers.
+    checks: Arc<Semaphore>,
     /// Set while the server's endpoint runs; `ShareExchange` owns it.
     exchange: Mutex<Weak<Exchange>>,
 }
@@ -115,6 +124,7 @@ impl Shares {
             name: setup
                 .name
                 .and_then(|name| copy::plain_line(&name, MAX_NAME_CHARS)),
+            checks: Arc::new(Semaphore::new(MAX_CHECKS)),
             exchange: Mutex::default(),
         }
     }
@@ -150,15 +160,7 @@ impl Shares {
     /// Makes the peers that wait on `share` look at it again.
     fn wake(&self, share: Uuid) {
         if let Ok(exchange) = self.exchange() {
-            exchange.wake(|held| held == share);
-        }
-    }
-
-    /// Makes every waiting peer look at its share again, after chats were
-    /// deleted with their shares.
-    pub(crate) fn chats_deleted(&self) {
-        if let Ok(exchange) = self.exchange() {
-            exchange.wake(|_| true);
+            exchange.wake(share);
         }
     }
 

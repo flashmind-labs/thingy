@@ -11,7 +11,13 @@ pub(crate) const MAX_COPY_BYTES: usize = 4 * 1024 * 1024;
 const CARD_NOTE: &str = "[Interactive card, not shared]";
 /// The most passes that clean a message; known texts settle in three.
 const CLEANING_PASSES: usize = 6;
-
+/// The most text all passes over a copy may read together: three times the
+/// largest copy. The parser takes up to 0.3 s for one time.
+const MAX_PARSED_BYTES: usize = 3 * MAX_COPY_BYTES;
+/// The most `nesting_cost` all passes over a copy may have together. The parser
+/// takes 1 to 2 ns for each. A 4 MiB chat of short nested lists has about a
+/// tenth of it.
+const MAX_NESTING_COST: u64 = 20_000_000;
 /// The longest title a copy from another server keeps, in characters.
 const MAX_TITLE_CHARS: usize = 200;
 
@@ -22,6 +28,8 @@ pub(crate) enum Unshareable {
     Empty,
     #[error("this chat is too long to share")]
     TooLarge,
+    #[error("this chat has a message with too many quotes or lists inside each other to share")]
+    TooNested,
     #[error("this chat has a message that cannot be made safe to share")]
     Unsettled,
     #[error("this chat could not be encoded")]
@@ -31,9 +39,10 @@ pub(crate) enum Unshareable {
 impl From<Unshareable> for ApiError {
     fn from(error: Unshareable) -> Self {
         match error {
-            Unshareable::Empty | Unshareable::TooLarge | Unshareable::Unsettled => {
-                Self::bad_request(error.to_string())
-            }
+            Unshareable::Empty
+            | Unshareable::TooLarge
+            | Unshareable::TooNested
+            | Unshareable::Unsettled => Self::bad_request(error.to_string()),
             Unshareable::Encode(error) => anyhow::Error::from(error).into(),
         }
     }
@@ -44,8 +53,13 @@ impl From<Unshareable> for ApiError {
 /// runs it on what it shares; the recipient must run it on what it gets, as it
 /// does not trust the sender.
 pub(crate) fn sharable(mut copy: SharedCopy) -> Result<(SharedCopy, Vec<u8>), Unshareable> {
+    let mut effort = Effort {
+        bytes: MAX_PARSED_BYTES,
+        nesting: MAX_NESTING_COST,
+    };
+
     for message in &mut copy.messages {
-        message.text = without_cards(&message.text)?;
+        message.text = without_cards(&message.text, &mut effort)?;
     }
 
     copy.messages
@@ -110,14 +124,40 @@ fn is_hidden(c: char) -> bool {
     )
 }
 
+/// What the parser may still do for one copy. It is asked before each pass, as
+/// nothing stops the parser once it runs.
+struct Effort {
+    bytes: usize,
+    nesting: u64,
+}
+
+impl Effort {
+    fn spend_on(&mut self, text: &str) -> Result<(), Unshareable> {
+        self.bytes = self
+            .bytes
+            .checked_sub(text.len())
+            .ok_or(Unshareable::Unsettled)?;
+        self.nesting = self
+            .nesting
+            .checked_sub(nesting_cost(text))
+            .ok_or(Unshareable::TooNested)?;
+        Ok(())
+    }
+}
+
 /// `text` cleaned until another pass changes nothing: a replaced block can
 /// change how the text after it reads. A few passes settle it, and the cap
 /// keeps a hostile text from costing more than that.
-fn without_cards(text: &str) -> Result<String, Unshareable> {
-    // The desktop drops this character before it reads the Markdown.
-    let mut text = text.replace('\u{E000}', "");
+fn without_cards(text: &str, effort: &mut Effort) -> Result<String, Unshareable> {
+    // The desktop drops this character before it reads the Markdown. Lines end
+    // in one way, as the parser takes very long for some text with others.
+    let mut text = text
+        .replace('\u{E000}', "")
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
 
     for _ in 0..CLEANING_PASSES {
+        effort.spend_on(&text)?;
         let cleaned = cleaning_pass(&text);
 
         if cleaned == text {
@@ -128,6 +168,108 @@ fn without_cards(text: &str) -> Result<String, Unshareable> {
     }
 
     Err(Unshareable::Unsettled)
+}
+
+/// How much work the quotes and lists in `text` are to the parser. It takes a
+/// time linear in the text for everything but these: it goes over every open
+/// one again on each line, and over the rest of a line for each marker on it.
+/// So this adds up, for each line, the most quotes and lists that can be open
+/// and the square of the markers it has.
+fn nesting_cost(text: &str) -> u64 {
+    let mut cost = 0u64;
+    let mut open = 0u64;
+    // An empty line before this one: it no longer continues a paragraph, which
+    // would keep everything open.
+    let mut after_empty = true;
+    // The line before was an item with no text. The parser takes what follows
+    // into it with any indentation.
+    let mut in_empty_item = false;
+
+    for line in text.as_bytes().split(|&c| c == b'\n') {
+        let start = line_start(line);
+        let markers = start.quotes + start.items;
+
+        if markers == 0 && start.empty {
+            after_empty = true;
+        } else {
+            let kept = match in_empty_item {
+                true => open,
+                // An item takes two columns, a quote its marker.
+                false => open.min(start.quotes + start.columns / 2),
+            };
+            let here = kept + markers;
+            open = if after_empty { here } else { open.max(here) };
+            in_empty_item = start.empty && start.items > 0;
+            after_empty = start.empty && !in_empty_item;
+        }
+
+        cost = cost.saturating_add(open).saturating_add(markers * markers);
+    }
+
+    cost
+}
+
+/// The quote and list markers a line starts with.
+struct LineStart {
+    quotes: u64,
+    items: u64,
+    /// The space between them, in columns; a tab counts as four.
+    columns: u64,
+    /// Nothing follows them.
+    empty: bool,
+}
+
+fn line_start(line: &[u8]) -> LineStart {
+    let mut start = LineStart {
+        quotes: 0,
+        items: 0,
+        columns: 0,
+        empty: false,
+    };
+    let mut rest = line;
+
+    loop {
+        rest = match rest {
+            [] => {
+                start.empty = true;
+                return start;
+            }
+            [b' ', rest @ ..] => {
+                start.columns += 1;
+                rest
+            }
+            [b'\t', rest @ ..] => {
+                start.columns += 4;
+                rest
+            }
+            [b'>', rest @ ..] => {
+                start.quotes += 1;
+                rest
+            }
+            _ => match after_item_marker(rest) {
+                Some(rest) => {
+                    start.items += 1;
+                    rest
+                }
+                None => return start,
+            },
+        };
+    }
+}
+
+/// What follows the list marker `text` starts with, if it does: a bullet, or a
+/// number of up to nine digits, with a space or the line's end after it.
+fn after_item_marker(text: &[u8]) -> Option<&[u8]> {
+    let digits = text
+        .iter()
+        .take(9)
+        .take_while(|c| c.is_ascii_digit())
+        .count();
+    let rest = match (digits, &text[digits..]) {
+        (0, [b'-' | b'+' | b'*', rest @ ..]) | (1.., [b'.' | b')', rest @ ..]) => rest,
+        _ => return None,
+    };
+    matches!(rest, [] | [b' ' | b'\t', ..]).then_some(rest)
 }
 
 /// `text` with each fenced `openui` block replaced by `CARD_NOTE`, and every

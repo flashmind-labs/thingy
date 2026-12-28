@@ -11,8 +11,10 @@ use crate::{
     },
     store::{CancelledShare, NewShare},
 };
+use anyhow::Context;
 use chacha20poly1305::aead::Generate;
 use chrono::Utc;
+use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
 impl Shares {
@@ -55,6 +57,8 @@ impl Shares {
             return Err(ApiError::NotFound {});
         }
 
+        self.changed(user.id());
+
         let ticket = ShareTicket { server, secret };
         Ok(MadeShare {
             id,
@@ -87,6 +91,7 @@ impl Shares {
         match user.cancel_chat_share(id).await? {
             CancelledShare::Cancelled => {
                 self.wake(id);
+                self.changed(user.id());
                 Ok(())
             }
             CancelledShare::Delivered => Err(ApiError::Conflict {
@@ -133,6 +138,7 @@ impl Shares {
             false => user.refuse_share_request(id).await?,
         };
         self.wake(share.ok_or(ApiError::NotFound {})?);
+        self.changed(user.id());
         Ok(())
     }
 
@@ -156,6 +162,7 @@ impl Shares {
             self.wake(share);
         }
 
+        self.changed(user.id());
         Ok(())
     }
 
@@ -189,6 +196,8 @@ impl Shares {
             })
             .collect();
 
-        Ok(sharable(SharedCopy { title, messages })?)
+        // A long chat takes a while to check.
+        let checked = spawn_blocking(move || sharable(SharedCopy { title, messages })).await;
+        Ok(checked.context("checking a chat to share failed")??)
     }
 }

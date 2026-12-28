@@ -645,6 +645,7 @@ impl Store {
         }
 
         tx.commit().await?;
+        self.sessions_deleted.send_replace(());
         self.announce(&bumped);
         self.blobs.delete(&files).await?;
         Ok(owned.len() as u64)

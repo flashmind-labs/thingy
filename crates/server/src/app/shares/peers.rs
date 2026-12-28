@@ -5,7 +5,7 @@
 use super::{
     MAX_NAME_CHARS, Shares,
     copy::plain_line,
-    exchange::{Exchange, Held, MAX_KEYS_PER_SHARE, StrangerPlace},
+    exchange::{Exchange, HeldPlace, MAX_KEYS_PER_SHARE, StrangerPlace},
     secret_hash,
     wire::{FrameError, MAX_REQUEST_BYTES, TRANSFER_WAIT, ended, read_frame, send_frame},
 };
@@ -26,8 +26,6 @@ use tokio::{
 };
 use uuid::Uuid;
 
-/// How long a peer has to open its stream and send its request.
-const REQUEST_WAIT: Duration = Duration::from_secs(10);
 /// How long a peer has to take a short reply, and then to close.
 const REPLY_WAIT: Duration = Duration::from_secs(5);
 /// The least wait before an expired share is read again: the database's clock
@@ -47,15 +45,15 @@ impl Shares {
     /// side ends it. It takes one stream.
     pub(super) async fn answer_peer(&self, exchange: &Exchange, connection: &Connection) {
         if let Err(e) = self.answer_stream(exchange, connection).await {
-            log::debug!("a server that asked for a share was dropped: {e:#}");
+            // Any stranger can cause it, so it stays out of an ordinary log.
+            log::trace!("a server that asked for a share was dropped: {e:#}");
         }
     }
 
     async fn answer_stream(&self, exchange: &Exchange, connection: &Connection) -> Result<()> {
-        // Closing with no reply tells an honest server to try again later. It
-        // is not logged: a flood would fill the log.
+        // Closing with no reply tells an honest server to try again later.
         let Some(stranger) = exchange.admit(connection.remote_id()) else {
-            return Ok(());
+            bail!("too many connections");
         };
         let asking = async {
             let (send, mut recv) = select! {
@@ -69,26 +67,27 @@ impl Shares {
             };
             anyhow::Ok((send, recv, request))
         };
-        let (send, recv, request) = timeout(REQUEST_WAIT, asking)
+        let (send, recv, request) = timeout(self.times.request, asking)
             .await
             .context("no request in time")??;
+        // The connection may end meanwhile: a request that is saved always
+        // comes with its notice.
+        let asked = self.take_request(exchange, stranger.key, request).await?;
 
         select! {
-            answered = self.answer_ask(exchange, stranger, send, recv, request) => answered,
+            answered = self.answer_ask(exchange, stranger, send, recv, asked) => answered,
             () = ended(connection) => Ok(()),
         }
     }
 
-    /// Finds the share a peer asked for and keeps the peer on it.
-    async fn answer_ask(
+    /// Finds the share that the server with `key` asks for, saves the request
+    /// when it is new, and tells the share's user.
+    async fn take_request(
         &self,
         exchange: &Exchange,
-        stranger: StrangerPlace<'_>,
-        mut send: SendStream,
-        recv: RecvStream,
+        key: EndpointId,
         request: PeerRequest,
-    ) -> Result<()> {
-        let key = stranger.key;
+    ) -> Result<Asked> {
         let claimed_name = request
             .name
             .and_then(|name| plain_line(&name, MAX_NAME_CHARS));
@@ -102,27 +101,48 @@ impl Shares {
                 most: MAX_KEYS_PER_SHARE,
             })
             .await?;
+
+        match &asked {
+            Asked::Found(share) if share.new_request => self.notify(
+                &share.user,
+                "Someone asks for a chat you shared",
+                "Compare the code with them before you approve.",
+            ),
+            Asked::Full(Some(user)) => self.notify(
+                user,
+                "Too many people ask for a chat you shared",
+                "Its link takes no more requests. Cancel it and make a new link.",
+            ),
+            Asked::Found(_) | Asked::Full(None) | Asked::Unavailable => {}
+        }
+
+        Ok(asked)
+    }
+
+    /// Answers a peer whose request was read, and keeps it on its share.
+    async fn answer_ask(
+        &self,
+        exchange: &Exchange,
+        stranger: StrangerPlace<'_>,
+        mut send: SendStream,
+        recv: RecvStream,
+        asked: Asked,
+    ) -> Result<()> {
+        let key = stranger.key;
         let AskedShare {
             id: share,
             user,
             expires_at,
-            new_request,
+            ..
         } = match asked {
             Asked::Found(found) => found,
-            Asked::Full => bail!("too many servers ask for one share"),
+            Asked::Full(_) => bail!("too many servers ask for one share"),
             Asked::Unavailable => return unavailable(&mut send).await,
         };
 
-        if new_request {
-            self.notify(
-                &user,
-                "Someone asks for a chat you shared",
-                "Compare the code with them before you approve.",
-            );
-        }
-
         // Held before its share is read again, so no change is missed.
-        let Some(place) = exchange.hold(share, key) else {
+        let deleted = self.store.sessions_deleted();
+        let Some(mut place) = exchange.hold(share, key, deleted) else {
             bail!("too many servers wait");
         };
         drop(stranger);
@@ -133,9 +153,11 @@ impl Shares {
             recv,
         };
 
+        let replaced = place.replaced();
+
         select! {
-            served = self.serve(peer, &place.held, &user, expires_at) => served,
-            () = place.held.replaced.cancelled() => Ok(()),
+            served = self.serve(peer, &mut place, &user, expires_at) => served,
+            () = replaced => Ok(()),
         }
     }
 
@@ -144,7 +166,7 @@ impl Shares {
     async fn serve(
         &self,
         mut peer: Peer,
-        held: &Held,
+        place: &mut HeldPlace<'_>,
         user: &str,
         expires_at: DateTime<Utc>,
     ) -> Result<()> {
@@ -152,7 +174,7 @@ impl Shares {
 
         loop {
             match self.store.share_standing(peer.share, &peer.key).await? {
-                Standing::Approved => return self.deliver(peer, held, user).await,
+                Standing::Approved => return self.deliver(peer, place, user).await,
                 Standing::Unavailable => return unavailable(&mut peer.send).await,
                 Standing::Waiting if told => {}
                 Standing::Waiting => {
@@ -163,7 +185,7 @@ impl Shares {
 
             let left = (expires_at - Utc::now()).to_std().unwrap_or_default();
             select! {
-                () = held.wake.notified() => {}
+                () = place.changed() => {}
                 () = sleep(left.max(EXPIRY_GRACE)) => {}
             }
         }
@@ -172,7 +194,7 @@ impl Shares {
     /// Sends the copy and waits for the receipt. The copy stays here until the
     /// receipt is recorded: when anything fails before that, the same key can
     /// fetch it again.
-    async fn deliver(&self, mut peer: Peer, held: &Held, user: &str) -> Result<()> {
+    async fn deliver(&self, mut peer: Peer, place: &mut HeldPlace<'_>, user: &str) -> Result<()> {
         let Some(copy) = self.store.approved_copy(peer.share, &peer.key).await? else {
             return unavailable(&mut peer.send).await;
         };
@@ -188,7 +210,7 @@ impl Shares {
                         sent.context("the copy was not taken in time")??;
                         break;
                     }
-                    () = held.wake.notified() => {
+                    () = place.changed() => {
                         if !self.approved(peer.share, &peer.key).await? {
                             bail!("the share was cancelled while its copy went out");
                         }
@@ -209,7 +231,7 @@ impl Shares {
                     let PeerReceipt {} = receipt.context("no receipt in time")??;
                     break;
                 }
-                () = held.wake.notified(), if !stopped => {
+                () = place.changed(), if !stopped => {
                     if !self.approved(peer.share, &peer.key).await? {
                         peer.send.reset(0u32.into())?;
                         stopped = true;

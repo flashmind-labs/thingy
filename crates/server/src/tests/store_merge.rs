@@ -308,3 +308,65 @@ async fn events_and_machines_move_with_the_account() {
 
 #[path = "store_merge_every_table.rs"]
 mod every_table;
+
+#[tokio::test]
+async fn a_merge_keeps_the_better_of_two_openings_of_one_link() {
+    let db = TestDb::new().await.expect("test database");
+    let store = db.store().await.expect("test store");
+    let credential_key = CredentialKey::random();
+    let (mac, phone) = (key(41), key(42));
+    let target = account(&store, &mac).await;
+    let source = account(&store, &phone).await;
+    let (target_key, source_key) = (UserKey::for_test(&target), UserKey::for_test(&source));
+    let states = ["unavailable", "waiting", "ready"];
+
+    // One link for each pair of states the two accounts can have it in.
+    for (at, (ours, theirs)) in states
+        .iter()
+        .flat_map(|ours| states.iter().map(move |theirs| (ours, theirs)))
+        .enumerate()
+    {
+        for (user, state) in [(&target, ours), (&source, theirs)] {
+            sqlx::query(
+                "INSERT INTO incoming_shares (id, user_id, sender_key, secret, secret_hash, code,
+                     state, expires_at)
+                 VALUES (gen_random_uuid(), $1, '\\x00', '\\x00', $2, '', $3, now())",
+            )
+            .bind(user)
+            .bind(vec![at as u8])
+            .bind(state)
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        }
+    }
+
+    let invite = store
+        .create_invite(&target_key, &mac, "MacBook", Duration::from_secs(600))
+        .await
+        .unwrap();
+    let into = MergeInto {
+        code: &invite.code,
+        target: &target,
+        adopt_external_id: false,
+        credential_key: &credential_key,
+    };
+    assert!(matches!(
+        store.merge_into(&source_key, into).await.unwrap(),
+        Merge::Merged { .. }
+    ));
+
+    let kept: Vec<String> = sqlx::query_scalar(
+        "SELECT state FROM incoming_shares WHERE user_id = $1 ORDER BY secret_hash",
+    )
+    .bind(&target)
+    .fetch_all(&store.pool)
+    .await
+    .unwrap();
+    let expected = [
+        ["unavailable", "waiting", "ready"],
+        ["waiting", "waiting", "ready"],
+        ["ready", "ready", "ready"],
+    ];
+    assert_eq!(kept, expected.concat());
+}

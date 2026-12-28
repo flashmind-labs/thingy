@@ -8,8 +8,14 @@ use std::{
     fmt,
     sync::{Arc, Mutex, Weak},
 };
-use tokio::sync::Notify;
-use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
+use tokio::{
+    select,
+    sync::{Notify, watch},
+};
+use tokio_util::{
+    sync::{CancellationToken, WaitForCancellationFutureOwned},
+    task::AbortOnDropHandle,
+};
 use uuid::Uuid;
 
 /// Connections that have not shown a valid secret, from everyone together. Each
@@ -86,11 +92,11 @@ pub(super) struct Exchange {
 
 /// A peer on a share.
 #[derive(Default)]
-pub(super) struct Held {
+struct Held {
     /// Its share may have changed: read it again.
-    pub(super) wake: Notify,
+    wake: Notify,
     /// The same key asked for the share again on a newer connection.
-    pub(super) replaced: CancellationToken,
+    replaced: CancellationToken,
 }
 
 /// A place among the strangers, until it is dropped.
@@ -113,7 +119,24 @@ impl Drop for StrangerPlace<'_> {
 pub(super) struct HeldPlace<'a> {
     exchange: &'a Exchange,
     at: (Uuid, EndpointId),
-    pub(super) held: Arc<Held>,
+    held: Arc<Held>,
+    sessions_deleted: watch::Receiver<()>,
+}
+
+impl HeldPlace<'_> {
+    /// Waits until the share may have changed since the last wait: its user
+    /// did something with it, or chats were deleted with their shares.
+    pub(super) async fn changed(&mut self) {
+        select! {
+            () = self.held.wake.notified() => {}
+            Ok(()) = self.sessions_deleted.changed() => {}
+        }
+    }
+
+    /// Ends when a newer connection from the same key takes the place.
+    pub(super) fn replaced(&self) -> WaitForCancellationFutureOwned {
+        self.held.replaced.clone().cancelled_owned()
+    }
 }
 
 impl Drop for HeldPlace<'_> {
@@ -146,7 +169,12 @@ impl Exchange {
 
     /// Holds the peer with `key` on `share`, in place of its older connection;
     /// `None` when too many are held.
-    pub(super) fn hold(&self, share: Uuid, key: EndpointId) -> Option<HeldPlace<'_>> {
+    pub(super) fn hold(
+        &self,
+        share: Uuid,
+        key: EndpointId,
+        sessions_deleted: watch::Receiver<()>,
+    ) -> Option<HeldPlace<'_>> {
         let mut places = crate::lock(&self.held);
         let at = (share, key);
 
@@ -164,13 +192,14 @@ impl Exchange {
             exchange: self,
             at,
             held,
+            sessions_deleted,
         })
     }
 
-    /// Wakes the peers held on the shares that `on` picks.
-    pub(super) fn wake(&self, on: impl Fn(Uuid) -> bool) {
-        for ((share, _), held) in crate::lock(&self.held).iter() {
-            if on(*share) {
+    /// Wakes the peers held on `share`.
+    pub(super) fn wake(&self, share: Uuid) {
+        for ((on, _), held) in crate::lock(&self.held).iter() {
+            if *on == share {
                 // It is kept for a peer that is not waiting right now.
                 held.wake.notify_one();
             }

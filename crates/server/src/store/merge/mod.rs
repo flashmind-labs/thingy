@@ -316,6 +316,19 @@ impl Store {
         .execute(&mut *tx)
         .await?;
 
+        // Of one link that both opened, the opening that got further stays.
+        sqlx::query(
+            "DELETE FROM incoming_shares t USING incoming_shares s
+             WHERE t.user_id=$2 AND s.user_id=$1
+                 AND t.sender_key=s.sender_key AND t.secret_hash=s.secret_hash
+                 AND (t.state='unavailable' AND s.state<>'unavailable'
+                     OR t.state='waiting' AND s.state='ready')",
+        )
+        .bind(source)
+        .bind(&target)
+        .execute(&mut *tx)
+        .await?;
+
         for (table, key) in MOVED {
             move_rows(&mut tx, table, key, source, &target).await?;
         }

@@ -233,9 +233,7 @@ pub(super) async fn rename_session(
 }
 
 pub(super) async fn delete_session(cx: Cx, DeleteSession { id }: DeleteSession) -> Reply<()> {
-    let deleted = cx.user.delete_session(chat_id(&id)?).await?;
-    cx.app.shares().chats_deleted();
-    found(deleted)
+    found(cx.user.delete_session(chat_id(&id)?).await?)
 }
 
 pub(super) async fn delete_sessions(cx: Cx, DeleteSessions { ids }: DeleteSessions) -> Reply<u64> {
@@ -244,9 +242,7 @@ pub(super) async fn delete_sessions(cx: Cx, DeleteSessions { ids }: DeleteSessio
     }
 
     let ids: Vec<Uuid> = ids.iter().filter_map(|id| chat_id(id).ok()).collect();
-    let deleted = cx.user.delete_sessions(&ids).await?;
-    cx.app.shares().chats_deleted();
-    Ok(deleted)
+    Ok(cx.user.delete_sessions(&ids).await?)
 }
 
 pub(super) async fn existing_sessions(

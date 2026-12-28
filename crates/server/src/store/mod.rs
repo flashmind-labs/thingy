@@ -17,7 +17,7 @@ use std::{
     borrow::Cow,
     sync::{Arc, OnceLock},
 };
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 
 mod actions;
 mod agent_log;
@@ -150,6 +150,8 @@ pub struct Store {
     updates: Arc<UpdateHub>,
     /// Who the admin is and what they share with members.
     access: Arc<Access>,
+    /// Marked after sessions were deleted, with the shares of them.
+    sessions_deleted: watch::Sender<()>,
 }
 
 fn parse_date(text: Option<&str>) -> Option<NaiveDate> {
@@ -202,12 +204,18 @@ impl Store {
             dashboard_folders: Arc::default(),
             updates: Arc::default(),
             access,
+            sessions_deleted: watch::Sender::new(()),
         })
     }
 
     /// Woken when a user's memories start moving to another embedding model.
     pub fn moves_changed(&self) -> Arc<Notify> {
         self.moves_changed.clone()
+    }
+
+    /// Changes each time sessions are deleted, whatever deletes them.
+    pub(crate) fn sessions_deleted(&self) -> watch::Receiver<()> {
+        self.sessions_deleted.subscribe()
     }
 
     /// Woken after any write to `crons`.

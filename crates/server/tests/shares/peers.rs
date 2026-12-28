@@ -8,7 +8,10 @@ use iroh::{
     Endpoint, EndpointAddr, SecretKey,
     endpoint::{Connection, RecvStream, SendStream},
 };
-use std::{ops::AsyncFnMut, time::Duration};
+use std::{
+    ops::AsyncFnMut,
+    time::{Duration, Instant},
+};
 use thingy_server::{
     api::peer,
     app::{ShareTimes, UserNotice},
@@ -25,6 +28,7 @@ use thingy_server::{
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
+    select,
     sync::broadcast,
     time::timeout,
 };
@@ -217,6 +221,15 @@ impl Line {
             Some(PeerReply::Copy(copy)) => copy,
             other => panic!("expected the copy, got {other:?}"),
         }
+    }
+
+    /// Leaves once the server took all that was sent, or has closed itself.
+    async fn leave(mut self) {
+        self.send.finish().expect("nothing more is sent");
+        let _ = self.send.stopped().await;
+        // Taken by its transport; the server still has to read it.
+        let _ = timeout(Duration::from_millis(100), self.connection.closed()).await;
+        self.connection.close(0u32.into(), b"");
     }
 
     async fn say(&mut self, reply: &PeerReply) {
@@ -474,6 +487,14 @@ async fn deleting_the_chat_ends_its_request() {
 
     assert_eq!(line.reply().await, Some(PeerReply::Unavailable));
     assert!(sender.requests().await.is_empty());
+
+    // The server deletes chats itself too, such as old alerts.
+    let (made, ticket) = sender.share_of("hi").await;
+    let mut line = peer.ask(&sender, &ticket.secret).await;
+    assert_eq!(line.reply().await, Some(PeerReply::Waiting));
+    let deleted = sender.user.delete_session(made.session_id).await;
+    assert!(deleted.expect("the store"));
+    assert_eq!(line.reply().await, Some(PeerReply::Unavailable));
 }
 
 #[tokio::test]
@@ -762,21 +783,54 @@ async fn a_peer_that_breaks_the_rules_is_dropped() {
 #[tokio::test(flavor = "multi_thread")]
 async fn one_link_holds_only_so_many_requests() {
     let sender = Harness::new().await;
+    let mut told = sender.app.notifications.subscribe();
     let (_, ticket) = sender.share_of("hi").await;
-    let asking = (0..33).map(async |_| {
+    let asking = (0..34).map(async |_| {
         let mut line = Peer::new().await.ask(&sender, &ticket.secret).await;
         (line.reply().await, line)
     });
 
     let answered = join_all(asking).await;
 
-    // One gets no answer, so it may try later.
+    // The others get no answer.
     let waiting = answered
         .iter()
         .filter(|(reply, _)| *reply == Some(PeerReply::Waiting));
     assert_eq!(waiting.count(), 32);
-    assert!(answered.iter().any(|(reply, _)| reply.is_none()));
+    let silent = answered.iter().filter(|(reply, _)| reply.is_none());
+    assert_eq!(silent.count(), 2);
     assert_eq!(sender.requests().await.len(), 32);
+    // The user hears one time that the link is full.
+    let notices = notices(&mut told);
+    let full = notices
+        .iter()
+        .filter(|text| text.contains("make a new link"));
+    assert_eq!((full.count(), notices.len()), (1, 33), "{notices:?}");
+}
+
+#[tokio::test]
+async fn a_request_always_comes_with_its_notice() {
+    let sender = Harness::new().await;
+    let mut told = sender.app.notifications.subscribe();
+    let (_, ticket) = sender.share_of("hi").await;
+    let peers = join_all((0..24).map(|_| Peer::new())).await;
+    let mut heard = 0;
+
+    // Each leaves a little later, some while their request is saved.
+    join_all(peers.iter().zip(0..).map(async |(peer, turn)| {
+        let line = peer.ask(&sender, &ticket.secret).await;
+        tokio::time::sleep(Duration::from_micros(500) * turn).await;
+        line.connection.close(0u32.into(), b"");
+    }))
+    .await;
+
+    sender
+        .until(async || {
+            let saved = sender.requests().await.len();
+            heard += notices(&mut told).len();
+            (saved > 0 && saved == heard).then_some(())
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -796,6 +850,30 @@ async fn one_key_holds_only_so_many_silent_connections() {
     assert_eq!(open.count(), 8);
 
     let mut line = Peer::new().await.ask(&sender, &ticket.secret).await;
+    assert_eq!(line.reply().await, Some(PeerReply::Waiting));
+}
+
+#[tokio::test]
+async fn a_silent_stranger_loses_its_place() {
+    let sender = Harness::with(Setup {
+        times: ShareTimes {
+            request: Duration::from_millis(300),
+            ..ShareTimes::default()
+        },
+        ..Setup::default()
+    })
+    .await;
+    let (_, ticket) = sender.share_of("hi").await;
+    let peer = Peer::new().await;
+    // As many as one key may have.
+    let silent = join_all((0..8).map(|_| peer.dial(&sender, SHARE_ALPN))).await;
+
+    let closed = join_all(silent.iter().map(|line| line.connection.closed()));
+    timeout(Duration::from_secs(5), closed)
+        .await
+        .expect("silent connections are closed");
+
+    let mut line = peer.ask(&sender, &ticket.secret).await;
     assert_eq!(line.reply().await, Some(PeerReply::Waiting));
 }
 
@@ -889,4 +967,140 @@ async fn the_recipient_does_not_trust_the_copy() {
             })
             .await;
     }
+}
+
+/// Opens a link of `sender`'s on `recipient`.
+async fn open_from(recipient: &Harness, sender: &Peer) -> ShareTicket {
+    recipient.knows(sender.0.addr());
+    let ticket = ShareTicket {
+        server: sender.0.id(),
+        secret: ShareSecret([7; 32]),
+    };
+    recipient.open(&ticket).await;
+    ticket
+}
+
+#[tokio::test]
+async fn a_copy_that_is_slow_to_check_is_refused_once() {
+    let recipient = Harness::new().await;
+    let sender = Peer::new().await;
+    open_from(&recipient, &sender).await;
+    // The parser reads every open level again on each line.
+    let nested = format!("{}a\n{}", "> ".repeat(100_000), "a\n".repeat(100_000));
+
+    let (mut line, _) = sender.accept().await;
+    line.say(&PeerReply::Waiting).await;
+    line.say(&PeerReply::Copy(copy_of("Trip", &nested))).await;
+    line.leave().await;
+
+    let settled = select! {
+        _ = recipient.incoming_in(IncomingState::Unavailable) => true,
+        _ = sender.accept() => false,
+    };
+    assert!(settled, "the sender was dialed again");
+}
+
+#[tokio::test]
+async fn a_whole_copy_is_kept_when_its_sender_leaves() {
+    let recipient = Harness::new().await;
+    let sender = Peer::new().await;
+    open_from(&recipient, &sender).await;
+    // Long enough to still be checked when the sender leaves.
+    let copy = PeerReply::Copy(copy_of("Trip", &"- *a* `b`\n".repeat(80_000)));
+
+    let (mut line, _) = sender.accept().await;
+    line.say(&copy).await;
+    line.leave().await;
+
+    // The next dial only has the receipt to bring.
+    let _again = sender.accept().await;
+    let incoming = recipient.incoming().await;
+    assert_eq!(incoming[0].state, IncomingState::Ready);
+}
+
+#[tokio::test]
+async fn an_ordinary_long_chat_is_shared() {
+    let (sender, recipient) = two_servers().await;
+    let part = "Some *text* with `code`, a [link](https://example.com) and $5.\n\n\
+                - one\n  - two\n    - three\n      1. four\n\n> quoted\n> > twice\n\n\
+                | a | b |\n|---|---|\n| 1 | 2 |\n\n- - -\n\n```yaml\na:\n  - b:\n      - c\n```\n\n";
+    let chat = sender
+        .chat_of((0..200).map(|_| replied(&part.repeat(40))).collect())
+        .await;
+    let (_, ticket) = sender.share(chat, None).await;
+
+    recipient.open(&ticket).await;
+    let request = sender.request().await;
+    sender.answer(request.id, true, None).await;
+
+    let ready = recipient.incoming_in(IncomingState::Ready).await;
+    let copy = ready.copy.expect("a copy");
+    assert_eq!(copy.messages.len(), 200);
+    assert_eq!(copy.messages[0].text, part.repeat(40));
+}
+
+#[tokio::test]
+async fn a_sender_that_only_says_waiting_is_dialed_less_and_less() {
+    let recipient = Harness::with(Setup {
+        times: ShareTimes {
+            redial: Duration::from_millis(80),
+            ..ShareTimes::default()
+        },
+        ..Setup::default()
+    })
+    .await;
+    let sender = Peer::new().await;
+    open_from(&recipient, &sender).await;
+    let mut away = Duration::ZERO;
+
+    for _ in 0..5 {
+        let left = Instant::now();
+        let (mut line, _) = sender.accept().await;
+        away += left.elapsed();
+        line.say(&PeerReply::Waiting).await;
+        line.leave().await;
+    }
+
+    // 80, 160, 320 and 640 ms between the five, not 80 each time.
+    assert!(away >= Duration::from_millis(1100), "{away:?}");
+}
+
+#[tokio::test]
+async fn each_change_tells_the_users_other_devices() {
+    let sender = Harness::new().await;
+    let recipient = Harness::new().await;
+    let peers = [Peer::new().await, Peer::new().await];
+    let chat = sender.chat_of(vec![asked("hi")]).await;
+    let mut told = sender.app.notifications.subscribe();
+    let mut heard = |what: &str| {
+        let changed = std::iter::from_fn(|| told.try_recv().ok()).any(|sent| sent.notice.changed);
+        assert!(changed, "{what}");
+    };
+
+    let (made, ticket) = sender.share(chat, None).await;
+    heard("a share is made");
+    let mut lines = Vec::new();
+
+    for peer in &peers {
+        let mut line = peer.ask(&sender, &ticket.secret).await;
+        assert_eq!(line.reply().await, Some(PeerReply::Waiting));
+        lines.push(line);
+    }
+
+    let requests = sender.requests().await;
+    sender.answer(requests[0].id, false, None).await;
+    heard("a request is refused");
+    sender.answer(requests[1].id, true, Some("Ana")).await;
+    heard("a request is approved");
+    let cancel = CancelShare { id: made.id };
+    sender.client().call(&cancel).await.expect("cancelled");
+    heard("a share is cancelled");
+    let person = sender.people().await[0].id;
+    let remove = RemoveSharePerson { id: person };
+    sender.client().call(&remove).await.expect("removed");
+    heard("a person is removed");
+
+    let mut told = recipient.app.notifications.subscribe();
+    recipient.open(&ticket).await;
+    assert!(told.try_recv().is_ok_and(|sent| sent.notice.changed));
 }

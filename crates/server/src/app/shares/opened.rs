@@ -20,7 +20,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use chrono::Utc;
 use iroh::{
     Endpoint,
-    endpoint::{Connection, RecvStream},
+    endpoint::{Connection, RecvStream, SendStream},
 };
 use std::{
     sync::{Arc, Weak},
@@ -29,7 +29,7 @@ use std::{
 use tokio::{
     select,
     task::spawn_blocking,
-    time::{sleep, timeout},
+    time::{Instant, sleep, timeout},
 };
 use uuid::Uuid;
 
@@ -37,6 +37,10 @@ use uuid::Uuid;
 const DIAL_WAIT: Duration = Duration::from_secs(30);
 /// How long the sender's server may take to say it has the receipt.
 const RECEIPT_WAIT: Duration = Duration::from_secs(30);
+
+/// How long the sender's server has to keep a request waiting for the next dial
+/// to come soon again. One that drops it sooner is dialed less and less.
+const STEADY: Duration = Duration::from_secs(60);
 
 /// How long to wait before the next dial.
 struct Redial {
@@ -52,9 +56,8 @@ impl Redial {
         }
     }
 
-    /// The sender's server answered: a drop after this starts from the
-    /// shortest wait.
-    fn answered(&mut self) {
+    /// The sender's server was there for a while: the next wait is the shortest.
+    fn steady(&mut self) {
         self.next = self.times.redial;
     }
 
@@ -99,6 +102,11 @@ impl Shares {
             .await?
             .ok_or(ApiError::NotFound {})?;
         exchange.ask(self, share.id, started);
+
+        if started {
+            self.changed(user.id());
+        }
+
         Ok(incoming_share(share)?)
     }
 
@@ -162,72 +170,60 @@ impl Shares {
             name: self.name.clone(),
         };
         let left = (share.expires_at - Utc::now()).to_std().unwrap_or_default();
-        let asking = async {
-            let connection = timeout(DIAL_WAIT, endpoint.connect(share.sender, SHARE_ALPN))
-                .await
-                .context("the dial took too long")?
-                // Its text may hold what the other server chose to say.
-                .map_err(|_| anyhow!("the dial failed"))?;
-            let settled = select! {
-                settled = self.ask(&connection, id, &request, share.stored, redial) => settled,
-                () = ended(&connection) => bail!("the connection was lost"),
-            };
-            connection.close(0u32.into(), b"");
-            settled
+        let dialing = timeout(DIAL_WAIT, endpoint.connect(share.sender, SHARE_ALPN));
+        let connection = timeout(left, dialing)
+            .await
+            .context("the link's time is over")?
+            .context("the dial took too long")?
+            // Its text may hold what the other server chose to say.
+            .map_err(|_| anyhow!("the dial failed"))?;
+
+        let mut waiting_since = None;
+        let asked = select! {
+            // A copy that is all here counts, though the connection has ended.
+            biased;
+            asked = ask(&connection, &request, &mut waiting_since) => asked,
+            () = ended(&connection) => Err(FrameError::Lost.into()),
+            () = sleep(left) => Err(anyhow!("the link's time is over")),
         };
 
-        match timeout(left, asking).await {
-            Ok(settled) => settled,
-            // The link's time is over, which the next read of the share sees.
-            Err(_) => Ok(false),
-        }
-    }
-
-    /// Asks for share `id` on `connection`. `stored` says that its copy is here
-    /// already and only the receipt has to arrive.
-    async fn ask(
-        &self,
-        connection: &Connection,
-        id: Uuid,
-        request: &PeerRequest,
-        stored: bool,
-        redial: &mut Redial,
-    ) -> Result<bool> {
-        let (mut send, mut recv) = connection.open_bi().await.map_err(|_| FrameError::Lost)?;
-        send_frame(&mut send, request).await?;
-        let mut reply = timeout(TRANSFER_WAIT, next_reply(&mut recv))
-            .await
-            .context("no reply in time")??;
-
-        if reply == Reply::Waiting {
-            redial.answered();
-            // For as long as the user of the other server takes.
-            reply = next_reply(&mut recv).await?;
+        if waiting_since.is_some_and(|since: Instant| since.elapsed() >= STEADY) {
+            redial.steady();
         }
 
-        let copy = match reply {
+        let (answer, send, recv) = asked?;
+        let copy = match answer {
             Reply::Copy(copy) => copy,
             Reply::Waiting => bail!("the sender said twice that it waits"),
             // A server that does not speak the protocol will not start to.
             Reply::Unavailable | Reply::Broken => return self.end(id).await,
         };
 
-        if !stored && !self.keep(id, copy).await? {
+        // The whole copy is here. The connection may end meanwhile: a sender
+        // that leaves must not have its copy checked again on each dial.
+        if !share.stored && !self.keep(id, copy).await? {
             return Ok(true);
         }
 
-        send_frame(&mut send, &PeerReceipt {}).await?;
-
-        match timeout(RECEIPT_WAIT, next_reply(&mut recv)).await {
-            Ok(Ok(Reply::Unavailable)) => self.end(id).await,
-            _ => bail!("the sender did not say that it has the receipt"),
+        select! {
+            known = send_receipt(send, recv) => known?,
+            () = ended(&connection) => bail!("the connection was lost"),
         }
+
+        connection.close(0u32.into(), b"");
+        self.end(id).await
     }
 
     /// Checks and stores the copy of share `id`. Returns whether it is here.
     async fn keep(&self, id: Uuid, copy: SharedCopy) -> Result<bool> {
-        // A long text takes a while to check.
-        let Ok((_, copy)) = spawn_blocking(move || received(copy)).await? else {
+        let place = self.checks.clone().acquire_owned().await?;
+        // The check goes on when this task ends, so it holds its place itself.
+        let checked = spawn_blocking(move || {
+            let checked = received(copy);
+            drop(place);
+            checked
+        });
+        let Ok((_, copy)) = checked.await? else {
             self.end(id).await?;
             return Ok(false);
         };
@@ -249,6 +245,37 @@ impl Shares {
         }
 
         Ok(true)
+    }
+}
+
+/// Asks for a share on `connection`, and waits for as long as the user of the
+/// other server takes. `waiting_since` is set once that server says it waits.
+async fn ask(
+    connection: &Connection,
+    request: &PeerRequest,
+    waiting_since: &mut Option<Instant>,
+) -> Result<(Reply, SendStream, RecvStream)> {
+    let (mut send, mut recv) = connection.open_bi().await.map_err(|_| FrameError::Lost)?;
+    send_frame(&mut send, request).await?;
+    let mut reply = timeout(TRANSFER_WAIT, next_reply(&mut recv))
+        .await
+        .context("no reply in time")??;
+
+    if reply == Reply::Waiting {
+        *waiting_since = Some(Instant::now());
+        reply = next_reply(&mut recv).await?;
+    }
+
+    Ok((reply, send, recv))
+}
+
+/// Tells the sender's server that the copy is stored, until it says it knows.
+async fn send_receipt(mut send: SendStream, mut recv: RecvStream) -> Result<()> {
+    send_frame(&mut send, &PeerReceipt {}).await?;
+
+    match timeout(RECEIPT_WAIT, next_reply(&mut recv)).await {
+        Ok(Ok(Reply::Unavailable)) => Ok(()),
+        _ => bail!("the sender did not say that it has the receipt"),
     }
 }
 

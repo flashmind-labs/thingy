@@ -72,8 +72,9 @@ pub(crate) struct PeerAsk<'a> {
 /// What `Store::ask_for_share` found.
 pub(crate) enum Asked {
     Found(AskedShare),
-    /// As many keys asked for the share as may.
-    Full,
+    /// As many keys asked for the share as may. It holds who made it, the
+    /// first time only, to be told.
+    Full(Option<String>),
     Unavailable,
 }
 
@@ -417,7 +418,15 @@ impl Store {
                 .await?;
 
         if asked >= ask.most {
-            return Ok(Asked::Full);
+            let user = sqlx::query_scalar(
+                "UPDATE chat_shares SET crowded = TRUE WHERE id = $1 AND NOT crowded
+                 RETURNING user_id",
+            )
+            .bind(found.id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            return Ok(Asked::Full(user));
         }
 
         sqlx::query(
