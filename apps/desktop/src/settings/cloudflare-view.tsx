@@ -2,11 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import { IS_TAURI, invoke } from "../ui/tauri.ts";
 import { Icon } from "../ui/icons.tsx";
 import { CopyAction, FormEnd, FormRow, Spinner } from "../ui/kit.tsx";
-import { BackToApps } from "./app-permissions-view.tsx";
+import { AppToolList, BackToApps } from "./app-permissions-view.tsx";
 import {
-  addressOf, cloudflareCard, cloudflareSubtitle, cloudflareUnsettled, replaceQuestion,
+  CLOUDFLARE_APP, addressOf, cloudflareCard, cloudflareSubtitle, cloudflareUnsettled, replaceQuestion,
   type CloudflarePublished, type CloudflareRecord, type CloudflareState, type CloudflareZone,
 } from "./cloudflare-state.ts";
+import { allowedTools, chooseTool, needsConfirm, stateOf, type AppTools } from "./tool-permissions-state.ts";
 import { refusal } from "./webhooks-state.ts";
 
 /// How often a card that waits for its address looks again.
@@ -104,12 +105,54 @@ export function CloudflarePage({ back, initial, changed }: {
       {state?.signed_in === true && state.can_change && typeof state.assistant === "boolean" && <div className="dfrows new"><div className="dsecret-top">
         <span className="tt"><b>Let the assistant use Cloudflare</b><small>Your domains, DNS records and tunnels, with this sign-in. It asks before it changes anything.</small></span>
         <button type="button" className="dswitch" role="switch" aria-label="Let the assistant use Cloudflare" aria-checked={state.assistant} disabled={doing !== null} onClick={() => letAssistant(state.assistant !== true)} />
-      </div></div>}
+      </div>{state.assistant && <CloudflareTools />}</div>}
       {state?.signed_in === true && state.can_change && doing === null && <div className="dcloud-account dmuted">
         <span>Signed in to Cloudflare, which asks again every 30 days. Your address keeps working either way.</span>
         <button type="button" className="dbtn quiet small" onClick={signOut}>Sign out</button>
       </div>}
     </div>
+  </>;
+}
+
+/// The tools the assistant gets, and which of them run without asking.
+function CloudflareTools() {
+  const [tools, setTools] = useState<AppTools | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // A server from before this list answers with an error: only the switch shows.
+  useEffect(() => {
+    let live = true;
+    invoke<AppTools | null>("app_tools", { slug: CLOUDFLARE_APP }).then(next => { if (live) setTools(next); }, e => console.warn(e));
+    return () => { live = false; };
+  }, []);
+
+  if (tools === null || tools.tools.length === 0) return null;
+
+  const save = async (next: AppTools) => {
+    setConfirming(null);
+    setError(null);
+    setSaving(true);
+    setTools(next);
+    try {
+      await invoke("set_app_permissions", { slug: CLOUDFLARE_APP, level: next.level, allowed: allowedTools(next) });
+    } catch (e) {
+      setTools(tools);
+      setError(refusal(e).message);
+    } finally { setSaving(false); }
+  };
+  const choose = (name: string, state: "allow" | "ask") => {
+    const tool = tools.tools.find(item => item.tool === name);
+    if (!tool || stateOf(tools, tool) === state) return;
+    if (needsConfirm(tools, tool, state)) setConfirming(name);
+    else void save(chooseTool(tools, name, state));
+  };
+  const confirm = () => { if (confirming !== null) void save(chooseTool(tools, confirming, "allow")); };
+
+  return <>
+    <AppToolList tools={tools} p={{ confirming, saving, choose, confirm, cancel: () => setConfirming(null) }} />
+    {error !== null && <div className="derr dpad" role="alert">{error}</div>}
   </>;
 }
 

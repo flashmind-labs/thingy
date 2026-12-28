@@ -66,17 +66,27 @@ test("sign in once, publish from Integrations, stop, start again and sign out", 
 
 test("the assistant uses the sign-in only while its switch is on", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
-  await openDesktop(page, { ...base, set_cloudflare_assistant: { ...signedIn, assistant: true } });
+  await openDesktop(page, {
+    ...base, set_cloudflare_assistant: { ...signedIn, assistant: true }, set_app_permissions: null,
+    app_tools: { level: "ask", tools: [
+      { tool: "MCP_CLOUDFLARE-ACCOUNT_SEARCH", name: "search", label: "Search", kind: "reads", allowed: true },
+      { tool: "MCP_CLOUDFLARE-ACCOUNT_EXECUTE", name: "execute", label: "Execute", kind: "acts", allowed: false },
+    ] },
+  });
   const card = await openCloudflare(page);
   const use = card.getByRole("switch", { name: "Let the assistant use Cloudflare" });
   await expect(card.getByRole("button", { name: "Sign in with Cloudflare" })).toBeVisible();
   await expect(use).toHaveCount(0);
   await card.getByRole("button", { name: "Sign in with Cloudflare" }).click();
   await expect(use).not.toBeChecked();
+  await expect(card.locator("[data-tool]")).toHaveCount(0);
   await use.click();
   await expect(use).toBeChecked();
   expect(await calls(page, "set_cloudflare_assistant")).toEqual([{ on: true }]);
+  await expect(card.locator('[data-tool$="SEARCH"]')).toContainText("Allowed");
   await shot(page, "7-assistant");
+  await card.getByRole("radiogroup", { name: "Execute" }).getByRole("radio", { name: "Allow" }).click();
+  await expect.poll(() => calls(page, "set_app_permissions")).toEqual([{ slug: "mcp_cloudflare-account", level: "ask", allowed: ["MCP_CLOUDFLARE-ACCOUNT_EXECUTE"] }]);
 });
 
 test("Webhooks shows the address Cloudflare set, and leads to its page", async ({ page }) => {

@@ -4,8 +4,10 @@ use super::{super::User, FLOW_TTL, state_of};
 use crate::{
     apps::{
         cloudflare::{ASSISTANT, CloudflareError},
+        custom_mcp::{offered, server_tools},
         internal,
         mcp::{CLOUDFLARE, check_redirect, lost_login},
+        permissions::ServerTool,
     },
     protocol::{ApiError, PermissionLevel, ProviderAuthStart},
     store::AppPermissionRow,
@@ -59,6 +61,20 @@ impl User {
     /// Whether the assistant gets Cloudflare's tools: the owner is signed in and turned them on.
     pub(crate) async fn assistant_has_cloudflare(&self) -> Result<bool> {
         Ok(self.store.cloudflare_assistant().await? && self.has_cloudflare().await?)
+    }
+
+    /// The tools the assistant gets, for Settings; none to list while it may not use them.
+    pub(super) async fn cloudflare_tools(&self) -> Result<Vec<ServerTool>, ApiError> {
+        if !self.assistant_has_cloudflare().await? {
+            return Err(ApiError::NotFound {});
+        }
+
+        let rows = self.mcp_servers().await?;
+        let row = rows
+            .iter()
+            .find(|row| row.name == CLOUDFLARE)
+            .ok_or(ApiError::NotFound {})?;
+        Ok(server_tools(ASSISTANT, &offered(row).tools))
     }
 
     /// Gives the assistant Cloudflare's tools or takes them away, with what it was always

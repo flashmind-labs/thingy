@@ -50,7 +50,7 @@ export function ToolList({ children }: { children: ReactNode }) {
 }
 
 /// An app's tools: how many it has, a search over them, and the groups by what they do.
-function AppToolList({ tools, p }: { tools: AppTools; p: ToolActions }) {
+export function AppToolList({ tools, p }: { tools: AppTools; p: ToolActions }) {
   const [query, setQuery] = useState(""), found = findTools(tools, query);
 
   return <><div className="dsec dsplit"><span>Tools</span><span>{query.trim() ? `${found.tools.length} of ${tools.tools.length}` : tools.tools.length}</span></div>

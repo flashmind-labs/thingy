@@ -4,6 +4,7 @@ use super::{super::User, FLOW_TTL, Flow, no_sign_in, server_info, state_of};
 use crate::{
     app::{Reach, UserNotice},
     apps::{
+        cloudflare::ASSISTANT,
         custom_mcp::transport::Computer,
         custom_mcp::{
             self, Auth, LIMITS, MAX_LABEL, MAX_URL, Offered, Outcome, SavedProxy, Target,
@@ -897,6 +898,10 @@ impl User {
 
     /// Every usable tool of the added server `id`, with what the server says each does.
     pub(crate) async fn server_tools(&self, id: &str) -> Result<Vec<ServerTool>, ApiError> {
+        if id.eq_ignore_ascii_case(ASSISTANT) {
+            return self.cloudflare_tools().await;
+        }
+
         let row = self.custom_row(id).await?;
         let custom = row.custom.as_ref().ok_or(ApiError::NotFound {})?;
         let defs = config_of(&row, custom).cached_tools;

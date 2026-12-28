@@ -1,5 +1,8 @@
 // Publishing the server on the owner's Cloudflare domain, as Settings shows it.
 
+/// What the server calls Cloudflare among the assistant's apps, for its tools and rules.
+export const CLOUDFLARE_APP = "mcp_cloudflare-account";
+
 export interface CloudflareZone { id: string; name: string }
 
 export interface CloudflareSite {

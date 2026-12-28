@@ -341,6 +341,10 @@ async fn the_assistant_uses_the_sign_in_only_while_the_owner_lets_it() {
         .unwrap();
     assert!(!asks().await);
 
+    let listed = owner.server_tools(cloudflare::ASSISTANT).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].slug.as_ref(), EXECUTE);
+
     let query = serde_json::json!({"method": "GET", "path": "/zones"});
     let code = format!("async () => {{ const q = {query};\n}}");
     let args = serde_json::json!({ "code": code });
@@ -353,6 +357,7 @@ async fn the_assistant_uses_the_sign_in_only_while_the_owner_lets_it() {
     app.set_cloudflare_assistant(&owner, false).await.unwrap();
     assert!(matches!(run().await.unwrap(), ToolResult::Failure { .. }));
     assert!(owner.mcp_tools().await.tools.is_empty() && asks().await);
+    assert!(owner.server_tools(cloudflare::ASSISTANT).await.is_err());
 
     // Signing out turns it off for the next sign-in.
     app.set_cloudflare_assistant(&owner, true).await.unwrap();
