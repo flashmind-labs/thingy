@@ -49,3 +49,21 @@ test("a click on a row does the same, and words typed go along", async ({ page }
   await page.locator("#ask").press("Enter");
   await expect.poll(() => sentTo(page)).toEqual(["chat-3"]);
 });
+
+test("holding the command key in a chat shows the numbered chats after three seconds", async ({ page }) => {
+  await page.clock.install();
+  await openBar(page);
+  await command(page, "2");
+  await expect(page.locator("#body")).toContainText("Plan the trip");
+  await page.clock.pauseAt(Date.now() + 60_000);
+
+  await page.keyboard.down(commandKey());
+  await page.clock.runFor(2900);
+  await expect(page.locator("#switcher")).toHaveCount(0);
+  await page.clock.runFor(200);
+  await expect(page.locator("#switcher .dchat")).toHaveCount(9);
+
+  await page.keyboard.up(commandKey());
+  await page.clock.runFor(100);
+  await expect(page.locator("#switcher")).toHaveCount(0);
+});

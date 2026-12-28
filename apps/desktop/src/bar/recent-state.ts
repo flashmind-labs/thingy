@@ -52,7 +52,7 @@ export function nextChat(order: readonly string[], current: string | null, step:
   return next === current ? null : next;
 }
 
-/// Holding the command key in a chat: nothing yet, a short wait so ⌘C and the
+/// Holding the command key in a chat: nothing yet, a wait so ⌘C and the
 /// like do not flash the strip, then the strip of numbered chats.
 export type HoldState = "idle" | "waiting" | "shown";
 
@@ -66,7 +66,7 @@ export type HoldInput =
   | { kind: "away" };
 
 /// How long the command key is held alone before the strip shows, in milliseconds.
-export const HOLD_MS = 250;
+export const HOLD_MS = 3000;
 
 /// The next hold state. `commandName` is the key's name: "Meta", or "Control" on Windows.
 export function nextHold(state: HoldState, input: HoldInput, commandName: string): HoldState {
