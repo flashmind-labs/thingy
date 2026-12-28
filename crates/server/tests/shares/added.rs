@@ -330,12 +330,6 @@ async fn a_compacted_chat_still_says_whose_text_it_was() {
 async fn copied_messages_teach_no_memory_even_after_a_reply() {
     let recipient = Harness::new().await;
     let chat = recipient.added(&COPIED).await;
-    let mut settings = watchers::Settings::new(&WatchersConfig::default(), recipient.app.llm());
-    settings.timing.quiet = chrono::TimeDelta::zero();
-    settings.sweep_every = Duration::from_millis(20);
-    settings.lookback = Duration::from_secs(100 * 365 * 24 * 60 * 60);
-    watchers::start(&recipient.app, settings);
-
     // The keeper reads a turn that ran, and the chat tool gave it the copy again.
     let call = r#"chat_read {"start":0}"#;
     recipient.say(chat, call).await;
@@ -351,7 +345,7 @@ async fn copied_messages_teach_no_memory_even_after_a_reply() {
         .await;
     assert!(whole(&kept).contains("User: chat_read"));
 
-    // The watchers read one that only the store has, with tools to learn from.
+    // The watchers read the whole chat at once, with a turn that has tools to learn from.
     let tool = |at: usize| StepBody::Tool {
         call_id: format!("call-{at}"),
         name: "read_email".into(),
@@ -362,6 +356,12 @@ async fn copied_messages_teach_no_memory_even_after_a_reply() {
     };
     let steps = [asked("OWN sort my mail"), tool(1), tool(2), tool(3)];
     recipient.add(chat, steps.into()).await;
+    let mut settings = watchers::Settings::new(&WatchersConfig::default(), recipient.app.llm());
+    settings.timing.quiet = chrono::TimeDelta::zero();
+    settings.sweep_every = Duration::from_millis(20);
+    settings.lookback = Duration::from_secs(100 * 365 * 24 * 60 * 60);
+    watchers::start(&recipient.app, settings);
+
     for reader in ["long-term memory of Thingy", "skill"] {
         recipient
             .until_asked(|request| {
