@@ -1827,9 +1827,9 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .dmodel-think button:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 65%, transparent) }
 .dmodel-think button small { color: var(--muted); font-size: 11.5px; margin-left: auto }
 .dmodel-none { margin: 8px 16px; font-size: 12px; color: var(--dim); line-height: 17px }
-.dmodel-foot { grid-column: 1 / -1; box-sizing: border-box; height: var(--pick-foot); display: flex; align-items: center; gap: 14px; padding: 0 12px; border-top: 1px solid var(--border); font-family: var(--mono); font-size: 11px; color: var(--dim) }
-.dmodel-foot span { display: inline-flex; align-items: center; gap: 4px }
-.dmodel-foot kbd { font: inherit; font-size: 10.5px; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--border); background: var(--elev); color: var(--muted) }
+.dmodel-foot { grid-column: 1 / -1; box-sizing: border-box; height: var(--pick-foot); display: flex; align-items: center; gap: 16px; padding: 0 16px; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--muted) }
+.dmodel-foot span { display: inline-flex; align-items: center; gap: 6px }
+.dmodel-foot kbd { min-height: 18px }
 /* Over the quick bar, in its colors: a menu smaller than the bar, always as tall, so its window keeps one size while
    searching. macOS draws the window's shadow and rim around it, and would draw a second rim around a soft shadow. */
 .dbar:not([data-mode="window"]) .dmodel-pick { grid-template-columns: 124px minmax(0, 1fr) 148px; height: var(--pick-h); --pick-h: 340px; border-radius: 14px; border-color: var(--border-hi); background: var(--surface); box-shadow: none }

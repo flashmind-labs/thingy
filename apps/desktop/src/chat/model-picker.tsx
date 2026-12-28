@@ -432,8 +432,8 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
       </div>
 
       <div className="dmodel-foot" aria-hidden="true">
-        <span><kbd>↑↓</kbd>move</span>
-        <span><kbd>↵</kbd>choose</span>
+        <span><kbd>↑</kbd><kbd>↓</kbd>move</span>
+        <span><kbd><Icon name="ret" size={11} /></kbd>choose</span>
         <span><kbd>esc</kbd>close</span>
       </div>
     </div>}
