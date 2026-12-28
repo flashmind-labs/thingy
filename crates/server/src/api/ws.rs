@@ -27,7 +27,14 @@ use bytes::Bytes;
 use futures::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
-use std::{collections::HashMap, io, sync::Arc};
+use std::{
+    collections::HashMap,
+    io,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 use tokio::sync::mpsc;
 use tokio_util::{codec::FramedRead, io::StreamReader, task::AbortOnDropHandle};
 
@@ -49,6 +56,9 @@ pub enum WsClientMessage {
         platform: Option<String>,
         #[serde(default)]
         after: Option<i64>,
+        /// The client reads `WsServerMessage::Zstd`.
+        #[serde(default)]
+        zstd: bool,
     },
     /// Start a `Call`, `Stream`, or `Duplex` request.
     Request { id: u32, op: String, body: ByteBuf },
@@ -96,6 +106,9 @@ pub enum WsServerMessage {
     },
     /// One `AppEvent` encoded as named msgpack bytes.
     Event { body: ByteBuf },
+    /// Another of these messages, encoded and compressed with zstd. Only for
+    /// a client whose `Auth` set `zstd`.
+    Zstd { body: ByteBuf },
     /// Reply to `Ping`.
     Pong {},
 }
@@ -121,11 +134,23 @@ async fn serve(service: Arc<Service>, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
     let (out_tx, mut out_rx) = mpsc::channel::<WsServerMessage>(OUTBOUND_QUEUE);
 
+    let zstd = Arc::new(AtomicBool::new(false));
+    let packs = zstd.clone();
+
     let writer = tokio::spawn(async move {
         while let Some(msg) = out_rx.recv().await {
-            let Ok(bytes) = http::encode(&msg) else {
+            let Ok(mut bytes) = http::encode(&msg) else {
                 continue;
             };
+
+            if packs.load(Ordering::Relaxed)
+                && let Some(packed) = http::compressed(&bytes)
+                && let Ok(packed) = http::encode(&WsServerMessage::Zstd {
+                    body: ByteBuf::from(packed),
+                })
+            {
+                bytes = packed;
+            }
 
             if sink.send(Message::Binary(bytes.into())).await.is_err() {
                 break;
@@ -158,6 +183,10 @@ async fn serve(service: Arc<Service>, socket: WebSocket) {
                             }).await;
                             continue;
                         };
+
+                        if let WsClientMessage::Auth { zstd: reads, .. } = &client_msg {
+                            zstd.store(*reads, Ordering::Relaxed);
+                        }
 
                         handle_message(
                             &service,
@@ -207,6 +236,7 @@ async fn handle_message(
             token,
             platform,
             after,
+            ..
         } => {
             let parsed_platform = platform
                 .as_deref()

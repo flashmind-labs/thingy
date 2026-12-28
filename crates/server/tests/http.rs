@@ -12,7 +12,8 @@ use thingy_server::{
     api::{http, peer},
     app::{App, Reach, ServerTools, UserNotice},
     protocol::{
-        AckNotice, AppEvent, Health, ListSessions, Notice,
+        AckNotice, AppEvent, GetCustomInstructions, Health, ListSessions, Notice,
+        SetCustomInstructions,
         client::{Client, Events},
     },
     push::Pulse,
@@ -332,6 +333,13 @@ async fn a_request_over_iroh_gets_its_reply() {
     c.call(&Health {}).await.expect("health answers");
     let sessions = c.call(&ListSessions {}).await.expect("sessions answer");
     assert!(sessions.is_empty());
+
+    // Long enough to come compressed.
+    let text = "Reply in short sentences.\n".repeat(200).trim().to_owned();
+    let saved = c.call(&SetCustomInstructions { text: text.clone() }).await;
+    assert_eq!(saved.expect("the instructions are saved"), text);
+    let read = c.call(&GetCustomInstructions {}).await;
+    assert_eq!(read.expect("the instructions answer"), text);
 
     let server = h.apps.iroh_addr().expect("the server has an endpoint").id;
     assert_eq!(c.server_id().await.expect("server info"), server);

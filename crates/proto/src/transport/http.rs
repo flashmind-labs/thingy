@@ -14,6 +14,12 @@
 //! - A `Duplex` sends its request body as frames too, untagged: the request
 //!   first, then each `Up`.
 //!
+//! An app that sends `ACCEPT_HEADER: zstd` gets a 200's body compressed,
+//! which `ENCODING_HEADER: zstd` then says. To a server whose `ServerInfo` has
+//! `zstd`, it sends its signed-in requests the same way. A stream is one zstd stream,
+//! flushed after each frame so none waits for the next. The headers are not
+//! HTTP's own because a proxy rewrites those, and may decode or hold a body.
+//!
 //! Signing in: the app signs `session_message` with its device key and posts
 //! it to `SESSION_PATH`, which answers a `SessionToken` good for
 //! `SESSION_TTL`. Every other request sends it as `Authorization: Bearer`. A
@@ -29,7 +35,11 @@ use crate::{ApiError, Notice, Op, SecretText};
 use bytes::{BufMut, Bytes, BytesMut};
 use iroh::EndpointId;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::time::Duration;
+use std::{
+    io::{self, Write},
+    mem,
+    time::Duration,
+};
 use tokio_util::codec::LengthDelimitedCodec;
 
 /// The TCP port the server serves the apps' HTTP on unless its config names
@@ -57,6 +67,20 @@ pub const PLATFORM_HEADER: &str = "thingy-platform";
 pub const VERSION_HEADER: &str = "thingy-version";
 /// On a 403 for the key itself: `Refusal`.
 pub const REFUSED_HEADER: &str = "thingy-refused";
+
+/// What the app reads replies compressed with: `ZSTD`.
+pub const ACCEPT_HEADER: &str = "thingy-accept-encoding";
+/// What a body is compressed with; absent when it is not.
+pub const ENCODING_HEADER: &str = "thingy-encoding";
+pub const ZSTD: &str = "zstd";
+
+const ZSTD_LEVEL: i32 = 3;
+/// How far back a stream looks for repeats, as a power of two: 256 KiB, so
+/// that thousands of open streams fit in memory.
+const STREAM_WINDOW: u32 = 18;
+/// The furthest back a compressed body may make its reader look: 8 MiB, as
+/// much as `MAX_FRAME` holds, so a few bytes cannot ask for more memory.
+const MAX_WINDOW: u32 = 23;
 
 /// How long a `SessionToken` is good for.
 pub const SESSION_TTL: Duration = Duration::from_secs(60 * 60);
@@ -86,6 +110,70 @@ pub fn encode<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, rmp_serde::en
 
 pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, rmp_serde::decode::Error> {
     rmp_serde::from_slice(bytes)
+}
+
+/// `body` compressed, or `None` when that saves nothing, as for a picture.
+pub fn compressed(body: &[u8]) -> Option<Vec<u8>> {
+    zstd::bulk::compress(body, ZSTD_LEVEL)
+        .ok()
+        .filter(|packed| packed.len() < body.len())
+}
+
+/// Compresses the frames of a stream as they come.
+pub struct Compressor(zstd::stream::write::Encoder<'static, Vec<u8>>);
+
+impl Compressor {
+    pub fn new() -> io::Result<Self> {
+        let mut encoder = zstd::stream::write::Encoder::new(Vec::new(), ZSTD_LEVEL)?;
+        encoder.window_log(STREAM_WINDOW)?;
+        Ok(Self(encoder))
+    }
+
+    /// `frame` compressed whole, so the other side can read it at once.
+    pub fn push(&mut self, frame: &[u8]) -> io::Result<Bytes> {
+        self.0.write_all(frame)?;
+        self.0.flush()?;
+        Ok(mem::take(self.0.get_mut()).into())
+    }
+}
+
+/// Reads what `compressed` or `Compressor` wrote, in pieces of any size.
+///
+/// One piece never makes more than `MAX_FRAME`, as a few bytes can unpack to
+/// gigabytes.
+pub struct Decompressor(zstd::stream::write::Decoder<'static, Capped>);
+
+/// Takes up to `MAX_FRAME` bytes.
+#[derive(Default)]
+struct Capped(Vec<u8>);
+
+impl Write for Capped {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.0.len() + bytes.len() > MAX_FRAME {
+            return Err(io::Error::other("a compressed body is too large"));
+        }
+
+        self.0.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Decompressor {
+    pub fn new() -> io::Result<Self> {
+        let mut decoder = zstd::stream::write::Decoder::new(Capped::default())?;
+        decoder.window_log_max(MAX_WINDOW)?;
+        Ok(Self(decoder))
+    }
+
+    /// What `piece` completes, maybe nothing yet.
+    pub fn push(&mut self, piece: &[u8]) -> io::Result<Bytes> {
+        self.0.write_all(piece)?;
+        self.0.flush()?;
+        Ok(mem::take(&mut self.0.get_mut().0).into())
+    }
 }
 
 /// Frames as both sides cut them: a four-byte length, then the frame.
@@ -155,6 +243,10 @@ pub struct ServerInfo {
     /// Whether the server had hosted sign-in, which was removed: always
     /// false now, kept for released apps that read it.
     pub login: bool,
+    /// Whether it reads requests compressed with zstd; false from servers
+    /// before that.
+    #[serde(default)]
+    pub zstd: bool,
 }
 
 /// Asks for a session token: `signature` is the device key's over

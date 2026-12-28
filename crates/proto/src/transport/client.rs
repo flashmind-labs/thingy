@@ -7,8 +7,9 @@ use crate::{
     desktop::DESKTOP_ALPN,
     dial::{Dial, Payload, Reply, ServerAddress},
     http::{
-        self, CONTENT_TYPE, ERR, EVENTS_PATH, HEARTBEAT, OK, PLATFORM_HEADER, REFUSED_HEADER,
-        Refusal, SERVER_PATH, SESSION_PATH, ServerInfo, SessionStart, SessionToken, VERSION_HEADER,
+        self, ACCEPT_HEADER, CONTENT_TYPE, Compressor, Decompressor, ENCODING_HEADER, ERR,
+        EVENTS_PATH, HEARTBEAT, OK, PLATFORM_HEADER, REFUSED_HEADER, Refusal, SERVER_PATH,
+        SESSION_PATH, ServerInfo, SessionStart, SessionToken, VERSION_HEADER, ZSTD,
     },
     link::join_code,
 };
@@ -294,6 +295,7 @@ impl Client {
     ) -> Result<Reply> {
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE_HEADER, HeaderValue::from_static(CONTENT_TYPE));
+        headers.insert(ACCEPT_HEADER, HeaderValue::from_static(ZSTD));
 
         if let Some(token) = token {
             let mut bearer = HeaderValue::try_from(format!("Bearer {token}"))
@@ -314,10 +316,19 @@ impl Client {
             }
         }
 
+        // Signing in goes as it is: only then is it known what the server reads.
+        let packs = token.is_some() && self.server.get().is_some_and(|server| server.zstd);
+        let payload = if packs {
+            compressed(payload, &mut headers)?
+        } else {
+            payload
+        };
+
         self.transport
             .send(method, path, headers, payload)
             .await
-            .context("the server did not answer")
+            .context("the server did not answer")?
+            .decompressed()
     }
 
     /// A session token good for now, made if there is none.
@@ -382,6 +393,23 @@ fn https_client() -> Result<reqwest::Client> {
         .build()?)
 }
 
+/// `payload` compressed, which `headers` then say, unless that saves nothing.
+fn compressed(payload: Payload, headers: &mut HeaderMap) -> Result<Payload> {
+    let packed = match payload {
+        Payload::Empty => return Ok(Payload::Empty),
+        Payload::Whole(body) => match http::compressed(&body) {
+            Some(packed) => Payload::Whole(packed.into()),
+            None => return Ok(Payload::Whole(body)),
+        },
+        Payload::Stream(frames) => {
+            let mut compressor = Compressor::new()?;
+            Payload::Stream(frames.map(move |frame| compressor.push(&frame?)).boxed())
+        }
+    };
+    headers.insert(ENCODING_HEADER, HeaderValue::from_static(ZSTD));
+    Ok(packed)
+}
+
 impl Transport {
     async fn send(
         &self,
@@ -416,6 +444,24 @@ impl Transport {
 }
 
 impl Reply {
+    /// The reply with its body as the server wrote it.
+    fn decompressed(mut self) -> Result<Self> {
+        let Some(encoding) = self.headers.remove(ENCODING_HEADER) else {
+            return Ok(self);
+        };
+
+        if encoding != ZSTD {
+            bail!("the server compressed its reply in an unknown way");
+        }
+
+        let mut decompressor = Decompressor::new()?;
+        self.body = self
+            .body
+            .map(move |piece| decompressor.push(&piece?))
+            .boxed();
+        Ok(self)
+    }
+
     /// The whole body.
     async fn bytes(self) -> io::Result<Bytes> {
         let whole = self

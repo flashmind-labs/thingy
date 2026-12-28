@@ -17,10 +17,10 @@ use thingy_server::{
     api::http,
     app::{App, ServerTools},
     protocol::{
-        AppEvent, Health, ListSessions, Session,
+        AppEvent, GetCustomInstructions, Health, ListSessions, Session,
         http::{
-            self as wire, SERVER_PATH, SESSION_PATH, ServerInfo, SessionStart, SessionToken,
-            WS_PATH, session_message,
+            self as wire, ACCEPT_HEADER, Decompressor, ENCODING_HEADER, SERVER_PATH, SESSION_PATH,
+            ServerInfo, SessionStart, SessionToken, WS_PATH, ZSTD, session_message,
         },
     },
     push::Pulse,
@@ -36,6 +36,7 @@ enum ClientMsg {
         token: String,
         platform: Option<String>,
         after: Option<i64>,
+        zstd: bool,
     },
     Request {
         id: u32,
@@ -62,6 +63,9 @@ enum ServerMsg {
         status: u16,
     },
     Event {
+        body: ByteBuf,
+    },
+    Zstd {
         body: ByteBuf,
     },
     Pong {},
@@ -188,6 +192,7 @@ async fn ws_auth_call_ping_and_events() {
             token: session.token.expose().to_owned(),
             platform: Some("macos".to_owned()),
             after: None,
+            zstd: false,
         })
         .unwrap()
         .into(),
@@ -258,6 +263,7 @@ async fn ws_auth_does_not_claim_unowned_server() {
             token: session.token.expose().to_owned(),
             platform: Some("macos".to_owned()),
             after: None,
+            zstd: false,
         })
         .unwrap()
         .into(),
@@ -284,6 +290,85 @@ async fn ws_auth_does_not_claim_unowned_server() {
             .is_none(),
         "browser websocket auth must not claim an unowned server"
     );
+}
+
+#[tokio::test]
+async fn replies_are_compressed_only_for_who_asks() {
+    let server = Server::start().await;
+    let device = SecretKey::generate();
+    let admitted = server.app.sign_in(&device.public()).await.expect("sign in");
+    let text = "Reply in short sentences.\n".repeat(200).trim().to_owned();
+    let user = admitted.expect("admitted").user;
+    user.set_custom_instructions(&text).await.expect("saved");
+    let (session, mut ws) = server.connect(&device).await;
+    let token = session.token.expose();
+    let request = wire::encode(&GetCustomInstructions {}).unwrap();
+
+    // Over HTTP: whole for an app that does not ask, packed for one that does.
+    let post = || {
+        thingy_proto::https::client()
+            .build()
+            .unwrap()
+            .post(format!("{}/v1/GetCustomInstructions", server.local.url()))
+            .bearer_auth(token)
+            .body(request.clone())
+    };
+    let whole = post().send().await.expect("a reply");
+    assert!(whole.headers().get(ENCODING_HEADER).is_none());
+    let whole = whole.bytes().await.unwrap();
+    assert_eq!(wire::decode::<String>(&whole).unwrap(), text);
+
+    let packed = post().header(ACCEPT_HEADER, ZSTD).send().await;
+    let packed = packed.expect("a reply");
+    assert_eq!(packed.headers()[ENCODING_HEADER], ZSTD);
+    let packed = packed.bytes().await.unwrap();
+    assert!(packed.len() * 10 < whole.len(), "{}", packed.len());
+    let read = Decompressor::new().unwrap().push(&packed).unwrap();
+    assert_eq!(read, whole);
+
+    // A request that unpacks past the largest body is refused, not read.
+    let bomb = wire::compressed(&vec![0; 64 * 1024 * 1024]).unwrap();
+    assert!(bomb.len() < 16 * 1024);
+    let post = post().header(ENCODING_HEADER, ZSTD).body(bomb);
+    assert_eq!(post.send().await.expect("a reply").status(), 400);
+
+    // Over a socket: only once `Auth` asks.
+    for zstd in [false, true] {
+        let auth = ClientMsg::Auth {
+            token: token.to_owned(),
+            platform: None,
+            after: None,
+            zstd,
+        };
+        let ask = ClientMsg::Request {
+            id: 1,
+            op: "GetCustomInstructions".to_owned(),
+            body: ByteBuf::from(request.clone()),
+        };
+
+        for message in [auth, ask] {
+            let bytes = wire::encode(&message).unwrap();
+            ws.send(Message::Binary(bytes.into())).await.unwrap();
+        }
+
+        let (body, packed) = loop {
+            let (message, packed) = match recv_server_msg(&mut ws).await {
+                ServerMsg::Zstd { body } => {
+                    let read = Decompressor::new().unwrap().push(&body).unwrap();
+                    (wire::decode(&read).expect("decode ServerMsg"), true)
+                }
+                message => (message, false),
+            };
+
+            match message {
+                ServerMsg::Authed { .. } | ServerMsg::Event { .. } => {}
+                ServerMsg::Reply { body, .. } => break (body, packed),
+                other => panic!("expected Reply, got {other:?}"),
+            }
+        };
+        assert_eq!(packed, zstd);
+        assert_eq!(wire::decode::<String>(&body).unwrap(), text);
+    }
 }
 
 async fn recv_server_msg(ws: &mut Socket) -> ServerMsg {

@@ -1,8 +1,9 @@
 import { decode, encode } from "@msgpack/msgpack";
 import { expect, test, type Page } from "@playwright/test";
+import { zstdCompressSync } from "node:zlib";
 import { servePages } from "./harness.ts";
 
-type Request = { type: "auth" | "ping" | "cancel" | "chunk" } | { type: "request"; id: number; op: string };
+type Request = { type: "auth"; zstd: boolean } | { type: "ping" | "cancel" | "chunk" } | { type: "request"; id: number; op: string };
 
 /// Opens the web app, with no Tauri, on a server whose one chat holds `replies`.
 async function openWebChat(page: Page, replies: readonly string[]): Promise<void> {
@@ -20,10 +21,11 @@ async function openWebChat(page: Page, replies: readonly string[]): Promise<void
     socket.onMessage(data => {
       if (typeof data === "string") return;
       const frame = decode(data) as Request;
-      if (frame.type === "auth") send({ type: "authed", server: "example", key: "example", guest: false });
+      if (frame.type === "auth" && frame.zstd) send({ type: "authed", server: "example", key: "example", guest: false });
       if (frame.type !== "request") return;
       const { id, op } = frame;
-      if (op in answers) send({ type: "reply", id, body: encode(answers[op]) });
+      // Compressed, as a server sends a long one.
+      if (op in answers) send({ type: "zstd", body: zstdCompressSync(encode({ type: "reply", id, body: encode(answers[op]) })) });
       else send({ type: "error", id, status: 404, refused: null, error: [2] });
     });
   });

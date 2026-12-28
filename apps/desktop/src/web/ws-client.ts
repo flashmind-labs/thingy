@@ -1,5 +1,6 @@
 // Multiplexed msgpack-over-WebSocket client for thingy-server (/v1/ws).
 import { decode, encode } from "@msgpack/msgpack";
+import { decompress } from "fzstd";
 import { getIdentity, signSessionStart } from "./identity.ts";
 import { MOBILE } from "../ui/platform.ts";
 
@@ -40,6 +41,14 @@ type ServerFrame =
   | { type: "error"; id: number; status: number; refused: string | null; error: unknown }
   | { type: "event"; body: Uint8Array }
   | { type: "pong" };
+
+/// A message as the socket carries it: a long one may come compressed.
+type SocketMessage = ServerFrame | { type: "zstd"; body: Uint8Array };
+
+function readFrame(data: ArrayBuffer): ServerFrame {
+  const message = decode(new Uint8Array(data)) as SocketMessage;
+  return message.type === "zstd" ? decode(decompress(message.body)) as ServerFrame : message;
+}
 
 const ADDRESS_KEY = "thingy.web.serverUrl.v1";
 
@@ -203,13 +212,14 @@ export class ThingyWsClient {
           token,
           platform: MOBILE ? "ios" : "macos",
           after: this.lastNoticeId,
+          zstd: true,
         });
         ws.send(authFrame);
       };
 
       ws.onmessage = ev => {
         if (!(ev.data instanceof ArrayBuffer)) return;
-        const msg = decode(new Uint8Array(ev.data)) as ServerFrame;
+        const msg = readFrame(ev.data);
 
         if (!settled) {
           if (msg.type === "authed") {
@@ -410,6 +420,7 @@ export class ThingyWsClient {
           token,
           platform: MOBILE ? "ios" : "macos",
           after: this.lastNoticeId,
+          zstd: true,
         }),
       );
       return;

@@ -14,8 +14,9 @@ use crate::{
     protocol::{
         ApiError, DeviceKind, Op, Platform,
         http::{
-            self, CONTENT_TYPE, EVENTS_PATH, MAX_FRAME, PLATFORM_HEADER, REFUSED_HEADER, Refusal,
-            SERVER_PATH, SESSION_PATH, ServerInfo, SessionStart, WS_PATH,
+            self, ACCEPT_HEADER, CONTENT_TYPE, Compressor, Decompressor, ENCODING_HEADER,
+            EVENTS_PATH, MAX_FRAME, PLATFORM_HEADER, REFUSED_HEADER, Refusal, SERVER_PATH,
+            SESSION_PATH, ServerInfo, SessionStart, WS_PATH, ZSTD,
         },
     },
     push::{Device, Events, Hub, Pulse, notices},
@@ -34,7 +35,6 @@ use iroh::{EndpointAddr, EndpointId, SecretKey, protocol::Router as IrohRouter};
 use serde::Deserialize;
 use std::{
     collections::HashMap,
-    convert::Infallible,
     future::{Future, pending},
     io,
     net::{Ipv4Addr, SocketAddr},
@@ -179,6 +179,7 @@ async fn server_info(State(service): State<Arc<Service>>) -> Response {
         id: service.server.to_string(),
         // Website sign-in was removed; released apps still read the field.
         login: false,
+        zstd: true,
     };
     msgpack(StatusCode::OK, &info)
 }
@@ -219,7 +220,11 @@ async fn events(
         key: cx.key,
         kind: cx.device,
     };
-    streaming(service.events.open(device, after), permit)
+    streaming(
+        service.events.open(device, after),
+        permit,
+        accepts_zstd(&headers),
+    )
 }
 
 async fn request(
@@ -238,7 +243,11 @@ async fn request(
     let Some(permit) = service.permit() else {
         return busy();
     };
-    let (first, up) = match read_body(service.router.kind(op), body).await {
+    let zstd = accepts_zstd(&headers);
+    let packed = headers
+        .get(ENCODING_HEADER)
+        .is_some_and(|value| value == ZSTD);
+    let (first, up) = match read_body(service.router.kind(op), body, packed).await {
         Ok(read) => read,
         Err(e) => return error(&e),
     };
@@ -252,23 +261,60 @@ async fn request(
     match answer {
         Answer::Once(Ok(reply)) => {
             drop(permit);
-            raw(StatusCode::OK, reply)
+            match zstd.then(|| http::compressed(&reply)).flatten() {
+                Some(packed) => encoded(raw(StatusCode::OK, packed)),
+                None => raw(StatusCode::OK, reply),
+            }
         }
         Answer::Once(Err(e)) => error(&e),
-        Answer::Frames(frames) => streaming(frames, permit),
+        Answer::Frames(frames) => streaming(frames, permit, zstd),
     }
 }
 
-/// The request, and for a `Duplex` the frames that follow it.
-async fn read_body(kind: Option<Kind>, body: Body) -> Result<(Bytes, Option<UpFrames>), ApiError> {
+fn accepts_zstd(headers: &HeaderMap) -> bool {
+    headers
+        .get(ACCEPT_HEADER)
+        .is_some_and(|value| value == ZSTD)
+}
+
+/// `response`, whose body is compressed.
+fn encoded(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(ENCODING_HEADER, HeaderValue::from_static(ZSTD));
+    response
+}
+
+/// The request, and for a `Duplex` the frames that follow it. `packed` says
+/// the body is compressed.
+async fn read_body(
+    kind: Option<Kind>,
+    body: Body,
+    packed: bool,
+) -> Result<(Bytes, Option<UpFrames>), ApiError> {
+    let mut decompressor = packed
+        .then(Decompressor::new)
+        .transpose()
+        .map_err(|_| ApiError::Internal {})?;
+
     if kind != Some(Kind::Duplex) {
-        let bytes = to_bytes(body, MAX_FRAME)
-            .await
-            .map_err(|_| ApiError::bad_request("the request is too large or was cut off"))?;
+        let unread = || ApiError::bad_request("the request is too large or was cut off");
+        let bytes = to_bytes(body, MAX_FRAME).await.map_err(|_| unread())?;
+        let bytes = match &mut decompressor {
+            Some(decompressor) => decompressor.push(&bytes).map_err(|_| unread())?,
+            None => bytes,
+        };
         return Ok((bytes, None));
     }
 
-    let stream = body.into_data_stream().map_err(io::Error::other).boxed();
+    let stream = body
+        .into_data_stream()
+        .map_err(io::Error::other)
+        .map(move |piece| match &mut decompressor {
+            Some(decompressor) => decompressor.push(&piece?),
+            None => piece,
+        })
+        .boxed();
     let mut frames = FramedRead::new(StreamReader::new(stream), http::codec());
     let first = frames
         .next()
@@ -420,16 +466,27 @@ fn busy() -> Response {
     msgpack(StatusCode::SERVICE_UNAVAILABLE, &ApiError::Internal {})
 }
 
-/// A body of `frames`, holding `permit` until it ends.
+/// A body of `frames`, compressed for an app that reads `zstd`, holding
+/// `permit` until it ends.
 fn streaming(
     frames: futures::stream::BoxStream<'static, Bytes>,
     permit: OwnedSemaphorePermit,
+    zstd: bool,
 ) -> Response {
+    let mut compressor = zstd.then(Compressor::new).and_then(|made| {
+        made.inspect_err(|e| log::warn!("a stream goes uncompressed: {e}"))
+            .ok()
+    });
+    let zstd = compressor.is_some();
     let body = frames.map(move |frame| {
         let _held = &permit;
-        Ok::<_, Infallible>(frame)
+
+        match &mut compressor {
+            Some(compressor) => compressor.push(&frame),
+            None => Ok(frame),
+        }
     });
-    (
+    let response = (
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, HeaderValue::from_static(CONTENT_TYPE)),
@@ -442,5 +499,7 @@ fn streaming(
         ],
         Body::from_stream(body),
     )
-        .into_response()
+        .into_response();
+
+    if zstd { encoded(response) } else { response }
 }
