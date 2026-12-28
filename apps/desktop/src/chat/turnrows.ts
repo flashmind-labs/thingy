@@ -4,10 +4,28 @@ import { quotedMarkdown } from "./copy-markdown.ts";
 import { copy, writeClipboard } from "../ui/parts.ts";
 import { COPY_ICON, ICON } from "../ui/icons.tsx";
 
-/// An answer with copy controls for code blocks and quotes. It edits the
-/// parsed HTML, since text in an attribute can look like a tag.
+/// The content width, in pixels, from which a table may leave the reply's 640px column. One a little
+/// wider than the column wraps a cell or two instead, and stays in line with the text.
+const WIDE_TABLE = 768;
+/// About what a character and the room between two columns take in a reply's table.
+const CHARACTER = 7.3, COLUMN_GAP = 28;
+
+/// Whether `table` needs clearly more width than the reply's column with no cell wrapped. It counts
+/// characters, since the answer is not on the page yet.
+function isWide(table: HTMLTableElement): boolean {
+  const longest: number[] = [];
+
+  for (const row of table.rows) {
+    for (const [column, cell] of [...row.cells].entries()) longest[column] = Math.max(longest[column] ?? 0, cell.textContent.trim().length);
+  }
+
+  return longest.reduce((width, length) => width + length * CHARACTER + COLUMN_GAP, 0) > WIDE_TABLE;
+}
+
+/// An answer with copy controls for code blocks and quotes, and its wide tables marked. It edits
+/// the parsed HTML, since text in an attribute can look like a tag.
 export function answerHtml(html: string): string {
-  if (!/<(pre|blockquote)\b/.test(html)) return html;
+  if (!/<(pre|blockquote|table)\b/.test(html)) return html;
 
   const answer = document.createElement("template");
   answer.innerHTML = html;
@@ -18,6 +36,10 @@ export function answerHtml(html: string): string {
   }
   for (const quote of answer.content.querySelectorAll("blockquote")) {
     quote.insertAdjacentHTML("afterend", `<button type="button" class="dcopy dquote-copy" data-copy aria-label="Copy quote" title="Copy quote">${COPY_ICON}</button>`);
+  }
+
+  for (const table of answer.content.querySelectorAll("table")) {
+    if (isWide(table)) table.classList.add("wide");
   }
 
   return answer.innerHTML;

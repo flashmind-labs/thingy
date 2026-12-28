@@ -39,6 +39,20 @@ test("a long reply lists its sections beside it, marks the one being read and go
   expect(await page.locator("#body").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
 });
 
+test("only a table that needs the room reaches past the text, and never to the window's edge", async ({ page }) => {
+  const table = (cells: string[]) => `<table><thead><tr>${cells.map((_, i) => `<th>Column ${i + 1}</th>`).join("")}</tr></thead><tbody><tr>${cells.map(cell => `<td>${cell}</td>`).join("")}</tr></tbody></table>`;
+  await page.setViewportSize({ width: 1300, height: 800 });
+  await openChat(page, [asked("Compare them", 1), said(`<p>Here.</p>${table(["Short", "Also short"])}${table(Array.from({ length: 4 }, () => "A long cell that says a good deal about it"))}`)]);
+
+  const text = (await page.locator("#body .dreplytext").boundingBox())!, room = (await page.locator("#body").boundingBox())!;
+  const small = (await page.locator("#body table").first().boundingBox())!, wide = (await page.locator("#body table").last().boundingBox())!;
+  expect(small.x + small.width).toBeLessThanOrEqual(text.x + text.width + 1);
+  expect(wide.x).toBeCloseTo(text.x, 0);
+  expect(wide.x + wide.width).toBeGreaterThan(text.x + text.width + 40);
+  expect(wide.x + wide.width).toBeLessThan(room.x + room.width - 24);
+  expect(await page.locator("#body").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+});
+
 test("pages show one section at a time, by button and arrow, and the choice is kept", async ({ page }) => {
   const errors = pageErrors(page);
   await openChat(page, [asked("Tell me in detail", 1), said(reply())]);
