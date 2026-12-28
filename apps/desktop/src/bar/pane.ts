@@ -21,6 +21,7 @@ import { renderSettings, settingsBack } from "../settings/settings.ts";
 import type { SettingsPlace } from "../settings/settings-nav.ts";
 import { renderSkills } from "../lists/skills.ts";
 import { renderBots } from "../lists/bots.ts";
+import { renderHighlights } from "../lists/highlights.ts";
 import { renderDashboard } from "../lists/dashboards.ts";
 import type { Status } from "./views.ts";
 import { invoke } from "../ui/tauri.ts";
@@ -28,7 +29,7 @@ import { setPaneShown } from "../ui/active.ts";
 import { chatAsk } from "../chat/chat-shell.tsx";
 
 /// What the window can open in the pane: a CenterTarget in its JSON form.
-export type PanePage = "chats" | "profile" | "memories" | "routines" | "skills" | "bots"
+export type PanePage = "chats" | "profile" | "memories" | "routines" | "skills" | "bots" | "highlights"
   | "apps" | "settings" | "link" | "invite" | "revoked";
 
 export type PaneTarget =
@@ -45,6 +46,7 @@ const VIEWS: Record<PanePage, () => unknown> = {
   routines: renderRoutines,
   skills: renderSkills,
   bots: renderBots,
+  highlights: renderHighlights,
   apps: renderApps,
   settings: renderSettings,
   link: renderLink,

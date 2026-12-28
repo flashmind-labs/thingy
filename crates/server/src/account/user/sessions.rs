@@ -5,9 +5,9 @@ use crate::{
     agent::images::Picture,
     app::UserNotice,
     protocol::{
-        FilePart, FileRef, ImageRef, RouteCard, Run, SentFiles, SentImages, Session, SessionPage,
-        ShownCard, SyncSession, ToolArguments, ToolLabel, TurnSources, UpdatePage, Upload,
-        WebSource,
+        AddHighlight, FilePart, FileRef, Highlight, ImageRef, RouteCard, Run, SentFiles,
+        SentImages, Session, SessionPage, ShownCard, SyncSession, ToolArguments, ToolLabel,
+        TurnSources, UpdatePage, Upload, WebSource,
     },
     store::{
         AlertRow, ChatMessageHit, ChatSearchFilter, DeletedTurn, FinishedTurn, FoundSession,
@@ -153,6 +153,20 @@ impl User {
             .await?;
         self.changed("");
         Ok(found)
+    }
+
+    /// What the user marked in their chats, newest first.
+    pub async fn highlights(&self) -> Result<Vec<Highlight>> {
+        self.store.highlights(&self.key).await
+    }
+
+    /// Marks words of a chat; `None` when the user has no such chat or message.
+    pub async fn add_highlight(&self, new: &AddHighlight) -> Result<Option<Highlight>> {
+        self.store.add_highlight(&self.key, new).await
+    }
+
+    pub async fn remove_highlight(&self, id: Uuid) -> Result<()> {
+        self.store.remove_highlight(&self.key, id).await
     }
 
     /// Marks a chat read; `false` when the user has no such chat.

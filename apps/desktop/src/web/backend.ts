@@ -5,6 +5,7 @@ import { encode as mpEncode, decode as mpDecode } from "@msgpack/msgpack";
 import { getIdentity, resetIdentity, signLinkOfferBytes } from "./identity.ts";
 import { renderMarkdownHtml } from "./markdown.ts";
 import { ThingyWsClient } from "./ws-client.ts";
+import { randomUuid } from "../ui/random-uuid.ts";
 import { type Appearance, UNSET, mergeAppearance, readAppearance } from "../ui/appearance-state.ts";
 import { MOBILE } from "../ui/platform.ts";
 import type { BarEvent } from "../chat/runs.ts";
@@ -197,18 +198,6 @@ async function connectProviderInBrowser(provider: string): Promise<unknown> {
     state: cb.state,
     client_id: cb.client_id,
   });
-}
-
-function randomUuid(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
-  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
-  const hex = [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 const listeners = new Map<string, Set<EventHandler>>();
@@ -1032,6 +1021,16 @@ export async function webInvoke<T = unknown>(
         id: strArg(args, "id"),
         archived: boolArg(args, "archived"),
       })) as T;
+
+    case "list_highlights":
+      // A server from before highlights does not know the request: null, as the app answers.
+      return (await client.call("ListHighlights", {}).catch(() => null)) as T;
+
+    case "add_highlight":
+      return (await client.call("AddHighlight", args?.highlight as Record<string, unknown>)) as T;
+
+    case "remove_highlight":
+      return (await client.call("RemoveHighlight", { id: strArg(args, "id") })) as T;
 
     case "rename_session":
       return (await client.call("RenameSession", {

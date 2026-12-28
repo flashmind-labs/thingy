@@ -96,6 +96,7 @@ const MOVED: &[(&str, &[&str])] = &[
     ("agent_session_starts", &[]),
     ("researches", &[]),
     ("chat_allows", &[]),
+    ("highlights", &[]),
     ("finding_sightings", &[]),
     // Webhooks servers before #339 made; nothing reads them now, and the
     // table stays for a rolled back server.

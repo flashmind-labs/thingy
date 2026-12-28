@@ -24,14 +24,14 @@ use thingy_server::{
     app::{App, Reach, ServerTools, UserNotice, admin},
     browser::BrowserHost,
     protocol::{
-        ApiError, AppEvent, BrowserEvent, BrowserInput, CancelRun, Chat, CreateCron,
-        DeleteLocation, DeletePlace, DeviceKind, DeviceQuery, Event, ExistingSessions, GetAgents,
-        GetCustomInstructions, GetEvents, GetRun, GetSession, GetSessionAgents, GetSessionFiles,
-        GetSessionImages, GetUpdates, Health, HistoryEntry, InviteDevice, LinkDevice, ListCrons,
-        ListDevices, ListPlaces, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES, MemorySource,
-        MessageBody, Notice, PeekInvite, RemoveDevice, RunEvent, Session, SetAgents,
-        SetCustomInstructions, SpokenTurns, SuggestPrompts, Update, UpdateLocation, UpdatePlace,
-        Upload, WatchBrowser,
+        AddHighlight, ApiError, AppEvent, BrowserEvent, BrowserInput, CancelRun, Chat, CreateCron,
+        DeleteLocation, DeletePlace, DeleteTurnsFrom, DeviceKind, DeviceQuery, Event,
+        ExistingSessions, GetAgents, GetCustomInstructions, GetEvents, GetRun, GetSession,
+        GetSessionAgents, GetSessionFiles, GetSessionImages, GetUpdates, Health, Highlight,
+        HistoryEntry, InviteDevice, LinkDevice, ListCrons, ListDevices, ListHighlights, ListPlaces,
+        ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES, MemorySource, MessageBody, Notice, PeekInvite,
+        RemoveDevice, RemoveHighlight, RunEvent, Session, SetAgents, SetCustomInstructions,
+        SpokenTurns, SuggestPrompts, Update, UpdateLocation, UpdatePlace, Upload, WatchBrowser,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
         link::{LinkOffer, OFFER_TTL, pairing_uri, read_sign_in},
@@ -1212,6 +1212,73 @@ async fn chat_with_a_turn(c: &Client) -> Uuid {
         .unwrap();
     drain(&mut replies).await;
     session
+}
+
+#[tokio::test]
+async fn a_highlight_is_kept_with_its_turn_and_only_for_its_user() {
+    let h = Harness::new().await;
+    let c = h.client().await;
+    let session = chat_with_a_turn(&c).await;
+    let history = c
+        .call(&GetSession {
+            id: session.to_string(),
+        })
+        .await
+        .unwrap();
+    let [
+        HistoryEntry::User { timestamp: at, .. },
+        HistoryEntry::Assistant {
+            timestamp: reply_at,
+            ..
+        },
+    ] = history.as_slice()
+    else {
+        panic!("unexpected history: {history:?}");
+    };
+    let mark = |at: i64, text: &str| AddHighlight {
+        id: Uuid::new_v4(),
+        session_id: session,
+        at,
+        start: 2,
+        text: text.into(),
+        markdown: format!("**{text}**"),
+    };
+
+    // A turn the server started has no prompt to name, so the reply's time does too.
+    let first = mark(*at, "remember");
+    let second = mark(*reply_at, "preference");
+    let saved = c.call(&first).await.unwrap();
+    assert_eq!(c.call(&first).await.unwrap(), saved);
+    c.call(&second).await.unwrap();
+    assert_eq!((saved.session_id, saved.at, saved.start), (session, *at, 2));
+    assert_eq!(saved.markdown, "**remember**");
+    let ids = |list: Vec<Highlight>| list.into_iter().map(|mark| mark.id).collect::<Vec<_>>();
+    assert_eq!(
+        ids(c.call(&ListHighlights {}).await.unwrap()),
+        [second.id, first.id]
+    );
+
+    let blank = c.call(&mark(*at, " ")).await.unwrap_err();
+    assert!(matches!(api_error(blank), ApiError::BadRequest { .. }));
+    let nowhere = c.call(&mark(1, "remember")).await.unwrap_err();
+    assert!(matches!(api_error(nowhere), ApiError::NotFound {}));
+
+    let other = User::for_test(h.app.store.clone(), "bob");
+    assert!(other.highlights().await.unwrap().is_empty());
+    let theirs = mark(*at, "remember");
+    assert_eq!(other.add_highlight(&theirs).await.unwrap(), None);
+    other.remove_highlight(first.id).await.unwrap();
+
+    c.call(&RemoveHighlight { id: second.id }).await.unwrap();
+    assert_eq!(ids(c.call(&ListHighlights {}).await.unwrap()), [first.id]);
+
+    c.call(&DeleteTurnsFrom {
+        session_id: session.to_string(),
+        timestamp: *at,
+    })
+    .await
+    .unwrap();
+    assert!(c.call(&ListHighlights {}).await.unwrap().is_empty());
 }
 
 /// A routine of Alice's checking every 15 minutes with `task`, saved, set

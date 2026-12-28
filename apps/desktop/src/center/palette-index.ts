@@ -88,7 +88,7 @@ function pages(): Found[] {
   if (!state.subscribed) return [settings];
   return [
     page("New chat", { chat: { session: null } }, ["start chat"]), page("All chats", "chats", ["chat history"]), page("Profile", "profile", ["about me"]), page("Memories", "memories"),
-    page("Routines", "routines", ["schedule"]), page("Skills", "skills"), page("Bots", "bots", ["agents"]), page("Apps", "apps", ["connections", "integrations"]), settings,
+    page("Routines", "routines", ["schedule"]), page("Skills", "skills"), page("Bots", "bots", ["agents"]), page("Highlights", "highlights", ["marked", "notes"]), page("Apps", "apps", ["connections", "integrations"]), settings,
   ];
 }
 

@@ -1,6 +1,7 @@
 // The bar's page as the window's pane: its header, and handoffs from the bar
 // and the tray.
 import { createElement } from "react";
+import { highlights } from "../chat/highlights.ts";
 import { Icon } from "../ui/icons.tsx";
 import { invoke, listen } from "../ui/tauri.ts";
 import { type PaneTarget, pane } from "../bar/pane.ts";
@@ -9,7 +10,7 @@ import { formatAgo } from "../ui/format.ts";
 import { openReport } from "../report/report.ts";
 import { askThingy } from "./center.ts";
 import type { ChatItem, ViewHead } from "./state.ts";
-import { currentLocation, go, goHome } from "./views.ts";
+import { currentLocation, go, goHome, drawTop } from "./views.ts";
 import { MOBILE } from "../ui/platform.ts";
 import { paneOn, chatList, drawSide, reloadGroup, setArchived, setPinned } from "./sidebar.ts";
 import { findCachedBot, openBotSheet } from "../lists/bots.ts";
@@ -31,6 +32,7 @@ const PANE_TITLES: Partial<Record<View, [string, string]>> = {
   grants: ROUTINES_TITLE,
   skills: ["Skills", "What Thingy knows how to do"],
   bots: ["Bots", "Custom agents with their own instructions and tools"],
+  highlights: ["Highlights", "What you marked in your chats"],
   apps: APPS_TITLE,
   mcp: APPS_TITLE,
   appperms: APPS_TITLE,
@@ -55,6 +57,7 @@ export function paneTitle(): ViewHead {
         onClick: () => { openBotSheet(bot); },
       }, "Configure") : null,
       // On a phone the title needs the room; both are in the chat's menu in the list.
+      c && !MOBILE ? highlightsButton(c) : null,
       c && !MOBILE ? pinButton(c) : null,
       c && !MOBILE ? archiveButton(c) : null,
     ].filter(Boolean);
@@ -113,6 +116,15 @@ export function paneTitle(): ViewHead {
   return { title, sub, tools: null, chat: null };
 }
 
+/// Opens the highlights, with how many this chat has; nothing with a server that has none.
+function highlightsButton(c: ChatItem) {
+  const { list } = highlights.getState();
+  if (list === null) return null;
+  const count = list.filter(highlight => highlight.session_id === c.id).length;
+  const label = count ? `Highlights, ${count} in this chat` : "Highlights";
+  return createElement("button", { type: "button", className: "dbtn quiet pin-btn", key: "highlights", title: label, "aria-label": label, onClick: () => { go("highlights"); } }, createElement(Icon, { name: "highlight", size: 14 }), count ? ` ${count}` : null);
+}
+
 function pinButton(c: ChatItem) {
   const label = c.pinned ? "Unpin" : "Pin to top";
   return createElement("button", { type: "button", className: c.pinned ? "dbtn quiet pin-btn on" : "dbtn quiet pin-btn", key: "pin", title: label, "aria-label": label, "aria-pressed": c.pinned, onClick: () => { void setPinned(c, !c.pinned); } }, createElement(Icon, { name: "pin", size: 14 }));
@@ -154,6 +166,9 @@ export function showPending(target: CenterTarget | null, home: boolean) {
 }
 
 listen("center-open", async () => showPending(await readPending(), false));
+
+// The chat's title line has how many marks it holds.
+highlights.subscribe((now, before) => { if (now.list !== before.list && currentLocation()) drawTop(); });
 
 /// The window stops showing a chat when the pane moves off it, so a focused
 /// window no longer keeps its notices quiet.

@@ -104,6 +104,8 @@ const BOTH: &[&str] = &[
          merge_base, head_at, changed_lines, files)
      VALUES (gen_random_uuid(), $1, 'acme/app', 'b', 'main', 'e', '/w', 'h', 'm', now(), 1, 1)",
     "INSERT INTO chat_allows (chat_id, user_id, app, tool) VALUES ('{chat}', $1, 'gmail', 'send')",
+    "INSERT INTO highlights (id, user_id, message_id, start, body, markdown)
+     SELECT gen_random_uuid(), $1, min(id), 0, 'w', 'w' FROM messages WHERE chat_id = '{chat}'",
     "INSERT INTO checkout_checks (user_id, endpoint_id, checked_at) VALUES ($1, 'e', now())",
     "INSERT INTO credentials (id, user_id, kind, provider, host_url, to_machines, last4, secret)
      VALUES ('cred-{t}', $1, 'api_key', 'openai', '', false, '0000', decode('00', 'hex'))",

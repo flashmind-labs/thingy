@@ -289,6 +289,25 @@ pub(super) async fn archive_session(
     found(cx.user.archive_session(id, archived).await?)
 }
 
+pub(super) async fn list_highlights(cx: Cx, _: ListHighlights) -> Reply<Vec<Highlight>> {
+    Ok(cx.user.highlights().await?)
+}
+
+pub(super) async fn add_highlight(cx: Cx, new: AddHighlight) -> Reply<Highlight> {
+    if new.text.trim().is_empty() {
+        return Err(ApiError::bad_request("a highlight needs text"));
+    }
+
+    cx.user
+        .add_highlight(&new)
+        .await?
+        .ok_or(ApiError::NotFound {})
+}
+
+pub(super) async fn remove_highlight(cx: Cx, RemoveHighlight { id }: RemoveHighlight) -> Reply<()> {
+    Ok(cx.user.remove_highlight(id).await?)
+}
+
 pub(super) async fn read_session(cx: Cx, ReadSession { id }: ReadSession) -> Reply<()> {
     found(cx.user.read_session(id).await?)
 }

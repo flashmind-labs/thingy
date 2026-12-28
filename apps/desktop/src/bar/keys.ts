@@ -18,8 +18,8 @@ import { send, stop } from "../chat/runs.ts";
 import { chatAction, chatMode, drawChats, openRow, renderChats } from "../chat/chats.ts";
 import { $, $$, bar, here, PANE, queued, S, windowHooks } from "./core.ts";
 import { composeMessage } from "../chat/compose.ts";
-import { quoteSelection, typingIn } from "../chat/quote.tsx";
-import { isQuoteKey } from "../chat/quote-state.ts";
+import { highlightSelection, quoteSelection, typingIn } from "../chat/quote.tsx";
+import { isLetter } from "../chat/quote-state.ts";
 import { toggleShortcuts } from "../ui/shortcutsheet.tsx";
 import { openSession } from "../chat/history.ts";
 import { LV } from "./live.ts";
@@ -69,7 +69,7 @@ function backStep(): (() => unknown) | null {
   if (S.view === "appperms" || S.view === "mcp" || S.view === "rayfish" || S.view === "tailscale" || S.view === "cloudflare") return renderApps;
   if (S.view === "apps" && A.adding) return cancelServerAdd;
   if (S.view === "apps") return () => renderSettings();
-  if ((S.view === "memories" || S.view === "routines" || S.view === "skills" || S.view === "bots" || S.view === "settings") && S.link === "linked") return backToChat;
+  if ((S.view === "memories" || S.view === "routines" || S.view === "skills" || S.view === "bots" || S.view === "highlights" || S.view === "settings") && S.link === "linked") return backToChat;
   if (!PANE && S.view === "chat" && (S.session !== null || S.botId !== null)) return newChat;
   return null;
 }
@@ -240,7 +240,8 @@ document.addEventListener("keydown", e => {
     const pick = cmd && !e.isComposing && !dialogOpen() ? recentIndex(e) : null;
     const recent = pick === null ? undefined : switchChats()[pick];
     if (recent) { e.preventDefault(); return void openRecent(recent.id); }
-    if (isQuoteKey(e) && !typingIn(t) && !dialogOpen() && quoteSelection()) { e.preventDefault(); return; }
+    if (isLetter(e, "q") && !typingIn(t) && !dialogOpen() && quoteSelection()) { e.preventDefault(); return; }
+    if (isLetter(e, "h") && !typingIn(t) && !dialogOpen() && highlightSelection()) { e.preventDefault(); return; }
     const ask = t instanceof HTMLTextAreaElement && t.id === "ask" ? t.value : null;
     // A waiting question takes its option numbers, and Enter sends the ones
     // ticked, while nothing is typed.

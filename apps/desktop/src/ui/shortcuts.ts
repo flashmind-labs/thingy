@@ -57,6 +57,10 @@ export const SHORTCUTS: readonly ShortcutSection[] = [
     { keys: "⌘J", does: "Routines", needs: "server" },
     { keys: "⌘L", does: "Skills", needs: "server" },
   ] },
+  { title: "Selected text in a chat", needs: "server", rows: [
+    { keys: "Q", does: "Quote it in your message" },
+    { keys: "H", does: "Highlight it, or remove the highlight" },
+  ] },
   { title: "Find in chat", rows: [
     { keys: "⌘F", does: "Find in the conversation" },
     { keys: "⌘G / ⇧⌘G", does: "Next or previous match, while searching" },

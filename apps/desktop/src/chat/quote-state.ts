@@ -24,8 +24,8 @@ export function withQuote(draft: string, quote: string): Quoted {
   return { value, caret: value.length };
 }
 
-/// The parts of a key press that decide whether it quotes.
-export interface QuoteKey {
+/// The parts of a key press that decide whether it is a plain letter.
+export interface LetterKey {
   key: string;
   altKey: boolean;
   ctrlKey: boolean;
@@ -34,9 +34,9 @@ export interface QuoteKey {
   isComposing: boolean;
 }
 
-/// Whether a key press is the quote key: a plain Q, outside IME composition.
-export function isQuoteKey(e: QuoteKey): boolean {
-  return e.key.toLowerCase() === "q" && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.isComposing;
+/// Whether a key press is `letter` alone, outside IME composition: Q quotes a selection, H marks it.
+export function isLetter(e: LetterKey, letter: "q" | "h"): boolean {
+  return e.key.toLowerCase() === letter && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.isComposing;
 }
 
 export interface Box { left: number; top: number; right: number; bottom: number }

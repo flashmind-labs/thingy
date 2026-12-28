@@ -39,6 +39,18 @@ test("a long reply lists its sections beside it, marks the one being read and go
   expect(await page.locator("#body").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
 });
 
+test("the chat makes room for the sections in a window too narrow to centre both", async ({ page }) => {
+  await page.setViewportSize({ width: 1290, height: 900 });
+  await openChat(page, [asked("Tell me in detail", 1), said(reply())]);
+  const room = (await page.locator("#main").boundingBox())!, text = (await page.locator("#body .dreplytext").boundingBox())!, beside = (await list(page).boundingBox())!;
+  expect(room.width).toBeLessThan(1136);
+  await expect(list(page).locator(".dsections-list")).toBeVisible();
+  expect(beside.x).toBeGreaterThan(text.x + text.width);
+  expect(beside.x + beside.width).toBeLessThanOrEqual(room.x + room.width);
+  expect(text.width).toBeCloseTo(640, 0);
+  expect(await page.locator("#body").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+});
+
 test("only a table that needs the room reaches past the text, and never to the window's edge", async ({ page }) => {
   const table = (cells: string[]) => `<table><thead><tr>${cells.map((_, i) => `<th>Column ${i + 1}</th>`).join("")}</tr></thead><tbody><tr>${cells.map(cell => `<td>${cell}</td>`).join("")}</tr></tbody></table>`;
   await page.setViewportSize({ width: 1300, height: 800 });

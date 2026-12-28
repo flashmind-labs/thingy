@@ -113,20 +113,29 @@ export interface WebSource {
 /// reached it. They open as a new chat.
 export const GONE = new Set<string>();
 
+/// `show` puts a place in one turn on screen, and says whether the turn has it.
+interface Jump { session: string; at: number; show: ((turn: Turn) => boolean) | null }
+
 /// A moment to show when chat `session` next opens, in milliseconds, such as when a memory was
 /// learned there.
-let jump: { session: string; at: number } | null = null;
+let jump: Jump | null = null;
 
-/// The next `openSession` of `session` shows the turn from `at` on, highlighted, instead of the end.
-export function jumpOnOpen(session: string, at: number) {
-  jump = { session, at };
+/// The next `openSession` of `session` shows the turn from `at` on, highlighted, instead of the end,
+/// or what `show` finds in a turn.
+export function jumpOnOpen(session: string, at: number, show: Jump["show"] = null) {
+  jump = { session, at, show };
 }
 
 /// How long a turn opened at stays highlighted.
 const JUMPED_MS = 2000;
 
 /// Scrolls `b` to the turn from `at` on, drawing earlier turns until it is there, and lights it.
-function showMoment(b: ChatBody, at: number) {
+function showMoment(b: ChatBody, { at, show }: Jump) {
+  if (show) {
+    b.stuck = false;
+    do if (turnsOf(b).some(show)) return; while (drawEarlier(b));
+  }
+
   const firstTime = () => turnsOf(b).map(turn => turnState(turn).messageAt).find(time => time !== null) ?? null;
   while ((firstTime() ?? -Infinity) > at && drawEarlier(b));
 
@@ -142,16 +151,16 @@ function showMoment(b: ChatBody, at: number) {
 }
 
 /// The jump waiting for chat `id`, taken once.
-function takeJump(id: string): number | null {
+function takeJump(id: string): Jump | null {
   if (jump?.session !== id) return null;
-  const { at } = jump;
+  const taken = jump;
   jump = null;
-  return at;
+  return taken;
 }
 
 /// Opens chat `id`. False when the server does not have it, and a new chat opened instead.
 export async function openSession(id: string): Promise<boolean> {
-  const at = takeJump(id);
+  const to = takeJump(id);
   S.session = id;
   S.botId = S.cache.find(c => c.id === id)?.bot_id ?? null;
   // A chat still answering keeps its body; anything else comes from the server.
@@ -163,7 +172,7 @@ export async function openSession(id: string): Promise<boolean> {
   if (running) {
     // renderChat put the kept body back where the reader left it.
     const b = body();
-    if (b && at !== null) showMoment(b, at);
+    if (b && to) showMoment(b, to);
     else if (b?.stuck !== false) scrollDown();
     invoke("open_session", { id }).catch(() => {});
     return true;
@@ -175,7 +184,7 @@ export async function openSession(id: string): Promise<boolean> {
     if (S.session !== id || S.view !== "chat" || live.has(id)) return true;
     drawHistory(id, turns);
     const b = body();
-    if (b && at !== null) showMoment(b, at);
+    if (b && to) showMoment(b, to);
     // The window's title line says when the chat started, known only now.
     changed();
     // A reply that finished while another chat was open left its queue waiting.

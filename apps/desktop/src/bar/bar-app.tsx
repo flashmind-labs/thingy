@@ -14,6 +14,7 @@ import { SkillEditor } from "../lists/skill-editor.tsx";
 import { MemoriesShell } from "../lists/memories-shell.tsx";
 import { ProfileView } from "../lists/profile-view.tsx";
 import { BotsList } from "../lists/bots-view.tsx";
+import { HighlightsList } from "../lists/highlights-view.tsx";
 import { DashboardView } from "../lists/dashboard-view.tsx";
 import { ChatShell } from "../chat/chat-shell.tsx";
 import { ChatsShell } from "../chat/chats-view.tsx";
@@ -36,6 +37,7 @@ export type BarPage =
   | { view: "memories"; props: ComponentProps<typeof MemoriesShell> }
   | { view: "profile"; props: ComponentProps<typeof ProfileView> }
   | { view: "bots"; props: ComponentProps<typeof BotsList> }
+  | { view: "highlights"; props: ComponentProps<typeof HighlightsList> }
   | { view: "dashboard"; props: ComponentProps<typeof DashboardView> };
 
 /// A page opened in the bar. It draws while no other page has opened since.
@@ -111,6 +113,7 @@ function Page({ page }: { page: BarPage }) {
     case "memories": return <MemoriesShell {...page.props} />;
     case "profile": return <ProfileView {...page.props} />;
     case "bots": return <BotsList {...page.props} />;
+    case "highlights": return <HighlightsList {...page.props} />;
     case "dashboard": return <DashboardView {...page.props} />;
   }
 }

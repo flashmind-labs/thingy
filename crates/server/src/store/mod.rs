@@ -43,6 +43,7 @@ mod feeds;
 mod files;
 mod grants;
 mod habits;
+mod highlights;
 mod instance;
 pub(crate) use habits::DuplicateHabit;
 pub use habits::{HabitDay, HabitStatus, HabitSummary};

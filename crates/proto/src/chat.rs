@@ -158,6 +158,25 @@ ffi_structs! {
         pub title: String,
     }
 
+    /// Words of a chat the user marked, as `ListHighlights` lists them.
+    pub struct Highlight {
+        pub id: Uuid,
+        pub session_id: Uuid,
+        /// The chat's title.
+        pub title: String,
+        /// When a message of the marked turn was sent, in milliseconds since the Unix epoch.
+        pub at: i64,
+        /// Where `text` starts in the turn's words as the app shows them, in UTF-16 units. A
+        /// guess to look near: the app looks for `text` itself.
+        pub start: u32,
+        /// The marked words, as shown.
+        pub text: String,
+        /// The marked words as Markdown, to show them away from their chat.
+        pub markdown: String,
+        /// In milliseconds since the Unix epoch.
+        pub created_at: i64,
+    }
+
     /// The web pages one turn used, pages read first, at most `MAX_SOURCES`.
     pub struct TurnSources {
         /// The `HistoryEntry::User` `timestamp` of the turn.

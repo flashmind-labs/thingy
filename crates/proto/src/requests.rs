@@ -2017,4 +2017,20 @@ requests! {
     /// Reloads, reopens or closes the page chat `session_id` has in the server's browser.
     /// It answers once that is done.
     566 UseBrowserPage { session_id: Uuid, act: BrowserPageAct } => Call<()>
+    /// What the user marked in their chats, newest first. Servers from before it do not answer
+    /// it, and the app offers no highlights.
+    567 ListHighlights {} => Call<Vec<Highlight>>
+    /// Marks words of a chat; see `Highlight` for the fields. `at` is the time of any message of
+    /// the turn, and deleting that turn removes the highlight. The app makes the `id`, so sending
+    /// it again adds nothing. `NotFound` without such a message, `BadRequest` without `text`.
+    568 AddHighlight {
+        id: Uuid,
+        session_id: Uuid,
+        at: i64,
+        start: u32,
+        text: String,
+        markdown: String,
+    } => Call<Highlight>
+    /// Removes a highlight; one already gone is fine.
+    569 RemoveHighlight { id: Uuid } => Call<()>
 }

@@ -159,6 +159,7 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
     migration!(148, "run pickups", "0148_run_pickups"),
     migration!(149, "routine waits", "0149_routine_waits"),
     migration!(150, "model privacy", "0150_model_privacy"),
+    migration!(151, "highlights", "0151_highlights"),
 ];
 
 /// The last migration before the transcript backfill runs.

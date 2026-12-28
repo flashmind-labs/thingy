@@ -11,7 +11,7 @@ html, body.cbody { background: var(--frame) }
 .cwin.side-collapsed > .cc-main { margin-left: 0 }
 .cc-main > .cc-top { min-height: 48px; padding: 8px 12px 8px 24px; border-bottom: 0 }
 .cwin.side-collapsed > .cc-main > .cc-top { padding-left: 24px }
-.cc-main > .cc-top h2 { font-family: var(--body); font-size: 13px; font-weight: 600; letter-spacing: -.005em; line-height: 20px; color: var(--fg) }
+.cc-main > .cc-top h2 { font-family: var(--body); font-size: 15px; font-weight: 600; letter-spacing: -.005em; line-height: 20px; color: var(--fg) }
 .cc-main > .cc-top .chat-title { line-height: 20px }
 /* A list page has its title in its own heading and a new chat its greeting, so the bar above stays empty. */
 .cc-main:has(:is(.dhead > .tt > b, .dwelcome)) > .cc-top > :is(h2, small) { visibility: hidden }
@@ -65,6 +65,11 @@ html, body.cbody { background: var(--frame) }
 /* The chat's column, in the middle of the window: 640px of text beside the 40px of Thingy's face.
    A long reply's sections and a wide table go in the room on its right. */
 #pane-box > .dbar[data-view="chat"] { --col-l: max(24px, calc((100% - 680px) / 2)); --col-r: var(--col-l) }
+
+@container (min-width: 956px) {
+  /* The list of a long reply's sections stays beside it: the chat moves left by what the list lacks. */
+  #pane-box > .dbar[data-view="chat"]:has(.dcoderen.agent.sectioned) { --col-l: max(24px, min(calc((100% - 680px) / 2), calc(100% - 932px))); --col-r: max(24px, calc(100% - 680px - var(--col-l))) }
+}
 
 /* ---------- New chat: the greeting, the prompt and the starters as one centred group ---------- */
 /* The greeting takes no box, so its parts and the prompt share one column: the starters go under the
@@ -159,7 +164,7 @@ html, body.cbody { background: var(--frame) }
 .dreplypager .next { justify-self: end; color: var(--fg) }
 /* "Latest" sits above the pages' row. */
 .dbar:has(.dreplypager) .dlatest { margin-top: -40px }
-@container (min-width: 1136px) {
+@container (min-width: 956px) {
   /* The list takes no width of the column: it reaches into the room on its right. */
   .dcoderen.agent.sectioned { display: grid; grid-template-columns: minmax(0, 1fr) 0 }
   .dcoderen.agent.sectioned > :is(.dreplytext, .dreplypager) { grid-column: 1 }
@@ -449,3 +454,14 @@ html, body.cbody { background: var(--frame) }
   :is(.din-body, .din-right > *) { animation: none }
   :is(.din-key, .din-bar) { transition: none }
 }
+
+/* ---------- Highlights: the marked words as they read in the chat, over the chat they are from ---------- */
+.dmark { position: relative; padding: 14px 44px 14px 12px; border-radius: var(--radius-sm) }
+.dmark + .dmark::before { content: ""; position: absolute; top: 0; left: 12px; right: 12px; height: 1px; background: var(--border) }
+.dmark:hover { background: var(--hover) }
+.dmark-text .dreplytext > :first-child { margin-top: 0 }
+.dmark-text { max-width: 680px; padding-left: 14px; border-left: 3px solid color-mix(in srgb, #e3b341 60%, transparent) }
+.dmark > small { display: block; margin-top: 8px; padding-left: 17px; color: var(--muted); font-size: 12px; line-height: 16px }
+.dmark-open { position: absolute; inset: 0; border: 0; border-radius: inherit; background: transparent; cursor: pointer }
+.dmark-remove { position: absolute; top: 12px; right: 8px; opacity: 0 }
+.dmark:is(:hover, :focus-within) .dmark-remove, html[data-mobile] .dmark-remove { opacity: 1 }
