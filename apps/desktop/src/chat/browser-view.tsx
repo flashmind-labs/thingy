@@ -17,10 +17,11 @@ const MOVE_MS = 33;
 const SIZE_MS = 250;
 /// How long after a tap the page is asked what it is in, and again when it was nothing yet.
 const ASK_MS = [120, 500];
-/// The least a phone's keyboard takes of the screen's height.
-const KEYBOARD_PX = 100;
-/// What a phone's hidden field holds, so its keyboard has something to erase.
-const PAD = " ".repeat(20);
+/// What a phone's hidden field starts with, so its keyboard has something to erase. A longer
+/// run of spaces goes whole when a suggestion replaces the word after it.
+const PAD = " ";
+/// Keeps the phone from offering to save the password: it is for the page, not the app.
+const NOT_SAVED = "one-time-code";
 /// The field starts again before it gets this long.
 const LONG = 400;
 
@@ -94,9 +95,9 @@ export function BrowserPage({ setUrl }: { setUrl(url: string): void }) {
     const watcher = new ResizeObserver(() => {
       if (timer !== null) clearTimeout(timer);
       // A keyboard covers the page instead of making it shorter: the page keeps its
-      // layout, and moves up to show what was tapped.
+      // layout, and moves up to show what was tapped. It can come in steps.
       const { clientWidth: width, clientHeight: height } = box, full = room.current;
-      if (MOBILE && document.activeElement === keys.current && width === full.width && full.height - height > KEYBOARD_PX) {
+      if (MOBILE && document.activeElement === keys.current && width === full.width && height < full.height) {
         box.style.setProperty("--full", `${full.height}px`);
         box.style.setProperty("--lift", String(liftFor(tapped.current, full.height, height)));
         return;
@@ -145,10 +146,10 @@ export function BrowserPage({ setUrl }: { setUrl(url: string): void }) {
 
   /// Opens a phone's keyboard, from a tap or once the page said it is in a field.
   const openKeyboard = (next: Exclude<TypesInto, "nothing">) => {
+    // Each kind is a field of its own, as a keyboard keeps treating one that held a password so.
+    flushSync(() => setInto(next));
     const field = keys.current;
     if (!field) return;
-    // The keyboard reads the kind as the field takes the focus.
-    flushSync(() => setInto(next));
     pad(field);
     field.focus({ preventScroll: true });
   };
@@ -198,7 +199,12 @@ export function BrowserPage({ setUrl }: { setUrl(url: string): void }) {
     held.current = field.value;
     for (let n = 0; n < erased; n++) for (const kind of ["key_down", "key_up"] as const) send({ kind, key: "Backspace", code: "Backspace", modifiers: 0 });
     if (text) send({ kind: "text", text });
-    if (!composing && (field.value.length < PAD.length / 2 || field.value.length > LONG)) pad(field);
+    if (composing) return;
+
+    // Only once the keyboard is done with this edit: until then it puts the cursor back.
+    setTimeout(() => {
+      if (field === keys.current && (field.value.length < PAD.length || field.value.length > LONG)) pad(field);
+    });
   };
 
   const type = () => {
@@ -234,7 +240,7 @@ export function BrowserPage({ setUrl }: { setUrl(url: string): void }) {
       <canvas ref={canvas} hidden={!live} role="img" aria-label="The page in the assistant's browser" data-user={has ? "" : undefined} data-owns-touch={has ? "" : undefined}
         onPointerDown={press("pointer_down")} onPointerUp={press("pointer_up")} onPointerMove={move} onContextMenu={event => event.preventDefault()} />
       {/* Holds the keyboard, and Escape with it, while the user has the browser. */}
-      {has && MOBILE && <input ref={keys} type={into} className="cc-browser-keys" aria-label="Type in the page" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
+      {has && MOBILE && <input key={into} ref={keys} type={into} className="cc-browser-keys" aria-label="Type in the page" autoComplete={NOT_SAVED} autoCorrect="off" autoCapitalize="off" spellCheck={false}
         onFocus={() => setTyping(true)} onBlur={() => setTyping(false)}
         onInput={event => typeOnPhone(event.nativeEvent instanceof InputEvent && event.nativeEvent.isComposing)} onKeyDown={key} onPaste={paste} />}
       {has && !MOBILE && <textarea ref={keys} className="cc-browser-keys" aria-label="Type in the page" data-keeps-escape="" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
