@@ -323,4 +323,5 @@ pub fn router() -> Router {
         .call(shares::remove_share_person)
         .call(shares::open_share)
         .call(shares::list_incoming_shares)
+        .call(shares::answer_incoming_share)
 }

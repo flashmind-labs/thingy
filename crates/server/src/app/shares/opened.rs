@@ -11,10 +11,10 @@ use super::{
 use crate::{
     account::{credentials::ShareOwner, user::User},
     protocol::{
-        ApiError, IncomingShare, PeerReceipt, PeerReply, PeerRequest, SHARE_ALPN, ShareTicket,
-        SharedCopy, TicketError, http, share_code,
+        ApiError, IncomingShare, PeerReceipt, PeerReply, PeerRequest, SHARE_ALPN, Session,
+        ShareTicket, SharedCopy, TicketError, http, share_code,
     },
-    store::{IncomingRow, NewIncoming},
+    store::{IncomingRow, NewIncoming, NotAnswered},
 };
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::Utc;
@@ -108,13 +108,43 @@ impl Shares {
         Ok(incoming_share(share)?)
     }
 
-    /// The shares the user opened and has not answered, newest first.
-    pub async fn incoming(&self, user: &User) -> Result<Vec<IncomingShare>, ApiError> {
-        let shares = user.incoming_shares().await?;
+    /// The shares the user opened and has not answered, newest first. Only the
+    /// one with the ID `copy_of` holds its copy.
+    pub async fn incoming(
+        &self,
+        user: &User,
+        copy_of: Option<Uuid>,
+    ) -> Result<Vec<IncomingShare>, ApiError> {
+        let shares = user.incoming_shares(copy_of).await?;
         Ok(shares
             .into_iter()
             .map(incoming_share)
             .collect::<Result<_>>()?)
+    }
+
+    /// Adds the copy of the user's opened share `id` to their chats and returns
+    /// the chat, or discards the share. Adding starts no run, and the sender's
+    /// server still gets the receipt of an added copy.
+    pub async fn answer_incoming(
+        &self,
+        user: &User,
+        id: Uuid,
+        add: bool,
+    ) -> Result<Option<Session>, ApiError> {
+        let session = match add {
+            true => Some(user.add_incoming_share(id).await??),
+            false => {
+                user.discard_incoming_share(id).await??;
+
+                if let Ok(exchange) = self.exchange() {
+                    exchange.forget(id);
+                }
+
+                None
+            }
+        };
+        self.changed(user.id());
+        Ok(session)
     }
 
     /// Asks again for the shares that waited when the server stopped.
@@ -220,15 +250,19 @@ impl Shares {
         let place = self.checks.clone().acquire_owned().await?;
         // The check goes on when this task ends, so it holds its place itself.
         let checked = spawn_blocking(move || {
-            let checked = received(copy);
+            let checked = received(copy, Utc::now());
             drop(place);
             checked
         });
-        let Ok((_, copy)) = checked.await? else {
+        let Ok((copy, encoded)) = checked.await? else {
             self.end(id).await?;
             return Ok(false);
         };
-        let Some(user) = self.store.keep_incoming_copy(id, &copy).await? else {
+        let Some(user) = self
+            .store
+            .keep_incoming_copy(id, &copy.title, &encoded)
+            .await?
+        else {
             return Ok(false);
         };
         self.notify(
@@ -280,11 +314,25 @@ async fn send_receipt(mut send: SendStream, mut recv: RecvStream) -> Result<()> 
     }
 }
 
+impl From<NotAnswered> for ApiError {
+    fn from(why: NotAnswered) -> Self {
+        match why {
+            NotAnswered::NotFound => Self::NotFound {},
+            NotAnswered::NotReady | NotAnswered::Unavailable | NotAnswered::Added => {
+                Self::Conflict {
+                    message: why.to_string(),
+                }
+            }
+        }
+    }
+}
+
 fn incoming_share(share: IncomingRow) -> Result<IncomingShare> {
     Ok(IncomingShare {
         id: share.id,
         code: share.code,
         state: share.state,
+        title: share.title,
         copy: share.copy.as_deref().map(http::decode).transpose()?,
         from: share.from,
     })

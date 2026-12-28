@@ -60,6 +60,8 @@ async fn starter_context(user: &User, refresh: bool) -> StarterContext {
     let recent_titles = sessions
         .unwrap_or_default()
         .into_iter()
+        // The person who shared a chat wrote its title.
+        .filter(|session| session.shared_from.is_none())
         .map(|session| session.title)
         .collect();
     // The saved timezone, which a location also sets: the user may have

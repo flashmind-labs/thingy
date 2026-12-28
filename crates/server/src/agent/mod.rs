@@ -17,6 +17,7 @@ pub mod paging;
 pub(crate) mod planner;
 pub mod provider;
 pub mod routing;
+pub(crate) mod shared_chat;
 pub mod sources;
 pub mod steps;
 pub mod subagents;

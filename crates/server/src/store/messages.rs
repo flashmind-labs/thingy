@@ -218,6 +218,9 @@ pub struct StoredMessage {
     pub sent_at: DateTime<Utc>,
     /// Who wrote it; `None` for Thingy and its steps.
     pub author_id: Option<String>,
+    /// It came with a chat that another person shared: neither the user nor
+    /// Thingy wrote it, whatever its body says.
+    pub copied: bool,
     pub body: StoredBody,
     /// The pictures sent with it, in order.
     pub images: Vec<ImageRef>,
@@ -358,7 +361,7 @@ impl StoredMessage {
 const COLUMNS: &str = "m.id, m.chat_id, m.turn_id, m.sent_at, m.author_id, m.author_name,
     m.role::text, m.content, t.model, t.auto_thinking::text, t.reasoning, t.memory_score,
     c.call_id, c.name, c.output, c.success, a.query_id, a.app, a.action,
-    c.description, t.thoughts, a.arguments, c.arguments";
+    c.description, t.thoughts, a.arguments, c.arguments, m.copied";
 
 const JOINS: &str = "messages m
     LEFT JOIN turns t ON t.message_id = m.id
@@ -440,6 +443,7 @@ fn stored(row: &PgRow) -> Result<StoredMessage> {
         turn_id: row.try_get(2)?,
         sent_at: row.try_get(3)?,
         author_id: row.try_get(4)?,
+        copied: row.try_get(23)?,
         body,
         images: Vec::new(),
     })
@@ -948,7 +952,8 @@ impl Store {
         self.complete(rows).await
     }
 
-    /// At most `limit` messages of `chat` after `after`, oldest first, skipping those before `since`.
+    /// At most `limit` messages of `chat` after `after`, oldest first, for the watchers to learn
+    /// from: skips those before `since`, and copied ones, which teach nothing.
     pub async fn chat_messages_after(
         &self,
         chat: Uuid,
@@ -958,7 +963,7 @@ impl Store {
     ) -> Result<Vec<StoredMessage>> {
         let rows = sqlx::query(&format!(
             "SELECT {COLUMNS} FROM {JOINS}
-             WHERE m.chat_id = $1 AND m.id > $2 AND m.sent_at >= $3
+             WHERE m.chat_id = $1 AND m.id > $2 AND m.sent_at >= $3 AND NOT m.copied
              ORDER BY m.id LIMIT $4"
         ))
         .bind(chat)

@@ -3,6 +3,7 @@
 use super::{
     Store,
     chats::{SESSION_TITLE, delete_chat, touch},
+    copied_chats::quote_again,
     updates::{Bumped, Readers, UpdateOp, log_chat, log_messages},
 };
 use crate::{account::user::UserKey, protocol::Session, tools::renamed};
@@ -30,6 +31,9 @@ pub enum DeletedTurn {
     NotFound,
     /// A run is in progress and would save over the change.
     Busy,
+    /// It came with a shared chat, and removing it with all that follows is how
+    /// apps send a message again: it is not the user's to send.
+    Copied,
 }
 
 /// A session `Store::search_sessions` found, with its latest matching message.
@@ -45,9 +49,13 @@ pub struct FoundSession {
 pub struct ChatMessageHit {
     pub chat: Uuid,
     pub title: String,
+    /// The person who shared the chat chose its title.
+    pub shared_title: bool,
     pub sent_at: DateTime<Utc>,
     pub from: String,
     pub text: String,
+    /// It came with a shared chat, as `StoredMessage::copied`.
+    pub copied: bool,
 }
 
 /// Time bounds for searching across a user's chats.
@@ -104,6 +112,8 @@ fn chat_message_hit(row: &PgRow) -> Result<ChatMessageHit> {
         sent_at: row.try_get(2)?,
         from: row.try_get(3)?,
         text: row.try_get(4)?,
+        copied: row.try_get(5)?,
+        shared_title: row.try_get(6)?,
     })
 }
 
@@ -161,6 +171,10 @@ fn is_summary(kind: &EntryKind) -> bool {
     matches!(kind, EntryKind::Developer { tag, .. } if tag.as_deref() == Some("summary"))
 }
 
+/// Whether `chats c` has the title that came with a shared chat.
+const SHARED_TITLE: &str =
+    "c.shared_from IS NOT NULL AND NOT c.title_manual AND c.title_routine IS NULL";
+
 /// Listed once a turn is saved or its first run is going, so it shows everywhere at once.
 const SHOWN: &str = "(EXISTS (SELECT 1 FROM sessions s WHERE s.chat_id = c.id)
     OR EXISTS (SELECT 1 FROM runs r WHERE r.chat_id = c.id AND r.status = 'running'))";
@@ -184,12 +198,15 @@ impl Listing {
     }
 }
 
-/// Session id, title, pinned, updated_at, bot_id, archived and unread columns, reading `chats c` and `chat_members m`.
+/// Session id, title, pinned, updated_at, bot_id, archived, unread and shared_from columns, reading `chats c` and `chat_members m`.
 fn session_columns() -> String {
-    format!("c.id, {SESSION_TITLE}, m.pinned, c.updated_at, c.bot_id, m.archived, m.unread")
+    format!(
+        "c.id, {SESSION_TITLE}, m.pinned, c.updated_at, c.bot_id, m.archived, m.unread,
+         c.shared_from"
+    )
 }
 
-/// A session from the columns id, title, pinned, updated_at, bot_id, archived and unread.
+/// A session from the columns id, title, pinned, updated_at, bot_id, archived, unread and shared_from.
 fn session(r: &PgRow) -> Result<Session> {
     Ok(Session {
         id: r.try_get::<Uuid, _>(0)?.to_string(),
@@ -199,7 +216,7 @@ fn session(r: &PgRow) -> Result<Session> {
         bot_id: r.try_get(4)?,
         archived: r.try_get(5)?,
         unread: r.try_get(6)?,
-        shared_from: None,
+        shared_from: r.try_get(7)?,
     })
 }
 
@@ -283,10 +300,10 @@ impl Store {
              FROM chats c JOIN chat_members m ON m.chat_id = c.id
              CROSS JOIN LATERAL (
                  SELECT string_agg(hit.content, E'\\n' ORDER BY term.ordinality) AS content,
-                        bool_and(hit.role = 'user') AS from_user
+                        bool_and(hit.role = 'user' AND NOT hit.copied) AS from_user
                  FROM unnest($2::text[]) WITH ORDINALITY AS term(pattern, ordinality)
                  CROSS JOIN LATERAL (
-                     SELECT msg.content, msg.role FROM messages msg
+                     SELECT msg.content, msg.role, msg.copied FROM messages msg
                      WHERE msg.chat_id = c.id AND msg.role IN ('user', 'assistant')
                        AND msg.content ILIKE term.pattern ESCAPE '\\'
                      ORDER BY msg.id DESC LIMIT 1
@@ -307,8 +324,8 @@ impl Store {
             .map(|r| {
                 Ok(FoundSession {
                     session: session(r)?,
-                    text: r.try_get(7)?,
-                    from_user: r.try_get(8)?,
+                    text: r.try_get(8)?,
+                    from_user: r.try_get(9)?,
                 })
             })
             .collect()
@@ -333,13 +350,13 @@ impl Store {
         let rows = sqlx::query(&format!(
             "WITH candidates AS (
                  SELECT msg.id, msg.chat_id, msg.sent_at,
-                        CASE msg.role
+                        CASE WHEN msg.copied THEN 'shared ' ELSE '' END || CASE msg.role
                             WHEN 'user' THEN 'user'
                             WHEN 'scheduled' THEN 'routine'
                             WHEN 'member' THEN 'member ' || COALESCE(msg.author_name, '')
                             ELSE 'assistant'
                         END AS sender,
-                        msg.content AS body
+                        msg.content AS body, msg.copied
                  FROM messages msg
                  JOIN chats c ON c.id = msg.chat_id
                  JOIN chat_members m ON m.chat_id = c.id
@@ -355,7 +372,7 @@ impl Store {
                  UNION ALL
                  SELECT msg.id, msg.chat_id, msg.sent_at,
                         'tool ' || tc.name AS sender,
-                        tc.output AS body
+                        tc.output AS body, msg.copied
                  FROM messages msg
                  JOIN tool_calls tc ON tc.message_id = msg.id
                  JOIN chats c ON c.id = msg.chat_id
@@ -371,11 +388,12 @@ impl Store {
                    )
              ),
              ranked AS (
-                 SELECT id, chat_id, sent_at, sender, body,
+                 SELECT id, chat_id, sent_at, sender, body, copied,
                         row_number() OVER (PARTITION BY chat_id ORDER BY sent_at DESC, id DESC) AS per_chat
                  FROM candidates
              )
-             SELECT r.chat_id, {SESSION_TITLE} AS title, r.sent_at, r.sender, r.body
+             SELECT r.chat_id, {SESSION_TITLE} AS title, r.sent_at, r.sender, r.body,
+                    r.copied, {SHARED_TITLE}
              FROM ranked r
              JOIN chats c ON c.id = r.chat_id
              WHERE r.per_chat <= 2
@@ -397,15 +415,16 @@ impl Store {
 
         // Fall back to chats where every term appears across messages or tool outputs in that chat.
         let rows = sqlx::query(&format!(
-            "SELECT c.id, {SESSION_TITLE} AS title, matched.sent_at, matched.sender, matched.body
+            "SELECT c.id, {SESSION_TITLE} AS title, matched.sent_at, matched.sender, matched.body,
+                    matched.copied, {SHARED_TITLE}
              FROM chats c
              JOIN chat_members m ON m.chat_id = c.id
              CROSS JOIN LATERAL (
-                 SELECT hit.sent_at, hit.sender, hit.body
+                 SELECT hit.sent_at, hit.sender, hit.body, hit.copied
                  FROM (
                      SELECT DISTINCT ON (term.ordinality)
-                            term.ordinality, msg.id, msg.sent_at,
-                            CASE msg.role
+                            term.ordinality, msg.id, msg.sent_at, msg.copied,
+                            CASE WHEN msg.copied THEN 'shared ' ELSE '' END || CASE msg.role
                                 WHEN 'user' THEN 'user'
                                 WHEN 'scheduled' THEN 'routine'
                                 WHEN 'member' THEN 'member ' || COALESCE(msg.author_name, '')
@@ -684,8 +703,8 @@ impl Store {
             return Ok(DeletedTurn::Busy);
         }
         // Times are stored to the microsecond and asked for to the millisecond.
-        let opener: Option<i64> = sqlx::query_scalar(
-            "SELECT id FROM messages WHERE chat_id = $1 AND turn_id = id
+        let opener: Option<(i64, bool)> = sqlx::query_as(
+            "SELECT id, copied FROM messages WHERE chat_id = $1 AND turn_id = id
                AND sent_at >= $2 AND sent_at < $2 + interval '1 millisecond'
              ORDER BY id DESC LIMIT 1",
         )
@@ -693,10 +712,16 @@ impl Store {
         .bind(DateTime::from_timestamp_millis(timestamp))
         .fetch_optional(&mut *tx)
         .await?;
-        let Some(opener) = opener else {
+        let Some((opener, copied)) = opener else {
             tx.rollback().await?;
             return Ok(DeletedTurn::NotFound);
         };
+
+        if copied && which == TurnsToDelete::Onward {
+            tx.rollback().await?;
+            return Ok(DeletedTurn::Copied);
+        }
+
         // The context may no longer hold the turn when it was compacted; a
         // summary of it stays.
         let mut context: Conversation = serde_json::from_str(&raw)?;
@@ -707,7 +732,8 @@ impl Store {
         .bind(opener)
         .fetch_one(&mut *tx)
         .await?;
-        let mut changed = remove_turn(&mut context, timestamp, which);
+        // A copied turn is part of the quote, which is written again below.
+        let mut changed = !copied && remove_turn(&mut context, timestamp, which);
 
         if which == TurnsToDelete::Onward && !kept {
             // No turn is left for a summary to describe.
@@ -719,14 +745,6 @@ impl Store {
             // Its title was about what is gone, so the chat is titled again.
             sqlx::query("UPDATE chats SET title_settled = FALSE WHERE id = $1")
                 .bind(chat)
-                .execute(&mut *tx)
-                .await?;
-        }
-
-        if changed {
-            sqlx::query("UPDATE sessions SET context = $2 WHERE chat_id = $1")
-                .bind(chat)
-                .bind(serde_json::to_string(&context)?)
                 .execute(&mut *tx)
                 .await?;
         }
@@ -751,6 +769,19 @@ impl Store {
             .bind(&gone)
             .execute(&mut *tx)
             .await?;
+
+        if copied {
+            changed = quote_again(&mut tx, chat, &mut context).await?;
+        }
+
+        if changed {
+            sqlx::query("UPDATE sessions SET context = $2 WHERE chat_id = $1")
+                .bind(chat)
+                .bind(serde_json::to_string(&context)?)
+                .execute(&mut *tx)
+                .await?;
+        }
+
         let bumped =
             log_messages(&mut tx, chat, &gone, UpdateOp::Deleted, Readers::Members).await?;
         touch(&mut tx, chat).await?;

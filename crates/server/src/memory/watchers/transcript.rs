@@ -1,6 +1,7 @@
 //! A stretch of a chat as the watchers read it.
 
 use crate::{
+    agent::shared_chat::learnable,
     memory::memories::clip,
     store::{StoredBody, StoredMessage},
 };
@@ -86,7 +87,7 @@ pub(crate) fn transcript(
                 let _ = write!(
                     line,
                     "\n[#{id}] [call {name} {arguments}]{failed} [result {}]",
-                    clip(output, TOOL_CLIP)
+                    clip(learnable(name, output), TOOL_CLIP)
                 );
             }
             StoredBody::Approval { approval, .. } => {

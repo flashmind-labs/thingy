@@ -8,7 +8,7 @@ use super::{
     super::{App, context::ContextInput, learning::drop_follow_ups, memory_context},
     IDLE_TIMEOUT, TOOL_IDLE_TIMEOUT, failure_message, prompt,
     steer::{self, Pass},
-    turn::{recall_for, saved_memories, with_user_lines},
+    turn::{recall_for, saved_memories, with_chat_lines},
 };
 use crate::{
     account::user::User,
@@ -16,6 +16,7 @@ use crate::{
         compaction, gates,
         live::LiveRun,
         metering::{ForJob, current_work},
+        shared_chat::user_wrote,
     },
     app::{
         Draws, Message,
@@ -476,7 +477,7 @@ impl App {
             secrets: false,
             bot: None,
         });
-        conversation.set_system(with_user_lines(user, prompt).await);
+        conversation.set_system(with_chat_lines(user, chat, prompt).await);
         let can_map = gates::MAP_TOOLS.iter().any(|tool| registry.contains(tool));
         let can_schedule = gates::SCHEDULE_TOOLS
             .iter()
@@ -920,7 +921,7 @@ pub(crate) fn cut_before(conversation: &mut Conversation, text: &str) -> Result<
     let entries = conversation.entries();
     let Some(at) = entries
         .iter()
-        .position(|entry| entry.is_user() && entry.content().contains(text))
+        .position(|entry| user_wrote(entry) && entry.content().contains(text))
     else {
         bail!("no user message in the chat's history holds that text");
     };
@@ -938,7 +939,7 @@ pub(crate) fn cut_time(messages: &[StoredMessage], text: &str) -> Option<DateTim
     messages
         .iter()
         .find(|message| match &message.body {
-            StoredBody::User { content, .. } => content.contains(text),
+            StoredBody::User { content, .. } => !message.copied && content.contains(text),
             _ => false,
         })
         .map(|message| message.sent_at)

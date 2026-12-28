@@ -322,7 +322,8 @@ impl Store {
              WHERE t.user_id=$2 AND s.user_id=$1
                  AND t.sender_key=s.sender_key AND t.secret_hash=s.secret_hash
                  AND (t.state='unavailable' AND s.state<>'unavailable'
-                     OR t.state='waiting' AND s.state='ready')",
+                     OR t.state='waiting' AND s.state='ready'
+                     OR t.state<>'added' AND s.state='added')",
         )
         .bind(source)
         .bind(&target)

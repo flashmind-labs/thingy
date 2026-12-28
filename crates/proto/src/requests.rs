@@ -2068,10 +2068,14 @@ requests! {
     /// Asks the sender of share `link`, in any form `ShareTicket` reads, for
     /// its copy.
     578 OpenShare { link: SecretText } => Call<IncomingShare>
-    /// The shares the caller opened and has not answered.
-    579 ListIncomingShares {} => Call<Vec<IncomingShare>>
+    /// The shares the caller opened and has not answered. Only the one with the
+    /// ID `copy_of` comes with its copy, as all of them could be too much for
+    /// one reply.
+    579 ListIncomingShares { copy_of: Option<Uuid> } => Call<Vec<IncomingShare>>
     /// Adds the copy of incoming share `id` as a chat and answers with it, or
-    /// discards the share and answers `None`.
+    /// discards the share and answers `None`. Fails with `NotFound` for one
+    /// that was discarded, and with `Conflict` for one that was added already
+    /// or, to add it, has no copy.
     580 AnswerIncomingShare { id: Uuid, add: bool } => Call<Option<Session>>
     /// What the tool call of message `message_id` returned, for a step whose
     /// output was left out. `NotFound` when none of the caller's sessions

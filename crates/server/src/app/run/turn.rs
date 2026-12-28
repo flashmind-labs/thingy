@@ -30,6 +30,7 @@ use crate::{
     agent::gates,
     agent::images::{self, Described},
     agent::live::LiveRun,
+    agent::shared_chat,
     agent::sources::ReplySources,
     agent::steps::{self, Scripted, TurnsByTime},
     agent::timing::{Output, TurnTimer},
@@ -1033,7 +1034,7 @@ impl App {
             secrets: allow_builtin(BotTool::Shell) && secrets_offered && !untrusted,
             bot: bot.as_ref(),
         });
-        conversation.set_system(with_user_lines(user, prompt).await);
+        conversation.set_system(with_chat_lines(user, chat, prompt).await);
 
         let turn_label = if is_cron {
             "routine"
@@ -2492,13 +2493,27 @@ impl App {
 }
 
 /// `prompt` with the lines about this user: their languages, then their instructions.
-pub(super) async fn with_user_lines(user: &User, prompt: String) -> String {
+async fn with_user_lines(user: &User, prompt: String) -> String {
     let prompt = with_languages(user, prompt).await;
 
     match user.custom_instructions().await {
         Ok(instructions) => prompt::with_instructions(prompt, &instructions),
         Err(error) => {
             log::warn!("unable to read the user's instructions: {error}; user={user}");
+            prompt
+        }
+    }
+}
+
+/// `with_user_lines`, and in a chat that another person shared a line that says so.
+pub(super) async fn with_chat_lines(user: &User, chat: Uuid, prompt: String) -> String {
+    let prompt = with_user_lines(user, prompt).await;
+
+    match user.shared_from(chat).await {
+        Ok(Some(from)) => format!("{prompt}\n\n{}", shared_chat::prompt_line(&from)),
+        Ok(None) => prompt,
+        Err(error) => {
+            log::warn!("unable to read who shared a chat: {error:#}; chat={chat}");
             prompt
         }
     }

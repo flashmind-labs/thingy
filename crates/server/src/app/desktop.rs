@@ -9,6 +9,7 @@ use super::App;
 use crate::{
     AsyncMutex,
     agent::planner::screen::Screens,
+    agent::shared_chat::user_wrote,
     protocol::desktop::{
         Access, MacStream, Push, Reply, Request, TunnelKey, Work, read_frame, write_frame,
     },
@@ -16,7 +17,7 @@ use crate::{
     store::SignIn,
 };
 use anyhow::Result;
-use flashmind::core::{Conversation, EntryKind};
+use flashmind::core::Conversation;
 use iroh::{
     EndpointId,
     endpoint::{Connection, RecvStream, SendStream, VarInt},
@@ -878,10 +879,8 @@ pub(crate) fn goal(message: &str, conversation: &Conversation) -> String {
             .entries()
             .iter()
             .rev()
-            .find_map(|entry| match &entry.kind {
-                EntryKind::User { content, .. } => Some(content.to_string()),
-                _ => None,
-            })
+            .find(|entry| user_wrote(entry))
+            .map(|entry| entry.content().to_owned())
             .unwrap_or_default()
     } else {
         message.to_owned()

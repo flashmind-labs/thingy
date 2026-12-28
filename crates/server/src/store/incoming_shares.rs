@@ -1,8 +1,11 @@
 //! Shares the user opened from someone's link, while another server is asked
 //! for the copy.
 
-use super::Store;
-use crate::{account::user::UserKey, protocol::IncomingState};
+use super::{Store, copied_chats::insert_copied};
+use crate::{
+    account::user::UserKey,
+    protocol::{IncomingState, Session, SharedCopy, http},
+};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use iroh::EndpointId;
@@ -24,7 +27,9 @@ pub(crate) struct IncomingRow {
     pub(crate) id: Uuid,
     pub(crate) code: String,
     pub(crate) state: IncomingState,
-    /// The encoded `SharedCopy`, once it is here.
+    /// The title of the copy, once it is here.
+    pub(crate) title: Option<String>,
+    /// The encoded `SharedCopy`, once it is here and when it was asked for.
     pub(crate) copy: Option<Vec<u8>>,
     /// The name the user saved the sender's key under.
     pub(crate) from: Option<String>,
@@ -41,12 +46,31 @@ pub(crate) struct PendingShare {
     pub(crate) expires_at: DateTime<Utc>,
 }
 
-/// The columns an `IncomingRow` reads.
-const INCOMING: &str = "SELECT i.id, i.code, i.copy, p.name AS person,
-         CASE WHEN i.state = 'waiting' AND i.expires_at <= now() THEN 'unavailable'
-             ELSE i.state END AS state
-     FROM incoming_shares i
-     LEFT JOIN share_people p ON p.user_id = i.user_id AND p.key = i.sender_key";
+/// Why the user cannot add or discard a share they opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum NotAnswered {
+    /// They have no such share, or discarded it.
+    #[error("not found")]
+    NotFound,
+    #[error("this chat has not arrived yet")]
+    NotReady,
+    #[error("this chat is no longer available")]
+    Unavailable,
+    #[error("this chat was added to your chats already")]
+    Added,
+}
+
+/// What an `IncomingRow` reads, with its copy when `with_copy`, a condition, holds.
+fn incoming(with_copy: &str) -> String {
+    format!(
+        "SELECT i.id, i.code, i.title, CASE WHEN {with_copy} THEN i.copy END AS copy,
+             p.name AS person,
+             CASE WHEN i.state = 'waiting' AND i.expires_at <= now() THEN 'unavailable'
+                 ELSE i.state END AS state
+         FROM incoming_shares i
+         LEFT JOIN share_people p ON p.user_id = i.user_id AND p.key = i.sender_key"
+    )
+}
 
 fn incoming_row(row: &PgRow) -> Result<IncomingRow> {
     let state: &str = row.try_get("state")?;
@@ -54,6 +78,7 @@ fn incoming_row(row: &PgRow) -> Result<IncomingRow> {
         id: row.try_get("id")?,
         code: row.try_get("code")?,
         state: state.parse().unwrap_or(IncomingState::Unknown),
+        title: row.try_get("title")?,
         copy: row.try_get("copy")?,
         from: row.try_get("person")?,
     })
@@ -61,8 +86,8 @@ fn incoming_row(row: &PgRow) -> Result<IncomingRow> {
 
 impl Store {
     /// Saves a link the user opened, or starts over one that ended with no
-    /// copy. Returns whether it did either: a link that waits or has its copy
-    /// stays as it is.
+    /// copy. Returns whether it did either: a link that waits, has its copy or
+    /// was added stays as it is.
     pub(crate) async fn open_incoming_share(
         &self,
         user: &UserKey,
@@ -90,12 +115,18 @@ impl Store {
     }
 
     /// The shares the user opened and has not added to their chats, newest
-    /// first.
-    pub(crate) async fn incoming_shares(&self, user: &UserKey) -> Result<Vec<IncomingRow>> {
+    /// first. Only `copy_of` comes with its copy.
+    pub(crate) async fn incoming_shares(
+        &self,
+        user: &UserKey,
+        copy_of: Option<Uuid>,
+    ) -> Result<Vec<IncomingRow>> {
         sqlx::query(&format!(
-            "{INCOMING} WHERE i.user_id = $1 AND i.chat_id IS NULL ORDER BY i.expires_at DESC, i.id"
+            "{} WHERE i.user_id = $1 AND i.state <> 'added' ORDER BY i.expires_at DESC, i.id",
+            incoming("i.id = $2")
         ))
         .bind(user.as_ref())
+        .bind(copy_of)
         .fetch_all(&self.pool)
         .await?
         .iter()
@@ -111,7 +142,8 @@ impl Store {
         secret_hash: &[u8],
     ) -> Result<Option<IncomingRow>> {
         sqlx::query(&format!(
-            "{INCOMING} WHERE i.user_id = $1 AND i.sender_key = $2 AND i.secret_hash = $3"
+            "{} WHERE i.user_id = $1 AND i.sender_key = $2 AND i.secret_hash = $3",
+            incoming("TRUE")
         ))
         .bind(user.as_ref())
         .bind(&sender.as_bytes()[..])
@@ -136,7 +168,7 @@ impl Store {
     /// Share `id`, while its sender still has to be asked, or told.
     pub(crate) async fn pending_incoming_share(&self, id: Uuid) -> Result<Option<PendingShare>> {
         sqlx::query(
-            "SELECT sender_key, secret, secret_hash, expires_at, state = 'ready' AS stored
+            "SELECT sender_key, secret, secret_hash, expires_at, state <> 'waiting' AS stored
              FROM incoming_shares
              WHERE id = $1 AND (state = 'waiting' OR receipt_due) AND expires_at > now()",
         )
@@ -158,12 +190,18 @@ impl Store {
 
     /// Keeps the copy of share `id`, with its receipt due. Returns its user, or
     /// `None` when the share no longer waits.
-    pub(crate) async fn keep_incoming_copy(&self, id: Uuid, copy: &[u8]) -> Result<Option<String>> {
+    pub(crate) async fn keep_incoming_copy(
+        &self,
+        id: Uuid,
+        title: &str,
+        copy: &[u8],
+    ) -> Result<Option<String>> {
         Ok(sqlx::query_scalar(
-            "UPDATE incoming_shares SET state = 'ready', copy = $2, receipt_due = TRUE
+            "UPDATE incoming_shares SET state = 'ready', title = $2, copy = $3, receipt_due = TRUE
              WHERE id = $1 AND state = 'waiting' RETURNING user_id",
         )
         .bind(id)
+        .bind(title)
         .bind(copy)
         .fetch_optional(&self.pool)
         .await?)
@@ -181,5 +219,74 @@ impl Store {
         .fetch_optional(&self.pool)
         .await?;
         Ok(ended.and_then(|(user, without)| without.then_some(user)))
+    }
+
+    /// Makes a chat of the copy of the user's share `id`. The share keeps no text,
+    /// only what its receipt needs.
+    pub(crate) async fn add_incoming_share(
+        &self,
+        user: &UserKey,
+        id: Uuid,
+    ) -> Result<Result<Session, NotAnswered>> {
+        let mut tx = self.pool.begin().await?;
+        let row = sqlx::query(&format!(
+            "{} WHERE i.user_id = $1 AND i.id = $2 FOR UPDATE OF i",
+            incoming("TRUE")
+        ))
+        .bind(user.as_ref())
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(share) = row.as_ref().map(incoming_row).transpose()? else {
+            return Ok(Err(NotAnswered::NotFound));
+        };
+        let copy: SharedCopy = match (share.state, share.copy) {
+            (IncomingState::Ready, Some(copy)) => http::decode(&copy)?,
+            (IncomingState::Waiting, _) => return Ok(Err(NotAnswered::NotReady)),
+            (IncomingState::Added, _) => return Ok(Err(NotAnswered::Added)),
+            _ => return Ok(Err(NotAnswered::Unavailable)),
+        };
+
+        let from = share.from.unwrap_or(share.code);
+        let (chat, bumped) = insert_copied(&mut tx, user, &from, &copy).await?;
+        sqlx::query(
+            "UPDATE incoming_shares SET state = 'added', title = NULL, copy = NULL WHERE id = $1",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        self.announce(&bumped);
+        let session = self.session_of(user, chat).await?;
+        Ok(session.ok_or(NotAnswered::NotFound))
+    }
+
+    /// Forgets the user's share `id` with its copy, unless it was added.
+    pub(crate) async fn discard_incoming_share(
+        &self,
+        user: &UserKey,
+        id: Uuid,
+    ) -> Result<Result<(), NotAnswered>> {
+        let mut tx = self.pool.begin().await?;
+        let added: Option<bool> = sqlx::query_scalar(
+            "SELECT state = 'added' FROM incoming_shares WHERE user_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(user.as_ref())
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        match added {
+            None => return Ok(Err(NotAnswered::NotFound)),
+            Some(true) => return Ok(Err(NotAnswered::Added)),
+            Some(false) => {}
+        }
+
+        sqlx::query("DELETE FROM incoming_shares WHERE id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(Ok(()))
     }
 }

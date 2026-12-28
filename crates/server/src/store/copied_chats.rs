@@ -1,0 +1,185 @@
+//! Chats made from a copy that another person sent. Their messages show like any
+//! others, but are marked `copied`: they are no turns of the assistant, and what
+//! the model reads of them is one quoted entry.
+
+use super::{
+    Store,
+    messages::Role,
+    pg_text,
+    updates::{Bumped, Readers, UpdateOp, log_chat, log_messages},
+};
+use crate::{
+    account::user::UserKey,
+    agent::shared_chat::{Copied, is_quote, quote},
+    memory::memories::keeper::mark_after,
+    protocol::{SharedCopy, Speaker},
+};
+use anyhow::{Context, Result};
+use chrono::{DateTime, Utc};
+use flashmind::core::{Conversation, ConversationEntry};
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+impl Store {
+    /// Who sent the copy that `chat` began as; `None` when it is not one.
+    pub(crate) async fn shared_from(&self, chat: Uuid) -> Result<Option<String>> {
+        let from: Option<Option<String>> =
+            sqlx::query_scalar("SELECT shared_from FROM chats WHERE id = $1")
+                .bind(chat)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(from.flatten())
+    }
+}
+
+/// Makes a chat of `user` from `copy`, which `from` sent and which was cleaned
+/// when it came. Memory learns only from what comes after it.
+pub(super) async fn insert_copied(
+    tx: &mut PgConnection,
+    user: &UserKey,
+    from: &str,
+    copy: &SharedCopy,
+) -> Result<(Uuid, Vec<Bumped>)> {
+    let chat = Uuid::new_v4();
+    // Settled: no title is made from another person's text.
+    sqlx::query(
+        "INSERT INTO chats (id, kind, title, titled_at, title_settled, shared_from)
+         VALUES ($1, 'session', $2, now(), TRUE, $3)",
+    )
+    .bind(chat)
+    .bind(pg_text(&copy.title))
+    .bind(from)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO chat_members (chat_id, user_id) VALUES ($1, $2)")
+        .bind(chat)
+        .bind(user.as_ref())
+        .execute(&mut *tx)
+        .await?;
+
+    let messages = copy
+        .messages
+        .iter()
+        .map(|message| {
+            Ok(Copied {
+                from: message.from,
+                text: pg_text(&message.text).into_owned(),
+                sent_at: DateTime::from_timestamp_millis(message.sent_at)
+                    .context("a copied message has no valid time")?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let ids = insert_messages(tx, chat, &messages).await?;
+
+    let mut context = Conversation::new();
+    let quoted = ConversationEntry::user(quote(from, &messages));
+    let read_to = mark_after(quoted.timestamp);
+    context.add(quoted);
+    sqlx::query("INSERT INTO sessions (chat_id, context, memory_watermark) VALUES ($1, $2, $3)")
+        .bind(chat)
+        .bind(serde_json::to_string(&context)?)
+        .bind(read_to)
+        .execute(&mut *tx)
+        .await?;
+
+    let readers = Readers::User(user.as_ref());
+    let mut bumped = log_chat(tx, chat, UpdateOp::Chat, readers).await?;
+    bumped.extend(log_messages(tx, chat, &ids, UpdateOp::Message, readers).await?);
+    Ok((chat, bumped))
+}
+
+/// Saves the copied `messages` in `chat` and returns their ids. All go in at
+/// once, as there can be thousands. A user message opens a turn for the apps,
+/// but has no row in `turns`: no model ran it.
+async fn insert_messages(
+    tx: &mut PgConnection,
+    chat: Uuid,
+    messages: &[Copied],
+) -> Result<Vec<i64>> {
+    let mut ids: Vec<i64> = sqlx::query_scalar(
+        "SELECT nextval(pg_get_serial_sequence('messages', 'id')) FROM generate_series(1, $1)",
+    )
+    .bind(i64::try_from(messages.len())?)
+    .fetch_all(&mut *tx)
+    .await?;
+    ids.sort_unstable();
+
+    let mut turn = None;
+    let mut turns = Vec::with_capacity(messages.len());
+    let mut roles = Vec::with_capacity(messages.len());
+
+    for (message, id) in messages.iter().zip(&ids) {
+        let role = match message.from {
+            Speaker::User => {
+                turn = Some(*id);
+                Role::User
+            }
+            Speaker::Assistant => Role::Assistant,
+        };
+        turns.push(turn);
+        roles.push(<&str>::from(role));
+    }
+
+    let texts: Vec<&str> = messages.iter().map(|m| m.text.as_str()).collect();
+    let times: Vec<DateTime<Utc>> = messages.iter().map(|m| m.sent_at).collect();
+    sqlx::query(
+        "INSERT INTO messages (id, chat_id, role, turn_id, content, sent_at, copied)
+         SELECT id, $1, role::message_role, turn_id, content, sent_at, TRUE
+         FROM unnest($2::bigint[], $3::text[], $4::bigint[], $5::text[], $6::timestamptz[])
+             AS m (id, role, turn_id, content, sent_at)",
+    )
+    .bind(chat)
+    .bind(&ids)
+    .bind(&roles)
+    .bind(&turns)
+    .bind(&texts)
+    .bind(&times)
+    .execute(&mut *tx)
+    .await?;
+    Ok(ids)
+}
+
+/// Quotes in `context` only the copied messages that `chat` still has. Returns
+/// whether it changed: a compacted context holds no quote any more.
+pub(super) async fn quote_again(
+    tx: &mut PgConnection,
+    chat: Uuid,
+    context: &mut Conversation,
+) -> Result<bool> {
+    let Some(at) = context.entries().iter().position(is_quote) else {
+        return Ok(false);
+    };
+    let from: Option<String> = sqlx::query_scalar("SELECT shared_from FROM chats WHERE id = $1")
+        .bind(chat)
+        .fetch_one(&mut *tx)
+        .await?;
+    let messages = sqlx::query(
+        "SELECT role = 'user', content, sent_at FROM messages
+         WHERE chat_id = $1 AND copied ORDER BY id",
+    )
+    .bind(chat)
+    .fetch_all(&mut *tx)
+    .await?
+    .iter()
+    .map(|row| {
+        Ok(Copied {
+            from: match row.try_get(0)? {
+                true => Speaker::User,
+                false => Speaker::Assistant,
+            },
+            text: row.try_get(1)?,
+            sent_at: row.try_get(2)?,
+        })
+    })
+    .collect::<Result<Vec<_>>>()?;
+
+    if messages.is_empty() {
+        context.entries_mut().remove(at);
+        return Ok(true);
+    }
+
+    let entry = &mut context.entries_mut()[at];
+    let quoted = ConversationEntry::user(quote(&from.unwrap_or_default(), &messages));
+    entry.kind = quoted.kind;
+    Ok(true)
+}

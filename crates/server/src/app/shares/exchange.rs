@@ -206,6 +206,11 @@ impl Exchange {
         }
     }
 
+    /// Ends the task that asks for `share`.
+    pub(super) fn forget(&self, share: Uuid) {
+        crate::lock(&self.asking).remove(&share);
+    }
+
     /// Runs the task that asks for `share`, unless one runs. `afresh` replaces
     /// it: one that is about to end would not see that the share started over.
     pub(super) fn ask(&self, shares: &Arc<Shares>, share: Uuid, afresh: bool) {

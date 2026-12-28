@@ -15,6 +15,7 @@ use crate::{
     account::user::User,
     agent::live::LiveRun,
     agent::planner::{self, Ask, Brain, End, Show, Started, Step, fast::PickModel},
+    agent::shared_chat::user_wrote,
     agent::steps::{self, TurnsByTime},
     protocol::{DeviceKind, Run, RunEvent, desktop::KeyPress},
     store::{FinishedTurn, PicturesOf, RunStatus, SessionRef, TurnRecord},
@@ -507,13 +508,14 @@ fn join_notes<const N: usize>(notes: [Option<String>; N]) -> Option<String> {
     (!notes.is_empty()).then(|| notes.join("\n"))
 }
 
-/// The chat's last few lines, oldest first, cut short.
+/// The chat's last few lines, oldest first, cut short. A shared chat it began as
+/// is left out: the planner acts on the Mac.
 fn earlier(conversation: &Conversation) -> Vec<String> {
     let mut lines: Vec<String> = conversation
         .entries()
         .iter()
         .rev()
-        .filter(|entry| entry.is_user() || entry.is_assistant())
+        .filter(|entry| user_wrote(entry) || entry.is_assistant())
         .filter_map(|entry| {
             // Markup a model left in a reply would teach the planner to write it.
             let text = planner::lines::plain(entry.content());

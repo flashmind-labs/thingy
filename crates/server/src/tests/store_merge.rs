@@ -318,7 +318,7 @@ async fn a_merge_keeps_the_better_of_two_openings_of_one_link() {
     let target = account(&store, &mac).await;
     let source = account(&store, &phone).await;
     let (target_key, source_key) = (UserKey::for_test(&target), UserKey::for_test(&source));
-    let states = ["unavailable", "waiting", "ready"];
+    let states = ["unavailable", "waiting", "ready", "added"];
 
     // One link for each pair of states the two accounts can have it in.
     for (at, (ours, theirs)) in states
@@ -364,9 +364,10 @@ async fn a_merge_keeps_the_better_of_two_openings_of_one_link() {
     .await
     .unwrap();
     let expected = [
-        ["unavailable", "waiting", "ready"],
-        ["waiting", "waiting", "ready"],
-        ["ready", "ready", "ready"],
+        ["unavailable", "waiting", "ready", "added"],
+        ["waiting", "waiting", "ready", "added"],
+        ["ready", "ready", "ready", "added"],
+        ["added", "added", "added", "added"],
     ];
     assert_eq!(kept, expected.concat());
 }

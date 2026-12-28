@@ -8,6 +8,7 @@ use crate::{
     agent::decision::Criteria,
     agent::followups,
     agent::live::LiveRun,
+    agent::shared_chat::user_wrote,
     agent::subagents::{Ended, Pool, Spec, Watch},
     config::RoleModel,
     memory::memories::{self, Exchange, Hit, Turn, graph, keeper},
@@ -533,7 +534,7 @@ pub(super) fn earlier_turns(conversation: &Conversation, turn_started: DateTime<
             break;
         }
 
-        if entry.is_user() {
+        if user_wrote(entry) {
             turns.push(Turn {
                 message: entry.content().to_owned(),
                 reply: String::new(),

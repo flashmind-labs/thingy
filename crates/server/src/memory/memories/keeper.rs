@@ -6,6 +6,7 @@ use super::{Hit, did::redact, embeddings::Cut, when::local_instant};
 use crate::protocol::{AgentAction, AgentName};
 use crate::{
     account::user::User,
+    agent::shared_chat::{is_quote, learnable},
     agent::subagents::Kind,
     apps::permissions::went_through,
     protocol::MemorySource,
@@ -197,7 +198,7 @@ impl ChatView {
         let mut earlier: Vec<(String, String)> = Vec::new();
         let mut last = None;
 
-        for entry in entries {
+        for entry in entries.iter().filter(|entry| !is_quote(entry)) {
             let new = entry.timestamp >= source.since;
 
             if !new {
@@ -238,7 +239,7 @@ impl ChatView {
                         name: call.name.clone(),
                         description: source.descriptions.get(call_id).cloned(),
                         args: call.arguments.clone(),
-                        output: output.clone(),
+                        output: learnable(&call.name, output).to_owned(),
                     }
                 }
                 _ => continue,

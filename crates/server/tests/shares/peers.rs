@@ -36,15 +36,15 @@ use tokio::{
 use uuid::Uuid;
 
 /// How long to wait before a test fails, however busy the machine is.
-const WAIT: Duration = Duration::from_secs(20);
+pub(super) const WAIT: Duration = Duration::from_secs(20);
 
 impl Harness {
     /// Makes this server able to dial `other`.
-    fn knows(&self, other: impl Into<EndpointAddr>) {
+    pub(super) fn knows(&self, other: impl Into<EndpointAddr>) {
         self.lookup.set_endpoint_info(other.into());
     }
 
-    async fn share(&self, chat: Uuid, person: Option<Uuid>) -> (MadeShare, ShareTicket) {
+    pub(super) async fn share(&self, chat: Uuid, person: Option<Uuid>) -> (MadeShare, ShareTicket) {
         let make = MakeShare {
             session_id: chat,
             person,
@@ -55,12 +55,12 @@ impl Harness {
     }
 
     /// A share of a new chat that holds one message.
-    async fn share_of(&self, text: &str) -> (MadeShare, ShareTicket) {
+    pub(super) async fn share_of(&self, text: &str) -> (MadeShare, ShareTicket) {
         let chat = self.chat_of(vec![asked(text)]).await;
         self.share(chat, None).await
     }
 
-    async fn open(&self, ticket: &ShareTicket) -> IncomingShare {
+    pub(super) async fn open(&self, ticket: &ShareTicket) -> IncomingShare {
         let open = OpenShare {
             link: SecretText::new(ticket.web_url()),
         };
@@ -73,11 +73,11 @@ impl Harness {
     }
 
     /// The one request, once it is here.
-    async fn request(&self) -> ShareRequest {
+    pub(super) async fn request(&self) -> ShareRequest {
         self.until(async || self.requests().await.pop()).await
     }
 
-    async fn answer(&self, id: Uuid, approve: bool, save_as: Option<&str>) {
+    pub(super) async fn answer(&self, id: Uuid, approve: bool, save_as: Option<&str>) {
         let answer = AnswerShareRequest {
             id,
             approve,
@@ -86,17 +86,30 @@ impl Harness {
         self.client().call(&answer).await.expect("answered");
     }
 
-    async fn incoming(&self) -> Vec<IncomingShare> {
-        let incoming = self.client().call(&ListIncomingShares {}).await;
+    /// The opened shares, only `copy_of` with its copy.
+    async fn listed(&self, copy_of: Option<Uuid>) -> Vec<IncomingShare> {
+        let list = ListIncomingShares { copy_of };
+        let incoming = self.client().call(&list).await;
         incoming.expect("the opened shares")
     }
 
-    /// The one opened share, once it is in `state`.
-    async fn incoming_in(&self, state: IncomingState) -> IncomingShare {
+    pub(super) async fn incoming(&self) -> Vec<IncomingShare> {
+        self.listed(None).await
+    }
+
+    /// The opened share `id` with its copy, if it is listed.
+    pub(super) async fn incoming_share(&self, id: Uuid) -> Option<IncomingShare> {
+        let incoming = self.listed(Some(id)).await;
+        incoming.into_iter().find(|share| share.id == id)
+    }
+
+    /// The one opened share, once it is in `state`, with its copy.
+    pub(super) async fn incoming_in(&self, state: IncomingState) -> IncomingShare {
         self.until(async || {
-            let mut incoming = self.incoming().await;
+            let incoming = self.incoming().await;
             assert_eq!(incoming.len(), 1);
-            incoming.pop().filter(|share| share.state == state)
+            let share = self.incoming_share(incoming[0].id).await?;
+            (share.state == state).then_some(share)
         })
         .await
     }
@@ -107,7 +120,7 @@ impl Harness {
         share.expect("the share is listed").state
     }
 
-    async fn share_in(&self, share: Uuid, state: ShareState) {
+    pub(super) async fn share_in(&self, share: Uuid, state: ShareState) {
         self.until(async || (self.state(share).await == state).then_some(()))
             .await;
     }
@@ -119,7 +132,7 @@ impl Harness {
 
     /// What `read` finds, tried again each time the server tells its apps
     /// that something changed.
-    async fn until<T>(&self, mut read: impl AsyncFnMut() -> Option<T>) -> T {
+    pub(super) async fn until<T>(&self, mut read: impl AsyncFnMut() -> Option<T>) -> T {
         let mut told = self.app.notifications.subscribe();
         timeout(WAIT, async {
             loop {
@@ -136,17 +149,17 @@ impl Harness {
 }
 
 /// Two servers that can dial each other: who shares, and who asks.
-async fn two_servers() -> (Harness, Harness) {
+pub(super) async fn two_servers() -> (Harness, Harness) {
     let (sender, recipient) = tokio::join!(Harness::new(), Harness::new());
     recipient.knows(sender.endpoint().addr());
     (sender, recipient)
 }
 
 /// A bare endpoint that speaks `SHARE_ALPN` as it likes.
-struct Peer(Endpoint);
+pub(super) struct Peer(pub(super) Endpoint);
 
 impl Peer {
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         let endpoint = peer::bind_local(SecretKey::generate(), 0).await;
         let endpoint = endpoint.expect("a peer's endpoint");
         endpoint.set_alpns(vec![SHARE_ALPN.to_vec()]);
@@ -185,7 +198,7 @@ impl Peer {
     }
 
     /// A link to this peer, with a secret of `byte`s.
-    fn ticket(&self, byte: u8) -> ShareTicket {
+    pub(super) fn ticket(&self, byte: u8) -> ShareTicket {
         ShareTicket {
             server: self.0.id(),
             secret: ShareSecret([byte; 32]),
@@ -207,7 +220,7 @@ impl Peer {
     }
 
     /// Takes the next server that dials, and its request.
-    async fn accept(&self) -> (Line, PeerRequest) {
+    pub(super) async fn accept(&self) -> (Line, PeerRequest) {
         timeout(WAIT, async {
             let incoming = self.0.accept().await.expect("an open endpoint");
             let connection = incoming.await.expect("a connection");
@@ -227,12 +240,12 @@ impl Peer {
 }
 
 /// One connection and its stream.
-struct Line {
+pub(super) struct Line {
     /// Its connections end when it is dropped.
     _endpoint: Endpoint,
-    connection: Connection,
+    pub(super) connection: Connection,
     send: SendStream,
-    recv: RecvStream,
+    pub(super) recv: RecvStream,
 }
 
 impl Line {
@@ -260,20 +273,20 @@ impl Line {
         self.connection.close(0u32.into(), b"");
     }
 
-    async fn say(&mut self, reply: &PeerReply) {
+    pub(super) async fn say(&mut self, reply: &PeerReply) {
         write_frame(&mut self.send, reply).await.expect("sent");
     }
 }
 
 /// The titled notices sent so far.
-fn notices(told: &mut broadcast::Receiver<UserNotice>) -> Vec<String> {
+pub(super) fn notices(told: &mut broadcast::Receiver<UserNotice>) -> Vec<String> {
     std::iter::from_fn(|| told.try_recv().ok())
         .filter(|sent| !sent.notice.title.is_empty())
         .map(|sent| format!("{} {}", sent.notice.title, sent.notice.body))
         .collect()
 }
 
-fn copy_of(title: &str, text: &str) -> SharedCopy {
+pub(super) fn copy_of(title: &str, text: &str) -> SharedCopy {
     SharedCopy {
         title: title.to_owned(),
         messages: vec![SharedText {
@@ -586,7 +599,7 @@ async fn the_recipient_sends_its_receipt_until_the_sender_has_it() {
     line.say(&PeerReply::Unavailable).await;
     line.connection.closed().await;
     // The first copy stays, and nothing more is asked.
-    assert_eq!(recipient.incoming().await, [ready]);
+    assert_eq!(recipient.incoming_in(IncomingState::Ready).await, ready);
 }
 
 #[tokio::test]
@@ -710,11 +723,10 @@ async fn a_saved_person_needs_no_approval_and_others_cannot_use_their_link() {
     let opened = recipient.open(&ticket).await;
     sender.share_in(made.id, ShareState::Delivered).await;
     assert!(sender.requests().await.is_empty());
-    let incoming = recipient.incoming().await;
-    let second = incoming.iter().find(|share| share.id == opened.id);
-    let copy = second.and_then(|share| share.copy.as_ref());
-    assert_eq!(texts(copy.expect("a copy")), [(Speaker::User, "second")]);
-    assert!(incoming.contains(&first));
+    let second = recipient.incoming_share(opened.id).await;
+    let copy = second.and_then(|share| share.copy).expect("a copy");
+    assert_eq!(texts(&copy), [(Speaker::User, "second")]);
+    assert_eq!(recipient.incoming_share(first.id).await, Some(first));
 
     // Their open link still asks, under the saved name.
     let (open, ticket) = sender.share_of("third").await;

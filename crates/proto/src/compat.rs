@@ -109,7 +109,7 @@ sample_values! {
     ShareState => [ShareState::Open, ShareState::Bound, ShareState::Delivered,
         ShareState::Cancelled, ShareState::Expired, ShareState::Unknown]
     IncomingState => [IncomingState::Waiting, IncomingState::Ready,
-        IncomingState::Unavailable, IncomingState::Unknown]
+        IncomingState::Unavailable, IncomingState::Added, IncomingState::Unknown]
     ModelUse => [ModelUse::Chat, ModelUse::Voice, ModelUse::Unknown]
     AgentName => [AgentName::ChatTurn, AgentName::MemoryKeeper, AgentName::Unknown]
     UsageGroup => [UsageGroup::Agent, UsageGroup::Model, UsageGroup::Provider, UsageGroup::Chat]

@@ -299,6 +299,11 @@ fn deleted_turn(deleted: DeletedTurn) -> Reply<()> {
         DeletedTurn::Busy => Err(ApiError::Conflict {
             message: "the chat has a run in progress".into(),
         }),
+        DeletedTurn::Copied => Err(ApiError::Conflict {
+            message: "this message came with a shared chat: you can delete it, but not edit it or \
+                      send it again"
+                .into(),
+        }),
     }
 }
 

@@ -53,11 +53,14 @@ CREATE TABLE incoming_shares (
     secret_hash BYTEA NOT NULL,
     -- What both users compare.
     code TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('waiting', 'ready', 'unavailable')),
+    -- 'added' stays, without the text: the receipt can still be due, and the
+    -- same link does not bring the copy back.
+    state TEXT NOT NULL CHECK (state IN ('waiting', 'ready', 'unavailable', 'added')),
+    -- The title of the copy, and the copy as a `SharedCopy`, while it is 'ready'.
+    title TEXT,
     copy BYTEA,
     -- The copy is here and the sender's server has not said that it knows.
     receipt_due BOOLEAN NOT NULL DEFAULT FALSE,
-    chat_id UUID REFERENCES chats (id) ON DELETE SET NULL,
     expires_at TIMESTAMPTZ NOT NULL,
     UNIQUE (user_id, sender_key, secret_hash)
 );

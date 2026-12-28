@@ -138,7 +138,9 @@ pub async fn retitle_idle(app: &App) -> Vec<SessionRef> {
 
 /// Returns whether the session got the new title.
 async fn retitle(store: &Store, generator: Generator<'_>, session: &SessionRef) -> Result<bool> {
-    let chat = store.chat_messages(session.id).await?;
+    let mut chat = store.chat_messages(session.id).await?;
+    // Another person's text does not name the user's chat.
+    chat.retain(|message| !message.copied);
     let messages: Vec<&str> = chat
         .iter()
         .filter_map(|message| match &message.body {

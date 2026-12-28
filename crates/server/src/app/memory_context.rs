@@ -1,6 +1,7 @@
 //! Recalled memories kept in a chat until they change or the chat is compacted.
 
 use crate::{
+    agent::shared_chat::user_wrote,
     memory::memories::{clip, days, local_hour},
     store::{MemoryRow, Scored, merge_refs},
 };
@@ -165,7 +166,7 @@ pub(super) fn recall_query(message: &str, chat: &Conversation) -> String {
     let asked = entries
         .iter()
         .rev()
-        .find(|entry| entry.is_user() && entry.content() != message);
+        .find(|entry| user_wrote(entry) && entry.content() != message);
 
     for entry in [asked, reply].into_iter().flatten() {
         query.push('\n');

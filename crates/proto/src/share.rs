@@ -199,6 +199,9 @@ pub enum IncomingState {
     /// The copy is here to add or discard.
     Ready,
     Unavailable,
+    /// The caller added it to their chats. Only `OpenShare` says so, for a link
+    /// that is opened again.
+    Added,
     #[serde(other)]
     Unknown,
 }
@@ -255,7 +258,10 @@ ffi_structs! {
         /// `share_code`, which the sender sees too.
         pub code: String,
         pub state: IncomingState,
-        /// Present once `Ready`.
+        /// The title of the copy, once `Ready`.
+        pub title: Option<String>,
+        /// The copy, once `Ready`: in the reply to `OpenShare`, and in the one
+        /// share that `ListIncomingShares` names.
         pub copy: Option<SharedCopy>,
         /// The name the caller saved the sender's key under.
         pub from: Option<String>,

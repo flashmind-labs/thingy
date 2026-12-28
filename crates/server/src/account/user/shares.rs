@@ -1,8 +1,12 @@
 //! The user's shares of a chat's text, the ones they opened, and the keys they saved.
 
 use super::User;
-use crate::store::{
-    CancelledShare, IncomingRow, NewIncoming, NewShare, PersonRow, RequestRow, ShareRow,
+use crate::{
+    protocol::Session,
+    store::{
+        CancelledShare, IncomingRow, NewIncoming, NewShare, NotAnswered, PersonRow, RequestRow,
+        ShareRow,
+    },
 };
 use anyhow::Result;
 use iroh::EndpointId;
@@ -65,7 +69,24 @@ impl User {
             .await
     }
 
-    pub(crate) async fn incoming_shares(&self) -> Result<Vec<IncomingRow>> {
-        self.store.incoming_shares(&self.key).await
+    pub(crate) async fn incoming_shares(&self, copy_of: Option<Uuid>) -> Result<Vec<IncomingRow>> {
+        self.store.incoming_shares(&self.key, copy_of).await
+    }
+
+    pub(crate) async fn add_incoming_share(
+        &self,
+        id: Uuid,
+    ) -> Result<Result<Session, NotAnswered>> {
+        self.store.add_incoming_share(&self.key, id).await
+    }
+
+    pub(crate) async fn discard_incoming_share(&self, id: Uuid) -> Result<Result<(), NotAnswered>> {
+        self.store.discard_incoming_share(&self.key, id).await
+    }
+
+    /// Who shared `chat` with the user: a saved name or a share code. `None` for
+    /// a chat that is not a copy.
+    pub(crate) async fn shared_from(&self, chat: Uuid) -> Result<Option<String>> {
+        self.store.shared_from(chat).await
     }
 }

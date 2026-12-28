@@ -1,7 +1,9 @@
 //! Sharing a chat, end to end: an app previews, makes, lists and cancels a
 //! share over HTTP, and the server keeps only the chat's text. `peers` has the
-//! tests with two servers.
+//! tests with two servers, and `added` those of a copy that became a chat.
 
+#[path = "shares/added.rs"]
+mod added;
 #[path = "shares/peers.rs"]
 mod peers;
 
@@ -11,7 +13,7 @@ use flashmind::{
     core::Conversation,
     types::{
         AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider,
-        StreamEvent,
+        Role, StreamEvent, TokenUsage,
     },
 };
 use futures::future::join_all;
@@ -20,7 +22,14 @@ use html5ever::tokenizer::{
 };
 use iroh::{Endpoint, EndpointId, SecretKey, address_lookup::memory::MemoryLookup};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, html};
-use std::{cell::Cell, sync::Arc, time::Duration};
+use std::{
+    cell::Cell,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::Duration,
+};
 use thingy_server::{
     account::{credentials::CredentialKey, instance::InstanceConfig, user::User},
     agent::models::ModelChoices,
@@ -99,8 +108,38 @@ fn draws_a_card(markdown: &str) -> bool {
     tokenizer.sink.0.get()
 }
 
-/// A model that gives every call the same reply.
-struct Replies;
+/// A model that gives every call the same reply, and keeps what it was asked.
+/// The memory keeper first reads the chat, and a user message such as
+/// `chat_search {"query":"x"}` makes it call that tool first.
+#[derive(Default)]
+struct Replies {
+    requests: Mutex<Vec<Arc<CompletionRequest>>>,
+    /// The size it says each prompt had.
+    prompt_tokens: AtomicU32,
+}
+
+impl Replies {
+    fn requests(&self) -> Vec<Arc<CompletionRequest>> {
+        self.requests.lock().expect("the requests").clone()
+    }
+
+    /// The tool to call for `request`, with its arguments, before the reply.
+    fn call(request: &CompletionRequest) -> Option<(String, String)> {
+        if request.messages.last()?.role == Role::Tool {
+            return None;
+        }
+
+        let offered = |name: &str| request.tools.iter().any(|tool| tool.name == name);
+
+        if offered("read_new") {
+            return Some(("read_new".to_owned(), "{}".to_owned()));
+        }
+
+        let asked = request.messages.iter().rfind(|m| m.role == Role::User)?;
+        let (name, arguments) = asked.content.split_once(' ')?;
+        offered(name).then(|| (name.to_owned(), arguments.to_owned()))
+    }
+}
 
 #[async_trait]
 impl LlmProvider for Replies {
@@ -110,8 +149,27 @@ impl LlmProvider for Replies {
     fn provider(&self) -> Provider {
         Provider::OpenAi
     }
-    fn complete(&self, _request: CompletionRequest) -> CompletionStream {
+    fn complete(&self, request: CompletionRequest) -> CompletionStream {
+        let call = Self::call(&request);
+        let usage = TokenUsage {
+            prompt_tokens: self.prompt_tokens.load(Ordering::Relaxed),
+            ..TokenUsage::default()
+        };
+        let mut requests = self.requests.lock().expect("the requests");
+        requests.push(Arc::new(request));
+        drop(requests);
         Box::pin(async_stream::stream! {
+            if usage.prompt_tokens > 0 {
+                yield Ok(StreamEvent::Usage(usage));
+            }
+
+            if let Some((name, arguments)) = call {
+                yield Ok(StreamEvent::ToolCallStart { index: 0, id: "call-1".into(), name });
+                yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments });
+                yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
+                return;
+            }
+
             yield Ok(StreamEvent::ContentDelta(CARD_REPLY.to_owned()));
             yield Ok(StreamEvent::Finished(FinishReason::Stop));
         })
@@ -122,6 +180,7 @@ struct Harness {
     db: TestDb,
     setup: Setup,
     app: Arc<App>,
+    model: Arc<Replies>,
     apps: http::Local,
     server: EndpointId,
     /// The account the app is signed in to.
@@ -181,9 +240,10 @@ impl Harness {
             credential_key: Some(CredentialKey::derive(&setup.key)),
             ..ServerTools::default()
         };
+        let model = Arc::<Replies>::default();
         let app = App::new(
             db.store().await.expect("test store"),
-            Arc::new(Replies),
+            model.clone(),
             AgentLlmConfig::new("openai:test".parse().expect("a model")),
             tools,
             ModelChoices::only("openai:test".parse().expect("a model")),
@@ -209,6 +269,7 @@ impl Harness {
         Self {
             db,
             app,
+            model,
             apps,
             server: setup.key.public(),
             setup,
@@ -236,6 +297,40 @@ impl Harness {
 
     fn client(&self) -> Client {
         Client::new(self.apps.url(), phone()).expect("a client")
+    }
+
+    /// Sends `text` in `chat` and waits for the whole reply.
+    async fn say(&self, chat: Uuid, text: &str) {
+        self.send(chat, text, Vec::new()).await;
+    }
+
+    async fn send(&self, chat: Uuid, text: &str, files: Vec<Upload>) {
+        let message = Chat {
+            browser: false,
+            trips: false,
+            session_id: chat,
+            request_id: Uuid::new_v4(),
+            message: text.into(),
+            images: Vec::new(),
+            model: None,
+            thinking: None,
+            platform: None,
+            files,
+            research: false,
+            voice: None,
+            spoken: false,
+            screen: None,
+            progress: false,
+            secrets: false,
+            choices: false,
+            agents: false,
+            thinking_pick: None,
+            model_pick: None,
+            bot_id: None,
+        };
+        let replies = self.client().stream(&message).await;
+        let mut replies = replies.expect("the chat starts");
+        while replies.next().await.expect("the stream reads").is_some() {}
     }
 
     /// Another account on the same server.
@@ -343,37 +438,12 @@ async fn a_share_holds_only_text() {
     let client = h.client();
     let chat = Uuid::new_v4();
     // A real turn with an attached file.
-    let mut replies = client
-        .stream(&Chat {
-            browser: false,
-            trips: false,
-            session_id: chat,
-            request_id: Uuid::new_v4(),
-            message: "Plan the trip".into(),
-            images: Vec::new(),
-            model: None,
-            thinking: None,
-            platform: None,
-            files: vec![Upload {
-                name: "notes.txt".into(),
-                mime: "text/plain".into(),
-                data: b"FILE-CONTENTS".to_vec(),
-            }],
-            research: false,
-            voice: None,
-            spoken: false,
-            screen: None,
-            progress: false,
-            secrets: false,
-            choices: false,
-            agents: false,
-            thinking_pick: None,
-            model_pick: None,
-            bot_id: None,
-        })
-        .await
-        .expect("the chat starts");
-    while replies.next().await.expect("the stream reads").is_some() {}
+    let notes = Upload {
+        name: "notes.txt".into(),
+        mime: "text/plain".into(),
+        data: b"FILE-CONTENTS".to_vec(),
+    };
+    h.send(chat, "Plan the trip", vec![notes]).await;
     let rename = RenameSession {
         id: chat.to_string(),
         title: "Trip".into(),

@@ -58,7 +58,14 @@ pub(super) async fn open_share(cx: Cx, OpenShare { link }: OpenShare) -> Reply<I
 
 pub(super) async fn list_incoming_shares(
     cx: Cx,
-    _: ListIncomingShares,
+    ListIncomingShares { copy_of }: ListIncomingShares,
 ) -> Reply<Vec<IncomingShare>> {
-    cx.app.shares().incoming(&cx.user).await
+    cx.app.shares().incoming(&cx.user, copy_of).await
+}
+
+pub(super) async fn answer_incoming_share(
+    cx: Cx,
+    AnswerIncomingShare { id, add }: AnswerIncomingShare,
+) -> Reply<Option<Session>> {
+    cx.app.shares().answer_incoming(&cx.user, id, add).await
 }

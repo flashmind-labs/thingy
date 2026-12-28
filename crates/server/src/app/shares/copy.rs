@@ -1,12 +1,18 @@
 //! What of a chat's text may travel: checked by the server that sends it, and
 //! again by the one that gets it.
 
-use crate::protocol::{ApiError, SharedCopy, http};
+use crate::protocol::{ApiError, SharedCopy, SharedText, http};
+use chrono::{DateTime, Utc};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
 
 /// The most bytes an encoded copy takes. Both servers check it, so it bounds
 /// what a peer can send.
 pub(crate) const MAX_COPY_BYTES: usize = 4 * 1024 * 1024;
+/// The most messages in a copy. An app that opens the added chat gets each with
+/// about 100 bytes around its text, and all of it has to fit in one reply.
+const MAX_MESSAGES: usize = 20_000;
+/// The earliest time a copied message can have, 2000-01-01, in milliseconds.
+const FIRST_SENT_AT: i64 = 946_684_800_000;
 /// What stands in for an interactive block, which would act as whoever views it.
 const CARD_NOTE: &str = "[Interactive card, not shared]";
 /// The most passes that clean a message; known texts settle in three.
@@ -69,6 +75,10 @@ pub(crate) fn sharable(mut copy: SharedCopy) -> Result<(SharedCopy, Vec<u8>), Un
         return Err(Unshareable::Empty);
     }
 
+    if copy.messages.len() > MAX_MESSAGES {
+        return Err(Unshareable::TooLarge);
+    }
+
     let encoded = http::encode(&copy)?;
 
     if encoded.len() > MAX_COPY_BYTES {
@@ -78,11 +88,40 @@ pub(crate) fn sharable(mut copy: SharedCopy) -> Result<(SharedCopy, Vec<u8>), Un
     Ok((copy, encoded))
 }
 
-/// `sharable` for a copy another server sent, whose title is a stranger's too.
-pub(super) fn received(mut copy: SharedCopy) -> Result<(SharedCopy, Vec<u8>), Unshareable> {
+/// `sharable` for a copy another server sent at `now`, whose title and times are
+/// a stranger's too.
+pub(super) fn received(
+    mut copy: SharedCopy,
+    now: DateTime<Utc>,
+) -> Result<(SharedCopy, Vec<u8>), Unshareable> {
     copy.title =
         plain_line(&copy.title, MAX_TITLE_CHARS).unwrap_or_else(|| "Shared chat".to_owned());
+
+    if copy.messages.len() > MAX_MESSAGES {
+        return Err(Unshareable::TooLarge);
+    }
+
+    set_rising_times(&mut copy.messages, now);
     sharable(copy)
+}
+
+/// Gives each message a time of its own, later than the one before it, from
+/// `FIRST_SENT_AT` to just before `now`. Turns are found by their time, and the
+/// sender's order stays whatever the times say.
+fn set_rising_times(messages: &mut [SharedText], now: DateTime<Utc>) {
+    let mut earliest = FIRST_SENT_AT;
+
+    for message in messages.iter_mut() {
+        message.sent_at = message.sent_at.max(earliest);
+        earliest = message.sent_at.saturating_add(1);
+    }
+
+    let mut latest = now.timestamp_millis() - 1;
+
+    for message in messages.iter_mut().rev() {
+        message.sent_at = message.sent_at.min(latest);
+        latest = message.sent_at - 1;
+    }
 }
 
 /// A stranger's `text` as one line of at most `most` characters, with nothing
