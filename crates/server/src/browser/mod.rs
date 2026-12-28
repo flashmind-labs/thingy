@@ -4,13 +4,21 @@
 //!
 //! The user can watch a chat's page and take it over ([`watch`]). While they
 //! have it ([`Hold`]), the agent's commands wait, so it reads nothing of a sign-in.
+//!
+//! A page that stops responding takes its `agent-browser` with it, which then
+//! answers nothing, not even to close. So the server asks Chrome itself how a
+//! page is ([`devtools`]), and closes a stuck one there.
 
 mod chrome;
+mod devtools;
 mod stream;
 
 pub(crate) use stream::watch;
 
-use crate::{protocol::BrowserField, tools::server_shell};
+use crate::{
+    protocol::{BrowserField, BrowserPageAct},
+    tools::server_shell,
+};
 use chrome::Chrome;
 use serde_json::{Value, json};
 use std::{
@@ -25,8 +33,9 @@ use tokio::{
     io::AsyncWriteExt,
     process::Command,
     sync::{Mutex as AsyncMutex, MutexGuard, Notify, watch as channel},
-    time::{Instant, sleep_until, timeout},
+    time::{Instant, sleep, timeout},
 };
+use tokio_util::task::AbortOnDropHandle;
 
 /// Where the sign-ins are kept, a folder for each user.
 const ROOT: &str = "/data/browser";
@@ -35,6 +44,12 @@ const ROOT: &str = "/data/browser";
 const IDLE: Duration = Duration::from_secs(15 * 60);
 /// How long one command may take.
 const COMMAND: Duration = Duration::from_secs(60);
+/// How long a page may take to answer before it counts as stuck.
+const PATIENCE: Duration = Duration::from_secs(15);
+/// How long `agent-browser` may take to dismiss a dialog; a stuck one never does.
+const DIALOG: Duration = Duration::from_secs(5);
+const STUCK: &str = "The page stopped responding, so it was closed. Open it again with \
+                     browser_open, or go on without it.";
 /// The most pixels a live picture has each way, and its quality as a JPEG:
 /// sharp on a phone, at about the size of a plain one.
 const PICTURE_SIDE: &str = "1600";
@@ -61,6 +76,8 @@ pub struct BrowserHost {
     pub program: PathBuf,
     /// Where the profiles are kept.
     pub root: PathBuf,
+    /// How long a page may take to answer before it counts as stuck.
+    pub patience: Duration,
 }
 
 impl BrowserHost {
@@ -69,6 +86,7 @@ impl BrowserHost {
         server_shell::available().then(|| Self {
             program: "agent-browser".into(),
             root: ROOT.into(),
+            patience: PATIENCE,
         })
     }
 }
@@ -105,6 +123,27 @@ struct State {
     port: Option<u16>,
     /// How many hold it for the user.
     holds: usize,
+    /// Why it closes now, which stops the command that runs in it.
+    ending: Option<Ending>,
+    /// Whether the last one closed because it was stuck.
+    stuck: bool,
+}
+
+/// Why a page closes before its command is done.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ending {
+    Stuck,
+    ByUser,
+}
+
+impl Ending {
+    /// What the agent is told.
+    fn why(self) -> &'static str {
+        match self {
+            Self::Stuck => STUCK,
+            Self::ByUser => "The user closed the page.",
+        }
+    }
 }
 
 /// A page that is open.
@@ -113,6 +152,8 @@ struct Page {
     session: String,
     /// The port of the Chrome it is in.
     port: String,
+    /// Closes it when it is stuck or idle.
+    _watched: Option<AbortOnDropHandle<()>>,
 }
 
 /// A chat's page in its user's Chrome.
@@ -122,6 +163,8 @@ pub(crate) struct Browser {
     open: AsyncMutex<Option<Page>>,
     /// Its tabs, by Chrome's ids: the first, and those opened from it. The last shows.
     tabs: Mutex<Vec<String>>,
+    /// The address last opened or last seen, to open it again.
+    address: Mutex<Option<String>>,
     state: channel::Sender<State>,
     used: Mutex<Instant>,
     handed_back: Notify,
@@ -135,6 +178,7 @@ impl Browser {
             chrome,
             open: AsyncMutex::default(),
             tabs: Mutex::default(),
+            address: Mutex::default(),
             state: channel::Sender::default(),
             used: Mutex::new(Instant::now()),
             handed_back: Notify::new(),
@@ -173,15 +217,21 @@ impl Browser {
     /// Opens `url`, starting Chrome when it is not running.
     pub(crate) async fn open(self: &Arc<Self>, url: &str) -> Result<(), String> {
         let mut open = self.turn().await;
-        self.refresh(&mut open).await;
+        self.open_in(&mut open, url).await
+    }
+
+    async fn open_in(self: &Arc<Self>, open: &mut Open<'_>, url: &str) -> Result<(), String> {
+        self.refresh(open).await;
+        *crate::lock(&self.address) = Some(url.to_owned());
 
         if let Some(page) = open.as_ref() {
             return self.send(page, &json!(["open", url])).await.map(drop);
         }
 
         let page = open.insert(self.chrome.join().await?);
-        // The first page of a session gets a tab of its own.
-        let opened = self.send(page, &json!(["open", url])).await;
+        // The first page of a session gets a tab of its own. It is empty, so the
+        // tab is known and watched before `url` can hang it.
+        let _ = self.send(page, &json!(["open", "about:blank"])).await;
 
         if let Some(tab) = self.shown_tab(page).await {
             *crate::lock(&self.tabs) = vec![tab];
@@ -189,14 +239,47 @@ impl Browser {
             self.keep_live(page).await;
         }
 
+        let watching = tokio::spawn(self.clone().look_after(Page {
+            session: page.session.clone(),
+            port: page.port.clone(),
+            _watched: None,
+        }));
+        page._watched = Some(AbortOnDropHandle::new(watching));
+        let opened = self.send(page, &json!(["open", url])).await;
+
         // A page that failed to load is still open, to watch.
-        self.refresh(&mut open).await;
-
-        if open.is_some() {
-            tokio::spawn(self.clone().close_when_idle());
-        }
-
+        self.refresh(open).await;
         opened.map(drop)
+    }
+
+    /// Does what the user asks with the page as a whole, also while they have it.
+    pub(crate) async fn use_page(self: &Arc<Self>, act: BrowserPageAct) -> Result<(), String> {
+        self.touch();
+
+        match act {
+            BrowserPageAct::Reload {} => {
+                let open = self.open.lock().await;
+
+                match open.as_ref() {
+                    Some(page) => self.send(page, &json!(["reload"])).await.map(drop),
+                    None => Ok(()),
+                }
+            }
+            BrowserPageAct::Reopen {} => {
+                let mut open = self.open.lock().await;
+                let address = crate::lock(&self.address).clone();
+
+                match address {
+                    // Someone may have opened one meanwhile.
+                    Some(url) if open.is_none() => self.open_in(&mut open, &url).await,
+                    _ => Ok(()),
+                }
+            }
+            BrowserPageAct::Close {} => {
+                self.clone().end(Ending::ByUser).await;
+                Ok(())
+            }
+        }
     }
 
     /// Runs one `agent-browser` command on the open page: its name and
@@ -207,6 +290,7 @@ impl Browser {
 
         match open.as_ref() {
             Some(page) => self.send(page, &command).await,
+            None if self.state.borrow().stuck => Err(STUCK.to_owned()),
             None => Err("No page is open. Open one with browser_open first.".to_owned()),
         }
     }
@@ -265,7 +349,14 @@ impl Browser {
             return;
         };
 
-        let port = match self.send(page, &json!(["stream", "status"])).await {
+        let said = self.send(page, &json!(["stream", "status"])).await;
+
+        // The one that ends it closes it.
+        if self.state.borrow().ending.is_some() {
+            return;
+        }
+
+        let port = match said {
             Ok(said) if said["connected"] == true => {
                 said["port"].as_u64().and_then(|port| port.try_into().ok())
             }
@@ -277,7 +368,7 @@ impl Browser {
         };
 
         if port.is_none() {
-            self.gone(open).await;
+            self.abandon(open).await;
         }
 
         self.set_port(port);
@@ -294,21 +385,77 @@ impl Browser {
         self.set_port(None);
     }
 
-    /// Closes the page once nothing was done in it for `IDLE`.
-    async fn close_when_idle(self: Arc<Self>) {
-        loop {
-            sleep_until(self.last_used() + IDLE).await;
-            let mut open = self.open.lock().await;
+    /// Closes `page` once it is stuck, or nothing was done in it for `IDLE`.
+    async fn look_after(self: Arc<Self>, page: Page) {
+        let patience = self.chrome.patience;
 
-            if open.is_none() {
-                return;
-            }
+        // This ends with the page, so what closes it runs on its own.
+        loop {
+            sleep(patience / 3).await;
 
             if self.last_used().elapsed() >= IDLE {
-                self.close(&mut open).await;
+                tokio::spawn(self.clone().close_idle());
+                // Someone may use it just before that.
+                continue;
+            }
+
+            let tab = crate::lock(&self.tabs).last().cloned();
+
+            if let Some(tab) = tab
+                && !devtools::answers(&page.port, &tab, patience).await
+                && !self.dismiss_dialog(&page).await
+            {
+                log::warn!("a browser's page stopped responding");
+                tokio::spawn(self.clone().end(Ending::Stuck));
                 return;
             }
         }
+    }
+
+    /// Dismisses the dialog `page` waits in, which nobody sees; false when there is none.
+    async fn dismiss_dialog(&self, page: &Page) -> bool {
+        let dismiss = json!(["dialog", "dismiss"]);
+        matches!(timeout(DIALOG, self.tell(page, &dismiss)).await, Ok(Ok(_)))
+    }
+
+    async fn close_idle(self: Arc<Self>) {
+        let mut open = self.open.lock().await;
+
+        if self.last_used().elapsed() >= IDLE {
+            self.close(&mut open).await;
+        }
+    }
+
+    /// Closes the page now, whatever runs in it.
+    async fn end(self: Arc<Self>, why: Ending) {
+        self.state.send_modify(|state| {
+            state.port = None;
+            state.ending = Some(why);
+            state.stuck = why == Ending::Stuck;
+        });
+        let mut open = self.open.lock().await;
+        self.abandon(&mut open).await;
+        self.state.send_modify(|state| state.ending = None);
+    }
+
+    /// Closes the page without its `agent-browser`, which may answer nothing.
+    async fn abandon(&self, open: &mut Open<'_>) {
+        let Some(page) = open.as_ref() else {
+            return;
+        };
+        let tabs = std::mem::take(&mut *crate::lock(&self.tabs));
+        end_session(&page.session).await;
+
+        match devtools::close(&page.port, &tabs).await {
+            Ok(Some(address)) => *crate::lock(&self.address) = Some(address),
+            Ok(None) => {}
+            Err(error) => {
+                log::warn!("a browser stopped responding, so it is ended: {error}");
+                self.chrome.end(&page.port).await;
+            }
+        }
+
+        self.gone(open).await;
     }
 
     async fn close(&self, open: &mut Open<'_>) {
@@ -319,12 +466,12 @@ impl Browser {
         let tabs = std::mem::take(&mut *crate::lock(&self.tabs));
 
         for tab in tabs.iter().rev() {
-            if let Err(error) = self.send(page, &json!(["tab", "close", tab])).await {
+            if let Err(error) = self.tell(page, &json!(["tab", "close", tab])).await {
                 log::debug!("closing a browser's tab: {error}");
             }
         }
 
-        let _ = self.send(page, &json!(["close"])).await;
+        let _ = self.tell(page, &json!(["close"])).await;
         self.gone(open).await;
     }
 
@@ -389,6 +536,11 @@ impl Browser {
         self.state.send_if_modified(|state| {
             let changed = state.port != port;
             state.port = port;
+
+            if port.is_some() {
+                state.stuck = false;
+            }
+
             changed
         });
     }
@@ -406,8 +558,23 @@ impl Browser {
         });
     }
 
-    /// Runs one command on `page`, and on no other chat's.
+    /// Runs one command on `page` until it is done or the page ends.
     async fn send(&self, page: &Page, command: &Value) -> Result<Value, String> {
+        let mut state = self.state.subscribe();
+        let ending = async {
+            let state = state.wait_for(|state| state.ending.is_some()).await;
+            state.ok().and_then(|state| state.ending)
+        };
+
+        tokio::select! {
+            biased;
+            Some(ending) = ending => Err(ending.why().to_owned()),
+            said = self.tell(page, command) => said,
+        }
+    }
+
+    /// Runs one command on `page`, and on no other chat's.
+    async fn tell(&self, page: &Page, command: &Value) -> Result<Value, String> {
         let settings = [
             ("AGENT_BROWSER_CDP", OsStr::new(&page.port)),
             ("AGENT_BROWSER_PIN_TAB", OsStr::new("1")),
@@ -416,6 +583,33 @@ impl Browser {
             ("AGENT_BROWSER_STREAM_QUALITY", OsStr::new(PICTURE_QUALITY)),
         ];
         agent_browser(&self.chrome.program, &page.session, &settings, command).await
+    }
+}
+
+/// Ends the `agent-browser` of `session`, which may be stuck.
+async fn end_session(session: &str) {
+    let file = server_shell::browser_state().join(format!("{session}.pid"));
+
+    match tokio::fs::read_to_string(file).await {
+        Ok(process) => kill(process.trim()).await,
+        Err(error) => log::debug!("a browser's session has no process: {error}"),
+    }
+}
+
+async fn kill(process: &str) {
+    let Ok(process) = process.parse::<u32>() else {
+        log::warn!("a browser's process has no number");
+        return;
+    };
+
+    let killed = Command::new("kill")
+        .args(["-KILL", &process.to_string()])
+        .stderr(Stdio::null())
+        .status()
+        .await;
+
+    if let Err(error) = killed {
+        log::warn!("a browser's process did not end: {error}");
     }
 }
 

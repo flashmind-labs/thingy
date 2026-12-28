@@ -352,7 +352,7 @@ async function watchBrowser(session: string | null, channel: WebChannel<BrowserV
   const failed = () => { if (watch === browserWatches) channel.onmessage({ kind: "failed", message: "The connection to the browser was lost." }); };
 
   try {
-    const opened = await client.stream<unknown>("WatchBrowser", { session_id: session }, frame => {
+    const opened = await client.stream<unknown>("WatchBrowser", { session_id: session, stuck: true }, frame => {
       const view = browserView(frame);
       if (view) channel.onmessage(view);
     });
@@ -379,6 +379,7 @@ function browserView(raw: unknown): BrowserView | null {
     case 2: return { kind: "control", user: value === true };
     case 3: return { kind: "closed" };
     case 4: return { kind: "unavailable" };
+    case 5: return { kind: "stuck" };
     default: return null;
   }
 }
@@ -1154,6 +1155,9 @@ export async function webInvoke<T = unknown>(
       const field = await client.call<unknown>("GetBrowserField", { session_id: strArg(args, "session") });
       return (["nothing", "text", "password"][Array.isArray(field) && typeof field[0] === "number" ? field[0] : 0] ?? "nothing") as T;
     }
+    case "browser_page":
+      await client.call("UseBrowserPage", { session_id: strArg(args, "session"), act: [["reload", "reopen", "close"].indexOf(strArg(args, "act"))] });
+      return undefined as T;
     case "browser_unwatch":
       browserWatches++;
       browser?.cancel();

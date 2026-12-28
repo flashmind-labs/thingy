@@ -4,7 +4,10 @@ use super::Reply;
 use crate::{
     api::router::{Cx, Sink, Uplink},
     browser,
-    protocol::{BrowserEvent, BrowserField, BrowserInput, GetBrowserField, WatchBrowser},
+    protocol::{
+        ApiError, BrowserEvent, BrowserField, BrowserInput, GetBrowserField, UseBrowserPage,
+        WatchBrowser,
+    },
 };
 
 pub(super) async fn watch_browser(
@@ -17,7 +20,7 @@ pub(super) async fn watch_browser(
     let chat = req.session_id.map(|id| id.to_string()).unwrap_or_default();
 
     match cx.app.browsers.of(cx.user.id(), &chat) {
-        Some(browser) => browser::watch(browser, uplink, sink).await,
+        Some(browser) => browser::watch(browser, req.stuck, uplink, sink).await,
         None => Ok(sink.send(&BrowserEvent::Unavailable {}).await?),
     }
 }
@@ -33,4 +36,16 @@ pub(super) async fn get_browser_field(cx: Cx, req: GetBrowserField) -> Reply<Bro
             None => BrowserField::None {},
         },
     )
+}
+
+pub(super) async fn use_browser_page(cx: Cx, req: UseBrowserPage) -> Reply<()> {
+    let chat = req.session_id.to_string();
+
+    match cx.app.browsers.of(cx.user.id(), &chat) {
+        Some(browser) => browser
+            .use_page(req.act)
+            .await
+            .map_err(ApiError::bad_request),
+        None => Ok(()),
+    }
 }

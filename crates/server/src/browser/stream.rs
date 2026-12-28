@@ -1,7 +1,7 @@
 //! A user watching their browser: `agent-browser`'s live pictures go to the
 //! app, and what the user does there goes to the page.
 
-use super::{Browser, Hold};
+use super::{Browser, Hold, State};
 use crate::{
     api::router::{Sink, Uplink},
     protocol::{ApiError, BrowserEvent, BrowserFrame, BrowserInput, MAX_BROWSER_TEXT},
@@ -76,9 +76,11 @@ struct Viewer {
     url: String,
 }
 
-/// Shows `browser` to an app until it stops watching.
+/// Shows `browser` to an app until it stops watching. `shows_stuck` says it can
+/// show that a page was stuck.
 pub(crate) async fn watch(
     browser: Arc<Browser>,
+    shows_stuck: bool,
     uplink: Uplink<BrowserInput>,
     sink: Sink<BrowserEvent>,
 ) -> Result<(), ApiError> {
@@ -97,12 +99,17 @@ pub(crate) async fn watch(
         .await?;
 
     loop {
-        let port = state.borrow_and_update().port;
+        let State { port, stuck, .. } = *state.borrow_and_update();
         viewer.tell_control().await?;
 
         let Some(port) = port else {
             viewer.url.clear();
-            viewer.sink.send(&BrowserEvent::Closed {}).await?;
+            let closed = if stuck && shows_stuck {
+                BrowserEvent::Stuck {}
+            } else {
+                BrowserEvent::Closed {}
+            };
+            viewer.sink.send(&closed).await?;
 
             // The state also changes as the user takes the browser or gives it back.
             loop {
@@ -110,7 +117,9 @@ pub(crate) async fn watch(
                     _ = state.changed() => {
                         viewer.tell_control().await?;
 
-                        if state.borrow_and_update().port.is_some() {
+                        let now = *state.borrow_and_update();
+
+                        if now.port.is_some() || now.stuck != stuck {
                             break;
                         }
                     }
@@ -145,7 +154,7 @@ impl Viewer {
         &mut self,
         port: u16,
         mut pictures: Pictures,
-        state: &mut tokio::sync::watch::Receiver<super::State>,
+        state: &mut tokio::sync::watch::Receiver<State>,
     ) -> Result<Ended, ApiError> {
         loop {
             tokio::select! {

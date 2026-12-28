@@ -251,6 +251,7 @@ pub fn router() -> Router {
         .duplex(live::live_talk)
         .duplex(browser::watch_browser)
         .call(browser::get_browser_field)
+        .call(browser::use_browser_page)
         .call(super::webhooks::list_webhooks)
         .call(super::webhooks::create_webhook)
         .call(super::webhooks::update_webhook)

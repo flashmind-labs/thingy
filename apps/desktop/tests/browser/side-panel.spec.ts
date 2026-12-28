@@ -337,6 +337,15 @@ test("the assistant's browser shows live, and takes clicks and keys only once ta
 
   await panel(page).getByRole("button", { name: "Done" }).click();
   await expect.poll(() => actsOf(page, "hand_back")).toHaveLength(1);
+
+  // The page reloads and closes from the bar, and one that hung opens again.
+  const used = () => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "browser_page").map(c => [c.args.session, c.args.act]));
+  await panel(page).getByRole("button", { name: "Reload" }).click();
+  await panel(page).getByRole("button", { name: "End page" }).click();
+  await browserSays(page, { kind: "stuck" });
+  await expect(panel(page)).toContainText("The page stopped responding");
+  await panel(page).getByRole("button", { name: "Reopen" }).click();
+  await expect.poll(used).toEqual([["chat-one", "reload"], ["chat-one", "close"], ["chat-one", "reopen"]]);
   await browserSays(page, { kind: "failed", message: "The connection to the browser was lost." });
   await panel(page).getByRole("button", { name: "Try again" }).click();
   await expect(panel(page)).toContainText("Opening the browser");

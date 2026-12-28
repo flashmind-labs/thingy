@@ -22,7 +22,9 @@ ffi_enum! {
     /// What `WatchBrowser` says. `Page` is the address it is on. `Control` is
     /// whether the user has the browser; the assistant waits while they do.
     /// `Closed` says no page is open; one that opens later follows on the same
-    /// request. `Unavailable` alone says the server has no browser.
+    /// request. `Unavailable` alone says the server has no browser. `Stuck`
+    /// is a page that was closed as it stopped responding, in place of `Closed`
+    /// for an app that asked for it.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum BrowserEvent {
         0 Frame { frame: BrowserFrame }
@@ -30,6 +32,18 @@ ffi_enum! {
         2 Control { user: bool }
         3 Closed {}
         4 Unavailable {}
+        5 Stuck {}
+    }
+}
+
+ffi_enum! {
+    /// What the user does with a chat's page as a whole, whoever has it.
+    /// `Reopen` opens the address a page had that is closed.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum BrowserPageAct {
+        0 Reload {}
+        1 Reopen {}
+        2 Close {}
     }
 }
 

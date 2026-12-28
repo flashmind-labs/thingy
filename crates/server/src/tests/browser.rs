@@ -4,7 +4,8 @@ use crate::{
     api::http,
     app::{App, ServerTools, testing::NoModel},
     protocol::{
-        BrowserEvent, BrowserField, BrowserInput, GetBrowserField, WatchBrowser, client::Client,
+        BrowserEvent, BrowserField, BrowserInput, BrowserPageAct, GetBrowserField, UseBrowserPage,
+        WatchBrowser, client::Client,
     },
     push::Pulse,
     store::TestDb,
@@ -12,7 +13,10 @@ use crate::{
 use flashmind::types::AgentLlmConfig;
 use futures::{SinkExt, StreamExt};
 use iroh::SecretKey;
-use std::os::unix::fs::PermissionsExt;
+use std::{
+    os::unix::fs::PermissionsExt,
+    sync::atomic::{AtomicBool, Ordering},
+};
 use tokio::{net::TcpListener, sync::mpsc};
 use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
@@ -48,6 +52,7 @@ async fn pictures(listener: TcpListener, got: mpsc::UnboundedSender<Value>) {
 
 #[tokio::test]
 async fn a_user_watches_takes_over_and_gives_back() {
+    let _ = thingy_proto::https::crypto_provider().install_default();
     let dir = tempfile::tempdir().expect("a folder");
     let program = dir.path().join("agent-browser");
     std::fs::write(&program, FAKE).expect("the fake");
@@ -55,6 +60,11 @@ async fn a_user_watches_takes_over_and_gives_back() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
     let port = listener.local_addr().expect("an address").port();
     std::fs::write(dir.path().join("port"), port.to_string()).expect("the port");
+    let devtools = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+    let chrome_port = devtools.local_addr().expect("an address").port();
+    std::fs::write(dir.path().join("devtools"), chrome_port.to_string()).expect("the port");
+    let stuck = Arc::new(AtomicBool::new(false));
+    let chrome_runs = tokio::spawn(chrome_pages(devtools, stuck.clone()));
     let (got, mut page) = mpsc::unbounded_channel();
     let serving = tokio::spawn(pictures(listener, got));
 
@@ -62,6 +72,7 @@ async fn a_user_watches_takes_over_and_gives_back() {
     let host = BrowserHost {
         program,
         root: dir.path().join("profiles"),
+        patience: Duration::from_millis(300),
     };
     let app = App::new(
         db.store().await.expect("test store"),
@@ -91,6 +102,7 @@ async fn a_user_watches_takes_over_and_gives_back() {
     let (mut up, mut said) = client
         .duplex(&WatchBrowser {
             session_id: Some(chat),
+            stuck: true,
         })
         .await
         .expect("watching");
@@ -126,7 +138,10 @@ async fn a_user_watches_takes_over_and_gives_back() {
     other.open("https://example.org/").await.expect("opens");
     assert!(Arc::ptr_eq(&other.chrome, &browser.chrome));
     let log = std::fs::read_to_string(dir.path().join("log")).expect("the log");
-    let started = log.lines().filter(|line| line.contains("about:blank"));
+    let chrome = format!("{} ", browser.chrome.session);
+    let started = log
+        .lines()
+        .filter(|line| line.starts_with(&chrome) && line.contains("about:blank"));
     assert_eq!(started.count(), 1, "{log}");
 
     // The agent's typed text stays on the server.
@@ -172,5 +187,72 @@ async fn a_user_watches_takes_over_and_gives_back() {
         .command(json!(["snapshot"]))
         .await
         .expect("the agent goes on");
+
+    // A page that stops responding closes, and the command that runs in it ends at once.
+    let (_up, mut said) = client
+        .duplex(&WatchBrowser {
+            session_id: Some(chat),
+            stuck: true,
+        })
+        .await
+        .expect("watching");
+    std::fs::write(dir.path().join("hangs"), "").expect("the page hangs");
+    stuck.store(true, Ordering::SeqCst);
+    let told = browser
+        .command(json!(["snapshot"]))
+        .await
+        .expect_err("the page hangs");
+    assert_eq!(told, STUCK);
+    while said.next().await.expect("no error").expect("an event") != (BrowserEvent::Stuck {}) {}
+    let told = browser.command(json!(["snapshot"])).await;
+    assert_eq!(told.expect_err("it is closed"), STUCK);
+
+    // The user opens it again where it was, and closes it.
+    std::fs::remove_file(dir.path().join("hangs")).expect("a new page");
+    stuck.store(false, Ordering::SeqCst);
+    let act = async |act| {
+        let used = UseBrowserPage {
+            session_id: chat,
+            act,
+        };
+        client.call(&used).await.expect("done");
+    };
+    act(BrowserPageAct::Reopen {}).await;
+    let log = std::fs::read_to_string(dir.path().join("log")).expect("the log");
+    let last = log.lines().rfind(|line| line.contains("\"open\""));
+    assert!(
+        last.is_some_and(|line| line.contains("example.com/login")),
+        "{log}"
+    );
+    act(BrowserPageAct::Reload {}).await;
+    browser.command(json!(["snapshot"])).await.expect("open");
+    act(BrowserPageAct::Close {}).await;
+    let told = browser.command(json!(["snapshot"])).await;
+    assert!(told.expect_err("closed").contains("No page is open"));
+    chrome_runs.abort();
     serving.abort();
+}
+
+/// Chrome's pages: each says it answers until `stuck`.
+async fn chrome_pages(listener: TcpListener, stuck: Arc<AtomicBool>) {
+    while let Ok((socket, _)) = listener.accept().await {
+        let stuck = stuck.clone();
+        tokio::spawn(async move {
+            // What is not a page's socket, such as the list of tabs, gets no answer.
+            let Ok(mut page) = tokio_tungstenite::accept_async(socket).await else {
+                return;
+            };
+
+            while let Some(Ok(Message::Text(text))) = page.next().await {
+                let asked: Value = serde_json::from_str(&text).expect("JSON");
+
+                if stuck.load(Ordering::SeqCst) {
+                    continue;
+                }
+
+                let answer = json!({ "id": asked["id"], "result": {} });
+                let _ = page.send(Message::text(answer.to_string())).await;
+            }
+        });
+    }
 }

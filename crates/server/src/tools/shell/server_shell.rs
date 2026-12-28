@@ -57,6 +57,11 @@ pub(crate) fn available() -> bool {
     Path::new(WORKSPACE).is_dir()
 }
 
+/// Where `agent-browser` keeps the state of its sessions.
+pub(crate) fn browser_state() -> PathBuf {
+    Path::new(HOME).join(".agent-browser")
+}
+
 /// The whole environment a command gets. Nothing of the server's own is
 /// passed on.
 pub(crate) fn command_env() -> Vec<(&'static str, String)> {

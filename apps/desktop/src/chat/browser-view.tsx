@@ -8,7 +8,7 @@ import { Icon } from "../ui/icons.tsx";
 import { MOBILE } from "../ui/platform.ts";
 import { Channel, invoke } from "../ui/tauri.ts";
 import { followFinger } from "./browser-touch.ts";
-import { edits, liftFor, modifiers, OPENING, pageSize, seen, sendsKey, type BrowserAct, type BrowserPanel, type BrowserView, type TypesInto } from "./browser-state.ts";
+import { edits, liftFor, modifiers, OPENING, pageSize, seen, sendsKey, type BrowserAct, type BrowserPanel, type BrowserView, type PageAct, type TypesInto } from "./browser-state.ts";
 import { chatModels } from "./model.ts";
 
 /// The pointer moves the page is sent, at most one in this many ms.
@@ -81,6 +81,19 @@ export function BrowserPage({ setUrl }: { setUrl(url: string): void }) {
     });
     return () => { active = false; invoke("browser_unwatch").catch(() => {}); };
   }, [attempt, session]);
+
+  /// What went wrong with a reload or the like, until the next one.
+  const [trouble, setTrouble] = useState("");
+  /// What the server does with the page now, null for nothing.
+  const [doing, setDoing] = useState<PageAct | null>(null);
+  const use = async (act: PageAct) => {
+    setTrouble("");
+    setDoing(act);
+    try { await invoke("browser_page", { session, act }); }
+    catch (error) { setTrouble(typeof error === "string" ? error : "The browser did not do that. Try again."); }
+    finally { setDoing(null); }
+  };
+  useEffect(() => setTrouble(""), [session, panel.phase.kind]);
 
   useEffect(() => setUrl(panel.url), [panel.url, setUrl]);
   const live = panel.phase.kind === "live", has = live && panel.user;
@@ -229,10 +242,12 @@ export function BrowserPage({ setUrl }: { setUrl(url: string): void }) {
 
   return <div className="cc-beside-body cc-browser">
     {live && <div className="cc-browser-bar">
-      <span role="status">{panel.user ? "You have the browser. The assistant waits." : "The assistant has the browser."}</span>
+      <span role="status">{trouble ? trouble : panel.user ? "You have the browser. The assistant waits." : "The assistant has the browser."}</span>
       <div>
         {/* A page can hide its fields from the app, so the keyboard has a button too. */}
         {MOBILE && has && <button type="button" className="dbtn" aria-label="Keyboard" aria-pressed={typing} onMouseDown={event => event.preventDefault()} onClick={() => { if (typing) keys.current?.blur(); else openKeyboard("text"); }}><Icon name="keyboard" /></button>}
+        <button type="button" className="cc-beside-act" aria-label="Reload" title="Reload" disabled={doing !== null} onClick={() => void use("reload")}><Icon name="sync" /></button>
+        <button type="button" className="cc-beside-act" aria-label="End page" title="End page" disabled={doing !== null} onClick={() => void use("close")}><Icon name="x" /></button>
         <button type="button" className={panel.user ? "dbtn pri" : "dbtn"} onClick={() => send({ kind: panel.user ? "hand_back" : "take_over" })}>{panel.user ? "Done" : "Take over"}</button>
       </div>
     </div>}
@@ -245,7 +260,7 @@ export function BrowserPage({ setUrl }: { setUrl(url: string): void }) {
         onInput={event => typeOnPhone(event.nativeEvent instanceof InputEvent && event.nativeEvent.isComposing)} onKeyDown={key} onPaste={paste} />}
       {has && !MOBILE && <textarea ref={keys} className="cc-browser-keys" aria-label="Type in the page" data-keeps-escape="" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
         onInput={event => { if (!(event.nativeEvent instanceof InputEvent && event.nativeEvent.isComposing)) type(); }} onCompositionEnd={type} onKeyDown={key} onPaste={paste} />}
-      {!live && <Waiting panel={panel} again={() => setAttempt(n => n + 1)} />}
+      {!live && <Waiting panel={panel} trouble={trouble} opening={doing === "reopen"} again={() => setAttempt(n => n + 1)} reopen={() => void use("reopen")} />}
     </div>
   </div>;
 }
@@ -260,12 +275,13 @@ function clicksOf(kind: "pointer_down" | "pointer_up", event: Pick<PointerEvent,
   return Math.max(last.clicks, 1);
 }
 
-function Waiting({ panel, again }: { panel: BrowserPanel; again(): void }) {
+function Waiting({ panel, trouble, opening, again, reopen }: { panel: BrowserPanel; trouble: string; opening: boolean; again(): void; reopen(): void }) {
   const { phase } = panel;
   switch (phase.kind) {
     case "live": return null;
     case "opening": return <div className="dmuted dcenter dfill cc-beside-note" role="status">Opening the browser</div>;
     case "closed": return <div className="dmuted dcenter dfill cc-beside-note" role="status">No page is open in this chat. Ask Thingy to open one, and it shows here.</div>;
+    case "stuck": return <div className="dmuted dcenter dfill cc-beside-note" role="alert"><div>{trouble || "The page stopped responding, so it was closed."}<p><button type="button" className="dbtn" disabled={opening} onClick={reopen}>{opening ? "Opening" : "Reopen"}</button></p></div></div>;
     case "stopped": return <div className="dmuted dcenter dfill cc-beside-note" role="alert"><div>{phase.message}{phase.again && <p><button type="button" className="dbtn" onClick={again}>Try again</button></p>}</div></div>;
   }
 }

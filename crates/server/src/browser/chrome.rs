@@ -1,7 +1,7 @@
 //! A user's Chrome: one process with their sign-ins, in which every chat has
 //! its own page ([`Browser`]). It runs while a page is open.
 
-use super::{Browser, BrowserHost, Page, agent_browser};
+use super::{Browser, BrowserHost, Page, agent_browser, end_session, kill};
 use futures::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::json;
@@ -11,6 +11,7 @@ use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, Weak},
+    time::Duration,
 };
 use tokio::{sync::Mutex as AsyncMutex, task::JoinHandle};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
@@ -27,8 +28,10 @@ const ADDRESS: &str = "DevToolsActivePort";
 pub(super) struct Chrome {
     pub(super) program: PathBuf,
     pub(super) profile: PathBuf,
+    /// How long its pages may take to answer.
+    pub(super) patience: Duration,
     /// The `agent-browser` session that started it. Its pages' names start with it.
-    session: String,
+    pub(super) session: String,
     running: AsyncMutex<Option<Running>>,
     /// The pages of the chats, those someone uses.
     chats: Mutex<HashMap<String, Weak<Browser>>>,
@@ -55,6 +58,7 @@ impl Chrome {
         Self {
             program: host.program.clone(),
             profile: host.root.join(name),
+            patience: host.patience,
             session: format!("thingy-{name}"),
             running: AsyncMutex::default(),
             chats: Mutex::default(),
@@ -100,6 +104,7 @@ impl Chrome {
         Ok(Page {
             session,
             port: running.port.clone(),
+            _watched: None,
         })
     }
 
@@ -117,6 +122,26 @@ impl Chrome {
             if let Err(error) = self.send(&json!(["close"])).await {
                 log::debug!("closing a browser: {error}");
             }
+        }
+    }
+
+    /// Ends the Chrome on `port`, which answers nothing. The sign-ins stay in its profile.
+    pub(super) async fn end(&self, port: &str) {
+        let mut running = self.running.lock().await;
+
+        // Another chat's page may have ended it, and a new one runs.
+        if running.as_ref().is_none_or(|now| now.port != port) {
+            return;
+        }
+
+        *running = None;
+        end_session(&self.session).await;
+
+        // The lock is a link to the name of the machine and the process.
+        if let Ok(lock) = tokio::fs::read_link(self.profile.join(LOCKS[0])).await
+            && let Some((_, process)) = lock.to_string_lossy().rsplit_once('-')
+        {
+            kill(process).await;
         }
     }
 

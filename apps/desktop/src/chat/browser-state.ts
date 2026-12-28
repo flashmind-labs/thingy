@@ -6,6 +6,7 @@ export type BrowserView =
   | { kind: "page"; url: string }
   | { kind: "control"; user: boolean }
   | { kind: "closed" }
+  | { kind: "stuck" }
   | { kind: "unavailable" }
   | { kind: "failed"; message: string };
 
@@ -25,6 +26,8 @@ export type BrowserPhase =
   | { kind: "opening" }
   | { kind: "live" }
   | { kind: "closed" }
+  /// It stopped responding, so the server closed it.
+  | { kind: "stuck" }
   | { kind: "stopped"; message: string; again: boolean };
 
 export interface BrowserPanel {
@@ -43,7 +46,8 @@ export function seen(panel: BrowserPanel, view: BrowserView): BrowserPanel {
     case "frame": return panel.phase.kind === "live" ? panel : { ...panel, phase: { kind: "live" } };
     case "page": return { ...panel, url: view.url };
     case "control": return { ...panel, user: view.user };
-    case "closed": return { ...panel, phase: { kind: "closed" }, url: "" };
+    case "closed":
+    case "stuck": return { ...panel, phase: { kind: view.kind }, url: "" };
     case "unavailable": return { ...OPENING, phase: { kind: "stopped", message: "Your server has no browser.", again: false } };
     case "failed": return { ...OPENING, phase: { kind: "stopped", message: view.message, again: true } };
   }
@@ -58,6 +62,9 @@ export function pageSize(width: number, height: number, phone: boolean): { width
   const page = Math.max(Math.round(width), phone ? MIN_PHONE_PAGE_WIDTH : MIN_PAGE_WIDTH);
   return { width: page, height: Math.round(height * page / width) };
 }
+
+/// What the user does with the page as a whole, as `PageAct` in Rust.
+export type PageAct = "reload" | "reopen" | "close";
 
 /// What the focus is in on the page, as `TypesInto` in Rust.
 export type TypesInto = "nothing" | "text" | "password";

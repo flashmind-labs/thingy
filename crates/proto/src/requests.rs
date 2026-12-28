@@ -1987,10 +1987,13 @@ requests! {
     /// Shows the browser the assistant uses on the server, live, and lets the
     /// user take it over, such as to sign in. See `Duplex` and `BrowserInput`.
     /// Each chat has its own page, with the same sign-ins: `session_id` is the
-    /// chat, and without one no page is open.
+    /// chat, and without one no page is open. `stuck` says the app shows
+    /// `BrowserEvent::Stuck`, which older apps cannot read.
     556 WatchBrowser {
         #[serde(default)]
         session_id: Option<Uuid>,
+        #[serde(default)]
+        stuck: bool,
     } => Stream<BrowserEvent>
     /// The caller's Tailscale. A server without Tailscale says why in `unavailable`.
     560 GetTailscale {} => Call<TailscaleState>
@@ -2008,4 +2011,7 @@ requests! {
     /// What the user would type into on the page chat `session_id` has in the server's
     /// browser, so a phone opens its keyboard only for a field.
     565 GetBrowserField { session_id: Uuid } => Call<BrowserField>
+    /// Reloads, reopens or closes the page chat `session_id` has in the server's browser.
+    /// It answers once that is done.
+    566 UseBrowserPage { session_id: Uuid, act: BrowserPageAct } => Call<()>
 }

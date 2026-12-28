@@ -9,14 +9,18 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tauri::{State, async_runtime::JoinHandle, ipc::Channel};
-use thingy_proto::{BrowserEvent, BrowserField, BrowserInput, GetBrowserField, WatchBrowser};
+use thingy_proto::{
+    BrowserEvent, BrowserField, BrowserInput, BrowserPageAct, GetBrowserField, UseBrowserPage,
+    WatchBrowser,
+};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
 /// What the user does, waiting to go up.
 const INPUTS: usize = 1024;
 
-const TOO_OLD: &str = "Your server needs an update to show its browser.";
+const TOO_OLD: &str = "Your server needs an update to do this in its browser.";
+const DID_NOT: &str = "The browser did not do that. Try again.";
 const LOST: &str = "The connection to the browser was lost.";
 
 /// What the panel is told.
@@ -37,6 +41,8 @@ pub enum BrowserView {
         user: bool,
     },
     Closed,
+    /// It stopped responding, so the server closed it.
+    Stuck,
     Unavailable,
     Failed {
         message: String,
@@ -55,6 +61,7 @@ impl From<BrowserEvent> for BrowserView {
             BrowserEvent::Page { url } => Self::Page { url },
             BrowserEvent::Control { user } => Self::Control { user },
             BrowserEvent::Closed {} => Self::Closed,
+            BrowserEvent::Stuck {} => Self::Stuck,
             BrowserEvent::Unavailable {} => Self::Unavailable,
         }
     }
@@ -248,6 +255,43 @@ pub async fn browser_field(thingy: Service<'_>, session: Uuid) -> Result<TypesIn
     Ok(field.into())
 }
 
+/// What the user does with the page as a whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageAct {
+    Reload,
+    Reopen,
+    Close,
+}
+
+impl From<PageAct> for BrowserPageAct {
+    fn from(act: PageAct) -> Self {
+        match act {
+            PageAct::Reload => Self::Reload {},
+            PageAct::Reopen => Self::Reopen {},
+            PageAct::Close => Self::Close {},
+        }
+    }
+}
+
+/// Reloads, reopens or closes the page of chat `session`, and answers once that is done.
+#[tauri::command]
+pub async fn browser_page(
+    thingy: Service<'_>,
+    session: Uuid,
+    act: PageAct,
+) -> std::result::Result<(), String> {
+    let used = UseBrowserPage {
+        session_id: session,
+        act: act.into(),
+    };
+    let done: Result<()> = thingy.call(used).await;
+    done.map_err(|error| {
+        log::warn!("the browser's page did not {act:?}: {error}");
+        if unknown_op(&error) { TOO_OLD } else { DID_NOT }.to_owned()
+    })
+}
+
 /// What went wrong, without the input, which may be a password.
 fn why(error: &mpsc::error::TrySendError<BrowserInput>) -> &'static str {
     match error {
@@ -270,7 +314,12 @@ async fn show(
     mut acts: mpsc::Receiver<BrowserInput>,
     on_event: &Channel<BrowserView>,
 ) -> std::result::Result<(), String> {
-    let opened: Result<_> = thingy.duplex(WatchBrowser { session_id }).await;
+    let opened: Result<_> = thingy
+        .duplex(WatchBrowser {
+            session_id,
+            stuck: true,
+        })
+        .await;
     let (mut uplink, mut events) = opened.map_err(|error| {
         log::warn!("the browser did not show: {error}");
         if unknown_op(&error) { TOO_OLD } else { LOST }.to_owned()
