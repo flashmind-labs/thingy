@@ -5,8 +5,9 @@
 use crate::{
     error::{DesktopError, Result, unknown_op},
     thingy::{Service, Thingy},
-    voice::audio::{Audio, MicChunk, MicDenied},
+    voice::audio::{Audio, MicChunk, MicDenied, level},
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Serialize;
 use serde_bytes::ByteBuf;
 use std::{
@@ -23,6 +24,9 @@ use tokio::{
     time::timeout,
 };
 
+/// Whether the page records and sends its sound with `dictation_audio`, as on
+/// phones. On a Mac the microphone opens here.
+const PAGE_RECORDS: bool = cfg!(any(target_os = "android", target_os = "ios"));
 /// Microphone chunks waiting to go up, a few seconds' worth.
 const MIC_CHUNKS: usize = 64;
 /// How long stopping waits for the last words.
@@ -33,6 +37,7 @@ const MIC_DENIED: &str =
     "Thingy cannot hear you. Allow it in System Settings, Privacy & Security, Microphone.";
 const NO_DICTATION: &str = "Dictation is not available on this computer yet.";
 const NO_MIC: &str = "The microphone did not start. Try again in a moment.";
+const NOT_LISTENING: &str = "No dictation is listening.";
 const BUSY: &str = "Voice is busy in another window or on another device. Try again in a moment.";
 const BROKE: &str = "Dictation stopped. Your words so far are kept.";
 
@@ -70,8 +75,23 @@ pub struct Dictations {
 }
 
 struct Running {
-    stop: Option<oneshot::Sender<()>>,
+    /// `None` once the speech ended.
+    speech: Option<Speech>,
     task: JoinHandle<()>,
+}
+
+/// How a dictation that listens hears that the speech ended.
+enum Speech {
+    /// The microphone here closes when told.
+    Here(oneshot::Sender<()>),
+    /// The page's sound ends when this closes, after the chunks in it.
+    Page(mpsc::Sender<MicChunk>),
+}
+
+/// Where a dictation's sound comes from.
+enum Source {
+    Here(oneshot::Receiver<()>),
+    Page(mpsc::Receiver<MicChunk>),
 }
 
 impl Dictations {
@@ -88,7 +108,13 @@ pub fn dictation_start(
     on_event: Channel<DictationEvent>,
 ) {
     let thingy = thingy.inner().clone();
-    let (stop, stopped) = oneshot::channel();
+    let (speech, source) = if PAGE_RECORDS {
+        let (chunks, sound) = mpsc::channel(MIC_CHUNKS);
+        (Speech::Page(chunks), Source::Page(sound))
+    } else {
+        let (stop, stopped) = oneshot::channel();
+        (Speech::Here(stop), Source::Here(stopped))
+    };
     let mut running = dictations.running();
 
     if let Some(old) = running.take() {
@@ -100,20 +126,58 @@ pub fn dictation_start(
             // A window that closed hears nothing more.
             let _ = on_event.send(event);
         };
-        dictate(&thingy, stopped, &emit).await;
+        dictate(&thingy, source, &emit).await;
     });
     *running = Some(Running {
-        stop: Some(stop),
+        speech: Some(speech),
         task,
     });
+}
+
+/// Takes the next sound of the page's microphone: base64 of 16-bit
+/// little-endian mono PCM at the rate the server takes.
+#[tauri::command]
+pub async fn dictation_audio(
+    dictations: State<'_, Arc<Dictations>>,
+    pcm: String,
+) -> std::result::Result<(), String> {
+    let pcm = STANDARD
+        .decode(pcm)
+        .map_err(|e| format!("the sound is not base64: {e}"))?;
+    let chunks = match dictations
+        .running()
+        .as_ref()
+        .and_then(|r| r.speech.as_ref())
+    {
+        Some(Speech::Page(chunks)) => chunks.clone(),
+        Some(Speech::Here(_)) | None => return Err(NOT_LISTENING.to_owned()),
+    };
+
+    let samples: Vec<f32> = pcm
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|s| f32::from(i16::from_le_bytes(*s)) / f32::from(i16::MAX))
+        .collect();
+    let level = level(&samples);
+    chunks
+        .send(MicChunk { pcm, level })
+        .await
+        .map_err(|_| NOT_LISTENING.to_owned())
 }
 
 /// Stops listening; the last words still come, then `Done`.
 #[tauri::command]
 pub fn dictation_stop(dictations: State<'_, Arc<Dictations>>) {
-    if let Some(stop) = dictations.running().as_mut().and_then(|r| r.stop.take()) {
-        // A dictation that ended needs no stopping.
-        let _ = stop.send(());
+    let speech = dictations.running().as_mut().and_then(|r| r.speech.take());
+
+    match speech {
+        Some(Speech::Here(stop)) => {
+            // A dictation that ended needs no stopping.
+            let _ = stop.send(());
+        }
+        Some(Speech::Page(chunks)) => drop(chunks),
+        None => {}
     }
 }
 
@@ -126,59 +190,29 @@ pub fn dictation_cancel(dictations: State<'_, Arc<Dictations>>) {
 }
 
 /// One dictation, from opening the microphone to its last words.
-async fn dictate(
-    thingy: &Arc<Thingy>,
-    stopped: oneshot::Receiver<()>,
-    emit: &impl Fn(DictationEvent),
-) {
-    if let Err(message) = listen(thingy, stopped, emit).await {
+async fn dictate(thingy: &Arc<Thingy>, source: Source, emit: &impl Fn(DictationEvent)) {
+    if let Err(message) = listen(thingy, source, emit).await {
         emit(DictationEvent::Failed { message });
     }
 }
 
 async fn listen(
     thingy: &Arc<Thingy>,
-    mut stopped: oneshot::Receiver<()>,
+    source: Source,
     emit: &impl Fn(DictationEvent),
 ) -> Result<(), String> {
     let (mut uplink, mut words) = open(thingy).await.map_err(|e| {
         log::warn!("dictation did not open: {e}");
         opening_failed(&e).to_owned()
     })?;
-    if cfg!(not(target_os = "macos")) {
-        return Err(NO_DICTATION.to_owned());
-    }
-
-    let (mic, mut sound) = mpsc::channel::<MicChunk>(MIC_CHUNKS);
-    let mics = thingy.mics();
-    // Opening asks macOS for the microphone the first time, and waits. A
-    // server with no voice says so meanwhile, and the engine closes as it
-    // opens.
-    let opening = tauri::async_runtime::spawn_blocking(move || Audio::open(Some(mic), mics));
-    let opened = tokio::select! {
-        opened = opening => opened,
-        heard = words.next() => return Err(match heard {
-            Ok(Some(Dictation::Unavailable {})) => NOT_SET_UP.to_owned(),
-            other => {
-                log::warn!("dictation ended before the microphone opened: {other:?}");
-                BROKE.to_owned()
-            }
-        }),
+    let (mut sound, mut stopped, audio) = match source {
+        Source::Page(sound) => (sound, None, None),
+        Source::Here(stopped) => {
+            let (sound, audio) = open_microphone(thingy, &mut words).await?;
+            (sound, Some(stopped), Some(audio))
+        }
     };
-    let audio = opened
-        .map_err(|e| {
-            log::warn!("the microphone did not start: {e}");
-            NO_MIC.to_owned()
-        })?
-        .map_err(|e| {
-            log::warn!("the microphone did not start: {e:#}");
-            if e.is::<MicDenied>() {
-                MIC_DENIED
-            } else {
-                NO_MIC
-            }
-            .to_owned()
-        })?;
+    // `None` once the speech ended, which frees a microphone opened here.
     let mut audio = Some(audio);
     emit(DictationEvent::Listening);
 
@@ -186,7 +220,8 @@ async fn listen(
         tokio::select! {
             chunk = sound.recv(), if audio.is_some() => {
                 let Some(chunk) = chunk else {
-                    // The engine stopped by itself; the words so far still come.
+                    // The page's sound ended, or the engine stopped by itself;
+                    // the words so far still come.
                     audio = None;
                     let _ = uplink.finish();
                     continue;
@@ -198,9 +233,8 @@ async fn listen(
                     return Err(BROKE.to_owned());
                 }
             }
-            _ = &mut stopped, if audio.is_some() => {
-                // Closing the engine frees the microphone; finishing the
-                // uplink tells the server the speech ended.
+            () = told_to_stop(&mut stopped), if audio.is_some() => {
+                // Finishing the uplink tells the server the speech ended.
                 audio = None;
                 let _ = uplink.finish();
             }
@@ -258,6 +292,62 @@ async fn listen(
             Ok(())
         }
     }
+}
+
+/// Waits for the stop of a microphone opened here; the page's sound ends by
+/// itself instead.
+async fn told_to_stop(stopped: &mut Option<oneshot::Receiver<()>>) {
+    match stopped {
+        Some(stopped) => {
+            // A dictation let go of stops too.
+            let _ = stopped.await;
+        }
+        None => std::future::pending().await,
+    }
+}
+
+/// Opens this computer's microphone: its sound, and the engine that records
+/// until it is dropped.
+async fn open_microphone(
+    thingy: &Arc<Thingy>,
+    words: &mut Words,
+) -> Result<(mpsc::Receiver<MicChunk>, Audio), String> {
+    if cfg!(not(target_os = "macos")) {
+        return Err(NO_DICTATION.to_owned());
+    }
+
+    let (mic, sound) = mpsc::channel::<MicChunk>(MIC_CHUNKS);
+    let mics = thingy.mics();
+    // Opening asks macOS for the microphone the first time, and waits. A
+    // server with no voice says so meanwhile, and the engine closes as it
+    // opens.
+    let opening = tauri::async_runtime::spawn_blocking(move || Audio::open(Some(mic), mics));
+    let opened = tokio::select! {
+        opened = opening => opened,
+        heard = words.next() => return Err(match heard {
+            Ok(Some(Dictation::Unavailable {})) => NOT_SET_UP.to_owned(),
+            other => {
+                log::warn!("dictation ended before the microphone opened: {other:?}");
+                BROKE.to_owned()
+            }
+        }),
+    };
+    let audio = opened
+        .map_err(|e| {
+            log::warn!("the microphone did not start: {e}");
+            NO_MIC.to_owned()
+        })?
+        .map_err(|e| {
+            log::warn!("the microphone did not start: {e:#}");
+            if e.is::<MicDenied>() {
+                MIC_DENIED
+            } else {
+                NO_MIC
+            }
+            .to_owned()
+        })?;
+
+    Ok((sound, audio))
 }
 
 /// Where the words come from: `Dictate`, or `Transcribe` on a server from

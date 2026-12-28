@@ -259,6 +259,7 @@ pub fn run_with(context: tauri::Context) {
             chat::browser::browser_input,
             chat::browser::browser_unwatch,
             chat::browser::browser_watch,
+            chat::dictation::dictation_audio,
             chat::dictation::dictation_cancel,
             chat::dictation::dictation_start,
             chat::dictation::dictation_stop,

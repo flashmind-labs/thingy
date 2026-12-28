@@ -3,9 +3,10 @@
 // and send. In the bar the mic button, and Option held, record a voice note
 // instead: the same words, sent as soon as it ends.
 import { createStore } from "zustand";
-import { Channel, invoke } from "../ui/tauri.ts";
+import { Channel, invoke, logError, type TauriChannel } from "../ui/tauri.ts";
 import { chatAsk } from "./chat-shell.tsx";
 import { composeMessage } from "./compose.ts";
+import { micProblem, openPhoneMic, PAGE_RECORDS, type PhoneMic } from "./phone-mic.ts";
 import { send } from "./runs.ts";
 import { IDLE, HEARD_NOTHING, active, noteMessage, parseEvent, promptText, recordingNote, started, step, stopping, type Dictation, type NoteStep, type Purpose } from "./dictation-state.ts";
 
@@ -16,6 +17,9 @@ const HEARD_NOTHING_MS = 2500;
 
 /// Counts dictations, so a late event from an earlier one is dropped.
 let current = 0;
+
+/// The phone's microphone while this page records with it.
+let phoneMic: PhoneMic | null = null;
 
 /// The mic button: starts dictating or recording a voice note, or stops
 /// listening.
@@ -42,9 +46,15 @@ export function stopDictation(): boolean {
   if (!active(state)) return false;
   if (state.phase !== "stopping") {
     dictation.setState(stopping(state), true);
-    invoke("dictation_stop").catch(() => {});
+    void endSpeech();
   }
   return true;
+}
+
+/// Tells the native side the speech ended, after all of its sound.
+async function endSpeech() {
+  await phoneMic?.finish();
+  invoke("dictation_stop").catch(() => {});
 }
 
 /// Throws away the voice note being recorded, putting the prompt back as it
@@ -67,6 +77,7 @@ export function clearDictationError() {
 export function cancelDictation() {
   if (!active(dictation.getState())) return;
   current++;
+  closePhoneMic();
   dictation.setState(IDLE, true);
   invoke("dictation_cancel").catch(() => {});
 }
@@ -87,16 +98,45 @@ function start(purpose: Purpose) {
     else if (recordingNote(before) && event.kind === "done") forgetLater(HEARD_NOTHING);
   };
   dictation.setState(started(ask.value, purpose), true);
-  invoke("dictation_start", { onEvent: channel }).catch((e: unknown) => {
+  const failed = (e: unknown) => {
     if (run === current) show({ phase: "idle", error: typeof e === "string" ? e : "Dictation did not start. Try again in a moment." });
+  };
+  if (PAGE_RECORDS) void startOnPhone(run, channel).catch(failed);
+  else invoke("dictation_start", { onEvent: channel }).catch(failed);
+}
+
+/// Opens the phone's microphone, then the dictation it sends its sound to.
+async function startOnPhone(run: number, onEvent: TauriChannel<unknown>) {
+  const mic = await openPhoneMic(() => { stopDictation(); }).catch((e: unknown) => {
+    logError(`the microphone did not open: ${e}`);
+    throw micProblem(e);
   });
+
+  if (run !== current) return mic.close();
+  // Stopped while the phone asked for the microphone: nothing was heard.
+  if (dictation.getState().phase !== "starting") {
+    mic.close();
+    dictation.setState(IDLE, true);
+    return;
+  }
+
+  phoneMic = mic;
+  const begun = invoke("dictation_start", { onEvent });
+  mic.sendAfter(begun);
+  await begun;
+}
+
+function closePhoneMic() {
+  phoneMic?.close();
+  phoneMic = null;
 }
 
 /// Moves to `next`, putting what it heard in the prompt. An ended dictation
 /// leaves the prompt as it was, words and all.
 function show(next: Dictation) {
   dictation.setState(next, true);
-  if (next.phase !== "idle") setPrompt(promptText(next.heard));
+  if (next.phase === "idle") closePhoneMic();
+  else setPrompt(promptText(next.heard));
 }
 
 function setPrompt(text: string) {
