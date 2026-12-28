@@ -309,6 +309,9 @@ pub struct Saved {
     /// Whether this phone has asked for the location on its own, which it does once.
     #[serde(default)]
     pub location_asked: bool,
+    /// The language this phone writes dictation in; `None` while the server writes it.
+    #[serde(default)]
+    pub dictation_language: Option<SpeechLanguage>,
 }
 
 /// Whether this phone shares its position with the assistant.
@@ -408,6 +411,7 @@ impl Default for Saved {
             timezone_manual: false,
             location_sharing: LocationSharing::Off,
             location_asked: false,
+            dictation_language: None,
         }
     }
 }
@@ -438,6 +442,12 @@ impl StateFile {
         }
     }
 }
+
+/// A language the phone's own speech recognition writes, as Android names it,
+/// such as "en-US".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SpeechLanguage(String);
 
 /// An audio device as Core Audio names it, the same across launches.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

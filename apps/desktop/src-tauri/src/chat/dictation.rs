@@ -1,7 +1,9 @@
 //! Dictation in the chat prompt: the microphone streams to the server's
 //! live transcription, and its words come back to the window as they are
-//! heard. The server holds the transcription key.
+//! heard. The server holds the transcription key. A phone set to write
+//! dictation itself sends the server nothing.
 
+use super::phone_speech::{Failure, Heard, Recognizer};
 use crate::{
     error::{DesktopError, Result, unknown_op},
     thingy::{Service, Thingy},
@@ -14,14 +16,15 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
-use tauri::{State, async_runtime::JoinHandle, ipc::Channel};
+use tauri::{AppHandle, State, async_runtime::JoinHandle, ipc::Channel};
+use thingy_desktop_core::state::SpeechLanguage;
 use thingy_proto::{
     ApiError, Dictation, Transcription,
     client::{Replies, Uplink},
 };
 use tokio::{
     sync::{mpsc, oneshot},
-    time::timeout,
+    time::{Instant, sleep_until, timeout},
 };
 
 /// Whether the page records and sends its sound with `dictation_audio`, as on
@@ -39,6 +42,11 @@ const NO_DICTATION: &str = "Dictation is not available on this computer yet.";
 const NO_MIC: &str = "The microphone did not start. Try again in a moment.";
 const NOT_LISTENING: &str = "No dictation is listening.";
 const BUSY: &str = "Voice is busy in another window or on another device. Try again in a moment.";
+const NO_LANGUAGE: &str =
+    "This phone does not have your dictation language. Pick it again in Settings, Voice.";
+const PHONE_FAILED: &str = "The phone's speech recognition did not start. Try again in a moment.";
+const PHONE_MIC_DENIED: &str =
+    "Allow the microphone for Thingy in your phone's settings, then try again.";
 const BROKE: &str = "Dictation stopped. Your words so far are kept.";
 
 /// What a dictation tells the chat window.
@@ -103,6 +111,7 @@ impl Dictations {
 /// Starts dictating into `on_event`, ending one that runs.
 #[tauri::command]
 pub fn dictation_start(
+    app: AppHandle,
     thingy: Service<'_>,
     dictations: State<'_, Arc<Dictations>>,
     on_event: Channel<DictationEvent>,
@@ -126,7 +135,7 @@ pub fn dictation_start(
             // A window that closed hears nothing more.
             let _ = on_event.send(event);
         };
-        dictate(&thingy, source, &emit).await;
+        dictate(&app, &thingy, source, &emit).await;
     });
     *running = Some(Running {
         speech: Some(speech),
@@ -190,9 +199,114 @@ pub fn dictation_cancel(dictations: State<'_, Arc<Dictations>>) {
 }
 
 /// One dictation, from opening the microphone to its last words.
-async fn dictate(thingy: &Arc<Thingy>, source: Source, emit: &impl Fn(DictationEvent)) {
-    if let Err(message) = listen(thingy, source, emit).await {
+async fn dictate(
+    app: &AppHandle,
+    thingy: &Arc<Thingy>,
+    source: Source,
+    emit: &impl Fn(DictationEvent),
+) {
+    let ended = match (source, thingy.dictation_language()) {
+        (Source::Page(sound), Some(language)) => listen_on_phone(app, &language, sound, emit).await,
+        (source, _) => listen(thingy, source, emit).await,
+    };
+
+    if let Err(message) = ended {
         emit(DictationEvent::Failed { message });
+    }
+}
+
+/// A dictation the phone writes itself.
+async fn listen_on_phone(
+    app: &AppHandle,
+    language: &SpeechLanguage,
+    mut sound: mpsc::Receiver<MicChunk>,
+    emit: &impl Fn(DictationEvent),
+) -> Result<(), String> {
+    let (recognizer, mut heard) = Recognizer::start(app, language).await.map_err(|e| {
+        log::warn!("dictation on the phone did not start: {e}");
+        PHONE_FAILED.to_owned()
+    })?;
+    // Words that never settled, and whether any did.
+    let mut unsettled = String::new();
+    let mut settled = false;
+    // Set once the speech ended: when to stop waiting for the last words.
+    let mut ends: Option<Instant> = None;
+
+    loop {
+        let event = tokio::select! {
+            chunk = sound.recv(), if ends.is_none() => {
+                let sent = match chunk {
+                    Some(chunk) => {
+                        emit(DictationEvent::Level { level: chunk.level });
+                        recognizer.hear(chunk).await
+                    }
+                    None => {
+                        ends = Some(Instant::now() + FINISH_WAIT);
+                        recognizer.finish().await
+                    }
+                };
+
+                if let Err(e) = sent {
+                    // The recognizer says why it stopped in an event of its own.
+                    log::warn!("dictation on the phone took no more sound: {e}");
+                    ends.get_or_insert_with(|| Instant::now() + FINISH_WAIT);
+                }
+                continue;
+            }
+            event = heard.recv() => event.unwrap_or(Heard::Done),
+            () = sleep_until(ends.unwrap_or_else(Instant::now)), if ends.is_some() => {
+                log::warn!("dictation's last words did not come from the phone in time");
+                Heard::Done
+            }
+        };
+
+        match event {
+            Heard::Ready => emit(DictationEvent::Listening),
+            Heard::Partial { text } => {
+                unsettled = after(settled, text);
+                emit(DictationEvent::Partial {
+                    text: unsettled.clone(),
+                });
+            }
+            Heard::Words { text } => {
+                emit(DictationEvent::Words {
+                    text: after(settled, text),
+                });
+                unsettled.clear();
+                settled = true;
+            }
+            Heard::Done
+            | Heard::Failed {
+                reason: Failure::Silence,
+                ..
+            } => {
+                if !unsettled.is_empty() {
+                    emit(DictationEvent::Words { text: unsettled });
+                }
+                emit(DictationEvent::Done);
+                return Ok(());
+            }
+            Heard::Failed { reason, code } => {
+                log::warn!("dictation on the phone failed: {reason:?}, error {code}");
+                return Err(match reason {
+                    Failure::Language => NO_LANGUAGE,
+                    Failure::Microphone => PHONE_MIC_DENIED,
+                    Failure::Busy => BUSY,
+                    Failure::Silence | Failure::Other => BROKE,
+                }
+                .to_owned());
+            }
+        }
+    }
+}
+
+/// `text` as it follows words already settled, which the phone hands over
+/// without the space between.
+fn after(settled: bool, text: String) -> String {
+    if settled && !text.is_empty() && !text.starts_with(char::is_whitespace) {
+        format!(" {text}")
+    } else {
+        text
     }
 }
 

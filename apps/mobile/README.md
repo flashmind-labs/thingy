@@ -23,5 +23,7 @@ account, choose Link a device on a connected device and scan its invitation.
 Scanning connects immediately. Review pending approvals in the conversation.
 
 The microphone button records in the web view and streams the sound to the
-server, whose words show in the message as they are heard. `android.ts` adds the Android permissions it needs to the generated
-project. The server must have transcription set up.
+server, whose words show in the message as they are heard. The server must have
+transcription set up. On Android 13 and later, Dictation in Settings, Voice can
+hand the sound to the phone's own recognizer instead (`android/SpeechPlugin.kt`).
+`android.ts` adds the Android permissions it needs to the generated project.

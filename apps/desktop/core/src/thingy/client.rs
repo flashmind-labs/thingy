@@ -11,7 +11,7 @@ use crate::{
     link::{self, SERVER_VARIABLE},
     state::{
         Appearance, AvatarSpot, LinkState, LocationSharing, NoticeVoice, PauseLength, Saved,
-        StateFile, WindowFrame, Zoom,
+        SpeechLanguage, StateFile, WindowFrame, Zoom,
     },
     thingy::Chats,
     voice::audio::Mics,
@@ -763,6 +763,16 @@ impl Thingy {
                 .then(|| u32::try_from(pause.as_millis()).unwrap_or(u32::MAX)),
         })
         .await
+    }
+
+    /// The language this phone writes dictation in; `None` while the server
+    /// writes it.
+    pub fn dictation_language(&self) -> Option<SpeechLanguage> {
+        self.saved().dictation_language.clone()
+    }
+
+    pub fn set_dictation_language(&self, language: Option<SpeechLanguage>) {
+        self.update_saved(|s| s.dictation_language = language);
     }
 
     /// Whether the user overrode their timezone manually instead of following the OS timezone.

@@ -12,6 +12,7 @@ import { AppearanceView } from "./local-view.tsx";
 import { ModelsView, type ModelNote, type ModelTesting } from "./models-view.tsx";
 import { settingOf, type FirecrawlIntegration, type JobThinking, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModelChoices, type OwnerModels, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
 import type { LanguageCode, SpeakingLanguages } from "./speaking-state.ts";
+import { downloadsLater, type PhoneDictation, type PhoneDictationSaving, type SpeechLanguage } from "./phone-dictation-state.ts";
 import type { CompactionSettings } from "./compaction-state.ts";
 import { MOVE_POLL_MS, pickerLocked, type EmbeddingSettings } from "./embedding-state.ts";
 import { type MacAccess } from "./mac-settings-state.ts";
@@ -40,7 +41,7 @@ import { CLOUDFLARE_SUB, RAYFISH_SUB, TAILSCALE_SUB, back, fitPath, isPage, open
 import { show } from "../bar/views.ts";
 import { type Reach } from "./server-state.ts";
 
-import { invoke, listen } from "../ui/tauri.ts";
+import { invoke, IS_TAURI, listen } from "../ui/tauri.ts";
 import { toggleShortcuts } from "../ui/shortcutsheet.tsx";
 import { latest, STALE } from "../ui/active.ts";
 
@@ -135,6 +136,8 @@ export const SET: {
   voiceModels: VoiceModels | null;
   /// The languages the user speaks to Thingy; null until the server answered, or when it has no such setting.
   speaking: SpeakingLanguages | null;
+  /// Where dictation is written; null where the phone cannot do it, and on a computer.
+  phoneDictation: PhoneDictation | null;
   /// When the user's chats compact on their own; null until the server answered, or when it has no such setting.
   compaction: CompactionSettings | null;
   /// The model the user's memories are embedded with; null until the server answered, or when it has no such setting.
@@ -147,7 +150,7 @@ export const SET: {
   instructions: string | null;
   /// What the agents used and changed.
   usage: UsageState;
-} = { root: null, token: 0, devices: null, reach: null, path: null, local: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, firecrawl: null, voiceModels: null, speaking: null, compaction: null, embedding: null, secrets: null, webhooks: null, instructions: null, usage: NEW_USAGE };
+} = { root: null, token: 0, devices: null, reach: null, path: null, local: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, firecrawl: null, voiceModels: null, speaking: null, phoneDictation: null, compaction: null, embedding: null, secrets: null, webhooks: null, instructions: null, usage: NEW_USAGE };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
@@ -237,6 +240,7 @@ function loadServerParts(alive: () => boolean) {
     if (l !== STALE) SET.speaking = l;
   }, e => { console.warn(e); })
     .then(() => { if (alive()) redrawSettings(); });
+  if (MOBILE && IS_TAURI) void readPhoneDictation().then(() => { if (alive()) redrawSettings(); });
   compactionRead.run(invoke<CompactionSettings | null>("compaction_settings")).then(c => {
     if (c !== STALE) SET.compaction = c;
   }, e => { console.warn(e); })
@@ -710,6 +714,7 @@ function localView(kind: LocalView): ReactNode {
       sounds: (enabled: boolean) => void changeGeneral("sounds", "set_voice_sounds", { enabled }),
       speaking: SET.speaking, speakingError,
       languages: (picked: LanguageCode[]) => void pickLanguages(picked),
+      phoneDictation: SET.phoneDictation, phoneDictationSaving, pickPhoneDictation: (language: SpeechLanguage | null) => void pickPhoneDictation(language),
       voiceModels: SET.voiceModels, voiceSaving, pickVoiceModel: (job: VoiceJob, model: string | null, voice: string | null) => void pickVoiceModel(job, model, voice),
     }) : null;
     case "appearance": return createElement(AppearanceView);
@@ -783,6 +788,35 @@ async function pickLanguages(languages: LanguageCode[]) {
     speakingError = String(error); speakingNext = null;
     SET.speaking = saved;
   } finally { speakingSaving = false; redrawSettings(); }
+}
+
+let phoneDictationSaving: PhoneDictationSaving = { state: "idle", problem: null };
+async function readPhoneDictation() {
+  try { SET.phoneDictation = await invoke<PhoneDictation | null>("phone_dictation"); } catch (error) { console.warn(error); }
+}
+
+/// Saves where dictation is written; a language the phone lacks downloads first. Another pick
+/// meanwhile wins, as a download may wait a long time.
+let phoneDictationPick = 0;
+async function pickPhoneDictation(language: SpeechLanguage | null) {
+  const shown = SET.phoneDictation;
+  if (!shown) return;
+  const pick = ++phoneDictationPick;
+  const show = (saving: PhoneDictationSaving) => { phoneDictationSaving = saving; redrawSettings(); };
+  let problem: string | null = null;
+
+  try {
+    if (language !== null && shown.languages.some(known => known.language === language && !known.installed)) {
+      show({ state: "downloading", language });
+      if (!await invoke<boolean>("download_speech_language", { language })) problem = downloadsLater(language);
+    }
+    if (pick !== phoneDictationPick) return;
+    if (problem === null) await invoke("set_phone_dictation", { language });
+  } catch (error) { problem = String(error); }
+
+  if (pick !== phoneDictationPick) return;
+  await readPhoneDictation();
+  show({ state: "idle", problem });
 }
 
 // A change shows at once and makes a read before or during it stale; the server answers

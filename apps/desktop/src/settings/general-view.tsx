@@ -4,6 +4,7 @@ import { VoiceModelRows, type VoiceSaving } from "./voice-models-view.tsx";
 import type { BackgroundWork, MacSettings, NoticeVoice, PauseLength, PrivacyShield } from "./settings.ts";
 import { blockApp, unblockApp } from "./privacy-state.ts";
 import { screenOptionsShown, withGroup, type MacAccess } from "./mac-settings-state.ts";
+import { dictationLabel, dictationNote, dictationOptions, languageOf, type DictationOption, type PhoneDictation, type PhoneDictationSaving, type SpeechLanguage } from "./phone-dictation-state.ts";
 import { afterPick, isPicked, languageOptions, speakingLabel, speakingNote, type LanguageCode, type LanguageOption, type SpeakingLanguages } from "./speaking-state.ts";
 import { MOBILE } from "../ui/platform.ts";
 import { Combo, type ComboAfterPick } from "./combo-view.tsx";
@@ -64,6 +65,11 @@ interface VoiceProps {
   /// Why the server refused the last pick.
   speakingError: string | null;
   languages(picked: LanguageCode[]): void;
+  /// Where dictation is written; null where the phone cannot do it, and on a computer.
+  phoneDictation: PhoneDictation | null;
+  phoneDictationSaving: PhoneDictationSaving;
+  /// Writes dictation on this phone in `language`, or on the server for null.
+  pickPhoneDictation(language: SpeechLanguage | null): void;
   /// What hears the user and what reads aloud; null when the server has no such setting.
   voiceModels: VoiceModels | null;
   /// The voice pick the server is saving, or why it refused the last.
@@ -79,7 +85,8 @@ const voiceNotes: Record<NoticeVoice, string> = { ask: "Shown by the assistant o
 export function VoiceView(p: VoiceProps) {
   const s = p.settings, busy = p.busy.size > 0;
   return <>{p.voiceModels && <Group title="Models"><div className="djobs-box"><div className="djobs"><VoiceModelRows models={p.voiceModels} saving={p.voiceSaving} pick={p.pickVoiceModel} /></div></div></Group>}
-    {(p.speaking || p.live) && <Group title="Listening">
+    {(p.speaking || p.live || p.phoneDictation) && <Group title="Listening">
+      {p.phoneDictation && <PhoneDictationSetting dictation={p.phoneDictation} saving={p.phoneDictationSaving} pick={p.pickPhoneDictation} />}
       {p.speaking && <SpeakingLanguagesSetting speaking={p.speaking} busy={busy} error={p.speakingError} pick={p.languages} />}
       {p.live && <><div className="dtoggle"><span><b>When I stop talking</b><small>{s.send_on_pause ? "Sends after a short pause. Saying “send” sends at once." : "Pauses never send. Say “send” or “stop” when you are done."}</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="When I stop talking"><button className="dchip" role="radio" aria-checked={s.send_on_pause} aria-pressed={s.send_on_pause} data-pause="1" disabled={busy} onClick={() => p.pause(true)}>Send when I stop talking</button><button className="dchip" role="radio" aria-checked={!s.send_on_pause} aria-pressed={!s.send_on_pause} data-pause="0" disabled={busy} onClick={() => p.pause(false)}>Wait until I say “send”</button></div>
       {s.send_on_pause && <div className="dset-nest"><div className="dtoggle"><span><b>Pause before sending</b><small>How long you stay quiet before live mode sends what you said</small></span></div><div className="dchips dgap" role="radiogroup" aria-label="Pause before sending">{pauses.map(([key, label]) => { const on = (s.pause_length ?? "normal") === key; return <button key={key} className="dchip" role="radio" aria-checked={on} aria-pressed={on} data-wait={key} disabled={busy} onClick={() => p.pauseLength(key)}>{label}</button>; })}</div></div>}</>}
@@ -125,6 +132,28 @@ function PrivacySetting(p: { shield: PrivacyShield; busy: boolean; change(shield
       </div>
     </Group>}
   </>;
+}
+
+/// Where dictation is written: a dropdown of the server and the languages this phone can write itself.
+function PhoneDictationSetting(p: { dictation: PhoneDictation; saving: PhoneDictationSaving; pick(language: SpeechLanguage | null): void }) {
+  const label = dictationLabel(p.dictation, p.saving);
+  const search = (query: string) => {
+    const options = dictationOptions(p.dictation, query);
+    return { options, note: options.length ? null : <div className="dcombo-note">No language matches.</div> };
+  };
+  const group = (option: DictationOption) => option.kind === "server" ? null : option.installed ? "On this phone" : "Downloads to this phone";
+
+  return <div className="dtoggle"><span><b>Dictation</b><small role="status">{dictationNote(p.dictation, p.saving)}</small></span>
+    <Combo toolbar={null} disabled={null} id="phoneDictation" label={`Dictation: ${label}`} field={<span>{label}</span>} listLabel="Dictation" searchLabel="Search languages" placeholder="Search languages"
+      locked={false} multiple={false} size="dcombo-narrow" search={search} optionKey={option => languageOf(option) ?? "server"}
+      selected={option => languageOf(option) === p.dictation.language} row={option => <span className="dcombo-name"><b>{option.kind === "server" ? "Your server" : option.name}</b></span>}
+      heading={(options, index) => {
+        const option = options[index], before = options[index - 1];
+        const title = option === undefined ? null : group(option);
+        return before !== undefined && group(before) === title ? null : title;
+      }}
+      pick={option => { p.pick(languageOf(option)); return "close"; }} />
+  </div>;
 }
 
 /// The languages Thingy listens for: a dropdown of Automatic and the languages, each pick

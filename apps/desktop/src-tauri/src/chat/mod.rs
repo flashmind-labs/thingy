@@ -6,6 +6,7 @@ pub(crate) mod browser;
 pub(crate) mod clipboard;
 pub(crate) mod dictation;
 pub(crate) mod files;
+pub(crate) mod phone_speech;
 pub(crate) mod photos;
 pub(crate) mod sessions;
 

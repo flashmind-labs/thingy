@@ -331,6 +331,48 @@ for (const [phone, use] of Object.entries(PHONES)) test.describe(`on ${phone}`, 
     expect(await page.evaluate(() => { const at = document.activeElement; return at ? getComputedStyle(at).outlineStyle : null; })).not.toBe("none");
   });
 
+  test("dictation can move to a phone that writes speech itself, once its language is there", async ({ page }) => {
+    const languages = (spanish: boolean) => [{ language: "en-US", installed: true }, { language: "es-ES", installed: spanish }];
+    const picks = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_phone_dictation").map(call => call.args.language));
+    await openApp(page, { phone_dictation: { language: null, languages: languages(false) }, download_speech_language: false, set_phone_dictation: null });
+    await openSettings(page, /Voice/);
+    const field = page.locator("#phoneDictation"), row = page.locator(".dtoggle", { has: field });
+    const pick = async (name: string) => { await field.tap(); await page.getByRole("option", { name }).tap(); };
+    await expect(field).toHaveText("Your server");
+    await field.tap();
+    await expect(page.getByRole("option")).toHaveText(["Your server", "English (United States)", "Spanish (Spain)"]);
+    await field.tap();
+
+    // A language the phone puts off downloading changes nothing yet.
+    await pick("Spanish (Spain)");
+    await expect(row).toContainText("This phone will download Spanish (Spain) when it can");
+    await expect(field).toHaveText("Your server");
+    expect(await picks()).toEqual([]);
+
+    // Another pick wins over a download that has not ended.
+    await page.evaluate(value => { window.__navigation.respond("download_speech_language", true); window.__navigation.hold("download_speech_language"); window.__navigation.respond("phone_dictation", value); }, { language: "en-US", languages: languages(false) });
+    await pick("Spanish (Spain)");
+    await expect(row).toContainText("Getting Spanish (Spain) ready on this phone");
+    await pick("English (United States)");
+    await expect(field).toHaveText("English (United States)");
+    await expect(row).toContainText("The sound stays on it.");
+    await page.evaluate(() => window.__navigation.release("download_speech_language"));
+    expect(await picks()).toEqual(["en-US"]);
+
+    // One that ends is used at once.
+    await page.evaluate(value => window.__navigation.respond("phone_dictation", value), { language: "es-ES", languages: languages(true) });
+    await pick("Spanish (Spain)");
+    await expect(field).toHaveText("Spanish (Spain)");
+    expect(await picks()).toEqual(["en-US", "es-ES"]);
+  });
+
+  test("a phone that cannot write speech itself has no dictation setting", async ({ page }) => {
+    await openApp(page, { phone_dictation: null });
+    await openSettings(page, /Voice/);
+    await expect(page.getByRole("dialog", { name: "Settings" }).getByText("Voice notes")).toBeVisible();
+    await expect(page.locator("#phoneDictation")).toHaveCount(0);
+  });
+
   for (const view of ["chats", "memories", "routines", "skills", "apps"] as const) test(`${view} opens without the keyboard`, async ({ page }) => {
     await openApp(page);
     await PLACES[view](page);
