@@ -1,5 +1,9 @@
 //! Sharing a chat, end to end: an app previews, makes, lists and cancels a
-//! share over HTTP, and the server keeps only the chat's text.
+//! share over HTTP, and the server keeps only the chat's text. `peers` has the
+//! tests with two servers.
+
+#[path = "shares/peers.rs"]
+mod peers;
 
 use async_trait::async_trait;
 use chrono::{TimeDelta, Utc};
@@ -13,17 +17,18 @@ use flashmind::{
 use html5ever::tokenizer::{
     BufferQueue, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
 };
-use iroh::{EndpointId, SecretKey};
+use iroh::{Endpoint, EndpointId, SecretKey, address_lookup::memory::MemoryLookup};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, html};
-use std::{cell::Cell, sync::Arc};
+use std::{cell::Cell, sync::Arc, time::Duration};
 use thingy_server::{
-    account::user::User,
+    account::{credentials::CredentialKey, instance::InstanceConfig, user::User},
     agent::models::ModelChoices,
     api::http,
-    app::{App, ServerTools, Sharing},
+    app::{App, ServerTools, ShareTimes, Sharing},
     protocol::{
-        ApiError, Approval, CancelShare, Chat, DeleteSession, ListShares, MakeShare, PreviewShare,
-        RenameSession, ShareState, ShareTicket, SharedCopy, Speaker, Upload, client::Client,
+        ApiError, Approval, CancelShare, Chat, DeleteSession, ListShares, MakeShare, OpenShare,
+        PreviewShare, RenameSession, SecretText, ShareSecret, ShareState, ShareTicket, SharedCopy,
+        Speaker, Upload, client::Client,
     },
     push::Pulse,
     store::{CreateRun, FinishedTurn, RunStatus, Step, StepBody, TestDb, TurnRecord},
@@ -113,24 +118,66 @@ impl LlmProvider for Replies {
 }
 
 struct Harness {
-    _db: TestDb,
+    db: TestDb,
+    setup: Setup,
     app: Arc<App>,
     apps: http::Local,
     server: EndpointId,
     /// The account the app is signed in to.
     user: Arc<User>,
+    /// Where this server finds the others.
+    lookup: MemoryLookup,
+}
+
+/// What a server keeps when it restarts, besides its database.
+#[derive(Clone)]
+struct Setup {
+    key: SecretKey,
+    sharing: Sharing,
+    /// Whether its iroh endpoint starts.
+    iroh: bool,
+    times: ShareTimes,
+    name: Option<&'static str>,
+}
+
+impl Default for Setup {
+    fn default() -> Self {
+        Self {
+            key: SecretKey::generate(),
+            sharing: Sharing::On,
+            iroh: true,
+            times: ShareTimes {
+                redial: Duration::from_millis(20),
+                redial_most: Duration::from_millis(100),
+                ..ShareTimes::default()
+            },
+            name: None,
+        }
+    }
 }
 
 impl Harness {
     async fn new() -> Self {
-        let server = SecretKey::generate().public();
-        Self::sharing(Sharing::new(true, true, server), server).await
+        Self::with(Setup::default()).await
     }
 
-    async fn sharing(sharing: Sharing, server: EndpointId) -> Self {
-        let db = TestDb::new().await.expect("test database");
+    async fn with(setup: Setup) -> Self {
+        Self::on(TestDb::new().await.expect("test database"), setup).await
+    }
+
+    /// A server on the database `db`.
+    async fn on(db: TestDb, setup: Setup) -> Self {
+        let mut instance = InstanceConfig::default();
+
+        if let Some(name) = setup.name {
+            instance.name = name.to_owned();
+        }
+
         let tools = ServerTools {
-            sharing,
+            sharing: setup.sharing,
+            share_times: setup.times,
+            instance,
+            credential_key: Some(CredentialKey::derive(&setup.key)),
             ..ServerTools::default()
         };
         let app = App::new(
@@ -140,9 +187,18 @@ impl Harness {
             tools,
             ModelChoices::only("openai:test".parse().expect("a model")),
         );
-        let apps = http::Local::start(app.clone(), &SecretKey::generate(), Pulse::manual())
-            .await
-            .expect("the apps' HTTP starts");
+        let apps = match setup.iroh {
+            true => http::Local::start_with_iroh(app.clone(), &setup.key, Pulse::manual()).await,
+            false => http::Local::start(app.clone(), &setup.key, Pulse::manual()).await,
+        }
+        .expect("the apps' HTTP starts");
+        let lookup = MemoryLookup::new();
+
+        if let Some(router) = apps.iroh() {
+            let lookups = router.endpoint().address_lookup();
+            lookups.expect("an open endpoint").add(lookup.clone());
+        }
+
         let user = app
             .sign_in(&phone().public())
             .await
@@ -150,12 +206,31 @@ impl Harness {
             .expect("the first key owns the server")
             .user;
         Self {
-            _db: db,
+            db,
             app,
             apps,
-            server,
+            server: setup.key.public(),
+            setup,
             user,
+            lookup,
         }
+    }
+
+    /// Stops the server.
+    async fn stop(self) -> Stopped {
+        let router = self.apps.iroh().expect("a server with an endpoint");
+        router.shutdown().await.expect("the server stops");
+        Stopped {
+            db: self.db,
+            setup: self.setup,
+        }
+    }
+
+    fn endpoint(&self) -> &Endpoint {
+        self.apps
+            .iroh()
+            .expect("a server with an endpoint")
+            .endpoint()
     }
 
     fn client(&self) -> Client {
@@ -215,6 +290,18 @@ impl Harness {
         };
         assert_eq!(api_error(client.call(&make).await), preview);
         preview
+    }
+}
+
+/// A server that is not running.
+struct Stopped {
+    db: TestDb,
+    setup: Setup,
+}
+
+impl Stopped {
+    async fn start(self) -> Harness {
+        Harness::on(self.db, self.setup).await
     }
 }
 
@@ -576,26 +663,43 @@ async fn a_share_of_another_account_is_not_found() {
 
 #[tokio::test]
 async fn sharing_needs_iroh_and_a_saved_key() {
-    let server = SecretKey::generate().public();
+    let link = ShareTicket {
+        server: SecretKey::generate().public(),
+        secret: ShareSecret([7; 32]),
+    };
 
-    for (sharing, setting) in [
-        (Sharing::new(false, true, server), "iroh"),
-        (Sharing::new(false, false, server), "iroh"),
-        (Sharing::new(true, false, server), "secret_key"),
+    for (sharing, iroh, says) in [
+        (Sharing::new(false, true), false, "iroh = true"),
+        (Sharing::new(false, false), false, "iroh = true"),
+        (Sharing::new(true, false), true, "secret_key"),
+        // The endpoint did not start.
+        (Sharing::new(true, true), false, "could not start iroh"),
     ] {
-        let h = Harness::sharing(sharing, server).await;
+        let h = Harness::with(Setup {
+            sharing,
+            iroh,
+            ..Setup::default()
+        })
+        .await;
         let chat = h.chat_of(vec![asked("hi")]).await;
         let client = h.client();
         let make = MakeShare {
             session_id: chat,
             person: None,
         };
+        let open = OpenShare {
+            link: SecretText::new(link.web_url()),
+        };
 
-        let refusal = api_error(client.call(&make).await);
-        assert!(
-            matches!(&refusal, ApiError::BadRequest { message } if message.contains(setting)),
-            "{refusal:?}"
-        );
+        for refusal in [
+            api_error(client.call(&make).await),
+            api_error(client.call(&open).await),
+        ] {
+            assert!(
+                matches!(&refusal, ApiError::BadRequest { message } if message.contains(says)),
+                "{refusal:?}"
+            );
+        }
         // The text can still be looked at, and nothing was shared.
         client
             .call(&PreviewShare { session_id: chat })

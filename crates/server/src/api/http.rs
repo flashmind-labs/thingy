@@ -156,6 +156,11 @@ impl Local {
         &self.url
     }
 
+    /// What serves it over iroh, when started with it.
+    pub fn iroh(&self) -> Option<&IrohRouter> {
+        self.iroh.as_ref()
+    }
+
     /// Where a client reaches it over iroh, when started with it: the
     /// endpoint id and the local addresses to dial.
     pub fn iroh_addr(&self) -> Option<EndpointAddr> {

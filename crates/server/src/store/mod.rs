@@ -30,7 +30,9 @@ mod bots;
 mod chat_allows;
 pub(crate) use chat_allows::ChatAllow;
 mod chat_shares;
-pub(crate) use chat_shares::{CancelledShare, NewShare, ShareRow};
+pub(crate) use chat_shares::{
+    Asked, AskedShare, CancelledShare, NewShare, PeerAsk, PersonRow, RequestRow, ShareRow, Standing,
+};
 mod chats;
 mod credentials;
 mod cron_jobs;
@@ -46,6 +48,8 @@ mod files;
 mod grants;
 mod habits;
 mod highlights;
+mod incoming_shares;
+pub(crate) use incoming_shares::{IncomingRow, NewIncoming};
 mod instance;
 pub(crate) use habits::DuplicateHabit;
 pub use habits::{HabitDay, HabitStatus, HabitSummary};

@@ -4,6 +4,7 @@
 use super::*;
 use crate::{
     agent::models::ModelChoices,
+    api::peer,
     app::{App, ServerTools, Sharing, testing::NoModel},
     protocol::{ShareState, ShareTicket, SharedCopy, http},
     store::{TestDb, test_chat, test_turn},
@@ -16,9 +17,8 @@ use std::sync::Arc;
 async fn a_share_keeps_the_previewed_text_and_only_a_hash_of_its_secret() {
     let db = TestDb::new().await.expect("a test database");
     let store = db.store().await.expect("a store");
-    let server = SecretKey::generate().public();
     let tools = ServerTools {
-        sharing: Sharing::On(server),
+        sharing: Sharing::On,
         ..ServerTools::default()
     };
     let app = App::new(
@@ -28,6 +28,8 @@ async fn a_share_keeps_the_previewed_text_and_only_a_hash_of_its_secret() {
         tools,
         ModelChoices::only("openai:test".parse().expect("a model name")),
     );
+    let endpoint = peer::bind_local(SecretKey::generate(), 0).await;
+    let _sharing = app.shares().start(endpoint.expect("an endpoint"));
     let account = store.account("alice").await.expect("the store");
     let user = app.user_for(&account.expect("alice has an account"));
     let key = UserKey::for_test("alice");

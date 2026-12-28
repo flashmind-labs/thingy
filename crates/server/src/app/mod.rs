@@ -40,7 +40,7 @@ mod voice;
 pub use live_talk::TalkError;
 pub use notice::{Answer, Draws, Message, Reach, Sight, UserNotice};
 pub(crate) use owner_models::openrouter_model;
-pub use shares::{Shares, Sharing};
+pub use shares::{ShareTimes, Shares, Sharing};
 pub(crate) use vault::VaultProxy;
 pub use voice::LiveTranscription;
 
@@ -165,7 +165,7 @@ pub struct App {
     /// The agents running in chat turns, and their calls waiting for the user.
     agents: agents::Agents,
     /// Chat text shared with other servers.
-    shares: Shares,
+    shares: Arc<Shares>,
     /// The server's one owner (see `crate::account::instance`).
     instance: Instance,
     /// Agents that read finished chats over (see `crate::memory::watchers`).
@@ -237,6 +237,8 @@ pub struct ServerTools {
     pub server_id: Option<EndpointId>,
     /// Whether chats can be shared with other servers; off by default.
     pub sharing: Sharing,
+    /// How long shares live and how soon a server is asked again.
+    pub share_times: ShareTimes,
     /// Live OAuth provider runtime (ChatGPT + OpenRouter hot-swap).
     pub provider_auth: Option<Arc<ProviderAuthRuntime>>,
     /// Live configurable server service keys runtime.
@@ -340,6 +342,7 @@ impl App {
             http_listen,
             server_id,
             sharing,
+            share_times,
             provider_auth,
             server_keys,
             browser,
@@ -373,6 +376,15 @@ impl App {
         let memory_model = memory_model.unwrap_or_else(|| RoleModel {
             model: llm.model.clone(),
             thinking: ReasoningLevel::Off,
+        });
+        let instance = Instance::new(instance);
+        let shares = Shares::new(shares::SharesSetup {
+            sharing,
+            times: share_times,
+            store: store.clone(),
+            notifications: notifications.clone(),
+            credential_key: credential_key.clone(),
+            name: instance.given_name().map(str::to_owned),
         });
         Arc::new(Self {
             store,
@@ -427,8 +439,8 @@ impl App {
             listeners: crate::routines::listeners::Hub::default(),
             subagents,
             agents: agents::Agents::default(),
-            shares: Shares::new(sharing),
-            instance: Instance::new(instance),
+            shares: Arc::new(shares),
+            instance,
             watchers: crate::memory::watchers::Hub::default(),
             credential_key,
             vault,
@@ -547,7 +559,7 @@ impl App {
         self.server_id
     }
 
-    pub fn shares(&self) -> &Shares {
+    pub fn shares(&self) -> &Arc<Shares> {
         &self.shares
     }
 

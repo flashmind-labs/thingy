@@ -1,11 +1,13 @@
-//! Shares of a chat's text that the user made, and the keys they saved.
+//! Shares of a chat's text that the user made, the servers that ask for them,
+//! and the keys the user saved. A peer's queries take its key from the
+//! connection, and no user.
 
 use super::{Store, chats::SESSION_TITLE};
 use crate::{account::user::UserKey, protocol::ShareState};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use iroh::EndpointId;
-use sqlx::Row;
+use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 /// A share to save.
@@ -17,8 +19,9 @@ pub(crate) struct NewShare<'a> {
     pub(crate) copy: &'a [u8],
     pub(crate) secret_hash: &'a [u8],
     pub(crate) state: ShareState,
-    /// The one key that may fetch it; without one it waits for an approval.
-    pub(crate) bound_key: Option<EndpointId>,
+    /// The saved person whose key alone may fetch it; without one it waits for
+    /// an approval.
+    pub(crate) person: Option<Uuid>,
     pub(crate) expires_at: DateTime<Utc>,
 }
 
@@ -39,6 +42,64 @@ pub(crate) enum CancelledShare {
     NotFound,
 }
 
+/// A server that waits for the user's approval.
+pub(crate) struct RequestRow {
+    pub(crate) id: Uuid,
+    pub(crate) share: Uuid,
+    pub(crate) title: String,
+    pub(crate) code: String,
+    pub(crate) claimed_name: Option<String>,
+    /// The name the user saved its key under.
+    pub(crate) person: Option<String>,
+}
+
+/// A key the user saved.
+pub(crate) struct PersonRow {
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
+}
+
+/// What a peer asks with.
+pub(crate) struct PeerAsk<'a> {
+    pub(crate) secret_hash: &'a [u8],
+    pub(crate) key: &'a EndpointId,
+    pub(crate) claimed_name: Option<&'a str>,
+    pub(crate) code: &'a str,
+    /// The most keys that may ask for one share.
+    pub(crate) most: i64,
+}
+
+/// What `Store::ask_for_share` found.
+pub(crate) enum Asked {
+    Found(AskedShare),
+    /// As many keys asked for the share as may.
+    Full,
+    Unavailable,
+}
+
+pub(crate) struct AskedShare {
+    pub(crate) id: Uuid,
+    /// Who made it.
+    pub(crate) user: String,
+    pub(crate) expires_at: DateTime<Utc>,
+    /// Whether the user has a new request to answer.
+    pub(crate) new_request: bool,
+}
+
+/// What a share is to one peer, now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Standing {
+    /// The user has not answered.
+    Waiting,
+    Approved,
+    Unavailable,
+}
+
+/// How a share that is not delivered ends: its text goes, and one that
+/// expired already stays expired.
+const CANCEL: &str = "copy = NULL, state = CASE WHEN expires_at <= now() AND state <> 'cancelled'
+    THEN state ELSE 'cancelled' END";
+
 /// A state as the `state` column names it.
 fn share_state(name: &str) -> ShareState {
     name.parse().unwrap_or(ShareState::Unknown)
@@ -57,12 +118,33 @@ impl Store {
         .await?)
     }
 
-    /// Saves a share of a chat the caller has checked is the user's.
+    /// Saves a share of a chat the caller has checked is the user's; `false`
+    /// when they have no such person. Removing the person at the same time
+    /// waits for this, and then cancels the share.
     pub(crate) async fn create_chat_share(
         &self,
         user: &UserKey,
         share: NewShare<'_>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
+        let mut tx = self.pool.begin().await?;
+        let bound_key: Option<Vec<u8>> = match share.person {
+            Some(person) => {
+                let key = sqlx::query_scalar(
+                    "SELECT key FROM share_people WHERE id = $1 AND user_id = $2 FOR SHARE",
+                )
+                .bind(person)
+                .bind(user.as_ref())
+                .fetch_optional(&mut *tx)
+                .await?;
+
+                if key.is_none() {
+                    return Ok(false);
+                }
+
+                key
+            }
+            None => None,
+        };
         sqlx::query(
             "INSERT INTO chat_shares (id, user_id, chat_id, title, copy, secret_hash, state,
                  bound_key, expires_at)
@@ -75,11 +157,12 @@ impl Store {
         .bind(share.copy)
         .bind(share.secret_hash)
         .bind(<&str>::from(share.state))
-        .bind(share.bound_key.map(|key| key.as_bytes().to_vec()))
+        .bind(bound_key)
         .bind(share.expires_at)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
-        Ok(())
+        tx.commit().await?;
+        Ok(true)
     }
 
     /// The shares the user made, newest first.
@@ -128,38 +211,305 @@ impl Store {
             Some(_) => {}
         }
 
-        sqlx::query(
-            "UPDATE chat_shares SET copy = NULL,
-                 state = CASE WHEN expires_at <= now() AND state <> 'cancelled' THEN state
-                     ELSE 'cancelled' END
-             WHERE id = $1",
-        )
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query("DELETE FROM chat_share_requests WHERE share_id = $1")
+        sqlx::query(&format!("UPDATE chat_shares SET {CANCEL} WHERE id = $1"))
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        drop_requests(&mut tx, id).await?;
         tx.commit().await?;
         Ok(CancelledShare::Cancelled)
     }
 
-    /// The key the user saved as person `id`.
-    pub(crate) async fn share_person_key(
+    /// The servers that wait for the user, by share.
+    pub(crate) async fn share_requests(&self, user: &UserKey) -> Result<Vec<RequestRow>> {
+        sqlx::query(
+            "SELECT r.id, r.share_id, s.title, r.code, r.claimed_name, p.name AS person
+             FROM chat_share_requests r
+             JOIN chat_shares s ON s.id = r.share_id
+             LEFT JOIN share_people p ON p.user_id = s.user_id AND p.key = r.requester_key
+             WHERE s.user_id = $1 AND s.state = 'open' AND s.expires_at > now() AND NOT r.refused
+             ORDER BY s.created_at, r.id",
+        )
+        .bind(user.as_ref())
+        .fetch_all(&self.pool)
+        .await?
+        .iter()
+        .map(|row| {
+            Ok(RequestRow {
+                id: row.try_get("id")?,
+                share: row.try_get("share_id")?,
+                title: row.try_get("title")?,
+                code: row.try_get("code")?,
+                claimed_name: row.try_get("claimed_name")?,
+                person: row.try_get("person")?,
+            })
+        })
+        .collect()
+    }
+
+    /// Binds the share that request `id` asks for to the requester's key, drops
+    /// the share's requests, and saves the key under `save_as`. Returns the
+    /// share, or `None` when the request no longer waits.
+    pub(crate) async fn approve_share_request(
         &self,
         user: &UserKey,
         id: Uuid,
-    ) -> Result<Option<EndpointId>> {
-        let key: Option<Vec<u8>> =
-            sqlx::query_scalar("SELECT key FROM share_people WHERE id = $1 AND user_id = $2")
-                .bind(id)
-                .bind(user.as_ref())
-                .fetch_optional(&self.pool)
-                .await?;
-        key.map(|key| Ok(EndpointId::from_bytes(key.as_slice().try_into()?)?))
-            .transpose()
+        save_as: Option<&str>,
+    ) -> Result<Option<Uuid>> {
+        let mut tx = self.pool.begin().await?;
+
+        if !lock_requested_share(&mut tx, user, id).await? {
+            return Ok(None);
+        }
+
+        let bound: Option<(Uuid, Vec<u8>)> = sqlx::query_as(
+            "UPDATE chat_shares s SET state = 'bound', bound_key = r.requester_key
+             FROM chat_share_requests r
+             WHERE r.id = $1 AND NOT r.refused AND s.id = r.share_id
+                 AND s.state = 'open' AND s.expires_at > now()
+             RETURNING s.id, s.bound_key",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((share, key)) = bound else {
+            return Ok(None);
+        };
+        drop_requests(&mut tx, share).await?;
+
+        if let Some(name) = save_as {
+            sqlx::query(
+                "INSERT INTO share_people (id, user_id, key, name) VALUES ($1, $2, $3, $4)
+                 ON CONFLICT (user_id, key) DO UPDATE SET name = excluded.name",
+            )
+            .bind(Uuid::new_v4())
+            .bind(user.as_ref())
+            .bind(key)
+            .bind(name)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
+        Ok(Some(share))
     }
+
+    /// Refuses request `id` and leaves its share open to other keys. Returns
+    /// the share, or `None` when the request no longer waits.
+    pub(crate) async fn refuse_share_request(
+        &self,
+        user: &UserKey,
+        id: Uuid,
+    ) -> Result<Option<Uuid>> {
+        let mut tx = self.pool.begin().await?;
+
+        if !lock_requested_share(&mut tx, user, id).await? {
+            return Ok(None);
+        }
+
+        let share = sqlx::query_scalar(
+            "UPDATE chat_share_requests r SET refused = TRUE FROM chat_shares s
+             WHERE r.id = $1 AND NOT r.refused AND s.id = r.share_id
+                 AND s.state = 'open' AND s.expires_at > now()
+             RETURNING r.share_id",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(share)
+    }
+
+    /// The keys the user saved, by name.
+    pub(crate) async fn share_people(&self, user: &UserKey) -> Result<Vec<PersonRow>> {
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT id, name FROM share_people WHERE user_id = $1 ORDER BY name, id",
+        )
+        .bind(user.as_ref())
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, name)| PersonRow { id, name })
+            .collect())
+    }
+
+    /// Forgets saved person `id` and cancels the shares bound to their key that
+    /// are not delivered. Returns those shares, or `None` for no such person.
+    pub(crate) async fn remove_share_person(
+        &self,
+        user: &UserKey,
+        id: Uuid,
+    ) -> Result<Option<Vec<Uuid>>> {
+        let mut tx = self.pool.begin().await?;
+        let key: Option<Vec<u8>> = sqlx::query_scalar(
+            "DELETE FROM share_people WHERE id = $1 AND user_id = $2 RETURNING key",
+        )
+        .bind(id)
+        .bind(user.as_ref())
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(key) = key else {
+            return Ok(None);
+        };
+        let cancelled = sqlx::query_scalar(&format!(
+            "UPDATE chat_shares SET {CANCEL}
+             WHERE user_id = $1 AND bound_key = $2 AND state = 'bound' RETURNING id"
+        ))
+        .bind(user.as_ref())
+        .bind(key)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Some(cancelled))
+    }
+
+    /// Finds the share a peer asks for, and saves its request when the share
+    /// is open and the key is new to it.
+    pub(crate) async fn ask_for_share(&self, ask: PeerAsk<'_>) -> Result<Asked> {
+        let mut tx = self.pool.begin().await?;
+        let share = sqlx::query(
+            "SELECT id, user_id, bound_key, expires_at FROM chat_shares
+             WHERE secret_hash = $1 AND state IN ('open', 'bound') AND copy IS NOT NULL
+                 AND expires_at > now()
+             FOR UPDATE",
+        )
+        .bind(ask.secret_hash)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(share) = share else {
+            return Ok(Asked::Unavailable);
+        };
+        let key = &ask.key.as_bytes()[..];
+        let mut found = AskedShare {
+            id: share.try_get("id")?,
+            user: share.try_get("user_id")?,
+            expires_at: share.try_get("expires_at")?,
+            new_request: false,
+        };
+
+        if let Some(bound) = share.try_get::<Option<Vec<u8>>, _>("bound_key")? {
+            return Ok(if bound == key {
+                Asked::Found(found)
+            } else {
+                Asked::Unavailable
+            });
+        }
+
+        let refused: Option<bool> = sqlx::query_scalar(
+            "SELECT refused FROM chat_share_requests WHERE share_id = $1 AND requester_key = $2",
+        )
+        .bind(found.id)
+        .bind(key)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        match refused {
+            Some(true) => return Ok(Asked::Unavailable),
+            Some(false) => return Ok(Asked::Found(found)),
+            None => {}
+        }
+
+        let asked: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM chat_share_requests WHERE share_id = $1")
+                .bind(found.id)
+                .fetch_one(&mut *tx)
+                .await?;
+
+        if asked >= ask.most {
+            return Ok(Asked::Full);
+        }
+
+        sqlx::query(
+            "INSERT INTO chat_share_requests (id, share_id, requester_key, claimed_name, code)
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(Uuid::new_v4())
+        .bind(found.id)
+        .bind(key)
+        .bind(ask.claimed_name)
+        .bind(ask.code)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        found.new_request = true;
+        Ok(Asked::Found(found))
+    }
+
+    /// What `share` is to the peer with `key`, now.
+    pub(crate) async fn share_standing(&self, share: Uuid, key: &EndpointId) -> Result<Standing> {
+        let approved: Option<bool> = sqlx::query_scalar(
+            "SELECT s.state = 'bound' FROM chat_shares s
+             WHERE s.id = $1 AND s.copy IS NOT NULL AND s.expires_at > now()
+                 AND (s.state = 'bound' AND s.bound_key = $2
+                     OR s.state = 'open' AND EXISTS (
+                         SELECT 1 FROM chat_share_requests r
+                         WHERE r.share_id = s.id AND r.requester_key = $2 AND NOT r.refused))",
+        )
+        .bind(share)
+        .bind(&key.as_bytes()[..])
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(match approved {
+            Some(true) => Standing::Approved,
+            Some(false) => Standing::Waiting,
+            None => Standing::Unavailable,
+        })
+    }
+
+    /// The encoded copy of `share`, only while it is bound to `key`.
+    pub(crate) async fn approved_copy(
+        &self,
+        share: Uuid,
+        key: &EndpointId,
+    ) -> Result<Option<Vec<u8>>> {
+        Ok(sqlx::query_scalar(
+            "SELECT copy FROM chat_shares
+             WHERE id = $1 AND state = 'bound' AND bound_key = $2 AND copy IS NOT NULL
+                 AND expires_at > now()",
+        )
+        .bind(share)
+        .bind(&key.as_bytes()[..])
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    /// Records that the peer with `key` has the copy of `share`, and drops it
+    /// here. A share cancelled after the copy went out is delivered as well:
+    /// the other server has it.
+    pub(crate) async fn deliver_share(&self, share: Uuid, key: &EndpointId) -> Result<()> {
+        sqlx::query(
+            "UPDATE chat_shares SET state = 'delivered', copy = NULL
+             WHERE id = $1 AND bound_key = $2",
+        )
+        .bind(share)
+        .bind(&key.as_bytes()[..])
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+}
+
+/// Locks the user's share that request `id` asks for, so answers to its
+/// requests run one after the other; `false` when there is none.
+async fn lock_requested_share(tx: &mut PgConnection, user: &UserKey, id: Uuid) -> Result<bool> {
+    let share: Option<Uuid> = sqlx::query_scalar(
+        "SELECT s.id FROM chat_shares s JOIN chat_share_requests r ON r.share_id = s.id
+         WHERE r.id = $1 AND s.user_id = $2 FOR UPDATE OF s",
+    )
+    .bind(id)
+    .bind(user.as_ref())
+    .fetch_optional(tx)
+    .await?;
+    Ok(share.is_some())
+}
+
+async fn drop_requests(tx: &mut PgConnection, share: Uuid) -> Result<()> {
+    sqlx::query("DELETE FROM chat_share_requests WHERE share_id = $1")
+        .bind(share)
+        .execute(tx)
+        .await?;
+    Ok(())
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-//! Sharing a chat with another server: the requests of the sender's apps.
+//! Sharing a chat with another server: the requests of both users' apps.
 
 use super::Reply;
 use crate::{api::router::Cx, protocol::*};
@@ -23,4 +23,42 @@ pub(super) async fn list_shares(cx: Cx, _: ListShares) -> Reply<Vec<MadeShare>> 
 
 pub(super) async fn cancel_share(cx: Cx, CancelShare { id }: CancelShare) -> Reply<()> {
     cx.app.shares().cancel(&cx.user, id).await
+}
+
+pub(super) async fn list_share_requests(cx: Cx, _: ListShareRequests) -> Reply<Vec<ShareRequest>> {
+    cx.app.shares().requests(&cx.user).await
+}
+
+pub(super) async fn answer_share_request(
+    cx: Cx,
+    AnswerShareRequest {
+        id,
+        approve,
+        save_as,
+    }: AnswerShareRequest,
+) -> Reply<()> {
+    let shares = cx.app.shares();
+    shares.answer_request(&cx.user, id, approve, save_as).await
+}
+
+pub(super) async fn list_share_people(cx: Cx, _: ListSharePeople) -> Reply<Vec<SharePerson>> {
+    cx.app.shares().people(&cx.user).await
+}
+
+pub(super) async fn remove_share_person(
+    cx: Cx,
+    RemoveSharePerson { id }: RemoveSharePerson,
+) -> Reply<()> {
+    cx.app.shares().remove_person(&cx.user, id).await
+}
+
+pub(super) async fn open_share(cx: Cx, OpenShare { link }: OpenShare) -> Reply<IncomingShare> {
+    cx.app.shares().open(&cx.user, link.expose()).await
+}
+
+pub(super) async fn list_incoming_shares(
+    cx: Cx,
+    _: ListIncomingShares,
+) -> Reply<Vec<IncomingShare>> {
+    cx.app.shares().incoming(&cx.user).await
 }

@@ -5,10 +5,14 @@
 //!
 //! The desktop app on a Mac also dials in with `DESKTOP_ALPN` and stays
 //! connected, so the assistant can use that Mac (see `crate::app::desktop`).
+//!
+//! Another person's server dials in with `SHARE_ALPN` to ask for a shared chat
+//! (see `crate::app::shares`). That protocol reaches nothing else, and its key
+//! is never an account's.
 
 use crate::{
-    app::App,
-    protocol::{desktop::DESKTOP_ALPN, http::IROH_ALPN},
+    app::{App, shares::ShareExchange},
+    protocol::{SHARE_ALPN, desktop::DESKTOP_ALPN, http::IROH_ALPN},
 };
 use anyhow::{Context, Result};
 use hyper::server::conn::http1;
@@ -53,14 +57,39 @@ pub async fn bind_local(key: SecretKey, port: u16) -> Result<Endpoint> {
         .context("could not start iroh")
 }
 
-/// Serves `service` to the apps that connect to `endpoint`, and links the
-/// Macs that dial in for `app`. The router owns every connection's task:
-/// `Router::shutdown` ends them and closes the endpoint.
+/// Serves `service` to the apps that connect to `endpoint`, links the Macs that
+/// dial in for `app`, and turns sharing on when the config lets it. The router
+/// owns every connection's task: `Router::shutdown` ends them and closes the
+/// endpoint.
 pub fn serve(endpoint: Endpoint, service: axum::Router, app: Arc<App>) -> Router {
-    Router::builder(endpoint)
+    let exchange = app.shares().start(endpoint.clone());
+    let mut router = Router::builder(endpoint)
         .accept(IROH_ALPN, AppHttp { service })
-        .accept(DESKTOP_ALPN, DesktopLink { app })
-        .spawn()
+        .accept(DESKTOP_ALPN, DesktopLink { app });
+
+    if let Some(exchange) = exchange {
+        router = router.accept(SHARE_ALPN, ShareLink { exchange });
+    }
+
+    router.spawn()
+}
+
+/// Another server that asks for a share. The router drops this when it shuts
+/// down, which ends sharing and its tasks.
+#[derive(Debug)]
+struct ShareLink {
+    exchange: ShareExchange,
+}
+
+impl ProtocolHandler for ShareLink {
+    async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
+        self.exchange.answer(connection).await;
+        Ok(())
+    }
+
+    async fn shutdown(&self) {
+        self.exchange.stop();
+    }
 }
 
 /// A Mac's desktop app, connected for as long as it stays open.

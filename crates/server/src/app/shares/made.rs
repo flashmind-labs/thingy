@@ -1,21 +1,19 @@
-//! The shares a user makes: the frozen copy and its link.
+//! The shares a user makes: the frozen copy and its link, who asks for it, and
+//! the people the user saved.
 
 use super::{Shares, copy::sharable, secret_hash};
 use crate::{
     account::user::User,
     agent::steps,
     protocol::{
-        ApiError, HistoryEntry, MadeShare, SecretText, ShareSecret, ShareState, ShareTicket,
-        SharedCopy, SharedText, Speaker,
+        ApiError, HistoryEntry, MadeShare, SecretText, SharePerson, ShareRequest, ShareSecret,
+        ShareState, ShareTicket, SharedCopy, SharedText, Speaker,
     },
     store::{CancelledShare, NewShare},
 };
 use chacha20poly1305::aead::Generate;
-use chrono::{TimeDelta, Utc};
+use chrono::Utc;
 use uuid::Uuid;
-
-/// How long a link works.
-pub(super) const SHARE_LIFE: TimeDelta = TimeDelta::days(7);
 
 impl Shares {
     /// The text `make` would share of `chat`, as it is now.
@@ -31,35 +29,31 @@ impl Shares {
         chat: Uuid,
         person: Option<Uuid>,
     ) -> Result<MadeShare, ApiError> {
-        let server = self.server()?;
+        let server = self.exchange()?.endpoint.id();
         let (copy, encoded) = self.freeze(user, chat).await?;
-        let bound_key = match person {
-            Some(person) => Some(
-                user.share_person_key(person)
-                    .await?
-                    .ok_or(ApiError::NotFound {})?,
-            ),
-            None => None,
-        };
-
-        let state = match bound_key {
+        let state = match person {
             Some(_) => ShareState::Bound,
             None => ShareState::Open,
         };
         let secret = ShareSecret(<[u8; 32]>::generate());
         let id = Uuid::new_v4();
-        let expires_at = Utc::now() + SHARE_LIFE;
-        user.create_chat_share(NewShare {
-            id,
-            chat,
-            title: &copy.title,
-            copy: &encoded,
-            secret_hash: &secret_hash(&secret),
-            state,
-            bound_key,
-            expires_at,
-        })
-        .await?;
+        let expires_at = Utc::now() + self.times.life;
+        let made = user
+            .create_chat_share(NewShare {
+                id,
+                chat,
+                title: &copy.title,
+                copy: &encoded,
+                secret_hash: &secret_hash(&secret),
+                state,
+                person,
+                expires_at,
+            })
+            .await?;
+
+        if !made {
+            return Err(ApiError::NotFound {});
+        }
 
         let ticket = ShareTicket { server, secret };
         Ok(MadeShare {
@@ -91,12 +85,78 @@ impl Shares {
     /// Stops share `id` from being fetched; refused once it was delivered.
     pub async fn cancel(&self, user: &User, id: Uuid) -> Result<(), ApiError> {
         match user.cancel_chat_share(id).await? {
-            CancelledShare::Cancelled => Ok(()),
+            CancelledShare::Cancelled => {
+                self.wake(id);
+                Ok(())
+            }
             CancelledShare::Delivered => Err(ApiError::Conflict {
                 message: "the chat was delivered already".into(),
             }),
             CancelledShare::NotFound => Err(ApiError::NotFound {}),
         }
+    }
+
+    /// The servers that wait for the user's approval.
+    pub async fn requests(&self, user: &User) -> Result<Vec<ShareRequest>, ApiError> {
+        let requests = user.share_requests().await?;
+        Ok(requests
+            .into_iter()
+            .map(|request| ShareRequest {
+                id: request.id,
+                share_id: request.share,
+                title: request.title,
+                code: request.code,
+                claimed_name: request.claimed_name,
+                person: request.person,
+            })
+            .collect())
+    }
+
+    /// Approves request `id`, which binds its share to the requester's key and
+    /// saves the key under `save_as`; or refuses it, which leaves the share
+    /// open to others.
+    pub async fn answer_request(
+        &self,
+        user: &User,
+        id: Uuid,
+        approve: bool,
+        save_as: Option<String>,
+    ) -> Result<(), ApiError> {
+        let name = save_as.as_deref().map(str::trim);
+
+        if name == Some("") {
+            return Err(ApiError::bad_request("a saved person needs a name"));
+        }
+
+        let share = match approve {
+            true => user.approve_share_request(id, name).await?,
+            false => user.refuse_share_request(id).await?,
+        };
+        self.wake(share.ok_or(ApiError::NotFound {})?);
+        Ok(())
+    }
+
+    /// The keys the user saved, by name.
+    pub async fn people(&self, user: &User) -> Result<Vec<SharePerson>, ApiError> {
+        let people = user.share_people().await?;
+        Ok(people
+            .into_iter()
+            .map(|person| SharePerson {
+                id: person.id,
+                name: person.name,
+            })
+            .collect())
+    }
+
+    /// Forgets saved person `id` and cancels what they have not fetched.
+    pub async fn remove_person(&self, user: &User, id: Uuid) -> Result<(), ApiError> {
+        let cancelled = user.remove_share_person(id).await?;
+
+        for share in cancelled.ok_or(ApiError::NotFound {})? {
+            self.wake(share);
+        }
+
+        Ok(())
     }
 
     /// The text of the user's chat `chat` as a share holds it, and encoded.

@@ -74,6 +74,11 @@ impl Instance {
     pub fn name(&self) -> &str {
         &self.config.name
     }
+
+    /// The name the owner gave it; `None` for the default one.
+    pub(crate) fn given_name(&self) -> Option<&str> {
+        Some(self.name()).filter(|name| *name != default_name())
+    }
 }
 
 /// The server's offer of itself, as a QR code and as text.

@@ -317,4 +317,10 @@ pub fn router() -> Router {
         .call(shares::make_share)
         .call(shares::list_shares)
         .call(shares::cancel_share)
+        .call(shares::list_share_requests)
+        .call(shares::answer_share_request)
+        .call(shares::list_share_people)
+        .call(shares::remove_share_person)
+        .call(shares::open_share)
+        .call(shares::list_incoming_shares)
 }

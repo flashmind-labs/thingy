@@ -12,6 +12,9 @@ const CARD_NOTE: &str = "[Interactive card, not shared]";
 /// The most passes that clean a message; known texts settle in three.
 const CLEANING_PASSES: usize = 6;
 
+/// The longest title a copy from another server keeps, in characters.
+const MAX_TITLE_CHARS: usize = 200;
+
 /// Why a chat's text is not one that can be shared.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Unshareable {
@@ -59,6 +62,52 @@ pub(crate) fn sharable(mut copy: SharedCopy) -> Result<(SharedCopy, Vec<u8>), Un
     }
 
     Ok((copy, encoded))
+}
+
+/// `sharable` for a copy another server sent, whose title is a stranger's too.
+pub(super) fn received(mut copy: SharedCopy) -> Result<(SharedCopy, Vec<u8>), Unshareable> {
+    copy.title =
+        plain_line(&copy.title, MAX_TITLE_CHARS).unwrap_or_else(|| "Shared chat".to_owned());
+    sharable(copy)
+}
+
+/// A stranger's `text` as one line of at most `most` characters, with nothing
+/// in it that acts on the text around it: no control characters, and none
+/// that change its direction or that nobody sees. `None` when nothing is left.
+pub(super) fn plain_line(text: &str, most: usize) -> Option<String> {
+    let kept: String = text
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|&c| !c.is_control() && !is_hidden(c))
+        .collect();
+    let line = kept.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line: String = line.chars().take(most).collect();
+    line.chars()
+        .any(|c| !c.is_whitespace() && !is_joiner(c))
+        .then_some(line)
+}
+
+/// Joins or parts the letters beside it, as some scripts and emoji need.
+fn is_joiner(c: char) -> bool {
+    matches!(c, '\u{200C}' | '\u{200D}')
+}
+
+/// Changes the direction of the text, or does not show.
+fn is_hidden(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{200B}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{E0000}'..='\u{E007F}'
+    )
 }
 
 /// `text` cleaned until another pass changes nothing: a replaced block can

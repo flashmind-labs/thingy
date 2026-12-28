@@ -214,9 +214,10 @@ const BOTH: &[&str] = &[
          'open', now())",
     "INSERT INTO share_people (id, user_id, key, name)
      VALUES (gen_random_uuid(), $1, decode('00', 'hex'), 'Ana {t}')",
-    "INSERT INTO incoming_shares (id, user_id, sender_key, secret, secret_hash, state, expires_at)
+    "INSERT INTO incoming_shares (id, user_id, sender_key, secret, secret_hash, code, state,
+         expires_at)
      VALUES (gen_random_uuid(), $1, decode('00', 'hex'), decode('00', 'hex'), decode('00', 'hex'),
-         'waiting', now())",
+         'K7QF-9M2T-XR4D', 'waiting', now())",
 ];
 
 /// Rows only the source has, none clashing with the target's but the one grant.

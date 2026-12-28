@@ -1,5 +1,6 @@
 //! Seals credentials with a key derived from the server's secret key, so the database alone opens nothing.
 
+use crate::protocol::ShareSecret;
 use anyhow::{Result, anyhow, ensure};
 use chacha20poly1305::{
     ChaCha20Poly1305, Key, KeyInit, Nonce,
@@ -79,6 +80,20 @@ pub struct ServerAuthOwner<'a> {
 impl ServerAuthOwner<'_> {
     fn aad(&self) -> Vec<u8> {
         ["server provider auth", self.provider]
+            .join("\0")
+            .into_bytes()
+    }
+}
+
+/// Associated data for the secret of a share the user opened. It names the
+/// secret's hash and no user, so an account merge moves it as it is.
+pub(crate) struct ShareOwner<'a> {
+    pub(crate) secret_hash: &'a [u8],
+}
+
+impl ShareOwner<'_> {
+    fn aad(&self) -> Vec<u8> {
+        ["share secret", &hex::encode(self.secret_hash)]
             .join("\0")
             .into_bytes()
     }
@@ -181,6 +196,23 @@ impl CredentialKey {
             sealed,
             &format!("server provider auth {}", owner.provider),
         )
+    }
+
+    /// A share link's secret, sealed for `owner`.
+    pub(crate) fn seal_share(
+        &self,
+        owner: &ShareOwner<'_>,
+        secret: &ShareSecret,
+    ) -> Result<Vec<u8>> {
+        self.seal_for(&owner.aad(), &SecretString::from(hex::encode(secret.0)))
+    }
+
+    /// What `seal_share` sealed for `owner`.
+    pub(crate) fn open_share(&self, owner: &ShareOwner<'_>, sealed: &[u8]) -> Result<ShareSecret> {
+        let text = self.open_for(&owner.aad(), sealed, "a share's secret")?;
+        let mut secret = [0; 32];
+        hex::decode_to_slice(text.expose_secret(), &mut secret)?;
+        Ok(ShareSecret(secret))
     }
 
     fn open_for(&self, aad: &[u8], sealed: &[u8], id: &str) -> Result<SecretString> {

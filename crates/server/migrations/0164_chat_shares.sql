@@ -4,7 +4,7 @@ CREATE TABLE chat_shares (
     user_id TEXT NOT NULL REFERENCES users (id) ON UPDATE CASCADE ON DELETE CASCADE,
     chat_id UUID NOT NULL REFERENCES chats (id) ON DELETE CASCADE,
     title TEXT NOT NULL,
-    -- A `SharedCopy` in named msgpack, as it is sent. Dropped on cancel.
+    -- A `SharedCopy` in named msgpack. Dropped on cancel and on delivery.
     copy BYTEA,
     -- A hash of the link's secret; the secret itself is not kept.
     secret_hash BYTEA NOT NULL UNIQUE,
@@ -18,12 +18,16 @@ CREATE TABLE chat_shares (
 CREATE INDEX chat_shares_user ON chat_shares (user_id, created_at);
 CREATE INDEX chat_shares_chat ON chat_shares (chat_id);
 
--- A server that waits for the user to approve its key.
+-- A server that asked for an open share, until one is approved.
 CREATE TABLE chat_share_requests (
     id UUID PRIMARY KEY,
     share_id UUID NOT NULL REFERENCES chat_shares (id) ON DELETE CASCADE,
     requester_key BYTEA NOT NULL,
     claimed_name TEXT,
+    -- What both users compare. Made when it asks, as the secret is not kept.
+    code TEXT NOT NULL,
+    -- Kept once refused, so the same key cannot ask again.
+    refused BOOLEAN NOT NULL DEFAULT FALSE,
     UNIQUE (share_id, requester_key)
 );
 
@@ -43,13 +47,17 @@ CREATE TABLE incoming_shares (
     sender_key BYTEA NOT NULL,
     -- The link's secret, sealed: it is sent again until the copy is here.
     secret BYTEA NOT NULL,
-    -- A hash of it, so the same link opened again is the same share.
+    -- A hash of it: with the sender, the same link opened again is the same share.
     secret_hash BYTEA NOT NULL,
+    -- What both users compare.
+    code TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('waiting', 'ready', 'unavailable')),
     copy BYTEA,
+    -- The copy is here and the sender's server has not said that it knows.
+    receipt_due BOOLEAN NOT NULL DEFAULT FALSE,
     chat_id UUID REFERENCES chats (id) ON DELETE SET NULL,
     expires_at TIMESTAMPTZ NOT NULL,
-    UNIQUE (user_id, secret_hash)
+    UNIQUE (user_id, sender_key, secret_hash)
 );
 
 -- Who a copied chat came from, and the messages that came with it.

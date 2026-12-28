@@ -33,7 +33,7 @@ use thingy_server::{
     api::{http, peer, web},
     app::{
         App, BackgroundModel, ConfigServiceKeys, ProviderAuthRuntime, ServerKeysRuntime,
-        ServerTools, Sharing, admin, build_realtime, build_speaker,
+        ServerTools, ShareTimes, Sharing, admin, build_realtime, build_speaker,
     },
     config::{self, Config},
     memory::{
@@ -264,11 +264,8 @@ pub async fn run(config_path: &Path) -> Result<()> {
             public_url: config.public_url.clone(),
             http_listen: Some(config.http_listen()),
             server_id: Some(secret_key.public()),
-            sharing: Sharing::new(
-                config.iroh,
-                config.secret_key.is_some(),
-                secret_key.public(),
-            ),
+            sharing: Sharing::new(config.iroh, config.secret_key.is_some()),
+            share_times: ShareTimes::default(),
             provider_auth: Some(provider_auth),
             server_keys: Some(server_keys),
         },
