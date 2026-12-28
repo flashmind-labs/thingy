@@ -16,6 +16,7 @@ pub(crate) struct NewShare<'a> {
     /// The encoded `SharedCopy`.
     pub(crate) copy: &'a [u8],
     pub(crate) secret_hash: &'a [u8],
+    pub(crate) state: ShareState,
     /// The one key that may fetch it; without one it waits for an approval.
     pub(crate) bound_key: Option<EndpointId>,
     pub(crate) expires_at: DateTime<Utc>,
@@ -62,11 +63,6 @@ impl Store {
         user: &UserKey,
         share: NewShare<'_>,
     ) -> Result<()> {
-        let state = match share.bound_key {
-            Some(_) => ShareState::Bound,
-            None => ShareState::Open,
-        };
-
         sqlx::query(
             "INSERT INTO chat_shares (id, user_id, chat_id, title, copy, secret_hash, state,
                  bound_key, expires_at)
@@ -78,7 +74,7 @@ impl Store {
         .bind(share.title)
         .bind(share.copy)
         .bind(share.secret_hash)
-        .bind(<&str>::from(state))
+        .bind(<&str>::from(share.state))
         .bind(share.bound_key.map(|key| key.as_bytes().to_vec()))
         .bind(share.expires_at)
         .execute(&self.pool)
@@ -110,7 +106,8 @@ impl Store {
         .collect()
     }
 
-    /// Cancels the user's share `id` and drops the requests waiting on it.
+    /// Cancels the user's share `id`: its text and the requests waiting on it
+    /// are dropped. An expired share stays expired.
     pub(crate) async fn cancel_chat_share(
         &self,
         user: &UserKey,
@@ -131,10 +128,15 @@ impl Store {
             Some(_) => {}
         }
 
-        sqlx::query("UPDATE chat_shares SET state = 'cancelled' WHERE id = $1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE chat_shares SET copy = NULL,
+                 state = CASE WHEN expires_at <= now() AND state <> 'cancelled' THEN state
+                     ELSE 'cancelled' END
+             WHERE id = $1",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query("DELETE FROM chat_share_requests WHERE share_id = $1")
             .bind(id)
             .execute(&mut *tx)

@@ -214,8 +214,9 @@ const BOTH: &[&str] = &[
          'open', now())",
     "INSERT INTO share_people (id, user_id, key, name)
      VALUES (gen_random_uuid(), $1, decode('00', 'hex'), 'Ana {t}')",
-    "INSERT INTO incoming_shares (id, user_id, sender_key, secret, state, expires_at)
-     VALUES (gen_random_uuid(), $1, decode('00', 'hex'), decode('00', 'hex'), 'waiting', now())",
+    "INSERT INTO incoming_shares (id, user_id, sender_key, secret, secret_hash, state, expires_at)
+     VALUES (gen_random_uuid(), $1, decode('00', 'hex'), decode('00', 'hex'), decode('00', 'hex'),
+         'waiting', now())",
 ];
 
 /// Rows only the source has, none clashing with the target's but the one grant.
@@ -255,6 +256,7 @@ const DROPPED: &[(&str, i64)] = &[
     ("devices", 1),
     ("secrets", 1),
     ("share_people", 1),
+    ("incoming_shares", 1),
     ("event_polls", 1),
     ("event_topics", 1),
     ("event_triggers", 1),

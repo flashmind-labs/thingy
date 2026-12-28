@@ -76,4 +76,26 @@ async fn a_share_keeps_the_previewed_text_and_only_a_hash_of_its_secret() {
         .expect("the share expires");
     let listed = app.shares().list(&user).await.expect("the shares");
     assert_eq!(listed[0].state, ShareState::Expired);
+
+    // Cancelling drops the text, and an expired share stays expired.
+    let open = app.shares().make(&user, chat, None).await.expect("a share");
+
+    for share in [made.id, open.id] {
+        app.shares().cancel(&user, share).await.expect("cancelled");
+    }
+
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_shares WHERE copy IS NOT NULL")
+        .fetch_one(&store.pool)
+        .await
+        .expect("the rows");
+    assert_eq!(kept, 0);
+    let listed = app.shares().list(&user).await.expect("the shares");
+    let states: Vec<_> = listed.iter().map(|share| (share.id, share.state)).collect();
+    assert_eq!(
+        states,
+        [
+            (open.id, ShareState::Cancelled),
+            (made.id, ShareState::Expired)
+        ]
+    );
 }

@@ -10,8 +10,12 @@ use flashmind::{
         StreamEvent,
     },
 };
+use html5ever::tokenizer::{
+    BufferQueue, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
+};
 use iroh::{EndpointId, SecretKey};
-use std::sync::Arc;
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, html};
+use std::{cell::Cell, sync::Arc};
 use thingy_server::{
     account::user::User,
     agent::models::ModelChoices,
@@ -29,6 +33,65 @@ use uuid::Uuid;
 /// A reply with an interactive block, which must not travel.
 const CARD_REPLY: &str = "Here:\n\n```openui\nroot = Stack([])\n```\n\nEnjoy.";
 const NOTE: &str = "[Interactive card, not shared]";
+
+/// Put after a `<`, it makes it text: no HTML tag starts with it.
+const WJ: &str = "\u{2060}";
+
+/// Finds a `code` element the desktop draws as a card.
+#[derive(Default)]
+struct Cards(Cell<bool>);
+
+impl TokenSink for Cards {
+    type Handle = ();
+
+    fn process_token(&self, token: Token, _line: u64) -> TokenSinkResult<()> {
+        if let Token::TagToken(tag) = token
+            && tag.kind == TagKind::StartTag
+            && &*tag.name == "code"
+            && tag.attrs.iter().any(|attr| {
+                &*attr.name.local == "class"
+                    && attr
+                        .value
+                        .split_ascii_whitespace()
+                        .any(|class| class.starts_with("language-openui"))
+            })
+        {
+            self.0.set(true);
+        }
+
+        TokenSinkResult::Continue
+    }
+}
+
+/// Whether the desktop would draw a card in `markdown`: it renders fences and
+/// raw HTML to a page, as `apps/desktop/core/src/chat/markdown.rs` does.
+fn draws_a_card(markdown: &str) -> bool {
+    let source = markdown.replace('\u{E000}', "");
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_GFM
+        | Options::ENABLE_MATH;
+    let events = Parser::new_ext(&source, options).map(|event| match event {
+        Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info)))
+            if ["openui", "openui-lang"]
+                .iter()
+                .any(|name| info.trim().eq_ignore_ascii_case(name)) =>
+        {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced("openui".into())))
+        }
+        other => other,
+    });
+    let mut page = String::new();
+    html::push_html(&mut page, events);
+
+    let tokenizer = Tokenizer::new(Cards::default(), TokenizerOpts::default());
+    let input = BufferQueue::default();
+    input.push_back(page.into());
+    let _ = tokenizer.feed(&input);
+    tokenizer.end();
+    tokenizer.sink.0.get()
+}
 
 /// A model that gives every call the same reply.
 struct Replies;
@@ -312,6 +375,44 @@ async fn interactive_cards_are_replaced_however_they_are_fenced() {
         ("``\u{E000}`openui\nroot = 1\n```", "NOTE"),
         ("```rust\nfn main() {}\n```", "```rust\nfn main() {}\n```"),
         ("Write ```openui``` blocks.", "Write ```openui``` blocks."),
+        // Raw HTML shows as text, however its class is spelled.
+        (
+            "<pre><code class=\"language-openui\">root = 1</code></pre>",
+            "<WJpre><WJcode class=\"language-openui\">root = 1<WJ/code><WJ/pre>",
+        ),
+        (
+            "a <code class=\"language-&#111;penui\">x</code>",
+            "a <WJcode class=\"language-&#111;penui\">x<WJ/code>",
+        ),
+        // A block that hides the next one until it is replaced, twice over.
+        (
+            "```openui\na\n```\n<x-y>\n```openui\nb\n```",
+            "NOTE\n<WJx-y>\nNOTE",
+        ),
+        (
+            "```openui\na\n```\n<x-y>\n```openui\nb\n```\n<x-y>\n```openui\nc\n```",
+            "NOTE\n<WJx-y>\nNOTE\n<WJx-y>\nNOTE",
+        ),
+        // The desktop's math renderer copies some LaTeX into the page as is,
+        // and its math can cover what reads here as code.
+        (
+            "$\\operatorname{<pre><code class=language-openui>x}$",
+            "$\\operatorname{<WJpre><WJcode class=language-openui>x}$",
+        ),
+        (
+            "\\(\\operatorname{`<pre><code class=language-openui>x`}\\)",
+            "\\(\\operatorname{`<WJpre><WJcode class=language-openui>x`}\\)",
+        ),
+        // Code stays as it is.
+        (
+            "```html\n<pre><code class=\"language-openui\">x</code></pre>\n```",
+            "```html\n<pre><code class=\"language-openui\">x</code></pre>\n```",
+        ),
+        ("    <pre>indented</pre>", "    <pre>indented</pre>"),
+        (
+            "Costs $5.\n\nUse `<div>`, a < b.",
+            "Costs $5.\n\nUse `<div>`, a < b.",
+        ),
     ];
     let chat = h
         .chat_of(cases.iter().map(|(sent, _)| replied(sent)).collect())
@@ -326,9 +427,14 @@ async fn interactive_cards_are_replaced_however_they_are_fenced() {
     let shared: Vec<&str> = copy.messages.iter().map(|m| m.text.as_str()).collect();
     let expected: Vec<String> = cases
         .iter()
-        .map(|(_, shared)| shared.replace("NOTE", NOTE))
+        .map(|(_, shared)| shared.replace("NOTE", NOTE).replace("WJ", WJ))
         .collect();
     assert_eq!(shared, expected);
+    assert!(draws_a_card("<pre><code class=\"language-&#111;penui\">x"));
+
+    for text in shared {
+        assert!(!draws_a_card(text), "{text:?}");
+    }
 }
 
 #[tokio::test]

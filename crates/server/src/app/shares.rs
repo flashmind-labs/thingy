@@ -22,6 +22,8 @@ pub(crate) const MAX_COPY_BYTES: usize = 4 * 1024 * 1024;
 const SHARE_LIFE: TimeDelta = TimeDelta::days(7);
 /// What stands in for an interactive block, which would act as whoever views it.
 const CARD_NOTE: &str = "[Interactive card, not shared]";
+/// The most passes that clean a message; known texts settle in three.
+const CLEANING_PASSES: usize = 6;
 
 /// Whether this server can share: a link names its iroh endpoint ID, which
 /// must be the same after a restart.
@@ -58,6 +60,8 @@ pub(crate) enum Unshareable {
     Empty,
     #[error("this chat is too long to share")]
     TooLarge,
+    #[error("this chat has a message that cannot be made safe to share")]
+    Unsettled,
     #[error("this chat could not be encoded")]
     Encode(#[from] rmp_serde::encode::Error),
 }
@@ -65,19 +69,21 @@ pub(crate) enum Unshareable {
 impl From<Unshareable> for ApiError {
     fn from(error: Unshareable) -> Self {
         match error {
-            Unshareable::Empty | Unshareable::TooLarge => Self::bad_request(error.to_string()),
+            Unshareable::Empty | Unshareable::TooLarge | Unshareable::Unsettled => {
+                Self::bad_request(error.to_string())
+            }
             Unshareable::Encode(error) => anyhow::Error::from(error).into(),
         }
     }
 }
 
-/// `copy` as it may travel, with its encoded bytes: no interactive blocks, no
-/// empty messages, some text and at most `MAX_COPY_BYTES`. The sender runs it
-/// on what it shares; the recipient must run it on what it gets, as it does
-/// not trust the sender.
+/// `copy` as it may travel, with its encoded bytes: nothing in it draws a
+/// card, no empty messages, some text and at most `MAX_COPY_BYTES`. The sender
+/// runs it on what it shares; the recipient must run it on what it gets, as it
+/// does not trust the sender.
 pub(crate) fn sharable(mut copy: SharedCopy) -> Result<(SharedCopy, Vec<u8>), Unshareable> {
     for message in &mut copy.messages {
-        message.text = without_cards(&message.text);
+        message.text = without_cards(&message.text)?;
     }
 
     copy.messages
@@ -96,12 +102,30 @@ pub(crate) fn sharable(mut copy: SharedCopy) -> Result<(SharedCopy, Vec<u8>), Un
     Ok((copy, encoded))
 }
 
-/// `text` with each fenced `openui` block replaced by `CARD_NOTE`. It reads
-/// Markdown as the desktop does (`apps/desktop/core/src/chat/markdown.rs`),
-/// which decides what gets drawn.
-fn without_cards(text: &str) -> String {
-    // The desktop drops this character before it looks for fences.
-    let text = text.replace('\u{E000}', "");
+/// `text` cleaned until another pass changes nothing: a replaced block can
+/// change how the text after it reads. A few passes settle it, and the cap
+/// keeps a hostile text from costing more than that.
+fn without_cards(text: &str) -> Result<String, Unshareable> {
+    // The desktop drops this character before it reads the Markdown.
+    let mut text = text.replace('\u{E000}', "");
+
+    for _ in 0..CLEANING_PASSES {
+        let cleaned = cleaning_pass(&text);
+
+        if cleaned == text {
+            return Ok(cleaned);
+        }
+
+        text = cleaned;
+    }
+
+    Err(Unshareable::Unsettled)
+}
+
+/// `text` with each fenced `openui` block replaced by `CARD_NOTE`, and every
+/// HTML tag outside code made text. It reads Markdown as the desktop does
+/// (`apps/desktop/core/src/chat/markdown.rs`), which decides what gets drawn.
+fn cleaning_pass(text: &str) -> String {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
@@ -109,19 +133,24 @@ fn without_cards(text: &str) -> String {
         | Options::ENABLE_MATH;
     let mut out = String::with_capacity(text.len());
     let mut kept = 0;
+    let mut spans = CodeSpans::default();
 
-    for (event, range) in Parser::new_ext(&text, options).into_offset_iter() {
-        let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) = event else {
-            continue;
+    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+        let card = match event {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => is_card(&info),
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Indented)) => false,
+            Event::Code(_) if spans.is_certain(text, range.start) => false,
+            _ => continue,
         };
+        push_without_tags(&mut out, &text[kept..range.start]);
+        kept = range.end;
 
-        if !is_card(&info) {
+        if !card {
+            out.push_str(&text[range]);
             continue;
         }
 
-        out.push_str(&text[kept..range.start]);
         out.push_str(CARD_NOTE);
-        kept = range.end;
 
         // The text after the block stays on its own line.
         if text[range].ends_with('\n') {
@@ -129,8 +158,57 @@ fn without_cards(text: &str) -> String {
         }
     }
 
-    out.push_str(&text[kept..]);
+    push_without_tags(&mut out, &text[kept..]);
     out
+}
+
+/// Appends `text` with no HTML tag left in it: a word joiner, which does not
+/// show, follows each `<` that could start one. Escaping only what parses as
+/// HTML is not enough, since the desktop copies some LaTeX into the page as is.
+fn push_without_tags(out: &mut String, text: &str) {
+    let mut chars = text.chars().peekable();
+
+    while let Some(c) = chars.next() {
+        out.push(c);
+
+        let opens_tag = c == '<'
+            && chars
+                .peek()
+                .is_some_and(|&next| next.is_ascii_alphabetic() || "/!?".contains(next));
+
+        if opens_tag {
+            out.push('\u{2060}');
+        }
+    }
+}
+
+/// Tells which code spans the desktop surely reads as code. It rewrites math
+/// delimiters before it parses, so after one of them in the same paragraph,
+/// what reads here as code may be math there.
+#[derive(Default)]
+struct CodeSpans {
+    /// How far the text was looked at.
+    seen: usize,
+    /// The paragraph at `seen` holds a math delimiter before it.
+    after_math: bool,
+}
+
+impl CodeSpans {
+    /// Whether the span at `start` is code. Spans are asked about in order.
+    fn is_certain(&mut self, text: &str, start: usize) -> bool {
+        let mut unseen = &text[self.seen..start];
+
+        if let Some(blank) = unseen.rfind("\n\n") {
+            unseen = &unseen[blank..];
+            self.after_math = false;
+        }
+
+        self.after_math |= ["$", "\\(", "\\)", "\\[", "\\]"]
+            .iter()
+            .any(|delimiter| unseen.contains(delimiter));
+        self.seen = start;
+        !self.after_math
+    }
 }
 
 /// Whether a fence's info string names a language the desktop draws as a card.
@@ -191,6 +269,10 @@ impl Shares {
             None => None,
         };
 
+        let state = match bound_key {
+            Some(_) => ShareState::Bound,
+            None => ShareState::Open,
+        };
         let secret = ShareSecret(<[u8; 32]>::generate());
         let id = Uuid::new_v4();
         let expires_at = Utc::now() + SHARE_LIFE;
@@ -200,15 +282,12 @@ impl Shares {
             title: &copy.title,
             copy: &encoded,
             secret_hash: &secret_hash(&secret),
+            state,
             bound_key,
             expires_at,
         })
         .await?;
 
-        let state = match bound_key {
-            Some(_) => ShareState::Bound,
-            None => ShareState::Open,
-        };
         let ticket = ShareTicket { server, secret };
         Ok(MadeShare {
             id,

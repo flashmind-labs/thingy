@@ -122,7 +122,7 @@ const MOVED: &[(&str, &[&str])] = &[
     // Chats move with the account, and so do the shares of them.
     ("chat_shares", &[]),
     ("share_people", &["key"]),
-    ("incoming_shares", &[]),
+    ("incoming_shares", &["secret_hash"]),
 ];
 
 /// Characters unambiguous aloud and in any font: no 0/O, 1/I/L or U/V.
