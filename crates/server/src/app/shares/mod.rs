@@ -67,6 +67,8 @@ pub struct ShareTimes {
     pub redial_most: Duration,
     /// How long a server that dialed in has to send its request.
     pub request: Duration,
+    /// How long the sender's server has to take the receipt and say so.
+    pub receipt: Duration,
 }
 
 impl Default for ShareTimes {
@@ -76,6 +78,7 @@ impl Default for ShareTimes {
             redial: Duration::from_secs(5),
             redial_most: Duration::from_secs(5 * 60),
             request: Duration::from_secs(10),
+            receipt: Duration::from_secs(30),
         }
     }
 }

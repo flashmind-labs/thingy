@@ -6,9 +6,10 @@ use super::{CARD_REPLY, Harness, NOTE, Setup, api_error, asked, replied, texts};
 use futures::future::{join_all, select_all};
 use iroh::{
     Endpoint, EndpointAddr, SecretKey,
-    endpoint::{Connection, RecvStream, SendStream},
+    endpoint::{Connection, QuicTransportConfig, RecvStream, SendStream, presets},
 };
 use std::{
+    net::Ipv4Addr,
     ops::AsyncFnMut,
     time::{Duration, Instant},
 };
@@ -23,7 +24,7 @@ use thingy_server::{
         ShareState, ShareTicket, SharedCopy, SharedText, Speaker,
         client::Client,
         desktop::{read_frame, write_frame},
-        http::IROH_ALPN,
+        http::{self, IROH_ALPN},
     },
 };
 use tokio::{
@@ -152,6 +153,25 @@ impl Peer {
         Self(endpoint)
     }
 
+    /// A peer that takes a server's request, and not one byte after it.
+    async fn that_stops_reading() -> Self {
+        let request = PeerRequest {
+            secret: ShareSecret([7; 32]),
+            name: None,
+        };
+        let request = http::encode(&request).expect("an encoded request");
+        let window = u32::try_from(size_of::<u32>() + request.len()).expect("a short request");
+        let config = QuicTransportConfig::builder().stream_receive_window(window.into());
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .transport_config(config.build())
+            .clear_ip_transports()
+            .bind_addr((Ipv4Addr::LOCALHOST, 0))
+            .expect("a local address")
+            .alpns(vec![SHARE_ALPN.to_vec()])
+            .bind();
+        Self(endpoint.await.expect("a peer's endpoint"))
+    }
+
     async fn dial(&self, server: &Harness, alpn: &[u8]) -> Line {
         let connection = self.0.connect(server.endpoint().addr(), alpn).await;
         let connection = connection.expect("a connection");
@@ -161,6 +181,14 @@ impl Peer {
             connection,
             send,
             recv,
+        }
+    }
+
+    /// A link to this peer, with a secret of `byte`s.
+    fn ticket(&self, byte: u8) -> ShareTicket {
+        ShareTicket {
+            server: self.0.id(),
+            secret: ShareSecret([byte; 32]),
         }
     }
 
@@ -525,10 +553,7 @@ async fn the_recipient_sends_its_receipt_until_the_sender_has_it() {
     let recipient = Harness::new().await;
     let sender = Peer::new().await;
     recipient.knows(sender.0.addr());
-    let ticket = ShareTicket {
-        server: sender.0.id(),
-        secret: ShareSecret([7; 32]),
-    };
+    let ticket = sender.ticket(7);
     recipient.open(&ticket).await;
 
     // A sender that goes away while the request waits is dialed again.
@@ -562,6 +587,37 @@ async fn the_recipient_sends_its_receipt_until_the_sender_has_it() {
     line.connection.closed().await;
     // The first copy stays, and nothing more is asked.
     assert_eq!(recipient.incoming().await, [ready]);
+}
+
+#[tokio::test]
+async fn a_sender_that_takes_no_receipt_does_not_hold_the_recipient() {
+    let recipient = Harness::with(Setup {
+        times: ShareTimes {
+            redial: Duration::from_millis(20),
+            receipt: Duration::from_millis(300),
+            ..ShareTimes::default()
+        },
+        ..Setup::default()
+    })
+    .await;
+    let sender = Peer::that_stops_reading().await;
+    recipient.knows(sender.0.addr());
+    recipient.open(&sender.ticket(7)).await;
+
+    let incoming = sender.0.accept().await.expect("an open endpoint");
+    let connection = incoming.await.expect("a connection");
+    // Reading the request would let the recipient send more.
+    let (mut send, _recv) = connection.accept_bi().await.expect("a stream");
+    let copy = PeerReply::Copy(copy_of("Trip", "hi"));
+    write_frame(&mut send, &copy).await.expect("sent");
+    recipient.incoming_in(IncomingState::Ready).await;
+
+    timeout(Duration::from_secs(3), connection.closed())
+        .await
+        .expect("the recipient gives this connection up");
+    timeout(WAIT, sender.0.accept())
+        .await
+        .expect("the receipt is tried again");
 }
 
 #[tokio::test]
@@ -918,10 +974,7 @@ async fn the_recipient_does_not_trust_the_copy() {
     let recipient = Harness::new().await;
     let sender = Peer::new().await;
     recipient.knows(sender.0.addr());
-    let ticket = |byte| ShareTicket {
-        server: sender.0.id(),
-        secret: ShareSecret([byte; 32]),
-    };
+    let ticket = |byte| sender.ticket(byte);
 
     let opened = recipient.open(&ticket(1)).await;
     let (mut line, request) = sender.accept().await;
@@ -972,10 +1025,7 @@ async fn the_recipient_does_not_trust_the_copy() {
 /// Opens a link of `sender`'s on `recipient`.
 async fn open_from(recipient: &Harness, sender: &Peer) -> ShareTicket {
     recipient.knows(sender.0.addr());
-    let ticket = ShareTicket {
-        server: sender.0.id(),
-        secret: ShareSecret([7; 32]),
-    };
+    let ticket = sender.ticket(7);
     recipient.open(&ticket).await;
     ticket
 }
@@ -998,6 +1048,37 @@ async fn a_copy_that_is_slow_to_check_is_refused_once() {
         _ = sender.accept() => false,
     };
     assert!(settled, "the sender was dialed again");
+}
+
+#[tokio::test]
+async fn a_diff_of_empty_lines_is_shared_and_a_nested_text_is_not() {
+    let h = Harness::new().await;
+    // A new file, half of whose lines are empty.
+    let diff = "+text\n+\n+\n".repeat(200_000);
+    let fenced = format!("```diff\n{diff}```");
+    // The parser reads an indented quote mark as text of the open paragraph.
+    let nested = format!("{}a\n{}", "> ".repeat(3_000), "    >\na\n".repeat(100_000));
+
+    for (text, shared) in [
+        (diff, true),
+        (fenced, true),
+        ("-\n".repeat(200_000), true),
+        (nested, false),
+    ] {
+        let chat = h.chat_of(vec![asked(&text)]).await;
+
+        if shared {
+            let preview = PreviewShare { session_id: chat };
+            let preview = h.client().call(&preview).await.expect("a preview");
+            assert_eq!(texts(&preview), [(Speaker::User, text.as_str())]);
+        } else {
+            let refusal = h.refusal(chat).await;
+            assert!(
+                matches!(&refusal, ApiError::BadRequest { message } if message.contains("too complex to share")),
+                "{refusal:?}"
+            );
+        }
+    }
 }
 
 #[tokio::test]

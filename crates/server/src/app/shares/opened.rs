@@ -35,8 +35,6 @@ use uuid::Uuid;
 
 /// How long a dial may take, relays and address lookup included.
 const DIAL_WAIT: Duration = Duration::from_secs(30);
-/// How long the sender's server may take to say it has the receipt.
-const RECEIPT_WAIT: Duration = Duration::from_secs(30);
 
 /// How long the sender's server has to keep a request waiting for the next dial
 /// to come soon again. One that drops it sooner is dialed less and less.
@@ -206,7 +204,10 @@ impl Shares {
         }
 
         select! {
-            known = send_receipt(send, recv) => known?,
+            // A sender that takes no more bytes would hold this forever.
+            known = timeout(self.times.receipt, send_receipt(send, recv)) => {
+                known.context("the receipt took too long")??;
+            }
             () = ended(&connection) => bail!("the connection was lost"),
         }
 
@@ -273,8 +274,8 @@ async fn ask(
 async fn send_receipt(mut send: SendStream, mut recv: RecvStream) -> Result<()> {
     send_frame(&mut send, &PeerReceipt {}).await?;
 
-    match timeout(RECEIPT_WAIT, next_reply(&mut recv)).await {
-        Ok(Ok(Reply::Unavailable)) => Ok(()),
+    match next_reply(&mut recv).await? {
+        Reply::Unavailable => Ok(()),
         _ => bail!("the sender did not say that it has the receipt"),
     }
 }

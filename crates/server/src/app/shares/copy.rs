@@ -28,7 +28,7 @@ pub(crate) enum Unshareable {
     Empty,
     #[error("this chat is too long to share")]
     TooLarge,
-    #[error("this chat has a message with too many quotes or lists inside each other to share")]
+    #[error("this chat has a message that is too complex to share")]
     TooNested,
     #[error("this chat has a message that cannot be made safe to share")]
     Unsettled,
@@ -181,8 +181,8 @@ fn nesting_cost(text: &str) -> u64 {
     // An empty line before this one: it no longer continues a paragraph, which
     // would keep everything open.
     let mut after_empty = true;
-    // The line before was an item with no text. The parser takes what follows
-    // into it with any indentation.
+    // The last line with anything on it was an item with no text. After an empty
+    // line the parser takes what follows into it with any indentation.
     let mut in_empty_item = false;
 
     for line in text.as_bytes().split(|&c| c == b'\n') {
@@ -192,7 +192,7 @@ fn nesting_cost(text: &str) -> u64 {
         if markers == 0 && start.empty {
             after_empty = true;
         } else {
-            let kept = match in_empty_item {
+            let kept = match in_empty_item && after_empty {
                 true => open,
                 // An item takes two columns, a quote its marker.
                 false => open.min(start.quotes + start.columns / 2),
@@ -200,7 +200,8 @@ fn nesting_cost(text: &str) -> u64 {
             let here = kept + markers;
             open = if after_empty { here } else { open.max(here) };
             in_empty_item = start.empty && start.items > 0;
-            after_empty = start.empty && !in_empty_item;
+            // A marker after four spaces can be text of a paragraph that goes on.
+            after_empty = start.empty && !in_empty_item && start.columns < 4;
         }
 
         cost = cost.saturating_add(open).saturating_add(markers * markers);
