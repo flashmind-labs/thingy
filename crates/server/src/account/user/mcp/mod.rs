@@ -476,7 +476,7 @@ fn server_info(row: &McpServerRow, direct: &Direct) -> Option<McpServer> {
 /// Why a custom server that offers no usable sign-in was not added.
 fn no_sign_in(label: &str) -> String {
     format!(
-        "Thingy could not connect to {label}. It needs a sign-in Thingy does not support, \
-         or the URL is wrong."
+        "{label} asks for a sign-in but offers no browser one Thingy can use. It may take a \
+         token or an API key instead, or the URL is wrong."
     )
 }

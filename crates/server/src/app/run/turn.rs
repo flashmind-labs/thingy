@@ -485,6 +485,7 @@ impl App {
             if !background {
                 registry.register(Arc::new(tools::mcp_servers::AddMcpServerTool {
                     user: user.clone(),
+                    desktop: desktop.clone(),
                     approved: allowed_once.clone(),
                     untrusted,
                 }));

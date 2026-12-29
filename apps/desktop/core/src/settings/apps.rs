@@ -49,6 +49,8 @@ const REQUEST_LIMIT: usize = 16 * 1024;
 const APP_PATH: &str = "/callback";
 /// Where sign-ins to added MCP servers come back to.
 const MCP_PATH: &str = "/mcp/callback";
+/// What the id of every added MCP server starts with; no app's slug does.
+const MCP_ID_PREFIX: &str = "mcp_";
 /// What the app says when a server too old for a choice is asked for it.
 const SERVER_TOO_OLD: &str = "Update Thingy's server to use this.";
 
@@ -673,7 +675,12 @@ fn state_of(url: &str) -> Option<String> {
 
 /// Listens on a loopback port, starts the sign-in with it and passes the
 /// code that comes back to the server. `add` signs in another account.
+/// `slug` may also be the id of an MCP server the assistant just added.
 async fn sign_in_here(thingy: Arc<Thingy>, slug: String, add: bool) -> Result<()> {
+    if slug.starts_with(MCP_ID_PREFIX) {
+        return sign_in_to_server(thingy, slug).await;
+    }
+
     let loopback = Loopback::bind(APP_PATH).await?;
     // Fastmail was first registered with `localhost`; keep giving it that.
     let redirect_uri = loopback.redirect_uri("localhost")?;
@@ -709,6 +716,30 @@ async fn sign_in_here(thingy: Arc<Thingy>, slug: String, add: bool) -> Result<()
                     issuer,
                 })
                 .await
+        })
+        .await
+}
+
+/// Signs in to the added MCP server `id` and returns once it is connected.
+async fn sign_in_to_server(thingy: Arc<Thingy>, id: String) -> Result<()> {
+    let loopback = Loopback::bind(MCP_PATH).await?;
+    let redirect_uri = Some(loopback.redirect_uri("127.0.0.1")?);
+    let connect = thingy
+        .call(SetMcpAuth {
+            id,
+            auth: McpAuth::OAuth,
+            redirect_uri,
+        })
+        .await?;
+    let Some(url) = connect.auth_url else {
+        return Ok(());
+    };
+
+    let state = state_of(&url);
+    open_url(&url)?;
+    loopback
+        .wait(state, SIGN_IN_TIMEOUT, |callback| async move {
+            thingy.finish_mcp_sign_in(callback).await
         })
         .await
 }

@@ -86,7 +86,7 @@ async fn from_page(client: &Client, origin: Url) -> Option<Url> {
     icon_in(&page, &base)
 }
 
-async fn read_capped(mut response: Response, max: usize) -> String {
+pub(super) async fn read_capped(mut response: Response, max: usize) -> String {
     let mut body = Vec::new();
 
     while body.len() < max {

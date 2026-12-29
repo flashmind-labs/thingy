@@ -104,6 +104,18 @@ impl User {
         redirect_uri: Option<&str>,
     ) -> Result<McpConnect, ApiError> {
         let redirect_uri = sign_in_redirect(redirect_uri)?;
+        self.add_mcp(label, transport, Some(&redirect_uri)).await
+    }
+
+    /// Adds a server as `add_custom_mcp_with` does. It guesses how the server signs in when
+    /// `transport` does not say. With no `redirect_uri` a sign-in is not started: the server
+    /// comes back with `sign_in` set, and connected when some of it works without one.
+    pub(crate) async fn add_mcp(
+        &self,
+        label: &str,
+        transport: McpTransport,
+        redirect_uri: Option<&str>,
+    ) -> Result<McpConnect, ApiError> {
         let label = label.trim();
         let (transport, given) = self.checked_transport(transport).await?;
 
@@ -171,7 +183,7 @@ impl User {
         let mut connect = if http && !custom.transport.proxied(&name) {
             icon::due(&url);
             let (connect, found) = tokio::join!(
-                self.connect_custom(&name, custom, &redirect_uri),
+                self.connect_guessing(&name, custom, redirect_uri),
                 icon::find(&url)
             );
 
@@ -191,7 +203,7 @@ impl User {
                 (connect, _) => connect,
             }
         } else {
-            self.connect_custom(&name, custom, &redirect_uri).await
+            self.connect_custom(&name, custom, redirect_uri).await
         };
 
         if connect.is_err() {
@@ -310,7 +322,9 @@ impl User {
             .await
             .map_err(internal("save the MCP server's computer"))?;
         self.close_custom(id).await;
-        let moved = self.connect_custom(id, custom, MCP_APP_CALLBACK).await;
+        let moved = self
+            .connect_custom(id, custom, Some(MCP_APP_CALLBACK))
+            .await;
 
         if moved.is_err() {
             self.close_custom(id).await;
@@ -412,7 +426,7 @@ impl User {
         self.close_custom(id).await;
 
         let result = self
-            .connect_custom(id, custom, MCP_APP_CALLBACK)
+            .connect_custom(id, custom, Some(MCP_APP_CALLBACK))
             .await
             .and_then(|connected| {
                 if connected.auth_url.is_some() {
@@ -467,7 +481,7 @@ impl User {
             .await
             .map_err(internal("save MCP sign-in"))?;
         self.close_custom(id).await;
-        let connect = self.connect_custom(id, custom, &redirect_uri).await;
+        let connect = self.connect_custom(id, custom, Some(&redirect_uri)).await;
 
         match &connect {
             // A method with its own credentials leaves no use for an old OAuth login.
@@ -579,6 +593,43 @@ impl User {
         }
     }
 
+    /// The server `label` added before with the same URL that waits for a sign-in, or that
+    /// `transport` now asks to sign in to, so adding it again goes on with that one.
+    pub(crate) async fn unfinished_mcp(
+        &self,
+        label: &str,
+        transport: &McpTransport,
+    ) -> Result<Option<McpServer>, ApiError> {
+        let McpTransport::Http {
+            url,
+            auth: auth @ (McpAuth::None | McpAuth::OAuth),
+        } = transport
+        else {
+            return Ok(None);
+        };
+        let Some(name) = server_name(label.trim()) else {
+            return Ok(None);
+        };
+        let url = check_url(url)
+            .await
+            .map_err(|error| ApiError::bad_request(error.to_string()))?
+            .to_string();
+        let rows = self
+            .mcp_servers()
+            .await
+            .map_err(internal("list MCP servers"))?;
+
+        Ok(rows
+            .into_iter()
+            .find(|row| {
+                row.name == name
+                    && row.credentials.is_none()
+                    && row.custom.as_ref().is_some_and(|custom| custom.url == url)
+                    && (!ready(row) || *auth == McpAuth::OAuth)
+            })
+            .and_then(|row| server_info(&row, &self.direct_mcp)))
+    }
+
     /// Connects an added server again, starting a new sign-in back to
     /// `redirect_uri` if it needs one.
     pub async fn reconnect_custom_mcp(
@@ -591,7 +642,7 @@ impl User {
         let custom = row.custom.clone().ok_or(ApiError::NotFound {})?;
         // Drops the old connection, so the next one starts from the saved login.
         self.close_custom(id).await;
-        self.connect_custom(id, custom, &redirect_uri).await
+        self.connect_custom(id, custom, Some(&redirect_uri)).await
     }
 
     /// Re-fetches the tool list of every connected custom MCP server in the background,
@@ -746,7 +797,7 @@ impl User {
             }
 
             return self
-                .connect_custom(&name, custom, MCP_APP_CALLBACK)
+                .connect_custom(&name, custom, Some(MCP_APP_CALLBACK))
                 .await
                 .map(|connect| connect.server);
         };
@@ -765,7 +816,10 @@ impl User {
             .await
             .map_err(internal("save MCP secrets"))?;
 
-        let error = match self.connect_custom(&name, custom, MCP_APP_CALLBACK).await {
+        let error = match self
+            .connect_custom(&name, custom, Some(MCP_APP_CALLBACK))
+            .await
+        {
             Ok(connect) => return Ok(connect.server),
             Err(error) => error,
         };
@@ -787,7 +841,9 @@ impl User {
             .set_mcp_transport(&self.key, &name, &kept, false)
             .await
             .map_err(internal("restore MCP secrets"))?;
-        let restored = self.connect_custom(&name, before, MCP_APP_CALLBACK).await;
+        let restored = self
+            .connect_custom(&name, before, Some(MCP_APP_CALLBACK))
+            .await;
         let now = match restored {
             Ok(_) => "The version before it runs again.",
             Err(_) => "The version before it is back, and does not start either.",
@@ -865,6 +921,11 @@ impl User {
         }
 
         permit.finish(Outcome::Ok);
+        // A server that also works without a sign-in was not saved as having one.
+        self.store
+            .set_mcp_sign_in(&self.key, &flow.server)
+            .await
+            .map_err(internal("save MCP sign-in"))?;
         let row = self.custom_row(&flow.server).await?;
         server_info(&row, &self.direct_mcp).ok_or(ApiError::NotFound {})
     }
@@ -961,13 +1022,59 @@ impl User {
         }
     }
 
+    /// Connects the server `name` just added. Some servers list their tools to anyone and ask
+    /// for a sign-in only when one is called, so one that says it has a sign-in starts it, and
+    /// stays connected without it should the user not finish.
+    async fn connect_guessing(
+        &self,
+        name: &str,
+        custom: CustomMcp,
+        redirect_uri: Option<&str>,
+    ) -> Result<McpConnect, ApiError> {
+        let connect = self
+            .connect_custom(name, custom.clone(), redirect_uri)
+            .await?;
+
+        if !connect.server.connected
+            || !matches!(custom.transport.auth(), Some(Auth::None))
+            || !custom_mcp::offers_sign_in(&custom.url).await
+        {
+            return Ok(connect);
+        }
+
+        let auth_url = match self.start_sign_in(name, &custom, redirect_uri).await {
+            Ok(auth_url) => auth_url,
+            Err(error) => {
+                log::info!("mcp: goes on without a sign-in; server={name} error={error}");
+                return Ok(connect);
+            }
+        };
+
+        Ok(McpConnect {
+            server: McpServer {
+                sign_in: true,
+                // An app waits for the browser only when the server is not connected.
+                connected: auth_url.is_none(),
+                ..connect.server
+            },
+            auth_url,
+        })
+    }
+
+    /// Whether a sign-in to the added server `id` is under way.
+    pub(crate) fn mcp_signing_in(&self, id: &str) -> bool {
+        self.mcp_flows
+            .lock()
+            .is_ok_and(|flows| flows.values().any(|flow| flow.server == id))
+    }
+
     /// Connects `name`, or starts its sign-in back to `redirect_uri` when
-    /// the server asks for one.
+    /// the server asks for one. With no `redirect_uri` it only notes that it needs one.
     pub(super) async fn connect_custom(
         &self,
         name: &str,
         mut custom: CustomMcp,
-        redirect_uri: &str,
+        redirect_uri: Option<&str>,
     ) -> Result<McpConnect, ApiError> {
         custom_mcp::check_requirement(name)
             .await
@@ -1010,7 +1117,10 @@ impl User {
             .map_err(internal("register MCP server"))?;
         let with_token = custom.transport.bearer().is_some();
 
-        if with_token || !custom.sign_in || row.credentials.is_some() {
+        // A server set to sign in is not asked without one: it may answer, then refuse its tools.
+        let signs_in = custom.sign_in || matches!(custom.transport.auth(), Some(Auth::SignIn));
+
+        if with_token || !signs_in || row.credentials.is_some() {
             let connected = registry.connect(config.clone()).await;
             registry.drain_pending_ops();
 
@@ -1051,6 +1161,39 @@ impl User {
             let _ = self.save_mcp_credentials(name, Value::Null).await;
         }
 
+        permit.finish(Outcome::Ok);
+        let auth_url = self.start_sign_in(name, &custom, redirect_uri).await?;
+        custom.sign_in = true;
+        self.store
+            .set_mcp_sign_in(&self.key, name)
+            .await
+            .map_err(internal("save MCP sign-in"))?;
+
+        Ok(McpConnect {
+            server: info(name, &custom, false, Vec::new(), None),
+            auth_url,
+        })
+    }
+
+    /// Starts the sign-in of `name`, which `connect_custom` registered, back to `redirect_uri`,
+    /// and returns its page. Without one it only forgets a sign-in under way.
+    async fn start_sign_in(
+        &self,
+        name: &str,
+        custom: &CustomMcp,
+        redirect_uri: Option<&str>,
+    ) -> Result<Option<String>, ApiError> {
+        let Some(redirect_uri) = redirect_uri else {
+            if let Ok(mut flows) = self.mcp_flows.lock() {
+                flows.retain(|_, flow| flow.server != name);
+            }
+
+            return Ok(None);
+        };
+        let permit = LIMITS.begin(&host_of(&custom.url)).map_err(|_| {
+            ApiError::bad_request(format!("{} is busy. Try again in a moment.", custom.label))
+        })?;
+        let registry = self.custom_registry().await;
         let started = registry.start_auth(name, redirect_uri).await;
         let auth_url = match started {
             Ok(url) => url,
@@ -1065,11 +1208,7 @@ impl User {
             log::warn!("mcp: sign-in URL without state; server={name}");
             return Err(ApiError::Internal {});
         };
-        custom.sign_in = true;
-        self.store
-            .set_mcp_sign_in(&self.key, name)
-            .await
-            .map_err(internal("save MCP sign-in"))?;
+
         if let Ok(mut flows) = self.mcp_flows.lock() {
             flows.retain(|_, flow| flow.started.elapsed() < FLOW_TTL && flow.server != name);
             flows.insert(
@@ -1081,10 +1220,7 @@ impl User {
             );
         }
 
-        Ok(McpConnect {
-            server: info(name, &custom, false, Vec::new(), None),
-            auth_url: Some(auth_url),
-        })
+        Ok(Some(auth_url))
     }
 
     /// Connects a supervised server and saves its tools.

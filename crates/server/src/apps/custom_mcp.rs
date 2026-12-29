@@ -22,7 +22,9 @@ use crate::{
         tailscale::TailscaleError,
     },
     lock,
-    protocol::{McpProcess, McpServer as McpServerInfo, McpTool, McpTools},
+    protocol::{
+        McpAuthInfo, McpProcess, McpServer as McpServerInfo, McpTool, McpTools, McpTransportInfo,
+    },
     store::{CustomMcp, McpServerRow},
 };
 use anyhow::{Result, anyhow};
@@ -31,7 +33,7 @@ use flashmind::{
     tools::mcp::{McpConfigProvider, McpRegistry, McpServerConfig, McpToolCallResult, McpToolDef},
     types::tool::{Tool, ToolContext, ToolResult},
 };
-use reqwest::{ClientBuilder, StatusCode, header::HeaderMap};
+use reqwest::{ClientBuilder, StatusCode, Url, header::HeaderMap};
 use secrecy::ExposeSecret;
 use serde_json::{Value, json};
 use std::{
@@ -354,7 +356,16 @@ pub(crate) fn info(
     process: Option<McpProcess>,
 ) -> McpServerInfo {
     let mut transport = custom.transport.info();
-    if let crate::protocol::McpTransportInfo::Http {
+
+    // It asked for the sign-in itself, whatever it was added with.
+    if custom.sign_in
+        && let McpTransportInfo::Http { auth, .. } = &mut transport
+        && *auth == McpAuthInfo::None
+    {
+        *auth = McpAuthInfo::OAuth;
+    }
+
+    if let McpTransportInfo::Http {
         proxy,
         rayfish,
         tailscale,
@@ -372,7 +383,7 @@ pub(crate) fn info(
         name: custom.label.clone(),
         url: custom.url.clone(),
         connected,
-        sign_in: custom.sign_in,
+        sign_in: signs_in(custom),
         tools,
         icon_url: custom.icon_url.clone(),
         transport: Some(transport),
@@ -384,6 +395,18 @@ pub(crate) fn info(
 /// Whether the server is reached over HTTP, so its URL and host mean something.
 pub(crate) fn is_http(custom: &CustomMcp) -> bool {
     matches!(custom.transport, Transport::Http { .. })
+}
+
+/// Where a server says how to sign in to it.
+const PROTECTED_RESOURCE: &str = "/.well-known/oauth-protected-resource";
+const METADATA_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_METADATA_BYTES: usize = 64 * 1024;
+
+/// The part of that answer that says there is a sign-in.
+#[derive(serde::Deserialize)]
+struct ProtectedResource {
+    #[serde(default)]
+    authorization_servers: Vec<String>,
 }
 
 /// What an added server offered at its last connect.
@@ -514,10 +537,53 @@ async fn status_at(client: ClientBuilder, url: &str, headers: HeaderMap) -> Opti
     Some(answer.ok()?.status())
 }
 
+/// Whether the server signs in with OAuth, as it asked or as the user chose.
+fn signs_in(custom: &CustomMcp) -> bool {
+    custom.sign_in || matches!(custom.transport.auth(), Some(Auth::SignIn))
+}
+
+/// Whether the server at `url` says it has an OAuth sign-in (RFC 9728), though it answered
+/// without one.
+pub(crate) async fn offers_sign_in(url: &str) -> bool {
+    let Ok(url) = Url::parse(url) else {
+        return false;
+    };
+    let Ok(client) = reqwest::Client::builder().timeout(METADATA_TIMEOUT).build() else {
+        return false;
+    };
+    let path = url.path().trim_end_matches('/');
+
+    for place in [
+        format!("{PROTECTED_RESOURCE}{path}"),
+        PROTECTED_RESOURCE.to_owned(),
+    ] {
+        let Ok(place) = url.join(&place) else {
+            continue;
+        };
+        let Ok(answer) = client.get(place).send().await else {
+            return false;
+        };
+
+        if !answer.status().is_success() {
+            continue;
+        }
+
+        let body = icon::read_capped(answer, MAX_METADATA_BYTES).await;
+
+        if serde_json::from_str::<ProtectedResource>(&body)
+            .is_ok_and(|resource| !resource.authorization_servers.is_empty())
+        {
+            return true;
+        }
+    }
+
+    false
+}
+
 /// Whether the server needs no sign-in or the user signed in.
 pub(crate) fn ready(row: &McpServerRow) -> bool {
     row.custom.as_ref().is_some_and(|custom| {
-        !custom.transport.via_registry() || !custom.sign_in || row.credentials.is_some()
+        !custom.transport.via_registry() || !signs_in(custom) || row.credentials.is_some()
     })
 }
 

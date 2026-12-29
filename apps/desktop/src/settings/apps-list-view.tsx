@@ -201,7 +201,7 @@ function AddServer({ p }: { p: Props }) {
     <FormRow title="Name" id="mname" error={said("name")} note={null}><input ref={p.fields.name} id="mname" maxLength={60} placeholder="Team notes" {...text} defaultValue={draft.name} onChange={e => { const name = e.currentTarget.value; change(d => ({ ...d, name, nameTyped: true }), false); }} /></FormRow>
     {http
       ? <>
-        <AuthFields auth={draft.auth} error={error} busy={busy} prefix="m" change={(edit, redraw) => change(d => ({ ...d, auth: edit(d.auth) }), redraw)} />
+        <AuthFields auth={draft.auth} error={error} busy={busy} prefix="m" guesses change={(edit, redraw) => change(d => ({ ...d, auth: edit(d.auth) }), redraw)} />
         <ProxyChoice proxy={draft.proxy} rayfish={p.rayfish} openRayfish={p.openRayfish} tailscale={p.tailscale} openTailscale={p.openTailscale} oauth={draft.auth.choice === "oauth"} error={said("proxy")} busy={busy} change={(proxy, redraw) => change(d => ({ ...d, proxy }), redraw)} />
       </>
       : <>
@@ -258,14 +258,15 @@ function SecretPicks({ picked, busy, change }: { picked: string[]; busy: boolean
 }
 
 /// How an HTTP server signs in: the method, then the fields it needs. Secrets are password
-/// inputs. Shared by the add form and a server's Change sign-in.
-export function AuthFields({ auth, error, busy, prefix, change }: { auth: AuthDraft; error: FormError; busy: boolean; prefix: string; change(edit: Edit<AuthDraft>, redraw: boolean): void }) {
+/// inputs. Shared by the add form, where Thingy `guesses` the method unless one is picked, and a
+/// server's Change sign-in.
+export function AuthFields({ auth, error, busy, prefix, guesses = false, change }: { auth: AuthDraft; error: FormError; busy: boolean; prefix: string; guesses?: boolean; change(edit: Edit<AuthDraft>, redraw: boolean): void }) {
   const said = (field: FormField) => error?.field === field ? error.message : "";
   const secret = { type: "password", autoComplete: "off", spellCheck: false, maxLength: 8192, disabled: busy } as const;
 
   return <>
-    <FormRow title="Sign-in" id={`${prefix}auth`} error="" note={auth.choice === "oauth" ? "Thingy opens the server's sign-in in your browser." : null}>
-      <span className="dfrow-pick"><select id={`${prefix}auth`} value={auth.choice} disabled={busy} onChange={e => { const choice = parseAuthChoice(e.currentTarget.value); change(a => chooseAuth(a, choice), true); }}>{AUTH_CHOICES.map(item => <option key={item.choice} value={item.choice}>{item.label}</option>)}</select><Icon name="caretDown" size={14} /></span>
+    <FormRow title="Sign-in" id={`${prefix}auth`} error="" note={auth.choice === "oauth" ? "Thingy opens the server's sign-in in your browser." : guesses && auth.choice === "none" ? "Thingy finds out how the server signs in." : null}>
+      <span className="dfrow-pick"><select id={`${prefix}auth`} value={auth.choice} disabled={busy} onChange={e => { const choice = parseAuthChoice(e.currentTarget.value); change(a => chooseAuth(a, choice), true); }}>{AUTH_CHOICES.map(item => <option key={item.choice} value={item.choice}>{guesses && item.choice === "none" ? "Automatic" : item.label}</option>)}</select><Icon name="caretDown" size={14} /></span>
     </FormRow>
     {auth.choice === "bearer" && <FormRow title="Token" id={`${prefix}token`} error={said("token")} note={null}><input id={`${prefix}token`} {...secret} placeholder="Paste the token" defaultValue={auth.token} onChange={e => { const token = e.currentTarget.value; change(a => ({ ...a, token }), false); }} /></FormRow>}
     {auth.choice === "headers" && <PairRows rows={auth.headers} title="Headers" what="Header" placeholder="X-API-Key" prefix={`${prefix}hdr`} error={said("headers")} busy={busy} change={(edit, redraw) => change(a => ({ ...a, headers: edit(a.headers) }), redraw)} />}

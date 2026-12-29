@@ -607,10 +607,10 @@ mod on_the_mac {
 mod deployed {
     use super::*;
     use crate::{
-        apps::custom_mcp::hosted::Hosting,
+        apps::{cloudflare::tests::Fake, custom_mcp::hosted::Hosting},
         protocol::McpTransportInfo,
         protocol::{
-            DeviceKind, McpPlace, McpTransport,
+            DeviceKind, McpAuth, McpPlace, McpTransport,
             desktop::{Reply, Request, read_frame, write_frame},
         },
         store::NewKey,
@@ -847,6 +847,92 @@ for line in sys.stdin:
     }
 
     #[tokio::test]
+    async fn adding_a_server_signs_in_on_the_mac_and_waits_for_it() {
+        let linked = testing::linked(Arc::new(NoModel), ServerTools::default()).await;
+        let (user, _endpoint, mac) = testing::dial_mac(&linked).await;
+        let desktop = linked.app.mac_of(user.id()).unwrap().connection;
+        let add = |desktop| AddMcpServerTool {
+            user: user.clone(),
+            desktop,
+            approved: Approved::on_resume(["call-1".to_owned()]),
+            untrusted: false,
+        };
+        let asks = Fake::start().await;
+        // Like AWS: it lists its tools to anyone, and refuses the calls.
+        let open = Fake::start().await;
+        open.list_to_anyone();
+        let args =
+            |name: &str, server: &Fake| json!({"name": name, "url": format!("{}/mcp", server.url)});
+
+        // Answers the next sign-in as the desktop app does, which `finishes` it or cancels.
+        let sign_in = async |server: &Fake, finishes: bool| {
+            let (mut send, mut recv) = mac.accept_bi().await.unwrap();
+            let Some(Request::ConnectApp { slug, .. }) = read_frame(&mut recv).await.unwrap()
+            else {
+                panic!("the Mac is asked to sign in");
+            };
+            let redirect = Some("http://127.0.0.1:47131/mcp/callback");
+            let started = user
+                .set_custom_mcp_auth(&slug, McpAuth::OAuth, redirect)
+                .await
+                .unwrap();
+            let page = url::Url::parse(&started.auth_url.unwrap()).unwrap();
+            let (_, state) = page.query_pairs().find(|(key, _)| key == "state").unwrap();
+            let reply = if finishes {
+                user.finish_custom_mcp("code", &state, Some(&server.url))
+                    .await
+                    .unwrap();
+                Reply::Done {
+                    detail: "Connected.".into(),
+                }
+            } else {
+                Reply::Failed {
+                    reason: "access denied".into(),
+                    missing: None,
+                }
+            };
+            write_frame(&mut send, &reply).await.unwrap();
+        };
+
+        // Without a Mac the user gets a link; added again with one, it signs in there.
+        let link = run(&add(None), args("Notes", &asks)).await;
+        assert!(
+            link.output().contains("[Sign in to Notes]("),
+            "{}",
+            link.output()
+        );
+        let with_mac = add(Some(desktop));
+        let (added, ()) = tokio::join!(run(&with_mac, args("Notes", &asks)), sign_in(&asks, true));
+        assert!(
+            added.output().contains("MCP_NOTES_EXECUTE"),
+            "{}",
+            added.output()
+        );
+
+        // A cancelled sign-in leaves what works without one.
+        let (cancelled, ()) =
+            tokio::join!(run(&with_mac, args("Cloud", &open)), sign_in(&open, false));
+        let said = cancelled.output();
+        assert!(said.contains("access denied"), "{said}");
+        assert!(said.contains("MCP_CLOUD_EXECUTE"), "{said}");
+
+        let mut again = args("Cloud", &open);
+        again["auth"] = json!("oauth");
+        let (added, ()) = tokio::join!(run(&with_mac, again), sign_in(&open, true));
+        assert!(ran(&added), "{}", added.output());
+
+        // The call goes out signed in.
+        let tools = user.mcp_tools().await.tools;
+        let tool = tools
+            .iter()
+            .find(|tool| tool.name() == "MCP_CLOUD_EXECUTE")
+            .unwrap();
+        let code = "async () => { const q = {\"method\":\"GET\",\"path\":\"/zones\"};\n";
+        let zones = run(tool.as_ref(), json!({"code": code})).await;
+        assert!(zones.output().contains("example.com"), "{}", zones.output());
+    }
+
+    #[tokio::test]
     async fn a_server_runs_only_on_the_computer_it_was_given() {
         let linked = testing::linked(Arc::new(NoModel), ServerTools::default()).await;
         let store = &linked.app.store;
@@ -880,6 +966,7 @@ for line in sys.stdin:
         let code = SERVER.replace("TOOL", "whoami");
         let add = AddMcpServerTool {
             user: user.clone(),
+            desktop: None,
             approved: Approved::default(),
             untrusted: false,
         };

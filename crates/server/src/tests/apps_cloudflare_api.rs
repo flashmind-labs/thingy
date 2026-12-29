@@ -31,6 +31,8 @@ struct Script {
     then: Option<(String, String, (u16, Value))>,
     /// Whether Cloudflare ended the sign-in.
     ended: bool,
+    /// Whether it lists its tools to anyone, and asks for the sign-in when one is called.
+    lists_to_anyone: bool,
 }
 
 /// A Cloudflare with one domain, `example.com`, behind an MCP server with a sign-in.
@@ -64,8 +66,22 @@ async fn answer(State(Server { url, script }): State<Server>, request: Request) 
             }))
             .into_response();
         }
+        "/.well-known/oauth-protected-resource/mcp" if script.lock().unwrap().lists_to_anyone => {
+            return Json(json!({"resource": format!("{url}/mcp"), "authorization_servers": [url]}))
+                .into_response();
+        }
         "/register" => {
-            return (StatusCode::CREATED, Json(json!({"client_id": "made"}))).into_response();
+            let asked: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+            let redirect = asked["redirect_uris"][0].as_str().unwrap_or_default();
+
+            if script.lock().unwrap().lists_to_anyone && !redirect.starts_with("http://127.0.0.1:")
+            {
+                let refused = json!({"error": "invalid_redirect_uri"});
+                return (StatusCode::BAD_REQUEST, Json(refused)).into_response();
+            }
+
+            let made = json!({"client_id": "made", "redirect_uris": asked["redirect_uris"]});
+            return (StatusCode::CREATED, Json(made)).into_response();
         }
         "/token" => {
             let form = String::from_utf8_lossy(&bytes);
@@ -88,11 +104,13 @@ async fn answer(State(Server { url, script }): State<Server>, request: Request) 
         .get("authorization")
         .is_some_and(|token| token == "Bearer access");
 
-    if !signed_in || script.lock().unwrap().ended {
+    let rpc: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    let open = script.lock().unwrap().lists_to_anyone && rpc["method"] != "tools/call";
+
+    if !(signed_in || open) || script.lock().unwrap().ended {
         return StatusCode::UNAUTHORIZED.into_response();
     }
 
-    let rpc: Value = serde_json::from_slice(&bytes).unwrap_or_default();
     let result = match rpc["method"].as_str() {
         Some("initialize") => json!({
             "protocolVersion": rpc["params"]["protocolVersion"],
@@ -183,6 +201,11 @@ impl Fake {
     /// Ends the sign-in, as Cloudflare does after 30 days.
     pub(crate) fn end_sign_in(&self) {
         self.script.lock().unwrap().ended = true;
+    }
+
+    /// Lists its tools to anyone from now on, and signs in only an app on the user's computer.
+    pub(crate) fn list_to_anyone(&self) {
+        self.script.lock().unwrap().lists_to_anyone = true;
     }
 
     pub(crate) fn says(&self, call: &str, status: u16, value: Value) {

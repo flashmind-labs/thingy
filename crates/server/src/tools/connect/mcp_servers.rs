@@ -4,8 +4,10 @@
 //! does not ask, but untrusted text cannot do it either. Deploying a server the agent wrote asks
 //! when it is new or gets another secret; a fix to its code does not.
 
+use super::{SIGN_IN_WAIT, keep_alive};
 use crate::{
     account::user::User,
+    app::desktop::{MacError, ask_once},
     apps::{
         custom_mcp::{
             Transport, icon, tool_name,
@@ -16,12 +18,14 @@ use crate::{
     protocol::{
         ApiError, Approval, ApprovalField, McpAuth, McpAuthInfo, McpComputer, McpPlace, McpProcess,
         McpSecretPair, McpServer, McpTransport, McpTransportInfo, SecretText,
+        desktop::{Reply, Request},
     },
     vault::SecretName,
 };
 use anyhow::Result;
 use async_trait::async_trait;
 use flashmind::types::tool::{Tool, ToolContext, ToolResult};
+use iroh::endpoint::Connection;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
@@ -63,6 +67,8 @@ const UNTRUSTED: &str = "Not done: this turn started from text that came in from
 
 pub(crate) struct AddMcpServerTool {
     pub(crate) user: Arc<User>,
+    /// The user's Mac, when one is linked now, which opens the server's sign-in.
+    pub(crate) desktop: Option<Connection>,
     /// The call the user just allowed, which adds.
     pub(crate) approved: Approved,
     /// The turn started from untrusted text, so it never adds.
@@ -318,14 +324,17 @@ impl Tool for AddMcpServerTool {
         "Add an MCP server to the user's apps, so its tools are yours from their next message. \
          Use it when the user asks for a server, or when a well-known MCP server would do what \
          they ask and they agree to add it. Give a url for a remote server (Streamable HTTP), \
-         with auth: none (the server's own sign-in starts if it asks), oauth, bearer (token), \
+         and leave auth out: Thingy finds out whether the server has a sign-in. Give auth only when \
+         the user or the server's documentation says so: none, oauth, bearer (token), \
          headers (name to value, such as X-API-Key) or basic (user and password). Or give the \
          command and args that start a stdio server, such as npx with [\"-y\", \
          \"@modelcontextprotocol/server-filesystem\", \"~/Documents\"], with env for its \
          variables, secrets for the user's saved secrets (for a server that takes credentials \
          only as arguments, start it through a small wrapper that reads those variables), and runs_on: mac (the user's computer, the default, which it then keeps to) or server. The user sees \
-         everything but the secrets and allows it first. Only use credentials the user gave \
-         you in this chat."
+         everything but the secrets and allows it first. When the server needs a sign-in, it \
+         opens on their Mac and this waits until they are done, up to a few minutes. Add the \
+         same server again to open a sign-in they did not finish. Only use credentials the user \
+         gave you in this chat."
     }
 
     fn parameters(&self) -> Value {
@@ -338,7 +347,7 @@ impl Tool for AddMcpServerTool {
                 "auth": {
                     "type": "string",
                     "enum": ["none", "oauth", "bearer", "headers", "basic"],
-                    "description": "How to sign in to a url server; none when not given."
+                    "description": "How to sign in to a url server. Left out, Thingy finds out."
                 },
                 "token": {"type": "string", "description": "The bearer token."},
                 "headers": {
@@ -373,9 +382,9 @@ impl Tool for AddMcpServerTool {
         })
     }
 
-    /// Starting a stdio server may fetch its package first.
+    /// Starting a stdio server may fetch its package first, and a sign-in waits for the user.
     fn timeout_secs(&self) -> Option<u64> {
-        Some(150)
+        Some(150 + SIGN_IN_WAIT.as_secs())
     }
 
     fn humanize(&self, args: &Value) -> String {
@@ -432,32 +441,119 @@ impl Tool for AddMcpServerTool {
             ));
         }
 
-        let connect = match self
-            .user
-            .add_custom_mcp_with(&args.name, transport, None)
-            .await
-        {
-            Ok(connect) => connect,
-            Err(error) => {
-                return Ok(ToolResult::failure(
-                    id,
-                    format!("Not added: {} Tell the user in one line.", said(&error)),
-                ));
-            }
+        let unfinished = self.user.unfinished_mcp(&args.name, &transport).await;
+        let added_now = match unfinished {
+            Ok(Some(server)) => Ok(McpServer {
+                sign_in: true,
+                ..server
+            }),
+            Ok(None) => self
+                .user
+                .add_mcp(&args.name, transport, None)
+                .await
+                .map(|connect| connect.server),
+            Err(error) => Err(error),
         };
 
-        Ok(match connect.auth_url {
-            Some(url) => ToolResult::success(
+        Ok(match added_now {
+            Ok(server) if server.sign_in => self.sign_in(&ctx, &server).await,
+            Ok(server) => ToolResult::success(id, added(&server)),
+            Err(error) => ToolResult::failure(
+                id,
+                format!("Not added: {} Tell the user in one line.", said(&error)),
+            ),
+        })
+    }
+}
+
+impl AddMcpServerTool {
+    /// Has the Mac run the sign-in of `server`, which was just added, and waits for it. Without
+    /// a Mac that can, the result hands out a link.
+    async fn sign_in(&self, ctx: &ToolContext<'_>, server: &McpServer) -> ToolResult {
+        let id = ctx.tool_call_id;
+        let name = &server.name;
+        let Some(desktop) = &self.desktop else {
+            return self.sign_in_link(id, server).await;
+        };
+        let request = Request::ConnectApp {
+            slug: server.id.clone(),
+            add: false,
+        };
+        let asked = ask_once(desktop, &request, SIGN_IN_WAIT);
+        let why = match keep_alive(ctx, "Waiting for the sign-in", asked).await {
+            Ok(Reply::Done { .. }) => match self.user.list_custom_mcp().await {
+                Ok(servers) => match servers.iter().find(|listed| listed.id == server.id) {
+                    Some(server) => return ToolResult::success(id, added(server)),
+                    None => "it was removed".to_owned(),
+                },
+                Err(error) => said(&error),
+            },
+            // An app from before this knows no added server by that name, so no sign-in began.
+            Ok(Reply::Failed { .. }) | Err(MacError::Lost(_))
+                if !self.user.mcp_signing_in(&server.id) =>
+            {
+                return self.sign_in_link(id, server).await;
+            }
+            Ok(Reply::Failed { reason, .. }) => reason,
+            Ok(reply) => format!("the Mac gave an unexpected answer: {reply:?}"),
+            Err(MacError::Stopped) => "the user stopped Thingy on their Mac".to_owned(),
+            Err(MacError::Lost(why)) => why,
+        };
+
+        // It worked in part before the sign-in was asked for, so it goes back to that.
+        if server.connected
+            && let Ok(connect) = self
+                .user
+                .set_custom_mcp_auth(&server.id, McpAuth::None, None)
+                .await
+        {
+            return ToolResult::success(
                 id,
                 format!(
-                    "Added {}, and it needs the user to sign in. Give them this link to open \
-                     on their Mac: {url}\nIts tools are yours from the message after they \
-                     signed in.",
-                    connect.server.name
+                    "The sign-in to {name} did not finish: {why}. It is connected without one, \
+                     so tools that need an account fail. To sign in later, add it again with \
+                     auth oauth. {}",
+                    added(&connect.server)
+                ),
+            );
+        }
+
+        ToolResult::failure(
+            id,
+            format!(
+                "Added {name}, but the sign-in did not finish: {why}. Tell the user in one line; \
+                 add it again to open the sign-in again."
+            ),
+        )
+    }
+
+    /// A link the user signs in to `server` with, which their Mac opens Thingy with after.
+    async fn sign_in_link(&self, id: &str, server: &McpServer) -> ToolResult {
+        let name = &server.name;
+        let started = self
+            .user
+            .set_custom_mcp_auth(&server.id, McpAuth::OAuth, None)
+            .await;
+
+        match started.map(|connect| connect.auth_url) {
+            Ok(Some(url)) => ToolResult::success(
+                id,
+                format!(
+                    "Added {name}, and it needs the user to sign in. Give them this link to open \
+                     on their Mac, as a markdown link: [Sign in to {name}]({url}). Its tools are \
+                     yours from the message after they signed in."
                 ),
             ),
-            None => ToolResult::success(id, added(&connect.server)),
-        })
+            // Some servers let only an app on the user's own computer sign in.
+            Ok(None) | Err(_) => ToolResult::failure(
+                id,
+                format!(
+                    "Added {name}, but its sign-in needs the latest Thingy app open on the user's \
+                     Mac. Tell them in one line to open it there and ask again, or to press Sign \
+                     in next to {name} under Settings > Apps."
+                ),
+            ),
+        }
     }
 }
 

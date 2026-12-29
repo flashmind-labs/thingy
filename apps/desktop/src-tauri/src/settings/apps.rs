@@ -1,7 +1,7 @@
 //! The Apps page's commands: connecting apps and MCP servers, and what
 //! Thingy may do in each. The work is the core's (`settings::apps`).
 
-use crate::{bar, error::Result, thingy::Service};
+use crate::{bar, center, error::Result, thingy::Service};
 use std::sync::Arc;
 use tauri::{AppHandle, Manager, State};
 use thingy_desktop_core::{
@@ -403,8 +403,9 @@ pub async fn remove_mcp_server(thingy: Service<'_>, id: String) -> Result<()> {
     thingy.call(RemoveMcpServer { id }).await
 }
 
-/// Takes a `thingy://` link macOS opened Thingy with. An MCP sign-in an
-/// older app started goes to the server, then ends as `signed_in` tells.
+/// Takes a `thingy://` link macOS opened Thingy with. The end of an MCP sign-in the assistant
+/// started in a chat goes to the server, and the user back to that chat; Apps opens only to
+/// say why one failed.
 pub fn open_link(app: &AppHandle, url: &str) {
     if url.starts_with(crate::thingy::assistant::LINK) {
         return crate::thingy::assistant::open_link(app, url);
@@ -412,16 +413,34 @@ pub fn open_link(app: &AppHandle, url: &str) {
 
     let callback = match mcp_link(url) {
         None => return,
-        Some(McpLink::Cancelled) => {
-            bar::show(app, Some("apps"));
-            return;
-        }
+        Some(McpLink::Cancelled) => return back_to_chat(app),
         Some(McpLink::Finish(callback)) => callback,
     };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let thingy = app.state::<Arc<Thingy>>().inner().clone();
-        let failed = thingy.finish_mcp_sign_in(callback).await.err();
-        signed_in(app)(failed.map(|e| e.to_string()));
+
+        match thingy.finish_mcp_sign_in(callback).await {
+            Ok(()) => {
+                back_to_chat(&app);
+                app.state::<Events>().send(CoreEvent::McpSignedIn(None));
+            }
+            Err(error) => signed_in(app)(Some(error.to_string())),
+        }
     });
+}
+
+/// Shows the chat again after the browser: in the main window when it is open, else in the bar.
+fn back_to_chat(app: &AppHandle) {
+    let window_open = app
+        .get_webview_window(center::window::LABEL)
+        .is_some_and(|window| window.is_visible().unwrap_or(false));
+
+    if !window_open {
+        return bar::show(app, Some("open"));
+    }
+
+    if let Err(error) = center::open(app) {
+        log::warn!("opening the window after a sign-in: {error}");
+    }
 }
