@@ -111,7 +111,7 @@ pub async fn reread(app: &Arc<App>, user: &Arc<User>, slugs: &[String]) -> Resul
 }
 
 async fn read(app: Arc<App>, user: Arc<User>, source: Source, claim: Claim) {
-    let llm = app.background_llm();
+    let llm = app.background_llm(user.id());
     let generator = app.generator_at(user.id(), &llm);
     let state = match user.profile_read(source.key()).await {
         Ok(state) => state,
@@ -135,7 +135,7 @@ async fn read(app: Arc<App>, user: Arc<User>, source: Source, claim: Claim) {
     let mut summary = Summary::default();
     let read = match source {
         Source::Mail(mailbox) => {
-            let decision = app.decision();
+            let decision = user.decision();
             read_mail(generator, decision.as_deref(), &user, mailbox, &mut summary).await
         }
         Source::Calendar(calendar) => read_calendar(generator, &user, calendar, &mut summary).await,

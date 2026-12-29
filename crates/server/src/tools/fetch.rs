@@ -163,6 +163,11 @@ async fn public_addresses(url: &Url) -> Result<Resolved<'_>> {
     Ok(Resolved { domain, addrs })
 }
 
+/// Whether every address `url` leads to now is on the public internet.
+pub(crate) async fn leads_to_public(url: &Url) -> bool {
+    public_addresses(url).await.is_ok()
+}
+
 pub(crate) fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => is_public_v4(ip),

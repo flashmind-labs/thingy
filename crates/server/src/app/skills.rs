@@ -1,6 +1,6 @@
 //! When to review a chat for skills, and what the review reads.
 
-use super::App;
+use super::{App, TurnKind};
 use crate::{
     account::user::User,
     agent::metering::as_agent,
@@ -48,7 +48,8 @@ impl App {
                 .iter()
                 .filter(|entry| review.since.is_none_or(|since| entry.timestamp > since));
             let transcript = skills::transcript(read);
-            let generator = app.generator(user.id());
+            let llm = app.llm_for(user.id(), TurnKind::Chat);
+            let generator = app.generator_on(user.id(), &llm);
             let owner = user.skill_owner();
             let reviewing = skills::review(&app.store, generator, &owner, &transcript);
             match as_agent(AgentName::SkillReview, reviewing).await {

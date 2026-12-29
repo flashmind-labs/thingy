@@ -12,9 +12,11 @@ interface ConnectScreen {
   shown: boolean;
   assistant: Assistant | null;
   linkError: string;
+  /// The invitation link that was opened, empty when none was.
+  invitation: string;
 }
 
-const screen = createStore<ConnectScreen>(() => ({ shown: false, assistant: null, linkError: "" }));
+const screen = createStore<ConnectScreen>(() => ({ shown: false, assistant: null, linkError: "", invitation: "" }));
 let whenConnected: () => void = () => {};
 let host: HTMLElement | null = null;
 
@@ -36,11 +38,12 @@ function mount() {
 const canGoBack = () => screen.getState().assistant?.address != null;
 
 function Screen() {
-  const { shown, assistant, linkError } = useStore(screen);
+  const { shown, assistant, linkError, invitation } = useStore(screen);
   useLayer(shown && assistant?.address != null, closeConnect);
   if (!shown) return null;
   return createElement(ConnectView, {
     linkError,
+    invitation,
     back: assistant?.address != null ? closeConnect : null,
     connected: () => { closeConnect(); whenConnected(); },
   });
@@ -51,13 +54,13 @@ export function onConnected(connected: () => void) {
   whenConnected = connected;
 }
 
-/// Shows the connect screen, with why a link failed when one did.
-export function openConnect(linkError = "") {
+/// Shows the connect screen, with why a link failed when one did, or the invitation link opened.
+export function openConnect(linkError = "", invitation = "") {
   mount();
-  screen.setState({ shown: true, linkError });
+  screen.setState({ shown: true, linkError, invitation });
   invoke("assistant").then(value => screen.setState({ assistant: readAssistant(value) }), e => console.warn(e));
 }
 
 export function closeConnect() {
-  screen.setState({ shown: false, linkError: "" });
+  screen.setState({ shown: false, linkError: "", invitation: "" });
 }

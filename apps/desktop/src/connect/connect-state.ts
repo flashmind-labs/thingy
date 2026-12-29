@@ -57,6 +57,16 @@ export function readAddress(typed: string): AddressRead {
 }
 
 function linkedAddress(link: string): string | null {
-  try { return new URL(link).searchParams.get("address"); }
+  return linkPart(link, "address");
+}
+
+/// The code in an invitation link, `thingy://assistant?address=…&code=…`; null in anything else.
+export function readInvitation(typed: string): string | null {
+  const text = typed.trim();
+  return text.toLowerCase().startsWith(LINK) ? linkPart(text, "code") : null;
+}
+
+function linkPart(link: string, name: "address" | "code"): string | null {
+  try { return new URL(link).searchParams.get(name); }
   catch { return null; }
 }

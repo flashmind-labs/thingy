@@ -171,6 +171,7 @@ onIntroduced(() => go({ chat: { session: null } }));
 // chats, so the window starts again on it.
 listen<boolean>("assistant-connected", e => { if (e.payload === true) location.reload(); else closeConnect(); });
 listen<string>("assistant-failed", e => openConnect(e.payload));
+listen<string>("assistant-invited", e => openConnect("", e.payload));
 
 // The chat rows follow other devices at most once a second.
 const chatsChanged = ambient(reloadChats, AMBIENT_MS);

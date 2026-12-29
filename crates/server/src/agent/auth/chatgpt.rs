@@ -5,7 +5,7 @@ use super::{Pkce, validate_loopback_redirect};
 use crate::{
     AsyncMutex,
     account::credentials::{CredentialKey, ServerAuthOwner},
-    store::Store,
+    store::{Seat, Store},
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use async_trait::async_trait;
@@ -15,6 +15,7 @@ use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jw
 use reqwest::Client;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -478,6 +479,7 @@ pub async fn revoke_refresh_token(
 pub async fn save_auth(
     store: &Store,
     key: &CredentialKey,
+    seat: &Seat,
     auth: &StoredChatGptAuth,
     by: &str,
 ) -> Result<()> {
@@ -495,21 +497,33 @@ pub async fn save_auth(
     let json = serde_json::to_string(&payload).context("serializing ChatGPT auth")?;
     let sealed = key.seal_server_auth(
         &ServerAuthOwner {
-            provider: AUTH_PROVIDER_KEY,
+            provider: &sealed_for(seat),
         },
         &SecretString::from(json),
     )?;
-    store.set_chatgpt_auth_sealed(Some(&sealed), by).await
+    store.set_chatgpt_auth_sealed(seat, Some(&sealed), by).await
 }
 
-/// Loads and unseals stored ChatGPT auth from Postgres `server_settings`.
-pub async fn load_auth(store: &Store, key: &CredentialKey) -> Result<Option<StoredChatGptAuth>> {
-    let Some(sealed) = store.chatgpt_auth_sealed().await? else {
+/// What a sign-in is sealed for, so one saved for a person never opens for another.
+fn sealed_for(seat: &Seat) -> Cow<'static, str> {
+    match seat {
+        Seat::Admin => AUTH_PROVIDER_KEY.into(),
+        Seat::Member(user) => format!("{AUTH_PROVIDER_KEY}:{user}").into(),
+    }
+}
+
+/// Loads and unseals the ChatGPT auth stored for `seat`.
+pub async fn load_auth(
+    store: &Store,
+    key: &CredentialKey,
+    seat: &Seat,
+) -> Result<Option<StoredChatGptAuth>> {
+    let Some(sealed) = store.chatgpt_auth_sealed(seat).await? else {
         return Ok(None);
     };
     let plain = key.open_server_auth(
         &ServerAuthOwner {
-            provider: AUTH_PROVIDER_KEY,
+            provider: &sealed_for(seat),
         },
         &sealed,
     )?;
@@ -528,14 +542,16 @@ pub async fn load_auth(store: &Store, key: &CredentialKey) -> Result<Option<Stor
     }))
 }
 
-/// Removes stored ChatGPT auth from Postgres `server_settings`.
-pub async fn clear_auth(store: &Store, by: &str) -> Result<()> {
-    store.set_chatgpt_auth_sealed(None, by).await
+/// Removes the ChatGPT auth stored for `seat`.
+pub async fn clear_auth(store: &Store, seat: &Seat, by: &str) -> Result<()> {
+    store.set_chatgpt_auth_sealed(seat, None, by).await
 }
 
 /// Thread-safe, refresh-serialized ChatGPT bearer token source backed by Postgres.
 pub struct ChatGptTokens {
     state: AsyncMutex<StoredChatGptAuth>,
+    /// Whose sign-in it is, where refreshed tokens are saved.
+    seat: Seat,
     store: Store,
     credential_key: Arc<CredentialKey>,
     client: Client,
@@ -544,14 +560,16 @@ pub struct ChatGptTokens {
 
 impl ChatGptTokens {
     pub fn new(
+        seat: Seat,
         initial: StoredChatGptAuth,
         store: Store,
         credential_key: Arc<CredentialKey>,
     ) -> Self {
-        Self::with_endpoints(initial, store, credential_key, Endpoints::default())
+        Self::with_endpoints(seat, initial, store, credential_key, Endpoints::default())
     }
 
     pub fn with_endpoints(
+        seat: Seat,
         initial: StoredChatGptAuth,
         store: Store,
         credential_key: Arc<CredentialKey>,
@@ -563,6 +581,7 @@ impl ChatGptTokens {
             .unwrap_or_default();
         Self {
             state: AsyncMutex::new(initial),
+            seat,
             store,
             credential_key,
             client,
@@ -615,7 +634,14 @@ impl AccessTokenSource for ChatGptTokens {
                 )
             })?;
 
-        if let Err(error) = save_auth(&self.store, &self.credential_key, &refreshed, "server").await
+        if let Err(error) = save_auth(
+            &self.store,
+            &self.credential_key,
+            &self.seat,
+            &refreshed,
+            "server",
+        )
+        .await
         {
             log::warn!("saving refreshed ChatGPT tokens failed: {error:#}");
         }

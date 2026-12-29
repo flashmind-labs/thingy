@@ -45,8 +45,9 @@ use crate::{
     },
     memory::starters::Cached,
     memory::starters::background_paused,
+    protocol::SharedUse,
     store::{Account, Feed, Store},
-    tools::search::SearchTool,
+    tools::{search::SearchTool, server_shell},
 };
 use chrono::{NaiveDate, Utc};
 use chrono_tz::Tz;
@@ -152,6 +153,9 @@ pub(crate) struct Shared {
 impl User {
     /// Builds the user `id` from the parts every user shares.
     pub(crate) fn new(account: &Account, shared: &Shared) -> Arc<Self> {
+        // Only the admin's programs run on the server's machine.
+        let admin = !shared.store.access().is_member(&account.id);
+
         Arc::new_cyclic(|me| Self {
             id: account.id.clone(),
             external_id: account.external_id.clone(),
@@ -175,10 +179,10 @@ impl User {
             )),
             desktops: shared.desktops.clone(),
             networks: Networks {
-                rayfish: Rayfish::new(shared.rayfish.clone(), &account.id),
-                tailscale: Tailscale::new(shared.tailscale.clone(), &account.id),
+                rayfish: Rayfish::new(shared.rayfish.clone().filter(|_| admin), &account.id),
+                tailscale: Tailscale::new(shared.tailscale.clone().filter(|_| admin), &account.id),
             },
-            hosting: shared.hosting.clone(),
+            hosting: shared.hosting.clone().filter(|_| admin),
             vault: shared.vault.clone(),
             mcp_flows: Mutex::default(),
             notifications: shared.notifications.clone(),
@@ -266,8 +270,29 @@ impl User {
         &self.id
     }
 
-    /// Jev decision tool, when OpenRouter is connected on the server.
+    /// Whether the admin invited the user, who then gets only what is shared and runs
+    /// nothing on the server's machine.
+    pub(crate) fn is_member(&self) -> bool {
+        self.store.access().is_member(&self.id)
+    }
+
+    /// Whether the user's commands and programs may run on this server: it can run them, and
+    /// they are its admin's. A member's would share the machine with everyone else's data.
+    pub(crate) fn runs_on_server(&self) -> bool {
+        server_shell::available() && !self.is_member()
+    }
+
+    /// Whether the user may use the server's keys for `shared_use`.
+    pub(crate) fn may_use(&self, shared_use: SharedUse) -> bool {
+        self.store.access().allows(&self.id, shared_use)
+    }
+
+    /// Jev decision tool, when the server has a key for it that the user may use.
     pub(crate) fn decision(&self) -> Option<Arc<DecisionTool>> {
+        if !self.may_use(SharedUse::Decisions) {
+            return None;
+        }
+
         self.decision
             .read()
             .unwrap_or_else(PoisonError::into_inner)
@@ -384,7 +409,7 @@ impl User {
                     continue;
                 }
 
-                let llm = merge_app.background_llm();
+                let llm = merge_app.background_llm(user.id());
                 let generator = merge_app.generator_at(user.id(), &llm);
                 let merging = user.merge_logs(Merge::Apply(generator), LOG_IDLE, Some(LOG_SWEPT));
 
@@ -406,7 +431,7 @@ impl User {
             ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
             while user.tick(&mut ticks).await {
-                let llm = app.background_llm();
+                let llm = app.background_llm(user.id());
                 let curating = user.curate_if_needed(app.generator_at(user.id(), &llm));
                 for_job(TurnKind::Background.into(), curating).await;
                 crate::memory::profile::curator::curate_if_needed(&app, &user).await;

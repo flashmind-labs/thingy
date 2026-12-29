@@ -938,7 +938,7 @@ impl Store {
     }
 
     /// Every message of `chat` with pictures, oldest first; the caller checks access.
-    pub(crate) async fn chat_messages(&self, chat: Uuid) -> Result<Vec<StoredMessage>> {
+    pub async fn chat_messages(&self, chat: Uuid) -> Result<Vec<StoredMessage>> {
         let rows = sqlx::query(&format!(
             "SELECT {COLUMNS} FROM {JOINS} WHERE m.chat_id = $1 ORDER BY m.id"
         ))
@@ -949,7 +949,7 @@ impl Store {
     }
 
     /// At most `limit` messages of `chat` after `after`, oldest first, skipping those before `since`.
-    pub(crate) async fn chat_messages_after(
+    pub async fn chat_messages_after(
         &self,
         chat: Uuid,
         after: i64,

@@ -69,7 +69,7 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
             None => {}
         }
 
-        let said = cx.app.transcribe(voice).await?;
+        let said = cx.app.transcribe(&cx.user, voice).await?;
         req.message = spoken_message(&req.message, &said);
     }
 

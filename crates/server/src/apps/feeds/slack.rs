@@ -249,7 +249,7 @@ pub(crate) async fn sync(app: &App, decision: &DecisionTool, user: &User) -> Res
     let mut scored = stream::iter(windows)
         .map(|window| score(decision, &names, &today, window))
         .buffered(CONCURRENCY);
-    let llm = app.background_llm();
+    let llm = app.background_llm(user.id());
     let generator = app.generator_at(user.id(), &llm);
 
     while let Some((window, score)) = scored.next().await {

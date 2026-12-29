@@ -467,14 +467,16 @@ async fn attempt(
         WatcherKind::Memory => TurnKind::Background,
         WatcherKind::Skills => TurnKind::SkillReviewer,
     };
-    let llm = background_llm(app, model_job, &slot.llm);
+    let llm = background_llm(app, user.id(), model_job, &slot.llm);
     let review = Review {
         app,
         user: &user,
         chat: job.chat,
         transcript: &transcript,
         generator: Generator {
-            reasoning: app.thinking_pick(model_job).unwrap_or(ReasoningLevel::Low),
+            reasoning: app
+                .thinking_pick(user.id(), model_job)
+                .unwrap_or(ReasoningLevel::Low),
             ..app.generator_on(user.id(), &llm)
         },
     };
@@ -483,13 +485,14 @@ async fn attempt(
     Ok(transcript.last_seq)
 }
 
-/// `llm` on the owner's pick for the watcher's job when they made one.
-fn background_llm(app: &App, job: TurnKind, llm: &AgentLlmConfig) -> AgentLlmConfig {
+/// `llm` on `user`'s pick for the watcher's job when they made one.
+fn background_llm(app: &App, user: &str, job: TurnKind, llm: &AgentLlmConfig) -> AgentLlmConfig {
     let mut llm = llm.clone();
 
-    if let Some(model) = app.job_pick(job) {
-        llm.model = model;
-    }
+    llm.model = match app.job_pick(user, job) {
+        Some(model) => model,
+        None => app.runnable(user, &llm.model, job),
+    };
 
     llm
 }

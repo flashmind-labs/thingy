@@ -95,7 +95,7 @@ export function ModelsView(p: ModelsViewProps) {
     <div className="dmuted dmodels-intro">Connect ChatGPT or OpenRouter, choose which model does each job, and control routing.</div>
     {!p.models.can_change && <div className="dmuted">Only the assistant's owner can change its models or providers.</div>}
     {p.providerAuth && <ProviderAccounts openUsage={url => void invoke("open_url", { url })} status={p.providerAuth} busy={p.providerAuthBusy} error={p.providerAuthError} connect={p.connectProvider} disconnect={p.disconnectProvider} allowChat={p.allowOpenRouterChat} />}
-    {p.serverKeys && <ServiceKeys status={p.serverKeys} busy={p.serverKeyBusy} error={p.serverKeyError} save={p.setServerKey} />}
+    {p.serverKeys && (p.serverKeys.can_change || p.serverKeys.keys.length > 0) && <ServiceKeys status={p.serverKeys} busy={p.serverKeyBusy} error={p.serverKeyError} save={p.setServerKey} />}
     {p.firecrawl && <OwnFirecrawlKey info={p.firecrawl} busy={p.firecrawlBusy} error={p.firecrawlError} save={p.setFirecrawl} />}
     <h3 className="dsec-title">What each job uses</h3>
     <div className="djobs-box"><div className="djobs">

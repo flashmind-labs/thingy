@@ -429,9 +429,7 @@ impl User {
                 let (configured, connected) = match app.kind {
                     AppKind::Composio {} => (composio_ok, connected.contains(app.slug)),
                     AppKind::Fastmail {} => (true, connected_mcp.contains(app.slug)),
-                    AppKind::Telegram {} => {
-                        (telegram::available(), connected_mcp.contains(app.slug))
-                    }
+                    AppKind::Telegram {} => (self.has_telegram(), connected_mcp.contains(app.slug)),
                 };
                 AppIntegration {
                     logo_url: logos.get(app.slug).cloned(),
@@ -562,7 +560,7 @@ impl User {
             out.push(catalog_entry(
                 tg,
                 connected_mcp.contains(tg.slug),
-                telegram::available(),
+                self.has_telegram(),
             ));
         }
 

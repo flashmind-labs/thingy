@@ -35,6 +35,7 @@ mod live;
 mod location;
 mod meetings;
 mod memories;
+mod people;
 mod profile;
 pub(crate) mod retired;
 mod secrets;

@@ -39,6 +39,9 @@ pub(crate) enum Need {
     Act,
 }
 
+const CLOSED: &str = "The user's account cannot use files or commands on the server, and no Mac of \
+     theirs is linked now. Files they attach to the chat work.";
+
 /// What the turn may do on the server's own machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ServerAccess {
@@ -46,6 +49,9 @@ pub(crate) enum ServerAccess {
     Runs,
     /// It reads its own disk, and runs no commands.
     Off,
+    /// A member's turn: the disk holds everyone's data and the server's keys, so it neither
+    /// reads nor acts there.
+    Closed,
     /// The turn started from incoming text: it reads, and acts on nothing.
     Untrusted,
 }
@@ -113,6 +119,7 @@ impl<C> Devices<C> {
         }
 
         match (self.server, need) {
+            (ServerAccess::Closed, _) => Err(CLOSED.to_owned()),
             (ServerAccess::Runs, _) | (_, Need::Read) => Ok(Target::Server),
             (ServerAccess::Untrusted, Need::Act) => Err(format!("Not done: {UNTRUSTED}.")),
             (ServerAccess::Off, Need::Act) => Err(
@@ -124,9 +131,11 @@ impl<C> Devices<C> {
     }
 
     /// Whether the default device is the Mac: in local mode, where the server
-    /// runs outside a container, on the Mac that links to it.
+    /// runs outside a container, on the Mac that links to it, and for a member, who has no
+    /// other device.
     fn mac_is_local(&self) -> bool {
-        self.server == ServerAccess::Off && !matches!(self.mac, MacAccess::NotConnected)
+        matches!(self.server, ServerAccess::Off | ServerAccess::Closed)
+            && !matches!(self.mac, MacAccess::NotConnected)
     }
 
     fn mac(&self, need: Need) -> Result<Target<'_, C>, String> {
@@ -189,6 +198,12 @@ impl<C> Devices<C> {
         });
 
         match (mac, self.mac_is_local()) {
+            (Some(mac), true) if self.server == ServerAccess::Closed => {
+                format!("Devices now: {mac}, the default.")
+            }
+            (None, _) if self.server == ServerAccess::Closed => {
+                "Devices now: none, as no Mac is linked.".to_owned()
+            }
             (Some(mac), true) => format!("Devices now: {mac}, the default, where the server runs."),
             (Some(mac), false) => format!(
                 "Devices now: the server, the default when device is left out (Linux, in a \
@@ -214,7 +229,7 @@ impl<C> Devices<C> {
             );
         }
 
-        if self.server != ServerAccess::Off {
+        if !matches!(self.server, ServerAccess::Off | ServerAccess::Closed) {
             let _ = write!(text, " {server}");
         }
 

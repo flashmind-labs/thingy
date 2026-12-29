@@ -604,6 +604,10 @@ ffi_structs! {
     pub struct JoinPreview {
         pub name: String,
         pub kind: DeviceKind,
+        /// The name the person joins the server under, when the code makes an account of
+        /// their own; `None` for one that links a device to the account that showed it.
+        #[serde(default)]
+        pub member: Option<String>,
     }
 }
 
@@ -854,6 +858,10 @@ wire_structs! {
         /// `None` from a server from before `SetOpenRouterChat`.
         #[serde(default)]
         pub openrouter_chat: Option<bool>,
+        /// Whether the caller may connect ChatGPT for their own chats, as every person may;
+        /// `can_change` is about the server's OpenRouter.
+        #[serde(default)]
+        pub can_connect_chatgpt: bool,
     }
 
     /// The browser authorization URL and state for a desktop OAuth flow.
@@ -1070,4 +1078,85 @@ pub enum ServerKeySource {
     Config,
     #[serde(other)]
     Unknown,
+}
+
+/// What the admin can let members do with the server's keys. One key can serve several uses, so
+/// each is shared on its own.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::IntoStaticStr,
+    strum::EnumString,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum SharedUse {
+    /// Searching and reading the web, on Firecrawl.
+    WebSearch,
+    /// Small yes or no and pick-one judgments, such as sorting events.
+    Decisions,
+    /// Chats and other work on OpenRouter models.
+    ChatModels,
+    /// Finding memories and files by meaning.
+    MemorySearch,
+    /// Dictation, live mode and reading aloud.
+    Voice,
+    /// Making pictures, videos and 3D models.
+    Media,
+    #[serde(other)]
+    Unknown,
+}
+
+wire_structs! {
+    /// The people on the server and what they share.
+    pub struct ServerPeople {
+        /// Whether the caller is the admin, the server's first user.
+        pub admin: bool,
+        /// Everyone who joined, first to last; empty for a member.
+        pub members: Vec<ServerMember>,
+        /// Invitations nobody used yet; empty for a member.
+        pub invites: Vec<PendingMember>,
+        /// Every use the server has a key for; for a member, only the shared ones.
+        pub uses: Vec<SharedUseState>,
+    }
+
+    /// A person with an account of their own on the server.
+    pub struct ServerMember {
+        pub id: String,
+        pub name: String,
+        pub joined_at: SystemTime,
+        /// They lost access, and their data is still kept.
+        pub removed: bool,
+        /// What their calls on the server's keys cost in the last 30 days, in USD.
+        pub cost_usd: f64,
+    }
+
+    /// An invitation nobody used yet.
+    pub struct PendingMember {
+        pub id: String,
+        pub name: String,
+        pub expires_at: SystemTime,
+    }
+
+    /// Whether a use of the server's keys is shared.
+    pub struct SharedUseState {
+        pub shared_use: SharedUse,
+        /// The service that does it, such as `Firecrawl`.
+        pub service: String,
+        pub shared: bool,
+    }
+
+    /// A new invitation. The server keeps only a hash of the code, so it is shown once.
+    pub struct MemberInvite {
+        pub code: String,
+        pub expires_at: SystemTime,
+    }
 }

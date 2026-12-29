@@ -11,7 +11,7 @@ import { chatModels, connectProvider, syncProviderAuth } from "../chat/model.ts"
 import { A, cancelTelegramLogin, changeTelegramLogin, connectAppBySlug, loadApps, stopAppSignIn, submitTelegramLogin, watchApps, type App } from "../settings/apps.ts";
 import { TelegramLoginForm } from "../settings/apps-list-view.tsx";
 import { withGroup, type MacAccess, type MacGroup } from "../settings/mac-settings-state.ts";
-import type { ModelProviderAuth, ProviderAuthStatus } from "../settings/models-state.ts";
+import { canConnect, type ModelProviderAuth, type ProviderAuthStatus } from "../settings/models-state.ts";
 import type { MacSettings } from "../settings/settings.ts";
 import { AvatarFace } from "../ui/avatar.tsx";
 import { createDocumentView } from "../ui/document-root.tsx";
@@ -62,7 +62,7 @@ export async function continueIntro() {
   if (apps) A.apps = apps;
 
   const steps = stepsFor({
-    model: auth !== null && auth.needs_setup && auth.can_change,
+    model: auth !== null && auth.needs_setup && canConnect(auth, "chat_gpt"),
     apps: offered(apps).length > 0,
     mac: settings?.mac === true,
     shortcut: WINDOWS || !OWN_TITLE_BAR,
@@ -220,7 +220,7 @@ function ModelStep() {
       : <><Asked>Can you hear me?</Asked>{ready ? <Said>Loud and clear.</Said> : <Said unable thinking={busy !== null}>{busy !== null ? "Waiting for you to sign in…" : "Not yet. I need a model first."}</Said>}</>}>
     <div className="din-rows">
       {provider("ChatGPT", "Use the plan you already pay for", "chat_gpt", "Sign in", chatGpt)}
-      {provider("OpenRouter", "Many models, pay for what you use", "open_router", "Connect", openRouter)}
+      {auth !== null && canConnect(auth, "open_router") && provider("OpenRouter", "Many models, pay for what you use", "open_router", "Connect", openRouter)}
       {!ready && <Row name="Another computer" what="Link it, then sign in to a model there"><button type="button" className="dbtn" disabled={busy !== null} onClick={() => void run("invite", async () => setInvite(await invoke<PhoneInvite>("invite_phone")))}>{invite ? "New code" : "Link"}</button></Row>}
     </div>
     {error && <p className="derr" role="alert">{error}</p>}

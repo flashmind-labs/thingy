@@ -3,6 +3,9 @@
 //! when either provider is connected or disconnected via OAuth.
 
 use crate::agent::auth::chatgpt::ChatGptTokens;
+use crate::agent::metering::billed_user;
+use crate::protocol::SharedUse;
+use crate::store::{Access, Seat};
 use anyhow::anyhow;
 use async_trait::async_trait;
 use flashmind::llm::responses::{AccessTokenSource, ResponsesProvider};
@@ -31,6 +34,14 @@ pub(crate) const OPENROUTER_CHAT_OFF: &str = "OpenRouter is turned off for chat.
 pub(crate) const OPENROUTER_NOT_CONNECTED: &str =
     "OpenRouter is not connected. Connect OpenRouter or ChatGPT in Settings > Models.";
 
+/// What a member without a model is told: the server's OpenRouter is not theirs to connect.
+pub(crate) const MEMBER_NEEDS_CHATGPT: &str =
+    "Connect your ChatGPT account in Settings > Models to chat on this server.";
+pub(crate) const OPENROUTER_NOT_SHARED: &str =
+    "This server does not share OpenRouter for chats. Pick a ChatGPT model.";
+/// A call that names nobody cannot run: it would spend someone's plan without asking whose.
+const NO_CALLER: &str = "This model call names no account, so it was not made.";
+
 /// Model id prefix used for ChatGPT plan models in picker and settings.
 pub const CHATGPT_MODEL_PREFIX: &str = "openai:";
 
@@ -40,12 +51,15 @@ struct ChatGptSlot {
     provider: Arc<ResponsesProvider>,
 }
 
-/// Dispatches requests to the live OpenRouter and/or ChatGPT providers.
+/// Dispatches requests to the live OpenRouter provider and the caller's own ChatGPT. The one
+/// place that decides whose sign-in a completion runs on, from the user its request names.
 pub struct MultiProvider {
+    access: Arc<Access>,
     openrouter: RwLock<Option<Arc<dyn LlmProvider>>>,
     /// Whether completions may run on OpenRouter; speech may either way.
     openrouter_chat: AtomicBool,
-    chatgpt: RwLock<Option<ChatGptSlot>>,
+    /// Each person's ChatGPT sign-in; nobody's calls run on another's.
+    chatgpt: RwLock<HashMap<Seat, ChatGptSlot>>,
     chatgpt_windows: RwLock<HashMap<String, u32>>,
     http: reqwest::Client,
 }
@@ -59,21 +73,27 @@ impl ChatGptSlot {
 
 impl Default for MultiProvider {
     fn default() -> Self {
-        Self::new(None, None)
+        Self::new(Arc::default(), None, None)
     }
 }
 
 impl MultiProvider {
+    /// `chatgpt_tokens` are the admin's; members' are set with [`Self::set_chatgpt`].
     pub fn new(
+        access: Arc<Access>,
         openrouter: Option<Arc<dyn LlmProvider>>,
         chatgpt_tokens: Option<Arc<ChatGptTokens>>,
     ) -> Self {
-        let chatgpt = chatgpt_tokens.map(ChatGptSlot::new);
+        let chatgpt = chatgpt_tokens
+            .map(|tokens| (Seat::Admin, ChatGptSlot::new(tokens)))
+            .into_iter()
+            .collect();
         let http = thingy_proto::https::client()
             .timeout(CHATGPT_MODELS_TIMEOUT)
             .build()
             .unwrap_or_default();
         Self {
+            access,
             openrouter: RwLock::new(openrouter),
             openrouter_chat: AtomicBool::new(true),
             chatgpt: RwLock::new(chatgpt),
@@ -86,9 +106,13 @@ impl MultiProvider {
         *crate::write(&self.openrouter) = provider;
     }
 
-    pub fn set_chatgpt(&self, tokens: Option<Arc<ChatGptTokens>>) {
-        *crate::write(&self.chatgpt) = tokens.map(ChatGptSlot::new);
-        crate::write(&self.chatgpt_windows).clear();
+    pub fn set_chatgpt(&self, seat: &Seat, tokens: Option<Arc<ChatGptTokens>>) {
+        let mut slots = crate::write(&self.chatgpt);
+
+        match tokens {
+            Some(tokens) => slots.insert(seat.clone(), ChatGptSlot::new(tokens)),
+            None => slots.remove(seat),
+        };
     }
 
     pub fn has_openrouter(&self) -> bool {
@@ -105,32 +129,39 @@ impl MultiProvider {
         self.openrouter_chat.load(Ordering::Relaxed)
     }
 
-    /// Whether completions can run on OpenRouter: it is connected and allowed.
-    pub fn chats_on_openrouter(&self) -> bool {
-        self.has_openrouter() && self.openrouter_chat()
+    /// Whether completions for `seat` can run on OpenRouter: it is connected, allowed, and
+    /// shared when the seat is a member's.
+    pub fn chats_on_openrouter(&self, seat: &Seat) -> bool {
+        self.openrouter_for_chat(seat).is_some()
     }
 
-    pub fn has_chatgpt(&self) -> bool {
-        crate::read(&self.chatgpt).is_some()
+    pub fn has_chatgpt(&self, seat: &Seat) -> bool {
+        crate::read(&self.chatgpt).contains_key(seat)
     }
 
-    pub fn chatgpt_tokens(&self) -> Option<Arc<ChatGptTokens>> {
-        crate::read(&self.chatgpt)
-            .as_ref()
-            .map(|slot| slot.tokens.clone())
+    pub fn chatgpt_tokens(&self, seat: &Seat) -> Option<Arc<ChatGptTokens>> {
+        self.chatgpt(seat).map(|slot| slot.tokens)
     }
 
     fn openrouter(&self) -> Option<Arc<dyn LlmProvider>> {
         crate::read(&self.openrouter).clone()
     }
 
-    /// OpenRouter for completions; `None` while the owner keeps them off it.
-    fn openrouter_for_chat(&self) -> Option<Arc<dyn LlmProvider>> {
-        self.openrouter().filter(|_| self.openrouter_chat())
+    /// OpenRouter for `seat`'s completions; `None` while the owner keeps them off it.
+    fn openrouter_for_chat(&self, seat: &Seat) -> Option<Arc<dyn LlmProvider>> {
+        let shared = *seat == Seat::Admin || self.access.is_shared(SharedUse::ChatModels);
+
+        self.openrouter()
+            .filter(|_| shared && self.openrouter_chat())
     }
 
-    fn chatgpt(&self) -> Option<ChatGptSlot> {
-        crate::read(&self.chatgpt).clone()
+    fn chatgpt(&self, seat: &Seat) -> Option<ChatGptSlot> {
+        crate::read(&self.chatgpt).get(seat).cloned()
+    }
+
+    /// Whose sign-in `request` runs on.
+    fn seat_of(&self, request: &CompletionRequest) -> Option<Seat> {
+        request.user.as_deref().map(|user| self.access.seat(user))
     }
 
     /// Lists ChatGPT plan models with `openai:`-prefixed IDs and caches any
@@ -161,7 +192,6 @@ impl MultiProvider {
 
         let models = parse_chatgpt_models(&response)?;
         let mut windows = crate::write(&self.chatgpt_windows);
-        windows.clear();
 
         for info in &models {
             if let Some(window) = info.context_length
@@ -363,9 +393,9 @@ fn model_letter_version(word: &str) -> Option<char> {
 #[async_trait]
 impl LlmProvider for MultiProvider {
     fn name(&self) -> &str {
-        if self.chats_on_openrouter() {
+        if self.chats_on_openrouter(&Seat::Admin) {
             "openrouter"
-        } else if self.has_chatgpt() {
+        } else if self.has_chatgpt(&Seat::Admin) {
             "openai"
         } else {
             "unconfigured"
@@ -373,7 +403,7 @@ impl LlmProvider for MultiProvider {
     }
 
     fn provider(&self) -> Provider {
-        if self.chats_on_openrouter() {
+        if self.chats_on_openrouter(&Seat::Admin) {
             Provider::OpenRouter
         } else {
             Provider::OpenAi
@@ -383,7 +413,8 @@ impl LlmProvider for MultiProvider {
     fn supports_native_context(&self, request: &CompletionRequest) -> bool {
         match request.model.provider {
             Provider::OpenAi => self
-                .chatgpt()
+                .seat_of(request)
+                .and_then(|seat| self.chatgpt(&seat))
                 .is_some_and(|slot| slot.provider.supports_native_context(request)),
             _ => self
                 .openrouter()
@@ -405,10 +436,15 @@ impl LlmProvider for MultiProvider {
 
     async fn capabilities(&self, model: &Model) -> ModelCapabilities {
         match model.provider {
-            Provider::OpenAi => match self.chatgpt() {
-                Some(slot) => slot.provider.capabilities(model).await,
-                None => ModelCapabilities::default(),
-            },
+            // What a model can do is the same on every plan.
+            Provider::OpenAi => {
+                let slot = crate::read(&self.chatgpt).values().next().cloned();
+
+                match slot {
+                    Some(slot) => slot.provider.capabilities(model).await,
+                    None => ModelCapabilities::default(),
+                }
+            }
             _ => match self.openrouter() {
                 Some(provider) => provider.capabilities(model).await,
                 None => ModelCapabilities::default(),
@@ -416,9 +452,11 @@ impl LlmProvider for MultiProvider {
         }
     }
 
+    /// The models of the user the task is billed to, else the admin's.
     async fn list_models(&self) -> Option<Vec<ModelInfo>> {
-        let openrouter = self.openrouter_for_chat();
-        let chatgpt = self.chatgpt();
+        let seat = billed_user().map_or(Seat::Admin, |user| self.access.seat(&user));
+        let openrouter = self.openrouter_for_chat(&seat);
+        let chatgpt = self.chatgpt(&seat);
 
         let (or_models, cg_models) = tokio::join!(
             async {
@@ -445,8 +483,13 @@ impl LlmProvider for MultiProvider {
     }
 
     fn complete(&self, mut request: CompletionRequest) -> CompletionStream {
+        let Some(seat) = self.seat_of(&request) else {
+            log::error!("model call with no user refused; model={}", request.model);
+            return Box::pin(stream::once(async { Err(anyhow!(NO_CALLER)) }));
+        };
+
         match request.model.provider {
-            Provider::OpenAi => match self.chatgpt() {
+            Provider::OpenAi => match self.chatgpt(&seat) {
                 Some(slot) => {
                     // Low is the least a ChatGPT plan model thinks; OpenRouter maps levels itself.
                     if request.reasoning == ReasoningLevel::Minimal {
@@ -457,8 +500,15 @@ impl LlmProvider for MultiProvider {
                 }
                 None => Box::pin(stream::once(async { Err(anyhow!(CHATGPT_NOT_CONNECTED)) })),
             },
-            _ => match self.openrouter_for_chat() {
+            _ => match self.openrouter_for_chat(&seat) {
                 Some(provider) => provider.complete(request),
+                None if seat != Seat::Admin => {
+                    let why = match self.has_chatgpt(&seat) {
+                        true => OPENROUTER_NOT_SHARED,
+                        false => MEMBER_NEEDS_CHATGPT,
+                    };
+                    Box::pin(stream::once(async move { Err(anyhow!(why)) }))
+                }
                 None if self.has_openrouter() => {
                     Box::pin(stream::once(async { Err(anyhow!(OPENROUTER_CHAT_OFF)) }))
                 }

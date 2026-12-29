@@ -1,0 +1,675 @@
+//! People the admin invites: their own accounts, what is shared with them, and losing access.
+
+use async_trait::async_trait;
+use flashmind::types::{
+    AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider, Role,
+    StreamEvent,
+};
+use futures::StreamExt;
+use iroh::SecretKey;
+use secrecy::SecretString;
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use thingy_server::{
+    account::credentials::CredentialKey,
+    agent::{
+        auth::chatgpt::{ChatGptTokens, StoredChatGptAuth},
+        decision::DecisionTool,
+        metering::Metered,
+        models::ModelChoices,
+        provider::MultiProvider,
+    },
+    api::http,
+    app::{App, ConfigServiceKeys, ProviderAuthRuntime, ServerKeysRuntime, ServerTools},
+    browser::BrowserHost,
+    memory::memories::embeddings::EmbedderConfig,
+    protocol::{
+        AddMcpServerWith, ApiError, CancelMemberInvite, Chat, DeleteMemberData, GetCredits,
+        GetFirecrawlIntegration, GetOwnerModels, GetProviderAuth, GetServerKeys, GetServerPeople,
+        InviteDevice, InviteMember, JoinAccount, ListSessions, McpAuth, McpPlace, McpTransport,
+        MeetingHeard, ModelProviderAuth, ModelUse, OpenRouterAuthSource, PeekInvite, RemoveMember,
+        RunEvent, Say, ServerPeople, SetOwnerModel, SetPublicUrl, SetSharedUse, SharedUse,
+        StartProviderAuth, TranscribeMeeting, client::Client,
+    },
+    push::Pulse,
+    store::{NewKey, Seat, TestDb},
+    tools::search::SearchTool,
+};
+use uuid::Uuid;
+
+const MODEL: &str = "openrouter:vendor/model";
+
+/// The server's OpenRouter, noting who called it and with which tools.
+#[derive(Default)]
+struct OpenRouter {
+    calls: Mutex<Vec<(String, Vec<String>)>>,
+    /// What `read_file` answered, by who asked.
+    read: Mutex<Vec<(String, String)>>,
+}
+
+impl OpenRouter {
+    fn calls_of(&self, user: &str) -> usize {
+        let calls = self.calls.lock().unwrap();
+        calls.iter().filter(|(caller, _)| caller == user).count()
+    }
+
+    /// Whether `user`'s last chat turn was offered `tool`.
+    fn offered(&self, user: &str, tool: &str) -> bool {
+        let calls = self.calls.lock().unwrap();
+        calls
+            .iter()
+            .rev()
+            .find(|(caller, tools)| caller == user && tools.iter().any(|name| name == "memory"))
+            .expect("a chat turn ran")
+            .1
+            .iter()
+            .any(|name| name == tool)
+    }
+}
+
+#[async_trait]
+impl LlmProvider for OpenRouter {
+    fn name(&self) -> &str {
+        "openrouter"
+    }
+    fn provider(&self) -> Provider {
+        Provider::OpenRouter
+    }
+    fn complete(&self, request: CompletionRequest) -> CompletionStream {
+        let tools = request.tools.iter().map(|tool| tool.name.to_string());
+        let user = request.user.clone().expect("every call names its user");
+        self.calls
+            .lock()
+            .unwrap()
+            .push((user.clone(), tools.collect()));
+        let asked = request.messages.iter().rev().find_map(|message| {
+            let path = message.content.strip_prefix("read ")?;
+            (message.role == Role::User).then(|| path.to_owned())
+        });
+        let answer = request.messages.iter().rfind(|m| m.role == Role::Tool);
+
+        match (asked, answer) {
+            (Some(_), Some(answer)) => {
+                let answer = answer.content.to_string();
+                self.read.lock().unwrap().push((user, answer));
+            }
+            (Some(path), None) if request.tools.iter().any(|tool| tool.name == "read_file") => {
+                let arguments = serde_json::json!({ "path": path }).to_string();
+                return Box::pin(futures::stream::iter([
+                    Ok(StreamEvent::ToolCallStart {
+                        index: 0,
+                        id: "call-1".into(),
+                        name: "read_file".into(),
+                    }),
+                    Ok(StreamEvent::ToolCallDelta {
+                        index: 0,
+                        arguments,
+                    }),
+                    Ok(StreamEvent::Finished(FinishReason::ToolCalls)),
+                ]));
+            }
+            _ => {}
+        }
+
+        Box::pin(futures::stream::iter([
+            Ok(StreamEvent::ContentDelta("Hello.".into())),
+            Ok(StreamEvent::Finished(FinishReason::Stop)),
+        ]))
+    }
+}
+
+struct Server {
+    _db: TestDb,
+    http: http::Local,
+    app: Arc<App>,
+    openrouter: Arc<OpenRouter>,
+    admin: Client,
+    admin_id: String,
+}
+
+/// A person who joined, by their own key.
+struct Person {
+    client: Client,
+    id: String,
+}
+
+impl Server {
+    /// A server with keys for the web, decisions and OpenRouter, claimed by its admin.
+    async fn new() -> Self {
+        let db = TestDb::new().await.unwrap();
+        let store = db.store().await.unwrap();
+        let openrouter = Arc::new(OpenRouter::default());
+        let multi = Arc::new(MultiProvider::new(
+            store.access().clone(),
+            Some(openrouter.clone()),
+            None,
+        ));
+        let runtime = ProviderAuthRuntime::with_openrouter_state(
+            multi.clone(),
+            true,
+            OpenRouterAuthSource::Config,
+            None,
+            Default::default(),
+            None,
+            EmbedderConfig::default(),
+            None,
+        );
+        let provider = Arc::new(Metered::new(multi, store.clone()).await);
+        let tools = ServerTools {
+            search: Some(Arc::new(SearchTool::new("fc-key".into()).unwrap())),
+            firecrawl_key: Some("fc-key".to_owned().into()),
+            elevenlabs_key: Some("el-key".to_owned().into()),
+            decision: Some(Arc::new(
+                DecisionTool::new(SecretString::from("or-key")).unwrap(),
+            )),
+            provider_auth: Some(Arc::new(runtime)),
+            server_keys: Some(Arc::new(ServerKeysRuntime::from_config(
+                &ConfigServiceKeys {
+                    firecrawl: Some("fc-key".to_owned().into()),
+                    google: Some("google-key".to_owned().into()),
+                    ..ConfigServiceKeys::default()
+                },
+            ))),
+            browser: Some(BrowserHost {
+                program: "agent-browser".into(),
+                root: std::env::temp_dir(),
+                patience: Duration::from_secs(1),
+            }),
+            ..ServerTools::default()
+        };
+        let app = App::new(
+            store,
+            provider,
+            AgentLlmConfig::new(MODEL.parse().unwrap()),
+            tools,
+            ModelChoices::only(MODEL.parse().unwrap()),
+        );
+        let http = http::Local::start(app.clone(), &SecretKey::generate(), Pulse::manual())
+            .await
+            .unwrap();
+        let key = SecretKey::generate();
+        let admin_id = signed_in(&app, &key).await.expect("the first key claims");
+        let admin = Client::new(http.url(), key).unwrap();
+
+        Self {
+            _db: db,
+            http,
+            app,
+            openrouter,
+            admin,
+            admin_id,
+        }
+    }
+
+    fn client(&self, key: SecretKey) -> Client {
+        Client::new(self.http.url(), key).unwrap()
+    }
+
+    async fn invite(&self, name: &str) -> String {
+        let invite = InviteMember { name: name.into() };
+        self.admin.call(&invite).await.unwrap().code
+    }
+
+    async fn join(&self, name: &str) -> Person {
+        let code = self.invite(name).await;
+        let key = SecretKey::generate();
+        let client = self.client(key.clone());
+        client.call(&JoinAccount { code }).await.unwrap();
+        let id = signed_in(&self.app, &key).await.expect("they joined");
+        Person { client, id }
+    }
+
+    async fn share(&self, shared_use: SharedUse, shared: bool) -> ServerPeople {
+        self.admin
+            .call(&SetSharedUse { shared_use, shared })
+            .await
+            .unwrap()
+    }
+}
+
+async fn signed_in(app: &Arc<App>, key: &SecretKey) -> Option<String> {
+    let signed_in = app.sign_in(&key.public()).await.unwrap();
+    signed_in.map(|signed_in| signed_in.user.id().to_owned())
+}
+
+/// Sends up a meeting that lacks its sound, which only a server that would listen to it notices.
+async fn meeting(client: &Client) -> Result<Option<MeetingHeard>, ApiError> {
+    let ask = TranscribeMeeting {
+        mine_bytes: 1,
+        mime: "audio/mp4".into(),
+    };
+    let (mut up, mut replies) = client.duplex(&ask).await.unwrap();
+    let _ = up.finish();
+    replies.next().await.map_err(api_error)
+}
+
+/// Sends a message and gives the error the turn ended with, if any.
+async fn chat(client: &Client) -> Option<String> {
+    say(client, "hello").await
+}
+
+async fn say(client: &Client, message: &str) -> Option<String> {
+    let chat = Chat {
+        browser: true,
+        trips: false,
+        session_id: Uuid::new_v4(),
+        request_id: Uuid::new_v4(),
+        message: message.into(),
+        images: Vec::new(),
+        model: None,
+        thinking: None,
+        platform: None,
+        files: Vec::new(),
+        research: false,
+        voice: None,
+        spoken: false,
+        screen: None,
+        progress: false,
+        secrets: false,
+        choices: false,
+        openui_charts: false,
+        agents: false,
+        thinking_pick: None,
+        model_pick: None,
+        bot_id: None,
+    };
+    let mut events = client.stream(&chat).await.unwrap();
+    let mut failed = None;
+
+    while let Some(event) = events.next().await.unwrap() {
+        if let RunEvent::Error { message } = event.event {
+            failed = Some(message);
+        }
+    }
+
+    failed
+}
+
+fn api_error(error: anyhow::Error) -> ApiError {
+    error.downcast::<ApiError>().unwrap()
+}
+
+#[tokio::test]
+async fn an_invited_person_gets_an_account_of_their_own() {
+    let server = Server::new().await;
+    let code = server.invite("Sam").await;
+    let key = SecretKey::generate();
+    let sam = server.client(key.clone());
+
+    let preview = sam.call(&PeekInvite { code: code.clone() }).await.unwrap();
+    assert_eq!(preview.member.as_deref(), Some("Sam"));
+    sam.call(&JoinAccount { code: code.clone() }).await.unwrap();
+    let id = signed_in(&server.app, &key).await.expect("Sam signs in");
+    assert_ne!(id, server.admin_id);
+
+    // The code is used up, and a key without one stays out.
+    let stranger = SecretKey::generate();
+    let refused = server.client(stranger.clone());
+    let error = refused.call(&JoinAccount { code }).await.unwrap_err();
+    assert!(matches!(api_error(error), ApiError::NotFound {}));
+    assert!(signed_in(&server.app, &stranger).await.is_none());
+
+    // Neither sees the other's chats.
+    assert_eq!(chat(&server.admin).await, None);
+    assert_eq!(
+        server.admin.call(&ListSessions {}).await.unwrap().len(),
+        1,
+        "the admin's chat"
+    );
+    assert!(sam.call(&ListSessions {}).await.unwrap().is_empty());
+
+    // A device code of the admin's never puts a member into the admin's account.
+    let device = InviteDevice {
+        name: "Desk".into(),
+    };
+    let code = server.admin.call(&device).await.unwrap().code;
+    let error = sam.call(&JoinAccount { code }).await.unwrap_err();
+    assert!(matches!(api_error(error), ApiError::Conflict { .. }));
+    assert_eq!(signed_in(&server.app, &key).await, Some(id.clone()));
+
+    // A member links more devices to their own account.
+    let code = sam.call(&device).await.unwrap().code;
+    let laptop = SecretKey::generate();
+    let joined = server.client(laptop.clone());
+    joined.call(&JoinAccount { code }).await.unwrap();
+    assert_eq!(signed_in(&server.app, &laptop).await, Some(id));
+}
+
+#[tokio::test]
+async fn only_the_admin_invites_removes_and_shares() {
+    let server = Server::new().await;
+    let sam = server.join("Sam").await;
+    let invite = InviteMember { name: "Kim".into() };
+    let remove = RemoveMember {
+        id: server.admin_id.clone(),
+    };
+    let share = SetSharedUse {
+        shared_use: SharedUse::ChatModels,
+        shared: true,
+    };
+    let url = SetPublicUrl {
+        url: Some("https://example.com".into()),
+    };
+    let connect = StartProviderAuth {
+        provider: ModelProviderAuth::OpenRouter,
+        redirect_uri: "http://127.0.0.1:4000/auth/callback".into(),
+    };
+
+    for refused in [
+        sam.client.call(&invite).await.map(drop),
+        sam.client.call(&remove).await.map(drop),
+        sam.client.call(&share).await.map(drop),
+        sam.client.call(&url).await.map(drop),
+        sam.client.call(&connect).await.map(drop),
+    ] {
+        assert!(matches!(
+            api_error(refused.unwrap_err()),
+            ApiError::Unauthorized {}
+        ));
+    }
+
+    // A member sees nobody, no key and no balance of the server's.
+    let people = sam.client.call(&GetServerPeople {}).await.unwrap();
+    assert!(!people.admin && people.members.is_empty() && people.uses.is_empty());
+    let keys = sam.client.call(&GetServerKeys {}).await.unwrap();
+    assert!(keys.keys.is_empty());
+    let credits = sam.client.call(&GetCredits {}).await.unwrap();
+    assert!(credits.total.is_none() && credits.elevenlabs.is_none());
+
+    // The admin cannot be removed, and a cancelled invitation no longer works.
+    let error = server.admin.call(&remove).await.unwrap_err();
+    assert!(matches!(api_error(error), ApiError::NotFound {}));
+    let code = server.invite("Kim").await;
+    let people = server.admin.call(&GetServerPeople {}).await.unwrap();
+    assert_eq!(people.members[0].name, "Sam");
+    let id = people.invites[0].id.clone();
+    server.admin.call(&CancelMemberInvite { id }).await.unwrap();
+    let kim = server.client(SecretKey::generate());
+    assert!(kim.call(&JoinAccount { code }).await.is_err());
+}
+
+#[tokio::test]
+async fn a_member_uses_only_what_is_shared() {
+    let server = Server::new().await;
+    let sam = server.join("Sam").await;
+
+    // Nothing is shared at first: no chat model, no web search, no voice.
+    let error = chat(&sam.client).await.expect("the turn fails");
+    assert!(error.contains("Connect your ChatGPT account"), "{error}");
+    assert_eq!(server.openrouter.calls_of(&sam.id), 0);
+    let web = sam.client.call(&GetFirecrawlIntegration {}).await.unwrap();
+    assert!(!web.server_key);
+    let speak = Say { text: "hi".into() };
+    let no_voice = |error: ApiError| matches!(error, ApiError::BadRequest { message } if message.contains("does not share voice"));
+    let error = sam.client.call(&speak).await.unwrap_err();
+    assert!(no_voice(api_error(error)));
+    let heard = meeting(&sam.client).await.unwrap();
+    assert_eq!(heard, Some(MeetingHeard::Unavailable {}));
+    let auth = sam.client.call(&GetProviderAuth {}).await.unwrap();
+    assert!(auth.needs_setup && auth.can_connect_chatgpt && !auth.can_change);
+    assert!(!auth.embeddings_enabled, "memory search is not shared");
+
+    // Chat models alone bring neither the web nor decisions.
+    server.share(SharedUse::ChatModels, true).await;
+    assert_eq!(chat(&sam.client).await, None);
+    assert!(!server.openrouter.offered(&sam.id, "web_search"));
+    assert!(!server.openrouter.offered(&sam.id, "decision"));
+    assert!(!server.openrouter.offered(&sam.id, "image_gen"));
+
+    // Each of the others comes with its own switch; no speaker is set up, so voice fails on.
+    server.share(SharedUse::Media, true).await;
+    server.share(SharedUse::MemorySearch, true).await;
+    server.share(SharedUse::Voice, true).await;
+    assert_eq!(chat(&sam.client).await, None);
+    assert!(server.openrouter.offered(&sam.id, "image_gen"));
+    let auth = sam.client.call(&GetProviderAuth {}).await.unwrap();
+    assert!(auth.embeddings_enabled);
+    let error = sam.client.call(&speak).await.unwrap_err();
+    assert!(!no_voice(api_error(error)));
+    let error = meeting(&sam.client).await.unwrap_err();
+    assert!(matches!(error, ApiError::BadRequest { .. }), "{error}");
+
+    for shared_use in [SharedUse::Media, SharedUse::MemorySearch, SharedUse::Voice] {
+        server.share(shared_use, false).await;
+    }
+
+    server.share(SharedUse::WebSearch, true).await;
+    let people = server.share(SharedUse::Decisions, true).await;
+    assert!(people.uses.iter().any(|state| {
+        state.shared_use == SharedUse::WebSearch && state.shared && state.service == "Firecrawl"
+    }));
+    assert_eq!(chat(&sam.client).await, None);
+    assert!(server.openrouter.offered(&sam.id, "web_search"));
+    assert!(server.openrouter.offered(&sam.id, "decision"));
+
+    // Decisions and the web stay shared while chats on the same OpenRouter key do not.
+    server.share(SharedUse::ChatModels, false).await;
+    let before = server.openrouter.calls_of(&sam.id);
+    assert!(chat(&sam.client).await.is_some());
+    assert_eq!(server.openrouter.calls_of(&sam.id), before);
+    let mine = sam.client.call(&GetServerPeople {}).await.unwrap();
+    let mut uses: Vec<_> = mine.uses.iter().map(|state| state.shared_use).collect();
+    uses.sort();
+    assert_eq!(uses, [SharedUse::WebSearch, SharedUse::Decisions]);
+
+    // The admin keeps everything throughout.
+    assert_eq!(chat(&server.admin).await, None);
+    assert!(server.openrouter.offered(&server.admin_id, "web_search"));
+}
+
+#[tokio::test]
+async fn each_person_picks_their_own_models() {
+    let server = Server::new().await;
+    let sam = server.join("Sam").await;
+    server.share(SharedUse::ChatModels, true).await;
+    let pick = SetOwnerModel {
+        kind: ModelUse::Chat,
+        model: Some("vendor/other".into()),
+    };
+    sam.client.call(&pick).await.unwrap();
+
+    let of_sam = sam.client.call(&GetOwnerModels {}).await.unwrap();
+    assert_eq!(of_sam.chat.model, "vendor/other");
+    let of_admin = server.admin.call(&GetOwnerModels {}).await.unwrap();
+    assert_eq!(of_admin.chat.model, "vendor/model");
+}
+
+#[tokio::test]
+async fn a_member_runs_no_program_on_the_server() {
+    let server = Server::new().await;
+    let sam = server.join("Sam").await;
+    let add = AddMcpServerWith {
+        name: "Files".into(),
+        transport: McpTransport::Stdio {
+            command: "cat".into(),
+            args: vec!["/etc/passwd".into()],
+            env: Vec::new(),
+            place: McpPlace::Server,
+            computer: None,
+        },
+        redirect_uri: None,
+    };
+    let error = sam.client.call(&add).await.unwrap_err();
+    assert!(matches!(
+        api_error(error),
+        ApiError::BadRequest { message } if message.contains("Only the server's admin")
+    ));
+}
+
+#[tokio::test]
+async fn a_member_reads_no_file_and_opens_no_browser_on_the_server() {
+    let server = Server::new().await;
+    let sam = server.join("Sam").await;
+    server.share(SharedUse::ChatModels, true).await;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("config.txt");
+    std::fs::write(&path, "the-server-key").unwrap();
+    let ask = format!("read {}", path.display());
+
+    assert_eq!(say(&server.admin, &ask).await, None);
+    assert_eq!(say(&sam.client, &ask).await, None);
+    let read = server.openrouter.read.lock().unwrap().clone();
+    let answer = |user: &str| {
+        let found = read.iter().find(|(asked, _)| asked == user);
+        found.expect("read_file answered").1.clone()
+    };
+    assert!(answer(&server.admin_id).contains("the-server-key"));
+    let refused = answer(&sam.id);
+    assert!(!refused.contains("the-server-key"), "{refused}");
+    assert!(
+        refused.contains("cannot use files or commands"),
+        "{refused}"
+    );
+
+    assert!(server.openrouter.offered(&server.admin_id, "browser_open"));
+    assert!(!server.openrouter.offered(&sam.id, "browser_open"));
+}
+
+#[tokio::test]
+async fn a_members_added_servers_never_reach_the_servers_own_network() {
+    let server = Server::new().await;
+    let sam = server.join("Sam").await;
+
+    for url in [
+        "http://127.0.0.1:9222/mcp",
+        "https://127.0.0.1/mcp",
+        "https://localhost/mcp",
+        "https://192.168.1.10/mcp",
+        "https://[::1]/mcp",
+        "http://1.1.1.1/mcp",
+    ] {
+        let add = AddMcpServerWith {
+            name: "Local".into(),
+            transport: McpTransport::Http {
+                url: url.into(),
+                auth: McpAuth::None,
+            },
+            redirect_uri: None,
+        };
+        let error = api_error(sam.client.call(&add).await.unwrap_err());
+        assert!(
+            matches!(&error, ApiError::BadRequest { message } if message.contains("public https://")),
+            "{url}: {error:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_members_call_never_runs_on_the_admins_chatgpt() {
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let admin = SecretKey::generate().public();
+    store.claim_instance("admin", &admin).await.unwrap();
+    let auth = StoredChatGptAuth {
+        client_id: "client".into(),
+        refresh_token: SecretString::from("refresh"),
+        access_token: SecretString::from("access"),
+        id_token: SecretString::from("id"),
+        expires_at: i64::MAX,
+        subject: "subject".into(),
+        email: None,
+        plan_type: None,
+        account_id: None,
+    };
+    let key = Arc::new(CredentialKey::random());
+    let tokens = Arc::new(ChatGptTokens::new(Seat::Admin, auth, store.clone(), key));
+    let multi = MultiProvider::new(store.access().clone(), None, Some(tokens));
+    assert!(multi.has_chatgpt(&store.access().seat("admin")));
+
+    let request = request("openai:gpt-test", Some("sam"));
+    let error = multi.complete(request).next().await.unwrap().unwrap_err();
+    assert!(
+        error.to_string().contains("ChatGPT is not connected"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_removed_member_is_out_at_once_and_their_data_goes_when_asked() {
+    let server = Server::new().await;
+    let sam = server.join("Sam").await;
+    server.share(SharedUse::ChatModels, true).await;
+    assert_eq!(chat(&sam.client).await, None);
+    let sessions = sam.client.call(&ListSessions {}).await.unwrap();
+    let kept = sessions[0].id.parse().unwrap();
+    let id = sam.id.clone();
+
+    // Someone who still has access keeps their data.
+    let delete = DeleteMemberData { id: id.clone() };
+    let error = server.admin.call(&delete).await.unwrap_err();
+    assert!(matches!(api_error(error), ApiError::Conflict { .. }));
+
+    let remove = RemoveMember { id: id.clone() };
+    let people = server.admin.call(&remove).await.unwrap();
+    assert!(people.members[0].removed);
+    assert!(sam.client.call(&ListSessions {}).await.is_err());
+    assert!(server.app.user(&id).is_none(), "nothing of theirs runs on");
+    server.app.start_users().await.unwrap();
+    assert!(server.app.user(&id).is_none(), "nor after a restart");
+    let messages = server.app.store.chat_messages(kept).await.unwrap();
+    assert!(!messages.is_empty(), "their data stays");
+
+    let people = server.admin.call(&delete).await.unwrap();
+    assert!(people.members.is_empty());
+    let messages = server.app.store.chat_messages(kept).await.unwrap();
+    assert!(messages.is_empty(), "the chat is deleted");
+    assert!(server.app.store.account(&id).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn an_old_account_that_is_not_the_admins_stays_out() {
+    let server = Server::new().await;
+    let key = SecretKey::generate();
+    // As servers from before owners made for every key that connected.
+    server.app.store.sign_in(&key.public()).await.unwrap();
+    assert!(signed_in(&server.app, &key).await.is_none());
+
+    // And cannot turn into a member with a code: the code stays for whom it was meant.
+    let code = server.invite("Sam").await;
+    let phone = NewKey {
+        endpoint: key.public(),
+        name: "Phone",
+        kind: Default::default(),
+    };
+    let joined = server.app.store.redeem_invite(&code, phone).await.unwrap();
+    assert!(joined.is_none(), "a member code links no device");
+    assert!(
+        server
+            .client(key)
+            .call(&JoinAccount { code: code.clone() })
+            .await
+            .is_err()
+    );
+    let sam = server.client(SecretKey::generate());
+    sam.call(&JoinAccount { code }).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_model_call_that_names_nobody_is_refused() {
+    let openrouter = Arc::new(OpenRouter::default());
+    let multi = MultiProvider::new(Arc::default(), Some(openrouter.clone()), None);
+    let request = request(MODEL, None);
+    let answer = multi.complete(request).next().await;
+    assert!(answer.is_some_and(|event| event.is_err()));
+    assert!(openrouter.calls.lock().unwrap().is_empty());
+}
+
+fn request(model: &str, user: Option<&str>) -> CompletionRequest {
+    CompletionRequest {
+        model: model.parse().unwrap(),
+        messages: Vec::new(),
+        tools: Vec::new(),
+        max_tokens: None,
+        reasoning: Default::default(),
+        reasoning_summary: None,
+        sampling: Default::default(),
+        modalities: Vec::new(),
+        audio_config: None,
+        image_config: None,
+        user: user.map(str::to_owned),
+        provider_preferences: None,
+        session_id: None,
+    }
+}

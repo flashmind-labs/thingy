@@ -19,7 +19,7 @@ pub(super) async fn watch_browser(
     // A chat not started yet has no id, and no page.
     let chat = req.session_id.map(|id| id.to_string()).unwrap_or_default();
 
-    match cx.app.browsers.of(cx.user.id(), &chat) {
+    match cx.app.browser_of(&cx.user, &chat) {
         Some(browser) => {
             let shows = browser::Shows {
                 stuck: req.stuck,
@@ -33,11 +33,7 @@ pub(super) async fn watch_browser(
 
 pub(super) async fn get_browser_field(cx: Cx, req: GetBrowserField) -> Reply<BrowserField> {
     Ok(
-        match cx
-            .app
-            .browsers
-            .of(cx.user.id(), &req.session_id.to_string())
-        {
+        match cx.app.browser_of(&cx.user, &req.session_id.to_string()) {
             Some(browser) => browser.field().await,
             None => BrowserField::None {},
         },
@@ -47,7 +43,7 @@ pub(super) async fn get_browser_field(cx: Cx, req: GetBrowserField) -> Reply<Bro
 pub(super) async fn use_browser_page(cx: Cx, req: UseBrowserPage) -> Reply<()> {
     let chat = req.session_id.to_string();
 
-    match cx.app.browsers.of(cx.user.id(), &chat) {
+    match cx.app.browser_of(&cx.user, &chat) {
         Some(browser) => browser
             .use_page(req.act)
             .await

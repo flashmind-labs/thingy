@@ -61,7 +61,7 @@ impl App {
     pub fn expect_turn(&self, user: &User, text: String) {
         let screens = self.screens_of(user.id());
 
-        if let (Some(model), Some(screens)) = (self.pick_model(), screens)
+        if let (Some(model), Some(screens)) = (self.pick_model(user), screens)
             && self.voice.config().planner
         {
             planner::fast::expect(
@@ -75,9 +75,11 @@ impl App {
     }
 
     /// The fast model the planner asks first for a one-step request.
-    fn pick_model(&self) -> Option<PickModel> {
+    fn pick_model(&self, user: &User) -> Option<PickModel> {
         let config = self.voice.config();
-        config.fast_pick.then(|| PickModel {
+        let picks = config.fast_pick && self.provider_supports(user.id(), &config.pick_model);
+
+        picks.then(|| PickModel {
             model: config.pick_model.clone(),
             routing: Some(ProviderPreferences {
                 order: config.pick_providers.clone(),
@@ -125,15 +127,16 @@ impl App {
                 None
             }
         };
-        let model = self.model_for(TurnKind::Voice);
+        let model = self.model_for(user.id(), TurnKind::Voice);
         let brain = Brain {
             provider: self.provider.as_ref(),
             model: model.clone(),
             reasoning: self.voice.config().planner_thinking,
             user: user.id().to_owned(),
             routing: self.models.routing(&model).cloned(),
-            pick: self.pick_model(),
+            pick: self.pick_model(user),
             sees_images: self.provider.capabilities(&model).await.images,
+            runs_on_server: user.runs_on_server(),
         };
         let sees_images = brain.sees_images;
         let describer = self.describer(user, &model, sees_images);

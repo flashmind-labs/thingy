@@ -52,6 +52,7 @@ const MAX_GOAL_CHARS: usize = 80;
 
 /// Why the server closed a desktop connection.
 const REFUSED: (u32, &[u8]) = (1, b"this key is not linked to an account");
+const REMOVED: (u32, &[u8]) = (3, b"access to this server ended");
 const REPLACED: (u32, &[u8]) = (2, b"the same app connected again");
 
 /// The Macs connected now, by their endpoint id.
@@ -160,6 +161,19 @@ impl Desktops {
         {
             links.remove(&id);
         }
+    }
+
+    /// Closes the links of `user`'s Macs, once they lost access.
+    pub(crate) fn close_user(&self, user: &str) {
+        self.lock().retain(|_, link| {
+            if link.user != user {
+                return true;
+            }
+
+            link.connection
+                .close(VarInt::from_u32(REMOVED.0), REMOVED.1);
+            false
+        });
     }
 
     /// A tunnel `user`'s Macs may open to the proxy at `proxy`.
@@ -295,7 +309,8 @@ impl App {
             return Ok(None);
         };
 
-        if self.instance_owner().await?.as_deref() != Some(account.id.as_str()) {
+        // A server nobody claimed yet links no computer.
+        if self.instance_owner().await?.is_none() || !self.may_sign_in(&account.id).await? {
             return Ok(None);
         }
 

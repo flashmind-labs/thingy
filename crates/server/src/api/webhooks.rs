@@ -612,6 +612,10 @@ pub(super) async fn set_public_url(
         None => None,
     };
 
+    if cx.user.is_member() {
+        return Err(ApiError::Unauthorized {});
+    }
+
     cx.app.check_public_url_free().await?;
     cx.app
         .set_public_url(validated.clone(), cx.user.id())

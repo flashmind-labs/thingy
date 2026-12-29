@@ -6,6 +6,7 @@ import { getIdentity, resetIdentity, signLinkOfferBytes } from "./identity.ts";
 import { renderMarkdownHtml } from "./markdown.ts";
 import { ThingyWsClient } from "./ws-client.ts";
 import { randomUuid } from "../ui/random-uuid.ts";
+import type { Member, PendingMember, People } from "../settings/people-state.ts";
 import type { WatchEvent } from "../settings/listeners-state.ts";
 import { type Appearance, UNSET, mergeAppearance, readAppearance } from "../ui/appearance-state.ts";
 import { MOBILE } from "../ui/platform.ts";
@@ -657,6 +658,24 @@ function formatJoinCode(code: string): string {
   return clean.length === 10 && /^[a-z0-9]+$/i.test(clean)
     ? `${clean.slice(0, 5)}-${clean.slice(5)}`
     : clean;
+}
+
+/// `GetServerPeople`'s answer as it is on the wire, where a time is seconds and nanoseconds.
+interface WireTime { secs_since_epoch: number; nanos_since_epoch: number }
+interface ServerPeople {
+  admin: boolean;
+  members: (Omit<Member, "joined_at"> & { joined_at: WireTime })[];
+  invites: (Omit<PendingMember, "expires_at"> & { expires_at: WireTime })[];
+  uses: People["uses"];
+}
+
+function peopleView(people: ServerPeople): People {
+  const at = (time: WireTime) => time.secs_since_epoch * 1000;
+  return {
+    ...people,
+    members: people.members.map(member => ({ ...member, joined_at: at(member.joined_at) })),
+    invites: people.invites.map(invite => ({ ...invite, expires_at: at(invite.expires_at) })),
+  };
 }
 
 function parseExpiresIn(expiresAt: unknown, fallback = 600): number {
@@ -1405,6 +1424,27 @@ export async function webInvoke<T = unknown>(
       })) as T;
     case "delete_webhook":
       return (await client.call("DeleteWebhook", { id: strArg(args, "id") })) as T;
+
+    case "list_people":
+      // A server from before people does not know the request: null, as the app answers.
+      return await client.call<ServerPeople>("GetServerPeople", {}).then(peopleView, () => null) as T;
+    case "invite_person": {
+      const invite = await client.call<{ code: string }>("InviteMember", { name: strArg(args, "name") });
+      const server = client.getServerId();
+      return {
+        link: `thingy://assistant?address=iroh:${server}&code=${invite.code}`,
+        code: formatJoinCode(invite.code),
+        qr_svg: await QRCode.toString(`thingy-pair:${server}:${invite.code}`, { type: "svg", margin: 1 }),
+      } as T;
+    }
+    case "cancel_person_invite":
+      return peopleView(await client.call<ServerPeople>("CancelMemberInvite", { id: strArg(args, "id") })) as T;
+    case "remove_person":
+      return peopleView(await client.call<ServerPeople>("RemoveMember", { id: strArg(args, "id") })) as T;
+    case "delete_person_data":
+      return peopleView(await client.call<ServerPeople>("DeleteMemberData", { id: strArg(args, "id") })) as T;
+    case "share_use":
+      return peopleView(await client.call<ServerPeople>("SetSharedUse", { shared_use: strArg(args, "sharedUse"), shared: boolArg(args, "shared") })) as T;
 
     case "list_listeners":
       // A server from before listeners does not know the request: null, as the app answers.

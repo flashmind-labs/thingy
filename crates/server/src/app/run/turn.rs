@@ -176,13 +176,13 @@ impl App {
             true => Sees::NoteOnly,
             false => Sees::Chat,
         };
-        let chats_model = match own_routine.is_some() && self.job_pick(TurnKind::Routines).is_none()
-        {
-            true => self.conversation_model(user, chat).await?,
-            false => None,
-        };
+        let chats_model =
+            match own_routine.is_some() && self.job_pick(user.id(), TurnKind::Routines).is_none() {
+                true => self.conversation_model(user, chat).await?,
+                false => None,
+            };
         let model = if kind == TurnKind::Voice {
-            self.model_for(TurnKind::Voice)
+            self.model_for(user.id(), TurnKind::Voice)
         } else {
             message
                 .model
@@ -190,7 +190,7 @@ impl App {
                 .or_else(|| resumed.as_ref().map(|turn| turn.model.clone()))
                 .or(bot_model)
                 .or(chats_model)
-                .unwrap_or_else(|| self.model_for(kind))
+                .unwrap_or_else(|| self.model_for(user.id(), kind))
         };
 
         if message.sight.is_some() && !self.provider.capabilities(&model).await.images {
@@ -224,12 +224,12 @@ impl App {
         let thinking = message
             .thinking
             .or_else(|| resumed.as_ref().and_then(|turn| turn.thinking))
-            .unwrap_or_else(|| self.thinking_for(kind));
+            .unwrap_or_else(|| self.thinking_for(user.id(), kind));
         // Where the model was picked, named when it fails.
         let picked = if message.model.as_ref() == Some(&model) {
             Some(PickedIn::Chat)
         } else {
-            self.job_pick(kind)
+            self.job_pick(user.id(), kind)
                 .filter(|pick| *pick == model)
                 .map(|_| PickedIn::Settings)
         };
@@ -457,7 +457,9 @@ impl App {
                 store: self.store.clone(),
                 owner: user.skill_owner(),
                 approved: allowed_once.clone(),
-                folders: tools::server_shell::available().then(|| tools::skill_folder::ROOT.into()),
+                folders: user
+                    .runs_on_server()
+                    .then(|| tools::skill_folder::ROOT.into()),
             }));
         }
 
@@ -636,7 +638,7 @@ impl App {
         // untrusted text gets none, and one nobody watches only reads.
         if allow_builtin(BotTool::Shell)
             && !untrusted
-            && let Some(browser) = self.browsers.of(user.id(), &run.session_id)
+            && let Some(browser) = self.browser_of(user, &run.session_id)
         {
             let sign_in =
                 (message.draws.browser && message.draws.choices).then(|| tools::browser::SignIn {
@@ -659,7 +661,7 @@ impl App {
             .then(|| tools::sessions::Place {
                 app: self.clone(),
                 owner: owner.clone(),
-                server: tools::server_shell::available(),
+                server: user.runs_on_server(),
                 mac: commands
                     .clone()
                     .filter(|_| permissions::mac_free(&rules).is_some()),
@@ -683,7 +685,8 @@ impl App {
         // The devices commands and files work on: the server, and the Mac as the user lets
         // Thingy use it. Commands and saves run without asking, so a turn on untrusted text
         // only reads, and a Mac kept to reading only reads too.
-        let server = match (tools::server_shell::available(), untrusted) {
+        let server = match (user.runs_on_server(), untrusted) {
+            _ if user.is_member() => tools::ServerAccess::Closed,
             (false, _) => tools::ServerAccess::Off,
             (true, true) => tools::ServerAccess::Untrusted,
             (true, false) => tools::ServerAccess::Runs,
@@ -737,7 +740,10 @@ impl App {
 
         let runs_commands = allow_builtin(BotTool::Shell)
             && !untrusted
-            && (server != tools::ServerAccess::Off || desktop.is_some());
+            && (matches!(
+                server,
+                tools::ServerAccess::Runs | tools::ServerAccess::Untrusted
+            ) || desktop.is_some());
 
         if runs_commands {
             let mut run_command =
@@ -791,14 +797,14 @@ impl App {
             let media = Media {
                 user: user.clone(),
                 chat,
-                services: self.media_services(),
+                services: self.media_services(user),
                 sent: sent_pictures.clone(),
                 voices: self.openrouter_voices(),
             };
             media::register(&mut registry, media, !background, allowed_once.clone());
 
             // Its card needs someone to answer it.
-            if let Some(client) = self.meshy().filter(|_| !background) {
+            if let Some(client) = self.meshy(user).filter(|_| !background) {
                 let meshy = Meshy {
                     user: user.clone(),
                     chat,
@@ -943,10 +949,11 @@ impl App {
         let agent_turn = match toolkit {
             Some(toolkit) => self.live(&run.id).await.map(|live_run| {
                 // Agents run on their own pick, else on the server's default.
-                let agents_model = self.model_for(TurnKind::SubAgents);
-                let thinking = self.thinking_for(TurnKind::SubAgents);
+                let agents_model = self.model_for(user.id(), TurnKind::SubAgents);
+                let thinking = self.thinking_for(user.id(), TurnKind::SubAgents);
                 let cheaper = self.models.cheapest();
-                let cheaper = (*cheaper != agents_model).then(|| agents::Choice {
+                let usable = self.provider_supports(user.id(), cheaper);
+                let cheaper = (usable && *cheaper != agents_model).then(|| agents::Choice {
                     model: RoleModel {
                         model: cheaper.clone(),
                         thinking,
@@ -1526,7 +1533,7 @@ impl App {
                     break status;
                 }
                 checks_left -= 1;
-                let Some(decision) = self.decision() else {
+                let Some(decision) = user.decision() else {
                     break status;
                 };
                 let scheduled = self.scheduled_tasks(user, message.cron_id.as_deref()).await;
@@ -1709,7 +1716,7 @@ impl App {
                 },
             };
 
-            let llm = self.llm_for(TurnKind::Helpers);
+            let llm = self.llm_for(user.id(), TurnKind::Helpers);
             let generator = self.generator_at(user.id(), &llm);
             let follow_up_input = followups::Input::new(
                 &conversation,
@@ -1721,7 +1728,7 @@ impl App {
             let follow_up_state = follow_up_input.to_string();
 
             let scoring = async {
-                if self.decision().is_none() {
+                if user.decision().is_none() {
                     return TurnScores::default();
                 }
 
@@ -1735,18 +1742,21 @@ impl App {
                         );
                         Vec::new()
                     });
-                self.score_turn(&TurnState {
-                    known: &known,
-                    exchange: &exchange,
-                    follow_up: &follow_up_input,
-                })
+                self.score_turn(
+                    user,
+                    &TurnState {
+                        known: &known,
+                        exchange: &exchange,
+                        follow_up: &follow_up_input,
+                    },
+                )
                 .await
             };
 
             // Follow-ups run concurrently with memory scoring so they do not wait
             // on related_memories or the memory decision.
             let follow_up = async {
-                let decision = self.decision()?;
+                let decision = user.decision()?;
                 let score = followups::score(&decision, &follow_up_state, kind).await;
                 let writing = followups::write(
                     generator,
@@ -2465,7 +2475,7 @@ impl App {
             register_web_tools(registry, key.expose_secret(), desktop_linked);
         }
 
-        if let Some(decision) = self.decision() {
+        if let Some(decision) = user.decision() {
             registry.register(decision);
         }
 

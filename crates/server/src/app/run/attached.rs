@@ -8,7 +8,7 @@ use crate::{
         images::{self, Descriptions},
     },
     app::App,
-    protocol::{Run, Upload},
+    protocol::{Run, SharedUse, Upload},
     store::PicturesOf,
     voice::Voice,
 };
@@ -67,7 +67,10 @@ impl Reader<'_> {
     async fn read_files(&self, files: &[Upload]) -> (Vec<ContentPart>, Option<InWords>) {
         let has_audio = files.iter().any(|file| handed(file).audio().is_some());
         let hears = has_audio && self.app.provider.capabilities(self.model).await.audio;
-        let voice = &self.app.voice;
+        let voice = &self
+            .user
+            .may_use(SharedUse::Voice)
+            .then(|| self.app.voice.clone());
 
         let read = join_all(files.iter().map(|file| async move {
             let handed = handed(file);
@@ -79,7 +82,10 @@ impl Reader<'_> {
             match attachments::heard(&handed).filter(|_| hears) {
                 Some(audio) => (vec![attachments::audio_label(&file.name), audio], true),
                 None => {
-                    let said = transcribe(voice, file).await;
+                    let said = match voice.as_deref() {
+                        Some(voice) => transcribe(voice, file).await,
+                        None => None,
+                    };
                     let text = attachments::transcript(&handed, said.as_deref());
                     (vec![text_part(text)], false)
                 }
@@ -105,7 +111,7 @@ impl Reader<'_> {
         let voice = voice.clone();
         let transcribing = AbortOnDropHandle::new(tokio::spawn(async move {
             join_all(heard.iter().map(|file| async {
-                let said = transcribe(&voice, file).await?;
+                let said = transcribe(voice.as_deref()?, file).await?;
                 Some(attachments::transcript(&handed(file), Some(&said)))
             }))
             .await

@@ -14,7 +14,7 @@ const SETTINGS_PAGES = [
   ["webhooks", "Webhooks"],
   ["listeners", "Listeners"],
   ["usage", "Usage"],
-
+  ["people", "People"],
   ["devices", "Thingy server"],
 ] as const;
 

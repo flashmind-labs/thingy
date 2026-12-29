@@ -23,6 +23,12 @@ impl User {
         Ok(accounts_from_rows(&self.mcp_servers().await?))
     }
 
+    /// Whether Telegram can run for the user. Its accounts live in folders of the server's
+    /// workspace that are not split by person, so members get none.
+    pub(crate) fn has_telegram(&self) -> bool {
+        telegram::available() && !self.is_member()
+    }
+
     /// Cached Telegram tools for Settings > Apps permissions.
     pub(crate) async fn telegram_server_tools(&self) -> Result<Vec<ServerTool>> {
         Ok(telegram::server_tools(&self.mcp_servers().await?))
@@ -35,9 +41,9 @@ impl User {
         phone: &str,
         add: bool,
     ) -> Result<TelegramAuthStep, ApiError> {
-        if !telegram::available() {
+        if !self.has_telegram() {
             return Err(ApiError::bad_request(
-                "This Thingy server cannot run Telegram.",
+                "This Thingy server cannot run Telegram for you.",
             ));
         }
 

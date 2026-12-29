@@ -7,7 +7,7 @@ use crate::{
     palette::PaletteCache,
     thingy::{
         SERVER_ENABLED, Service, Thingy,
-        address::{AddressSource, AssistantAddress},
+        address::{AddressSource, AssistantAddress, linked_code},
     },
     tray,
 };
@@ -71,10 +71,20 @@ pub fn open_link(app: &AppHandle, url: &str) {
     let (app, url) = (app.clone(), url.to_owned());
     tauri::async_runtime::spawn(async move {
         let thingy = app.state::<Arc<Thingy>>().inner().clone();
-        let failed = connect(&app, &thingy, &url, None).await.err();
+        // An invitation makes an account on someone's server, so opening its link only fills in
+        // the connect screen.
+        let invited = linked_code(&url).is_some();
+        let failed = match invited {
+            true => None,
+            false => connect(&app, &thingy, &url, None).await.err(),
+        };
 
         if let Err(e) = center::open(&app) {
             log::warn!("opening the window for the assistant's link: {e}");
+        }
+
+        if invited {
+            app.state::<Events>().send(CoreEvent::AssistantInvited(url));
         }
 
         if let Some(failed) = failed {

@@ -2,7 +2,7 @@
 
 use crate::{
     agent::metering::{Charge, charged_to},
-    app::App,
+    app::{App, TurnKind},
     memory::starters::Generator,
     store::{
         RoutineName, SessionRef, Store, StoredBody, StoredMessage, TitleSource, UnnamedRoutine,
@@ -13,7 +13,6 @@ use crate::{
     store::Noted,
 };
 use anyhow::{Result, bail};
-use flashmind::types::{AgentLlmConfig, LlmProvider};
 use std::{sync::Arc, time::Duration};
 
 /// A session is retitled, one time, once nobody has used it for this long, and no run is going in it.
@@ -98,11 +97,8 @@ pub async fn name_first(
 }
 
 /// Retitles every session that went quiet and has no title from the whole chat yet; returns the retitled ones.
-pub async fn retitle_idle(
-    store: &Store,
-    provider: &dyn LlmProvider,
-    llm: &AgentLlmConfig,
-) -> Vec<SessionRef> {
+pub async fn retitle_idle(app: &App) -> Vec<SessionRef> {
+    let store = &app.store;
     let sessions = match store.sessions_to_title(IDLE_BEFORE_RETITLE).await {
         Ok(sessions) => sessions,
         Err(error) => {
@@ -113,12 +109,13 @@ pub async fn retitle_idle(
     let mut retitled = Vec::new();
 
     for session in sessions {
-        let generator = Generator {
-            provider,
-            llm,
-            user: &session.user,
-            reasoning: llm.reasoning,
-        };
+        // A person who lost access runs nothing more.
+        if app.user(&session.user).is_none() {
+            continue;
+        }
+
+        let llm = app.llm_for(&session.user, TurnKind::Helpers);
+        let generator = app.generator_at(&session.user, &llm);
 
         match retitle(store, generator, &session).await {
             Ok(true) => retitled.push(session),
@@ -197,11 +194,8 @@ pub async fn name_routine(generator: &Generator<'_>, task: &str) -> Result<Strin
 
 /// Names every routine waiting for a name; one that fails keeps the start of its task
 /// until the next try. Returns how many took a name.
-pub async fn name_pending_routines(
-    store: &Store,
-    provider: &dyn LlmProvider,
-    llm: &AgentLlmConfig,
-) -> usize {
+pub async fn name_pending_routines(app: &App) -> usize {
+    let store = &app.store;
     let routines = match store.routines_to_name(ROUTINE_RETRY_AFTER).await {
         Ok(routines) => routines,
         Err(error) => {
@@ -212,12 +206,12 @@ pub async fn name_pending_routines(
     let mut named = 0;
 
     for routine in routines {
-        let generator = Generator {
-            provider,
-            llm,
-            user: &routine.user,
-            reasoning: llm.reasoning,
-        };
+        if app.user(&routine.user).is_none() {
+            continue;
+        }
+
+        let llm = app.llm_for(&routine.user, TurnKind::Helpers);
+        let generator = app.generator_at(&routine.user, &llm);
 
         match name_one(store, generator, &routine).await {
             Ok(true) => named += 1,

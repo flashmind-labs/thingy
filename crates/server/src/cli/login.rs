@@ -19,7 +19,7 @@ use thingy_server::{
     },
     config::{self, Config},
     memory::memories::embeddings::Embedders,
-    store::Store,
+    store::{Seat, Store},
 };
 use url::Url;
 
@@ -91,7 +91,7 @@ async fn sign_in_chatgpt(
     let loopback = LoopbackServer::bind(chatgpt::CALLBACK_PATH).await?;
     let redirect_uri = loopback.redirect_uri().to_owned();
     let host_id = store.ensure_chatgpt_host_id().await?;
-    let existing = chatgpt::load_auth(store, credential_key)
+    let existing = chatgpt::load_auth(store, credential_key, &Seat::Admin)
         .await
         .ok()
         .flatten();
@@ -141,7 +141,7 @@ async fn sign_in_chatgpt(
         },
     )
     .await?;
-    chatgpt::save_auth(store, credential_key, &auth, "cli").await?;
+    chatgpt::save_auth(store, credential_key, &Seat::Admin, &auth, "cli").await?;
     Ok(auth)
 }
 

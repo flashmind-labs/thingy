@@ -111,7 +111,8 @@ impl Browsers {
         }
     }
 
-    /// The page of `user`'s `chat`, `None` when this server has no browser.
+    /// The page of `user`'s `chat`, `None` when this server has no browser. Members get none:
+    /// see [`crate::app::App::browser_of`].
     pub(crate) fn of(&self, user: &str, chat: &str) -> Option<Arc<Browser>> {
         let host = self.host.as_ref()?;
         let mut users = crate::lock(&self.users);

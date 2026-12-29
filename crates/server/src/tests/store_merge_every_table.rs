@@ -4,7 +4,7 @@ use super::{account, key};
 use crate::{
     account::{credentials::CredentialKey, user::UserKey},
     store::{
-        Store, TestDb,
+        Fact, Store, TestDb,
         merge::{Merge, MergeInto, handled, projects, summed},
         test_chat, test_turn,
     },
@@ -177,6 +177,8 @@ const BOTH: &[&str] = &[
     "INSERT INTO model_calls (user_id, chat_id, run_id, model, provider) VALUES ($1, '{chat}', 'run', 'm', 'P')",
     "INSERT INTO agent_log (user_id, agent, action) VALUES ($1, 'other', 'chat_titled')",
     "INSERT INTO model_privacy (user_id, zdr, deny_data_collection) VALUES ($1, true, true)",
+    "INSERT INTO server_members (user_id, name) VALUES ($1, '{t}')",
+    "INSERT INTO member_settings (user_id, key, value) VALUES ($1, 'chat_model', '\"{t}\"')",
     "INSERT INTO provider_routing (user_id, model, routing) VALUES ($1, 'vendor/model', '{}')",
     "INSERT INTO shares (token, user_id, title, conversation, chat_id)
      VALUES ('share-{t}', $1, '', '', '{chat}')",
@@ -265,6 +267,9 @@ const DROPPED: &[(&str, i64)] = &[
     ("profile_curation", 1),
     ("provider_routing", 1),
     ("model_privacy", 1),
+    // Only a person who joins no other account has these.
+    ("server_members", 1),
+    ("member_settings", 1),
     ("route_cards", 1),
     ("shown_cards", 1),
     ("skills", 1),
@@ -466,4 +471,63 @@ async fn a_merge_keeps_the_rows_of_every_table() {
     )
     .await;
     assert_eq!(grants, ["cron-s call-s", "cron-t call-t"]);
+}
+
+#[tokio::test]
+async fn deleting_a_member_leaves_no_row_of_theirs_in_any_table() {
+    let db = TestDb::new().await.expect("test database");
+    let store = db.store().await.expect("test store");
+    let pool = &store.pool;
+    let (kept, gone) = (
+        account(&store, &key(41)).await,
+        account(&store, &key(42)).await,
+    );
+    let gone_key = UserKey::for_test(&gone);
+    let (kept_chat, gone_chat) = (test_chat("kept"), test_chat("gone"));
+
+    for (user, tag, chat) in [(&kept, "t", kept_chat), (&gone, "s", gone_chat)] {
+        test_turn(&store, &UserKey::for_test(user), chat, "hello", 1000)
+            .await
+            .unwrap();
+        seed(pool, BOTH, user, tag, chat).await;
+    }
+
+    seed(pool, SOURCE_ONLY, &gone, "s", gone_chat).await;
+    let fact = Fact {
+        content: "Their cat is called Miso",
+        category: None,
+        source: crate::protocol::MemorySource::User {},
+        valid: None,
+        origin: None,
+        scope: None,
+        at: None,
+        kind: None,
+        refs: Vec::new(),
+    };
+    store.add_memory(&gone_key, fact).await.unwrap();
+
+    let owners = owner_columns(pool).await;
+    let kept_before = counts(pool, &owners, &kept).await;
+    assert!(
+        store.delete_member(&gone).await.is_err(),
+        "a person who still has access keeps everything"
+    );
+    assert!(store.remove_member(&gone).await.unwrap());
+    store.delete_member(&gone).await.unwrap();
+
+    let left: Vec<_> = counts(pool, &owners, &gone)
+        .await
+        .into_iter()
+        .filter(|(_, rows)| *rows > 0)
+        .collect();
+    assert!(left.is_empty(), "rows left: {left:?}");
+    assert_eq!(counts(pool, &owners, &kept).await, kept_before);
+    let memories: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM memories WHERE content LIKE '%Miso%'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(memories, 0);
+    assert!(store.chat_messages(gone_chat).await.unwrap().is_empty());
+    assert!(!store.chat_messages(kept_chat).await.unwrap().is_empty());
 }

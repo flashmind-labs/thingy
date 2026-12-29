@@ -128,7 +128,14 @@ export interface ProviderAuthStatus {
   embeddings_enabled: boolean;
   /// Whether chat and the other jobs on a chat model may run on OpenRouter; null from an older server.
   openrouter_chat: boolean | null;
+  /// Whether the user may connect their own ChatGPT; false from an older server, where only
+  /// `can_change` says it.
+  can_connect_chatgpt: boolean;
 }
+
+/// Everyone connects their own ChatGPT; OpenRouter is the server's.
+export const canConnect = (status: ProviderAuthStatus, provider: ModelProviderAuth) =>
+  status.can_change || (provider === "chat_gpt" && status.can_connect_chatgpt);
 
 /// Optional server API key managed from Settings > Models (ServerServiceKey).
 export type ServerServiceKey = "firecrawl" | "eleven_labs" | "mistral" | "open_ai" | "google" | "fal" | "venice" | "zai" | "meshy";

@@ -185,8 +185,8 @@ impl App {
             sorted: Mutex::default(),
         });
         let model = RoleModel {
-            model: self.model_for(TurnKind::Background),
-            thinking: self.thinking_for(TurnKind::Background),
+            model: self.model_for(user.id(), TurnKind::Background),
+            thinking: self.thinking_for(user.id(), TurnKind::Background),
         };
         let spec: Spec<()> = Spec {
             kind: &SORTER,

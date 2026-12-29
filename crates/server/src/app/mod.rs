@@ -21,6 +21,7 @@ mod live_talk;
 pub(crate) mod memory_context;
 mod notice;
 mod notify;
+mod people;
 
 pub use provider_auth::ProviderAuthRuntime;
 pub use provider_routing::BackgroundModel;
@@ -42,7 +43,7 @@ pub(crate) use vault::VaultProxy;
 pub use voice::LiveTranscription;
 
 use crate::agent::metering::{as_agent, for_job};
-use crate::browser::{BrowserHost, Browsers};
+use crate::browser::{Browser, BrowserHost, Browsers};
 use crate::protocol::AgentName;
 use crate::{
     AsyncMutex,
@@ -58,8 +59,8 @@ use crate::{
     agent::tool_attachments::RecentAttachments,
     config::RoleModel,
     memory::starters::Generator,
-    protocol::DeviceKind,
-    store::{Account, SessionRef, Store},
+    protocol::{DeviceKind, SharedUse},
+    store::{Account, Seat, SessionRef, Store},
     tools::Transitous,
     tools::search::{SearchTool, WebAccess},
     voice::realtime::Brains,
@@ -97,8 +98,8 @@ pub struct App {
     vision_model: Option<Model>,
     /// What users may run their own turns on.
     pub models: ModelChoices,
-    /// The models the owner picked, over the config's.
-    picked: RwLock<owner_models::Picked>,
+    /// The models each person picked, over the config's.
+    picked: RwLock<HashMap<Seat, owner_models::Picked>>,
     /// OpenRouter's models, kept a while for the picker.
     catalog: owner_models::Catalog,
     /// The server's OpenRouter balance, kept a few seconds for the app's header.
@@ -294,7 +295,7 @@ pub enum Admission {
     SignedIn(SignedIn),
     /// The key was linked and then removed.
     Revoked,
-    /// A key of an account that does not own the server.
+    /// A key of an account that neither owns the server nor is a member of it.
     NotInvited,
     /// An unlinked key once the server has an owner: it may only join the owner with a code.
     Guest,
@@ -428,12 +429,20 @@ impl App {
         })
     }
 
-    /// What `user`'s turns reach the web with: their own Firecrawl key, or else the server's.
+    /// What `user`'s turns reach the web with: their own Firecrawl key, or else
+    /// the server's when they may use it.
     pub(crate) async fn web_access(&self, user: &User) -> WebAccess {
         if let Some(search) = user.firecrawl().await {
             return WebAccess {
                 key: Some(search.key().clone()),
                 search: Some(search),
+            };
+        }
+
+        if !user.may_use(SharedUse::WebSearch) {
+            return WebAccess {
+                search: None,
+                key: None,
             };
         }
 
@@ -461,9 +470,18 @@ impl App {
             .clone()
     }
 
-    /// Whether the server has a Firecrawl key, for users without their own.
-    pub(crate) fn has_firecrawl_key(&self) -> bool {
-        self.firecrawl_key().is_some()
+    /// Whether the server has a Firecrawl key `user` may use without their own.
+    pub(crate) fn has_firecrawl_key(&self, user: &User) -> bool {
+        self.firecrawl_key().is_some() && user.may_use(SharedUse::WebSearch)
+    }
+
+    /// The page of `user`'s `chat` in the server's browser. Members get none: Chrome runs beside
+    /// everything else on the server, so its pages could reach the server's files and ports.
+    pub(crate) fn browser_of(&self, user: &User, chat: &str) -> Option<Arc<Browser>> {
+        match user.is_member() {
+            true => None,
+            false => self.browsers.of(user.id(), chat),
+        }
     }
 
     /// The server's configured public base URL / custom domain, if any.
@@ -530,10 +548,13 @@ impl App {
             .collect()
     }
 
-    /// Starts every known user, so their crons and feeds run without a connection.
+    /// Starts the admin and the members, so their crons and feeds run without a connection.
+    /// An account that is neither, such as a removed member's, stays off.
     pub async fn start_users(self: &Arc<Self>) -> Result<()> {
         for account in self.store.accounts().await? {
-            self.start_user(&account);
+            if self.may_sign_in(&account.id).await? {
+                self.start_user(&account);
+            }
         }
 
         Ok(())
@@ -559,6 +580,15 @@ impl App {
         Ok(())
     }
 
+    /// The user behind `account` to save something for: running when they may use the server,
+    /// else without any of their background work.
+    pub(crate) async fn unstarted_user(self: &Arc<Self>, account: &Account) -> Result<Arc<User>> {
+        Ok(match self.may_sign_in(&account.id).await? {
+            true => self.start_user(account),
+            false => User::new(account, &self.shared),
+        })
+    }
+
     /// The user behind `account`, started if it was not.
     pub fn user_for(self: &Arc<Self>, account: &Account) -> Arc<User> {
         self.start_user(account)
@@ -580,30 +610,28 @@ impl App {
         user
     }
 
-    /// The model a job of `kind` runs on: the owner's pick, else the config's (or
+    /// The model `user`'s jobs of `kind` run on: their pick, else the config's (or
     /// the active ChatGPT default model when running in ChatGPT-only mode).
-    pub(crate) fn model_for(&self, kind: TurnKind) -> Model {
-        self.job_pick(kind)
-            .filter(|model| self.provider_supports(model))
-            .unwrap_or_else(|| self.model_without_pick(kind))
+    pub(crate) fn model_for(&self, user: &str, kind: TurnKind) -> Model {
+        self.job_pick(user, kind)
+            .filter(|model| self.provider_supports(user, model))
+            .unwrap_or_else(|| self.model_without_pick(user, kind))
     }
 
-    /// The owner's pick for `kind`; `None` runs it on the config's model.
-    pub(crate) fn job_pick(&self, kind: TurnKind) -> Option<Model> {
-        self.owner_pick(kind)
-    }
-
-    /// The owner's thinking level for `kind`; `None` thinks as the config says.
-    pub(crate) fn thinking_pick(&self, kind: TurnKind) -> Option<ReasoningLevel> {
-        self.owner_thinking(kind)
+    /// `configured`, unless `user` cannot run on it and their model for `kind` takes over.
+    pub(crate) fn runnable(&self, user: &str, configured: &Model, kind: TurnKind) -> Model {
+        match self.provider_supports(user, configured) {
+            true => configured.clone(),
+            false => self.model_for(user, kind),
+        }
     }
 
     /// The assistant's model settings on the model and thinking level jobs of `kind`
     /// run on, with its routing.
-    pub(crate) fn llm_for(&self, kind: TurnKind) -> AgentLlmConfig {
+    pub(crate) fn llm_for(&self, user: &str, kind: TurnKind) -> AgentLlmConfig {
         let mut llm = self.llm.clone();
-        llm.reasoning = self.thinking_for(kind);
-        let model = self.model_for(kind);
+        llm.reasoning = self.thinking_for(user, kind);
+        let model = self.model_for(user, kind);
         llm.provider_preferences = self.routing_for(&model);
         llm.model = model;
         llm
@@ -620,8 +648,8 @@ impl App {
 
     /// How long the model reasons on a job of `kind`: the owner's pick, else the
     /// config's, such as the `[voice] turn_thinking` for a voice turn.
-    pub(crate) fn thinking_for(&self, kind: TurnKind) -> ReasoningLevel {
-        self.thinking_pick(kind)
+    pub(crate) fn thinking_for(&self, user: &str, kind: TurnKind) -> ReasoningLevel {
+        self.thinking_pick(user, kind)
             .unwrap_or_else(|| self.config_thinking(kind))
     }
 
@@ -630,6 +658,7 @@ impl App {
         let model = self
             .vision_model
             .clone()
+            .filter(|model| self.provider_supports(user.id(), model))
             .or_else(|| sees_images.then(|| own.clone()))?;
         Some(Describer {
             provider: self.provider.clone(),
@@ -717,7 +746,7 @@ impl App {
         let Some(limit) = self.over_limit(session, model).await else {
             return false;
         };
-        let summary = self.model_for(TurnKind::Helpers);
+        let summary = self.model_for(&session.user, TurnKind::Helpers);
         let compacting = compaction::compact_session(
             &self.store,
             self.provider.as_ref(),
@@ -753,8 +782,7 @@ impl App {
 
     /// Retitles, one time each, sessions that have gone quiet.
     pub async fn retitle_idle_sessions(&self) {
-        let llm = self.llm_for(TurnKind::Helpers);
-        let retitling = titles::retitle_idle(&self.store, self.provider.as_ref(), &llm);
+        let retitling = titles::retitle_idle(self);
         let retitling = as_agent(AgentName::ChatTitler, retitling);
         let retitled = for_job(TurnKind::Helpers.into(), retitling).await;
 
@@ -767,8 +795,7 @@ impl App {
 
     /// Names the routines waiting for a name from their task.
     pub async fn name_routines(&self) {
-        let llm = self.llm_for(TurnKind::Helpers);
-        let naming = titles::name_pending_routines(&self.store, self.provider.as_ref(), &llm);
+        let naming = titles::name_pending_routines(self);
         let naming = as_agent(AgentName::ChatTitler, naming);
         let named = for_job(TurnKind::Helpers.into(), naming).await;
 
@@ -779,7 +806,7 @@ impl App {
 
     /// A new name for a routine that does `task`, made for `user` to pick; nothing is saved.
     pub(crate) async fn suggest_routine_name(&self, user: &str, task: &str) -> Result<String> {
-        let llm = self.llm_for(TurnKind::Helpers);
+        let llm = self.llm_for(user, TurnKind::Helpers);
         let generator = self.generator_on(user, &llm);
         let naming = for_job(
             TurnKind::Helpers.into(),
@@ -825,16 +852,6 @@ impl App {
         &self.llm
     }
 
-    /// Plain completions on the assistant's model for `user`.
-    pub fn generator<'a>(&'a self, user: &'a str) -> Generator<'a> {
-        Generator {
-            provider: self.provider.as_ref(),
-            llm: &self.llm,
-            user,
-            reasoning: ReasoningLevel::Low,
-        }
-    }
-
     /// Plain completions on `llm` for `user`, at its thinking level.
     pub(crate) fn generator_at<'a>(
         &'a self,
@@ -849,7 +866,7 @@ impl App {
 
     /// The model settings of background memory passes nobody waits on: the owner's
     /// Background pick, else the config's `memory_model`.
-    pub(crate) fn background_llm(&self) -> AgentLlmConfig {
-        self.llm_for(TurnKind::Background)
+    pub(crate) fn background_llm(&self, user: &str) -> AgentLlmConfig {
+        self.llm_for(user, TurnKind::Background)
     }
 }

@@ -22,6 +22,7 @@ use crate::{
         McpTransport, Notice, SecretText,
     },
     store::{CustomMcp, McpServerRow},
+    tools::fetch::leads_to_public,
     vault::SecretName,
 };
 use anyhow::Result;
@@ -147,6 +148,7 @@ impl User {
             }
         };
         check_reach(&transport, &url)?;
+        self.check_member_reach(&transport, &name, &url).await?;
         let rows = self
             .mcp_servers()
             .await
@@ -238,6 +240,34 @@ impl User {
             .await
     }
 
+    /// Refuses a member's server that this machine would reach on its own ports or private
+    /// network, where the admin's services are: only https at a public address, through no
+    /// proxy. Https also keeps out a name that later leads to a local port, as those have no
+    /// certificate for it.
+    async fn check_member_reach(
+        &self,
+        transport: &Transport,
+        name: &str,
+        url: &str,
+    ) -> Result<(), ApiError> {
+        if !self.is_member() || !matches!(transport, Transport::Http { .. }) {
+            return Ok(());
+        }
+
+        let public = match reqwest::Url::parse(url) {
+            Ok(url) => url.scheme() == "https" && leads_to_public(&url).await,
+            Err(_) => false,
+        };
+
+        if public && !transport.proxied(name) {
+            return Ok(());
+        }
+
+        Err(ApiError::bad_request(
+            "On this server you can add servers at public https:// addresses, without a proxy.",
+        ))
+    }
+
     /// The user's computers, which run their stdio servers.
     pub(crate) async fn computers(&self) -> Result<Vec<Computer>, ApiError> {
         let keys = self
@@ -275,6 +305,15 @@ impl User {
         };
         let (mut transport, given) = Transport::from_request(transport)
             .map_err(|error| ApiError::bad_request(error.to_string()))?;
+
+        if let Transport::Stdio(stdio) = &transport
+            && stdio.place == McpPlace::Server
+            && self.is_member()
+        {
+            return Err(ApiError::bad_request(
+                "Only the server's admin can run programs on it. Run this one on your Mac, or add a server by its URL.",
+            ));
+        }
 
         if let Transport::Stdio(stdio) = &mut transport
             && stdio.place == McpPlace::Mac
@@ -419,6 +458,8 @@ impl User {
 
         *proxy = route;
         check_reach(&custom.transport, &custom.url)?;
+        self.check_member_reach(&custom.transport, id, &custom.url)
+            .await?;
         self.store
             .set_mcp_transport(&self.key, id, &custom.transport, false)
             .await

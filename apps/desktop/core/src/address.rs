@@ -12,6 +12,8 @@ const IROH_PREFIX: &str = "iroh:";
 const LINK_SCHEME: &str = "thingy";
 const LINK_HOST: &str = "assistant";
 const LINK_ADDRESS: &str = "address";
+/// The code of an invitation, beside the address of the server it is for.
+const LINK_CODE: &str = "code";
 /// An endpoint id in hex.
 const ID_LENGTH: usize = 64;
 
@@ -51,8 +53,23 @@ impl FromStr for AssistantAddress {
     }
 }
 
+/// The link that invites a person to the server `id` with `code`.
+pub fn invitation_link(id: EndpointId, code: &str) -> String {
+    format!("{LINK_SCHEME}://{LINK_HOST}?{LINK_ADDRESS}={IROH_PREFIX}{id}&{LINK_CODE}={code}")
+}
+
+/// The code of the invitation a `thingy://assistant` link carries, if it is one.
+pub fn linked_code(text: &str) -> Option<String> {
+    linked(text, LINK_CODE)
+}
+
 /// The address a `thingy://assistant` link carries, None for any other text.
 fn linked_address(text: &str) -> Option<String> {
+    linked(text, LINK_ADDRESS)
+}
+
+/// What a `thingy://assistant` link carries under `key`.
+fn linked(text: &str, key: &str) -> Option<String> {
     let url = Url::parse(text).ok()?;
 
     if url.scheme() != LINK_SCHEME || url.host_str() != Some(LINK_HOST) {
@@ -60,8 +77,8 @@ fn linked_address(text: &str) -> Option<String> {
     }
 
     url.query_pairs()
-        .find(|(name, _)| name == LINK_ADDRESS)
-        .map(|(_, address)| address.into_owned())
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value.into_owned())
 }
 
 impl TryFrom<String> for AssistantAddress {

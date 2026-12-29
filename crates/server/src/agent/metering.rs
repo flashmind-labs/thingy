@@ -202,7 +202,7 @@ forward_llm!(Metered {
             .prices
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        prices.clear();
+        // Kept, not cleared: a member's list may leave out models others run on.
         for info in &models {
             prices.insert(info.id.clone(), info.pricing.clone());
         }

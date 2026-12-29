@@ -157,7 +157,7 @@ impl App {
         let Some(account) = self.store.account(&stranded.user).await? else {
             return Ok(());
         };
-        let user = self.user_for(&account);
+        let user = self.unstarted_user(&account).await?;
         let chat = Uuid::parse_str(&stranded.run.session_id)?;
         let mut context = user
             .context(chat)

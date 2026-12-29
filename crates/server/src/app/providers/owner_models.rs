@@ -10,12 +10,14 @@ use crate::{
     account::user::User,
     agent::{
         decision::{DecisionModel, GOOGLE_DECISION_MODEL, NotADecisionModel},
+        metering::billed_to,
         models::per_million,
     },
     protocol::{
         ApiError, JobModel, ModelChoiceInfo, ModelSetting, ModelTest, ModelUse, OwnerModelChoices,
         OwnerModels,
     },
+    store::Seat,
 };
 use anyhow::Result;
 use flashmind::types::{
@@ -102,7 +104,7 @@ fn recommended(id: &str) -> Option<(usize, &'static Recommended)> {
         .find(|(_, recommended)| recommended.id == id)
 }
 
-/// The owner's picks of a model and a thinking level for each job; a job without
+/// One person's picks of a model and a thinking level for each job; a job without
 /// one runs as the config says.
 #[derive(Debug, Default)]
 pub(crate) struct Picked {
@@ -134,10 +136,10 @@ impl Picked {
     }
 }
 
-/// OpenRouter's models, fetched at most once in `CATALOG_FOR`.
+/// The models each person can run on, fetched at most once in `CATALOG_FOR`.
 #[derive(Default)]
 pub(crate) struct Catalog {
-    listed: AsyncMutex<Option<Listing>>,
+    listed: AsyncMutex<HashMap<Seat, Listing>>,
     decisions: AsyncMutex<Option<DecisionListing>>,
 }
 
@@ -242,32 +244,41 @@ pub(crate) fn decision_choices_from_json(body: &str) -> Option<Vec<ModelChoiceIn
 impl Catalog {
     /// Clears cached model listings so the next call fetches fresh models.
     pub(crate) async fn clear(&self) {
-        *self.listed.lock().await = None;
+        self.listed.lock().await.clear();
         *self.decisions.lock().await = None;
     }
 
-    /// Every listed model, from the cache unless it is older than `CATALOG_FOR` or
-    /// `fresh` asks for a new list. `None` when the provider lists nothing.
-    pub(crate) async fn models(&self, app: &App, fresh: bool) -> Option<Arc<[ModelInfo]>> {
+    /// Every model `user` can run on, from the cache unless it is older than `CATALOG_FOR`
+    /// or `fresh` asks for a new list. `None` when the provider lists nothing.
+    pub(crate) async fn models(
+        &self,
+        app: &App,
+        user: &str,
+        fresh: bool,
+    ) -> Option<Arc<[ModelInfo]>> {
+        let seat = app.seat(user);
         let mut listed = self.listed.lock().await;
 
-        if let Some(listing) = listed.as_ref()
+        if let Some(listing) = listed.get(&seat)
             && !fresh
             && listing.at.elapsed() < CATALOG_FOR
         {
             return Some(listing.models.clone());
         }
 
-        let Some(models) = app.provider.list_models().await else {
+        let Some(models) = billed_to(user, app.provider.list_models()).await else {
             // An old list beats none when OpenRouter is unreachable.
-            return listed.as_ref().map(|listing| listing.models.clone());
+            return listed.get(&seat).map(|listing| listing.models.clone());
         };
 
         let models: Arc<[ModelInfo]> = models.into();
-        *listed = Some(Listing {
-            at: Instant::now(),
-            models: models.clone(),
-        });
+        listed.insert(
+            seat,
+            Listing {
+                at: Instant::now(),
+                models: models.clone(),
+            },
+        );
         Some(models)
     }
 
@@ -490,21 +501,12 @@ fn google_decision_choices() -> Vec<ModelChoiceInfo> {
 }
 
 impl App {
-    /// Reads the owner's picks, once at start.
+    /// Reads everyone's picks, once at start.
     pub async fn load_owner_models(&self) -> Result<()> {
-        for kind in TurnKind::ALL {
-            if let Some(thinking) = self.store.owner_thinking(kind).await? {
-                self.picked_mut(|picked| picked.set_thinking(kind, Some(thinking)));
-            }
+        self.load_picks(&Seat::Admin).await?;
 
-            let Some(id) = self.store.owner_model(kind).await? else {
-                continue;
-            };
-
-            match openrouter_model(&id) {
-                Ok(model) => self.picked_mut(|picked| picked.set(kind, Some(model))),
-                Err(error) => log::warn!("ignoring the saved model {id:?}: {error}"),
-            }
+        for member in self.store.members().await? {
+            self.load_picks(&Seat::Member(member.user_id)).await?;
         }
 
         if let Some(decision) = self.decision()
@@ -519,18 +521,47 @@ impl App {
         Ok(())
     }
 
-    /// The owner's pick for turns of `kind`, if any.
-    pub(crate) fn owner_pick(&self, kind: TurnKind) -> Option<Model> {
-        crate::read(&self.picked).get(kind).cloned()
+    async fn load_picks(&self, seat: &Seat) -> Result<()> {
+        for kind in TurnKind::ALL {
+            if let Some(thinking) = self.store.picked_thinking(seat, kind).await? {
+                self.picked_mut(seat, |picked| picked.set_thinking(kind, Some(thinking)));
+            }
+
+            let Some(id) = self.store.picked_model(seat, kind).await? else {
+                continue;
+            };
+
+            match openrouter_model(&id) {
+                Ok(model) => self.picked_mut(seat, |picked| picked.set(kind, Some(model))),
+                Err(error) => log::warn!("ignoring the saved model {id:?}: {error}"),
+            }
+        }
+
+        Ok(())
     }
 
-    /// The owner's thinking level for jobs of `kind`, if any.
-    pub(crate) fn owner_thinking(&self, kind: TurnKind) -> Option<ReasoningLevel> {
-        crate::read(&self.picked).thinking(kind)
+    /// Whose settings `user` runs on.
+    pub(crate) fn seat(&self, user: &str) -> Seat {
+        self.store.access().seat(user)
     }
 
-    fn picked_mut(&self, change: impl FnOnce(&mut Picked)) {
-        change(&mut crate::write(&self.picked));
+    /// `user`'s pick for turns of `kind`, if any.
+    pub(crate) fn job_pick(&self, user: &str, kind: TurnKind) -> Option<Model> {
+        crate::read(&self.picked)
+            .get(&self.seat(user))?
+            .get(kind)
+            .cloned()
+    }
+
+    /// `user`'s thinking level for jobs of `kind`; `None` thinks as the config says.
+    pub(crate) fn thinking_pick(&self, user: &str, kind: TurnKind) -> Option<ReasoningLevel> {
+        crate::read(&self.picked)
+            .get(&self.seat(user))?
+            .thinking(kind)
+    }
+
+    fn picked_mut(&self, seat: &Seat, change: impl FnOnce(&mut Picked)) {
+        change(crate::write(&self.picked).entry(seat.clone()).or_default());
     }
 
     /// The config's model for jobs of `kind`: work beside the chats on its own config
@@ -562,12 +593,14 @@ impl App {
     /// The models the assistant runs on, as `user` sees them.
     pub async fn owner_models(&self, user: &User) -> Result<OwnerModels> {
         let setting = |kind| ModelSetting {
-            model: display_model_id(&self.model_for(kind)),
-            default: display_model_id(&self.model_without_pick(kind)),
-            picked: self.owner_pick(kind).is_some(),
-            thinking: self.owner_thinking(kind),
+            model: display_model_id(&self.model_for(user.id(), kind)),
+            default: display_model_id(&self.model_without_pick(user.id(), kind)),
+            picked: self.job_pick(user.id(), kind).is_some(),
+            thinking: self.thinking_pick(user.id(), kind),
             default_thinking: Some(self.config_thinking(kind)),
         };
+        // The decision model is the server's, so only its admin sees and picks it.
+        let admin = self.is_owner(user).await?;
         let mut jobs: Vec<JobModel> = TurnKind::ALL
             .into_iter()
             .map(|kind| JobModel {
@@ -577,7 +610,7 @@ impl App {
             })
             .collect();
 
-        if let Some(decision) = self.decision() {
+        if let Some(decision) = self.decision().filter(|_| admin) {
             jobs.push(JobModel {
                 job: ModelUse::Decisions,
                 follows: None,
@@ -592,7 +625,8 @@ impl App {
         }
 
         Ok(OwnerModels {
-            can_change: self.is_owner(user).await?,
+            // Everyone picks the models of their own chats.
+            can_change: true,
             chat: setting(TurnKind::Chat),
             voice: setting(TurnKind::Voice),
             background: Some(setting(TurnKind::Background)),
@@ -607,11 +641,11 @@ impl App {
     /// What a job runs on while it has no pick of its own. When the server is
     /// connected to ChatGPT only (no OpenRouter), unpicked OpenRouter config
     /// defaults automatically fall back to the first available ChatGPT model.
-    pub(crate) fn model_without_pick(&self, kind: TurnKind) -> Model {
+    pub(crate) fn model_without_pick(&self, user: &str, kind: TurnKind) -> Model {
         let configured = self.config_model(kind);
-        if self.chatgpt_only()
+        if self.chatgpt_only(user)
             && configured.provider != Provider::OpenAi
-            && let Some(chatgpt) = self.chatgpt_default_model()
+            && let Some(chatgpt) = self.chatgpt_default_model(user)
         {
             return chatgpt;
         }
@@ -634,17 +668,13 @@ impl App {
         }
     }
 
-    /// The owner picks how long jobs of `kind` think; `None` goes back to the config's.
+    /// `user` picks how long their jobs of `kind` think; `None` goes back to the config's.
     pub async fn set_job_thinking(
         &self,
         user: &User,
         kind: ModelUse,
         thinking: Option<ReasoningLevel>,
     ) -> Result<OwnerModels, ApiError> {
-        if !self.is_owner(user).await? {
-            return Err(ApiError::Unauthorized {});
-        }
-
         if kind == ModelUse::Decisions {
             return Err(ApiError::bad_request(
                 "decision models do not take a thinking level",
@@ -652,34 +682,34 @@ impl App {
         }
 
         let kind = TurnKind::try_from(kind)?;
+        let seat = self.seat(user.id());
         self.store
-            .set_owner_thinking(kind, thinking, user.id())
+            .set_picked_thinking(&seat, kind, thinking, user.id())
             .await?;
-        log::info!(
-            "owner picked a thinking level; user={user} kind={kind:?} thinking={thinking:?}"
-        );
-        self.picked_mut(|picked| picked.set_thinking(kind, thinking));
+        log::info!("a thinking level was picked; user={user} kind={kind:?} thinking={thinking:?}");
+        self.picked_mut(&seat, |picked| picked.set_thinking(kind, thinking));
         Ok(self.owner_models(user).await?)
     }
 
-    /// The OpenRouter models the owner may pick; none when the provider lists nothing.
-    pub async fn owner_model_choices(&self) -> OwnerModelChoices {
-        let (listed, decisions) = tokio::join!(self.catalog.models(self, false), async {
-            let decision = self.decision()?;
-            let mut choices = if decision.on_google() {
-                google_decision_choices()
-            } else {
-                Vec::new()
-            };
+    /// The models `user` may pick; none when the provider lists nothing.
+    pub async fn owner_model_choices(&self, user: &User) -> OwnerModelChoices {
+        let (listed, decisions) =
+            tokio::join!(self.catalog.models(self, user.id(), false), async {
+                let decision = self.decision().filter(|_| !user.is_member())?;
+                let mut choices = if decision.on_google() {
+                    google_decision_choices()
+                } else {
+                    Vec::new()
+                };
 
-            if decision.on_openrouter()
-                && let Some(listed) = self.catalog.decision_models(false).await
-            {
-                choices.extend(listed.iter().cloned());
-            }
+                if decision.on_openrouter()
+                    && let Some(listed) = self.catalog.decision_models(false).await
+                {
+                    choices.extend(listed.iter().cloned());
+                }
 
-            Some(choices)
-        });
+                Some(choices)
+            });
 
         OwnerModelChoices {
             models: listed.as_deref().map(model_choices).unwrap_or_default(),
@@ -687,18 +717,18 @@ impl App {
         }
     }
 
-    /// The owner picks `model` for turns of `kind`; `None` goes back to the config's.
+    /// `user` picks `model` for their turns of `kind`; `None` goes back to the config's.
     pub async fn set_owner_model(
         &self,
         user: &User,
         kind: ModelUse,
         model: Option<&str>,
     ) -> Result<OwnerModels, ApiError> {
-        if !self.is_owner(user).await? {
-            return Err(ApiError::Unauthorized {});
-        }
-
         if kind == ModelUse::Decisions {
+            if !self.is_owner(user).await? {
+                return Err(ApiError::Unauthorized {});
+            }
+
             let Some(decision) = self.decision() else {
                 return Err(ApiError::bad_request(
                     "decision models are not configured on this server",
@@ -732,28 +762,31 @@ impl App {
         let model = model.map(openrouter_model).transpose()?;
 
         if let Some(model) = &model {
-            self.check_listed(model).await?;
+            self.check_listed(user, model).await?;
         }
 
         let id = model.as_ref().map(ToString::to_string);
+        let seat = self.seat(user.id());
         self.store
-            .set_owner_model(kind, id.as_deref(), user.id())
+            .set_picked_model(&seat, kind, id.as_deref(), user.id())
             .await?;
-        log::info!("owner picked a model; user={user} kind={kind:?} model={id:?}");
-        self.picked_mut(|picked| picked.set(kind, model));
+        log::info!("a model was picked; user={user} kind={kind:?} model={id:?}");
+        self.picked_mut(&seat, |picked| picked.set(kind, model));
         Ok(self.owner_models(user).await?)
     }
 
     /// Refuses a model the connected provider does not list. A provider that lists
     /// nothing lets it through, and a turn on it says what went wrong.
-    async fn check_listed(&self, model: &Model) -> Result<(), ApiError> {
-        if !self.provider_supports(model) {
+    async fn check_listed(&self, user: &User, model: &Model) -> Result<(), ApiError> {
+        if !self.provider_supports(user.id(), model) {
             let kept_off = self
                 .provider_auth
                 .as_ref()
                 .is_some_and(|auth| auth.multi.has_openrouter());
             let msg = if model.provider == Provider::OpenAi {
                 "ChatGPT is not connected. Connect ChatGPT in Settings > Models first."
+            } else if user.is_member() {
+                "This server does not share OpenRouter. Pick a ChatGPT model."
             } else if kept_off {
                 "OpenRouter is turned off for chat. Allow it in Settings > Models first."
             } else {
@@ -763,10 +796,10 @@ impl App {
         }
 
         let target = display_model_id(model);
-        let listed = match self.catalog.models(self, false).await {
+        let listed = match self.catalog.models(self, user.id(), false).await {
             Some(listed) if listed.iter().any(|info| info.id == target) => Some(listed),
             // A model listed since the cached list was fetched.
-            _ => self.catalog.models(self, true).await,
+            _ => self.catalog.models(self, user.id(), true).await,
         };
         let Some(listed) = listed else {
             log::warn!("the provider lists no models; not checking model={model}");
@@ -792,18 +825,18 @@ impl App {
 }
 
 impl App {
-    /// The owner tries `model` with a tiny probe request.
+    /// `user` tries `model` with a tiny probe request.
     pub async fn test_owner_model(
         &self,
         user: &User,
         model: &str,
         kind: Option<ModelUse>,
     ) -> Result<ModelTest, ApiError> {
-        if !self.is_owner(user).await? {
-            return Err(ApiError::Unauthorized {});
-        }
-
         if kind == Some(ModelUse::Decisions) {
+            if !self.is_owner(user).await? {
+                return Err(ApiError::Unauthorized {});
+            }
+
             let Some(decision) = self.decision() else {
                 return Err(ApiError::bad_request(
                     "decision models are not configured on this server",

@@ -35,7 +35,7 @@ pub(crate) async fn sync_now(app: &App, user: &User, feeds: &[Feed]) {
 
 /// Syncs each of `feeds` that has not synced within `every`.
 async fn sync_feeds(app: &App, user: &User, feeds: &[Feed], every: Duration) {
-    let Some(decision) = app.decision() else {
+    let Some(decision) = user.decision() else {
         log::debug!("feeds: Jev is not configured; skipping sync");
         return;
     };

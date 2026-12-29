@@ -1,14 +1,10 @@
-//! The server's one owner account; other keys join it with a code.
+//! The server's owner account, its admin; others join with a code.
 
 use anyhow::{Context, Result};
 use iroh::{EndpointId, SecretKey};
 use qrcode::{QrCode, render::unicode::Dense1x2};
 use serde::Deserialize;
-use std::{
-    path::PathBuf,
-    sync::{PoisonError, RwLock},
-    time::SystemTime,
-};
+use std::{path::PathBuf, time::SystemTime};
 use thingy_proto::link::LinkOffer;
 
 /// The config's `[instance]` table. Every server has one owner, so it is
@@ -60,19 +56,14 @@ fn default_name() -> String {
     "Thingy".to_owned()
 }
 
-/// A running instance: its settings and its owner once known.
+/// A running instance's settings. Who owns it is in the store's `Access`.
 pub struct Instance {
     config: InstanceConfig,
-    /// The owner's account id, once claimed or read back.
-    owner: RwLock<Option<String>>,
 }
 
 impl Instance {
     pub fn new(config: InstanceConfig) -> Self {
-        Self {
-            config,
-            owner: RwLock::default(),
-        }
+        Self { config }
     }
 
     /// The owner's key from the config, the only one that may claim.
@@ -82,18 +73,6 @@ impl Instance {
 
     pub fn name(&self) -> &str {
         &self.config.name
-    }
-
-    /// The owner's account, when known.
-    pub(crate) fn owner(&self) -> Option<String> {
-        self.owner
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    pub(crate) fn set_owner(&self, account: &str) {
-        *self.owner.write().unwrap_or_else(PoisonError::into_inner) = Some(account.to_owned());
     }
 }
 

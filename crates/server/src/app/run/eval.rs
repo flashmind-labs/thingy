@@ -470,7 +470,7 @@ impl App {
         let prompt = prompt::system_prompt(&prompt::Offer {
             tool: &|name| registry.contains(name),
             mac: None,
-            server: tools::server_shell::available(),
+            server: user.runs_on_server(),
             secrets: false,
             bot: None,
         });
@@ -576,7 +576,7 @@ impl App {
                 return Ok(());
             }
             checks_left -= 1;
-            let Some(decision) = self.decision() else {
+            let Some(decision) = user.decision() else {
                 return Ok(());
             };
             let calls: Vec<gates::Call> = out
@@ -707,8 +707,9 @@ impl App {
             cards: DRAWS.choices,
         }));
 
-        let server = match tools::server_shell::available() {
+        let server = match user.runs_on_server() {
             true => tools::ServerAccess::Runs,
+            false if user.is_member() => tools::ServerAccess::Closed,
             false => tools::ServerAccess::Off,
         };
         let devices = Arc::new(tools::Devices {

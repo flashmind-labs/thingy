@@ -25,6 +25,8 @@ pub enum CoreEvent {
     AssistantConnected(bool),
     /// A `thingy://assistant` link did not connect, and why.
     AssistantFailed(String),
+    /// An invitation link was opened, whole: the user confirms before the app joins.
+    AssistantInvited(String),
     /// Live mode changed, for the bar and the orb.
     Live(Box<LiveEvent>),
     /// A meeting being recorded, or its notes, changed.

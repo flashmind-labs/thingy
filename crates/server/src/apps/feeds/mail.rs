@@ -556,7 +556,7 @@ pub(crate) async fn sync(
         .try_buffer_unordered(CONCURRENCY)
         .boxed();
     let mut outcome = Outcome::default();
-    let llm = app.background_llm();
+    let llm = app.background_llm(user.id());
     let generator = app.generator_at(user.id(), &llm);
 
     while let Some((email, scores)) = scored.try_next().await? {

@@ -5,6 +5,7 @@ pub mod chatgpt;
 pub mod loopback;
 pub mod openrouter;
 
+use crate::store::Seat;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chacha20poly1305::aead::Generate;
 use secrecy::{ExposeSecret, SecretString};
@@ -54,6 +55,8 @@ pub fn random_state() -> String {
 /// `FinishProviderAuth`.
 pub(crate) enum PendingFlow {
     ChatGpt {
+        /// Who started it, and the only one who may finish it.
+        seat: Seat,
         created_at: Instant,
         redirect_uri: String,
         verifier: SecretString,

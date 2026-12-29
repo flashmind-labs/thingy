@@ -19,7 +19,7 @@ impl App {
         })
     }
 
-    /// Who `endpoint` signs in as: the owner's keys sign in, the first key to connect owns a
+    /// Who `endpoint` signs in as: the owner's and the members' keys sign in, the first key to connect owns a
     /// server nobody owns, and any other key is a guest that may only join with a code.
     pub async fn admit(self: &Arc<Self>, endpoint: &EndpointId) -> Result<Admission> {
         self.admit_key(endpoint, true).await
@@ -50,7 +50,7 @@ impl App {
                 device,
                 primary,
             } => {
-                if !self.owns(&account, endpoint).await? {
+                if !self.owns(&account, endpoint).await? && !self.may_sign_in(&account.id).await? {
                     return Ok(Admission::NotInvited);
                 }
 
@@ -58,6 +58,15 @@ impl App {
             }
             SignIn::Revoked => Admission::Revoked,
         })
+    }
+
+    /// Whether `account` is the admin's or an active member's. Before anyone claimed the
+    /// server, every account may.
+    pub(crate) async fn may_sign_in(&self, account: &str) -> Result<bool> {
+        match self.instance_owner().await? {
+            Some(owner) if owner != account => self.store.is_active_member(account).await,
+            _ => Ok(true),
+        }
     }
 
     pub(super) fn signed_in(
@@ -80,17 +89,10 @@ impl App {
 
     /// The owner's account, read once and then kept.
     pub async fn instance_owner(&self) -> Result<Option<String>> {
-        if let Some(owner) = self.instance.owner() {
-            return Ok(Some(owner));
+        match self.store.access().admin() {
+            Some(owner) => Ok(Some(owner)),
+            None => self.store.instance_owner().await,
         }
-
-        let owner = self.store.instance_owner().await?;
-
-        if let Some(owner) = &owner {
-            self.instance.set_owner(owner);
-        }
-
-        Ok(owner)
     }
 
     /// Makes `endpoint` the owner's new account when nobody owns the instance and the config allows.
@@ -108,7 +110,6 @@ impl App {
 
         if let Some(SignIn::Account { account, .. }) = &claimed {
             log::info!("instance claimed; user={} key={endpoint}", account.id);
-            instance.set_owner(&account.id);
         }
 
         Ok(claimed)
@@ -128,7 +129,6 @@ impl App {
 
         if self.store.claim_instance(&account.id, endpoint).await? {
             log::info!("instance claimed; user={} key={endpoint}", account.id);
-            instance.set_owner(&account.id);
             return Ok(true);
         }
         // Another key claimed it a moment ago.

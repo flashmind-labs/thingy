@@ -12,6 +12,7 @@ pub(crate) mod languages;
 pub(crate) mod listeners;
 pub(crate) mod memories;
 pub(crate) mod models;
+pub mod people;
 pub(crate) mod profile;
 pub(crate) mod routines;
 pub(crate) mod secrets;

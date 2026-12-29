@@ -47,7 +47,11 @@ pub enum TalkError {
 
 impl App {
     /// The live engines, with whether each is set up here.
-    pub fn live_engines(&self) -> Vec<LiveEngineInfo> {
+    pub fn live_engines(&self, user: &User) -> Vec<LiveEngineInfo> {
+        if self.check_voice(user.id()).is_err() {
+            return Vec::new();
+        }
+
         self.brains.infos(self.realtime_stt().available())
     }
 
@@ -63,7 +67,8 @@ impl App {
         audio: Receiver<Vec<u8>>,
         out: UnboundedSender<LiveTalkEvent>,
     ) -> Result<(), TalkError> {
-        let Some(brain) = self.brains.get(engine).cloned() else {
+        let shared = self.check_voice(user.id()).is_ok();
+        let Some(brain) = self.brains.get(engine).filter(|_| shared).cloned() else {
             let _ = out.send(LiveTalkEvent::Unavailable {});
             return Ok(());
         };

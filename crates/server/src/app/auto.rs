@@ -27,7 +27,7 @@ impl App {
             false => None,
         };
         turn_kind(
-            &self.model_for(TurnKind::Voice),
+            &self.model_for(user.id(), TurnKind::Voice),
             spoken_prompt,
             resumed_on.as_deref(),
         )
@@ -53,7 +53,7 @@ impl App {
             .resumed_turn(user, session)
             .await
             .map(|turn| turn.model);
-        Ok(model.filter(|model| *model != self.model_for(TurnKind::Voice)))
+        Ok(model.filter(|model| *model != self.model_for(user.id(), TurnKind::Voice)))
     }
 
     /// The model and thinking override for the turn a resumed session stopped in,

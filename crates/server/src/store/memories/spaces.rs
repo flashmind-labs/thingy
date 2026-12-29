@@ -20,7 +20,7 @@ use crate::{
         embeddings::{Embedder, Embedders, EmbeddingModel},
         routed_embedding,
     },
-    protocol::{EmbeddingModelChoice, EmbeddingMove, EmbeddingSettings},
+    protocol::{EmbeddingModelChoice, EmbeddingMove, EmbeddingSettings, SharedUse},
 };
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
@@ -272,6 +272,11 @@ impl Store {
         self.memories.has_embedders()
     }
 
+    /// Whether `user`'s memories and files are embedded: the server can, and shares it with them.
+    pub(crate) fn embeds_for(&self, user: &str) -> bool {
+        self.has_embedders() && self.access().allows(user, SharedUse::MemorySearch)
+    }
+
     /// The default embedding model metadata (even when no embedder key is active).
     pub(crate) fn default_embedding_model(&self) -> &'static EmbeddingModel {
         self.memories.default_model()
@@ -289,7 +294,7 @@ impl Store {
     /// The model the user's memories are in now, which recall reads. Returns
     /// `Ok(None)` when no embedding provider is configured on the server yet.
     pub(crate) async fn memory_space(&self, user: &UserKey) -> Result<Option<Space>> {
-        if !self.memories.has_embedders() {
+        if !self.embeds_for(user.as_ref()) {
             return Ok(None);
         }
 
@@ -308,7 +313,7 @@ impl Store {
     }
 
     /// The model `user` picked, if any.
-    async fn picked_model(&self, user: &UserKey) -> Result<Option<String>> {
+    async fn picked_embedding(&self, user: &UserKey) -> Result<Option<String>> {
         Ok(
             sqlx::query_scalar("SELECT embedding_model FROM users WHERE id = $1")
                 .bind(user.as_ref())
@@ -320,7 +325,7 @@ impl Store {
 
     /// The model `user`'s memories should be in: their pick, else the default.
     async fn wanted_model(&self, user: &UserKey) -> Result<&'static EmbeddingModel> {
-        let picked = self.picked_model(user).await?;
+        let picked = self.picked_embedding(user).await?;
         Ok(self.memories.wanted(picked.as_deref()))
     }
 
@@ -365,9 +370,9 @@ impl Store {
     /// The models the user can pick, their pick and how a move is going.
     pub(crate) async fn embedding_settings(&self, user: &UserKey) -> Result<EmbeddingSettings> {
         let row = self.space_row(user).await?;
-        let picked = self.picked_model(user).await?;
+        let picked = self.picked_embedding(user).await?;
         let (models, default) = self.memories.model_choices();
-        let moving = if self.memories.has_embedders() {
+        let moving = if self.embeds_for(user.as_ref()) {
             match &row.target {
                 Some(target) => Some(self.move_progress(user, &row, target).await?),
                 None => None,
@@ -433,7 +438,7 @@ impl Store {
         user: &UserKey,
         picked: Option<&str>,
     ) -> Result<()> {
-        if !self.memories.has_embedders() {
+        if !self.embeds_for(user.as_ref()) {
             bail!("connect OpenRouter or configure an OpenAI API key to enable embeddings");
         }
 
@@ -473,7 +478,7 @@ impl Store {
     /// Re-embeds the user's memories: moves them to the model they want, or
     /// when they are in it already, embeds them again in place.
     pub(crate) async fn reembed_memories(&self, user: &UserKey) -> Result<()> {
-        if !self.memories.has_embedders() {
+        if !self.embeds_for(user.as_ref()) {
             bail!("connect OpenRouter or configure an OpenAI API key to enable embeddings");
         }
 
@@ -494,7 +499,7 @@ impl Store {
 
     /// Starts, redirects or calls off the user's move so they end up in the model they want.
     pub(crate) async fn reconcile_space(&self, user: &UserKey) -> Result<()> {
-        if !self.memories.has_embedders() {
+        if !self.embeds_for(user.as_ref()) {
             return Ok(());
         }
 
@@ -550,7 +555,7 @@ impl Store {
 
     /// Embeds up to `batch` of the user's memories for their move, or ends it.
     pub(crate) async fn move_step(&self, user: &UserKey, batch: usize) -> Result<Moved> {
-        if !self.memories.has_embedders() {
+        if !self.embeds_for(user.as_ref()) {
             return Ok(Moved::Idle);
         }
 

@@ -304,5 +304,11 @@ pub fn router() -> Router {
         .call(secrets::delete_secret)
         .call(secrets::list_secret_allows)
         .call(secrets::forget_secret_allow)
+        .call(super::people::get_server_people)
+        .call(super::people::invite_member)
+        .call(super::people::cancel_member_invite)
+        .call(super::people::remove_member)
+        .call(super::people::delete_member_data)
+        .call(super::people::set_shared_use)
         .call(list_active_runs)
 }

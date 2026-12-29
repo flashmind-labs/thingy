@@ -4,7 +4,7 @@ use super::{App, TurnKind};
 use crate::{
     account::user::User,
     agent::planner::decide::Decider,
-    protocol::{ApiError, Upload, UtteranceCheck, VoiceNote},
+    protocol::{ApiError, SharedUse, Upload, UtteranceCheck, VoiceNote},
     voice::scribe::Scribe,
     voice::stt::{Languages, Session, SttError},
     voice::{self, VoiceError},
@@ -24,6 +24,8 @@ const MAX_LIVE_PER_USER: usize = 4;
 /// The name and type a voice note's audio goes out under.
 const NOTE_NAME: &str = "voice-note.mp3";
 const NOTE_TYPE: &str = "audio/mpeg";
+
+const NO_VOICE: &str = "This server does not share voice with you. Ask its admin to turn it on.";
 
 const ADDRESSED: &str = "addressed";
 const ADDRESSED_QUESTION: &str = "Are these words, said so far, meant for the assistant rather than \
@@ -50,7 +52,7 @@ impl App {
             return unsure;
         }
 
-        let model = self.model_for(TurnKind::Voice);
+        let model = self.model_for(user.id(), TurnKind::Voice);
         let decider = Decider {
             provider: self.provider.as_ref(),
             routing: self.routing_for(&model),
@@ -88,6 +90,14 @@ impl App {
         }
     }
 
+    /// Refuses `user` when the server's voice services are not shared with them.
+    pub(crate) fn check_voice(&self, user: &str) -> Result<(), ApiError> {
+        match self.store.access().allows(user, SharedUse::Voice) {
+            true => Ok(()),
+            false => Err(ApiError::bad_request(NO_VOICE)),
+        }
+    }
+
     /// `title` and `body` rewritten for listening and spoken.
     pub async fn speak_notice(
         &self,
@@ -95,7 +105,9 @@ impl App {
         title: &str,
         body: &str,
     ) -> Result<VoiceNote, ApiError> {
-        let text = voice::spoken_text(&self.generator(user.id()), title, body).await;
+        self.check_voice(user.id())?;
+        let llm = self.llm_for(user.id(), TurnKind::Chat);
+        let text = voice::spoken_text(&self.generator_on(user.id(), &llm), title, body).await;
 
         if text.is_empty() {
             return Err(ApiError::bad_request("nothing to say"));
@@ -113,7 +125,8 @@ impl App {
     }
 
     /// A line of live mode spoken as it is.
-    pub async fn say(&self, text: &str) -> Result<VoiceNote, ApiError> {
+    pub async fn say(&self, user: &User, text: &str) -> Result<VoiceNote, ApiError> {
+        self.check_voice(user.id())?;
         let text = text.trim();
 
         if text.is_empty() {
@@ -132,7 +145,8 @@ impl App {
     }
 
     /// What the user said in `audio`.
-    pub async fn transcribe(&self, audio: &Upload) -> Result<String, ApiError> {
+    pub async fn transcribe(&self, user: &User, audio: &Upload) -> Result<String, ApiError> {
+        self.check_voice(user.id())?;
         self.voice.transcribe(audio).await.map_err(refused)
     }
 }
@@ -149,8 +163,10 @@ const SO_FAR_BYTES: usize = 48 * 1024;
 
 impl App {
     /// What tells the speakers of a recording apart: ElevenLabs with the server's key, else
-    /// through OpenRouter.
-    pub(crate) fn scribe(&self) -> Option<Arc<Scribe>> {
+    /// through OpenRouter. None for a `user` the server's voice services are not shared with.
+    pub(crate) fn scribe(&self, user: &User) -> Option<Arc<Scribe>> {
+        self.check_voice(user.id()).ok()?;
+
         self.voice.scribe().or_else(|| {
             let key = self.credits.key()?;
             Scribe::through_openrouter(key, &self.voice.config().openrouter_url)
@@ -167,7 +183,7 @@ impl App {
         transcript: String,
     ) -> anyhow::Result<String> {
         let start = transcript.ceil_char_boundary(transcript.len().saturating_sub(SO_FAR_BYTES));
-        let llm = self.llm_for(TurnKind::Helpers);
+        let llm = self.llm_for(user.id(), TurnKind::Helpers);
         self.generator_on(user.id(), &llm)
             .text(SO_FAR, transcript[start..].to_owned())
             .await
@@ -247,6 +263,10 @@ impl App {
         pause: Option<Duration>,
         languages: Languages,
     ) -> Result<LiveTranscription, SttError> {
+        if self.check_voice(user).is_err() {
+            return Err(SttError::Unavailable);
+        }
+
         let slot = self.live_transcriptions.take(user).ok_or(SttError::Busy)?;
         let session = self
             .realtime_stt()

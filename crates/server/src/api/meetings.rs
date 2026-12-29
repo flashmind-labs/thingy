@@ -30,7 +30,7 @@ pub(super) async fn transcribe_meeting(
         return Err(ApiError::bad_request("that is not a sound file"));
     }
 
-    let Some(scribe) = cx.app.scribe() else {
+    let Some(scribe) = cx.app.scribe(&cx.user) else {
         return Ok(sink.send(&MeetingHeard::Unavailable {}).await?);
     };
     let mut audio: Vec<u8> = Vec::new();

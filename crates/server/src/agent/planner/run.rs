@@ -214,6 +214,8 @@ pub(crate) struct Brain<'a> {
     /// Whether the model reads pictures, so `see` shows it the screen
     /// rather than a description of it.
     pub sees_images: bool,
+    /// Whether the user's commands may run on the server's own machine.
+    pub runs_on_server: bool,
 }
 
 /// One planner turn's request and context.
@@ -248,6 +250,7 @@ pub(crate) async fn plan(
     let mut state = State::new(hands, &shown, ask.message, tabs, cancel.clone());
     state.describer = describer;
     state.sees_images = brain.sees_images;
+    state.runs_on_server = brain.runs_on_server;
     state.decider = Some(Decider {
         provider: brain.provider,
         model: brain.model.clone(),
@@ -578,6 +581,8 @@ struct State<'a> {
     describer: Option<&'a Describer>,
     /// Whether the model reads pictures itself.
     sees_images: bool,
+    /// Whether the user's commands may run on the server's own machine.
+    runs_on_server: bool,
     /// A picture of the screen `see` took, for the model's next reply.
     picture: Option<ContentPart>,
     shown: &'a Shown<'a>,
@@ -684,6 +689,7 @@ impl<'a> State<'a> {
             cancel,
             describer: None,
             sees_images: false,
+            runs_on_server: false,
             picture: None,
             shown,
             goal,
@@ -2119,7 +2125,7 @@ impl<'a> State<'a> {
     async fn server_command(&mut self, command: String) -> Ran {
         use crate::tools::server_shell::{self, Stopped};
 
-        if !server_shell::available() {
+        if !self.runs_on_server || !server_shell::available() {
             return Ran::Failed("this server cannot run commands".to_owned());
         }
 

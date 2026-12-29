@@ -49,6 +49,7 @@ pub(crate) use habits::DuplicateHabit;
 pub use habits::{HabitDay, HabitStatus, HabitSummary};
 mod listeners;
 mod location;
+mod members;
 mod memories;
 mod merge;
 mod messages;
@@ -99,6 +100,7 @@ pub use files::{NewAttachment, NewFile, NewPicture, PicturesOf};
 pub(crate) use grants::{GrantRow, NewGrant};
 pub use listeners::{ListenerRow, NewListener, UpdateListener};
 pub use location::Location;
+pub use members::{Access, Seat};
 pub(crate) use memories::MAX_ROWS as MAX_MEMORY_ROWS;
 pub(crate) use memories::{Candidates, Improvement, Moved, ObservationWrite, time_text};
 pub use memories::{Fact, Scope, Scored, Superseded, WORDS, WORDS_32, WordEmbedder};
@@ -140,6 +142,8 @@ pub struct Store {
     dashboard_folders: Arc<OnceLock<DashboardFolders>>,
     /// Wakes the update streams when a user's log moves.
     updates: Arc<UpdateHub>,
+    /// Who the admin is and what they share with members.
+    access: Arc<Access>,
 }
 
 fn parse_date(text: Option<&str>) -> Option<NaiveDate> {
@@ -182,6 +186,7 @@ impl Store {
         memories.adopt_legacy(&pool).await?;
         memories::init_graph(&pool).await?;
         memories::backfill_times(&pool).await?;
+        let access = Arc::new(Self::load_access(&pool).await?);
         Ok(Self {
             blobs: Arc::new(PgBlobs::new(pool.clone())),
             pool,
@@ -190,6 +195,7 @@ impl Store {
             crons_changed: Arc::new(Notify::new()),
             dashboard_folders: Arc::default(),
             updates: Arc::default(),
+            access,
         })
     }
 

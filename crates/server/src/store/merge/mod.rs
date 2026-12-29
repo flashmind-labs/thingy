@@ -125,7 +125,7 @@ const MOVED: &[(&str, &[&str])] = &[
 const CODE_ALPHABET: &[u8] = b"23456789ABCDEFGHJKMNPQRSTWXYZ";
 
 /// A new ten-character join code from [`CODE_ALPHABET`], about 48 random bits.
-fn new_token() -> String {
+pub(super) fn new_token() -> String {
     let base = CODE_ALPHABET.len() as u128;
     let mut random = Uuid::new_v4().as_u128();
     (0..10)
@@ -160,6 +160,9 @@ const OWN: &[&str] = &[
     "memory_spaces",
     "profile_curation",
     "model_privacy",
+    // Neither the admin nor a member joins another account.
+    "server_members",
+    "member_settings",
 ];
 
 impl Store {

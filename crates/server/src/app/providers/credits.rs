@@ -391,14 +391,23 @@ impl App {
     /// What is left of the server's OpenRouter balance, ElevenLabs character
     /// allowance, and connected ChatGPT plan summary.
     pub async fn credits(&self, user: &User) -> Credits {
-        let (mut credits, elevenlabs) =
-            tokio::join!(self.credits.get(), self.elevenlabs_credits.get());
-        credits.elevenlabs = elevenlabs;
+        // The server's balances are its admin's to see.
+        let mut credits = match user.is_member() {
+            true => unknown(),
+            false => {
+                let (credits, elevenlabs) =
+                    tokio::join!(self.credits.get(), self.elevenlabs_credits.get());
+                Credits {
+                    elevenlabs,
+                    ..credits
+                }
+            }
+        };
 
         if let Some(tokens) = self
             .provider_auth
             .as_ref()
-            .and_then(|runtime| runtime.multi.chatgpt_tokens())
+            .and_then(|runtime| runtime.multi.chatgpt_tokens(&self.seat(user.id())))
         {
             let account = tokens.snapshot().await;
             let usage = self
@@ -418,7 +427,7 @@ impl App {
             });
         }
 
-        if self.server_keys.key(ServerServiceKey::Google).is_some() {
+        if !user.is_member() && self.server_keys.key(ServerServiceKey::Google).is_some() {
             credits.google_usage_url = Some(GOOGLE_USAGE_URL.to_owned());
         }
 
@@ -438,7 +447,10 @@ impl App {
             }
             _ => None,
         };
-        let account = self.credits.known().await.spend;
+        let account = match user.is_member() {
+            true => nothing().spend,
+            false => self.credits.known().await.spend,
+        };
         let served_last_day = self.store.served_last_day(user.id()).await?;
 
         Ok(match chat {

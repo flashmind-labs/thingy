@@ -48,7 +48,7 @@ use thingy_server::{
         remote::{Fallback, RemotePush},
     },
     reports::{self, Reports},
-    store::Store,
+    store::{Seat, Store},
     tools::{Transitous, search::SearchTool},
     voice::realtime::Brains,
 };
@@ -96,7 +96,7 @@ pub async fn run(config_path: &Path) -> Result<()> {
     };
 
     let mut chatgpt_auth: Option<StoredChatGptAuth> =
-        match chatgpt::load_auth(&store, &credential_key).await {
+        match chatgpt::load_auth(&store, &credential_key, &Seat::Admin).await {
             Ok(saved) => saved,
             Err(error) => {
                 log::warn!("ignoring unreadable saved ChatGPT OAuth session: {error:#}");
@@ -173,12 +173,17 @@ pub async fn run(config_path: &Path) -> Result<()> {
     });
     let chatgpt_tokens = chatgpt_auth.map(|auth| {
         Arc::new(ChatGptTokens::new(
+            Seat::Admin,
             auth,
             store.clone(),
             credential_key.clone(),
         ))
     });
-    let multi = Arc::new(MultiProvider::new(openrouter_provider, chatgpt_tokens));
+    let multi = Arc::new(MultiProvider::new(
+        store.access().clone(),
+        openrouter_provider,
+        chatgpt_tokens,
+    ));
     multi.set_openrouter_chat(store.openrouter_chat().await?);
     let provider_auth = Arc::new(ProviderAuthRuntime::with_openrouter_state(
         multi.clone(),
@@ -275,7 +280,8 @@ pub async fn run(config_path: &Path) -> Result<()> {
     let notices = app.notifications.subscribe();
     app.load_owner_models().await?;
     app.load_voice_models().await?;
-    app.refresh_chatgpt_default_model().await;
+    app.refresh_admin_chatgpt_model().await;
+    app.load_member_chatgpt().await?;
     app.load_public_url().await?;
     app.start_cloudflare().await;
     app.start_users().await?;

@@ -126,6 +126,7 @@ pub(super) async fn peek_invite(cx: Cx, PeekInvite { code }: PeekInvite) -> Repl
     Ok(JoinPreview {
         name: inviter.name,
         kind: inviter.kind,
+        member: None,
     })
 }
 
@@ -154,6 +155,15 @@ pub(super) async fn join_account(cx: Cx, JoinAccount { code }: JoinAccount) -> R
     }
 
     let inviter = inviter(&cx, &code).await?;
+    let access = cx.app.store.access();
+
+    // People keep their own accounts: merging would put one person's chats in another's.
+    if access.is_member(cx.user.id()) || access.is_member(&inviter.account.id) {
+        return Err(ApiError::Conflict {
+            message: "that code is for another person's account".into(),
+        });
+    }
+
     let target = cx.app.user_for(&inviter.account);
     // The joiner's apps stay connected when the target has none of its own.
     let (mine, theirs) = tokio::join!(cx.user.composio_connected(), target.composio_connected());

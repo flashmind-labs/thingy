@@ -71,7 +71,7 @@ pub(super) async fn get_firecrawl_integration(
     _: GetFirecrawlIntegration,
 ) -> Reply<FirecrawlIntegration> {
     cx.user
-        .firecrawl_integration(cx.app.has_firecrawl_key())
+        .firecrawl_integration(cx.app.has_firecrawl_key(&cx.user))
         .await
 }
 
@@ -83,7 +83,7 @@ pub(super) async fn set_firecrawl_integration(
     let secret = api_key.map(|text| SecretString::from(text.expose().to_owned()));
     cx.user.set_firecrawl_key(secret).await?;
     cx.user
-        .firecrawl_integration(cx.app.has_firecrawl_key())
+        .firecrawl_integration(cx.app.has_firecrawl_key(&cx.user))
         .await
 }
 
@@ -102,8 +102,8 @@ pub(super) async fn get_models(cx: Cx, _: GetModels) -> Reply<Models> {
 /// What older apps show: no choices, so they hide their picker, and the server's pick.
 fn picker(cx: &Cx) -> Models {
     cx.app.models.for_picker(
-        &cx.app.model_for(TurnKind::Chat),
-        cx.app.thinking_for(TurnKind::Chat),
+        &cx.app.model_for(cx.user.id(), TurnKind::Chat),
+        cx.app.thinking_for(cx.user.id(), TurnKind::Chat),
     )
 }
 
@@ -160,7 +160,7 @@ pub(super) async fn list_owner_model_choices(
     cx: Cx,
     _: ListOwnerModelChoices,
 ) -> Reply<OwnerModelChoices> {
-    Ok(cx.app.owner_model_choices().await)
+    Ok(cx.app.owner_model_choices(&cx.user).await)
 }
 
 /// The owner tries a model with a tiny probe request.
@@ -841,7 +841,7 @@ pub(super) async fn list_model_endpoints(
     cx: Cx,
     ListModelEndpoints { model }: ListModelEndpoints,
 ) -> Reply<Vec<ModelEndpoint>> {
-    cx.app.model_endpoints(model.as_deref()).await
+    cx.app.model_endpoints(&cx.user, model.as_deref()).await
 }
 
 /// Every model the server calls for the caller, by use case.

@@ -266,7 +266,7 @@ async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Resu
     // the pass that follows each write.
     if mode == CurateMode::Manual {
         record_event(user.id(), "index", "Checking user memories for duplicates");
-        let llm = app.background_llm();
+        let llm = app.background_llm(user.id());
         let curating = user.curate_scope(app.generator_at(user.id(), &llm), &Scope::User);
         match for_job(TurnKind::Background.into(), curating).await {
             Ok(0) => {}
@@ -361,8 +361,8 @@ async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Resu
         .hold(Pool::Memory, user.id(), &CancellationToken::new())
         .await?;
     let model = RoleModel {
-        model: app.model_for(TurnKind::Background),
-        thinking: app.thinking_for(TurnKind::Background),
+        model: app.model_for(user.id(), TurnKind::Background),
+        thinking: app.thinking_for(user.id(), TurnKind::Background),
     };
     let shared = Arc::new(CuratorContext {
         user: user.clone(),

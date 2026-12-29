@@ -70,6 +70,7 @@ fn message(event: CoreEvent) -> Option<Message> {
         }
         CoreEvent::AssistantFailed(why) => (To::Every, "assistant-failed", Value::String(why)),
         CoreEvent::Meeting(view) => (To::Only(&[meeting::LABEL]), "meeting", json(view)),
+        CoreEvent::AssistantInvited(link) => (To::Every, "assistant-invited", Value::String(link)),
         CoreEvent::Live(live) => (To::Only(&[bar::LABEL, avatar::LABEL]), "live", json(live)),
         CoreEvent::NoticeCard(card) => (To::Only(&[avatar::LABEL]), "notice-card", json(card)),
         CoreEvent::SessionsChanged(id) => (

@@ -20,7 +20,7 @@ impl App {
         }
 
         let context = starter_context(user, refresh);
-        let llm = self.llm_for(TurnKind::Helpers);
+        let llm = self.llm_for(user.id(), TurnKind::Helpers);
         let starters = user.generate_starters(self.generator_at(user.id(), &llm), context);
         for_job(TurnKind::Helpers.into(), starters).await
     }

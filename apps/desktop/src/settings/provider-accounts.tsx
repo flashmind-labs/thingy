@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { MOBILE } from "../ui/platform.ts";
 import { Logo } from "./model-badge.tsx";
-import type { ModelProviderAuth, ProviderAuthStatus } from "./models-state.ts";
+import { canConnect, type ModelProviderAuth, type ProviderAuthStatus } from "./models-state.ts";
 
 export function ProviderAccounts(p: {
   openUsage(url: string): void;
@@ -52,7 +52,7 @@ export function ProviderAccounts(p: {
             {s.chatgpt_connected && <div className="djob-h">
               Using ChatGPT plan{chatgptLabel ? ` (${chatgptLabel})` : ""} · <button type="button" className="dlink" onClick={() => p.openUsage(s.chatgpt_usage_url)}>Manage usage</button>
             </div>}
-            {s.can_change && <div className="dprovider-macts">
+            {canConnect(s, "chat_gpt") && <div className="dprovider-macts">
               {s.chatgpt_connected
                 ? <button type="button" className="dbtn quiet small" id="chatgpt-disconnect" disabled={p.busy !== null} onClick={() => p.disconnect("chat_gpt")}>{p.busy === "chat_gpt" ? "Disconnecting…" : "Disconnect"}</button>
                 : <button type="button" className="dbtn pri small" id="chatgpt-connect" disabled={p.busy !== null} onClick={() => p.connect("chat_gpt")}>{p.busy === "chat_gpt" ? "Waiting for browser…" : "Continue with ChatGPT"}</button>}
@@ -75,7 +75,7 @@ export function ProviderAccounts(p: {
             {s.openrouter_connected && <div className="djob-h">
               {s.openrouter_source === "config" ? "Connected via server config" : "Connected via OAuth"}
             </div>}
-            {s.can_change && <div className="dprovider-macts">
+            {canConnect(s, "open_router") && <div className="dprovider-macts">
               {s.openrouter_connected
                 ? <button type="button" className="dbtn quiet small" id="openrouter-disconnect" disabled={p.busy !== null} onClick={() => p.disconnect("open_router")}>{p.busy === "open_router" ? "Disconnecting…" : "Disconnect"}</button>
                 : <button type="button" className="dbtn pri small" id="openrouter-connect" disabled={p.busy !== null} onClick={() => p.connect("open_router")}>{p.busy === "open_router" ? "Waiting for browser…" : "Connect with OpenRouter"}</button>}
@@ -102,7 +102,7 @@ export function ProviderAccounts(p: {
               : "Not connected"}
           </div>
         </div>
-        {s.can_change && <div className="dprovider-actions">
+        {canConnect(s, "chat_gpt") && <div className="dprovider-actions">
           {s.chatgpt_connected
             ? <button type="button" className="dbtn quiet small" id="chatgpt-disconnect" disabled={p.busy !== null} onClick={() => p.disconnect("chat_gpt")}>{p.busy === "chat_gpt" ? "Disconnecting…" : "Disconnect"}</button>
             : <button type="button" className="dbtn small" id="chatgpt-connect" disabled={p.busy !== null} onClick={() => p.connect("chat_gpt")}>{p.busy === "chat_gpt" ? "Waiting for browser…" : "Continue with ChatGPT"}</button>}
@@ -120,7 +120,7 @@ export function ProviderAccounts(p: {
               : "Not connected"}
           </div>
         </div>
-        {s.can_change && <div className="dprovider-actions">
+        {canConnect(s, "open_router") && <div className="dprovider-actions">
           {s.openrouter_connected
             ? <button type="button" className="dbtn quiet small" id="openrouter-disconnect" disabled={p.busy !== null} onClick={() => p.disconnect("open_router")}>{p.busy === "open_router" ? "Disconnecting…" : "Disconnect"}</button>
             : <button type="button" className="dbtn small" id="openrouter-connect" disabled={p.busy !== null} onClick={() => p.connect("open_router")}>{p.busy === "open_router" ? "Waiting for browser…" : "Connect with OpenRouter"}</button>}

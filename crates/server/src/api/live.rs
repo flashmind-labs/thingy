@@ -38,7 +38,7 @@ pub(super) async fn say(cx: Cx, Say { text }: Say) -> Reply<VoiceNote> {
         )));
     }
 
-    cx.app.say(&text).await
+    cx.app.say(&cx.user, &text).await
 }
 
 pub(super) async fn filler(cx: Cx, Filler { step, said, still }: Filler) -> Reply<VoiceNote> {
@@ -46,7 +46,9 @@ pub(super) async fn filler(cx: Cx, Filler { step, said, still }: Filler) -> Repl
         return Err(ApiError::bad_request("too long"));
     }
 
-    cx.app.say(&filler::line(&step, &said, still)).await
+    cx.app
+        .say(&cx.user, &filler::line(&step, &said, still))
+        .await
 }
 
 pub(super) async fn check_utterance(
@@ -70,7 +72,7 @@ pub(super) async fn expect_turn(cx: Cx, ExpectTurn { text }: ExpectTurn) -> Repl
 }
 
 pub(super) async fn list_live_engines(cx: Cx, _: ListLiveEngines) -> Reply<Vec<LiveEngineInfo>> {
-    Ok(cx.app.live_engines())
+    Ok(cx.app.live_engines(&cx.user))
 }
 
 /// `LiveTalk`: pumps the app's audio to the session and its events back.

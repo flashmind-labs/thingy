@@ -556,10 +556,10 @@ pub async fn waiting_updates(user: &User) -> Result<Vec<UpdateRow>> {
 async fn spec(app: &App, user: &Arc<User>, rows: &[EventRow], model: &RoleModel) -> Spec<Triage> {
     let model = &RoleModel {
         model: app
-            .job_pick(TurnKind::EventTriage)
-            .unwrap_or_else(|| model.model.clone()),
+            .job_pick(user.id(), TurnKind::EventTriage)
+            .unwrap_or_else(|| app.runnable(user.id(), &model.model, TurnKind::EventTriage)),
         thinking: app
-            .thinking_pick(TurnKind::EventTriage)
+            .thinking_pick(user.id(), TurnKind::EventTriage)
             .unwrap_or(model.thinking),
     };
 

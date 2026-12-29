@@ -23,6 +23,8 @@ import { WebhooksView } from "./webhooks-view.tsx";
 import type { WebhooksState } from "./webhooks-state.ts";
 import { ListenersView } from "./listeners-view.tsx";
 import type { Listener } from "./listeners-state.ts";
+import { PeopleView } from "./people-view.tsx";
+import type { People } from "./people-state.ts";
 import { UsageView } from "./usage-view.tsx";
 import { NEW_USAGE, spanStarts, withOlder, type AgentLogPage, type AgentMetrics, type Loaded, type UsageAsk, type UsageBreakdown, type UsageShown, type UsageState } from "./usage-state.ts";
 import { MobileSettingsRoot, SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading } from "./settings-shell-view.tsx";
@@ -150,11 +152,13 @@ export const SET: {
   webhooks: WebhooksState | null;
   /// Event listeners; null until the server answered or on older servers.
   listeners: Listener[] | null;
+  /// Who is on the server; null until it answered or on older servers.
+  people: People | null;
   /// The user's saved instructions; null until the server answered or on older servers.
   instructions: string | null;
   /// What the agents used and changed.
   usage: UsageState;
-} = { root: null, token: 0, devices: null, reach: null, path: null, local: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, firecrawl: null, voiceModels: null, speaking: null, phoneDictation: null, compaction: null, embedding: null, secrets: null, webhooks: null, listeners: null, instructions: null, usage: NEW_USAGE };
+} = { root: null, token: 0, devices: null, reach: null, path: null, local: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, firecrawl: null, voiceModels: null, speaking: null, phoneDictation: null, compaction: null, embedding: null, secrets: null, webhooks: null, listeners: null, people: null, instructions: null, usage: NEW_USAGE };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
@@ -292,6 +296,16 @@ function loadServerParts(alive: () => boolean) {
       if (SET.root) return drawSheet();
       redrawSettings();
     });
+  peopleRead.run(invoke<People | null>("list_people")).then(people => {
+    if (people === STALE) return false;
+    SET.people = people;
+    return true;
+  }, e => { console.warn(e); return true; })
+    .then(current => {
+      if (!alive() || !current) return;
+      if (SET.root) return drawSheet();
+      redrawSettings();
+    });
   readUsage(alive);
   invoke<App[]>("list_apps").then(a => { A.apps = a; }, () => { A.apps ??= []; })
     .then(() => {
@@ -384,6 +398,10 @@ function mobileSubtitle(page: SettingsPage): string {
     }
     case "usage":
       return "Activity & logs";
+    case "people": {
+      const n = SET.people?.members.filter(member => !member.removed).length ?? 0;
+      return SET.people?.admin && n > 0 ? `You and ${n} ${n === 1 ? "other" : "others"}` : "Who uses this server";
+    }
     case "computer":
       return "Mac access & privacy";
     default:
@@ -633,6 +651,7 @@ function settingsSections(linked: boolean, sheet: boolean): [SettingsPage, React
   if (SET.webhooks) out.push(["webhooks", sec("webhooks", "Webhooks")]);
   if (SET.listeners) out.push(["listeners", sec("listeners", "Listeners")]);
   out.push(["usage", sec("usage", "Usage")]);
+  if (SET.people) out.push(["people", sec("people", "People")]);
   out.push(server);
   return out;
 }
@@ -700,7 +719,7 @@ function setAway(view: PanePage, inBar: () => unknown) {
 const generalPending = new Set<string>();
 
 /// What a Settings section shows, drawn fresh from the module state on each render.
-type LocalView = "general" | "computer" | "voice" | "appearance" | "models" | "instructions" | "devices" | "apps" | "secrets" | "webhooks" | "listeners" | "usage";
+type LocalView = "general" | "computer" | "voice" | "appearance" | "models" | "instructions" | "devices" | "apps" | "secrets" | "webhooks" | "listeners" | "usage" | "people";
 /// Settings' Change beside the assistant, where the window can show the connect screen: the
 /// bar has none.
 function connectChange(): (() => void) | null {
@@ -767,6 +786,7 @@ function localView(kind: LocalView): ReactNode {
     case "secrets": return SET.secrets ? createElement(SecretsView, { startAdding: startsAdding(), secrets: SET.secrets, update: editSecrets }) : null;
     case "instructions": return SET.instructions !== null ? createElement(InstructionsView, { saved: SET.instructions, update: keepInstructions }) : null;
     case "webhooks": return SET.webhooks ? createElement(WebhooksView, { startAdding: startsAdding(), state: SET.webhooks, update: editWebhooks, openCloudflare: () => goTo(openSub(CLOUDFLARE_SUB)) }) : null;
+    case "people": return SET.people ? createElement(PeopleView, { people: SET.people, update: showPeople }) : null;
     case "listeners": return SET.listeners ? createElement(ListenersView, { listeners: SET.listeners, update: showListeners }) : null;
     case "usage": return createElement(UsageView, { state: SET.usage, pick: askUsage, openChat: openLoggedChat, older: () => void readOlder() });
 
@@ -917,6 +937,13 @@ function editWebhooks(edit: (state: WebhooksState) => WebhooksState) {
   if (!SET.webhooks) return;
   webhooksRead.cancel();
   SET.webhooks = edit(SET.webhooks);
+  redrawSettings();
+}
+
+const peopleRead = latest();
+function showPeople(people: People) {
+  peopleRead.cancel();
+  SET.people = people;
   redrawSettings();
 }
 

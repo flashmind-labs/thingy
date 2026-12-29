@@ -6,6 +6,7 @@ use crate::{
     account::{credentials::ServerAuthOwner, user::User},
     protocol::{
         ApiError, ServerKeySource, ServerKeysStatus, ServerServiceKey, ServerServiceKeyStatus,
+        SharedUse,
     },
     store::Store,
     tools::{
@@ -335,15 +336,23 @@ pub(crate) fn clean_key(raw: &SecretString) -> Result<SecretString, ApiError> {
 
 impl App {
     /// The services that make pictures and videos with the keys the server has now.
-    pub(crate) fn media_services(&self) -> Services {
+    /// None for a member they are not shared with.
+    pub(crate) fn media_services(&self, user: &User) -> Services {
+        let shared = user.may_use(SharedUse::Media);
+
         Services::new(|service: Service| match service.key() {
+            _ if !shared => None,
             Some(key) => self.server_keys.key(key),
             None => self.provider_auth.as_ref()?.openrouter_key(),
         })
     }
 
     /// Meshy with the key the server has now, for the 3D model tools.
-    pub(crate) fn meshy(&self) -> Option<ThreeDClient> {
+    pub(crate) fn meshy(&self, user: &User) -> Option<ThreeDClient> {
+        if !user.may_use(SharedUse::Media) {
+            return None;
+        }
+
         let key = self.server_keys.key(ServerServiceKey::Meshy)?;
 
         match ThreeDClient::new(ThreeDProvider::Meshy, key) {
@@ -360,7 +369,11 @@ impl App {
         let can_change = self.is_owner(user).await?;
         Ok(ServerKeysStatus {
             can_change,
-            keys: self.server_keys.statuses(),
+            // Which keys the server has, and how they end, is the admin's to see.
+            keys: match can_change {
+                true => self.server_keys.statuses(),
+                false => Vec::new(),
+            },
         })
     }
 

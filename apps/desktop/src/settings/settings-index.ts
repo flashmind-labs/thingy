@@ -97,6 +97,8 @@ export const SETTINGS: readonly SettingEntry[] = [
   row("usage", "Tokens by agent", ["cost", "spending", "model", "provider", "chart"]),
   row("usage", "Activity, last 7 days", ["log", "background agents"]),
 
+  page("people", ["members", "users", "family", "invite", "share"]),
+
   page("devices", ["account", "server"]),
   row("devices", "Your assistant", ["server address", "change server"]),
   row("devices", "This app's key", ["identity"]),
@@ -112,7 +114,7 @@ function hasPage(id: SettingsPage, has: SettingsHas): boolean {
     case "general": case "appearance": return true;
     case "computer": return has.server && has.mac;
     case "voice": case "devices": return has.server;
-    case "models": case "instructions": case "apps": case "secrets": case "webhooks": case "listeners": case "usage": return has.linked;
+    case "models": case "instructions": case "apps": case "secrets": case "webhooks": case "listeners": case "usage": case "people": return has.linked;
   }
 }
 

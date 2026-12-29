@@ -2069,6 +2069,20 @@ requests! {
         #[serde(default)] agent: Option<AgentName>,
         #[serde(default)] model: Option<String>,
     } => Call<UsageBreakdown>
+    /// Who may use the server, and what the admin shares with them. A member gets only what is
+    /// shared. Servers from before it do not answer it, and the app offers no people.
+    600 GetServerPeople {} => Call<ServerPeople>
+    /// Invites a person called `name` to an account of their own; admin only.
+    601 InviteMember { name: String } => Call<MemberInvite>
+    /// Ends an invitation nobody used yet; admin only.
+    602 CancelMemberInvite { id: String } => Call<ServerPeople>
+    /// Ends a member's access at once and keeps their data; admin only.
+    603 RemoveMember { id: String } => Call<ServerPeople>
+    /// Deletes all a removed member had on the server; admin only. `Conflict` for one who may
+    /// still use it.
+    604 DeleteMemberData { id: String } => Call<ServerPeople>
+    /// Lets members use the server's keys for `shared_use`, or stops it; admin only.
+    605 SetSharedUse { shared_use: SharedUse, shared: bool } => Call<ServerPeople>
     /// Who said what in a recorded meeting. The app streams up two sound files of type `mime`
     /// that started together, one after the other and together at most `MAX_MEETING_BYTES`: the
     /// user's microphone, its first `mine_bytes`, then what the call played. The server streams

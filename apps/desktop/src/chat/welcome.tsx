@@ -6,7 +6,7 @@ import { AvatarFace } from "../ui/avatar.tsx";
 import { type Bot } from "../lists/bots-state.ts";
 import { chatModels, connectProvider, ensureChatModelsLoaded } from "./model.ts";
 import { firstChat, type FirstChat } from "../intro/intro-state.ts";
-import type { ModelProviderAuth } from "../settings/models-state.ts";
+import { canConnect, type ModelProviderAuth } from "../settings/models-state.ts";
 
 import { Welcome as WelcomeContent, type Starter, type Suggestions } from "./welcome-content.tsx";
 export type { Suggestions } from "./welcome-content.tsx";
@@ -45,14 +45,15 @@ export function Welcome({ bot = null, send, edit, suggest }: { suggest: (() => P
       <h1>Connect a model provider</h1>
       <p>{providerAuth.can_change
         ? "Sign in with your ChatGPT plan, connect OpenRouter, or link your laptop to start chatting."
+        : providerAuth.can_connect_chatgpt ? "Sign in with your ChatGPT plan to start chatting."
         : "Ask the server owner to connect ChatGPT or OpenRouter in Settings > Models."}</p>
-      {providerAuth.can_change && <div className="dstarters">
+      {canConnect(providerAuth, "chat_gpt") && <div className="dstarters">
         <button type="button" className="dbtn" disabled={connecting !== null} onClick={() => void connect("chat_gpt")}>
           {connecting === "chat_gpt" ? "Waiting for browser…" : "Continue with ChatGPT"}
         </button>
-        <button type="button" className="dbtn" disabled={connecting !== null} onClick={() => void connect("open_router")}>
+        {providerAuth.can_change && <button type="button" className="dbtn" disabled={connecting !== null} onClick={() => void connect("open_router")}>
           {connecting === "open_router" ? "Waiting for browser…" : "Connect with OpenRouter"}
-        </button>
+        </button>}
         <button type="button" className="dbtn" disabled={connecting !== null} onClick={() => void invoke("center_open", { target: "invite" }).catch(() => {})}>
           Link your laptop
         </button>

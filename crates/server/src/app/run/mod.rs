@@ -11,7 +11,8 @@ mod steer;
 mod turn;
 
 use crate::agent::provider::{
-    CHATGPT_NOT_CONNECTED, OPENROUTER_CHAT_OFF, OPENROUTER_NOT_CONNECTED,
+    CHATGPT_NOT_CONNECTED, MEMBER_NEEDS_CHATGPT, OPENROUTER_CHAT_OFF, OPENROUTER_NOT_CONNECTED,
+    OPENROUTER_NOT_SHARED,
 };
 use crate::apps::permissions;
 use crate::store::RunStatus;
@@ -182,6 +183,8 @@ fn provider_off(error: &str) -> Option<&'static str> {
         OPENROUTER_CHAT_OFF,
         OPENROUTER_NOT_CONNECTED,
         CHATGPT_NOT_CONNECTED,
+        MEMBER_NEEDS_CHATGPT,
+        OPENROUTER_NOT_SHARED,
     ]
     .into_iter()
     .find(|refusal| error.contains(refusal))

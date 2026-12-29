@@ -1,4 +1,5 @@
 use super::chatgpt::{self, Endpoints, SCOPES};
+use crate::store::Seat;
 use crate::{
     account::credentials::CredentialKey, agent::provider::MultiProvider,
     memory::memories::embeddings::Embedders, store::TestDb,
@@ -144,26 +145,72 @@ async fn chatgpt_token_exchange_jwks_and_serialized_refresh_persist_to_db() {
 
     // Force immediate expiry and verify two concurrent callers only trigger ONE refresh.
     auth.expires_at = Utc::now().timestamp() - 10;
-    chatgpt::save_auth(&store, &cred_key, &auth, "owner")
+    chatgpt::save_auth(&store, &cred_key, &Seat::Admin, &auth, "owner")
         .await
         .expect("save auth");
 
     let tokens = Arc::new(chatgpt::ChatGptTokens::with_endpoints(
-        auth,
+        Seat::Admin,
+        auth.clone(),
         store.clone(),
         cred_key.clone(),
-        endpoints,
+        endpoints.clone(),
     ));
     let (t1, t2) = tokio::join!(tokens.access_token(), tokens.access_token());
     assert_eq!(t1.unwrap().expose_secret(), "at-refreshed-1");
     assert_eq!(t2.unwrap().expose_secret(), "at-refreshed-1");
     assert_eq!(refresh_calls.load(Ordering::SeqCst), 1);
 
-    let reloaded = chatgpt::load_auth(&store, &cred_key)
+    let reloaded = chatgpt::load_auth(&store, &cred_key, &Seat::Admin)
         .await
         .expect("load")
         .expect("present");
     assert_eq!(reloaded.refresh_token.expose_secret(), "rt-rotated-1");
+
+    // A member's refresh is saved as theirs, and the admin's sign-in stays as it was.
+    let key = iroh::SecretKey::from_bytes(&[9u8; 32]).public();
+    store.claim_instance_new(&key).await.expect("claimed");
+    let invite = store.invite_member("Sam").await.expect("invited");
+    let phone = crate::store::NewKey {
+        endpoint: iroh::SecretKey::from_bytes(&[10u8; 32]).public(),
+        name: "Phone",
+        kind: Default::default(),
+    };
+    let sam = store
+        .join_as_member(&invite.code, &phone)
+        .await
+        .expect("the store answers")
+        .expect("joined");
+    let seat = store.access().seat(&sam);
+    let member = chatgpt::ChatGptTokens::with_endpoints(
+        seat.clone(),
+        auth,
+        store.clone(),
+        cred_key.clone(),
+        endpoints,
+    );
+    member.access_token().await.expect("refreshed");
+    let saved = async |seat: &Seat| {
+        chatgpt::load_auth(&store, &cred_key, seat)
+            .await
+            .expect("load")
+            .expect("present")
+            .refresh_token
+    };
+    assert_eq!(saved(&seat).await.expose_secret(), "rt-rotated-2");
+    assert_eq!(saved(&Seat::Admin).await.expose_secret(), "rt-rotated-1");
+
+    // One saved for a person does not open for another.
+    let sealed = store.chatgpt_auth_sealed(&seat).await.unwrap().unwrap();
+    store
+        .set_chatgpt_auth_sealed(&Seat::Admin, Some(&sealed), "test")
+        .await
+        .unwrap();
+    assert!(
+        chatgpt::load_auth(&store, &cred_key, &Seat::Admin)
+            .await
+            .is_err()
+    );
     srv.abort();
 }
 

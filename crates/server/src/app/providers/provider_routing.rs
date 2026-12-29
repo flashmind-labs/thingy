@@ -55,13 +55,21 @@ impl App {
             ),
         ]
         .into_iter()
-        .map(|(purpose, label, kind)| (purpose, label.to_owned(), self.model_for(kind), true))
+        .map(|(purpose, label, kind)| {
+            (
+                purpose,
+                label.to_owned(),
+                self.model_for(user.id(), kind),
+                true,
+            )
+        })
         .collect();
 
         for config in &self.background_models {
-            let model = TurnKind::try_from(config.job)
-                .ok()
-                .map_or_else(|| config.model.clone(), |kind| self.model_for(kind));
+            let model = TurnKind::try_from(config.job).ok().map_or_else(
+                || config.model.clone(),
+                |kind| self.model_for(user.id(), kind),
+            );
             uses.push((
                 ModelPurpose::Background,
                 config.label.to_owned(),
@@ -73,10 +81,10 @@ impl App {
         uses.push((
             ModelPurpose::Background,
             "Small helpers".to_owned(),
-            self.model_for(TurnKind::Helpers),
+            self.model_for(user.id(), TurnKind::Helpers),
             false,
         ));
-        let catalog = self.catalog.models(self, false).await;
+        let catalog = self.catalog.models(self, user.id(), false).await;
         let name_of = |id: &str| {
             catalog
                 .iter()
@@ -147,7 +155,7 @@ impl App {
         user: &User,
         model: Option<&str>,
     ) -> Result<ProviderRoutingSettings, ApiError> {
-        let id = self.routed_model(model)?;
+        let id = self.routed_model(user, model)?;
         let mut server = routing::from_preferences(&self.server_routing(&id));
         let mut saved = self.store.provider_routing(user.id(), &id).await?;
 
@@ -180,7 +188,7 @@ impl App {
             return Err(ApiError::bad_request(refusal));
         }
 
-        let id = self.routed_model(model)?;
+        let id = self.routed_model(user, model)?;
         self.store
             .set_provider_routing(user.id(), &id, routing.as_ref())
             .await?;
@@ -216,9 +224,10 @@ impl App {
     /// The OpenRouter endpoints serving `model` (the chat model with none).
     pub async fn model_endpoints(
         &self,
+        user: &User,
         model: Option<&str>,
     ) -> Result<Vec<ModelEndpoint>, ApiError> {
-        let id = self.routed_model(model)?;
+        let id = self.routed_model(user, model)?;
 
         endpoints::fetch(&id).await.map_err(|error| {
             log::warn!("unable to list the model's endpoints: {error:#}");
@@ -231,9 +240,9 @@ impl App {
     /// `model` when it reads as an OpenRouter id, such as `vendor/model`,
     /// else `BadRequest`; the chat model with none. Only such ids reach
     /// OpenRouter's URLs.
-    fn routed_model(&self, model: Option<&str>) -> Result<String, ApiError> {
+    fn routed_model(&self, user: &User, model: Option<&str>) -> Result<String, ApiError> {
         let Some(model) = model else {
-            return Ok(self.model_for(TurnKind::Chat).name().to_owned());
+            return Ok(self.model_for(user.id(), TurnKind::Chat).name().to_owned());
         };
 
         if is_model_id(model) {

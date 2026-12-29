@@ -3,6 +3,7 @@
 //! whether chat models may run on OpenRouter.
 
 use crate::app::App;
+use crate::store::Seat;
 use crate::{
     account::user::User,
     agent::{
@@ -29,6 +30,7 @@ use flashmind::{
 use iroh::EndpointId;
 use secrecy::{ExposeSecret, SecretString};
 use std::{
+    collections::HashMap,
     sync::{Arc, RwLock},
     time::{Duration, Instant},
 };
@@ -49,7 +51,8 @@ pub struct ProviderAuthRuntime {
     pub openrouter_authorize_url: String,
     pub openrouter_exchange_url: String,
     pending: PendingFlows,
-    chatgpt_default_model: RwLock<Option<Model>>,
+    /// The model unpicked jobs of each person on ChatGPT alone run on.
+    chatgpt_default_model: RwLock<HashMap<Seat, Model>>,
     http: reqwest::Client,
 }
 
@@ -100,8 +103,8 @@ impl ProviderAuthRuntime {
         self
     }
 
-    pub(crate) fn chatgpt_default_model(&self) -> Option<Model> {
-        crate::read(&self.chatgpt_default_model).clone()
+    fn chatgpt_default_model(&self, seat: &Seat) -> Option<Model> {
+        crate::read(&self.chatgpt_default_model).get(seat).cloned()
     }
 
     pub(crate) fn openrouter_key(&self) -> Option<SecretString> {
@@ -112,41 +115,106 @@ impl ProviderAuthRuntime {
         change(&mut crate::write(&self.embedder_config));
     }
 
-    fn set_chatgpt_default_model(&self, model: Option<Model>) {
-        *crate::write(&self.chatgpt_default_model) = model;
+    fn set_chatgpt_default_model(&self, seat: &Seat, model: Option<Model>) {
+        let mut models = crate::write(&self.chatgpt_default_model);
+
+        match model {
+            Some(model) => models.insert(seat.clone(), model),
+            None => models.remove(seat),
+        };
     }
 }
 
 impl App {
-    /// Whether chat models can only run on the ChatGPT plan: OpenRouter is not
-    /// connected, or the owner keeps them off it.
-    pub(crate) fn chatgpt_only(&self) -> bool {
-        self.provider_auth
-            .as_ref()
-            .is_some_and(|auth| auth.multi.has_chatgpt() && !auth.multi.chats_on_openrouter())
+    /// Whether `user`'s chat models can only run on their ChatGPT plan: OpenRouter is not
+    /// connected, not shared with them, or the owner keeps chats off it.
+    pub(crate) fn chatgpt_only(&self, user: &str) -> bool {
+        let seat = self.seat(user);
+
+        self.provider_auth.as_ref().is_some_and(|auth| {
+            auth.multi.has_chatgpt(&seat) && !auth.multi.chats_on_openrouter(&seat)
+        })
     }
 
-    /// The default ChatGPT model discovered from `/v1/models`, if any.
-    pub(crate) fn chatgpt_default_model(&self) -> Option<Model> {
+    /// The default ChatGPT model discovered from `user`'s `/v1/models`, if any.
+    pub(crate) fn chatgpt_default_model(&self, user: &str) -> Option<Model> {
         self.provider_auth
             .as_ref()
-            .and_then(|auth| auth.chatgpt_default_model())
+            .and_then(|auth| auth.chatgpt_default_model(&self.seat(user)))
     }
 
-    /// Populates `chatgpt_default_model` from the connected ChatGPT account's
-    /// model list so unpicked jobs run on a real ChatGPT model when OpenRouter
+    /// Opens the members' saved ChatGPT sign-ins, once at start. One that does not open is
+    /// left out, and its owner connects again.
+    pub async fn load_member_chatgpt(&self) -> Result<()> {
+        let Some(runtime) = &self.provider_auth else {
+            return Ok(());
+        };
+
+        for member in self.store.members().await? {
+            let seat = Seat::Member(member.user_id.clone());
+
+            match chatgpt::load_auth(&self.store, &self.credential_key, &seat).await {
+                Ok(Some(auth)) if member.removed_at.is_none() => {
+                    let tokens = self.chatgpt_tokens(runtime, &seat, auth);
+                    runtime.multi.set_chatgpt(&seat, Some(tokens));
+                    self.refresh_chatgpt_default_model(&member.user_id).await;
+                }
+                Ok(_) => {}
+                Err(error) => log::warn!(
+                    "ignoring an unreadable ChatGPT sign-in: {error:#}; user={}",
+                    member.user_id
+                ),
+            }
+        }
+
+        Ok(())
+    }
+
+    fn chatgpt_tokens(
+        &self,
+        runtime: &ProviderAuthRuntime,
+        seat: &Seat,
+        auth: chatgpt::StoredChatGptAuth,
+    ) -> Arc<ChatGptTokens> {
+        Arc::new(ChatGptTokens::with_endpoints(
+            seat.clone(),
+            auth,
+            self.store.clone(),
+            self.credential_key.clone(),
+            runtime.chatgpt_endpoints.clone(),
+        ))
+    }
+
+    /// Takes `user`'s ChatGPT sign-in out of use, keeping what is saved.
+    pub(crate) fn unload_chatgpt(&self, user: &str) {
+        if let Some(runtime) = &self.provider_auth {
+            let seat = self.seat(user);
+            runtime.multi.set_chatgpt(&seat, None);
+            runtime.set_chatgpt_default_model(&seat, None);
+        }
+    }
+
+    /// [`Self::refresh_chatgpt_default_model`] for the server's admin.
+    pub async fn refresh_admin_chatgpt_model(&self) {
+        let admin = self.store.access().admin().unwrap_or_default();
+        self.refresh_chatgpt_default_model(&admin).await;
+    }
+
+    /// Populates `chatgpt_default_model` from the model list of `user`'s connected
+    /// ChatGPT account so unpicked jobs run on a real ChatGPT model when OpenRouter
     /// is not connected.
-    pub async fn refresh_chatgpt_default_model(&self) {
+    pub async fn refresh_chatgpt_default_model(&self, user: &str) {
         let Some(runtime) = &self.provider_auth else {
             return;
         };
+        let seat = self.seat(user);
 
-        if !runtime.multi.has_chatgpt() {
-            runtime.set_chatgpt_default_model(None);
+        if !runtime.multi.has_chatgpt(&seat) {
+            runtime.set_chatgpt_default_model(&seat, None);
             return;
         }
 
-        let Some(models) = self.catalog.models(self, true).await else {
+        let Some(models) = self.catalog.models(self, user, true).await else {
             return;
         };
         let first = models
@@ -156,13 +224,14 @@ impl App {
 
         if let Some(model) = first {
             log::info!("ChatGPT default model set to {model}");
-            runtime.set_chatgpt_default_model(Some(model));
+            runtime.set_chatgpt_default_model(&seat, Some(model));
         }
     }
 
-    /// Connected status of ChatGPT plan usage and OpenRouter on this server.
+    /// Connected status of `user`'s ChatGPT plan usage and the server's OpenRouter.
     pub async fn provider_auth_status(&self, user: &User) -> Result<ProviderAuthStatus> {
         let can_change = self.is_owner(user).await?;
+        let seat = self.seat(user.id());
 
         let Some(runtime) = &self.provider_auth else {
             return Ok(ProviderAuthStatus {
@@ -174,17 +243,22 @@ impl App {
                 chatgpt_usage_url: chatgpt::USAGE_URL.to_owned(),
                 openrouter_connected: true,
                 openrouter_source: OpenRouterAuthSource::Config,
-                embeddings_enabled: self.store.has_embedders(),
+                embeddings_enabled: self.store.embeds_for(user.id()),
                 openrouter_chat: None,
+                can_connect_chatgpt: false,
             });
         };
 
-        let chatgpt_account = match runtime.multi.chatgpt_tokens() {
+        let chatgpt_account = match runtime.multi.chatgpt_tokens(&seat) {
             Some(tokens) => Some(tokens.snapshot().await),
             None => None,
         };
         let chatgpt_connected = chatgpt_account.is_some();
-        let openrouter_connected = runtime.multi.has_openrouter();
+        // A member runs on OpenRouter only while it is shared for chats.
+        let openrouter_connected = match user.is_member() {
+            true => runtime.multi.chats_on_openrouter(&seat),
+            false => runtime.multi.has_openrouter(),
+        };
         let openrouter_source = if !openrouter_connected {
             OpenRouterAuthSource::None
         } else {
@@ -200,9 +274,23 @@ impl App {
             chatgpt_usage_url: chatgpt::USAGE_URL.to_owned(),
             openrouter_connected,
             openrouter_source,
-            embeddings_enabled: self.store.has_embedders(),
+            embeddings_enabled: self.store.embeds_for(user.id()),
             openrouter_chat: Some(runtime.multi.openrouter_chat()),
+            can_connect_chatgpt: true,
         })
+    }
+
+    /// Everyone connects their own ChatGPT; the server's OpenRouter is the owner's.
+    async fn check_provider_change(
+        &self,
+        user: &User,
+        provider: ModelProviderAuth,
+    ) -> Result<(), ApiError> {
+        if provider == ModelProviderAuth::ChatGpt || self.is_owner(user).await? {
+            return Ok(());
+        }
+
+        Err(ApiError::Unauthorized {})
     }
 
     fn provider_runtime(&self) -> Result<&ProviderAuthRuntime, ApiError> {
@@ -218,10 +306,7 @@ impl App {
         provider: ModelProviderAuth,
         redirect_uri: &str,
     ) -> Result<ProviderAuthStart, ApiError> {
-        if !self.is_owner(user).await? {
-            return Err(ApiError::Unauthorized {});
-        }
-
+        self.check_provider_change(user, provider).await?;
         let runtime = self.provider_runtime()?;
 
         let pkce = Pkce::generate();
@@ -230,7 +315,8 @@ impl App {
         match provider {
             ModelProviderAuth::ChatGpt => {
                 let host_id = self.store.ensure_chatgpt_host_id().await?;
-                let existing = chatgpt::load_auth(&self.store, &self.credential_key)
+                let seat = self.seat(user.id());
+                let existing = chatgpt::load_auth(&self.store, &self.credential_key, &seat)
                     .await
                     .ok()
                     .flatten();
@@ -252,6 +338,7 @@ impl App {
                 runtime.pending.insert(
                     state.clone(),
                     PendingFlow::ChatGpt {
+                        seat,
                         created_at: Instant::now(),
                         redirect_uri: redirect_uri.to_owned(),
                         verifier: pkce.verifier,
@@ -300,10 +387,7 @@ impl App {
         state: &str,
         client_id: Option<&str>,
     ) -> Result<ProviderAuthStatus, ApiError> {
-        if !self.is_owner(user).await? {
-            return Err(ApiError::Unauthorized {});
-        }
-
+        self.check_provider_change(user, provider).await?;
         let runtime = self.provider_runtime()?;
 
         let Some(flow) = runtime.pending.take(state) else {
@@ -316,13 +400,14 @@ impl App {
             (
                 ModelProviderAuth::ChatGpt,
                 PendingFlow::ChatGpt {
+                    seat,
                     redirect_uri,
                     verifier,
                     nonce,
                     saved_client_id,
                     ..
                 },
-            ) => {
+            ) if seat == self.seat(user.id()) => {
                 let resolved_client_id = client_id
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
@@ -345,18 +430,14 @@ impl App {
                 .await
                 .map_err(|e| ApiError::bad_request(format!("ChatGPT sign-in failed: {e:#}")))?;
 
-                chatgpt::save_auth(&self.store, &self.credential_key, &auth, user.id()).await?;
-                let tokens = Arc::new(ChatGptTokens::with_endpoints(
-                    auth,
-                    self.store.clone(),
-                    self.credential_key.clone(),
-                    runtime.chatgpt_endpoints.clone(),
-                ));
-                runtime.multi.set_chatgpt(Some(tokens));
+                chatgpt::save_auth(&self.store, &self.credential_key, &seat, &auth, user.id())
+                    .await?;
+                let tokens = self.chatgpt_tokens(runtime, &seat, auth);
+                runtime.multi.set_chatgpt(&seat, Some(tokens));
                 self.catalog.clear().await;
                 self.voice_catalog.clear().await;
-                self.refresh_chatgpt_default_model().await;
-                log::info!("owner connected ChatGPT plan usage; user={user}");
+                self.refresh_chatgpt_default_model(user.id()).await;
+                log::info!("ChatGPT plan usage connected; user={user}");
                 Ok(self.provider_auth_status(user).await?)
             }
             (ModelProviderAuth::OpenRouter, PendingFlow::OpenRouter { verifier, .. }) => {
@@ -392,15 +473,14 @@ impl App {
         user: &User,
         provider: ModelProviderAuth,
     ) -> Result<ProviderAuthStatus, ApiError> {
-        if !self.is_owner(user).await? {
-            return Err(ApiError::Unauthorized {});
-        }
-
+        self.check_provider_change(user, provider).await?;
         let runtime = self.provider_runtime()?;
 
         match provider {
             ModelProviderAuth::ChatGpt => {
-                if let Some(tokens) = runtime.multi.chatgpt_tokens() {
+                let seat = self.seat(user.id());
+
+                if let Some(tokens) = runtime.multi.chatgpt_tokens(&seat) {
                     let (client_id, refresh_token) = tokens.revocation_material().await;
                     if let Err(error) = chatgpt::revoke_refresh_token(
                         &runtime.http,
@@ -416,12 +496,12 @@ impl App {
                     }
                 }
 
-                chatgpt::clear_auth(&self.store, user.id()).await?;
-                runtime.multi.set_chatgpt(None);
-                runtime.set_chatgpt_default_model(None);
+                chatgpt::clear_auth(&self.store, &seat, user.id()).await?;
+                runtime.multi.set_chatgpt(&seat, None);
+                runtime.set_chatgpt_default_model(&seat, None);
                 self.catalog.clear().await;
                 self.voice_catalog.clear().await;
-                log::info!("owner disconnected ChatGPT plan usage; user={user}");
+                log::info!("ChatGPT plan usage disconnected; user={user}");
                 Ok(self.provider_auth_status(user).await?)
             }
             ModelProviderAuth::OpenRouter => {
@@ -549,7 +629,7 @@ impl App {
 
         let runtime = self.provider_runtime()?;
 
-        if !allowed && !runtime.multi.has_chatgpt() {
+        if !allowed && !runtime.multi.has_chatgpt(&Seat::Admin) {
             return Err(ApiError::bad_request(
                 "Connect ChatGPT first: without OpenRouter nothing else can answer chats.",
             ));
@@ -558,19 +638,21 @@ impl App {
         self.store.set_openrouter_chat(allowed, user.id()).await?;
         runtime.multi.set_openrouter_chat(allowed);
         self.catalog.clear().await;
-        self.refresh_chatgpt_default_model().await;
+        self.refresh_chatgpt_default_model(user.id()).await;
         log::info!("owner changed OpenRouter for chat; user={user} allowed={allowed}");
         Ok(self.provider_auth_status(user).await?)
     }
 
-    /// Returns whether `model` can be served by the currently connected providers.
-    pub(crate) fn provider_supports(&self, model: &Model) -> bool {
+    /// Whether `model` can run for `user` on the providers connected now.
+    pub(crate) fn provider_supports(&self, user: &str, model: &Model) -> bool {
         let Some(runtime) = &self.provider_auth else {
             return true;
         };
+        let seat = self.seat(user);
+
         match model.provider {
-            Provider::OpenAi => runtime.multi.has_chatgpt(),
-            _ => runtime.multi.chats_on_openrouter(),
+            Provider::OpenAi => runtime.multi.has_chatgpt(&seat),
+            _ => runtime.multi.chats_on_openrouter(&seat),
         }
     }
 }

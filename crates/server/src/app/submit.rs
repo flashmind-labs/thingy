@@ -140,7 +140,7 @@ impl App {
                 Ok(true) if message.woken.is_none() && message.cron_id.is_none() => {
                     let (app, text) = (self.clone(), message.message.clone());
                     tokio::spawn(async move {
-                        let llm = app.llm_for(TurnKind::Helpers);
+                        let llm = app.llm_for(&session.user, TurnKind::Helpers);
                         let generator = app.generator_at(&session.user, &llm);
 
                         let naming = titles::name_first(&app.store, generator, &session, &text);
@@ -227,6 +227,11 @@ impl App {
             let Some(account) = self.store.account(&cut.user).await? else {
                 continue;
             };
+
+            if !self.may_sign_in(&account.id).await? {
+                continue;
+            }
+
             let user = self.user_for(&account);
             let message = Message {
                 session_id: cut.chat,

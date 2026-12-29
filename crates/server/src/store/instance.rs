@@ -2,7 +2,8 @@
 //! and the models the owner picked.
 
 use super::{
-    Store,
+    Seat, Store,
+    members::OWNER,
     user_keys::{insert_account, new_account},
 };
 use crate::{app::TurnKind, protocol::ReasoningLevel, store::SignIn, voice::SpeechPick};
@@ -12,8 +13,6 @@ use iroh::EndpointId;
 use serde_json::Value;
 use uuid::Uuid;
 
-/// The `server_settings` key that holds the owner's account id.
-const OWNER: &str = "owner";
 /// The `server_settings` key that holds the server's configured public base URL.
 const PUBLIC_URL: &str = "public_url";
 /// The `server_settings` key that holds the owner's picked decision model id.
@@ -103,6 +102,17 @@ fn thinking_key(kind: TurnKind) -> &'static str {
     }
 }
 
+/// The bytes saved as text under `key`.
+fn sealed_bytes(key: &str, saved: Option<String>) -> Result<Option<Vec<u8>>> {
+    saved
+        .map(|encoded| {
+            BASE64
+                .decode(encoded.as_bytes())
+                .with_context(|| format!("decoding sealed {key}"))
+        })
+        .transpose()
+}
+
 impl Store {
     /// The account that owns the instance, once one claimed it.
     pub async fn instance_owner(&self) -> Result<Option<String>> {
@@ -111,7 +121,14 @@ impl Store {
                 .bind(OWNER)
                 .fetch_optional(&self.pool)
                 .await?;
-        Ok(value.and_then(|value| value.as_str().map(str::to_owned)))
+        let owner = value.and_then(|value| value.as_str().map(str::to_owned));
+
+        // Another store on this database may have claimed it.
+        if let Some(owner) = &owner {
+            self.access.set_admin(owner);
+        }
+
+        Ok(owner)
     }
 
     /// Makes `user` the owner, claimed by key `by`; false when already claimed.
@@ -126,6 +143,11 @@ impl Store {
         .execute(&self.pool)
         .await?
         .rows_affected();
+
+        if claimed > 0 {
+            self.access.set_admin(user);
+        }
+
         Ok(claimed > 0)
     }
 
@@ -151,40 +173,48 @@ impl Store {
         }
 
         tx.commit().await?;
+        self.access.set_admin(&user);
         Ok(Some(new_account(&user)))
     }
 
-    /// The model the owner picked for turns of `kind`, as `provider:model`.
-    pub(crate) async fn owner_model(&self, kind: TurnKind) -> Result<Option<String>> {
-        self.owner_setting(model_key(kind)).await
+    /// The model picked in `seat` for turns of `kind`, as `provider:model`.
+    pub(crate) async fn picked_model(&self, seat: &Seat, kind: TurnKind) -> Result<Option<String>> {
+        self.seat_setting(seat, model_key(kind)).await
     }
 
-    /// Picks `model` for turns of `kind`, by account `by`; `None` forgets the pick.
-    pub(crate) async fn set_owner_model(
+    /// Picks `model` in `seat` for turns of `kind`, by account `by`; `None` forgets the pick.
+    pub(crate) async fn set_picked_model(
         &self,
+        seat: &Seat,
         kind: TurnKind,
         model: Option<&str>,
         by: &str,
     ) -> Result<()> {
-        self.set_owner_setting(model_key(kind), model, by).await
+        self.set_seat_setting(seat, model_key(kind), model, by)
+            .await
     }
 
-    /// The thinking level the owner picked for jobs of `kind`. One the server no
+    /// The thinking level picked in `seat` for jobs of `kind`. One the server no
     /// longer knows is ignored.
-    pub(crate) async fn owner_thinking(&self, kind: TurnKind) -> Result<Option<ReasoningLevel>> {
-        let saved = self.owner_setting(thinking_key(kind)).await?;
+    pub(crate) async fn picked_thinking(
+        &self,
+        seat: &Seat,
+        kind: TurnKind,
+    ) -> Result<Option<ReasoningLevel>> {
+        let saved = self.seat_setting(seat, thinking_key(kind)).await?;
         Ok(saved.and_then(|level| level.parse().ok()))
     }
 
-    /// Picks how long jobs of `kind` think, by account `by`; `None` forgets the pick.
-    pub(crate) async fn set_owner_thinking(
+    /// Picks how long jobs of `kind` think in `seat`, by account `by`; `None` forgets the pick.
+    pub(crate) async fn set_picked_thinking(
         &self,
+        seat: &Seat,
         kind: TurnKind,
         thinking: Option<ReasoningLevel>,
         by: &str,
     ) -> Result<()> {
         let level = thinking.map(|level| level.to_string());
-        self.set_owner_setting(thinking_key(kind), level.as_deref(), by)
+        self.set_seat_setting(seat, thinking_key(kind), level.as_deref(), by)
             .await
     }
 
@@ -258,14 +288,21 @@ impl Store {
             .context("chatgpt_host_id was just created")
     }
 
-    /// The sealed ChatGPT OAuth credential bytes, if stored.
-    pub async fn chatgpt_auth_sealed(&self) -> Result<Option<Vec<u8>>> {
-        self.owner_bytes(CHATGPT_AUTH).await
+    /// The sealed ChatGPT OAuth credential bytes of `seat`, if stored.
+    pub async fn chatgpt_auth_sealed(&self, seat: &Seat) -> Result<Option<Vec<u8>>> {
+        sealed_bytes(CHATGPT_AUTH, self.seat_setting(seat, CHATGPT_AUTH).await?)
     }
 
-    /// Stores or clears the sealed ChatGPT OAuth credential bytes.
-    pub async fn set_chatgpt_auth_sealed(&self, sealed: Option<&[u8]>, by: &str) -> Result<()> {
-        self.set_owner_bytes(CHATGPT_AUTH, sealed, by).await
+    /// Stores or clears the sealed ChatGPT OAuth credential bytes of `seat`.
+    pub async fn set_chatgpt_auth_sealed(
+        &self,
+        seat: &Seat,
+        sealed: Option<&[u8]>,
+        by: &str,
+    ) -> Result<()> {
+        let encoded = sealed.map(|bytes| BASE64.encode(bytes));
+        self.set_seat_setting(seat, CHATGPT_AUTH, encoded.as_deref(), by)
+            .await
     }
 
     /// The sealed OpenRouter OAuth API key bytes, if stored.
@@ -378,18 +415,56 @@ impl Store {
     }
 
     async fn owner_bytes(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        let Some(encoded) = self.owner_setting(key).await? else {
-            return Ok(None);
-        };
-        let decoded = BASE64
-            .decode(encoded.as_bytes())
-            .with_context(|| format!("decoding sealed {key}"))?;
-        Ok(Some(decoded))
+        sealed_bytes(key, self.owner_setting(key).await?)
     }
 
     async fn set_owner_bytes(&self, key: &str, value: Option<&[u8]>, by: &str) -> Result<()> {
         let encoded = value.map(|bytes| BASE64.encode(bytes));
         self.set_owner_setting(key, encoded.as_deref(), by).await
+    }
+
+    /// The text saved under `key` in `seat`: the server's own settings for the admin.
+    async fn seat_setting(&self, seat: &Seat, key: &str) -> Result<Option<String>> {
+        let Seat::Member(user) = seat else {
+            return self.owner_setting(key).await;
+        };
+        let value: Option<Value> =
+            sqlx::query_scalar("SELECT value FROM member_settings WHERE user_id = $1 AND key = $2")
+                .bind(user)
+                .bind(key)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(value.and_then(|value| value.as_str().map(str::to_owned)))
+    }
+
+    /// Saves `value` under `key` in `seat`, by account `by`; `None` forgets it.
+    async fn set_seat_setting(
+        &self,
+        seat: &Seat,
+        key: &str,
+        value: Option<&str>,
+        by: &str,
+    ) -> Result<()> {
+        let Seat::Member(user) = seat else {
+            return self.set_owner_setting(key, value, by).await;
+        };
+
+        match value {
+            Some(value) => sqlx::query(
+                "INSERT INTO member_settings (user_id, key, value) VALUES ($1, $2, $3)
+                 ON CONFLICT (user_id, key)
+                 DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+            )
+            .bind(user)
+            .bind(key)
+            .bind(Value::String(value.to_owned())),
+            None => sqlx::query("DELETE FROM member_settings WHERE user_id = $1 AND key = $2")
+                .bind(user)
+                .bind(key),
+        }
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     /// The text the owner saved under `key`.
