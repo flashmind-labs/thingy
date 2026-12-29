@@ -37,8 +37,9 @@ use thingy_server::{
     api::http,
     app::{App, ServerTools},
     protocol::{
-        ApiError, CreateListener, DeleteListener, ListListeners, ListenerInfo, ListenerRules,
-        ListenerStarts, ListenerState, UpdateListener as Update, client::Client,
+        ApiError, CreateListener, DeleteListener, ListListeners, ListenerInfo, ListenerPreview,
+        ListenerRules, ListenerStarts, ListenerState, PreviewListener, UpdateListener as Update,
+        client::Client,
     },
     push::Pulse,
     routines::{events, listeners},
@@ -437,6 +438,7 @@ impl Harness {
                 rules: &serde_json::from_value(rules).unwrap(),
                 routine_id: routine.parse().unwrap(),
                 enabled,
+                wakes_per_hour: 6,
             })
             .await
             .unwrap();
@@ -967,6 +969,7 @@ fn update(id: &str) -> Update {
         rules: None,
         starts: None,
         enabled: None,
+        wakes_per_hour: None,
     }
 }
 
@@ -1012,6 +1015,7 @@ async fn settings_make_change_and_delete_a_listener() {
         starts: ListenerStarts::Task {
             task: "Tell me about the dog".into(),
         },
+        wakes_per_hour: None,
     };
 
     // Refused before anything is saved, its routine included.
@@ -1048,6 +1052,27 @@ async fn settings_make_change_and_delete_a_listener() {
     assert_eq!(made.source, create.source);
     assert_eq!(http.plan().requests, 0, "it is made off");
 
+    // What it says can be seen first, without its secret and without a trace.
+    let look = PreviewListener {
+        source: source("a"),
+    };
+    let mut look = settings.stream(&look).await.unwrap();
+    let open = http.next().await;
+    let shown = soon("it connects", look.next()).await.unwrap();
+    assert_eq!(shown, Some(ListenerPreview::Connected {}));
+    open.say(json!({"open": true, "key": PASSWORD})).await;
+    let text = r#"{"key":"[SECRET]","open":true}"#.to_owned();
+    let shown = soon("it is shown", look.next()).await.unwrap();
+    assert_eq!(shown, Some(ListenerPreview::Message { text }));
+    drop(look);
+    soon("it closes with the app's look", open.body.closed()).await;
+    assert!(h.events().await.is_empty());
+    let pet = PreviewListener {
+        source: serde_json::from_value(tractive()).unwrap(),
+    };
+    let why = refused(settings.stream(&pet).await.unwrap().next().await);
+    assert!(why.contains("no preview"), "{why}");
+
     // Turned on, it hears a change.
     let on = Update {
         enabled: Some(true),
@@ -1083,6 +1108,7 @@ async fn settings_make_change_and_delete_a_listener() {
         rules: &listeners::Rules::default(),
         routine_id: Uuid::new_v4(),
         enabled: false,
+        wakes_per_hour: 6,
     };
     let theirs = bob.create_listener(theirs).await.unwrap().to_string();
     let listed = settings.call(&ListListeners {}).await.unwrap();
@@ -1134,4 +1160,53 @@ async fn settings_make_change_and_delete_a_listener() {
         "its routine stays"
     );
     assert_logs_are_clean();
+}
+
+#[tokio::test]
+async fn a_noisy_listener_waits_once_it_started_its_routine_as_often_as_it_may() {
+    let tls = Tls::new();
+    let mut http = Http::new(&tls).await;
+    let h = Harness::new(&tls, &[(STREAM, http.addr)]).await;
+    let source = json!({"http": {"url": format!("https://{STREAM}/"), "format": "json_lines"}});
+    let id = h.listener(source, json!({}), true).await;
+    let limit = async |wakes: i32| {
+        let change = UpdateListener {
+            wakes_per_hour: Some(wakes),
+            ..UpdateListener::default()
+        };
+        assert!(h.alice.update_listener(id, change).await.unwrap());
+        h.app.listeners.refresh();
+    };
+    limit(1).await;
+    let mut open = http.next().await;
+
+    // The new limit may open it again, which the first message shows by arriving.
+    while timeout(Duration::from_millis(300), open.body.closed())
+        .await
+        .is_ok()
+    {
+        open = http.next().await;
+    }
+
+    open.say(json!({"n": "first"})).await;
+    h.told("first").await;
+
+    // Past the limit events wait, and each is kept.
+    for n in 0..30 {
+        open.say(json!({"n": format!("more-{n:02}")})).await;
+    }
+
+    until("the others wait", async || h.row(id).await.waiting == 30).await;
+    let row = h.row(id).await;
+    assert_eq!((row.wakes_used, row.wakes_per_hour), (1, 1));
+    assert_eq!(h.brain.tasks.lock().unwrap().len(), 1);
+
+    // Room for one more start takes all of them at once, the newest shown.
+    limit(2).await;
+    let tasks = h.told("more-29").await;
+    assert_eq!(tasks.len(), 2);
+    assert!(tasks[1].contains("5 earlier events are not shown"));
+    assert!(tasks[1].contains("more-05") && !tasks[1].contains("more-04"));
+    let row = h.row(id).await;
+    assert_eq!((row.wakes_used, row.waiting), (2, 0));
 }

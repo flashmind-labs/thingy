@@ -5,7 +5,7 @@ use super::{
     Source, http::HttpAdapter, mqtt::MqttAdapter, network::Network, tractive::TractiveAdapter,
     websocket::WebSocketAdapter,
 };
-use crate::{store::OpenedSecret, vault::SecretName};
+use crate::{account::user::User, app::App, store::OpenedSecret, vault::SecretName};
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use reqwest::{StatusCode, header::RETRY_AFTER};
@@ -20,7 +20,7 @@ const MAX_RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
 /// Why a connection ended or never opened. It goes to the logs and the status, so it holds
 /// nothing a source sent, and no address.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(super) enum Failure {
+pub(crate) enum Failure {
     #[error("it refused the saved sign-in")]
     Refused,
     #[error("it needs the secret {0}, which is not in Settings > Secrets")]
@@ -118,6 +118,27 @@ pub(super) fn of(source: &Source) -> Box<dyn Adapter> {
         Source::Websocket(source) => Box::new(WebSocketAdapter(source)),
         Source::Mqtt(source) => Box::new(MqttAdapter(source)),
     }
+}
+
+/// Opens a connection with the user's secrets as they are now, and gives those it used too, for
+/// [`scrub`].
+pub(super) async fn open(
+    adapter: &mut dyn Adapter,
+    app: &App,
+    user: &User,
+    network: &Network,
+    idle: Duration,
+) -> Result<(Messages, Vec<SecretString>), Failure> {
+    let secrets = user
+        .open_secrets(&app.credential_key)
+        .await
+        .map_err(|error| {
+            log::warn!("listeners: unable to read secrets: {error:#}");
+            Failure::Storage
+        })?;
+    let mut dial = Dial::new(network, idle, secrets);
+    let messages = adapter.open(&mut dial).await?;
+    Ok((messages, dial.into_used()))
 }
 
 /// What an adapter opens a connection with.

@@ -82,6 +82,7 @@ pub fn run_with(context: tauri::Context) {
         .plugin(tauri_plugin_notification::init())
         .manage(Arc::new(chat::clipboard::ImageClipboard::default()))
         .manage(Arc::new(chat::browser::BrowserWatch::default()))
+        .manage(settings::listeners::ListenerLook::default())
         .manage(Arc::new(chat::dictation::Dictations::default()))
         .register_asynchronous_uri_scheme_protocol(
             settings::dashboard_pages::SCHEME,
@@ -453,6 +454,8 @@ pub fn run_with(context: tauri::Context) {
             settings::listeners::create_listener,
             settings::listeners::update_listener,
             settings::listeners::delete_listener,
+            settings::listeners::preview_listener,
+            settings::listeners::stop_listener_preview,
             settings::webhooks::list_webhooks,
             settings::webhooks::create_webhook,
             settings::webhooks::update_webhook,

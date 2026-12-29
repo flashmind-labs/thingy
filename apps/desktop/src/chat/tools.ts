@@ -88,6 +88,7 @@ export const TOOL_LABELS: Record<string, string> = {
   webhook_set_public_url: "Setting the public URL",
   webhook_verify_public_url: "Checking the public URL",
   listener_list: "Checking listeners",
+  listener_preview: "Listening to a stream",
   listener_create: "Creating a listener",
   listener_update: "Updating a listener",
   listener_delete: "Deleting a listener",

@@ -111,6 +111,21 @@ pub enum ListenerState {
     Unknown,
 }
 
+/// What `PreviewListener` shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ListenerPreview {
+    Connected {},
+    /// One message as the source sent it, without the secrets.
+    Message {
+        text: String,
+    },
+    /// It is over, and why.
+    Ended {
+        why: String,
+    },
+}
+
 wire_structs! {
     #[derive(Eq)]
     pub struct ListenerLogin {
@@ -162,6 +177,11 @@ wire_structs! {
         /// Why it is not connected, when it tried.
         #[serde(default)]
         pub why: Option<String>,
+        /// How often it may start its routine in an hour, and how often it did in the last one.
+        pub wakes_per_hour: u32,
+        pub wakes_used: u32,
+        /// Its events held back until it may start its routine again.
+        pub waiting: u32,
         /// When an event of its last passed the rules, in milliseconds since the Unix epoch.
         #[serde(default)]
         pub last_event_at: Option<i64>,

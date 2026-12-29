@@ -13,6 +13,9 @@ CREATE TABLE listeners (
     -- Hashes of the values last seen, to tell a change across restarts.
     seen JSONB NOT NULL DEFAULT '{}',
     last_event_at TIMESTAMPTZ,
+    -- How often it may start its routine in an hour, and when it did in the last one.
+    wakes_per_hour INTEGER NOT NULL DEFAULT 6,
+    wakes TIMESTAMPTZ[] NOT NULL DEFAULT '{}',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     -- When its settings last changed, not when it last heard something.
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()

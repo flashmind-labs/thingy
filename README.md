@@ -247,7 +247,8 @@ Every listener is made off unless you ask for it on. To set one up:
    two secrets, and allow both for `graph.tractive.com` and
    `channel.tractive.com`.
 2. Add the listener in Settings > Listeners: its source, which messages count
-   and what Thingy should do. Or ask Thingy in a chat, such as "tell me when the
+   and what Thingy should do. **Listen now** shows what the stream sends, live,
+   and a click on a field puts it in the rules. Or ask Thingy in a chat, such as "tell me when the
    dog's tracker has a low battery". It shows what it connects to and which
    secrets it uses before it saves.
 3. Turn it on in Settings > Listeners. The page shows whether each is connected
@@ -266,6 +267,9 @@ How it behaves:
 - Secrets go only over TLS, to hosts they are allowed for, at public
   addresses. Redirects are not followed. The logs hold no messages, secrets or
   positions.
+- A listener starts its routine at most 6 times an hour, or as often as you set
+  (1 to 60). Past that, events wait and go into the next run together, which
+  reads the newest 25. They do not use up the limit of mail and calendar.
 - At most 64 messages wait to be stored. When that is full, Thingy stops
   reading until there is room.
 
@@ -273,8 +277,9 @@ Limits:
 
 - What happens while the connection is down is missed, unless the source sends
   it again.
-- Events are batched for about 90 seconds before the routine starts, and count
-  toward the hourly limit on event runs that mail and calendar events share.
+- Events are batched for about 90 seconds before the routine starts.
+- A preview ends after 5 minutes or 500 messages, saves nothing, and is not
+  offered for Tractive, whose messages say where the pet is.
 - Without `id_field` or `on_change`, identical messages count once in 14 days.
 - Your home network, IP addresses and connections without TLS do not work.
 - The fields of a message that the rules pass on are kept for 14 days in the

@@ -28,6 +28,8 @@ pub enum EventState {
     Pending,
     /// Handed to the triage agent, which has not decided yet.
     Triaging,
+    /// Heard by a listener that started its routine as often as it may; it goes into the next start.
+    Waiting,
     /// Decided on by the triage agent; its decision says what became of it.
     Triaged,
     /// Handed to the agent.

@@ -116,6 +116,8 @@ sample_values! {
         ListenerSource::Mqtt { host: "broker.example.com".to_owned(), port: 8883, topic: "home/#".to_owned(),
             login: Some(ListenerLogin { username: "user".to_owned(), password_secret: "KEY".to_owned() }) },
     ]
+    ListenerPreview => [ListenerPreview::Connected {}, ListenerPreview::Message { text: "text".to_owned() },
+        ListenerPreview::Ended { why: "text".to_owned() }]
     ListenerOp => [ListenerOp::Equals, ListenerOp::NotEquals, ListenerOp::Contains, ListenerOp::AtLeast, ListenerOp::AtMost]
     ListenerValue => [ListenerValue::Text("open".to_owned()), ListenerValue::Number(1.5), ListenerValue::Bool(true)]
     ListenerStarts => [ListenerStarts::Routine { id: "text".to_owned() }, ListenerStarts::Task { task: "text".to_owned() }]

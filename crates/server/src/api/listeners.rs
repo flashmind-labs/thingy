@@ -3,21 +3,27 @@
 use super::{Reply, found};
 use crate::{
     account::user::User,
-    api::router::Cx,
+    api::router::{Cx, Sink},
     app::App,
     protocol::{
-        ApiError, CreateListener, DeleteListener, ListListeners, ListenerInfo, ListenerStarts,
-        ListenerState, UpdateListener,
+        ApiError, CreateListener, DeleteListener, ListListeners, ListenerInfo, ListenerPreview,
+        ListenerStarts, ListenerState, PreviewListener, UpdateListener,
     },
     routines::{
         events::{EventTrigger, Topic},
-        listeners::{Rules, Source, Status, check},
+        listeners::{
+            Rules, Source, Status, check,
+            preview::{End, LONGEST, Preview},
+        },
     },
     store::{ListenerRow, NewListener, UpdateListener as Change},
 };
 use anyhow::{Context, Result};
 use serde::{Serialize, de::DeserializeOwned};
 use uuid::Uuid;
+
+/// How much of a message a preview shows, which is enough for its fields.
+const PREVIEW_CHARS: usize = 32 * 1024;
 
 impl From<check::Refusal> for ApiError {
     fn from(refusal: check::Refusal) -> Self {
@@ -91,6 +97,9 @@ impl Routines {
             enabled: row.enabled,
             state,
             why,
+            wakes_per_hour: u32::try_from(row.wakes_per_hour)?,
+            wakes_used: u32::try_from(row.wakes_used)?,
+            waiting: u32::try_from(row.waiting)?,
             last_event_at: row.last_event_at.map(|at| at.timestamp_millis()),
         })
     }
@@ -150,6 +159,41 @@ pub(super) async fn list_listeners(cx: Cx, _: ListListeners) -> Reply<Vec<Listen
     Ok(infos?)
 }
 
+/// Shows what a source says as it comes, until the app stops reading.
+pub(super) async fn preview_listener(
+    cx: Cx,
+    req: PreviewListener,
+    sink: Sink<ListenerPreview>,
+) -> Reply<()> {
+    let source: Source = taken(&req.source)?;
+    check::preview(&cx.user, &source).await?;
+    let end = tokio::select! {
+        _ = sink.closed() => return Ok(()),
+        end = show(&cx, &source, &sink) => end?,
+    };
+    sink.send(&ListenerPreview::Ended {
+        why: end.to_string(),
+    })
+    .await?;
+    Ok(())
+}
+
+async fn show(cx: &Cx, source: &Source, sink: &Sink<ListenerPreview>) -> Reply<End> {
+    let opening = Preview::open(&cx.app, &cx.user, source, LONGEST, PREVIEW_CHARS);
+    let mut preview = match opening.await {
+        Ok(preview) => preview,
+        Err(end) => return Ok(end),
+    };
+    sink.send(&ListenerPreview::Connected {}).await?;
+
+    loop {
+        match preview.next().await {
+            Ok(text) => sink.send(&ListenerPreview::Message { text }).await?,
+            Err(end) => return Ok(end),
+        }
+    }
+}
+
 pub(super) async fn create_listener(cx: Cx, req: CreateListener) -> Reply<ListenerInfo> {
     let name = check::name(&req.name)?;
     let source: Source = taken(&req.source)?;
@@ -157,6 +201,7 @@ pub(super) async fn create_listener(cx: Cx, req: CreateListener) -> Reply<Listen
     check::settings(&source, &rules)?;
     check::secrets(&cx.user, &source).await?;
 
+    let wakes_per_hour = req.wakes_per_hour.map(check::wakes).transpose()?;
     let routine_id = routine(&cx, &req.starts, name).await?;
     let new = NewListener {
         name,
@@ -164,6 +209,7 @@ pub(super) async fn create_listener(cx: Cx, req: CreateListener) -> Reply<Listen
         rules: &rules,
         routine_id,
         enabled: false,
+        wakes_per_hour: wakes_per_hour.unwrap_or(check::WAKES_PER_HOUR),
     };
     let id = match cx.user.create_listener(new).await {
         Ok(id) => id,
@@ -193,6 +239,7 @@ pub(super) async fn update_listener(cx: Cx, req: UpdateListener) -> Reply<Listen
         check::secrets(&cx.user, next).await?;
     }
 
+    let wakes_per_hour = req.wakes_per_hour.map(check::wakes).transpose()?;
     let routine_id = match &req.starts {
         Some(starts) => Some(routine(&cx, starts, name.unwrap_or(&old.name)).await?),
         None => None,
@@ -203,6 +250,7 @@ pub(super) async fn update_listener(cx: Cx, req: UpdateListener) -> Reply<Listen
         rules: rules.as_ref(),
         routine_id,
         enabled: req.enabled,
+        wakes_per_hour,
     };
     let updated = cx.user.update_listener(id, change).await;
 

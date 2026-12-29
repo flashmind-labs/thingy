@@ -243,6 +243,9 @@ fn recent_line(recent: &RecentEvent) -> String {
     let outcome = match &recent.triage {
         None => match event.state {
             EventState::Pending | EventState::Triaging => "not triaged yet".to_owned(),
+            EventState::Waiting => "waiting, its listener started its routine as often as it may \
+                 this hour"
+                .to_owned(),
             EventState::Held | EventState::Digested => "held for a digest".to_owned(),
             EventState::Woken | EventState::Triaged => "passed on".to_owned(),
         },

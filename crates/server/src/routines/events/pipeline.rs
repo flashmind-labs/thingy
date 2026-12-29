@@ -564,6 +564,10 @@ async fn sweep_user(app: &Arc<App>, user: &Arc<User>, settings: &Settings) {
         Err(error) => log::warn!("events: unable to requeue stuck triages: {error:#}; user={user}"),
     }
 
+    if let Err(error) = user.release_listener_events().await {
+        log::warn!("events: unable to release a listener's events: {error:#}; user={user}");
+    }
+
     match user.events_in(EventState::Pending, Duration::ZERO, 1).await {
         Ok(rows) if !rows.is_empty() => app.events.mark_pending(user.id(), Instant::now()),
         Ok(_) => {}

@@ -17,7 +17,7 @@ use std::{
     collections::HashMap,
     net::SocketAddr,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
@@ -93,10 +93,22 @@ pub struct Hub {
     closes: AtomicU64,
     changed: Notify,
     stop: CancellationToken,
+    /// How connections are made, once [`start`] ran.
+    reach: OnceLock<(Arc<Settings>, Network)>,
     supervisor: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Hub {
+    /// How connections are made; `None` on a server that keeps none.
+    pub(super) fn reach(&self) -> Option<&(Arc<Settings>, Network)> {
+        self.reach.get()
+    }
+
+    /// Resolves once the server stops.
+    pub(super) async fn stopped(&self) {
+        self.stop.cancelled().await
+    }
+
     /// Reads the saved settings again soon, after a change to a listener or a secret.
     pub fn refresh(&self) {
         self.changed.notify_one();
@@ -140,14 +152,12 @@ impl Hub {
 /// Opens the saved listeners and keeps them as their settings say. Only the first call counts.
 pub fn start(app: &Arc<App>, settings: Settings) -> Result<()> {
     let network = Network::new(settings.extra_roots.clone(), settings.pins.clone())?;
+    let settings = Arc::new(settings);
     let mut supervisor = lock(&app.listeners.supervisor);
 
     if supervisor.is_none() {
-        *supervisor = Some(tokio::spawn(supervise(
-            app.clone(),
-            Arc::new(settings),
-            network,
-        )));
+        let _ = app.listeners.reach.set((settings.clone(), network.clone()));
+        *supervisor = Some(tokio::spawn(supervise(app.clone(), settings, network)));
     }
 
     Ok(())

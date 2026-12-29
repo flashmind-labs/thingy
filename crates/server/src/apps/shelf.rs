@@ -124,6 +124,19 @@ pub(crate) fn setup_groups() -> impl Iterator<Item = Group> {
             "Save, list and delete dashboards in the desktop app",
             &["dashboard_save", "dashboard_list", "dashboard_delete"],
         ),
+        (
+            "listeners",
+            "Event listeners",
+            "Keep a connection open to an outside event stream (HTTP, WebSocket, MQTT, Tractive) \
+             that starts a routine, and see how each is doing",
+            &[
+                "listener_list",
+                "listener_preview",
+                "listener_create",
+                "listener_update",
+                "listener_delete",
+            ],
+        ),
     ]
     .into_iter()
     .map(|(id, label, about, tools)| Group {

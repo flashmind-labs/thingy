@@ -2,7 +2,7 @@
 
 use super::{
     Settings,
-    adapter::{self, Adapter, Dial, Failure},
+    adapter::{self, Adapter, Failure},
     network::Network,
     rules,
 };
@@ -133,24 +133,21 @@ impl Session {
             return Some(Failure::Settings);
         }
 
-        let secrets = match self.user.open_secrets(&self.app.credential_key).await {
-            Ok(secrets) => secrets,
-            Err(error) => {
-                log::warn!("listeners: unable to read secrets: {error:#}");
-                return Some(Failure::Storage);
-            }
-        };
-        let network = self.network.clone();
-        let mut dial = Dial::new(&network, self.settings.idle, secrets);
+        let opening = adapter::open(
+            adapter,
+            &self.app,
+            &self.user,
+            &self.network,
+            self.settings.idle,
+        );
         let opened = select! {
             _ = stop.cancelled() => return None,
-            opened = adapter.open(&mut dial) => opened,
+            opened = opening => opened,
         };
-        let mut messages = match opened {
-            Ok(messages) => messages,
+        let (mut messages, used) = match opened {
+            Ok(opened) => opened,
             Err(failure) => return Some(failure),
         };
-        let used = dial.into_used();
         log::info!("listeners: connected; id={}", self.row.id);
         self.set(Status::Connected { since: Utc::now() });
 

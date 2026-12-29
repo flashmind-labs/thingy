@@ -2,14 +2,16 @@ An event listener is a connection the server keeps open to an outside event stre
 
 Set one up in this order:
 1. Secrets. The user saves each password or token in Settings > Secrets, allowed for every host the listener connects to. Never ask for a value in the chat. Name the secrets and the hosts for them.
-2. Routine. Call `event_routine` with the topic `listeners` and a task that says what to do. Keep its id.
-3. Listener. Call `listener_create` with that routine and the source. It is made off: set `enabled` only when the user asked to start it now. Turn it on later with `listener_update`.
-4. Check it with `listener_list`, which says whether it is connected and why not.
+2. Events. When you do not know the stream's fields, call `listener_preview`, which listens for half a minute. Tell the user in plain words what can start the routine, and let them pick with `ask_user`. Skip it for Tractive, and offer its signals instead. Settings > Listeners shows the same live, without you reading it.
+3. Routine. Call `event_routine` with the topic `listeners` and a task that says what to do. Keep its id.
+4. Listener. Call `listener_create` with that routine and the source. It is made off: set `enabled` only when the user asked to start it now. Turn it on later with `listener_update`.
+5. Check it with `listener_list`, which says whether it is connected and why not.
 
 Rules:
 - `filter` keeps messages where every condition holds.
 - `on_change` suits streams that repeat a state: only a change starts the routine, and the first value seen starts nothing. Set `per` when one stream carries several devices.
 - `id_field` tells messages apart. Without it or `on_change`, two identical messages count as one for 14 days, so set one of them when the same message can be news again.
+- `wakes_per_hour` is how often it may start the routine, 6 by default. Past that, events wait and go into the next start together.
 - `include` limits what the routine reads. Leave out positions and other private fields unless the task needs them.
 
 Tractive (`source.tractive`):

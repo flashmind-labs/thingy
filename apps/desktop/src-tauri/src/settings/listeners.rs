@@ -4,9 +4,11 @@ use crate::{
     error::{DesktopError, Result, unknown_op},
     thingy::Service,
 };
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use tauri::{State, async_runtime::JoinHandle, ipc::Channel};
 use thingy_proto::{
-    ApiError, CreateListener, DeleteListener, ListListeners, ListenerInfo, ListenerRules,
-    ListenerSource, ListenerStarts, UpdateListener,
+    ApiError, CreateListener, DeleteListener, ListListeners, ListenerInfo, ListenerPreview,
+    ListenerRules, ListenerSource, ListenerStarts, PreviewListener, UpdateListener,
 };
 
 /// The user's listeners; `None` on servers from before them.
@@ -26,17 +28,20 @@ pub async fn create_listener(
     source: ListenerSource,
     rules: ListenerRules,
     starts: ListenerStarts,
+    wakes_per_hour: Option<u32>,
 ) -> Result<ListenerInfo> {
     let request = CreateListener {
         name,
         source,
         rules,
         starts,
+        wakes_per_hour,
     };
     plain(thingy.call(request).await)
 }
 
 /// Changes a listener; `None` keeps that part.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn update_listener(
     thingy: Service<'_>,
@@ -46,6 +51,7 @@ pub async fn update_listener(
     rules: Option<ListenerRules>,
     starts: Option<ListenerStarts>,
     enabled: Option<bool>,
+    wakes_per_hour: Option<u32>,
 ) -> Result<ListenerInfo> {
     let request = UpdateListener {
         id,
@@ -54,6 +60,7 @@ pub async fn update_listener(
         rules,
         starts,
         enabled,
+        wakes_per_hour,
     };
     plain(thingy.call(request).await)
 }
@@ -61,6 +68,61 @@ pub async fn update_listener(
 #[tauri::command]
 pub async fn delete_listener(thingy: Service<'_>, id: String) -> Result<()> {
     plain(thingy.call(DeleteListener { id }).await)
+}
+
+/// The look at a source that Settings has open, at most one.
+#[derive(Default)]
+pub struct ListenerLook(Mutex<Option<JoinHandle<()>>>);
+
+impl ListenerLook {
+    fn task(&self) -> MutexGuard<'_, Option<JoinHandle<()>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Shows what `source` says into `on_event`, in place of an earlier look.
+#[tauri::command]
+pub fn preview_listener(
+    thingy: Service<'_>,
+    look: State<'_, ListenerLook>,
+    source: ListenerSource,
+    on_event: Channel<ListenerPreview>,
+) {
+    let thingy = thingy.inner().clone();
+    let mut task = look.task();
+
+    if let Some(old) = task.take() {
+        old.abort();
+    }
+
+    *task = Some(tauri::async_runtime::spawn(async move {
+        let shown = async {
+            let mut events = thingy.stream(PreviewListener { source }).await?;
+
+            while let Some(event) = events.next().await? {
+                if on_event.send(event).is_err() {
+                    break;
+                }
+            }
+
+            Ok(())
+        };
+
+        if let Err(error) = plain::<()>(shown.await) {
+            // A window that closed hears nothing more.
+            let _ = on_event.send(ListenerPreview::Ended {
+                why: error.to_string(),
+            });
+        }
+    }));
+}
+
+/// Ends the look at a source, which closes its connection.
+#[tauri::command]
+pub fn stop_listener_preview(look: State<'_, ListenerLook>) {
+    if let Some(task) = look.task().take() {
+        task.abort();
+    }
 }
 
 fn plain<T>(answer: Result<T>) -> Result<T> {

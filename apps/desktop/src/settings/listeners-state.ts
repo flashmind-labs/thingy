@@ -43,6 +43,11 @@ export interface Listener {
   state: ListenerState;
   /// Why it is not connected, when the server says.
   why: string | null;
+  /// How often it may start its routine in an hour, and how often it did in the last one.
+  wakes_per_hour: number;
+  wakes_used: number;
+  /// Its events held back until it may start its routine again.
+  waiting: number;
   last_event_at: number | null;
 }
 
@@ -93,11 +98,12 @@ export interface ListenerDraft {
   /// The routine's id, or null for a new one that does `task`.
   routine: string | null;
   task: string;
+  wakes: string;
 }
 
 export type ListenerField =
   | "name" | "email_secret" | "password_secret" | "signals" | "url" | "auth_name" | "auth_secret" | "host" | "port" | "topic"
-  | "subscribe" | "username" | "login_secret" | "conditions" | "watch" | "per" | "id_field" | "include" | "task";
+  | "subscribe" | "username" | "login_secret" | "conditions" | "watch" | "per" | "id_field" | "include" | "task" | "wakes";
 
 export interface ListenerError {
   field: ListenerField | "form";
@@ -110,6 +116,7 @@ export interface CreateListenerRequest {
   source: ListenerSource;
   rules: ListenerRules;
   starts: ListenerStarts;
+  wakesPerHour: number;
 }
 
 /// What `update_listener` takes; null keeps that part.
@@ -120,6 +127,7 @@ export interface UpdateListenerRequest {
   rules: ListenerRules | null;
   starts: ListenerStarts | null;
   enabled: boolean | null;
+  wakesPerHour: number | null;
 }
 
 export type Checked<T> =
@@ -137,12 +145,13 @@ export const OPS: readonly (readonly [Op, string])[] = [
 
 const NO_RULES: ListenerRules = { filter: [], on_change: null, id_field: null, include: [] };
 const MQTTS_PORT = "8883";
+const MAX_WAKES = 60;
 
 export const EMPTY: ListenerDraft = {
   name: "", kind: "http", email_secret: "", password_secret: "", signals: ["low_battery"],
   url: "", method: "get", format: "json_lines", auth: "none", auth_name: "", auth_secret: "", subscribe: "",
   host: "", port: MQTTS_PORT, topic: "", username: "", login_secret: "",
-  conditions: [], watch: "", per: "", id_field: "", include: "", routine: null, task: "",
+  conditions: [], watch: "", per: "", id_field: "", include: "", routine: null, task: "", wakes: "6",
 };
 
 function authDraft(auth: Auth | null): Pick<ListenerDraft, "auth" | "auth_name" | "auth_secret"> {
@@ -193,6 +202,7 @@ export function draftOf(listener: Listener): ListenerDraft {
     id_field: id_field ?? "",
     include: include.join(", "),
     routine: listener.routine_id,
+    wakes: String(listener.wakes_per_hour),
   };
 }
 
@@ -256,7 +266,9 @@ function draftProblem(draft: ListenerDraft): ListenerError | null {
   if (draft.name.trim() === "") return { field: "name", message: "Enter a name." };
   const problem = sourceProblem(draft) ?? rulesProblem(draft);
   if (problem !== null) return problem;
-  return draft.routine === null && draft.task.trim() === "" ? { field: "task", message: "Say what Thingy should do." } : null;
+  if (draft.routine === null && draft.task.trim() === "") return { field: "task", message: "Say what Thingy should do." };
+  const wakes = Number(draft.wakes);
+  return Number.isInteger(wakes) && wakes >= 1 && wakes <= MAX_WAKES ? null : { field: "wakes", message: `Enter a number from 1 to ${MAX_WAKES}.` };
 }
 
 function authOf(draft: ListenerDraft): Auth | null {
@@ -295,11 +307,11 @@ const startsOf = (draft: ListenerDraft): ListenerStarts => draft.routine === nul
 export function checkCreate(draft: ListenerDraft): Checked<CreateListenerRequest> {
   const error = draftProblem(draft);
   if (error !== null) return { kind: "invalid", error };
-  return { kind: "send", request: { name: draft.name.trim(), source: sourceOf(draft), rules: rulesOf(draft), starts: startsOf(draft) } };
+  return { kind: "send", request: { name: draft.name.trim(), source: sourceOf(draft), rules: rulesOf(draft), starts: startsOf(draft), wakesPerHour: Number(draft.wakes) } };
 }
 
 export function enabledRequest(listener: Listener, enabled: boolean): UpdateListenerRequest {
-  return { id: listener.id, name: null, source: null, rules: null, starts: null, enabled };
+  return { id: listener.id, name: null, source: null, rules: null, starts: null, enabled, wakesPerHour: null };
 }
 
 export function checkEdit(listener: Listener, draft: ListenerDraft): Checked<UpdateListenerRequest> {
@@ -313,8 +325,9 @@ export function checkEdit(listener: Listener, draft: ListenerDraft): Checked<Upd
   };
   const request: UpdateListenerRequest = {
     id: listener.id, name: changed(form => form.name.trim()), source: changed(sourceOf), rules: changed(rulesOf), starts: changed(startsOf), enabled: null,
+    wakesPerHour: changed(form => Number(form.wakes)),
   };
-  const same = request.name === null && request.source === null && request.rules === null && request.starts === null;
+  const same = request.name === null && request.source === null && request.rules === null && request.starts === null && request.wakesPerHour === null;
   return same ? { kind: "unchanged" } : { kind: "send", request };
 }
 
@@ -342,6 +355,99 @@ export function stateText(listener: Listener): string {
     case "needs_user": return because("Stopped");
     case "unknown": return "On";
   }
+}
+
+/// How often it started its routine this hour, and what waits for the next start.
+export function wakesText(listener: Listener): string {
+  const waits = listener.waiting === 0 ? "" : `, ${listener.waiting} ${listener.waiting === 1 ? "event waits" : "events wait"}`;
+  return `${listener.wakes_used} of ${listener.wakes_per_hour} wakes this hour${waits}`;
+}
+
+/// What the server shows of a source, live. One of these keys.
+export type PreviewEvent = { connected: object } | { message: { text: string } } | { ended: { why: string } };
+
+/// A look at a source: how it goes and the fields its messages had.
+export interface Preview {
+  state: "connecting" | "listening" | "ended";
+  why: string;
+  messages: number;
+  /// The latest message, as sent.
+  latest: string;
+  fields: readonly HeardField[];
+}
+
+/// A field heard in a source's messages.
+export interface HeardField {
+  path: string;
+  /// Its latest value.
+  value: RuleValue;
+  /// Its values so far, up to `MAX_VALUES`.
+  values: readonly RuleValue[];
+}
+
+export const NEW_PREVIEW: Preview = { state: "connecting", why: "", messages: 0, latest: "", fields: [] };
+
+export const MAX_VALUES = 20;
+const MAX_FIELDS_SHOWN = 60;
+const MAX_DEPTH = 6;
+
+/// The values in a message by their JSON pointers. A path with a comma is left out, as the forms
+/// keep commas between paths.
+function leaves(value: unknown, path: string, depth: number): [string, RuleValue][] {
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return path === "" || path.includes(",") ? [] : [[path, value]];
+  if (typeof value !== "object" || value === null || depth === MAX_DEPTH) return [];
+  return Object.entries(value).flatMap(([key, inner]) => leaves(inner, `${path}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`, depth + 1));
+}
+
+function parsed(text: string): unknown {
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+export function heard(preview: Preview, event: PreviewEvent): Preview {
+  if ("connected" in event) return { ...preview, state: "listening" };
+  if ("ended" in event) return { ...preview, state: "ended", why: event.ended.why };
+
+  const fields = new Map(preview.fields.map(field => [field.path, field]));
+  for (const [path, value] of leaves(parsed(event.message.text), "", 0)) {
+    const values = fields.get(path)?.values ?? [];
+    if (fields.size >= MAX_FIELDS_SHOWN && !fields.has(path)) continue;
+    fields.set(path, { path, value, values: values.includes(value) || values.length === MAX_VALUES ? values : [...values, value] });
+  }
+  return { ...preview, state: "listening", messages: preview.messages + 1, latest: event.message.text, fields: [...fields.values()] };
+}
+
+/// What a heard field can do in a listener's rules.
+export type FieldUse = "condition" | "watch" | "id_field" | "include";
+
+export function usesField(draft: ListenerDraft, use: FieldUse, path: string): boolean {
+  switch (use) {
+    case "condition": return draft.conditions.some(condition => condition.field.trim() === path);
+    case "id_field": return draft.id_field.trim() === path;
+    case "watch": case "include": return pointers(draft[use]).includes(path);
+  }
+}
+
+/// `draft` with the field used so, or no longer when it was.
+export function withFieldUse(draft: ListenerDraft, use: FieldUse, { path, value }: HeardField): ListenerDraft {
+  const used = usesField(draft, use, path);
+  switch (use) {
+    case "condition": {
+      if (used) return { ...draft, conditions: draft.conditions.filter(condition => condition.field.trim() !== path) };
+      const added = withCondition(draft), key = added.conditions.at(-1)?.key;
+      return { ...added, conditions: added.conditions.map(condition => condition.key === key ? { ...condition, field: path, value: typedValue(value) } : condition) };
+    }
+    case "id_field": return { ...draft, id_field: used ? "" : path };
+    case "watch": case "include": {
+      const others = pointers(draft[use]).filter(other => other !== path);
+      return { ...draft, [use]: (used ? others : [...others, path]).join(", ") };
+    }
+  }
+}
+
+/// The source as typed, to look at, or the first mistake in it.
+export function checkPreview(draft: ListenerDraft): Checked<ListenerSource> {
+  const error = sourceProblem(draft);
+  return error === null ? { kind: "send", request: sourceOf(draft) } : { kind: "invalid", error };
 }
 
 export function refusal(error: unknown): ListenerError {

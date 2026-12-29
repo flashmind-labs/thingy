@@ -4,8 +4,9 @@ import { Icon } from "../ui/icons.tsx";
 import { FormEnd, FormRow, IconAction, Segments, Spinner } from "../ui/kit.tsx";
 import type { Cron } from "../lists/routines.ts";
 import type { Secret } from "./secrets-state.ts";
+import { ListenerPreview } from "./listeners-preview.tsx";
 import {
-  EMPTY, OPS, SIGNALS, checkCreate, checkEdit, draftOf, enabledRequest, refusal, sourceName, stateText, withCondition, withSavedListener,
+  EMPTY, OPS, SIGNALS, checkCreate, checkEdit, draftOf, enabledRequest, refusal, sourceName, stateText, wakesText, withCondition, withSavedListener,
   type AuthKind, type ConditionDraft, type Listener, type ListenerDraft, type ListenerError, type ListenerField, type ListenerRoutine, type Op, type SourceKind,
   type StreamFormat, type UpdateListenerRequest,
 } from "./listeners-state.ts";
@@ -90,7 +91,7 @@ function AddForm({ choices, update, close, added }: { choices: Choices; update: 
   };
 
   return <form className="dfrows new" aria-label="Add a listener" onSubmit={e => { e.preventDefault(); void add(); }}>
-    <ListenerFields id="listener" draft={draft} choices={choices} busy={busy} error={error} focus={close !== null} change={setDraft} />
+    <ListenerFields id="listener" draft={draft} choices={choices} busy={busy} error={error} focus={close !== null} change={setDraft} refuse={setError} />
     <FormRow title="Starts" id={null} error="" note={null}><span className="dfrow-text">Off, until you turn it on in the list.</span></FormRow>
     <FormEnd submit="Add listener" busy={busy ? "Adding…" : null} ready={true} error={mistake(error, "form")} cancel={close} />
   </form>;
@@ -138,6 +139,7 @@ function ListenerRow({ listener, choices, update }: { listener: Listener; choice
   const facts = [
     listener.last_event_at === null ? "No events yet" : `Last event ${formatTime(listener.last_event_at)}`,
     ...routine === undefined ? [] : [`Starts ${routine.label}`],
+    ...listener.enabled ? [wakesText(listener)] : [],
   ].join(" · ");
 
   return <div className="dsecret-row" role="group" aria-label={listener.name}>
@@ -157,7 +159,7 @@ function ListenerRow({ listener, choices, update }: { listener: Listener; choice
     </div>
     {mode.kind === "view" && error && <div className="derr dsecret-under" role="alert">{error.message}</div>}
     {mode.kind === "edit" && <form className="dsecret-edit" aria-label={`Edit ${listener.name}`} onSubmit={e => { e.preventDefault(); save(mode.draft); }}>
-      <ListenerFields id={`listener-${listener.id}`} draft={mode.draft} choices={choices} busy={busy} error={error} focus={true} change={draft => setMode({ kind: "edit", draft })} />
+      <ListenerFields id={`listener-${listener.id}`} draft={mode.draft} choices={choices} busy={busy} error={error} focus={true} change={draft => setMode({ kind: "edit", draft })} refuse={setError} />
       <FormEnd submit="Save" busy={busy ? "Saving…" : null} ready={true} error={mistake(error, "form")} cancel={close} />
     </form>}
     {mode.kind === "delete" && <div className="dfrows-end">
@@ -178,9 +180,11 @@ interface FieldsProps {
   busy: boolean;
   error: ListenerError | null;
   change(draft: ListenerDraft): void;
+  /// Shows a mistake on its field.
+  refuse(error: ListenerError | null): void;
 }
 
-type TextField = "name" | "url" | "auth_name" | "subscribe" | "host" | "port" | "topic" | "username" | "watch" | "per" | "id_field" | "include";
+type TextField = "name" | "url" | "auth_name" | "subscribe" | "host" | "port" | "topic" | "username" | "watch" | "per" | "id_field" | "include" | "wakes";
 type SecretField = "email_secret" | "password_secret" | "auth_secret" | "login_secret";
 
 /// The fields of the add and edit forms.
@@ -192,11 +196,11 @@ function ListenerFields(p: FieldsProps & { focus: boolean }) {
 
   return <>
     <TextRow {...p} field="name" title="Name" placeholder="Dog tracker" note={null} mono={false} />
-    <FormRow title="Source" id={null} error="" note={draft.kind === "tractive" ? "Tractive publishes no API for this, so it may stop working when they change it." : null}>
-      <Segments title="Source" options={KINDS} value={draft.kind} disabled={() => busy} pick={kind => change({ ...draft, kind })} />
+    <FormRow title="Listen to" id={null} error="" note={draft.kind === "tractive" ? "Tractive publishes no API for this, so it may stop working when they change it." : null}>
+      <Segments title="Listen to" options={KINDS} value={draft.kind} disabled={() => busy} pick={kind => change({ ...draft, kind })} />
     </FormRow>
     <SourceFields {...p} />
-    {draft.kind !== "tractive" && <RuleFields {...p} />}
+    {draft.kind !== "tractive" && <><ListenerPreview draft={draft} busy={busy} change={change} refuse={p.refuse} /><RuleFields {...p} /></>}
     <FormRow title="Then" id={`${id}-routine`} error="" note={null}>
       <span className="dfrow-pick"><select id={`${id}-routine`} disabled={busy} value={draft.routine ?? ""} onChange={e => change({ ...draft, routine: e.currentTarget.value || null })}>
         <option value="">Start a new routine</option>
@@ -207,6 +211,7 @@ function ListenerFields(p: FieldsProps & { focus: boolean }) {
     {draft.routine === null && <FormRow title="What to do" id={`${id}-task`} error={mistake(error, "task")} note="Its runs only read. They cannot send, change or delete anything.">
       <textarea id={`${id}-task`} rows={1} maxLength={4000} placeholder="Tell me the battery is low" disabled={busy} value={draft.task} onChange={e => change({ ...draft, task: e.currentTarget.value })} />
     </FormRow>}
+    <TextRow {...p} field="wakes" title="Wakes an hour" placeholder="6" note="At most. Past that, events wait and go into the next run together." mono={false} />
   </>;
 }
 

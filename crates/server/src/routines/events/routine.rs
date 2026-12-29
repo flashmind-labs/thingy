@@ -13,14 +13,17 @@ use crate::{
 };
 use chrono::Utc;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt,
     str::FromStr,
     sync::Arc,
 };
 use strum::ParseError;
+use uuid::Uuid;
 
 const PREFIX: &str = "event:";
+/// The most events one run is told, when many waited for it.
+const MAX_SHOWN: usize = 25;
 
 /// Above this an event is what the routine waits for.
 const ROUTINE_MATCH: f64 = 0.5;
@@ -87,6 +90,20 @@ pub(super) async fn start(app: &Arc<App>, user: &Arc<User>, rows: Vec<EventRow>)
             continue;
         }
 
+        let mut woke = Vec::new();
+        let of_topic = match topic {
+            Topic::Listeners => {
+                // Those it does not start for wait, and are nothing for triage either.
+                taken.extend(of_topic.iter().map(|row| row.id));
+                within_limits(user, of_topic, &mut woke).await
+            }
+            _ => of_topic,
+        };
+
+        if of_topic.is_empty() {
+            continue;
+        }
+
         let judged = match user.decision() {
             // Its listener's rules picked them already, for this routine alone.
             _ if topic == Topic::Listeners => Some(HashMap::new()),
@@ -126,8 +143,12 @@ pub(super) async fn start(app: &Arc<App>, user: &Arc<User>, rows: Vec<EventRow>)
         let task = format!(
             "{}\n\n{STARTED_BY}\n\n{}",
             job.task.trim(),
-            pipeline::describe(&matched, Rule::Accounts, &[])
+            pipeline::describe(shown(&matched), Rule::Accounts, &[])
         );
+        let task = match matched.len().checked_sub(MAX_SHOWN) {
+            Some(more @ 1..) => format!("{task}\n\n{more} earlier events are not shown here."),
+            _ => task,
+        };
         // Judged events are out of triage, so they go back when the routine does not start.
         let ids: Vec<i64> = match judged {
             Some(_) => matched.iter().map(|row| row.id).collect(),
@@ -168,6 +189,12 @@ pub(super) async fn start(app: &Arc<App>, user: &Arc<User>, rows: Vec<EventRow>)
                 ),
             }
 
+            for listener in woke {
+                if let Err(error) = user.give_back_listener_wake(listener).await {
+                    log::warn!("events: unable to uncount a start: {error:#}; id={listener}");
+                }
+            }
+
             match user
                 .move_events(&ids, EventState::Woken, EventState::Pending, None)
                 .await
@@ -192,6 +219,63 @@ pub(super) async fn start(app: &Arc<App>, user: &Arc<User>, rows: Vec<EventRow>)
     }
 
     left
+}
+
+/// The newest events, which are the ones a routine's run reads.
+fn shown(rows: &[EventRow]) -> &[EventRow] {
+    &rows[rows.len().saturating_sub(MAX_SHOWN)..]
+}
+
+/// What `heard` leaves to start a routine for: the events of each listener that may start one
+/// now, with all it has waiting. The others wait. Notes in `woke` the starts it counted.
+async fn within_limits(user: &User, heard: Vec<EventRow>, woke: &mut Vec<Uuid>) -> Vec<EventRow> {
+    let mut by_listener: BTreeMap<Uuid, Vec<EventRow>> = BTreeMap::new();
+
+    for row in heard {
+        let id = row.ids["listener_id"]
+            .as_str()
+            .and_then(|id| id.parse().ok());
+        by_listener
+            .entry(id.unwrap_or_default())
+            .or_default()
+            .push(row);
+    }
+
+    let mut starts = Vec::new();
+
+    for (listener, mut rows) in by_listener {
+        // A count that cannot be read lets nothing through; it is tried again later.
+        let may = user.take_listener_wake(listener).await;
+
+        if !may.as_ref().is_ok_and(|may| *may) {
+            if let Err(error) = may {
+                log::warn!("events: unable to count a start: {error:#}; id={listener}");
+            }
+
+            let ids: Vec<i64> = rows.iter().map(|row| row.id).collect();
+
+            if let Err(error) = user
+                .move_events(&ids, EventState::Triaging, EventState::Waiting, None)
+                .await
+            {
+                log::warn!("events: unable to keep events waiting: {error:#}; id={listener}");
+            }
+
+            continue;
+        }
+
+        woke.push(listener);
+
+        match user.claim_listener_events(listener).await {
+            Ok(waited) => rows.extend(waited),
+            Err(error) => log::warn!("events: unable to read what waited: {error:#}"),
+        }
+
+        starts.extend(rows);
+    }
+
+    starts.sort_by_key(|row| row.id);
+    starts
 }
 
 /// Logs what a listener heard for a routine that was turned off since, so no model triages it.

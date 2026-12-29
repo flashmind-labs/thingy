@@ -9,11 +9,11 @@ const routine = { id: "r1", label: "Front door", prompt: "Tell me", schedule: "e
 const noRules = { filter: [], on_change: null, id_field: null, include: [] };
 const door = {
   id: "l1", name: "Doors", source: { http: { url: "https://stream.example.com/events?home=1", method: "get", format: "json_lines", auth: { bearer: { secret: "STREAM_KEY" } } } },
-  rules: { ...noRules, filter: [{ field: "/room", op: "equals", value: "12" }], id_field: "/id" }, routine_id: "r1", enabled: true, state: "connected", why: null, last_event_at: at,
+  rules: { ...noRules, filter: [{ field: "/room", op: "equals", value: "12" }], id_field: "/id" }, routine_id: "r1", enabled: true, state: "connected", why: null, wakes_per_hour: 6, wakes_used: 4, waiting: 0, last_event_at: at,
 };
 const dog = {
   id: "l2", name: "Dog tracker", source: { tractive: { email_secret: "PET_EMAIL", password_secret: "PET_PASSWORD", signals: ["low_battery", "charging"] } },
-  rules: noRules, routine_id: "r2", enabled: false, state: "off", why: null, last_event_at: null,
+  rules: noRules, routine_id: "r2", enabled: false, state: "off", why: null, wakes_per_hour: 6, wakes_used: 0, waiting: 0, last_event_at: null,
 };
 const base = {
   status: linked, settings, list_devices: { devices: [], server: "answered" }, list_crons: [routine, { ...routine, id: "r9", label: "Morning mail", schedule: "0 8 * * *" }],
@@ -53,7 +53,7 @@ test("a Tractive listener is added off, with a new routine", async ({ page }) =>
   const row = sheet.getByRole("group", { name: "Dog tracker" });
   await expect(row).toContainText("No events yet");
   await expect(row.getByRole("switch")).toHaveAttribute("aria-checked", "false");
-  expect(await calls(page, "create_listener")).toEqual([{ name: "Dog tracker", source: dog.source, rules: noRules, starts: { task: { task: "Tell me about the dog" } } }]);
+  expect(await calls(page, "create_listener")).toEqual([{ name: "Dog tracker", source: dog.source, rules: noRules, starts: { task: { task: "Tell me about the dog" } }, wakesPerHour: 6 }]);
 });
 
 test("a listener shows how it is doing, and is edited, turned off and deleted", async ({ page }) => {
@@ -62,11 +62,13 @@ test("a listener shows how it is doing, and is edited, turned off and deleted", 
   const row = sheet.getByRole("group", { name: "Doors" });
   await expect(row).toContainText("HTTP stream at stream.example.com");
   await expect(row).toContainText("Starts Front door");
+  await expect(row).toContainText("4 of 6 wakes this hour");
   await expect(row).not.toContainText("home=1");
 
   // The page reads again by itself, and says why one stopped.
-  await page.evaluate(stopped => window.__navigation.respond("list_listeners", [stopped]), { ...door, state: "needs_user", why: "it refused the saved sign-in" });
+  await page.evaluate(stopped => window.__navigation.respond("list_listeners", [stopped]), { ...door, state: "needs_user", why: "it refused the saved sign-in", waiting: 12 });
   await expect(row).toContainText("Stopped: it refused the saved sign-in");
+  await expect(row).toContainText("12 events wait");
 
   // Text that looks like a number is quoted, so saving another part leaves the rules alone.
   await row.getByRole("button", { name: "Edit" }).click();
@@ -87,14 +89,18 @@ test("a listener shows how it is doing, and is edited, turned off and deleted", 
   await renamed.getByLabel("Value 2").fill("3");
   await renamed.getByLabel("On change of").fill("/open, /level");
   await renamed.getByLabel("For each").fill("/door");
+  await renamed.getByLabel("Wakes an hour").fill("100");
+  await renamed.getByRole("button", { name: "Save" }).click();
+  await expect(renamed.getByRole("alert")).toHaveText("Enter a number from 1 to 60.");
+  await renamed.getByLabel("Wakes an hour").fill("12");
   await renamed.getByRole("button", { name: "Save" }).click();
   await expect(renamed.getByRole("form")).toHaveCount(0);
   await renamed.getByRole("switch").click();
 
-  const same = { id: "l1", name: null, source: null, rules: null, starts: null, enabled: null };
+  const same = { id: "l1", name: null, source: null, rules: null, starts: null, enabled: null, wakesPerHour: null };
   await expect.poll(() => calls(page, "update_listener")).toEqual([
     { ...same, name: "House doors" },
-    { ...same, rules: { filter: [...door.rules.filter, { field: "/level", op: "at_least", value: 3 }], on_change: { fields: ["/open", "/level"], per: "/door" }, id_field: "/id", include: [] } },
+    { ...same, rules: { filter: [...door.rules.filter, { field: "/level", op: "at_least", value: 3 }], on_change: { fields: ["/open", "/level"], per: "/door" }, id_field: "/id", include: [] }, wakesPerHour: 12 },
     { ...same, enabled: false },
   ]);
 
@@ -122,4 +128,50 @@ test("a server without listeners has no page for them", async ({ page }) => {
   const sheet = page.getByRole("dialog", { name: "Settings" });
   await expect(sheet.getByRole("button", { name: /^Secrets/ })).toBeVisible();
   await expect(sheet.getByRole("button", { name: /^Listeners/ })).toHaveCount(0);
+});
+
+test("the live view shows what a stream sends, and its fields fill in the rules", async ({ page }) => {
+  await openDesktop(page, { ...base, list_listeners: [], create_listener: door });
+  const sheet = await openListeners(page);
+  const form = sheet.getByRole("form", { name: "Add a listener" });
+  const live = form.getByRole("group", { name: "Live view", exact: true });
+  await live.getByRole("button", { name: "Listen now" }).click();
+  await expect(form.getByRole("alert")).toContainText("https://");
+  expect(await calls(page, "preview_listener")).toEqual([]);
+
+  await form.getByLabel("Address").fill("https://stream.example.com/events");
+  await live.getByRole("button", { name: "Listen now" }).click();
+  await expect(live.getByRole("status")).toContainText("Connecting");
+  const say = (event: unknown) => page.evaluate(said => {
+    const channel = window.__navigation.calls().filter(call => call.command === "preview_listener").at(-1)?.args.onEvent as { onmessage(event: unknown): void };
+    channel.onmessage(said);
+  }, event);
+  await say({ connected: {} });
+  await expect(live.getByRole("status")).toContainText("Waiting for the first message");
+  await say({ message: { text: JSON.stringify({ id: 1, door: { state: "open" }, room: "12" }) } });
+  await say({ message: { text: JSON.stringify({ id: 2, door: { state: "shut" }, room: "12" }) } });
+  await expect(live.getByRole("status")).toContainText("2 messages");
+
+  const field = (path: string) => live.getByRole("group", { name: path });
+  await expect(field("/door/state")).toContainText("shut");
+  await expect(field("/door/state")).toContainText("2 values so far");
+  await field("/room").getByRole("button", { name: "Only when" }).click();
+  await field("/door/state").getByRole("button", { name: "On change" }).click();
+  await field("/door/state").getByRole("button", { name: "Share" }).click();
+  await field("/id").getByRole("button", { name: "Event id" }).click();
+  await expect(form.getByLabel("Value 1")).toHaveValue('"12"');
+  await expect(form.getByLabel("On change of")).toHaveValue("/door/state");
+  await field("/id").getByRole("button", { name: "Event id" }).click();
+  await expect(form.getByLabel("Event id", { exact: true })).toHaveValue("");
+
+  await live.getByRole("button", { name: "Stop" }).click();
+  await expect(live.getByRole("status")).toContainText("Stopped");
+  expect((await calls(page, "stop_listener_preview")).length).toBeGreaterThan(0);
+
+  await form.getByLabel("Name", { exact: true }).fill("Doors");
+  await form.getByLabel("What to do").fill("Tell me");
+  await form.getByRole("button", { name: "Add listener" }).click();
+  await expect.poll(async () => (await calls(page, "create_listener")).map(call => call.rules)).toEqual([
+    { filter: [{ field: "/room", op: "equals", value: "12" }], on_change: { fields: ["/door/state"], per: null }, id_field: null, include: ["/door/state"] },
+  ]);
 });

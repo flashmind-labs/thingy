@@ -7,6 +7,9 @@ use uuid::Uuid;
 
 pub(super) const MAX_NAME: usize = 120;
 pub(super) const MAX_FIELDS: usize = 20;
+/// How often a listener may start its routine in an hour, unless the user says otherwise.
+pub(crate) const WAKES_PER_HOUR: i32 = 6;
+pub(super) const MAX_WAKES: i32 = 60;
 
 /// Why a listener is refused, worded for the user and the agent alike.
 #[derive(Debug, thiserror::Error)]
@@ -15,6 +18,8 @@ pub(crate) enum Refusal {
     Name,
     #[error(transparent)]
     Source(#[from] SourceError),
+    #[error("A Tractive source has no preview: pick its signals instead.")]
+    TractivePreview,
     #[error("A Tractive source takes signals, not rules.")]
     TractiveRules,
     #[error("A rule takes at most {MAX_FIELDS} fields.")]
@@ -27,6 +32,8 @@ pub(crate) enum Refusal {
     NoSecret { name: SecretName, hosts: String },
     #[error("The secret {name} is not allowed for {hosts}. Allow it there in Settings > Secrets.")]
     SecretHost { name: SecretName, hosts: String },
+    #[error("A listener may start its routine 1 to {MAX_WAKES} times an hour.")]
+    Wakes,
     #[error("The routine is not an event routine that is on with the topic listeners.")]
     Routine,
     #[error("Unable to read what is saved: {0}")]
@@ -41,6 +48,15 @@ pub(crate) fn name(name: &str) -> Result<&str, Refusal> {
         true => Ok(name),
         false => Err(Refusal::Name),
     }
+}
+
+/// How often it may start its routine in an hour.
+pub(crate) fn wakes(per_hour: impl TryInto<i32>) -> Result<i32, Refusal> {
+    per_hour
+        .try_into()
+        .ok()
+        .filter(|wakes| (1..=MAX_WAKES).contains(wakes))
+        .ok_or(Refusal::Wakes)
 }
 
 /// Checks a source and its rules on their own, without what the user saved.
@@ -70,6 +86,16 @@ pub(crate) fn settings(source: &Source, rules: &Rules) -> Result<(), Refusal> {
     }
 
     Ok(())
+}
+
+/// Checks a source to look at. What a tracker sends says where it is, so it has none.
+pub(crate) async fn preview(user: &User, source: &Source) -> Result<(), Refusal> {
+    if matches!(source, Source::Tractive(_)) {
+        return Err(Refusal::TractivePreview);
+    }
+
+    settings(source, &Rules::default())?;
+    secrets(user, source).await
 }
 
 /// Checks that each secret of `source` is saved and allowed for every host that gets it.

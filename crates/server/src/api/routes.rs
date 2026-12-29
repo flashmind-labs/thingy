@@ -268,6 +268,7 @@ pub fn router() -> Router {
         .call(super::listeners::create_listener)
         .call(super::listeners::update_listener)
         .call(super::listeners::delete_listener)
+        .stream(super::listeners::preview_listener)
         .call(super::cloudflare::get_cloudflare)
         .call(super::cloudflare::start_cloudflare_sign_in)
         .call(super::cloudflare::finish_cloudflare_sign_in)
