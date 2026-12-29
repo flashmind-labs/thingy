@@ -244,7 +244,9 @@ fn addresses(args: &Value) -> Vec<String> {
                 .for_each(|item| collect(item, is_address, found)),
             Value::Object(map) => map.iter().for_each(|(key, value)| {
                 let key = key.to_ascii_lowercase();
-                let names = ["url", "urls", "uri", "link"];
+                let names = [
+                    "url", "urls", "uri", "uris", "link", "links", "domain", "host", "website",
+                ];
                 collect(value, names.iter().any(|name| key.ends_with(name)), found);
             }),
             _ => {}
