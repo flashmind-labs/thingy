@@ -91,6 +91,7 @@ test("composer defaults thinking to Settings without Auto and switches models ac
     models: [
       { id: "openai/gpt-6.3-astra", name: "OpenAI: GPT-6.3 Astra", context_length: 400_000, input_price: 1.25, output_price: 10, images: true, audio: false, suggested: true, first_token_ms: 400, reasoning: true },
       { id: "anthropic/claude-sonnet-5.6", name: "Anthropic: Claude Sonnet 5.6", context_length: 200_000, input_price: 2, output_price: 10, images: true, audio: false, suggested: false, first_token_ms: null, reasoning: true },
+      { id: "openai:gpt-6.2-sol", name: "ChatGPT: GPT-6.2-Sol", context_length: 400_000, input_price: null, output_price: null, images: true, audio: false, suggested: true, first_token_ms: null, reasoning: true },
     ],
     decision_models: [],
   };
@@ -117,17 +118,25 @@ test("composer defaults thinking to Settings without Auto and switches models ac
   await expect(thinkingGroup.getByRole("radio", { name: /Auto/ })).toHaveCount(0);
   await expect(thinkingGroup.getByRole("radio", { name: /Default/ })).toHaveAttribute("aria-checked", "true");
 
+  await expect(thinkingGroup.getByRole("radio")).toHaveText([/Default/, "Off", "Minimal", "Low", "Medium", "High", "Extra high", "Max"]);
+
+  // On a narrow screen every level still shows.
+  const wide = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 780 });
+  await expect(thinkingGroup.getByRole("radio", { name: "Max" })).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize(wide);
+
   // Picking a thinking level updates it in place without closing the popover.
-  await thinkingGroup.getByRole("radio", { name: "High" }).click();
+  await thinkingGroup.getByRole("radio", { name: "Extra high" }).click();
   await expect(dialog).toBeVisible();
-  await expect(thinkingGroup.getByRole("radio", { name: "High" })).toHaveAttribute("aria-checked", "true");
-  await expect(modelBtn).toHaveAccessibleName("Model: GPT 6.3 Astra (default), Thinking: High");
+  await expect(thinkingGroup.getByRole("radio", { name: "Extra high" })).toHaveAttribute("aria-checked", "true");
+  await expect(modelBtn).toHaveAccessibleName("Model: GPT 6.3 Astra (default), Thinking: Extra high");
 
   // Search and pick a different model for turn 1 (picking a model closes the popover).
   await dialog.getByRole("combobox", { name: "Search models" }).fill("sonnet");
   await dialog.getByRole("option", { name: /Claude Sonnet 5\.6/ }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(modelBtn).toHaveAccessibleName("Model: Claude Sonnet 5.6, Thinking: High");
+  await expect(modelBtn).toHaveAccessibleName("Model: Claude Sonnet 5.6, Thinking: Extra high");
 
   const sent = () => page.evaluate(() =>
     window.__navigation.calls()
@@ -136,17 +145,17 @@ test("composer defaults thinking to Settings without Auto and switches models ac
   );
   await page.locator("#ask").fill("Turn one");
   await page.locator("#ask").press("Enter");
-  await expect.poll(sent).toEqual([{ thinking: "high", model: "anthropic/claude-sonnet-5.6" }]);
+  await expect.poll(sent).toEqual([{ thinking: "xhigh", model: "anthropic/claude-sonnet-5.6" }]);
 
   // Switch back to default model on turn 2 in the same chat.
   await modelBtn.click();
   await page.getByRole("option", { name: /Default.*GPT 6\.3 Astra/ }).click();
-  await expect(modelBtn).toHaveAccessibleName("Model: GPT 6.3 Astra (default), Thinking: High");
+  await expect(modelBtn).toHaveAccessibleName("Model: GPT 6.3 Astra (default), Thinking: Extra high");
   await page.locator("#ask").fill("Turn two");
   await page.locator("#ask").press("Enter");
   await expect.poll(sent).toEqual([
-    { thinking: "high", model: "anthropic/claude-sonnet-5.6" },
-    { thinking: "high", model: null },
+    { thinking: "xhigh", model: "anthropic/claude-sonnet-5.6" },
+    { thinking: "xhigh", model: null },
   ]);
 
   // Escape closes the popover without affecting the open chat.
@@ -168,6 +177,14 @@ test("composer defaults thinking to Settings without Auto and switches models ac
   await page.keyboard.press("Enter");
   await expect(modelBtn).toHaveAccessibleName("Model: Claude Sonnet 5.6, Thinking: High");
   await expect(page.locator("#ask")).toBeFocused();
+
+  // A ChatGPT plan model thinks at Low at the least.
+  await modelBtn.click();
+  await dialog.getByRole("button", { name: "ChatGPT" }).click();
+  await dialog.getByRole("option", { name: /GPT 6\.2 Sol/ }).click();
+  await modelBtn.click();
+  await expect(thinkingGroup.getByRole("radio")).toHaveText([/Default/, "Off", "Low", "Medium", "High", "Extra high", "Max"]);
+  await page.keyboard.press("Escape");
 
   // A new chat starts back on Settings' default thinking and model.
   await page.evaluate(() => window.__navigation.open({ chat: { session: null } }));

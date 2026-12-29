@@ -3,7 +3,7 @@
 // OpenRouter's models that call tools, and an id typed in. Each job also
 // has a thinking level.
 
-import { THINKING_PICKS, type ThinkingLevel } from "../chat/thinking-state.ts";
+import { pickLabel, THINKING_PICKS, type ThinkingLevel } from "../chat/thinking-state.ts";
 
 /// The job a model does (ModelUse): typed chats, spoken turns, or work beside
 /// the chats. "background" is the memory keeper.
@@ -21,11 +21,8 @@ export interface ModelSetting {
   /// The thinking level the owner picked; null runs at `default_thinking`.
   thinking: ThinkingLevel | null;
   /// The level it thinks at with no pick; null from a server without thinking picks.
-  default_thinking: ReasoningLevel | null;
+  default_thinking: ThinkingLevel | null;
 }
-
-/// Every level the server may name (ReasoningLevel); Settings picks among four of them.
-export type ReasoningLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 /// The model one job runs on, and the job it follows with no pick (JobModel).
 export interface JobModel {
@@ -465,21 +462,18 @@ export function jobThinking(models: OwnerModels, use: ModelUse): JobThinking {
   return settingOf(models, use).thinking ?? "default";
 }
 
-/// A level as Settings names it, such as "Medium".
-export function levelLabel(level: ReasoningLevel): string {
-  switch (level) {
-    case "xhigh": return "Extra high";
-    case "max": return "Max";
-    case "minimal": return "Minimal";
-    default: return THINKING_PICKS.find(choice => choice.pick === level)?.label ?? level;
-  }
+/// Whether `model` can think at `level`. Low is the least a ChatGPT plan model thinks.
+export function takesThinking(model: ListedModel, level: ThinkingLevel): boolean {
+  if (level === "off") return true;
+  if (model.reasoning === false) return false;
+  return level !== "minimal" || !isChatGptModel(model.id);
 }
 
 /// The label of `use`'s thinking button: the picked level, or the one it runs at with none.
 export function thinkingLabel(models: OwnerModels, use: ModelUse): string {
   const setting = settingOf(models, use);
-  if (setting.thinking) return levelLabel(setting.thinking);
-  return setting.default_thinking ? `${levelLabel(setting.default_thinking)} (default)` : "Default";
+  if (setting.thinking) return pickLabel(setting.thinking);
+  return setting.default_thinking ? `${pickLabel(setting.default_thinking)} (default)` : "Default";
 }
 
 /// The thinking choices for `use`: "Same as default", with the level that means, then
@@ -488,10 +482,10 @@ export function thinkingLabel(models: OwnerModels, use: ModelUse): string {
 export function thinkingChoices(models: OwnerModels, use: ModelUse, listed: readonly ListedModel[] | null): { pick: JobThinking; label: string; hint: string }[] {
   const setting = settingOf(models, use);
   const follows = models.jobs.find(job => job.job === use)?.follows ?? null;
-  const level = setting.default_thinking ? levelLabel(setting.default_thinking) : "The server's level";
+  const level = setting.default_thinking ? pickLabel(setting.default_thinking) : "The server's level";
   const hint = follows ? `${level}, as ${jobTitle(follows)} thinks` : `${level}, the server's level`;
-  const reasons = currentModel(models, use, listed).reasoning !== false;
+  const model = currentModel(models, use, listed);
   const levels = THINKING_PICKS
-    .filter(choice => reasons || choice.pick === "off" || choice.pick === setting.thinking);
+    .filter(choice => takesThinking(model, choice.pick) || choice.pick === setting.thinking);
   return [{ pick: "default", label: "Same as default", hint }, ...levels];
 }

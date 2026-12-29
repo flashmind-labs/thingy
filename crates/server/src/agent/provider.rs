@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use flashmind::llm::responses::{AccessTokenSource, ResponsesProvider};
 use flashmind::types::{
     CompletionRequest, CompletionStream, LlmProvider, Model, ModelCapabilities, ModelInfo,
-    Provider, SttRequest, TtsRequest, Voice,
+    Provider, ReasoningLevel, SttRequest, TtsRequest, Voice,
 };
 use futures::stream;
 use secrecy::ExposeSecret;
@@ -444,10 +444,17 @@ impl LlmProvider for MultiProvider {
         }
     }
 
-    fn complete(&self, request: CompletionRequest) -> CompletionStream {
+    fn complete(&self, mut request: CompletionRequest) -> CompletionStream {
         match request.model.provider {
             Provider::OpenAi => match self.chatgpt() {
-                Some(slot) => slot.provider.complete(request),
+                Some(slot) => {
+                    // Low is the least a ChatGPT plan model thinks; OpenRouter maps levels itself.
+                    if request.reasoning == ReasoningLevel::Minimal {
+                        request.reasoning = ReasoningLevel::Low;
+                    }
+
+                    slot.provider.complete(request)
+                }
                 None => Box::pin(stream::once(async { Err(anyhow!(CHATGPT_NOT_CONNECTED)) })),
             },
             _ => match self.openrouter_for_chat() {

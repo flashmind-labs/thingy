@@ -1848,7 +1848,8 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .dbar:not([data-mode="window"]) .dmodel-pick :is(.dmodel-rail button[aria-pressed="true"], .dmodel-row.hi, .dmodel-row.on, .dmodel-think button.hi, .dmodel-think button.on) { background: var(--selected); box-shadow: none }
 .dbar:not([data-mode="window"]) .dmodel-foot { background: color-mix(in srgb, var(--ink) 35%, transparent) }
 .dbar:not([data-mode="window"]) .dmodel-rows { scrollbar-width: none }
-@media (max-width: 520px) { .dmodel-pick { grid-template-columns: 48px minmax(0, 1fr) } .dmodel-rail { padding: 10px 6px } .dmodel-rail button { justify-content: center; padding: 0 } .dmodel-rail .dmodel-rname { display: none } .dmodel-think { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--border); padding-top: 10px } }
+.dbar:not([data-mode="window"]) .dmodel-think button { min-height: 29px; padding-block: 4px }
+@media (max-width: 520px) { .dmodel-pick { grid-template-columns: 48px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto } .dmodel-rail { padding: 10px 6px } .dmodel-rail button { justify-content: center; padding: 0 } .dmodel-rail .dmodel-rname { display: none } .dmodel-think { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--border); padding: 10px 6px; display: flex; flex-wrap: wrap } .dmodel-think :is(h5, p) { flex: 0 0 100%; box-sizing: border-box; margin: 0; padding: 0 10px 4px } .dmodel-think button { margin: 0 } }
 .dthinkmenu { min-width: 200px; outline: 0 }
 .dthinkmenu [role="menu"] { outline: 0 }
 .dthinkmenu [role="menuitemradio"] { display: flex; align-items: baseline; gap: 8px; box-sizing: border-box; width: 100%; padding: 5px 10px 5px 22px; border-radius: 5px; font-size: 12px; color: var(--fg); cursor: pointer; outline: 0; position: relative }

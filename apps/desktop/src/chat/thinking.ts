@@ -6,10 +6,10 @@ import { createStore } from "zustand";
 import { changeListeners, PANE, S } from "../bar/core.ts";
 import { onShownChange } from "../ui/active.ts";
 import { chatModels, defaultChatThinking } from "./model.ts";
-import { adopt, choose, overrideOf, picksOf, savePicks, storedPicks, type Picks, type ThinkingLevel } from "./thinking-state.ts";
+import { adopt, choose, overrideOf, picksOf, savePicks, storedPicks, THINKING_LEVELS, type Picks, type ThinkingLevel } from "./thinking-state.ts";
 
 const STORE_KEY = "chat.thinking";
-const STORED = picksOf(z.enum(["off", "low", "medium", "high"]));
+const STORED = picksOf(z.enum(THINKING_LEVELS));
 
 interface PicksState { picks: Picks<ThinkingLevel>; session: string | null }
 

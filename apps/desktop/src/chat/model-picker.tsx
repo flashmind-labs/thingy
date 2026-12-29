@@ -10,7 +10,7 @@ import { pushLayer } from "../ui/escape.ts";
 import { dialogOpen } from "../ui/parts.ts";
 import { commandKey, MOBILE } from "../ui/platform.ts";
 import { Badge } from "../settings/model-badge.tsx";
-import { type ProviderAuthStatus, type ListedModel } from "../settings/models-state.ts";
+import { takesThinking, type ProviderAuthStatus, type ListedModel } from "../settings/models-state.ts";
 import {
   BAR_PICKER_MARGIN,
   BAR_PICKER_SIZE,
@@ -275,7 +275,7 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
   };
 
   const pill = modelPillView(shortModelName(activeListed.name), !isDefaultModel, activeThinking, !isDefaultThinking, reasons);
-  const thinkingChoices = THINKING_PICKS.filter(choice => reasons || choice.pick === "off" || choice.pick === activeThinking);
+  const thinkingChoices = THINKING_PICKS.filter(choice => takesThinking(activeListed, choice.pick) || choice.pick === activeThinking);
   const dialogStyle: CSSProperties | undefined = place
     ? {
       top: `${place.top}px`,

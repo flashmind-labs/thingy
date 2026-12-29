@@ -1,7 +1,7 @@
 // Per-chat model overrides and pure view-model helpers for the Beep-style
 // combined model and thinking picker in the composer.
 
-import { formatContext, isChatGptModel, pricePair, seconds, SHOWN, typedModel, vendorOf, type ListedModel, type ProviderAuthStatus } from "../settings/models-state.ts";
+import { formatContext, isChatGptModel, pricePair, seconds, SHOWN, takesThinking, typedModel, vendorOf, type ListedModel, type ProviderAuthStatus } from "../settings/models-state.ts";
 import { pickLabel, THINKING_PICKS, type ThinkingLevel } from "./thinking-state.ts";
 
 /// Model provider shown in the model picker's left rail.
@@ -184,7 +184,7 @@ const normalizeSearch = (text: string) => text.toLowerCase().replace(/[-_]/g, ".
 const wordsOf = (text: string) => normalizeSearch(text).split(/\s+/).filter(Boolean);
 
 const startsThinking = (word: string, level: { pick: ThinkingLevel; label: string }) =>
-  level.pick.startsWith(word) || level.label.toLowerCase().startsWith(word);
+  level.pick.startsWith(word) || level.label.toLowerCase().split(" ").some(part => part.startsWith(word));
 
 /// Matches `models` against normalized search `words`.
 function filterModels(models: readonly ListedModel[], words: readonly string[]): ListedModel[] {
@@ -274,9 +274,9 @@ export function chatModelRows(
       const rest = words.filter(word => !startsThinking(word, choice));
       if (rest.length === words.length) continue;
 
-      const restMatches = filterModels(scoped, rest).filter(model => model.reasoning !== false || choice.pick === "off");
+      const restMatches = filterModels(scoped, rest).filter(model => takesThinking(model, choice.pick));
       if (rest.length === 0) {
-        if (includeDefault && (defaultModel.reasoning !== false || choice.pick === "off")) {
+        if (includeDefault && takesThinking(defaultModel, choice.pick)) {
           rows.push({ kind: "default", model: defaultModel.id, label: `Default · ${choice.label}`, note: defaultShort, thinking: choice.pick });
         }
         continue;

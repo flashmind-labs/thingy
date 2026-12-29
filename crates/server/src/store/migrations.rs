@@ -163,6 +163,7 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
     migration!(153, "routine starts fresh", "0153_routine_starts_fresh"),
     migration!(154, "listeners", "0154_listeners"),
     migration!(155, "wake tokens", "0155_wake_tokens"),
+    migration!(158, "all thinking levels", "0158_all_thinking_levels"),
 ];
 
 /// The last migration before the transcript backfill runs.

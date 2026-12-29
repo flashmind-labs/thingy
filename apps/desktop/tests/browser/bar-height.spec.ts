@@ -127,6 +127,7 @@ test("the bar's model picker floats over the bar without stretching it, and its 
   await page.locator("#ask").press("Meta+Shift+m");
   await expect(picker).toBeVisible();
   await expect(picker.getByText(/close$/)).toBeInViewport({ ratio: 1 });
+  await expect(picker.getByRole("radio", { name: "Max" })).toBeInViewport({ ratio: 1 });
   await expect.poll(async () => { const box = await picker.boundingBox(); return box !== null && box.height === 340 && box.y + box.height <= currentHeight(); }).toBe(true);
   const barHeight = () => page.locator("#bar").evaluate(el => el.getBoundingClientRect().height);
   expect(await barHeight()).toBe(closed);

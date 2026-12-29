@@ -99,9 +99,9 @@ test("each job lists what it does and picks its own model, following another's u
   const thought = { ...picked, jobs: picked.jobs.map(entry => entry.job === "helpers" ? job("helpers", "chat", flash, false, "high") : entry) };
   await page.evaluate(value => window.__navigation.respond("set_job_thinking", value), thought);
   await thinking.click();
-  await expect(page.getByRole("menuitemradio")).toHaveText([/Same as defaultLow, as Chat thinks/, /Off/, /Low/, /Medium/, /High/]);
+  await expect(page.getByRole("menuitemradio")).toHaveText([/Same as defaultLow, as Chat thinks/, /Off/, /Minimal/, /Low/, /Medium/, /High/, /Extra high/, /Max/]);
   if (shots) await page.screenshot({ path: `${shots}/models-jobs-thinking.png` });
-  await page.getByRole("menuitemradio", { name: /High/ }).click();
+  await page.getByRole("menuitemradio", { name: /^High/ }).click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_job_thinking").map(call => call.args))).toEqual([{ kind: "helpers", thinking: "high" }]);
   await expect(thinking).toHaveAccessibleName("Thinking: High");
   await expect(sheet).toBeVisible();

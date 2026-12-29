@@ -15,6 +15,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+use strum::VariantArray;
 use tokio::{sync::Semaphore, time::timeout};
 use uuid::Uuid;
 
@@ -375,6 +376,49 @@ async fn shown(user: &crate::account::user::User, chat: Uuid) -> Vec<StoredBody>
         .into_iter()
         .map(|message| message.body)
         .collect()
+}
+
+#[tokio::test]
+async fn a_chat_thinks_at_every_level_and_keeps_it() {
+    let db = TestDb::new().await.expect("a test database");
+    let alice = Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    };
+    let provider = Arc::new(Thinks::default());
+    let app = app_on(db.store().await.expect("a store"), provider.clone()).await;
+    let user = app.user_for(&alice);
+
+    for &level in ReasoningLevel::VARIANTS {
+        let chat = Uuid::new_v4();
+        let asked = Message {
+            thinking: Some(level),
+            ..message(chat)
+        };
+        let crate::store::CreateRun::Created(run) =
+            app.submit(&user, asked).await.expect("submitted")
+        else {
+            panic!("the run was not created");
+        };
+
+        if let Some(live) = app.live(&run.id).await {
+            timeout(Duration::from_secs(30), live.done.cancelled())
+                .await
+                .expect("the turn finishes");
+        }
+
+        let kept = shown(&user, chat)
+            .await
+            .into_iter()
+            .find_map(|body| match body {
+                StoredBody::User { turn, .. } => turn.auto_thinking,
+                _ => None,
+            });
+        assert_eq!(kept, Some(level));
+    }
+
+    let levels = provider.levels.lock().expect("the levels are available");
+    assert_eq!(levels.as_slice(), ReasoningLevel::VARIANTS);
 }
 
 #[tokio::test]

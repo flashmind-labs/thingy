@@ -3,8 +3,9 @@
 
 import { z } from "zod/v4";
 
-/// A thinking level the composer picks, as `ReasoningLevel` names it.
-export type ThinkingLevel = "off" | "low" | "medium" | "high";
+/// Every thinking level, as the server's `ReasoningLevel` names them, least first.
+export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 
 /// Fallback thinking level before Settings > Models has loaded, matching the server default.
 export const DEFAULT_THINKING: ThinkingLevel = "low";
@@ -12,9 +13,12 @@ export const DEFAULT_THINKING: ThinkingLevel = "low";
 /// The picker's choices, in order, with their labels.
 export const THINKING_PICKS: readonly { pick: ThinkingLevel; label: string; hint: string }[] = [
   { pick: "off", label: "Off", hint: "Answers straight away" },
+  { pick: "minimal", label: "Minimal", hint: "Thinks the least" },
   { pick: "low", label: "Low", hint: "Thinks briefly" },
   { pick: "medium", label: "Medium", hint: "Thinks it through" },
-  { pick: "high", label: "High", hint: "Thinks longest" },
+  { pick: "high", label: "High", hint: "Thinks hard" },
+  { pick: "xhigh", label: "Extra high", hint: "Thinks harder" },
+  { pick: "max", label: "Max", hint: "Thinks longest" },
 ];
 
 /// The per-chat overrides, and the one a new chat takes when it begins.
@@ -30,18 +34,9 @@ const NO_PICKS: Picks<never> = { chats: {}, fresh: null };
 export const picksOf = <T extends string>(value: z.ZodType<T>): z.ZodType<Picks<T>> =>
   z.object({ chats: z.record(z.string(), value), fresh: value.nullable() });
 
-/// Maps any server `ReasoningLevel` (or null) onto one of the four composer levels.
+/// The server's level, or the default for none and for one this app does not know.
 export function normalizeThinking(level: string | null): ThinkingLevel {
-  switch (level) {
-    case "off": return "off";
-    case "minimal":
-    case "low": return "low";
-    case "medium": return "medium";
-    case "high":
-    case "xhigh":
-    case "max": return "high";
-    default: return DEFAULT_THINKING;
-  }
+  return THINKING_LEVELS.find(known => known === level) ?? DEFAULT_THINKING;
 }
 
 /// The explicit override for chat `session` (or a new chat when null); null follows Settings.
