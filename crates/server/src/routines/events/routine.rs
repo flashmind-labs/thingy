@@ -1,6 +1,6 @@
 //! Routines that start on an app event instead of at a time, with a schedule of `event:<topic>`.
 
-use super::{Topic, gate, pipeline};
+use super::{EventKind, Topic, Verdict, gate, pipeline};
 use crate::{
     account::user::User,
     agent::decision::Criteria,
@@ -9,10 +9,15 @@ use crate::{
         cron::{self, Start, Task},
         wake::Rule,
     },
-    store::{EventRoutine, EventRow, EventState},
+    store::{EventRoutine, EventRow, EventState, NewTriage},
 };
 use chrono::Utc;
-use std::{collections::HashSet, fmt, str::FromStr, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+    str::FromStr,
+    sync::Arc,
+};
 use strum::ParseError;
 
 const PREFIX: &str = "event:";
@@ -74,7 +79,7 @@ pub(super) async fn start(app: &Arc<App>, user: &Arc<User>, rows: Vec<EventRow>)
     for EventRoutine { job, topic } in routines {
         let of_topic: Vec<EventRow> = rows
             .iter()
-            .filter(|row| row.kind.topic() == topic)
+            .filter(|row| row.kind.topic() == topic && row.is_for(&job.id.to_string()))
             .cloned()
             .collect();
 
@@ -83,6 +88,8 @@ pub(super) async fn start(app: &Arc<App>, user: &Arc<User>, rows: Vec<EventRow>)
         }
 
         let judged = match user.decision() {
+            // Its listener's rules picked them already, for this routine alone.
+            _ if topic == Topic::Listeners => Some(HashMap::new()),
             Some(decision) => {
                 let about = format!("The routine's task:\n{}", job.task);
                 gate::judge(
@@ -172,7 +179,33 @@ pub(super) async fn start(app: &Arc<App>, user: &Arc<User>, rows: Vec<EventRow>)
         });
     }
 
-    rows.into_iter()
+    let left: Vec<EventRow> = rows
+        .into_iter()
         .filter(|row| !taken.contains(&row.id))
-        .collect()
+        .collect();
+    let (heard, left): (Vec<EventRow>, Vec<EventRow>) = left
+        .into_iter()
+        .partition(|row| row.kind == EventKind::Listener);
+
+    if !heard.is_empty() {
+        ignore(user, &heard).await;
+    }
+
+    left
+}
+
+/// Logs what a listener heard for a routine that was turned off since, so no model triages it.
+async fn ignore(user: &User, heard: &[EventRow]) {
+    let ids: Vec<i64> = heard.iter().map(|row| row.id).collect();
+    let entry = NewTriage {
+        verdict: Verdict::Ignore,
+        urgency: None,
+        summary: None,
+        reason: "The routine it was for is off",
+        refs: &[],
+    };
+
+    if let Err(error) = user.log_triage(&entry, &ids).await {
+        log::warn!("events: unable to log ignored events: {error:#}; user={user}");
+    }
 }

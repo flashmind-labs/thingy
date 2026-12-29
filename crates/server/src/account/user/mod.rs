@@ -11,6 +11,7 @@ mod feed_sync;
 mod firecrawl;
 mod keys;
 mod learned;
+mod listeners;
 mod machines;
 mod mcp;
 mod mcp_config;

@@ -107,6 +107,8 @@ const MOVED: &[(&str, &[&str])] = &[
     ("app_notices", &[]),
     // Inbound webhooks move with the account.
     ("webhooks", &[]),
+    // Event listeners move with the account, as the routines they start do.
+    ("listeners", &[]),
     // Custom bots move with the account.
     ("bots", &[]),
     // Per-user integration keys move with the account; target's key wins on clash.

@@ -25,6 +25,8 @@ use uuid::Uuid;
 
 /// How long a prompt that waits for its chat pauses while the last run there is being saved.
 const BUSY_RETRY: Duration = Duration::from_secs(1);
+/// How long shutdown waits for the listeners to store what they heard.
+const LISTENERS_WAIT: Duration = Duration::from_secs(5);
 /// How long shutdown waits for the users' Rayfish and Tailscale processes.
 const NETWORKS_WAIT: Duration = Duration::from_secs(7);
 
@@ -353,6 +355,8 @@ impl App {
     pub async fn shutdown(&self) {
         // Read by runs as they stop, so they end as interrupted, not cancelled.
         self.shutting_down.store(true, Ordering::Relaxed);
+        // First, so what they heard is stored for the next start.
+        self.listeners.stop(LISTENERS_WAIT).await;
         self.events.stop();
         self.watchers.stop();
         self.subagents.stop();

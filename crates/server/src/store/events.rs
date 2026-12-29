@@ -52,6 +52,11 @@ pub struct EventRow {
 }
 
 impl EventRow {
+    /// Whether it may start `routine`: what a listener heard is for the one routine it names.
+    pub(crate) fn is_for(&self, routine: &str) -> bool {
+        self.kind != EventKind::Listener || self.ids["routine_id"] == routine
+    }
+
     /// The mail thread it is new mail in, when its app says.
     pub(crate) fn mail_thread(&self) -> Option<MailThread> {
         if self.kind != EventKind::NewMail {

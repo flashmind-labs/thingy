@@ -1,7 +1,7 @@
 //! Credentials a user adds once, kept sealed.
 
 mod check;
-mod net;
+pub(crate) mod net;
 mod seal;
 
 pub use check::host_client;

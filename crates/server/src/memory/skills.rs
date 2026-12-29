@@ -109,6 +109,14 @@ pub const BUILTIN_WEBHOOK_SETUP: BuiltinSkill = BuiltinSkill {
     listing: Listing::Named,
 };
 
+/// Setting up an event listener, named by the prompt's part on listeners.
+pub const BUILTIN_LISTENER_SETUP: BuiltinSkill = BuiltinSkill {
+    name: "listener-setup",
+    description: "Keep a connection open to an outside event stream (HTTP, WebSocket, MQTT or a Tractive pet tracker) that starts a routine",
+    body: include_str!("../../prompts/skills/listener-setup.md"),
+    listing: Listing::Named,
+};
+
 /// What to do when macOS denies a command, named by the prompt's part on commands.
 pub const BUILTIN_MAC_PERMISSIONS: BuiltinSkill = BuiltinSkill {
     name: "mac-permissions",
@@ -133,6 +141,7 @@ pub const BUILTINS: &[BuiltinSkill] = &[
     BUILTIN_DRAWINGS,
     BUILTIN_3D_SCENES,
     BUILTIN_WEBHOOK_SETUP,
+    BUILTIN_LISTENER_SETUP,
     BUILTIN_MAC_PERMISSIONS,
     BUILTIN_BUILD_MCP,
 ];

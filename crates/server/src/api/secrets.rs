@@ -42,11 +42,13 @@ pub(super) async fn add_secret(
     let hosts = hosts_of(&hosts)?;
     let value = value_of(&value)?;
 
-    match cx
+    let added = cx
         .user
         .add_secret(&cx.app.credential_key, &name, &value, &hosts)
-        .await?
-    {
+        .await?;
+    cx.app.listeners.refresh();
+
+    match added {
         Some(row) => Ok(secret(row)),
         None => Err(ApiError::bad_request(format!(
             "You already have a secret named {name}: change it instead."
@@ -65,18 +67,23 @@ pub(super) async fn update_secret(
         value: value.as_ref(),
     };
 
-    match cx
+    let updated = cx
         .user
         .update_secret(&cx.app.credential_key, name.trim(), change)
-        .await?
-    {
+        .await?;
+    cx.app.listeners.refresh();
+
+    match updated {
         Some(row) => Ok(secret(row)),
         None => Err(ApiError::NotFound {}),
     }
 }
 
 pub(super) async fn delete_secret(cx: Cx, DeleteSecret { name }: DeleteSecret) -> Reply<()> {
-    match cx.user.delete_secret(name.trim()).await? {
+    let deleted = cx.user.delete_secret(name.trim()).await?;
+    cx.app.listeners.refresh();
+
+    match deleted {
         true => Ok(()),
         false => Err(ApiError::NotFound {}),
     }

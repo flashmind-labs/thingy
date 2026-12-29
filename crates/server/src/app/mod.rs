@@ -154,6 +154,8 @@ pub struct App {
     cloudflare: cloudflare::Cloudflare,
     /// Account events on their way to the agent (see `crate::routines::events`).
     pub events: crate::routines::events::Hub,
+    /// Connections kept open to outside event streams (see `crate::routines::listeners`).
+    pub listeners: crate::routines::listeners::Hub,
     /// Sub-agent runs: event triage, and the agents chat turns spawn.
     pub subagents: crate::agent::subagents::Subagents,
     /// The agents running in chat turns, and their calls waiting for the user.
@@ -410,6 +412,7 @@ impl App {
             server_id,
             cloudflare: cloudflare::Cloudflare::default(),
             events: crate::routines::events::Hub::default(),
+            listeners: crate::routines::listeners::Hub::default(),
             subagents,
             agents: agents::Agents::default(),
             instance: Instance::new(instance),

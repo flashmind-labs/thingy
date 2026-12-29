@@ -297,6 +297,10 @@ pub async fn run(config_path: &Path) -> Result<()> {
             ..thingy_server::routines::events::Settings::default()
         },
     );
+    thingy_server::routines::listeners::start(
+        &app,
+        thingy_server::routines::listeners::Settings::default(),
+    )?;
     thingy_server::memory::watchers::start(
         &app,
         thingy_server::memory::watchers::Settings::new(&config.watchers, app.llm()),

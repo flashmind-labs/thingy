@@ -47,6 +47,7 @@ mod highlights;
 mod instance;
 pub(crate) use habits::DuplicateHabit;
 pub use habits::{HabitDay, HabitStatus, HabitSummary};
+mod listeners;
 mod location;
 mod memories;
 mod merge;
@@ -96,6 +97,7 @@ pub use events::{EventRow, EventState, NewTriage, RecentEvent, TriageRow, Trigge
 pub use feeds::Feed;
 pub use files::{NewAttachment, NewFile, NewPicture, PicturesOf};
 pub(crate) use grants::{GrantRow, NewGrant};
+pub use listeners::{ListenerRow, NewListener, UpdateListener};
 pub use location::Location;
 pub(crate) use memories::MAX_ROWS as MAX_MEMORY_ROWS;
 pub(crate) use memories::{Candidates, Improvement, Moved, ObservationWrite, time_text};

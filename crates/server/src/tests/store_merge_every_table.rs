@@ -188,6 +188,8 @@ const BOTH: &[&str] = &[
      VALUES ($1, '2026-01-01', 'opus', 'thingy', 2)",
     "INSERT INTO webhooks (id, user_id, name, token)
      VALUES ('wh-{t}', $1, 'Deploy', 'tok-{t}')",
+    "INSERT INTO listeners (id, user_id, name, source, rules, routine_id)
+     VALUES (gen_random_uuid(), $1, 'Dog', '{}', '{}', 'cron-{t}')",
     "INSERT INTO bots (id, user_id, name)
      VALUES ('bot-{t}', $1, 'Bot {t}')",
     "INSERT INTO user_integrations (user_id, provider, secret, last4)

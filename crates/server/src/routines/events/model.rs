@@ -32,6 +32,8 @@ pub enum EventApp {
     Github,
     #[strum(serialize = "webhook")]
     Webhook,
+    #[strum(serialize = "listener")]
+    Listener,
 }
 
 impl EventApp {
@@ -44,6 +46,7 @@ impl EventApp {
             EventApp::GoogleCalendar => "Google Calendar",
             EventApp::Github => "GitHub",
             EventApp::Webhook => "Webhook",
+            EventApp::Listener => "Listener",
         }
     }
 }
@@ -89,6 +92,8 @@ pub enum EventKind {
     GithubOther,
     /// An inbound custom webhook delivery.
     Webhook,
+    /// Something one of the user's listeners heard.
+    Listener,
 }
 
 impl EventKind {
@@ -108,6 +113,7 @@ impl EventKind {
             EventKind::ThreadActivity => Topic::GithubActivity,
             EventKind::GithubOther => Topic::GithubOther,
             EventKind::Webhook => Topic::Webhooks,
+            EventKind::Listener => Topic::Listeners,
         }
     }
 
@@ -162,10 +168,12 @@ pub enum Topic {
     GithubOther,
     #[strum(serialize = "webhooks")]
     Webhooks,
+    #[strum(serialize = "listeners")]
+    Listeners,
 }
 
 impl Topic {
-    pub const ALL: [Topic; 11] = [
+    pub const ALL: [Topic; 12] = [
         Topic::Mail,
         Topic::CalendarChanges,
         Topic::CalendarUpcoming,
@@ -177,6 +185,7 @@ impl Topic {
         Topic::GithubActivity,
         Topic::GithubOther,
         Topic::Webhooks,
+        Topic::Listeners,
     ];
 
     /// Whether a user who never chose gets it.
@@ -201,6 +210,9 @@ impl Topic {
             }
             Topic::GithubOther => "Every other GitHub notification",
             Topic::Webhooks => "Incoming custom webhooks",
+            Topic::Listeners => {
+                "What the user's own event listeners hear; each starts its own routine"
+            }
         }
     }
 }
@@ -217,6 +229,8 @@ pub enum Source {
     Poll,
     /// An inbound HTTP webhook delivery.
     Webhook,
+    /// A connection the server keeps open.
+    Listener,
 }
 
 /// What makes two events the same happening, such as `gmail:<message id>`.

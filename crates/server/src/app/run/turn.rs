@@ -45,6 +45,7 @@ use crate::{
     routines::cron::{self, Sees},
     routines::events,
     routines::history::{self, Outcome, PastRun},
+    routines::listeners,
     routines::waits,
     routines::wake,
     store::{
@@ -524,6 +525,35 @@ impl App {
                         user: user.clone(),
                     }));
                 }
+            }
+        }
+
+        // Event listeners sign in as the user, so custom bots get none.
+        if bot.is_none() {
+            registry.register(Arc::new(listeners::tools::ListListenersTool {
+                app: self.clone(),
+                user: user.clone(),
+            }));
+
+            if !background {
+                registry.register(Arc::new(listeners::tools::CreateListenerTool {
+                    app: self.clone(),
+                    user: user.clone(),
+                    approved: allowed_once.clone(),
+                    untrusted,
+                }));
+                registry.register(Arc::new(listeners::tools::UpdateListenerTool {
+                    app: self.clone(),
+                    user: user.clone(),
+                    approved: allowed_once.clone(),
+                    untrusted,
+                }));
+                registry.register(Arc::new(listeners::tools::DeleteListenerTool {
+                    app: self.clone(),
+                    user: user.clone(),
+                    approved: allowed_once.clone(),
+                    untrusted,
+                }));
             }
         }
 

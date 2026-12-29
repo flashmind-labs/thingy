@@ -1,6 +1,7 @@
 //! A secret's name, the hosts it may go to and the placeholder a command
 //! gets instead of its value.
 
+use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 use thiserror::Error;
 
@@ -47,8 +48,23 @@ pub enum NameError {
 
 /// A secret's name, which is also its environment variable, such as
 /// `GITHUB_TOKEN`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct SecretName(String);
+
+impl TryFrom<String> for SecretName {
+    type Error = NameError;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        name.parse()
+    }
+}
+
+impl From<SecretName> for String {
+    fn from(name: SecretName) -> Self {
+        name.0
+    }
+}
 
 impl FromStr for SecretName {
     type Err = NameError;

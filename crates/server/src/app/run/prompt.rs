@@ -69,6 +69,10 @@ const PARTS: &[Part] = &[
         text: include_str!("../../../prompts/assistant/webhooks.md"),
     },
     Part {
+        when: |offer| offer.has("listener_create"),
+        text: include_str!("../../../prompts/assistant/listeners.md"),
+    },
+    Part {
         when: |offer| offer.has("send_file"),
         text: include_str!("../../../prompts/assistant/files.md"),
     },

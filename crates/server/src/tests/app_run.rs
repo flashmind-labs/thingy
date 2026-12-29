@@ -717,12 +717,46 @@ const MAKES_WEBHOOK: &str = "const made = await tools.webhook_create({ name: 'De
     });
     return { made: made.ok, listed: listed.output.includes('Deploys'), unknown: unknown.ok };";
 
-/// Runs `MAKES_WEBHOOK`, answering its card with `decision`; the script's result, and the names
-/// of the tools the saved turn shows with whether each went through.
-async fn script_answered(decision: ApprovalDecision) -> (String, Vec<(String, bool)>) {
+/// Tries a listener without its secret, then makes one, which asks, and lists it.
+const MAKES_LISTENER: &str = "const routine = await tools.event_routine({
+        topic: 'listeners', label: 'Dog', task: 'Tell me about the dog',
+    });
+    const id = routine.output.match(/`([0-9a-f-]{36})`/)[1];
+    const unsaved = await tools.listener_create({
+        name: 'Dog', routine: id, source: { tractive: {
+            email_secret: 'TRACTIVE_EMAIL', password_secret: 'TRACTIVE_PASSWORD',
+            signals: ['low_battery'],
+        } },
+    });
+    const inside = await tools.listener_create({
+        name: 'Dog', routine: id,
+        source: { http: { url: 'https://10.0.0.1/', format: 'json_lines' } },
+    });
+    const made = await tools.listener_create({
+        name: 'Doors', routine: id,
+        source: { http: { url: 'https://stream.example.test/', format: 'json_lines' } },
+    });
+    const listed = await tools.listener_list();
+    return { unsaved: unsaved.output, inside: inside.output, made: made.ok, listed: listed.output };";
+
+/// What came of a script whose card was answered.
+struct Answered {
+    app: Arc<App>,
+    user: Arc<crate::account::user::User>,
+    chat: Uuid,
+    approval: crate::protocol::Approval,
+    /// What the script returned.
+    result: String,
+    /// The names of the tools the saved turn shows, with whether each went through.
+    tools: Vec<(String, bool)>,
+    _db: TestDb,
+}
+
+/// Runs `code`, answering its card with `decision`.
+async fn script_answered(code: &str, decision: ApprovalDecision) -> Answered {
     let db = TestDb::new().await.expect("a test database");
     let provider = Arc::new(Scripts {
-        code: MAKES_WEBHOOK.into(),
+        code: code.into(),
         go: Arc::new(Semaphore::new(1)),
         calls: Mutex::new(0),
     });
@@ -739,7 +773,7 @@ async fn script_answered(decision: ApprovalDecision) -> (String, Vec<(String, bo
     };
     let live = app.live(&run.id).await.expect("the run is live");
     let mut events = live.subscribe(0);
-    let card = timeout(Duration::from_secs(30), async {
+    let (card, approval) = timeout(Duration::from_secs(30), async {
         let mut backlog = std::mem::take(&mut events.backlog).into_iter();
 
         loop {
@@ -752,14 +786,7 @@ async fn script_answered(decision: ApprovalDecision) -> (String, Vec<(String, bo
                 let DeviceQuery::Approve { approval } = query else {
                     panic!("the script asks for an approval");
                 };
-                assert!(
-                    approval
-                        .fields
-                        .iter()
-                        .any(|field| field.label == "Delivers to" && field.value == "this chat"),
-                    "the card says where deliveries go: {approval:?}"
-                );
-                break query_id;
+                break (query_id, approval);
             }
         }
     })
@@ -781,18 +808,6 @@ async fn script_answered(decision: ApprovalDecision) -> (String, Vec<(String, bo
         .expect("the run finishes");
     assert_eq!(*provider.calls.lock().expect("the calls"), 2, "one turn");
 
-    let webhooks = app
-        .store
-        .list_webhooks(user.id())
-        .await
-        .expect("webhooks read");
-    assert!(
-        webhooks
-            .iter()
-            .all(|webhook| webhook.chat_id == Some(chat.to_string())),
-        "a webhook delivers to the chat it was made in"
-    );
-
     let results = results_of(&user, chat, "call-js").await;
     let tools = shown(&user, chat)
         .await
@@ -802,17 +817,46 @@ async fn script_answered(decision: ApprovalDecision) -> (String, Vec<(String, bo
             _ => None,
         })
         .collect();
-    (results.join("\n"), tools)
+
+    Answered {
+        app,
+        user,
+        chat,
+        approval,
+        result: results.join("\n"),
+        tools,
+        _db: db,
+    }
 }
 
 #[tokio::test]
 async fn a_script_waits_for_the_user_and_goes_on_with_the_answer() {
     let (allowed, denied) = tokio::join!(
-        script_answered(ApprovalDecision::Allow {}),
-        script_answered(ApprovalDecision::Deny {}),
+        script_answered(MAKES_WEBHOOK, ApprovalDecision::Allow {}),
+        script_answered(MAKES_WEBHOOK, ApprovalDecision::Deny {}),
     );
 
-    let (result, tools) = allowed;
+    let fields = &allowed.approval.fields;
+    assert!(
+        fields
+            .iter()
+            .any(|field| field.label == "Delivers to" && field.value == "this chat"),
+        "the card says where deliveries go: {fields:?}"
+    );
+    let webhooks = allowed
+        .app
+        .store
+        .list_webhooks(allowed.user.id())
+        .await
+        .expect("webhooks read");
+    assert!(
+        webhooks
+            .iter()
+            .all(|webhook| webhook.chat_id == Some(allowed.chat.to_string())),
+        "a webhook delivers to the chat it was made in"
+    );
+
+    let Answered { result, tools, .. } = allowed;
     assert!(
         result.contains("\"made\": true")
             && result.contains("\"listed\": true")
@@ -830,12 +874,44 @@ async fn a_script_waits_for_the_user_and_goes_on_with_the_answer() {
     };
     assert_eq!(tools, shown(true));
 
-    let (result, tools) = denied;
+    let Answered { result, tools, .. } = denied;
     assert!(
         result.contains("\"made\": false") && result.contains("\"listed\": false"),
         "{result}"
     );
     assert_eq!(tools, shown(false));
+}
+
+#[tokio::test]
+async fn a_listener_is_made_off_once_the_user_allows_it() {
+    let (allowed, denied) = tokio::join!(
+        script_answered(MAKES_LISTENER, ApprovalDecision::Allow {}),
+        script_answered(MAKES_LISTENER, ApprovalDecision::Deny {}),
+    );
+
+    let field = |label: &str| {
+        let fields = &allowed.approval.fields;
+        let field = fields.iter().find(|field| field.label == label);
+        field.map(|field| field.value.as_str())
+    };
+    assert_eq!(
+        field("Connects to"),
+        Some("HTTP stream at stream.example.test")
+    );
+    assert_eq!(field("Starts the routine"), Some("Dog"));
+    assert_eq!(field("Turned"), Some("off"));
+    let result = &allowed.result;
+    assert!(
+        result.contains("no secret named TRACTIVE_EMAIL")
+            && result.contains("public host name")
+            && result.contains("\"made\": true"),
+        "{result}"
+    );
+    let rows = allowed.user.listeners().await.expect("listeners read");
+    assert_eq!(rows.len(), 1);
+    assert!(!rows[0].enabled);
+
+    assert!(denied.result.contains("No listeners."), "{}", denied.result);
 }
 
 #[tokio::test]

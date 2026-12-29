@@ -1,0 +1,953 @@
+//! Event listeners end to end: a mock of each source answers over TLS on loopback, and what it
+//! says starts the listener's routine, once and only when the rules pick it. No real account or
+//! service is reached.
+
+use async_trait::async_trait;
+use bytes::Bytes;
+use flashmind::types::{
+    AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider, Role,
+    StreamEvent,
+};
+use futures::{SinkExt, StreamExt, stream};
+use http_body_util::{BodyExt, StreamBody, combinators::BoxBody};
+use hyper::{
+    Request, Response, StatusCode,
+    body::{Frame, Incoming},
+    service::service_fn,
+};
+use hyper_util::rt::TokioIo;
+use iroh::SecretKey;
+use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
+use rumqttc::{
+    Codec, ConnAck, ConnectReturnCode, Packet, Publish, QoS, SubAck, SubscribeReasonCode,
+};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use secrecy::SecretString;
+use serde_json::{Value, json};
+use std::{
+    collections::VecDeque,
+    convert::Infallible,
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime},
+};
+use thingy_server::{
+    account::{credentials::CredentialKey, user::User},
+    agent::models::ModelChoices,
+    app::{App, ServerTools},
+    routines::{events, listeners},
+    store::{ListenerRow, NewListener, RecentEvent, SecretChange, SignIn, TestDb, UpdateListener},
+};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::mpsc,
+    time::{sleep, timeout},
+};
+use tokio_rustls::{TlsAcceptor, server::TlsStream};
+use tokio_tungstenite::tungstenite::Message as WsFrame;
+use tokio_util::codec::Framed;
+use uuid::Uuid;
+
+const EMAIL: &str = "sentinel-owner@example.test";
+const PASSWORD: &str = "sentinel-password-0123";
+const TOKEN: &str = "sentinel-token";
+const LATITUDE: &str = "41.987654";
+const API: &str = "graph.tractive.com";
+const CHANNEL: &str = "channel.tractive.com";
+const STREAM: &str = "stream.example.test";
+
+/// Everything logged by this test's process, which nextest gives each test.
+static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+struct Recorder;
+
+impl log::Log for Recorder {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        metadata.level() <= log::Level::Debug
+    }
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) {
+            let line = format!("{} {}", record.target(), record.args());
+            LOGGED.lock().unwrap().push(line);
+        }
+    }
+    fn flush(&self) {}
+}
+
+/// Asserts that no log line holds a secret, a token or a position.
+fn assert_logs_are_clean() {
+    let logged = LOGGED.lock().unwrap();
+    assert!(
+        logged
+            .iter()
+            .any(|line| line.contains("listeners: connected")),
+        "the log is recorded"
+    );
+
+    for private in [EMAIL, PASSWORD, TOKEN, LATITUDE] {
+        let leak = logged.iter().find(|line| line.contains(private));
+        assert_eq!(leak, None, "{private} is logged");
+    }
+}
+
+/// Keeps the routine tasks it is asked to do, and any triage it should never be asked for.
+#[derive(Default)]
+struct Brain {
+    tasks: Mutex<Vec<String>>,
+    triages: Mutex<usize>,
+}
+
+#[async_trait]
+impl LlmProvider for Brain {
+    fn name(&self) -> &str {
+        "test"
+    }
+    fn provider(&self) -> Provider {
+        Provider::OpenAi
+    }
+    fn complete(&self, request: CompletionRequest) -> CompletionStream {
+        if request.messages[0].content.starts_with("You triage events") {
+            *self.triages.lock().unwrap() += 1;
+        }
+
+        let asked = request
+            .messages
+            .iter()
+            .rfind(|message| message.role == Role::User)
+            .map(|message| message.content.clone())
+            .unwrap_or_default();
+        let task = asked.contains("Tell me about the dog") && !request.tools.is_empty();
+
+        if task {
+            self.tasks.lock().unwrap().push(asked);
+        }
+
+        Box::pin(async_stream::stream! {
+            yield Ok(StreamEvent::ContentDelta("Done.".into()));
+            yield Ok(StreamEvent::Finished(FinishReason::Stop));
+        })
+    }
+}
+
+type Body = BoxBody<Bytes, Infallible>;
+
+/// A certificate for every host the mocks answer as.
+struct Tls {
+    acceptor: TlsAcceptor,
+    root: CertificateDer<'static>,
+}
+
+impl Tls {
+    fn new() -> Self {
+        let mut params = CertificateParams::default();
+        params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        let ca = CertifiedIssuer::self_signed(params, KeyPair::generate().unwrap()).unwrap();
+        let key = KeyPair::generate().unwrap();
+        let names = [API, CHANNEL, STREAM].map(str::to_owned);
+        let cert = CertificateParams::new(names)
+            .unwrap()
+            .signed_by(&key, &ca)
+            .unwrap();
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()));
+        let provider = Arc::new(thingy_proto::https::crypto_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.der().clone()], key)
+            .unwrap();
+        Self {
+            acceptor: TlsAcceptor::from(Arc::new(config)),
+            root: ca.der().clone(),
+        }
+    }
+
+    /// A port whose connections come out of the receiver.
+    async fn listen(&self) -> (SocketAddr, mpsc::UnboundedReceiver<TlsStream<TcpStream>>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let acceptor = self.acceptor.clone();
+        let (accepted, connections) = mpsc::unbounded_channel();
+
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                if let Ok(tls) = acceptor.accept(tcp).await {
+                    let _ = accepted.send(tls);
+                }
+            }
+        });
+        (addr, connections)
+    }
+}
+
+/// A request that got a response that stays open.
+struct Open {
+    headers: hyper::HeaderMap,
+    uri: String,
+    body: mpsc::Sender<String>,
+}
+
+impl Open {
+    async fn say(&self, message: Value) {
+        self.raw(format!("{message}\n")).await;
+    }
+
+    async fn raw(&self, text: String) {
+        self.body.send(text).await.expect("the listener reads");
+    }
+
+    fn header(&self, name: &str) -> &str {
+        self.headers[name].to_str().unwrap()
+    }
+}
+
+/// What the HTTP mock does next, besides opening a stream.
+#[derive(Default)]
+struct Plan {
+    /// Statuses for the coming stream requests; a stream opens once they run out.
+    refusals: VecDeque<StatusCode>,
+    /// The status of every sign-in, when not a token.
+    sign_in: Option<StatusCode>,
+    /// How long a token lasts.
+    life: Duration,
+    /// The bodies of the sign-ins so far.
+    signed_in: Vec<Value>,
+    /// All requests so far.
+    requests: usize,
+}
+
+struct Http {
+    addr: SocketAddr,
+    plan: Arc<Mutex<Plan>>,
+    opened: mpsc::UnboundedReceiver<Open>,
+}
+
+impl Http {
+    async fn new(tls: &Tls) -> Self {
+        let (addr, mut connections) = tls.listen().await;
+        let plan = Arc::new(Mutex::new(Plan {
+            life: Duration::from_secs(24 * 60 * 60),
+            ..Plan::default()
+        }));
+        let (sender, opened) = mpsc::unbounded_channel();
+        let kept = plan.clone();
+
+        tokio::spawn(async move {
+            while let Some(stream) = connections.recv().await {
+                let (plan, sender) = (kept.clone(), sender.clone());
+                let service = service_fn(move |request| {
+                    let (plan, sender) = (plan.clone(), sender.clone());
+                    async move { Ok::<_, Infallible>(answer(request, &plan, &sender).await) }
+                });
+
+                tokio::spawn(async move {
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .serve_connection(TokioIo::new(stream), service)
+                        .await;
+                });
+            }
+        });
+        Self { addr, plan, opened }
+    }
+
+    async fn next(&mut self) -> Open {
+        soon("a stream opens", self.opened.recv()).await.unwrap()
+    }
+
+    fn plan(&self) -> std::sync::MutexGuard<'_, Plan> {
+        self.plan.lock().unwrap()
+    }
+}
+
+async fn answer(
+    request: Request<Incoming>,
+    plan: &Mutex<Plan>,
+    opened: &mpsc::UnboundedSender<Open>,
+) -> Response<Body> {
+    let (parts, body) = request.into_parts();
+    let body = body.collect().await.unwrap().to_bytes();
+    let mut plan = plan.lock().unwrap();
+    plan.requests += 1;
+
+    if parts.uri.path() == "/4/auth/token" {
+        plan.signed_in.push(serde_json::from_slice(&body).unwrap());
+
+        if let Some(status) = plan.sign_in {
+            return whole(status, "sentinel-token refused");
+        }
+
+        let ends = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            + plan.life;
+        let token = json!({
+            "user_id": "owner-1",
+            "client_id": "client",
+            "access_token": format!("{TOKEN}-{}", plan.signed_in.len()),
+            "expires_at": ends.as_secs(),
+        });
+        return whole(StatusCode::OK, &token.to_string());
+    }
+
+    if let Some(status) = plan.refusals.pop_front() {
+        let mut response = whole(status, "no");
+        let elsewhere = format!("https://{API}/moved").parse().unwrap();
+        response.headers_mut().insert("location", elsewhere);
+        return response;
+    }
+
+    let (body, lines) = mpsc::channel(256);
+    let _ = opened.send(Open {
+        headers: parts.headers,
+        uri: parts.uri.to_string(),
+        body,
+    });
+    let frames = stream::unfold(lines, |mut lines| async move {
+        let line = lines.recv().await?;
+        Some((Ok(Frame::data(Bytes::from(line))), lines))
+    });
+    Response::new(BodyExt::boxed(StreamBody::new(frames)))
+}
+
+fn whole(status: StatusCode, text: &str) -> Response<Body> {
+    let mut response = Response::new(http_body_util::Full::from(text.to_owned()).boxed());
+    *response.status_mut() = status;
+    response
+}
+
+/// Waits for `future`, which the mocks and the server are quick to end.
+async fn soon<F: Future>(what: &str, future: F) -> F::Output {
+    timeout(Duration::from_secs(4), future)
+        .await
+        .unwrap_or_else(|_| panic!("timed out: {what}"))
+}
+
+/// Polls `check`, since neither the store nor a status tells when it changes.
+async fn until<F: AsyncFnMut() -> bool>(what: &str, mut check: F) {
+    soon(what, async {
+        while !check().await {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+}
+
+struct Harness {
+    db: TestDb,
+    key: SecretKey,
+    app: Arc<App>,
+    alice: Arc<User>,
+    brain: Arc<Brain>,
+    settings: listeners::Settings,
+}
+
+impl Harness {
+    async fn new(tls: &Tls, pins: &[(&str, SocketAddr)]) -> Self {
+        if log::set_logger(&Recorder).is_ok() {
+            log::set_max_level(log::LevelFilter::Debug);
+        }
+
+        let settings = listeners::Settings {
+            first_retry: Duration::from_millis(10),
+            max_retry: Duration::from_millis(50),
+            check_every: Duration::from_millis(50),
+            extra_roots: vec![tls.root.clone()],
+            pins: pins
+                .iter()
+                .map(|(host, addr)| ((*host).to_owned(), *addr))
+                .collect(),
+            ..listeners::Settings::default()
+        };
+        let db = TestDb::new().await.unwrap();
+        let key = SecretKey::generate();
+        let brain = Arc::new(Brain::default());
+        let (app, alice) = start(&db, &key, &brain, &settings).await;
+
+        Self {
+            db,
+            key,
+            app,
+            alice,
+            brain,
+            settings,
+        }
+    }
+
+    /// A mock Tractive account, with its secrets saved for its hosts.
+    async fn tractive(tls: &Tls, http: &Http) -> Self {
+        let h = Self::new(
+            tls,
+            &[(API, http.addr), (CHANNEL, http.addr), (STREAM, http.addr)],
+        )
+        .await;
+        h.secret("TRACTIVE_EMAIL", EMAIL, &["*.tractive.com"]).await;
+        h.secret("TRACTIVE_PASSWORD", PASSWORD, &[API, CHANNEL])
+            .await;
+        h
+    }
+
+    /// Stops the server and starts another on the same database.
+    async fn restart(&mut self) {
+        self.app.shutdown().await;
+        (self.app, self.alice) = start(&self.db, &self.key, &self.brain, &self.settings).await;
+    }
+
+    async fn secret(&self, name: &str, value: &str, hosts: &[&str]) {
+        let hosts: Vec<_> = hosts.iter().map(|host| host.parse().unwrap()).collect();
+        self.alice
+            .add_secret(
+                &self.app.credential_key,
+                &name.parse().unwrap(),
+                &SecretString::from(value),
+                &hosts,
+            )
+            .await
+            .unwrap()
+            .expect("a new secret");
+    }
+
+    /// Saves a listener with a routine of its own, as the agent's tools do.
+    async fn listener(&self, source: Value, rules: Value, enabled: bool) -> Uuid {
+        let routine = self
+            .alice
+            .create_cron("Dog", "event:listeners", "Tell me about the dog")
+            .await
+            .unwrap();
+        let id = self
+            .alice
+            .create_listener(NewListener {
+                name: "Dog tracker",
+                source: &serde_json::from_value(source).unwrap(),
+                rules: &serde_json::from_value(rules).unwrap(),
+                routine_id: routine.parse().unwrap(),
+                enabled,
+            })
+            .await
+            .unwrap();
+        self.app.listeners.refresh();
+        id
+    }
+
+    async fn turn(&self, id: Uuid, on: bool) {
+        let change = UpdateListener {
+            enabled: Some(on),
+            ..UpdateListener::default()
+        };
+        assert!(self.alice.update_listener(id, change).await.unwrap());
+        self.app.listeners.refresh();
+    }
+
+    async fn row(&self, id: Uuid) -> ListenerRow {
+        let rows = self.alice.listeners().await.unwrap();
+        rows.into_iter().find(|row| row.id == id).unwrap()
+    }
+
+    async fn status(&self, id: Uuid, what: &str) {
+        until(what, async || {
+            let status = self.app.listeners.status(id);
+            status.is_some_and(|status| status.to_string().contains(what))
+        })
+        .await;
+    }
+
+    async fn events(&self) -> Vec<RecentEvent> {
+        let since = chrono::Utc::now() - chrono::Duration::hours(1);
+        self.alice.recent_events(since, 50).await.unwrap()
+    }
+
+    /// Waits for `count` stored events and their summaries, oldest first.
+    async fn heard(&self, count: usize) -> Vec<String> {
+        until(&format!("{count} events"), async || {
+            self.events().await.len() >= count
+        })
+        .await;
+        let mut events = self.events().await;
+        events.sort_by_key(|recent| recent.event.id);
+        events
+            .into_iter()
+            .map(|recent| recent.event.summary)
+            .collect()
+    }
+
+    /// Waits until a routine run read `text`, and returns all the tasks so far.
+    async fn told(&self, text: &str) -> Vec<String> {
+        until(&format!("a routine reads {text}"), async || {
+            let tasks = self.brain.tasks.lock().unwrap();
+            tasks.iter().any(|task| task.contains(text))
+        })
+        .await;
+        self.brain.tasks.lock().unwrap().clone()
+    }
+}
+
+async fn start(
+    db: &TestDb,
+    key: &SecretKey,
+    brain: &Arc<Brain>,
+    settings: &listeners::Settings,
+) -> (Arc<App>, Arc<User>) {
+    let models = ModelChoices::resolve(&**brain, "openai:test".parse().unwrap(), Vec::new()).await;
+    let app = App::new(
+        db.store().await.unwrap(),
+        brain.clone(),
+        AgentLlmConfig::new("openai:test".parse().unwrap()),
+        ServerTools {
+            credential_key: Some(CredentialKey::derive(key)),
+            ..ServerTools::default()
+        },
+        models,
+    );
+    let alice = app.sign_in(&key.public()).await.unwrap().unwrap().user;
+    events::start(
+        &app,
+        events::Settings {
+            batch_window: Duration::ZERO,
+            tick: Duration::from_millis(20),
+            sweep_every: Duration::from_millis(100),
+            poll: false,
+            ..events::Settings::default()
+        },
+    );
+    listeners::start(&app, settings.clone()).unwrap();
+    (app, alice)
+}
+
+fn tractive() -> Value {
+    json!({"tractive": {
+        "email_secret": "TRACTIVE_EMAIL",
+        "password_secret": "TRACTIVE_PASSWORD",
+        "signals": ["low_battery", "charging", "tracker_state", "power_saving_zone"]
+    }})
+}
+
+/// A status as the channel sends it, with a position, in the fields aiotractive 2.1.2 reads.
+fn tracker(battery: u32, charging: &str, state: &str) -> Value {
+    json!({
+        "message": "tracker_status",
+        "tracker_id": "TRACKER1",
+        "tracker_state": state,
+        "charging_state": charging,
+        "hardware": {"battery_level": battery, "power_saving_zone_id": null},
+        "position": {"latlong": [LATITUDE.parse::<f64>().unwrap(), 2.123456], "accuracy": 8}
+    })
+}
+
+#[tokio::test]
+async fn a_tracker_starts_its_routine_once_for_each_change() {
+    let tls = Tls::new();
+    let mut http = Http::new(&tls).await;
+    let h = Harness::tractive(&tls, &http).await;
+    let id = h.listener(tractive(), json!({}), true).await;
+
+    let open = http.next().await;
+    assert_eq!(open.uri, "/3/channel");
+    assert_eq!(open.header("authorization"), format!("Bearer {TOKEN}-1"));
+    assert_eq!(open.header("x-tractive-user"), "owner-1");
+    assert_eq!(
+        http.plan().signed_in,
+        [json!({"platform_email": EMAIL, "platform_token": PASSWORD, "grant_type": "tractive"})]
+    );
+
+    // How things are at first is no news, and neither is a move, a repeat or a sign of life.
+    open.say(json!({"message": "handshake"})).await;
+    open.say(tracker(80, "NOT_CHARGING", "OPERATIONAL")).await;
+    open.say(json!({"message": "keep-alive"})).await;
+    open.raw("not json\n".into()).await;
+    open.say(tracker(79, "NOT_CHARGING", "OPERATIONAL")).await;
+    open.say(tracker(18, "NOT_CHARGING", "OPERATIONAL")).await;
+    open.say(tracker(18, "NOT_CHARGING", "OPERATIONAL")).await;
+
+    let low = "Dog tracker: Tracker TRACKER1: the battery is low, at 18%";
+    assert_eq!(h.heard(1).await, [low]);
+    let tasks = h.told(low).await;
+    assert!(!tasks[0].contains(LATITUDE), "{}", tasks[0]);
+
+    // The channel often closes; what it repeats after that is no news either.
+    drop(open);
+    let open = http.next().await;
+    assert_eq!(http.plan().signed_in.len(), 1, "the token is kept");
+    open.say(tracker(17, "NOT_CHARGING", "OPERATIONAL")).await;
+    open.say(tracker(21, "CHARGING", "OPERATIONAL")).await;
+    open.say(tracker(95, "NOT_CHARGING", "OPERATIONAL")).await;
+    // Charging again is news again, though the same message came before.
+    open.say(tracker(21, "CHARGING", "OPERATIONAL")).await;
+    open.say(tracker(20, "CHARGING", "OPERATIONAL")).await;
+
+    let heard = h.heard(5).await;
+    assert_eq!(
+        heard[1..],
+        [
+            "Dog tracker: Tracker TRACKER1: it is charging",
+            "Dog tracker: Tracker TRACKER1: it is not charging any more",
+            "Dog tracker: Tracker TRACKER1: it is charging",
+            low.replace("18", "20").as_str(),
+        ]
+    );
+    h.told("at 20%").await;
+    assert_eq!(*h.brain.triages.lock().unwrap(), 0, "no model sorts them");
+    assert!(h.row(id).await.last_event_at.is_some());
+    assert_logs_are_clean();
+}
+
+#[tokio::test]
+async fn a_restart_keeps_what_was_heard_and_goes_on() {
+    let tls = Tls::new();
+    let mut http = Http::new(&tls).await;
+    let mut h = Harness::tractive(&tls, &http).await;
+    let id = h.listener(tractive(), json!({}), true).await;
+    let open = http.next().await;
+    open.say(tracker(80, "NOT_CHARGING", "OPERATIONAL")).await;
+    open.say(tracker(80, "CHARGING", "OPERATIONAL")).await;
+    h.heard(1).await;
+
+    let seen = h.row(id).await.seen;
+    h.restart().await;
+    soon("the old connection closes", open.body.closed()).await;
+    assert_eq!(h.row(id).await.seen, seen);
+
+    // The same state again is no news to the new server, and a change is.
+    let open = http.next().await;
+    assert_eq!(http.plan().signed_in.len(), 2, "no token is saved");
+    open.say(tracker(80, "CHARGING", "OPERATIONAL")).await;
+    open.say(tracker(80, "CHARGING", "NOT_REPORTING")).await;
+    let heard = h.heard(2).await;
+    assert_eq!(heard.len(), 2);
+    assert!(
+        heard[1].ends_with("its state is now not reporting"),
+        "{heard:?}"
+    );
+    h.told("not reporting").await;
+}
+
+#[tokio::test]
+async fn a_listener_connects_only_while_it_and_its_routine_are_on() {
+    let tls = Tls::new();
+    let mut http = Http::new(&tls).await;
+    let h = Harness::tractive(&tls, &http).await;
+    let id = h.listener(tractive(), json!({}), false).await;
+
+    // A second one, on, shows that the settings were read while the first stayed closed.
+    let other = h.listener(tractive(), json!({}), true).await;
+    let open = http.next().await;
+    assert!(h.app.listeners.status(id).is_none());
+    assert_eq!(http.plan().signed_in.len(), 1);
+    h.turn(other, false).await;
+    soon("turning it off closes it", open.body.closed()).await;
+
+    h.turn(id, true).await;
+    let open = http.next().await;
+    let routine = h.row(id).await.routine_id.to_string();
+    assert_eq!(h.alice.toggle_cron(&routine).await.unwrap(), Some(false));
+    soon("its routine's pause closes it", open.body.closed()).await;
+    until("it is not open", async || {
+        h.app.listeners.status(id).is_none()
+    })
+    .await;
+    assert!(h.events().await.is_empty());
+
+    // Nobody else sees it or changes it.
+    let SignIn::Account { account, .. } =
+        h.db.store()
+            .await
+            .unwrap()
+            .sign_in(&SecretKey::generate().public())
+            .await
+            .unwrap()
+    else {
+        panic!("a new key is never revoked");
+    };
+    let bob = h.app.user_for(&account);
+    assert!(bob.listeners().await.unwrap().is_empty());
+    let on = UpdateListener {
+        enabled: Some(true),
+        ..UpdateListener::default()
+    };
+    assert!(!bob.update_listener(other, on).await.unwrap());
+    assert!(!bob.delete_listener(other).await.unwrap());
+}
+
+#[tokio::test]
+async fn a_token_is_renewed_and_a_refused_sign_in_waits_for_the_user() {
+    let tls = Tls::new();
+    let mut http = Http::new(&tls).await;
+    http.plan().life = Duration::from_secs(2);
+    let h = Harness::tractive(&tls, &http).await;
+    let id = h.listener(tractive(), json!({}), true).await;
+
+    // A token is renewed at half its life, by closing the stream it opened.
+    let open = http.next().await;
+    http.plan().life = Duration::from_secs(24 * 60 * 60);
+    soon("the token is renewed", open.body.closed()).await;
+    let open = http.next().await;
+    assert_eq!(open.header("authorization"), format!("Bearer {TOKEN}-2"));
+
+    // One taken back early is renewed too, after a server error is waited out.
+    http.plan().refusals = [StatusCode::SERVICE_UNAVAILABLE, StatusCode::UNAUTHORIZED].into();
+    drop(open);
+    let open = http.next().await;
+    assert_eq!(open.header("authorization"), format!("Bearer {TOKEN}-3"));
+
+    // A refused password is tried once, not again and again.
+    {
+        let mut plan = http.plan();
+        plan.sign_in = Some(StatusCode::UNAUTHORIZED);
+        plan.refusals = [StatusCode::UNAUTHORIZED].into();
+    }
+    drop(open);
+    h.status(id, "refused the saved sign-in").await;
+    let requests = http.plan().requests;
+    // Another listener opens, so the settings were read again and nothing else was asked.
+    let source = json!({"http": {"url": format!("https://{STREAM}/"), "format": "json_lines"}});
+    h.listener(source, json!({}), true).await;
+    let _other = http.next().await;
+    assert_eq!(http.plan().requests, requests + 1);
+
+    // A new password is tried at once.
+    http.plan().sign_in = None;
+    let change = SecretChange {
+        hosts: None,
+        value: Some(&SecretString::from("sentinel-password-4567")),
+    };
+    h.alice
+        .update_secret(&h.app.credential_key, "TRACTIVE_PASSWORD", change)
+        .await
+        .unwrap()
+        .unwrap();
+    http.next().await;
+    assert_logs_are_clean();
+}
+
+#[tokio::test]
+async fn a_secret_goes_only_to_its_hosts_and_to_public_addresses() {
+    let tls = Tls::new();
+    let mut http = Http::new(&tls).await;
+    let h = Harness::new(
+        &tls,
+        &[(API, http.addr), (CHANNEL, http.addr), (STREAM, http.addr)],
+    )
+    .await;
+    h.secret("TRACTIVE_EMAIL", EMAIL, &["*.tractive.com"]).await;
+    // Allowed where it signs in, but not where the token made from it goes.
+    h.secret("TRACTIVE_PASSWORD", PASSWORD, &[API]).await;
+    let id = h.listener(tractive(), json!({}), true).await;
+    h.status(id, "TRACTIVE_PASSWORD is not allowed").await;
+    assert_eq!(http.plan().requests, 0);
+
+    // Allowing the host opens it, and taking the host away closes it.
+    let hosts = |hosts: &[&str]| -> Vec<thingy_server::vault::HostPattern> {
+        hosts.iter().map(|host| host.parse().unwrap()).collect()
+    };
+    let allow = async |hosts: Vec<_>| {
+        let change = SecretChange {
+            hosts: Some(&hosts),
+            value: None,
+        };
+        h.alice
+            .update_secret(&h.app.credential_key, "TRACTIVE_PASSWORD", change)
+            .await
+            .unwrap()
+            .unwrap();
+    };
+    allow(hosts(&[API, CHANNEL])).await;
+    let open = http.next().await;
+    allow(hosts(&[API])).await;
+    soon("the connection closes", open.body.closed()).await;
+    h.status(id, "TRACTIVE_PASSWORD is not allowed").await;
+    h.turn(id, false).await;
+
+    // A redirect is not followed, so it cannot take the secret elsewhere.
+    h.secret("STREAM_KEY", PASSWORD, &[STREAM]).await;
+    let requests = http.plan().requests;
+    http.plan().refusals = [StatusCode::TEMPORARY_REDIRECT].into();
+    let source = json!({"http": {
+        "url": format!("https://{STREAM}/events"),
+        "format": "json_lines",
+        "auth": {"query": {"name": "key", "secret": "STREAM_KEY"}}
+    }});
+    let id = h.listener(source, json!({}), true).await;
+    let open = http.next().await;
+    h.status(id, "connected since").await;
+    assert_eq!(open.uri, format!("/events?key={PASSWORD}"));
+    assert_eq!(
+        http.plan().requests,
+        requests + 2,
+        "only the stream is asked"
+    );
+
+    // A name that leads inside the server's network is never connected to.
+    let inside = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    inside.set_nonblocking(true).unwrap();
+    let port = inside.local_addr().unwrap().port();
+    let source = json!({"websocket": {"url": format!("wss://inside.localhost:{port}/")}});
+    let id = h.listener(source, json!({}), true).await;
+    h.status(id, "reconnecting").await;
+    let reached = inside.accept().map_err(|error| error.kind());
+    assert_eq!(
+        reached.unwrap_err(),
+        std::io::ErrorKind::WouldBlock,
+        "a private address was reached"
+    );
+    assert_logs_are_clean();
+}
+
+#[tokio::test]
+async fn rules_pick_what_an_http_stream_says() {
+    let tls = Tls::new();
+    let mut http = Http::new(&tls).await;
+    let h = Harness::new(&tls, &[(STREAM, http.addr)]).await;
+    h.secret("STREAM_KEY", PASSWORD, &[STREAM]).await;
+    let source = json!({"http": {
+        "url": format!("https://{STREAM}/events"),
+        "format": "server_sent_events",
+        "auth": {"bearer": {"secret": "STREAM_KEY"}}
+    }});
+    let rules = json!({
+        "filter": [
+            {"field": "/kind", "op": "equals", "value": "door"},
+            {"field": "/level", "op": "at_least", "value": 3}
+        ],
+        "id_field": "/id",
+        "include": ["/state", "/note"]
+    });
+    h.listener(source, rules, true).await;
+    let open = http.next().await;
+    assert_eq!(open.header("authorization"), format!("Bearer {PASSWORD}"));
+    assert_eq!(open.header("accept"), "text/event-stream");
+
+    let event = |id: u32, kind: &str, level: u32| {
+        // The server sends the key back, which nothing keeps.
+        let data = json!({"id": id, "kind": kind, "level": level, "state": "open", "at": LATITUDE, "note": PASSWORD});
+        format!(": still here\n\nid: 7\nevent: change\ndata: {data}\n\n")
+    };
+    open.raw(event(1, "window", 5)).await;
+    open.raw(event(2, "door", 1)).await;
+    open.raw(event(3, "door", 3)).await;
+    open.raw(event(3, "door", 4)).await;
+    // Longer than a message may be, which ends the connection and no more.
+    open.raw(format!("data: {}\n", "x".repeat(300 * 1024)))
+        .await;
+    let open = http.next().await;
+    open.raw(event(3, "door", 3)).await;
+    open.raw(event(4, "door", 9)).await;
+
+    assert_eq!(h.heard(2).await.len(), 2);
+    let details: Vec<_> = h
+        .events()
+        .await
+        .into_iter()
+        .map(|recent| recent.event.detail.unwrap())
+        .collect();
+    assert_eq!(details, [r#"{"/note":"[SECRET]","/state":"open"}"#; 2]);
+    assert_logs_are_clean();
+}
+
+#[tokio::test]
+async fn a_websocket_starts_its_routine_and_reconnects() {
+    let tls = Tls::new();
+    let (addr, mut connections) = tls.listen().await;
+    let h = Harness::new(&tls, &[(STREAM, addr)]).await;
+    h.secret("STREAM_KEY", PASSWORD, &[STREAM]).await;
+    let source = json!({"websocket": {
+        "url": format!("wss://{STREAM}/live"),
+        "auth": {"header": {"name": "x-api-key", "secret": "STREAM_KEY"}},
+        "subscribe": "doors"
+    }});
+    let rules = json!({"on_change": {"fields": ["/open"], "per": "/door"}});
+    h.listener(source, rules, true).await;
+
+    for (door, open) in [("front", true), ("back", false)] {
+        let stream = soon("it connects", connections.recv()).await.unwrap();
+        let mut key = None;
+        let check = |request: &tokio_tungstenite::tungstenite::handshake::server::Request,
+                     response| {
+            key = request.headers().get("x-api-key").cloned();
+            Ok(response)
+        };
+        let mut socket = tokio_tungstenite::accept_hdr_async(stream, check)
+            .await
+            .unwrap();
+        assert_eq!(key.unwrap(), PASSWORD);
+        let first = soon("it subscribes", socket.next()).await.unwrap().unwrap();
+        assert_eq!(first, WsFrame::text("doors"));
+
+        for open in [open, open, !open] {
+            let message = json!({"door": door, "open": open}).to_string();
+            socket.send(WsFrame::text(message)).await.unwrap();
+        }
+
+        h.told(&format!(r#"{{"door":"{door}","open":{}}}"#, !open))
+            .await;
+        socket.close(None).await.unwrap();
+    }
+
+    assert_eq!(h.events().await.len(), 2);
+    assert_logs_are_clean();
+}
+
+#[tokio::test]
+async fn an_mqtt_topic_starts_its_routine_and_a_refusal_waits() {
+    let tls = Tls::new();
+    let (addr, mut connections) = tls.listen().await;
+    let h = Harness::new(&tls, &[(STREAM, addr)]).await;
+    h.secret("BROKER_PASSWORD", PASSWORD, &[STREAM]).await;
+    let source = json!({"mqtt": {
+        "host": STREAM,
+        "topic": "home/+/state",
+        "login": {"username": "thingy", "password_secret": "BROKER_PASSWORD"}
+    }});
+    let rules =
+        json!({"filter": [{"field": "/payload/state", "op": "not_equals", "value": "idle"}]});
+    let id = h.listener(source, rules, true).await;
+
+    for code in [ConnectReturnCode::Success, ConnectReturnCode::NotAuthorized] {
+        let stream = soon("it connects", connections.recv()).await.unwrap();
+        let codec = Codec {
+            max_incoming_size: 4096,
+            max_outgoing_size: 4096,
+        };
+        let mut broker = Framed::new(stream, codec);
+        let Packet::Connect(connect) = soon("it signs in", broker.next()).await.unwrap().unwrap()
+        else {
+            panic!("the first packet signs in");
+        };
+        assert_eq!(connect.login.unwrap().password, PASSWORD);
+        broker
+            .send(Packet::ConnAck(ConnAck::new(code, false)))
+            .await
+            .unwrap();
+
+        if code != ConnectReturnCode::Success {
+            h.status(id, "refused the saved sign-in").await;
+            break;
+        }
+
+        let Packet::Subscribe(subscribe) =
+            soon("it subscribes", broker.next()).await.unwrap().unwrap()
+        else {
+            panic!("the second packet subscribes");
+        };
+        assert_eq!(subscribe.filters[0].path, "home/+/state");
+        let granted = vec![SubscribeReasonCode::Success(QoS::AtLeastOnce)];
+        broker
+            .send(Packet::SubAck(SubAck::new(subscribe.pkid, granted)))
+            .await
+            .unwrap();
+
+        for (pkid, state) in [(1, "idle"), (2, "washing"), (3, "washing")] {
+            let payload = json!({"state": state}).to_string();
+            let mut publish = Publish::new("home/kitchen/state", QoS::AtLeastOnce, payload);
+            publish.pkid = pkid;
+            broker.send(Packet::Publish(publish)).await.unwrap();
+            let Packet::PubAck(ack) = soon("it confirms", broker.next()).await.unwrap().unwrap()
+            else {
+                panic!("a message is confirmed");
+            };
+            assert_eq!(ack.pkid, pkid);
+        }
+
+        h.told(r#""topic":"home/kitchen/state""#).await;
+    }
+
+    assert_eq!(h.events().await.len(), 1);
+    assert_logs_are_clean();
+}
