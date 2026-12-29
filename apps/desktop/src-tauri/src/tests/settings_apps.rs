@@ -10,11 +10,7 @@ fn share(ticket: &str) -> Option<Route> {
 
 #[test]
 fn every_form_of_a_share_link_reaches_the_share_dialog() {
-    for link in [
-        "thingy://share#",
-        "thingy://share/#",
-        "thingy://share?x=1#",
-    ] {
+    for link in ["thingy://share#", "thingy://share/#", "thingy://share?x=1#"] {
         for phone in [true, false] {
             assert_eq!(
                 route(&format!("{link}{TICKET}"), phone),
