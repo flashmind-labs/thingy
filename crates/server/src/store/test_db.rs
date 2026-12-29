@@ -17,12 +17,16 @@ use sqlx::{
     Connection, Executor, PgConnection, PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
-use std::{collections::HashMap, str::FromStr, sync::mpsc, thread};
+use std::{collections::HashMap, str::FromStr, sync::mpsc, thread, time::Duration};
 use uuid::Uuid;
 
 /// Names the database tests run against, such as
 /// `postgres://thingy:thingy@127.0.0.1:55450/thingy`.
 const URL_VAR: &str = "THINGY_TEST_DATABASE_URL";
+
+/// How long a test waits for its database to go. A drop takes milliseconds, unless it waits for a
+/// connection only the end of the test can end.
+const DROP_WAIT: Duration = Duration::from_secs(1);
 
 /// Accounts every test store has, since rows need an account to belong to.
 const TEST_USERS: &[&str] = &["alice", "bob", "user"];
@@ -319,15 +323,16 @@ async fn add_users(pool: &PgPool) -> Result<()> {
 impl Drop for TestDb {
     fn drop(&mut self) {
         let (server, name) = (self.server.clone(), self.name.clone());
-        let (closed_tx, closed) = mpsc::channel();
+        let (dropped_tx, dropped) = mpsc::channel();
         // Drop runs inside the test's runtime, which cannot block on a
         // query, so the database goes from a thread with a runtime of its
-        // own. The test waits only until it is closed to connections:
+        // own. The test waits for it, since its process ends right after and
+        // would leave the database, whose files are in memory. Not for long:
         // DROP DATABASE waits for every connection still starting up, and
         // one the test's own tasks began cannot finish until the test
         // returns and its runtime goes.
         thread::spawn(move || {
-            let dropped = tokio::runtime::Builder::new_current_thread()
+            let result = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .map_err(anyhow::Error::from)
@@ -340,37 +345,42 @@ impl Drop for TestDb {
                                     .as_str(),
                             )
                             .await?;
-                        closed_tx.send(())?;
-                        reap(&mut admin, &name).await
+                        drop_database(&mut admin, &name).await?;
+                        // The test may have stopped waiting.
+                        let _ = dropped_tx.send(());
+                        reap(&mut admin).await
                     })
                 });
-            if let Err(error) = dropped {
+            if let Err(error) = result {
                 log::warn!("unable to drop test database {name}: {error:#}");
             }
         });
 
-        if closed.recv().is_err() {
-            log::warn!("unable to close test database {}", self.name);
+        if dropped.recv_timeout(DROP_WAIT).is_err() {
+            log::warn!("test database {} is not dropped yet", self.name);
         }
     }
 }
 
-/// Drops every test database closed to connections, `name` first. The
-/// others are ones a test process exited before dropping.
-async fn reap(admin: &mut PgConnection, name: &str) -> Result<()> {
+/// Drops every test database closed to connections: ones whose process ended before it dropped
+/// them.
+async fn reap(admin: &mut PgConnection) -> Result<()> {
     let closed: Vec<String> = sqlx::query_scalar(
-        "SELECT datname FROM pg_database WHERE datname LIKE 'test\\_%' AND NOT datallowconn
-         ORDER BY datname = $1 DESC",
+        "SELECT datname FROM pg_database WHERE datname LIKE 'test\\_%' AND NOT datallowconn",
     )
-    .bind(name)
     .fetch_all(&mut *admin)
     .await?;
 
     for name in closed {
-        admin
-            .execute(format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)").as_str())
-            .await?;
+        drop_database(admin, &name).await?;
     }
 
+    Ok(())
+}
+
+async fn drop_database(admin: &mut PgConnection, name: &str) -> Result<()> {
+    admin
+        .execute(format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)").as_str())
+        .await?;
     Ok(())
 }
