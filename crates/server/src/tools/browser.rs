@@ -9,7 +9,7 @@
 use super::{
     connect::keep_alive,
     devices::mac::web_address,
-    lasting::{Aim, On},
+    lasting::{Aim, On, What},
 };
 use crate::{
     app::{
@@ -364,11 +364,14 @@ impl Reading {
             return Err(format!("the page is not as you read it: {again}"));
         }
 
+        let what = match words.zip(mark) {
+            Some((words, mark)) => What::Element(words.replace(&mark, "").trim_end().to_owned()),
+            None => What::Focus(self.browser.focus().await?),
+        };
         let title = self.browser.command(json!(["get", "title"])).await?;
         Ok(Aim {
-            element: words
-                .zip(mark)
-                .map(|(words, mark)| words.replace(&mark, "").trim_end().to_owned()),
+            what,
+            line: String::new(),
             on: On::Page {
                 title: title["title"].as_str().unwrap_or_default().to_owned(),
                 address,

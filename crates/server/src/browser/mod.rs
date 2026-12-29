@@ -75,6 +75,24 @@ const FIELD: &str = r#"(() => {
     return at.tagName === "TEXTAREA" || at.isContentEditable ? "text" : "none";
 })()"#;
 
+/// Says what has the page's focus, such as `button "Save"`, also inside a frame of the same
+/// site; `null` when it is nothing, or cannot be read.
+const FOCUS: &str = r#"(() => {
+    let at = document.activeElement;
+    try {
+        for (let next = at; next; next = at.shadowRoot?.activeElement ?? at.contentDocument?.activeElement) at = next;
+    } catch {}
+    if (!at || ["BODY", "HTML", "IFRAME", "FRAME"].includes(at.tagName)) return null;
+    const presses = at.tagName === "INPUT" && ["button", "submit", "reset"].includes(at.type);
+    const role = at.getAttribute("role") || at.tagName.toLowerCase();
+    const field = at.tagName === "TEXTAREA" || at.isContentEditable;
+    const name = at.getAttribute("aria-label") || at.labels?.[0]?.innerText
+        || (presses ? at.value : field ? "" : at.innerText)
+        || at.getAttribute("placeholder") || at.getAttribute("title") || at.getAttribute("name") || "";
+    const words = String(name).replace(/\s+/g, " ").trim();
+    return words ? `${role} "${words}"` : role;
+})()"#;
+
 /// How this server runs browsers.
 #[derive(Clone, Debug)]
 pub struct BrowserHost {
@@ -390,6 +408,12 @@ impl Browser {
         {
             log::debug!("resizing a browser: {error}");
         }
+    }
+
+    /// What has the page's focus; `None` when that is not known.
+    pub(crate) async fn focus(&self) -> Result<Option<String>, String> {
+        let said = self.command(json!(["eval", FOCUS])).await?;
+        Ok(said["result"].as_str().map(str::to_owned))
     }
 
     /// What the user would type into.

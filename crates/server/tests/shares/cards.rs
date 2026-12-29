@@ -5,7 +5,7 @@ use super::{
     Harness, Setup, Then,
     added::{COPIED, whole},
     asked,
-    asks::{Mac, field, read, store},
+    asks::{Mac, Shows, field, read, store},
     commands::{chats, command, commands},
 };
 use futures::future::join_all;
@@ -16,7 +16,8 @@ use thingy_server::{
     browser::BrowserHost,
     protocol::{
         AddSecret, Approval, ApprovalDecision, DeleteTurn, HistoryEntry, ListSecretAllows,
-        SecretText, desktop::Request,
+        SecretText,
+        desktop::{Request, Window},
     },
 };
 use uuid::Uuid;
@@ -249,6 +250,8 @@ fn clicks(mac: &Mac) -> usize {
 const PAGE_ELEMENT: &str = "Element, as the page names it";
 const PAGE_TITLE: &str = "Page, as it names itself";
 const APP_ELEMENT: &str = "Element, as the app names it";
+const PAGE_FOCUS: &str = "Has the focus, as the page names it";
+const APP_FOCUS: &str = "Has the focus, as the app names it";
 const APP_WINDOW: &str = "Window, as the app names it";
 
 #[tokio::test]
@@ -303,6 +306,9 @@ async fn a_step_says_what_it_acts_on() {
     assert_eq!(field(&cards[2], APP_ELEMENT), Some("button \"New\""));
     for card in &cards[2..] {
         assert_eq!(field(card, APP_WINDOW), Some("Notes: Plans"));
+    }
+    for card in &cards[3..] {
+        assert_eq!(field(card, APP_FOCUS), Some("text field \"Title\""));
     }
 
     assert_eq!(clicks(&mac), 5);
@@ -368,7 +374,7 @@ async fn a_step_is_not_done_when_the_page_changed_while_its_card_waited() {
     let mac = h.link_mac().await;
     let shared = h.added(&COPIED).await;
     let calls = ["chrome_read {}", r#"chrome_click {"element":1}"#];
-    let changes: [fn(&mut super::asks::Shows); 3] = [
+    let changes: [fn(&mut Shows); 3] = [
         |shows| shows.page.text = "[1] button \"Delete all\"".into(),
         |shows| shows.page.url = "https://other.example".into(),
         |shows| shows.page.text = "Bye".into(),
@@ -382,6 +388,141 @@ async fn a_step_is_not_done_when_the_page_changed_while_its_card_waited() {
         assert!(h.last_result().contains("look again"));
         assert_eq!(clicks(&mac), 0);
         mac.change(|shows| *shows = Default::default());
+    }
+}
+
+/// What happens on the Mac while a card waits.
+type Change<'a> = Box<dyn Fn(&mut Shows) + 'a>;
+
+/// A window of `app`.
+fn window(app: &str) -> Window {
+    Window {
+        app: app.into(),
+        title: String::new(),
+        pid: 1,
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 100,
+    }
+}
+
+#[tokio::test]
+async fn a_step_on_the_mac_goes_only_where_its_card_said() {
+    let h = Harness::new().await;
+    let mac = h.link_mac().await;
+    let shared = h.added(&COPIED).await;
+    let look = "mac_look {}";
+    let types = r#"mac_type {"text":"hello\n"}"#;
+    let presses = r#"mac_key {"keys":"return"}"#;
+    let clicks_new = r#"mac_click {"element":1}"#;
+    let focus_on = |text: &str| format!("[1] button \"New\" @10,10\n{text}");
+    let other_field = focus_on("[3] text field \"Name\" (focused) @30,10");
+    let twin =
+        focus_on("[3] text field \"Title\" @30,10\n[4] text field \"Title\" (focused) @40,10");
+    let nothing = focus_on("[3] button \"x (focused)\" @30,10");
+
+    let changes: [(&str, Change); 6] = [
+        (
+            types,
+            Box::new(|shows| shows.window.app = "Terminal".into()),
+        ),
+        (
+            presses,
+            Box::new(|shows| shows.window.window = Some("Other".into())),
+        ),
+        (
+            clicks_new,
+            Box::new(|shows| shows.window.app = "Terminal".into()),
+        ),
+        (
+            presses,
+            Box::new(|shows| shows.window.text = other_field.clone()),
+        ),
+        (types, Box::new(|shows| shows.window.text = twin.clone())),
+        (types, Box::new(|shows| shows.window.text = nothing.clone())),
+    ];
+
+    for (at, (call, change)) in changes.iter().enumerate() {
+        let cards = h
+            .answering_after(shared, &[look, call], ALLOW, || mac.change(change))
+            .await;
+        assert_eq!(cards.len(), 1, "{at}");
+        assert!(h.last_result().contains("look again"), "{at}");
+        assert_eq!(clicks(&mac), 0, "{at}");
+        mac.change(|shows| *shows = Shows::default());
+    }
+
+    // Without a focus that the Mac can name there is nothing to ask about.
+    mac.change(|shows| shows.window.text = nothing.clone());
+    assert_eq!(h.answering(shared, &[look, types], ALLOW).await, []);
+    assert!(h.last_result().contains("look again"));
+    mac.change(|shows| *shows = Shows::default());
+
+    // The desktop says what is behind Thingy, where the user answers.
+    let in_thingy = || mac.change(|shows| shows.windows = vec![window("Thingy"), window("Notes")]);
+    let cards = h
+        .answering_after(shared, &[look, types], ALLOW, in_thingy)
+        .await;
+    assert_eq!(cards.len(), 1);
+    assert_eq!(clicks(&mac), 1);
+}
+
+#[tokio::test]
+async fn a_step_that_waits_for_the_user_to_give_back_their_mac_is_dropped() {
+    let h = Harness::new().await;
+    let mac = h.link_mac().await;
+    let shared = h.added(&COPIED).await;
+    let take = || mac.change(|shows| shows.is_taken = true);
+
+    let cards = h
+        .answering_after(
+            shared,
+            &["mac_look {}", r#"mac_type {"text":"hello"}"#],
+            ALLOW,
+            take,
+        )
+        .await;
+
+    assert_eq!(cards.len(), 1);
+    assert!(
+        h.last_result().contains("look again"),
+        "{}",
+        h.last_result()
+    );
+    assert_eq!(clicks(&mac), 0);
+}
+
+#[tokio::test]
+async fn a_yes_does_not_go_to_another_mac_than_the_card_names() {
+    let h = Harness::new().await;
+    let shared = h.added(&COPIED).await;
+    let save = json!({"source": {"text": "TEXT"}, "to": {"device": "mac", "path": "~/a.sh"}});
+
+    for call in [within("send_file", save), command("echo one")] {
+        let mac = h.link_mac().await;
+        h.model.script(&[&call], Then::Reply);
+        h.say(shared, "do it").await;
+        let (query, _) = h.card(shared).await.expect("a card");
+
+        let mut db = h.db.connection().await.expect("a connection");
+        sqlx::query("UPDATE user_keys SET name = $1")
+            .bind(format!("Mac {}", Uuid::new_v4()))
+            .execute(&mut db)
+            .await
+            .expect("another name");
+        drop(mac);
+        let mac = h.link_mac().await;
+        h.answer_card(shared, &query, ALLOW).await;
+
+        let is_done = |request: &Request| {
+            matches!(
+                request,
+                Request::SaveFile { .. } | Request::RunCommand { .. }
+            )
+        };
+        assert!(!mac.asked().iter().any(is_done), "{call}");
+        assert!(h.last_result().contains("another device"), "{call}");
     }
 }
 
@@ -430,6 +571,24 @@ async fn a_step_in_the_servers_browser_says_what_it_acts_on() {
         assert_eq!(field(card, PAGE_TITLE), Some("Checkout"));
         assert_eq!(field(card, "Address"), Some("https://shop.example/pay"));
     }
+
+    // Return presses what has the focus.
+    let focus = |focus: Value| {
+        std::fs::write(dir.path().join("focus"), focus.to_string()).expect("the focus");
+    };
+    let press = ["browser_read {}", key];
+    for (now, shown) in [
+        (json!("button \"Pay\""), "button \"Pay\""),
+        (Value::Null, "(not known)"),
+    ] {
+        focus(now);
+        let cards = h.answering(shared, &press, DENY).await;
+        assert_eq!(field(&cards[0], PAGE_FOCUS), Some(shown));
+    }
+    let moves = || focus(json!("button \"Delete all\""));
+    let cards = h.answering_after(shared, &press, ALLOW, moves).await;
+    assert_eq!(cards.len(), 1);
+    assert!(h.last_result().contains("look again"));
 
     // After its own step it has to look again, also when the page changes by itself. Two
     // elements by one name are none that a card can say.
@@ -562,6 +721,8 @@ async fn a_routine_on_an_event_asks_before_it_uses_the_phone() {
         h.run_on_event(own, &id, &[call]).await;
         let (query, card) = h.card(own).await.expect("a card");
         assert_eq!(card.action, format!("{action} from an outside event"));
+        let note = field(&card, "Note").expect("a note");
+        assert!(note.contains("on your phone"), "{note}");
         h.answer_card(own, &query, DENY).await;
     }
 }
@@ -679,6 +840,8 @@ async fn an_input_shows_what_the_command_printed_and_the_assistant_reads_it_too(
     let (query, card) = h.card(shared).await.expect("a card");
     let output = field(&card, "Last output").expect("the output");
     assert_eq!(output, "READY\nGo on?<U+202E> ");
+    let note = field(&card, "Note").expect("a note");
+    assert!(note.contains("stays open until you answer"), "{note}");
     h.answer_card(shared, &query, ALLOW).await;
     assert!(h.last_result().contains("Go on?"), "{}", h.last_result());
 

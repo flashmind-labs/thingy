@@ -952,6 +952,27 @@ impl Store {
         Ok(SessionPage { turns, more })
     }
 
+    /// The value of the first field `label` on the card `query_id` that waits in `chat`.
+    pub(crate) async fn card_field(
+        &self,
+        chat: Uuid,
+        query_id: &str,
+        label: &str,
+    ) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT f.value FROM approvals a
+             JOIN messages m ON m.id = a.message_id
+             JOIN approval_fields f ON f.message_id = a.message_id
+             WHERE m.chat_id = $1 AND a.query_id = $2 AND f.label = $3
+             ORDER BY m.id DESC, f.position LIMIT 1",
+        )
+        .bind(chat)
+        .bind(query_id)
+        .bind(label)
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
     /// Every message of `chat` with pictures, oldest first; the caller checks access.
     pub async fn chat_messages(&self, chat: Uuid) -> Result<Vec<StoredMessage>> {
         let rows = sqlx::query(&format!(

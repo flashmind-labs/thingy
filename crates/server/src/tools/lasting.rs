@@ -285,9 +285,18 @@ impl Sights {
 
 /// What a step acts on, as the last look had it.
 pub(crate) struct Aim {
-    /// The element, such as `button "Save"`; `None` for what has the focus.
-    pub(crate) element: Option<String>,
+    pub(crate) what: What,
+    /// All that the look has of it, which tells it from others by the same name.
+    pub(crate) line: String,
     pub(crate) on: On,
+}
+
+/// What a step presses or types into, such as `button "Save"`.
+#[derive(PartialEq, Eq)]
+pub(crate) enum What {
+    Element(String),
+    /// Whatever has the focus; `None` when that is not known.
+    Focus(Option<String>),
 }
 
 pub(crate) enum On {
@@ -307,39 +316,45 @@ const NAME_CHARS: usize = 300;
 impl Aim {
     /// Whether `other` is the same element in the same place. A page's title can count what is
     /// new on it, so it does not matter.
-    fn is(&self, other: &Self) -> bool {
+    pub(crate) fn is(&self, other: &Self) -> bool {
         let same_place = match (&self.on, &other.on) {
             (On::Window(one), On::Window(other)) => one == other,
             (On::Page { address: one, .. }, On::Page { address: other, .. }) => one == other,
             _ => false,
         };
-        same_place && self.element == other.element
+        same_place && self.what == other.what && self.line == other.line
     }
 
     /// The card's fields for it. A page and an app choose their names, so the labels say whose
     /// words those are.
     fn fields(&self) -> Vec<ApprovalField> {
-        let named = |label, name: &str| {
+        let named = |label: &str, name: &str| {
             let name = match name.trim() {
                 "" => "(no name)".to_owned(),
                 name => invisible::start(name, NAME_CHARS),
             };
             field(label, name)
         };
-        let element = |label| self.element.as_deref().map(|element| named(label, element));
+        let what = |by: &str| match &self.what {
+            What::Element(element) => named(&format!("Element, as the {by} names it"), element),
+            What::Focus(Some(element)) => {
+                named(&format!("Has the focus, as the {by} names it"), element)
+            }
+            What::Focus(None) => field(
+                &format!("Has the focus, as the {by} names it"),
+                "(not known)".to_owned(),
+            ),
+        };
 
         match &self.on {
-            On::Window(window) => element("Element, as the app names it")
-                .into_iter()
-                .chain([named("Window, as the app names it", window)])
-                .collect(),
-            On::Page { title, address, .. } => element("Element, as the page names it")
-                .into_iter()
-                .chain([
-                    named("Page, as it names itself", title),
-                    field("Address", invisible::shown(address)),
-                ])
-                .collect(),
+            On::Window(window) => {
+                vec![what("app"), named("Window, as the app names it", window)]
+            }
+            On::Page { title, address, .. } => vec![
+                what("page"),
+                named("Page, as it names itself", title),
+                field("Address", invisible::shown(address)),
+            ],
         }
     }
 }
@@ -360,6 +375,8 @@ pub(crate) struct Guard {
     pub(crate) vault: Arc<Vault>,
     /// What the run read of the pages and the screen that its steps act on.
     pub(crate) sights: Sights,
+    /// Where the card that the run answers said its call goes.
+    pub(crate) allowed_on: Option<String>,
     /// The routine that the run is of.
     pub(crate) routine: Option<Uuid>,
     /// Another person shared the run's chat.
@@ -476,21 +493,28 @@ impl Guard {
 
     /// Where a call to `tool` runs, as its arguments do not say it plainly.
     async fn place(&self, tool: &dyn Tool, args: &Value) -> Vec<ApprovalField> {
-        let device = |device: Option<&str>| {
-            let device = device.filter(|name| !name.trim().is_empty());
-            let place = capitalize(&self.devices.place(device));
-            vec![field("Where", invisible::shown(&place))]
-        };
+        if let Some(device) = self.device(tool.name(), args) {
+            return vec![field(WHERE, device)];
+        }
 
         match tool.name() {
-            shell::NAME => device(args.get("device").and_then(Value::as_str)),
-            file::NAME => device(file::to(args).and_then(|to| to.device)),
             sessions::SESSION => self.session(args).await.unwrap_or_default(),
             name if step(name).is_some() => {
                 vec![field("Step", invisible::shown(&tool.humanize(args)))]
             }
             _ => Vec::new(),
         }
+    }
+
+    /// The device that `tool` with `args` runs a command or saves a file on.
+    fn device(&self, tool: &str, args: &Value) -> Option<String> {
+        let device = match tool {
+            shell::NAME => args.get("device").and_then(Value::as_str),
+            file::NAME => file::to(args)?.device,
+            _ => return None,
+        };
+        let device = device.filter(|name| !name.trim().is_empty());
+        Some(invisible::shown(&capitalize(&self.devices.place(device))))
     }
 
     /// The command that an input goes to, and what it printed last. It stays open while the
@@ -521,6 +545,12 @@ impl Guard {
         }
     }
 }
+
+/// The label of the device on a card.
+pub(crate) const WHERE: &str = "Where";
+
+const OTHER_DEVICE: &str = "Not done: the user allowed this on another device than the one that \
+     is linked now. Make the call again, so they can allow it there.";
 
 /// The most of a command's last output that a card shows.
 const OUTPUT_CHARS: usize = 2_000;
@@ -661,6 +691,13 @@ impl Tool for Watched {
                     Answer::Resumes => {
                         // Held until the call ended.
                         if let Some(_allowed) = guard.approved.pass_on(name, id, &ctx.args) {
+                            // The user's Mac can be another one than when the card showed.
+                            if let Some(on) = &guard.allowed_on
+                                && guard.device(name, &ctx.args).is_some_and(|now| now != *on)
+                            {
+                                return Ok(ToolResult::failure(id, OTHER_DEVICE));
+                            }
+
                             return self.run(ctx).await;
                         }
 
@@ -693,6 +730,8 @@ impl Tool for Watched {
                     return Ok(ToolResult::success(id, why));
                 }
 
+                let on_mac = aim.is_some() && name.parse::<MacTool>().is_ok();
+
                 // What was there can have changed while the card waited.
                 if let Some(aim) = aim {
                     let looking = guard.sights.aim(name, &ctx.args);
@@ -719,7 +758,24 @@ impl Tool for Watched {
                     Answer::WaitsFor(_, approved) => Some(approved.runs(name, id, &ctx.args)),
                     _ => None,
                 };
-                self.run(ctx).await
+                let Some(mac) = guard.sights.mac.as_ref().filter(|_| on_mac) else {
+                    return self.run(ctx).await;
+                };
+
+                // A step that waits until the user gives back their Mac would go where they left
+                // it. Without its request the Mac drops it.
+                let mut holdings = mac.session.holdings();
+                holdings.mark_unchanged();
+
+                tokio::select! {
+                    biased;
+                    result = self.run(ctx) => result,
+                    Ok(()) = holdings.changed() => refused(
+                        "the user uses their Mac now, so the step was dropped: look again once \
+                         they are done"
+                            .to_owned(),
+                    ),
+                }
             }
         }
     }
@@ -856,6 +912,15 @@ fn notes(tool: &str, args: &Value) -> Vec<ApprovalField> {
         let note = "What the file holds is not shown here.";
         notes.push(field("Content", note.to_owned()));
     }
+
+    let about_answer = match tool {
+        sessions::SESSION => Some("The command stays open until you answer this."),
+        tool if PHONE.contains(&tool) => {
+            Some("Answer this on your phone: elsewhere it cannot be done.")
+        }
+        _ => None,
+    };
+    notes.extend(about_answer.map(|note| field("Note", note.to_owned())));
 
     if tool == file::NAME && file::to(args).is_some_and(|to| to.overwrite) {
         let note = "The file that is there, if there is one.";

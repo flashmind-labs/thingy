@@ -7,7 +7,7 @@
 use crate::tools::{
     args::text,
     files::Loaded,
-    lasting::{Aim, On},
+    lasting::{Aim, On, What},
 };
 use crate::{
     agent::images::Describer,
@@ -562,47 +562,43 @@ impl Mac {
                 self.aim_in_chrome(*tab, *element).await.map(Some)
             }
             Request::Open { .. } => Ok(None),
-            _ => self.aim_on_screen(&request).map(Some),
+            _ => self.aim_on_screen(&request).await.map(Some),
         }
     }
 
-    fn aim_on_screen(&self, request: &Request) -> Result<Aim, String> {
-        let looks = crate::lock(&self.looks);
-        let screen = (looks.screen.as_ref())
-            .ok_or("the screen was not read since the last step: look again with mac_look")?;
-        let element = match request {
-            Request::Click {
-                target: Target::Element { index },
-                ..
-            } => {
-                let is_it = |line: &&str| {
-                    crate::agent::planner::element(line)
-                        .is_some_and(|(number, ..)| number == *index)
-                };
-                let line = screen.text.lines().find(is_it).ok_or_else(|| {
-                    format!("the last look has no element {index}: look again with mac_look")
-                })?;
-                Some(words(line).to_owned())
-            }
-            Request::Click { .. } => {
-                return Err(
-                    "a point does not say what is there: look again with mac_look, and click an \
-                     element by its number"
-                        .to_owned(),
-                );
-            }
-            _ => None,
+    /// What the last look has for `request`, when the screen is still so.
+    async fn aim_on_screen(&self, request: &Request) -> Result<Aim, String> {
+        let again = "look again with mac_look";
+        let last = crate::lock(&self.looks).screen.clone();
+        let last =
+            last.ok_or_else(|| format!("the screen was not read since the last step: {again}"))?;
+        let aim = aim_in(&last, request)?;
+
+        // The user, or an app, can have changed it. The numbers name this look from here on, and
+        // the one that matters is the same in both.
+        let look = Request::Tree {
+            max_elements: MAX_ELEMENTS,
         };
-        let window = screen.window.as_deref().unwrap_or_default().trim();
-        let window = match window.is_empty() {
-            true => screen.app.clone(),
-            false => format!("{}: {window}", screen.app),
+        let now = match self.ask_again(&look, again).await? {
+            Reply::Tree(now) => aim_in(&now, request).ok(),
+            _ => return Err(format!("the Mac did not say what is there: {again}")),
         };
 
-        Ok(Aim {
-            element,
-            on: On::Window(window),
-        })
+        match now.is_some_and(|now| now.is(&aim)) {
+            true => Ok(aim),
+            false => Err(format!("the screen is not as you read it: {again}")),
+        }
+    }
+
+    /// What the Mac answers a look before a step; why it does not, with `again`, which says how
+    /// to look.
+    async fn ask_again(&self, request: &Request, again: &str) -> Result<Reply, String> {
+        match self.session.ask(request).await {
+            Ok(Reply::Failed { reason, .. }) => Err(format!("{reason}: {again}")),
+            Ok(reply) => Ok(reply),
+            Err(MacError::Stopped) => Err(STOPPED.to_owned()),
+            Err(MacError::Lost(reason)) => Err(format!("{reason}: {again}")),
+        }
     }
 
     /// Asks the page itself for the element, as its text can hold what looks like one.
@@ -625,12 +621,8 @@ impl Mac {
             selector: format!("[{ELEMENT_NUMBER}=\"{element}\"]"),
             max: 2,
         };
-        let now = match self.session.ask(&find).await {
-            Ok(Reply::Page(page)) => page,
-            Ok(Reply::Failed { reason, .. }) => return Err(format!("{reason}: {again}")),
-            Ok(_) => return Err(format!("the Mac did not say what is there: {again}")),
-            Err(MacError::Stopped) => return Err(STOPPED.to_owned()),
-            Err(MacError::Lost(reason)) => return Err(format!("{reason}: {again}")),
+        let Reply::Page(now) = self.ask_again(&find, again).await? else {
+            return Err(format!("the Mac did not say what is there: {again}"));
         };
         let mut lines = now.text.lines();
         let line = lines
@@ -646,7 +638,8 @@ impl Mac {
         }
 
         Ok(Aim {
-            element: Some(words(line).to_owned()),
+            what: What::Element(words(line).to_owned()),
+            line: String::new(),
             on: On::Page {
                 title: now.title,
                 address: now.url,
@@ -926,9 +919,62 @@ pub(crate) fn web_address(address: &str) -> Result<String, String> {
 /// The attribute in which the desktop keeps an element's number on a page.
 const ELEMENT_NUMBER: &str = "data-thingy-ref";
 
+/// What `screen` has for the step `request`: the element it clicks, else what has the focus.
+fn aim_in(screen: &Tree, request: &Request) -> Result<Aim, String> {
+    let again = "look again with mac_look";
+    let mut lines = screen.text.lines();
+    let (what, line) = match request {
+        Request::Click {
+            target: Target::Element { index },
+            ..
+        } => {
+            let is_it = |line: &&str| {
+                crate::agent::planner::element(line).is_some_and(|(number, ..)| number == *index)
+            };
+            let line = lines
+                .find(is_it)
+                .ok_or_else(|| format!("the last look has no element {index}: {again}"))?;
+            (What::Element(words(line).to_owned()), line)
+        }
+        Request::Click { .. } => {
+            return Err(format!(
+                "a point does not say what is there: {again}, and click an element by its number"
+            ));
+        }
+        _ => {
+            // The innermost comes last. A name is in quotes, so it cannot end a line like this.
+            let (line, focused) = lines
+                .filter_map(|line| Some((line, words(line).strip_suffix(" (focused)")?)))
+                .next_back()
+                .ok_or_else(|| {
+                    format!(
+                        "the Mac does not say what has the focus: click the field or the button \
+                         itself, or {again}"
+                    )
+                })?;
+            (What::Focus(Some(focused.to_owned())), line)
+        }
+    };
+    let window = screen.window.as_deref().unwrap_or_default().trim();
+    let window = match window.is_empty() {
+        true => screen.app.clone(),
+        false => format!("{}: {window}", screen.app),
+    };
+
+    Ok(Aim {
+        what,
+        line: line.trim().to_owned(),
+        on: On::Window(window),
+    })
+}
+
 /// An element's `line` without its number and its place on the screen.
 fn words(line: &str) -> &str {
-    let words = line.split_once(']').map_or(line, |(_, words)| words).trim();
+    let line = line.trim();
+    let words = match crate::agent::planner::element(line) {
+        Some(_) => line.split_once(']').map_or(line, |(_, words)| words).trim(),
+        None => line,
+    };
 
     match words.rsplit_once(" @") {
         Some((words, at))

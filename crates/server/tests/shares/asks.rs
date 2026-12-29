@@ -33,8 +33,8 @@ use thingy_server::{
         ListMemories, MessageBody, RunCron, RunEvent, SteerRun, Steered, SyncSession, Update,
         client::Replies,
         desktop::{
-            Access, CommandRun, DESKTOP_ALPN, Page, Push, Reply, Request, SessionRead, TabId, Tree,
-            read_frame, write_frame,
+            Access, CommandRun, DESKTOP_ALPN, Held, Page, Push, Reply, Request, SessionRead, TabId,
+            Tree, Window, read_frame, write_frame,
         },
     },
     routines::wake::{Event, wake_webhook},
@@ -1388,6 +1388,10 @@ pub(super) struct Shows {
     pub(super) page: Page,
     /// What the session printed since the last read.
     pub(super) printed: String,
+    /// The windows, the front one first.
+    pub(super) windows: Vec<Window>,
+    /// The user took over, so a step waits for them.
+    pub(super) is_taken: bool,
 }
 
 impl Default for Shows {
@@ -1397,9 +1401,9 @@ impl Default for Shows {
                 app: "Notes".into(),
                 window: Some("Plans".into()),
                 text:
-                    "window \"Plans\"\n  [1] button \"New\" @10,10\n  [2] button \"Delete\" @20,10"
+                    "window \"Plans\"\n  [1] button \"New\" @10,10\n  [2] button \"Delete\" @20,10\n  [3] text field \"Title\" (focused) @30,10"
                         .into(),
-                elements: 2,
+                elements: 3,
                 truncated: false,
                 table: None,
             },
@@ -1411,6 +1415,8 @@ impl Default for Shows {
                 truncated: false,
             },
             printed: String::new(),
+            windows: Vec::new(),
+            is_taken: false,
         }
     }
 }
@@ -1456,8 +1462,9 @@ impl Shows {
         match request {
             Request::Tree { .. } => Reply::Tree(self.window.clone()),
             Request::Windows {} => Reply::Windows {
-                windows: Vec::new(),
+                windows: self.windows.clone(),
             },
+            Request::Type { .. } if self.is_taken => Reply::Holding { held: Held::Paused },
             Request::BrowserRead { .. } => Reply::Page(self.page.clone()),
             Request::BrowserFind { selector, .. } => Reply::Page(self.found(selector)),
             Request::RunCommand { .. } => Reply::Ran(CommandRun {
@@ -1492,7 +1499,11 @@ async fn serve(link: Connection, asked: watch::Sender<Vec<Request>>, shows: Arc<
     while let Ok((mut send, mut recv)) = link.accept_bi().await {
         while let Ok(Some(request)) = read_frame::<Request>(&mut recv).await {
             let reply = shows.lock().expect("what it shows").answer(&request);
-            asked.send_modify(|asked| asked.push(request));
+
+            // One that waits is not done, and goes once the server asks for something else.
+            if !matches!(reply, Reply::Holding { .. }) {
+                asked.send_modify(|asked| asked.push(request));
+            }
 
             if write_frame(&mut send, &reply).await.is_err() {
                 break;

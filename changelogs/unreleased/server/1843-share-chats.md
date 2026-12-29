@@ -12,8 +12,9 @@
   characters, and says how long a long run of spaces or line breaks is.
 - Server: in the same chats, Thingy asks you before each command, each input to a running command, each file it saves
   on your server or Mac, and each click or text on your Mac, in Chrome and in its browser. The card of an input shows
-  what the command printed last, and that of a click names the element, the page and its address. Each yes is for one
-  call. Its agents and bots ask too. In all other chats commands run without asking, as before.
+  what the command printed last, and that of a click or a key names the element, the page and its address. Each yes is
+  for one call, and nothing happens when another window, field, page or Mac is there by then. Its agents and bots ask
+  too. In all other chats commands run without asking, as before.
 
 ### Security
 

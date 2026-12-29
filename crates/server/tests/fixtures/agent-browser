@@ -24,6 +24,8 @@ elif command[0] == "snapshot" and os.path.exists(at("shown")):
     result = json.load(open(at("shown")))
 elif command == ["get", "title"] and os.path.exists(at("shown")):
     result = {"title": json.load(open(at("shown")))["title"]}
+elif command[0] == "eval" and os.path.exists(at("focus")):
+    result = {"result": json.load(open(at("focus")))}
 elif command[0] == "eval":
     result = {"result": "password"}
 elif command == ["tab", "list"]:
