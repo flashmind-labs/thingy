@@ -1,5 +1,4 @@
 import { readFile } from "node:fs/promises";
-import { createServer } from "node:http";
 import { extname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, type Locator, type Page } from "@playwright/test";
@@ -63,27 +62,15 @@ export async function servePages(page: Page, csp: string | null = null): Promise
   await page.route("https://app.test/**", async route => { await route.fulfill(await builtFile(route.request().url(), csp)); });
 }
 
-/// Serves the built pages from this computer, for a page that loads an audio worklet: Playwright
-/// does not answer a worklet's requests. Gives their origin and what stops it.
-export async function serveLocally(csp: string | null = null): Promise<{ origin: string; stop(): void }> {
-  const server = createServer((request, response) => {
-    void builtFile(new URL(request.url ?? "/", "http://localhost").href, csp).then(({ status, body, headers }) => response.writeHead(status, headers).end(body));
-  });
-  await new Promise<void>(listening => { server.listen(0, "127.0.0.1", listening); });
-  const address = server.address();
-  if (address === null || typeof address === "string") throw new Error("the page server has no port");
-  return { origin: `http://127.0.0.1:${address.port}`, stop() { server.closeAllConnections(); server.close(); } };
-}
-
 /// Opens the main window on a stubbed native side: a signed in app unless `responses` says otherwise.
 /// Opens the window with `responses` for the native calls. The specs look at everything the
 /// windows can show unless they ask for the simple look the app starts in. `csp` is the policy
-/// the window's pages are served with, and `origin` where they are when not at `https://app.test`.
-export async function openDesktop(page: Page, responses: Record<string, unknown> = {}, detail: "full" | "simple" = "full", csp: string | null = null, origin = "https://app.test"): Promise<void> {
+/// the window's pages are served with.
+export async function openDesktop(page: Page, responses: Record<string, unknown> = {}, detail: "full" | "simple" = "full", csp: string | null = null): Promise<void> {
   await servePages(page, csp);
   await page.addInitScript(installNativeBoundary, responses);
   await page.addInitScript(kept => { if (localStorage.getItem("thingy.detail") === null) localStorage.setItem("thingy.detail", kept); }, detail);
-  await page.goto(`${origin}/center.html`);
+  await page.goto("https://app.test/center.html");
   await page.waitForFunction(() => window.__navigation.ready());
 }
 
@@ -194,15 +181,3 @@ export const PHONES = {
   "a phone": { userAgent: ANDROID, viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true },
   "an unfolded phone": { userAgent: ANDROID, viewport: { width: 750, height: 832 }, hasTouch: true, isMobile: false },
 };
-
-/// Sends `view` down the channel the last `browser_watch` gave the native side.
-export async function browserSays(page: Page, view: Record<string, unknown>) {
-  await page.evaluate(sent => {
-    const call = window.__navigation.calls().filter(c => c.command === "browser_watch").at(-1);
-    const channel = call?.args.onEvent;
-    if (typeof channel !== "object" || channel === null || !("onmessage" in channel) || typeof channel.onmessage !== "function") throw new Error("no browser channel");
-    channel.onmessage(sent);
-  }, view);
-}
-const browserActs = (page: Page) => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "browser_input").map(c => c.args.act as Record<string, unknown>));
-export const actsOf = async (page: Page, ...kinds: string[]) => (await browserActs(page)).filter(act => kinds.includes(String(act.kind)));
