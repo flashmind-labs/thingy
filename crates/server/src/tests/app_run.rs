@@ -2,7 +2,7 @@ use crate::{
     agent::metering::{CallUsage, Charge, Metered},
     agent::models::ModelChoices,
     app::{App, Draws, Message, ServerTools},
-    protocol::{ApprovalDecision, DeviceKind, RunEvent},
+    protocol::{ApprovalDecision, DeviceKind, DeviceQuery, RunEvent},
     store::{Account, StoredBody, TestDb},
 };
 use async_trait::async_trait;
@@ -712,7 +712,10 @@ impl LlmProvider for Scripts {
 /// Makes a webhook, which asks, and lists the webhooks with what came of it.
 const MAKES_WEBHOOK: &str = "const made = await tools.webhook_create({ name: 'Deploys' });
     const listed = await tools.webhook_list();
-    return { made: made.ok, listed: listed.output.includes('Deploys') };";
+    const unknown = await tools.webhook_create({
+        name: 'Stray', chat_id: '00000000-0000-4000-8000-000000000000',
+    });
+    return { made: made.ok, listed: listed.output.includes('Deploys'), unknown: unknown.ok };";
 
 /// Runs `MAKES_WEBHOOK`, answering its card with `decision`; the script's result, and the names
 /// of the tools the saved turn shows with whether each went through.
@@ -745,7 +748,17 @@ async fn script_answered(decision: ApprovalDecision) -> (String, Vec<(String, bo
                 None => events.live.recv().await.expect("the run streams"),
             };
 
-            if let RunEvent::DeviceQuery { query_id, .. } = event.event {
+            if let RunEvent::DeviceQuery { query_id, query } = event.event {
+                let DeviceQuery::Approve { approval } = query else {
+                    panic!("the script asks for an approval");
+                };
+                assert!(
+                    approval
+                        .fields
+                        .iter()
+                        .any(|field| field.label == "Delivers to" && field.value == "this chat"),
+                    "the card says where deliveries go: {approval:?}"
+                );
                 break query_id;
             }
         }
@@ -768,6 +781,18 @@ async fn script_answered(decision: ApprovalDecision) -> (String, Vec<(String, bo
         .expect("the run finishes");
     assert_eq!(*provider.calls.lock().expect("the calls"), 2, "one turn");
 
+    let webhooks = app
+        .store
+        .list_webhooks(user.id())
+        .await
+        .expect("webhooks read");
+    assert!(
+        webhooks
+            .iter()
+            .all(|webhook| webhook.chat_id == Some(chat.to_string())),
+        "a webhook delivers to the chat it was made in"
+    );
+
     let results = results_of(&user, chat, "call-js").await;
     let tools = shown(&user, chat)
         .await
@@ -789,7 +814,9 @@ async fn a_script_waits_for_the_user_and_goes_on_with_the_answer() {
 
     let (result, tools) = allowed;
     assert!(
-        result.contains("\"made\": true") && result.contains("\"listed\": true"),
+        result.contains("\"made\": true")
+            && result.contains("\"listed\": true")
+            && result.contains("\"unknown\": false"),
         "{result}"
     );
     let shown = |created| {
@@ -797,6 +824,7 @@ async fn a_script_waits_for_the_user_and_goes_on_with_the_answer() {
             ("js", true),
             ("webhook_create", created),
             ("webhook_list", true),
+            ("webhook_create", false),
         ]
         .map(|(name, success)| (name.to_owned(), success))
     };

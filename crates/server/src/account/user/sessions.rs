@@ -5,7 +5,7 @@ use crate::{
     agent::{images::Picture, steps::Detail},
     app::UserNotice,
     protocol::{
-        AddHighlight, FilePart, FileRef, Highlight, ImageRef, RouteCard, Run, SentFiles,
+        AddHighlight, ChatInfo, FilePart, FileRef, Highlight, ImageRef, RouteCard, Run, SentFiles,
         SentImages, Session, SessionPage, ShownCard, SyncSession, ToolArguments, ToolLabel,
         TurnSources, UpdatePage, Upload, WebSource,
     },
@@ -314,6 +314,15 @@ impl User {
     /// Whether the user has the chat `session`.
     pub async fn owns_session(&self, session: Uuid) -> Result<bool> {
         self.store.owns_session(&self.key, session).await
+    }
+
+    /// The user's session `session`; `None` for no such session.
+    pub async fn session_info(&self, session: Uuid) -> Result<Option<ChatInfo>> {
+        if !self.store.owns_session(&self.key, session).await? {
+            return Ok(None);
+        }
+
+        Ok(self.store.chat_infos(&self.key, &[session]).await?.pop())
     }
 
     /// The messages of the user's session, oldest first; `None` for no such session.

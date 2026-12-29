@@ -544,12 +544,14 @@ impl App {
                 }));
                 registry.register(Arc::new(tools::webhooks::DeleteWebhookTool {
                     app: self.clone(),
+                    chat,
                     user: user.clone(),
                     approved: allowed_once.clone(),
                     untrusted,
                 }));
                 registry.register(Arc::new(tools::app_triggers::CreateAppTriggerTool {
                     user: user.clone(),
+                    chat,
                     approved: allowed_once.clone(),
                     untrusted,
                 }));

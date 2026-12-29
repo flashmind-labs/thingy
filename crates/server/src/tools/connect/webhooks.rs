@@ -51,6 +51,8 @@ pub(crate) struct ListWebhooksTool {
 pub(crate) struct CreateWebhookTool {
     pub(crate) app: Arc<App>,
     pub(crate) user: Arc<User>,
+    /// The chat this turn runs in.
+    pub(crate) chat: Uuid,
     pub(crate) approved: Approved,
     pub(crate) untrusted: bool,
 }
@@ -58,6 +60,8 @@ pub(crate) struct CreateWebhookTool {
 pub(crate) struct UpdateWebhookTool {
     pub(crate) app: Arc<App>,
     pub(crate) user: Arc<User>,
+    /// The chat this turn runs in.
+    pub(crate) chat: Uuid,
     pub(crate) approved: Approved,
     pub(crate) untrusted: bool,
 }
@@ -92,6 +96,81 @@ struct VerifyPublicUrlArgs {
     url: String,
 }
 
+/// Where a webhook's deliveries land, for a call that names no `chat_id`.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum DeliverTo {
+    ThisChat,
+    NewChat,
+}
+
+/// The chat a webhook call resolved to.
+enum Target {
+    This(Uuid),
+    Other {
+        id: Uuid,
+        title: String,
+    },
+    /// A new chat per delivery, or triage without instructions.
+    New,
+}
+
+impl Target {
+    /// `None` when the call names no target.
+    async fn resolve(
+        user: &User,
+        current: Uuid,
+        chat_id: Option<&str>,
+        deliver_to: Option<DeliverTo>,
+    ) -> Result<Option<Self>, String> {
+        let raw = match (chat_id, deliver_to) {
+            (Some(_), Some(_)) => {
+                return Err("pass chat_id or deliver_to, not both.".to_owned());
+            }
+            (None, Some(DeliverTo::ThisChat)) => return Ok(Some(Self::This(current))),
+            (None, Some(DeliverTo::NewChat)) => return Ok(Some(Self::New)),
+            (None, None) => return Ok(None),
+            (Some(raw), None) => raw.trim(),
+        };
+
+        let id = Uuid::parse_str(raw)
+            .map_err(|_| "chat_id is not a chat id. Find one with chat_search.".to_owned())?;
+        if id == current {
+            return Ok(Some(Self::This(current)));
+        }
+
+        let chat = user
+            .session_info(id)
+            .await
+            .map_err(|error| format!("unable to read that chat: {error}"))?;
+        match chat {
+            Some(chat) => Ok(Some(Self::Other {
+                id,
+                title: chat.title,
+            })),
+            None => Err("the user has no chat with that chat_id.".to_owned()),
+        }
+    }
+
+    fn chat_id(&self) -> Option<String> {
+        match self {
+            Self::This(id) | Self::Other { id, .. } => Some(id.to_string()),
+            Self::New => None,
+        }
+    }
+
+    fn approval_field(&self) -> ApprovalField {
+        approval_field(
+            "Delivers to",
+            match self {
+                Self::This(_) => "this chat".to_owned(),
+                Self::Other { title, .. } => permissions::shown_text(title),
+                Self::New => "new chats".to_owned(),
+            },
+        )
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateArgs {
@@ -106,6 +185,8 @@ struct CreateArgs {
     prompt: Option<String>,
     #[serde(default)]
     chat_id: Option<String>,
+    #[serde(default)]
+    deliver_to: Option<DeliverTo>,
 }
 
 #[derive(Deserialize)]
@@ -121,7 +202,9 @@ struct UpdateArgs {
     #[serde(default)]
     prompt: Option<Option<String>>,
     #[serde(default)]
-    chat_id: Option<Option<String>>,
+    chat_id: Option<String>,
+    #[serde(default)]
+    deliver_to: Option<DeliverTo>,
     #[serde(default)]
     enabled: Option<bool>,
 }
@@ -285,10 +368,10 @@ impl Tool for CreateWebhookTool {
     }
 
     fn description(&self) -> &str {
-        "Create an inbound webhook URL that external services can POST to. Incoming deliveries \
-         flow into the events pipeline. Optionally set a custom_domain (such as \
+        "Create an inbound webhook URL that external services can POST to. Each delivery \
+         wakes this chat, unless deliver_to or chat_id says otherwise. Optionally set a custom_domain (such as \
          https://hooks.example.com), a signing secret (or set generate_secret: true), \
-         instructions (prompt) for how to handle deliveries, and a chat_id. Requires user approval."
+         instructions (prompt) for how to handle deliveries. Requires user approval."
     }
 
     fn parameters(&self) -> Value {
@@ -321,7 +404,12 @@ impl Tool for CreateWebhookTool {
                 },
                 "chat_id": {
                     "type": "string",
-                    "description": "Optional chat id to associate with deliveries from this webhook."
+                    "description": "Another chat of the user's to deliver to, by its id. Leave out for this chat."
+                },
+                "deliver_to": {
+                    "type": "string",
+                    "enum": ["this_chat", "new_chat"],
+                    "description": "this_chat (default) wakes this chat on each delivery. new_chat opens a new chat per delivery when prompt is set, and otherwise sends deliveries to event triage. Not with chat_id."
                 }
             },
             "required": ["name"],
@@ -379,10 +467,24 @@ impl Tool for CreateWebhookTool {
             None if args.generate_secret => Some(format!("whsec_{}", Uuid::new_v4().simple())),
             None => None,
         };
+        let target = match Target::resolve(
+            &self.user,
+            self.chat,
+            args.chat_id.as_deref(),
+            args.deliver_to,
+        )
+        .await
+        {
+            Ok(target) => target.unwrap_or(Target::This(self.chat)),
+            Err(reason) => return Ok(ToolResult::failure(id, format!("Not created: {reason}"))),
+        };
 
         let current_public_url = self.app.public_url();
         if !self.approved.covers(id) {
-            let mut fields = vec![approval_field("Name", name.clone())];
+            let mut fields = vec![
+                approval_field("Name", name.clone()),
+                target.approval_field(),
+            ];
             if let Some(domain) = &custom_domain {
                 fields.push(approval_field(
                     "Custom domain",
@@ -432,7 +534,7 @@ impl Tool for CreateWebhookTool {
                     secret: secret.as_deref(),
                     custom_domain: custom_domain.as_deref(),
                     prompt: prompt.as_deref(),
-                    chat_id: args.chat_id.as_deref(),
+                    chat_id: target.chat_id().as_deref(),
                     bot_id: None,
                 },
             )
@@ -477,7 +579,7 @@ impl Tool for UpdateWebhookTool {
 
     fn description(&self) -> &str {
         "Update an existing inbound webhook's name, custom_domain, secret, instructions (prompt), \
-         chat_id, or enabled status. Pass null for an optional field to clear it. Requires user approval."
+         target chat (deliver_to or chat_id), or enabled status. Pass null for an optional field to clear it. Requires user approval."
     }
 
     fn parameters(&self) -> Value {
@@ -509,8 +611,13 @@ impl Tool for UpdateWebhookTool {
                     "description": "New instructions, or null to clear."
                 },
                 "chat_id": {
-                    "type": ["string", "null"],
-                    "description": "New associated chat_id, or null to clear."
+                    "type": "string",
+                    "description": "Another chat of the user's to deliver to from now on, by its id."
+                },
+                "deliver_to": {
+                    "type": "string",
+                    "enum": ["this_chat", "new_chat"],
+                    "description": "Deliver to this chat from now on, or to no fixed chat (new_chat). Leave out to keep the current target. Not with chat_id."
                 },
                 "enabled": {
                     "type": "boolean",
@@ -597,12 +704,26 @@ impl Tool for UpdateWebhookTool {
             Some(None) => Some(None),
             None => None,
         };
+        let target = match Target::resolve(
+            &self.user,
+            self.chat,
+            args.chat_id.as_deref(),
+            args.deliver_to,
+        )
+        .await
+        {
+            Ok(target) => target,
+            Err(reason) => return Ok(ToolResult::failure(id, format!("Not updated: {reason}"))),
+        };
 
         if !self.approved.covers(id) {
             let mut fields = vec![approval_field(
                 "Webhook",
                 name.as_deref().unwrap_or(&existing.name),
             )];
+            if let Some(target) = &target {
+                fields.push(target.approval_field());
+            }
             if let Some(enabled) = args.enabled {
                 fields.push(approval_field(
                     "Status",
@@ -640,6 +761,7 @@ impl Tool for UpdateWebhookTool {
             ));
         }
 
+        let chat_id = target.as_ref().map(Target::chat_id);
         let updated = match self
             .app
             .store
@@ -651,7 +773,7 @@ impl Tool for UpdateWebhookTool {
                     secret: secret.as_ref().map(|opt| opt.as_deref()),
                     custom_domain: custom_domain.as_ref().map(|opt| opt.as_deref()),
                     prompt: prompt.as_ref().map(|opt| opt.as_deref()),
-                    chat_id: args.chat_id.as_ref().map(|opt| opt.as_deref()),
+                    chat_id: chat_id.as_ref().map(|id| id.as_deref()),
                     bot_id: None,
                     enabled: args.enabled,
                 },
