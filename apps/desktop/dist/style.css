@@ -1596,6 +1596,7 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .oui-bar-num { color: var(--muted); text-align: right; white-space: nowrap }
 .oui-chart.dchart { gap: 10px; padding: 14px }
 .oui-chart-empty { display: grid; place-items: center; min-height: 150px; font-size: 12.5px; color: var(--muted) }
+.oui-chart-empty .dbtn { height: auto; max-width: 100%; padding: 6px 12px; white-space: normal; text-align: left; overflow-wrap: anywhere }
 .oui-lines-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-weight: 400; letter-spacing: normal; text-transform: none; color: var(--fg) }
 .oui-lines-legend span { display: inline-flex; align-items: center; gap: 6px }
 .oui-lines-legend i { width: 10px; height: 3px; border-radius: 2px }

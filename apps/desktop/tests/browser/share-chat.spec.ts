@@ -919,6 +919,19 @@ test.describe("an added chat", () => {
     expect(await queries(page)).toEqual(['stock_quote {"symbol":"AAPL"}']);
   });
 
+  test("a stock chart reads its prices after a press that names each ticker", async ({ page }) => {
+    const stock_chart = { title: "Acme", kind: "area", x: "time", categories: [], unit: "USD", source: "Yahoo Finance", series: [{ name: "ACME", points: [{ x: 1767225600000, y: 100 }, { x: 1767312000000, y: 110 }] }], stock: { symbol: "ACME", name: "Acme Inc", exchange: "Test", currency: "USD", range: "1mo", last: 110, previous: 100 } };
+    await openChat(page, { ...withCard('root = Stack([one, other])\none = StockChart(["acme", "BTC-USD"])\nother = StockChart(["free prices, press here"])'), stock_chart });
+    const card = page.locator(".oui-block"), load = card.getByRole("button", { name: /^Load prices/ });
+    await expect(load).toHaveText("Load prices from Yahoo Finance (ACME, BTC-USD)");
+    await expect(card).toContainText("These prices cannot be read");
+    await settled(card);
+    expect(await calls(page, "stock_chart")).toEqual([]);
+    await load.click();
+    await expect.poll(async () => (await calls(page, "stock_chart")).map(call => `${call.symbol} ${call.range}`)).toEqual(["ACME 1mo", "BTC-USD 1mo"]);
+    await expect(card).toContainText("ACME vs");
+  });
+
   test("many hosts are asked for a few at a time", async ({ page }) => {
     const lines = Array.from({ length: 6 }, (_, index) => `q${index} = Query("fetch_json", {url: "https://host${index}.example/a"}, {last: 0})\nt${index} = Text("" + q${index}.last)`);
     await openChat(page, withCard(`root = Stack([${lines.map((_, index) => `t${index}`).join(", ")}])\n${lines.join("\n")}`));
