@@ -6,8 +6,8 @@
 - Desktop, phone and web: share links start with the public https address of your server. Without one, Share says so
   first, with a button to the setting. The Cloudflare page in Settings says when to publish again, so that share links work there.
 - Desktop, phone and web: the bell shows who asks for a chat, with a code to check with them before you approve. You can
-  save a person under a name, and make links that only they can use. When the other Thingy starts over, its new code takes
-  the place of the old one.
+  save a person under a name, and make links that need no approval. Such a link works once, for anybody on
+  that person's server who has it. When the other Thingy starts over, its new code takes the place of the old one.
 - Desktop, phone and web: paste a share link of any server with Open a share link, in the chat list or the search. On a
   Mac and on Android, the Open in Thingy button on the page of the link opens it in the app. Thingy says whose link
   it is before it asks for the chat, then shows the text so you can add or discard it. The code to compare shows once the other Thingy

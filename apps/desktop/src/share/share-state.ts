@@ -111,7 +111,7 @@ export function expires(at: number, now = Date.now()): string {
 }
 
 /// What an open link is, to the person who made it.
-export const linkSaid = (share: MadeShare) => `${share.state === "bound" ? "Link for one person, not used yet" : "Open link"}, ${expires(share.expires_at)}`;
+export const linkSaid = (share: MadeShare) => `${share.state === "bound" ? "Link for one Thingy, not used yet" : "Open link"}, ${expires(share.expires_at)}`;
 
 const REFUSED: Record<IncomingRefusal, string> = {
   unavailable: "There is no chat for you at this link. It may be used, cancelled, refused or too old. Ask for a new link.",
@@ -131,7 +131,7 @@ const NO_ADDRESS: Record<AddressProblem, string> = {
   unknown: "This server has no address that share links can use.",
 };
 /// What keeps the server from making a link, and who can change that.
-export const noAddress = ({ problem, can_set }: NoShareAddress) => `${NO_ADDRESS[problem] ?? NO_ADDRESS.unknown}${can_set ? "" : " Only the owner of the server can change that, so ask them."}`;
+export const noAddress = ({ problem, can_set }: NoShareAddress) => `${NO_ADDRESS[problem] ?? NO_ADDRESS.unknown}${can_set ? "" : " Only the server's admin can change that, so ask them."}`;
 
 /// A failed command as a sentence. `gone` says what a "not found" means.
 export function failure(error: unknown, gone: string): string {

@@ -4,7 +4,8 @@
   nothing is sent before you approve the code of the other server. Both servers add a random value to the code before
   either sees the other's, so a server between them cannot make the two codes the same. Your yes or no is for the one
   person whose code you saw, also when others use the same server. A server can start over with a new code only a few times. A link works once, for 7 days, and can be
-  cancelled until the copy is delivered. Servers that connect and say nothing cannot keep others out. It needs `iroh = true` and a saved `secret_key`.
+  cancelled until the copy is delivered. Servers that connect and say nothing cannot keep others out, nor can
+  the links of one person on your server. It needs `iroh = true` and a saved `secret_key`.
 - Server: a share link starts with the server's own public address (`public_url`, or Settings > Webhooks), which has to
   be https. Only the server that shares needs one. It answers `/s` there with a page that opens the link in Thingy. The
   page is the same for everyone, and the part of the link after `#` stays in the browser.
@@ -31,6 +32,13 @@
   not ask.
 - Server: in the same chats, the cards for webhooks, app triggers, MCP servers, skills and routine permissions say that
   the chat holds text of another person, and show hidden characters.
+- Server: in the same chats, the card for an action of a connected app or an MCP server you added says so too, and shows
+  all of its text. Each yes is for that one call: Always and Allow in this chat are not kept from there. An app or an
+  action that you had set to never ask still does not ask.
+- Server: in the same chats, Thingy asks you before it sets an alarm, or opens an app or a map, on your phone.
+- Server: people you invite to your server share chats too, each only their own. When you remove a person, their links,
+  requests, saved people and the shares they opened end at once. Only you can change the server's public address, also
+  through the assistant.
 - Server: in the same chats, the cards for event listeners say so too. They show the whole address of the stream and, for
   a change, what the listener does now. Each yes is for that one call.
 

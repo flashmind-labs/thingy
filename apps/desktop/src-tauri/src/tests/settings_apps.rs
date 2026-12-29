@@ -66,6 +66,11 @@ fn only_the_exact_scheme_and_host_name_a_link() {
 fn a_phone_takes_share_links_and_nothing_else() {
     for (link, on_a_computer) in [
         ("thingy://assistant?address=x", Route::Assistant),
+        // An invitation to a server.
+        (
+            "thingy://assistant?address=iroh:x&code=K7QM4X9TRP",
+            Route::Assistant,
+        ),
         ("thingy://oauth?code=1&state=2", Route::SignIn),
     ] {
         assert_eq!(route(link, true), None, "{link}");

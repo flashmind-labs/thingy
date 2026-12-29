@@ -64,7 +64,7 @@ test("a pause sends what was said, and Talk goes on with what is typed left alon
   expect(errors).toEqual([]);
 });
 
-test("speech goes into a running reply, and never answers a card", async ({ page }) => {
+for (const from of ["", " from a shared chat"]) test(`speech goes into a running reply, and never answers a card${from}`, async ({ page }) => {
   await startTalk(page, [], { steer_run: "taken" });
   await captureRun(page);
   await hear(page, { kind: "words", text: "Move my meeting." });
@@ -75,7 +75,7 @@ test("speech goes into a running reply, and never answers a card", async ({ page
   await page.clock.runFor(1100);
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "steer_run").map(c => c.args.message))).toEqual(["To ten."]);
 
-  await reply({ kind: "approval", query_id: "query-1", app: "Example", action: "Update", fields: [] });
+  await reply({ kind: "approval", query_id: "query-1", app: "Example", action: `Update${from}`, fields: [{ label: "Why", value: "Example." }] });
   await expect(page.locator(".dcard")).toBeVisible();
   await hear(page, { kind: "words", text: " Hang on a second." });
   await page.clock.runFor(1100);
@@ -86,8 +86,8 @@ test("speech goes into a running reply, and never answers a card", async ({ page
   expect(await calls(page, "answer_approval")).toBe(0);
 });
 
-test("a card from the chat's history is not answered by speech either", async ({ page }) => {
-  const card = { role: "approval", query_id: "q1", app: "Storage", action: "rename", fields: [], arguments: "{}" };
+for (const from of ["", " from a shared chat"]) test(`a card${from} in the chat's history is not answered by speech either`, async ({ page }) => {
+  const card = { role: "approval", query_id: "q1", app: "Storage", action: `rename${from}`, fields: [], arguments: "{}" };
   await startTalk(page, [{ role: "user", text: "Copy the plans", at: 1, images: [], model: "", thinking: "" }, card]);
   await expect(page.locator(".dcard")).toBeVisible();
   await hear(page, { kind: "words", text: "What does that do?" });

@@ -39,7 +39,7 @@ type Link = { kind: "none" } | { kind: "making" } | { kind: "failed"; why: strin
 /// What the user sees of preview `seen`: without an address there is no link to read it for.
 const textOf = (seen: SharePreview, changed: boolean): Text => seen.no_address ? { kind: "no_address", why: seen.no_address } : { kind: "ready", seen, changed };
 
-/// Where the owner changes the server's address.
+/// Where the admin changes the server's address.
 const settingOf = (problem: AddressProblem): SettingsPlace => problem === "publish_again"
   ? { path: openSub(CLOUDFLARE_SUB), rows: [], start: null }
   : { path: selectPage("webhooks"), rows: ["Public URL"], start: null };
@@ -116,7 +116,7 @@ function Who({ people, chosen, pick }: { people: readonly SharePerson[]; chosen:
 
   return <fieldset className="shr-who"><legend>Who can get it</legend>
     <label><input type="radio" name="shr-who" checked={chosen === null} onChange={() => pick(null)} /><span>Anyone who asks with the link<small>Nothing is sent before you approve them. The first person you approve gets it.</small></span></label>
-    {people.map(person => <div key={person.id}><label><input type="radio" name="shr-who" checked={chosen === person.id} onChange={() => pick(person.id)} /><span><bdi>{person.name}</bdi><small>Gets it without another question. The link works for nobody else.</small></span></label><IconAction icon="remove" label={`Forget ${person.name}`} disabled={false} run={() => forget(person)} /></div>)}
+    {people.map(person => <div key={person.id}><label><input type="radio" name="shr-who" checked={chosen === person.id} onChange={() => pick(person.id)} /><span><bdi>{person.name}</bdi><small>Gets it without another question. So does anyone else on their server who has the link.</small></span></label><IconAction icon="remove" label={`Forget ${person.name}`} disabled={false} run={() => forget(person)} /></div>)}
     <p>The link works once, for 7 days.</p>
   </fieldset>;
 }

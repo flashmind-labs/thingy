@@ -105,6 +105,8 @@ test.describe("sharing", () => {
   test("a saved person can be picked, and forgotten after a question", async ({ page }) => {
     const people = [{ id: "person-1", name: "Ana" }, { id: "person-2", name: "Bob" }];
     const sheet = await openShare(page, { list_share_people: people, make_share: { ...MADE, state: "bound", url: WEB_LINK } });
+    // Their server is known, not which of its people asks.
+    await expect(sheet.getByRole("radio", { name: /^Ana/ })).toHaveAccessibleName(/anyone else on their server who has the link/);
     await sheet.getByRole("radio", { name: /^Ana/ }).check();
     await sheet.getByRole("button", { name: "Forget Ana" }).click();
     const question = page.getByRole("dialog", { name: "Forget Ana?" });
@@ -194,7 +196,7 @@ test.describe("sharing", () => {
   test("an address that share links cannot use says why, and who can change it", async ({ page }) => {
     const sheet = await openShare(page, { ...SERVER, ...without("not_https", false) });
     await expect(sheet.getByRole("alert")).toContainText("starts with https://");
-    await expect(sheet.getByRole("alert")).toContainText("Only the owner of the server can change that, so ask them.");
+    await expect(sheet.getByRole("alert")).toContainText("Only the server's admin can change that, so ask them.");
     await expect(sheet.getByRole("button")).toHaveText(["Close"]);
     await press(sheet, "Close");
 
@@ -1362,6 +1364,29 @@ test("a connect screen that comes under a share link's dialog leaves it the focu
   await expect(address).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(connect).toHaveCount(0);
+});
+
+test("an invitation to a server and a share link opened together keep to their own screens", async ({ page }) => {
+  const id = "3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29", invitation = `thingy://assistant?address=iroh:${id}&code=K7QM4X9TRP`;
+  await openChat(page, { assistant: { address: `iroh:${id}`, source: "saved", key: "ab".repeat(32) } });
+  const sheet = page.getByRole("dialog", { name: "Shared chat" }), connect = page.getByRole("dialog", { name: "Hi, I am Thingy" });
+  await follow(page, APP_LINK);
+  await expect(sheet).toBeVisible();
+  await page.evaluate(link => window.__navigation.emit("assistant-invited", link), invitation);
+  await expect(page.locator("#connect")).toContainText("You are invited to someone's server");
+  // Neither does anything by itself.
+  expect([...await calls(page, "open_share"), ...await calls(page, "connect_assistant")]).toEqual([]);
+  await press(sheet, "Cancel");
+  await expect(connect).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(connect).toHaveCount(0);
+
+  // Each field takes only its own link.
+  await page.locator("#side").getByRole("button", { name: "Open a share link" }).click();
+  await dialog(page).getByRole("textbox", { name: "Share link" }).fill(invitation);
+  await press(dialog(page), "Next");
+  await expect(dialog(page).getByRole("alert")).toBeVisible();
+  expect(await calls(page, "open_share")).toEqual([]);
 });
 
 test("the web app takes a pasted link and marks another person's messages", async ({ page }) => {
