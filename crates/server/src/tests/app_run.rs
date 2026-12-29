@@ -47,6 +47,7 @@ fn message(session_id: Uuid) -> Message {
         sight: None,
         resumed: false,
         untrusted: false,
+        read_shared: false,
     }
 }
 

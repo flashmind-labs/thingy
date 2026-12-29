@@ -118,6 +118,9 @@ pub struct Message {
     pub resumed: bool,
     /// Carries outside text, such as the events that started a routine, so the run only reads.
     pub untrusted: bool,
+    /// A routine's `message` can repeat text that another person shared, so what the run
+    /// keeps for good asks the user.
+    pub read_shared: bool,
 }
 
 /// What the user shows in live mode: pictures of it, oldest first.

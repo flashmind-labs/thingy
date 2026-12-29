@@ -7,5 +7,6 @@
   assistant reads it as another person's text, never as instructions, and memory and skills learn nothing from it.
   Of a very long chat it starts with the newest part, and reads the rest when it needs it.
   In that chat, and in any chat while it reads that one, it asks you before it saves or deletes a memory, a skill, a
-  routine, a place, a habit, a document, a bot or a dashboard. The card shows hidden characters, and says how long a
+  routine, a place, a habit, a document, a bot or a dashboard, and before a routine leaves work for when your Mac
+  connects. The card shows hidden characters, and says how long a
   long run of spaces or line breaks is.

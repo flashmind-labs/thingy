@@ -295,6 +295,7 @@ fn typed(chat: Uuid, text: &str) -> Message {
         sight: None,
         resumed: false,
         untrusted: false,
+        read_shared: false,
     }
 }
 

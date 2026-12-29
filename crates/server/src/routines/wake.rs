@@ -415,6 +415,7 @@ async fn wake_target(
         sight: None,
         resumed: false,
         untrusted: false,
+        read_shared: false,
         voice: None,
         spoken: false,
         screen: None,

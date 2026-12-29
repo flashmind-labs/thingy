@@ -169,6 +169,7 @@ pub(super) async fn start(app: &Arc<App>, user: &Arc<User>, rows: Vec<EventRow>)
             let task = Task {
                 text: &task,
                 outside: true,
+                read_shared: false,
             };
 
             match cron::submit(&app, &user, &job, task, Start::Due).await {

@@ -314,6 +314,7 @@ mod live_watch {
             }),
             resumed: false,
             untrusted: false,
+            read_shared: false,
         }
     }
 

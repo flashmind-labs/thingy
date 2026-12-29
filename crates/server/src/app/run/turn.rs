@@ -819,18 +819,24 @@ impl App {
         }
 
         // What needs the Mac waits for it. Bots without commands and files never use it.
-        if let Some(routine) = message.cron_id.as_deref().and_then(|id| id.parse().ok())
-            && !untrusted
+        // An answer's run gets it only to finish the call that asked.
+        let may_wait = !untrusted
             && (allow_builtin(BotTool::Shell) || allow_builtin(BotTool::Files))
-        {
+            && (is_cron || open.iter().any(|call| call.name == waits::WAIT_FOR_USER));
+        let work = match may_wait {
+            true => waits::work_of(self, run, message).await?,
+            false => None,
+        };
+        let leaves_work = work.is_some();
+
+        if let Some(work) = work {
             registry.register(Arc::new(waits::WaitForUserTool {
                 app: self.clone(),
                 user: user.clone(),
-                routine,
+                run: run.clone(),
                 chat,
-                label: message.scheduled.clone().unwrap_or_default(),
-                task: message.message.clone(),
-                bot_id: message.bot_id.clone(),
+                work,
+                answered: answer.is_some(),
                 mac: commands.clone(),
             }));
         }
@@ -2160,7 +2166,7 @@ impl App {
         }
 
         // The Mac may have linked while this run was still saving what it left for it.
-        if is_cron {
+        if leaves_work {
             waits::resume_on_mac(self, user).await;
         }
 

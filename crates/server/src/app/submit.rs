@@ -10,7 +10,7 @@ use crate::{
     agent::titles,
     apps::permissions,
     protocol::{DeviceKind, Run, RunEvent},
-    store::{CreateRun, RunStatus, SessionRef},
+    store::{CreateRun, RunStatus, Separator, SessionRef},
 };
 use anyhow::Result;
 use flashmind::core::CancellationToken;
@@ -85,7 +85,10 @@ impl App {
                 message.session_id,
                 &message.request(),
                 &message.message,
-                label,
+                Separator {
+                    label,
+                    read_shared: message.read_shared,
+                },
                 message.bot_id.as_deref(),
             )
             .await?
@@ -265,6 +268,7 @@ impl App {
                 screen: None,
                 resumed: true,
                 untrusted: false,
+                read_shared: false,
             };
 
             match self.submit(&user, message).await {

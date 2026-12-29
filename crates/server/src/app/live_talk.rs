@@ -318,6 +318,7 @@ impl Talk<'_> {
             sight: None,
             resumed: false,
             untrusted: false,
+            read_shared: false,
         };
         let run = match self.app.submit(self.user, message).await {
             Ok(CreateRun::Created(run)) => run,

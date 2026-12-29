@@ -4,8 +4,9 @@
 use super::{cron, digest};
 use crate::{
     account::user::User,
-    app::App,
-    store::{RoutineWait, Store},
+    app::{App, Message},
+    protocol::Run,
+    store::{RoutineWait, RoutineWork, Store},
 };
 use anyhow::Result;
 use async_trait::async_trait;
@@ -44,11 +45,11 @@ pub(crate) enum WaitFor {
 pub(crate) struct WaitForUserTool {
     pub app: Arc<App>,
     pub user: Arc<User>,
-    pub routine: Uuid,
+    pub run: Run,
     pub chat: Uuid,
-    pub label: String,
-    pub task: String,
-    pub bot_id: Option<String>,
+    pub work: RoutineWork,
+    /// This is not the routine's own run, but one that the answer to its card started.
+    pub answered: bool,
     /// The Mac's link this run works through, if it had one when it started.
     pub mac: Option<Connection>,
 }
@@ -137,15 +138,21 @@ impl Tool for WaitForUserTool {
         }
 
         let store = &self.app.store;
+        let work = &self.work;
+        // A routine the user turned off while its card waited stays off.
+        let may_stand_alone = work.stands_alone || !self.answered;
+        let read_shared = store.has_read_shared(&self.run).await?
+            || self.user.shared_from(self.chat).await?.is_some();
         let wait = RoutineWait {
             id: Uuid::new_v4(),
-            routine: self.routine,
+            routine: work.routine,
             chat: self.chat,
-            label: self.label.clone(),
-            task: self.task.clone(),
-            bot_id: self.bot_id.clone(),
-            stands_alone: active(store, self.routine).await?.is_none(),
+            label: work.label.clone(),
+            task: work.task.clone(),
+            bot_id: work.bot_id.clone(),
+            stands_alone: may_stand_alone && active(store, work.routine).await?.is_none(),
             left_to_do: left_to_do.to_owned(),
+            read_shared,
             created_at: Utc::now(),
         };
         self.user.add_routine_wait(args.until, &wait).await?;
@@ -161,6 +168,30 @@ impl Tool for WaitForUserTool {
     fn humanize(&self, _args: &Value) -> String {
         "Waiting for your Mac".to_owned()
     }
+}
+
+/// What `run` works on, when it may leave work for later: a routine's own run, or one that
+/// carries it on after its card. The last is known only from what the first saved here.
+pub(crate) async fn work_of(
+    app: &App,
+    run: &Run,
+    message: &Message,
+) -> Result<Option<RoutineWork>> {
+    let Some(routine) = message.cron_id.as_deref().and_then(|id| id.parse().ok()) else {
+        return match message.answer {
+            Some(_) => app.store.routine_work(run).await,
+            None => Ok(None),
+        };
+    };
+    let work = RoutineWork {
+        routine,
+        label: message.scheduled.clone().unwrap_or_default(),
+        task: message.message.clone(),
+        bot_id: message.bot_id.clone(),
+        stands_alone: active(&app.store, routine).await?.is_none(),
+    };
+    app.store.keep_routine_work(run, &work).await?;
+    Ok(Some(work))
 }
 
 /// `routine`, if it is saved and turned on.
@@ -258,7 +289,12 @@ async fn resume(app: &Arc<App>, user: &Arc<User>, until: WaitFor, routine: Uuid)
     };
 
     let task = task(&job.task, &waits);
-    let run = cron::submit(app, user, &job, task.as_str().into(), cron::Start::Due).await?;
+    let task = cron::Task {
+        text: &task,
+        outside: false,
+        read_shared: waits.iter().any(|wait| wait.read_shared),
+    };
+    let run = cron::submit(app, user, &job, task, cron::Start::Due).await?;
 
     // Without a run the server is stopping, or the routine was turned off: the next link decides.
     if run.is_some() {

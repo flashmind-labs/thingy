@@ -1,7 +1,10 @@
 //! The user's runs.
 
 use super::User;
-use crate::{protocol::Run, store::CreateRun};
+use crate::{
+    protocol::Run,
+    store::{CreateRun, Separator},
+};
 use anyhow::Result;
 use uuid::Uuid;
 
@@ -71,12 +74,12 @@ impl User {
         session: Uuid,
         request: &str,
         message: &str,
-        label: &str,
+        separator: Separator<'_>,
         bot_id: Option<&str>,
     ) -> Result<CreateRun> {
         let created = self
             .store
-            .create_scheduled_run_for_bot(&self.key, session, request, message, label, bot_id)
+            .create_scheduled_run_for_bot(&self.key, session, request, message, separator, bot_id)
             .await?;
 
         if let CreateRun::Created(run) = &created {

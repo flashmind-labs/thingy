@@ -47,6 +47,7 @@ use thingy_server::{
     push::Pulse,
     store::{CreateRun, FinishedTurn, RunStatus, Step, StepBody, TestDb, TurnRecord},
 };
+use tokio::{sync::watch, time::timeout};
 use uuid::Uuid;
 
 /// A reply with an interactive block, which must not travel.
@@ -118,7 +119,7 @@ fn draws_a_card(markdown: &str) -> bool {
 #[derive(Default)]
 struct Replies {
     requests: Mutex<Vec<Arc<CompletionRequest>>>,
-    script: Mutex<Script>,
+    script: Arc<watch::Sender<Script>>,
     /// The size it says each prompt had.
     prompt_tokens: AtomicU32,
 }
@@ -129,8 +130,8 @@ struct Script {
     /// The calls it makes next, each written as in a message.
     calls: VecDeque<String>,
     then: Then,
-    /// It got a request that it never answers.
-    hung: bool,
+    /// A request waits for the script to change.
+    waits: bool,
 }
 
 /// What follows the calls of a `Script`.
@@ -141,53 +142,64 @@ enum Then {
     Reply,
     /// One call after another, until the script changes.
     GoOn,
-    /// Nothing, as when the server dies.
-    Hang,
-}
-
-/// What the model does with a request.
-enum Next {
-    Call(String, String),
-    Reply,
-    Hang,
+    /// Nothing, until the script changes.
+    Wait,
 }
 
 impl Replies {
     fn script(&self, calls: &[&str], then: Then) {
-        *self.script.lock().expect("the script") = Script {
+        self.script.send_replace(Script {
             calls: calls.iter().map(|call| (*call).to_owned()).collect(),
             then,
-            hung: false,
-        };
+            waits: false,
+        });
     }
 
-    fn hung(&self) -> bool {
-        self.script.lock().expect("the script").hung
-    }
-
-    fn next(&self, request: &CompletionRequest) -> Next {
-        let turn = request.tools.iter().any(|tool| tool.name == "chat_search");
-        let mut script = self.script.lock().expect("the script");
-        let call = match (turn, script.calls.pop_front_if(|_| turn), script.then) {
-            (true, Some(line), _) => {
-                let (name, arguments) = line.split_once(' ').expect("a call");
-                Some((name.to_owned(), arguments.to_owned()))
-            }
-            (true, None, Then::GoOn) => Some(("get_time".to_owned(), "{}".to_owned())),
-            (true, None, Then::Hang) => {
-                script.hung = true;
-                return Next::Hang;
-            }
-            _ => Self::call(request),
-        };
-        call.map_or(Next::Reply, |(name, arguments)| Next::Call(name, arguments))
+    /// Waits until a request waits for the script to change.
+    async fn until_it_waits(&self) {
+        let mut script = self.script.subscribe();
+        timeout(peers::WAIT, script.wait_for(|script| script.waits))
+            .await
+            .expect("the model is asked in time")
+            .expect("the script is there");
     }
 
     fn requests(&self) -> Vec<Arc<CompletionRequest>> {
         self.requests.lock().expect("the requests").clone()
     }
 
-    /// The tool to call for `request`, with its arguments, before the reply.
+    /// The tool to call next for `request`, with its arguments; `None` to reply.
+    async fn next(
+        script: &watch::Sender<Script>,
+        request: &CompletionRequest,
+    ) -> Option<(String, String)> {
+        if !request.tools.iter().any(|tool| tool.name == "chat_search") {
+            return Self::call(request);
+        }
+
+        let mut changes = script.subscribe();
+
+        loop {
+            let mut line = None;
+            script.send_modify(|script| {
+                line = script.calls.pop_front();
+                script.waits = line.is_none() && matches!(script.then, Then::Wait);
+            });
+            let then = changes.borrow_and_update().then;
+
+            match (line, then) {
+                (Some(line), _) => {
+                    let (name, arguments) = line.split_once(' ').expect("a call");
+                    return Some((name.to_owned(), arguments.to_owned()));
+                }
+                (None, Then::Reply) => return Self::call(request),
+                (None, Then::GoOn) => return Some(("get_time".to_owned(), "{}".to_owned())),
+                (None, Then::Wait) => changes.changed().await.expect("the script is there"),
+            }
+        }
+    }
+
+    /// The tool that the messages of `request` call, with its arguments, before the reply.
     fn call(request: &CompletionRequest) -> Option<(String, String)> {
         let at = request
             .messages
@@ -216,29 +228,26 @@ impl LlmProvider for Replies {
         Provider::OpenAi
     }
     fn complete(&self, request: CompletionRequest) -> CompletionStream {
-        let next = self.next(&request);
         let id = Uuid::new_v4().to_string();
         let usage = TokenUsage {
             prompt_tokens: self.prompt_tokens.load(Ordering::Relaxed),
             ..TokenUsage::default()
         };
         let mut requests = self.requests.lock().expect("the requests");
-        requests.push(Arc::new(request));
+        let request = Arc::new(request);
+        requests.push(request.clone());
         drop(requests);
+        let script = self.script.clone();
         Box::pin(async_stream::stream! {
             if usage.prompt_tokens > 0 {
                 yield Ok(StreamEvent::Usage(usage));
             }
 
-            match next {
-                Next::Call(name, arguments) => {
-                    yield Ok(StreamEvent::ToolCallStart { index: 0, id, name });
-                    yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments });
-                    yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
-                    return;
-                }
-                Next::Hang => std::future::pending().await,
-                Next::Reply => {}
+            if let Some((name, arguments)) = Self::next(&script, &request).await {
+                yield Ok(StreamEvent::ToolCallStart { index: 0, id, name });
+                yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments });
+                yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
+                return;
             }
 
             yield Ok(StreamEvent::ContentDelta(CARD_REPLY.to_owned()));

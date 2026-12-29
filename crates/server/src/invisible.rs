@@ -19,7 +19,10 @@ const TAB_COLUMNS: usize = 4;
 /// a note, its `<` is written as `<U+003C>`, so every note is the server's.
 pub(crate) fn shown(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let chars = marked(text);
+    let chars: Vec<(char, bool)> = marked(text)
+        .into_iter()
+        .map(|(c, hidden)| (c, hidden || may_draw_nothing(c)))
+        .collect();
     let mut rest = chars.as_slice();
 
     while !rest.is_empty() {
@@ -108,6 +111,18 @@ fn reads_like_a_note(after: &[(char, bool)]) -> bool {
     }
 
     false
+}
+
+/// Whether some fonts draw `c` as nothing: the null note head, and characters for private
+/// use, which mean something only in one font.
+fn may_draw_nothing(c: char) -> bool {
+    matches!(
+        c,
+        '\u{1D159}'
+            | '\u{E000}'..='\u{F8FF}'
+            | '\u{F0000}'..='\u{FFFFD}'
+            | '\u{100000}'..='\u{10FFFD}'
+    )
 }
 
 /// Whether `c` takes up room and draws nothing.

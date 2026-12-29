@@ -10,7 +10,7 @@ use crate::{
     apps::permissions::{ASKS_FIRST, ApprovalPayload, Approved, capitalize, shown_arguments},
     invisible,
     protocol::{Approval, ApprovalField, Run},
-    routines::cron::CHANGING_TOOLS,
+    routines::{cron::CHANGING_TOOLS, waits::WAIT_FOR_USER},
     store::Store,
 };
 use anyhow::Result;
@@ -65,6 +65,7 @@ fn change(tool: &str, args: &Value) -> Option<Change> {
         bots::DELETE => ("Bots", "delete a bot"),
         dashboards::SAVE_NAME => ("Dashboards", "save a dashboard"),
         dashboards::DELETE_NAME => ("Dashboards", "delete a dashboard"),
+        WAIT_FOR_USER => ("Routines", "leave work for a later run"),
         mcp_servers::SET_ICON => (mcp_servers::APP_NAME, "change an MCP server's icon"),
         _ => return None,
     };
@@ -86,6 +87,7 @@ const TOOLS: &[&str] = &[
     bots::DELETE,
     dashboards::SAVE_NAME,
     dashboards::DELETE_NAME,
+    WAIT_FOR_USER,
     mcp_servers::SET_ICON,
 ];
 

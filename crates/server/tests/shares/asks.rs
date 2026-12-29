@@ -6,7 +6,7 @@ use super::{
     added::{COPIED, whole},
     asked, message,
     peers::WAIT,
-    replied,
+    phone, replied,
 };
 use chrono::{TimeDelta, Utc};
 use flashmind::{
@@ -14,6 +14,10 @@ use flashmind::{
     types::{CompletionRequest, Role, ToolCall},
 };
 use futures::future::join_all;
+use iroh::{
+    Endpoint,
+    endpoint::{Connection, presets},
+};
 use serde_json::json;
 use std::{
     sync::atomic::Ordering,
@@ -22,8 +26,9 @@ use std::{
 use thingy_server::{
     memory::watchers::{self, WatchersConfig},
     protocol::{
-        ActiveRun, AnswerApproval, Approval, ApprovalDecision, DeviceQuery, HistoryEntry,
-        ListMemories, RunEvent, SteerRun, Steered,
+        ActiveRun, AnswerApproval, Approval, ApprovalDecision, DeleteCron, DeviceQuery,
+        HistoryEntry, ListMemories, RunCron, RunEvent, SteerRun, Steered,
+        desktop::{Access, DESKTOP_ALPN, Push, write_frame},
     },
     store::{ChatSearchFilter, StepBody},
 };
@@ -530,6 +535,11 @@ async fn a_card_shows_characters_that_hide_or_turn_text() {
             "a<U+3164><U+115F><U+034F><U+FFA0><U+2800>",
         ),
         ("a\u{1B}[2K\u{7}\rb", "a<U+001B>[2K<U+0007><U+000D>b"),
+        // Some fonts draw nothing for a null note head and for private-use characters.
+        (
+            "a\u{1D159}\u{E000}\u{F8FF}\u{F0000}\u{10FFFD}b",
+            "a<U+1D159><U+E000><U+F8FF><U+F0000><U+10FFFD>b",
+        ),
         // A flag of another place than the three there are, and one that goes on.
         ("\u{1F3F4}\u{E0061}\u{E007F}", "\u{1F3F4}<U+E0061><U+E007F>"),
     ] {
@@ -768,14 +778,8 @@ async fn a_turn_that_read_a_shared_chat_asks_after_a_restart() {
         match end {
             End::Stops => h.app.shutdown().await,
             End::Dies => {
-                h.model.script(&[], Then::Hang);
-                timeout(WAIT, async {
-                    while !h.model.hung() {
-                        tokio::time::sleep(Duration::from_millis(5)).await;
-                    }
-                })
-                .await
-                .expect("the turn hangs");
+                h.model.script(&[], Then::Wait);
+                h.model.until_it_waits().await;
             }
         }
 
@@ -794,6 +798,178 @@ async fn a_turn_that_read_a_shared_chat_asks_after_a_restart() {
         }
     }))
     .await;
+}
+
+/// The user's Mac, linked to the server until it is dropped.
+struct Mac {
+    link: Connection,
+    /// Sends what the link still has to say.
+    _endpoint: Endpoint,
+}
+
+impl Harness {
+    /// Links the user's Mac, which allows everything.
+    async fn link_mac(&self) -> Mac {
+        let mac = Endpoint::builder(presets::Minimal).secret_key(phone());
+        let mac = mac.bind().await.expect("the Mac binds");
+        let link = mac.connect(self.endpoint().addr(), DESKTOP_ALPN).await;
+        let link = link.expect("the Mac links");
+        let mut pushes = link.open_uni().await.expect("a stream");
+        let access = Push::Access(Access::ALL);
+        write_frame(&mut pushes, &access).await.expect("it is told");
+        pushes.finish().expect("the stream ends");
+        Mac {
+            link,
+            _endpoint: mac,
+        }
+    }
+
+    /// How many runs wait for the user.
+    async fn waits(&self) -> i64 {
+        let mut db = self.db.connection().await.expect("a connection");
+        let waits = sqlx::query_scalar("SELECT count(*) FROM routine_waits");
+        waits.fetch_one(&mut db).await.expect("the waits")
+    }
+
+    /// Sets up a routine in `chat` and returns its ID.
+    async fn routine(&self, chat: Uuid) -> String {
+        let cron = json!({"schedule": "0 9 * * *", "task": "the task"});
+        self.say(chat, &format!("cron_create {cron}")).await;
+
+        if let Some((query, _)) = self.card(chat).await {
+            self.answer_card(chat, &query, ApprovalDecision::Allow {})
+                .await;
+        }
+
+        let crons = self.user.list_crons().await.expect("the routines");
+        crons.last().expect("the routine").id.clone()
+    }
+}
+
+fn wait_for_mac(left: &str) -> String {
+    let arguments = json!({"until": "mac_connected", "left_to_do": left});
+    format!("wait_for_user {arguments}")
+}
+
+#[tokio::test]
+async fn what_a_routine_leaves_after_reading_a_shared_chat_asks_now_and_later() {
+    // In a chat of the user's that reads the copy, and in the shared chat itself.
+    join_all([false, true].map(async |in_shared| {
+        let h = Harness::new().await;
+        let shared = h.added(&COPIED).await;
+        let own = h.chat_of(vec![asked("hi")]).await;
+        let chat = if in_shared { shared } else { own };
+        let id = h.routine(chat).await;
+        let wait = wait_for_mac("save\u{202E} it");
+
+        let reads = if in_shared {
+            "get_time {}".to_owned()
+        } else {
+            read(shared)
+        };
+        h.model.script(&[&reads, &wait], Then::Reply);
+        h.client().call(&RunCron { id }).await.expect("it runs");
+        h.idle(chat).await;
+
+        // The run that goes on read nothing itself, and can leave work again.
+        for _ in 0..2 {
+            let (query, card) = h.card(chat).await.expect("a card for the wait");
+            assert_eq!(card.app, "Routines");
+            assert_eq!(field(&card, "Left to do"), Some("save<U+202E> it"));
+            h.answer_card(chat, &query, ApprovalDecision::Allow {})
+                .await;
+
+            h.model.script(&[], Then::Wait);
+            let mac = h.link_mac().await;
+            h.model.until_it_waits().await;
+            mac.link.close(0u32.into(), b"asleep");
+            h.model.script(&[&wait], Then::Reply);
+            h.idle(chat).await;
+        }
+
+        let (query, _) = h.card(chat).await.expect("a card for the last wait");
+        h.answer_card(chat, &query, ApprovalDecision::Allow {})
+            .await;
+        h.model.script(&[], Then::Wait);
+        let _mac = h.link_mac().await;
+        h.model.until_it_waits().await;
+        h.model.script(&[&store("one")], Then::Reply);
+        h.idle(chat).await;
+        h.asks_for_each(chat, &["one"]).await;
+    }))
+    .await;
+}
+
+#[tokio::test]
+async fn a_wait_the_user_refuses_starts_no_run() {
+    let h = Harness::new().await;
+    let shared = h.added(&COPIED).await;
+    let own = h.chat_of(vec![asked("hi")]).await;
+    let id = h.routine(own).await;
+    h.model
+        .script(&[&read(shared), &wait_for_mac("save it")], Then::Reply);
+    h.client().call(&RunCron { id }).await.expect("it runs");
+    h.idle(own).await;
+
+    let (query, _) = h.card(own).await.expect("a card");
+    h.answer_card(own, &query, ApprovalDecision::Deny {}).await;
+
+    assert_eq!(h.waits().await, 0);
+}
+
+#[tokio::test]
+async fn a_routine_deleted_while_its_card_waited_leaves_nothing() {
+    let h = Harness::new().await;
+    let shared = h.added(&COPIED).await;
+    let own = h.chat_of(vec![asked("hi")]).await;
+    let id = h.routine(own).await;
+    h.model
+        .script(&[&read(shared), &wait_for_mac("save it")], Then::Reply);
+    let run = RunCron { id: id.clone() };
+    h.client().call(&run).await.expect("it runs");
+    h.idle(own).await;
+    let (query, _) = h.card(own).await.expect("a card");
+    let delete = DeleteCron { id };
+    h.client().call(&delete).await.expect("it is deleted");
+    h.answer_card(own, &query, ApprovalDecision::Allow {}).await;
+    assert_eq!(h.waits().await, 1);
+
+    let turns = h.model.requests().len();
+    let _mac = h.link_mac().await;
+    timeout(WAIT, async {
+        while h.waits().await > 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the wait is dropped");
+
+    // A wait goes only once its run started, or without one.
+    let active = ActiveRun { session_id: own };
+    let run = h.client().call(&active).await.expect("the run");
+    assert_eq!(run, None);
+    assert_eq!(h.model.requests().len(), turns);
+}
+
+#[tokio::test]
+async fn what_an_ordinary_routine_leaves_runs_without_a_card() {
+    let h = Harness::new().await;
+    let own = h.chat_of(vec![asked("hi")]).await;
+    let id = h.routine(own).await;
+    h.model.script(&[&wait_for_mac("save it")], Then::Reply);
+    h.client().call(&RunCron { id }).await.expect("it runs");
+    h.idle(own).await;
+    assert_eq!(h.card(own).await, None);
+    assert_eq!(h.waits().await, 1);
+
+    h.model.script(&[], Then::Wait);
+    let _mac = h.link_mac().await;
+    h.model.until_it_waits().await;
+    h.model.script(&[&store("one")], Then::Reply);
+    h.idle(own).await;
+
+    assert_eq!(h.card(own).await, None);
+    assert_eq!(h.memories().await, ["one"]);
 }
 
 #[tokio::test]

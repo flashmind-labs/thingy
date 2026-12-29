@@ -145,6 +145,14 @@ fn run_with_scheduled(row: &PgRow) -> Result<Run> {
     })
 }
 
+/// How a routine's run shows in its chat, and what it starts with.
+#[derive(Debug, Clone, Copy)]
+pub struct Separator<'a> {
+    pub label: &'a str,
+    /// Its task can repeat text that another person shared.
+    pub read_shared: bool,
+}
+
 /// The temporary opening row a run shows in the chat while it runs, until `finish` replaces it.
 enum RunOpener<'a> {
     /// It carries on from the saved context: a card's answer, or a pick-up.
@@ -152,7 +160,7 @@ enum RunOpener<'a> {
     /// An event started it, so nothing shows and an alert stays one.
     Event,
     Prompt(&'a str),
-    Scheduled(&'a str),
+    Scheduled(Separator<'a>),
 }
 
 impl Store {
@@ -391,7 +399,7 @@ impl Store {
         chat: Uuid,
         request: &str,
         message: &str,
-        label: &str,
+        separator: Separator<'_>,
         bot_id: Option<&str>,
     ) -> Result<CreateRun> {
         self.start_run(
@@ -399,7 +407,7 @@ impl Store {
             chat,
             request,
             message,
-            RunOpener::Scheduled(label),
+            RunOpener::Scheduled(separator),
             bot_id,
         )
         .await
@@ -466,7 +474,7 @@ impl Store {
             session_id: chat.to_string(),
             status: "running".into(),
             scheduled: match opener {
-                RunOpener::Scheduled(label) => Some(label.to_owned()),
+                RunOpener::Scheduled(separator) => Some(separator.label.to_owned()),
                 RunOpener::None | RunOpener::Event | RunOpener::Prompt(_) => None,
             },
         };
@@ -474,9 +482,10 @@ impl Store {
         // through the unique indexes; this one then reports what it lost to.
         let inserted = sqlx::query(
             "INSERT INTO runs (id, user_id, chat_id, request_id, message, status, pickups,
-                 read_shared)
+                 read_shared, routine_work)
              VALUES ($1, $2, $3, $4, $5, 'running', $6,
-                 $7 AND EXISTS (SELECT 1 FROM sessions WHERE chat_id = $3 AND read_shared))
+                 $8 OR $7 AND EXISTS (SELECT 1 FROM sessions WHERE chat_id = $3 AND read_shared),
+                 (SELECT routine_work FROM sessions WHERE $7 AND chat_id = $3))
              ON CONFLICT DO NOTHING",
         )
         .bind(&run.id)
@@ -486,6 +495,7 @@ impl Store {
         .bind(pg_text(message))
         .bind(matches!(opener, RunOpener::Prompt(_) | RunOpener::None).then_some(0))
         .bind(matches!(opener, RunOpener::None))
+        .bind(matches!(opener, RunOpener::Scheduled(separator) if separator.read_shared))
         .execute(&mut *tx)
         .await?
         .rows_affected();
@@ -525,7 +535,7 @@ impl Store {
             RunOpener::Prompt(text) => {
                 bumped.extend(show_opener(&mut tx, Some(user), &run, Role::User, text).await?);
             }
-            RunOpener::Scheduled(label) => {
+            RunOpener::Scheduled(Separator { label, .. }) => {
                 bumped.extend(show_opener(&mut tx, None, &run, Role::Scheduled, label).await?);
             }
         }
@@ -635,12 +645,15 @@ impl Store {
 
         if let Some(turn) = turn {
             sqlx::query(
-                "INSERT INTO sessions (chat_id, context, context_tokens, read_shared)
+                "INSERT INTO sessions (chat_id, context, context_tokens, read_shared,
+                     routine_work)
                  VALUES ($1, $2, COALESCE($3, 0),
-                     EXISTS (SELECT 1 FROM runs WHERE id = $4 AND read_shared))
+                     EXISTS (SELECT 1 FROM runs WHERE id = $4 AND read_shared),
+                     (SELECT routine_work FROM runs WHERE id = $4))
                  ON CONFLICT (chat_id) DO UPDATE SET context=excluded.context,
                      context_tokens=COALESCE($3, sessions.context_tokens),
-                     read_shared=excluded.read_shared",
+                     read_shared=excluded.read_shared,
+                     routine_work=excluded.routine_work",
             )
             .bind(chat)
             .bind(serde_json::to_string(turn.context)?)

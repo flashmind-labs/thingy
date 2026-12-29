@@ -87,6 +87,7 @@ fn message(cron_id: Option<String>) -> Message {
         sight: None,
         resumed: false,
         untrusted: false,
+        read_shared: false,
     }
 }
 

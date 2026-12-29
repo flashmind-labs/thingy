@@ -275,6 +275,8 @@ pub(crate) struct Task<'a> {
     pub text: &'a str,
     /// Holds outside text, such as the events that started the routine, so the run only reads.
     pub outside: bool,
+    /// Can repeat text that another person shared.
+    pub read_shared: bool,
 }
 
 impl<'a> From<&'a str> for Task<'a> {
@@ -282,6 +284,7 @@ impl<'a> From<&'a str> for Task<'a> {
         Self {
             text,
             outside: false,
+            read_shared: false,
         }
     }
 }
@@ -355,6 +358,7 @@ pub(crate) async fn submit(
         sight: None,
         resumed: false,
         untrusted: task.outside,
+        read_shared: task.read_shared,
         voice: None,
         spoken: false,
         screen: None,

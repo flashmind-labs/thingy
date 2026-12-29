@@ -66,7 +66,7 @@ mod profile;
 mod provider_routing;
 mod routes;
 mod routine_waits;
-pub(crate) use routine_waits::RoutineWait;
+pub(crate) use routine_waits::{RoutineWait, RoutineWork};
 mod runs;
 mod saved_cards;
 mod secrets;
@@ -119,7 +119,9 @@ pub use profile::{
     NewPersonProfile, NewProfileEntry, PersonProfileRow, ProfileCurationState, ProfileEntryRow,
     ProfileNote, ProfileRead, StoredNote,
 };
-pub use runs::{CreateRun, CutOff, FinishedTurn, RunCheckpoint, RunStatus, SavedTurn, Stranded};
+pub use runs::{
+    CreateRun, CutOff, FinishedTurn, RunCheckpoint, RunStatus, SavedTurn, Separator, Stranded,
+};
 pub use secrets::{OpenedSecret, SecretAllow, SecretChange, SecretRow};
 pub use sessions::{
     ChatMessageHit, ChatSearchFilter, DeletedTurn, FoundSession, Listing, RoutineTitle, SessionRef,
