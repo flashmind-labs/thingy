@@ -278,6 +278,38 @@ impl Store {
         Ok(set > 0)
     }
 
+    /// Whether the runs of routine `id` start without their chat's earlier messages.
+    pub(crate) async fn starts_fresh(&self, user: &UserKey, id: &str) -> Result<bool> {
+        let fresh = sqlx::query_scalar("SELECT starts_fresh FROM crons WHERE user_id=$1 AND id=$2")
+            .bind(user.as_ref())
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(fresh.unwrap_or(false))
+    }
+
+    /// Sets whether the runs of routine `id` start without their chat's earlier messages; false
+    /// when the user has no such repeating routine.
+    pub(crate) async fn set_starts_fresh(
+        &self,
+        user: &UserKey,
+        id: Uuid,
+        fresh: bool,
+    ) -> Result<bool> {
+        let set = sqlx::query(
+            "UPDATE crons SET starts_fresh=$3
+             WHERE user_id=$1 AND id=$2 AND group_id IS NULL AND NOT run_once
+               AND event_topic IS NULL",
+        )
+        .bind(user.as_ref())
+        .bind(id.to_string())
+        .bind(fresh)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        Ok(set > 0)
+    }
+
     /// Keeps `seen`, the hash of what routine `id` read, for the run that just started.
     pub(crate) async fn source_seen(&self, user: &UserKey, id: Uuid, seen: &str) -> Result<()> {
         sqlx::query(

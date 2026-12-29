@@ -108,6 +108,10 @@ impl LlmProvider for Scripted {
                 "cron_create".to_owned(),
                 serde_json::from_str(rest).expect("arguments"),
             )),
+            (true, "context") => Some((
+                "routine_context".to_owned(),
+                serde_json::from_str(rest).expect("arguments"),
+            )),
             _ => None,
         };
         let id = Uuid::new_v4().to_string();
@@ -365,6 +369,58 @@ async fn a_routine_runs_on_its_chats_model() {
 
     assert_eq!(h.model.turn("say:here").model, other.to_string());
     assert_ne!(h.model.turn("say:alone").model, other.to_string());
+}
+
+#[tokio::test]
+async fn a_routine_can_start_each_run_from_scratch() {
+    let h = Harness::new().await;
+    let chat = Uuid::new_v4();
+    let other: Model = "openai:other".parse().unwrap();
+    let plan = Message {
+        model: Some(other.clone()),
+        ..typed(chat, "say:plan THE_USERS_PLAN")
+    };
+    let made = json!({"schedule": "0 9 * * *", "task": "ping"});
+
+    h.run(plan).await;
+    h.run(Message {
+        model: Some(other.clone()),
+        ..typed(chat, &format!("schedule:{made}"))
+    })
+    .await;
+    let id: Uuid = h.user.list_crons().await.unwrap()[0].id.parse().unwrap();
+    let starts_with = |context: &str| Message {
+        model: Some(other.clone()),
+        ..typed(
+            chat,
+            &format!("context:{}", json!({"routine": id, "context": context})),
+        )
+    };
+
+    h.run(starts_with("fresh")).await;
+    h.run(routine(chat, id, "news:one FIRST_INPUT")).await;
+    h.run(routine(chat, id, "news:two SECOND_INPUT")).await;
+
+    for asked in ["news:one FIRST_INPUT", "news:two SECOND_INPUT"] {
+        let seen = h.model.turn(asked);
+        assert!(!seen.text.contains("THE_USERS_PLAN"), "{}", seen.text);
+        assert!(!seen.text.contains("Result of one"), "{}", seen.text);
+        assert!(seen.text.contains("You see only this note"));
+        assert_eq!(seen.model, other.to_string(), "it keeps the chat's model");
+    }
+
+    // The chat lost nothing: the user can still talk about it and answer the latest run.
+    h.run(typed(chat, "say:thanks")).await;
+    let thanks = h.model.turn("say:thanks").text;
+    assert!(thanks.contains("THE_USERS_PLAN"), "{thanks}");
+    assert!(thanks.contains("the result:\nResult of one"), "{thanks}");
+    assert!(!thanks.contains("FIRST_INPUT"), "{thanks}");
+    assert!(thanks.contains("SECOND_INPUT"), "{thanks}");
+
+    h.run(starts_with("chat")).await;
+    h.run(routine(chat, id, "say:back")).await;
+    let back = h.model.turn("say:back").text;
+    assert!(back.contains("THE_USERS_PLAN"), "{back}");
 }
 
 /// An MCP server with one tool, which acts, so a run asks before it.

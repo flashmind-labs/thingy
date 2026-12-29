@@ -77,6 +77,17 @@ impl User {
         self.store.set_source_check(&self.key, id, check).await
     }
 
+    /// Whether the runs of routine `id` start without their chat's earlier messages.
+    pub(crate) async fn starts_fresh(&self, id: &str) -> Result<bool> {
+        self.store.starts_fresh(&self.key, id).await
+    }
+
+    /// Sets whether the runs of routine `id` start without their chat's earlier messages; false
+    /// when the user has no such repeating routine.
+    pub(crate) async fn set_starts_fresh(&self, id: Uuid, fresh: bool) -> Result<bool> {
+        self.store.set_starts_fresh(&self.key, id, fresh).await
+    }
+
     /// Keeps the hash of what routine `id` read for the run that just started.
     pub(crate) async fn source_seen(&self, id: Uuid, seen: &str) -> Result<()> {
         self.store.source_seen(&self.key, id, seen).await

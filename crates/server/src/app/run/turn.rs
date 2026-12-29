@@ -42,7 +42,7 @@ use crate::{
     config::RoleModel,
     memory::memories::{self, Exchange, Turn, did},
     protocol::{ApprovalDecision, Run, RunEvent, SPAWN_AGENT, Usage, desktop::Request},
-    routines::cron,
+    routines::cron::{self, Sees},
     routines::events,
     routines::history::{self, Outcome, PastRun},
     routines::waits,
@@ -161,10 +161,22 @@ impl App {
             .map(|mac| mac.connection.clone());
         let desktop = linked_mac.as_ref().map(|mac| mac.connection.clone());
         let desktop_linked = screen.is_some();
-        // A routine sees its chat, unless its run holds outside text. An answer goes on from
-        // the saved history as it is.
-        let sees_chat = is_cron && answer.is_none() && !message.untrusted;
-        let chats_model = match sees_chat && self.job_pick(TurnKind::Routines).is_none() {
+        // A routine sees its chat, unless its run holds outside text or it starts each run from
+        // scratch. An answer goes on from the saved history as it is.
+        let own_routine = message
+            .cron_id
+            .as_deref()
+            .filter(|_| answer.is_none() && !message.untrusted);
+        let starts_fresh = match own_routine {
+            Some(routine) => user.starts_fresh(routine).await?,
+            None => false,
+        };
+        let sees = match message.untrusted || starts_fresh {
+            true => Sees::NoteOnly,
+            false => Sees::Chat,
+        };
+        let chats_model = match own_routine.is_some() && self.job_pick(TurnKind::Routines).is_none()
+        {
             true => self.conversation_model(user, chat).await?,
             false => None,
         };
@@ -200,13 +212,12 @@ impl App {
             stored_context.map_or_else(Conversation::new, |context| context.conversation);
         drop_follow_ups(&mut conversation);
 
-        if sees_chat && let Some(routine) = message.cron_id.as_deref() {
+        if let Some(routine) = own_routine {
             history::shrink(&mut conversation, routine);
         }
 
-        // A run on outside text goes without the chat's history; its turn joins the context
-        // once it ends.
-        let chat_context = (is_cron && answer.is_none() && message.untrusted)
+        // Such a run goes without the chat's history; its turn joins the context once it ends.
+        let chat_context = (is_cron && answer.is_none() && sees == Sees::NoteOnly)
             .then(|| mem::replace(&mut conversation, Conversation::new()));
 
         let thinking = message
@@ -533,25 +544,25 @@ impl App {
                 registry.register(Arc::new(tools::webhooks::CreateWebhookTool {
                     app: self.clone(),
                     user: user.clone(),
+                    chat,
                     approved: allowed_once.clone(),
                     untrusted,
                 }));
                 registry.register(Arc::new(tools::webhooks::UpdateWebhookTool {
                     app: self.clone(),
                     user: user.clone(),
+                    chat,
                     approved: allowed_once.clone(),
                     untrusted,
                 }));
                 registry.register(Arc::new(tools::webhooks::DeleteWebhookTool {
                     app: self.clone(),
-                    chat,
                     user: user.clone(),
                     approved: allowed_once.clone(),
                     untrusted,
                 }));
                 registry.register(Arc::new(tools::app_triggers::CreateAppTriggerTool {
                     user: user.clone(),
-                    chat,
                     approved: allowed_once.clone(),
                     untrusted,
                 }));
@@ -1063,6 +1074,7 @@ impl App {
                 mac: mac.is_some(),
                 bot: bot.as_ref(),
                 include_profile: true,
+                sees,
             },
         );
         let reading_linked = async {
@@ -1883,11 +1895,12 @@ impl App {
         // A run on outside text in a chat with prior user conversation keeps that
         // conversation and appends a summary of its result (or its raw entries
         // while parked for approval so the open call can be resumed). In a
-        // standalone routine chat it replaces the context.
+        // standalone routine chat it replaces the context. The run of a routine that starts
+        // from scratch joins whole, as it would have if it had seen the chat.
         let mut stored = chat_context.and_then(|mut chat_context| {
             let prior_chat = history::has_conversation(&chat_context);
 
-            if !prior_chat {
+            if !prior_chat && !starts_fresh {
                 return None;
             }
 
@@ -1895,7 +1908,7 @@ impl App {
             // rather than left open.
             permissions::close_open_calls(&mut chat_context, permissions::SUPERSEDED);
 
-            if parked.is_none() {
+            if parked.is_none() && !starts_fresh {
                 if let Some(run) = &past_run
                     && !routine_output.is_empty()
                 {
@@ -1911,6 +1924,11 @@ impl App {
                 .iter()
                 .filter(|entry| entry.timestamp >= turn_started)
                 .for_each(|entry| chat_context.add(entry.clone()));
+
+            if starts_fresh {
+                chat_context.strip_memories();
+            }
+
             Some(chat_context)
         });
         // Keep facts in the saved context only while their stored values still

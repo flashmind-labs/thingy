@@ -69,6 +69,7 @@ export const TOOL_LABELS: Record<string, string> = {
   place_routine: "Setting up a place routine",
   event_routine: "Setting up an event routine",
   routine_check: "Setting what a routine checks first",
+  routine_context: "Setting what a routine remembers",
   event_topics: "Checking which updates you get",
   mcp_list: "Checking MCP servers",
   mcp_add: "Adding an MCP server",

@@ -495,6 +495,7 @@ impl App {
                     // The profile now may hold what was learned after the cut; the history keeps
                     // the one it had then.
                     include_profile: seen.before.is_none(),
+                    sees: crate::routines::cron::Sees::Chat,
                 },
             )
             .await;

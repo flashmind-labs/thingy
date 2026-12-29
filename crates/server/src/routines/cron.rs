@@ -129,7 +129,7 @@ You cannot set up or change reminders or routines here; end_routine ends only th
 pub(crate) enum Sees {
     /// The chat it lives in, with its own earlier runs.
     Chat,
-    /// Nothing: the note holds outside text.
+    /// Nothing: the note holds outside text, or the routine starts each run from scratch.
     NoteOnly,
 }
 
@@ -166,6 +166,7 @@ pub const CHANGING_TOOLS: &[&str] = &[
     "place_routine",
     "event_routine",
     "routine_check",
+    "routine_context",
 ];
 
 /// Takes [`CHANGING_TOOLS`] out of `registry`.
@@ -765,6 +766,10 @@ impl Tool for ThingyCronListTool {
                 meta.push("run_once: true".to_owned());
             }
 
+            if self.user.starts_fresh(&cron.id).await? {
+                meta.push("context: fresh".to_owned());
+            }
+
             if let Some(chat_id) = &cron.chat_id {
                 meta.push(format!("chat_id: `{chat_id}`"));
             }
@@ -875,7 +880,8 @@ const CRON_CREATE: &str = "Create a repeating routine. The schedule is a POSIX 5
      runs found. Write the task as a note to yourself: what to do, what to tell the user, when to \
      stay quiet and when to end. To wait for new mail, a calendar change \
      or GitHub activity use event_routine instead. When it watches one source in a connected app, \
-     set routine_check on it, so it runs only when that source changed.";
+     set routine_check on it, so it runs only when that source changed. When its runs need nothing from this chat or from \
+     each other, routine_context can start each one from scratch.";
 /// `schedule_once`, likewise.
 const SCHEDULE_ONCE: &str = "Schedule a one-time task, such as a reminder, at a date and time. \
      A time without an offset is the user's local time; give an offset for a time elsewhere. It \

@@ -1,4 +1,5 @@
-//! Tools that make a routine start only when something happened: `event_routine` and `routine_check`.
+//! Tools for when a routine starts and what its runs see: `event_routine`, `routine_check` and
+//! `routine_context`.
 
 use crate::{
     account::user::User,
@@ -191,6 +192,77 @@ impl Tool for RoutineCheckTool {
                     check.tool
                 ),
                 None => "Removed. The routine runs every time.".to_owned(),
+            },
+        ))
+    }
+}
+
+pub(crate) struct RoutineContextTool {
+    pub user: Arc<User>,
+}
+
+/// What a routine's runs start with.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StartsWith {
+    Chat,
+    Fresh,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RoutineContextArgs {
+    routine: Uuid,
+    context: StartsWith,
+}
+
+#[async_trait]
+impl Tool for RoutineContextTool {
+    fn name(&self) -> &str {
+        "routine_context"
+    }
+
+    fn description(&self) -> &str {
+        "Choose what each run of a repeating routine starts with. chat, the default: this chat and \
+         what its earlier runs found. fresh: only its task note, from scratch. Use fresh only when \
+         the user asks for it, or when no run needs the chat or an earlier run, such as a daily \
+         weather report. Keep chat for a watch or a check, which must know what it already told. \
+         With fresh, put every fact it needs in the task. The chat keeps its messages either way, \
+         and results still land in it."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "routine": {"type": "string", "minLength": 36, "maxLength": 36, "description": "The routine's id, from cron_create or cron_list"},
+                "context": {"type": "string", "enum": ["chat", "fresh"], "description": "What each run starts with"}
+            },
+            "required": ["routine", "context"],
+            "additionalProperties": false
+        })
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
+        let call = ctx.tool_call_id;
+        let args: RoutineContextArgs = match serde_json::from_value(ctx.args.clone()) {
+            Ok(args) => args,
+            Err(error) => return Ok(ToolResult::failure(call, format!("Bad arguments: {error}"))),
+        };
+        let fresh = args.context == StartsWith::Fresh;
+
+        if !self.user.set_starts_fresh(args.routine, fresh).await? {
+            return Ok(ToolResult::failure(
+                call,
+                "No repeating routine started by time or place has that id.",
+            ));
+        }
+
+        Ok(ToolResult::success(
+            call,
+            match args.context {
+                StartsWith::Fresh => "Set. Each run starts from scratch, with only its task.",
+                StartsWith::Chat => "Set. Each run sees its chat and its earlier runs.",
             },
         ))
     }

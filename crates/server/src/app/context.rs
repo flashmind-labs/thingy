@@ -27,6 +27,8 @@ pub(super) struct ContextInput<'a> {
     pub(super) mac: bool,
     pub(super) bot: Option<&'a BotRow>,
     pub(super) include_profile: bool,
+    /// What a routine's run sees; other turns do not read it.
+    pub(super) sees: Sees,
 }
 
 /// The rendered developer message and its section-hash snapshot for next-turn deduplication.
@@ -124,11 +126,7 @@ impl App {
         }
 
         if let Some(label) = input.message.scheduled.as_deref() {
-            let sees = match input.message.untrusted {
-                true => Sees::NoteOnly,
-                false => Sees::Chat,
-            };
-            ephemeral.push(cron::scheduled_context(label, sees));
+            ephemeral.push(cron::scheduled_context(label, input.sees));
         }
 
         if let Some(woken) = &input.message.woken {
