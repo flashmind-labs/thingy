@@ -114,7 +114,7 @@ test("text that the user is selecting is held at once", async ({ page }) => {
   expect(await calls(page, "query_dashboard_tool")).toEqual([]);
 });
 
-test("a card that was drawn already loads nothing more", async ({ page }) => {
+test("a card that was drawn already loads and opens nothing more by itself", async ({ page }) => {
   await page.clock.install();
   await open(page);
   await captureRun(page);
@@ -135,6 +135,10 @@ test("a card that was drawn already loads nothing more", async ({ page }) => {
   // The time of two repeats.
   await page.clock.runFor(2_500);
   expect((await calls(page, "query_dashboard_tool")).length).toBe(before);
+  // Its buttons ask first from then on too.
+  await turn.getByRole("button", { name: "Next" }).click();
+  await expect(turn.getByRole("group", { name: "This card wants to open a page" })).toBeVisible();
+  expect(await calls(page, "open_url")).toEqual([]);
 });
 
 test("a product card's link says where it goes inside the card", async ({ page }) => {
