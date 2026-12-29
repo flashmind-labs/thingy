@@ -683,6 +683,11 @@ async fn a_restart_keeps_what_was_heard_and_goes_on() {
     open.say(tracker(80, "NOT_CHARGING", "OPERATIONAL")).await;
     open.say(tracker(80, "CHARGING", "OPERATIONAL")).await;
     h.heard(1).await;
+    // What it saw is saved just after the event.
+    until("what it saw is saved", async || {
+        h.row(id).await.last_event_at.is_some()
+    })
+    .await;
 
     let seen = h.row(id).await.seen;
     h.restart().await;
