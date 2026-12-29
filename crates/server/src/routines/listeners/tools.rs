@@ -1,15 +1,16 @@
 //! The agent's listener tools. Listing is free. Creating, changing and deleting one ask the user
 //! each time and are unavailable on turns from untrusted text.
 
-use super::{Rules, Source};
+use super::{
+    Rules, Source,
+    check::{self, MAX_FIELDS, MAX_NAME, Refusal},
+};
 use crate::{
     account::user::User,
     app::App,
     apps::permissions::{ApprovalPayload, Approved, shown_text},
     protocol::{Approval, ApprovalField},
-    routines::events::Topic,
     store::{ListenerRow, NewListener, UpdateListener},
-    vault::HostPattern,
 };
 use anyhow::Result;
 use async_trait::async_trait;
@@ -28,8 +29,6 @@ const UPDATE: &str = "listener_update";
 const DELETE: &str = "listener_delete";
 
 const APP_NAME: &str = "Listeners";
-const MAX_NAME: usize = 120;
-const MAX_FIELDS: usize = 20;
 
 const UNTRUSTED: &str = "Not done: this turn started from untrusted external text, so it cannot \
     create, change or delete listeners. Tell the user they can ask for it themselves.";
@@ -88,99 +87,9 @@ struct DeleteArgs {
     id: Uuid,
 }
 
-/// The name without the spaces around it, or why it is refused.
-fn name_of(name: &str) -> Result<&str, String> {
-    let name = name.trim();
-
-    match !name.is_empty() && name.chars().count() <= MAX_NAME {
-        true => Ok(name),
-        false => Err(format!("name must be 1 to {MAX_NAME} characters.")),
-    }
-}
-
-/// The user's event routine `id` for what listeners hear, or why it cannot be one's.
-async fn routine_of(user: &User, id: Uuid) -> Result<CronJob, String> {
-    user.event_routines()
-        .await
-        .map_err(|error| format!("unable to read the routines: {error}"))?
-        .into_iter()
-        .find(|routine| routine.job.id == id && routine.topic == Topic::Listeners)
-        .map(|routine| routine.job)
-        .ok_or_else(|| {
-            "routine is not an event routine that is on with the topic listeners. Make one with \
-             event_routine first."
-                .to_owned()
-        })
-}
-
 fn label(job: &CronJob) -> String {
     let label = job.metadata.get("label").and_then(Value::as_str);
     shown_text(label.unwrap_or_default())
-}
-
-/// Checks that each secret of `source` is saved and allowed for every host that gets it.
-async fn check_secrets(user: &User, source: &Source) -> Result<(), String> {
-    let saved = user
-        .saved_secrets()
-        .await
-        .map_err(|error| format!("unable to read the secrets: {error}"))?;
-    let hosts = source.hosts();
-
-    for name in source.secrets() {
-        let Some(secret) = saved.iter().find(|secret| secret.name == name.as_ref()) else {
-            return Err(format!(
-                "there is no secret named {name}. The user adds it in Settings > Secrets, \
-                 allowed for {}.",
-                hosts.join(" and ")
-            ));
-        };
-        let patterns: Vec<HostPattern> = secret
-            .hosts
-            .iter()
-            .filter_map(|host| host.parse().ok())
-            .collect();
-        let missing: Vec<&str> = hosts
-            .iter()
-            .copied()
-            .filter(|host| !patterns.iter().any(|pattern| pattern.matches(host)))
-            .collect();
-
-        if !missing.is_empty() {
-            return Err(format!(
-                "the secret {name} is not allowed for {}. Only the user can allow it there, in \
-                 Settings > Secrets.",
-                missing.join(" and ")
-            ));
-        }
-    }
-
-    Ok(())
-}
-
-fn check_rules(source: &Source, rules: &Rules) -> Result<(), String> {
-    if matches!(source, Source::Tractive(_)) && *rules != Rules::default() {
-        return Err("a tractive source takes signals, not rules.".to_owned());
-    }
-
-    let on_change = rules
-        .on_change
-        .as_ref()
-        .map_or(0, |change| change.fields.len());
-    let most = rules.filter.len().max(rules.include.len()).max(on_change);
-
-    if most > MAX_FIELDS {
-        return Err(format!("a rule takes at most {MAX_FIELDS} fields."));
-    }
-
-    if rules.on_change.is_some() && on_change == 0 {
-        return Err("on_change needs at least one field.".to_owned());
-    }
-
-    if !rules.filter.iter().all(|condition| condition.makes_sense()) {
-        return Err("contains takes text, and at_least and at_most take a number.".to_owned());
-    }
-
-    Ok(())
 }
 
 fn field(label: &str, value: impl Into<String>) -> ApprovalField {
@@ -393,7 +302,7 @@ impl Tool for CreateListenerTool {
 
     async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
         let call = ctx.tool_call_id;
-        let refuse = |why: &str| Ok(ToolResult::failure(call, format!("Not created: {why}")));
+        let refuse = |why: Refusal| Ok(ToolResult::failure(call, format!("Not created: {why}")));
 
         if self.untrusted {
             return Ok(ToolResult::failure(call, UNTRUSTED));
@@ -403,26 +312,22 @@ impl Tool for CreateListenerTool {
             Ok(args) => args,
             Err(error) => return Ok(ToolResult::failure(call, error.to_string())),
         };
-        let name = match name_of(&args.name) {
+        let name = match check::name(&args.name) {
             Ok(name) => name,
-            Err(why) => return refuse(&why),
+            Err(why) => return refuse(why),
         };
 
-        if let Err(error) = args.source.check() {
-            return refuse(&error.to_string());
+        if let Err(why) = check::settings(&args.source, &args.rules) {
+            return refuse(why);
         }
 
-        if let Err(why) = check_rules(&args.source, &args.rules) {
-            return refuse(&why);
+        if let Err(why) = check::secrets(&self.user, &args.source).await {
+            return refuse(why);
         }
 
-        if let Err(why) = check_secrets(&self.user, &args.source).await {
-            return refuse(&why);
-        }
-
-        let routine = match routine_of(&self.user, args.routine).await {
+        let routine = match check::routine(&self.user, args.routine).await {
             Ok(routine) => routine,
-            Err(why) => return refuse(&why),
+            Err(why) => return refuse(why),
         };
 
         if !self.approved.covers(call) {
@@ -464,7 +369,8 @@ impl Tool for UpdateListenerTool {
 
     fn description(&self) -> &str {
         "Turn an event listener on or off, rename it or give it another routine. To change what \
-         it connects to or its rules, delete it and make another. Asks the user."
+         it connects to or its rules, delete it and make another, or have the user edit it in \
+         Settings > Listeners. Asks the user."
     }
 
     fn parameters(&self) -> Value {
@@ -483,7 +389,7 @@ impl Tool for UpdateListenerTool {
 
     async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
         let call = ctx.tool_call_id;
-        let refuse = |why: &str| Ok(ToolResult::failure(call, format!("Not changed: {why}")));
+        let refuse = |why: Refusal| Ok(ToolResult::failure(call, format!("Not changed: {why}")));
 
         if self.untrusted {
             return Ok(ToolResult::failure(call, UNTRUSTED));
@@ -497,9 +403,9 @@ impl Tool for UpdateListenerTool {
         let Some(row) = rows.iter().find(|row| row.id == args.id) else {
             return Ok(ToolResult::failure(call, UNKNOWN));
         };
-        let name = match args.name.as_deref().map(name_of).transpose() {
+        let name = match args.name.as_deref().map(check::name).transpose() {
             Ok(name) => name,
-            Err(why) => return refuse(&why),
+            Err(why) => return refuse(why),
         };
         let mut fields = vec![field("Listener", shown_text(&row.name))];
 
@@ -508,15 +414,15 @@ impl Tool for UpdateListenerTool {
         }
 
         if let Some(routine) = args.routine {
-            match routine_of(&self.user, routine).await {
+            match check::routine(&self.user, routine).await {
                 Ok(routine) => fields.push(field("Starts the routine", label(&routine))),
-                Err(why) => return refuse(&why),
+                Err(why) => return refuse(why),
             }
         }
 
         if let Some(enabled) = args.enabled {
-            if enabled && let Err(why) = check_secrets(&self.user, &row.source).await {
-                return refuse(&why);
+            if enabled && let Err(why) = check::secrets(&self.user, &row.source).await {
+                return refuse(why);
             }
 
             fields.push(field("Turned", on_off(enabled)));
@@ -524,7 +430,10 @@ impl Tool for UpdateListenerTool {
         }
 
         if fields.len() == 1 {
-            return refuse("nothing to change was given.");
+            return Ok(ToolResult::failure(
+                call,
+                "Not changed: nothing to change was given.",
+            ));
         }
 
         if !self.approved.covers(call) {
@@ -535,6 +444,7 @@ impl Tool for UpdateListenerTool {
             name,
             routine_id: args.routine,
             enabled: args.enabled,
+            ..UpdateListener::default()
         };
 
         if !self.user.update_listener(args.id, change).await? {

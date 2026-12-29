@@ -847,6 +847,11 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dfrow-pairs { display: grid; justify-items: start; width: 100%; padding: 6px 0 }
 .dfrow-pairs .dpair { width: 100% }
 .dfrow-pairs input { height: 30px }
+.dpair.dcondition { grid-template-columns: minmax(0, 3fr) minmax(90px, 2fr) minmax(0, 2fr) auto }
+.dcondition select { height: 30px }
+.dfrow-checks { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 10px 0 }
+.dfrow-checks label { display: inline-flex; align-items: center; gap: 6px; line-height: 20px }
+.dfrow-checks input { width: auto; height: auto }
 .dfrow-pairs input:focus { box-shadow: 0 1px var(--accent) }
 .dfrow-pairs > .dbtn { min-height: 28px; margin-left: -9px }
 .dcloud .dsecret-top small b { font: inherit; font-weight: 500; color: var(--fg) }
@@ -867,7 +872,7 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dsegs button:focus-visible { outline: 2px solid var(--accent) }
 .dfrows-end { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 48px; padding-block: 9px }
 .dfrows-end .derr { flex: 1; min-width: 0; overflow-wrap: anywhere }
-/* Settings, Secrets and Webhooks: one row for each, with its form or question under it. */
+/* Settings, Secrets, Webhooks and Listeners: one row for each, with its form or question under it. */
 .dsec-title.dsplit { display: flex; align-items: center; justify-content: space-between }
 .dsec-title.dsplit h3 { margin: 0; font: inherit; letter-spacing: inherit }
 .dsecret-row + .dsecret-row, .dsecret-row > :is(.dsecret-edit, .dfrows-end) { border-top: 1px solid var(--border) }
@@ -878,6 +883,7 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dsecret-top b { font-size: 13px; font-weight: 500 }
 .dsecret-top small { font-size: 12px; line-height: 17px; color: var(--muted) }
 .dsecret-top small .dmono { font-size: 12px }
+.dsecret-top small.derr { color: var(--err) }
 .dsecret-top .dbtn { min-height: 28px }
 .dsecret-under { padding: 0 14px 10px 42px; font-size: 12.5px }
 .dsecret-host { display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere }

@@ -42,6 +42,9 @@ pub struct NewListener<'a> {
 #[derive(Default)]
 pub struct UpdateListener<'a> {
     pub name: Option<&'a str>,
+    /// A new source or new rules forget the values last seen.
+    pub source: Option<&'a Source>,
+    pub rules: Option<&'a Rules>,
     pub routine_id: Option<Uuid>,
     pub enabled: Option<bool>,
 }
@@ -130,7 +133,12 @@ impl Store {
     ) -> Result<bool> {
         let updated = sqlx::query(
             "UPDATE listeners SET name=COALESCE($3, name), routine_id=COALESCE($4, routine_id),
-                 enabled=COALESCE($5, enabled), updated_at=now()
+                 enabled=COALESCE($5, enabled), source=COALESCE($6, source),
+                 rules=COALESCE($7, rules),
+                 -- The count of changes stays, since it keeps new events apart from old ones.
+                 seen=CASE WHEN $6::jsonb IS NULL AND $7::jsonb IS NULL THEN seen
+                      ELSE seen - 'values' END,
+                 updated_at=now()
              WHERE user_id=$1 AND id=$2",
         )
         .bind(user.as_ref())
@@ -138,6 +146,8 @@ impl Store {
         .bind(change.name)
         .bind(change.routine_id.map(|id| id.to_string()))
         .bind(change.enabled)
+        .bind(change.source.map(Json))
+        .bind(change.rules.map(Json))
         .execute(&self.pool)
         .await?;
         Ok(updated.rows_affected() > 0)
@@ -153,21 +163,23 @@ impl Store {
         Ok(deleted.rows_affected() > 0)
     }
 
-    /// Keeps what listener `id` has seen; `heard` when an event of its was just stored.
+    /// Keeps what listener `row` has seen; `heard` when an event of its was just stored. Nothing
+    /// is kept once its settings changed, since those start over.
     pub(crate) async fn save_listener_seen(
         &self,
-        id: Uuid,
+        row: &ListenerRow,
         seen: &Seen,
         heard: bool,
     ) -> Result<()> {
         sqlx::query(
             "UPDATE listeners SET seen=$2,
                  last_event_at=CASE WHEN $3 THEN now() ELSE last_event_at END
-             WHERE id=$1",
+             WHERE id=$1 AND updated_at=$4",
         )
-        .bind(id)
+        .bind(row.id)
         .bind(Json(seen))
         .bind(heard)
+        .bind(row.updated_at)
         .execute(&self.pool)
         .await?;
         Ok(())

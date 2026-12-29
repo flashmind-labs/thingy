@@ -21,5 +21,5 @@ Limits to tell the user when they matter:
 - Events wait up to about two minutes, and those that come together start one run.
 - What happens while the connection is down is missed, unless the source sends it again.
 - Only TLS and public host names work: no home network, IP address or plain `http://`, `ws://` or `mqtt://`.
-- A refused sign-in, or a secret that is gone or not allowed for a host, stops the listener until the secret or the listener changes. Every other failure is tried again, at most 5 minutes apart.
-- Changing the source or the rules means deleting the listener and making another.
+- A refused sign-in, or a secret that is gone or not allowed for a host, stops the listener until the secret or the listener changes, and the user gets a notification. Every other failure is tried again, at most 5 minutes apart.
+- You cannot change the source or the rules. The user can, in Settings > Listeners, or you delete the listener and make another.

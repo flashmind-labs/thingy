@@ -34,7 +34,13 @@ use std::{
 use thingy_server::{
     account::{credentials::CredentialKey, user::User},
     agent::models::ModelChoices,
+    api::http,
     app::{App, ServerTools},
+    protocol::{
+        ApiError, CreateListener, DeleteListener, ListListeners, ListenerInfo, ListenerRules,
+        ListenerStarts, ListenerState, UpdateListener as Update, client::Client,
+    },
+    push::Pulse,
     routines::{events, listeners},
     store::{ListenerRow, NewListener, RecentEvent, SecretChange, SignIn, TestDb, UpdateListener},
 };
@@ -406,6 +412,16 @@ impl Harness {
             .expect("a new secret");
     }
 
+    /// Another account on the same database.
+    async fn bob(&self) -> Arc<User> {
+        let store = self.db.store().await.unwrap();
+        let signed_in = store.sign_in(&SecretKey::generate().public()).await;
+        let SignIn::Account { account, .. } = signed_in.unwrap() else {
+            panic!("a new key is never revoked");
+        };
+        self.app.user_for(&account)
+    }
+
     /// Saves a listener with a routine of its own, as the agent's tools do.
     async fn listener(&self, source: Value, rules: Value, enabled: bool) -> Uuid {
         let routine = self
@@ -646,17 +662,7 @@ async fn a_listener_connects_only_while_it_and_its_routine_are_on() {
     assert!(h.events().await.is_empty());
 
     // Nobody else sees it or changes it.
-    let SignIn::Account { account, .. } =
-        h.db.store()
-            .await
-            .unwrap()
-            .sign_in(&SecretKey::generate().public())
-            .await
-            .unwrap()
-    else {
-        panic!("a new key is never revoked");
-    };
-    let bob = h.app.user_for(&account);
+    let bob = h.bob().await;
     assert!(bob.listeners().await.unwrap().is_empty());
     let on = UpdateListener {
         enabled: Some(true),
@@ -949,5 +955,183 @@ async fn an_mqtt_topic_starts_its_routine_and_a_refusal_waits() {
     }
 
     assert_eq!(h.events().await.len(), 1);
+    assert_logs_are_clean();
+}
+
+/// An `Update` of listener `id` that changes nothing yet.
+fn update(id: &str) -> Update {
+    Update {
+        id: id.to_owned(),
+        name: None,
+        source: None,
+        rules: None,
+        starts: None,
+        enabled: None,
+    }
+}
+
+/// Why the server refused a request, in its words.
+fn refused<T: std::fmt::Debug>(answer: Result<T, impl std::fmt::Display>) -> String {
+    answer.unwrap_err().to_string()
+}
+
+#[tokio::test]
+async fn settings_make_change_and_delete_a_listener() {
+    let tls = Tls::new();
+    let mut http = Http::new(&tls).await;
+    let h = Harness::new(&tls, &[(STREAM, http.addr)]).await;
+    let apps = http::Local::start(h.app.clone(), &SecretKey::generate(), Pulse::manual())
+        .await
+        .unwrap();
+    let settings = Client::new(apps.url(), h.key.clone()).unwrap();
+    let mut notices = h.app.notifications.subscribe();
+    let source = |path: &str| {
+        serde_json::from_value(json!({"http": {
+            "url": format!("https://{STREAM}/{path}"),
+            "method": "get",
+            "format": "json_lines",
+            "auth": {"bearer": {"secret": "STREAM_KEY"}}
+        }}))
+        .unwrap()
+    };
+    let rules = |value: Value| -> ListenerRules { serde_json::from_value(value).unwrap() };
+    let state = async |wanted: ListenerState| -> ListenerInfo {
+        let mut found = None;
+        until(&format!("the listener is {wanted:?}"), async || {
+            let listed = settings.call(&ListListeners {}).await.unwrap();
+            found = listed.into_iter().find(|one| one.state == wanted);
+            found.is_some()
+        })
+        .await;
+        found.unwrap()
+    };
+    let create = CreateListener {
+        name: " Door ".into(),
+        source: source("a"),
+        rules: rules(json!({"on_change": {"fields": ["/open"]}})),
+        starts: ListenerStarts::Task {
+            task: "Tell me about the dog".into(),
+        },
+    };
+
+    // Refused before anything is saved, its routine included.
+    let why = refused(settings.call(&create).await);
+    assert!(why.contains("no secret named STREAM_KEY"), "{why}");
+    h.secret("STREAM_KEY", PASSWORD, &["elsewhere.example.test"])
+        .await;
+    let why = refused(settings.call(&create).await);
+    assert!(why.contains(&format!("not allowed for {STREAM}")), "{why}");
+    let plain = CreateListener {
+        source: serde_json::from_value(json!({"websocket": {"url": "ws://127.0.0.1/"}})).unwrap(),
+        ..create.clone()
+    };
+    let why = refused(settings.call(&plain).await);
+    assert!(why.contains("wss://"), "{why}");
+    assert!(h.alice.list_crons().await.unwrap().is_empty());
+
+    let hosts = [STREAM.parse().unwrap()];
+    let change = SecretChange {
+        hosts: Some(&hosts),
+        value: None,
+    };
+    h.alice
+        .update_secret(&h.app.credential_key, "STREAM_KEY", change)
+        .await
+        .unwrap()
+        .unwrap();
+    let made = settings.call(&create).await.unwrap();
+    assert_eq!(
+        (made.name.as_str(), made.state),
+        ("Door", ListenerState::Off)
+    );
+    assert_eq!(made.rules, create.rules);
+    assert_eq!(made.source, create.source);
+    assert_eq!(http.plan().requests, 0, "it is made off");
+
+    // Turned on, it hears a change.
+    let on = Update {
+        enabled: Some(true),
+        ..update(&made.id)
+    };
+    settings.call(&on).await.unwrap();
+    let open = http.next().await;
+    assert_eq!(open.uri, "/a");
+    state(ListenerState::Connected).await;
+    open.say(json!({"open": false})).await;
+    open.say(json!({"open": true})).await;
+    h.told("Door").await;
+
+    // A new source connects anew and starts over: the first value there is no news, and the same
+    // change as before is.
+    let moved = Update {
+        source: Some(source("b")),
+        ..update(&made.id)
+    };
+    settings.call(&moved).await.unwrap();
+    soon("the old connection closes", open.body.closed()).await;
+    let open = http.next().await;
+    assert_eq!(open.uri, "/b");
+    open.say(json!({"open": false})).await;
+    open.say(json!({"open": true})).await;
+    h.heard(2).await;
+
+    // Another account's is not listed, changed or deleted.
+    let bob = h.bob().await;
+    let theirs = NewListener {
+        name: "Theirs",
+        source: &serde_json::from_value(tractive()).unwrap(),
+        rules: &listeners::Rules::default(),
+        routine_id: Uuid::new_v4(),
+        enabled: false,
+    };
+    let theirs = bob.create_listener(theirs).await.unwrap().to_string();
+    let listed = settings.call(&ListListeners {}).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    let not_found = ApiError::NotFound {}.to_string();
+    let on = Update {
+        enabled: Some(true),
+        ..update(&theirs)
+    };
+    let why = refused(settings.call(&on).await);
+    assert!(why.contains(&not_found), "{why}");
+    let why = refused(settings.call(&DeleteListener { id: theirs }).await);
+    assert!(why.contains(&not_found), "{why}");
+    assert_eq!(bob.listeners().await.unwrap().len(), 1);
+
+    // A refused sign-in stops it, and the user is told.
+    http.plan().refusals = [StatusCode::UNAUTHORIZED].into();
+    drop(open);
+    let stopped = state(ListenerState::NeedsUser).await;
+    assert_eq!(stopped.why.unwrap(), "it refused the saved sign-in");
+    let notice = soon("the user is told", async {
+        loop {
+            let notice = notices.recv().await.unwrap().notice;
+
+            if notice.title == "Door stopped listening" {
+                return notice;
+            }
+        }
+    })
+    .await;
+    assert!(notice.body.contains("it refused the saved sign-in"));
+
+    // Its routine's pause is told apart from its own.
+    h.alice.toggle_cron(&made.routine_id).await.unwrap();
+    state(ListenerState::RoutineOff).await;
+    let off = Update {
+        enabled: Some(false),
+        ..update(&made.id)
+    };
+    settings.call(&off).await.unwrap();
+    state(ListenerState::Off).await;
+
+    let delete = DeleteListener { id: made.id };
+    settings.call(&delete).await.unwrap();
+    assert!(settings.call(&ListListeners {}).await.unwrap().is_empty());
+    assert_eq!(
+        h.alice.list_crons().await.unwrap().len(),
+        1,
+        "its routine stays"
+    );
     assert_logs_are_clean();
 }

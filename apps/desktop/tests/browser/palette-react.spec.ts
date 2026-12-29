@@ -80,6 +80,7 @@ const full = {
   get_tailscale: { unavailable: null, status: "signed_out", sign_in_url: null, tailnet: null, address: null, machines: [] },
   list_skills: [skill("s1", "Write letters"), skill("s2", "Pack a suitcase")], list_crons: [routine("r1", "Morning note"), routine("r2", "Evening note")], list_grants: [],
   list_secrets: [{ name: "EXAMPLE_TOKEN", hosts: ["api.example.com"], created_at: at, updated_at: at, unreadable: false, always: [] }],
+  list_listeners: [],
   list_webhooks: { public_url: "https://hooks.example.com", http_listen: null, webhooks: [{ id: "w1", name: "Deploys", url: "https://hooks.example.com/webhooks/t1", custom_domain: null, has_secret: true, prompt: null, chat_id: null, bot_id: null, enabled: true, last_triggered_at: null, created_at: at, updated_at: at }] },
   custom_instructions: "", owner_models: { can_change: true, chat: model, voice: model, background: model, suggested: [], jobs: jobs.map(job => ({ job, follows: null, setting: model })) }, owner_model_choices: { models: [], decision_models: [] },
   provider_auth: { can_change: true, chatgpt_connected: true, chatgpt_email: null, openrouter_connected: true, openrouter_chat: true },

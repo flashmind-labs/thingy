@@ -55,6 +55,7 @@ const EVENT_WHEN: Record<string, string> = {
   github_activity: "On GitHub comments",
   github_other: "On other GitHub activity",
   webhooks: "On a webhook",
+  listeners: "On a listener event",
 };
 
 /// Reads the cron shapes the form writes as words, the same as the phone. Anything else shows as written.

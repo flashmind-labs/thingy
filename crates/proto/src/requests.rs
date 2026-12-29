@@ -2049,4 +2049,32 @@ requests! {
     583 SetOnePassword { token: Option<SecretText> } => Call<OnePasswordState>
     /// Reloads vaults and secrets from 1Password immediately.
     584 RefreshOnePassword {} => Call<OnePasswordState>
+    /// The caller's event listeners, oldest first. Servers from before it do not answer it, and
+    /// the app offers no listeners.
+    590 ListListeners {} => Call<Vec<ListenerInfo>>
+    /// Makes an event listener, off until `UpdateListener` turns it on. `BadRequest` says what is
+    /// wrong with it, such as a secret that is not allowed for its host.
+    591 CreateListener {
+        name: String,
+        source: ListenerSource,
+        rules: ListenerRules,
+        starts: ListenerStarts,
+    } => Call<ListenerInfo>
+    /// Changes a listener; what is left out stays. A new `source` or new `rules` forget what it
+    /// saw, so the first value seen starts nothing again.
+    592 UpdateListener {
+        id: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        source: Option<ListenerSource>,
+        #[serde(default)]
+        rules: Option<ListenerRules>,
+        #[serde(default)]
+        starts: Option<ListenerStarts>,
+        #[serde(default)]
+        enabled: Option<bool>,
+    } => Call<ListenerInfo>
+    /// Deletes a listener and closes its connection. Its routine stays.
+    593 DeleteListener { id: String } => Call<()>
 }

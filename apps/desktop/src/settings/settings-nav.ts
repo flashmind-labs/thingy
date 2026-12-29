@@ -12,6 +12,7 @@ const SETTINGS_PAGES = [
   ["apps", "Apps"],
   ["secrets", "Secrets"],
   ["webhooks", "Webhooks"],
+  ["listeners", "Listeners"],
   ["usage", "Usage"],
 
   ["devices", "Thingy server"],

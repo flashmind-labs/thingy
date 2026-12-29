@@ -16,7 +16,10 @@ use rustls::pki_types::CertificateDer;
 use std::{
     collections::HashMap,
     net::SocketAddr,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use tokio::{
@@ -86,6 +89,8 @@ impl Running {
 #[derive(Default)]
 pub struct Hub {
     running: Mutex<HashMap<Uuid, Running>>,
+    /// How often [`Self::close`] ran, changed only while `running` is locked.
+    closes: AtomicU64,
     changed: Notify,
     stop: CancellationToken,
     supervisor: Mutex<Option<JoinHandle<()>>>,
@@ -97,9 +102,13 @@ impl Hub {
         self.changed.notify_one();
     }
 
-    /// Closes listener `id` now, after it was turned off or deleted.
-    pub(super) fn close(&self, id: Uuid) {
-        lock(&self.running).remove(&id);
+    /// Closes listener `id` now, after it was changed or deleted. One that is still on opens again.
+    pub(crate) fn close(&self, id: Uuid) {
+        {
+            let mut running = lock(&self.running);
+            running.remove(&id);
+            self.closes.fetch_add(1, Ordering::Relaxed);
+        }
         self.refresh();
     }
 
@@ -163,6 +172,7 @@ async fn supervise(app: Arc<App>, settings: Arc<Settings>, network: Network) {
 
 /// Closes the sessions that are no longer wanted as they are, and starts the missing ones.
 async fn check(app: &Arc<App>, settings: &Arc<Settings>, network: &Network) -> Result<()> {
+    let closes = app.listeners.closes.load(Ordering::Relaxed);
     let mut wanted = HashMap::new();
 
     for row in app.store.open_listeners().await? {
@@ -177,6 +187,13 @@ async fn check(app: &Arc<App>, settings: &Arc<Settings>, network: &Network) -> R
 
     let hub = &app.listeners;
     let mut running = lock(&hub.running);
+
+    // One was closed meanwhile, so what was read may be its old settings. `close` asks for
+    // another check, which reads them again.
+    if hub.closes.load(Ordering::Relaxed) != closes {
+        return Ok(());
+    }
+
     running.retain(|id, one| {
         one.stands()
             && wanted

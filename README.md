@@ -246,17 +246,21 @@ Every listener is made off unless you ask for it on. To set one up:
    the listener connects to. For Tractive, save the email and the password as
    two secrets, and allow both for `graph.tractive.com` and
    `channel.tractive.com`.
-2. Ask Thingy for the listener, such as "tell me when the dog's tracker has a
-   low battery". Thingy makes the routine and the listener, and shows what it
-   connects to and which secrets it uses before it saves.
-3. Ask Thingy how your listeners are doing, or to turn one on or off.
+2. Add the listener in Settings > Listeners: its source, which messages count
+   and what Thingy should do. Or ask Thingy in a chat, such as "tell me when the
+   dog's tracker has a low battery". It shows what it connects to and which
+   secrets it uses before it saves.
+3. Turn it on in Settings > Listeners. The page shows whether each is connected
+   and why not. You can edit or delete one there too.
 
 How it behaves:
 
 - A lost connection is opened again after 1 second, then after twice as long
   each time, up to 5 minutes, less a random part. A `Retry-After` is honored.
 - A refused sign-in stops the listener until its secret or its settings
-  change, so an account is not locked by repeated tries.
+  change, so an account is not locked by repeated tries. You get a notification
+  when that happens.
+- A new source or new rules start over: the first value seen starts nothing.
 - Settings and what was last seen are in Postgres, so a restart goes on where
   it was. Tokens stay in memory, so a restart signs in again.
 - Secrets go only over TLS, to hosts they are allowed for, at public

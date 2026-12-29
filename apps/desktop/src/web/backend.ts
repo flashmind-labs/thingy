@@ -1381,6 +1381,16 @@ export async function webInvoke<T = unknown>(
     case "delete_webhook":
       return (await client.call("DeleteWebhook", { id: strArg(args, "id") })) as T;
 
+    case "list_listeners":
+      // A server from before listeners does not know the request: null, as the app answers.
+      return (await client.call("ListListeners", {}).catch(() => null)) as T;
+    case "create_listener":
+      return (await client.call("CreateListener", args)) as T;
+    case "update_listener":
+      return (await client.call("UpdateListener", args)) as T;
+    case "delete_listener":
+      return (await client.call("DeleteListener", { id: strArg(args, "id") })) as T;
+
     // ---------- Apps, MCP, Secrets, Grants, Alerts ----------
     case "list_apps":
       return (await client.call("ListApps", {})) as T;

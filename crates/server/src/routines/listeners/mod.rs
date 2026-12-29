@@ -12,6 +12,7 @@
 //! name a listener by id, and never hold a message, an address or a secret.
 
 mod adapter;
+pub(crate) mod check;
 mod http;
 mod hub;
 mod mqtt;

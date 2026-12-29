@@ -21,6 +21,7 @@ mod error;
 #[cfg(feature = "https")]
 pub mod https;
 pub mod link;
+mod listeners;
 #[cfg(feature = "logging")]
 pub mod logging;
 mod machines;
@@ -42,6 +43,7 @@ pub use browser::*;
 pub use chat::*;
 pub use error::*;
 pub use flashmind_types::ReasoningLevel;
+pub use listeners::*;
 pub use machines::*;
 pub use metrics::*;
 pub use projects::*;

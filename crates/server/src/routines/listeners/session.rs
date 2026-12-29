@@ -8,8 +8,9 @@ use super::{
 };
 use crate::{
     account::user::User,
-    app::App,
+    app::{App, Reach, UserNotice},
     lock,
+    protocol::Notice,
     routines::events::{Accepted, AppEvent, DedupeKey, EventApp, EventKind, Source, accept},
     store::ListenerRow,
 };
@@ -73,6 +74,7 @@ impl Session {
                 self.set(Status::NeedsUser {
                     why: failure.to_string(),
                 });
+                self.tell_stopped(&failure);
                 return;
             }
 
@@ -96,6 +98,27 @@ impl Session {
                 _ = sleep(wait) => {}
             }
         }
+    }
+
+    /// Tells the user that only they can get it going again.
+    fn tell_stopped(&self, failure: &Failure) {
+        let notice = UserNotice {
+            user: self.user.id().to_owned(),
+            notice: Notice {
+                title: format!("{} stopped listening", self.row.name),
+                body: format!("Thingy closed it: {failure}. Fix it in Settings > Listeners."),
+                session_id: String::new(),
+                app: None,
+                approval: None,
+                changed: false,
+                group: false,
+                waiting: false,
+            },
+            desktop: None,
+            to: Reach::Everyone,
+        };
+        // Nobody listening just means no device is online; Settings still shows it.
+        let _ = self.user.notifications.send(notice);
     }
 
     fn set(&self, status: Status) {
@@ -183,7 +206,7 @@ impl Session {
         if let Err(error) = self
             .app
             .store
-            .save_listener_seen(self.row.id, &seen, heard)
+            .save_listener_seen(&self.row, &seen, heard)
             .await
         {
             log::warn!(

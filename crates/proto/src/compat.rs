@@ -98,6 +98,29 @@ sample_values! {
     AgentSlug => [AgentSlug::from("text")]
     ModelId => [ModelId::from("text")]
     FlshModel => ["openrouter:vendor/model".parse().expect("a valid model")]
+    ListenerSource => [
+        ListenerSource::Tractive { email_secret: "EMAIL".to_owned(), password_secret: "PASSWORD".to_owned(),
+            signals: vec![ListenerSignal::LowBattery, ListenerSignal::Charging, ListenerSignal::TrackerState,
+                ListenerSignal::PowerSavingZone] },
+        ListenerSource::Http { url: "https://stream.example.com/".to_owned(), method: ListenerMethod::Get,
+            format: ListenerFormat::JsonLines, auth: Some(ListenerAuth::Bearer { secret: "KEY".to_owned() }) },
+        ListenerSource::Http { url: "https://stream.example.com/".to_owned(), method: ListenerMethod::Post,
+            format: ListenerFormat::ServerSentEvents,
+            auth: Some(ListenerAuth::Basic { username: "user".to_owned(), secret: "KEY".to_owned() }) },
+        ListenerSource::Http { url: "https://stream.example.com/".to_owned(), method: ListenerMethod::Get,
+            format: ListenerFormat::JsonLines,
+            auth: Some(ListenerAuth::Query { name: "key".to_owned(), secret: "KEY".to_owned() }) },
+        ListenerSource::Websocket { url: "wss://stream.example.com/".to_owned(),
+            auth: Some(ListenerAuth::Header { name: "x-key".to_owned(), secret: "KEY".to_owned() }),
+            subscribe: Some("all".to_owned()) },
+        ListenerSource::Mqtt { host: "broker.example.com".to_owned(), port: 8883, topic: "home/#".to_owned(),
+            login: Some(ListenerLogin { username: "user".to_owned(), password_secret: "KEY".to_owned() }) },
+    ]
+    ListenerOp => [ListenerOp::Equals, ListenerOp::NotEquals, ListenerOp::Contains, ListenerOp::AtLeast, ListenerOp::AtMost]
+    ListenerValue => [ListenerValue::Text("open".to_owned()), ListenerValue::Number(1.5), ListenerValue::Bool(true)]
+    ListenerStarts => [ListenerStarts::Routine { id: "text".to_owned() }, ListenerStarts::Task { task: "text".to_owned() }]
+    ListenerState => [ListenerState::Off, ListenerState::RoutineOff, ListenerState::Connecting,
+        ListenerState::Connected, ListenerState::Retrying, ListenerState::NeedsUser, ListenerState::Unknown]
     CreditScope => [CreditScope::Account, CreditScope::ApiKey, CreditScope::Budget, CreditScope::Unknown]
     LiveEngine => [LiveEngine::ElevenLabs, LiveEngine::OpenaiRealtime, LiveEngine::Unknown]
     LiveSource => [LiveSource::Screen, LiveSource::Camera, LiveSource::Unknown]

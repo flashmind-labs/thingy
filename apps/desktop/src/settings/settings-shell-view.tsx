@@ -14,7 +14,7 @@ interface NavigationProps {
 }
 const pageIcons: Record<SettingsPage, IconName> = {
   general: "gear", computer: "laptop", voice: "microphone", appearance: "contrast",
-  models: "paneModel", instructions: "edit", apps: "app", secrets: "key", webhooks: "webhook", usage: "usage", devices: "tabMachines",
+  models: "paneModel", instructions: "edit", apps: "app", secrets: "key", webhooks: "webhook", listeners: "listener", usage: "usage", devices: "tabMachines",
 };
 
 function revealCurrent(button: HTMLButtonElement | null) {
@@ -55,7 +55,7 @@ export function SettingsBreadcrumb({ path, page, sub, icon, openPage, onMobileBa
 }
 
 const ASSISTANT_PAGES: SettingsPage[] = ["models", "instructions", "apps", "voice"];
-const APP_PAGES: SettingsPage[] = ["appearance", "secrets", "webhooks", "usage", "computer"];
+const APP_PAGES: SettingsPage[] = ["appearance", "secrets", "webhooks", "listeners", "usage", "computer"];
 
 function ChevronRight() {
   return <svg className="dset-mchev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6" /></svg>;

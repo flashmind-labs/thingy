@@ -30,6 +30,7 @@ mod crons;
 mod dashboards;
 mod devices;
 mod grants;
+mod listeners;
 mod live;
 mod location;
 mod memories;

@@ -91,6 +91,7 @@ export const SETTINGS: readonly SettingEntry[] = [
   page("secrets", ["credentials", "tokens", "passwords", "environment variables"]),
   page("webhooks", ["events", "inbound"]),
   row("webhooks", "Public URL", ["server address"]),
+  page("listeners", ["event listeners", "streams", "websocket", "mqtt", "tractive", "events"]),
 
   page("usage", ["cost", "spending"]),
   row("usage", "Tokens by agent", ["cost", "spending"]),
@@ -111,7 +112,7 @@ function hasPage(id: SettingsPage, has: SettingsHas): boolean {
     case "general": case "appearance": return true;
     case "computer": return has.server && has.mac;
     case "voice": case "devices": return has.server;
-    case "models": case "instructions": case "apps": case "secrets": case "webhooks": case "usage": return has.linked;
+    case "models": case "instructions": case "apps": case "secrets": case "webhooks": case "listeners": case "usage": return has.linked;
   }
 }
 

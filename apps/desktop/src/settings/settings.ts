@@ -21,6 +21,8 @@ import type { Secret } from "./secrets-state.ts";
 import { InstructionsView } from "./instructions-view.tsx";
 import { WebhooksView } from "./webhooks-view.tsx";
 import type { WebhooksState } from "./webhooks-state.ts";
+import { ListenersView } from "./listeners-view.tsx";
+import type { Listener } from "./listeners-state.ts";
 import { UsageView } from "./usage-view.tsx";
 import { NEW_USAGE, withOlder, type AgentLogPage, type AgentMetrics, type Loaded, type Period, type UsageState } from "./usage-state.ts";
 import { MobileSettingsRoot, SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading } from "./settings-shell-view.tsx";
@@ -146,11 +148,13 @@ export const SET: {
   secrets: Secret[] | null;
   /// Inbound webhooks and the server's public URL; null until the server answered or on older servers.
   webhooks: WebhooksState | null;
+  /// Event listeners; null until the server answered or on older servers.
+  listeners: Listener[] | null;
   /// The user's saved instructions; null until the server answered or on older servers.
   instructions: string | null;
   /// What the agents used and changed.
   usage: UsageState;
-} = { root: null, token: 0, devices: null, reach: null, path: null, local: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, firecrawl: null, voiceModels: null, speaking: null, phoneDictation: null, compaction: null, embedding: null, secrets: null, webhooks: null, instructions: null, usage: NEW_USAGE };
+} = { root: null, token: 0, devices: null, reach: null, path: null, local: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, firecrawl: null, voiceModels: null, speaking: null, phoneDictation: null, compaction: null, embedding: null, secrets: null, webhooks: null, listeners: null, instructions: null, usage: NEW_USAGE };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
@@ -278,6 +282,16 @@ function loadServerParts(alive: () => boolean) {
       if (SET.root) return drawSheet();
       redrawSettings();
     });
+  listenersRead.run(invoke<Listener[] | null>("list_listeners")).then(list => {
+    if (list === STALE) return false;
+    SET.listeners = list;
+    return true;
+  }, e => { console.warn(e); return true; })
+    .then(current => {
+      if (!alive() || !current) return;
+      if (SET.root) return drawSheet();
+      redrawSettings();
+    });
   readUsage(alive);
   invoke<App[]>("list_apps").then(a => { A.apps = a; }, () => { A.apps ??= []; })
     .then(() => {
@@ -363,6 +377,10 @@ function mobileSubtitle(page: SettingsPage): string {
     case "webhooks": {
       const n = SET.webhooks?.webhooks.length ?? 0;
       return n > 0 ? `${n} active` : "Inbound hooks";
+    }
+    case "listeners": {
+      const n = SET.listeners?.filter(listener => listener.enabled).length ?? 0;
+      return n > 0 ? `${n} on` : "Outside event streams";
     }
     case "usage":
       return "Activity & logs";
@@ -613,6 +631,7 @@ function settingsSections(linked: boolean, sheet: boolean): [SettingsPage, React
   out.push(["apps", sheet ? host("apps") : sec("apps", "Apps")]);
   if (SET.secrets) out.push(["secrets", sec("secrets", "Secrets")]);
   if (SET.webhooks) out.push(["webhooks", sec("webhooks", "Webhooks")]);
+  if (SET.listeners) out.push(["listeners", sec("listeners", "Listeners")]);
   out.push(["usage", sec("usage", "Usage")]);
   out.push(server);
   return out;
@@ -658,6 +677,7 @@ function navCount(page: SettingsPage) {
     return (A.apps?.filter(app => app.connected).length ?? 0) + (A.servers?.filter(server => server.connected).length ?? 0);
   }
   if (page === "webhooks") return SET.webhooks?.webhooks.length ?? 0;
+  if (page === "listeners") return SET.listeners?.length ?? 0;
   return 0;
 }
 
@@ -680,7 +700,7 @@ function setAway(view: PanePage, inBar: () => unknown) {
 const generalPending = new Set<string>();
 
 /// What a Settings section shows, drawn fresh from the module state on each render.
-type LocalView = "general" | "computer" | "voice" | "appearance" | "models" | "instructions" | "devices" | "apps" | "secrets" | "webhooks" | "usage";
+type LocalView = "general" | "computer" | "voice" | "appearance" | "models" | "instructions" | "devices" | "apps" | "secrets" | "webhooks" | "listeners" | "usage";
 /// Settings' Change beside the assistant, where the window can show the connect screen: the
 /// bar has none.
 function connectChange(): (() => void) | null {
@@ -747,6 +767,7 @@ function localView(kind: LocalView): ReactNode {
     case "secrets": return SET.secrets ? createElement(SecretsView, { startAdding: startsAdding(), secrets: SET.secrets, update: editSecrets }) : null;
     case "instructions": return SET.instructions !== null ? createElement(InstructionsView, { saved: SET.instructions, update: keepInstructions }) : null;
     case "webhooks": return SET.webhooks ? createElement(WebhooksView, { startAdding: startsAdding(), state: SET.webhooks, update: editWebhooks, openCloudflare: () => goTo(openSub(CLOUDFLARE_SUB)) }) : null;
+    case "listeners": return SET.listeners ? createElement(ListenersView, { startAdding: startsAdding(), listeners: SET.listeners, secrets: SET.secrets ?? [], update: editListeners, openSecrets: () => goTo(selectPage("secrets")) }) : null;
     case "usage": return createElement(UsageView, { state: SET.usage, pick: pickPeriod, openChat: openLoggedChat, older: () => void readOlder() });
 
   }
@@ -896,6 +917,14 @@ function editWebhooks(edit: (state: WebhooksState) => WebhooksState) {
   if (!SET.webhooks) return;
   webhooksRead.cancel();
   SET.webhooks = edit(SET.webhooks);
+  redrawSettings();
+}
+
+const listenersRead = latest();
+function editListeners(edit: (list: Listener[]) => Listener[]) {
+  if (!SET.listeners) return;
+  listenersRead.cancel();
+  SET.listeners = edit(SET.listeners);
   redrawSettings();
 }
 

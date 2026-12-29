@@ -12,6 +12,7 @@ import type { Secret } from "../settings/secrets-state.ts";
 import { placeOf, settingsFound } from "../settings/settings-index.ts";
 import { openSub, pageLabel, selectPage, type SettingsPage, type SettingsPlace, type SettingsStart, type SettingsSub } from "../settings/settings-nav.ts";
 import type { MacSettings } from "../settings/settings.ts";
+import type { Listener } from "../settings/listeners-state.ts";
 import type { WebhooksState } from "../settings/webhooks-state.ts";
 import { MOBILE } from "../ui/platform.ts";
 import { setMode } from "../ui/skin.ts";
@@ -76,6 +77,7 @@ export function readLists(changed: () => void) {
   fill<Skill[]>("list_skills", skills => ({ skills }));
   fill<Secret[]>("list_secrets", secrets => ({ secrets, missing: page("secrets", secrets !== null) }));
   fill<WebhooksState>("list_webhooks", webhooks => ({ webhooks, missing: page("webhooks", webhooks !== null) }));
+  fill<Listener[]>("list_listeners", listeners => ({ missing: page("listeners", listeners !== null) }));
 }
 
 function found(kind: HitKind, id: string, title: string, detail: string, words: readonly string[], open: Found["open"]): Found {
@@ -117,6 +119,7 @@ function commands(): Found[] {
     command("Routine grants", ["routine permissions", "revoke grant"], deps => { askRoutines({ kind: "grants" }); deps.go("routines"); }),
     ...lists.missing.has("secrets") ? [] : [command("Add secret", ["new secret", "add a secret", "add token", "add password"], add("secrets", ["Add a secret"], { kind: "add" }))],
     ...lists.missing.has("webhooks") ? [] : [command("Add webhook", ["new webhook", "add a webhook", "create webhook"], add("webhooks", ["Add a webhook"], { kind: "add" }))],
+    ...lists.missing.has("listeners") ? [] : [command("Add listener", ["new listener", "add an event listener", "listen to a stream"], add("listeners", ["Add a listener"], { kind: "add" }))],
     ...S.server && !S.signedOut ? [command("Link a device", ["add device", "link phone", "pair phone", "add phone", "qr code"], deps => { deps.go("invite"); })] : [],
     ...S.view === "chat" && S.session !== null ? [command("Archive this chat", ["close chat"], deps => deps.archiveChat())] : [],
     ...lists.mac && S.server && !MOBILE ? [command("Set up Mac access", ["permissions", "accessibility", "screen recording", "full disk access"], deps => deps.macAccess())] : [],
