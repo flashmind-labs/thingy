@@ -28,6 +28,24 @@ pub(crate) mod window {
         Ok(())
     }
 
+    pub fn restore_workspace<R: Runtime>(_app: &AppHandle<R>) -> Result<(), CommandError> {
+        Ok(())
+    }
+
+    pub(crate) fn next_label() -> String {
+        LABEL.to_owned()
+    }
+
+    pub(crate) fn open_new<R: Runtime>(
+        _app: &AppHandle<R>,
+        _label: &str,
+        _from: Option<&Window<R>>,
+    ) -> Result<(), CommandError> {
+        Ok(())
+    }
+
+    pub(crate) fn save_workspace_later<R: Runtime>(_app: &AppHandle<R>) {}
+
     pub(crate) fn hide_on_close<R: Runtime>(_window: &Window<R>) -> bool {
         false
     }
@@ -66,5 +84,5 @@ pub(crate) mod window {
 }
 
 pub(crate) use shown::{Seen, Shown, on_screen, remember_for};
-pub(crate) use targets::{CenterTarget, Pending, open_on};
-pub(crate) use window::{closed, hide_on_close, is_center, open};
+pub(crate) use targets::{CenterTarget, CurrentTargets, Pending, open_on};
+pub(crate) use window::{closed, hide_on_close, is_center, open, restore_workspace};

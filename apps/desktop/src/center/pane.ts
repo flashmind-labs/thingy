@@ -137,9 +137,18 @@ function archiveButton(c: ChatItem) {
 
 // ---------- Handoffs ----------
 
-/// What the bar or the tray asks the window to show (`CenterTarget` in center.rs).
-export type CenterTarget = "chats" | "profile" | "memories" | "routines" | "skills" | "apps" | "settings" | "report"
-  | { chat: { session: string | null } } | { ask: { prompt: string } } | { notice: { session: string | null } };
+/// What the bar, the tray, another window or startup restore asks this window to show (`CenterTarget` in center.rs).
+export type CenterTarget =
+  | "chats" | "profile" | "memories" | "routines" | "skills" | "bots" | "highlights" | "apps" | "settings" | "report"
+  | { chat: { session: string | null; bot_id?: string | null } }
+  | { dashboard: { id: string } }
+  | { ask: { prompt: string } }
+  | { notice: { session: string | null } };
+
+/// Opens a new command center window on `target`, or a fresh chat when omitted.
+export function openNewWindow(target: CenterTarget | null = null) {
+  invoke("center_open_new_window", { target }).catch(e => console.warn("opening a new window:", e));
+}
 
 /// What the bar or tray asked the window to show, taken once.
 export const readPending = () => invoke<CenterTarget | null>("center_pending").catch(() => null);
@@ -162,6 +171,10 @@ export function showPending(target: CenterTarget | null, home: boolean) {
     return showNotices(target.notice.session);
   }
 
+  if (typeof target === "object" && "chat" in target) {
+    return go({ chat: { session: target.chat.session, botId: target.chat.bot_id ?? null } });
+  }
+
   go(target satisfies PaneTarget);
 }
 
@@ -170,13 +183,48 @@ listen("center-open", async () => showPending(await readPending(), false));
 // The chat's title line has how many marks it holds.
 highlights.subscribe((now, before) => { if (now.list !== before.list && currentLocation()) drawTop(); });
 
+/// Maps the pane's current state to a restorable `CenterTarget` for workspace persistence.
+function restorableTarget(now: PaneNow): CenterTarget | null {
+  switch (now.view) {
+    case "chat":
+      return { chat: { session: now.session, ...(now.botId ? { bot_id: now.botId } : {}) } };
+    case "dashboard":
+      return now.dashboardId ? { dashboard: { id: now.dashboardId } } : null;
+    case "chats":
+    case "profile":
+    case "memories":
+    case "routines":
+    case "skills":
+    case "bots":
+    case "highlights":
+    case "apps":
+      return now.view;
+    case "rnew":
+    case "grants":
+      return "routines";
+    case "mcp":
+    case "appperms":
+      return "apps";
+    default:
+      return null;
+  }
+}
+
 /// The window stops showing a chat when the pane moves off it, so a focused
 /// window no longer keeps its notices quiet.
 let last: Pick<PaneNow, "session"> & { view: View | null } = { view: null, session: null };
+let lastReportedTarget = "";
 bar.dataset.view = pane.current().view;
 pane.onChange(now => {
   if (currentLocation()) {
     if (last.view === "chat" && now.view !== "chat") invoke("new_chat").catch(() => {});
+
+    const target = restorableTarget(now);
+    const key = JSON.stringify(target);
+    if (key !== lastReportedTarget) {
+      lastReportedTarget = key;
+      invoke("center_set_target", { target }).catch(() => {});
+    }
   }
 
   last = now;

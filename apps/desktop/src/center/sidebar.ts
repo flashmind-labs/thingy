@@ -1,4 +1,4 @@
-import { WINDOWS } from "../ui/platform.ts";
+import { MOBILE, WINDOWS } from "../ui/platform.ts";
 // The sidebar: its links and its groups (chats and the app's own pages).
 import { invoke } from "../ui/tauri.ts";
 import { openPalette } from "./palette.ts";
@@ -7,6 +7,7 @@ import { live, S, type View } from "../bar/core.ts";
 import { nextChat, withPin } from "../bar/recent-state.ts";
 import { refreshHints } from "../bar/hints.ts";
 import { confirmSheet, openMenu, renameSheet } from "../ui/menu.ts";
+import { openNewWindow } from "./pane.ts";
 import { type ChatItem, type GroupHead, type HeadAction, state, type GroupSlot, type SidebarGroup, groups } from "./state.ts";
 import { type ChatListView, leftArchived, listedChats } from "./sidebar-chats-state.ts";
 import { currentLocation, go, goHome, drawTop } from "./views.ts";
@@ -232,6 +233,7 @@ export function archiveOpenChat() {
 
 function chatMenu(e: MouseEvent, c: ChatItem) {
   openMenu(e, c.title, [
+    ...(MOBILE ? [] : [{ label: "Open in new window", on: () => openNewWindow({ chat: { session: c.id } }) }]),
     { label: c.pinned ? "Unpin" : "Pin to top", on: () => setPinned(c, !c.pinned) },
     { label: c.unread ? "Mark as read" : "Mark as unread", on: () => setUnread(c, !c.unread) },
     { label: c.archived ? "Restore" : "Archive", on: () => setArchived(c, !c.archived) },
@@ -269,6 +271,7 @@ function chatReact(c: ChatItem) {
 function dashboardMenu(e: MouseEvent, d: Dashboard) {
   const items = [
     { label: "Open", on: () => { go({ dashboard: { id: d.id } }); } },
+    ...(MOBILE ? [] : [{ label: "Open in new window", on: () => openNewWindow({ dashboard: { id: d.id } }) }]),
     ...(d.chat_id ? [{ label: "Open linked chat", on: () => { go({ chat: { session: d.chat_id } }); } }] : []),
     {
       label: "Delete…",
@@ -376,6 +379,7 @@ function toggleBotExpanded(botId: string) {
 function botMenu(e: MouseEvent, bot: Bot) {
   openMenu(e, bot.name, [
     { label: "New chat", on: () => { expandedBots.add(bot.id); saveExpandedBots(); go({ chat: { session: null, botId: bot.id } }); } },
+    ...(MOBILE ? [] : [{ label: "Open in new window", on: () => openNewWindow({ chat: { session: null, bot_id: bot.id } }) }]),
     { label: "Configure…", on: () => { openBotSheet(bot); } },
     {
       label: "Delete…",

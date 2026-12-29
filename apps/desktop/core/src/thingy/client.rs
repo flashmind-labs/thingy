@@ -11,7 +11,7 @@ use crate::{
     link::{self, SERVER_VARIABLE},
     state::{
         Appearance, AvatarSpot, LinkState, LocationSharing, NoticeVoice, PauseLength, Saved,
-        SpeechLanguage, StateFile, WindowFrame, Zoom,
+        SavedWindow, SpeechLanguage, StateFile, WindowFrame, Zoom,
     },
     thingy::Chats,
     voice::audio::Mics,
@@ -547,6 +547,17 @@ impl Thingy {
     pub fn set_window_frame(&self, frame: WindowFrame) {
         if self.saved().window != Some(frame) {
             self.update_saved(|s| s.window = Some(frame));
+        }
+    }
+
+    /// The open command center windows saved for the next launch.
+    pub fn saved_windows(&self) -> Vec<SavedWindow> {
+        self.saved().windows.clone()
+    }
+
+    pub fn set_saved_windows(&self, windows: Vec<SavedWindow>) {
+        if self.saved().windows != windows {
+            self.update_saved(|s| s.windows = windows);
         }
     }
 

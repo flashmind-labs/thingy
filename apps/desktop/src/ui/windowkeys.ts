@@ -5,6 +5,7 @@ export type WindowCommand =
   | { kind: "history"; forward: boolean }
   | { kind: "close" }
   | { kind: "archive" }
+  | { kind: "new-window" }
   | { kind: "blocked" }
   | { kind: "palette" | "settings" | "shortcuts" }
   | { kind: "pane"; view: "memories" | "routines" | "skills" };
@@ -17,6 +18,7 @@ export function windowCommand(event: WindowKeyEvent, subscribed: boolean, window
   const key = event.key.toLowerCase();
   if ((key === "[" || key === "]") && !event.shiftKey) return { kind: "history", forward: key === "]" };
   if (key === "w") return { kind: event.shiftKey ? "archive" : "close" };
+  if (key === "n" && event.shiftKey) return { kind: "new-window" };
   if (key !== "k" && keyHidden(key, subscribed)) return { kind: "blocked" };
 
   switch (key) {

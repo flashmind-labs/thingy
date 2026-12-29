@@ -44,3 +44,22 @@ test("⌘1 to ⌘9 in the window's chat go to the latest chats, and Back returns
   await expect.poll(() => opened(page)).toEqual(["chat-2", "chat-0", "chat-2", "chat-0"]);
   await expect(page.locator("#side .cc-chat button[aria-current='true']")).toHaveAccessibleName("Chat number 0");
 });
+
+test("⇧⌘N opens a new window without leaving the chat, and sidebar context menu opens a chat in a new window", async ({ page }) => {
+  await openChat(page, "chat-2");
+  const newWindows = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "center_open_new_window").map(call => call.args.target));
+  const targets = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "center_set_target").map(call => call.args.target));
+
+  // Reporting the current chat for workspace restore on startup.
+  await expect.poll(() => targets()).toContainEqual({ chat: { session: "chat-2" } });
+
+  // Cmd+Shift+N opens a fresh window without hijacking the current chat.
+  await page.keyboard.press(`${commandKey()}+Shift+N`);
+  await expect.poll(() => newWindows()).toEqual([null]);
+  await expect(page.locator("#side .cc-chat button[aria-current='true']")).toHaveAccessibleName("Chat number 2");
+
+  // Sidebar chat context menu offers "Open in new window".
+  await page.locator("#side .cc-chat", { hasText: "Chat number 1" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Open in new window" }).click();
+  await expect.poll(() => newWindows()).toEqual([null, { chat: { session: "chat-1" } }]);
+});

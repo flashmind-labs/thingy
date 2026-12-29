@@ -225,7 +225,9 @@ pub fn run_with(context: tauri::Context) {
             notices::alerts::alerts_list,
             notices::alerts::alerts_read,
             center::targets::center_open,
+            center::targets::center_open_new_window,
             center::targets::center_pending,
+            center::targets::center_set_target,
             center::window::center_close_window,
             center::window::center_make_room,
             center::window::center_give_back_room,
@@ -618,6 +620,7 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     app.manage(center::window::FrameSave::default());
     app.manage(center::window::Widened::default());
     app.manage(center::Pending::default());
+    app.manage(center::CurrentTargets::default());
     let voice = Voice::new(
         events.clone(),
         Arc::new(voice::AppShell(handle.clone())),
@@ -677,9 +680,9 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
         let as_login_item = std::env::args().any(|arg| arg == LOGIN_ARG);
 
         if !as_login_item {
-            // Opened by the user, not as a login item: show the window.
-            if let Err(e) = center::open(&handle) {
-                log::warn!("opening the window at launch: {e}");
+            // Opened by the user, not as a login item: restore the saved windows.
+            if let Err(e) = center::restore_workspace(&handle) {
+                log::warn!("opening the windows at launch: {e}");
             }
         }
 

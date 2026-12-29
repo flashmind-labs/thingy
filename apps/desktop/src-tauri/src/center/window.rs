@@ -4,11 +4,17 @@
 use crate::{
     bar,
     error::{CommandError, Result},
-    thingy::{Thingy, state::WindowFrame},
+    thingy::{
+        Thingy,
+        state::{SavedWindow, WindowFrame},
+    },
 };
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 use tauri::{
@@ -17,6 +23,20 @@ use tauri::{
 };
 
 pub const LABEL: &str = "center";
+/// Prefix for additional command center windows (`center-1`, `center-2`, ...).
+const EXTRA_PREFIX: &str = "center-";
+/// Offset for cascading a newly opened window from the window that spawned it.
+const CASCADE_OFFSET: f64 = 28.0;
+/// Counter for unique secondary command center window labels.
+static NEXT_WINDOW: AtomicU64 = AtomicU64::new(1);
+
+/// Returns a fresh label for an additional command center window.
+pub(crate) fn next_label() -> String {
+    format!(
+        "{EXTRA_PREFIX}{}",
+        NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)
+    )
+}
 /// The window never shrinks below this.
 const MIN_WIDTH: f64 = 720.0;
 const MIN_HEIGHT: f64 = 520.0;
@@ -84,12 +104,19 @@ pub(crate) fn join_dock<R: Runtime>(app: &AppHandle<R>) {
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn join_dock<R: Runtime>(_: &AppHandle<R>) {}
 
-/// Builds the command center window. While it is open Thingy sits in the Dock.
-fn build<R: Runtime>(app: &AppHandle<R>) -> Result<(), CommandError> {
+/// Builds a command center window with `label`. While any center window is
+/// open Thingy sits in the Dock.
+fn build_window<R: Runtime>(
+    app: &AppHandle<R>,
+    label: &str,
+    saved: Option<WindowFrame>,
+    cascade_from: Option<WindowFrame>,
+    focus: bool,
+) -> Result<WebviewWindow<R>, CommandError> {
     join_dock(app);
     let mut builder = crate::navigation::guard(WebviewWindowBuilder::new(
         app,
-        LABEL,
+        label,
         WebviewUrl::App("center.html".into()),
     ))
     .title("Thingy")
@@ -104,14 +131,14 @@ fn build<R: Runtime>(app: &AppHandle<R>) -> Result<(), CommandError> {
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true);
     }
-    let last = app
-        .try_state::<Arc<Thingy>>()
-        .and_then(|thingy| thingy.window_frame());
-    builder = match restore(last, &screens(app)) {
-        Some(saved) => builder
-            .position(saved.x, saved.y)
-            .inner_size(saved.width, saved.height),
-        None => match frame(app, SHARE, opening_size(last)) {
+    let available = screens(app);
+    let placed = restore(saved, &available)
+        .or_else(|| cascade_from.and_then(|parent| cascade(parent, &available)));
+    builder = match placed {
+        Some(placed) => builder
+            .position(placed.x, placed.y)
+            .inner_size(placed.width, placed.height),
+        None => match frame(app, SHARE, opening_size(saved)) {
             Some((position, size)) => builder
                 .position(position.x, position.y)
                 .inner_size(size.width, size.height),
@@ -121,11 +148,55 @@ fn build<R: Runtime>(app: &AppHandle<R>) -> Result<(), CommandError> {
     let window = builder.build()?;
 
     if let Err(e) = watch_occlusion(&window) {
-        log::warn!("watching whether {LABEL} is covered: {e}");
+        log::warn!("watching whether {label} is covered: {e}");
     }
 
-    window.set_focus()?;
+    if focus {
+        window.set_focus()?;
+    }
+
+    Ok(window)
+}
+
+/// Builds the main command center window, restoring its last saved frame.
+fn build<R: Runtime>(app: &AppHandle<R>) -> Result<(), CommandError> {
+    let last = app
+        .try_state::<Arc<Thingy>>()
+        .and_then(|thingy| thingy.window_frame());
+    build_window(app, LABEL, last, None, true)?;
     Ok(())
+}
+
+/// Places a new window offset from `parent` on the same screen, clamped inside
+/// that screen's work area.
+pub(crate) fn cascade(parent: WindowFrame, screens: &[Area]) -> Option<WindowFrame> {
+    let cx = parent.x + parent.width / 2.0;
+    let cy = parent.y + parent.height / 2.0;
+    let area = screens
+        .iter()
+        .find(|a| cx >= a.left && cx <= a.left + a.width && cy >= a.top && cy <= a.top + a.height)
+        .or_else(|| screens.first())?;
+    let width = parent.width.clamp(MIN_WIDTH, area.width);
+    let height = parent.height.clamp(MIN_HEIGHT, area.height);
+    let max_x = (area.left + area.width - width).max(area.left);
+    let max_y = (area.top + area.height - height).max(area.top);
+    let mut x = parent.x + CASCADE_OFFSET;
+    let mut y = parent.y + CASCADE_OFFSET;
+
+    if x > max_x {
+        x = area.left + CASCADE_OFFSET.min((max_x - area.left).max(0.0));
+    }
+
+    if y > max_y {
+        y = area.top + CASCADE_OFFSET.min((max_y - area.top).max(0.0));
+    }
+
+    Some(WindowFrame {
+        x: x.clamp(area.left, max_x),
+        y: y.clamp(area.top, max_y),
+        width,
+        height,
+    })
 }
 
 /// A screen's work area in logical pixels.
@@ -271,9 +342,9 @@ impl Widening {
 /// How long the window takes to grow or shrink for the side panel.
 const ROOM_TIME: Duration = Duration::from_millis(220);
 
-/// The room made for the side panel.
+/// The room made for the side panel, per command center window.
 #[derive(Default)]
-pub(crate) struct Widened(Mutex<Room>);
+pub(crate) struct Widened(Mutex<HashMap<String, Room>>);
 
 #[derive(Default)]
 struct Room {
@@ -284,8 +355,12 @@ struct Room {
 }
 
 impl Widened {
-    fn room(&self) -> MutexGuard<'_, Room> {
+    fn rooms(&self) -> MutexGuard<'_, HashMap<String, Room>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn clear(&self, label: &str) {
+        self.rooms().remove(label);
     }
 }
 
@@ -356,7 +431,8 @@ pub fn center_make_room(
         return Ok(None);
     };
     let made = {
-        let mut room = widened.room();
+        let mut rooms = widened.rooms();
+        let room = rooms.entry(window.label().to_owned()).or_default();
         let Some(frame) = room.frame(&window) else {
             return Ok(None);
         };
@@ -391,7 +467,10 @@ pub fn center_give_back_room(
     animate: bool,
 ) -> Result<Option<f64>, CommandError> {
     let before = {
-        let mut room = widened.room();
+        let mut rooms = widened.rooms();
+        let Some(room) = rooms.get_mut(window.label()) else {
+            return Ok(None);
+        };
         let Some(widening) = room.widening.take() else {
             return Ok(None);
         };
@@ -412,44 +491,74 @@ pub fn center_give_back_room(
     Ok(Some(before.width / thingy.zoom().factor()))
 }
 
-/// Saves where `window` is, for the next launch, which opens with no side
-/// panel and so without the room made for it.
-fn save_frame<R: Runtime>(window: &Window<R>) {
-    let Some(mut frame) = current_frame(window) else {
-        return;
-    };
+/// Where `window` is, without the temporary room made for the side panel.
+fn base_frame<R: Runtime>(window: &Window<R>) -> Option<WindowFrame> {
+    let mut frame = current_frame(window)?;
 
     if let Some(widened) = window.app_handle().try_state::<Widened>()
-        && let Some(widening) = widened.room().widening
+        && let Some(widening) = widened.rooms().get(window.label()).and_then(|r| r.widening)
     {
         frame = widening.undone(frame);
     }
 
-    if let Some(thingy) = window.app_handle().try_state::<Arc<Thingy>>() {
-        thingy.set_window_frame(frame);
-    }
+    Some(frame)
 }
 
-/// Saves the main window's frame now, as Thingy quits.
+/// Saves every visible command center window's frame and current view for the
+/// next launch. Leaves the saved list alone when no center window is visible,
+/// so quitting from the menu bar keeps the last workspace.
+pub(crate) fn save_workspace<R: Runtime>(app: &AppHandle<R>) {
+    let Some(thingy) = app.try_state::<Arc<Thingy>>() else {
+        return;
+    };
+    let targets = app.try_state::<super::CurrentTargets>();
+    let mut entries: Vec<(String, SavedWindow)> = app
+        .webview_windows()
+        .into_iter()
+        .filter(|(label, _)| is_center(label))
+        .filter_map(|(label, webview)| {
+            let frame = base_frame(&webview.as_ref().window())?;
+            let target = targets.as_ref().and_then(|t| t.get(&label));
+            Some((label, SavedWindow { frame, target }))
+        })
+        .collect();
+
+    if entries.is_empty() {
+        return;
+    }
+
+    // Main window first, then additional windows in creation order.
+    entries.sort_by(|(a, _), (b, _)| match (a == LABEL, b == LABEL) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        _ => a.cmp(b),
+    });
+
+    if let Some((_, main)) = entries.iter().find(|(label, _)| label == LABEL) {
+        thingy.set_window_frame(main.frame);
+    }
+
+    thingy.set_saved_windows(entries.into_iter().map(|(_, saved)| saved).collect());
+}
+
+/// Saves the open command center windows now, as Thingy quits.
 pub(crate) fn save_main_frame<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(window) = app.get_webview_window(LABEL) {
-        save_frame(&window.as_ref().window());
-    }
+    save_workspace(app);
 }
 
-/// The save waiting for the window to rest after a move or resize.
+/// The save waiting for windows to rest after a move, resize or navigation.
 #[derive(Default)]
 pub(crate) struct FrameSave(Mutex<Option<JoinHandle<()>>>);
 
-/// Saves `window`'s frame once it has rested for `SAVE_PAUSE`.
-fn save_frame_later<R: Runtime>(window: &Window<R>) {
-    let Some(save) = window.app_handle().try_state::<FrameSave>() else {
+/// Saves the workspace once windows have rested for `SAVE_PAUSE`.
+pub(crate) fn save_workspace_later<R: Runtime>(app: &AppHandle<R>) {
+    let Some(save) = app.try_state::<FrameSave>() else {
         return;
     };
-    let window = window.clone();
+    let app = app.clone();
     let task = tauri::async_runtime::spawn(async move {
         tokio::time::sleep(SAVE_PAUSE).await;
-        save_frame(&window);
+        save_workspace(&app);
     });
     let earlier = save
         .0
@@ -460,6 +569,67 @@ fn save_frame_later<R: Runtime>(window: &Window<R>) {
     if let Some(earlier) = earlier {
         earlier.abort();
     }
+}
+
+/// Opens a new secondary command center window with `label`, cascaded from
+/// `from` when it is a command center window.
+pub(crate) fn open_new<R: Runtime>(
+    app: &AppHandle<R>,
+    label: &str,
+    from: Option<&Window<R>>,
+) -> Result<(), CommandError> {
+    bar::hide(app);
+    let cascade_from = from.filter(|w| is_center(w.label())).and_then(base_frame);
+    build_window(app, label, None, cascade_from, true)?;
+    Ok(())
+}
+
+/// Opens every command center window saved from the previous run, restoring
+/// its frame and view. Falls back to opening the main window when none were saved.
+pub fn restore_workspace<R: Runtime>(app: &AppHandle<R>) -> Result<(), CommandError> {
+    let saved = app
+        .try_state::<Arc<Thingy>>()
+        .map(|thingy| thingy.saved_windows())
+        .unwrap_or_default();
+
+    if saved.is_empty() {
+        return open(app);
+    }
+
+    bar::hide(app);
+    let pending = app.try_state::<super::Pending>();
+    let targets = app.try_state::<super::CurrentTargets>();
+    let mut main_window = None;
+
+    for (index, entry) in saved.into_iter().enumerate() {
+        let label = if index == 0 {
+            LABEL.to_owned()
+        } else {
+            next_label()
+        };
+
+        if let Some(target) = entry.target.filter(|t| t.is_restorable()) {
+            if let Some(pending) = pending.as_ref() {
+                pending.put(&label, target.clone());
+            }
+
+            if let Some(targets) = targets.as_ref() {
+                targets.set(&label, Some(target));
+            }
+        }
+
+        let window = build_window(app, &label, Some(entry.frame), None, false)?;
+
+        if index == 0 {
+            main_window = Some(window);
+        }
+    }
+
+    if let Some(window) = main_window {
+        window.set_focus()?;
+    }
+
+    Ok(())
 }
 
 /// Shows the window, opening it if needed. A window that was closed is
@@ -476,6 +646,7 @@ pub fn open<R: Runtime>(app: &AppHandle<R>) -> Result<(), CommandError> {
         // WKWebView may still report a hidden window as visible, so the
         // page hears it from here.
         tell(app, LABEL, true, Tell::Always);
+        save_workspace_later(app);
         return Ok(());
     }
 
@@ -491,12 +662,23 @@ pub(crate) fn hide_on_close<R: Runtime>(window: &Window<R>) -> bool {
     }
 
     let app = window.app_handle();
-    save_frame(window);
+    let others_open = center_open(app, LABEL);
+
+    // When this is the last visible window, save its frame and view before
+    // hiding so quitting from the menu bar still restores it next launch.
+    if !others_open {
+        save_workspace(app);
+    }
 
     if let Err(e) = window.hide() {
         log::warn!("hiding the window: {e}");
         return false;
     }
+
+    if others_open {
+        save_workspace(app);
+    }
+
     // Its chat stays in `Shown`: only the focused window holds notices back,
     // and it comes back on the same chat.
     tell(app, LABEL, false, Tell::Always);
@@ -516,9 +698,8 @@ pub fn open_center(app: AppHandle) -> Result<(), CommandError> {
     open(&app)
 }
 
-/// Whether the command center window is on screen, leaving out `closing`,
-/// which may still be listed. The window hides when closed.
-#[cfg(target_os = "macos")]
+/// Whether any command center window is on screen, leaving out `closing`,
+/// which may still be listed. The main window hides when closed.
 fn center_open<R: Runtime>(app: &AppHandle<R>, closing: &str) -> bool {
     app.webview_windows().iter().any(|(label, window)| {
         label != closing && is_center(label) && window.is_visible().unwrap_or(true)
@@ -537,9 +718,9 @@ pub(crate) fn closed<R: Runtime>(app: &AppHandle<R>, label: &str) {
     }
 }
 
-/// Whether `label` is the command center window.
+/// Whether `label` is a command center window (the main one or an extra one).
 pub(crate) fn is_center(label: &str) -> bool {
-    label == LABEL
+    label == LABEL || label.starts_with(EXTRA_PREFIX)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -639,7 +820,7 @@ pub(crate) fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEven
     }
 
     if matches!(event, WindowEvent::Resized(_) | WindowEvent::Moved(_)) {
-        save_frame_later(window);
+        save_workspace_later(window.app_handle());
     }
 
     if matches!(event, WindowEvent::Focused(true))
@@ -734,6 +915,22 @@ fn watch_occlusion<R: Runtime>(_: &WebviewWindow<R>) -> Result<(), CommandError>
 pub(crate) fn forget<R: Runtime>(app: &AppHandle<R>, label: &str) {
     if let Some(told) = app.try_state::<OnScreen>() {
         told.clear(label);
+    }
+
+    if let Some(widened) = app.try_state::<Widened>() {
+        widened.clear(label);
+    }
+
+    if let Some(pending) = app.try_state::<super::Pending>() {
+        pending.clear(label);
+    }
+
+    if let Some(targets) = app.try_state::<super::CurrentTargets>() {
+        targets.clear(label);
+    }
+
+    if is_center(label) {
+        save_workspace_later(app);
     }
 
     #[cfg(target_os = "macos")]

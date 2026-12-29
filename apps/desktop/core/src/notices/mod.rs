@@ -81,6 +81,7 @@ pub fn click_target(notice: &Notice) -> CenterTarget {
     if let Ok(session) = Uuid::parse_str(&notice.session_id) {
         return CenterTarget::Chat {
             session: Some(session),
+            bot_id: None,
         };
     }
     // An app that lost its login: Apps is where it signs in again.
@@ -88,7 +89,7 @@ pub fn click_target(notice: &Notice) -> CenterTarget {
         return CenterTarget::Apps;
     }
 
-    CenterTarget::Chat { session: None }
+    CenterTarget::new_chat()
 }
 
 /// What a click on `notice`, an alert the assistant raised on its own,

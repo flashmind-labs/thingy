@@ -27,6 +27,7 @@ export interface PaletteDeps {
   ask(text: string): void;
   newBot(): void;
   archiveChat(): void;
+  newWindow(): void;
   report(): void;
   shortcuts(): void;
   macAccess(): void;
@@ -101,7 +102,10 @@ function commands(): Found[] {
     command("Use the dark theme", ["dark mode", "switch theme"], () => setMode("dark")),
     command("Use the system theme", ["match system", "auto theme", "switch theme"], () => setMode("system")),
     command("Report a problem", ["send feedback", "bug report", "help", "logs"], deps => deps.report()),
-    ...MOBILE ? [] : [command("Keyboard shortcuts", ["keys", "hotkeys", "help"], deps => deps.shortcuts())],
+    ...MOBILE ? [] : [
+      command("New window", ["open window", "split window"], deps => deps.newWindow()),
+      command("Keyboard shortcuts", ["keys", "hotkeys", "help"], deps => deps.shortcuts()),
+    ],
   ];
   if (!state.subscribed) return everywhere;
 

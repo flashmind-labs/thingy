@@ -221,8 +221,8 @@ document.addEventListener("keydown", e => {
   if (cmd && key === "l") { e.preventDefault(); return linked ? toWindow("skills") : renderSkills(); }
 
   if (cmd && e.key === "Enter" && S.view === "rnew") { e.preventDefault(); return createRoutine(); }
-  if (cmd && key === "n" && S.view === "routines") { e.preventDefault(); return renderRoutineNew(); }
-  if (cmd && key === "n") { e.preventDefault(); return S.link === "linked" ? void newChat() : undefined; }
+  if (cmd && !e.shiftKey && key === "n" && S.view === "routines") { e.preventDefault(); return renderRoutineNew(); }
+  if (cmd && !e.shiftKey && key === "n") { e.preventDefault(); return S.link === "linked" ? void newChat() : undefined; }
   if (cmd && key === "e" && S.view === "routines" && R.list.length) { e.preventDefault(); return routineAction("edit"); }
   if (cmd && key === "g" && S.view === "routines") { e.preventDefault(); return renderGrants(); }
   if (cmd && key === "k") { e.preventDefault(); return S.view === "chats" ? null : renderChats(); }

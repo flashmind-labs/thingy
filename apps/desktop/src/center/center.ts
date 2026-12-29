@@ -20,7 +20,7 @@ import { windowCommand } from "../ui/windowkeys.ts";
 import { state } from "./state.ts";
 import { currentLocation, go, goHistory, goHome } from "./views.ts";
 import { reloadGroup, paneOn, reloadChats, archiveOpenChat, newBot, sidebarChats } from "./sidebar.ts";
-import { readPending, showPending } from "./pane.ts";
+import { openNewWindow, readPending, showPending } from "./pane.ts";
 import { openSettings, closeSettings } from "../settings/sheet.ts";
 import { mountServerConnection } from "../ui/server-connection.tsx";
 import { followSkin } from "../ui/skin.ts";
@@ -48,6 +48,7 @@ mountChatRoutines();
 if (!MOBILE) mountMacAccess();
 initPalette({
   go, ask: askThingy, settings: openSettings, newBot: newBot.run, archiveChat: archiveOpenChat,
+  newWindow: () => openNewWindow(),
   report: () => openReport(document.body), shortcuts: () => toggleShortcuts(), macAccess: openMacAccess,
 });
 initMobileBack();
@@ -64,6 +65,7 @@ document.addEventListener("keydown", e => {
     case "history": return goHistory(command.forward);
     case "close": return closeWindow();
     case "archive": if (!e.repeat && !dialogOpen()) archiveOpenChat(); return;
+    case "new-window": if (!e.repeat && !MOBILE) openNewWindow(); return;
     case "blocked": return;
     case "palette": return openPalette();
     case "settings": return openSettings();

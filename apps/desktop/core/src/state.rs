@@ -92,7 +92,7 @@ impl Default for Zoom {
     }
 }
 
-/// Where the main window was last, in logical pixels: its outer top left
+/// Where a command center window was last, in logical pixels: its outer top left
 /// corner and its inner size.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct WindowFrame {
@@ -100,6 +100,15 @@ pub struct WindowFrame {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+}
+
+/// One open command center window saved for the next launch: its frame and
+/// the view it was showing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedWindow {
+    pub frame: WindowFrame,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<crate::center::CenterTarget>,
 }
 
 /// Where the avatar is: the centre of the robot in physical screen pixels,
@@ -290,6 +299,9 @@ pub struct Saved {
     /// The main window's last frame, which the next launch opens it at.
     #[serde(default)]
     pub window: Option<WindowFrame>,
+    /// Open command center windows (frame and view), restored on startup.
+    #[serde(default)]
+    pub windows: Vec<SavedWindow>,
     /// Show the assistant on screen: the avatar stays up while the rest of
     /// Thingy is out of sight.
     #[serde(default = "on")]
@@ -405,6 +417,7 @@ impl Default for Saved {
             privacy: Shield::default(),
             background: background::Setting::default(),
             window: None,
+            windows: Vec::new(),
             show_avatar: true,
             avatar: AvatarSpot::default(),
             appearance: Appearance::default(),
