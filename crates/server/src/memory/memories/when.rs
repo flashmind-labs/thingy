@@ -37,6 +37,9 @@ const MORNING: Hours = Hours { from: 5, to: 12 };
 const AFTERNOON: Hours = Hours { from: 12, to: 18 };
 const EVENING: Hours = Hours { from: 18, to: 24 };
 
+/// The furthest back "days ago" counts, a century; a count past it names no day.
+const MAX_DAYS_AGO: i64 = 36_500;
+
 /// The days a message names, oldest first, and the hours on them.
 #[derive(Debug)]
 struct Named {
@@ -443,6 +446,7 @@ fn named_days(words: &[&str], today: NaiveDate) -> Option<Named> {
         if ago
             && after.is_some_and(|after| DAYS.contains(&after))
             && let Ok(count) = word.parse::<i64>()
+            && (0..=MAX_DAYS_AGO).contains(&count)
         {
             return Some(day(today - Duration::days(count)));
         }

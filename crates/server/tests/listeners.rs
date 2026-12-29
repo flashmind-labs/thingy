@@ -1221,6 +1221,28 @@ async fn the_agent_changes_what_a_listener_connects_to_once_allowed() {
     assert_logs_are_clean();
 }
 
+#[tokio::test]
+async fn a_message_naming_a_day_out_of_reach_still_gets_a_reply() {
+    let h = Harness::new(&Tls::new(), &[]).await;
+
+    for text in [
+        "¿Qué hicimos hace 9999999999 días?",
+        "What did we do 9223372036854775807 days ago?",
+        "What did we do 100000000 days ago?",
+        "What did we do -100000000 days ago?",
+        "What did we do on -262143-01-01?",
+        "What did we do 3 days ago?",
+    ] {
+        let chat = Uuid::new_v4();
+        h.chat(typed(chat, text)).await;
+        let shown = h.shown(chat).await;
+        assert!(
+            matches!(shown.last(), Some(StoredBody::Assistant { .. })),
+            "{text}: {shown:?}"
+        );
+    }
+}
+
 fn typed(chat: Uuid, text: &str) -> Message {
     Message {
         session_id: chat,
