@@ -1,7 +1,7 @@
 //! The user's sealed credentials, GitHub accounts and git logins.
 
 use super::User;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 
 impl User {
     /// The user's credentials, without their secrets.
@@ -110,6 +110,42 @@ impl User {
         self.secrets(&self.credential_key).await
     }
 
+    /// Opens the secrets `names`, from 1Password too, leaving out those the user does not have.
+    pub(crate) async fn open_named(
+        &self,
+        names: &[&crate::vault::SecretName],
+    ) -> Result<Vec<crate::store::OpenedSecret>> {
+        let mut saved = self.open_secrets(&self.credential_key).await?;
+        let mut onepassword: Option<Vec<crate::apps::onepassword::OnePasswordItem>> = None;
+        let mut opened = Vec::new();
+
+        for name in names {
+            if let Some(at) = saved.iter().position(|secret| secret.name == **name) {
+                opened.push(saved.swap_remove(at));
+                continue;
+            }
+
+            let items = match onepassword.as_ref() {
+                Some(items) => items,
+                None => onepassword.insert(self.onepassword_items().await),
+            };
+            let Some(item) = items.iter().find(|item| item.name == **name) else {
+                continue;
+            };
+            let value = self
+                .reveal_onepassword_secret(&item.item_id, &item.vault_id)
+                .await
+                .with_context(|| format!("Unable to read {name} from 1Password"))?;
+            opened.push(crate::store::OpenedSecret {
+                name: item.name.clone(),
+                value,
+                hosts: item.hosts.clone(),
+            });
+        }
+
+        Ok(opened)
+    }
+
     /// A lease of the secrets `names`, live until dropped; `None` for no names.
     pub(crate) async fn lease_secrets(
         &self,
@@ -119,45 +155,23 @@ impl User {
             return Ok(None);
         }
 
-        let mut opened = self.open_secrets(&self.credential_key).await?;
-        let mut onepassword: Option<Vec<crate::apps::onepassword::OnePasswordItem>> = None;
-        let mut grants = Vec::new();
+        let opened = self.open_named(&names.iter().collect::<Vec<_>>()).await?;
 
-        for name in names {
-            if let Some(at) = opened
-                .iter()
-                .position(|secret| secret.name.as_ref() == name.as_ref())
-            {
-                let secret = opened.swap_remove(at);
-                grants.push(crate::vault::proxy::Grant {
-                    name: secret.name,
-                    value: secret.value,
-                    hosts: secret.hosts,
-                });
-                continue;
-            }
-
-            let items = match onepassword.as_ref() {
-                Some(items) => items,
-                None => onepassword.insert(self.onepassword_items().await),
-            };
-            let item = items
-                .iter()
-                .find(|item| item.name.as_ref() == name.as_ref())
-                .with_context(|| {
-                    format!("It needs the secret {name}, which is not in Settings > Secrets")
-                })?;
-            let value = self
-                .reveal_onepassword_secret(&item.item_id, &item.vault_id)
-                .await
-                .with_context(|| format!("Unable to read {name} from 1Password"))?;
-            grants.push(crate::vault::proxy::Grant {
-                name: item.name.clone(),
-                value,
-                hosts: item.hosts.clone(),
-            });
+        if let Some(name) = names
+            .iter()
+            .find(|name| !opened.iter().any(|secret| secret.name == **name))
+        {
+            bail!("It needs the secret {name}, which is not in Settings > Secrets");
         }
 
+        let grants = opened
+            .into_iter()
+            .map(|secret| crate::vault::proxy::Grant {
+                name: secret.name,
+                value: secret.value,
+                hosts: secret.hosts,
+            })
+            .collect();
         let proxy = self
             .vault
             .get()

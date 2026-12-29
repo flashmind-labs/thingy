@@ -5,7 +5,7 @@ use super::{
     Source, http::HttpAdapter, mqtt::MqttAdapter, network::Network, tractive::TractiveAdapter,
     websocket::WebSocketAdapter,
 };
-use crate::{account::user::User, app::App, store::OpenedSecret, vault::SecretName};
+use crate::{account::user::User, store::OpenedSecret, vault::SecretName};
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use reqwest::{StatusCode, header::RETRY_AFTER};
@@ -123,22 +123,27 @@ pub(super) fn of(source: &Source) -> Box<dyn Adapter> {
     }
 }
 
-/// Opens a connection with the user's secrets as they are now, and gives those it used too, for
-/// [`scrub`].
+/// Opens a connection to `source`, which `adapter` is for, with the user's secrets as they are
+/// now, and gives those it used too, for [`scrub`].
 pub(super) async fn open(
     adapter: &mut dyn Adapter,
-    app: &App,
+    source: &Source,
     user: &User,
     network: &Network,
     idle: Duration,
 ) -> Result<(Messages, Vec<SecretString>), Failure> {
-    let secrets = user
-        .open_secrets(&app.credential_key)
-        .await
-        .map_err(|error| {
-            log::warn!("listeners: unable to read secrets: {error:#}");
-            Failure::Storage
-        })?;
+    let mut names = Vec::new();
+
+    for name in source.secrets() {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+
+    let secrets = user.open_named(&names).await.map_err(|error| {
+        log::warn!("listeners: unable to read secrets: {error:#}");
+        Failure::Storage
+    })?;
     let mut dial = Dial::new(network, idle, secrets);
     let messages = adapter.open(&mut dial).await?;
     Ok((messages, dial.into_used()))
@@ -149,7 +154,7 @@ pub(super) struct Dial<'a> {
     pub(super) network: &'a Network,
     /// How long a source may say nothing.
     pub(super) idle: Duration,
-    /// The user's secrets as they are now.
+    /// Those of the source, as they are now.
     pub(super) secrets: Vec<OpenedSecret>,
     /// The values given to the source, to hide should it send one back.
     used: Vec<SecretString>,

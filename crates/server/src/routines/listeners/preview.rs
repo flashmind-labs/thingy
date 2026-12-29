@@ -53,7 +53,7 @@ impl<'a> Preview<'a> {
         };
         let mut adapter = adapter::of(source);
         let ends = Instant::now() + lasts.min(LONGEST);
-        let opening = adapter::open(adapter.as_mut(), app, user, network, settings.idle);
+        let opening = adapter::open(adapter.as_mut(), source, user, network, settings.idle);
         let (messages, used) = select! {
             _ = app.listeners.stopped() => return Err(End::Enough),
             opened = timeout_at(ends, opening) => opened.map_err(|_| Failure::Silent)??,

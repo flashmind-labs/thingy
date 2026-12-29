@@ -137,7 +137,7 @@ impl Session {
 
         let opening = adapter::open(
             adapter,
-            &self.app,
+            &self.row.source,
             &self.user,
             &self.network,
             self.settings.idle,

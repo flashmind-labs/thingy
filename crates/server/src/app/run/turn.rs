@@ -536,6 +536,12 @@ impl App {
             }));
 
             if !background {
+                registry.register(Arc::new(listeners::tools::PreviewListenerTool {
+                    app: self.clone(),
+                    user: user.clone(),
+                    approved: allowed_once.clone(),
+                    untrusted,
+                }));
                 registry.register(Arc::new(listeners::tools::CreateListenerTool {
                     app: self.clone(),
                     user: user.clone(),

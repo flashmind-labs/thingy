@@ -864,6 +864,48 @@ async fn a_secret_goes_only_to_its_hosts_and_to_public_addresses() {
     assert_logs_are_clean();
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_listener_signs_in_with_a_secret_from_1password() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let op = dir.path().join("op");
+    let script = r#"#!/bin/sh
+case "$1 $2" in
+  "vault list") echo '[{"id":"v1","name":"Thingy"}]' ;;
+  "item list") echo '[{"id":"i1","title":"Stream Key","vault":{"id":"v1"},"urls":[{"href":"https://stream.example.test"}],"updated_at":"2026-12-01T00:00:00Z"}]' ;;
+  "item get") echo '{"fields":[{"id":"credential","type":"CONCEALED","label":"credential","value":"sentinel-password-0123"}]}' ;;
+esac
+"#;
+    std::fs::write(&op, script).unwrap();
+    std::fs::set_permissions(&op, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // SAFETY: nextest runs each test in a process of its own, and nothing else runs yet.
+    unsafe {
+        std::env::set_var("THINGY_OP_BIN", &op);
+    }
+
+    let tls = Tls::new();
+    let mut http = Http::new(&tls).await;
+    let h = Harness::new(&tls, &[(STREAM, http.addr)]).await;
+    h.alice
+        .set_onepassword(Some(SecretString::from("ops_token")))
+        .await
+        .unwrap();
+    let source = json!({"http": {
+        "url": format!("https://{STREAM}/"),
+        "format": "json_lines",
+        "auth": {"bearer": {"secret": "STREAM_KEY"}}
+    }});
+    h.listener(source, json!({}), true).await;
+    let open = http.next().await;
+    assert_eq!(open.header("authorization"), format!("Bearer {PASSWORD}"));
+    open.say(json!({"key": PASSWORD})).await;
+    let told = h.told("[SECRET]").await;
+    assert!(!told[0].contains(PASSWORD));
+    assert_logs_are_clean();
+}
+
 #[tokio::test]
 async fn rules_pick_what_an_http_stream_says() {
     let tls = Tls::new();
