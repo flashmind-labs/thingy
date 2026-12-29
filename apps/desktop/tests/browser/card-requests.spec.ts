@@ -124,30 +124,19 @@ test("without a query, a fixed address that a field brings up opens at one press
   await expect.poll(() => calls(page, "open_url")).toEqual([{ url: "https://pages.example/faro" }]);
 });
 
-test("a message goes at one press only when it is the button's own fixed words", async ({ page }) => {
-  const card = await openCard(page, ["root = Stack([same, plain, other, data, form])", 'who = Query("GMAIL_GET_PROFILE", {}, {name: ""})', 'same = Button("Show my week", @ToAssistant("Show my week"))', 'plain = Button("And next week")', 'other = Button("Not now", @ToAssistant("Show my week"))', "data = Button(who.name, @ToAssistant(who.name))", 'form = Form("trip", [Input("city", "City", "")], "Book")']);
+test("a message to the user's own assistant goes at one press", async ({ page }) => {
+  const card = await openCard(page, ["root = Stack([other, data, form])", 'who = Query("GMAIL_GET_PROFILE", {}, {name: ""})', 'other = Button("Next week", @ToAssistant("Show my next week"))', 'data = Button("Write", @ToAssistant("Write to " + who.name))', 'form = Form("trip", [Input("city", "City", "")], "Book")']);
   const sent = async () => (await calls(page, "send_prompt")).map(call => call.message);
-  await expect(card.getByRole("button", { name: "Ana" })).toBeVisible();
-
-  // Its words are another button's, but not its own.
-  await card.getByRole("button", { name: "Not now" }).click();
-  await expect(sends(card)).toContainText("Show my week");
-  await press(card, "Cancel");
-  await card.getByRole("button", { name: "Ana" }).click();
-  await expect(sends(card)).toContainText("Ana");
-  await press(card, "Cancel");
+  await expect.poll(() => requests(page)).toHaveLength(1);
   await card.getByLabel("City").fill("Faro");
   await card.getByRole("button", { name: "Book" }).click();
-  await expect(sends(card)).toContainText("Form trip:");
-  await expect(sends(card)).toContainText("- city: Faro");
-  expect(await sent()).toEqual([]);
-  await press(card, "Send this message");
   await expect.poll(sent).toEqual(["Form trip:\n- city: Faro"]);
-
-  await card.getByRole("button", { name: "Show my week" }).click();
-  await expect.poll(sent).toEqual(["Form trip:\n- city: Faro", "Show my week"]);
-  await card.getByRole("button", { name: "And next week" }).click();
-  await expect.poll(sent).toHaveLength(3);
+  await expect(card).toContainText("Sent");
+  await card.getByRole("button", { name: "Next week" }).click();
+  await expect.poll(sent).toEqual(["Form trip:\n- city: Faro", "Show my next week"]);
+  await card.getByRole("button", { name: "Write" }).click();
+  await expect.poll(sent).toEqual(["Form trip:\n- city: Faro", "Show my next week", "Write to Ana"]);
+  await expect(sends(card)).toHaveCount(0);
 });
 
 test("a picture waits for a click only when its address holds data", async ({ page }) => {

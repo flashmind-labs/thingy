@@ -42,11 +42,8 @@ function safeWebUrl(raw: string | undefined): string | null {
   }
 }
 
-/// How a form sends its message: it is shown first, and `done` runs once it went out.
-export const SendContext = createContext<(message: string, done: () => void) => void>(() => {});
-
-/// Where a button leaves the label it was pressed by.
-export const PressedLabel = createContext<{ current: string | null }>({ current: null });
+/// How a form sends its message in a chat another person shared: it is shown first, and `done` runs once it went out.
+export const SendContext = createContext<((message: string, done: () => void) => void) | null>(null);
 
 /// Where a link goes, beside its words.
 const Goes = ({ url }: { url: unknown }) => {
@@ -678,13 +675,10 @@ const Button = defineComponent({
   description: "\"primary\" for the one you recommend",
   props: z.object({ label: z.string(), action: action().optional(), variant: z.enum(["primary", "secondary", "quiet", "danger"]).optional() }),
   component: ({ props }) => {
-    const trigger = useTriggerAction(), form = useFormName(), streaming = useIsStreaming(), pressed = useContext(PressedLabel);
+    const trigger = useTriggerAction(), form = useFormName(), streaming = useIsStreaming();
     // The parser lets a plain string through where an action belongs: it is the message to send.
     const written: unknown = props.action;
-    const click = () => {
-      pressed.current = props.label;
-      void (typeof written === "string" ? trigger(written, form) : trigger(props.label, form, props.action));
-    };
+    const click = () => void (typeof written === "string" ? trigger(written, form) : trigger(props.label, form, props.action));
 
     return (
       <button type="button" className={`${BUTTON_LOOK[props.variant ?? "secondary"]} oui-btn`} disabled={streaming} title={streaming ? WAIT_HINT : undefined} onClick={click}>
@@ -783,7 +777,7 @@ const Form = defineComponent({
   description: "Its button sends the fields to you",
   props: z.object({ name: z.string(), fields: z.array(z.any()), submitLabel: z.string().optional() }),
   component: ({ props, renderNode }) => {
-    const streaming = useIsStreaming(), send = useContext(SendContext);
+    const trigger = useTriggerAction(), streaming = useIsStreaming(), send = useContext(SendContext);
     const [fields] = useState(() => new Map<string, () => FieldEntry>());
     const [sent, setSent] = useState<string | null>(null);
 
@@ -791,7 +785,9 @@ const Form = defineComponent({
       event.preventDefault();
       if (streaming || sent !== null) return;
       const message = formMessage(props.name, [...fields.values()].map(read => read()));
-      send(message, () => setSent(message));
+      if (send) return send(message, () => setSent(message));
+      setSent(message);
+      void trigger(message, props.name);
     };
 
     return (

@@ -143,8 +143,6 @@ function LoadedBlock({ source, streaming, held, kept, onAction }: BlockProps) {
   const loaded = use(loadRuntime());
   // What stands in the card's own text, and so does not ask, but where all does.
   const rest = useMemo(() => held || !loaded ? null : loaded.atRest(source, loaded.thingyLibrary), [held, loaded, source]);
-  /// The label of the button pressed last, which its message can differ from.
-  const pressed = useRef<string | null>(null);
   const [parsed, setParsed] = useState<Parsed>("unknown");
   const [problems, setProblems] = useState<readonly string[]>([]);
   const [showSource, setShowSource] = useState(false);
@@ -163,9 +161,10 @@ function LoadedBlock({ source, streaming, held, kept, onAction }: BlockProps) {
     // What a button passes along with its message goes with it, since the assistant sees only the message.
     const context = event.params.context;
     const message = context === undefined ? event.humanFriendlyMessage : `${event.humanFriendlyMessage}\n\nContext: ${typeof context === "string" ? context : JSON.stringify(context)}`;
-    if (rest?.labels.has(message) && message === pressed.current) onAction(message);
+    // It goes to the user's own assistant and shows in the chat, so elsewhere one press is enough.
+    if (!held) onAction(message);
     else setOffers(waiting => withOffer(waiting, { kind: "send", message, done: () => {} }));
-  }, [rest, onAction]);
+  }, [held, rest, onAction]);
 
   // A finished card that changed is another card: it starts anew, with no yes, question or data of the last.
   const [version, setVersion] = useState({ count: 0, source: streaming ? null : source });
@@ -186,11 +185,11 @@ function LoadedBlock({ source, streaming, held, kept, onAction }: BlockProps) {
   const offerMessage = useCallback((message: string, done: () => void) => { setOffers(waiting => withOffer(waiting, { kind: "send", message, done })); }, []);
 
   if (!loaded) return <SourceAsCode source={source} />;
-  const { Renderer, thingyLibrary, PressedLabel, SendContext, useDataSources } = loaded;
+  const { Renderer, thingyLibrary, SendContext, useDataSources } = loaded;
   const empty = parsed === "empty";
 
   return (
-    <HoldPictures.Provider value={held}><FixedPictures.Provider value={rest}><PressedLabel.Provider value={pressed}><SendContext.Provider value={offerMessage}><Renderer.Root
+    <HoldPictures.Provider value={held}><FixedPictures.Provider value={rest}><SendContext.Provider value={held ? offerMessage : null}><Renderer.Root
       key={version.count}
       response={source}
       library={thingyLibrary}
@@ -224,6 +223,6 @@ function LoadedBlock({ source, streaming, held, kept, onAction }: BlockProps) {
           {empty && <Loading />}
         </div>
       )}
-    </Renderer.Root></SendContext.Provider></PressedLabel.Provider></FixedPictures.Provider></HoldPictures.Provider>
+    </Renderer.Root></SendContext.Provider></FixedPictures.Provider></HoldPictures.Provider>
   );
 }

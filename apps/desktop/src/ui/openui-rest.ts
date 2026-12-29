@@ -12,13 +12,11 @@ export interface AtRest {
   fixedPicture(address: string): boolean;
   /// Whether the card loads anything.
   loads: boolean;
-  /// Whether a button shows `label` whatever the card loads.
-  labels: ReadonlySet<string>;
   /// Each request a query makes with the values of the text alone, by its key.
   requests: ReadonlySet<string>;
 }
 
-const NOTHING: AtRest = { fixedPage: () => false, fixedPicture: () => false, loads: true, labels: new Set(), requests: new Set() };
+const NOTHING: AtRest = { fixedPage: () => false, fixedPicture: () => false, loads: true, requests: new Set() };
 
 /// One spelling of an address, as the page that opens it reads it.
 function spelled(address: string): string {
@@ -91,7 +89,6 @@ function restOf(source: string, library: Library): AtRest {
     fixedPage: address => pages.has(spelled(address)),
     fixedPicture: address => pictures.has(spelled(address)),
     loads,
-    labels: new Set(elements.flatMap(({ typeName, props }) => typeName === "Button" && typeof props.label === "string" ? [props.label] : [])),
     requests: new Set(requests),
   };
 }
