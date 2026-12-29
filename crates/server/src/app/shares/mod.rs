@@ -13,7 +13,7 @@ use super::{Reach, UserNotice};
 use crate::{
     account::credentials::CredentialKey,
     protocol::{ApiError, Notice, ShareSecret},
-    store::Store,
+    store::{EndedShares, Store},
 };
 use exchange::Exchange;
 use iroh::Endpoint;
@@ -164,6 +164,21 @@ impl Shares {
     fn wake(&self, share: Uuid) {
         if let Ok(exchange) = self.exchange() {
             exchange.wake(share);
+        }
+    }
+
+    /// Ends the connections and the tasks of `ended`, which are no longer saved.
+    pub(super) fn let_go(&self, ended: &EndedShares) {
+        let Ok(exchange) = self.exchange() else {
+            return;
+        };
+
+        for share in &ended.made {
+            exchange.wake(*share);
+        }
+
+        for share in &ended.opened {
+            exchange.forget(*share);
         }
     }
 

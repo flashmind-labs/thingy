@@ -72,7 +72,7 @@ impl Harness {
     }
 
     /// Adds share `id` and returns its chat.
-    async fn add_share(&self, id: Uuid) -> Uuid {
+    pub(super) async fn add_share(&self, id: Uuid) -> Uuid {
         let session = self.answer_share(id, true).await.expect("it is added");
         session.expect("a chat").id.parse().expect("a chat id")
     }

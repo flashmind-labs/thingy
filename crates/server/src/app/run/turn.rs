@@ -674,7 +674,8 @@ impl App {
                     approved: approved.clone(),
                     untrusted,
                 }));
-                if bot.is_none() {
+                // The address is the whole server's, so members do not change it.
+                if bot.is_none() && !user.is_member() {
                     registry.register(Arc::new(tools::webhooks::SetPublicUrlTool {
                         app: self.clone(),
                         user: user.clone(),

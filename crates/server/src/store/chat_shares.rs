@@ -125,10 +125,45 @@ pub(crate) enum Standing {
     Unavailable,
 }
 
+/// The shares that went with their user's access.
+pub(crate) struct EndedShares {
+    /// Those the user made.
+    pub(crate) made: Vec<Uuid>,
+    /// Those the user opened from someone's link.
+    pub(crate) opened: Vec<Uuid>,
+}
+
+/// Drops the shares `user` made with their requests, the ones they opened and the people they
+/// saved. A chat they added stays.
+pub(super) async fn end_shares(tx: &mut PgConnection, user: &str) -> Result<EndedShares> {
+    let made = sqlx::query_scalar("DELETE FROM chat_shares WHERE user_id = $1 RETURNING id")
+        .bind(user)
+        .fetch_all(&mut *tx)
+        .await?;
+    let opened = sqlx::query_scalar("DELETE FROM incoming_shares WHERE user_id = $1 RETURNING id")
+        .bind(user)
+        .fetch_all(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM share_people WHERE user_id = $1")
+        .bind(user)
+        .execute(tx)
+        .await?;
+    Ok(EndedShares { made, opened })
+}
+
 /// How a share that is not delivered ends: its text goes, and one that
 /// expired already stays expired.
 const CANCEL: &str = "copy = NULL, state = CASE WHEN expires_at <= now() AND state <> 'cancelled'
     THEN state ELSE 'cancelled' END";
+
+/// The condition that leaves out what `shares`, a table, has of a member who was removed. Their
+/// app can have been making or opening a share at that moment, which [`end_shares`] did not see.
+pub(super) fn not_removed(shares: &str) -> String {
+    format!(
+        "NOT EXISTS (SELECT 1 FROM server_members m
+             WHERE m.user_id = {shares}.user_id AND m.removed_at IS NOT NULL)"
+    )
+}
 
 /// A state as the `state` column names it.
 fn share_state(name: &str) -> ShareState {
@@ -404,13 +439,14 @@ impl Store {
     /// the peer gets after. The user does not see the request yet.
     pub(crate) async fn ask_for_share(&self, ask: PeerAsk<'_>) -> Result<Asked> {
         let mut tx = self.pool.begin().await?;
-        let share = sqlx::query(
+        let share = sqlx::query(&format!(
             "SELECT id, user_id, state = 'bound' AS bound, expires_at FROM chat_shares
              WHERE secret_hash = $1 AND state IN ('open', 'bound') AND copy IS NOT NULL
                  AND expires_at > now() AND (bound_key IS NULL OR bound_key = $2)
-                 AND (bound_commitment IS NULL OR bound_commitment = $3)
+                 AND (bound_commitment IS NULL OR bound_commitment = $3) AND {}
              FOR UPDATE",
-        )
+            not_removed("chat_shares")
+        ))
         .bind(ask.secret_hash)
         .bind(&ask.requester.key.as_bytes()[..])
         .bind(&ask.requester.commitment.0[..])

@@ -225,7 +225,7 @@ impl Peer {
         }
     }
 
-    async fn ask(&self, server: &Harness, secret: &ShareSecret) -> Line {
+    pub(super) async fn ask(&self, server: &Harness, secret: &ShareSecret) -> Line {
         self.ask_as(server, secret, None).await
     }
 
@@ -362,7 +362,7 @@ pub(super) struct Line {
 
 impl Line {
     /// The next reply; `None` when the server closed instead.
-    async fn reply(&mut self) -> Option<PeerReply> {
+    pub(super) async fn reply(&mut self) -> Option<PeerReply> {
         if let Some(heard) = self.heard.take() {
             return heard;
         }
@@ -1283,20 +1283,23 @@ async fn opening_a_link_twice_makes_one_incoming_share() {
 }
 
 #[tokio::test]
-async fn opening_your_own_link_or_another_address_is_refused() {
+async fn opening_a_link_of_the_same_server_or_another_address_is_refused() {
     let sender = Harness::new().await;
     let (_, ticket) = sender.share_of("hi").await;
     let app = ticket.app_url();
     let on = |page: &str| app.replace("thingy://share", page);
 
     for (link, says) in [
-        (on("https://chat.example.com/s"), "your own"),
-        (on("https://any.example.org:8443/thingy/s/"), "your own"),
+        (on("https://chat.example.com/s"), "from this server"),
+        (
+            on("https://any.example.org:8443/thingy/s/"),
+            "from this server",
+        ),
         (on("http://chat.example.com/s"), "not a share link"),
         (on("https://ana@chat.example.com/s"), "not a share link"),
         (on("https://chat.example.com/x"), "not a share link"),
         ("https://example.com/s#abc".into(), "not a share link"),
-        (app.clone(), "your own"),
+        (app.clone(), "from this server"),
     ] {
         let open = OpenShare {
             link: SecretText::new(link),

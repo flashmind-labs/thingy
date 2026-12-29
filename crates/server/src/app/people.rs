@@ -220,15 +220,17 @@ impl App {
         Ok(true)
     }
 
-    /// Ends the access of member `id` at once: their devices, runs, routines and connections.
-    /// Their data stays.
+    /// Ends the access of member `id` at once: their devices, runs, routines, shares and
+    /// connections. Their other data stays.
     pub async fn remove_member(&self, user: &User, id: &str) -> Result<ServerPeople, ApiError> {
         self.check_admin(user).await?;
 
         // Refused from here on, so nothing below can start again.
-        if !self.store.remove_member(id).await? {
+        let Some(shares) = self.store.remove_member(id).await? else {
             return Err(ApiError::NotFound {});
-        }
+        };
+
+        self.shares.let_go(&shares);
 
         self.unload_chatgpt(id);
         let member = crate::lock(&self.users).remove(id);

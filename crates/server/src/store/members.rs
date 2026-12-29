@@ -1,6 +1,9 @@
 //! The people the admin invited, and what they may use of the server's keys.
 
-use super::{NewKey, Store, merge::new_token, user_keys::insert_account};
+use super::{
+    EndedShares, NewKey, Store, chat_shares::end_shares, merge::new_token,
+    user_keys::insert_account,
+};
 use crate::protocol::SharedUse;
 use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
@@ -272,8 +275,9 @@ impl Store {
         Ok(Some(user))
     }
 
-    /// Ends the access of member `user`, keeping their data; false for no active member.
-    pub(crate) async fn remove_member(&self, user: &str) -> Result<bool> {
+    /// Ends the access of member `user`, keeping their data but for their shares, which are
+    /// returned; `None` for no active member.
+    pub(crate) async fn remove_member(&self, user: &str) -> Result<Option<EndedShares>> {
         let mut tx = self.pool.begin().await?;
         let removed = sqlx::query(
             "UPDATE server_members SET removed_at=now() WHERE user_id=$1 AND removed_at IS NULL",
@@ -287,8 +291,12 @@ impl Store {
             .bind(user)
             .execute(&mut *tx)
             .await?;
+        let shares = match removed {
+            0 => None,
+            _ => Some(end_shares(&mut tx, user).await?),
+        };
         tx.commit().await?;
-        Ok(removed > 0)
+        Ok(shares)
     }
 
     /// Lets members use `shared_use`, or stops it, from the next call on.

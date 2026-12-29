@@ -334,6 +334,7 @@ impl Tool for ListWebhooksTool {
         let public_url = self.app.public_url();
         let mut meta = vec![match public_url.as_deref() {
             Some(url) => format!("Server public URL: {url}"),
+            None if self.user.is_member() => "Server public URL: not configured (only the server's admin can set it; pass custom_domain on a webhook).".to_owned(),
             None => "Server public URL: not configured (use webhook_set_public_url or pass custom_domain on a webhook).".to_owned(),
         }];
         if let Some(listen) = self.app.http_listen() {

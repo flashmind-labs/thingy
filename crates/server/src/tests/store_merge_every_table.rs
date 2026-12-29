@@ -523,7 +523,7 @@ async fn deleting_a_member_leaves_no_row_of_theirs_in_any_table() {
         store.delete_member(&gone).await.is_err(),
         "a person who still has access keeps everything"
     );
-    assert!(store.remove_member(&gone).await.unwrap());
+    assert!(store.remove_member(&gone).await.unwrap().is_some());
     store.delete_member(&gone).await.unwrap();
 
     let left: Vec<_> = counts(pool, &owners, &gone)

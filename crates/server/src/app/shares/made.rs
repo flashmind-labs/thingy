@@ -28,15 +28,16 @@ fn digest(encoded: &[u8]) -> CopyDigest {
 fn no_address(problem: AddressProblem) -> ApiError {
     ApiError::bad_request(match problem {
         AddressProblem::Missing | AddressProblem::Unknown => {
-            "sharing needs a public https address for this server: set it in Settings > Webhooks"
+            "sharing needs a public https address for this server: its admin sets it in \
+             Settings > Webhooks"
         }
         AddressProblem::NotHttps => {
             "sharing needs a public address that starts with https:// and has no user name in it: \
-             change it in Settings > Webhooks"
+             the server's admin changes it in Settings > Webhooks"
         }
         AddressProblem::PublishAgain => {
-            "the address on Cloudflare lets only webhooks through: stop publishing, then publish \
-             again, to share chats"
+            "the address on Cloudflare lets only webhooks through: to share chats, the server's admin \
+             stops publishing, then publishes again"
         }
     })
 }

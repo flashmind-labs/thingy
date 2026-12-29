@@ -4,7 +4,8 @@
 //! `asks` those of what the assistant may keep from such a chat, `commands` those
 //! of what it may do there, or on an event from outside, `addresses` those of what
 //! it may open there, `listeners` those of the event streams it may keep open, `links`
-//! those of what a link starts with and the page behind it, and `cards` those of what a
+//! those of what a link starts with and the page behind it, `members` those of a server
+//! with more people, and `cards` those of what a
 //! card says, and what a yes to it covers.
 
 #[path = "shares/added.rs"]
@@ -21,6 +22,8 @@ mod commands;
 mod links;
 #[path = "shares/listeners.rs"]
 mod listeners;
+#[path = "shares/members.rs"]
+mod members;
 #[path = "shares/peers.rs"]
 mod peers;
 
@@ -299,6 +302,8 @@ struct Harness {
     model: Arc<Replies>,
     apps: http::Local,
     server: EndpointId,
+    /// The key of the app.
+    key: SecretKey,
     /// The account the app is signed in to.
     user: Arc<User>,
     /// Where this server finds the others.
@@ -403,6 +408,7 @@ impl Harness {
             model,
             apps,
             server: setup.key.public(),
+            key: phone(),
             setup,
             user,
             lookup,
@@ -427,7 +433,7 @@ impl Harness {
     }
 
     fn client(&self) -> Client {
-        Client::new(self.apps.url(), phone()).expect("a client")
+        Client::new(self.apps.url(), self.key.clone()).expect("a client")
     }
 
     /// Sends `text` in `chat` and waits for the whole reply.

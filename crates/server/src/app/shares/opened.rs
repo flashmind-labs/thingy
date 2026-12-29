@@ -85,7 +85,9 @@ impl Shares {
             .map_err(|e: TicketError| ApiError::bad_request(e.to_string()))?;
 
         if ticket.server == exchange.endpoint.id() {
-            return Err(ApiError::bad_request("this is your own share link"));
+            return Err(ApiError::bad_request(
+                "this link is from this server: a share link is for a person on another one",
+            ));
         }
 
         let hash = secret_hash(&ticket.secret);

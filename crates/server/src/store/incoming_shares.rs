@@ -3,6 +3,7 @@
 
 use super::{
     Store,
+    chat_shares::not_removed,
     copied_chats::{copied, insert_copied},
 };
 use crate::{
@@ -199,12 +200,14 @@ impl Store {
 
     /// Share `id`, while its sender still has to be asked, or told.
     pub(crate) async fn pending_incoming_share(&self, id: Uuid) -> Result<Option<PendingShare>> {
-        sqlx::query(
+        sqlx::query(&format!(
             "SELECT user_id, sender_key, secret, secret_hash, nonce, expires_at,
                  state <> 'waiting' AS stored
              FROM incoming_shares
-             WHERE id = $1 AND (state = 'waiting' OR receipt_due) AND expires_at > now()",
-        )
+             WHERE id = $1 AND (state = 'waiting' OR receipt_due) AND expires_at > now()
+                 AND {}",
+            not_removed("incoming_shares")
+        ))
         .bind(id)
         .fetch_optional(&self.pool)
         .await?
