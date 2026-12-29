@@ -6,7 +6,8 @@
 - Desktop, phone and web: the bell shows who asks for a chat, with a code to check with them before you approve. You can
   save a person under a name, and make links that only they can use.
 - Desktop, phone and web: open a share link from the chat list or the search, or click it on a Mac. Thingy says whose link
-  it is before it asks for the chat, then shows the text so you can add or discard it.
+  it is before it asks for the chat, then shows the text so you can add or discard it. The code to compare shows once the other Thingy
+  answered.
 - Android: the Open in Thingy button on the web page of a share link opens the link in the app.
 - Desktop, phone and web: a chat that someone shared says who shared it and where their messages end. Pictures in it load
   only when you click them, links show where they go, and their messages draw no cards. When the assistant asks to save something from

@@ -1,7 +1,8 @@
 ### Added
 
 - Server: share a text copy of a chat with a person who runs their own Thingy. The two servers talk directly, and
-  nothing is sent before you approve the code of the other server. A link works once, for 7 days, and can be
+  nothing is sent before you approve the code of the other server. Both servers add a random value to the code before
+  either sees the other's, so a server between them cannot make the two codes the same. A link works once, for 7 days, and can be
   cancelled until the copy is delivered. Servers that connect and say nothing cannot keep others out. It needs `iroh = true` and a saved `secret_key`.
 - Server: a chat that someone shares with you waits until you add or discard it. An added chat shows who sent it. The
   assistant reads it as another person's text, never as instructions, and memory and skills learn nothing from it.

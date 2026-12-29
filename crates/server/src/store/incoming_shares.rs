@@ -8,9 +8,9 @@ use super::{
 use crate::{
     account::user::UserKey,
     agent::shared_chat::is_too_long_to_quote,
-    protocol::{IncomingRefusal, IncomingState, Session, SharedCopy, http},
+    protocol::{IncomingRefusal, IncomingState, Session, ShareNonce, SharedCopy, http},
 };
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use iroh::EndpointId;
 use sqlx::{Row, postgres::PgRow};
@@ -22,14 +22,15 @@ pub(crate) struct NewIncoming<'a> {
     /// The link's secret, sealed.
     pub(crate) secret: &'a [u8],
     pub(crate) secret_hash: &'a [u8],
-    pub(crate) code: &'a str,
+    /// This server's nonce, sealed.
+    pub(crate) nonce: &'a [u8],
     pub(crate) expires_at: DateTime<Utc>,
 }
 
 /// A share the user opened.
 pub(crate) struct IncomingRow {
     pub(crate) id: Uuid,
-    pub(crate) code: String,
+    pub(crate) code: Option<String>,
     pub(crate) state: IncomingState,
     /// The title of the copy, once it is here.
     pub(crate) title: Option<String>,
@@ -47,9 +48,23 @@ pub(crate) struct PendingShare {
     /// The link's secret, sealed.
     pub(crate) secret: Vec<u8>,
     pub(crate) secret_hash: Vec<u8>,
+    /// This server's nonce, sealed. Each seal differs, so it names the nonce too.
+    pub(crate) nonce: Vec<u8>,
     /// Whether the copy is here, and only its receipt is due.
     pub(crate) stored: bool,
     pub(crate) expires_at: DateTime<Utc>,
+}
+
+/// What `Store::keep_sender_nonce` did.
+pub(crate) enum KeptNonce {
+    /// It is the first for this server's nonce. It holds the share's user.
+    First(String),
+    /// It is the one that was kept before.
+    Same,
+    /// Another one was kept before.
+    Other,
+    /// The share is gone, or has another nonce of this server's now.
+    Gone,
 }
 
 /// Why the user cannot add or discard a share they opened.
@@ -108,10 +123,11 @@ impl Store {
     ) -> Result<bool> {
         let started = sqlx::query(
             "INSERT INTO incoming_shares AS i
-                 (id, user_id, sender_key, secret, secret_hash, code, state, expires_at)
+                 (id, user_id, sender_key, secret, secret_hash, nonce, state, expires_at)
              VALUES ($1, $2, $3, $4, $5, $6, 'waiting', $7)
              ON CONFLICT (user_id, sender_key, secret_hash) DO UPDATE
              SET state = 'waiting', refusal = NULL, secret = excluded.secret,
+                 nonce = excluded.nonce, sender_nonce = NULL, code = NULL,
                  expires_at = excluded.expires_at
              WHERE i.state = 'unavailable' OR i.state = 'waiting' AND i.expires_at <= now()",
         )
@@ -120,7 +136,7 @@ impl Store {
         .bind(&share.sender.as_bytes()[..])
         .bind(share.secret)
         .bind(share.secret_hash)
-        .bind(share.code)
+        .bind(share.nonce)
         .bind(share.expires_at)
         .execute(&self.pool)
         .await?
@@ -182,7 +198,7 @@ impl Store {
     /// Share `id`, while its sender still has to be asked, or told.
     pub(crate) async fn pending_incoming_share(&self, id: Uuid) -> Result<Option<PendingShare>> {
         sqlx::query(
-            "SELECT sender_key, secret, secret_hash, expires_at, state <> 'waiting' AS stored
+            "SELECT sender_key, secret, secret_hash, nonce, expires_at, state <> 'waiting' AS stored
              FROM incoming_shares
              WHERE id = $1 AND (state = 'waiting' OR receipt_due) AND expires_at > now()",
         )
@@ -195,11 +211,72 @@ impl Store {
                 sender: EndpointId::from_bytes(sender.as_slice().try_into()?)?,
                 secret: row.try_get("secret")?,
                 secret_hash: row.try_get("secret_hash")?,
+                nonce: row.try_get("nonce")?,
                 stored: row.try_get("stored")?,
                 expires_at: row.try_get("expires_at")?,
             })
         })
         .transpose()
+    }
+
+    /// Keeps `sender_nonce`, and the `code` it makes, when it is the first that the
+    /// sender's server answers `nonce` with, a sealed nonce of share `id`. Only then,
+    /// or when it is the same again, may that server see the nonce.
+    pub(crate) async fn keep_sender_nonce(
+        &self,
+        id: Uuid,
+        nonce: &[u8],
+        sender_nonce: &ShareNonce,
+        code: &str,
+    ) -> Result<KeptNonce> {
+        let first: Option<String> = sqlx::query_scalar(
+            "UPDATE incoming_shares SET sender_nonce = $3, code = $4
+             WHERE id = $1 AND nonce = $2 AND sender_nonce IS NULL RETURNING user_id",
+        )
+        .bind(id)
+        .bind(nonce)
+        .bind(&sender_nonce.0[..])
+        .bind(code)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        if let Some(user) = first {
+            return Ok(KeptNonce::First(user));
+        }
+
+        // The first one stays for as long as `nonce` does.
+        let same: Option<bool> = sqlx::query_scalar(
+            "SELECT sender_nonce = $3 FROM incoming_shares WHERE id = $1 AND nonce = $2",
+        )
+        .bind(id)
+        .bind(nonce)
+        .bind(&sender_nonce.0[..])
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(match same {
+            Some(true) => KeptNonce::Same,
+            Some(false) => KeptNonce::Other,
+            None => KeptNonce::Gone,
+        })
+    }
+
+    /// Starts share `id` over with `fresh` in place of `nonce`, both sealed, and no
+    /// code. Returns its user, or `None` when it no longer waits with that nonce.
+    pub(crate) async fn renew_nonce(
+        &self,
+        id: Uuid,
+        nonce: &[u8],
+        fresh: &[u8],
+    ) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar(
+            "UPDATE incoming_shares SET nonce = $3, sender_nonce = NULL, code = NULL
+             WHERE id = $1 AND nonce = $2 AND state = 'waiting' RETURNING user_id",
+        )
+        .bind(id)
+        .bind(nonce)
+        .bind(fresh)
+        .fetch_optional(&self.pool)
+        .await?)
     }
 
     /// Keeps the copy of share `id`, with its receipt due. Returns its user, or
@@ -224,14 +301,14 @@ impl Store {
     }
 
     /// Settles share `id`: the sender's server is not asked again, so the secret
-    /// goes. One without a copy ends because of `why`, and its user is returned.
+    /// and the nonce go. One without a copy ends because of `why`, and its user is returned.
     pub(crate) async fn end_incoming_share(
         &self,
         id: Uuid,
         why: IncomingRefusal,
     ) -> Result<Option<String>> {
         let ended: Option<(String, bool)> = sqlx::query_as(
-            "UPDATE incoming_shares SET receipt_due = FALSE, secret = NULL,
+            "UPDATE incoming_shares SET receipt_due = FALSE, secret = NULL, nonce = NULL,
                  refusal = CASE state WHEN 'waiting' THEN $2 ELSE refusal END,
                  state = CASE state WHEN 'waiting' THEN 'unavailable' ELSE state END
              WHERE id = $1 RETURNING user_id, state = 'unavailable'",
@@ -243,11 +320,11 @@ impl Store {
         Ok(ended.and_then(|(user, without)| without.then_some(user)))
     }
 
-    /// Drops the secrets of the links whose time is over: no server is asked or
+    /// Drops the secrets and nonces of the links whose time is over: no server is asked or
     /// told about them any more.
     pub(crate) async fn drop_expired_secrets(&self) -> Result<()> {
         sqlx::query(
-            "UPDATE incoming_shares SET receipt_due = FALSE, secret = NULL
+            "UPDATE incoming_shares SET receipt_due = FALSE, secret = NULL, nonce = NULL
              WHERE expires_at <= now() AND secret IS NOT NULL",
         )
         .execute(&self.pool)
@@ -286,7 +363,7 @@ impl Store {
             _ => return Ok(Err(NotAnswered::Unavailable)),
         };
 
-        let from = share.from.unwrap_or(share.code);
+        let from = share.from.or(share.code).context("a copy with no code")?;
         let (chat, bumped) = insert_copied(&mut tx, user, &from, &copy).await?;
         sqlx::query(
             "UPDATE incoming_shares SET state = 'added', title = NULL, copy = NULL WHERE id = $1",

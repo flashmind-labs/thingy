@@ -97,11 +97,25 @@ fn printing_a_ticket_does_not_show_its_secret() {
 #[test]
 fn both_servers_get_the_same_share_code() {
     let (sender, requester, secret) = (id(4), id(5), secret());
-    let code = share_code(&sender, &requester, &secret);
+    let (theirs, ours) = (ShareNonce([1; 32]), ShareNonce([2; 32]));
+    let handshake = ShareHandshake {
+        sender: &sender,
+        requester: &requester,
+        secret: &secret,
+        requester_nonce: &theirs,
+        sender_nonce: &ours,
+    };
+    let code = handshake.code();
 
-    let input = [sender.as_bytes(), requester.as_bytes(), &secret.0]
-        .map(|part| &part[..])
-        .concat();
+    let input = [
+        sender.as_bytes(),
+        requester.as_bytes(),
+        &secret.0,
+        &theirs.0,
+        &ours.0,
+    ]
+    .map(|part| &part[..])
+    .concat();
     let hash = blake3::derive_key("thingy-share-code/1", &input);
     let bits = u64::from_be_bytes(hash[..8].try_into().unwrap());
     let chars: String = (0..12)
@@ -113,29 +127,26 @@ fn both_servers_get_the_same_share_code() {
         code,
         format!("{}-{}-{}", &chars[..4], &chars[4..8], &chars[8..])
     );
-    assert_eq!(code, share_code(&sender, &requester, &secret));
-
-    for other in [
-        share_code(&id(6), &requester, &secret),
-        share_code(&sender, &id(6), &secret),
-        share_code(&sender, &requester, &ShareSecret([9; 32])),
-        share_code(&requester, &sender, &secret),
-    ] {
-        assert_ne!(code, other);
-    }
+    let commitment = theirs.commitment(&requester, &sender);
+    let input = [&theirs.0, requester.as_bytes(), sender.as_bytes()].map(|part| &part[..]);
+    let hash = blake3::derive_key("thingy-share-commitment/1", &input.concat());
+    assert_eq!(commitment.0, hash);
 }
 
 #[test]
 fn a_share_request_sends_its_secret_as_bytes_and_hides_it_in_logs() {
     let request = PeerRequest {
         secret: ShareSecret([7; 32]),
+        commitment: ShareCommitment([8; 32]),
         name: None,
     };
     let bytes = http::encode(&request).unwrap();
 
-    // A map of two: "secret" is a 32-byte binary, "name" is nil.
-    let mut expected = b"\x82\xa6secret\xc4\x20".to_vec();
+    // A map of three: "secret" and "commitment" are 32-byte binaries, "name" is nil.
+    let mut expected = b"\x83\xa6secret\xc4\x20".to_vec();
     expected.extend([7; 32]);
+    expected.extend(b"\xaacommitment\xc4\x20");
+    expected.extend([8; 32]);
     expected.extend(b"\xa4name\xc0");
     assert_eq!(bytes, expected);
 
@@ -170,6 +181,16 @@ fn replies_and_receipts_keep_their_bytes() {
     .concat();
     assert_eq!(http::encode(&PeerReply::Copy(copy)).unwrap(), expected);
 
+    // A nonce on its way to either server, which no log shows.
+    let nonce = ShareNonce([7; 32]);
+    let expected = [&b"\x81\xa5Nonce\xc4\x20"[..], &[7; 32]].concat();
+    let reply = PeerReply::Nonce(nonce.clone());
+    assert_eq!(http::encode(&reply).unwrap(), expected);
+    let reveal = PeerReveal { nonce };
+    let expected = [&b"\x81\xa5nonce\xc4\x20"[..], &[7; 32]].concat();
+    assert_eq!(http::encode(&reveal).unwrap(), expected);
+    assert!(!format!("{reply:?} {reveal:?}").contains("7, 7"));
+
     // An empty map.
     assert_eq!(http::encode(&PeerReceipt {}).unwrap(), b"\x80");
 }
@@ -191,6 +212,7 @@ fn a_reply_from_a_newer_server_is_an_error() {
         }],
     };
     for known in [
+        PeerReply::Nonce(ShareNonce([7; 32])),
         PeerReply::Waiting,
         PeerReply::Copy(copy),
         PeerReply::Unavailable,

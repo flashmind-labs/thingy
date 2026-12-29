@@ -22,9 +22,10 @@ export interface SharePerson { id: string; name: string }
 
 export type IncomingState = "waiting" | "ready" | "unavailable" | "added" | "unknown";
 export type IncomingRefusal = "unavailable" | "too_long" | "too_complex" | "no_text" | "unknown";
-/// A share the user opened from someone's link (`IncomingShare`). `from` is a name the user saved.
+/// A share the user opened from someone's link (`IncomingShare`). `from` is a name the user
+/// saved. `code` is `null` until the other Thingy answered.
 export interface IncomingShare {
-  id: string; code: string; state: IncomingState; title: string | null; copy: SharedCopy | null;
+  id: string; code: string | null; state: IncomingState; title: string | null; copy: SharedCopy | null;
   newest_only: boolean; refusal: IncomingRefusal | null; from: string | null;
 }
 

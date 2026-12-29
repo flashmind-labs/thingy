@@ -22,14 +22,21 @@ CREATE TABLE chat_shares (
 CREATE INDEX chat_shares_user ON chat_shares (user_id, created_at);
 CREATE INDEX chat_shares_chat ON chat_shares (chat_id);
 
--- A server that asked for an open share, until one is approved.
+-- A server that asked for a share. Once one is approved only its row stays, for the nonce.
 CREATE TABLE chat_share_requests (
     id UUID PRIMARY KEY,
     share_id UUID NOT NULL REFERENCES chat_shares (id) ON DELETE CASCADE,
     requester_key BYTEA NOT NULL,
     claimed_name TEXT,
-    -- What both users compare. Made when it asks, as the secret is not kept.
-    code TEXT NOT NULL,
+    -- What it holds itself to, and the nonce it got for that. Another commitment
+    -- makes this another request, with a new ID and nonce.
+    commitment BYTEA NOT NULL,
+    nonce BYTEA NOT NULL,
+    -- What both users compare. NULL until it showed the nonce it held itself to: the
+    -- user does not see the request before.
+    code TEXT,
+    -- The user had a notice of this key.
+    told BOOLEAN NOT NULL DEFAULT FALSE,
     -- Kept once refused, so the same key cannot ask again.
     refused BOOLEAN NOT NULL DEFAULT FALSE,
     UNIQUE (share_id, requester_key)
@@ -52,10 +59,15 @@ CREATE TABLE incoming_shares (
     -- The link's secret, sealed: it is sent again until the receipt is settled, and
     -- dropped then.
     secret BYTEA,
+    -- The nonce this server chose, sealed, for as long as the secret.
+    nonce BYTEA,
+    -- The one that the sender's server answered with, kept before it gets ours. No
+    -- other is taken for the same nonce of ours.
+    sender_nonce BYTEA,
     -- A hash of it: with the sender, the same link opened again is the same share.
     secret_hash BYTEA NOT NULL,
-    -- What both users compare.
-    code TEXT NOT NULL,
+    -- What both users compare, once both nonces are here.
+    code TEXT,
     -- 'added' stays, without the text: the receipt can still be due, and the
     -- same link does not bring the copy back.
     state TEXT NOT NULL CHECK (state IN ('waiting', 'ready', 'unavailable', 'added')),

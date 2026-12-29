@@ -9,17 +9,22 @@ use super::{
     wire::{FrameError, MAX_REPLY_BYTES, TRANSFER_WAIT, ended, read_frame, send_frame},
 };
 use crate::{
-    account::{credentials::ShareOwner, user::User},
-    protocol::{
-        ApiError, IncomingRefusal, IncomingShare, PeerReceipt, PeerReply, PeerRequest, SHARE_ALPN,
-        Session, ShareTicket, SharedCopy, TicketError, http, share_code,
+    account::{
+        credentials::{ShareOwner, ShareValue},
+        user::User,
     },
-    store::{IncomingRow, NewIncoming, NotAnswered},
+    protocol::{
+        ApiError, IncomingRefusal, IncomingShare, PeerReceipt, PeerReply, PeerRequest, PeerReveal,
+        SHARE_ALPN, Session, ShareHandshake, ShareNonce, ShareSecret, ShareTicket, SharedCopy,
+        TicketError, http,
+    },
+    store::{IncomingRow, KeptNonce, NewIncoming, NotAnswered, PendingShare},
 };
 use anyhow::{Context, Result, anyhow, bail};
+use chacha20poly1305::aead::Generate;
 use chrono::Utc;
 use iroh::{
-    Endpoint,
+    Endpoint, EndpointId,
     endpoint::{Connection, RecvStream, SendStream},
 };
 use std::{
@@ -78,20 +83,22 @@ impl Shares {
         let ticket: ShareTicket = link
             .parse()
             .map_err(|e: TicketError| ApiError::bad_request(e.to_string()))?;
-        let own = exchange.endpoint.id();
 
-        if ticket.server == own {
+        if ticket.server == exchange.endpoint.id() {
             return Err(ApiError::bad_request("this is your own share link"));
         }
 
         let hash = secret_hash(&ticket.secret);
-        let owner = ShareOwner { secret_hash: &hash };
+        let owner = ShareOwner {
+            value: ShareValue::Secret,
+            secret_hash: &hash,
+        };
         let started = user
             .open_incoming_share(NewIncoming {
                 sender: &ticket.server,
-                secret: &self.credential_key.seal_share(&owner, &ticket.secret)?,
+                secret: &self.credential_key.seal_share(&owner, &ticket.secret.0)?,
                 secret_hash: &hash,
-                code: &share_code(&ticket.server, &own, &ticket.secret),
+                nonce: &self.fresh_nonce(&hash)?,
                 expires_at: Utc::now() + self.times.life,
             })
             .await?;
@@ -106,6 +113,16 @@ impl Shares {
         }
 
         Ok(incoming_share(share)?)
+    }
+
+    /// A new nonce for the share whose secret has `secret_hash`, sealed.
+    fn fresh_nonce(&self, secret_hash: &[u8]) -> Result<Vec<u8>> {
+        let owner = ShareOwner {
+            value: ShareValue::Nonce,
+            secret_hash,
+        };
+        let nonce = <[u8; 32]>::generate();
+        self.credential_key.seal_share(&owner, &nonce)
     }
 
     /// The shares the user opened and has not answered, newest first. Only the
@@ -196,12 +213,19 @@ impl Shares {
             self.store.drop_expired_secrets().await?;
             return Ok(true);
         };
-        let owner = ShareOwner {
-            secret_hash: &share.secret_hash,
+        let open = |value, sealed| {
+            let owner = ShareOwner {
+                value,
+                secret_hash: &share.secret_hash,
+            };
+            self.credential_key.open_share(&owner, sealed)
         };
-        let request = PeerRequest {
-            secret: self.credential_key.open_share(&owner, &share.secret)?,
-            name: self.name.clone(),
+        let ask = Ask {
+            id,
+            own: endpoint.id(),
+            secret: ShareSecret(open(ShareValue::Secret, &share.secret)?),
+            nonce: ShareNonce(open(ShareValue::Nonce, &share.nonce)?),
+            share: &share,
         };
         let left = (share.expires_at - Utc::now()).to_std().unwrap_or_default();
         let dialing = timeout(DIAL_WAIT, endpoint.connect(share.sender, SHARE_ALPN));
@@ -216,7 +240,7 @@ impl Shares {
         let asked = select! {
             // A copy that is all here counts, though the connection has ended.
             biased;
-            asked = ask(&connection, &request, &mut waiting_since) => asked,
+            asked = self.ask(&connection, &ask, &mut waiting_since) => asked,
             () = ended(&connection) => Err(FrameError::Lost.into()),
             () = sleep(left) => Err(anyhow!("the link's time is over")),
         };
@@ -229,6 +253,19 @@ impl Shares {
         let copy = match answer {
             Reply::Copy(copy) => copy,
             Reply::Waiting => bail!("the sender said twice that it waits"),
+            // The receipt of a copy that is here is all that is left.
+            Reply::Nonce(_) if share.stored => {
+                return self.end(id, IncomingRefusal::Unavailable).await;
+            }
+            Reply::Nonce(_) => {
+                let fresh = self.fresh_nonce(&share.secret_hash)?;
+
+                if let Some(user) = self.store.renew_nonce(id, &share.nonce, &fresh).await? {
+                    self.changed(&user);
+                }
+
+                bail!("the sender chose another nonce, so the request starts over");
+            }
             // A server that does not speak the protocol will not start to.
             Reply::Unavailable | Reply::Broken => {
                 return self.end(id, IncomingRefusal::Unavailable).await;
@@ -292,25 +329,85 @@ impl Shares {
     }
 }
 
-/// Asks for a share on `connection`, and waits for as long as the user of the
-/// other server takes. `waiting_since` is set once that server says it waits.
-async fn ask(
-    connection: &Connection,
-    request: &PeerRequest,
-    waiting_since: &mut Option<Instant>,
-) -> Result<(Reply, SendStream, RecvStream)> {
-    let (mut send, mut recv) = connection.open_bi().await.map_err(|_| FrameError::Lost)?;
-    send_frame(&mut send, request).await?;
-    let mut reply = timeout(TRANSFER_WAIT, next_reply(&mut recv))
-        .await
-        .context("no reply in time")??;
+/// What this server asks the sender's server with.
+struct Ask<'a> {
+    id: Uuid,
+    /// This server.
+    own: EndpointId,
+    secret: ShareSecret,
+    nonce: ShareNonce,
+    share: &'a PendingShare,
+}
 
-    if reply == Reply::Waiting {
-        *waiting_since = Some(Instant::now());
-        reply = next_reply(&mut recv).await?;
+impl Shares {
+    /// Asks for a share on `connection`, and waits for as long as the user of the
+    /// other server takes. `waiting_since` is set once that server says it waits.
+    /// It ends with a `Reply::Nonce` when that is not the one the server gave for
+    /// the same nonce before: then ours stays hidden.
+    async fn ask(
+        &self,
+        connection: &Connection,
+        ask: &Ask<'_>,
+        waiting_since: &mut Option<Instant>,
+    ) -> Result<(Reply, SendStream, RecvStream)> {
+        let (mut send, mut recv) = connection.open_bi().await.map_err(|_| FrameError::Lost)?;
+        let sender = &ask.share.sender;
+        let request = PeerRequest {
+            secret: ask.secret.clone(),
+            commitment: ask.nonce.commitment(&ask.own, sender),
+            name: self.name.clone(),
+        };
+        send_frame(&mut send, &request).await?;
+
+        let sender_nonce = match reply_in_time(&mut recv).await? {
+            Reply::Nonce(nonce) => nonce,
+            Reply::Unavailable => return Ok((Reply::Unavailable, send, recv)),
+            // Nothing else comes before the nonces: without them there is no code.
+            _ => return Ok((Reply::Broken, send, recv)),
+        };
+        let handshake = ShareHandshake {
+            sender,
+            requester: &ask.own,
+            secret: &ask.secret,
+            requester_nonce: &ask.nonce,
+            sender_nonce: &sender_nonce,
+        };
+        let kept = self
+            .store
+            .keep_sender_nonce(ask.id, &ask.share.nonce, &sender_nonce, &handshake.code())
+            .await?;
+
+        match kept {
+            KeptNonce::First(user) => self.changed(&user),
+            KeptNonce::Same => {}
+            KeptNonce::Other => return Ok((Reply::Nonce(sender_nonce), send, recv)),
+            KeptNonce::Gone => bail!("the share started over"),
+        }
+
+        let reveal = PeerReveal {
+            nonce: ask.nonce.clone(),
+        };
+        send_frame(&mut send, &reveal).await?;
+        let mut reply = reply_in_time(&mut recv).await?;
+
+        if reply == Reply::Waiting {
+            *waiting_since = Some(Instant::now());
+            reply = next_reply(&mut recv).await?;
+        }
+
+        // Its nonce is known already.
+        if matches!(reply, Reply::Nonce(_)) {
+            reply = Reply::Broken;
+        }
+
+        Ok((reply, send, recv))
     }
+}
 
-    Ok((reply, send, recv))
+async fn reply_in_time(recv: &mut RecvStream) -> Result<Reply> {
+    timeout(TRANSFER_WAIT, next_reply(recv))
+        .await
+        .context("no reply in time")?
 }
 
 /// Tells the sender's server that the copy is stored, until it says it knows.
@@ -352,6 +449,7 @@ fn incoming_share(share: IncomingRow) -> Result<IncomingShare> {
 /// What the sender's server said.
 #[derive(PartialEq)]
 enum Reply {
+    Nonce(ShareNonce),
     Waiting,
     Copy(SharedCopy),
     Unavailable,
@@ -363,6 +461,7 @@ enum Reply {
 
 async fn next_reply(recv: &mut RecvStream) -> Result<Reply> {
     Ok(match read_frame(recv, MAX_REPLY_BYTES).await {
+        Ok(PeerReply::Nonce(nonce)) => Reply::Nonce(nonce),
         Ok(PeerReply::Waiting) => Reply::Waiting,
         Ok(PeerReply::Copy(copy)) => Reply::Copy(copy),
         Ok(PeerReply::Unavailable) => Reply::Unavailable,

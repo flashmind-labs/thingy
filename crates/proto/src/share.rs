@@ -1,9 +1,19 @@
 //! Sending a text copy of a chat from one server straight to another.
 //!
 //! The sender makes a link that holds a `ShareTicket`. The recipient's server
-//! dials the sender's server on `SHARE_ALPN` and sends a `PeerRequest`. The
-//! sender approves the recipient's key, after both users compare `share_code`,
-//! and the recipient gets a `SharedCopy`.
+//! dials the sender's server on `SHARE_ALPN`, and they say in turn:
+//!
+//! 1. Recipient: a `PeerRequest`, with a commitment to a random nonce.
+//! 2. Sender: `PeerReply::Nonce`, a random nonce of its own.
+//! 3. Recipient: a `PeerReveal`, the nonce it committed to.
+//! 4. Sender: `PeerReply::Waiting`. Its user approves the recipient's key, after
+//!    both users compare the code of `ShareHandshake`. Then `PeerReply::Copy`.
+//! 5. Recipient: a `PeerReceipt`, once the copy is stored.
+//! 6. Sender: `PeerReply::Unavailable`, as the share is used.
+//!
+//! The code holds both nonces, and each server fixes its own before it sees the
+//! other. So nobody between the two can look for a value that makes the codes on
+//! both screens the same.
 
 use crate::{SecretText, link::CODE_ALPHABET, report::base32};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -23,6 +33,7 @@ const TICKET_BYTES: usize = 1 + 32 + 32;
 /// The shortest text read as a ticket: the version and the server's ID.
 const MIN_TICKET_BYTES: usize = 1 + 32;
 const CODE_CONTEXT: &str = "thingy-share-code/1";
+const COMMITMENT_CONTEXT: &str = "thingy-share-commitment/1";
 
 /// The random part of a share link. Whoever holds it may ask for the chat.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,18 +117,60 @@ impl FromStr for ShareTicket {
     }
 }
 
-/// The code both users compare before the sender approves, such as
-/// `K7QF-9M2T-XR4D`: the first 60 bits of a hash of both servers' IDs and
-/// the secret.
-pub fn share_code(sender: &EndpointId, requester: &EndpointId, secret: &ShareSecret) -> String {
-    let mut hasher = blake3::Hasher::new_derive_key(CODE_CONTEXT);
-    hasher.update(sender.as_bytes());
-    hasher.update(requester.as_bytes());
-    hasher.update(&secret.0);
+/// A random value that one server chose for one request.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ShareNonce(#[serde(with = "serde_bytes")] pub [u8; 32]);
 
-    // Eight bytes make twelve whole characters.
-    let code = base32(&hasher.finalize().as_bytes()[..8], CODE_ALPHABET);
-    format!("{}-{}-{}", &code[..4], &code[4..8], &code[8..])
+impl fmt::Debug for ShareNonce {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ShareNonce(hidden)")
+    }
+}
+
+impl ShareNonce {
+    /// What `requester` tells `sender` of its nonce before it has the other one:
+    /// nothing of the nonce, but no other nonce fits it.
+    pub fn commitment(&self, requester: &EndpointId, sender: &EndpointId) -> ShareCommitment {
+        let mut hasher = blake3::Hasher::new_derive_key(COMMITMENT_CONTEXT);
+        hasher.update(&self.0);
+        hasher.update(requester.as_bytes());
+        hasher.update(sender.as_bytes());
+        ShareCommitment(hasher.finalize().into())
+    }
+}
+
+/// A hash that holds a server to a `ShareNonce` it has not shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ShareCommitment(#[serde(with = "serde_bytes")] pub [u8; 32]);
+
+/// What two servers have in common once each has the nonce of the other. The IDs
+/// are those that the connection proves.
+#[derive(Debug, Clone, Copy)]
+pub struct ShareHandshake<'a> {
+    pub sender: &'a EndpointId,
+    pub requester: &'a EndpointId,
+    pub secret: &'a ShareSecret,
+    pub requester_nonce: &'a ShareNonce,
+    pub sender_nonce: &'a ShareNonce,
+}
+
+impl ShareHandshake<'_> {
+    /// The code both users compare before the sender approves, such as
+    /// `K7QF-9M2T-XR4D`: the first 60 bits of a hash of all of it.
+    pub fn code(&self) -> String {
+        let mut hasher = blake3::Hasher::new_derive_key(CODE_CONTEXT);
+        hasher.update(self.sender.as_bytes());
+        hasher.update(self.requester.as_bytes());
+        hasher.update(&self.secret.0);
+        hasher.update(&self.requester_nonce.0);
+        hasher.update(&self.sender_nonce.0);
+
+        // Eight bytes make twelve whole characters.
+        let code = base32(&hasher.finalize().as_bytes()[..8], CODE_ALPHABET);
+        format!("{}-{}-{}", &code[..4], &code[4..8], &code[8..])
+    }
 }
 
 /// What the recipient's server sends to ask for a share. Its key is the one
@@ -125,15 +178,26 @@ pub fn share_code(sender: &EndpointId, requester: &EndpointId, secret: &ShareSec
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PeerRequest {
     pub secret: ShareSecret,
+    /// To the nonce that a `PeerReveal` shows later.
+    pub commitment: ShareCommitment,
     /// What the requester calls themself. Nothing checks it.
     #[serde(default)]
     pub name: Option<String>,
+}
+
+/// What the recipient's server sends once it has kept the sender's nonce.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PeerReveal {
+    pub nonce: ShareNonce,
 }
 
 /// What the sender's server answers. A variant this version does not know
 /// fails to decode.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum PeerReply {
+    /// The secret is right. The same key with the same commitment always gets the
+    /// same nonce, and any other commitment a new one.
+    Nonce(ShareNonce),
     /// The sender has not approved yet. The stream stays open.
     Waiting,
     Copy(SharedCopy),
@@ -281,7 +345,7 @@ ffi_structs! {
         pub id: Uuid,
         pub share_id: Uuid,
         pub title: String,
-        /// `share_code`, to compare with the requester.
+        /// The code of the `ShareHandshake`, to compare with the requester.
         pub code: String,
         /// The name the requester gave, which nothing checks.
         pub claimed_name: Option<String>,
@@ -298,8 +362,9 @@ ffi_structs! {
     /// A share the caller opened from someone's link.
     pub struct IncomingShare {
         pub id: Uuid,
-        /// `share_code`, which the sender sees too.
-        pub code: String,
+        /// The code of the `ShareHandshake`, which the sender sees too. `None` until
+        /// their server answered. It changes if that server starts over.
+        pub code: Option<String>,
         pub state: IncomingState,
         /// The title of the copy, once `Ready`.
         pub title: Option<String>,

@@ -201,7 +201,7 @@ async fn an_added_chat_shows_the_messages_and_who_sent_it() {
     let session = session.expect("it is added").expect("a chat");
 
     // Nobody saved the sender's key, so the code says who sent it.
-    assert_eq!(session.shared_from.as_ref(), Some(&opened.code));
+    assert_eq!(session.shared_from, Some(request.code));
     assert_eq!(session.title, made.title);
     assert!(!session.unread);
     assert_eq!(recipient.sessions().await, std::slice::from_ref(&session));
@@ -515,11 +515,12 @@ async fn a_settled_share_keeps_no_secret() {
     let mut db = recipient.db.connection().await.expect("a connection");
 
     // The receipt was settled before the copy was added.
-    let left: Option<Vec<u8>> = sqlx::query_scalar("SELECT secret FROM incoming_shares")
-        .fetch_one(&mut db)
-        .await
-        .expect("the share");
-    assert_eq!(left, None);
+    let left: (Option<Vec<u8>>, Option<Vec<u8>>) =
+        sqlx::query_as("SELECT secret, nonce FROM incoming_shares")
+            .fetch_one(&mut db)
+            .await
+            .expect("the share");
+    assert_eq!(left, (None, None));
     // The link is still known.
     let again = recipient.open(&sender.ticket(7)).await;
     assert_eq!((again.id, again.state), (share.id, IncomingState::Added));

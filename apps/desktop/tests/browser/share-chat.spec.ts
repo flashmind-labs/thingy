@@ -351,9 +351,17 @@ test.describe("receiving", () => {
     await expect(sheet.getByRole("button", { name: "Cancel" })).toBeVisible();
     expect(await calls(page, "open_share")).toEqual([]);
 
+    // No code before the other server answered. It comes by itself.
+    await respond(page, "open_share", { ...WAITING, code: null });
+    await respond(page, "list_incoming_shares", [{ ...WAITING, code: null }]);
     await press(sheet, "Ask");
-    await expect(sheet.getByLabel("Code")).toHaveText(CODE);
+    await expect(sheet.getByRole("status")).toContainText("Contacting the other Thingy.");
+    await expect(sheet.getByLabel("Code")).toHaveCount(0);
     await expect(sheet).toContainText("You can close this.");
+    await respond(page, "list_incoming_shares", [WAITING]);
+    await sharesChanged(page);
+    await expect(sheet.getByLabel("Code")).toHaveText(CODE);
+    await expect(sheet).toContainText("check that they see the same one");
     expect(await calls(page, "open_share")).toEqual([{ link: APP_LINK }]);
 
     await respond(page, "list_incoming_shares", [{ ...READY, newest_only: true }]);

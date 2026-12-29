@@ -51,7 +51,7 @@ mod grants;
 mod habits;
 mod highlights;
 mod incoming_shares;
-pub(crate) use incoming_shares::{IncomingRow, NewIncoming, NotAnswered};
+pub(crate) use incoming_shares::{IncomingRow, KeptNonce, NewIncoming, NotAnswered, PendingShare};
 mod instance;
 pub(crate) use habits::DuplicateHabit;
 pub use habits::{HabitDay, HabitStatus, HabitSummary};

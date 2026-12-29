@@ -19,9 +19,10 @@ use thingy_server::{
     protocol::{
         AnswerShareRequest, ApiError, CancelShare, DeleteSession, IncomingRefusal, IncomingShare,
         IncomingState, ListIncomingShares, ListSessions, ListSharePeople, ListShareRequests,
-        ListShares, MadeShare, OpenShare, PeerReceipt, PeerReply, PeerRequest, RemoveSharePerson,
-        SHARE_ALPN, SecretText, SharePerson, ShareRequest, ShareSecret, ShareState, ShareTicket,
-        SharedCopy, SharedText, Speaker,
+        ListShares, MadeShare, OpenShare, PeerReceipt, PeerReply, PeerRequest, PeerReveal,
+        RemoveSharePerson, SHARE_ALPN, SecretText, ShareCommitment, ShareHandshake, ShareNonce,
+        SharePerson, ShareRequest, ShareSecret, ShareState, ShareTicket, SharedCopy, SharedText,
+        Speaker,
         client::Client,
         desktop::{read_frame, write_frame},
         http::{self, IROH_ALPN},
@@ -37,6 +38,9 @@ use uuid::Uuid;
 
 /// How long to wait before a test fails, however busy the machine is.
 pub(super) const WAIT: Duration = Duration::from_secs(20);
+
+/// What a peer answers or asks with when a test does not say.
+const NONCE: ShareNonce = ShareNonce([5; 32]);
 
 impl Harness {
     /// Makes this server able to dial `other`.
@@ -98,6 +102,15 @@ impl Harness {
     pub(super) async fn incoming_share(&self, id: Uuid) -> Option<IncomingShare> {
         let incoming = self.listed(Some(id)).await;
         incoming.into_iter().find(|share| share.id == id)
+    }
+
+    /// The code of the opened share `id`, once it has one that is not `old`.
+    async fn code(&self, id: Uuid, old: Option<&str>) -> String {
+        self.until(async || {
+            let share = self.incoming_share(id).await?;
+            share.code.filter(|code| Some(code.as_str()) != old)
+        })
+        .await
     }
 
     /// The one opened share, once it is in `state`, with its copy.
@@ -167,14 +180,17 @@ impl Peer {
         Self(endpoint)
     }
 
-    /// A peer that takes a server's request, and not one byte after it.
+    /// A peer that takes a server's request and nonce, and not one byte after them.
     async fn that_stops_reading() -> Self {
         let request = PeerRequest {
             secret: ShareSecret([7; 32]),
+            commitment: ShareCommitment([0; 32]),
             name: None,
         };
         let request = http::encode(&request).expect("an encoded request");
-        let window = u32::try_from(size_of::<u32>() + request.len()).expect("a short request");
+        let reveal = http::encode(&PeerReveal { nonce: NONCE }).expect("an encoded nonce");
+        let taken = 2 * size_of::<u32>() + request.len() + reveal.len();
+        let window = u32::try_from(taken).expect("short messages");
         let config = QuicTransportConfig::builder().stream_receive_window(window.into());
         let endpoint = Endpoint::builder(presets::Minimal)
             .transport_config(config.build())
@@ -195,6 +211,7 @@ impl Peer {
             connection,
             send,
             recv,
+            heard: None,
         }
     }
 
@@ -210,30 +227,84 @@ impl Peer {
         self.ask_as(server, secret, None).await
     }
 
+    /// Asks and shows its nonce when it gets one. The next reply is what follows, or the
+    /// refusal.
     async fn ask_as(&self, server: &Harness, secret: &ShareSecret, name: Option<&str>) -> Line {
+        let commitment = NONCE.commitment(&self.0.id(), &server.endpoint().id());
+        let mut line = self.request(server, secret, commitment, name).await;
+
+        match line.reply().await {
+            Some(PeerReply::Nonce(_)) => line.reveal(&NONCE).await,
+            other => line.heard = Some(other),
+        }
+
+        line
+    }
+
+    /// Sends a request, and nothing after it.
+    async fn request(
+        &self,
+        server: &Harness,
+        secret: &ShareSecret,
+        commitment: ShareCommitment,
+        name: Option<&str>,
+    ) -> Line {
         let mut line = self.dial(server, SHARE_ALPN).await;
         let request = PeerRequest {
             secret: secret.clone(),
+            commitment,
             name: name.map(str::to_owned),
         };
         write_frame(&mut line.send, &request).await.expect("asked");
         line
     }
 
-    /// Takes the next server that dials, and its request.
+    /// Takes the next server that dials, its request and its nonce.
     pub(super) async fn accept(&self) -> (Line, PeerRequest) {
         timeout(WAIT, async {
-            let incoming = self.0.accept().await.expect("an open endpoint");
-            let connection = incoming.await.expect("a connection");
-            let (send, mut recv) = connection.accept_bi().await.expect("a stream");
-            let request = read_frame(&mut recv).await.expect("a frame");
-            let line = Line {
-                _endpoint: self.0.clone(),
-                connection,
-                send,
-                recv,
-            };
-            (line, request.expect("a request"))
+            loop {
+                let (mut line, request) = self.accept_request().await;
+                // The server can have gone since.
+                if write_frame(&mut line.send, &PeerReply::Nonce(NONCE))
+                    .await
+                    .is_ok()
+                    && let Ok(Some(PeerReveal { nonce })) = read_frame(&mut line.recv).await
+                {
+                    let requester = line.connection.remote_id();
+                    let commitment = nonce.commitment(&requester, &self.0.id());
+                    assert_eq!(commitment, request.commitment);
+                    return (line, request);
+                }
+            }
+        })
+        .await
+        .expect("a server dials in time")
+    }
+
+    /// Takes the next server that dials and its request, and answers nothing.
+    async fn accept_request(&self) -> (Line, PeerRequest) {
+        timeout(WAIT, async {
+            loop {
+                let incoming = self.0.accept().await.expect("an open endpoint");
+                // One from before a restart can be gone.
+                let Ok(connection) = incoming.await else {
+                    continue;
+                };
+                let Ok((send, mut recv)) = connection.accept_bi().await else {
+                    continue;
+                };
+
+                if let Ok(Some(request)) = read_frame(&mut recv).await {
+                    let line = Line {
+                        _endpoint: self.0.clone(),
+                        connection,
+                        send,
+                        recv,
+                        heard: None,
+                    };
+                    return (line, request);
+                }
+            }
         })
         .await
         .expect("a server dials in time")
@@ -247,15 +318,36 @@ pub(super) struct Line {
     pub(super) connection: Connection,
     send: SendStream,
     pub(super) recv: RecvStream,
+    /// A reply that was read already.
+    heard: Option<Option<PeerReply>>,
 }
 
 impl Line {
     /// The next reply; `None` when the server closed instead.
     async fn reply(&mut self) -> Option<PeerReply> {
+        if let Some(heard) = self.heard.take() {
+            return heard;
+        }
+
         timeout(WAIT, read_frame(&mut self.recv))
             .await
             .expect("a reply in time")
             .unwrap_or(None)
+    }
+
+    /// The nonce that comes next.
+    async fn nonce(&mut self) -> ShareNonce {
+        match self.reply().await {
+            Some(PeerReply::Nonce(nonce)) => nonce,
+            other => panic!("expected a nonce, got {other:?}"),
+        }
+    }
+
+    async fn reveal(&mut self, nonce: &ShareNonce) {
+        let reveal = PeerReveal {
+            nonce: nonce.clone(),
+        };
+        write_frame(&mut self.send, &reveal).await.expect("shown");
     }
 
     async fn copy(&mut self) -> SharedCopy {
@@ -321,14 +413,14 @@ async fn an_approved_key_gets_the_copy() {
     let request = sender.request().await;
     assert_eq!(request.share_id, made.id);
     assert_eq!(request.title, made.title);
-    assert_eq!(request.code, opened.code);
+    assert_eq!(request.code, recipient.code(opened.id, None).await);
     assert_eq!(request.claimed_name.as_deref(), Some("Ana's box"));
     assert_eq!(request.person, None);
 
     sender.answer(request.id, true, Some("Ana")).await;
     let ready = recipient.incoming_in(IncomingState::Ready).await;
     assert_eq!(ready.id, opened.id);
-    assert_eq!(ready.code, opened.code);
+    assert_eq!(ready.code, Some(request.code));
     assert_eq!(ready.copy, Some(preview));
     sender.share_in(made.id, ShareState::Delivered).await;
     assert!(sender.requests().await.is_empty());
@@ -622,7 +714,11 @@ async fn a_sender_that_takes_no_receipt_does_not_hold_the_recipient() {
     // Reading the request would let the recipient send more.
     let (mut send, _recv) = connection.accept_bi().await.expect("a stream");
     let copy = PeerReply::Copy(copy_of("Trip", "hi"));
-    write_frame(&mut send, &copy).await.expect("sent");
+
+    for reply in [PeerReply::Nonce(NONCE), copy] {
+        write_frame(&mut send, &reply).await.expect("sent");
+    }
+
     recipient.incoming_in(IncomingState::Ready).await;
 
     timeout(Duration::from_secs(3), connection.closed())
@@ -640,17 +736,236 @@ async fn a_waiting_request_survives_a_restart_of_either_server() {
     let opened = recipient.open(&ticket).await;
     let request = sender.request().await;
 
+    // The recipient asks again with the same code, which is no other request.
+    let recipient = recipient.stop().await.start().await;
+    recipient.knows(sender.endpoint().addr());
+    let mut line = sender.app.notifications.subscribe();
+    assert_eq!(recipient.code(opened.id, None).await, request.code);
     let recipient = recipient.stop().await;
     let sender = sender.stop().await.start().await;
     assert_eq!(sender.requests().await, std::slice::from_ref(&request));
+    assert_eq!(notices(&mut line), [""; 0]);
     // Approved while the recipient is away.
     sender.answer(request.id, true, None).await;
     let recipient = recipient.start().await;
     recipient.knows(sender.endpoint().addr());
 
     let ready = recipient.incoming_in(IncomingState::Ready).await;
-    assert_eq!((ready.id, ready.code), (opened.id, opened.code));
+    assert_eq!((ready.id, ready.code), (opened.id, Some(request.code)));
     sender.share_in(made.id, ShareState::Delivered).await;
+}
+
+#[tokio::test]
+async fn an_approved_server_that_dials_again_keeps_its_code() {
+    let sender = Harness::new().await;
+    let peer = Peer::new().await;
+    let (_, ticket) = sender.share_of("hi").await;
+    let commitment = NONCE.commitment(&peer.0.id(), &sender.endpoint().id());
+    let mut line = peer
+        .request(&sender, &ticket.secret, commitment.clone(), None)
+        .await;
+    let nonce = line.nonce().await;
+    line.reveal(&NONCE).await;
+    assert_eq!(line.reply().await, Some(PeerReply::Waiting));
+    let request = sender.request().await;
+    drop(line);
+
+    sender.answer(request.id, true, None).await;
+    let sender = sender.stop().await.start().await;
+
+    let mut line = peer
+        .request(&sender, &ticket.secret, commitment, None)
+        .await;
+    assert_eq!(line.nonce().await, nonce);
+    line.reveal(&NONCE).await;
+    assert_eq!(texts(&line.copy().await), [(Speaker::User, "hi")]);
+}
+
+#[tokio::test]
+async fn a_server_between_the_two_gets_other_codes_on_each_side() {
+    let (sender, recipient) = tokio::join!(Harness::new(), Harness::new());
+    let between = Peer::new().await;
+    recipient.knows(between.0.addr());
+    let (_, real) = sender.share_of("hi").await;
+    // The recipient got a link to the one between, which has the real one.
+    let opened = recipient.open(&between.ticket(7)).await;
+    let (mut to_recipient, asked) = between.accept_request().await;
+
+    // It can pass on what each side says, but the values name the servers.
+    let mut to_sender = between
+        .request(&sender, &real.secret, asked.commitment, None)
+        .await;
+    let nonce = to_sender.nonce().await;
+    to_recipient.say(&PeerReply::Nonce(nonce)).await;
+    let reveal = read_frame::<PeerReveal>(&mut to_recipient.recv).await;
+    let reveal = reveal.expect("a frame").expect("the recipient's nonce");
+    to_sender.reveal(&reveal.nonce).await;
+    assert_eq!(to_sender.reply().await, Some(PeerReply::Unavailable));
+    assert!(sender.requests().await.is_empty());
+
+    // Nor does it help to know the recipient's nonce before it asks for itself.
+    let commitment = reveal
+        .nonce
+        .commitment(&between.0.id(), &sender.endpoint().id());
+    let mut to_sender = between
+        .request(&sender, &real.secret, commitment, None)
+        .await;
+    to_sender.nonce().await;
+    to_sender.reveal(&reveal.nonce).await;
+    assert_eq!(to_sender.reply().await, Some(PeerReply::Waiting));
+
+    let request = sender.request().await;
+    assert_ne!(recipient.code(opened.id, None).await, request.code);
+}
+
+#[tokio::test]
+async fn a_nonce_that_does_not_fit_is_refused_and_not_shown() {
+    let sender = Harness::new().await;
+    let mut told = sender.app.notifications.subscribe();
+    let peer = Peer::new().await;
+    let (made, ticket) = sender.share_of("hi").await;
+    let (peer_id, sender_id) = (peer.0.id(), sender.endpoint().id());
+
+    // Another nonce, and the right one for other servers.
+    for commitment in [
+        ShareNonce([6; 32]).commitment(&peer_id, &sender_id),
+        NONCE.commitment(&sender_id, &peer_id),
+    ] {
+        let mut line = peer
+            .request(&sender, &ticket.secret, commitment, None)
+            .await;
+        line.nonce().await;
+        line.reveal(&NONCE).await;
+        assert_eq!(line.reply().await, Some(PeerReply::Unavailable));
+        assert_eq!(line.reply().await, None);
+    }
+
+    assert!(sender.requests().await.is_empty());
+    assert_eq!(notices(&mut told), [""; 0]);
+    // It can still ask as it should.
+    let mut line = peer.ask(&sender, &ticket.secret).await;
+    assert_eq!(line.reply().await, Some(PeerReply::Waiting));
+    assert_eq!(sender.request().await.share_id, made.id);
+}
+
+#[tokio::test]
+async fn the_recipient_takes_one_nonce_for_each_of_its_own() {
+    let recipient = Harness::new().await;
+    let sender = Peer::new().await;
+    recipient.knows(sender.0.addr());
+    let ticket = sender.ticket(7);
+    let opened = recipient.open(&ticket).await;
+    let (mut line, first) = sender.accept_request().await;
+
+    // No code before the other server says something.
+    let waiting = recipient.incoming_share(opened.id).await.expect("it waits");
+    assert_eq!(
+        (waiting.state, waiting.code),
+        (IncomingState::Waiting, None)
+    );
+
+    line.say(&PeerReply::Nonce(NONCE)).await;
+    let shown = read_frame::<PeerReveal>(&mut line.recv).await;
+    let shown = shown
+        .expect("a frame")
+        .expect("the recipient's nonce")
+        .nonce;
+    let code_of = |requester_nonce: &ShareNonce, sender_nonce: &ShareNonce| {
+        let handshake = ShareHandshake {
+            sender: &sender.0.id(),
+            requester: &recipient.endpoint().id(),
+            secret: &ticket.secret,
+            requester_nonce,
+            sender_nonce,
+        };
+        handshake.code()
+    };
+    let code = recipient.code(opened.id, None).await;
+    assert_eq!(code, code_of(&shown, &NONCE));
+    drop(line);
+
+    // It asks the same way again. Another answer now does not count: it starts over.
+    let other = ShareNonce([6; 32]);
+    let (mut line, second) = sender.accept_request().await;
+    assert_eq!(second.commitment, first.commitment);
+    line.say(&PeerReply::Nonce(other.clone())).await;
+    assert_eq!(
+        read_frame::<PeerReveal>(&mut line.recv)
+            .await
+            .ok()
+            .flatten(),
+        None
+    );
+
+    let (mut line, third) = sender.accept_request().await;
+    assert_ne!(third.commitment, first.commitment);
+    let waiting = recipient.incoming_share(opened.id).await.expect("it waits");
+    assert_eq!(waiting.code, None);
+    line.say(&PeerReply::Nonce(other.clone())).await;
+    let fresh = read_frame::<PeerReveal>(&mut line.recv).await;
+    let fresh = fresh.expect("a frame").expect("a new nonce").nonce;
+    assert_ne!(fresh, shown);
+    assert_eq!(
+        recipient.code(opened.id, None).await,
+        code_of(&fresh, &other)
+    );
+
+    // Nor does a copy count that comes before the nonces.
+    let eager = recipient.open(&sender.ticket(8)).await;
+    let mut line = loop {
+        let (line, request) = sender.accept_request().await;
+        if request.secret == sender.ticket(8).secret {
+            break line;
+        }
+    };
+    line.say(&PeerReply::Copy(copy_of("Trip", "hi"))).await;
+    recipient
+        .until(async || {
+            let share = recipient.incoming_share(eager.id).await?;
+            (share.state == IncomingState::Unavailable).then_some(())
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn an_approval_is_for_the_code_that_the_user_saw() {
+    let sender = Harness::new().await;
+    let mut told = sender.app.notifications.subscribe();
+    let peer = Peer::new().await;
+    let (made, ticket) = sender.share_of("hi").await;
+    let mut line = peer.ask(&sender, &ticket.secret).await;
+    assert_eq!(line.reply().await, Some(PeerReply::Waiting));
+    let seen = sender.request().await;
+
+    let nonce = ShareNonce([6; 32]);
+    let commitment = nonce.commitment(&peer.0.id(), &sender.endpoint().id());
+    let mut line = peer
+        .request(&sender, &ticket.secret, commitment, None)
+        .await;
+    line.nonce().await;
+    // It is gone before the new one has a code.
+    assert!(sender.requests().await.is_empty());
+
+    for id in [seen.id, Uuid::new_v4()] {
+        let approve = AnswerShareRequest {
+            id,
+            approve: true,
+            save_as: None,
+        };
+        let refusal = api_error(sender.client().call(&approve).await);
+        assert_eq!(refusal, ApiError::NotFound {});
+    }
+
+    assert_eq!(sender.state(made.id).await, ShareState::Open);
+    line.reveal(&nonce).await;
+    assert_eq!(line.reply().await, Some(PeerReply::Waiting));
+    let now = sender.request().await;
+    assert_ne!((now.id, &now.code), (seen.id, &seen.code));
+    // However often a server starts over, the user has one notice of it.
+    assert_eq!(notices(&mut told).len(), 1);
+
+    sender.answer(now.id, true, None).await;
+    assert_eq!(texts(&line.copy().await), [(Speaker::User, "hi")]);
 }
 
 #[tokio::test]
@@ -659,14 +974,18 @@ async fn opening_a_link_twice_makes_one_incoming_share() {
     let (_, ticket) = sender.share_of("hi").await;
 
     let (first, second) = tokio::join!(recipient.open(&ticket), recipient.open(&ticket));
-    assert_eq!(first, second);
+    assert_eq!(first.id, second.id);
     let request = sender.request().await;
+    assert_eq!(recipient.code(first.id, None).await, request.code);
     let third = OpenShare {
         link: SecretText::new(ticket.app_url()),
     };
     let third = recipient.client().call(&third).await.expect("it opens");
-    assert_eq!(third, first);
-    assert_eq!(recipient.incoming().await, [first]);
+    assert_eq!(
+        (third.id, third.code.as_ref()),
+        (first.id, Some(&request.code))
+    );
+    assert_eq!(recipient.incoming().await, [third]);
     assert_eq!(sender.requests().await.len(), 1);
 
     sender.answer(request.id, true, None).await;
@@ -809,6 +1128,7 @@ async fn a_peer_key_cannot_call_the_app_requests() {
     let mut line = peer.dial(&sender, IROH_ALPN).await;
     let asked = PeerRequest {
         secret: ticket.secret,
+        commitment: ShareCommitment([0; 32]),
         name: None,
     };
     write_frame(&mut line.send, &asked).await.expect("sent");
@@ -973,13 +1293,17 @@ async fn a_silent_stranger_loses_its_place() {
     .await;
     let (_, ticket) = sender.share_of("hi").await;
     let peer = Peer::new().await;
-    // As many as one key may have.
-    let silent = join_all((0..8).map(|_| peer.dial(&sender, SHARE_ALPN))).await;
+    // As many as one key may have, half of them after their request.
+    let commitment = ShareCommitment([0; 32]);
+    let mut silent = join_all((0..4).map(|_| peer.dial(&sender, SHARE_ALPN))).await;
+    let asked = (0..4).map(|_| peer.request(&sender, &ticket.secret, commitment.clone(), None));
+    silent.extend(join_all(asked).await);
 
     let closed = join_all(silent.iter().map(|line| line.connection.closed()));
     timeout(Duration::from_secs(5), closed)
         .await
         .expect("silent connections are closed");
+    assert!(sender.requests().await.is_empty());
 
     let mut line = peer.ask(&sender, &ticket.secret).await;
     assert_eq!(line.reply().await, Some(PeerReply::Waiting));

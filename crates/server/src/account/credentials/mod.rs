@@ -5,8 +5,8 @@ pub(crate) mod net;
 mod seal;
 
 pub use check::host_client;
-pub(crate) use seal::ShareOwner;
 pub use seal::{CredentialKey, IntegrationOwner, Owner, SecretOwner, ServerAuthOwner};
+pub(crate) use seal::{ShareOwner, ShareValue};
 
 use thingy_projects::model::ForgejoUrl;
 

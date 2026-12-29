@@ -96,7 +96,7 @@ function IncomingView({ first, close, changed }: { first: Step | { kind: "read";
   const waitsFor = share?.state === "waiting" ? share.id : first.kind === "read" && step.kind === "asking" ? first.id : null;
 
   // The button that led here is gone with its step, and another can be in its place.
-  useLayoutEffect(changed, [step.kind, share?.state]);
+  useLayoutEffect(changed, [step.kind, share?.state, share?.code]);
   const queued = useStore(waiting);
 
   // A share that waits is read again with each change the server tells of.
@@ -156,13 +156,15 @@ function IncomingView({ first, close, changed }: { first: Step | { kind: "read";
   const shown = (now: IncomingShare): ReactNode => {
     switch (now.state) {
       case "waiting": return <>
-        <p>{now.from === null ? "The person who sent the link" : <bdi>{now.from}</bdi>} has to approve you first. Tell them this code, and check that they see the same one.</p>
-        <Code code={now.code} />
+        {now.code === null ? <p role="status"><Spinner /> Contacting the other Thingy. The code to check with them shows here once it answers.</p> : <>
+          <p>{now.from === null ? "The person who sent the link" : <bdi>{now.from}</bdi>} has to approve you first. Tell them this code, and check that they see the same one.</p>
+          <Code code={now.code} />
+        </>}
         <p className="dmuted">You can close this. It goes on in the background, and the bell says when the chat is here.</p>
         {foot(button("Stop asking", () => void finish(now.id, false), " quiet"), button("Close", close))}
       </>;
       case "ready": return <>
-        <p>Shared by <bdi>{now.from ?? now.code}</bdi>: <b><bdi>{now.title ?? "Shared chat"}</bdi></b></p>
+        <p>Shared by <bdi>{now.from ?? now.code ?? "someone"}</bdi>: <b><bdi>{now.title ?? "Shared chat"}</bdi></b></p>
         {now.copy && <Preview copy={now.copy} whose={now.from ?? "Them"} />}
         <p className="dmuted">This is another person's text. Pictures in it load only when you click them.</p>
         {now.newest_only && <p>{NEWEST_ONLY}</p>}

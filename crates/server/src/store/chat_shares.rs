@@ -3,7 +3,10 @@
 //! connection, and no user.
 
 use super::{Store, chats::SESSION_TITLE};
-use crate::{account::user::UserKey, protocol::ShareState};
+use crate::{
+    account::user::UserKey,
+    protocol::{ShareCommitment, ShareNonce, ShareState},
+};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use iroh::EndpointId;
@@ -65,7 +68,9 @@ pub(crate) struct PeerAsk<'a> {
     pub(crate) secret_hash: &'a [u8],
     pub(crate) key: &'a EndpointId,
     pub(crate) claimed_name: Option<&'a str>,
-    pub(crate) code: &'a str,
+    pub(crate) commitment: &'a ShareCommitment,
+    /// A fresh one, for a commitment that has none.
+    pub(crate) nonce: ShareNonce,
     /// The most keys that may ask for one share.
     pub(crate) most: i64,
 }
@@ -84,8 +89,18 @@ pub(crate) struct AskedShare {
     /// Who made it.
     pub(crate) user: String,
     pub(crate) expires_at: DateTime<Utc>,
+    /// This server's nonce for the commitment.
+    pub(crate) nonce: ShareNonce,
+    /// Whether it ended a request that the user could see.
+    pub(crate) replaced: bool,
+}
+
+/// What `Store::reveal_share_request` found.
+pub(crate) struct Revealed {
     /// Whether the user has a new request to answer.
-    pub(crate) new_request: bool,
+    pub(crate) asks: bool,
+    /// Whether they had a notice of the same key before.
+    pub(crate) told: bool,
 }
 
 /// What a share is to one peer, now.
@@ -218,7 +233,7 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        drop_requests(&mut tx, id).await?;
+        drop_requests(&mut tx, &[id], None).await?;
         tx.commit().await?;
         Ok(CancelledShare::Cancelled)
     }
@@ -231,6 +246,7 @@ impl Store {
              JOIN chat_shares s ON s.id = r.share_id
              LEFT JOIN share_people p ON p.user_id = s.user_id AND p.key = r.requester_key
              WHERE s.user_id = $1 AND s.state = 'open' AND s.expires_at > now() AND NOT r.refused
+                 AND r.code IS NOT NULL
              ORDER BY s.created_at, r.id",
         )
         .bind(user.as_ref())
@@ -251,7 +267,7 @@ impl Store {
     }
 
     /// Binds the share that request `id` asks for to the requester's key, drops
-    /// the share's requests, and saves the key under `save_as`. Returns the
+    /// the share's other requests, and saves the key under `save_as`. Returns the
     /// share, or `None` when the request no longer waits.
     pub(crate) async fn approve_share_request(
         &self,
@@ -268,7 +284,7 @@ impl Store {
         let bound: Option<(Uuid, Vec<u8>)> = sqlx::query_as(
             "UPDATE chat_shares s SET state = 'bound', bound_key = r.requester_key
              FROM chat_share_requests r
-             WHERE r.id = $1 AND NOT r.refused AND s.id = r.share_id
+             WHERE r.id = $1 AND NOT r.refused AND r.code IS NOT NULL AND s.id = r.share_id
                  AND s.state = 'open' AND s.expires_at > now()
              RETURNING s.id, s.bound_key",
         )
@@ -278,7 +294,8 @@ impl Store {
         let Some((share, key)) = bound else {
             return Ok(None);
         };
-        drop_requests(&mut tx, share).await?;
+        // Its nonce stays, so the code is the same when it dials again.
+        drop_requests(&mut tx, &[share], Some(id)).await?;
 
         if let Some(name) = save_as {
             sqlx::query(
@@ -312,7 +329,7 @@ impl Store {
 
         let share = sqlx::query_scalar(
             "UPDATE chat_share_requests r SET refused = TRUE FROM chat_shares s
-             WHERE r.id = $1 AND NOT r.refused AND s.id = r.share_id
+             WHERE r.id = $1 AND NOT r.refused AND r.code IS NOT NULL AND s.id = r.share_id
                  AND s.state = 'open' AND s.expires_at > now()
              RETURNING r.share_id",
         )
@@ -355,7 +372,7 @@ impl Store {
         let Some(key) = key else {
             return Ok(None);
         };
-        let cancelled = sqlx::query_scalar(&format!(
+        let cancelled: Vec<Uuid> = sqlx::query_scalar(&format!(
             "UPDATE chat_shares SET {CANCEL}
              WHERE user_id = $1 AND bound_key = $2 AND state = 'bound' RETURNING id"
         ))
@@ -363,12 +380,13 @@ impl Store {
         .bind(key)
         .fetch_all(&mut *tx)
         .await?;
+        drop_requests(&mut tx, &cancelled, None).await?;
         tx.commit().await?;
         Ok(Some(cancelled))
     }
 
-    /// Finds the share a peer asks for, and saves its request when the share
-    /// is open and the key is new to it.
+    /// Finds the share a peer asks for, and saves its request with a nonce, which
+    /// the peer gets after. The user does not see the request yet.
     pub(crate) async fn ask_for_share(&self, ask: PeerAsk<'_>) -> Result<Asked> {
         let mut tx = self.pool.begin().await?;
         let share = sqlx::query(
@@ -384,33 +402,57 @@ impl Store {
             return Ok(Asked::Unavailable);
         };
         let key = &ask.key.as_bytes()[..];
+        let commitment = &ask.commitment.0[..];
+        let bound: Option<Vec<u8>> = share.try_get("bound_key")?;
+
+        if bound.as_deref().is_some_and(|bound| bound != key) {
+            return Ok(Asked::Unavailable);
+        }
+
         let mut found = AskedShare {
             id: share.try_get("id")?,
             user: share.try_get("user_id")?,
             expires_at: share.try_get("expires_at")?,
-            new_request: false,
+            nonce: ask.nonce,
+            replaced: false,
         };
-
-        if let Some(bound) = share.try_get::<Option<Vec<u8>>, _>("bound_key")? {
-            return Ok(if bound == key {
-                Asked::Found(found)
-            } else {
-                Asked::Unavailable
-            });
-        }
-
-        let refused: Option<bool> = sqlx::query_scalar(
-            "SELECT refused FROM chat_share_requests WHERE share_id = $1 AND requester_key = $2",
+        let before = sqlx::query(
+            "SELECT refused, commitment, nonce, code IS NOT NULL AS shown
+             FROM chat_share_requests WHERE share_id = $1 AND requester_key = $2",
         )
         .bind(found.id)
         .bind(key)
         .fetch_optional(&mut *tx)
         .await?;
 
-        match refused {
-            Some(true) => return Ok(Asked::Unavailable),
-            Some(false) => return Ok(Asked::Found(found)),
-            None => {}
+        if let Some(before) = before {
+            if before.try_get("refused")? {
+                return Ok(Asked::Unavailable);
+            }
+
+            if before.try_get::<Vec<u8>, _>("commitment")? == commitment {
+                let nonce: Vec<u8> = before.try_get("nonce")?;
+                found.nonce = ShareNonce(nonce.as_slice().try_into()?);
+                return Ok(Asked::Found(found));
+            }
+
+            // The code changes with it, so an answer to the old request finds nothing.
+            sqlx::query(
+                "UPDATE chat_share_requests
+                 SET id = $3, claimed_name = $4, commitment = $5, nonce = $6, code = NULL
+                 WHERE share_id = $1 AND requester_key = $2",
+            )
+            .bind(found.id)
+            .bind(key)
+            .bind(Uuid::new_v4())
+            .bind(ask.claimed_name)
+            .bind(commitment)
+            .bind(&found.nonce.0[..])
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            found.replaced = bound.is_none() && before.try_get("shown")?;
+            return Ok(Asked::Found(found));
         }
 
         let asked: i64 =
@@ -432,19 +474,48 @@ impl Store {
         }
 
         sqlx::query(
-            "INSERT INTO chat_share_requests (id, share_id, requester_key, claimed_name, code)
-             VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO chat_share_requests (id, share_id, requester_key, claimed_name,
+                 commitment, nonce)
+             VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(Uuid::new_v4())
         .bind(found.id)
         .bind(key)
         .bind(ask.claimed_name)
-        .bind(ask.code)
+        .bind(commitment)
+        .bind(&found.nonce.0[..])
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        found.new_request = true;
         Ok(Asked::Found(found))
+    }
+
+    /// Saves `code` for the request of `key` with `commitment`, whose nonce the peer
+    /// showed. The user sees the request from here on. `None` when it is gone.
+    pub(crate) async fn reveal_share_request(
+        &self,
+        share: Uuid,
+        key: &EndpointId,
+        commitment: &ShareCommitment,
+        code: &str,
+    ) -> Result<Option<Revealed>> {
+        let revealed: Option<(bool, bool)> = sqlx::query_as(
+            "UPDATE chat_share_requests r SET code = $4, told = TRUE
+             FROM chat_shares s, (
+                 SELECT id, code, told FROM chat_share_requests
+                 WHERE share_id = $1 AND requester_key = $2 AND commitment = $3 AND NOT refused
+                 FOR UPDATE) was
+             WHERE r.id = was.id AND s.id = r.share_id AND s.state IN ('open', 'bound')
+                 AND s.expires_at > now()
+             RETURNING s.state = 'open' AND was.code IS NULL, was.told",
+        )
+        .bind(share)
+        .bind(&key.as_bytes()[..])
+        .bind(&commitment.0[..])
+        .bind(code)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(revealed.map(|(asks, told)| Revealed { asks, told }))
     }
 
     /// What `share` is to the peer with `key`, now.
@@ -500,8 +571,10 @@ impl Store {
     /// the other server has it.
     pub(crate) async fn deliver_share(&self, share: Uuid, key: &EndpointId) -> Result<()> {
         sqlx::query(
-            "UPDATE chat_shares SET state = 'delivered', copy = NULL
-             WHERE id = $1 AND bound_key = $2",
+            "WITH delivered AS (
+                 UPDATE chat_shares SET state = 'delivered', copy = NULL
+                 WHERE id = $1 AND bound_key = $2 RETURNING id)
+             DELETE FROM chat_share_requests WHERE share_id IN (SELECT id FROM delivered)",
         )
         .bind(share)
         .bind(&key.as_bytes()[..])
@@ -525,11 +598,15 @@ async fn lock_requested_share(tx: &mut PgConnection, user: &UserKey, id: Uuid) -
     Ok(share.is_some())
 }
 
-async fn drop_requests(tx: &mut PgConnection, share: Uuid) -> Result<()> {
-    sqlx::query("DELETE FROM chat_share_requests WHERE share_id = $1")
-        .bind(share)
-        .execute(tx)
-        .await?;
+/// Drops the requests for `shares`, but `kept`.
+async fn drop_requests(tx: &mut PgConnection, shares: &[Uuid], kept: Option<Uuid>) -> Result<()> {
+    sqlx::query(
+        "DELETE FROM chat_share_requests WHERE share_id = ANY($1) AND id IS DISTINCT FROM $2",
+    )
+    .bind(shares)
+    .bind(kept)
+    .execute(tx)
+    .await?;
     Ok(())
 }
 

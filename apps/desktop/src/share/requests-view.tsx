@@ -84,7 +84,7 @@ function Request({ request: { id, title, code, claimed_name, person }, waits }: 
 }
 
 function Incoming({ share: { state, title, code, from }, open }: { share: IncomingShare; open(): void }) {
-  const who = <bdi>{from ?? code}</bdi>, ready = state === "ready", news = ready || state === "unavailable";
+  const who = <bdi>{from ?? code ?? "No code yet"}</bdi>, ready = state === "ready", news = ready || state === "unavailable";
   // The title is the sender's: the words before it are the app's, so it cannot pose as a notice.
   const text = ready ? <>Shared chat: <bdi>{title ?? "no title"}</bdi></> : state === "unavailable" ? "A shared chat did not arrive" : "Waiting for a shared chat";
   return <button type="button" className={`nt-row${news ? " unread" : ""}`} onClick={open}><span className="nt-dot" /><span className="nt-t"><b>{text}</b><span>{ready ? <>Shared by {who}, ready to add</> : who}</span></span></button>;
