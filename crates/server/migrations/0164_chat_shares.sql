@@ -12,9 +12,12 @@ CREATE TABLE chat_shares (
     state TEXT NOT NULL CHECK (state IN ('open', 'bound', 'delivered', 'cancelled')),
     -- The one server key that may fetch it, once there is one.
     bound_key BYTEA,
+    -- The commitment of the one request that may: another user of that server has another.
+    -- A link for a saved person has none until the first request shows its nonce.
+    bound_commitment BYTEA,
     -- The whole copy went out to it, so it can have it with no receipt here.
     copy_sent BOOLEAN NOT NULL DEFAULT FALSE,
-    -- As many keys asked for it as may, and the user was told.
+    -- It has as many requests as it may, and the user was told.
     crowded BOOLEAN NOT NULL DEFAULT FALSE,
     expires_at TIMESTAMPTZ NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -22,11 +25,16 @@ CREATE TABLE chat_shares (
 CREATE INDEX chat_shares_user ON chat_shares (user_id, created_at);
 CREATE INDEX chat_shares_chat ON chat_shares (chat_id);
 
--- A server that asked for a share. Once one is approved only its row stays, for the nonce.
+-- A user of another server that asked for a share. Once one is approved only its row stays, for
+-- the nonce.
 CREATE TABLE chat_share_requests (
     id UUID PRIMARY KEY,
     share_id UUID NOT NULL REFERENCES chat_shares (id) ON DELETE CASCADE,
     requester_key BYTEA NOT NULL,
+    -- What that server names its user by, for this share only.
+    asker BYTEA NOT NULL,
+    -- Stays when the request starts over; the ID does not.
+    card UUID NOT NULL,
     claimed_name TEXT,
     -- What it holds itself to, and the nonce it got for that. Another commitment
     -- makes this another request, with a new ID and nonce.
@@ -35,11 +43,11 @@ CREATE TABLE chat_share_requests (
     -- What both users compare. NULL until it showed the nonce it held itself to: the
     -- user does not see the request before.
     code TEXT,
-    -- The user had a notice of this key.
+    -- The user had a notice of it.
     told BOOLEAN NOT NULL DEFAULT FALSE,
-    -- Kept once refused, so the same key cannot ask again.
+    -- Kept once refused, so the same user of that server cannot ask again.
     refused BOOLEAN NOT NULL DEFAULT FALSE,
-    UNIQUE (share_id, requester_key)
+    UNIQUE (share_id, requester_key, asker)
 );
 
 -- A server key the user saved under a name.

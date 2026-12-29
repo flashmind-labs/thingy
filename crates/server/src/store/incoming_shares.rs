@@ -44,6 +44,8 @@ pub(crate) struct IncomingRow {
 
 /// A share whose sender still has to be asked, or told.
 pub(crate) struct PendingShare {
+    /// Who opened it.
+    pub(crate) user: String,
     pub(crate) sender: EndpointId,
     /// The link's secret, sealed.
     pub(crate) secret: Vec<u8>,
@@ -198,7 +200,8 @@ impl Store {
     /// Share `id`, while its sender still has to be asked, or told.
     pub(crate) async fn pending_incoming_share(&self, id: Uuid) -> Result<Option<PendingShare>> {
         sqlx::query(
-            "SELECT sender_key, secret, secret_hash, nonce, expires_at, state <> 'waiting' AS stored
+            "SELECT user_id, sender_key, secret, secret_hash, nonce, expires_at,
+                 state <> 'waiting' AS stored
              FROM incoming_shares
              WHERE id = $1 AND (state = 'waiting' OR receipt_due) AND expires_at > now()",
         )
@@ -208,6 +211,7 @@ impl Store {
         .map(|row| {
             let sender: Vec<u8> = row.try_get("sender_key")?;
             Ok(PendingShare {
+                user: row.try_get("user_id")?,
                 sender: EndpointId::from_bytes(sender.as_slice().try_into()?)?,
                 secret: row.try_get("secret")?,
                 secret_hash: row.try_get("secret_hash")?,

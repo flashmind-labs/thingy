@@ -183,6 +183,7 @@ impl Shares {
             .into_iter()
             .map(|request| ShareRequest {
                 id: request.id,
+                card: request.card,
                 share_id: request.share,
                 title: request.title,
                 code: request.code,
@@ -192,8 +193,8 @@ impl Shares {
             .collect())
     }
 
-    /// Approves request `id`, which binds its share to the requester's key and
-    /// saves the key under `save_as`; or refuses it, which leaves the share
+    /// Approves request `id`, which binds its share to that request and
+    /// saves the requester's key under `save_as`; or refuses it, which leaves the share
     /// open to others.
     pub async fn answer_request(
         &self,

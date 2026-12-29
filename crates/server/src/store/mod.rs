@@ -31,7 +31,8 @@ mod chat_allows;
 pub(crate) use chat_allows::ChatAllow;
 mod chat_shares;
 pub(crate) use chat_shares::{
-    Asked, AskedShare, CancelledShare, NewShare, PeerAsk, PersonRow, RequestRow, ShareRow, Standing,
+    Asked, AskedShare, CancelledShare, NewShare, PeerAsk, PersonRow, RequestRow, Requester,
+    ShareRow, Standing,
 };
 mod chats;
 mod copied_chats;

@@ -31,12 +31,12 @@ const MAX_STRANGERS: usize = 64;
 const MAX_STRANGERS_PER_KEY: usize = 8;
 /// Peers with a valid secret that wait for an answer or take a copy, from
 /// everyone together. They may stay for days, but cost only an idle connection.
-/// `MAX_KEYS_PER_SHARE` keeps one leaked link from taking every place.
+/// `MAX_REQUESTS_PER_SHARE` keeps one leaked link from taking every place.
 const MAX_HELD: usize = 256;
-/// Keys that may ask for one share, refused ones too. It bounds the rows and
+/// Requests that one share may have, refused ones too. It bounds the rows and
 /// the notices one leaked link can cause; its user can cancel it and make
 /// another.
-pub(super) const MAX_KEYS_PER_SHARE: i64 = 32;
+pub(super) const MAX_REQUESTS_PER_SHARE: i64 = 32;
 
 /// Runs sharing over one endpoint until it is dropped, which ends every task
 /// that dials or waits.
@@ -88,8 +88,8 @@ pub(super) struct Exchange {
     pub(super) endpoint: Endpoint,
     /// The connections that have not shown a valid secret, oldest first.
     strangers: Mutex<Vec<Arc<Stranger>>>,
-    /// The peers on a share, one connection for each key and share.
-    held: Mutex<HashMap<(Uuid, EndpointId), Arc<Held>>>,
+    /// The peers on a share, one connection for each request: by share and card.
+    held: Mutex<HashMap<(Uuid, Uuid), Arc<Held>>>,
     /// The tasks that ask for the shares users opened here, by share. They must
     /// not hold the exchange, which owns them.
     asking: Mutex<HashMap<Uuid, AbortOnDropHandle<()>>>,
@@ -100,7 +100,7 @@ pub(super) struct Exchange {
 struct Held {
     /// Its share may have changed: read it again.
     wake: Notify,
-    /// The same key asked for the share again on a newer connection.
+    /// The same request came again on a newer connection.
     replaced: CancellationToken,
 }
 
@@ -160,7 +160,7 @@ impl Drop for StrangerPlace<'_> {
 /// A peer's place on a share, until it is dropped.
 pub(super) struct HeldPlace<'a> {
     exchange: &'a Exchange,
-    at: (Uuid, EndpointId),
+    at: (Uuid, Uuid),
     held: Arc<Held>,
     sessions_deleted: watch::Receiver<()>,
 }
@@ -175,7 +175,7 @@ impl HeldPlace<'_> {
         }
     }
 
-    /// Ends when a newer connection from the same key takes the place.
+    /// Ends when a newer connection with the same request takes the place.
     pub(super) fn replaced(&self) -> WaitForCancellationFutureOwned {
         self.held.replaced.clone().cancelled_owned()
     }
@@ -223,16 +223,16 @@ impl Exchange {
         })
     }
 
-    /// Holds the peer with `key` on `share`, in place of its older connection;
-    /// `None` when too many are held.
+    /// Holds the peer whose request has `card` on `share`, in place of its older
+    /// connection; `None` when too many are held.
     pub(super) fn hold(
         &self,
         share: Uuid,
-        key: EndpointId,
+        card: Uuid,
         sessions_deleted: watch::Receiver<()>,
     ) -> Option<HeldPlace<'_>> {
         let mut places = crate::lock(&self.held);
-        let at = (share, key);
+        let at = (share, card);
 
         if places.len() >= MAX_HELD && !places.contains_key(&at) {
             return None;

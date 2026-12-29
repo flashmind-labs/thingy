@@ -15,8 +15,8 @@ use crate::{
     },
     protocol::{
         ApiError, IncomingRefusal, IncomingShare, PeerReceipt, PeerReply, PeerRequest, PeerReveal,
-        SHARE_ALPN, Session, ShareHandshake, ShareNonce, ShareSecret, ShareTicket, SharedCopy,
-        TicketError, http,
+        SHARE_ALPN, Session, ShareAsker, ShareHandshake, ShareNonce, ShareSecret, ShareTicket,
+        SharedCopy, TicketError, http,
     },
     store::{IncomingRow, KeptNonce, NewIncoming, NotAnswered, PendingShare},
 };
@@ -225,6 +225,9 @@ impl Shares {
             own: endpoint.id(),
             secret: ShareSecret(open(ShareValue::Secret, &share.secret)?),
             nonce: ShareNonce(open(ShareValue::Nonce, &share.nonce)?),
+            asker: self
+                .credential_key
+                .share_asker(&share.user, &share.secret_hash),
             share: &share,
         };
         let left = (share.expires_at - Utc::now()).to_std().unwrap_or_default();
@@ -336,6 +339,7 @@ struct Ask<'a> {
     own: EndpointId,
     secret: ShareSecret,
     nonce: ShareNonce,
+    asker: ShareAsker,
     share: &'a PendingShare,
 }
 
@@ -355,6 +359,7 @@ impl Shares {
         let request = PeerRequest {
             secret: ask.secret.clone(),
             commitment: ask.nonce.commitment(&ask.own, sender),
+            asker: ask.asker.clone(),
             name: self.name.clone(),
         };
         send_frame(&mut send, &request).await?;

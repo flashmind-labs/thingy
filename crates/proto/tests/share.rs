@@ -192,15 +192,18 @@ fn a_share_request_sends_its_secret_as_bytes_and_hides_it_in_logs() {
     let request = PeerRequest {
         secret: ShareSecret([7; 32]),
         commitment: ShareCommitment([8; 32]),
+        asker: ShareAsker([9; 32]),
         name: None,
     };
     let bytes = http::encode(&request).unwrap();
 
-    // A map of three: "secret" and "commitment" are 32-byte binaries, "name" is nil.
-    let mut expected = b"\x83\xa6secret\xc4\x20".to_vec();
+    // A map of four: "name" is nil, and the others are 32-byte binaries.
+    let mut expected = b"\x84\xa6secret\xc4\x20".to_vec();
     expected.extend([7; 32]);
     expected.extend(b"\xaacommitment\xc4\x20");
     expected.extend([8; 32]);
+    expected.extend(b"\xa5asker\xc4\x20");
+    expected.extend([9; 32]);
     expected.extend(b"\xa4name\xc0");
     assert_eq!(bytes, expected);
 

@@ -1,5 +1,6 @@
 //! Seals credentials with a key derived from the server's secret key, so the database alone opens nothing.
 
+use crate::protocol::ShareAsker;
 use anyhow::{Result, anyhow, ensure};
 use chacha20poly1305::{
     ChaCha20Poly1305, Key, KeyInit, Nonce,
@@ -11,6 +12,7 @@ use std::fmt;
 use thingy_projects::credentials::Slot;
 
 const KEY_CONTEXT: &str = "beep 2026-11-01 credentials at rest";
+const ASKER_CONTEXT: &str = "thingy-share-asker/1";
 const NONCE_LEN: usize = 12;
 /// The Poly1305 tag every sealed value ends with.
 const TAG_LEN: usize = 16;
@@ -212,6 +214,17 @@ impl CredentialKey {
     /// A value of a share, sealed for `owner`.
     pub(crate) fn seal_share(&self, owner: &ShareOwner<'_>, value: &[u8; 32]) -> Result<Vec<u8>> {
         self.seal_for(&owner.aad(), &SecretString::from(hex::encode(value)))
+    }
+
+    /// What this server calls `user` to the sender of the share whose secret has
+    /// `secret_hash`. Without this key it says nothing of them.
+    pub(crate) fn share_asker(&self, user: &str, secret_hash: &[u8]) -> ShareAsker {
+        let mut hasher = blake3::Hasher::new_derive_key(ASKER_CONTEXT);
+        hasher.update(self.0.expose_secret());
+        // Always as long, so it does not run into the user.
+        hasher.update(secret_hash);
+        hasher.update(user.as_bytes());
+        ShareAsker(hasher.finalize().into())
     }
 
     /// What `seal_share` sealed for `owner`.

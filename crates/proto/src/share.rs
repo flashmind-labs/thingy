@@ -192,6 +192,12 @@ impl ShareNonce {
 #[serde(transparent)]
 pub struct ShareCommitment(#[serde(with = "serde_bytes")] pub [u8; 32]);
 
+/// Names who on the requester's server asks, for one link only. The sender cannot tell
+/// who it is, and it proves nothing: it only keeps two users of one server apart.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ShareAsker(#[serde(with = "serde_bytes")] pub [u8; 32]);
+
 /// What two servers have in common once each has the nonce of the other. The IDs
 /// are those that the connection proves.
 #[derive(Debug, Clone, Copy)]
@@ -227,6 +233,8 @@ pub struct PeerRequest {
     pub secret: ShareSecret,
     /// To the nonce that a `PeerReveal` shows later.
     pub commitment: ShareCommitment,
+    /// The same when this user of the requester's server opens the link again.
+    pub asker: ShareAsker,
     /// What the requester calls themself. Nothing checks it.
     #[serde(default)]
     pub name: Option<String>,
@@ -424,7 +432,11 @@ ffi_structs! {
 
     /// A server that waits for the caller to approve it.
     pub struct ShareRequest {
+        /// It names one code. A requester that starts over gets another.
         pub id: Uuid,
+        /// Stays when the requester starts over, so an app shows the new request in
+        /// place of the old one.
+        pub card: Uuid,
         pub share_id: Uuid,
         pub title: String,
         /// The code of the `ShareHandshake`, to compare with the requester.

@@ -5,24 +5,18 @@
 use super::{
     MAX_NAME_CHARS, Shares,
     copy::plain_line,
-    exchange::{Exchange, HeldPlace, MAX_KEYS_PER_SHARE, StrangerPlace},
+    exchange::{Exchange, HeldPlace, MAX_REQUESTS_PER_SHARE, StrangerPlace},
     secret_hash,
     wire::{FrameError, MAX_REQUEST_BYTES, TRANSFER_WAIT, ended, read_frame, send_frame},
 };
 use crate::{
-    protocol::{
-        PeerReceipt, PeerReply, PeerRequest, PeerReveal, ShareCommitment, ShareHandshake,
-        ShareNonce, http,
-    },
-    store::{Asked, AskedShare, PeerAsk, Standing},
+    protocol::{PeerReceipt, PeerReply, PeerRequest, PeerReveal, ShareHandshake, ShareNonce, http},
+    store::{Asked, AskedShare, PeerAsk, Requester, Standing},
 };
 use anyhow::{Context, Result, bail};
 use chacha20poly1305::aead::Generate;
 use chrono::{DateTime, Utc};
-use iroh::{
-    EndpointId,
-    endpoint::{Connection, RecvStream, SendStream},
-};
+use iroh::endpoint::{Connection, RecvStream, SendStream};
 use std::time::Duration;
 use tokio::{
     select,
@@ -38,7 +32,7 @@ const EXPIRY_GRACE: Duration = Duration::from_millis(50);
 
 /// A peer's connection to a share.
 struct Peer {
-    key: EndpointId,
+    requester: Requester,
     share: Uuid,
     send: SendStream,
     recv: RecvStream,
@@ -76,11 +70,14 @@ impl Shares {
             asked.context("no request in time")?
         };
         let (mut send, mut recv, request) = stranger.wait_for(asking).await?;
-        let commitment = &request.commitment;
+        let requester = Requester {
+            key: stranger.key(),
+            commitment: request.commitment.clone(),
+        };
 
-        let share = match self.take_request(stranger.key(), &request).await? {
+        let share = match self.take_request(&requester, &request).await? {
             Asked::Found(share) => share,
-            Asked::Full(_) => bail!("too many servers ask for one share"),
+            Asked::Full(_) => bail!("too many ask for one share"),
             Asked::Unavailable => return refuse(&stranger, connection, &mut send).await,
         };
 
@@ -96,33 +93,31 @@ impl Shares {
             revealed.await.context("no nonce in time")?
         };
         let PeerReveal { nonce } = stranger.wait_for(revealing).await?;
-        let key = stranger.key();
         let sender = exchange.endpoint.id();
 
-        if nonce.commitment(&key, &sender) != *commitment {
+        if nonce.commitment(&requester.key, &sender) != requester.commitment {
             return refuse(&stranger, connection, &mut send).await;
         }
 
         let handshake = ShareHandshake {
             sender: &sender,
-            requester: &key,
+            requester: &requester.key,
             secret: &request.secret,
             requester_nonce: &nonce,
             sender_nonce: &share.nonce,
         };
         // The connection may end meanwhile: a request that the user can see always
         // comes with its notice.
-        self.reveal(&share, &key, commitment, &handshake.code())
-            .await?;
+        self.reveal(&share, &requester, &handshake.code()).await?;
 
         select! {
-            answered = self.answer_ask(exchange, stranger, send, recv, share) => answered,
+            answered = self.answer_ask(exchange, stranger, requester, send, recv, share) => answered,
             () = ended(connection) => Ok(()),
         }
     }
 
-    /// Finds the share that the server with `key` asks for, and saves the request.
-    async fn take_request(&self, key: EndpointId, request: &PeerRequest) -> Result<Asked> {
+    /// Finds the share that `requester` asks for, and saves the request.
+    async fn take_request(&self, requester: &Requester, request: &PeerRequest) -> Result<Asked> {
         let claimed_name = request
             .name
             .as_deref()
@@ -131,11 +126,11 @@ impl Shares {
             .store
             .ask_for_share(PeerAsk {
                 secret_hash: &secret_hash(&request.secret),
-                key: &key,
+                requester,
+                asker: &request.asker,
                 claimed_name: claimed_name.as_deref(),
-                commitment: &request.commitment,
                 nonce: ShareNonce(<[u8; 32]>::generate()),
-                most: MAX_KEYS_PER_SHARE,
+                most_requests: MAX_REQUESTS_PER_SHARE,
             })
             .await?;
 
@@ -152,19 +147,10 @@ impl Shares {
         Ok(asked)
     }
 
-    /// Lets the share's user see the request of the server with `key`, which showed the
-    /// nonce of its `commitment`. They have one notice of each key, however often it
-    /// starts over.
-    async fn reveal(
-        &self,
-        share: &AskedShare,
-        key: &EndpointId,
-        commitment: &ShareCommitment,
-        code: &str,
-    ) -> Result<()> {
-        let revealed = self
-            .store
-            .reveal_share_request(share.id, key, commitment, code);
+    /// Lets the share's user see the request of `requester`, which showed the nonce of its
+    /// commitment. They have one notice of it, however often it starts over.
+    async fn reveal(&self, share: &AskedShare, requester: &Requester, code: &str) -> Result<()> {
+        let revealed = self.store.reveal_share_request(share.id, requester, code);
         let revealed = revealed.await?.context("the request is gone")?;
 
         if revealed.asks && !revealed.told {
@@ -185,13 +171,14 @@ impl Shares {
         &self,
         exchange: &Exchange,
         stranger: StrangerPlace<'_>,
+        requester: Requester,
         send: SendStream,
         recv: RecvStream,
         share: AskedShare,
     ) -> Result<()> {
-        let key = stranger.key();
         let AskedShare {
             id: share,
+            card,
             user,
             expires_at,
             ..
@@ -199,12 +186,12 @@ impl Shares {
 
         // Held before its share is read again, so no change is missed.
         let deleted = self.store.sessions_deleted();
-        let Some(mut place) = exchange.hold(share, key, deleted) else {
+        let Some(mut place) = exchange.hold(share, card, deleted) else {
             bail!("too many servers wait");
         };
         drop(stranger);
         let peer = Peer {
-            key,
+            requester,
             share,
             send,
             recv,
@@ -230,7 +217,11 @@ impl Shares {
         let mut told = false;
 
         loop {
-            match self.store.share_standing(peer.share, &peer.key).await? {
+            match self
+                .store
+                .share_standing(peer.share, &peer.requester)
+                .await?
+            {
                 Standing::Approved => return self.deliver(peer, place, user).await,
                 Standing::Unavailable => return unavailable(&mut peer.send).await,
                 Standing::Waiting if told => {}
@@ -249,10 +240,14 @@ impl Shares {
     }
 
     /// Sends the copy and waits for the receipt. The copy stays here until the
-    /// receipt is recorded: when anything fails before that, the same key can
+    /// receipt is recorded: when anything fails before that, the same request can
     /// fetch it again.
     async fn deliver(&self, mut peer: Peer, place: &mut HeldPlace<'_>, user: &str) -> Result<()> {
-        let Some(copy) = self.store.approved_copy(peer.share, &peer.key).await? else {
+        let Some(copy) = self
+            .store
+            .approved_copy(peer.share, &peer.requester)
+            .await?
+        else {
             return unavailable(&mut peer.send).await;
         };
         let copy = PeerReply::Copy(http::decode(&copy)?);
@@ -268,7 +263,7 @@ impl Shares {
                         break;
                     }
                     () = place.changed() => {
-                        if !self.approved(peer.share, &peer.key).await? {
+                        if !self.approved(peer.share, &peer.requester).await? {
                             bail!("the share was cancelled while its copy went out");
                         }
                     }
@@ -277,8 +272,9 @@ impl Shares {
         }
 
         // A task of its own: the peer can have the copy now and end this.
-        let (store, share, key) = (self.store.clone(), peer.share, peer.key);
-        tokio::spawn(async move { store.note_copy_sent(share, &key).await }).await??;
+        let (store, share) = (self.store.clone(), peer.share);
+        let requester = peer.requester.clone();
+        tokio::spawn(async move { store.note_copy_sent(share, &requester).await }).await??;
         self.changed(user);
 
         // Some of the copy may still be on its way. A cancel stops the rest,
@@ -294,7 +290,7 @@ impl Shares {
                     break;
                 }
                 () = place.changed(), if !stopped => {
-                    if !self.approved(peer.share, &peer.key).await? {
+                    if !self.approved(peer.share, &peer.requester).await? {
                         peer.send.reset(0u32.into())?;
                         stopped = true;
                     }
@@ -302,7 +298,9 @@ impl Shares {
             }
         }
 
-        self.store.deliver_share(peer.share, &peer.key).await?;
+        self.store
+            .deliver_share(peer.share, &peer.requester)
+            .await?;
         self.changed(user);
 
         if stopped {
@@ -313,8 +311,8 @@ impl Shares {
         unavailable(&mut peer.send).await
     }
 
-    async fn approved(&self, share: Uuid, key: &EndpointId) -> Result<bool> {
-        Ok(self.store.share_standing(share, key).await? == Standing::Approved)
+    async fn approved(&self, share: Uuid, requester: &Requester) -> Result<bool> {
+        Ok(self.store.share_standing(share, requester).await? == Standing::Approved)
     }
 }
 
