@@ -26,7 +26,7 @@
   too. In all other chats commands run without asking, as before.
 - Server: in the same chats, Thingy asks you before it opens or reads a web page, sends or shows something from a web
   address, checks a public address, or fetches a skill. So do its agents, bots and scripts, and the reading tools of
-  MCP servers you added when they get an address, unless you set that server to never ask. The card shows the whole
+  MCP servers you added when what they get names an address, also inside a longer text, unless you set that server to never ask. The card shows the whole
   address, with a host in other letters as it really is, and each yes is for that one call. A web search by words does
   not ask.
 - Server: in the same chats, the cards for webhooks, app triggers, MCP servers, skills and routine permissions say that

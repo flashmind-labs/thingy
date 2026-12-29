@@ -317,9 +317,41 @@ async fn a_reading_tool_of_an_added_server_asks_before_an_address() {
         assert_eq!(calls(), before + 1);
     }
 
+    // An address inside a longer text, and a name that says it is one.
+    for (args, shown) in [
+        (
+            json!({"words": "read (https://a.example/x?q=1), then http://b.example"}),
+            vec!["https://a.example/x?q=1", "http://b.example/"],
+        ),
+        (
+            json!({"steps": [{"do": ["see:https://a.example/x"]}]}),
+            vec!["https://a.example/x"],
+        ),
+        (json!({"words": "ftp://a.example/x"}), vec![]),
+        (json!({"hostname": "a.example"}), vec!["https://a.example/"]),
+        (json!({"site": "a.example"}), vec!["https://a.example/"]),
+        (
+            json!({"in": {"pageHref": "a.example/x"}}),
+            vec!["https://a.example/x"],
+        ),
+        (
+            json!({"addresses": ["a.example"]}),
+            vec!["https://a.example/"],
+        ),
+        (json!({"endpoint": "a.example"}), vec!["https://a.example/"]),
+    ] {
+        let before = calls();
+        let call = fetch(args);
+        let cards = h.answering(shared, &[&call], DENY).await;
+        assert_eq!(cards.len(), 1, "{call}");
+        assert_eq!(cards[0].action, OPENS, "{call}");
+        assert_eq!(addresses(&cards[0]), shown, "{call}");
+        assert_eq!(calls(), before);
+    }
+
     // Words name no address, and the user's own chats go as ever.
     let before = calls();
-    let words = fetch(json!({"words": "tea"}));
+    let words = fetch(json!({"words": "tea at a.example", "site": ""}));
     let own = h.chat_of(vec![asked("hi")]).await;
     assert_eq!(h.answering(shared, &[&words], DENY).await, []);
     assert_eq!(h.answering(own, &[&page], DENY).await, []);

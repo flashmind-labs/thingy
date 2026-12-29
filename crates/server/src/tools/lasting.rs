@@ -48,6 +48,7 @@ use flashmind::{
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
+    collections::HashSet,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -211,50 +212,74 @@ fn opens(tool: &str, args: &Value) -> Option<Change> {
         tool if OPENING.contains(&tool) => "Web".into(),
         tool => {
             let (app, _) = lookup(tool)?;
-            addresses(args).first()?;
-            app.name().into()
+            may_name_address(args).then(|| app.name().into())?
         }
     };
     Some(Change { app, action: OPEN })
 }
 
-/// The web addresses that `args` name, each once, as a browser reads them: a host in other
-/// letters than it seems shows as it is.
-fn addresses(args: &Value) -> Vec<String> {
-    fn collect(value: &Value, is_address: bool, found: &mut Vec<String>) {
-        match value {
-            Value::String(text) => {
-                let web = |text: &str| {
-                    let url = Url::parse(text).ok()?;
-                    let is_web = matches!(url.scheme(), "http" | "https") && url.has_host();
-                    is_web.then(|| url.to_string())
-                };
-                let text = text.trim();
-                // The tools take one with no scheme too.
-                let bare = || is_address.then(|| web(&format!("https://{text}")))?;
-
-                if let Some(address) = web(text).or_else(bare)
-                    && !found.contains(&address)
-                {
-                    found.push(address);
-                }
-            }
-            Value::Array(items) => items
+/// Calls `visit` with each text in `value`, at any depth, and whether its name says that it
+/// is an address.
+fn each_text(value: &Value, is_named: bool, visit: &mut impl FnMut(&str, bool)) {
+    match value {
+        Value::String(text) => visit(text.trim(), is_named),
+        Value::Array(items) => items
+            .iter()
+            .for_each(|item| each_text(item, is_named, visit)),
+        Value::Object(map) => map.iter().for_each(|(key, value)| {
+            let key = key.to_ascii_lowercase();
+            let names = [
+                "url", "uri", "link", "href", "domain", "host", "hostname", "site", "address",
+                "endpoint",
+            ];
+            let forms = [
+                Some(key.as_str()),
+                key.strip_suffix('s'),
+                key.strip_suffix("es"),
+            ];
+            let is_named = names
                 .iter()
-                .for_each(|item| collect(item, is_address, found)),
-            Value::Object(map) => map.iter().for_each(|(key, value)| {
-                let key = key.to_ascii_lowercase();
-                let names = [
-                    "url", "urls", "uri", "uris", "link", "links", "domain", "host", "website",
-                ];
-                collect(value, names.iter().any(|name| key.ends_with(name)), found);
-            }),
-            _ => {}
-        }
+                .any(|name| forms.iter().flatten().any(|form| form.ends_with(name)));
+            each_text(value, is_named, visit);
+        }),
+        _ => {}
     }
+}
 
+/// Whether `args` of a tool that we do not know can name an address. A host alone in a longer
+/// text looks like any other word, so it does not count.
+fn may_name_address(args: &Value) -> bool {
+    let mut may = false;
+    each_text(args, false, &mut |text, is_named| {
+        may |= text.contains("://") || is_named && !text.is_empty();
+    });
+    may
+}
+
+/// The web addresses that `args` name, each once, as a browser reads them: a host in other
+/// letters than it seems shows as it is. With `in_text`, also those inside a longer text.
+fn addresses(args: &Value, in_text: bool) -> Vec<String> {
+    let web = |text: &str| {
+        let url = Url::parse(text).ok()?;
+        let is_web = matches!(url.scheme(), "http" | "https") && url.has_host();
+        is_web.then(|| url.to_string())
+    };
     let mut found = Vec::new();
-    collect(args, false, &mut found);
+    each_text(args, false, &mut |text, is_named| {
+        // The tools take one with no scheme too.
+        let bare = || is_named.then(|| web(&format!("https://{text}")))?;
+        let whole = web(text).or_else(bare);
+        let words = text.split(|c: char| c.is_whitespace() || "<>()[]{}\"'`".contains(c));
+        let inside = words.filter_map(|word| web(&word[word.find("http")?..]));
+
+        match whole {
+            Some(address) => found.push(address),
+            None if in_text => found.extend(inside),
+            None => {}
+        }
+    });
+    let mut seen = HashSet::new();
+    found.retain(|address| seen.insert(address.clone()));
     found
 }
 
@@ -664,7 +689,8 @@ impl Guard {
         fields.extend(notes(tool.name(), args));
 
         if change.action == OPEN {
-            let opened = addresses(args).into_iter();
+            let is_an_apps = lookup(tool.name()).is_some();
+            let opened = addresses(args, is_an_apps).into_iter();
             fields.extend(opened.map(|address| field("Address", invisible::shown(&address))));
         }
 
