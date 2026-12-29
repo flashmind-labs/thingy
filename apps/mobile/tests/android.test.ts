@@ -53,6 +53,5 @@ test("Android opens share links and no other address", () => {
   );
   assert.deepEqual(config.plugins["deep-link"].mobile, [
     { scheme: ["thingy"], host: "share" },
-    { scheme: ["https"], host: "thingy.flashmind.com", path: ["/s"] },
   ]);
 });

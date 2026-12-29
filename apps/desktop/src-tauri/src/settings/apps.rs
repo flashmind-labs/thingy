@@ -441,9 +441,6 @@ fn route(link: &str, phone: bool) -> Option<Route> {
                 .flatten();
             Some(share(ticket))
         }
-        ("https", "thingy.flashmind.com") if matches!(url.path(), "/s" | "/s/") => {
-            Some(share(url.fragment()))
-        }
         ("thingy", "assistant") if !phone => Some(Route::Assistant),
         ("thingy", "oauth") if !phone => Some(Route::SignIn),
         _ => None,

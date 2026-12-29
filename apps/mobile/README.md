@@ -18,10 +18,8 @@ npm run tauri ios init
 npm run tauri ios build -- --debug --target aarch64-sim
 ```
 
-On Android, `tauri.android.conf.json` names the share links that open the app:
-`thingy://share` and `https://thingy.flashmind.com/s`. The second opens the app
-by itself only when the site serves `/.well-known/assetlinks.json` with the
-certificate that signs the app. Until then it opens the web page.
+On Android, `tauri.android.conf.json` names the one link that opens the app:
+`thingy://share`, which the page of a share link hands to it.
 
 Scan the QR code from `thingy-server link` for a new server. For an existing
 account, choose Link a device on a connected device and scan its invitation.

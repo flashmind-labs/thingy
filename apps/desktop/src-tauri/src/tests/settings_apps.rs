@@ -14,10 +14,6 @@ fn every_form_of_a_share_link_reaches_the_share_dialog() {
         "thingy://share#",
         "thingy://share/#",
         "thingy://share?x=1#",
-        "https://thingy.flashmind.com/s#",
-        "https://thingy.flashmind.com/s/#",
-        "https://thingy.flashmind.com/s?x=1#",
-        "https://thingy.flashmind.com:443/s#",
     ] {
         for phone in [true, false] {
             assert_eq!(
@@ -35,8 +31,6 @@ fn a_share_address_with_no_ticket_to_read_is_shown_as_no_link() {
         "thingy://share",
         "thingy://share?x=1",
         "thingy://share/x#AAAA",
-        "https://thingy.flashmind.com/s",
-        "https://thingy.flashmind.com/s?x=1",
     ] {
         assert_eq!(route(link, true), share(""), "{link}");
     }
@@ -59,13 +53,9 @@ fn only_the_exact_scheme_and_host_name_a_link() {
         "thingy://oauthx?code=1",
         "thingy://assistant@evil?address=x",
         "thingy://assistant:80?address=x",
-        "http://thingy.flashmind.com/s#AAAA",
-        "https://thingy.flashmind.com.evil.example/s#AAAA",
-        "https://user@thingy.flashmind.com/s#AAAA",
-        "https://thingy.flashmind.com:8443/s#AAAA",
-        "https://thingy.flashmind.com/sx#AAAA",
-        "https://thingy.flashmind.com/#AAAA",
-        "https://evil.example/s#AAAA",
+        "http://share/s#AAAA",
+        "https://share#AAAA",
+        "https://chat.example.com/s#AAAA",
         "file:///s#AAAA",
         "not a link",
         "",
