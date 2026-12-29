@@ -79,6 +79,11 @@
     const availH = Math.max(1, stage.clientHeight - pad);
     return Math.min(availW, availH * picture.naturalWidth / picture.naturalHeight);
   }
+  /// A small drawing shows up to half as large again, as long as all of it stays in view.
+  function sizeDrawing() {
+    const scale = Math.max(1, Math.min(1.5, 560 / picture.naturalHeight));
+    picture.style.width = `${Math.round(picture.naturalWidth * scale)}px`;
+  }
   function fit() {
     if (!expanded || !picture.naturalWidth) return;
     const base = fittedWidth();
@@ -129,6 +134,25 @@
     return match ? Number(match[1]) : NaN;
   }
 
+  /// Whether a hex color is dark; null for one written another way.
+  function isDark(color) {
+    const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color?.trim() ?? "")?.[1];
+    if (!hex) return null;
+    const [r, g, b] = (hex.length === 3 ? [...hex].map(c => c + c) : hex.match(/../g)).map(c => parseInt(c, 16));
+    return 0.299 * r + 0.587 * g + 0.114 * b < 128;
+  }
+  /// Takes out the panel a drawing paints behind itself, so it sits on the chat. One made for the
+  /// other brightness keeps it: its labels would not show without it.
+  function dropPanel(root, [left, top, width, height]) {
+    const first = [...root.children].find(node => !["title", "desc", "defs", "style", "metadata"].includes(node.localName));
+    if (first?.localName !== "rect" || isDark(first.getAttribute("fill")) !== isDark(colors.bg)) return;
+    const read = (name, start, size) => {
+      const value = first.getAttribute(name);
+      return value?.endsWith("%") ? start + parseFloat(value) / 100 * size : Number(value ?? start);
+    };
+    const spans = (at, length, start, size) => Math.abs(read(at, start, size) - start) <= size * 0.03 && read(length, 0, size) >= size * 0.94;
+    if (spans("x", "width", left, width) && spans("y", "height", top, height)) first.remove();
+  }
   function sanitizeSvg(raw, isDrawing) {
     const doc = new DOMParser().parseFromString(raw, "image/svg+xml");
     if (doc.querySelector("parsererror")) throw new Error("Invalid SVG image.");
@@ -173,6 +197,7 @@
     const themeStyle = `background: ${colors.bg}; color: ${colors.fg}`;
     root.setAttribute("style", priorStyle ? `${themeStyle}; ${priorStyle}` : themeStyle);
 
+    if (isDrawing) dropPanel(root, box);
     const title = isDrawing ? root.querySelector(":scope > title")?.textContent?.trim() ?? "" : "";
     return { markup: new XMLSerializer().serializeToString(root), title };
   }
@@ -188,6 +213,7 @@
     const isDrawing = format === "svg";
     $("png").textContent = input.desktop ? "Save image to Downloads" : "Save image";
     document.body.classList.toggle("expanded", expanded);
+    document.body.classList.toggle("drawing", isDrawing);
     document.body.style.setProperty("--inset", `${expanded && Number.isFinite(input.inset) ? input.inset : 0}px`);
     $("expand").setAttribute("aria-label", expanded ? "Close" : "Expand");
     $("expand").title = expanded ? "Close" : "Expand";
@@ -227,6 +253,7 @@
         ? (cleaned.title || "SVG drawing")
         : (source.match(/^\s*accTitle\s*:\s*(.+)$/m)?.[1] || "Mermaid diagram");
       await picture.decode();
+      if (isDrawing && !expanded) sizeDrawing();
       stage.hidden = false; code.hidden = true; status.textContent = "";
       $("source").textContent = "Show source";
       setExports(true);

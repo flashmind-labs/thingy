@@ -82,6 +82,17 @@ test('renders inline SVG drawing, keeps internal refs, strips unsafe nodes, and 
   assert.doesNotMatch(out, /<script|onclick|evil\.example|<a\b|javascript:/);
 });
 
+test('a drawing loses its own panel only where its labels still show', async t => {
+  const source = '<svg viewBox="0 0 350 220"><title>Lens</title><rect width="350" height="220" rx="13" fill="#111827"/><text x="20" y="40" fill="#e5e7eb">Lens</text></svg>';
+
+  for (const [dark, kept] of [[true, false], [false, true]]) {
+    const page = await pageFor(t, source, false, { format: 'svg', dark });
+    await page.locator('#export').click(); await page.locator('#svg').click();
+    const saved = await page.evaluate(() => atob(window.messages.find(m => m.action === 'save').data));
+    assert.equal(saved.includes('<rect'), kept);
+  }
+});
+
 test('renders interactive 3D scene with controls, animation toggle, and PNG export', async t => {
   const spec = JSON.stringify({
     title: 'Electric motor and propeller',
