@@ -1,7 +1,8 @@
 // A chat's runs: sending a prompt, following what it streams, finishing,
 // watching another device's run and stopping.
 import { turnState } from "./turn-state.ts";
-import { invalidateTranscript, setView, shownTurn, turnsOf, viewOf, type Turn } from "./transcript.ts";
+import { invalidateTranscript, repeatsShared, setSession, setView, shownTurn, turnsOf, viewOf, type Turn } from "./transcript.ts";
+import { isHeldFile } from "../share/held-files.ts";
 import { attached, drawAttached } from "./attach.ts";
 import { drawChats, loadChats, touch } from "./chats.ts";
 import { changed, entry, here, live, newId, queued, S, stopping } from "../bar/core.ts";
@@ -305,7 +306,8 @@ export function follow(id: string | null, first: Turn) {
         }
         if (changesDashboards(ev.name, ev.success)) void refreshDashboards();
         if (changesBots(ev.name, ev.success)) void refreshBots();
-        if (ev.success && ev.file?.opens && !MOBILE && id !== null && id === S.session) showPage(ev.file);
+        // A page that can hold another person's text waits for a press.
+        if (ev.success && ev.file?.opens && !MOBILE && id !== null && id === S.session && !repeatsShared(at) && !isHeldFile(ev.file.id)) showPage(ev.file);
         toolOutput(at, ev, liveCard(ev.name, ev.call_id, ev.success));
         break;
       }
@@ -372,6 +374,7 @@ async function loadArguments(id: string, turn: Turn) {
 /// Makes `turn` chat `id`'s running reply, thinking until something comes.
 export function startRun(id: string | null, turn: Turn, runId: string | null) {
   invalidateTranscript(turn.body);
+  if (id) setSession(turn.body, id);
   turnState(turn).begun = Date.now();
   turnState(turn).done = false;
   drawWork(turn);

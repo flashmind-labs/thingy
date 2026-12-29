@@ -392,6 +392,18 @@ fn a_kept_reply_says_whether_its_turn_read_a_shared_chat() {
     assert_eq!(held(&chats), [false, true, true]);
     assert_eq!(held(&Chats::load(dir.clone())), [false, true, true]);
 
+    // A page can end between a reply and the message with its mark: the chat holds all until the
+    // last page, also after a restart, and is then shown again.
+    chats.apply(UpdatePage {
+        more: true,
+        ..page(8, vec![put(8, in_turn(1, reply(2, "first")))])
+    });
+    assert_eq!(held(&chats), [true, true, true]);
+    assert_eq!(held(&Chats::load(dir.clone())), [true, true, true]);
+    let last = chats.apply(page(9, Vec::new()));
+    assert!(last.sessions.contains(&id));
+    assert_eq!(held(&chats), [false, true, true]);
+
     // A copy an earlier version kept cannot tell: it holds all until it is read again.
     let index = dir.join("index.json");
     let kept = fs::read_to_string(&index).unwrap();

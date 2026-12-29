@@ -5,7 +5,9 @@ import { pushLayer } from "../ui/escape.ts";
 import { MOBILE, WINDOWS } from "../ui/platform.ts";
 import { invoke } from "../ui/tauri.ts";
 import { copyPic, copyUrl, fileKind, fileSize, GONE, savePic, saveSentFile, saveUrl, type SentFile, type ViewerPic } from "./media.ts";
-import { extensionOf, swipeCloses, type FilePreview, type PanelContent } from "./panel-state.ts";
+import { extensionOf, staysInApp, swipeCloses, type FilePreview, type PanelContent } from "./panel-state.ts";
+import { heldPage } from "../share/held-page.ts";
+import { drawnHtml, loadHeldPicture } from "../share/other-text.ts";
 import { BrowserPage } from "./browser-view.tsx";
 import { EmailPage, useEmail } from "./reader-view.tsx";
 import { offersImages, readerDate, type EmailRef } from "./reader-state.ts";
@@ -47,7 +49,7 @@ export function SidePanel({ content, identity, leaving, show, close }: Props) {
 
 function Page({ content, show, close }: Pick<Props, "content" | "show" | "close">) {
   switch (content.kind) {
-    case "file": return <FilePage file={content.file} preview={content.preview} quiet={content.quiet} close={close} />;
+    case "file": return <FilePage file={content.file} preview={content.preview} quiet={content.quiet} held={content.held} close={close} />;
     case "pictures": return <PicturesPage pictures={content.pictures} at={content.at} turn={at => show({ ...content, at })} close={close} />;
     case "browser": return <BrowserPanel quiet={content.quiet} close={close} />;
     case "email": return <EmailPanel email={content.email} title={content.title} close={close} />;
@@ -102,7 +104,7 @@ function BrowserPanel({ quiet, close }: { quiet: boolean; close(): void }) {
 
 type Loaded = { kind: "loading" } | { kind: "ready"; bytes: Uint8Array<ArrayBuffer> } | { kind: "failed"; message: string };
 
-function FilePage({ file, preview, quiet, close }: { file: SentFile; preview: FilePreview; quiet: boolean; close(): void }) {
+function FilePage({ file, preview, quiet, held, close }: { file: SentFile; preview: FilePreview; quiet: boolean; held: boolean; close(): void }) {
   const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
   const [refused, setRefused] = useState<string | null>(null);
   const [annotating, setAnnotating] = useState(false);
@@ -127,32 +129,32 @@ function FilePage({ file, preview, quiet, close }: { file: SentFile; preview: Fi
   return <>
     <Head title={file.name} about={about} close={close} quiet={quiet}>
       {loaded.kind === "ready" && annotateSource && <Act label="Annotate" pressed={annotating} run={() => setAnnotating(on => !on)}><AnnotateIcon /></Act>}
-      <Act label="Open in another app" run={openOutside}><OutIcon /></Act>
+      {!(held && staysInApp(preview)) && <Act label="Open in another app" run={openOutside}><OutIcon /></Act>}
       <Act label="Save to Downloads" run={() => void saveSentFile(file)}><Icon name="save" /></Act>
     </Head>
     {refused !== null && <div className="cc-beside-bad" role="alert">{refused}</div>}
     {loaded.kind === "loading" && <Note>Opening the file...</Note>}
     {loaded.kind === "failed" && <Note alert>{loaded.message}</Note>}
     {loaded.kind === "ready" && <div ref={body} className="cc-beside-body">
-      <Suspense fallback={<Note>Opening the file...</Note>}><FileBody file={file} preview={preview} bytes={loaded.bytes} fail={message => setLoaded({ kind: "failed", message })} /></Suspense>
+      <Suspense fallback={<Note>Opening the file...</Note>}><FileBody file={file} preview={preview} held={held} bytes={loaded.bytes} fail={message => setLoaded({ kind: "failed", message })} /></Suspense>
       {annotating && annotateSource && <AnnotateOverlay container={body} source={annotateSource} onClose={() => setAnnotating(false)} />}
     </div>}
   </>;
 }
 
-function FileBody({ file, preview, bytes, fail }: { file: SentFile; preview: FilePreview; bytes: Uint8Array<ArrayBuffer>; fail(message: string): void }) {
+function FileBody({ file, preview, held, bytes, fail }: { file: SentFile; preview: FilePreview; held: boolean; bytes: Uint8Array<ArrayBuffer>; fail(message: string): void }) {
   switch (preview) {
     case "pdf": return <PdfPages bytes={bytes} fail={() => fail("Could not show this PDF. Try opening it in another app.")} />;
     case "sheet": return <SheetPages bytes={bytes} extension={extensionOf(file)} />;
-    case "model": return <ModelStage bytes={bytes} extension={extensionOf(file)} />;
-    case "markdown": return <MarkdownPage bytes={bytes} />;
-    case "page": return <WebPage file={file} bytes={bytes} />;
+    case "model": return <ModelStage bytes={bytes} extension={extensionOf(file)} held={held} />;
+    case "markdown": return <MarkdownPage bytes={bytes} held={held} />;
+    case "page": return held ? <HeldPage file={file} bytes={bytes} /> : <WebPage file={file} bytes={bytes} />;
     case "text": return <pre className="cc-beside-text" tabIndex={0}>{new TextDecoder().decode(bytes)}</pre>;
   }
 }
 
 /// Markdown as the chat draws a reply. Rust cleans it; until it answers, or when it cannot, its text shows.
-function MarkdownPage({ bytes }: { bytes: Uint8Array<ArrayBuffer> }) {
+function MarkdownPage({ bytes, held }: { bytes: Uint8Array<ArrayBuffer>; held: boolean }) {
   const text = useMemo(() => new TextDecoder().decode(bytes), [bytes]);
   const [html, setHtml] = useState<string | null>(null);
   useEffect(() => {
@@ -160,14 +162,25 @@ function MarkdownPage({ bytes }: { bytes: Uint8Array<ArrayBuffer> }) {
     invoke<string>("document_html", { text }).then(value => { if (active) setHtml(value); }, error => console.warn("drawing Markdown:", error));
     return () => { active = false; };
   }, [text]);
-  if (html === null) return <pre className="cc-beside-text" tabIndex={0}>{text}</pre>;
+  const safe = useMemo(() => html === null ? null : drawnHtml(html, held ? "beside_shared" : "own"), [html, held]);
+  if (safe === null) return <pre className="cc-beside-text" tabIndex={0}>{text}</pre>;
 
   return <div className="cc-beside-md" tabIndex={0} onClick={event => {
+    if (loadHeldPicture(event.target)) return event.preventDefault();
     const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
     if (!link) return;
     event.preventDefault();
     if (/^(https?|mailto):/i.test(link.getAttribute("href") ?? "")) void invoke("open_url", { url: link.href }).catch(() => {});
-  }}><div className="dcoderen agent md" dangerouslySetInnerHTML={{ __html: html }} /></div>;
+  }}><div className="dcoderen agent md" dangerouslySetInnerHTML={{ __html: safe }} /></div>;
+}
+
+/// A page that can hold another person's text: as it is written, with no scripts and no way out.
+function HeldPage({ file, bytes }: { file: SentFile; bytes: Uint8Array<ArrayBuffer> }) {
+  const html = useMemo(() => heldPage(new TextDecoder().decode(bytes)), [bytes]);
+  return <>
+    <div className="cc-beside-hint">This page has no internet and no scripts here, as it can repeat a shared chat.</div>
+    <iframe className="cc-beside-web" title={file.name} srcDoc={html} sandbox="" referrerPolicy="no-referrer" />
+  </>;
 }
 
 type PageSource = { kind: "asking" } | { kind: "own"; src: string } | { kind: "still"; html: string };

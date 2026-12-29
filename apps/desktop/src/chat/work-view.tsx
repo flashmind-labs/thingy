@@ -6,7 +6,7 @@ import { showsAll } from "./approvals.ts";
 import { shownWhole, WholeFields } from "./whole-fields.tsx";
 import { AllParameters } from "./approval-params-view.tsx";
 
-import { Fragment, memo, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, Fragment, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useStore, type StoreApi } from "zustand";
 import { COPY_ICON, ICON, Icon } from "../ui/icons.tsx";
@@ -30,6 +30,9 @@ import { fileKind, fileSize, GONE, GONE_PIC, loadPic, openFile, openViewer, pict
 import { VOICE_ICON } from "../bar/live.ts";
 import { drawOpenUi, dropOpenUi } from "../ui/openui.tsx";
 import { paneShown } from "../ui/active.ts";
+import { isHeldFile, noteFile } from "../share/held-files.ts";
+import { HoldPictures, useHeldPicture } from "../share/held-picture-view.tsx";
+import { shownAddress, webUrl } from "../share/held-picture.ts";
 import { drawnHtml, holdsPictures, type TextOrigin } from "../share/other-text.ts";
 import { fadeIn, reducedMotion } from "../ui/dom.ts";
 import { patchHtml, textLength } from "../ui/patch-html.ts";
@@ -52,14 +55,17 @@ import { approvalDock, placeTurnElement, setView, type ApprovalView, type Choice
 // chat. A turn draws again only when its view changes.
 
 export function TranscriptView({ store, body }: { store: StoreApi<TranscriptState>; body: ChatBody }) {
-  const { turns, background, shared } = useStore(store);
+  const { turns, background, shared, session } = useStore(store);
   const dock = useStore(approvalDock, ({ at }) => at?.body === body ? at.host : null);
   const waiting = dock ? turns.findLast(view => view.approval) ?? null : null;
   // A prompt cannot be edited while the chat answers or waits on a card.
   const locked = turns.some(view => view.work?.running || view.approval);
   const lastCopied = turns.findLastIndex(view => view.copied);
-  return <>{turns.map((view, index) => <Fragment key={view.turn.key}><TurnRow view={view} locked={locked} docked={view === waiting} shared={shared} />{index === lastCopied && <div className="dshared-end" role="separator" aria-label={SHARED_END}>{SHARED_END}</div>}</Fragment>)}{dock && <DockedApproval value={waiting?.approval ?? null} host={dock} />}{background && <div className="dworkq dgrid8"><BackgroundView value={background} /></div>}</>;
+  return <Session value={session}>{turns.map((view, index) => <Fragment key={view.turn.key}><TurnRow view={view} locked={locked} docked={view === waiting} shared={shared} />{index === lastCopied && <div className="dshared-end" role="separator" aria-label={SHARED_END}>{SHARED_END}</div>}</Fragment>)}{dock && <DockedApproval value={waiting?.approval ?? null} host={dock} />}{background && <div className="dworkq dgrid8"><BackgroundView value={background} /></div>}</Session>;
 }
+
+/// The ID of the chat a part is drawn in.
+const Session = createContext<string | null>(null);
 
 const SHARED_END = "The shared chat ends here. Your own messages start below.";
 
@@ -77,7 +83,7 @@ const TurnRow = memo(function TurnRow({ view, locked, docked, shared }: { view: 
     {view.files && <div className="dachips"><Files files={view.files} /></div>}
     {view.at !== null && <MessageTime at={view.at} />}
     {view.work && <WorkFlow value={view.work} origin={replyOrigin} />}
-    {view.sent && <SentBox sent={view.sent} live={live.current} />}
+    {view.sent && <HoldPictures value={holdsPictures(replyOrigin)}><SentBox sent={view.sent} live={live.current} /></HoldPictures>}
     {view.sources.length > 0 && <Arriving live={live.current} className="dsources" label="Sources"><Sources items={view.sources} open={url => void invoke("open_url", { url }).catch(() => {})} /></Arriving>}
     {view.approval && !docked && <Arriving live={live.current} className="dcard"><Approval key={view.approval.queryId} value={view.approval} docked={false} /></Arriving>}
     {view.answered !== null && <div className="dmuted">{view.answered.said}</div>}
@@ -440,7 +446,8 @@ function Stopped({ value }: { value: StoppedView }) {
 // ---------- Parts ----------
 
 const Html = memo(function Html({ html }: { html: string }) {
-  return <span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: html }} />;
+  const held = useContext(HoldPictures), safe = useMemo(() => drawnHtml(html, held ? "beside_shared" : "own"), [html, held]);
+  return <span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: safe }} />;
 });
 /// A product's picture over its placeholder once loaded; a broken one
 /// leaves the placeholder.
@@ -460,18 +467,24 @@ function CopyLink({ url }: { url: string }) {
 }
 /// The same markup as a reply's ```product blocks, which Rust writes.
 const ProductCards = memo(function ProductCards({ cards }: { cards: ProductCard[] }) {
-  return <div className="dprods">{cards.map((card, index) => <div className="dprod" key={index}>
+  return <div className="dprods">{cards.map((card, index) => <Product key={index} card={card} />)}</div>;
+});
+function Product({ card }: { card: ProductCard }) {
+  const held = useContext(HoldPictures), place = useHeldPicture(card.image, card.title), url = held ? webUrl(card.url) : null;
+  return <div className="dprod">
+    {place}
     <a className="dprod-card" href={card.url} aria-label={card.label}>
-      {card.image !== null && <ProductImage url={card.image} />}
+      {card.image !== null && !place && <ProductImage url={card.image} />}
       <span className="dprod-info"><span className="dprod-store">{card.store}</span><span className="dprod-title">{card.title}</span>
         {card.price !== null ? <span className="dprod-price"><b>{card.price}</b>{card.was !== null && <s>{card.was}</s>}</span> : <span className="dprod-meta">See price on the site</span>}
-        {card.meta !== null && <span className="dprod-meta">{card.meta}</span>}</span>
+        {card.meta !== null && <span className="dprod-meta">{card.meta}</span>}
+        {url && <small className="dlinkto">{shownAddress(url).text}</small>}</span>
     </a>
     <CopyLink url={card.url} />
-  </div>)}</div>;
-});
+  </div>;
+}
 function ReplyPicture({ image, images, index }: { image: SentImage; images: readonly SentImage[]; index: number }) {
-  const file = image.file;
+  const file = image.file, held = useContext(HoldPictures), place = useHeldPicture(file ? null : image.url, image.caption);
   const [src, setSrc] = useState<string | null>(file ? null : image.url);
   const [gone, setGone] = useState(false), [waiting, setWaiting] = useState(true);
   useEffect(() => {
@@ -480,9 +493,12 @@ function ReplyPicture({ image, images, index }: { image: SentImage; images: read
     void loadPic(file.id, file.mime).then(url => { if (active) { if (url) setSrc(url); else setGone(true); } });
     return () => { active = false; };
   }, [file?.id, file?.mime]);
+  if (place) return place;
   if (gone) return <span className="drpic gone">{GONE_PIC}</span>;
   const name = file?.name ?? "";
-  return <span className={`drpic${waiting ? " wait" : ""}`}><button className="pic" aria-label={image.caption || name || "Picture"} onClick={() => openViewer([...images], index)}>{src && <img alt="" src={src} onLoad={() => setWaiting(false)} onError={() => setGone(true)} />}</button>{file && <button className="save" aria-label={`Save ${name}`} title="Save to Downloads" onClick={() => void savePic(file)} dangerouslySetInnerHTML={{ __html: ICON.save }} />}</span>;
+  // The viewer goes on to no picture that still waits.
+  const open = () => held ? openViewer([image], 0) : openViewer([...images], index);
+  return <span className={`drpic${waiting ? " wait" : ""}`}><button className="pic" aria-label={image.caption || name || "Picture"} onClick={open}>{src && <img alt="" src={src} referrerPolicy={held ? "no-referrer" : undefined} onLoad={() => setWaiting(false)} onError={() => setGone(true)} />}</button>{file && <button className="save" aria-label={`Save ${name}`} title="Save to Downloads" onClick={() => void savePic(file)} dangerouslySetInnerHTML={{ __html: ICON.save }} />}</span>;
 }
 const ReplyPictures = memo(function ReplyPictures({ images }: { images: readonly SentImage[] }) {
   return <>{images.map((image, index) => <ReplyPicture key={index} image={image} images={images} index={index} />)}</>;
@@ -495,6 +511,8 @@ function SentFileCard({ file }: { file: SentFile }) {
   }
 }
 function DocumentCard({ file }: { file: SentFile }) {
+  const inHeldTurn = useContext(HoldPictures), session = useContext(Session);
+  useEffect(() => { if (session !== null) noteFile(file.id, session, inHeldTurn); }, [file.id, session, inHeldTurn]);
   const busy = useRef(false);
   const [status, setStatus] = useState<{ kind: "idle" } | { kind: "busy" } | { kind: "error"; message: string }>({ kind: "idle" });
   const about = [fileKind(file), fileSize(file.size)].filter(Boolean).join(", ");
@@ -504,7 +522,7 @@ function DocumentCard({ file }: { file: SentFile }) {
     if (busy.current || gone) return;
     busy.current = true;
     setStatus({ kind: "busy" });
-    void openFile(file).then(() => setStatus({ kind: "idle" }), e => setStatus({ kind: "error", message: String(e) })).finally(() => { busy.current = false; });
+    void openFile(file, inHeldTurn || isHeldFile(file.id)).then(() => setStatus({ kind: "idle" }), e => setStatus({ kind: "error", message: e instanceof Error ? e.message : String(e) })).finally(() => { busy.current = false; });
   };
   const card = <button className={`dfile${gone ? " gone" : ""}`} onClick={open}><span className="ic" dangerouslySetInnerHTML={{ __html: ICON.doc }} /><span className="dcol"><span className="nm">{file.name}</span><span className="sz">{text}</span></span>{!gone && <span className="go">{status.kind === "busy" ? <span className="dspin" /> : <span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: ICON.chev }} />}</span>}</button>;
   if (gone) return card;
@@ -542,7 +560,7 @@ const FileChip = memo(function FileChip({ file }: { file: AskFile }) {
   const content = <><span className="ic" dangerouslySetInnerHTML={{ __html: audio ? VOICE_ICON.mic : ICON.doc }} /><span className="dcol0"><span className="nm">{audio ? "Your recording" : file.name}</span><span className="sz">{error ?? about}</span></span></>;
   if (file.id && playableAs({ name: file.name, mime: file.mime ?? "" }) === "audio") return <AudioPlayer file={{ id: file.id, name: file.name, mime: file.mime ?? "", size: file.size }} name={audio ? "Your recording" : file.name} saves={false} />;
   if (!file.id) return <span className="dachip" aria-label={audio ? "Open your recording" : undefined}>{content}</span>;
-  return <button className={`dachip${error === GONE ? " gone" : ""}`} aria-label={audio ? "Open your recording" : undefined} onClick={() => { if (error !== GONE && file.id) void openFile({ id: file.id, name: file.name, mime: file.mime ?? "", size: file.size }).catch(e => setError(String(e))); }}>{content}</button>;
+  return <button className={`dachip${error === GONE ? " gone" : ""}`} aria-label={audio ? "Open your recording" : undefined} onClick={() => { if (error !== GONE && file.id) void openFile({ id: file.id, name: file.name, mime: file.mime ?? "", size: file.size }, isHeldFile(file.id)).catch(e => setError(e instanceof Error ? e.message : String(e))); }}>{content}</button>;
 });
 const Files = memo(function Files({ files }: { files: readonly AskFile[] }) {
   return <>{files.map((file, i) => <FileChip key={i} file={file} />)}</>;

@@ -62,7 +62,7 @@ export function showBrowser(must: boolean) {
 
 /// Shows a web page the assistant just made, leaving the focus alone.
 export function showPage(file: SentFile) {
-  openPanel({ kind: "file", file, preview: "page", quiet: true });
+  openPanel({ kind: "file", file, preview: "page", quiet: true, held: false });
 }
 
 /// Slides the panel out. Focus goes back to what opened it, unless the user moved on.

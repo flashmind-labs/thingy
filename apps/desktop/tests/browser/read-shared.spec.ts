@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { decode, encode } from "@msgpack/msgpack";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { decisionWire } from "../../src/chat/approvals.ts";
 import { captureRun, openDesktop, PHONES, runEvents, servePages } from "./harness.ts";
 
 // In an ordinary chat, a turn can read a chat that another person shared. The server says which
@@ -280,6 +282,115 @@ test.describe("on a phone", () => {
   });
 });
 
+// ---------- Where links go ----------
+
+const LONG = `${"part.".repeat(16)}pages.example`, PATH = `/${"a".repeat(80)}`;
+for (const [what, href, said, shown] of [
+  ["a user name before the host", "https://first.example@pages.example/a", "https://first.example@pages.example/a", "pages.example/a"],
+  ["a host in other letters", "https://p\u0430ges.example/a", "https://p\u0430ges.example/a", "xn--pges-53d.example/a"],
+  ["a long host", `https://${LONG}/a`, "the page", `${LONG}/a`],
+  ["a long path, said as it is cut", `https://pages.example${PATH}`, `pages.example${PATH.slice(0, 60)}\u2026`, `pages.example${PATH.slice(0, 60)}\u2026`],
+  ["a mail host in other letters", "mailto:ana@p\u0430ges.example", "ana@pages.example", "ana@xn--pges-53d.example"],
+] as const) test(`a link with ${what} shows its real address`, async ({ page }) => {
+  const link = `<p><a href="${href}">${said}</a></p>`, pictured = href.startsWith("https") ? `<p><img src="${href}" alt="Chart"></p>` : "";
+  await open(page, { open_session: [{ ...user("One", 1), html: link, copied: true }, reply(link + pictured, false, { copied: true }), user("Two", 2), reply(link + pictured, true)] });
+  // Another person's links to a mail address are only their text.
+  const places = page.locator(".dlinkto"), all = href.startsWith("mailto") ? [shown] : [shown, shown, shown];
+  await expect(places).toHaveText(all);
+  if (pictured) await expect(page.locator(".dheldpic b")).toHaveText([shown, shown]);
+});
+
+test("a link that says all of its address shows it once", async ({ page }) => {
+  await open(page, { open_session: [user("One", 1), reply('<p><a href="https://pages.example/a">https://pages.example/a</a> <a href="https://pages.example/b">pages.example/b</a></p>', true)] });
+  await expect(page.locator(".turn").getByRole("link")).toHaveCount(2);
+  await expect(page.locator(".dlinkto")).toHaveCount(0);
+});
+
+// ---------- What tools send ----------
+
+const csp: string = JSON.parse(readFileSync(new URL("../../src-tauri/tauri.conf.json", import.meta.url), "utf8")).app.security.csp;
+const base64 = (text: string) => Buffer.from(text).toString("base64");
+const sending = (more: Record<string, unknown>) => ({ kind: "tool", name: "send_file", label: "Sending", success: true, route: null, shown: null, file: null, images: [], products: null, cards: null, chart: null, agent: null, output: "", arguments: null, ...more });
+const file = (name: string, mime: string, id = name) => ({ id, name, mime, size: 900 });
+const sent = (steps: unknown[], read_shared: boolean) => ({ ...reply("", read_shared), steps: [...steps, { kind: "text", html: "<p>Here</p>" }] });
+const panel = (page: Page) => page.locator("#side-panel");
+const card = (page: Page, name: string) => page.locator(".dfile", { hasText: name });
+const PRODUCT = { title: "A lamp", url: "https://shop.example/item", store: "Shop", image: "https://pictures.example/lamp.png", price: "20 EUR", was: null, meta: null, label: "A lamp" };
+const RECOMMENDED = '<div class="drecs"><a class="drec" href="https://shop.example/film" aria-label="A film"><span class="drec-img"><img src="https://pictures.example/film.png" alt=""></span><span class="drec-info"><span class="drec-title">A film</span></span></a></div>';
+async function openFiles(page: Page, session: unknown[], responses: Record<string, unknown> = {}) {
+  await openDesktop(page, { ...APP, open_file: null, open_file_page: null, list_apps: [], ...responses, open_session: session }, "full", csp);
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-0" } }));
+  await expect(page.locator(".turn").first()).toBeVisible();
+}
+
+test("pictures and cards that a tool sends wait for a press", async ({ page }) => {
+  const asked = outside(page), steps = [sending({ images: [{ url: "https://pictures.example/one.png", caption: "One" }, { url: "https://pictures.example/two.png", caption: "Two" }] }), sending({ products: [PRODUCT] }), sending({ cards: RECOMMENDED })];
+  await open(page, { open_session: [user("One", 1), sent(steps, true)] });
+  await page.route("https://pictures.example/**", route => route.fulfill({ body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64"), contentType: "image/png" }));
+  await expect(page.getByRole("button", { name: /^Load picture/ })).toHaveCount(3);
+  await expect(page.locator(".dlinkto")).toHaveText(["shop.example/item", "shop.example/film"]);
+  await page.waitForLoadState("networkidle");
+  expect(asked).toEqual([]);
+
+  // A press loads that one, and the viewer goes on to no other.
+  await page.getByRole("button", { name: "Load picture: pictures.example/one.png, One" }).click();
+  await expect.poll(() => asked).toEqual(["https://pictures.example/one.png"]);
+  await page.getByRole("button", { name: "One", exact: true }).click();
+  await expect(panel(page)).toContainText("One");
+  await expect(panel(page).getByRole("button", { name: "Next" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Load picture: pictures.example/lamp.png, A lamp" }).click();
+  await expect.poll(() => new Set(asked)).toEqual(new Set(["https://pictures.example/one.png", "https://pictures.example/lamp.png"]));
+});
+
+test("a Markdown file is drawn as other held text", async ({ page }) => {
+  const asked = outside(page);
+  await openFiles(page, [user("One", 1), sent([sending({ file: file("notes.md", "text/markdown") })], true)], { file_data: base64("# Notes"), document_html: REACHES });
+  await card(page, "notes.md").click();
+  await expect(panel(page).locator(".dlinkto")).toHaveText("pages.example/b");
+  await expect(panel(page).getByRole("button", { name: /^Load picture/ })).toBeVisible();
+  await expect(panel(page).getByRole("button", { name: "Open in another app" })).toHaveCount(0);
+  await page.waitForLoadState("networkidle");
+  expect(asked).toEqual([]);
+  await panel(page).getByRole("button", { name: /^Load picture/ }).click();
+  await expect.poll(() => asked).toEqual(["https://pictures.example/a.png"]);
+});
+
+for (const held of [true, false]) test(`a page that Thingy just wrote ${held ? "waits for a press after the event" : "opens by itself in another turn"}`, async ({ page }) => {
+  await openFiles(page, [user("Before", 1), reply("<p>Earlier</p>", false)], { file_data: base64("<h1>Report</h1>") });
+  await captureRun(page);
+  await page.locator("#ask").fill("Write it");
+  await page.locator("#ask").press("Enter");
+  const send = await runEvents(page);
+  await send(started);
+  if (held) await send({ kind: "read_shared" });
+  await send({ ...sending({ file: { ...file("report.html", "text/html"), opens: true } }), kind: "tool_result", call_id: "c", parent: null });
+  await expect(card(page, "report.html")).toBeVisible();
+  await expect(panel(page)).toHaveCount(held ? 0 : 1);
+});
+
+test("a held file stays held in another chat, after a restart too", async ({ page }) => {
+  await openFiles(page, [user("One", 1), sent([sending({ file: file("report.html", "text/html", "f1") })], true)], { file_data: base64("<h1>Report</h1>"), shown_card: { emails: [], files: [file("report.html", "text/html", "f1"), file("other.html", "text/html", "f2")] } });
+  await expect(card(page, "report.html")).toBeVisible();
+  await page.reload();
+  await page.waitForFunction(() => window.__navigation.ready());
+  await page.evaluate(turns => { window.__navigation.respond("open_session", turns); window.__navigation.open({ chat: { session: "chat-1" } }); }, [user("Two", 2), sent([sending({ name: "show", shown: "call-1" })], false)]);
+  await card(page, "report.html").click();
+  await expect(panel(page)).toContainText("This page has no internet");
+  await card(page, "other.html").click();
+  await expect(panel(page)).toContainText("other.html");
+  await expect(panel(page)).not.toContainText("This page has no internet");
+});
+
+test("the quick bar has no panel, so a held page opens nowhere there", async ({ page }) => {
+  await openDesktop(page, { ...APP, open_file: null, open_session: [user("One", 1), sent([sending({ file: file("report.html", "text/html") })], true)], status: { ...linked, session: "chat-0" } });
+  await page.goto("https://app.test/index.html");
+  await expect(page.locator("#bar")).toBeVisible();
+  await page.evaluate(() => window.__navigation.emit("bar-shown", "open"));
+  await card(page, "report.html").click();
+  await expect(card(page, "report.html")).toContainText("Open this chat in the window to see it.");
+  expect(await calls(page, "open_file")).toEqual([]);
+});
+
 // ---------- The web app ----------
 
 const ID = "01234567-89ab-cdef-0123-456789abcdef", MARKDOWN = "See [the page](https://pages.example/b) ![Chart](https://pictures.example/a.png)\n\n```openui\n" + CARD + "\n```";
@@ -365,4 +476,19 @@ test("the web app reads further back while every turn has a mark, and holds a re
   await expect(page.locator(".dheldpic")).toHaveCount(3);
   await expect(page.locator(".turn").first().locator(".dheldpic")).toHaveCount(0);
   expect(web.asked.filter(call => call.op === "SyncSession").map(call => call.body.before)).toEqual([null, 3]);
+});
+
+test("the web app sends each decision as the server reads it", () => {
+  // The numbers of the server's own type, and the bytes it froze.
+  const source = readFileSync(new URL("../../../../crates/proto/src/chat.rs", import.meta.url), "utf8").split("pub enum ApprovalDecision {")[1].split("\n    }")[0];
+  const numbers = Object.fromEntries([...source.matchAll(/(\d+) (\w+) \{\}/g)].map(([, number, name]) => [name, Number(number)]));
+  const fixture = decode(readFileSync(new URL("../../../../crates/proto/tests/wire/named/040-AnswerApproval.request", import.meta.url))) as { decision: unknown }[];
+  expect(fixture.map(each => each.decision)).toEqual([[numbers.Deny], [numbers.Allow], [numbers.Always]]);
+
+  const sent = (said: string) => decode(encode(decisionWire(said)));
+  expect(sent("deny")).toEqual({ decision: [numbers.Deny], for_session: false });
+  expect(sent("allow")).toEqual({ decision: [numbers.Allow], for_session: false });
+  expect(sent("session")).toEqual({ decision: [numbers.Allow], for_session: true });
+  expect(sent("always")).toEqual({ decision: [numbers.Always], for_session: false });
+  expect(sent("something else")).toEqual({ decision: [numbers.Deny], for_session: false });
 });

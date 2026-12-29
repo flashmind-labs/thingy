@@ -113,12 +113,13 @@ function linked(href: string | null, inside: Node[], rules: Rules, was: Element 
   link.href = url.href;
   link.append(...inside);
   link.title = url.href;
-  const said = (link.textContent ?? "").trim(), address = shownAddress(url);
-  if (said === href || said === url.href || said === address) return [link];
+  const said = (link.textContent ?? "").trim(), { text, whole } = shownAddress(url);
+  // A user name or a host in other letters can make the text look like another address.
+  if (!url.username && !url.password && (said === url.href || (whole && said === text))) return [link];
 
   const place = document.createElement("small");
   place.className = "dlinkto";
-  place.textContent = address;
+  place.textContent = text;
   const words = link.querySelector(".dprod-info, .drec-info");
   if (words) { words.append(place); return [link]; }
   return [link, document.createTextNode(" "), place];

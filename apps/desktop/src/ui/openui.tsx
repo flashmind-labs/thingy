@@ -6,6 +6,7 @@
 import { memo, Suspense, use, useCallback, useEffect, useState, type ReactNode } from "react";
 import { createDocumentScope } from "./document-root.tsx";
 import { CopyButton, Spinner } from "./kit.tsx";
+import { HoldPictures } from "../share/held-picture-view.tsx";
 import { AskToAct, AskToLoad, shownPage, useAskedCalls, withOffer, type Asks, type Offer, type ToolRequest } from "./openui-asks.tsx";
 import { invoke } from "./tauri.ts";
 
@@ -178,7 +179,7 @@ function LoadedBlock({ source, streaming, held, onAction }: BlockProps) {
   const offerMessage = useCallback((message: string, done: () => void) => { setOffers(waiting => withOffer(waiting, { kind: "send", message, done })); }, []);
 
   if (!loaded) return <SourceAsCode source={source} />;
-  const { Renderer, thingyLibrary, HoldPictures, SendContext, useDataSources } = loaded;
+  const { Renderer, thingyLibrary, SendContext, useDataSources } = loaded;
   const empty = parsed === "empty";
 
   return (

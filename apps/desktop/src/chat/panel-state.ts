@@ -8,7 +8,8 @@ export type FilePreview = "pdf" | "text" | "markdown" | "page" | "sheet" | "mode
 /// What the panel shows.
 export type PanelContent =
   /// `quiet` leaves the focus where it is, for one that opens by itself.
-  | { kind: "file"; file: SentFile; preview: FilePreview; quiet: boolean }
+  /// `held`: it can hold text of a chat another person shared, so it reaches no other address.
+  | { kind: "file"; file: SentFile; preview: FilePreview; quiet: boolean; held: boolean }
   | { kind: "pictures"; pictures: ViewerPic[]; at: number }
   | { kind: "email"; email: EmailRef; title: string }
   /// The server's browser, live.
@@ -65,12 +66,26 @@ export function previewOf(file: Pick<SentFile, "name" | "mime" | "size">): FileP
   return text && file.size <= MAX_TEXT_BYTES ? "text" : null;
 }
 
+/// Files a browser would open, by extension.
+const WEB_EXTENSIONS = new Set(["html", "htm", "xhtml", "xht", "shtml", "mhtml", "mht", "svg", "svgz"]);
+
+/// How the panel shows `file` when it is held: any page that a browser would run, and Markdown of
+/// any size, stays in the panel.
+export function heldPreviewOf(file: Pick<SentFile, "name" | "mime" | "size">): FilePreview | null {
+  const mime = mimeOf(file), extension = named(file.name);
+  if (/^(text\/html|application\/xhtml\+xml|image\/svg\+xml|multipart\/related|message\/rfc822)$/.test(mime) || WEB_EXTENSIONS.has(extension)) return "page";
+  return DRAWN[extensionOf(file)] === "markdown" ? "markdown" : previewOf(file);
+}
+
+/// Whether a held file shown as `preview` stays in the app, as another app could load what it names.
+export const staysInApp = (preview: FilePreview | null) => preview === "page" || preview === "markdown";
+
 const untyped = (mime: string) => mime === "" || mime === "application/octet-stream";
 
 /// What makes `content` the same thing opened again.
 export function panelIdentity(content: PanelContent): string {
   switch (content.kind) {
-    case "file": return `file:${content.file.id}`;
+    case "file": return `file:${content.file.id}${content.held ? ":held" : ""}`;
     case "pictures": return `pictures:${content.pictures.map(picture => picture.file ? picture.file.id : picture.url).join(" ")}`;
     case "browser": return "browser";
     case "email": return `email:${content.email.app}:${content.email.id}:${content.email.account ?? ""}`;

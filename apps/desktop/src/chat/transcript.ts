@@ -108,6 +108,8 @@ export interface TranscriptState {
   background: BackgroundQuestions | null;
   /// Another person shared the chat, so any of its texts can repeat theirs.
   shared: boolean;
+  /// The chat's ID, `null` until it has one.
+  session: string | null;
 }
 
 /// Where a waiting approval shows instead of its turn: the prompt of the chat whose `body` is open.
@@ -142,7 +144,7 @@ function transcript(body: ChatBody): Transcript {
   const known = transcripts.get(body);
   if (known) return known;
 
-  const store = createStore<TranscriptState>(() => ({ turns: [], background: null, shared: false }));
+  const store = createStore<TranscriptState>(() => ({ turns: [], background: null, shared: false, session: null }));
   const made: Transcript = { store, view: createDocumentView(body), revision: 0, disposed: false };
   transcripts.set(body, made);
   flushSync(() => made.view.render(createElement(TranscriptView, { store, body })));
@@ -252,6 +254,12 @@ export const transcriptRevision = (body: ChatBody) => transcript(body).revision;
 export function invalidateTranscript(body: ChatBody) { transcript(body).revision++; }
 
 export function setBackground(body: ChatBody, background: BackgroundQuestions | null) { update(body, () => ({ background })); }
+
+/// The chat `body` shows.
+export function setSession(body: ChatBody, session: string) { if (transcript(body).store.getState().session !== session) update(body, () => ({ session })); }
+
+/// Whether what `turn` wrote and sent can repeat a chat that another person shared.
+export const repeatsShared = (turn: Turn) => viewOf(turn).copied || viewOf(turn).readShared || transcript(turn.body).store.getState().shared;
 
 /// Another person shared the chat `body` shows.
 export function setShared(body: ChatBody) { if (!transcript(body).store.getState().shared) update(body, () => ({ shared: true })); }

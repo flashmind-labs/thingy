@@ -3,7 +3,7 @@
 
 import {
   AmbientLight, type AnimationClip, AnimationMixer, Box3, Color, DirectionalLight, GridHelper, Group, HemisphereLight,
-  Mesh, MeshStandardMaterial, type Object3D, PerspectiveCamera, Scene, SRGBColorSpace, Texture,
+  LoadingManager, Mesh, MeshStandardMaterial, type Object3D, PerspectiveCamera, Scene, SRGBColorSpace, Texture,
   Vector3, WebGLRenderer,
 } from "three";
 import { onShownChange, pageShown } from "../ui/active.ts";
@@ -43,8 +43,8 @@ const clipName = (name: string, at: number) => name.trim() || `Clip ${at + 1}`;
 
 const gray = () => new MeshStandardMaterial({ color: 0xb8c4bd, roughness: 0.6, metalness: 0.05 });
 
-/// Parses `bytes` of a model file of extension `ext` into a scene node.
-async function parse(bytes: ArrayBuffer, ext: string): Promise<{ root: Object3D; clips: AnimationClip[] }> {
+/// Parses `bytes` of a model file of extension `ext` into a scene node. A `held` one reads only what it carries.
+async function parse(bytes: ArrayBuffer, ext: string, held: boolean): Promise<{ root: Object3D; clips: AnimationClip[] }> {
   if (ext === "stl") {
     // The loader keeps the file's own face normals.
     return { root: new Mesh(new STLLoader().parse(bytes), gray()), clips: [] };
@@ -59,7 +59,9 @@ async function parse(bytes: ArrayBuffer, ext: string): Promise<{ root: Object3D;
   }
 
   const glb = ext === "gltf" ? packGltf(bytes) : bytes;
-  const loader = new GLTFLoader();
+  const manager = new LoadingManager();
+  if (held) manager.setURLModifier(url => /^(data|blob):/.test(url) ? url : "data:,");
+  const loader = new GLTFLoader(manager);
   // Pictures decode off the main thread with createImageBitmap, from
   // their bytes: three's own bitmap loader fetches a blob: URL, which the
   // window's content policy refuses.
@@ -148,8 +150,8 @@ function packGltf(bytes: ArrayBuffer): ArrayBuffer {
 }
 
 /// Draws the model in `bytes` into `box`, filling it.
-export async function mountModel(box: HTMLElement, bytes: ArrayBuffer, ext: string): Promise<ModelView> {
-  const { root, clips } = await parse(bytes, ext);
+export async function mountModel(box: HTMLElement, bytes: ArrayBuffer, ext: string, held: boolean): Promise<ModelView> {
+  const { root, clips } = await parse(bytes, ext, held);
   // A retina screen's pixels are fine enough without multisampling, which
   // would cost four samples on each of them.
   const renderer = new WebGLRenderer({ antialias: devicePixelRatio < 2, alpha: true });

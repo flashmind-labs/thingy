@@ -11,6 +11,7 @@ import type { Member, PendingMember, People } from "../settings/people-state.ts"
 import type { WatchEvent } from "../settings/listeners-state.ts";
 import { type Appearance, UNSET, mergeAppearance, readAppearance } from "../ui/appearance-state.ts";
 import { MOBILE } from "../ui/platform.ts";
+import { decisionWire } from "../chat/approvals.ts";
 import type { BarEvent } from "../chat/runs.ts";
 import type { BrowserAct, BrowserView } from "../chat/browser-state.ts";
 import { parseMapCard, parseTripCard } from "../chat/shown-state.ts";
@@ -314,23 +315,6 @@ function thinkingWire(level: unknown): [number] | null {
     default:
       return null;
   }
-}
-
-function approvalDecisionWire(decision: unknown): [number] {
-  if (typeof decision === "string") {
-    switch (decision.toLowerCase()) {
-      case "allow":
-      case "once":
-        return [0];
-      case "always":
-      case "session":
-        return [1];
-      case "deny":
-      default:
-        return [2];
-    }
-  }
-  return [2];
 }
 
 /// The panel watching the server's browser, at most one.
@@ -1300,8 +1284,7 @@ export async function webInvoke<T = unknown>(
       return (await client.call("AnswerApproval", {
         session_id: uuidBytes(args.session),
         query_id: strArg(args, "queryId"),
-        decision: approvalDecisionWire(args.decision),
-        for_session: strArg(args, "decision") === "session",
+        ...decisionWire(args.decision),
         secrets: true,
         choices: true,
         browser: true,

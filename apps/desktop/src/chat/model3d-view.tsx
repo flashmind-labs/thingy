@@ -5,7 +5,7 @@ import { mountModel, type Animation, type ModelView } from "./model3d.ts";
 
 type State = { kind: "drawing" } | { kind: "drawn"; view: ModelView } | { kind: "failed"; message: string };
 
-export default function ModelStage({ bytes, extension }: { bytes: Uint8Array<ArrayBuffer>; extension: string }) {
+export default function ModelStage({ bytes, extension, held }: { bytes: Uint8Array<ArrayBuffer>; extension: string; held: boolean }) {
   const stage = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<State>({ kind: "drawing" });
 
@@ -14,7 +14,7 @@ export default function ModelStage({ bytes, extension }: { bytes: Uint8Array<Arr
     if (!box) return;
     let active = true, view: ModelView | null = null;
 
-    mountModel(box, bytes.slice().buffer, extension).then(mounted => {
+    mountModel(box, bytes.slice().buffer, extension, held).then(mounted => {
       if (!active) return mounted.dispose();
       view = mounted;
       setState({ kind: "drawn", view });
@@ -23,7 +23,7 @@ export default function ModelStage({ bytes, extension }: { bytes: Uint8Array<Arr
       if (active) setState({ kind: "failed", message: error instanceof Error && error.message.startsWith("It needs") ? error.message : "Could not draw this model. Try opening it in another app." });
     });
     return () => { active = false; view?.dispose(); };
-  }, [bytes, extension]);
+  }, [bytes, extension, held]);
 
   return <div className="cc-model">
     <div className="cc-model-stage" ref={stage} data-owns-touch="">

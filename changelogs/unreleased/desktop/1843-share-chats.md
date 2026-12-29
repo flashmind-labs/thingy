@@ -15,9 +15,11 @@
   something as you.
 - Desktop, phone and web: when the assistant reads a shared chat from one of your own chats, its cards and pictures there
   wait for your click too, and its links show where they go.
+- Desktop, phone and web: in a shared chat, and where the assistant read one, pictures that a tool sends wait for your
+  click, and a page that Thingy wrote opens only when you click it, with no internet and no scripts.
 
 ### Fixed
 
 - Desktop: holding down the shortcut that allows or denies no longer answers a card that has just come.
 - Desktop, phone and web: a dialog with a question no longer runs off the side of a narrow screen.
-- Web: sending a message, and following a reply that another device started, no longer fail.
+- Web: a message, an answer to an approval and a request to follow a reply go out in the form that the server reads.

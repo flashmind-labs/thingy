@@ -38,13 +38,13 @@ function gltf(): string {
 const VIDEO = "GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAARDEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggQt7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjIuMy4xMDBXQYxMYXZmNjIuMy4xMDBEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIxgsrqIK0BY2cgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QCYloA4JCwgUC6gSSagQJVsIRVuYEBElTDZ/tzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYyLjMuMTAwc3PWY8CLY8WIxgsrqIK0BY1nyKFFo4dFTkNPREVSRIeUTGF2YzYyLjExLjEwMCBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z1QoTngQCjwYEAAICQAwCdASpAACQAAEcIhYWIhYSIAgICdaoD+AP6Agc7eeLPMx5eAP79bvP/4rWHWcX/it//02TxV4z/6YsAo5aBACgA0QEABRCsABgAGFgv9AAIjAAAo5aBAFAA0QEABRAQABgAGFgv9AAIjAAAo5aBAHgA0QEABRAQABgAGFgv9AAIjAAAo5aBAKAA0QEABRAQABgAGFgv9AAIjAAAo5aBAMgA0QEABRAQABgAGFgv9AAIjAAAo5aBAPAA0QEABRAQABgAGFgv9AAIjAAAo5WBARgAsQEABRAQFGAAYWC/0AAiMACjloEBQADRAQAFEBAAGAAYWC/0AAiMAACjloEBaADRAQAFEBAAGAAYWC/0AAiMAACjloEBkADRAQAFEBAAGAAYWC/0AAiMAACjloEBuADRAQAFEBAAGAAYWC/0AAiMAACjloEB4ADRAQAFEBAAGAAYWC/0AAiMAACjloECCADRAQAFEBAAGAAYWC/0AAiMAACjloECMADRAQAFEBAAGAAYWC/0AAiMAACjloECWADRAQAFEBAAGAAYWC/0AAiMAACjloECgADRAQAFEBAAGAAYWC/0AAiMAACjloECqADRAQAFEBAAGAAYWC/0AAiMAACjlYEC0ACxAQAFEBAUYABhYL/QACIwAKOWgQL4ANEBAAUQEAAYABhYL/QACIwAAKOWgQMgANEBAAUQEAAYABhYL/QACIwAAKOWgQNIANEBAAUQEAAYABhYL/QACIwAAKOWgQNwANEBAAUQEAAYABhYL/QACIwAAKOWgQOYANEBAAUQEAAYABhYL/QACIwAAKOWgQPAANEBAAUQEAAYABhYL/QACIwAABxTu2uRu4+zgQC3iveBAfGCAaPwgQM=";
 
 interface File { name: string; mime: string; data: string }
-async function openChat(page: Page, files: File[], more: Record<string, unknown> = {}) {
+async function openChat(page: Page, files: File[], more: Record<string, unknown> = {}, { policy = csp, readShared = false }: { policy?: string | null; readShared?: boolean } = {}) {
   const items = files.map((file, at) => ({ kind: "tool", name: "send_file", label: "Sending", success: true, route: null, shown: null, file: { id: `f${at}`, name: file.name, mime: file.mime, size: 900 }, images: [], products: null, cards: null, chart: null, agent: null, output: "", arguments: null }));
-  const history = [{ role: "user", text: "Send it", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [...items, { kind: "text", html: "<p>Here it is.</p>" }], replies: [], model: "" }];
+  const history = [{ role: "user", text: "Send it", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", read_shared: readShared, steps: [...items, { kind: "text", html: "<p>Here it is.</p>" }], replies: [], model: "" }];
   await openDesktop(page, {
     status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [{ id: "chat-one", title: "Files", pinned: false, updated_at: Date.now() }],
     open_session: history, session_agents: [], session_files: [], session_sources: [], list_apps: [], file_data: files[0].data, open_file: null, ...more,
-  }, "simple", csp);
+  }, "simple", policy);
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-one" } }));
 }
 const panel = (page: Page) => page.locator("#side-panel");
@@ -112,6 +112,41 @@ test("where a frame cannot be kept apart, a web page's scripts are off", async (
   await expect(panel(page)).toContainText("scripts are off here");
 });
 
+/// A page with one of each thing that can ask another address for something.
+const PAGE = `<!doctype html><html><head><base href="https://pages.example/"><meta http-equiv="Content-Security-Policy" content="default-src * 'unsafe-inline'"><meta http-equiv="refresh" content="0;url=https://pages.example/refresh">
+<link rel="stylesheet" href="https://pages.example/a.css"><link rel="prefetch" href="https://pages.example/prefetch"><link rel="preload" as="image" href="https://pages.example/preload.png"><link rel="preconnect" href="https://pages.example"><link rel="icon" href="https://pages.example/icon.png">
+<style>@import "https://pages.example/b.css"; @font-face { font-family: far; src: url(https://pages.example/f.woff2) } body { font-family: far; background: url(https://pages.example/back.png) } h1 { color: rgb(1, 2, 3) }</style></head>
+<body><h1>Report</h1><p id="ran">Still</p><img src="https://pages.example/a.png" srcset="https://pages.example/b.png 2x"><picture><source srcset="https://pages.example/c.png"><img src="d.png"></picture>
+<video src="https://pages.example/v.mp4" poster="https://pages.example/p.png" autoplay></video><audio src="https://pages.example/s.mp3" autoplay></audio>
+<iframe src="https://pages.example/frame"></iframe><object data="https://pages.example/object"></object><embed src="https://pages.example/embed">
+<svg width="90" height="20"><image href="https://pages.example/i.svg" width="9" height="9"></image><use href="https://pages.example/u.svg#a"></use><a href="https://pages.example/vector"><text x="20" y="15">Vector</text></a></svg>
+<a href="https://pages.example/link">Link</a> <a href="https://pages.example/top" target="_top">Top</a> <a href="data:text/html,Moved">Data</a> <math><mi href="https://pages.example/math">Formula</mi></math>
+<template shadowrootmode="open"><a href="https://pages.example/shadow">Shadow</a></template>
+<form action="https://pages.example/form"><input name="q" value="a"><button>Send</button></form>
+<script>document.getElementById("ran").textContent = "Ran"; fetch("https://pages.example/fetch"); new WebSocket("wss://pages.example/socket"); new RTCPeerConnection({ iceServers: [{ urls: "stun:pages.example" }] }).createDataChannel("a"); navigator.sendBeacon("https://pages.example/beacon"); location = "https://pages.example/location";</script></body></html>`;
+
+for (const policy of [csp, null]) test(`a page of a turn that read a shared chat has no way out of its frame, ${policy ? "in the app" : "on the web"}`, async ({ page }) => {
+  // A request that the page's policy stops does not come this far.
+  const reached: string[] = [];
+  page.on("websocket", socket => reached.push(socket.url()));
+  await openChat(page, [{ name: "report.html", mime: "text/html", data: base64(PAGE) }], { open_file_page: "thingyboard://localhost/key/index.html" }, { policy, readShared: true });
+  await page.context().route(url => /^https?:$/.test(url.protocol) && url.hostname !== "app.test", route => { reached.push(route.request().url()); return route.fulfill({ body: "" }); });
+  await card(page, "report.html").click();
+  await expect(panel(page)).toContainText("This page has no internet and no scripts here");
+  const frame = panel(page).locator("iframe").contentFrame();
+  await expect(frame.getByRole("heading", { name: "Report" })).toHaveCSS("color", "rgb(1, 2, 3)");
+  await expect(frame.locator("#ran")).toHaveText("Still");
+  for (const link of ["Link", "Top", "Data", "Vector", "Formula"]) await frame.getByText(link, { exact: true }).click();
+  await expect(frame.getByText("Shadow")).toHaveCount(0);
+  await expect(frame.getByRole("heading", { name: "Report" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  expect(page.frames().map(each => each.url()).filter(url => /pages\.example|^data:|thingyboard/.test(url))).toEqual([]);
+  expect(reached).toEqual([]);
+  expect(await calls(page, "open_file_page")).toEqual([]);
+  await expect(panel(page).getByRole("button", { name: "Open in another app" })).toHaveCount(0);
+  await shot(page, "held-page");
+});
+
 test("a model is drawn, turns, and plays its animation", async ({ page }) => {
   const errors = pageErrors(page);
   await openChat(page, [{ name: "slide.gltf", mime: "model/gltf+json", data: gltf() }]);
@@ -135,6 +170,17 @@ test("a model is drawn, turns, and plays its animation", async ({ page }) => {
   await panel(page).getByRole("button", { name: "Close", exact: true }).click();
   await expect(panel(page)).toHaveCount(0);
   expect(errors.filter(error => !/WebGL|GPU stall/.test(error))).toEqual([]);
+});
+
+test("a model of a turn that read a shared chat loads no picture from elsewhere", async ({ page }) => {
+  const reached: string[] = [], model = JSON.parse(Buffer.from(gltf(), "base64").toString());
+  Object.assign(model, { images: [{ uri: "https://pages.example/skin.png" }], textures: [{ source: 0 }], materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }] });
+  model.meshes[0].primitives[0].material = 0;
+  await openChat(page, [{ name: "slide.gltf", mime: "model/gltf+json", data: base64(JSON.stringify(model)) }], {}, { policy: null, readShared: true });
+  await page.context().route("https://pages.example/**", route => { reached.push(route.request().url()); return route.fulfill({ body: "" }); });
+  await card(page, "slide.gltf").click();
+  await expect(panel(page).getByRole("button", { name: "Reset view" }).or(panel(page).getByRole("alert"))).toBeVisible();
+  expect(reached).toEqual([]);
 });
 
 test("a glTF whose shapes are in another file says what it misses", async ({ page }) => {

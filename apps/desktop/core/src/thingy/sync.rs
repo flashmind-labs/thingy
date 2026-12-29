@@ -61,6 +61,11 @@ struct Synced {
     /// Read from a copy before `INDEX_VERSION`: shown until the first page,
     /// which replaces it as after a reset.
     outdated: bool,
+    /// More pages of updates wait. The mark of a turn that read a shared chat
+    /// can be in one of them, apart from its reply.
+    behind: bool,
+    /// The chats shown meanwhile, to show again with all of the marks.
+    shown_behind: HashSet<Uuid>,
     last: i64,
     chats: HashMap<Uuid, ChatInfo>,
     messages: HashMap<Uuid, BTreeMap<i64, ChatMessage>>,
@@ -102,6 +107,9 @@ struct Index {
     /// Copies from before this field count as whole.
     #[serde(default = "whole")]
     ready: bool,
+    /// As `Synced::behind`.
+    #[serde(default)]
+    behind: bool,
 }
 
 fn whole() -> bool {
@@ -130,6 +138,7 @@ impl Chats {
             .and_then(|bytes| serde_json::from_slice::<Index>(&bytes).ok());
         if let Some(index) = index {
             synced.ready = index.ready;
+            synced.behind = index.behind;
             synced.outdated = index.version < INDEX_VERSION;
             synced.last = if synced.outdated { 0 } else { index.last };
             synced.alerts = index.alerts.into_iter().collect();
@@ -241,9 +250,13 @@ impl Chats {
         }
 
         synced.last = page.last;
+        synced.behind = page.more;
+
         if !page.more {
             synced.ready = true;
+            changed.sessions.extend(mem::take(&mut synced.shown_behind));
         }
+
         if let Err(e) = self.save(&synced, &touched, &gone) {
             log::warn!("saving chats: {e:#}");
         }
@@ -282,6 +295,7 @@ impl Chats {
             chats: synced.chats.values().cloned().collect(),
             alerts: synced.alerts.iter().copied().collect(),
             ready: synced.ready,
+            behind: synced.behind,
         };
         write(&self.dir.join("index.json"), &serde_json::to_vec(&index)?)?;
         Ok(())
@@ -482,15 +496,21 @@ impl Chats {
 
     /// Session `id`'s turns, or `None` when the copy does not have it.
     pub fn session(&self, id: Uuid) -> Option<Vec<Turn>> {
-        let synced = self.synced();
+        let mut synced = self.synced();
         let chat = synced.chats.get(&id)?;
 
         if !synced.ready || !matches!(chat.kind, ChatKind::Session {}) {
             return None;
         }
 
-        let messages = synced.messages.get(&id)?;
-        Some(turns(messages.values(), synced.outdated))
+        let unsure = synced.outdated || synced.behind;
+        let turns = turns(synced.messages.get(&id)?.values(), unsure);
+
+        if synced.behind {
+            synced.shown_behind.insert(id);
+        }
+
+        Some(turns)
     }
 }
 
@@ -571,14 +591,14 @@ fn chat_file(dir: &Path, id: Uuid) -> PathBuf {
 /// and thinking go in order on one reply, with its suggested replies, and a
 /// waiting approval follows its turn. A step from another turn than the open
 /// one, such as a routine's notice with no turn, closes it, so the turn
-/// before keeps its own steps. A copy that is `outdated` cannot say which turns
+/// before keeps its own steps. A copy that is `unsure` cannot say which turns
 /// read a chat that another person shared, so each may have.
 fn turns<'a>(
     messages: impl IntoIterator<Item = &'a ChatMessage, IntoIter: Clone>,
-    outdated: bool,
+    unsure: bool,
 ) -> Vec<Turn> {
     let messages = messages.into_iter();
-    let readers = Readers::new(messages.clone(), outdated);
+    let readers = Readers::new(messages.clone(), unsure);
     let mut out = Vec::new();
     let mut open = OpenTurn::default();
 
@@ -704,17 +724,17 @@ struct Readers {
 }
 
 impl Readers {
-    fn new<'a>(messages: impl Iterator<Item = &'a ChatMessage>, outdated: bool) -> Self {
+    fn new<'a>(messages: impl Iterator<Item = &'a ChatMessage>, unsure: bool) -> Self {
         let openers: HashMap<i64, bool> = messages
             .filter_map(|message| match &message.body {
                 MessageBody::User { turn, .. } | MessageBody::Scheduled { turn, .. } => {
                     let id = message.turn_id.unwrap_or(message.id);
-                    Some((id, turn.read_shared || outdated))
+                    Some((id, turn.read_shared || unsure))
                 }
                 _ => None,
             })
             .collect();
-        let unknown = outdated || openers.values().any(|read| *read);
+        let unknown = unsure || openers.values().any(|read| *read);
         Self { openers, unknown }
     }
 

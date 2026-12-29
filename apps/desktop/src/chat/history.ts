@@ -1,6 +1,6 @@
 import { sourceSite } from "../ui/format.ts";
 import { turnState } from "./turn-state.ts";
-import { batchViews, placeTurns, prependTurns, setShared, setView, shownTurn, transcriptRevision, turnElement, turnsOf, viewOf, type Turn } from "./transcript.ts";
+import { batchViews, placeTurns, prependTurns, setSession, setShared, setView, shownTurn, transcriptRevision, turnElement, turnsOf, viewOf, type Turn } from "./transcript.ts";
 import { savedCard } from "./shown-state.ts";
 import { turnAt } from "./jump-state.ts";
 import { askText, drawWork, failed, makeTurn, newTurn, suggestions, toolOutput } from "./turns.ts";
@@ -278,6 +278,7 @@ export function drawHistory(id: string, turns: HistoryTurn[]) {
   const kept = turns.findIndex(t => t.role === "user" && t.at === shown);
   const start = kept >= 0 ? kept : windowStart(turns.map(t => t.role), HISTORY_CHUNK);
   undrawn.set(b, turns.slice(0, start));
+  setSession(b, id);
   if (senders.getState()[id] || turns.some(t => "copied" in t && t.copied === true)) setShared(b);
 
   if (!watching.has(b)) {

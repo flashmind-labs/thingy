@@ -27,6 +27,20 @@ export interface Asking {
 /// The user's answer to an approval card.
 export type Decision = "allow" | "session" | "always" | "deny";
 
+/// What `AnswerApproval` takes for each: `ApprovalDecision` in crates/proto, by its numbers, and
+/// whether the answer covers the rest of the chat.
+interface DecisionWire { decision: [number]; for_session: boolean }
+const DECISIONS: Record<Decision, DecisionWire> = {
+  deny: { decision: [0], for_session: false },
+  allow: { decision: [1], for_session: false },
+  session: { decision: [1], for_session: true },
+  always: { decision: [2], for_session: false },
+};
+
+/// `said` as the server reads it. What is no decision denies.
+export const decisionWire = (said: unknown): DecisionWire =>
+  DECISIONS[typeof said === "string" && Object.hasOwn(DECISIONS, said) ? said as Decision : "deny"];
+
 /// A routine asking for a grant (`request_grant`). A grant always ends, so
 /// its card has no Always, and the Always key allows it.
 export const forRoutine = (action: string | null | undefined) => /for a routine$/.test(action ?? "");

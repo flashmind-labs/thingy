@@ -3,13 +3,12 @@
 // components draw it with the skin's tokens. The assistant's instructions for
 // writing a block are generated from this library, so the two cannot drift:
 // `npm run openui-prompt` writes them where the server includes them.
-import { createContext, lazy, Suspense, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { createContext, lazy, Suspense, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { action, createLibrary, defineComponent, reactive, tagSchemaId, useFormName, useIsStreaming, useStateField, useTriggerAction, FormNameContext } from "@openuidev/react-lang";
 import { z } from "zod/v4";
 import { ChartPlot } from "../chat/chart-plot.tsx";
 import { chartColor, type Chart } from "../chat/charts.ts";
-import { heldPicture } from "../share/held-picture.ts";
-import { pressedInView, settle } from "../share/steady.ts";
+import { HoldPictures, useHeldPicture } from "../share/held-picture-view.tsx";
 import { sourceSite } from "./format.ts";
 import { linePlot } from "./openui-lines.ts";
 import { eventPick, mediaPick, placePick, productPick, type Pick } from "./openui-picks.ts";
@@ -41,29 +40,8 @@ function safeWebUrl(raw: string | undefined): string | null {
   }
 }
 
-/// Whether pictures wait for a press, as in a chat another person shared: the assistant can
-/// repeat an address of theirs, or put what it read into one.
-export const HoldPictures = createContext(false);
-
-/// How a form sends its message in such a chat: it is shown first, and `done` runs once it went out.
+/// How a form sends its message in a chat another person shared: it is shown first, and `done` runs once it went out.
 export const SendContext = createContext<((message: string, done: () => void) => void) | null>(null);
-
-/// Whether a picture may load, and the place that shows until then.
-function useHeldPicture(url: string | null, alt: string): ReactNode | null {
-  const hold = useContext(HoldPictures);
-  const [loaded, setLoaded] = useState<string | null>(null), [read, setRead] = useState<string | null>(null);
-  if (!hold || url === null || loaded === url) return null;
-  const place = heldPicture(url, alt);
-  if (!place) return null;
-  const all = place.rest === null || read === url;
-  const load = (event: MouseEvent<HTMLElement>) => {
-    event.stopPropagation();
-    const button = event.currentTarget;
-    // A long address shows whole first, as its end can hold what the card loaded.
-    pressedInView(() => { if (all) return setLoaded(url); setRead(url); settle(button); })(event);
-  };
-  return <button type="button" className="dheldpic" title="Load picture" aria-label={place.label} onClick={load}><b>{all ? place.rest ?? place.address : place.address}</b><small>{place.alt}</small></button>;
-}
 
 /// A product thumbnail over its placeholder once loaded; a broken one collapses away.
 function ProductThumb({ url }: { url: string }) {

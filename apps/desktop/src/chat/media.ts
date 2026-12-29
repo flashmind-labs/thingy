@@ -5,7 +5,7 @@ import { IMAGE_TYPES } from "./compose-text.ts";
 import { focusAsk } from "./chat.ts";
 import { $, bar } from "../bar/core.ts";
 import { openPanel, openPanelElement } from "./panel.ts";
-import { previewOf } from "./panel-state.ts";
+import { heldPreviewOf, previewOf, staysInApp } from "./panel-state.ts";
 import { invoke } from "../ui/tauri.ts";
 import { pushLayer } from "../ui/escape.ts";
 
@@ -162,10 +162,12 @@ export function viewerKeys(e: KeyboardEvent, cmd: boolean) {
 }
 
 /// Opens a file from the chat: in the window's side panel when that can show it, else in its own app.
-export async function openFile(file: SentFile): Promise<void> {
-  const picture = picMime(file), preview = previewOf(file);
+/// A `held` page never opens in another app, which would let it reach the internet.
+export async function openFile(file: SentFile, held: boolean): Promise<void> {
+  const picture = picMime(file), preview = held ? heldPreviewOf(file) : previewOf(file);
   if (picture !== null && openPanel({ kind: "pictures", pictures: [{ file: { ...file, mime: picture } }], at: 0 })) return;
-  if (preview !== null && openPanel({ kind: "file", file, preview, quiet: false })) return;
+  if (preview !== null && openPanel({ kind: "file", file, preview, quiet: false, held })) return;
+  if (held && staysInApp(preview)) throw new Error("Open this chat in the window to see it.");
   await invoke("open_file", { id: file.id, name: file.name, mime: file.mime || null });
 }
 
