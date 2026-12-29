@@ -45,3 +45,14 @@ for (const application of [
     assert.equal(run(), first);
   });
 }
+
+// Android hands the app each address that one of these matches, so they stay narrow.
+test("Android opens share links and no other address", () => {
+  const config = JSON.parse(
+    readFileSync("src-tauri/tauri.android.conf.json", "utf8"),
+  );
+  assert.deepEqual(config.plugins["deep-link"].mobile, [
+    { scheme: ["thingy"], host: "share" },
+    { scheme: ["https"], host: "thingy.flashmind.com", path: ["/s"] },
+  ]);
+});

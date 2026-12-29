@@ -19,6 +19,8 @@ use uuid::Uuid;
 
 /// What starts a share link that opens the app.
 pub(crate) const LINK: &str = "thingy://share#";
+/// The same link as a web address, which Android hands the app as it is.
+pub(crate) const WEB_LINK: &str = "https://thingy.flashmind.com/s#";
 
 /// The share link the app was opened with, until the window takes it. It has
 /// its own place, as a `CenterTarget` goes into notifications and events.

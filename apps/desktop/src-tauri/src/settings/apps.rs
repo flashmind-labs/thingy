@@ -411,7 +411,8 @@ pub fn open_link(app: &AppHandle, url: &str) {
         return crate::thingy::assistant::open_link(app, url);
     }
 
-    if url.starts_with(crate::chat::shares::LINK) {
+    if url.starts_with(crate::chat::shares::LINK) || url.starts_with(crate::chat::shares::WEB_LINK)
+    {
         return crate::chat::shares::open_link(app, url);
     }
 
