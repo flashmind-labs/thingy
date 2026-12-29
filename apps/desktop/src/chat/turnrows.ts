@@ -4,9 +4,9 @@ import { quotedMarkdown } from "./copy-markdown.ts";
 import { copy, writeClipboard } from "../ui/parts.ts";
 import { COPY_ICON, ICON } from "../ui/icons.tsx";
 
-/// The content width, in pixels, from which a table may leave the reply's 640px column. One a little
-/// wider than the column wraps a cell or two instead, and stays in line with the text.
-const WIDE_TABLE = 768;
+/// The content width, in pixels, from which a table may leave the reply's 680px of text. One a little
+/// wider than the text wraps a cell or two instead, and stays in line with the text.
+const WIDE_TABLE = 808;
 /// About what a character and the room between two columns take in a reply's table.
 const CHARACTER = 7.3, COLUMN_GAP = 28;
 

@@ -179,7 +179,7 @@ test("the chat sits in the middle of a wide window", async ({ page }) => {
   await page.setViewportSize({ width: 1800, height: 900 });
   await openChat(page, [{ name: "one.wav", mime: "audio/wav", data: wav() }]);
   const room = (await page.locator("#main").boundingBox())!, prompt = (await page.locator("#bar .dinput.dgrow").boundingBox())!;
-  expect(prompt.width).toBeCloseTo(680, 0);
+  expect(prompt.width).toBeCloseTo(960, 0);
   expect(Math.abs(prompt.x + prompt.width / 2 - room.x - room.width / 2)).toBeLessThan(2);
   await shot(page, "wide");
 });

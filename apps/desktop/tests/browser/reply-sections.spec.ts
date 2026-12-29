@@ -34,20 +34,25 @@ test("a long reply lists its sections beside it, marks the one being read and go
 
   const text = (await page.locator("#body .dreplytext").last().boundingBox())!, beside = (await list(page).boundingBox())!, prompt = (await page.locator("#bar .dinput.dgrow").boundingBox())!;
   expect(beside.x).toBeGreaterThan(text.x + text.width);
-  expect(text.width).toBeCloseTo(640, 0);
-  expect(prompt.x + prompt.width).toBeCloseTo(text.x + text.width, 0);
+  const sent = (await page.locator("#body .dcoderen.user").last().boundingBox())!;
+  expect(text.width).toBeCloseTo(680, 0);
+  expect(beside.x + beside.width).toBeLessThanOrEqual(prompt.x + prompt.width);
+  // The two sides of the chat stand apart: what the user sent ends at the message box's edge, past the reply.
+  expect(sent.x + sent.width).toBeCloseTo(prompt.x + prompt.width, 0);
+  expect(sent.x + sent.width).toBeGreaterThan(text.x + text.width + 200);
   expect(await page.locator("#body").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
 });
 
-test("the chat makes room for the sections in a window too narrow to centre both", async ({ page }) => {
-  await page.setViewportSize({ width: 1290, height: 900 });
+test("the chat makes room for the sections in a narrower window", async ({ page }) => {
+  await page.setViewportSize({ width: 1210, height: 900 });
   await openChat(page, [asked("Tell me in detail", 1), said(reply())]);
   const room = (await page.locator("#main").boundingBox())!, text = (await page.locator("#body .dreplytext").boundingBox())!, beside = (await list(page).boundingBox())!;
-  expect(room.width).toBeLessThan(1136);
+  expect(room.width).toBeLessThan(1008);
   await expect(list(page).locator(".dsections-list")).toBeVisible();
   expect(beside.x).toBeGreaterThan(text.x + text.width);
   expect(beside.x + beside.width).toBeLessThanOrEqual(room.x + room.width);
-  expect(text.width).toBeCloseTo(640, 0);
+  expect(text.width).toBeGreaterThanOrEqual(640);
+  expect(text.width).toBeLessThan(680);
   expect(await page.locator("#body").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
 });
 
