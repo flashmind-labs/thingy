@@ -6,7 +6,7 @@ use super::{Hit, did::redact, embeddings::Cut, when::local_instant};
 use crate::protocol::{AgentAction, AgentName};
 use crate::{
     account::user::User,
-    agent::shared_chat::{is_quote, learnable},
+    agent::shared_chat::{Results, is_quote},
     agent::subagents::Kind,
     apps::permissions::went_through,
     protocol::MemorySource,
@@ -149,7 +149,9 @@ enum StepBody {
         /// What the step showed when it ran, such as `On the Mac: click "Save"`.
         description: Option<String>,
         args: Value,
+        /// What it returned, as far as memory may learn from it.
         output: String,
+        worked: bool,
     },
     /// A line of a live voice talk, which is not in the chat.
     Live(String),
@@ -197,8 +199,18 @@ impl ChatView {
         let mut steps = Vec::new();
         let mut earlier: Vec<(String, String)> = Vec::new();
         let mut last = None;
+        let mut results = Results::default();
 
         for entry in entries.iter().filter(|entry| !is_quote(entry)) {
+            // In the turns before too: the new part can start inside one.
+            let learned = match &entry.kind {
+                EntryKind::User { .. } => {
+                    results.turn_opens();
+                    ""
+                }
+                EntryKind::Tool { output, .. } => results.learnable(output),
+                _ => "",
+            };
             let new = entry.timestamp >= source.since;
 
             if !new {
@@ -239,7 +251,8 @@ impl ChatView {
                         name: call.name.clone(),
                         description: source.descriptions.get(call_id).cloned(),
                         args: call.arguments.clone(),
-                        output: learnable(&call.name, output).to_owned(),
+                        output: learned.to_owned(),
+                        worked: went_through(output),
                     }
                 }
                 _ => continue,
@@ -306,12 +319,13 @@ impl ChatView {
                 description,
                 args,
                 output,
+                worked,
             } => {
                 let what = match description {
                     Some(description) => format!("{name} ({})", description.trim()),
                     None => name.clone(),
                 };
-                let outcome = if went_through(output) {
+                let outcome = if *worked {
                     "result"
                 } else {
                     "failed or not done"

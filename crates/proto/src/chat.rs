@@ -517,6 +517,11 @@ ffi_structs! {
         pub revision: TurnRevision,
         /// Absent only for a revision the client already has.
         pub entries: Option<Vec<HistoryEntry>>,
+        /// It came with a chat that another person shared: the caller did not send
+        /// it, so it cannot be sent again or edited. `HistoryEntry` cannot say so,
+        /// as its variants never gain a field.
+        #[serde(default)]
+        pub copied: bool,
     }
 
     pub struct SessionPage {
@@ -587,6 +592,9 @@ ffi_structs! {
         /// In milliseconds since the Unix epoch.
         pub timestamp: i64,
         pub body: MessageBody,
+        /// As `SyncedTurn::copied`.
+        #[serde(default)]
+        pub copied: bool,
     }
 
     /// What a turn ran with. It sits on the message that opened the turn and

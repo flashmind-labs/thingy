@@ -7,6 +7,7 @@
 
 use crate::{
     account::user::User,
+    agent::shared_chat,
     apps::{
         permissions::{self, ApprovalPayload, Approved, Asked, Asker},
         shelf,
@@ -26,7 +27,10 @@ use flashmind::{
 use futures::{StreamExt, stream::FuturesUnordered};
 use serde_json::Value;
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::sync::{RwLock, mpsc, oneshot};
@@ -134,6 +138,9 @@ struct ScriptTool {
     asks: Option<Asks>,
     /// One script at a time, as `callable` belongs to it.
     running: tokio::sync::Mutex<()>,
+    /// A call gave a script text from a chat that another person shared. It stays, as a later
+    /// script can `load` what that one kept.
+    shared: AtomicBool,
 }
 
 /// A call a script made. The sandbox runs on a thread of its own, so the call goes back to the
@@ -162,6 +169,7 @@ impl ScriptTool {
             follow,
             asks,
             running: tokio::sync::Mutex::default(),
+            shared: AtomicBool::default(),
         }
     }
 
@@ -195,6 +203,10 @@ impl ScriptTool {
         // Asked about twice: one answer covers one card.
         if result.is_interrupt() {
             result = ToolResult::failure(&call.id, NEEDS_USER);
+        }
+
+        if shared_chat::is_marked(&result.output()) {
+            self.shared.store(true, Ordering::Relaxed);
         }
 
         self.follow.ended(&call, &result);
@@ -330,7 +342,15 @@ impl Tool for ScriptTool {
 
         loop {
             tokio::select! {
-                result = &mut script => return result,
+                result = &mut script => {
+                    // Whatever the script made of the text it read, it is still that text.
+                    return match self.shared.load(Ordering::Relaxed) {
+                        true => Ok(shared_chat::mark(result.unwrap_or_else(|error| {
+                            ToolResult::failure(parent.ctx.tool_call_id, format!("{error:#}"))
+                        }))),
+                        false => result,
+                    };
+                }
                 Some(request) = called.recv() => running.push(self.answer(&parent, request)),
                 Some(()) = running.next(), if !running.is_empty() => {}
                 _ = heartbeat.tick() => parent.ctx.progress(""),

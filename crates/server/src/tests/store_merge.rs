@@ -371,3 +371,62 @@ async fn a_merge_keeps_the_better_of_two_openings_of_one_link() {
     ];
     assert_eq!(kept, expected.concat());
 }
+
+#[tokio::test]
+async fn a_merge_and_an_add_at_once_wait_for_each_other() {
+    let db = TestDb::new().await.expect("test database");
+    let store = db.store().await.expect("test store");
+    let source = account(&store, &key(52)).await;
+    let share = Uuid::new_v4();
+    let copy = crate::protocol::http::encode(&crate::protocol::SharedCopy {
+        title: "Trip".to_owned(),
+        messages: vec![crate::protocol::SharedText {
+            from: crate::protocol::Speaker::User,
+            text: "hi".to_owned(),
+            sent_at: 1_700_000_000_000,
+        }],
+    })
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO incoming_shares (id, user_id, sender_key, secret, secret_hash, code, state,
+             title, copy, expires_at)
+         VALUES ($1, $2, '\\x00', '\\x00', '\\x00', '', 'ready', 'Trip', $3, now())",
+    )
+    .bind(share)
+    .bind(&source)
+    .bind(copy)
+    .execute(&store.pool)
+    .await
+    .unwrap();
+
+    // A merge locks the user, and moves their shares later.
+    let mut merge = store.pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
+        .bind(&source)
+        .execute(&mut *merge)
+        .await
+        .unwrap();
+    let adding = {
+        let (store, user) = (store.clone(), UserKey::for_test(&source));
+        tokio::spawn(async move { store.add_incoming_share(&user, share).await })
+    };
+    let waits = "SELECT count(*) FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'";
+
+    while sqlx::query_scalar::<_, i64>(waits)
+        .fetch_one(&store.pool)
+        .await
+        .unwrap()
+        == 0
+    {
+        tokio::task::yield_now().await;
+    }
+
+    let moved = sqlx::query("UPDATE incoming_shares SET code = 'moved' WHERE id = $1")
+        .bind(share)
+        .execute(&mut *merge)
+        .await;
+    moved.expect("the merge does not wait for the add");
+    merge.commit().await.unwrap();
+    assert!(adding.await.unwrap().unwrap().is_ok());
+}

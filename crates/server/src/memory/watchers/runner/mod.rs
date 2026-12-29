@@ -5,7 +5,10 @@ use super::{
     transcript::{BUDGET, Transcript, transcript},
     trigger::{self, Cause, MAX_FAILURES, Timing},
 };
-use crate::agent::metering::{as_agent, for_job};
+use crate::agent::{
+    metering::{as_agent, for_job},
+    shared_chat::Results,
+};
 use crate::{
     account::user::User,
     app::{App, TurnKind},
@@ -436,10 +439,10 @@ async fn attempt(
         .store
         .chat_messages_after(job.chat, job.after, since, MAX_MESSAGES)
         .await?;
-    if messages.is_empty() {
+    let Some(first) = messages.first() else {
         // Only messages older than the lookback were left.
         return Ok(job.upto);
-    }
+    };
 
     let session = SessionRef {
         user: job.user.clone(),
@@ -462,7 +465,8 @@ async fn attempt(
     } else {
         HashMap::new()
     };
-    let transcript = transcript(&messages, &arguments, BUDGET);
+    let shared = app.store.read_shared_before(first).await?;
+    let transcript = transcript(&messages, &arguments, Results::after(shared), BUDGET);
     let model_job = match watcher.kind() {
         WatcherKind::Memory => TurnKind::Background,
         WatcherKind::Skills => TurnKind::SkillReviewer,

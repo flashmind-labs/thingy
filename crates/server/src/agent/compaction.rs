@@ -3,6 +3,7 @@
 use crate::{
     agent::metering,
     agent::models::ModelChoices,
+    agent::shared_chat,
     apps::permissions,
     protocol::{CompactionSettings, ContextUsage},
     store::{SessionRef, Store},
@@ -36,7 +37,7 @@ const KEEP_RECENT_TOKENS: u32 = 20_000;
 /// Older tool output longer than this is replaced by a short stub.
 const TRIM_OVER_CHARS: usize = 2000;
 /// Rough size of a token, to tell whether trimming was enough.
-const CHARS_PER_TOKEN: usize = 3;
+pub(crate) const CHARS_PER_TOKEN: usize = 3;
 
 /// The models a chat's context is measured by; `default` covers sessions without one.
 pub struct Summarizer<'a> {
@@ -266,10 +267,11 @@ fn trim_tool_output(conversation: &mut Conversation, keep_recent_tokens: u32) ->
             && output.len() > TRIM_OVER_CHARS
         {
             dropped += output.len();
-            *output = format!(
+            let note = format!(
                 "[{} KB of tool output dropped to save room. Call the tool again if it is needed.]",
                 output.len().div_ceil(1024)
             );
+            *output = shared_chat::in_place_of(output, note);
         }
     }
 

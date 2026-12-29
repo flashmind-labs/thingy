@@ -6,7 +6,7 @@ use crate::{
 };
 use crate::{
     account::user::UserKey,
-    agent::shared_chat::{is_quote, learnable},
+    agent::shared_chat::{Results, is_quote},
     memory::memories::clip,
     memory::starters::Generator,
     store::{NewSkill, SkillPatch, SkillRow, Store},
@@ -14,7 +14,7 @@ use crate::{
 use anyhow::{Context, Result};
 use flashmind::core::{ConversationEntry, EntryKind};
 use serde::Deserialize;
-use std::{collections::HashMap, fmt::Write};
+use std::fmt::Write;
 use uuid::Uuid;
 
 /// A chat is reviewed after this many turns since its last review.
@@ -215,11 +215,12 @@ pub fn list(skills: &[SkillRow]) -> Option<String> {
 /// The turns a review reads, written out; keeps the end when long.
 pub fn transcript<'a>(entries: impl IntoIterator<Item = &'a ConversationEntry>) -> String {
     let mut text = String::new();
-    let mut tools: HashMap<&str, &str> = HashMap::new();
+    let mut results = Results::default();
 
     for entry in entries.into_iter().filter(|entry| !is_quote(entry)) {
         match &entry.kind {
             EntryKind::User { content, .. } => {
+                results.turn_opens();
                 let _ = write!(text, "\n\nUser: {content}");
             }
             EntryKind::Assistant {
@@ -232,17 +233,16 @@ pub fn transcript<'a>(entries: impl IntoIterator<Item = &'a ConversationEntry>) 
                 }
 
                 for call in tool_calls.iter().flatten() {
-                    tools.insert(&call.id, &call.name);
                     let arguments = clip(&call.arguments.to_string(), TOOL_CLIP);
                     let _ = write!(text, "\n[call {} {arguments}]", call.name);
                 }
             }
-            EntryKind::Tool {
-                call_id, output, ..
-            } => {
-                let tool = tools.get(call_id.as_str()).copied().unwrap_or_default();
-                let output = clip(learnable(tool, output), TOOL_CLIP);
-                let _ = write!(text, "\n[result {output}]");
+            EntryKind::Tool { output, .. } => {
+                let _ = write!(
+                    text,
+                    "\n[result {}]",
+                    clip(results.learnable(output), TOOL_CLIP)
+                );
             }
             EntryKind::SystemPrompt(_) | EntryKind::Developer { .. } => {}
         }

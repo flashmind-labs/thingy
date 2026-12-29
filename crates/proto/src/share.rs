@@ -206,6 +206,34 @@ pub enum IncomingState {
     Unknown,
 }
 
+/// Why a share the caller opened has no copy.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    strum::EnumString,
+    strum::IntoStaticStr,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum IncomingRefusal {
+    /// The sender's server has nothing for the caller: the link is wrong, used,
+    /// cancelled or refused, or its time is over. It never says which.
+    Unavailable,
+    /// The copy came, and is longer than a chat can be to be added.
+    TooLong,
+    /// The copy came, and its text is too hard to check.
+    TooComplex,
+    /// The copy came, and has no text.
+    NoText,
+    #[serde(other)]
+    Unknown,
+}
+
 ffi_structs! {
     /// The text of a chat, as it is sent.
     pub struct SharedCopy {
@@ -263,6 +291,11 @@ ffi_structs! {
         /// The copy, once `Ready`: in the reply to `OpenShare`, and in the one
         /// share that `ListIncomingShares` names.
         pub copy: Option<SharedCopy>,
+        /// The copy is long: once added, the assistant starts with only its newest
+        /// part, and reads the rest when it needs it. For `Ready` and `Added`.
+        pub newest_only: bool,
+        /// Why there is no copy, once `Unavailable`.
+        pub refusal: Option<IncomingRefusal>,
         /// The name the caller saved the sender's key under.
         pub from: Option<String>,
     }

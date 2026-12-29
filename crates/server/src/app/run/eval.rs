@@ -477,7 +477,7 @@ impl App {
             secrets: false,
             bot: None,
         });
-        conversation.set_system(with_chat_lines(user, chat, prompt).await);
+        conversation.set_system(with_chat_lines(user, chat, prompt).await?);
         let can_map = gates::MAP_TOOLS.iter().any(|tool| registry.contains(tool));
         let can_schedule = gates::SCHEDULE_TOOLS
             .iter()

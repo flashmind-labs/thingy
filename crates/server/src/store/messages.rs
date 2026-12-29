@@ -352,6 +352,7 @@ impl StoredMessage {
             id: self.id,
             turn_id: self.turn_id,
             timestamp: self.timestamp(),
+            copied: self.copied,
             body,
         }
     }
@@ -876,7 +877,8 @@ impl Store {
                 SELECT id FROM messages WHERE chat_id = $1 AND id < $2
                 AND (turn_id = id OR turn_id IS NULL) ORDER BY id DESC LIMIT $4
              )
-             SELECT p.id, COALESCE(max(u.update_id), 0), count(*), array_agg(m.id)
+             SELECT p.id, COALESCE(max(u.update_id), 0), count(*), array_agg(m.id),
+                 bool_or(m.copied)
              FROM page p JOIN messages m ON m.chat_id = $1 AND
                  (m.turn_id = p.id OR (m.turn_id IS NULL AND m.id = p.id))
              LEFT JOIN updates u ON u.user_id = $3 AND u.message_id = m.id
@@ -914,6 +916,7 @@ impl Store {
             turns.push(SyncedTurn {
                 revision,
                 entries: (!known).then(Vec::new),
+                copied: row.try_get(4)?,
             });
         }
 

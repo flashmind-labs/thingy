@@ -110,6 +110,8 @@ sample_values! {
         ShareState::Cancelled, ShareState::Expired, ShareState::Unknown]
     IncomingState => [IncomingState::Waiting, IncomingState::Ready,
         IncomingState::Unavailable, IncomingState::Added, IncomingState::Unknown]
+    IncomingRefusal => [IncomingRefusal::Unavailable, IncomingRefusal::TooLong,
+        IncomingRefusal::TooComplex, IncomingRefusal::NoText, IncomingRefusal::Unknown]
     ModelUse => [ModelUse::Chat, ModelUse::Voice, ModelUse::Unknown]
     AgentName => [AgentName::ChatTurn, AgentName::MemoryKeeper, AgentName::Unknown]
     UsageGroup => [UsageGroup::Agent, UsageGroup::Model, UsageGroup::Provider, UsageGroup::Chat]

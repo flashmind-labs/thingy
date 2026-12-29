@@ -60,7 +60,7 @@ use crate::{
         search::WebAccess,
     },
 };
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
 use flashmind::{
     core::{Agent, Conversation, ConversationEntry},
@@ -1034,7 +1034,7 @@ impl App {
             secrets: allow_builtin(BotTool::Shell) && secrets_offered && !untrusted,
             bot: bot.as_ref(),
         });
-        conversation.set_system(with_chat_lines(user, chat, prompt).await);
+        conversation.set_system(with_chat_lines(user, chat, prompt).await?);
 
         let turn_label = if is_cron {
             "routine"
@@ -2506,17 +2506,17 @@ async fn with_user_lines(user: &User, prompt: String) -> String {
 }
 
 /// `with_user_lines`, and in a chat that another person shared a line that says so.
-pub(super) async fn with_chat_lines(user: &User, chat: Uuid, prompt: String) -> String {
+/// Fails when it cannot tell: a turn must not run without that line.
+pub(super) async fn with_chat_lines(user: &User, chat: Uuid, prompt: String) -> Result<String> {
+    let from = user
+        .shared_from(chat)
+        .await
+        .context("unable to read who shared the chat")?;
     let prompt = with_user_lines(user, prompt).await;
-
-    match user.shared_from(chat).await {
-        Ok(Some(from)) => format!("{prompt}\n\n{}", shared_chat::prompt_line(&from)),
-        Ok(None) => prompt,
-        Err(error) => {
-            log::warn!("unable to read who shared a chat: {error:#}; chat={chat}");
-            prompt
-        }
-    }
+    Ok(match from {
+        Some(from) => format!("{prompt}\n\n{}", shared_chat::prompt_line(&from)),
+        None => prompt,
+    })
 }
 
 /// The system prompt with the languages the user speaks, when known.

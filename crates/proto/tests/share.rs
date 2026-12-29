@@ -221,6 +221,69 @@ fn printing_a_made_share_does_not_show_its_link() {
     assert!(printed.contains("SecretText(hidden)"));
 }
 
+#[test]
+fn released_apps_read_messages_and_turns_that_say_they_are_copied() {
+    /// `ChatMessage` as released apps have it.
+    #[derive(Debug, PartialEq, serde::Deserialize)]
+    struct ReleasedMessage {
+        id: i64,
+        turn_id: Option<i64>,
+        timestamp: i64,
+        body: MessageBody,
+    }
+
+    /// `SyncedTurn` as released apps have it.
+    #[derive(Debug, PartialEq, serde::Deserialize)]
+    struct ReleasedTurn {
+        revision: TurnRevision,
+        entries: Option<Vec<HistoryEntry>>,
+    }
+
+    let message = ChatMessage {
+        id: 1,
+        turn_id: Some(1),
+        timestamp: 2,
+        body: MessageBody::Assistant {
+            content: "hi".to_owned(),
+        },
+        copied: true,
+    };
+    let read: ReleasedMessage = http::decode(&http::encode(&message).unwrap()).unwrap();
+    assert_eq!((read.id, read.body), (1, message.body));
+
+    let turn = SyncedTurn {
+        revision: TurnRevision {
+            id: 1,
+            update_id: 2,
+            count: 1,
+        },
+        entries: Some(vec![HistoryEntry::User {
+            content: "hi".to_owned(),
+            timestamp: 2,
+            auto: None,
+        }]),
+        copied: true,
+    };
+    let read: ReleasedTurn = http::decode(&http::encode(&turn).unwrap()).unwrap();
+    assert_eq!((read.revision, read.entries), (turn.revision, turn.entries));
+}
+
+/// A `HistoryEntry` is its fields in order, and a reader refuses one more. So
+/// `copied` is on the structs around it.
+#[test]
+fn a_history_entry_cannot_gain_a_field() {
+    let longer = (0u8, "hi", 2i64, None::<AutoPick>, true);
+    let bytes = http::encode(&longer).unwrap();
+    assert!(http::decode::<HistoryEntry>(&bytes).is_err());
+}
+
+#[test]
+fn an_unknown_refusal_is_read_as_unknown() {
+    let bytes = http::encode(&"later").unwrap();
+    let refusal: IncomingRefusal = http::decode(&bytes).unwrap();
+    assert_eq!(refusal, IncomingRefusal::Unknown);
+}
+
 /// `report_id` shares its base32 with `share_code`, and stored reports are
 /// named by it, so it may not change.
 #[test]

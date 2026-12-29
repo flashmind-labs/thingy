@@ -11,8 +11,8 @@ use super::{
 use crate::{
     account::{credentials::ShareOwner, user::User},
     protocol::{
-        ApiError, IncomingShare, PeerReceipt, PeerReply, PeerRequest, SHARE_ALPN, Session,
-        ShareTicket, SharedCopy, TicketError, http, share_code,
+        ApiError, IncomingRefusal, IncomingShare, PeerReceipt, PeerReply, PeerRequest, SHARE_ALPN,
+        Session, ShareTicket, SharedCopy, TicketError, http, share_code,
     },
     store::{IncomingRow, NewIncoming, NotAnswered},
 };
@@ -152,7 +152,12 @@ impl Shares {
         let mut redial = Redial::new(self.times);
 
         let pending = loop {
-            match self.store.pending_incoming_shares().await {
+            let read = async {
+                self.store.drop_expired_secrets().await?;
+                self.store.pending_incoming_shares().await
+            };
+
+            match read.await {
                 Ok(pending) => break pending,
                 Err(e) => log::warn!("unable to read the shares that wait: {e:#}"),
             }
@@ -188,6 +193,7 @@ impl Shares {
     /// settled.
     async fn fetch_once(&self, endpoint: &Endpoint, id: Uuid, redial: &mut Redial) -> Result<bool> {
         let Some(share) = self.store.pending_incoming_share(id).await? else {
+            self.store.drop_expired_secrets().await?;
             return Ok(true);
         };
         let owner = ShareOwner {
@@ -224,7 +230,10 @@ impl Shares {
             Reply::Copy(copy) => copy,
             Reply::Waiting => bail!("the sender said twice that it waits"),
             // A server that does not speak the protocol will not start to.
-            Reply::Unavailable | Reply::Broken => return self.end(id).await,
+            Reply::Unavailable | Reply::Broken => {
+                return self.end(id, IncomingRefusal::Unavailable).await;
+            }
+            Reply::TooLarge => return self.end(id, IncomingRefusal::TooLong).await,
         };
 
         // The whole copy is here. The connection may end meanwhile: a sender
@@ -242,7 +251,7 @@ impl Shares {
         }
 
         connection.close(0u32.into(), b"");
-        self.end(id).await
+        self.end(id, IncomingRefusal::Unavailable).await
     }
 
     /// Checks and stores the copy of share `id`. Returns whether it is here.
@@ -254,15 +263,14 @@ impl Shares {
             drop(place);
             checked
         });
-        let Ok((copy, encoded)) = checked.await? else {
-            self.end(id).await?;
-            return Ok(false);
+        let (copy, encoded) = match checked.await? {
+            Ok(checked) => checked,
+            Err(refused) => {
+                self.end(id, refused.into()).await?;
+                return Ok(false);
+            }
         };
-        let Some(user) = self
-            .store
-            .keep_incoming_copy(id, &copy.title, &encoded)
-            .await?
-        else {
+        let Some(user) = self.store.keep_incoming_copy(id, &copy, &encoded).await? else {
             return Ok(false);
         };
         self.notify(
@@ -273,9 +281,10 @@ impl Shares {
         Ok(true)
     }
 
-    /// Ends the wait of share `id`, which settles it.
-    async fn end(&self, id: Uuid) -> Result<bool> {
-        if let Some(user) = self.store.end_incoming_share(id).await? {
+    /// Ends the wait of share `id`, which settles it: with the copy that is here,
+    /// or without one because of `why`.
+    async fn end(&self, id: Uuid, why: IncomingRefusal) -> Result<bool> {
+        if let Some(user) = self.store.end_incoming_share(id, why).await? {
             self.changed(&user);
         }
 
@@ -333,6 +342,8 @@ fn incoming_share(share: IncomingRow) -> Result<IncomingShare> {
         code: share.code,
         state: share.state,
         title: share.title,
+        newest_only: share.newest_only,
+        refusal: share.refusal,
         copy: share.copy.as_deref().map(http::decode).transpose()?,
         from: share.from,
     })
@@ -344,7 +355,9 @@ enum Reply {
     Waiting,
     Copy(SharedCopy),
     Unavailable,
-    /// More than a reply may take, or not a reply at all.
+    /// More than a reply may take.
+    TooLarge,
+    /// Not a reply at all.
     Broken,
 }
 
@@ -353,7 +366,8 @@ async fn next_reply(recv: &mut RecvStream) -> Result<Reply> {
         Ok(PeerReply::Waiting) => Reply::Waiting,
         Ok(PeerReply::Copy(copy)) => Reply::Copy(copy),
         Ok(PeerReply::Unavailable) => Reply::Unavailable,
-        Err(FrameError::TooLarge | FrameError::Unreadable) => Reply::Broken,
+        Err(FrameError::TooLarge) => Reply::TooLarge,
+        Err(FrameError::Unreadable) => Reply::Broken,
         Err(e @ FrameError::Lost) => return Err(e.into()),
     })
 }

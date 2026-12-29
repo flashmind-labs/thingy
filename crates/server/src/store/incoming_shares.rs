@@ -1,10 +1,14 @@
 //! Shares the user opened from someone's link, while another server is asked
 //! for the copy.
 
-use super::{Store, copied_chats::insert_copied};
+use super::{
+    Store,
+    copied_chats::{copied, insert_copied},
+};
 use crate::{
     account::user::UserKey,
-    protocol::{IncomingState, Session, SharedCopy, http},
+    agent::shared_chat::is_too_long_to_quote,
+    protocol::{IncomingRefusal, IncomingState, Session, SharedCopy, http},
 };
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -31,6 +35,8 @@ pub(crate) struct IncomingRow {
     pub(crate) title: Option<String>,
     /// The encoded `SharedCopy`, once it is here and when it was asked for.
     pub(crate) copy: Option<Vec<u8>>,
+    pub(crate) newest_only: bool,
+    pub(crate) refusal: Option<IncomingRefusal>,
     /// The name the user saved the sender's key under.
     pub(crate) from: Option<String>,
 }
@@ -54,7 +60,7 @@ pub(crate) enum NotAnswered {
     NotFound,
     #[error("this chat has not arrived yet")]
     NotReady,
-    #[error("this chat is no longer available")]
+    #[error("there is no copy of this chat to add")]
     Unavailable,
     #[error("this chat was added to your chats already")]
     Added,
@@ -63,7 +69,7 @@ pub(crate) enum NotAnswered {
 /// What an `IncomingRow` reads, with its copy when `with_copy`, a condition, holds.
 fn incoming(with_copy: &str) -> String {
     format!(
-        "SELECT i.id, i.code, i.title, CASE WHEN {with_copy} THEN i.copy END AS copy,
+        "SELECT i.id, i.code, i.title, i.newest_only, i.refusal, CASE WHEN {with_copy} THEN i.copy END AS copy,
              p.name AS person,
              CASE WHEN i.state = 'waiting' AND i.expires_at <= now() THEN 'unavailable'
                  ELSE i.state END AS state
@@ -74,10 +80,17 @@ fn incoming(with_copy: &str) -> String {
 
 fn incoming_row(row: &PgRow) -> Result<IncomingRow> {
     let state: &str = row.try_get("state")?;
+    let state = state.parse().unwrap_or(IncomingState::Unknown);
+    let refusal: Option<&str> = row.try_get("refusal")?;
+    let refusal = refusal.map_or(IncomingRefusal::Unavailable, |refusal| {
+        refusal.parse().unwrap_or(IncomingRefusal::Unknown)
+    });
     Ok(IncomingRow {
         id: row.try_get("id")?,
         code: row.try_get("code")?,
-        state: state.parse().unwrap_or(IncomingState::Unknown),
+        state,
+        newest_only: row.try_get("newest_only")?,
+        refusal: (state == IncomingState::Unavailable).then_some(refusal),
         title: row.try_get("title")?,
         copy: row.try_get("copy")?,
         from: row.try_get("person")?,
@@ -98,7 +111,8 @@ impl Store {
                  (id, user_id, sender_key, secret, secret_hash, code, state, expires_at)
              VALUES ($1, $2, $3, $4, $5, $6, 'waiting', $7)
              ON CONFLICT (user_id, sender_key, secret_hash) DO UPDATE
-             SET state = 'waiting', secret = excluded.secret, expires_at = excluded.expires_at
+             SET state = 'waiting', refusal = NULL, secret = excluded.secret,
+                 expires_at = excluded.expires_at
              WHERE i.state = 'unavailable' OR i.state = 'waiting' AND i.expires_at <= now()",
         )
         .bind(Uuid::new_v4())
@@ -193,32 +207,52 @@ impl Store {
     pub(crate) async fn keep_incoming_copy(
         &self,
         id: Uuid,
-        title: &str,
-        copy: &[u8],
+        copy: &SharedCopy,
+        encoded: &[u8],
     ) -> Result<Option<String>> {
         Ok(sqlx::query_scalar(
-            "UPDATE incoming_shares SET state = 'ready', title = $2, copy = $3, receipt_due = TRUE
+            "UPDATE incoming_shares SET state = 'ready', title = $2, copy = $3, newest_only = $4,
+                 receipt_due = TRUE
              WHERE id = $1 AND state = 'waiting' RETURNING user_id",
         )
         .bind(id)
-        .bind(title)
-        .bind(copy)
+        .bind(&copy.title)
+        .bind(encoded)
+        .bind(is_too_long_to_quote(&copied(copy)?))
         .fetch_optional(&self.pool)
         .await?)
     }
 
-    /// Ends the wait of share `id`: the sender's server has nothing more to
-    /// give. Returns its user when that leaves them without a copy.
-    pub(crate) async fn end_incoming_share(&self, id: Uuid) -> Result<Option<String>> {
+    /// Settles share `id`: the sender's server is not asked again, so the secret
+    /// goes. One without a copy ends because of `why`, and its user is returned.
+    pub(crate) async fn end_incoming_share(
+        &self,
+        id: Uuid,
+        why: IncomingRefusal,
+    ) -> Result<Option<String>> {
         let ended: Option<(String, bool)> = sqlx::query_as(
-            "UPDATE incoming_shares SET receipt_due = FALSE,
+            "UPDATE incoming_shares SET receipt_due = FALSE, secret = NULL,
+                 refusal = CASE state WHEN 'waiting' THEN $2 ELSE refusal END,
                  state = CASE state WHEN 'waiting' THEN 'unavailable' ELSE state END
              WHERE id = $1 RETURNING user_id, state = 'unavailable'",
         )
         .bind(id)
+        .bind(<&str>::from(why))
         .fetch_optional(&self.pool)
         .await?;
         Ok(ended.and_then(|(user, without)| without.then_some(user)))
+    }
+
+    /// Drops the secrets of the links whose time is over: no server is asked or
+    /// told about them any more.
+    pub(crate) async fn drop_expired_secrets(&self) -> Result<()> {
+        sqlx::query(
+            "UPDATE incoming_shares SET receipt_due = FALSE, secret = NULL
+             WHERE expires_at <= now() AND secret IS NOT NULL",
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     /// Makes a chat of the copy of the user's share `id`. The share keeps no text,
@@ -229,6 +263,11 @@ impl Store {
         id: Uuid,
     ) -> Result<Result<Session, NotAnswered>> {
         let mut tx = self.pool.begin().await?;
+        // First, as a merge of two accounts does it, which moves the share later.
+        sqlx::query("SELECT id FROM users WHERE id = $1 FOR KEY SHARE")
+            .bind(user.as_ref())
+            .execute(&mut *tx)
+            .await?;
         let row = sqlx::query(&format!(
             "{} WHERE i.user_id = $1 AND i.id = $2 FOR UPDATE OF i",
             incoming("TRUE")

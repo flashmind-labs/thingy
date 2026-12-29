@@ -6,7 +6,7 @@ use super::{
     copied_chats::quote_again,
     updates::{Bumped, Readers, UpdateOp, log_chat, log_messages},
 };
-use crate::{account::user::UserKey, protocol::Session, tools::renamed};
+use crate::{account::user::UserKey, agent::shared_chat::MARK, protocol::Session, tools::renamed};
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
 use flashmind::core::{Conversation, ConversationEntry, EntryKind};
@@ -54,7 +54,7 @@ pub struct ChatMessageHit {
     pub sent_at: DateTime<Utc>,
     pub from: String,
     pub text: String,
-    /// It came with a shared chat, as `StoredMessage::copied`.
+    /// It came with a shared chat, or is what a tool returned that read one.
     pub copied: bool,
 }
 
@@ -347,6 +347,13 @@ impl Store {
             return Ok(Vec::new());
         };
 
+        // A saved result holds copied text once it, or one before it in its turn, is marked.
+        let holds_shared = format!(
+            "EXISTS (SELECT 1 FROM messages earlier
+                 JOIN tool_calls result ON result.message_id = earlier.id
+                 WHERE earlier.chat_id = msg.chat_id AND earlier.turn_id = msg.turn_id
+                   AND earlier.id <= msg.id AND starts_with(result.output, '{MARK}'))"
+        );
         let rows = sqlx::query(&format!(
             "WITH candidates AS (
                  SELECT msg.id, msg.chat_id, msg.sent_at,
@@ -372,7 +379,7 @@ impl Store {
                  UNION ALL
                  SELECT msg.id, msg.chat_id, msg.sent_at,
                         'tool ' || tc.name AS sender,
-                        tc.output AS body, msg.copied
+                        tc.output AS body, {holds_shared} AS copied
                  FROM messages msg
                  JOIN tool_calls tc ON tc.message_id = msg.id
                  JOIN chats c ON c.id = msg.chat_id
@@ -423,7 +430,8 @@ impl Store {
                  SELECT hit.sent_at, hit.sender, hit.body, hit.copied
                  FROM (
                      SELECT DISTINCT ON (term.ordinality)
-                            term.ordinality, msg.id, msg.sent_at, msg.copied,
+                            term.ordinality, msg.id, msg.sent_at,
+                            msg.copied OR msg.role = 'tool' AND {holds_shared} AS copied,
                             CASE WHEN msg.copied THEN 'shared ' ELSE '' END || CASE msg.role
                                 WHEN 'user' THEN 'user'
                                 WHEN 'scheduled' THEN 'routine'

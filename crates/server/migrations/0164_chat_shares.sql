@@ -47,8 +47,9 @@ CREATE TABLE incoming_shares (
     id UUID PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users (id) ON UPDATE CASCADE ON DELETE CASCADE,
     sender_key BYTEA NOT NULL,
-    -- The link's secret, sealed: it is sent again until the copy is here.
-    secret BYTEA NOT NULL,
+    -- The link's secret, sealed: it is sent again until the receipt is settled, and
+    -- dropped then.
+    secret BYTEA,
     -- A hash of it: with the sender, the same link opened again is the same share.
     secret_hash BYTEA NOT NULL,
     -- What both users compare.
@@ -59,6 +60,10 @@ CREATE TABLE incoming_shares (
     -- The title of the copy, and the copy as a `SharedCopy`, while it is 'ready'.
     title TEXT,
     copy BYTEA,
+    -- The assistant starts with only the newest part of the copy.
+    newest_only BOOLEAN NOT NULL DEFAULT FALSE,
+    -- Why an 'unavailable' share has no copy; NULL when its time was over.
+    refusal TEXT,
     -- The copy is here and the sender's server has not said that it knows.
     receipt_due BOOLEAN NOT NULL DEFAULT FALSE,
     expires_at TIMESTAMPTZ NOT NULL,

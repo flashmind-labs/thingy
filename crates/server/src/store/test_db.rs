@@ -209,6 +209,12 @@ impl TestDb {
         Ok((db, pool))
     }
 
+    /// A connection of its own to this database, to look at or change rows that no request shows.
+    pub async fn connection(&self) -> Result<PgConnection> {
+        let options = self.server.clone().database(&self.name);
+        Ok(PgConnection::connect_with(&options).await?)
+    }
+
     async fn pool(&self) -> Result<PgPool> {
         Ok(PgPoolOptions::new()
             .max_connections(4)

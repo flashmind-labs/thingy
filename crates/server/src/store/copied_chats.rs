@@ -4,13 +4,13 @@
 
 use super::{
     Store,
-    messages::Role,
+    messages::{Role, StoredMessage},
     pg_text,
     updates::{Bumped, Readers, UpdateOp, log_chat, log_messages},
 };
 use crate::{
     account::user::UserKey,
-    agent::shared_chat::{Copied, is_quote, quote},
+    agent::shared_chat::{Copied, MARK, is_quote, quote},
     memory::memories::keeper::mark_after,
     protocol::{SharedCopy, Speaker},
 };
@@ -30,6 +30,35 @@ impl Store {
                 .await?;
         Ok(from.flatten())
     }
+
+    /// Whether a tool gave the turn of `message` copied text before it.
+    pub(crate) async fn read_shared_before(&self, message: &StoredMessage) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM tool_calls c JOIN messages m ON m.id = c.message_id
+             WHERE m.chat_id = $1 AND m.turn_id = $2 AND m.id < $3 AND starts_with(c.output, $4))",
+        )
+        .bind(message.chat_id)
+        .bind(message.turn_id)
+        .bind(message.id)
+        .bind(MARK)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+}
+
+/// The messages of `copy` as a chat keeps them.
+pub(super) fn copied(copy: &SharedCopy) -> Result<Vec<Copied>> {
+    copy.messages
+        .iter()
+        .map(|message| {
+            Ok(Copied {
+                from: message.from,
+                text: pg_text(&message.text).into_owned(),
+                sent_at: DateTime::from_timestamp_millis(message.sent_at)
+                    .context("a copied message has no valid time")?,
+            })
+        })
+        .collect()
 }
 
 /// Makes a chat of `user` from `copy`, which `from` sent and which was cleaned
@@ -57,18 +86,7 @@ pub(super) async fn insert_copied(
         .execute(&mut *tx)
         .await?;
 
-    let messages = copy
-        .messages
-        .iter()
-        .map(|message| {
-            Ok(Copied {
-                from: message.from,
-                text: pg_text(&message.text).into_owned(),
-                sent_at: DateTime::from_timestamp_millis(message.sent_at)
-                    .context("a copied message has no valid time")?,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let messages = copied(copy)?;
     let ids = insert_messages(tx, chat, &messages).await?;
 
     let mut context = Conversation::new();

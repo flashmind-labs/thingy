@@ -33,6 +33,7 @@ fn keep_a_chat(chats: &Chats) -> Uuid {
             turn_id: None,
             timestamp: message_id,
             body,
+            copied: false,
         },
     };
     chats.apply(UpdatePage {

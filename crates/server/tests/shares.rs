@@ -109,8 +109,8 @@ fn draws_a_card(markdown: &str) -> bool {
 }
 
 /// A model that gives every call the same reply, and keeps what it was asked.
-/// The memory keeper first reads the chat, and a user message such as
-/// `chat_search {"query":"x"}` makes it call that tool first.
+/// The memory keeper first reads the chat, and each line of a user message such as
+/// `chat_search {"query":"x"}` makes it call that tool before the reply.
 #[derive(Default)]
 struct Replies {
     requests: Mutex<Vec<Arc<CompletionRequest>>>,
@@ -125,18 +125,20 @@ impl Replies {
 
     /// The tool to call for `request`, with its arguments, before the reply.
     fn call(request: &CompletionRequest) -> Option<(String, String)> {
-        if request.messages.last()?.role == Role::Tool {
-            return None;
-        }
-
+        let at = request
+            .messages
+            .iter()
+            .rposition(|m| m.role == Role::User)?;
+        let after = &request.messages[at..];
+        let done = after.iter().filter(|m| m.role == Role::Tool).count();
         let offered = |name: &str| request.tools.iter().any(|tool| tool.name == name);
 
         if offered("read_new") {
-            return Some(("read_new".to_owned(), "{}".to_owned()));
+            return (done == 0).then(|| ("read_new".to_owned(), "{}".to_owned()));
         }
 
-        let asked = request.messages.iter().rfind(|m| m.role == Role::User)?;
-        let (name, arguments) = asked.content.split_once(' ')?;
+        let line = after[0].content.lines().nth(done)?;
+        let (name, arguments) = line.split_once(' ')?;
         offered(name).then(|| (name.to_owned(), arguments.to_owned()))
     }
 }
@@ -151,6 +153,7 @@ impl LlmProvider for Replies {
     }
     fn complete(&self, request: CompletionRequest) -> CompletionStream {
         let call = Self::call(&request);
+        let id = Uuid::new_v4().to_string();
         let usage = TokenUsage {
             prompt_tokens: self.prompt_tokens.load(Ordering::Relaxed),
             ..TokenUsage::default()
@@ -164,7 +167,7 @@ impl LlmProvider for Replies {
             }
 
             if let Some((name, arguments)) = call {
-                yield Ok(StreamEvent::ToolCallStart { index: 0, id: "call-1".into(), name });
+                yield Ok(StreamEvent::ToolCallStart { index: 0, id, name });
                 yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments });
                 yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
                 return;

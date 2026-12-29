@@ -7,6 +7,7 @@ fn message(id: i64, body: MessageBody) -> ChatMessage {
         turn_id: None,
         timestamp: id * 1000,
         body,
+        copied: false,
     }
 }
 

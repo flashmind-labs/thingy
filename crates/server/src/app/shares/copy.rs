@@ -1,7 +1,7 @@
 //! What of a chat's text may travel: checked by the server that sends it, and
 //! again by the one that gets it.
 
-use crate::protocol::{ApiError, SharedCopy, SharedText, http};
+use crate::protocol::{ApiError, IncomingRefusal, SharedCopy, SharedText, http};
 use chrono::{DateTime, Utc};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
 
@@ -50,6 +50,18 @@ impl From<Unshareable> for ApiError {
             | Unshareable::TooNested
             | Unshareable::Unsettled => Self::bad_request(error.to_string()),
             Unshareable::Encode(error) => anyhow::Error::from(error).into(),
+        }
+    }
+}
+
+/// Why the recipient's server did not keep a copy.
+impl From<Unshareable> for IncomingRefusal {
+    fn from(error: Unshareable) -> Self {
+        match error {
+            Unshareable::Empty => Self::NoText,
+            Unshareable::TooLarge => Self::TooLong,
+            Unshareable::TooNested | Unshareable::Unsettled => Self::TooComplex,
+            Unshareable::Encode(_) => Self::Unavailable,
         }
     }
 }

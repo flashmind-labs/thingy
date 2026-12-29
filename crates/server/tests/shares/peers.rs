@@ -17,11 +17,11 @@ use thingy_server::{
     api::peer,
     app::{ShareTimes, UserNotice},
     protocol::{
-        AnswerShareRequest, ApiError, CancelShare, DeleteSession, IncomingShare, IncomingState,
-        ListIncomingShares, ListSessions, ListSharePeople, ListShareRequests, ListShares,
-        MadeShare, MakeShare, OpenShare, PeerReceipt, PeerReply, PeerRequest, PreviewShare,
-        RemoveSharePerson, SHARE_ALPN, SecretText, SharePerson, ShareRequest, ShareSecret,
-        ShareState, ShareTicket, SharedCopy, SharedText, Speaker,
+        AnswerShareRequest, ApiError, CancelShare, DeleteSession, IncomingRefusal, IncomingShare,
+        IncomingState, ListIncomingShares, ListSessions, ListSharePeople, ListShareRequests,
+        ListShares, MadeShare, MakeShare, OpenShare, PeerReceipt, PeerReply, PeerRequest,
+        PreviewShare, RemoveSharePerson, SHARE_ALPN, SecretText, SharePerson, ShareRequest,
+        ShareSecret, ShareState, ShareTicket, SharedCopy, SharedText, Speaker,
         client::Client,
         desktop::{read_frame, write_frame},
         http::{self, IROH_ALPN},
@@ -1031,7 +1031,12 @@ async fn the_recipient_does_not_trust_the_copy() {
                 let share = incoming.into_iter().find(|share| share.id == refused.id);
                 let share = share.expect("the share is listed");
                 assert_eq!(share.copy, None);
-                (share.state == IncomingState::Unavailable).then_some(())
+                let why = match byte {
+                    2 | 3 => IncomingRefusal::TooLong,
+                    _ => IncomingRefusal::Unavailable,
+                };
+                (share.state == IncomingState::Unavailable)
+                    .then(|| assert_eq!(share.refusal, Some(why)))
             })
             .await;
     }

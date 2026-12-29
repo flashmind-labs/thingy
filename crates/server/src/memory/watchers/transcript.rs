@@ -1,7 +1,7 @@
 //! A stretch of a chat as the watchers read it.
 
 use crate::{
-    agent::shared_chat::learnable,
+    agent::shared_chat::Results,
     memory::memories::clip,
     store::{StoredBody, StoredMessage},
 };
@@ -44,10 +44,12 @@ fn close_turn(text: &mut String, turn: Option<OpenTurn>) {
     }
 }
 
-/// Writes out `messages` until `budget` bytes are used, always taking the first.
+/// Writes out `messages` until `budget` bytes are used, always taking the first. `results` knows
+/// what came before them in the turn that is open.
 pub(crate) fn transcript(
     messages: &[StoredMessage],
     arguments: &HashMap<String, String>,
+    mut results: Results,
     budget: usize,
 ) -> Transcript {
     let mut text = String::new();
@@ -63,10 +65,12 @@ pub(crate) fn transcript(
         match &message.body {
             StoredBody::User { content, .. } => {
                 close_turn(&mut line, turn.take());
+                results.turn_opens();
                 let _ = write!(line, "\n\n[#{id}] User: {}", clip(content, MESSAGE_CLIP));
             }
             StoredBody::Scheduled { label, .. } => {
                 close_turn(&mut line, turn.take());
+                results.turn_opens();
                 let _ = write!(line, "\n\n[#{id}] Task started: {}", clip(label, 200));
             }
             StoredBody::Assistant { content } => {
@@ -87,7 +91,7 @@ pub(crate) fn transcript(
                 let _ = write!(
                     line,
                     "\n[#{id}] [call {name} {arguments}]{failed} [result {}]",
-                    clip(learnable(name, output), TOOL_CLIP)
+                    clip(results.learnable(output), TOOL_CLIP)
                 );
             }
             StoredBody::Approval { approval, .. } => {
