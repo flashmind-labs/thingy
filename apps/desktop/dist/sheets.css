@@ -177,10 +177,13 @@ button.rp-row:hover, button.rp-row[aria-current="true"] { background: color-mix(
 
 /* The bell: who asks for a chat. */
 .shr-ask { display: grid; gap: 4px; padding: 14px; border-top: 1px solid var(--border); font-size: 13.5px; line-height: 20px; overflow-wrap: anywhere }
-.nt-list > .shr-ask:first-child { border-top: 0 }
+.shr-ask:first-child { border-top: 0 } .shr-ask:focus { outline: 0 } .shr-asks:empty + .nt-row { border-top: 0 }
 .shr-ask > b { font-size: 14px; font-weight: 600 }
 .shr-ask p { margin: 0 } .shr-ask .shr-check { font-weight: 600 } .shr-ask .shr-claim { color: var(--muted) }
 .shr-ask label { margin-top: 8px; font-size: 12.5px; color: var(--muted) }
 .shr-ask .ip-field { width: 100%; box-sizing: border-box }
 .shr-acts { display: flex; gap: 8px; margin-top: 10px } .shr-acts .dbtn { flex: 1; justify-content: center; min-height: 32px }
+/* What came or moved just now takes no press yet (share/steady.ts). */
+[data-settling] :is(.shr-acts, .gp-foot, .am-line) .dbtn { opacity: .55 }
+.shr-waiting { padding: 8px 12px; border-radius: var(--radius); background: var(--elev); font-size: 13px }
 button.nt-row { width: 100%; border-width: 1px 0 0; background: none; color: inherit; font: inherit; text-align: left }

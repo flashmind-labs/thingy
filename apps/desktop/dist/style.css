@@ -195,6 +195,12 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dcard .kv { display: grid; grid-template-columns: minmax(76px, max-content) 1fr; gap: 4px 12px; padding: 12px 12px 0; font-size: 13px; line-height: 20px }
 .dcard .kv span:nth-child(odd) { color: var(--muted); max-width: 140px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .dcard .kv span:nth-child(even) { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 120px; overflow: auto }
+/* A save from a shared chat shows all of its text, or says how much more there is. Every blank takes its room. */
+.dcard .kv.whole { display: block; font-size: 13px; line-height: 20px; outline: 0 }
+.dcard .kv.whole.folded { max-height: 252px; overflow: hidden }
+.dcard .kv.whole b { display: block; font-weight: 400; color: var(--muted); overflow-wrap: anywhere }
+.dcard .kv.whole p { margin: 0 0 10px; white-space: break-spaces; overflow-wrap: anywhere }
+.dcard .dshow-all { margin: 10px 12px 0 }
 .dcard .acts { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px }
 /* Deny is a word in coral, set apart at the end. */
 .dcard .acts .dbtn.warn { margin-left: auto; background: transparent; border-color: transparent; color: var(--err); font-weight: 600 }

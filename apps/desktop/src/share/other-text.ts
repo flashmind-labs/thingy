@@ -5,131 +5,138 @@
 import { answerHtml } from "../chat/turnrows.ts";
 import { esc } from "../ui/format.ts";
 import { invoke } from "../ui/tauri.ts";
+import { heldPicture, shownAddress, webUrl } from "./held-picture.ts";
 
 /// Whose words a text of a chat is: the user's or their assistant's, the same
-/// in a chat that someone shared, where it can repeat them, or that person's.
+/// in a chat that someone shared, where it can repeat that person, or that person's.
 export type TextOrigin = "own" | "beside_shared" | "shared";
 
 /// `html`, sanitized, as a text of `origin` is drawn.
 export function drawnHtml(html: string, origin: TextOrigin): string {
   switch (origin) {
     case "own": return html;
-    case "beside_shared": return edited(html, content => { for (const picture of content.querySelectorAll("img")) holdPicture(picture); });
-    case "shared": return answerHtml(otherHtml(html));
+    case "beside_shared": return allowed(html, OWN);
+    case "shared": return answerHtml(allowed(html, THEIRS));
   }
 }
 
-/// `html` read where nothing loads or runs, changed, and written out again.
-function edited(html: string, change: (content: DocumentFragment) => void): string {
-  const template = document.createElement("template");
-  template.innerHTML = html;
-  change(template.content);
-  return template.innerHTML;
-}
+/// Whether the pictures of a text of `origin` wait for a press, in its cards too.
+export const holdsPictures = (origin: TextOrigin) => origin !== "own";
 
 // ---------- What stays ----------
 
-/// Elements that only shape text, kept without their attributes.
-const TEXT = new Set(["p", "br", "hr", "div", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "b", "em", "i", "del", "s", "u", "sub", "sup", "small", "mark", "kbd", "code", "pre", "blockquote", "ul", "ol", "li", "table", "thead", "tbody", "tfoot", "tr", "th", "td", "dl", "dt", "dd"]);
-/// Formulas, kept with the attributes that lay them out.
-const MATH = new Set(["math", "mi", "mn", "mo", "ms", "mtext", "mspace", "mrow", "mfrac", "msqrt", "mroot", "msub", "msup", "msubsup", "munder", "mover", "munderover", "mmultiscripts", "mprescripts", "none", "mtable", "mtr", "mtd", "mpadded", "mphantom", "mstyle", "merror", "semantics", "annotation"]);
+/// Elements that only shape text.
+const TEXT = ["p", "br", "hr", "div", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "b", "em", "i", "del", "s", "u", "sub", "sup", "small", "mark", "kbd", "code", "pre", "blockquote", "ul", "ol", "li", "table", "thead", "tbody", "tfoot", "tr", "th", "td", "dl", "dt", "dd"];
+/// Formulas.
+const MATH = ["math", "mi", "mn", "mo", "ms", "mtext", "mspace", "mrow", "mfrac", "msqrt", "mroot", "msub", "msup", "msubsup", "munder", "mover", "munderover", "mmultiscripts", "mprescripts", "none", "mtable", "mtr", "mtd", "mpadded", "mphantom", "mstyle", "merror", "semantics", "annotation"];
 const MATH_ATTRIBUTES = ["display", "displaystyle", "fence", "form", "largeop", "linethickness", "mathvariant", "movablelimits", "scriptlevel", "separator", "stretchy", "symmetric"];
-const MATH_NAMESPACE = "http://www.w3.org/1998/Math/MathML";
+/// The shapes of the app's own icons, as in a product card's copy button.
+const ICON = ["svg", "g", "path", "rect", "circle", "line", "polyline"];
+const ICON_ATTRIBUTES = ["width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d", "x", "y", "rx", "ry", "cx", "cy", "r", "x1", "x2", "y1", "y2", "points"];
 /// Elements whose contents are not text to read.
-const DROPPED = new Set(["script", "style", "template", "noscript", "svg", "object", "iframe", "head", "title", "select", "audio", "video", "canvas"]);
+const DROPPED = new Set(["script", "style", "template", "noscript", "svg", "object", "iframe", "head", "title", "select", "canvas"]);
 
-/// Another person's `html` with only its text, its shape, its links and a
-/// place for each picture. Everything not known to be harmless goes.
-function otherHtml(html: string): string {
-  return edited(html, content => content.replaceChildren(...[...content.childNodes].flatMap(kept)));
+/// What of a text stays, by allowlist: an element not named leaves its text, and an attribute
+/// not named goes. So nothing the app does not know can fetch.
+interface Rules {
+  elements: ReadonlySet<string>;
+  attributes: ReadonlySet<string>;
+  /// Whether links say where they go after their text.
+  places: boolean;
 }
 
-function kept(node: Node): Node[] {
+/// Another person's text: its words, their shape, its links and a place for each picture.
+const THEIRS: Rules = { elements: new Set([...TEXT, ...MATH]), attributes: new Set(["start", ...MATH_ATTRIBUTES]), places: true };
+/// The user's or their assistant's, beside it: also what draws the assistant's cards.
+const OWN: Rules = {
+  elements: new Set([...TEXT, ...MATH, ...ICON, "span", "button", "details", "summary"]),
+  attributes: new Set(["start", "class", "title", "type", "align", "colspan", "rowspan", "aria-label", "aria-hidden", "data-copy", "style", ...MATH_ATTRIBUTES, ...ICON_ATTRIBUTES]),
+  places: false,
+};
+
+/// Whether attribute `name` may hold `value`: no style or color reads an address.
+function harmless(name: string, value: string): boolean {
+  switch (name) {
+    case "style": return value.split(";").every(part => !part.trim() || /^\s*(color|border-color|margin-left|height)\s*:[\w\s#.%-]*$/.test(part));
+    case "fill":
+    case "stroke": return /^[\w#-]*$/.test(value);
+    case "start": return /^\d{1,9}$/.test(value);
+    default: return true;
+  }
+}
+
+/// `html`, read where nothing loads or runs, with only what `rules` allow.
+function allowed(html: string, rules: Rules): string {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  template.content.replaceChildren(...[...template.content.childNodes].flatMap(node => kept(node, rules)));
+  return template.innerHTML;
+}
+
+function kept(node: Node, rules: Rules): Node[] {
   if (node.nodeType === Node.TEXT_NODE) return [node.cloneNode()];
   if (!(node instanceof Element)) return [];
-  const name = node.localName;
-  if (DROPPED.has(name)) return [];
+  const name = node.localName, stays = rules.elements.has(name);
+  if (DROPPED.has(name) && !stays) return [];
+  if (name === "img") return pictureOf(node);
+  if (name === "video" || name === "audio") return linked(node.getAttribute("src") ?? node.querySelector("source")?.getAttribute("src") ?? null, [document.createTextNode(name === "video" ? "Video" : "Audio")], THEIRS);
 
-  if (name === "img") {
-    const place = pictureOf(node);
-    return place ? [place] : [];
-  }
-
-  const inside = [...node.childNodes].flatMap(kept);
-  if (name === "a") return linked(node.getAttribute("href"), inside);
-  const math = node.namespaceURI === MATH_NAMESPACE && MATH.has(name);
+  const inside = [...node.childNodes].flatMap(child => kept(child, rules));
+  if (name === "a") return linked(node.getAttribute("href"), inside, rules, node);
   // Any other element leaves its text, so nothing it held is hidden.
-  if (!math && !TEXT.has(name)) return inside;
+  if (!stays) return inside;
 
-  const copy = math ? document.createElementNS(MATH_NAMESPACE, name) : document.createElement(name);
-  if (math) for (const attribute of MATH_ATTRIBUTES) { const value = node.getAttribute(attribute); if (value !== null) copy.setAttribute(attribute, value); }
-  if (name === "ol" && /^\d{1,9}$/.test(node.getAttribute("start") ?? "")) copy.setAttribute("start", node.getAttribute("start") ?? "");
+  const copy = document.createElementNS(node.namespaceURI, name);
+  keepAttributes(node, copy, rules);
   copy.append(...inside);
   return [copy];
 }
 
+function keepAttributes(from: Element, to: Element, rules: Rules) {
+  for (const { name, value } of from.attributes) if (rules.attributes.has(name) && harmless(name, value)) to.setAttribute(name, value);
+}
+
 // ---------- Links and pictures ----------
 
-/// The most of an address that shows; the host comes first, so it always does.
-const SHOWN_ADDRESS = 60;
-
-/// `address` when it is a web page's, else `null`.
-function webUrl(address: string | null): URL | null {
-  try {
-    const url = new URL(address ?? "");
-    return url.protocol === "https:" || url.protocol === "http:" ? url : null;
-  } catch {
-    return null;
-  }
-}
-
-/// Where `url` goes, to read: its host, then its path. A user name before the host, which can
-/// look like another host, stays out.
-function shownAddress(url: URL): string {
-  const text = `${url.host}${url.pathname === "/" ? "" : url.pathname}${url.search}`;
-  return text.length > SHOWN_ADDRESS ? `${text.slice(0, SHOWN_ADDRESS)}…` : text;
-}
-
-/// The link to `href` around `inside`, with where it goes after it unless its text says so.
-function linked(href: string | null, inside: Node[]): Node[] {
-  const url = webUrl(href);
+/// The link to `href` around `inside`, in place of `was`. Where it goes stands after it when
+/// `rules` say so, unless its text says it.
+function linked(href: string | null, inside: Node[], rules: Rules, was: Element | null = null): Node[] {
+  const mail = !rules.places && href !== null && /^mailto:/i.test(href);
+  const url = mail ? new URL(href) : webUrl(href);
   if (!url) return inside;
 
   const link = document.createElement("a");
+  if (was) keepAttributes(was, link, rules);
   link.href = url.href;
-  link.title = url.href;
   link.append(...inside);
+  if (!rules.places) return [link];
+
+  link.title = url.href;
   const said = (link.textContent ?? "").trim();
   if (said === href || said === url.href) return [link];
 
   const place = document.createElement("small");
   place.className = "dlinkto";
   place.textContent = shownAddress(url);
-  return [link, " ", place].map(part => typeof part === "string" ? document.createTextNode(part) : part);
+  return [link, document.createTextNode(" "), place];
 }
 
-/// The place of `picture`: a button that names its address and loads it. `null` when it has no web address.
-function pictureOf(picture: Element): HTMLButtonElement | null {
-  const url = webUrl(picture.getAttribute("src"));
-  if (!url) return null;
+/// The place of `picture`: a button that names its address and loads it. Its description when it
+/// has no web address. A product card has no room for either, and shows a place of its own.
+function pictureOf(picture: Element): Node[] {
+  if (picture.closest(".dprod-img, .drec")) return [];
+  const alt = picture.getAttribute("alt") ?? "", src = picture.getAttribute("src") ?? "", held = heldPicture(src, alt);
+  if (!held) return alt.trim() ? [document.createTextNode(alt)] : [];
 
-  const button = document.createElement("button"), alt = picture.getAttribute("alt")?.trim() || "Picture", address = shownAddress(url);
+  const button = document.createElement("button");
   button.type = "button";
   button.className = "dheldpic";
-  button.dataset.picture = url.href;
-  button.dataset.alt = alt;
+  button.dataset.picture = new URL(src, document.baseURI).href;
+  button.dataset.alt = held.alt;
   button.title = "Load picture";
-  button.setAttribute("aria-label", `Load picture: ${alt}, ${address}`);
-  button.innerHTML = `<b>${esc(alt)}</b><small>${esc(address)}</small>`;
-  return button;
-}
-
-/// Puts the place of `picture` where it is. One with no web address loads nothing and stays; a
-/// product card has no room for a place and shows its own.
-function holdPicture(picture: HTMLImageElement) {
-  if (picture.closest(".dprod-img, .drec")) return picture.remove();
-  const place = pictureOf(picture);
-  if (place) picture.replaceWith(place);
+  button.setAttribute("aria-label", held.label);
+  button.innerHTML = `<b>${esc(held.alt)}</b><small>${esc(held.address)}</small>`;
+  return [button];
 }
 
 /// Loads the held picture a click on `target` asks for. Whether there was one.

@@ -37,6 +37,10 @@ export const forRoutine = (action: string | null | undefined) => /for a routine$
 export const onlyOnce = (action: string | null | undefined) => forRoutine(action) || ONCE.test(action ?? "");
 const ONCE = /^install |^remove an MCP server$|^change an MCP proxy$|^make a video$| with Meshy$| from a shared chat$/;
 
+/// A card that would keep something from a chat another person shared. Its text can be theirs, so
+/// it is allowed only where all of it shows.
+export const showsAll = (action: string | null | undefined) => / from a shared chat$/.test(action ?? "");
+
 /// Approvals answered here that the server may still list, by the chat they are
 /// in.
 export class AnsweredIds {

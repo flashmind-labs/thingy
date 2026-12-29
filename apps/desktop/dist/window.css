@@ -232,6 +232,7 @@ html, body.cbody { background: var(--ink) }
 #pane-box .dasks .acts .dico { width: 32px; min-height: 32px; justify-content: center; padding: 0; border-color: transparent; background: transparent; color: var(--muted) }
 #pane-box .dasks .acts .dico:hover { background: var(--hover); color: var(--fg) }
 #pane-box .dasks .acts .dico.warn:hover { color: var(--err) }
+#pane-box .dcard .dshow-all { margin: 12px 16px 0 }
 
 /* ---------- Buttons and switches ---------- */
 #pane-box .dbtn:not(.pri, .quiet):hover, .cc-set .dbtn:not(.pri, .quiet):hover { background: color-mix(in srgb, var(--fg) 6%, var(--elev)) }

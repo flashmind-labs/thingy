@@ -1,5 +1,6 @@
 import { Fragment, useMemo, useState, type KeyboardEvent } from "react";
 import type { ApprovalField, Decision } from "./approvals.ts";
+import { pressed } from "../share/steady.ts";
 import { Icon } from "../ui/icons.tsx";
 import { itemPage, layoutFields, pageStep, rangeLabel, turnPage, type ApprovalItem } from "./approval-items-state.ts";
 import type { EmailRef } from "./reader-state.ts";
@@ -7,14 +8,17 @@ import type { EmailRef } from "./reader-state.ts";
 type OpenReader = (email: EmailRef, title: string) => void;
 
 /// The answers of an approval card. With `icons`, all but Allow are icons.
-export function ApprovalActions({ once, answer, shortcuts, icons = false }: {
+export function ApprovalActions({ once, answer, shortcuts, seen, icons = false }: {
   once: boolean;
   answer: (decision: Decision) => void;
   shortcuts: boolean;
+  /// Whether a card that has to show all of its text did; `null` for any other card.
+  seen: boolean | null;
   icons?: boolean;
 }) {
+  const allow = () => answer("allow");
   return <div className="acts">
-    <button className="dbtn pri" data-d="allow" onClick={() => answer("allow")}>Allow{shortcuts && <kbd>⌘<Icon name="ret" /></kbd>}</button>
+    <button className="dbtn pri" data-d="allow" disabled={seen === false} title={seen === false ? "Show all of the text first" : undefined} onClick={seen === null ? allow : pressed(allow)}>Allow{shortcuts && <kbd>⌘<Icon name="ret" /></kbd>}</button>
     {!once && icons && <>
       <button className="dbtn dico" data-d="session" aria-label="Allow in this chat" title="Allow in this chat, without asking until it ends" onClick={() => answer("session")}><Icon name="allowChat" /></button>
       <button className="dbtn dico" data-d="always" aria-label="Always allow this tool" title="Always allow this tool. Change it under Apps in Settings." onClick={() => answer("always")}><Icon name="allowAlways" /></button>

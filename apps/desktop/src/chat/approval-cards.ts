@@ -2,14 +2,19 @@
 import { turnState } from "./turn-state.ts";
 import { setView, type Turn } from "./transcript.ts";
 import { entry, live, S, stopping } from "../bar/core.ts";
-import { AnsweredIds, forRoutine, onlyOnce, type Asking, type Decision } from "./approvals.ts";
+import { focusUnseen, shownWhole } from "./whole-fields.tsx";
+import { AnsweredIds, forRoutine, onlyOnce, showsAll, type Asking, type Decision } from "./approvals.ts";
 import type { LiveEntry, PendingApproval } from "../bar/core.ts";
 import { refreshHints } from "../bar/hints.ts";
 import { invoke } from "../ui/tauri.ts";
 import { follow, runTurn } from "./runs.ts";
 import { DENIED_BY_MESSAGE } from "./queue-state.ts";
 
-export { forRoutine, onlyOnce, type ApprovalField, type Asking, type Decision } from "./approvals.ts";
+/// Whether card `queryId`, which has to show `whole`, did not yet, so nothing may allow it.
+export const unseen = (queryId: string, whole: boolean) => whole && !shownWhole.getState().has(queryId);
+shownWhole.subscribe(refreshHints);
+
+export { forRoutine, onlyOnce, showsAll, type ApprovalField, type Asking, type Decision } from "./approvals.ts";
 
 /// Turn approvals answered in this window.
 export const answeredTurns = new AnsweredIds();
@@ -19,9 +24,9 @@ export const answeredTurns = new AnsweredIds();
 export function approvalCard(id: string | null, turn: Turn, { query_id, app, action, fields, arguments: args }: Asking, listed = false) {
   if (answeredTurns.has(query_id)) return;
   const grant = forRoutine(action), once = onlyOnce(action);
-  setView(turn, { approval: { app, action, fields, arguments: args ?? "", once, answer: decision => void answer(decision) }, answered: null });
+  setView(turn, { approval: { queryId: query_id, app, action, fields, arguments: args ?? "", once, answer: decision => void answer(decision) }, answered: null });
   const e = entry(id);
-  e.approval = { queryId: query_id, turn, grant, once, listed };
+  e.approval = { queryId: query_id, turn, grant, once, whole: showsAll(action), listed };
   e.body ??= turn.body;
   if (id === S.session) refreshHints();
 }
@@ -89,6 +94,7 @@ export function dropAgentCard(id: string | null, e: LiveEntry) {
 export async function answer(decision: Decision) {
   const id = S.session, e = live.get(id), pending = e?.approval;
   if (!e || !pending) return;
+  if (decision !== "deny" && unseen(pending.queryId, pending.whole)) return focusUnseen(pending.queryId);
   if (pending.once && (decision === "always" || decision === "session")) decision = "allow";
   if (isAgentCall(pending.queryId)) return answerAgentCall(id, e, pending, decision);
   const turn = settle(id, e, pending, decision);

@@ -1,7 +1,7 @@
 import { attachedCount } from "../chat/attach.ts";
 import { attachmentsWait, goesIn } from "../chat/queue-state.ts";
 import { barRecent, drawQueue, switchChats } from "../chat/chat.ts";
-import { onlyOnce } from "../chat/approval-cards.ts";
+import { onlyOnce, showsAll, unseen } from "../chat/approval-cards.ts";
 import { $, bar, here, PANE, queued, S } from "./core.ts";
 import { linkChip } from "../settings/server-state.ts";
 import { liveParts, LV } from "./live.ts";
@@ -53,6 +53,8 @@ export function chatHints() {
 
   if (approval || question) {
     const once = question ? onlyOnce(question.action) : approval?.once;
+    const unread = approval ? unseen(approval.queryId, approval.whole) : question ? unseen(question.query_id, showsAll(question.action)) : false;
+    if (unread) return make([["⌘D", "deny"], ...escHint]);
     return make([[`⌘${ICON.ret}`, "allow"], ...(once ? [] : [[`⇧⌘${ICON.ret}`, "this session"], [`⌥⌘${ICON.ret}`, "always"]]), ["⌘D", "deny"], ...escHint]);
   }
 

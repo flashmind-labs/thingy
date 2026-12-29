@@ -1,64 +1,88 @@
 // The bell's part of sharing: who waits for the user's approval, and the
 // chats that others shared with the user.
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "../ui/tauri.ts";
 import { Code } from "./preview-view.tsx";
 import { failure, type IncomingShare, type ShareRequest } from "./share-state.ts";
 import { loadShares } from "./shares.ts";
+import { pressed, settleMoved } from "./steady.ts";
 
 export function SharesInBell({ requests, incoming, open }: { requests: readonly ShareRequest[]; incoming: readonly IncomingShare[]; open(id: string): void }) {
+  // The server's order and list change while the user reads a code. Here a card keeps its
+  // place until the bell closes, and a new one goes below.
+  const [cards, setCards] = useState(requests);
+  const fresh = requests.filter(request => !cards.some(card => card.id === request.id));
+  if (fresh.length) setCards([...cards, ...fresh]);
+
+  const list = useRef<HTMLDivElement>(null), tops = useRef(new WeakMap<Element, number>());
+  const look = () => { if (list.current) settleMoved(list.current, tops.current); };
+  useLayoutEffect(look);
+  useLayoutEffect(() => {
+    if (!list.current) return;
+    // A card that grows, as with an error, moves those below it.
+    const resized = new ResizeObserver(look);
+    resized.observe(list.current);
+    return () => resized.disconnect();
+  }, []);
+
   return <>
-    {requests.map(request => <Request key={request.id} request={request} />)}
+    <div className="shr-asks" ref={list}>{cards.map(request => <Request key={request.id} request={request} waits={requests.some(each => each.id === request.id)} />)}</div>
     {incoming.map(share => <Incoming key={share.id} share={share} open={() => open(share.id)} />)}
   </>;
 }
 
+type Answer = { kind: "none" } | { kind: "sending" } | { kind: "failed"; why: string } | { kind: "done"; said: string };
+
+/// Puts the focus on the next card that waits, or on the bell's panel, when it was in `card`.
+/// A pointer keeps its place: only keys scroll the list to where the focus goes.
+function focusNext(card: HTMLElement, byKey: boolean) {
+  if (document.activeElement !== document.body && !card.contains(document.activeElement)) return;
+  const cards = [...card.parentElement?.children ?? []].filter(each => each instanceof HTMLElement), at = cards.indexOf(card);
+  const next = [...cards.slice(at + 1), ...cards.slice(0, at)].find(each => each.dataset.waits !== undefined);
+  (next ?? card.closest<HTMLElement>(".nt-pop"))?.focus({ preventScroll: !byKey });
+}
+
 /// One person who asks for a chat. Nothing here is a form or takes the focus by itself, so
 /// only a press on Approve approves.
-function Request({ request: { id, title, code, claimed_name, person } }: { request: ShareRequest }) {
-  const [name, setName] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
-  const heading = useId(), field = useId();
-  const answer = async (approve: boolean) => {
-    setBusy(true);
-    setError(null);
+function Request({ request: { id, title, code, claimed_name, person }, waits }: { request: ShareRequest; waits: boolean }) {
+  const [name, setName] = useState(""), [answer, setAnswer] = useState<Answer>({ kind: "none" });
+  const heading = useId(), field = useId(), card = useRef<HTMLDivElement>(null);
+  const done = answer.kind === "done" ? answer.said : !waits && answer.kind !== "sending" ? "No longer waiting." : null;
+  const busy = answer.kind === "sending" || done !== null;
+
+  const send = async (approve: boolean, byKey: boolean) => {
+    if (busy) return;
+    setAnswer({ kind: "sending" });
 
     try {
       await invoke("answer_share_request", { id, approve, saveAs: approve && person === null ? name.trim() || null : null });
-      await loadShares();
-    } catch (failed) {
-      setError(failure(failed, "This request does not wait any more."));
+      setAnswer({ kind: "done", said: approve ? "Approved." : "Refused." });
+      void loadShares();
+    } catch (error) {
+      setAnswer({ kind: "failed", why: failure(error, "This request does not wait any more.") });
+      return;
     }
 
-    setBusy(false);
+    if (card.current) focusNext(card.current, byKey);
   };
 
-  return <div className="shr-ask" role="group" aria-labelledby={heading}>
+  return <div className="shr-ask" role="group" aria-labelledby={heading} ref={card} tabIndex={-1} data-waits={busy ? undefined : ""}>
     <b id={heading}>{person === null ? "Someone" : <bdi>{person}</bdi>} wants “<bdi>{title}</bdi>”</b>
     <Code code={code} />
-    <p className="shr-check">Check it with them first.</p>
+    <p className="shr-check" role="status">{done ?? "Check it with them first."}</p>
     {person === null && <>
       {claimed_name !== null && <p className="shr-claim">Calls itself “<bdi>{claimed_name}</bdi>”. Nobody checked this name.</p>}
       <label htmlFor={field}>Save this person as</label>
       <input id={field} className="ip-field" value={name} maxLength={64} placeholder="Optional" autoComplete="off" spellCheck={false} disabled={busy} onChange={event => setName(event.currentTarget.value)} />
     </>}
-    {error !== null && <p className="derr" role="alert">{error}</p>}
-    <div className="shr-acts"><button type="button" className="dbtn" disabled={busy} onClick={() => void answer(false)}>Refuse</button><button type="button" className="dbtn" disabled={busy} onClick={() => void answer(true)}>Approve</button></div>
+    {answer.kind === "failed" && done === null && <p className="derr" role="alert">{answer.why}</p>}
+    <div className="shr-acts"><button type="button" className="dbtn" disabled={busy} onClick={pressed(byKey => void send(false, byKey))}>Refuse</button><button type="button" className="dbtn" disabled={busy} onClick={pressed(byKey => void send(true, byKey))}>Approve</button></div>
   </div>;
 }
 
-/// What a share the user opened is now, for its row.
-function said({ state, title, code, from }: IncomingShare): { text: string; about: string; news: boolean } {
-  const who = from ?? code;
-  switch (state) {
-    case "ready": return { text: title ?? "Shared chat", about: `Shared by ${who}, ready to add`, news: true };
-    case "unavailable": return { text: "A shared chat did not arrive", about: who, news: true };
-    case "waiting":
-    case "added":
-    case "unknown": return { text: "Waiting for a shared chat", about: who, news: false };
-  }
-}
-
-function Incoming({ share, open }: { share: IncomingShare; open(): void }) {
-  const { text, about, news } = said(share);
-  return <button type="button" className={`nt-row${news ? " unread" : ""}`} onClick={open}><span className="nt-dot" /><span className="nt-t"><b>{text}</b><span>{about}</span></span></button>;
+function Incoming({ share: { state, title, code, from }, open }: { share: IncomingShare; open(): void }) {
+  const who = <bdi>{from ?? code}</bdi>, ready = state === "ready", news = ready || state === "unavailable";
+  // The title is the sender's: the words before it are the app's, so it cannot pose as a notice.
+  const text = ready ? <>Shared chat: <bdi>{title ?? "no title"}</bdi></> : state === "unavailable" ? "A shared chat did not arrive" : "Waiting for a shared chat";
+  return <button type="button" className={`nt-row${news ? " unread" : ""}`} onClick={open}><span className="nt-dot" /><span className="nt-t"><b>{text}</b><span>{ready ? <>Shared by {who}, ready to add</> : who}</span></span></button>;
 }

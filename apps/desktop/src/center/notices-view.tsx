@@ -21,7 +21,7 @@ function List({ p }: { p: Props }) {
   const move = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
     const rows = [...list.current?.children ?? []].filter(row => row instanceof HTMLElement && row.classList.contains("nt-row"));
-    if (!rows.length || !(e.target instanceof Element)) return;
+    if (!rows.length || !(e.target instanceof Element) || e.target.matches("input")) return;
     e.preventDefault();
     e.stopPropagation();
     const at = e.target.closest(".nt-row"), index = at ? rows.indexOf(at) : -1;

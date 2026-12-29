@@ -8,6 +8,9 @@ export interface SharedText { from: Speaker; text: string; sent_at: number }
 /// The text of a chat, as it is sent (`SharedCopy`).
 export interface SharedCopy { title: string; messages: SharedText[] }
 
+/// What a link would send now (`SharePreview`). `digest` goes back with `make_share`, which refuses another text.
+export interface SharePreview { copy: SharedCopy; digest: string }
+
 export type ShareState = "open" | "bound" | "delivered" | "cancelled" | "expired" | "unknown";
 /// A share the user made (`MadeShare`). `url` is a secret, only in the answer to `make_share`.
 export interface MadeShare { id: string; session_id: string; title: string; url: string | null; state: ShareState; expires_at: number }

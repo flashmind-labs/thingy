@@ -1,8 +1,9 @@
 import { body, keepDown } from "../chat/chat.ts";
-import { type ApprovalField, type Decision, onlyOnce } from "../chat/approval-cards.ts";
+import { type ApprovalField, type Decision, onlyOnce, showsAll, unseen } from "../chat/approval-cards.ts";
 import { here, S } from "./core.ts";
 import { refreshHints } from "./hints.ts";
 import { notice } from "../chat/media.ts";
+import { focusUnseen } from "../chat/whole-fields.tsx";
 import { AnsweredIds } from "../chat/approvals.ts";
 import { setBackground } from "../chat/transcript.ts";
 import { invoke, listen } from "../ui/tauri.ts";
@@ -66,6 +67,7 @@ export function answerWorkById(id: string | null, queryId: string, decision: Dec
 
 export async function answerWork(id: string | null, q: HeldQuestion | undefined, decision: Decision) {
   if (!q || q.answer || q.withdrawn) return;
+  if (decision !== "deny" && unseen(q.query_id, showsAll(q.action))) return focusUnseen(q.query_id);
   if ((decision === "always" || decision === "session") && onlyOnce(q.action)) decision = "allow";
   q.answer = decision;
   answeredWork.mark(q.query_id, id);

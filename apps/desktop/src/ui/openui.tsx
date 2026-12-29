@@ -40,8 +40,8 @@ const OPENUI_BLOCKS = "pre > code.language-openui, pre > code.language-openui-st
 
 /// Draws the OpenUI blocks in `reply`, whose markup was just written. A block
 /// keeps its host from one write to the next, so a reply that streams on does
-/// not reset a form the reader is filling in.
-export function drawOpenUi(reply: HTMLElement, onAction: OpenUiActionHandler) {
+/// not reset a form the reader is filling in. With `held`, a picture loads only when pressed.
+export function drawOpenUi(reply: HTMLElement, onAction: OpenUiActionHandler, held: boolean) {
   const codes = reply.querySelectorAll<HTMLElement>(OPENUI_BLOCKS);
   let state = drawn.get(reply) ?? null;
   if (!codes.length && !state) return;
@@ -63,7 +63,7 @@ export function drawOpenUi(reply: HTMLElement, onAction: OpenUiActionHandler) {
     pre.hidden = true;
     pre.before(host);
     const streaming = code.classList.contains("language-openui-streaming");
-    pending.push({ slot: `${id}:${index}`, host, content: <OpenUiBlock source={code.textContent ?? ""} streaming={streaming} onAction={onAction} /> });
+    pending.push({ slot: `${id}:${index}`, host, content: <OpenUiBlock source={code.textContent ?? ""} streaming={streaming} held={held} onAction={onAction} /> });
   });
 
   for (let index = hosts.length - 1; index >= codes.length; index--) {
@@ -106,7 +106,7 @@ function loadRuntime(): Promise<Runtime | null> {
 
 // ---------- One block ----------
 
-interface BlockProps { source: string; streaming: boolean; onAction: OpenUiActionHandler }
+interface BlockProps { source: string; streaming: boolean; held: boolean; onAction: OpenUiActionHandler }
 
 const SourceAsCode = ({ source }: { source: string }) => <pre className="dcode"><code className="language-openui-source">{source}</code></pre>;
 const Loading = () => <div className="oui-loading"><Spinner dot /> Drawing</div>;
@@ -130,7 +130,7 @@ const dashboardToolProvider = {
   },
 };
 
-function LoadedBlock({ source, streaming, onAction }: BlockProps) {
+function LoadedBlock({ source, streaming, held, onAction }: BlockProps) {
   const loaded = use(loadRuntime());
   const [parsed, setParsed] = useState<Parsed>("unknown");
   const [problems, setProblems] = useState<readonly string[]>([]);
@@ -150,11 +150,11 @@ function LoadedBlock({ source, streaming, onAction }: BlockProps) {
   }, [onAction]);
 
   if (!loaded) return <SourceAsCode source={source} />;
-  const { Renderer, thingyLibrary } = loaded;
+  const { Renderer, thingyLibrary, HoldPictures } = loaded;
   const empty = parsed === "empty";
 
   return (
-    <Renderer.Root
+    <HoldPictures.Provider value={held}><Renderer.Root
       response={source}
       library={thingyLibrary}
       isStreaming={streaming}
@@ -185,6 +185,6 @@ function LoadedBlock({ source, streaming, onAction }: BlockProps) {
           {empty && <Loading />}
         </div>
       )}
-    </Renderer.Root>
+    </Renderer.Root></HoldPictures.Provider>
   );
 }

@@ -2,6 +2,8 @@ import { AppLogo } from "./applogo-view.tsx";
 import { BackgroundView } from "./background-view.tsx";
 import { openReader } from "./reader.ts";
 import { ApprovalActions, ApprovalFields } from "./approval-items-view.tsx";
+import { showsAll } from "./approvals.ts";
+import { shownWhole, WholeFields } from "./whole-fields.tsx";
 import { AllParameters } from "./approval-params-view.tsx";
 
 import { Fragment, memo, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -28,7 +30,7 @@ import { fileKind, fileSize, GONE, GONE_PIC, loadPic, openFile, openViewer, pict
 import { VOICE_ICON } from "../bar/live.ts";
 import { drawOpenUi, dropOpenUi } from "../ui/openui.tsx";
 import { paneShown } from "../ui/active.ts";
-import { drawnHtml, type TextOrigin } from "../share/other-text.ts";
+import { drawnHtml, holdsPictures, type TextOrigin } from "../share/other-text.ts";
 import { fadeIn, reducedMotion } from "../ui/dom.ts";
 import { patchHtml, textLength } from "../ui/patch-html.ts";
 import { chatAsk } from "./chat-shell.tsx";
@@ -167,13 +169,13 @@ const NO_ROWS: readonly WorkRow[] = [];
 /// written it types out, and goes on to its end unless something follows it.
 const Reply = memo(function Reply({ html: written, origin, face, writing, last, running }: { html: string; origin: TextOrigin; face: boolean; writing: boolean; last: boolean; running: boolean }) {
   const box = useRef<HTMLDivElement>(null);
-  const html = useMemo(() => drawnHtml(written, origin), [written, origin]);
+  const html = useMemo(() => drawnHtml(written, origin), [written, origin]), held = holdsPictures(origin);
 
   useLayoutEffect(() => {
     if (!box.current) return;
-    if (last && (writing || typing.has(box.current))) typeHtml(box.current, html);
-    else { stopTyping(box.current); showHtml(box.current, html); }
-  }, [html, writing, last]);
+    if (last && (writing || typing.has(box.current))) typeHtml(box.current, html, held);
+    else { stopTyping(box.current); showHtml(box.current, html, held); }
+  }, [html, held, writing, last]);
   useLayoutEffect(() => {
     const element = box.current;
     return () => { if (element) { stopTyping(element); dropOpenUi(element); } };
@@ -208,7 +210,7 @@ function stopTyping(el: HTMLElement) {
 
 /// Types the text new in `html` out in `el`, each word fading in. Off screen, with Reduce motion
 /// or under a selection it shows as `showHtml` does.
-function typeHtml(el: HTMLElement, html: string) {
+function typeHtml(el: HTMLElement, html: string, held: boolean) {
   const now = typing.get(el) ?? { html, total: 0, shown: 0, at: 0, frame: null };
   typing.set(el, now);
   now.html = html;
@@ -220,7 +222,7 @@ function typeHtml(el: HTMLElement, html: string) {
     const at = performance.now();
 
     if (!paneShown() || !el.isConnected || reducedMotion() || selecting(el)) {
-      showHtml(el, now.html);
+      showHtml(el, now.html, held);
       now.shown = now.total;
       endTextFade(el);
       return;
@@ -231,8 +233,8 @@ function typeHtml(el: HTMLElement, html: string) {
     now.at = at;
 
     const whole = now.shown >= now.total;
-    if (whole) showHtml(el, now.html);
-    else keepingScroll(el, () => { patchHtml(el, now.html, Math.floor(now.shown)); written.delete(el); drawOpenUi(el, answerFromBlock); });
+    if (whole) showHtml(el, now.html, held);
+    else keepingScroll(el, () => { patchHtml(el, now.html, Math.floor(now.shown)); written.delete(el); drawOpenUi(el, answerFromBlock, held); });
 
     const fading = fadeNewText(el, at);
     if (whole && !fading) return;
@@ -244,7 +246,7 @@ function typeHtml(el: HTMLElement, html: string) {
   step();
 }
 
-const written = new WeakMap<HTMLElement, string>(), waiting = new WeakMap<HTMLElement, string>();
+const written = new WeakMap<HTMLElement, { html: string; held: boolean }>(), waiting = new WeakMap<HTMLElement, string>();
 
 /// Runs `write`, which replaces what `el` holds, and keeps its log where the
 /// reader left it. When a layout is still due as the old nodes go, WebKit
@@ -261,10 +263,10 @@ function keepingScroll(el: HTMLElement, write: () => void) {
 
 /// Puts sanitized `html` in `el`, unless it shows it already. While the
 /// user selects in `el` the newest waits until the selection leaves.
-export function showHtml(el: HTMLElement, html: string) {
+export function showHtml(el: HTMLElement, html: string, held: boolean) {
   if (!selecting(el)) {
     waiting.delete(el);
-    if (written.get(el) !== html) keepingScroll(el, () => { patchHtml(el, html); written.set(el, html); drawOpenUi(el, answerFromBlock); });
+    if (written.get(el)?.html !== html || written.get(el)?.held !== held) keepingScroll(el, () => { patchHtml(el, html); written.set(el, { html, held }); drawOpenUi(el, answerFromBlock, held); });
     return;
   }
 
@@ -274,7 +276,7 @@ export function showHtml(el: HTMLElement, html: string) {
       if (next === undefined || !el.isConnected) { waiting.delete(el); document.removeEventListener("selectionchange", resume); return; }
       if (selecting(el)) return;
       document.removeEventListener("selectionchange", resume);
-      showHtml(el, next);
+      showHtml(el, next, held);
     };
     document.addEventListener("selectionchange", resume);
   }
@@ -562,10 +564,11 @@ const ReplyActionsView = memo(function ReplyActionsView({ value }: { value: Repl
   </>;
 });
 const Approval = memo(function Approval({ value, docked }: { value: ApprovalView; docked: boolean }) {
+  const whole = showsAll(value.action), seen = useStore(shownWhole, cards => cards.has(value.queryId));
   return <><div className="head"><AppLogo app={value.app} /><div className="dcol"><b>{value.action}?</b><small>{value.app} asks first</small></div></div>
-    <div className="dcard-asks"><ApprovalFields openReader={openReader} fields={value.fields} />
+    <div className="dcard-asks">{whole ? <WholeFields id={value.queryId} fields={value.fields} /> : <ApprovalFields openReader={openReader} fields={value.fields} />}
       <AllParameters json={value.arguments} /></div>
-    <ApprovalActions once={value.once} answer={value.answer} shortcuts icons={docked} /></>;
+    <ApprovalActions once={value.once} answer={value.answer} shortcuts seen={whole ? seen : null} icons={docked} /></>;
 });
 
 /// The approval that waits, on top of the prompt. It opens when it comes while the chat shows, and

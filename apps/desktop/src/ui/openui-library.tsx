@@ -8,6 +8,7 @@ import { action, createLibrary, defineComponent, reactive, tagSchemaId, useFormN
 import { z } from "zod/v4";
 import { ChartPlot } from "../chat/chart-plot.tsx";
 import { chartColor, type Chart } from "../chat/charts.ts";
+import { heldPicture } from "../share/held-picture.ts";
 import { sourceSite } from "./format.ts";
 import { linePlot } from "./openui-lines.ts";
 import { eventPick, mediaPick, placePick, productPick, type Pick } from "./openui-picks.ts";
@@ -39,10 +40,25 @@ function safeWebUrl(raw: string | undefined): string | null {
   }
 }
 
+/// Whether pictures wait for a press, as in a chat another person shared: the assistant can
+/// repeat an address of theirs, or put what it read into one.
+export const HoldPictures = createContext(false);
+
+/// Whether a picture may load, and the place that shows until then.
+function useHeldPicture(url: string | null, alt: string): ReactNode | null {
+  const hold = useContext(HoldPictures);
+  const [loaded, setLoaded] = useState<string | null>(null);
+  if (!hold || url === null || loaded === url) return null;
+  const place = heldPicture(url, alt);
+  return place && <button type="button" className="dheldpic" title="Load picture" aria-label={place.label} onClick={event => { event.stopPropagation(); setLoaded(url); }}><b>{place.alt}</b><small>{place.address}</small></button>;
+}
+
 /// A product thumbnail over its placeholder once loaded; a broken one collapses away.
 function ProductThumb({ url }: { url: string }) {
   const [state, setState] = useState<"loading" | "shown" | "broken">("loading");
   useEffect(() => { setState("loading"); }, [url]);
+  const held = useHeldPicture(url, "");
+  if (held) return held;
   if (state === "broken") return null;
   return (
     <span className="oui-prod-img">
@@ -205,6 +221,8 @@ const ImageView = defineComponent({
     const href = safeWebUrl(props.url);
     const [state, setState] = useState<"loading" | "shown" | "broken">("loading");
     useEffect(() => { setState("loading"); }, [href]);
+    const held = useHeldPicture(href, props.alt ?? props.caption ?? "");
+    if (held) return held;
     if (!href || state === "broken") return null;
     const height = props.height && props.height >= 80 && props.height <= 480 ? Math.round(props.height) : null;
     const style: CSSProperties | undefined = height ? { height } : undefined;

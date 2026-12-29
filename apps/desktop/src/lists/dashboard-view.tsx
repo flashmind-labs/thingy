@@ -105,6 +105,7 @@ export function DashboardView({
       ) : (
         <div className="dash-canvas">
           <OpenUiBlock
+            held={false}
             key={`${dashboard.id}:${dashboard.updated_at}`}
             source={dashboard.source}
             streaming={false}

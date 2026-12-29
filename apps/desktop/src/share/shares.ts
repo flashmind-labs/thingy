@@ -56,33 +56,19 @@ export async function readIncoming(id: string): Promise<IncomingShare | null> {
 
 // ---------- Chats that were added ----------
 
-/// Who shared each chat the lists named so far, by its ID: a name the user saved, or a code.
-/// The chat list keeps its newest rows only, so an older chat finds its sender here.
-export const senders = createStore<Readonly<Record<string, string>>>(() => ({}));
-export function noteSenders(chats: readonly { id: string; shared_from?: string | null }[]) {
+/// Who shared a chat, a name the user saved or a code, and whether the assistant started with only its newest part.
+export interface Sender { name: string; newestOnly: boolean }
+/// The sender of each shared chat the lists named so far, by the chat's ID. The chat list keeps
+/// its newest rows only, so an older chat finds its sender here.
+export const senders = createStore<Readonly<Record<string, Sender>>>(() => ({}));
+export function noteSenders(chats: readonly { id: string; shared_from?: string | null; newest_only?: boolean }[]) {
   const known = senders.getState();
-  const fresh = chats.flatMap(({ id, shared_from }) => shared_from && known[id] !== shared_from ? [[id, shared_from] as const] : []);
+  const fresh = chats.flatMap(({ id, shared_from, newest_only }) => {
+    if (!shared_from) return [];
+    const sender: Sender = { name: shared_from, newestOnly: newest_only === true };
+    return known[id]?.name === sender.name && known[id].newestOnly === sender.newestOnly ? [] : [[id, sender] as const];
+  });
   if (fresh.length) senders.setState(Object.fromEntries(fresh));
-}
-
-/// Chats added here whose assistant started with only the newest part. The server says so
-/// only until a chat is added, so this app remembers it.
-const NEWEST_ONLY_KEY = "thingy.share.newestOnly";
-function newestOnly(): string[] {
-  try {
-    const kept: unknown = JSON.parse(localStorage.getItem(NEWEST_ONLY_KEY) ?? "[]");
-    return Array.isArray(kept) ? kept.filter((id): id is string => typeof id === "string") : [];
-  } catch {
-    return [];
-  }
-}
-export const startedWithNewest = (id: string | null) => id !== null && newestOnly().includes(id);
-export function noteNewestOnly(id: string) {
-  try {
-    localStorage.setItem(NEWEST_ONLY_KEY, JSON.stringify([...newestOnly().filter(kept => kept !== id), id]));
-  } catch {
-    // Storage may be unavailable.
-  }
 }
 
 /// Keeps the lists current.

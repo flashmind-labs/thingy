@@ -1,7 +1,7 @@
 import { turnState } from "../chat/turn-state.ts";
 import { turnsOf } from "../chat/transcript.ts";
 import { askText, newTurn, removeChatSuggestions, setPrompt } from "../chat/turns.ts";
-import { approvalNotice, type Decision, onlyOnce, settle } from "../chat/approval-cards.ts";
+import { approvalNotice, type Decision, onlyOnce, settle, showsAll, unseen } from "../chat/approval-cards.ts";
 import { body, focusAsk, forgetChat, renderChat, setChatDock, scrollDown } from "../chat/chat.ts";
 import { followAnswered, startRun } from "../chat/runs.ts";
 import { touch } from "../chat/chats.ts";
@@ -121,9 +121,11 @@ export function liveParts(v: LiveView) {
     : v.hears && mode === "listen" && !v.pause_sends ? "Say “send” when you are done"
     : "";
   const grant = asked && (e?.approval ? e.approval.once : onlyOnce((asked as HeldQuestion).action));
+  const unread = e?.approval ? unseen(e.approval.queryId, e.approval.whole) : asked ? unseen((asked as HeldQuestion).query_id, showsAll((asked as HeldQuestion).action)) : false;
   // While a reply is written or read out it can be cancelled, on the server too.
   const replying = !note && (v.phase === "thinking" || v.phase === "speaking");
   const keys = note ? [["esc", "dismiss"]]
+    : asked && unread ? [["⌘D", "deny"], ["esc", "leave live"]]
     : asked ? [[`⌘${ICON.ret}`, "allow"], ...(grant ? [] : [[`⌥⌘${ICON.ret}`, "always"]]), ["⌘D", "deny"], ["esc", "leave live"]]
     : [[ICON.ret, "ask"], ["esc", replying ? "stop the answer" : "leave live"]];
   return { mode, word, orb, hearing, said: said !== "", hint, keys, replying, title: v.title ? esc(v.title) : "" };

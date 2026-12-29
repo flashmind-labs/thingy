@@ -29,6 +29,8 @@ export interface SessionSummary {
   unread: boolean;
   /// Who shared it with the user: a name they saved, or a code. Absent from older servers.
   shared_from?: string | null;
+  /// It is long: the assistant started with only its newest part.
+  newest_only?: boolean;
   snippet?: string;
 }
 

@@ -1,5 +1,5 @@
 // Sharing a chat: what the other person gets, who can get it, and the link.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { confirmSheet } from "../ui/menu.ts";
 import { IconAction, Spinner } from "../ui/kit.tsx";
@@ -7,57 +7,66 @@ import { MOBILE } from "../ui/platform.ts";
 import { invoke } from "../ui/tauri.ts";
 import { openSheet, writeClipboard } from "../ui/parts.ts";
 import { Preview } from "./preview-view.tsx";
-import { failure, linkSaid, NEWEST_ONLY, openLinks, type MadeShare, type SharedCopy, type SharePerson } from "./share-state.ts";
-import { CANCELLED, cancelShare, loadShares, senders, shares, startedWithNewest } from "./shares.ts";
+import { failure, linkSaid, NEWEST_ONLY, openLinks, type MadeShare, type SharePerson, type SharePreview } from "./share-state.ts";
+import { CANCELLED, cancelShare, loadShares, senders, shares } from "./shares.ts";
+import { pressed, settle, settling } from "./steady.ts";
 
 export interface SharedChat { id: string; title: string }
 
 export function openShare(chat: SharedChat) {
   const label = `Share “${chat.title}”`;
-  const { sheet, close, render } = openSheet(label, "am-sheet shr-sheet");
-  render(<ShareView chat={chat} title={label} close={close} />);
+  // A link that no clipboard took is only in the dialog, so only Done closes it then. Beside a
+  // link, or a dialog that changed just now, a press closes nothing.
+  let keep: "nothing" | "from a press" | "until done" = "nothing";
+  const { sheet, close, render } = openSheet(label, "am-sheet shr-sheet", {
+    canClose: () => keep === "nothing" && !settling(sheet),
+    onKey: event => { if (event.key !== "Escape") return false; if (keep !== "until done") close(); return true; },
+  });
+  settle(sheet);
+  render(<ShareView chat={chat} title={label} close={close} changed={() => settle(sheet)} keep={how => { keep = how; }} />);
   // The dialog, not one of its buttons, so a key held down presses nothing.
   sheet.tabIndex = -1;
   sheet.focus();
   void loadShares();
 }
 
-type Text = { kind: "loading" } | { kind: "refused"; why: string } | { kind: "ready"; copy: SharedCopy; changed: boolean };
+type Text = { kind: "loading" } | { kind: "refused"; why: string } | { kind: "ready"; seen: SharePreview; changed: boolean };
 /// The link the user makes. It is in this view alone, and goes with the dialog.
 type Link = { kind: "none" } | { kind: "making" } | { kind: "failed"; why: string } | { kind: "made"; url: string; copied: boolean };
 
 const GONE = "This chat is gone. It may have been deleted elsewhere.";
 
-function ShareView({ chat, title, close }: { chat: SharedChat; title: string; close(): void }) {
+function ShareView({ chat, title, close, changed, keep }: { chat: SharedChat; title: string; close(): void; changed(): void; keep(how: "nothing" | "from a press" | "until done"): void }) {
   const { made, people } = useStore(shares);
   const [text, setText] = useState<Text>({ kind: "loading" }), [link, setLink] = useState<Link>({ kind: "none" });
   const [person, setPerson] = useState<string | null>(null);
   const chosen = people.some(each => each.id === person) ? person : null;
 
+  // Another button comes where the last one was.
+  useLayoutEffect(changed, [text, link.kind]);
+  useLayoutEffect(() => { keep(link.kind !== "made" ? "nothing" : link.copied ? "from a press" : "until done"); }, [link]);
+
   useEffect(() => {
     let active = true;
-    void preview(chat.id).then(copy => { if (active) setText({ kind: "ready", copy, changed: false }); }, (error: unknown) => { if (active) setText({ kind: "refused", why: failure(error, GONE) }); });
+    void preview(chat.id).then(seen => { if (active) setText({ kind: "ready", seen, changed: false }); }, (error: unknown) => { if (active) setText({ kind: "refused", why: failure(error, GONE) }); });
     return () => { active = false; };
   }, [chat.id]);
 
-  const make = async (seen: SharedCopy) => {
+  const make = async ({ digest }: SharePreview) => {
+    if (link.kind === "making") return;
     setLink({ kind: "making" });
 
     try {
-      // The server freezes the text as it is now: what goes out is what the user saw.
-      const copy = await preview(chat.id);
-      if (JSON.stringify(copy) !== JSON.stringify(seen)) {
-        setText({ kind: "ready", copy, changed: true });
-        return setLink({ kind: "none" });
-      }
-
-      const { url } = await invoke<MadeShare>("make_share", { session: chat.id, person: chosen });
+      const { url } = await invoke<MadeShare>("make_share", { session: chat.id, person: chosen, digest });
       if (!url) throw new Error("The server made no link");
       // A web view can refuse the clipboard this long after the click: the link then waits for another.
       const copied = await writeClipboard(url).then(() => true, () => false);
       setLink({ kind: "made", url, copied });
       void loadShares();
     } catch (error) {
+      // The server shares only the text the user saw: the one there is now shows, to look at again.
+      const now = await preview(chat.id).catch(() => null);
+      if (now && now.digest !== digest) { setText({ kind: "ready", seen: now, changed: true }); return setLink({ kind: "none" }); }
       setLink({ kind: "failed", why: failure(error, GONE) });
     }
   };
@@ -68,22 +77,22 @@ function ShareView({ chat, title, close }: { chat: SharedChat; title: string; cl
     {text.kind === "refused" && <div className="am-msg bad" role="alert">{text.why}</div>}
     {text.kind === "ready" && <>
       {text.changed && <div className="am-msg" role="alert"><b>The chat changed.</b> This is what they get now.</div>}
-      <Preview copy={text.copy} whose="You" />
+      <Preview copy={text.seen.copy} whose="You" />
       <ul className="shr-facts"><li>Only text. No files or tool results.</li><li>They keep their copy: you cannot take it back.</li></ul>
-      {link.kind === "made" ? <Made url={link.url} first={link.copied} /> : <>
+      {link.kind === "made" ? <Made url={link.url} copied={link.copied} said={copied => setLink({ ...link, copied })} /> : <>
         <Who people={people} chosen={chosen} pick={setPerson} />
         {link.kind === "failed" && <div className="am-msg bad" role="alert">{link.why}</div>}
       </>}
     </>}
     <OpenLinks links={openLinks(made, chat.id)} />
     <div className="gp-foot">
-      <button type="button" className="dbtn quiet" onClick={close}>{link.kind === "made" ? "Done" : "Close"}</button>
-      {text.kind === "ready" && link.kind !== "made" && <button type="button" className="dbtn pri" disabled={link.kind === "making"} onClick={() => void make(text.copy)}>Copy link</button>}
+      <button type="button" className="dbtn quiet" onClick={pressed(close)}>{link.kind === "made" ? "Done" : "Close"}</button>
+      {text.kind === "ready" && link.kind !== "made" && <button type="button" className="dbtn pri" disabled={link.kind === "making"} onClick={pressed(() => void make(text.seen))}>Copy link</button>}
     </div>
   </>;
 }
 
-const preview = (session: string) => invoke<SharedCopy>("preview_share", { session });
+const preview = (session: string) => invoke<SharePreview>("preview_share", { session });
 
 function Who({ people, chosen, pick }: { people: readonly SharePerson[]; chosen: string | null; pick(id: string | null): void }) {
   const forget = ({ id, name }: SharePerson) => confirmSheet({
@@ -100,11 +109,11 @@ function Who({ people, chosen, pick }: { people: readonly SharePerson[]; chosen:
   </fieldset>;
 }
 
-function Made({ url, first }: { url: string; first: boolean }) {
-  const [copied, setCopied] = useState(first), field = useRef<HTMLInputElement>(null);
-  const copy = () => { void writeClipboard(url).then(() => setCopied(true), () => { setCopied(false); field.current?.select(); }); };
+function Made({ url, copied, said }: { url: string; copied: boolean; said(copied: boolean): void }) {
+  const field = useRef<HTMLInputElement>(null);
+  const copy = () => { void writeClipboard(url).then(() => said(true), () => { said(false); field.current?.select(); }); };
   return <div className="shr-made" role="status">
-    <div className="am-line"><input ref={field} className="gp-field" aria-label="Share link" value={url} readOnly onFocus={event => event.currentTarget.select()} /><button type="button" className="dbtn pri" onClick={copy}>{copied ? "Copy again" : "Copy"}</button></div>
+    <div className="am-line"><input ref={field} className="gp-field" aria-label="Share link" value={url} readOnly onFocus={event => event.currentTarget.select()} /><button type="button" className="dbtn pri" onClick={pressed(copy)}>{copied ? "Copy again" : "Copy"}</button></div>
     <p>{copied ? "Copied. Send it to them." : "The link is ready. Copy it now."} It is shown only once, here. You can make a new one later.</p>
   </div>;
 }
@@ -125,10 +134,13 @@ function OpenLinks({ links, className = "shr-links" }: { links: readonly MadeSha
     const timer = setTimeout(() => setSaid(null), SAID_MS);
     return () => clearTimeout(timer);
   }, [said]);
+  // The next link comes up to where the last one was.
+  const box = useRef<HTMLDivElement>(null), ids = links.map(link => link.id).join();
+  useLayoutEffect(() => { if (box.current) settle(box.current); }, [ids]);
   if (!links.length && !said) return null;
 
-  return <div className={className}>
-    {links.map(link => <div key={link.id} role="note" aria-label="Open link"><span>{linkSaid(link)}</span><button type="button" className="dbtn small" disabled={busy} onClick={() => void cancel(link.id)}>Cancel link</button></div>)}
+  return <div className={className} ref={box}>
+    {links.map(link => <div key={link.id} role="note" aria-label="Open link"><span>{linkSaid(link)}</span><button type="button" className="dbtn small" disabled={busy} onClick={pressed(() => void cancel(link.id))}>Cancel link</button></div>)}
     {said && <div role="status" className={said.bad ? "derr" : "dmuted"}>{said.text}</div>}
   </div>;
 }
@@ -137,7 +149,7 @@ function OpenLinks({ links, className = "shr-links" }: { links: readonly MadeSha
 export function SharedStrip({ session }: { session: string }) {
   const made = useStore(shares, state => state.made), sender = useStore(senders, known => known[session] ?? null);
   return <>
-    {sender !== null && <div className="dshared" role="note" aria-label="Shared chat"><span>Shared by <bdi>{sender}</bdi></span>{startedWithNewest(session) && <small>{NEWEST_ONLY}</small>}</div>}
+    {sender !== null && <div className="dshared" role="note" aria-label="Shared chat"><span>Shared by <bdi>{sender.name}</bdi></span>{sender.newestOnly && <small>{NEWEST_ONLY}</small>}</div>}
     <OpenLinks key={session} links={openLinks(made, session)} className="shr-links dshared" />
   </>;
 }

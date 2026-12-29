@@ -8,7 +8,8 @@
 - Desktop, phone and web: open a share link from the chat list or the search, or click it on a Mac. Thingy says whose link
   it is before it asks for the chat, then shows the text so you can add or discard it.
 - Desktop, phone and web: a chat that someone shared says who shared it and where their messages end. Pictures in it load
-  only when you click them, links show where they go, and their messages draw no cards.
+  only when you click them, links show where they go, and their messages draw no cards. When the assistant asks to save something from
+  it, the card shows all of the text before you can allow it.
 
 ### Fixed
 
