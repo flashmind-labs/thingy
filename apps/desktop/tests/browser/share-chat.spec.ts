@@ -888,8 +888,12 @@ test.describe("an added chat", () => {
     // Its upper part is above the messages' edge.
     const over = () => load.evaluate(el => Math.round(el.getBoundingClientRect().top - document.querySelector("#body")!.getBoundingClientRect().top));
     await page.locator("#body").evaluate(body => { const room = document.createElement("div"); room.style.cssText = "flex:none;height:900px"; body.append(room); });
+    // The chat follows its end down first.
+    await expect.poll(() => page.locator("#body").evaluate(body => body.scrollHeight - body.scrollTop - body.clientHeight)).toBeLessThan(2);
     await page.locator("#body").hover();
-    await expect.poll(async () => { await page.mouse.wheel(0, await over() + 14); return over(); }).toBe(-14);
+    // One turn of the wheel: WebKit glides after it, and another on the way would go on past the place.
+    await page.mouse.wheel(0, await over() + 14);
+    await expect.poll(over).toBe(-14);
     await settled(card);
     const at = (await load.boundingBox())!;
     await page.mouse.click(at.x + 30, at.y + at.height - 5);
