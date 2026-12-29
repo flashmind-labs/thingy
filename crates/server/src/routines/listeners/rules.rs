@@ -112,7 +112,22 @@ impl fmt::Display for Scalar {
     }
 }
 
-/// The rules in one line, for the user's card and the agent's list.
+/// What starts the routine of a listener, in words.
+pub(crate) fn starts_for(source: &Source, rules: &Rules) -> String {
+    match source {
+        Source::Tractive(source) => {
+            let signals: Vec<String> = source
+                .signals
+                .iter()
+                .map(|signal| signal.to_string().replace('_', " "))
+                .collect();
+            format!("news of its {}", signals.join(", "))
+        }
+        Source::Http(_) | Source::Websocket(_) | Source::Mqtt(_) => rules.to_string(),
+    }
+}
+
+/// The rules in one line.
 impl fmt::Display for Rules {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let joined = |fields: &[Field]| {

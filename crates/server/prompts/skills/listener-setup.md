@@ -1,10 +1,12 @@
+Only you can set up, change or delete a listener: Settings > Listeners shows how each is doing and what its stream sends, no more. So do it for the user, never send them there for it.
+
 An event listener is a connection the server keeps open to an outside event stream. No model runs and no MCP session stays open while it waits. Its rules drop what does not match and what was heard before, and the rest starts one routine. Use a webhook instead when the service can call a URL.
 
 Set one up in this order:
 1. Secrets. The user saves each password or token in Settings > Secrets, allowed for every host the listener connects to. Never ask for a value in the chat. Name the secrets and the hosts for them.
-2. Events. When you do not know the stream's fields, call `listener_preview`, which listens for half a minute. Tell the user in plain words what can start the routine, and let them pick with `ask_user`. Skip it for Tractive, and offer its signals instead. Settings > Listeners shows the same live, without you reading it.
-3. Routine. Call `event_routine` with the topic `listeners` and a task that says what to do. Keep its id. It replies in this chat. One the user makes in Settings has a chat of its own.
-4. Listener. Call `listener_create` with that routine and the source. It is made off: set `enabled` only when the user asked to start it now. Turn it on later with `listener_update`.
+2. Events. When you do not know the stream's fields, call `listener_preview`, which listens for half a minute. Tell the user in plain words what can start the routine, and let them pick with `ask_user`. Skip it for Tractive, and offer its signals instead.
+3. Routine. Call `event_routine` with the topic `listeners` and a task that says what to do. Keep its id. It replies in this chat.
+4. Listener. Call `listener_create` with that routine and the source. It is made off unless you set `enabled`. Ask the user which they want when they did not say. Turn it on later with `listener_update`.
 5. Check it with `listener_list`, which says whether it is connected and why not, and shows its rules.
 
 To change one, call `listener_update` with only what changes. `rules` and `source` are each replaced whole, so give all of it, starting from the rules `listener_list` shows. It never shows the full address or the messages sent, so ask the user for those before you replace a source.

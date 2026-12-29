@@ -27,6 +27,7 @@ mod tractive;
 mod websocket;
 
 pub use hub::{Hub, Settings, start};
+pub(crate) use rules::starts_for;
 pub use rules::{Condition, Field, OnChange, Op, Rules, Seen};
 pub use session::Status;
 pub use source::{

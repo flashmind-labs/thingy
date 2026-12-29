@@ -767,7 +767,7 @@ function localView(kind: LocalView): ReactNode {
     case "secrets": return SET.secrets ? createElement(SecretsView, { startAdding: startsAdding(), secrets: SET.secrets, update: editSecrets }) : null;
     case "instructions": return SET.instructions !== null ? createElement(InstructionsView, { saved: SET.instructions, update: keepInstructions }) : null;
     case "webhooks": return SET.webhooks ? createElement(WebhooksView, { startAdding: startsAdding(), state: SET.webhooks, update: editWebhooks, openCloudflare: () => goTo(openSub(CLOUDFLARE_SUB)) }) : null;
-    case "listeners": return SET.listeners ? createElement(ListenersView, { startAdding: startsAdding(), listeners: SET.listeners, secrets: SET.secrets ?? [], update: editListeners, openSecrets: () => goTo(selectPage("secrets")) }) : null;
+    case "listeners": return SET.listeners ? createElement(ListenersView, { listeners: SET.listeners, update: showListeners }) : null;
     case "usage": return createElement(UsageView, { state: SET.usage, pick: pickPeriod, openChat: openLoggedChat, older: () => void readOlder() });
 
   }
@@ -921,10 +921,10 @@ function editWebhooks(edit: (state: WebhooksState) => WebhooksState) {
 }
 
 const listenersRead = latest();
-function editListeners(edit: (list: Listener[]) => Listener[]) {
+function showListeners(list: Listener[]) {
   if (!SET.listeners) return;
   listenersRead.cancel();
-  SET.listeners = edit(SET.listeners);
+  SET.listeners = list;
   redrawSettings();
 }
 

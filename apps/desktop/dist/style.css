@@ -847,25 +847,6 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dfrow-pairs { display: grid; justify-items: start; width: 100%; padding: 6px 0 }
 .dfrow-pairs .dpair { width: 100% }
 .dfrow-pairs input { height: 30px }
-.dpair.dcondition { grid-template-columns: minmax(0, 3fr) minmax(90px, 2fr) minmax(0, 2fr) auto }
-.dcondition select { height: 30px }
-.dlisten { display: grid; gap: 8px; width: 100%; padding: 7px 0 }
-.dlisten-top { display: flex; align-items: center; gap: 10px; font-size: 12.5px }
-.dlisten-fields { max-height: 300px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-sm) }
-.dlisten-field { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 7px 10px }
-.dlisten-field + .dlisten-field { border-top: 1px solid var(--border) }
-.dlisten-field .tt { flex: 1 1 160px; display: grid; min-width: 0; overflow-wrap: anywhere }
-.dlisten-field b { font-size: 12.5px; font-weight: 500 }
-.dlisten-field small { font-size: 12px; line-height: 17px; color: var(--muted) }
-.dlisten-uses { display: flex; flex-wrap: wrap; gap: 4px }
-.dlisten-uses button { min-height: 24px; padding: 0 9px; border: 1px solid var(--border); border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer }
-.dlisten-uses button:hover:enabled { color: var(--fg) }
-.dlisten-uses button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent) }
-.dlisten-uses button:focus-visible { outline: 2px solid var(--accent) }
-.dlisten-text { max-height: 160px; margin: 0; overflow: auto; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere }
-.dfrow-checks { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 10px 0 }
-.dfrow-checks label { display: inline-flex; align-items: center; gap: 6px; line-height: 20px }
-.dfrow-checks input { width: auto; height: auto }
 .dfrow-pairs input:focus { box-shadow: 0 1px var(--accent) }
 .dfrow-pairs > .dbtn { min-height: 28px; margin-left: -9px }
 .dcloud .dsecret-top small b { font: inherit; font-weight: 500; color: var(--fg) }
@@ -886,6 +867,10 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dsegs button:focus-visible { outline: 2px solid var(--accent) }
 .dfrows-end { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 48px; padding-block: 9px }
 .dfrows-end .derr { flex: 1; min-width: 0; overflow-wrap: anywhere }
+.dlisten { display: grid; gap: 8px; padding: 0 14px 12px 42px; font-size: 12.5px }
+.dlisten-messages { max-height: 300px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-sm) }
+.dlisten-messages pre { margin: 0; padding: 7px 10px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere }
+.dlisten-messages pre + pre { border-top: 1px solid var(--border) }
 /* Settings, Secrets, Webhooks and Listeners: one row for each, with its form or question under it. */
 .dsec-title.dsplit { display: flex; align-items: center; justify-content: space-between }
 .dsec-title.dsplit h3 { margin: 0; font: inherit; letter-spacing: inherit }

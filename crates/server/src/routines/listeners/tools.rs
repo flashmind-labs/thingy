@@ -6,6 +6,7 @@ use super::{
     check::{self, MAX_FIELDS, MAX_NAME, MAX_WAKES, Refusal, WAKES_PER_HOUR},
     preview::Preview,
     source::MAX_SENT,
+    starts_for,
 };
 use crate::{
     account::user::User,
@@ -246,10 +247,9 @@ fn source_fields(source: &Source) -> Vec<ApprovalField> {
     fields
 }
 
-/// Which messages start the routine; nothing for a source that takes no rules.
-fn rules_field(source: &Source, rules: &Rules) -> Option<ApprovalField> {
-    (!matches!(source, Source::Tractive(_)))
-        .then(|| field("Starts it for", shown_text(&rules.to_string())))
+/// Which messages start the routine.
+fn starts_field(source: &Source, rules: &Rules) -> ApprovalField {
+    field("Starts it for", shown_text(&starts_for(source, rules)))
 }
 
 fn an_hour(times: i32) -> String {
@@ -324,7 +324,7 @@ impl Tool for ListListenersTool {
                 row.id,
                 standing(&self.app, row, routine_on),
                 row.source,
-                row.rules,
+                starts_for(&row.source, &row.rules),
                 row.routine_id,
                 row.wakes_used,
                 row.wakes_per_hour,
@@ -491,7 +491,7 @@ impl Tool for CreateListenerTool {
         if !self.approved.covers(call) {
             let mut fields = vec![field("Name", shown_text(name))];
             fields.extend(source_fields(&args.source));
-            fields.extend(rules_field(&args.source, &args.rules));
+            fields.push(starts_field(&args.source, &args.rules));
             fields.push(field("Starts the routine", label(&routine)));
             fields.push(field("At most", an_hour(wakes_per_hour)));
             fields.push(field("Turned", on_off(args.enabled)));
@@ -601,8 +601,8 @@ impl Tool for UpdateListenerTool {
 
         let next = source.unwrap_or(&row.source);
 
-        if let Some(rules) = rules {
-            fields.extend(rules_field(next, rules));
+        if source.is_some() || rules.is_some() {
+            fields.push(starts_field(next, rules.unwrap_or(&row.rules)));
         }
 
         if let Some(enabled) = args.enabled {

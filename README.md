@@ -246,13 +246,15 @@ Every listener is made off unless you ask for it on. To set one up:
    the listener connects to. For Tractive, save the email and the password as
    two secrets, and allow both for `graph.tractive.com` and
    `channel.tractive.com`.
-2. Add the listener in Settings > Listeners: its source, which messages count
-   and what Thingy should do. **Listen now** shows what the stream sends, live,
-   and a click on a field puts it in the rules. Or ask Thingy in a chat, such as "tell me when the
-   dog's tracker has a low battery". It shows what it connects to and which
-   secrets it uses before it saves.
-3. Turn it on in Settings > Listeners. The page shows whether each is connected
-   and why not. You can edit or delete one there too.
+2. Ask Thingy in a chat, such as "tell me when the dog's tracker has a low
+   battery". It can listen for half a minute to learn what the stream sends, and
+   asks what should wake it. A card shows what it connects to, which messages
+   count and which secrets it uses before anything is saved.
+3. Ask for it on, off, changed or deleted in a chat too. Its routine replies in
+   the chat you asked in.
+
+Settings > Listeners only shows them: whether each is connected and why not, how
+often it woke Thingy, and with **Watch live** what its stream sends.
 
 How it behaves:
 
@@ -282,7 +284,7 @@ Limits:
   it again.
 - The routine starts about 2 seconds after an event. Six events a few seconds
   apart can use all 6 starts of the hour, and the next one then waits.
-- A preview ends after 5 minutes or 500 messages, saves nothing, and is not
+- Watching ends after 5 minutes or 500 messages, saves nothing, and is not
   offered for Tractive, whose messages say where the pet is.
 - Without `id_field` or `on_change`, identical messages count once in 14 days.
 - Your home network, IP addresses and connections without TLS do not work.

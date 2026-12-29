@@ -106,7 +106,9 @@ impl Session {
             user: self.user.id().to_owned(),
             notice: Notice {
                 title: format!("{} stopped listening", self.row.name),
-                body: format!("Thingy closed it: {failure}. Fix it in Settings > Listeners."),
+                body: format!(
+                    "Thingy closed it: {failure}. Check its secrets in Settings, or ask Thingy to change it."
+                ),
                 session_id: String::new(),
                 app: None,
                 approval: None,

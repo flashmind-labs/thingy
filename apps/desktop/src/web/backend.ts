@@ -6,7 +6,7 @@ import { getIdentity, resetIdentity, signLinkOfferBytes } from "./identity.ts";
 import { renderMarkdownHtml } from "./markdown.ts";
 import { ThingyWsClient } from "./ws-client.ts";
 import { randomUuid } from "../ui/random-uuid.ts";
-import type { PreviewEvent } from "../settings/listeners-state.ts";
+import type { WatchEvent } from "../settings/listeners-state.ts";
 import { type Appearance, UNSET, mergeAppearance, readAppearance } from "../ui/appearance-state.ts";
 import { MOBILE } from "../ui/platform.ts";
 import type { BarEvent } from "../chat/runs.ts";
@@ -354,19 +354,19 @@ async function watchBrowser(session: string | null, channel: WebChannel<BrowserV
   }
 }
 
-/// Ends the look at a listener's source that is open, if any. Replaced by each new look.
-let stopPreview = () => {};
+/// Closes the listener's stream that is watched, if any. Replaced by each new one.
+let stopWatching = () => {};
 
-/// Shows what `source` says into `channel` until `stop_listener_preview`.
-async function previewListener(source: unknown, channel: WebChannel<PreviewEvent>): Promise<void> {
-  stopPreview();
+/// Shows what the stream of listener `id` says into `channel` until `stop_watching_listener`.
+async function watchListener(id: string, channel: WebChannel<WatchEvent>): Promise<void> {
+  stopWatching();
   let stopped = false;
-  stopPreview = () => { stopped = true; };
+  stopWatching = () => { stopped = true; };
 
   try {
-    const opened = await client.stream<PreviewEvent>("PreviewListener", { source }, event => { if (!stopped) channel.onmessage(event); });
+    const opened = await client.stream<WatchEvent>("WatchListener", { id }, event => { if (!stopped) channel.onmessage(event); });
     if (stopped) return opened.cancel();
-    stopPreview = () => { stopped = true; opened.cancel(); };
+    stopWatching = () => { stopped = true; opened.cancel(); };
     await opened.done;
   } catch (error) {
     if (!stopped) channel.onmessage({ ended: { why: error instanceof Error ? error.message : String(error) } });
@@ -1404,18 +1404,12 @@ export async function webInvoke<T = unknown>(
     case "list_listeners":
       // A server from before listeners does not know the request: null, as the app answers.
       return (await client.call("ListListeners", {}).catch(() => null)) as T;
-    case "create_listener":
-      return (await client.call("CreateListener", { name: args.name, source: args.source, rules: args.rules, starts: args.starts, wakes_per_hour: args.wakesPerHour })) as T;
-    case "update_listener":
-      return (await client.call("UpdateListener", { id: args.id, name: args.name, source: args.source, rules: args.rules, starts: args.starts, enabled: args.enabled, wakes_per_hour: args.wakesPerHour })) as T;
-    case "preview_listener":
-      void previewListener(args.source, args.onEvent as WebChannel<PreviewEvent>);
+    case "watch_listener":
+      void watchListener(strArg(args, "id"), args.onEvent as WebChannel<WatchEvent>);
       return undefined as T;
-    case "stop_listener_preview":
-      stopPreview();
+    case "stop_watching_listener":
+      stopWatching();
       return undefined as T;
-    case "delete_listener":
-      return (await client.call("DeleteListener", { id: strArg(args, "id") })) as T;
 
     // ---------- Apps, MCP, Secrets, Grants, Alerts ----------
     case "list_apps":

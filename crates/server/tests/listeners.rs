@@ -37,9 +37,8 @@ use thingy_server::{
     api::http,
     app::{Answer, App, Draws, Message, ServerTools},
     protocol::{
-        ApiError, ApprovalDecision, CreateListener, DeleteListener, DeviceKind, ListListeners,
-        ListenerInfo, ListenerPreview, ListenerRules, ListenerStarts, ListenerState,
-        PreviewListener, UpdateListener as Update, client::Client,
+        ApiError, ApprovalDecision, DeviceKind, ListListeners, ListenerInfo, ListenerState,
+        ListenerWatch, WatchListener, client::Client,
     },
     push::Pulse,
     routines::{events, listeners},
@@ -517,6 +516,33 @@ impl Harness {
         };
         until("the run ends", async || {
             self.app.live(&run.id).await.is_none()
+        })
+        .await;
+    }
+
+    /// What `chat` holds.
+    async fn shown(&self, chat: Uuid) -> Vec<StoredBody> {
+        let shown = self.alice.session_messages(chat).await.unwrap().unwrap();
+        shown.into_iter().map(|message| message.body).collect()
+    }
+
+    /// Has the model call `tool` in `chat`, and returns what the chat holds then.
+    async fn ask(&self, chat: Uuid, tool: &str, args: Value) -> Vec<StoredBody> {
+        *self.brain.tool.lock().unwrap() = Some((tool.to_owned(), args));
+        self.chat(typed(chat, USE_TOOL)).await;
+        self.shown(chat).await
+    }
+
+    /// Allows the call the model made last in `chat`.
+    async fn allow(&self, chat: Uuid) {
+        let answer = Answer {
+            call_id: self.brain.called.lock().unwrap().clone(),
+            decision: ApprovalDecision::Allow {},
+            for_session: false,
+        };
+        self.chat(Message {
+            answer: Some(answer),
+            ..typed(chat, "")
         })
         .await;
     }
@@ -1006,40 +1032,75 @@ async fn a_json_rpc_subscription_signs_in_and_tells_its_errors() {
 }
 
 #[tokio::test]
-async fn a_routine_asked_for_in_a_chat_replies_there() {
+async fn the_agent_sets_up_a_listener_that_replies_in_its_chat() {
     let tls = Tls::new();
     let mut http = Http::new(&tls).await;
     let h = Harness::new(&tls, &[(STREAM, http.addr)]).await;
     let chat = Uuid::new_v4();
     let routine = json!({"topic": "listeners", "label": "Dog", "task": "Tell me about the dog"});
-    *h.brain.tool.lock().unwrap() = Some(("event_routine".to_owned(), routine));
-    h.chat(typed(chat, USE_TOOL)).await;
+    h.ask(chat, "event_routine", routine).await;
     let routine = h.alice.list_crons().await.unwrap().remove(0);
     assert_eq!(routine.chat_id, Some(chat.to_string()));
 
-    h.alice
-        .create_listener(NewListener {
-            name: "Dog tracker",
-            source: &serde_json::from_value(
-                json!({"http": {"url": format!("https://{STREAM}/"), "format": "json_lines"}}),
-            )
-            .unwrap(),
-            rules: &listeners::Rules::default(),
-            routine_id: routine.id.parse().unwrap(),
-            enabled: true,
-            wakes_per_hour: 6,
+    // Refused before it asks.
+    let create = |url: &str, auth: Value| {
+        json!({
+            "name": " Door ",
+            "routine": routine.id,
+            "source": {"http": {"url": url, "format": "json_lines", "auth": auth}},
+            "rules": {"on_change": {"fields": ["/door"]}}
         })
-        .await
-        .unwrap();
-    h.app.listeners.refresh();
-    let before = h.alice.session_messages(chat).await.unwrap().unwrap().len();
-    http.next().await.say(json!({"door": "front"})).await;
+    };
+    let url = format!("https://{STREAM}/a");
+    let key = json!({"bearer": {"secret": "STREAM_KEY"}});
+    h.secret("STREAM_KEY", PASSWORD, &["elsewhere.example.test"])
+        .await;
+
+    for (args, why) in [
+        (create("http://127.0.0.1/", Value::Null), "https://"),
+        (
+            create("https://127.0.0.1/", Value::Null),
+            "public host name",
+        ),
+        (create(&url, key), "not allowed for stream.example.test"),
+    ] {
+        let shown = h.ask(chat, "listener_create", args).await;
+        let failed = format!("{:?}", shown[shown.len() - 2]);
+        assert!(failed.contains(why), "{failed}");
+    }
+
+    let shown = h
+        .ask(chat, "listener_create", create(&url, Value::Null))
+        .await;
+    assert!(matches!(shown.last(), Some(StoredBody::Approval { .. })));
+    assert!(h.alice.listeners().await.unwrap().is_empty());
+    h.allow(chat).await;
+    let made = h.alice.listeners().await.unwrap().remove(0);
+    assert_eq!((made.name.as_str(), made.enabled), ("Door", false));
+    assert_eq!(http.plan().requests, 0, "it is made off");
+
+    let on = json!({"id": made.id, "enabled": true});
+    h.ask(chat, "listener_update", on).await;
+    h.allow(chat).await;
+    let open = http.next().await;
+    let before = h.shown(chat).await.len();
+    open.say(json!({"door": "back"})).await;
+    open.say(json!({"door": "front"})).await;
     h.told("front").await;
     until("it replies in the chat", async || {
-        let shown = h.alice.session_messages(chat).await.unwrap().unwrap();
-        shown.len() > before && matches!(shown.last().unwrap().body, StoredBody::Assistant { .. })
+        let shown = h.shown(chat).await;
+        shown.len() > before && matches!(shown.last(), Some(StoredBody::Assistant { .. }))
     })
     .await;
+
+    h.ask(chat, "listener_delete", json!({"id": made.id})).await;
+    assert_eq!(h.alice.listeners().await.unwrap().len(), 1);
+    h.allow(chat).await;
+    assert!(h.alice.listeners().await.unwrap().is_empty());
+    soon("its connection closes", open.body.closed()).await;
+    let routines = h.alice.list_crons().await.unwrap();
+    assert_eq!(routines.len(), 1, "its routine stays");
+    assert_logs_are_clean();
 }
 
 #[tokio::test]
@@ -1059,17 +1120,9 @@ async fn the_agent_changes_what_a_listener_connects_to_once_allowed() {
         "rules": {"filter": [{"field": "/door", "op": "equals", "value": "front"}]}
     });
     let chat = Uuid::new_v4();
-    let ask = async || {
-        *h.brain.tool.lock().unwrap() = Some(("listener_update".to_owned(), change.clone()));
-        h.chat(typed(chat, USE_TOOL)).await;
-        let shown = h.alice.session_messages(chat).await.unwrap().unwrap();
-        shown
-            .into_iter()
-            .map(|message| message.body)
-            .collect::<Vec<_>>()
-    };
+    let ask = async || h.ask(chat, "listener_update", change.clone()).await;
 
-    // Refused before it asks, as in Settings.
+    // Refused before it asks.
     let shown = ask().await;
     assert!(
         !shown
@@ -1103,16 +1156,7 @@ async fn the_agent_changes_what_a_listener_connects_to_once_allowed() {
     );
     assert!(connections.try_recv().is_err(), "nothing changed yet");
 
-    let answer = Answer {
-        call_id: h.brain.called.lock().unwrap().clone(),
-        decision: ApprovalDecision::Allow {},
-        for_session: false,
-    };
-    h.chat(Message {
-        answer: Some(answer),
-        ..typed(chat, "")
-    })
-    .await;
+    h.allow(chat).await;
     soon("the old connection closes", async {
         while let Some(Ok(_)) = old.next().await {}
     })
@@ -1226,26 +1270,13 @@ async fn an_mqtt_topic_starts_its_routine_and_a_refusal_waits() {
     assert_logs_are_clean();
 }
 
-/// An `Update` of listener `id` that changes nothing yet.
-fn update(id: &str) -> Update {
-    Update {
-        id: id.to_owned(),
-        name: None,
-        source: None,
-        rules: None,
-        starts: None,
-        enabled: None,
-        wakes_per_hour: None,
-    }
-}
-
 /// Why the server refused a request, in its words.
 fn refused<T: std::fmt::Debug>(answer: Result<T, impl std::fmt::Display>) -> String {
     answer.unwrap_err().to_string()
 }
 
 #[tokio::test]
-async fn settings_make_change_and_delete_a_listener() {
+async fn settings_show_how_a_listener_is_doing_and_what_it_hears() {
     let tls = Tls::new();
     let mut http = Http::new(&tls).await;
     let h = Harness::new(&tls, &[(STREAM, http.addr)]).await;
@@ -1254,16 +1285,6 @@ async fn settings_make_change_and_delete_a_listener() {
         .unwrap();
     let settings = Client::new(apps.url(), h.key.clone()).unwrap();
     let mut notices = h.app.notifications.subscribe();
-    let source = |path: &str| {
-        serde_json::from_value(json!({"http": {
-            "url": format!("https://{STREAM}/{path}"),
-            "method": "get",
-            "format": "json_lines",
-            "auth": {"bearer": {"secret": "STREAM_KEY"}}
-        }}))
-        .unwrap()
-    };
-    let rules = |value: Value| -> ListenerRules { serde_json::from_value(value).unwrap() };
     let state = async |wanted: ListenerState| -> ListenerInfo {
         let mut found = None;
         until(&format!("the listener is {wanted:?}"), async || {
@@ -1274,101 +1295,39 @@ async fn settings_make_change_and_delete_a_listener() {
         .await;
         found.unwrap()
     };
-    let create = CreateListener {
-        name: " Door ".into(),
-        source: source("a"),
-        rules: rules(json!({"on_change": {"fields": ["/open"]}})),
-        starts: ListenerStarts::Task {
-            task: "Tell me about the dog".into(),
-        },
-        wakes_per_hour: None,
-    };
-
-    // Refused before anything is saved, its routine included.
-    let why = refused(settings.call(&create).await);
-    assert!(why.contains("no secret named STREAM_KEY"), "{why}");
-    h.secret("STREAM_KEY", PASSWORD, &["elsewhere.example.test"])
-        .await;
-    let why = refused(settings.call(&create).await);
-    assert!(why.contains(&format!("not allowed for {STREAM}")), "{why}");
-    let plain = CreateListener {
-        source: serde_json::from_value(json!({"websocket": {"url": "ws://127.0.0.1/"}})).unwrap(),
-        ..create.clone()
-    };
-    let why = refused(settings.call(&plain).await);
-    assert!(why.contains("wss://"), "{why}");
-    assert!(h.alice.list_crons().await.unwrap().is_empty());
-
-    let hosts = [STREAM.parse().unwrap()];
-    let change = SecretChange {
-        hosts: Some(&hosts),
-        value: None,
-    };
-    h.alice
-        .update_secret(&h.app.credential_key, "STREAM_KEY", change)
-        .await
-        .unwrap()
-        .unwrap();
-    let made = settings.call(&create).await.unwrap();
-    assert_eq!(
-        (made.name.as_str(), made.state),
-        ("Door", ListenerState::Off)
-    );
-    assert_eq!(made.rules, create.rules);
-    assert_eq!(made.source, create.source);
-    assert_eq!(http.plan().requests, 0, "it is made off");
-
-    // What it says can be seen first, without its secret and without a trace.
-    let look = PreviewListener {
-        source: source("a"),
-    };
-    let mut look = settings.stream(&look).await.unwrap();
+    let source = json!({"http": {
+        "url": format!("https://{STREAM}/a?home=1"),
+        "format": "json_lines",
+        "auth": {"bearer": {"secret": "STREAM_KEY"}}
+    }});
+    h.secret("STREAM_KEY", PASSWORD, &[STREAM]).await;
+    let rules = json!({"on_change": {"fields": ["/open"]}});
+    let id = h.listener(source, rules, true).await;
     let open = http.next().await;
+    let shown = state(ListenerState::Connected).await;
+    // The address may hold something private, so only its host is shown.
+    assert_eq!(shown.source, format!("HTTP stream at {STREAM}"));
+    assert_eq!(shown.starts_for, "a change of /open");
+    assert!(shown.can_watch);
+
+    // What it says is watched on a connection of its own, without its secret and without a trace.
+    let watched = WatchListener { id: id.to_string() };
+    let mut look = settings.stream(&watched).await.unwrap();
+    let looked = http.next().await;
     let shown = soon("it connects", look.next()).await.unwrap();
-    assert_eq!(shown, Some(ListenerPreview::Connected {}));
-    open.say(json!({"open": true, "key": PASSWORD})).await;
+    assert_eq!(shown, Some(ListenerWatch::Connected {}));
+    looked.say(json!({"open": true, "key": PASSWORD})).await;
+    looked.say(json!({"open": false})).await;
     let text = r#"{"key":"[SECRET]","open":true}"#.to_owned();
     let shown = soon("it is shown", look.next()).await.unwrap();
-    assert_eq!(shown, Some(ListenerPreview::Message { text }));
+    assert_eq!(shown, Some(ListenerWatch::Message { text }));
     drop(look);
-    soon("it closes with the app's look", open.body.closed()).await;
+    soon("it closes with the app's look", looked.body.closed()).await;
     assert!(h.events().await.is_empty());
-    let pet = PreviewListener {
-        source: serde_json::from_value(tractive()).unwrap(),
-    };
-    let why = refused(settings.stream(&pet).await.unwrap().next().await);
-    assert!(why.contains("no preview"), "{why}");
 
-    // Turned on, it hears a change.
-    let on = Update {
-        enabled: Some(true),
-        ..update(&made.id)
-    };
-    settings.call(&on).await.unwrap();
-    let open = http.next().await;
-    assert_eq!(open.uri, "/a");
-    state(ListenerState::Connected).await;
-    open.say(json!({"open": false})).await;
-    open.say(json!({"open": true})).await;
-    h.told("Door").await;
-
-    // A new source connects anew and starts over: the first value there is no news, and the same
-    // change as before is.
-    let moved = Update {
-        source: Some(source("b")),
-        ..update(&made.id)
-    };
-    settings.call(&moved).await.unwrap();
-    soon("the old connection closes", open.body.closed()).await;
-    let open = http.next().await;
-    assert_eq!(open.uri, "/b");
-    open.say(json!({"open": false})).await;
-    open.say(json!({"open": true})).await;
-    h.heard(2).await;
-
-    // Another account's is not listed, changed or deleted.
+    // Neither a tracker nor another account's listener is.
     let bob = h.bob().await;
-    let theirs = NewListener {
+    let new = NewListener {
         name: "Theirs",
         source: &serde_json::from_value(tractive()).unwrap(),
         rules: &listeners::Rules::default(),
@@ -1376,19 +1335,26 @@ async fn settings_make_change_and_delete_a_listener() {
         enabled: false,
         wakes_per_hour: 6,
     };
-    let theirs = bob.create_listener(theirs).await.unwrap().to_string();
+    let theirs = bob.create_listener(new).await.unwrap();
+    let pet = h.listener(tractive(), json!({}), false).await;
     let listed = settings.call(&ListListeners {}).await.unwrap();
-    assert_eq!(listed.len(), 1);
-    let not_found = ApiError::NotFound {}.to_string();
-    let on = Update {
-        enabled: Some(true),
-        ..update(&theirs)
-    };
-    let why = refused(settings.call(&on).await);
-    assert!(why.contains(&not_found), "{why}");
-    let why = refused(settings.call(&DeleteListener { id: theirs }).await);
-    assert!(why.contains(&not_found), "{why}");
-    assert_eq!(bob.listeners().await.unwrap().len(), 1);
+    assert_eq!(listed.len(), 2);
+    let shown = listed.iter().find(|one| one.id == pet.to_string()).unwrap();
+    assert!(
+        !shown.can_watch
+            && shown
+                .starts_for
+                .starts_with("news of its low battery, charging")
+    );
+
+    for (id, why) in [
+        (pet, "no preview".to_owned()),
+        (theirs, ApiError::NotFound {}.to_string()),
+    ] {
+        let watched = WatchListener { id: id.to_string() };
+        let answer = refused(settings.stream(&watched).await.unwrap().next().await);
+        assert!(answer.contains(&why), "{answer}");
+    }
 
     // A refused sign-in stops it, and the user is told.
     http.plan().refusals = [StatusCode::UNAUTHORIZED].into();
@@ -1399,7 +1365,7 @@ async fn settings_make_change_and_delete_a_listener() {
         loop {
             let notice = notices.recv().await.unwrap().notice;
 
-            if notice.title == "Door stopped listening" {
+            if notice.title == "Dog tracker stopped listening" {
                 return notice;
             }
         }
@@ -1408,23 +1374,8 @@ async fn settings_make_change_and_delete_a_listener() {
     assert!(notice.body.contains("it refused the saved sign-in"));
 
     // Its routine's pause is told apart from its own.
-    h.alice.toggle_cron(&made.routine_id).await.unwrap();
+    h.alice.toggle_cron(&stopped.routine_id).await.unwrap();
     state(ListenerState::RoutineOff).await;
-    let off = Update {
-        enabled: Some(false),
-        ..update(&made.id)
-    };
-    settings.call(&off).await.unwrap();
-    state(ListenerState::Off).await;
-
-    let delete = DeleteListener { id: made.id };
-    settings.call(&delete).await.unwrap();
-    assert!(settings.call(&ListListeners {}).await.unwrap().is_empty());
-    assert_eq!(
-        h.alice.list_crons().await.unwrap().len(),
-        1,
-        "its routine stays"
-    );
     assert_logs_are_clean();
 }
 

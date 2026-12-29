@@ -1,4 +1,4 @@
-//! What a listener must meet before it is saved, for the agent's tools and for Settings.
+//! What a listener must meet before the agent's tools save it.
 
 use super::{Rules, Source, source::SourceError};
 use crate::{

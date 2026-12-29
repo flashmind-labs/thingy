@@ -2052,37 +2052,7 @@ requests! {
     /// The caller's event listeners, oldest first. Servers from before it do not answer it, and
     /// the app offers no listeners.
     590 ListListeners {} => Call<Vec<ListenerInfo>>
-    /// Makes an event listener, off until `UpdateListener` turns it on. `BadRequest` says what is
-    /// wrong with it, such as a secret that is not allowed for its host.
-    591 CreateListener {
-        name: String,
-        source: ListenerSource,
-        rules: ListenerRules,
-        starts: ListenerStarts,
-        /// How often it may start its routine in an hour; the server's default without it.
-        #[serde(default)]
-        wakes_per_hour: Option<u32>,
-    } => Call<ListenerInfo>
-    /// Changes a listener; what is left out stays. A new `source` or new `rules` forget what it
-    /// saw, so the first value seen starts nothing again.
-    592 UpdateListener {
-        id: String,
-        #[serde(default)]
-        name: Option<String>,
-        #[serde(default)]
-        source: Option<ListenerSource>,
-        #[serde(default)]
-        rules: Option<ListenerRules>,
-        #[serde(default)]
-        starts: Option<ListenerStarts>,
-        #[serde(default)]
-        enabled: Option<bool>,
-        #[serde(default)]
-        wakes_per_hour: Option<u32>,
-    } => Call<ListenerInfo>
-    /// Deletes a listener and closes its connection. Its routine stays.
-    593 DeleteListener { id: String } => Call<()>
-    /// What a source says, live, to pick a listener's rules from. It ends by itself after a few
-    /// minutes, and nothing heard is stored. `BadRequest` as for `CreateListener`.
-    594 PreviewListener { source: ListenerSource } => Stream<ListenerPreview>
+    /// What the source of listener `id` says, live, on a connection of its own. It ends by itself
+    /// after a few minutes, starts nothing, and nothing heard is stored.
+    591 WatchListener { id: String } => Stream<ListenerWatch>
 }
