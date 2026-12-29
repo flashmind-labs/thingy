@@ -3,7 +3,7 @@ import { type ApprovalField, type Decision, onlyOnce, showsAll, unseen } from ".
 import { here, S } from "./core.ts";
 import { refreshHints } from "./hints.ts";
 import { notice } from "../chat/media.ts";
-import { focusUnseen } from "../chat/whole-fields.tsx";
+import { cardSettles, focusUnseen } from "../chat/whole-fields.tsx";
 import { AnsweredIds } from "../chat/approvals.ts";
 import { setBackground } from "../chat/transcript.ts";
 import { invoke, listen } from "../ui/tauri.ts";
@@ -65,9 +65,10 @@ export function answerWorkById(id: string | null, queryId: string, decision: Dec
   return answerWork(id, WORK.get(id)?.questions.find(question => question.query_id === queryId), decision);
 }
 
-export async function answerWork(id: string | null, q: HeldQuestion | undefined, decision: Decision) {
+export async function answerWork(id: string | null, q: HeldQuestion | undefined, decision: Decision, by: "button" | "shortcut" = "button") {
   if (!q || q.answer || q.withdrawn) return;
   if (decision !== "deny" && unseen(q.query_id, showsAll(q.action))) return focusUnseen(q.query_id);
+  if (decision !== "deny" && by === "shortcut" && showsAll(q.action) && cardSettles(q.query_id)) return;
   if ((decision === "always" || decision === "session") && onlyOnce(q.action)) decision = "allow";
   q.answer = decision;
   answeredWork.mark(q.query_id, id);

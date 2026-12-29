@@ -2,7 +2,7 @@
 import { turnState } from "./turn-state.ts";
 import { setView, type Turn } from "./transcript.ts";
 import { entry, live, S, stopping } from "../bar/core.ts";
-import { focusUnseen, shownWhole } from "./whole-fields.tsx";
+import { cardSettles, focusUnseen, shownWhole } from "./whole-fields.tsx";
 import { AnsweredIds, forRoutine, onlyOnce, showsAll, type Asking, type Decision } from "./approvals.ts";
 import type { LiveEntry, PendingApproval } from "../bar/core.ts";
 import { refreshHints } from "../bar/hints.ts";
@@ -91,10 +91,11 @@ export function dropAgentCard(id: string | null, e: LiveEntry) {
   if (id === S.session) refreshHints();
 }
 
-export async function answer(decision: Decision) {
+export async function answer(decision: Decision, by: "button" | "shortcut" = "button") {
   const id = S.session, e = live.get(id), pending = e?.approval;
   if (!e || !pending) return;
   if (decision !== "deny" && unseen(pending.queryId, pending.whole)) return focusUnseen(pending.queryId);
+  if (decision !== "deny" && by === "shortcut" && pending.whole && cardSettles(pending.queryId)) return;
   if (pending.once && (decision === "always" || decision === "session")) decision = "allow";
   if (isAgentCall(pending.queryId)) return answerAgentCall(id, e, pending, decision);
   const turn = settle(id, e, pending, decision);

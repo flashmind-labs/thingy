@@ -14,7 +14,7 @@ import { linePlot } from "./openui-lines.ts";
 import { eventPick, mediaPick, placePick, productPick, type Pick } from "./openui-picks.ts";
 import { OpenUiMap, type MapPin } from "./openui-map.tsx";
 
-export { Renderer } from "@openuidev/react-lang";
+export { Renderer, useDataSources } from "@openuidev/react-lang";
 
 // ---------- Shared argument types ----------
 

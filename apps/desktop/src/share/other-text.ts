@@ -79,6 +79,8 @@ function kept(node: Node, rules: Rules): Node[] {
   const name = node.localName, stays = rules.elements.has(name);
   if (DROPPED.has(name) && !stays) return [];
   if (name === "img") return pictureOf(node);
+  // The mark of a task in a list, which the web's Markdown draws as a box.
+  if (name === "input") return node.getAttribute("type") === "checkbox" ? [document.createTextNode(node.hasAttribute("checked") ? "\u2611" : "\u2610")] : [];
   if (name === "video" || name === "audio") return linked(node.getAttribute("src") ?? node.querySelector("source")?.getAttribute("src") ?? null, [document.createTextNode(name === "video" ? "Video" : "Audio")], THEIRS);
 
   const inside = [...node.childNodes].flatMap(child => kept(child, rules));

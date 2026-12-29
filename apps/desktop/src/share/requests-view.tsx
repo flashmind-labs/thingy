@@ -22,7 +22,10 @@ export function SharesInBell({ requests, incoming, open }: { requests: readonly 
     // A card that grows, as with an error, moves those below it.
     const resized = new ResizeObserver(look);
     resized.observe(list.current);
-    return () => resized.disconnect();
+    // A scroll brings another card under the pointer. It does not bubble, so it is caught on the way down.
+    document.addEventListener("scroll", look, true);
+    window.addEventListener("resize", look);
+    return () => { resized.disconnect(); document.removeEventListener("scroll", look, true); window.removeEventListener("resize", look); };
   }, []);
 
   return <>

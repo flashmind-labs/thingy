@@ -30,11 +30,12 @@ export const pressed = (run: (byKey: boolean) => void) => (event: MouseEvent<HTM
   run(event.detail === 0);
 };
 
-/// Calls `settle` for each child of `list` that is at another place than when it was last looked at.
+/// Calls `settle` for each child of `list` that is at another place on screen than when it was last looked at.
 export function settleMoved(list: HTMLElement, tops: WeakMap<Element, number>) {
   for (const child of list.children) {
-    if (!(child instanceof HTMLElement) || tops.get(child) === child.offsetTop) continue;
-    tops.set(child, child.offsetTop);
+    const top = child.getBoundingClientRect().top;
+    if (!(child instanceof HTMLElement) || tops.get(child) === top) continue;
+    tops.set(child, top);
     settle(child);
   }
 }

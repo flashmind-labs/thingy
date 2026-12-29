@@ -7,7 +7,7 @@ const SHOWN_ADDRESS = 60;
 /// `address` when it is a web page's, else `null`. It is read as the page would: on the web, one
 /// without a scheme or a host is a page of the server's.
 export function webUrl(address: string | null): URL | null {
-  if (address === null) return null;
+  if (!address?.trim()) return null;
 
   try {
     const url = new URL(address, document.baseURI);

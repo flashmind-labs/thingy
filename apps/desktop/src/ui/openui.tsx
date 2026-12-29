@@ -6,6 +6,7 @@
 import { memo, Suspense, use, useCallback, useState, type ReactNode } from "react";
 import { createDocumentScope } from "./document-root.tsx";
 import { CopyButton, Spinner } from "./kit.tsx";
+import { AskToLoad, useAskedCalls, type Asks, type ToolRequest } from "./openui-asks.tsx";
 import { invoke } from "./tauri.ts";
 
 /// Sends a button's message or a form's values as the user's next message.
@@ -40,7 +41,7 @@ const OPENUI_BLOCKS = "pre > code.language-openui, pre > code.language-openui-st
 
 /// Draws the OpenUI blocks in `reply`, whose markup was just written. A block
 /// keeps its host from one write to the next, so a reply that streams on does
-/// not reset a form the reader is filling in. With `held`, a picture loads only when pressed.
+/// not reset a form the reader is filling in. With `held`, pictures and data load only when pressed.
 export function drawOpenUi(reply: HTMLElement, onAction: OpenUiActionHandler, held: boolean) {
   const codes = reply.querySelectorAll<HTMLElement>(OPENUI_BLOCKS);
   let state = drawn.get(reply) ?? null;
@@ -119,16 +120,20 @@ export const OpenUiBlock = memo(function OpenUiBlock(props: BlockProps) {
 type Parsed = "unknown" | "drawn" | "empty";
 
 /// Runs live OpenUI `Query(...)` calls through the server's strictly read-only endpoint.
-const dashboardToolProvider = {
-  async callTool(request: { name: string; arguments?: Record<string, unknown> }) {
-    const raw = await invoke<string | null>("query_dashboard_tool", {
-      tool: request.name,
-      arguments: JSON.stringify(request.arguments ?? {}),
-    });
-    if (typeof raw !== "string") return { content: [] };
-    return { content: [{ type: "text", text: raw }] };
-  },
-};
+async function runQuery(request: ToolRequest) {
+  const raw = await invoke<string | null>("query_dashboard_tool", {
+    tool: request.name,
+    arguments: JSON.stringify(request.arguments ?? {}),
+  });
+  if (typeof raw !== "string") return { content: [] };
+  return { content: [{ type: "text", text: raw }] };
+}
+
+/// The questions of a held card, with what its queries ask for now. Only the renderer knows that.
+function CardAsks({ asks, useDataSources }: { asks: Asks; useDataSources: Runtime["useDataSources"] }) {
+  const queries = useDataSources()?.queries ?? {};
+  return <AskToLoad asks={asks} current={Object.values(queries).flatMap(({ toolName, args }) => toolName === undefined ? [] : [{ tool: toolName, args: typeof args === "object" && args !== null ? Object.fromEntries(Object.entries(args)) : {} }])} />;
+}
 
 function LoadedBlock({ source, streaming, held, onAction }: BlockProps) {
   const loaded = use(loadRuntime());
@@ -149,8 +154,10 @@ function LoadedBlock({ source, streaming, held, onAction }: BlockProps) {
     onAction(context === undefined ? event.humanFriendlyMessage : `${event.humanFriendlyMessage}\n\nContext: ${typeof context === "string" ? context : JSON.stringify(context)}`);
   }, [onAction]);
 
+  const { callTool, asks } = useAskedCalls(source, held, runQuery);
+
   if (!loaded) return <SourceAsCode source={source} />;
-  const { Renderer, thingyLibrary, HoldPictures } = loaded;
+  const { Renderer, thingyLibrary, HoldPictures, useDataSources } = loaded;
   const empty = parsed === "empty";
 
   return (
@@ -158,7 +165,7 @@ function LoadedBlock({ source, streaming, held, onAction }: BlockProps) {
       response={source}
       library={thingyLibrary}
       isStreaming={streaming}
-      toolProvider={dashboardToolProvider}
+      toolProvider={{ callTool }}
       onAction={act}
       onParseResult={result => setParsed(result?.root || result?.rootExpression ? "drawn" : "empty")}
       onError={errors => setProblems(errors.map(error => error.message))}
@@ -180,6 +187,7 @@ function LoadedBlock({ source, streaming, held, onAction }: BlockProps) {
               {problems.map((problem, index) => <span className="oui-problem" key={index}>{problem}</span>)}
             </pre>
           )}
+          {held && <CardAsks asks={asks} useDataSources={useDataSources} />}
           {/* The drawn block stays mounted under its source, so what was typed in it is kept. */}
           <Renderer.Content className="oui-body" hidden={showSource} />
           {empty && <Loading />}

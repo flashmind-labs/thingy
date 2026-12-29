@@ -231,10 +231,12 @@ document.addEventListener("keydown", e => {
   if (cmd && e.key === ".") { e.preventDefault(); return stop(); }
 
   if (S.view === "chat") {
-    if (cmd && e.key === "Enter" && here()?.approval) { e.preventDefault(); return answer(decision(e)); }
+    // A key held down since before a card came was not meant for it.
+    if (cmd && e.repeat && (e.key === "Enter" || key === "d") && (here()?.approval || waitingQuestion(S.session))) return e.preventDefault();
+    if (cmd && e.key === "Enter" && here()?.approval) { e.preventDefault(); return answer(decision(e), "shortcut"); }
     if (cmd && key === "d" && here()?.approval) { e.preventDefault(); return answer("deny"); }
     const asked = !here()?.approval && waitingQuestion(S.session);
-    if (cmd && e.key === "Enter" && asked) { e.preventDefault(); return answerWork(S.session, asked, decision(e)); }
+    if (cmd && e.key === "Enter" && asked) { e.preventDefault(); return answerWork(S.session, asked, decision(e), "shortcut"); }
     if (cmd && key === "d" && asked) { e.preventDefault(); return answerWork(S.session, asked, "deny"); }
     if (cmd && e.key === "Enter" && queued.get(S.session)?.held && !here()) { e.preventDefault(); return sendQueued(S.session); }
     const typing = t instanceof HTMLTextAreaElement && t.id === "ask" && !!t.value.trim();

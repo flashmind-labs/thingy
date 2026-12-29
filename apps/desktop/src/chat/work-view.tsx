@@ -79,7 +79,7 @@ const TurnRow = memo(function TurnRow({ view, locked, docked, shared }: { view: 
     {view.work && <WorkFlow value={view.work} origin={origin} />}
     {view.sent && <SentBox sent={view.sent} live={live.current} />}
     {view.sources.length > 0 && <Arriving live={live.current} className="dsources" label="Sources"><Sources items={view.sources} open={url => void invoke("open_url", { url }).catch(() => {})} /></Arriving>}
-    {view.approval && !docked && <Arriving live={live.current} className="dcard"><Approval value={view.approval} docked={false} /></Arriving>}
+    {view.approval && !docked && <Arriving live={live.current} className="dcard"><Approval key={view.approval.queryId} value={view.approval} docked={false} /></Arriving>}
     {view.answered !== null && <div className="dmuted">{view.answered.said}</div>}
     {view.secret && <SecretCard value={view.secret} />}
     {view.choice && <ChoiceCard value={view.choice} />}
@@ -595,7 +595,7 @@ function DockedApproval({ value, host }: { value: ApprovalView | null; host: HTM
     return () => motion.cancel();
   }, [open]);
 
-  return shown && createPortal(<div className="dcard" ref={box} inert={!open}><Approval value={shown} docked /></div>, host);
+  return shown && createPortal(<div className="dcard" ref={box} inert={!open}><Approval key={shown.queryId} value={shown} docked /></div>, host);
 }
 
 /// A running command asking for a secret. The field is left to the browser,

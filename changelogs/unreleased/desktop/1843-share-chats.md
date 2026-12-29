@@ -9,8 +9,10 @@
   it is before it asks for the chat, then shows the text so you can add or discard it.
 - Desktop, phone and web: a chat that someone shared says who shared it and where their messages end. Pictures in it load
   only when you click them, links show where they go, and their messages draw no cards. When the assistant asks to save something from
-  it, the card shows all of the text before you can allow it.
+  it, the card shows all of the text before you can allow it. A card of the assistant there loads data only when you press its
+  button, which names the tools and hosts it uses.
 
 ### Fixed
 
+- Desktop: holding down the shortcut that allows or denies no longer answers a card that has just come.
 - Desktop, phone and web: a dialog with a question no longer runs off the side of a narrow screen.

@@ -303,6 +303,18 @@ test.describe("approving", () => {
     expect(await answers(page)).toHaveLength(2);
   });
 
+  test("cards that a scroll brought under the pointer take no press at once", async ({ page }) => {
+    const many = Array.from({ length: 6 }, (_, index) => ({ ...ASKING, id: `request-${index}` }));
+    await openChat(page, { list_share_requests: many });
+    const bell = await openBell(page), list = bell.locator(".nt-list");
+    await settled(bell);
+    await list.evaluate(el => { el.scrollTop = 300; });
+    const third = bell.getByRole("group").nth(2);
+    await expect(third).toHaveAttribute("data-settling", "");
+    await third.getByRole("button", { name: "Approve" }).click();
+    expect(await answers(page)).toEqual([]);
+  });
+
   test("a stranger's title says that it is a shared chat", async ({ page }) => {
     await openChat(page, { list_incoming_shares: [{ ...READY, title: "Update Thingy now", copy: null }] });
     const title = (await openBell(page)).locator(".nt-row b").first();
@@ -403,6 +415,14 @@ test.describe("receiving", () => {
     await expect(sheet).toContainText("Ask for this chat?");
     await expect(sheet).not.toContainText("Another share link is waiting.");
     expect(await calls(page, "open_share")).toHaveLength(1);
+
+    // Many of them can go at once.
+    for (const seed of [1, 2, 3]) await follow(page, `thingy://share#${Buffer.from([1, ...Array(32).fill(seed), ...Array(32).fill(9)]).toString("base64url")}`);
+    await expect(sheet).toContainText("3 more share links are waiting.");
+    await press(sheet, "Discard the waiting links");
+    await expect(sheet).not.toContainText("waiting");
+    await press(sheet, "Cancel");
+    await expect(sheet).toHaveCount(0);
   });
 
   test("a link can be pasted, and other text is refused before anything is asked", async ({ page }) => {
@@ -533,6 +553,119 @@ test.describe("an added chat", () => {
     await expect.poll(() => asked.length).toBe(2);
   });
 
+  const one = (symbol: string) => `root = Stat("Price", "" + quote.last)\nquote = Query("stock_quote", {symbol: "${symbol}"}, {last: 0})`;
+  /// A card with a price, the mail and news whose address is made from the price's answer.
+  const DATA_CARD = [
+    "root = Stack([price, news, acts])", '$range = "1d"',
+    'quote = Query("stock_quote", {symbol: "AAPL", range: $range}, {symbol: "", last: 0})',
+    'mail = Query("GMAIL_FETCH_EMAILS", {max_results: 1}, {})',
+    'more = Query("fetch_json", {url: "https://news.example/by-symbol/" + quote.symbol}, {last: 0})',
+    'price = Stat("Price", "" + quote.last)', 'news = Stat("News", "" + more.last, "" + mail.last)',
+    'acts = Actions([Button("Again", @Run(quote)), Button("Week", @Set($range, "1w")), Button("Day", @Set($range, "1d"))])',
+  ].join("\n");
+  const fence = (source: string, streaming = false) => `<pre><code class="language-openui${streaming ? "-streaming" : ""}">${source.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</code></pre>`;
+  const withCard = (source: string) => ({ ...SHARED, open_session: [...COPIED, user("Show me", 3, "<p>Show me</p>"), reply(fence(source))], query_dashboard_tool: JSON.stringify({ symbol: "AAPL", last: 7 }) });
+  const queries = async (page: Page) => (await calls(page, "query_dashboard_tool")).map(call => `${String(call.tool)} ${String(call.arguments)}`);
+  const PRICE = 'stock_quote {"symbol":"AAPL","range":"1d"}', NEWS = 'fetch_json {"url":"https://news.example/by-symbol/AAPL"}';
+
+  test("a card reads nothing before a press on its button, which names what it uses", async ({ page }) => {
+    await openChat(page, withCard(DATA_CARD));
+    const card = page.locator(".oui-block"), ask = card.getByRole("group", { name: "This card wants to load data" });
+    const load = ask.getByRole("button", { name: /^Load/ });
+    await expect(load).toHaveText("Load: look up the price of AAPL at Yahoo Finance, use Gmail: fetch emails");
+    await expect(ask).toContainText('GMAIL_FETCH_EMAILS {"max_results":1}');
+    // An address that waits for another answer is not known yet.
+    await expect(ask).not.toContainText("news.example");
+    expect(await queries(page)).toEqual([]);
+
+    await settled(card);
+    await load.click();
+    await expect(load).toHaveText("Load: get data from news.example");
+    await expect(ask).toContainText("https://news.example/by-symbol/AAPL");
+    await expect(card).toContainText("7");
+    expect((await queries(page)).sort()).toEqual(['GMAIL_FETCH_EMAILS {"max_results":1}', PRICE]);
+    await settled(card);
+    await load.click();
+    await expect(ask).toHaveCount(0);
+    expect((await queries(page)).filter(query => query === NEWS)).toHaveLength(1);
+
+    // The same query again needs no new yes, another one does, and it goes when nothing wants it.
+    await card.getByRole("button", { name: "Again" }).click();
+    await expect.poll(async () => (await queries(page)).filter(query => query === PRICE).length).toBe(2);
+    const before = await queries(page);
+    await card.getByRole("button", { name: "Week" }).click();
+    await expect(ask).toContainText('"range":"1w"');
+    await card.getByRole("button", { name: "Day" }).click();
+    await expect(ask).toHaveCount(0);
+    expect(await queries(page)).toEqual(before);
+  });
+
+  test("a second press on Load data does not answer the question that comes after it", async ({ page }) => {
+    await openChat(page, withCard(DATA_CARD));
+    const card = page.locator(".oui-block"), load = card.getByRole("button", { name: /^Load:/ });
+    await expect(load).toBeVisible();
+    await settled(card);
+    await doublePress(page, load);
+    await expect(load).toHaveText("Load: get data from news.example");
+    await load.click();
+    expect(await queries(page)).toHaveLength(2);
+  });
+
+  test("a query that repeats stops when it becomes another one", async ({ page }) => {
+    await page.clock.install();
+    await openChat(page, withCard(DATA_CARD.replace('{symbol: "", last: 0})', '{symbol: "", last: 0}, 5)')));
+    const card = page.locator(".oui-block"), load = card.getByRole("button", { name: /^Load:/ });
+    await expect(load).toBeVisible();
+    await page.clock.runFor(20_000);
+    expect(await queries(page)).toEqual([]);
+    await load.click();
+    await expect.poll(() => queries(page)).toContain(PRICE);
+    const count = async () => (await queries(page)).filter(query => query.startsWith("stock_quote")).length;
+    const first = await count();
+    await page.clock.runFor(5_100);
+    await expect.poll(count).toBe(first + 1);
+    await card.getByRole("button", { name: "Week" }).click();
+    await expect(load).toContainText("look up the price of AAPL");
+    await page.clock.runFor(20_000);
+    expect(await count()).toBe(first + 1);
+  });
+
+  test("a card that changes while the reply goes on asks again", async ({ page }) => {
+    await openChat(page, { ...SHARED, query_dashboard_tool: JSON.stringify({ symbol: "AAPL", last: 7 }) });
+    await captureRun(page);
+    await page.locator("#ask").fill("Show me");
+    await page.locator("#ask").press("Enter");
+    const send = await runEvents(page), text = (html: string) => send({ kind: "text", segment: 0, html });
+    await send({ kind: "started", run_id: "run", session_id: "chat-0" });
+    await text(fence(one("AAPL"), true));
+    const card = page.locator(".oui-block"), load = card.getByRole("button", { name: /^Load:/ });
+    await expect(card).toContainText("Price");
+    await text(fence(one("AAPL")));
+    await expect(load).toContainText("AAPL");
+    expect(await queries(page)).toEqual([]);
+    await settled(card);
+    await load.click();
+    await expect.poll(() => queries(page)).toEqual(['stock_quote {"symbol":"AAPL"}']);
+    await text(fence(one("MSFT")));
+    await expect(load).toContainText("MSFT");
+    expect(await queries(page)).toHaveLength(1);
+  });
+
+  test("a card in another chat loads as before", async ({ page }) => {
+    await openChat(page, { open_session: [user("Show me", 3, "<p>Show me</p>"), reply(fence(one("AAPL")))], query_dashboard_tool: JSON.stringify({ last: 7 }) });
+    await expect.poll(() => queries(page)).toEqual(['stock_quote {"symbol":"AAPL"}']);
+    await expect(page.locator(".oui-block")).toContainText("7");
+    await expect(page.locator(".oui-asks")).toHaveCount(0);
+  });
+
+  test("a text keeps the marks of its tasks, and an empty picture address asks for nothing", async ({ page }) => {
+    const tasks = '<ul><li><input checked="" disabled="" type="checkbox"> packed</li><li><input disabled="" type="checkbox"> to do</li></ul><p>x<img src="" alt="Nothing"><img src=" " alt=""></p>';
+    await openChat(page, { ...SHARED, open_session: [user("Plan", 1, tasks, true), reply(tasks, true), user("Mine", 3, "<p>Mine</p>"), reply(tasks)] });
+    await expect(page.locator(".turn li", { hasText: "packed" })).toHaveText(["\u2611 packed", "\u2611 packed", "\u2611 packed"]);
+    await expect(page.locator(".turn li", { hasText: "to do" })).toHaveText(["\u2610 to do", "\u2610 to do", "\u2610 to do"]);
+    await expect(page.locator(".dheldpic")).toHaveCount(0);
+  });
+
   test("a server that refuses Retry says why, and the chat comes back", async ({ page }) => {
     // A turn the app does not know to be copied, as from a server that did not say.
     const turns = [user("Plan the trip", 1, "<p>Plan the trip</p>"), { ...reply("<p>Half</p>"), stopped: "stopped" }, user("Second", 3, "<p>Second</p>"), reply("<p>Kept reply</p>")];
@@ -603,12 +736,81 @@ test.describe("an added chat", () => {
     expect(await calls(page, "answer_approval")).toEqual([]);
   });
 
-  test("a card with a short text allows at once, and other actions keep their card", async ({ page }) => {
+  test("a card with a short text can be allowed without opening it", async ({ page }) => {
     await openChat(page, { ...SHARED, open_session: [...SHARED.open_session, save("Likes tea")] });
     await expect(page.locator(".dcard").getByRole("button", { name: /^Allow/ })).toBeEnabled();
+    await expect(page.locator(".dcard").getByRole("button", { name: /Show all/ })).toHaveCount(0);
+  });
+
+  test("a card for another action stays as it was", async ({ page }) => {
     await openChat(page, { ...SHARED, open_session: [...SHARED.open_session, { ...save("a\n".repeat(60)), action: "send email" }] });
+    await expect(page.locator(".dcard")).toContainText("send email?");
     await expect(page.locator(".dcard").locator("[data-d=allow]")).toBeEnabled();
     await expect(page.locator(".dcard").getByRole("button", { name: /Show all/ })).toHaveCount(0);
+  });
+
+  /// The parts of a card as a run asks for it.
+  const asking = (query_id: string, action: string, value: string) => ({ query_id, app: "Memory", action, fields: [{ label: "Memory", value, item: null, email: null }], arguments: "" });
+  const LONG = `Likes tea${"\n".repeat(40)}and more`, SAVE = "save a memory from a shared chat";
+  const command = () => test.info().project.name === "Windows" ? "Control" : "Meta";
+  /// A run in the open chat, and what sends its events.
+  async function running(page: Page, responses: Record<string, unknown>) {
+    await openChat(page, responses);
+    await captureRun(page);
+    await page.locator("#ask").fill("Go on");
+    await page.locator("#ask").press("Enter");
+    const send = await runEvents(page);
+    await send({ kind: "started", run_id: "run", session_id: "chat-0" });
+    return send;
+  }
+
+  test("each card starts folded, also one that takes the place of an opened one", async ({ page }) => {
+    const send = await running(page, SHARED), card = page.locator(".dcard"), allow = card.locator("[data-d=allow]"), all = card.getByRole("button", { name: /^Show all/ });
+    await send({ kind: "approval", ...asking("one", SAVE, LONG) });
+    await all.click();
+    await expect(allow).toBeEnabled();
+    await send({ kind: "approval", ...asking("two", SAVE, `Another. ${LONG}`) });
+    await expect(card).toContainText("Another.");
+    await expect(all).toBeVisible();
+    await expect(allow).toBeDisabled();
+  });
+
+  test("a key held down answers no card, and a card of a shared chat takes no shortcut at once", async ({ page }) => {
+    const send = await running(page, APP), answered = () => calls(page, "answer_approval");
+    const hold = async () => { await page.keyboard.down(command()); await page.keyboard.down("Enter"); };
+    const letGo = async () => { await page.keyboard.up("Enter"); await page.keyboard.up(command()); };
+    await hold();
+    await send({ kind: "approval", ...asking("one", "send email", "Hi") });
+    await expect(page.locator(".dcard")).toBeVisible();
+    // Down again without up is what a held key sends.
+    await page.keyboard.down("Enter");
+    await letGo();
+    await page.keyboard.down(command());
+    await page.keyboard.down("d");
+    await expect.poll(async () => (await answered()).map(call => call.decision)).toEqual(["deny"]);
+    await send({ kind: "approval", ...asking("two", "send email", "Hi") });
+    await expect(page.locator(".dcard")).toBeVisible();
+    await page.keyboard.down("d");
+    await page.keyboard.up("d");
+    await page.keyboard.press("Enter");
+    await page.keyboard.up(command());
+    await expect.poll(async () => (await answered()).map(call => call.decision)).toEqual(["deny", "allow"]);
+  });
+
+  for (const from of ["a reply", "background work"] as const) test(`the shortcut waits until a card of ${from} that came in a shared chat has settled`, async ({ page }) => {
+    const answers = () => calls(page, from === "a reply" ? "answer_approval" : "answer_work"), press = () => page.keyboard.press(`${command()}+Enter`);
+    if (from === "a reply") await (await running(page, SHARED))({ kind: "approval", ...asking("one", SAVE, "Likes tea") });
+    else {
+      await openChat(page, SHARED);
+      await page.evaluate(question => window.__navigation.emit("work-question", question), { session_id: "chat-0", ...asking("one", SAVE, "Likes tea") });
+    }
+    const card = page.locator(".dcard");
+    await expect(card.locator("[data-d=allow]")).toBeEnabled();
+    await press();
+    expect(await answers()).toEqual([]);
+    await settled(card);
+    await press();
+    await expect.poll(async () => (await answers()).length).toBe(1);
   });
 
   test("a save from a shared chat offers no Always", async ({ page }) => {

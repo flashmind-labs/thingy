@@ -162,7 +162,7 @@ function IncomingView({ first, close, changed }: { first: Step | { kind: "read";
     }
   };
 
-  return <><div className="am-head"><b>Shared chat</b>{!MOBILE && <kbd>esc</kbd>}</div>{others > 0 && <p className="shr-waiting" role="status">{others === 1 ? "Another share link is waiting. It opens" : `${others} more share links are waiting. The next opens`} when this closes.</p>}{S.link === "linked" ? body() : <><p>Connect to your Thingy first, then open the link again.</p>{foot(button("Close", close))}</>}</>;
+  return <><div className="am-head"><b>Shared chat</b>{!MOBILE && <kbd>esc</kbd>}</div>{others > 0 && <p className="shr-waiting" role="status">{others === 1 ? "Another share link is waiting. It opens" : `${others} more share links are waiting. The next opens`} when this closes. <button type="button" className="dbtn small" onClick={pressed(() => waiting.setState([], true))}>{others === 1 ? "Discard the waiting link" : "Discard the waiting links"}</button></p>}{S.link === "linked" ? body() : <><p>Connect to your Thingy first, then open the link again.</p>{foot(button("Close", close))}</>}</>;
 }
 
 function Paste({ step, change, next, close }: { step: Extract<Step, { kind: "paste" }>; change(text: string): void; next(): void; close(): void }) {
