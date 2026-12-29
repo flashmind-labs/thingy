@@ -77,7 +77,7 @@ impl Default for ShareTimes {
             life: Duration::from_secs(7 * 24 * 60 * 60),
             redial: Duration::from_secs(5),
             redial_most: Duration::from_secs(5 * 60),
-            request: Duration::from_secs(10),
+            request: Duration::from_secs(5),
             receipt: Duration::from_secs(30),
         }
     }

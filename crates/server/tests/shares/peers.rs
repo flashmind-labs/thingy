@@ -924,6 +924,43 @@ async fn one_key_holds_only_so_many_silent_connections() {
     assert_eq!(line.reply().await, Some(PeerReply::Waiting));
 }
 
+// Many endpoints take a while to start on one thread.
+#[tokio::test(flavor = "multi_thread")]
+async fn silent_strangers_cannot_keep_others_out() {
+    let sender = Harness::with(Setup {
+        times: ShareTimes {
+            // None of them goes by itself.
+            request: Duration::from_secs(60),
+            ..ShareTimes::default()
+        },
+        ..Setup::default()
+    })
+    .await;
+    let (_, ticket) = sender.share_of("hi").await;
+    let peers = join_all((0..8).map(|_| Peer::new())).await;
+    let mut silent = Vec::new();
+
+    // Every place there is, with as many as one key may have.
+    for peer in &peers {
+        silent.extend(join_all((0..8).map(|_| peer.dial(&sender, SHARE_ALPN))).await);
+    }
+
+    for gone in 1..=3 {
+        let mut line = Peer::new().await.ask(&sender, &ticket.secret).await;
+        assert_eq!(line.reply().await, Some(PeerReply::Waiting));
+
+        // One of the first key's, the oldest, ends for each.
+        let closed = silent
+            .iter()
+            .filter(|line| line.connection.close_reason().is_some());
+        assert!(closed.count() <= gone);
+    }
+
+    let ended = select_all(silent.iter().map(|line| Box::pin(line.connection.closed())));
+    let (_, which, _) = timeout(WAIT, ended).await.expect("an old one ends");
+    assert!(which < 8, "a newer one ended first: {which}");
+}
+
 #[tokio::test]
 async fn a_silent_stranger_loses_its_place() {
     let sender = Harness::with(Setup {

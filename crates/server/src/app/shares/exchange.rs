@@ -2,11 +2,15 @@
 //! wait here, and the tasks that ask other servers.
 
 use super::Shares;
+use anyhow::{Result, bail};
 use iroh::{Endpoint, EndpointId, endpoint::Connection};
 use std::{
     collections::{HashMap, hash_map::Entry},
     fmt,
-    sync::{Arc, Mutex, Weak},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tokio::{
     select,
@@ -19,7 +23,8 @@ use tokio_util::{
 use uuid::Uuid;
 
 /// Connections that have not shown a valid secret, from everyone together. Each
-/// ends within seconds, so this bounds what strangers hold without a link.
+/// ends within seconds, or when a newer one needs its place, so this bounds what
+/// strangers hold without a link and they cannot keep others out.
 const MAX_STRANGERS: usize = 64;
 /// The same for one key, so one server cannot take every place. A server whose
 /// user opens several links at once needs a few.
@@ -81,8 +86,8 @@ impl ShareExchange {
 
 pub(super) struct Exchange {
     pub(super) endpoint: Endpoint,
-    /// The keys of the connections that have not shown a valid secret.
-    strangers: Mutex<Vec<EndpointId>>,
+    /// The connections that have not shown a valid secret, oldest first.
+    strangers: Mutex<Vec<Arc<Stranger>>>,
     /// The peers on a share, one connection for each key and share.
     held: Mutex<HashMap<(Uuid, EndpointId), Arc<Held>>>,
     /// The tasks that ask for the shares users opened here, by share. They must
@@ -99,19 +104,56 @@ struct Held {
     replaced: CancellationToken,
 }
 
+struct Stranger {
+    key: EndpointId,
+    /// Whether this server waits for it, so it can go. Written under the lock on
+    /// the strangers.
+    silent: AtomicBool,
+    /// Its place went to a newer connection.
+    ended: CancellationToken,
+}
+
 /// A place among the strangers, until it is dropped.
 pub(super) struct StrangerPlace<'a> {
     exchange: &'a Exchange,
-    pub(super) key: EndpointId,
+    stranger: Arc<Stranger>,
+}
+
+impl StrangerPlace<'_> {
+    pub(super) fn key(&self) -> EndpointId {
+        self.stranger.key
+    }
+
+    /// Waits for the peer to do its part, which `part` ends with. It fails when a
+    /// newer connection takes the place first: only here, so what follows a part
+    /// is done whole.
+    pub(super) async fn wait_for<T>(&self, part: impl Future<Output = Result<T>>) -> Result<T> {
+        self.set_silent(true);
+
+        let done = select! {
+            done = part => done,
+            () = self.stranger.ended.cancelled() => bail!("a newer connection has its place"),
+        };
+
+        if !self.set_silent(false) {
+            bail!("a newer connection has its place");
+        }
+
+        done
+    }
+
+    /// Returns whether the place is still its own.
+    fn set_silent(&self, silent: bool) -> bool {
+        let _strangers = crate::lock(&self.exchange.strangers);
+        self.stranger.silent.store(silent, Ordering::Relaxed);
+        !self.stranger.ended.is_cancelled()
+    }
 }
 
 impl Drop for StrangerPlace<'_> {
     fn drop(&mut self) {
         let mut strangers = crate::lock(&self.exchange.strangers);
-
-        if let Some(at) = strangers.iter().position(|key| *key == self.key) {
-            strangers.swap_remove(at);
-        }
+        strangers.retain(|stranger| !Arc::ptr_eq(stranger, &self.stranger));
     }
 }
 
@@ -151,19 +193,33 @@ impl Drop for HeldPlace<'_> {
 }
 
 impl Exchange {
-    /// A place for a connection from `key`; `None` when there are too many.
+    /// A place for a connection from `key`. When all are taken, it is that of the
+    /// oldest one that this server waits for. `None` when the key has as many as
+    /// it may, or no other can go.
     pub(super) fn admit(&self, key: EndpointId) -> Option<StrangerPlace<'_>> {
         let mut strangers = crate::lock(&self.strangers);
-        let own = strangers.iter().filter(|other| **other == key).count();
+        let own = strangers.iter().filter(|other| other.key == key).count();
 
-        if strangers.len() >= MAX_STRANGERS || own >= MAX_STRANGERS_PER_KEY {
+        if own >= MAX_STRANGERS_PER_KEY {
             return None;
         }
 
-        strangers.push(key);
+        if strangers.len() >= MAX_STRANGERS {
+            let oldest = strangers
+                .iter()
+                .position(|other| other.silent.load(Ordering::Relaxed))?;
+            strangers.remove(oldest).ended.cancel();
+        }
+
+        let stranger = Arc::new(Stranger {
+            key,
+            silent: AtomicBool::new(true),
+            ended: CancellationToken::new(),
+        });
+        strangers.push(stranger.clone());
         Some(StrangerPlace {
             exchange: self,
-            key,
+            stranger,
         })
     }
 

@@ -67,12 +67,14 @@ impl Shares {
             };
             anyhow::Ok((send, recv, request))
         };
-        let (send, recv, request) = timeout(self.times.request, asking)
-            .await
-            .context("no request in time")??;
+        let asking = async {
+            let asked = timeout(self.times.request, asking).await;
+            asked.context("no request in time")?
+        };
+        let (send, recv, request) = stranger.wait_for(asking).await?;
         // The connection may end meanwhile: a request that is saved always
         // comes with its notice.
-        let asked = self.take_request(exchange, stranger.key, request).await?;
+        let asked = self.take_request(exchange, stranger.key(), request).await?;
 
         select! {
             answered = self.answer_ask(exchange, stranger, send, recv, asked) => answered,
@@ -128,7 +130,7 @@ impl Shares {
         recv: RecvStream,
         asked: Asked,
     ) -> Result<()> {
-        let key = stranger.key;
+        let key = stranger.key();
         let AskedShare {
             id: share,
             user,
@@ -137,7 +139,7 @@ impl Shares {
         } = match asked {
             Asked::Found(found) => found,
             Asked::Full(_) => bail!("too many servers ask for one share"),
-            Asked::Unavailable => return unavailable(&mut send).await,
+            Asked::Unavailable => return stranger.wait_for(unavailable(&mut send)).await,
         };
 
         // Held before its share is read again, so no change is missed.
