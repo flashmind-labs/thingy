@@ -66,21 +66,21 @@ impl CronStore for ThingyCronStore {
 
 /// The scheduler's view of `crons`. It only writes `last_run`, so a deleted or edited routine is not brought back.
 struct SchedulerStore {
-    store: Store,
+    app: Arc<App>,
 }
 
 #[async_trait]
 impl CronStore for SchedulerStore {
     async fn list(&self) -> Result<Vec<CronJob>> {
-        self.store.cron_jobs(None).await
+        self.app.store.cron_jobs(None).await
     }
 
     async fn get(&self, id: Uuid) -> Result<Option<CronJob>> {
-        self.store.cron_job(id, None).await
+        self.app.store.cron_job(id, None).await
     }
 
     async fn upsert(&self, job: &CronJob) -> Result<()> {
-        if !self.store.record_cron_run(job.id, job.last_run).await? {
+        if !self.app.store.record_cron_run(job.id, job.last_run).await? {
             log::debug!(
                 "cron job gone before its run was recorded; job_id={}",
                 job.id
@@ -90,9 +90,16 @@ impl CronStore for SchedulerStore {
         Ok(())
     }
 
+    /// The runner deletes a one-time job before it runs it, and skips it when this returns false.
+    /// No run starts while the server drains, so the job stays for the next start.
     async fn delete(&self, id: Uuid) -> Result<bool> {
-        let deleted = self.store.delete_cron_job(id, None).await?;
-        self.store.notify_crons_changed();
+        if self.app.draining() {
+            log::info!("cron job kept for after the restart; job_id={id}");
+            return Ok(false);
+        }
+
+        let deleted = self.app.store.delete_cron_job(id, None).await?;
+        self.app.store.notify_crons_changed();
         Ok(deleted)
     }
 }
@@ -502,6 +509,17 @@ impl CronHandler for ThingyCronHandler {
         };
 
         let run = run_job(&self.app, &user, job, Start::Due).await?;
+
+        // A one-time job is already deleted. One the server began to drain before it could start,
+        // most of all while it waited for its busy chat, is saved again for the next start.
+        if run.is_none() && matches!(job.schedule, JobSchedule::Once(_)) && self.app.draining() {
+            log::info!(
+                "cron job saved again for after the restart; job_id={}",
+                job.id
+            );
+            self.app.store.upsert_cron_job(job).await?;
+        }
+
         Ok(run.map(|run| run.id))
     }
 }
@@ -643,9 +661,7 @@ pub(crate) async fn catch_up_missed(app: &Arc<App>, now: DateTime<Utc>) -> usize
 }
 
 pub fn start(app: Arc<App>, log_dir: &Path) -> CronRunner {
-    let store = Arc::new(SchedulerStore {
-        store: app.store.clone(),
-    });
+    let store = Arc::new(SchedulerStore { app: app.clone() });
     let registry = Arc::new(CronRegistry::new(store));
     let handler = Arc::new(ThingyCronHandler { app: app.clone() });
     let cancel = CancellationToken::new();

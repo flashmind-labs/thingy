@@ -15,6 +15,7 @@ use flashmind::types::{
 use iroh::SecretKey;
 use serde_json::{Value, json};
 use std::{
+    path::Path,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -26,6 +27,7 @@ use thingy_server::{
     memory::skills::INDEX_HEADER,
     protocol::{ApprovalDecision, DeviceKind},
     push::Pulse,
+    routines::cron,
     store::{CreateRun, TestDb},
 };
 use tokio::{
@@ -116,6 +118,10 @@ impl LlmProvider for Scripted {
             (true, "schedule") => Some((
                 "cron_create".to_owned(),
                 serde_json::from_str(rest).expect("arguments"),
+            )),
+            (true, "remind") => Some((
+                "schedule_once".to_owned(),
+                json!({"datetime": "2999-01-01T09:00:00Z", "task": rest}),
             )),
             (true, "wake") => Some((
                 "wake_me".to_owned(),
@@ -226,6 +232,41 @@ impl Harness {
         })
         .await
         .expect("the run finishes");
+    }
+
+    /// Runs the routines that are due, until the test ends.
+    fn schedule(&self, logs: &Path) {
+        let runner = cron::start(self.app.clone(), logs);
+        tokio::spawn(async move { runner.start().await });
+    }
+
+    /// Makes the one-time reminder `task` due now.
+    async fn due(&self, task: &str) {
+        let crons = self.user.list_crons().await.unwrap();
+        let reminder = crons.iter().find(|cron| cron.prompt == task).unwrap();
+        let past = Some("2020-01-01T09:00:00+00:00");
+        let user = &self.user;
+        let changed = user.update_cron_with_bot(&reminder.id, None, None, past, None);
+        assert!(changed.await.unwrap());
+    }
+
+    /// Waits until the routines saved are the ones that do `tasks`.
+    async fn saved(&self, tasks: &[&str]) {
+        timeout(Duration::from_secs(4), async {
+            loop {
+                let crons = self.user.list_crons().await.unwrap();
+                let mut saved: Vec<_> = crons.iter().map(|cron| cron.prompt.as_str()).collect();
+                saved.sort_unstable();
+
+                if saved == tasks {
+                    break;
+                }
+
+                sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the routines saved are not {tasks:?}"));
     }
 }
 
@@ -740,6 +781,49 @@ async fn a_run_the_server_died_in_leaves_nothing_in_the_context() {
 
     let seen = after.model.turn("say:hello").text;
     assert!(!seen.contains("BIG_EMAIL"), "{seen}");
+}
+
+#[tokio::test]
+async fn a_reminder_due_while_the_server_stops_runs_after_the_restart() {
+    let h = Harness::new().await;
+    let logs = tempfile::tempdir().unwrap();
+    let (chat, other) = (Uuid::new_v4(), Uuid::new_v4());
+    h.run(typed(chat, "remind:say:early")).await;
+    h.run(typed(other, "remind:say:late")).await;
+    h.saved(&["say:early", "say:late"]).await;
+    h.schedule(logs.path());
+
+    // One comes up while its chat is busy, and still waits for it when the server stops.
+    let CreateRun::Created(busy) = h.app.submit(&h.user, typed(chat, "hang:on")).await.unwrap()
+    else {
+        panic!("the chat was busy");
+    };
+    let hangs = timeout(Duration::from_secs(4), h.model.hanging.acquire()).await;
+    hangs.expect("its tool ran").unwrap().forget();
+    h.due("say:early").await;
+    h.saved(&["say:late"]).await;
+
+    // The other comes up while the server stops.
+    h.app.drain(Duration::ZERO).await;
+    h.due("say:late").await;
+    h.app.cancel(&busy.id).await;
+    h.saved(&["say:early", "say:late"]).await;
+
+    let after = Harness::on(h.db, h.key).await;
+    after.schedule(logs.path());
+    after.saved(&[]).await;
+    let ran = |task: &str| {
+        let seen = after.model.seen.lock().unwrap();
+        seen.iter().filter(|seen| seen.asked == task).count()
+    };
+    timeout(Duration::from_secs(4), async {
+        while ran("say:early") == 0 || ran("say:late") == 0 {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("both run");
+    assert_eq!((ran("say:early"), ran("say:late")), (1, 1));
 }
 
 #[tokio::test]
