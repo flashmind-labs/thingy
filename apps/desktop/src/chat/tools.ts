@@ -29,6 +29,7 @@ export const TOOL_LABELS: Record<string, string> = {
   show: "Showing",
   show_chart: "Drawing a chart",
   show_stock_chart: "Looking up stocks",
+  stock_quote: "Looking up stocks",
   task_progress: "Updating progress",
   memory_store: "Remembering",
   memory_recall: "Recalling memories",

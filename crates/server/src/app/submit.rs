@@ -1,6 +1,6 @@
 //! Submitting a message to a user's chat, live runs and shutdown.
 
-use super::{App, Draws, Message, STOPPING_WAIT, TurnKind, UserNotice};
+use super::{App, ChartsBy, Draws, Message, STOPPING_WAIT, TurnKind, UserNotice};
 use crate::agent::metering::{as_agent, for_job};
 use crate::protocol::AgentName;
 use crate::{
@@ -248,7 +248,7 @@ impl App {
                 origin: DeviceKind::Desktop {},
                 platform: None,
                 draws: Draws {
-                    charts: false,
+                    charts: ChartsBy::Nothing,
                     cards: true,
                     sources: true,
                     secrets: false,

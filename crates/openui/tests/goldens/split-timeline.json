@@ -175,7 +175,7 @@
    "more"
   ],
   "errors": [
-   "missing required field \"/lines\" — signature: LineChart(title*: string, lines*: array, unit: string, labels: array)"
+   "missing required field \"/lines\" — signature: LineChart(title*: string, lines*: array, unit: string, labels: array, kind: \"line\"|\"bar\")"
   ]
  },
  {
@@ -188,7 +188,7 @@
    "more"
   ],
   "errors": [
-   "missing required field \"/lines\" — signature: LineChart(title*: string, lines*: array, unit: string, labels: array)"
+   "missing required field \"/lines\" — signature: LineChart(title*: string, lines*: array, unit: string, labels: array, kind: \"line\"|\"bar\")"
   ]
  },
  {
@@ -235,7 +235,7 @@
    "more"
   ],
   "errors": [
-   "missing required field \"/lines\" — signature: LineChart(title*: string, lines*: array, unit: string, labels: array)"
+   "missing required field \"/lines\" — signature: LineChart(title*: string, lines*: array, unit: string, labels: array, kind: \"line\"|\"bar\")"
   ]
  },
  {

@@ -1,0 +1,5 @@
+root = Stack([stock, versus, bars, wrong])
+stock = StockChart(["AAPL"], "1mo")
+versus = StockChart(["AAPL", "BTC-USD"])
+bars = LineChart("Rain", [Line("Porto", [3, 8]), Line("Lisbon", [1, 2])], "mm", ["Mon", "Tue"], "bar")
+wrong = StockChart(["AAPL"], "2w")

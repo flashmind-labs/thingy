@@ -275,6 +275,7 @@ impl App {
                 registry.remove("show");
                 registry.remove("show_chart");
                 registry.remove("show_stock_chart");
+                registry.remove(tools::STOCK_QUOTE);
                 registry.remove("show_products");
                 registry.remove("show_cards");
             }
@@ -984,14 +985,14 @@ impl App {
         }));
         // No tool result shows a secret typed into the chat's sessions.
         tools::sessions::scrub(&mut registry, self, &owner, &vault);
-        // Apps and added servers with many tools are one line of context each until the model
+        // Apps and added servers are one line of context each until the model
         // finds the tools it needs; what the chat found before stays loaded.
         let groups: Vec<Group> = composio
             .groups
             .into_iter()
             .chain(mcp.groups)
             .chain(meshy_group)
-            .chain(shelf::setup_groups())
+            .chain(shelf::built_in_groups())
             .collect();
         let shelf = Shelf::take(&mut registry, groups, &conversation);
 

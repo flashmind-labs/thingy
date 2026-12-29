@@ -26,6 +26,7 @@ pub(crate) mod shell;
 pub(crate) mod skills;
 pub(crate) mod usage;
 
+pub(crate) use cards::charts::QUOTE as STOCK_QUOTE;
 use cards::{charts, image, products};
 pub(crate) use cards::{show, stocks};
 pub(crate) use chat::{ask_user, suggest};
@@ -56,7 +57,7 @@ pub(crate) use suggest::{
 
 use crate::{
     account::user::User,
-    app::{App, Draws},
+    app::{App, ChartsBy, Draws},
     protocol::{DeviceAnswer, DeviceKind, Run, SPAWN_AGENT},
 };
 use flashmind::types::{ToolRegistry, tool::ToolResult};
@@ -199,10 +200,17 @@ pub fn registry(
 
     registry.register(Arc::new(progress::TaskProgressTool));
 
-    if draws.charts {
-        registry.register(Arc::new(charts::ShowChartTool));
-        registry.register(Arc::new(charts::ShowStockChartTool));
+    match draws.charts {
+        ChartsBy::Nothing => {}
+        ChartsBy::Tools => {
+            registry.register(Arc::new(charts::ShowChartTool));
+            registry.register(Arc::new(charts::ShowStockChartTool));
+        }
+        ChartsBy::OpenUi => {
+            registry.register(Arc::new(charts::StockQuoteTool));
+        }
     }
+
     // These act on the phone, which a run started on a computer cannot reach.
     if origin == (DeviceKind::Phone {}) {
         registry.register(Arc::new(open_app::OpenAppTool));

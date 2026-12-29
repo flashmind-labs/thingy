@@ -49,11 +49,11 @@ export function interfaceBlocks(): string {
 
   return `## Interface blocks
 
-The computer app draws a fenced \`openui\` block as native UI. Use one only when the context
-says the user is on their computer (never in a scheduled task or a reply read aloud), and only
-when structure or a click beats prose: a comparison, statuses, a list of mail or events,
-numbers, a choice, a short form. Never wrap ordinary text in a card. At most one block per
-reply unless asked, with a line of text around it that does not repeat it.
+The app draws a fenced \`openui\` block as native UI. Use one only when the context says the
+user is on their computer, or that their app draws charts from one (never in a scheduled task
+or a reply read aloud), and only when structure or a click beats prose: a comparison,
+statuses, a list of mail or events, numbers, a choice, a short form. Never wrap ordinary text
+in a card. At most one block per reply unless asked, with a line of text around it that does not repeat it.
 
 OpenUI Lang is one \`id = Component(args)\` per line, starting with \`root = Stack(...)\`,
 which may name ids defined later; an id nothing refers to is not drawn. Arguments go by

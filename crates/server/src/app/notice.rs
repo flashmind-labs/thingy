@@ -149,11 +149,23 @@ impl Message {
     }
 }
 
+/// How a turn puts charts in its reply.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ChartsBy {
+    /// The app draws none.
+    #[default]
+    Nothing,
+    /// `show_chart` and `show_stock_chart`, for apps from before the components and for
+    /// spoken turns, whose text is read aloud.
+    Tools,
+    /// Components of an OpenUI block in the reply.
+    OpenUi,
+}
+
 /// What an app draws under a reply; a run only gets tools whose results its app shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Draws {
-    /// `show_chart` and `show_stock_chart`.
-    pub charts: bool,
+    pub charts: ChartsBy,
     /// `show_cards`.
     pub cards: bool,
     /// Source chips: the app shows the web pages a reply used, so the model need not list them.

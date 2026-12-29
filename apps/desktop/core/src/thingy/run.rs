@@ -456,6 +456,7 @@ impl Thingy {
             agents: true,
             browser: true,
             trips: true,
+            openui_charts: true,
         };
         let session = session_id.to_string();
         let from = RunSource::Chat(Box::new(chat));
@@ -599,6 +600,7 @@ impl Thingy {
                 choices: true,
                 browser: true,
                 trips: true,
+                openui_charts: true,
             })
             .await?;
         Ok(run.id)

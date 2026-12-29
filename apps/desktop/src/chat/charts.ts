@@ -31,6 +31,19 @@ export interface Chart {
   source: string;
 }
 
+/// The stock charts of several symbols as one, each line its change over the range in percent.
+export function compareStocks(charts: readonly Chart[]): Chart | null {
+  const first = charts[0];
+  if (!first || charts.length === 1) return first ?? null;
+
+  const series = charts.flatMap(chart => chart.series).map(({ name, points }) => {
+    const base = points[0]?.y ?? 0;
+    return { name, points: base ? points.map(({ x, y }) => ({ x, y: (y / base - 1) * 100 })) : [] };
+  });
+
+  return { ...first, title: `${series.map(({ name }) => name).join(" vs ")}${first.stock ? ` (${first.stock.range})` : ""}`, kind: "line", unit: "%", series };
+}
+
 /// Chart dimensions and colors shared with the React plot.
 export const CHART_COLORS = ["#3B9B7A", "#F07A6A", "#8FB3E8", "#E8C46A"];
 /// The color of a chart's series; the colors repeat after the last one.

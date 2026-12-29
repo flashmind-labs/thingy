@@ -67,6 +67,8 @@ requests! {
     /// then may the turn ask the user to sign in there.
     /// `trips` says the app draws a `show_route` result; without it the turn has
     /// no such tool.
+    /// `openui_charts` says the app draws `StockChart` and bars of several
+    /// series in OpenUI blocks; the turn then has no chart tools.
     2 Chat {
         session_id: Uuid,
         request_id: Uuid,
@@ -104,6 +106,8 @@ requests! {
         browser: bool,
         #[serde(default)]
         trips: bool,
+        #[serde(default)]
+        openui_charts: bool,
     } => Stream<Event>
     3 GetRun { id: String } => Call<Run>
     4 CancelRun { id: String } => Call<()>
@@ -195,8 +199,9 @@ requests! {
     /// session"); for a card of background work in the chat, such as a
     /// coding agent's question, its later cards of the same kind are
     /// allowed too. Servers from before it allow once. `secrets`,
-    /// `choices` and `browser` as for `Chat`, for the run it resumes.
-    40 AnswerApproval { session_id: Uuid, query_id: String, decision: ApprovalDecision, #[serde(default)] for_session: bool, #[serde(default)] secrets: bool, #[serde(default)] choices: bool, #[serde(default)] browser: bool, #[serde(default)] trips: bool } => Call<Run>
+    /// `choices`, `browser`, `trips` and `openui_charts` as for `Chat`, for
+    /// the run it resumes.
+    40 AnswerApproval { session_id: Uuid, query_id: String, decision: ApprovalDecision, #[serde(default)] for_session: bool, #[serde(default)] secrets: bool, #[serde(default)] choices: bool, #[serde(default)] browser: bool, #[serde(default)] trips: bool, #[serde(default)] openui_charts: bool } => Call<Run>
     /// The models the caller can pick for their own turns.
     41 GetModels {} => Call<Models>
     /// Picks the model for the caller's turns.

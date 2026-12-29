@@ -483,6 +483,7 @@ async fn saved_instructions_reach_the_next_turns_system_prompt() {
     let chat = Chat {
         browser: false,
         trips: false,
+        openui_charts: false,
         session_id: Uuid::new_v4(),
         request_id: Uuid::new_v4(),
         message: "Remember I prefer tea".into(),
@@ -525,6 +526,7 @@ async fn streams_tools_reconnects_idempotency_and_user_isolation() {
     let chat = Chat {
         browser: false,
         trips: false,
+        openui_charts: false,
         session_id: session,
         request_id: Uuid::new_v4(),
         message: "Remember I prefer tea".into(),
@@ -655,6 +657,7 @@ async fn cancellation_busy_session_and_invalid_input() {
     let slow = Chat {
         browser: false,
         trips: false,
+        openui_charts: false,
         session_id,
         request_id: Uuid::new_v4(),
         message: "slow".into(),
@@ -681,6 +684,7 @@ async fn cancellation_busy_session_and_invalid_input() {
     let busy = Chat {
         browser: false,
         trips: false,
+        openui_charts: false,
         session_id,
         request_id: Uuid::new_v4(),
         message: "again".into(),
@@ -710,6 +714,7 @@ async fn cancellation_busy_session_and_invalid_input() {
     let empty = Chat {
         browser: false,
         trips: false,
+        openui_charts: false,
         session_id: Uuid::new_v4(),
         request_id: Uuid::new_v4(),
         message: " ".into(),
@@ -889,6 +894,7 @@ async fn memory(c: &Client, arguments: serde_json::Value) -> String {
     let chat = Chat {
         browser: false,
         trips: false,
+        openui_charts: false,
         session_id: Uuid::new_v4(),
         request_id: Uuid::new_v4(),
         message: format!("Memory {arguments}"),
@@ -1140,6 +1146,7 @@ async fn a_routine_sees_its_chat_and_replies_in_it() {
         .stream(&Chat {
             browser: false,
             trips: false,
+            openui_charts: false,
             session_id: session,
             request_id: Uuid::new_v4(),
             message: "Remember I prefer tea".into(),
@@ -1216,6 +1223,7 @@ async fn chat_with_a_turn(c: &Client) -> Uuid {
         .stream(&Chat {
             browser: false,
             trips: false,
+            openui_charts: false,
             session_id: session,
             request_id: Uuid::new_v4(),
             message: "Remember I prefer tea".into(),
@@ -1414,6 +1422,7 @@ async fn a_routine_waits_for_its_busy_chat_instead_of_opening_another() {
         .stream(&Chat {
             browser: false,
             trips: false,
+            openui_charts: false,
             session_id: session,
             request_id: Uuid::new_v4(),
             message: "slow".into(),
@@ -1490,6 +1499,7 @@ async fn drawn(c: &Client, tool: &str, ask: &str) -> (String, bool) {
         .stream(&Chat {
             browser: false,
             trips: true,
+            openui_charts: false,
             session_id: Uuid::new_v4(),
             request_id: Uuid::new_v4(),
             message: ask.into(),
@@ -1898,6 +1908,7 @@ async fn a_linked_computer_shares_the_account_until_removed() {
     let chat = Chat {
         browser: false,
         trips: false,
+        openui_charts: false,
         session_id: Uuid::new_v4(),
         request_id: Uuid::new_v4(),
         message: "hello from the desk".into(),
@@ -1951,6 +1962,7 @@ async fn a_client_follows_its_log_and_fetches_only_what_is_new() {
         .stream(&Chat {
             browser: false,
             trips: false,
+            openui_charts: false,
             session_id: session,
             request_id: Uuid::new_v4(),
             message: "Remember I prefer tea".into(),
@@ -2186,6 +2198,7 @@ async fn a_spoken_message_runs_as_its_transcript_and_is_marked_spoken() {
     let chat = Chat {
         browser: false,
         trips: false,
+        openui_charts: false,
         session_id: session,
         request_id: Uuid::new_v4(),
         message: String::new(),
@@ -2279,6 +2292,7 @@ async fn a_heic_photo_reaches_the_model_and_the_chat_as_an_upright_jpeg() {
         .stream(&Chat {
             browser: false,
             trips: false,
+            openui_charts: false,
             session_id: session,
             request_id: Uuid::new_v4(),
             message: String::new(),
@@ -2417,6 +2431,7 @@ async fn the_agent_has_the_user_sign_in_to_its_browser() {
     let ask = |browser: bool, session_id: Uuid| Chat {
         browser,
         trips: false,
+        openui_charts: false,
         session_id,
         request_id: Uuid::new_v4(),
         message: if browser { "Check my orders" } else { "Hello" }.into(),
@@ -2709,4 +2724,54 @@ async fn usage_is_broken_down_by_agent_model_and_time() {
         c.call(&falling).await.unwrap_err().downcast_ref(),
         Some(ApiError::BadRequest { .. })
     ));
+}
+
+#[tokio::test]
+async fn charts_come_from_the_reply_only_in_an_app_that_draws_them() {
+    let h = Harness::new().await;
+    let c = h.client().await;
+
+    for (openui_charts, spoken, drawn) in [
+        (false, false, false),
+        (true, false, true),
+        (true, true, false),
+    ] {
+        let mut replies = c
+            .stream(&Chat {
+                browser: false,
+                trips: false,
+                openui_charts,
+                session_id: Uuid::new_v4(),
+                request_id: Uuid::new_v4(),
+                message: "Hello".into(),
+                images: Vec::new(),
+                model: None,
+                thinking: None,
+                platform: None,
+                files: Vec::new(),
+                research: false,
+                voice: None,
+                spoken,
+                screen: None,
+                progress: false,
+                secrets: false,
+                choices: false,
+                agents: false,
+                thinking_pick: None,
+                model_pick: None,
+                bot_id: None,
+            })
+            .await
+            .unwrap();
+        drain(&mut replies).await;
+
+        let tools = h.provider.tools.lock().unwrap().clone();
+        let has = |name: &str| tools.iter().any(|tool| tool == name);
+        assert_eq!(has("stock_quote"), drawn);
+        assert!(!has("show_stock_chart"));
+        assert_eq!(
+            h.provider.context.lock().unwrap().contains("StockChart(["),
+            drawn
+        );
+    }
 }

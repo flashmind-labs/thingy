@@ -116,12 +116,12 @@ test("a streaming openui block draws line by line, keeps a form's edits, and unl
   await expect(page.locator("#queue")).toContainText("Form seat:");
 });
 
-async function openReply(page: Page, source: string) {
+async function openReply(page: Page, source: string, answers: Record<string, unknown> = {}) {
   const history = [
     { role: "user", text: "Show me", at: 1, images: [], model: "", thinking: "" },
     { role: "assistant", steps: [{ kind: "text", html: `<p>Here:</p>${code(source)}` }], replies: [], model: "" },
   ];
-  await openDesktop(page, { status: linked, open_session: history, session_agents: [], session_files: [], session_sources: [] });
+  await openDesktop(page, { status: linked, open_session: history, session_agents: [], session_files: [], session_sources: [], ...answers });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
 }
 
@@ -213,6 +213,40 @@ test("openui line charts plot times and labels, name their lines, and wait for d
   await expect(ready.locator(".oui-lines-legend")).toContainText("Lisbon");
   await expect(ready).toContainText("No data yet");
   expect(await ready.innerHTML()).not.toContain("NaN");
+});
+
+test("openui stock charts read their prices and switch range, and bars stand side by side", async ({ page }) => {
+  await openReply(page, [
+    "root = Stack([one, two, bars])",
+    'one = StockChart(["acme"], "1mo")',
+    'two = StockChart(["ACME", "OTHER"], "5d")',
+    'bars = LineChart("Sales", [Line("Porto", [3, 8]), Line("Lisbon", [1, 2])], "", ["Mon", "Tue"], "bar")',
+  ].join("\n"), {
+    stock_chart: {
+      title: "Acme Inc (ACME)", kind: "area", x: "time", categories: [], unit: "USD", source: "Yahoo Finance",
+      series: [{ name: "ACME", points: [{ x: 1767225600000, y: 100 }, { x: 1767312000000, y: 110 }] }],
+      stock: { symbol: "ACME", name: "Acme Inc", exchange: "Test", currency: "USD", range: "5d", last: 110, previous: 100 },
+    },
+  });
+  const charts = page.locator('.oui-block[data-openui="ready"] .oui-chart');
+  const calls = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "stock_chart").map(call => `${call.args.symbol} ${call.args.range}`));
+
+  const one = charts.nth(0);
+  await expect(one).toContainText("+10.00%");
+  await one.getByRole("button", { name: "1Y" }).click();
+  await expect.poll(calls).toEqual(["ACME 1mo", "ACME 5d", "OTHER 5d", "ACME 1y"]);
+
+  const two = charts.nth(1);
+  await expect(two).toContainText("ACME vs ACME (5d)");
+  await expect(two.locator('path[fill="none"]')).toHaveCount(2);
+  await expect(two.locator(".plot")).toContainText("%");
+
+  await expect(charts.nth(2).locator("rect")).toHaveCount(4);
+});
+
+test("an openui stock chart says when it has no prices", async ({ page }) => {
+  await openReply(page, 'root = Stack([StockChart(["MISSING"])])');
+  await expect(page.locator('.oui-block[data-openui="ready"]')).toContainText("No prices for MISSING");
 });
 
 test("openui timelines list events in order, and a folded section keeps its form", async ({ page }) => {

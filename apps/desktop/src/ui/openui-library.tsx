@@ -3,7 +3,7 @@
 // components draw it with the skin's tokens. The assistant's instructions for
 // writing a block are generated from this library, so the two cannot drift:
 // `npm run openui-prompt` writes them where the server includes them.
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, lazy, Suspense, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { action, createLibrary, defineComponent, reactive, tagSchemaId, useFormName, useIsStreaming, useStateField, useTriggerAction, FormNameContext } from "@openuidev/react-lang";
 import { z } from "zod/v4";
 import { ChartPlot } from "../chat/chart-plot.tsx";
@@ -481,14 +481,15 @@ const ALL_LINES: ReadonlySet<number> = new Set();
 
 const LineChart = defineComponent({
   name: "LineChart",
-  description: "Values over time; unit is a currency code, \"%\" or a word, labels name plain-number points",
-  props: z.object({ title: z.string(), lines: z.array(Line.ref), unit: z.string().optional(), labels: z.array(z.string()).optional() }),
+  description: "Values over time; unit is a currency code, \"%\" or a word, labels name plain-number points; kind \"bar\" draws those as bars side by side",
+  props: z.object({ title: z.string(), lines: z.array(Line.ref), unit: z.string().optional(), labels: z.array(z.string()).optional(), kind: z.enum(["line", "bar"]).optional() }),
   component: ({ props }) => {
     const chart = useMemo<Chart | null>(() => {
       const plot = linePlot(props.lines.map(({ props: line }) => ({ name: line.name, points: line.points })), props.labels ?? []);
       if (!plot) return null;
-      return { ...plot, title: props.title, kind: plot.series.length === 1 ? "area" : "line", unit: props.unit ?? "", stock: null, source: "" };
-    }, [props.title, props.lines, props.unit, props.labels]);
+      const kind = props.kind === "bar" && plot.x === "category" ? "bar" : plot.series.length === 1 ? "area" : "line";
+      return { ...plot, title: props.title, kind, unit: props.unit ?? "", stock: null, source: "" };
+    }, [props.title, props.lines, props.unit, props.labels, props.kind]);
 
     return (
       <div className="oui-chart dchart">
@@ -501,6 +502,31 @@ const LineChart = defineComponent({
           )}
         </div>
         {chart ? <ChartPlot chart={chart} off={ALL_LINES} waiting={false} /> : <div className="oui-chart-empty">No data yet</div>}
+      </div>
+    );
+  },
+});
+
+/// Symbols one chart compares at most, as the server's `stock_quote` reads.
+const MAX_STOCKS = 4;
+
+/// Loaded when drawn: it talks to the app, which the scripts that read this library do not have.
+const StockChartView = lazy(() => import("./openui-stock.tsx").then(view => ({ default: view.StockChartView })));
+
+const StockChart = defineComponent({
+  name: "StockChart",
+  description: "Live prices of 1 to 4 Yahoo Finance tickers, such as AAPL, BTC-USD or ^GSPC; several compare as percent change; range is \"1mo\" unless given",
+  props: z.object({ symbols: z.array(z.string()), range: z.enum(["1d", "5d", "1mo", "6mo", "ytd", "1y", "5y", "max"]).optional() }),
+  component: ({ props }) => {
+    const streaming = useIsStreaming();
+    const symbols = [...new Set(props.symbols.map(symbol => symbol.trim().toUpperCase()).filter(Boolean))].slice(0, MAX_STOCKS);
+
+    return (
+      <div className="oui-chart dchart">
+        {/* A ticker still being written is not one to look up. */}
+        {streaming || !symbols.length
+          ? <div className="oui-chart-empty">{streaming ? "Reading prices" : "No data yet"}</div>
+          : <Suspense fallback={<div className="oui-chart-empty">Reading prices</div>}><StockChartView symbols={symbols} range={props.range ?? "1mo"} /></Suspense>}
       </div>
     );
   },
@@ -802,5 +828,5 @@ const Choice = defineComponent({
 export const thingyLibrary = createLibrary({
   id: "thingy",
   root: "Stack",
-  components: [Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, ImageView, Badge, Callout, Stat, List, Row, ProductRow, KV, Table, BarChart, Bar, LineChart, Line, Timeline, TimelineEvent, MapView, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice],
+  components: [Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, ImageView, Badge, Callout, Stat, List, Row, ProductRow, KV, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, TimelineEvent, MapView, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice],
 });

@@ -36,7 +36,7 @@ mod vault;
 mod voice;
 
 pub use live_talk::TalkError;
-pub use notice::{Answer, Draws, Message, Reach, Sight, UserNotice};
+pub use notice::{Answer, ChartsBy, Draws, Message, Reach, Sight, UserNotice};
 pub(crate) use owner_models::openrouter_model;
 pub(crate) use vault::VaultProxy;
 pub use voice::LiveTranscription;

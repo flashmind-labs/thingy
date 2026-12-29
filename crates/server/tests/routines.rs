@@ -581,6 +581,7 @@ async fn setup_tools_load_when_a_search_finds_them() {
     let first = h.model.turn("find:+bot_ create");
     assert!(first.deferred.iter().any(|name| name == "bot_create"));
     assert!(first.deferred.iter().any(|name| name == "mcp_add"));
+    assert!(first.deferred.iter().any(|name| name == "show_products"));
     assert!(!first.deferred.iter().any(|name| name == "bot_call"));
     assert!(first.text.contains("- Custom bots (`bot_`, 4 tools)"));
 
@@ -600,6 +601,15 @@ async fn a_run_that_asks_is_unfinished_until_it_is_answered() {
     // Nobody answers the first card, so the next run closes it without running its call.
     h.run(routine(chat, id, "mail:ignored")).await;
     h.run(routine(chat, id, "mail:answered")).await;
+
+    // Even a server's only tool loads on demand.
+    let first = h.model.turn("mail:ignored");
+    assert!(
+        first
+            .deferred
+            .iter()
+            .any(|name| name == "MCP_MAIL_SEND_MAIL")
+    );
 
     let second = h.model.turn("mail:answered").text;
     assert!(second.contains(" UTC did not finish."), "{second}");

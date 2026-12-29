@@ -5,7 +5,7 @@ use crate::{
     agent::images::{MAX_IMAGE_BYTES, MAX_IMAGES, convert_photos},
     agent::live::{LiveRun, SteerMessage, SteerRef, Subscription},
     api::router::{Cx, Sink},
-    app::{Answer, Draws, Message, Sight, openrouter_model},
+    app::{Answer, ChartsBy, Draws, Message, Sight, openrouter_model},
     protocol::*,
     store::CreateRun,
     tools::renamed,
@@ -80,6 +80,9 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
     }
 
     convert_photos(&mut req.images, &mut req.files).await;
+    // A block in a reply is not read aloud, so a spoken turn keeps the tools.
+    let spoken = req.spoken || req.voice.is_some();
+    let charts = charts_by(&cx, req.openui_charts && !spoken);
 
     let message = Message {
         session_id: req.session_id,
@@ -97,7 +100,7 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
         thinking: req.thinking_pick,
         origin: cx.device,
         platform: req.platform,
-        draws: draws(&cx, req.secrets, req.choices, req.browser, req.trips),
+        draws: draws(charts, req.secrets, req.choices, req.browser, req.trips),
         handed: None,
         sight: None,
         resumed: false,
@@ -151,7 +154,13 @@ pub(super) async fn chat_live(cx: Cx, req: ChatLive, sink: Sink<Event>) -> Reply
         thinking: req.thinking_pick,
         origin: cx.device,
         platform: req.platform,
-        draws: draws(&cx, req.secrets, req.choices, req.browser, req.trips),
+        draws: draws(
+            charts_by(&cx, false),
+            req.secrets,
+            req.choices,
+            req.browser,
+            req.trips,
+        ),
         handed: None,
         sight: Some(Sight {
             source: req.source,
@@ -201,11 +210,19 @@ pub(super) async fn speak_notice(
     cx.app.speak_notice(&cx.user, &title, &body).await
 }
 
-/// What a run started by this caller can show; only the macOS app draws charts.
-pub(super) fn draws(cx: &Cx, secrets: bool, choices: bool, browser: bool, trips: bool) -> Draws {
-    let desktop = cx.device == (DeviceKind::Desktop {});
+/// How a turn started by this caller draws charts. The chart tools are for the computer only.
+fn charts_by(cx: &Cx, openui: bool) -> ChartsBy {
+    match cx.device {
+        _ if openui => ChartsBy::OpenUi,
+        DeviceKind::Desktop {} => ChartsBy::Tools,
+        _ => ChartsBy::Nothing,
+    }
+}
+
+/// What the app that started a run can show.
+fn draws(charts: ChartsBy, secrets: bool, choices: bool, browser: bool, trips: bool) -> Draws {
     Draws {
-        charts: desktop,
+        charts,
         cards: true,
         sources: true,
         secrets,
@@ -531,6 +548,7 @@ pub(super) async fn answer_approval(cx: Cx, req: AnswerApproval) -> Reply<Run> {
         choices,
         browser,
         trips,
+        openui_charts,
     } = req;
     // A call of an agent the running turn spawned waits for its answer in the turn.
     if let Some(run) = cx
@@ -560,7 +578,13 @@ pub(super) async fn answer_approval(cx: Cx, req: AnswerApproval) -> Reply<Run> {
         thinking: None,
         origin: cx.device,
         platform: None,
-        draws: draws(&cx, secrets, choices, browser, trips),
+        draws: draws(
+            charts_by(&cx, openui_charts),
+            secrets,
+            choices,
+            browser,
+            trips,
+        ),
         handed: None,
         sight: None,
         resumed: false,

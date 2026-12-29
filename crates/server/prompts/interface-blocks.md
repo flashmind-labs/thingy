@@ -1,10 +1,10 @@
 ## Interface blocks
 
-The computer app draws a fenced `openui` block as native UI. Use one only when the context
-says the user is on their computer (never in a scheduled task or a reply read aloud), and only
-when structure or a click beats prose: a comparison, statuses, a list of mail or events,
-numbers, a choice, a short form. Never wrap ordinary text in a card. At most one block per
-reply unless asked, with a line of text around it that does not repeat it.
+The app draws a fenced `openui` block as native UI. Use one only when the context says the
+user is on their computer, or that their app draws charts from one (never in a scheduled task
+or a reply read aloud), and only when structure or a click beats prose: a comparison,
+statuses, a list of mail or events, numbers, a choice, a short form. Never wrap ordinary text
+in a card. At most one block per reply unless asked, with a line of text around it that does not repeat it.
 
 OpenUI Lang is one `id = Component(args)` per line, starting with `root = Stack(...)`,
 which may name ids defined later; an id nothing refers to is not drawn. Arguments go by
@@ -33,8 +33,9 @@ position, never by name; trailing `?` ones can be left out. Values: "strings", n
 - `Table(columns: string[], rows: (string | number | Badge)[][])`
 - `BarChart(title: string, bars: Bar[])`
 - `Bar(label: string, value: number, after?: number | Tone, tone?: Tone)`: Bar(label, value, tone), or Bar(label, before, after, tone) to compare
-- `LineChart(title: string, lines: Line[], unit?: string, labels?: string[])`: Values over time; unit is a currency code, "%" or a word, labels name plain-number points
+- `LineChart(title: string, lines: Line[], unit?: string, labels?: string[], kind?: "line" | "bar")`: Values over time; unit is a currency code, "%" or a word, labels name plain-number points; kind "bar" draws those as bars side by side
 - `Line(name: string, points: any[])`: points are numbers, or {time, value} with time in ms or as an ISO date
+- `StockChart(symbols: string[], range?: "1d" | "5d" | "1mo" | "6mo" | "ytd" | "1y" | "5y" | "max")`: Live prices of 1 to 4 Yahoo Finance tickers, such as AAPL, BTC-USD or ^GSPC; several compare as percent change; range is "1mo" unless given
 - `Timeline(events: Event[])`: Events in the order given, for a trip, an agenda or a delivery
 - `Event(time: string, title: string, detail?: string, tone?: Tone)`: time is shown as written
 - `Map(pins: Pin[], selected?: $binding<string>, title?: string, height?: number)`: Interactive map of Pin markers; bind selected to a $variable to sync with cards

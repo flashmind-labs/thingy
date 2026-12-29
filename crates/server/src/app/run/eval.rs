@@ -14,7 +14,7 @@ use crate::{
     account::user::User,
     agent::{compaction, gates, live::LiveRun},
     app::{
-        Draws, Message,
+        ChartsBy, Draws, Message,
         admin::{CallOutcome, EvalEvent, EvalModels, RunTotals},
     },
     apps::{
@@ -51,7 +51,7 @@ use uuid::Uuid;
 
 /// What the desktop app draws under a reply; the eval runs as a desktop turn.
 const DRAWS: Draws = Draws {
-    charts: true,
+    charts: ChartsBy::OpenUi,
     cards: true,
     sources: true,
     secrets: false,
@@ -198,8 +198,7 @@ fn server_tool_reads(tool: &str, args: &Value) -> Option<bool> {
         shelf::NAME,
         "task_progress",
         "show_products",
-        "show_chart",
-        "show_stock_chart",
+        tools::STOCK_QUOTE,
     ];
     let action = || args.get("action").and_then(Value::as_str);
 
@@ -285,7 +284,7 @@ impl Tool for Dry {
 struct Apps {
     /// The apps the turn context names.
     connected: Vec<AppIntegration>,
-    /// Added servers whose tools may load on demand.
+    /// Added servers whose tools load on demand.
     groups: Vec<Group>,
     tools: Vec<Arc<dyn Tool>>,
     rules: Rules,
@@ -763,12 +762,12 @@ impl App {
         }
 
         dry_run(&mut registry, apps.judge.clone(), blocked);
-        // Apps with many tools and the setup tools are deferred, as in a turn.
+        // Apps, added servers and the built-in groups are deferred, as in a turn.
         let groups = apps
             .groups
             .iter()
             .cloned()
-            .chain(shelf::setup_groups())
+            .chain(shelf::built_in_groups())
             .collect();
         let shelf = Shelf::take(&mut registry, groups, conversation);
         // Last, so that scripts call the dry tools.

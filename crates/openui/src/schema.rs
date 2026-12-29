@@ -32,6 +32,7 @@ pub enum Component {
     Bar,
     LineChart,
     Line,
+    StockChart,
     Timeline,
     Event,
     Map,
@@ -204,6 +205,15 @@ impl Component {
                 param("lines", true, Shape::List(&Shape::Components(&[Line]))),
                 param("unit", false, Shape::Str),
                 param("labels", false, STR_LIST),
+                param("kind", false, Shape::Enum(&["line", "bar"])),
+            ],
+            StockChart => params![
+                param("symbols", true, STR_LIST),
+                param(
+                    "range",
+                    false,
+                    Shape::Enum(&["1d", "5d", "1mo", "6mo", "ytd", "1y", "5y", "max"])
+                ),
             ],
             Line => params![
                 param("name", true, Shape::Str),

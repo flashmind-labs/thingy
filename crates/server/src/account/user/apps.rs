@@ -39,7 +39,7 @@ pub struct AppTools {
     pub(crate) hinted: HashSet<ToolSlug>,
     /// What Composio says of each tool: that it only reads, or can destroy.
     pub(crate) said: ServerHints,
-    /// Each connected app, whose tools load on demand when it has many.
+    /// Each connected app, whose tools load on demand.
     pub(crate) groups: Vec<shelf::Group>,
 }
 

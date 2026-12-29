@@ -50,7 +50,7 @@ pub struct ServerTools {
     pub tools: Vec<Arc<dyn Tool>>,
     /// What the added servers say of their own tools.
     pub(crate) said: ServerHints,
-    /// Fastmail and the added servers: an added server's tools may load on demand, and each
+    /// Fastmail and the added servers: an added server's tools load on demand, and each
     /// carries what its author says about using it.
     pub(crate) groups: Vec<Group>,
 }

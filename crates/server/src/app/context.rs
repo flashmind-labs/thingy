@@ -1,6 +1,6 @@
 //! The developer message each turn starts with.
 
-use super::{App, Message};
+use super::{App, ChartsBy, Message};
 use crate::{
     account::user::User,
     apps::shelf::Shelf,
@@ -168,12 +168,16 @@ impl App {
             None
         };
 
+        let charts = match input.bot {
+            Some(bot) if !bot.has_builtin(BotTool::Charts) => ChartsBy::Nothing,
+            _ => input.message.draws.charts,
+        };
         let sections = StatefulSections {
-            client: Some(client_block(input.message)),
+            client: Some(client_block(input.message, charts)),
             apps: apps_line(input.apps),
             bots,
             shelf: input.shelf.shelved_context(),
-            mcp_notes: input.shelf.offered_instructions(),
+            mcp_notes: input.shelf.called_instructions(),
             skills,
             profile,
         };
@@ -315,8 +319,22 @@ fn last_ctx_hashes(chat: &Conversation) -> BTreeMap<String, String> {
         .unwrap_or_default()
 }
 
+/// How to draw a chart without loading the `openui` skill first.
+const OPENUI_CHARTS: &str = "\
+Their app draws charts from a fenced `openui` block in your reply, on the computer and the \
+phone. Chart only numbers a tool or page gave you in this chat, when they read better so. For a \
+stock, fund, index, currency or crypto price, get the numbers you write about with \
+`stock_quote`, then draw the chart, which reads its own prices:
+```openui
+root = Stack([chart])
+chart = StockChart([\"AAPL\"], \"1mo\")
+```
+For other numbers, the chart is one of these, the last argument `\"bar\"` for bars side by side:
+`LineChart(\"Rain\", [Line(\"Porto\", [3, 8]), Line(\"Lisbon\", [1, 2])], \"mm\", [\"Mon\", \"Tue\"], \"bar\")`
+`LineChart(\"Weight\", [Line(\"You\", [{time: \"2026-10-01\", value: 71.5}])], \"kg\")`";
+
 /// Client platform and rendering capability instructions for the turn.
-fn client_block(message: &Message) -> String {
+fn client_block(message: &Message, charts: ChartsBy) -> String {
     let mut lines = Vec::new();
 
     if let Some(platform) = message.platform {
@@ -331,13 +349,15 @@ fn client_block(message: &Message) -> String {
         );
     }
 
-    if message.draws.charts {
-        lines.push(
+    match charts {
+        ChartsBy::Nothing => {}
+        ChartsBy::Tools => lines.push(
             "Their app draws charts under your reply: use show_stock_chart for a stock, \
              index, currency or crypto price, and show_chart for numbers a tool or page \
              gave you that read better as a chart."
                 .to_owned(),
-        );
+        ),
+        ChartsBy::OpenUi => lines.push(OPENUI_CHARTS.to_owned()),
     }
 
     if message.draws.trips {

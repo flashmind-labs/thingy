@@ -1,0 +1,143 @@
+[
+ {
+  "chars": 42,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [
+   "stock",
+   "versus",
+   "bars",
+   "wrong"
+  ],
+  "errors": []
+ },
+ {
+  "chars": 43,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [
+   "stock",
+   "versus",
+   "bars",
+   "wrong"
+  ],
+  "errors": []
+ },
+ {
+  "chars": 66,
+  "hasRoot": true,
+  "incomplete": true,
+  "unresolved": [
+   "versus",
+   "bars",
+   "wrong"
+  ],
+  "errors": []
+ },
+ {
+  "chars": 78,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [
+   "versus",
+   "bars",
+   "wrong"
+  ],
+  "errors": []
+ },
+ {
+  "chars": 79,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [
+   "versus",
+   "bars",
+   "wrong"
+  ],
+  "errors": []
+ },
+ {
+  "chars": 103,
+  "hasRoot": true,
+  "incomplete": true,
+  "unresolved": [
+   "bars",
+   "wrong"
+  ],
+  "errors": []
+ },
+ {
+  "chars": 119,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [
+   "bars",
+   "wrong"
+  ],
+  "errors": []
+ },
+ {
+  "chars": 120,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [
+   "bars",
+   "wrong"
+  ],
+  "errors": []
+ },
+ {
+  "chars": 140,
+  "hasRoot": true,
+  "incomplete": true,
+  "unresolved": [
+   "wrong"
+  ],
+  "errors": [
+   "missing required field \"/lines\" — signature: LineChart(title*: string, lines*: array, unit: string, labels: array, kind: \"line\"|\"bar\")"
+  ]
+ },
+ {
+  "chars": 222,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [
+   "wrong"
+  ],
+  "errors": []
+ },
+ {
+  "chars": 223,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [
+   "wrong"
+  ],
+  "errors": []
+ },
+ {
+  "chars": 246,
+  "hasRoot": true,
+  "incomplete": true,
+  "unresolved": [],
+  "errors": []
+ },
+ {
+  "chars": 257,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [],
+  "errors": [
+   "field \"/range\" expects one of [\"1d\", \"5d\", \"1mo\", \"6mo\", \"ytd\", \"1y\", \"5y\", \"max\"] but got \"2w\""
+  ]
+ },
+ {
+  "chars": 258,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [],
+  "errors": [
+   "field \"/range\" expects one of [\"1d\", \"5d\", \"1mo\", \"6mo\", \"ytd\", \"1y\", \"5y\", \"max\"] but got \"2w\""
+  ]
+ }
+]

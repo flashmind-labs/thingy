@@ -404,6 +404,7 @@ impl Server {
         let chat = Chat {
             browser: false,
             trips: false,
+            openui_charts: false,
             session_id,
             request_id: Uuid::new_v4(),
             message: message.into(),

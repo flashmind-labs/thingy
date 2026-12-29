@@ -71,6 +71,9 @@
   "Line": {
    "$ref": "#/$defs/Line"
   },
+  "StockChart": {
+   "$ref": "#/$defs/StockChart"
+  },
   "Timeline": {
    "$ref": "#/$defs/Timeline"
   },
@@ -135,6 +138,7 @@
   "Bar",
   "LineChart",
   "Line",
+  "StockChart",
   "Timeline",
   "Event",
   "Map",
@@ -641,6 +645,13 @@
      "items": {
       "type": "string"
      }
+    },
+    "kind": {
+     "type": "string",
+     "enum": [
+      "line",
+      "bar"
+     ]
     }
    },
    "required": [
@@ -648,7 +659,7 @@
     "lines"
    ],
    "additionalProperties": false,
-   "description": "Values over time; unit is a currency code, \"%\" or a word, labels name plain-number points"
+   "description": "Values over time; unit is a currency code, \"%\" or a word, labels name plain-number points; kind \"bar\" draws those as bars side by side"
   },
   "Line": {
    "type": "object",
@@ -667,6 +678,35 @@
    ],
    "additionalProperties": false,
    "description": "points are numbers, or {time, value} with time in ms or as an ISO date"
+  },
+  "StockChart": {
+   "type": "object",
+   "properties": {
+    "symbols": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "range": {
+     "type": "string",
+     "enum": [
+      "1d",
+      "5d",
+      "1mo",
+      "6mo",
+      "ytd",
+      "1y",
+      "5y",
+      "max"
+     ]
+    }
+   },
+   "required": [
+    "symbols"
+   ],
+   "additionalProperties": false,
+   "description": "Live prices of 1 to 4 Yahoo Finance tickers, such as AAPL, BTC-USD or ^GSPC; several compare as percent change; range is \"1mo\" unless given"
   },
   "Timeline": {
    "type": "object",
