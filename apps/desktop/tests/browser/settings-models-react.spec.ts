@@ -135,9 +135,15 @@ test("Auto-compact turns off and picks when, with what it gives on the chat mode
   await expect.poll(sent).toEqual([{ settings: { ...on, percent: 50 } }]);
   await expect(note).toHaveText(/compact at 82K tokens: 50%/);
 
-  await page.evaluate(value => window.__navigation.respond("set_compaction_settings", value), { ...on, percent: 50, enabled: false });
-  await sheet.getByRole("switch", { name: "Auto-compact" }).click();
+  const uncapped = { ...on, percent: 50, cap_tokens: 10_000_000 };
+  await page.evaluate(value => window.__navigation.respond("set_compaction_settings", value), uncapped);
+  await sheet.getByRole("radio", { name: "No cap" }).click();
   await expect.poll(sent).toHaveLength(2);
+  await expect(note).toHaveText("Chats on DeepSeek: V4.1 Flash (164K window) compact at 82K tokens: 50% of the model's window.");
+
+  await page.evaluate(value => window.__navigation.respond("set_compaction_settings", value), { ...uncapped, enabled: false });
+  await sheet.getByRole("switch", { name: "Auto-compact" }).click();
+  await expect.poll(sent).toHaveLength(3);
   await expect(note).toHaveText("Off: a chat is summarized only when it no longer fits the model's window.");
   await expect(sheet.locator("#compact-percent-50")).toHaveCount(0);
 });

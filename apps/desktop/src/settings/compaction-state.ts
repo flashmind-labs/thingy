@@ -14,13 +14,15 @@ export interface CompactionSettings {
 
 /// The shares of the window Settings offers.
 export const PERCENT_CHOICES: readonly number[] = [50, 65, 80, 95];
+/// The highest cap the server takes. It is past every window, so it is no cap.
+export const NO_CAP = 10_000_000;
 /// The caps Settings offers, in tokens.
-export const CAP_CHOICES: readonly number[] = [100_000, 350_000, 500_000, 1_000_000];
+export const CAP_CHOICES: readonly number[] = [NO_CAP, 100_000, 250_000, 500_000];
 
 /// The shares of the window a user may type, as the server accepts.
 export const PERCENT_RANGE = { min: 10, max: 100 } as const;
 /// The caps a user may type, in tokens, as the server accepts.
-export const CAP_RANGE = { min: 8_000, max: 10_000_000 } as const;
+export const CAP_RANGE = { min: 8_000, max: NO_CAP } as const;
 
 /// A typed value read: the number to save, or why it cannot be saved.
 export type Parsed = { ok: true; value: number } | { ok: false; error: string };
@@ -57,10 +59,16 @@ export function compactsAt(settings: CompactionSettings, window: number): number
   return Math.min(settings.cap_tokens, share, replyRoom);
 }
 
+/// A cap as Settings names it.
+export function capLabel(cap: number): string {
+  return cap >= NO_CAP ? "No cap" : tokens(cap);
+}
+
 /// What the setting means for the chat model, whose window is `window` (null when unknown).
 export function compactionNote(settings: CompactionSettings, model: string, window: number | null): string {
   if (!settings.enabled) return "Off: a chat is summarized only when it no longer fits the model's window.";
-  const rule = `${settings.percent}% of the model's window, at most ${tokens(settings.cap_tokens)} tokens`;
+  const share = `${settings.percent}% of the model's window`;
+  const rule = settings.cap_tokens >= NO_CAP ? share : `${share}, at most ${tokens(settings.cap_tokens)} tokens`;
   if (window === null) return `Chats compact at ${rule}.`;
   const at = compactsAt(settings, window) ?? 0;
   return `Chats on ${model} (${tokens(window)} window) compact at ${tokens(at)} tokens: ${rule}.`;

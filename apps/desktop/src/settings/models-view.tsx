@@ -6,7 +6,7 @@ import { type ProviderRoutingSettings, type RoutedModels } from "./providers-sta
 import { invoke } from "../ui/tauri.ts";
 import { MOBILE } from "../ui/platform.ts";
 import { Badge, Logo } from "./model-badge.tsx";
-import { CAP_CHOICES, compactionNote, parseCap, parsePercent, PERCENT_CHOICES, type CompactionSettings, type Parsed } from "./compaction-state.ts";
+import { CAP_CHOICES, capLabel, compactionNote, parseCap, parsePercent, PERCENT_CHOICES, type CompactionSettings, type Parsed } from "./compaction-state.ts";
 import { embeddingProvider, litModel, modelDimensions, modelLabel, modelPrice, moveView, pickerLocked, pickFor, searchModels, type EmbeddingModelChoice, type EmbeddingSettings } from "./embedding-state.ts";
 import { MEDIA_KEY_META, currentModel, defaultLabel, picksThinking, providerLabel, type JobThinking, type KeyGuide, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, testLine, SERVER_KEY_META, firecrawlLine, type FirecrawlIntegration, type ListedModel, type MakerLogo, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
 
@@ -369,7 +369,7 @@ function AutoCompact(p: { settings: CompactionSettings; model: ListedModel; busy
       <div className="dtoggle"><span><b>When</b><small>Share of the model's context window</small></span></div>
       <CompactChoice label="When" field="percent" choices={PERCENT_CHOICES} current={s.percent} show={showPercent} parse={parsePercent} placeholder="Custom, e.g. 70%" busy={p.busy} pick={percent => p.change({ ...s, percent })} />
       <div className="dtoggle"><span><b>At most</b><small>Tokens, whatever the window</small></span></div>
-      <CompactChoice label="At most" field="cap" choices={CAP_CHOICES} current={s.cap_tokens} show={formatContext} parse={parseCap} placeholder="Custom, e.g. 1.5M" busy={p.busy} pick={cap_tokens => p.change({ ...s, cap_tokens })} />
+      <CompactChoice label="At most" field="cap" choices={CAP_CHOICES} current={s.cap_tokens} show={capLabel} parse={parseCap} placeholder="Custom, e.g. 1.5M" busy={p.busy} pick={cap_tokens => p.change({ ...s, cap_tokens })} />
     </div>}
     <div className="dmuted" role="status" id="compactNote">{compactionNote(s, p.model.name, p.model.context_length)}</div>
     {p.error && <div className="derr" role="alert">{p.error}</div>}
