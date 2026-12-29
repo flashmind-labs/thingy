@@ -56,7 +56,7 @@ export function WebhooksView({ state, update, openCloudflare, startAdding }: { s
   </>;
 }
 
-/// Where the server listens, and the public URL its webhooks start with. Save shows once it changed.
+/// Where the server listens, and the public URL its webhooks and share links start with. Save shows once it changed.
 /// Cloudflare sets the URL while it publishes the server.
 function PublicUrlForm({ state, update, cloudflare, openCloudflare }: { state: WebhooksState; update: StateEdit; cloudflare: CloudflareState | null; openCloudflare(): void }) {
   const [value, setValue] = useState(state.public_url ?? "");
@@ -80,7 +80,7 @@ function PublicUrlForm({ state, update, cloudflare, openCloudflare }: { state: W
   };
 
   return <form className="dfrows new" aria-label="Public URL" onSubmit={e => { e.preventDefault(); void save(); }}>
-    <FormRow title="Public URL" id="webhook-public-url" error={mistake(error, "public_url")} note={published ? "Set by Cloudflare publishing. Stop publishing to change it." : null}>
+    <FormRow title="Public URL" id="webhook-public-url" error={mistake(error, "public_url")} note={published ? "Set by Cloudflare publishing. Stop publishing to change it." : "Webhooks and share links start with it. Share links need https."}>
       <input id="webhook-public-url" className="url" maxLength={512} placeholder="https://hooks.example.com" autoComplete="off" spellCheck={false} disabled={busy || published}
         value={value} onChange={e => setValue(e.currentTarget.value)} />
     </FormRow>

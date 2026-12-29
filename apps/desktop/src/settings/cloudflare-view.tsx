@@ -4,7 +4,7 @@ import { Icon } from "../ui/icons.tsx";
 import { CopyAction, FormEnd, FormRow, Spinner } from "../ui/kit.tsx";
 import { AppToolList, BackToApps } from "./app-permissions-view.tsx";
 import {
-  CLOUDFLARE_APP, addressOf, cloudflareCard, cloudflareSubtitle, cloudflareUnsettled, replaceQuestion,
+  CLOUDFLARE_APP, addressOf, cloudflareCard, cloudflareOpen, cloudflareSubtitle, cloudflareUnsettled, replaceQuestion,
   type CloudflarePublished, type CloudflareRecord, type CloudflareState, type CloudflareZone,
 } from "./cloudflare-state.ts";
 import { allowedTools, chooseTool, needsConfirm, stateOf, type AppTools } from "./tool-permissions-state.ts";
@@ -30,7 +30,7 @@ export function CloudflareRow({ state, open }: { state: CloudflareState | null; 
   </div>;
 }
 
-/// Gives the webhooks an address on the owner's domain, and shows whether it works.
+/// Gives webhooks and share links an address on the owner's domain, and shows whether it works.
 export function CloudflarePage({ back, initial, changed }: {
   back: (() => void) | null; initial: CloudflareState | null; changed(state: CloudflareState | null): void;
 }) {
@@ -80,7 +80,7 @@ export function CloudflarePage({ back, initial, changed }: {
   return <>
     {back && <div className="dhead"><BackToApps back={back} /><CloudflareLogo /><span className="tt"><b>Cloudflare</b></span></div>}
     <div className="dcloud" role="group" aria-label="Cloudflare">
-      <div className="dmuted dmodels-intro">A public address for your webhooks, on your own domain. The app and your chats stay private.</div>
+      <div className="dmuted dmodels-intro">A public address for webhooks and share links, on your own domain. The app and your chats stay private.</div>
       {card.kind === "unavailable" && <div className="dmuted" role="status">{card.why}</div>}
       {card.kind === "sign_in" && <div className="dfrows new"><div className="dsecret-top">
         <span className="tt"><b>Connect your account</b><small>When Cloudflare asks, pick <b>Requested scopes</b>, then Continue.</small></span>
@@ -89,7 +89,7 @@ export function CloudflarePage({ back, initial, changed }: {
       {card.kind === "pick" && <PublishForm zones={card.zones} doing={doing} run={run} change={change} />}
       {card.kind === "published" && <div className="dfrows new"><div className="dsecret-top">
         <i className={`dcloud-dot${card.site.connected ? " on" : ""}`} aria-hidden="true" />
-        <span className="tt"><b className="dmono">{card.site.url}</b><small>{card.site.connected ? "Connected. Only webhooks are open." : `Not connected: ${card.site.problem ?? "no answer"}`}</small></span>
+        <span className="tt"><b className="dmono">{card.site.url}</b><small>{card.site.connected ? cloudflareOpen(card.site) : `Not connected: ${card.site.problem ?? "no answer"}`}</small></span>
         {doing !== null ? <Doing what={doing} /> : <>
           <CopyAction label="Copy address" text={card.site.url} />
           {state?.can_change === true && <button type="button" className="dbtn quiet small" onClick={stop}>Stop publishing</button>}

@@ -8,8 +8,13 @@ export interface SharedText { from: Speaker; text: string; sent_at: number }
 /// The text of a chat, as it is sent (`SharedCopy`).
 export interface SharedCopy { title: string; messages: SharedText[] }
 
+/// Why the server can make no link: it has no public address, no plain https one, or one from
+/// Cloudflare that lets only webhooks through (`AddressProblem`).
+export type AddressProblem = "missing" | "not_https" | "publish_again" | "unknown";
+/// `can_set` when the user may set the server's address (`NoShareAddress`).
+export interface NoShareAddress { problem: AddressProblem; can_set: boolean }
 /// What a link would send now (`SharePreview`). `digest` goes back with `make_share`, which refuses another text.
-export interface SharePreview { copy: SharedCopy; digest: string }
+export interface SharePreview { copy: SharedCopy; digest: string; no_address: NoShareAddress | null }
 
 export type ShareState = "open" | "bound" | "delivered" | "cancelled" | "expired" | "unknown";
 /// A share the user made (`MadeShare`). `url` is a secret, only in the answer to `make_share`.
@@ -35,7 +40,9 @@ export interface IncomingShare {
 /// Thingy it names.
 export type ReadLink = { kind: "link"; link: string; server: string } | { kind: "newer" } | { kind: "none" };
 
-const LINK = /(?:https:\/\/thingy\.flashmind\.com\/s|thingy:\/\/share)\/?#([\w-]+)/i;
+const APP_LINK = /thingy:\/\/share\/?#([\w-]+)/i;
+/// An https address with a fragment, which can be a share link on its sender's server.
+const WEB_LINK = /https:\/\/[^\s#]+#([\w-]+)/gi;
 const BARE = /^[\w-]+$/;
 const VERSION = 1;
 /// The version, the server's ID and the secret (`ShareTicket`).
@@ -43,10 +50,27 @@ const TICKET_BYTES = 1 + 32 + 32;
 /// The bytes of a server's ID that name it to a person, as the server logs it.
 const SHORT_ID = 5;
 
+/// The ticket of the first web link in `text`. The sender chose its host, so nothing here opens
+/// the host, or shows it as a sign of who sent the link.
+function webTicket(text: string): string | null {
+  for (const [link, ticket] of text.matchAll(WEB_LINK)) {
+    if (ticket !== undefined && onSharePage(link)) return ticket;
+  }
+  return null;
+}
+function onSharePage(link: string): boolean {
+  try {
+    const { username, password, pathname } = new URL(link);
+    return username === "" && password === "" && /\/s\/?$/.test(pathname);
+  } catch {
+    return false;
+  }
+}
+
 /// Reads a share link out of `text`, as `ShareTicket` does, with other words around it allowed.
 export function readLink(text: string): ReadLink {
   const input = text.trim();
-  const ticket = LINK.exec(input)?.[1] ?? (BARE.test(input) ? input : null);
+  const ticket = APP_LINK.exec(input)?.[1] ?? webTicket(input) ?? (BARE.test(input) ? input : null);
   const bytes = ticket === null ? null : ticketBytes(ticket);
   if (ticket === null || bytes === null || bytes.length < 1 + 32) return { kind: "none" };
   if (bytes[0] !== VERSION) return { kind: "newer" };
@@ -98,6 +122,15 @@ const REFUSED: Record<IncomingRefusal, string> = {
 export const refused = (share: IncomingShare) => REFUSED[share.refusal ?? "unknown"];
 
 export const NEWEST_ONLY = "This chat is long. The assistant starts with only the newest part, and reads the rest when it needs it.";
+
+const NO_ADDRESS: Record<AddressProblem, string> = {
+  missing: "Sharing needs a public https address for this server. The link that you send starts with it.",
+  not_https: "Sharing needs a public address that starts with https:// and has no user name in it. The one of this server does not.",
+  publish_again: "The address that Cloudflare gives this server lets only webhooks through. To share chats, stop publishing, then publish again.",
+  unknown: "This server has no address that share links can use.",
+};
+/// What keeps the server from making a link, and who can change that.
+export const noAddress = ({ problem, can_set }: NoShareAddress) => `${NO_ADDRESS[problem] ?? NO_ADDRESS.unknown}${can_set ? "" : " Only the owner of the server can change that, so ask them."}`;
 
 /// A failed command as a sentence. `gone` says what a "not found" means.
 export function failure(error: unknown, gone: string): string {

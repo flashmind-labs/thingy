@@ -90,7 +90,7 @@ export const SETTINGS: readonly SettingEntry[] = [
 
   page("secrets", ["credentials", "tokens", "passwords", "environment variables"]),
   page("webhooks", ["events", "inbound"]),
-  row("webhooks", "Public URL", ["server address"]),
+  row("webhooks", "Public URL", ["server address", "share links"]),
   page("listeners", ["event listeners", "streams", "websocket", "mqtt", "tractive", "events"]),
 
   page("usage", ["cost", "spending"]),

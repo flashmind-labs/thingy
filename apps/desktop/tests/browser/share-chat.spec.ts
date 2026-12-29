@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { decode, encode } from "@msgpack/msgpack";
 import { captureRun, openDesktop, PHONES, runEvents, servePages } from "./harness.ts";
@@ -8,11 +9,11 @@ const DAY = 86_400_000;
 const CODE = "K7QF-9M2T-XR4D";
 /// Version 1, a server whose ID starts with 0a0b0c0d0e, and a secret.
 const TICKET = Buffer.from([1, ...Array.from({ length: 32 }, (_, i) => 10 + i), ...Array(32).fill(7)]).toString("base64url");
-const WEB_LINK = `https://thingy.flashmind.com/s#${TICKET}`;
+const WEB_LINK = `https://chat.example.com:8443/thingy/s#${TICKET}`;
 const APP_LINK = `thingy://share#${TICKET}`;
 
 const COPY = { title: "Trip to Lisbon", messages: [{ from: "user", text: "Plan the trip", sent_at: 1 }, { from: "assistant", text: "Here is a plan.", sent_at: 2 }] };
-const PREVIEW = { copy: COPY, digest: "d1" };
+const PREVIEW = { copy: COPY, digest: "d1", no_address: null };
 const MADE = { id: "share-1", session_id: "chat-0", title: "Trip to Lisbon", url: null, state: "open", copy_sent: false, expires_at: Date.now() + 6 * DAY - 60_000 };
 const ASKING = { id: "request-1", share_id: "share-1", title: "Trip to Lisbon", code: CODE, claimed_name: "Ana", person: null };
 const WAITING = { id: "in-1", code: CODE, state: "waiting", title: null, copy: null, newest_only: false, refusal: null, from: null };
@@ -122,7 +123,7 @@ test.describe("sharing", () => {
   test("a chat that changed since the preview is refused, shown again, then shared", async ({ page }) => {
     const sheet = await openShare(page, { make_share: { ...MADE, url: WEB_LINK } });
     await expect(sheet.getByRole("region", { name: "Preview" })).toBeVisible();
-    await respond(page, "preview_share", { copy: { ...COPY, messages: [...COPY.messages, { from: "user", text: "One more thing", sent_at: 3 }] }, digest: "d2" });
+    await respond(page, "preview_share", { copy: { ...COPY, messages: [...COPY.messages, { from: "user", text: "One more thing", sent_at: 3 }] }, digest: "d2", no_address: null });
     await page.evaluate(() => window.__navigation.rejectOnce("make_share"));
     await press(sheet, "Copy link");
     await expect(sheet).toContainText("The chat changed.");
@@ -174,6 +175,44 @@ test.describe("sharing", () => {
     await respond(page, "list_shares", [{ ...MADE, state: "cancelled", copy_sent: true }]);
     await press(dialog(page), "Cancel link");
     await expect(dialog(page)).toContainText("They may have their copy.");
+  });
+
+  const without = (problem: string, can_set = true) => ({ preview_share: { ...PREVIEW, no_address: { problem, can_set } } });
+  const SERVER = { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_devices: { devices: [], server: "answered" }, list_webhooks: { public_url: null, http_listen: null, webhooks: [] }, get_cloudflare: { unavailable: null, can_change: true, signed_in: false, zones: [], published: null, leftover: null, can_restart: false, assistant: false } };
+
+  test("without a public https address, Share says so before the text and leads to the setting", async ({ page }) => {
+    const sheet = await openShare(page, { ...SERVER, ...without("missing") });
+    await expect(sheet.getByRole("alert")).toContainText("Sharing needs a public https address for this server.");
+    await expect(sheet.getByRole("region", { name: "Preview" })).toHaveCount(0);
+    await expect(sheet.getByRole("button", { name: "Copy link" })).toHaveCount(0);
+    await press(sheet, "Set the address");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await expect(settings.getByRole("textbox", { name: /^Public URL/ })).toBeFocused();
+    await expect(dialog(page)).toHaveCount(1);
+  });
+
+  test("an address that share links cannot use says why, and who can change it", async ({ page }) => {
+    const sheet = await openShare(page, { ...SERVER, ...without("not_https", false) });
+    await expect(sheet.getByRole("alert")).toContainText("starts with https://");
+    await expect(sheet.getByRole("alert")).toContainText("Only the owner of the server can change that, so ask them.");
+    await expect(sheet.getByRole("button")).toHaveText(["Close"]);
+    await press(sheet, "Close");
+
+    await respond(page, "preview_share", without("publish_again").preview_share);
+    await page.locator("#tools").getByRole("button", { name: "Share" }).click();
+    await expect(sheet.getByRole("alert")).toContainText("stop publishing, then publish again");
+    await press(sheet, "Open Cloudflare");
+    await expect(page.getByRole("dialog", { name: "Settings" }).getByRole("group", { name: "Cloudflare" })).toBeVisible();
+  });
+
+  test("an address that goes away while the user reads makes no link", async ({ page }) => {
+    const sheet = await openShare(page);
+    await expect(sheet.getByRole("region", { name: "Preview" })).toBeVisible();
+    await respond(page, "preview_share", without("missing").preview_share);
+    await page.evaluate(() => window.__navigation.rejectOnce("make_share"));
+    await press(sheet, "Copy link");
+    await expect(sheet.getByRole("alert")).toContainText("Sharing needs a public https address");
+    await expect(sheet.getByRole("button", { name: "Copy link" })).toHaveCount(0);
   });
 
   test("an older server's refusal is shown", async ({ page }) => {
@@ -341,6 +380,50 @@ test.describe("approving", () => {
   });
 });
 
+test.describe("the page behind a share link", () => {
+  // As the server has them: the page, and the policy it sends with it.
+  const source = (name: string) => readFileSync(new URL(`../../../../crates/server/src/api/${name}`, import.meta.url), "utf8");
+  const PAGE = source("share_page.html"), POLICY = /const POLICY: &str = "([^"]+)";/.exec(source("share_page.rs"))?.[1] ?? "";
+  const AT = "https://chat.example.com/s";
+
+  test("hands a whole ticket to the app, says when it is not whole, and asks for nothing", async ({ page }) => {
+    const asked: string[] = [], said: string[] = [];
+    page.on("console", message => said.push(message.text()));
+    page.on("pageerror", error => said.push(error.message));
+    await page.route("**/*", route => { asked.push(route.request().url()); return route.fulfill({ body: PAGE, contentType: "text/html; charset=utf-8", headers: { "content-security-policy": POLICY } }); });
+    await page.goto(`${AT}#${TICKET}`);
+    const open = page.getByRole("link", { name: "Open in Thingy" }), broken = page.getByText("This link is not complete");
+    await expect(open).toHaveAttribute("href", APP_LINK);
+    await expect(broken).toBeHidden();
+    // Its own style is let through.
+    await expect(open).toHaveCSS("font-weight", "600");
+
+    for (const bad of ["", TICKET.slice(1), `${TICKET}A`, `${TICKET.slice(1)}%41`, `"><img src=x onerror=alert(1)>`, `${TICKET.slice(1)}\n`]) {
+      await page.evaluate(fragment => { location.hash = fragment; }, bad);
+      await expect(broken).toBeVisible();
+      await expect(open).toHaveCount(0);
+      await expect(page.locator("#open")).not.toHaveAttribute("href");
+      await page.evaluate(fragment => { location.hash = fragment; }, TICKET);
+      await expect(open).toHaveAttribute("href", APP_LINK);
+    }
+
+    expect(await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie])).toEqual([0, 0, ""]);
+    expect(await page.locator("body").innerText()).not.toContain(TICKET);
+    expect(asked).toEqual([AT]);
+    expect(said).toEqual([]);
+  });
+
+  test("says what to do when scripts do not run", async ({ browser }) => {
+    const context = await browser.newContext({ javaScriptEnabled: false }), page = await context.newPage();
+    await page.route("**/*", route => route.fulfill({ body: PAGE, contentType: "text/html" }));
+    await page.goto(`${AT}#${TICKET}`);
+    await expect(page.getByText("Copy the link from the address bar and paste it in Thingy")).toHaveCount(2);
+    await expect(page.locator("#plain")).toBeVisible();
+    await expect(page.locator("#ready")).toBeHidden();
+    await context.close();
+  });
+});
+
 test.describe("receiving", () => {
   test("a link asks first, then shows its code while it waits, then the chat to add", async ({ page }) => {
     await openChat(page, { open_share: WAITING, list_incoming_shares: [WAITING] });
@@ -501,14 +584,20 @@ test.describe("receiving", () => {
     await openChat(page, { open_share: { ...WAITING, state: "added" } });
     await page.locator("#side").getByRole("button", { name: "Open a share link" }).click();
     const sheet = dialog(page), field = sheet.getByRole("textbox", { name: "Share link" });
-    await field.fill("https://example.com/s#abc");
-    await press(sheet, "Next");
-    await expect(sheet.getByRole("alert")).toHaveText("This is not a share link.");
-    await field.fill(`Here it is: ${WEB_LINK} see you`);
+    for (const other of ["https://example.com/s#abc", `http://chat.example.com/s#${TICKET}`, `https://ana@chat.example.com/s#${TICKET}`, `https://ana:word@chat.example.com/s#${TICKET}`, `https://chat.example.com/x#${TICKET}`, `https://chat.example.com/s/x#${TICKET}`, `https://chat.example.com/s?${TICKET}`]) {
+      await field.fill(other);
+      await expect(sheet.getByRole("alert")).toHaveCount(0);
+      await press(sheet, "Next");
+      await expect(sheet.getByRole("alert")).toHaveText("This is not a share link.");
+    }
+    // Another address before it is not the link, and the host of the link is not shown as whose it is.
+    await field.fill(`From https://example.org/news#today (${WEB_LINK}).`);
     await field.press("Enter");
     await expect(sheet).toContainText("Ask for this chat?");
+    await expect(sheet).not.toContainText("example");
     expect(await calls(page, "open_share")).toEqual([]);
     await press(sheet, "Ask");
+    expect(await calls(page, "open_share")).toEqual([{ link: APP_LINK }]);
     await expect(sheet).toContainText("You added this chat already.");
     await page.keyboard.press("Escape");
     await expect(sheet).toHaveCount(0);

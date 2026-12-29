@@ -10,6 +10,8 @@ export interface CloudflareSite {
   connected: boolean;
   /// Why the address does not reach the server; null while connected.
   problem: string | null;
+  /// False for an address from before share links, which lets only webhooks through.
+  share_page: boolean;
 }
 
 export interface CloudflareState {
@@ -38,8 +40,13 @@ export function cloudflareSubtitle(state: CloudflareState | null): string | null
   if (state.published !== null) return state.published.connected ? state.published.url : `${state.published.url} is not connected`;
   if (!state.can_change) return null;
   if (state.unavailable !== null) return state.unavailable;
-  return state.leftover !== null ? `${state.leftover} is stopped` : "Give your webhooks an address on your own domain";
+  return state.leftover !== null ? `${state.leftover} is stopped` : "Give webhooks and share links an address on your own domain";
 }
+
+/// What the internet reaches at an address that works.
+export const cloudflareOpen = (site: CloudflareSite) => site.share_page
+  ? "Connected. Only webhooks and the page of share links are open."
+  : "Connected. Only webhooks are open. To share chats too, stop publishing, then publish again.";
 
 /// What the card shows. `leftover` is an address still to remove from Cloudflare.
 export type CloudflareCard =

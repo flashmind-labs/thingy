@@ -3,12 +3,14 @@
 - Desktop, phone and web: share a text copy of a chat with a person who runs their own Thingy. Share, beside Archive and
   in the chat's menu, shows what they get and copies a link that works once, for 7 days. An open link shows in its chat,
   where you can cancel it. If the chat was sent by then, it says that they may have their copy.
+- Desktop, phone and web: share links start with the public https address of your server. Without one, Share says so
+  first, with a button to the setting. The Cloudflare page in Settings says when to publish again, so that share links work there.
 - Desktop, phone and web: the bell shows who asks for a chat, with a code to check with them before you approve. You can
   save a person under a name, and make links that only they can use.
-- Desktop, phone and web: open a share link from the chat list or the search, or click it on a Mac. Thingy says whose link
+- Desktop, phone and web: paste a share link of any server with Open a share link, in the chat list or the search. On a
+  Mac and on Android, the Open in Thingy button on the page of the link opens it in the app. Thingy says whose link
   it is before it asks for the chat, then shows the text so you can add or discard it. The code to compare shows once the other Thingy
   answered.
-- Android: the Open in Thingy button on the web page of a share link opens the link in the app.
 - Desktop, phone and web: a chat that someone shared says who shared it and where their messages end. Pictures in it load
   only when you click them, links show where they go, and their messages draw no cards. When the assistant asks to save something from
   it, the card shows all of the text before you can allow it. A card of the assistant there loads data only when you press its

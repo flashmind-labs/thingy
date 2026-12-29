@@ -195,7 +195,7 @@ function Paste({ step, change, next, close }: { step: Extract<Step, { kind: "pas
   useLayoutEffect(() => { field.current?.focus(); }, []);
   return <>
     <p>Paste the link that someone sent you.</p>
-    <div className="am-line"><input ref={field} className="gp-field" aria-label="Share link" placeholder="https://thingy.flashmind.com/s#…" value={step.text} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} onChange={event => change(event.currentTarget.value)}
+    <div className="am-line"><input ref={field} className="gp-field" aria-label="Share link" placeholder="https://…/s#…" value={step.text} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} onChange={event => change(event.currentTarget.value)}
       onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); next(); } }} /></div>
     {step.error !== null && <div className="am-msg bad" role="alert">{step.error}</div>}
     <div className="gp-foot"><button type="button" className="dbtn quiet" onClick={pressed(close)}>Cancel</button><button type="button" className="dbtn pri" disabled={!step.text.trim()} onClick={pressed(next)}>Next</button></div>

@@ -6,7 +6,7 @@ const settings = { name: "build-box", version: "0.1", autostart: false, notice_v
 const state = { unavailable: null, can_change: true, signed_in: false, zones: [], published: null, leftover: null, can_restart: false, assistant: false };
 const url = "https://thingy.example.com";
 const signedIn = { ...state, signed_in: true, zones: [{ id: "z1", name: "example.com" }, { id: "z2", name: "example.org" }] };
-const published = { ...state, signed_in: true, published: { url, connected: true, problem: null } };
+const published = { ...state, signed_in: true, published: { url, connected: true, problem: null, share_page: true } };
 const base = {
   status: linked, settings, list_devices: { devices: [], server: "answered" },
   list_webhooks: { public_url: null, http_listen: "http://[::]:47122", webhooks: [] },
@@ -50,7 +50,7 @@ test("sign in once, publish from Integrations, stop, start again and sign out", 
   await shot(page, "2-pick");
   await card.getByRole("button", { name: "Publish" }).click();
 
-  await expect(card).toContainText("Only webhooks are open");
+  await expect(card).toContainText("Only webhooks and the page of share links are open");
   expect(await calls(page, "publish_on_cloudflare")).toEqual([{ zone: "z1", name: "thingy", replace: false }]);
   await shot(page, "3-published");
   await card.getByRole("button", { name: "Stop publishing" }).click();
@@ -58,10 +58,10 @@ test("sign in once, publish from Integrations, stop, start again and sign out", 
   await expect(card.getByRole("button", { name: "Sign in with Cloudflare" })).toHaveCount(0);
   await shot(page, "6-stopped");
   await card.getByRole("button", { name: "Start again" }).click();
-  await expect(card).toContainText("Only webhooks are open");
+  await expect(card).toContainText("Only webhooks and the page of share links are open");
   await card.getByRole("button", { name: "Sign out" }).click();
   await expect(card.getByRole("button", { name: "Sign out" })).toHaveCount(0);
-  await expect(card).toContainText("Only webhooks are open");
+  await expect(card).toContainText("Only webhooks and the page of share links are open");
 });
 
 test("the assistant uses the sign-in only while its switch is on", async ({ page }) => {
@@ -98,6 +98,12 @@ test("Webhooks shows the address Cloudflare set, and leads to its page", async (
   await shot(page, "5-webhooks");
   await sheet.getByRole("button", { name: "Open Cloudflare" }).click();
   await expect(sheet.getByRole("group", { name: "Cloudflare" })).toContainText(url);
+});
+
+test("an address from before share links says how to open them", async ({ page }) => {
+  await openDesktop(page, { ...base, get_cloudflare: { ...published, published: { ...published.published, share_page: false } } });
+  const card = await openCloudflare(page);
+  await expect(card).toContainText("Only webhooks are open. To share chats too, stop publishing, then publish again.");
 });
 
 test("a name in use is replaced only when the owner says so", async ({ page }) => {

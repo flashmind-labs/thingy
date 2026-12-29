@@ -6,8 +6,10 @@ import { IconAction, Spinner } from "../ui/kit.tsx";
 import { MOBILE } from "../ui/platform.ts";
 import { invoke } from "../ui/tauri.ts";
 import { openSheet, writeClipboard } from "../ui/parts.ts";
+import { CLOUDFLARE_SUB, openSub, selectPage, type SettingsPlace } from "../settings/settings-nav.ts";
+import { openSettings } from "../settings/sheet.ts";
 import { Preview } from "./preview-view.tsx";
-import { failure, linkSaid, NEWEST_ONLY, openLinks, type MadeShare, type SharePerson, type SharePreview } from "./share-state.ts";
+import { failure, linkSaid, NEWEST_ONLY, noAddress, openLinks, type AddressProblem, type MadeShare, type NoShareAddress, type SharePerson, type SharePreview } from "./share-state.ts";
 import { CANCELLED, cancelShare, loadShares, senders, shares } from "./shares.ts";
 import { pressed, settle, settling } from "./steady.ts";
 
@@ -30,9 +32,17 @@ export function openShare(chat: SharedChat) {
   void loadShares();
 }
 
-type Text = { kind: "loading" } | { kind: "refused"; why: string } | { kind: "ready"; seen: SharePreview; changed: boolean };
+type Text = { kind: "loading" } | { kind: "refused"; why: string } | { kind: "no_address"; why: NoShareAddress } | { kind: "ready"; seen: SharePreview; changed: boolean };
 /// The link the user makes. It is in this view alone, and goes with the dialog.
 type Link = { kind: "none" } | { kind: "making" } | { kind: "failed"; why: string } | { kind: "made"; url: string; copied: boolean };
+
+/// What the user sees of preview `seen`: without an address there is no link to read it for.
+const textOf = (seen: SharePreview, changed: boolean): Text => seen.no_address ? { kind: "no_address", why: seen.no_address } : { kind: "ready", seen, changed };
+
+/// Where the owner changes the server's address.
+const settingOf = (problem: AddressProblem): SettingsPlace => problem === "publish_again"
+  ? { path: openSub(CLOUDFLARE_SUB), rows: [], start: null }
+  : { path: selectPage("webhooks"), rows: ["Public URL"], start: null };
 
 const GONE = "This chat is gone. It may have been deleted elsewhere.";
 
@@ -48,7 +58,7 @@ function ShareView({ chat, title, close, changed, keep }: { chat: SharedChat; ti
 
   useEffect(() => {
     let active = true;
-    void preview(chat.id).then(seen => { if (active) setText({ kind: "ready", seen, changed: false }); }, (error: unknown) => { if (active) setText({ kind: "refused", why: failure(error, GONE) }); });
+    void preview(chat.id).then(seen => { if (active) setText(textOf(seen, false)); }, (error: unknown) => { if (active) setText({ kind: "refused", why: failure(error, GONE) }); });
     return () => { active = false; };
   }, [chat.id]);
 
@@ -66,7 +76,7 @@ function ShareView({ chat, title, close, changed, keep }: { chat: SharedChat; ti
     } catch (error) {
       // The server shares only the text the user saw: the one there is now shows, to look at again.
       const now = await preview(chat.id).catch(() => null);
-      if (now && now.digest !== digest) { setText({ kind: "ready", seen: now, changed: true }); return setLink({ kind: "none" }); }
+      if (now && (now.no_address || now.digest !== digest)) { setText(textOf(now, true)); return setLink({ kind: "none" }); }
       setLink({ kind: "failed", why: failure(error, GONE) });
     }
   };
@@ -75,6 +85,7 @@ function ShareView({ chat, title, close, changed, keep }: { chat: SharedChat; ti
     <div className="am-head"><b>{title}</b>{!MOBILE && <kbd>esc</kbd>}</div>
     {text.kind === "loading" && <div className="dmuted"><Spinner /> Reading the chat</div>}
     {text.kind === "refused" && <div className="am-msg bad" role="alert">{text.why}</div>}
+    {text.kind === "no_address" && <div className="am-msg" role="alert">{noAddress(text.why)}</div>}
     {text.kind === "ready" && <>
       {text.changed && <div className="am-msg" role="alert"><b>The chat changed.</b> This is what they get now.</div>}
       <Preview copy={text.seen.copy} whose="You" />
@@ -87,6 +98,7 @@ function ShareView({ chat, title, close, changed, keep }: { chat: SharedChat; ti
     <OpenLinks links={openLinks(made, chat.id)} />
     <div className="gp-foot">
       <button type="button" className="dbtn quiet" onClick={pressed(close)}>{link.kind === "made" ? "Done" : "Close"}</button>
+      {text.kind === "no_address" && text.why.can_set && <button type="button" className="dbtn pri" onClick={pressed(() => { close(); openSettings(settingOf(text.why.problem)); })}>{text.why.problem === "publish_again" ? "Open Cloudflare" : "Set the address"}</button>}
       {text.kind === "ready" && link.kind !== "made" && <button type="button" className="dbtn pri" disabled={link.kind === "making"} onClick={pressed(() => void make(text.seen))}>Copy link</button>}
     </div>
   </>;
