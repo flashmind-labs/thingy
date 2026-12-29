@@ -35,6 +35,8 @@ CREATE TABLE chat_share_requests (
     asker BYTEA NOT NULL,
     -- Stays when the request starts over; the ID does not.
     card UUID NOT NULL,
+    -- How often it asked with another commitment, the first time included.
+    asks INTEGER NOT NULL DEFAULT 1,
     claimed_name TEXT,
     -- What it holds itself to, and the nonce it got for that. Another commitment
     -- makes this another request, with a new ID and nonce.

@@ -21,8 +21,9 @@ export type ShareState = "open" | "bound" | "delivered" | "cancelled" | "expired
 /// `copy_sent` once the whole copy went out, which the other Thingy can have before it says so.
 export interface MadeShare { id: string; session_id: string; title: string; url: string | null; state: ShareState; copy_sent: boolean; expires_at: number }
 /// A Thingy that waits for the user's approval (`ShareRequest`). `person` is a name the user
-/// saved; `claimed_name` is what the other side calls itself, which nothing checks.
-export interface ShareRequest { id: string; share_id: string; title: string; code: string; claimed_name: string | null; person: string | null }
+/// saved; `claimed_name` is what the other side calls itself, which nothing checks. `id` names one
+/// code, and `card` stays when the other side starts over with another.
+export interface ShareRequest { id: string; card: string; share_id: string; title: string; code: string; claimed_name: string | null; person: string | null }
 export interface SharePerson { id: string; name: string }
 
 export type IncomingState = "waiting" | "ready" | "unavailable" | "added" | "unknown";

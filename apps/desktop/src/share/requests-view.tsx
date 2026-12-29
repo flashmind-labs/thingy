@@ -9,10 +9,14 @@ import { pressed, settleMoved } from "./steady.ts";
 
 export function SharesInBell({ requests, incoming, open }: { requests: readonly ShareRequest[]; incoming: readonly IncomingShare[]; open(id: string): void }) {
   // The server's order and list change while the user reads a code. Here a card keeps its
-  // place until the bell closes, and a new one goes below.
+  // place until the bell closes, and a new one goes below. One that started over, with another
+  // code, takes the place of its old card.
   const [cards, setCards] = useState(requests);
-  const fresh = requests.filter(request => !cards.some(card => card.id === request.id));
-  if (fresh.length) setCards([...cards, ...fresh]);
+  const fresh = requests.filter(request => !cards.some(shown => shown.id === request.id));
+  if (fresh.length) {
+    const current = cards.map(shown => fresh.find(request => request.card === shown.card) ?? shown);
+    setCards([...current, ...fresh.filter(request => !current.includes(request))]);
+  }
 
   const list = useRef<HTMLDivElement>(null), tops = useRef(new WeakMap<Element, number>());
   const look = () => { if (list.current) settleMoved(list.current, tops.current); };

@@ -37,6 +37,10 @@ const MAX_HELD: usize = 256;
 /// the notices one leaked link can cause; its user can cancel it and make
 /// another.
 pub(super) const MAX_REQUESTS_PER_SHARE: i64 = 32;
+/// Commitments that one key may ask for one share with, those of all its users
+/// together. Each new one changes a code that the user may be reading, and tells
+/// their devices. A person who opens a link again uses one.
+pub(super) const MAX_ASKS_PER_KEY: i64 = 16;
 
 /// Runs sharing over one endpoint until it is dropped, which ends every task
 /// that dials or waits.

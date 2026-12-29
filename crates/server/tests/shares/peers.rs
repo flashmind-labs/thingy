@@ -18,12 +18,12 @@ use thingy_server::{
     api::peer,
     app::{ShareTimes, UserNotice},
     protocol::{
-        AnswerShareRequest, ApiError, CancelShare, DeleteSession, IncomingRefusal, IncomingShare,
-        IncomingState, ListIncomingShares, ListSessions, ListSharePeople, ListShareRequests,
-        ListShares, MadeShare, OpenShare, PeerReceipt, PeerReply, PeerRequest, PeerReveal,
-        RemoveSharePerson, SHARE_ALPN, SecretText, ShareAsker, ShareCommitment, ShareHandshake,
-        ShareNonce, SharePerson, ShareRequest, ShareSecret, ShareState, ShareTicket, SharedCopy,
-        SharedText, Speaker,
+        AnswerIncomingShare, AnswerShareRequest, ApiError, CancelShare, DeleteSession,
+        IncomingRefusal, IncomingShare, IncomingState, ListIncomingShares, ListSessions,
+        ListSharePeople, ListShareRequests, ListShares, MadeShare, OpenShare, PeerReceipt,
+        PeerReply, PeerRequest, PeerReveal, RemoveSharePerson, SHARE_ALPN, SecretText, ShareAsker,
+        ShareCommitment, ShareHandshake, ShareNonce, SharePerson, ShareRequest, ShareSecret,
+        ShareState, ShareTicket, SharedCopy, SharedText, Speaker,
         client::Client,
         desktop::{read_frame, write_frame},
         http::{self, IROH_ALPN},
@@ -1177,6 +1177,77 @@ async fn a_request_has_one_code_for_as_long_as_it_has_its_id() {
     late.reveal(&NONCE).await;
     assert_eq!(late.reply().await, None);
     assert_eq!(sender.requests().await, [seen]);
+}
+
+#[tokio::test]
+async fn one_server_starts_a_request_over_only_so_often() {
+    let sender = Harness::new().await;
+    let mut told = sender.app.notifications.subscribe();
+    let peer = Peer::new().await;
+    let (_, ticket) = sender.share_of("hi").await;
+    let mut cards = Vec::new();
+
+    for turn in 0..16 {
+        let (_, reply) = peer
+            .asks_with(1, &ShareNonce([turn; 32]), &sender, &ticket.secret)
+            .await;
+        assert_eq!(reply, Some(PeerReply::Waiting));
+        cards.push(sender.request().await.card);
+    }
+
+    // Each is the same request to the user, with one notice.
+    cards.dedup();
+    assert_eq!(cards.len(), 1);
+    assert_eq!(notices(&mut told).len(), 1);
+    let last = sender.request().await;
+
+    // Nor does it help to name another user. Nothing is written or told.
+    for asker in [1, 2] {
+        let (_, reply) = peer
+            .asks_with(asker, &ShareNonce([99; 32]), &sender, &ticket.secret)
+            .await;
+        assert_eq!(reply, Some(PeerReply::Unavailable));
+    }
+
+    assert_eq!(sender.requests().await, [last]);
+    assert!(told.is_empty());
+    // The last one still works, and so do other servers.
+    let (_line, reply) = peer
+        .asks_with(1, &ShareNonce([15; 32]), &sender, &ticket.secret)
+        .await;
+    assert_eq!(reply, Some(PeerReply::Waiting));
+    let mut line = Peer::new().await.ask(&sender, &ticket.secret).await;
+    assert_eq!(line.reply().await, Some(PeerReply::Waiting));
+}
+
+#[tokio::test]
+async fn a_person_who_opens_a_link_a_few_times_gets_the_copy() {
+    let (sender, recipient) = two_servers().await;
+    let (_, ticket) = sender.share_of("hi").await;
+    let mut opened = recipient.open(&ticket).await;
+    let mut request = sender.request().await;
+
+    for _ in 0..5 {
+        let discard = AnswerIncomingShare {
+            id: opened.id,
+            add: false,
+        };
+        recipient.client().call(&discard).await.expect("discarded");
+        opened = recipient.open(&ticket).await;
+        let old = request.clone();
+        request = sender
+            .until(async || {
+                let now = sender.requests().await.pop()?;
+                (now.id != old.id).then_some(now)
+            })
+            .await;
+        assert_eq!(request.card, old.card);
+        assert_ne!(request.code, old.code);
+    }
+
+    assert_eq!(recipient.code(opened.id, None).await, request.code);
+    sender.answer(request.id, true, None).await;
+    recipient.incoming_in(IncomingState::Ready).await;
 }
 
 #[tokio::test]

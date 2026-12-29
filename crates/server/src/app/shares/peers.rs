@@ -5,7 +5,7 @@
 use super::{
     MAX_NAME_CHARS, Shares,
     copy::plain_line,
-    exchange::{Exchange, HeldPlace, MAX_REQUESTS_PER_SHARE, StrangerPlace},
+    exchange::{Exchange, HeldPlace, MAX_ASKS_PER_KEY, MAX_REQUESTS_PER_SHARE, StrangerPlace},
     secret_hash,
     wire::{FrameError, MAX_REQUEST_BYTES, TRANSFER_WAIT, ended, read_frame, send_frame},
 };
@@ -131,6 +131,7 @@ impl Shares {
                 claimed_name: claimed_name.as_deref(),
                 nonce: ShareNonce(<[u8; 32]>::generate()),
                 most_requests: MAX_REQUESTS_PER_SHARE,
+                most_asks: MAX_ASKS_PER_KEY,
             })
             .await?;
 

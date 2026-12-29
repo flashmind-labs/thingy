@@ -15,7 +15,7 @@ const APP_LINK = `thingy://share#${TICKET}`;
 const COPY = { title: "Trip to Lisbon", messages: [{ from: "user", text: "Plan the trip", sent_at: 1 }, { from: "assistant", text: "Here is a plan.", sent_at: 2 }] };
 const PREVIEW = { copy: COPY, digest: "d1", no_address: null };
 const MADE = { id: "share-1", session_id: "chat-0", title: "Trip to Lisbon", url: null, state: "open", copy_sent: false, expires_at: Date.now() + 6 * DAY - 60_000 };
-const ASKING = { id: "request-1", share_id: "share-1", title: "Trip to Lisbon", code: CODE, claimed_name: "Ana", person: null };
+const ASKING = { id: "request-1", card: "card-1", share_id: "share-1", title: "Trip to Lisbon", code: CODE, claimed_name: "Ana", person: null };
 const WAITING = { id: "in-1", code: CODE, state: "waiting", title: null, copy: null, newest_only: false, refusal: null, from: null };
 const READY = { ...WAITING, state: "ready", title: "Trip to Lisbon", copy: COPY };
 
@@ -267,7 +267,7 @@ test.describe("approving", () => {
   });
 
   test("Refuse saves nobody, a saved person is named, and Clear leaves requests alone", async ({ page }) => {
-    const saved = { ...ASKING, id: "request-2", claimed_name: "Bob", person: "Ana" };
+    const saved = { ...ASKING, id: "request-2", card: "card-2", claimed_name: "Bob", person: "Ana" };
     await openChat(page, { list_share_requests: [saved], alerts_list: [{ session_id: "alert", at: 5, title: "Alert", text: "Details", source: "assistant", read: false }] });
     const bell = await openBell(page), card = bell.getByRole("group", { name: /Trip to Lisbon/ });
     await expect(card).toContainText("Ana wants “Trip to Lisbon”");
@@ -283,7 +283,7 @@ test.describe("approving", () => {
     await expect.poll(async () => (await calls(page, "answer_share_request")).at(-1)).toEqual({ id: "request-2", approve: false, saveAs: null });
   });
 
-  const EVE = { ...ASKING, id: "request-2", code: "EEEE-VVVV-EEEE", claimed_name: "Eve" };
+  const EVE = { ...ASKING, id: "request-2", card: "card-2", code: "EEEE-VVVV-EEEE", claimed_name: "Eve" };
   const answers = (page: Page) => calls(page, "answer_share_request");
   const cardOf = (bell: Locator, code: string) => bell.getByRole("group", { name: /Trip to Lisbon/ }).filter({ hasText: code });
 
@@ -324,6 +324,28 @@ test.describe("approving", () => {
     expect((await eve.boundingBox())!.y).toBeGreaterThan((await ana.boundingBox())!.y);
   });
 
+  test("a request that starts over takes the place of its old card, and no press at once", async ({ page }) => {
+    await openChat(page, { list_share_requests: [ASKING, EVE] });
+    const bell = await openBell(page), ana = cardOf(bell, CODE), eve = cardOf(bell, EVE.code);
+    await settled(bell);
+    await ana.getByRole("textbox").fill("Ana");
+    const place = await ana.boundingBox(), at = (await ana.getByRole("button", { name: "Approve" }).boundingBox())!;
+    const again = { ...ASKING, id: "request-3", code: "AAAA-GGGG-NNNN" }, now = cardOf(bell, again.code);
+    await respond(page, "list_share_requests", [EVE, again]);
+    await sharesChanged(page);
+    await expect(now).toBeVisible();
+    await expect(ana).toHaveCount(0);
+    await expect(eve).toHaveCount(1);
+    expect(await now.boundingBox()).toEqual(place);
+    // The name was typed beside another code.
+    await expect(now.getByRole("textbox")).toHaveValue("");
+    await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+    expect(await answers(page)).toEqual([]);
+    await settled(bell);
+    await press(now, "Approve");
+    await expect.poll(() => answers(page)).toEqual([{ id: "request-3", approve: true, saveAs: null }]);
+  });
+
   test("a card that just came ignores a press, not a key", async ({ page }) => {
     await openChat(page, { list_share_requests: [ASKING] });
     const bell = await openBell(page), ana = cardOf(bell, CODE), approve = ana.getByRole("button", { name: "Approve" });
@@ -350,7 +372,7 @@ test.describe("approving", () => {
   });
 
   test("cards that a scroll brought under the pointer take no press at once", async ({ page }) => {
-    const many = Array.from({ length: 6 }, (_, index) => ({ ...ASKING, id: `request-${index}` }));
+    const many = Array.from({ length: 6 }, (_, index) => ({ ...ASKING, id: `request-${index}`, card: `card-${index}` }));
     await openChat(page, { list_share_requests: many });
     const bell = await openBell(page), list = bell.locator(".nt-list");
     await settled(bell);

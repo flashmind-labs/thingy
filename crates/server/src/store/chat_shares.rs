@@ -82,6 +82,8 @@ pub(crate) struct PeerAsk<'a> {
     pub(crate) nonce: ShareNonce,
     /// The most requests that one share may have.
     pub(crate) most_requests: i64,
+    /// The most commitments that one key may ask for one share with.
+    pub(crate) most_asks: i64,
 }
 
 /// What `Store::ask_for_share` found.
@@ -457,11 +459,25 @@ impl Store {
             }
         }
 
+        let (requests, asks): (i64, i64) = sqlx::query_as(
+            "SELECT count(*), coalesce(sum(asks) FILTER (WHERE requester_key = $2), 0)
+             FROM chat_share_requests WHERE share_id = $1",
+        )
+        .bind(found.id)
+        .bind(key)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        if asks >= ask.most_asks {
+            return Ok(Asked::Unavailable);
+        }
+
         if let Some(before) = before {
             // The code changes with it, so an answer to the old request finds nothing.
             sqlx::query(
                 "UPDATE chat_share_requests
-                 SET id = $2, claimed_name = $3, commitment = $4, nonce = $5, code = NULL
+                 SET id = $2, claimed_name = $3, commitment = $4, nonce = $5, code = NULL,
+                     asks = asks + 1
                  WHERE id = $1",
             )
             .bind(before.try_get::<Uuid, _>("id")?)
@@ -475,12 +491,6 @@ impl Store {
             found.replaced = !share.try_get::<bool, _>("bound")? && before.try_get("shown")?;
             return Ok(Asked::Found(found));
         }
-
-        let requests: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM chat_share_requests WHERE share_id = $1")
-                .bind(found.id)
-                .fetch_one(&mut *tx)
-                .await?;
 
         if requests >= ask.most_requests {
             let user = sqlx::query_scalar(
