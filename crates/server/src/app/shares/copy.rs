@@ -70,9 +70,9 @@ impl From<Unshareable> for IncomingRefusal {
 }
 
 /// `copy` as it may travel, with its encoded bytes: nothing in it draws a
-/// card, no empty messages, some text and at most `MAX_COPY_BYTES`. The sender
-/// runs it on what it shares; the recipient must run it on what it gets, as it
-/// does not trust the sender.
+/// card, no words that only a model sees, no empty messages, some text and at
+/// most `MAX_COPY_BYTES`. The sender runs it on what it shares; the recipient
+/// must run it on what it gets, as it does not trust the sender.
 pub(crate) fn sharable(mut copy: SharedCopy) -> Result<(SharedCopy, Vec<u8>), Unshareable> {
     let mut effort = Effort {
         bytes: MAX_PARSED_BYTES,
@@ -178,12 +178,10 @@ impl Effort {
 /// change how the text after it reads. A few passes settle it, and the cap
 /// keeps a hostile text from costing more than that.
 fn without_cards(text: &str, effort: &mut Effort) -> Result<String, Unshareable> {
-    // The desktop drops this character before it reads the Markdown. Lines end
-    // in one way, as the parser takes very long for some text with others.
-    let mut text = text
-        .replace('\u{E000}', "")
-        .replace("\r\n", "\n")
-        .replace('\r', "\n");
+    // First, as they can split what the parser looks for, and the word joiners of
+    // a pass stay. Lines end in one way then: the parser takes very long for some
+    // text with others.
+    let mut text = invisible::message(text);
 
     for _ in 0..CLEANING_PASSES {
         effort.spend_on(&text)?;

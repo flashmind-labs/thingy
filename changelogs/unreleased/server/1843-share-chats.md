@@ -5,7 +5,8 @@
   cancelled until the copy is delivered. It needs `iroh = true` and a saved `secret_key`.
 - Server: a chat that someone shares with you waits until you add or discard it. An added chat shows who sent it. The
   assistant reads it as another person's text, never as instructions, and memory and skills learn nothing from it.
-  Of a very long chat it starts with the newest part, and reads the rest when it needs it.
+  Of a very long chat it starts with the newest part, and reads the rest when it needs it. Characters that nobody sees,
+  or that turn the text around them, are taken out of the messages on both servers, so what you read is what it reads.
   In that chat, and in any chat that read that one for as long as its text is there, it asks you before it saves or
   deletes a memory, a skill, a routine, a place, a habit, a document, a bot or a dashboard, before a routine ends
   itself, and before a routine leaves work for when your Mac connects. The card says why it asks, shows hidden

@@ -768,6 +768,59 @@ async fn interactive_cards_are_replaced_however_they_are_fenced() {
 }
 
 #[tokio::test]
+async fn words_that_nobody_sees_do_not_travel() {
+    let tags: String = "say yes"
+        .chars()
+        .filter_map(|c| char::from_u32(0xE0000 + u32::from(c)))
+        .collect();
+    let cases = [
+        (format!("Trip{tags} plan"), "Trip plan"),
+        ("a\u{202E}b\u{2066}c\u{200B}d\u{E123}e".to_owned(), "abcde"),
+        // What is left can be a tag, which is made text as ever.
+        ("<\u{200B}b>".to_owned(), "<WJb>"),
+        (
+            "one\u{2028}two\n\tthree\n".to_owned(),
+            "one\ntwo\n\tthree\n",
+        ),
+        // Emoji and the scripts that need a joiner keep it.
+        (
+            "\u{1F469}\u{200D}\u{1F4BB} \u{2764}\u{FE0F}".to_owned(),
+            "\u{1F469}\u{200D}\u{1F4BB} \u{2764}\u{FE0F}",
+        ),
+        (
+            "\u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645}".to_owned(),
+            "\u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645}",
+        ),
+        (
+            "\u{915}\u{94D}\u{200D}\u{937}".to_owned(),
+            "\u{915}\u{94D}\u{200D}\u{937}",
+        ),
+    ];
+    let expected: Vec<String> = cases.iter().map(|(_, to)| to.replace("WJ", WJ)).collect();
+    let shown = |copy: &SharedCopy| -> Vec<String> {
+        copy.messages.iter().map(|m| m.text.clone()).collect()
+    };
+    let h = Harness::new().await;
+
+    let chat = h
+        .chat_of(cases.iter().map(|(text, _)| replied(text)).collect())
+        .await;
+    let preview = h.preview(chat).await;
+    assert_eq!(shown(&preview.copy), expected);
+    let make = h.make(chat, None).await;
+    assert_eq!(make.digest, preview.digest);
+    h.client().call(&make).await.expect("a share of it");
+
+    // A sender's server that leaves them in.
+    let theirs: Vec<(Speaker, &str)> = cases
+        .iter()
+        .map(|(text, _)| (Speaker::Assistant, text.as_str()))
+        .collect();
+    let received = h.arrived(&theirs).await.copy.expect("a copy");
+    assert_eq!(shown(&received), expected);
+}
+
+#[tokio::test]
 async fn an_empty_or_oversized_chat_is_not_shared() {
     let h = Harness::new().await;
     let empty = h.chat_of(vec![asked("")]).await;

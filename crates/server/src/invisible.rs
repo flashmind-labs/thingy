@@ -1,6 +1,6 @@
 //! Characters that nobody sees, or that turn the text around them: another
-//! person can hide words for a model in them. They are left out of names, and
-//! shown on the cards the user approves.
+//! person can hide words for a model in them. They are left out of names and shared
+//! messages, and shown on the cards the user approves.
 
 use crate::agent::shared_chat::is_line_break;
 use std::fmt::Write;
@@ -171,6 +171,16 @@ fn is_blank(c: char) -> bool {
 pub(crate) fn dropped(text: &str) -> String {
     let seen = marked(text).into_iter().filter(|(_, hidden)| !hidden);
     seen.map(|(c, _)| c).collect()
+}
+
+/// `text` for a message that another person wrote: without its hidden characters, and those that
+/// some fonts draw as nothing. A character that ends a line becomes a line feed.
+pub(crate) fn message(text: &str) -> String {
+    let text = text.replace("\r\n", "\n").replace(is_line_break, "\n");
+    let seen = marked(&text).into_iter().filter(|(_, hidden)| !hidden);
+    seen.map(|(c, _)| c)
+        .filter(|c| !may_draw_nothing(*c))
+        .collect()
 }
 
 /// The characters of `text`, each with whether it is hidden. One that a script

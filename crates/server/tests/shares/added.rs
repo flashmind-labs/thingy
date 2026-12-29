@@ -77,10 +77,15 @@ impl Harness {
         session.expect("a chat").id.parse().expect("a chat id")
     }
 
+    /// A share from another server that arrived with `messages`.
+    pub(super) async fn arrived(&self, messages: &[(Speaker, &str)]) -> IncomingShare {
+        let sender = Peer::new().await;
+        self.received(&sender, 7, chat_of(messages)).await
+    }
+
     /// A chat added from a copy that holds `messages`.
     pub(super) async fn added(&self, messages: &[(Speaker, &str)]) -> Uuid {
-        let sender = Peer::new().await;
-        let share = self.received(&sender, 7, chat_of(messages)).await;
+        let share = self.arrived(messages).await;
         self.add_share(share.id).await
     }
 
