@@ -32,6 +32,7 @@ use crate::{
     protocol::{Approval, ApprovalField, Run, desktop::TabId},
     routines::{
         cron::{CHANGING_TOOLS, END_ROUTINE},
+        listeners::{self, starts_for, tools as listener},
         waits::WAIT_FOR_USER,
     },
     store::{Outside, Store},
@@ -45,6 +46,7 @@ use flashmind::{
         tool::{Tool, ToolContext, ToolResult},
     },
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
@@ -381,7 +383,8 @@ const TOOLS: &[&str] = &[
     mcp_servers::SET_ICON,
 ];
 
-/// The tools that ask by themselves in every chat, on cards of their own.
+/// The tools that ask by themselves in every chat, on cards of their own. Those of listeners
+/// keep something and open an address.
 const ASKING: &[&str] = &[
     webhooks::CREATE,
     webhooks::UPDATE,
@@ -396,6 +399,10 @@ const ASKING: &[&str] = &[
     mcp_servers::SET_COMPUTER,
     install_skill::NAME,
     REQUEST_GRANT,
+    listener::PREVIEW,
+    listener::CREATE,
+    listener::UPDATE,
+    listener::DELETE,
 ];
 
 /// The tools that read other chats, and so can bring in what another person
@@ -643,16 +650,22 @@ impl Guard {
             .find_map(|speaks| Some((speaks, speaks.change(tool, args)?)))
     }
 
-    /// `result` of call `id` with `args`, whose card, if it stopped on one, says whose text the
-    /// run has and hides nothing.
-    fn explained(&self, result: ToolResult, id: &str, args: &Value) -> ToolResult {
+    /// `result` of call `id` to `tool` with `args`, whose card, if it stopped on one, says whose
+    /// text the run has and hides nothing.
+    async fn explained(
+        &self,
+        result: ToolResult,
+        tool: &dyn Tool,
+        id: &str,
+        args: &Value,
+    ) -> Result<ToolResult> {
         let read = self.read.load(Ordering::Relaxed);
         let speaks = Speaks::of(self.shared_chat, read, self.outside).next();
         let card = result
             .payload()
             .and_then(|payload| payload.as_any().downcast_ref::<ApprovalPayload>());
         let (Some(speaks), Some(ApprovalPayload { approval })) = (speaks, card) else {
-            return result;
+            return Ok(result);
         };
 
         let mut fields = vec![field(WHY, speaks.why().to_owned())];
@@ -661,13 +674,22 @@ impl Guard {
             value: invisible::shown(&field.value),
             ..field.clone()
         }));
+
+        if let Some(now) = self.now(tool.name(), args).await? {
+            fields.push(field("Now", invisible::shown(&now)));
+        }
+
+        fields.extend(stream(tool, args));
         let approval = Approval {
             app: approval.app.clone(),
             action: format!("{}{}", approval.action, speaks.from()),
             fields,
             arguments: shown_arguments(&shown_value(args)),
         };
-        ToolResult::interrupt(id, Arc::new(ApprovalPayload { approval }))
+        Ok(ToolResult::interrupt(
+            id,
+            Arc::new(ApprovalPayload { approval }),
+        ))
     }
 
     /// The card of a call to `tool`, which does `change`.
@@ -903,7 +925,7 @@ impl Tool for Watched {
             Does::Asks => {
                 let args = ctx.args.clone();
                 let result = self.tool.execute(ctx).await?;
-                Ok(guard.explained(result, id, &args))
+                guard.explained(result, self.tool.as_ref(), id, &args).await
             }
             Does::Changes(answer) => {
                 let name = self.tool.name();
@@ -1122,6 +1144,25 @@ fn arguments(parameters: &Value, args: &Value) -> Vec<ApprovalField> {
     fields
 }
 
+/// The stream that a listener tool opens or keeps open, in full. Its own card names the hosts and
+/// leaves out the rest, which can carry what the run knows to whoever has the host.
+fn stream(tool: &dyn Tool, args: &Value) -> Vec<ApprovalField> {
+    if ![listener::PREVIEW, listener::CREATE, listener::UPDATE].contains(&tool.name()) {
+        return Vec::new();
+    }
+
+    let source = listeners::Source::deserialize(&args["source"]);
+    let addresses = source.map(|source| source.addresses()).unwrap_or_default();
+    let mut fields: Vec<ApprovalField> = addresses
+        .iter()
+        .map(|address| field("Address", invisible::shown(address)))
+        .collect();
+    // The card has the rest of the arguments in words.
+    let whole = json!({ "source": args["source"], "rules": args["rules"] });
+    fields.extend(arguments(&tool.parameters(), &whole));
+    fields
+}
+
 /// What the arguments of a call to `tool` do not say by themselves.
 fn notes(tool: &str, args: &Value) -> Vec<ApprovalField> {
     let mut notes = Vec::new();
@@ -1231,6 +1272,30 @@ async fn now(store: &Store, user: &User, tool: &str, args: &Value) -> Result<Opt
         dashboards::SAVE_NAME | dashboards::DELETE_NAME => {
             let dashboard = user.get_dashboard(given("id").trim()).await?;
             dashboard.map(|row| format!("{}: {}", row.title, row.description))
+        }
+        listener::UPDATE | listener::DELETE => {
+            let id = given("id").parse::<Uuid>().ok();
+            let mut rows = user.listeners().await?.into_iter();
+            let row = rows.find(|row| Some(row.id) == id);
+
+            match row {
+                Some(row) => {
+                    let routines = user.list_crons().await?;
+                    let routine = routines
+                        .iter()
+                        .find(|routine| routine.id.parse().ok() == Some(row.routine_id));
+                    Some(format!(
+                        "{}, turned {}: {}. Starts the routine {} for {}, at most {} times an hour.",
+                        row.name,
+                        if row.enabled { "on" } else { "off" },
+                        row.source.addresses().join(" and "),
+                        routine.map_or("(deleted)", |routine| &routine.label),
+                        starts_for(&row.source, &row.rules),
+                        row.wakes_per_hour,
+                    ))
+                }
+                None => None,
+            }
         }
         mcp_servers::SET_ICON => {
             let mut servers = user.list_custom_mcp().await?.into_iter();

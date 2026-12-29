@@ -27,10 +27,10 @@ use std::{fmt::Write, sync::Arc, time::Duration};
 use uuid::Uuid;
 
 const LIST: &str = "listener_list";
-const CREATE: &str = "listener_create";
-const UPDATE: &str = "listener_update";
-const DELETE: &str = "listener_delete";
-const PREVIEW: &str = "listener_preview";
+pub(crate) const CREATE: &str = "listener_create";
+pub(crate) const UPDATE: &str = "listener_update";
+pub(crate) const DELETE: &str = "listener_delete";
+pub(crate) const PREVIEW: &str = "listener_preview";
 
 /// How long the agent listens, how many messages it reads and how much of each.
 const PREVIEW_LASTS: Duration = Duration::from_secs(30);

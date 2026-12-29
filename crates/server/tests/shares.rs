@@ -3,8 +3,9 @@
 //! tests with two servers, `added` those of a copy that became a chat,
 //! `asks` those of what the assistant may keep from such a chat, `commands` those
 //! of what it may do there, or on an event from outside, `addresses` those of what
-//! it may open there, `links` those of what a link starts with and the page behind it, and `cards` those of what a card says, and what a yes to it
-//! covers.
+//! it may open there, `listeners` those of the event streams it may keep open, `links`
+//! those of what a link starts with and the page behind it, and `cards` those of what a
+//! card says, and what a yes to it covers.
 
 #[path = "shares/added.rs"]
 mod added;
@@ -18,6 +19,8 @@ mod cards;
 mod commands;
 #[path = "shares/links.rs"]
 mod links;
+#[path = "shares/listeners.rs"]
+mod listeners;
 #[path = "shares/peers.rs"]
 mod peers;
 

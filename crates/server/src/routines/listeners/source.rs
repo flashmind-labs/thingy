@@ -289,6 +289,21 @@ impl Source {
         }
     }
 
+    /// What it connects to in full, as it is reached: the path and the query can tell the host
+    /// something too. For a card that has to show all of it.
+    pub(crate) fn addresses(&self) -> Vec<String> {
+        match self {
+            Source::Http(HttpSource { url, .. })
+            | Source::Websocket(WebSocketSource { url, .. }) => vec![url.to_string()],
+            Source::Mqtt(source) => vec![format!("mqtts://{}:{}", source.host, source.port)],
+            Source::Tractive(_) => self
+                .hosts()
+                .iter()
+                .map(|host| format!("https://{host}/"))
+                .collect(),
+        }
+    }
+
     /// The secrets it signs in with.
     pub(super) fn secrets(&self) -> Vec<&SecretName> {
         match self {

@@ -31,6 +31,8 @@
   not ask.
 - Server: in the same chats, the cards for webhooks, app triggers, MCP servers, skills and routine permissions say that
   the chat holds text of another person, and show hidden characters.
+- Server: in the same chats, the cards for event listeners say so too. They show the whole address of the stream and, for
+  a change, what the listener does now. Each yes is for that one call.
 
 ### Fixed
 
