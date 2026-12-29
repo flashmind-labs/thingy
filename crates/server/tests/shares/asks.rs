@@ -2,25 +2,32 @@
 //! person shared: what they are told, and what waits for the user's OK.
 
 use super::{
-    Harness,
+    Harness, Then,
     added::{COPIED, whole},
-    asked, message, replied,
+    asked, message,
+    peers::WAIT,
+    replied,
 };
 use chrono::{TimeDelta, Utc};
 use flashmind::{
     core::{Conversation, ConversationEntry},
     types::{CompletionRequest, Role, ToolCall},
 };
+use futures::future::join_all;
 use serde_json::json;
-use std::time::{Duration, Instant};
+use std::{
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
 use thingy_server::{
     memory::watchers::{self, WatchersConfig},
     protocol::{
         ActiveRun, AnswerApproval, Approval, ApprovalDecision, DeviceQuery, HistoryEntry,
-        ListMemories, RunEvent,
+        ListMemories, RunEvent, SteerRun, Steered,
     },
     store::{ChatSearchFilter, StepBody},
 };
+use tokio::time::timeout;
 use uuid::Uuid;
 
 /// What a job is told of a chat that another person shared.
@@ -56,6 +63,11 @@ impl Harness {
             trips: false,
         };
         self.client().call(&answer).await.expect("answered");
+        self.idle(chat).await;
+    }
+
+    /// Waits until no run goes on in `chat`.
+    async fn idle(&self, chat: Uuid) {
         let active = ActiveRun { session_id: chat };
 
         self.until(async || {
@@ -195,10 +207,6 @@ async fn a_memory_from_a_shared_chat_waits_for_the_user() {
     let h = Harness::new().await;
     let shared = h.added(&COPIED).await;
     let own = h.chat_of(vec![asked("hi")]).await;
-    let store = |text: &str| {
-        let arguments = serde_json::json!({ "action": "store", "content": text });
-        format!("memory {arguments}")
-    };
 
     // As ever in the user's own chats.
     h.say(own, &store("The user likes tea")).await;
@@ -487,20 +495,24 @@ async fn a_card_says_what_it_did_not_find_and_what_it_cannot_show() {
     }
 }
 
-#[tokio::test]
-async fn a_card_shows_characters_that_hide_or_turn_text() {
-    let h = Harness::new().await;
-    let chat = h.added(&COPIED).await;
-    let store = async |text: &str| {
-        let arguments = json!({"action": "store", "content": text});
-        h.say(chat, &format!("memory {arguments}")).await;
-        let (query, card) = h.card(chat).await.expect("a card");
-        h.answer_card(chat, &query, ApprovalDecision::Deny {}).await;
+impl Harness {
+    /// What the card shows of `text` when the assistant wants to save it.
+    async fn shown(&self, chat: Uuid, text: &str) -> String {
+        self.say(chat, &store(text)).await;
+        let (query, card) = self.card(chat).await.expect("a card");
+        self.answer_card(chat, &query, ApprovalDecision::Deny {})
+            .await;
         let shown = field(&card, "Content").expect("the text").to_owned();
         let all: serde_json::Value = serde_json::from_str(&card.arguments).expect("JSON");
         assert_eq!(all["content"], shown, "all parameters differ");
         shown
-    };
+    }
+}
+
+#[tokio::test]
+async fn a_card_shows_characters_that_hide_or_turn_text() {
+    let h = Harness::new().await;
+    let chat = h.added(&COPIED).await;
 
     for (sent, shown) in [
         // Tag characters spell ASCII that nobody sees.
@@ -521,7 +533,7 @@ async fn a_card_shows_characters_that_hide_or_turn_text() {
         // A flag of another place than the three there are, and one that goes on.
         ("\u{1F3F4}\u{E0061}\u{E007F}", "\u{1F3F4}<U+E0061><U+E007F>"),
     ] {
-        assert_eq!(store(sent).await, shown);
+        assert_eq!(h.shown(chat, sent).await, shown);
     }
 
     for honest in [
@@ -531,9 +543,12 @@ async fn a_card_shows_characters_that_hide_or_turn_text() {
         "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
         "\u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645} \u{645}\u{631}\u{62D}\u{628}\u{627}",
         "\u{915}\u{94D}\u{200D}\u{937} \u{939}\u{93F}\u{928}\u{94D}\u{926}\u{940}",
-        "two\n\tlines, caf\u{E9} <U+0041>",
+        "two\n\tlines, caf\u{E9}",
+        // A list, code, and a paragraph after two empty lines.
+        "- one\n    - two\n\n\nfn a() {\n\t\tif b < 3 && c > 2 {}\n                    d();\n}",
+        "I <3 you, Vec<u8>, <b>, <2024-01-01> and <10 && y>",
     ] {
-        assert_eq!(store(honest).await, honest);
+        assert_eq!(h.shown(chat, honest).await, honest);
     }
 
     // A long text is shown to its end.
@@ -545,25 +560,85 @@ async fn a_card_shows_characters_that_hide_or_turn_text() {
 }
 
 #[tokio::test]
+async fn a_card_counts_long_blanks_and_nothing_can_imitate_that() {
+    let h = Harness::new().await;
+    let chat = h.added(&COPIED).await;
+
+    for (sent, shown) in [
+        (format!("a{}b", "\n".repeat(12)), "a<12 line breaks>b"),
+        (format!("a{}b", "\r\n".repeat(4)), "a<4 line breaks>b"),
+        (format!("a{}b", " ".repeat(40)), "a<40 spaces>b"),
+        (format!("a{}b", "\t".repeat(20)), "a<20 spaces>b"),
+        // Each kind of line end and of blank, in turns.
+        (
+            format!("a{}b", "\u{2028}\u{2029}\u{85}\u{B}\u{C}\r".repeat(2)),
+            "a<12 line breaks>b",
+        ),
+        (
+            format!(
+                "a{}b",
+                "\u{A0}\u{1680}\u{2003}\u{200A}\u{202F}\u{205F}\u{3000}\u{2800}\u{3164}\u{115F}\u{1160}\u{FFA0}"
+                    .repeat(4)
+            ),
+            "a<48 spaces>b",
+        ),
+        (
+            format!("a{}b", "\n \u{3000}".repeat(5)),
+            "a<5 line breaks and 10 spaces>b",
+        ),
+        (
+            format!("a{}b", "\n\u{200B}".repeat(5)),
+            "a<5 line breaks and 5 hidden characters>b",
+        ),
+        ("a\n\n\n\n    b".into(), "a<4 line breaks and 4 spaces>b"),
+        // What the text itself writes like a note does not read as one.
+        ("a <12 line breaks> b".into(), "a <U+003C>12 line breaks> b"),
+        (
+            "<4 line\nbreaks and 1\u{A0}space>".into(),
+            "<U+003C>4 line\nbreaks and 1\u{A0}space>",
+        ),
+        ("<U+202E> <u+41>".into(), "<U+003C>U+202E> <U+003C>u+41>"),
+    ] {
+        assert_eq!(h.shown(chat, &sent).await, shown);
+    }
+
+    // Also in a text inside a list.
+    let task = format!("a{}b\u{202E}", "\n".repeat(12));
+    let topics = json!({"changes": [{"topic": task, "enabled": true}]});
+    h.say(chat, &format!("event_topics {topics}")).await;
+    let (_, card) = h.card(chat).await.expect("a card");
+    let changes = field(&card, "Changes").expect("the changes");
+    assert!(changes.contains("a<12 line breaks>b<U+202E>"), "{changes}");
+}
+
+#[tokio::test]
+async fn a_card_shows_hidden_characters_in_the_records_it_names() {
+    let h = Harness::new().await;
+    let chat = h.added(&COPIED).await;
+    let title = format!("a\u{202E}b{}c", "\n".repeat(12));
+    let code = format!("return {};", json!({"id": "record-1", "title": title}));
+    let js = format!("js {}", json!({"code": code}));
+    let forget = format!("memory {}", json!({"action": "forget", "id": "record-1"}));
+
+    h.say(chat, &[js, forget].join("\n")).await;
+
+    let (_, card) = h.card(chat).await.expect("a card");
+    let shown = card.fields.iter().find(|field| field.item.is_some());
+    let shown = shown.expect("the record").value.as_str();
+    assert_eq!(shown, "a<U+202E>b<12 line breaks>c", "{card:?}");
+}
+
+#[tokio::test]
 async fn a_turn_that_read_a_shared_chat_asks_in_any_chat() {
     let h = Harness::new().await;
     let shared = h.added(&COPIED).await;
     let own = h.chat_of(vec![asked("hi")]).await;
-    let store = |text: &str| format!("memory {}", json!({"action": "store", "content": text}));
-    let read = format!("chat_read {}", json!({"chat": shared}));
+    let read = read(shared);
 
     // Both later calls of the turn ask, also after the answer to the first.
     let turn = [read.as_str(), &store("one"), &store("two")].join("\n");
     h.say(own, &turn).await;
-
-    for text in ["one", "two"] {
-        let (query, card) = h.card(own).await.expect("a card");
-        assert_eq!(field(&card, "Content"), Some(text));
-        h.answer_card(own, &query, ApprovalDecision::Allow {}).await;
-    }
-
-    assert_eq!(h.card(own).await, None);
-    assert_eq!(h.memories().await.len(), 2);
+    h.asks_for_each(own, &["one", "two"]).await;
 
     // So does one after a script that read it.
     let code = format!("return (await tools.chat_read({{ chat: '{shared}' }})).ok;");
@@ -585,6 +660,140 @@ async fn a_turn_that_read_a_shared_chat_asks_in_any_chat() {
         let memory = memory.expect("the tool");
         assert!(!memory.description.contains("shows the user this call"));
     }
+}
+
+/// The call that saves `text` as a memory.
+fn store(text: &str) -> String {
+    format!("memory {}", json!({"action": "store", "content": text}))
+}
+
+fn read(chat: Uuid) -> String {
+    format!("chat_read {}", json!({"chat": chat}))
+}
+
+impl Harness {
+    /// Starts a turn in `chat` that reads the chat `other`, then goes on until the
+    /// user sends a message into it.
+    async fn steered_after_reading(&self, chat: Uuid, other: Uuid) {
+        self.model.script(&[&read(other)], Then::GoOn);
+        let message = message(chat, "read it", Vec::new());
+        let mut events = self.client().stream(&message).await.expect("it starts");
+        let mut run = None;
+
+        loop {
+            let event = events.next().await.expect("the stream reads");
+            match event.expect("the turn goes on").event {
+                RunEvent::RunStarted { run_id, .. } => run = Some(run_id),
+                RunEvent::ToolResult { name, .. } if name == "chat_read" => break,
+                _ => {}
+            }
+        }
+
+        let steer = SteerRun {
+            run_id: run.expect("the run"),
+            message: "go on".into(),
+        };
+        let steered = self.client().call(&steer).await.expect("it is sent");
+        assert_eq!(steered, Steered::Taken {});
+    }
+
+    /// Allows a card for each of `texts` in turn, and checks that no other shows.
+    async fn asks_for_each(&self, chat: Uuid, texts: &[&str]) {
+        for text in texts {
+            let card = self.card(chat).await;
+            let (query, card) = card.unwrap_or_else(|| panic!("no card for {text}"));
+            assert_eq!(field(&card, "Content"), Some(*text));
+            assert!(!self.memories().await.contains(&(*text).to_owned()));
+            self.answer_card(chat, &query, ApprovalDecision::Allow {})
+                .await;
+        }
+
+        assert_eq!(self.card(chat).await, None);
+        assert_eq!(self.memories().await.len(), texts.len());
+    }
+}
+
+#[tokio::test]
+async fn a_turn_that_read_a_shared_chat_asks_after_a_message_sent_into_it() {
+    let h = Harness::new().await;
+    let shared = h.added(&COPIED).await;
+    let own = h.chat_of(vec![asked("hi")]).await;
+
+    h.steered_after_reading(own, shared).await;
+    h.model.script(&[&store("one"), &store("two")], Then::Reply);
+    h.idle(own).await;
+
+    h.asks_for_each(own, &["one", "two"]).await;
+}
+
+#[tokio::test]
+async fn a_turn_that_read_a_shared_chat_asks_after_it_was_compacted() {
+    let h = Harness::new().await;
+    let shared = h.added(&COPIED).await;
+    let own = h.chat_of(vec![asked("hi")]).await;
+    // Each step is over the limit, and the turn is too long to keep as it is.
+    h.model.prompt_tokens.store(900_000, Ordering::Relaxed);
+    h.model
+        .script(&[&read(shared), &store("one"), &store("two")], Then::Reply);
+
+    h.say(own, &"own words ".repeat(10_000)).await;
+    h.model.prompt_tokens.store(0, Ordering::Relaxed);
+
+    let last = h.model.requests().into_iter().rev();
+    let mut turns = last.filter(|request| request.tools.iter().any(|t| t.name == "chat_search"));
+    let last = turns.next().expect("the turn's last request");
+    assert!(!whole(&last).contains(MARK), "it is not compacted");
+    h.asks_for_each(own, &["one", "two"]).await;
+}
+
+/// How a server ends while a turn runs.
+#[derive(Clone, Copy, Debug)]
+enum End {
+    Stops,
+    Dies,
+}
+
+#[tokio::test]
+async fn a_turn_that_read_a_shared_chat_asks_after_a_restart() {
+    let cases = [End::Stops, End::Dies].map(|end| [(end, true), (end, false)]);
+
+    join_all(cases.concat().into_iter().map(async |(end, reads_shared)| {
+        let h = Harness::new().await;
+        let shared = h.added(&COPIED).await;
+        let own = h.chat_of(vec![asked("hi")]).await;
+        let other = h.chat_of(vec![asked("OWN notes")]).await;
+        let reads = if reads_shared { shared } else { other };
+        h.steered_after_reading(own, reads).await;
+
+        match end {
+            End::Stops => h.app.shutdown().await,
+            End::Dies => {
+                h.model.script(&[], Then::Hang);
+                timeout(WAIT, async {
+                    while !h.model.hung() {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .expect("the turn hangs");
+            }
+        }
+
+        let h = h.stop().await.start().await;
+        h.app.recover().await.expect("recovered");
+        h.model.script(&[&store("one"), &store("two")], Then::Reply);
+        let resumed = h.app.resume_cut_off().await.expect("it goes on");
+        assert_eq!(resumed.len(), 1, "{end:?}");
+        h.idle(own).await;
+
+        if reads_shared {
+            h.asks_for_each(own, &["one", "two"]).await;
+        } else {
+            assert_eq!(h.card(own).await, None);
+            assert_eq!(h.memories().await.len(), 2);
+        }
+    }))
+    .await;
 }
 
 #[tokio::test]

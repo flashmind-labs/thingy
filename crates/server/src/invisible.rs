@@ -2,21 +2,121 @@
 //! person can hide words for a model in them. They are left out of names, and
 //! shown on the cards the user approves.
 
+use crate::agent::shared_chat::is_line_break;
 use std::fmt::Write;
 
-/// `text` with each hidden character written out, such as `<U+202E>`.
+/// How many line breaks may follow each other in a text for the user to read:
+/// two empty lines.
+const LINE_BREAKS: usize = 3;
+/// From how many columns on blanks could be there to push text out of view.
+/// Deeply indented code stays below it.
+const WIDE: usize = 40;
+const TAB_COLUMNS: usize = 4;
+
+/// `text` with what does not show written out: each hidden character, such as
+/// `<U+202E>`, and a long run of blanks and hidden characters by its size, such as
+/// `<12 line breaks and 40 spaces>`. Where the text itself has what reads like such
+/// a note, its `<` is written as `<U+003C>`, so every note is the server's.
 pub(crate) fn shown(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    let chars = marked(text);
+    let mut rest = chars.as_slice();
 
-    for (c, hidden) in marked(text) {
-        if hidden {
-            let _ = write!(out, "<U+{:04X}>", u32::from(c));
+    while !rest.is_empty() {
+        let unseen = rest
+            .iter()
+            .take_while(|(c, hidden)| *hidden || is_blank(*c))
+            .count();
+        let (run, after) = rest.split_at(unseen.max(1));
+
+        if let Some(note) = long_run(run) {
+            out.push_str(&note);
         } else {
-            out.push(c);
+            for &(c, hidden) in run {
+                if hidden || (c == '<' && reads_like_a_note(after)) {
+                    let _ = write!(out, "<U+{:04X}>", u32::from(c));
+                } else {
+                    out.push(c);
+                }
+            }
         }
+
+        rest = after;
     }
 
     out
+}
+
+/// What stands for `run`, which holds only blanks and hidden characters, when it is
+/// long.
+fn long_run(run: &[(char, bool)]) -> Option<String> {
+    let (mut breaks, mut spaces, mut hiding, mut columns) = (0, 0, 0, 0);
+    let mut before = None;
+
+    for &(c, _) in run {
+        if is_line_break(c) {
+            // The two characters that end a line on Windows are one break.
+            breaks += usize::from((before, c) != (Some('\r'), '\n'));
+        } else if is_blank(c) {
+            spaces += 1;
+            columns += if c == '\t' { TAB_COLUMNS } else { 1 };
+        } else {
+            hiding += 1;
+            columns += 1;
+        }
+
+        before = Some(c);
+    }
+
+    if breaks <= LINE_BREAKS && columns < WIDE {
+        return None;
+    }
+
+    let counts = [
+        (breaks, "line break"),
+        (spaces, "space"),
+        (hiding, "hidden character"),
+    ];
+    let counts: Vec<String> = counts
+        .iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, what)| format!("{count} {what}{}", if *count == 1 { "" } else { "s" }))
+        .collect();
+    Some(format!("<{}>", counts.join(" and ")))
+}
+
+/// Whether `after`, what follows a `<`, makes it read as a note of `shown`: a number
+/// and words, or a character's code, up to a `>`.
+fn reads_like_a_note(after: &[(char, bool)]) -> bool {
+    let mut inside = after.iter().map(|(c, _)| *c);
+    let is_code = match inside.next() {
+        Some('U' | 'u') => inside.next() == Some('+'),
+        Some(c) if c.is_numeric() => false,
+        _ => return false,
+    };
+    let mut has_words = false;
+
+    // It stops at the first character that no note has, so a text of many `<` is
+    // read quickly.
+    for c in inside {
+        match c {
+            '>' => return is_code || has_words,
+            c if is_blank(c) => has_words = true,
+            c if c.is_alphanumeric() => {}
+            _ => return false,
+        }
+    }
+
+    false
+}
+
+/// Whether `c` takes up room and draws nothing.
+fn is_blank(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '\u{115F}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{FFA0}'
+        )
 }
 
 /// `text` without its hidden characters.

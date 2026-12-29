@@ -9,7 +9,7 @@ use crate::{
     agent::shared_chat::is_marked,
     apps::permissions::{ASKS_FIRST, ApprovalPayload, Approved, capitalize, shown_arguments},
     invisible,
-    protocol::{Approval, ApprovalField},
+    protocol::{Approval, ApprovalField, Run},
     routines::cron::CHANGING_TOOLS,
     store::Store,
 };
@@ -25,6 +25,14 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use uuid::Uuid;
+
+/// What the action of each card ends with. The apps know these cards by it too.
+const FROM_SHARED: &str = " from a shared chat";
+
+/// Whether `approval` is a card of a call that `ask_first` stopped.
+pub(crate) fn is_card(approval: &Approval) -> bool {
+    approval.action.ends_with(FROM_SHARED)
+}
 
 /// What a call changes for good, as its card says it.
 struct Change {
@@ -89,8 +97,8 @@ const READERS: &[&str] = &["chat_read", "chat_search"];
 pub(crate) enum Asks {
     /// Each time: the chat is one that another person shared.
     Always,
-    /// Once a tool gave the turn text from such a chat, which `read` says one did.
-    AfterReading { read: bool },
+    /// Once a tool gave `run` text from such a chat, which `read` says one did.
+    AfterReading { run: Run, read: bool },
 }
 
 /// Makes the calls in `registry` that change something for good ask the user
@@ -106,17 +114,22 @@ pub(crate) fn ask_first(
     let always = matches!(asks, Asks::Always);
     let shared = Arc::new(AtomicBool::new(match asks {
         Asks::Always => true,
-        Asks::AfterReading { read } => read,
+        Asks::AfterReading { read, .. } => read,
     }));
 
-    for name in READERS {
-        if let Some(tool) = registry.get(name).cloned() {
-            registry.register(Arc::new(Watched {
-                tool,
-                does: Does::Reads,
-                description: None,
-                shared: shared.clone(),
-            }));
+    if let Asks::AfterReading { run, .. } = asks {
+        for name in READERS {
+            if let Some(tool) = registry.get(name).cloned() {
+                registry.register(Arc::new(Watched {
+                    tool,
+                    does: Does::Reads {
+                        store: store.clone(),
+                        run: run.clone(),
+                    },
+                    description: None,
+                    shared: shared.clone(),
+                }));
+            }
         }
     }
 
@@ -153,7 +166,10 @@ struct Watched {
 }
 
 enum Does {
-    Reads,
+    Reads {
+        store: Store,
+        run: Run,
+    },
     Changes {
         store: Store,
         user: Arc<User>,
@@ -182,10 +198,13 @@ impl Tool for Watched {
         let id = ctx.tool_call_id;
 
         match &self.does {
-            Does::Reads => {
+            Does::Reads { store, run } => {
                 let result = self.tool.execute(ctx).await?;
 
-                if is_marked(&result.output()) {
+                // Saved before the model gets the text, so however the run ends, what
+                // carries it on knows.
+                if is_marked(&result.output()) && !self.shared.load(Ordering::Relaxed) {
+                    store.note_read_shared(run).await?;
                     self.shared.store(true, Ordering::Relaxed);
                 }
 
@@ -199,7 +218,7 @@ impl Tool for Watched {
                 Some(change) if self.shared.load(Ordering::Relaxed) && !approved.covers(id) => {
                     let approval = Approval {
                         app: change.app.to_owned(),
-                        action: format!("{} from a shared chat", change.action),
+                        action: format!("{}{FROM_SHARED}", change.action),
                         fields: fields(store, user, self.name(), &ctx.args).await?,
                         arguments: shown_arguments(&shown_value(&ctx.args)),
                     };
@@ -242,7 +261,7 @@ impl Tool for Watched {
     }
 }
 
-/// `value` with the hidden characters in its texts written out.
+/// `value` with what does not show in its texts written out.
 fn shown_value(value: &Value) -> Value {
     match value {
         Value::String(text) => Value::String(invisible::shown(text)),
@@ -257,7 +276,7 @@ fn shown_value(value: &Value) -> Value {
 }
 
 /// What the card shows: what the call changes, as it is now, then each argument
-/// in full. The user can only allow what they can see, so hidden characters are
+/// in full. The user can only allow what they can see, so what does not show is
 /// written out.
 async fn fields(
     store: &Store,
@@ -268,7 +287,7 @@ async fn fields(
     let mut fields = Vec::new();
 
     if let Some(now) = now(store, user, tool, args).await? {
-        fields.push(("Now".to_owned(), now));
+        fields.push(field("Now", invisible::shown(&now)));
     }
 
     for (key, value) in args.as_object().into_iter().flatten() {
@@ -276,27 +295,30 @@ async fn fields(
             continue;
         }
 
-        let text = match value {
-            Value::String(text) => text.clone(),
+        // Before a list becomes JSON, which writes a line break as text.
+        let text = match shown_value(value) {
+            Value::String(text) => text,
             value => value.to_string(),
         };
-        fields.push((capitalize(&key.replace('_', " ")), text));
+        let label = capitalize(&key.replace('_', " "));
+        fields.push(field(&invisible::shown(&label), text));
     }
 
     if tool == documents::INDEX && args.get("source").is_some_and(|source| !source.is_null()) {
         let note = "What the file holds is not shown here.";
-        fields.push(("Content".to_owned(), note.to_owned()));
+        fields.push(field("Content", note.to_owned()));
     }
 
-    Ok(fields
-        .into_iter()
-        .map(|(label, text)| ApprovalField {
-            label: invisible::shown(&label),
-            value: invisible::shown(&text),
-            item: None,
-            email: None,
-        })
-        .collect())
+    Ok(fields)
+}
+
+fn field(label: &str, value: String) -> ApprovalField {
+    ApprovalField {
+        label: label.to_owned(),
+        value,
+        item: None,
+        email: None,
+    }
 }
 
 /// What the call changes, replaces or deletes, as it is now, found as the tool

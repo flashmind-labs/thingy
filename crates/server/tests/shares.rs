@@ -27,6 +27,7 @@ use iroh::{Endpoint, EndpointId, SecretKey, address_lookup::memory::MemoryLookup
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, html};
 use std::{
     cell::Cell,
+    collections::VecDeque,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU32, Ordering},
@@ -117,11 +118,71 @@ fn draws_a_card(markdown: &str) -> bool {
 #[derive(Default)]
 struct Replies {
     requests: Mutex<Vec<Arc<CompletionRequest>>>,
+    script: Mutex<Script>,
     /// The size it says each prompt had.
     prompt_tokens: AtomicU32,
 }
 
+/// What the model does in a chat's turn, whatever the messages say.
+#[derive(Default)]
+struct Script {
+    /// The calls it makes next, each written as in a message.
+    calls: VecDeque<String>,
+    then: Then,
+    /// It got a request that it never answers.
+    hung: bool,
+}
+
+/// What follows the calls of a `Script`.
+#[derive(Default, Clone, Copy)]
+enum Then {
+    /// What the message asks for.
+    #[default]
+    Reply,
+    /// One call after another, until the script changes.
+    GoOn,
+    /// Nothing, as when the server dies.
+    Hang,
+}
+
+/// What the model does with a request.
+enum Next {
+    Call(String, String),
+    Reply,
+    Hang,
+}
+
 impl Replies {
+    fn script(&self, calls: &[&str], then: Then) {
+        *self.script.lock().expect("the script") = Script {
+            calls: calls.iter().map(|call| (*call).to_owned()).collect(),
+            then,
+            hung: false,
+        };
+    }
+
+    fn hung(&self) -> bool {
+        self.script.lock().expect("the script").hung
+    }
+
+    fn next(&self, request: &CompletionRequest) -> Next {
+        let turn = request.tools.iter().any(|tool| tool.name == "chat_search");
+        let mut script = self.script.lock().expect("the script");
+        let call = match (turn, script.calls.pop_front_if(|_| turn), script.then) {
+            (true, Some(line), _) => {
+                let (name, arguments) = line.split_once(' ').expect("a call");
+                Some((name.to_owned(), arguments.to_owned()))
+            }
+            (true, None, Then::GoOn) => Some(("get_time".to_owned(), "{}".to_owned())),
+            (true, None, Then::Hang) => {
+                script.hung = true;
+                return Next::Hang;
+            }
+            _ => Self::call(request),
+        };
+        call.map_or(Next::Reply, |(name, arguments)| Next::Call(name, arguments))
+    }
+
     fn requests(&self) -> Vec<Arc<CompletionRequest>> {
         self.requests.lock().expect("the requests").clone()
     }
@@ -155,7 +216,7 @@ impl LlmProvider for Replies {
         Provider::OpenAi
     }
     fn complete(&self, request: CompletionRequest) -> CompletionStream {
-        let call = Self::call(&request);
+        let next = self.next(&request);
         let id = Uuid::new_v4().to_string();
         let usage = TokenUsage {
             prompt_tokens: self.prompt_tokens.load(Ordering::Relaxed),
@@ -169,11 +230,15 @@ impl LlmProvider for Replies {
                 yield Ok(StreamEvent::Usage(usage));
             }
 
-            if let Some((name, arguments)) = call {
-                yield Ok(StreamEvent::ToolCallStart { index: 0, id, name });
-                yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments });
-                yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
-                return;
+            match next {
+                Next::Call(name, arguments) => {
+                    yield Ok(StreamEvent::ToolCallStart { index: 0, id, name });
+                    yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments });
+                    yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
+                    return;
+                }
+                Next::Hang => std::future::pending().await,
+                Next::Reply => {}
             }
 
             yield Ok(StreamEvent::ContentDelta(CARD_REPLY.to_owned()));

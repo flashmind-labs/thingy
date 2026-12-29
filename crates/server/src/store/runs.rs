@@ -147,7 +147,7 @@ fn run_with_scheduled(row: &PgRow) -> Result<Run> {
 
 /// The temporary opening row a run shows in the chat while it runs, until `finish` replaces it.
 enum RunOpener<'a> {
-    /// It carries on the chat's last turn: a card's answer, or a pick-up.
+    /// It carries on from the saved context: a card's answer, or a pick-up.
     None,
     /// An event started it, so nothing shows and an alert stays one.
     Event,
@@ -473,8 +473,11 @@ impl Store {
         // A concurrent run for the same request or session wins the race
         // through the unique indexes; this one then reports what it lost to.
         let inserted = sqlx::query(
-            "INSERT INTO runs (id, user_id, chat_id, request_id, message, status, pickups)
-             VALUES ($1, $2, $3, $4, $5, 'running', $6) ON CONFLICT DO NOTHING",
+            "INSERT INTO runs (id, user_id, chat_id, request_id, message, status, pickups,
+                 read_shared)
+             VALUES ($1, $2, $3, $4, $5, 'running', $6,
+                 $7 AND EXISTS (SELECT 1 FROM sessions WHERE chat_id = $3 AND read_shared))
+             ON CONFLICT DO NOTHING",
         )
         .bind(&run.id)
         .bind(user)
@@ -482,6 +485,7 @@ impl Store {
         .bind(request)
         .bind(pg_text(message))
         .bind(matches!(opener, RunOpener::Prompt(_) | RunOpener::None).then_some(0))
+        .bind(matches!(opener, RunOpener::None))
         .execute(&mut *tx)
         .await?
         .rows_affected();
@@ -631,13 +635,17 @@ impl Store {
 
         if let Some(turn) = turn {
             sqlx::query(
-                "INSERT INTO sessions (chat_id, context, context_tokens) VALUES ($1, $2, COALESCE($3, 0))
+                "INSERT INTO sessions (chat_id, context, context_tokens, read_shared)
+                 VALUES ($1, $2, COALESCE($3, 0),
+                     EXISTS (SELECT 1 FROM runs WHERE id = $4 AND read_shared))
                  ON CONFLICT (chat_id) DO UPDATE SET context=excluded.context,
-                     context_tokens=COALESCE($3, sessions.context_tokens)",
+                     context_tokens=COALESCE($3, sessions.context_tokens),
+                     read_shared=excluded.read_shared",
             )
             .bind(chat)
             .bind(serde_json::to_string(turn.context)?)
             .bind(turn.prompt_tokens.map(i64::from))
+            .bind(&run.id)
             .execute(&mut *tx)
             .await?;
             // Whatever the turn did answered or skipped the cards still

@@ -991,9 +991,9 @@ impl App {
         // What another person wrote must not make the assistant keep something by itself.
         let asks = match shared_from {
             Some(_) => tools::lasting::Asks::Always,
-            // Only a turn that goes on has results already.
             None => tools::lasting::Asks::AfterReading {
-                read: resuming && self.store.turn_read_shared(chat).await?,
+                run: run.clone(),
+                read: self.store.has_read_shared(run).await?,
             },
         };
         tools::lasting::ask_first(&mut registry, &self.store, user, &allowed_once, asks);

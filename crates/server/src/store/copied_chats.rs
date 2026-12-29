@@ -12,7 +12,7 @@ use crate::{
     account::user::UserKey,
     agent::shared_chat::{Copied, MARK, is_quote, is_too_long_to_quote, quote},
     memory::memories::keeper::mark_after,
-    protocol::{SharedCopy, Speaker},
+    protocol::{Run, SharedCopy, Speaker},
 };
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -31,17 +31,24 @@ impl Store {
         Ok(from.flatten())
     }
 
-    /// Whether a tool gave the newest turn of `chat` copied text.
-    pub(crate) async fn turn_read_shared(&self, chat: Uuid) -> Result<bool> {
-        Ok(sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM tool_calls c JOIN messages m ON m.id = c.message_id
-             WHERE m.chat_id = $1 AND starts_with(c.output, $2) AND m.turn_id = (
-                 SELECT max(id) FROM messages WHERE chat_id = $1 AND turn_id = id))",
+    /// Notes that a tool gave `run` copied text. Nothing takes this back, and a run
+    /// that carries `run` on starts with it.
+    pub(crate) async fn note_read_shared(&self, run: &Run) -> Result<()> {
+        sqlx::query("UPDATE runs SET read_shared = TRUE WHERE id = $1")
+            .bind(&run.id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Whether a tool gave `run`, or a run it carries on, copied text.
+    pub(crate) async fn has_read_shared(&self, run: &Run) -> Result<bool> {
+        Ok(
+            sqlx::query_scalar("SELECT read_shared FROM runs WHERE id = $1")
+                .bind(&run.id)
+                .fetch_one(&self.pool)
+                .await?,
         )
-        .bind(chat)
-        .bind(MARK)
-        .fetch_one(&self.pool)
-        .await?)
     }
 
     /// Whether a tool gave the turn of `message` copied text before it.

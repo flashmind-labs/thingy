@@ -12,9 +12,10 @@ use super::{
 use crate::{
     account::user::User,
     apps::{Acts, grants::RoutineGrants},
+    invisible,
     protocol::{Approval, ApprovalDecision, HistoryEntry, PermissionLevel},
     store::{AppPermissionRow, ChatAllow},
-    tools::{command_secrets::AllowFor, file},
+    tools::{command_secrets::AllowFor, file, lasting},
 };
 use anyhow::Result;
 use async_trait::async_trait;
@@ -464,10 +465,15 @@ pub(crate) async fn describe_parked(
         approval.fields = call_fields(&app, &call.name, &call.arguments, &names);
     }
 
-    append_fields(
-        &mut approval.fields,
-        describe_call(user, call_id, conversation).await,
-    );
+    let mut records = describe_call(user, call_id, conversation).await;
+
+    if lasting::is_card(approval) {
+        for field in &mut records {
+            field.value = invisible::shown(&field.value);
+        }
+    }
+
+    append_fields(&mut approval.fields, records);
 }
 
 /// The names of labels and folders `known` results give, and Gmail's labels when a call of
