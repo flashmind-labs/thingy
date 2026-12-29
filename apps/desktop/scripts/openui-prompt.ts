@@ -113,6 +113,12 @@ fresh read-only JSON when a block opens, when any \`$var\` in its args changes, 
 - \`list_routines\`: \`{}\` -> \`{routines: [...]}\`.
 - \`list_places\`: \`{}\` -> \`{places: [...]}\` with \`latitude\`/\`longitude\` for \`Map\` pins.
 - Any connected app or custom MCP tool marked read-only (writes and unknown tools are blocked).
+
+The app asks the user before a card uses \`fetch_json\`, before it puts a value from a query or a
+field into a connected tool's arguments or a page's address, and before it loads any picture in a
+card with a query other than \`stock_quote\`. Prefer \`stock_quote\`, \`list_places\`,
+\`list_routines\` and fixed arguments, leave out pictures such a card does not need, and write
+defaults that read well until the user answers.
 `;
 }
 
