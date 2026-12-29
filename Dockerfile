@@ -28,6 +28,20 @@ COPY apps/diagrams/assets apps/diagrams/assets
 COPY apps/desktop apps/desktop
 RUN cd apps/desktop && npm ci --silent && npm run build
 
+# agent-browser with `--stealth-attach`, which keeps sites from seeing that it
+# drives their pages. Go back to its npm build once a release has it:
+# https://github.com/vercel-labs/agent-browser/pull/2974
+FROM rust:1.99-slim-trixie AS agent-browser
+RUN apt-get update && apt-get install -y --no-install-recommends patch && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+# Version 0.45.1, the same as the npm package below.
+ADD https://github.com/vercel-labs/agent-browser.git#d0f06133e8e30f699c6ac7d435e4dd04c899beea .
+COPY deploy/agent-browser-stealth-attach.patch /tmp/
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    patch -p1 < /tmp/agent-browser-stealth-attach.patch \
+    && cargo build --release --locked --manifest-path cli/Cargo.toml \
+    && cp cli/target/release/agent-browser /usr/local/bin/
+
 FROM node:lts-trixie-slim AS node
 FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 FROM oven/bun:1.5.0-slim AS bun
@@ -50,10 +64,14 @@ COPY --from=uv /uv /uvx /usr/local/bin/
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/
 RUN ln -s bun /usr/local/bin/bunx && uv --version && bun --version
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+COPY --from=agent-browser /usr/local/bin/agent-browser /tmp/agent-browser
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
     && npm install -g agent-browser@0.45.1 \
     && npm cache clean --force \
+    && case "$(uname -m)" in x86_64) arch=x64 ;; *) arch=arm64 ;; esac \
+    && mv /tmp/agent-browser "/usr/local/lib/node_modules/agent-browser/bin/agent-browser-linux-$arch" \
+    && agent-browser --help | grep -q stealth-attach \
     && agent-browser --version \
     && printf '%s\n' 'PATH="/data/workspace/.npm-global/bin:/data/workspace/.uv/bin:/data/workspace/.bun/bin:$PATH"' > /etc/profile.d/thingy.sh
 # The full Chrome, which agent-browser runs without a window: sites block the

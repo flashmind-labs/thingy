@@ -57,6 +57,9 @@ const STUCK: &str = "The page stopped responding, so it was closed. Open it agai
 /// sharp on a phone, at about the size of a plain one.
 const PICTURE_SIDE: &str = "1600";
 const PICTURE_QUALITY: &str = "55";
+/// Sites see a session that listens to a page's console, which this stops. The
+/// session that starts Chrome needs it too, as it joins the pop-ups pages open.
+const STEALTH: &str = "AGENT_BROWSER_STEALTH_ATTACH";
 /// Says what kind of field the page's focus is in, also inside a frame of the
 /// same site. One of another site cannot be read.
 const FIELD: &str = r#"(() => {
@@ -679,6 +682,7 @@ impl Browser {
         let settings = [
             ("AGENT_BROWSER_CDP", OsStr::new(&page.port)),
             ("AGENT_BROWSER_PIN_TAB", OsStr::new("1")),
+            (STEALTH, OsStr::new("1")),
             ("AGENT_BROWSER_STREAM_MAX_WIDTH", OsStr::new(PICTURE_SIDE)),
             ("AGENT_BROWSER_STREAM_MAX_HEIGHT", OsStr::new(PICTURE_SIDE)),
             ("AGENT_BROWSER_STREAM_QUALITY", OsStr::new(PICTURE_QUALITY)),

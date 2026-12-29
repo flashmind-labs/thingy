@@ -1,7 +1,7 @@
 //! A user's Chrome: one process with their sign-ins, in which every chat has
 //! its own page ([`Browser`]). It runs while a page is open.
 
-use super::{Browser, BrowserHost, Page, agent_browser, end_program, end_session};
+use super::{Browser, BrowserHost, Page, STEALTH, agent_browser, end_program, end_session};
 use futures::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::json;
@@ -180,6 +180,7 @@ impl Chrome {
             &[
                 ("AGENT_BROWSER_PROFILE", profile),
                 ("AGENT_BROWSER_ARGS", OsStr::new(ARGS)),
+                (STEALTH, OsStr::new("1")),
             ],
             command,
         )

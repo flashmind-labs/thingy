@@ -22,6 +22,7 @@ apps/desktop/dist/pdf/
 !apps/diagrams/
 apps/diagrams/*
 !apps/diagrams/assets/
+!deploy/agent-browser-stealth-attach.patch
 !deploy/chromium.sh
 !deploy/entrypoint.sh
 !deploy/node-entrypoint.sh
