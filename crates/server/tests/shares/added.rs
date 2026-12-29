@@ -18,8 +18,8 @@ use thingy_server::{
     protocol::{
         ActiveRun, AnswerIncomingShare, ApiError, DeleteSession, DeleteTurn, DeleteTurnsFrom,
         GetSession, GetUpdates, HistoryEntry, IncomingRefusal, IncomingShare, IncomingState,
-        ListSessions, PeerReceipt, PeerReply, PreviewShare, RenameSession, SearchChats, Session,
-        ShareState, SharedCopy, SharedText, Speaker, SyncSession, Update, desktop::read_frame,
+        ListSessions, PeerReceipt, PeerReply, RenameSession, SearchChats, Session, ShareState,
+        SharedCopy, SharedText, Speaker, SyncSession, Update, desktop::read_frame,
     },
     store::StepBody,
 };
@@ -952,8 +952,7 @@ async fn an_added_chat_can_be_shared_again() {
     let chat = recipient.added(&COPIED[..2]).await;
     recipient.say(chat, "OWN thanks").await;
 
-    let preview = PreviewShare { session_id: chat };
-    let copy = recipient.client().call(&preview).await.expect("a preview");
+    let copy = recipient.preview(chat).await.copy;
 
     let mine = texts(&copy);
     assert_eq!(mine[..2], COPIED[..2]);

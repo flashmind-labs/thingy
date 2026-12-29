@@ -10,10 +10,10 @@ use crate::{
 use std::sync::{Mutex, PoisonError};
 use tauri::{AppHandle, Emitter, Manager, State};
 use thingy_proto::{
-    AnswerIncomingShare, AnswerShareRequest, ApiError, CancelShare, IncomingShare,
+    AnswerIncomingShare, AnswerShareRequest, ApiError, CancelShare, CopyDigest, IncomingShare,
     ListIncomingShares, ListSharePeople, ListShareRequests, ListShares, MadeShare, MakeShare,
-    OpenShare, PreviewShare, RemoveSharePerson, SecretText, Session, SharePerson, ShareRequest,
-    SharedCopy,
+    OpenShare, PreviewShare, RemoveSharePerson, SecretText, Session, SharePerson, SharePreview,
+    ShareRequest,
 };
 use uuid::Uuid;
 
@@ -70,7 +70,7 @@ fn listed<T>(answer: Result<Vec<T>>) -> Result<Vec<T>> {
 }
 
 #[tauri::command]
-pub async fn preview_share(thingy: Service<'_>, session: Uuid) -> Result<SharedCopy> {
+pub async fn preview_share(thingy: Service<'_>, session: Uuid) -> Result<SharePreview> {
     let request = PreviewShare {
         session_id: session,
     };
@@ -82,10 +82,12 @@ pub async fn make_share(
     thingy: Service<'_>,
     session: Uuid,
     person: Option<Uuid>,
+    digest: CopyDigest,
 ) -> Result<MadeShare> {
     let request = MakeShare {
         session_id: session,
         person,
+        digest,
     };
     told(thingy.call(request).await)
 }

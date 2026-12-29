@@ -19,9 +19,9 @@ use thingy_server::{
     protocol::{
         AnswerShareRequest, ApiError, CancelShare, DeleteSession, IncomingRefusal, IncomingShare,
         IncomingState, ListIncomingShares, ListSessions, ListSharePeople, ListShareRequests,
-        ListShares, MadeShare, MakeShare, OpenShare, PeerReceipt, PeerReply, PeerRequest,
-        PreviewShare, RemoveSharePerson, SHARE_ALPN, SecretText, SharePerson, ShareRequest,
-        ShareSecret, ShareState, ShareTicket, SharedCopy, SharedText, Speaker,
+        ListShares, MadeShare, OpenShare, PeerReceipt, PeerReply, PeerRequest, RemoveSharePerson,
+        SHARE_ALPN, SecretText, SharePerson, ShareRequest, ShareSecret, ShareState, ShareTicket,
+        SharedCopy, SharedText, Speaker,
         client::Client,
         desktop::{read_frame, write_frame},
         http::{self, IROH_ALPN},
@@ -45,10 +45,7 @@ impl Harness {
     }
 
     pub(super) async fn share(&self, chat: Uuid, person: Option<Uuid>) -> (MadeShare, ShareTicket) {
-        let make = MakeShare {
-            session_id: chat,
-            person,
-        };
+        let make = self.make(chat, person).await;
         let made = self.client().call(&make).await.expect("a share");
         let ticket = made.url.as_ref().expect("a link").expose().parse();
         (made, ticket.expect("a share link"))
@@ -311,8 +308,7 @@ async fn an_approved_key_gets_the_copy() {
     let chat = sender
         .chat_of(vec![asked("SECRET-PLAN"), replied(CARD_REPLY)])
         .await;
-    let preview = PreviewShare { session_id: chat };
-    let preview = sender.client().call(&preview).await.expect("a preview");
+    let preview = sender.preview(chat).await.copy;
     let (made, ticket) = sender.share(chat, None).await;
 
     let opened = recipient.open(&ticket).await;
@@ -1088,8 +1084,7 @@ async fn a_diff_of_empty_lines_is_shared_and_a_nested_text_is_not() {
         let chat = h.chat_of(vec![asked(&text)]).await;
 
         if shared {
-            let preview = PreviewShare { session_id: chat };
-            let preview = h.client().call(&preview).await.expect("a preview");
+            let preview = h.preview(chat).await.copy;
             assert_eq!(texts(&preview), [(Speaker::User, text.as_str())]);
         } else {
             let refusal = h.refusal(chat).await;

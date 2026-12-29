@@ -10,7 +10,7 @@ const fixture = (name: string) => decode(new Uint8Array(readFileSync(new URL(`..
 /// Each command with the arguments that make the server's fixtures, in their order.
 const SENT: [fixture: string, command: string, args: Record<string, unknown>[]][] = [
   ["570-PreviewShare", "preview_share", [{ session: ID }]],
-  ["571-MakeShare", "make_share", [{ session: ID, person: ID }, { session: ID, person: null }]],
+  ["571-MakeShare", "make_share", [{ session: ID, person: ID, digest: "0123abcd" }, { session: ID, person: null, digest: "0123abcd" }]],
   ["572-ListShares", "list_shares", [{}]],
   ["573-CancelShare", "cancel_share", [{ id: ID }]],
   ["574-ListShareRequests", "list_share_requests", [{}]],
@@ -46,4 +46,7 @@ test("the end of the copied messages is found from the newest page back", async 
   assert.equal(await copiedUntil(ID, async (_, payload) => { asked.push(payload.before); return pages[asked.length - 1]; }), 21);
   assert.deepEqual(asked, [null, 3]);
   assert.equal(await copiedUntil(ID, async () => ({ turns: [turn(1, false)], more: false })), null);
+  // A server that says there is more and gives no older turn is not asked for ever.
+  await assert.rejects(copiedUntil(ID, async () => ({ turns: [], more: true })));
+  await assert.rejects(copiedUntil(ID, async () => ({ turns: [turn(5, false)], more: true })));
 });

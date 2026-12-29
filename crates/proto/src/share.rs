@@ -234,7 +234,19 @@ pub enum IncomingRefusal {
     Unknown,
 }
 
+/// Names the exact text of a `SharePreview`, so that `MakeShare` shares what the
+/// user saw and nothing newer. Only the server that made it reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct CopyDigest(pub String);
+
 ffi_structs! {
+    /// What `MakeShare` would send of a chat now.
+    pub struct SharePreview {
+        pub copy: SharedCopy,
+        pub digest: CopyDigest,
+    }
+
     /// The text of a chat, as it is sent.
     pub struct SharedCopy {
         pub title: String,

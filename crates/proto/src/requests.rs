@@ -2048,10 +2048,12 @@ requests! {
     569 RemoveHighlight { id: Uuid } => Call<()>
     /// The text `MakeShare` would send of chat `session_id`. Servers from
     /// before sharing between servers do not answer 570 to 580.
-    570 PreviewShare { session_id: Uuid } => Call<SharedCopy>
+    570 PreviewShare { session_id: Uuid } => Call<SharePreview>
     /// Freezes that text and makes a link for it. With `person`, a
     /// `SharePerson::id`, the link works only for them and needs no approval.
-    571 MakeShare { session_id: Uuid, person: Option<Uuid> } => Call<MadeShare>
+    /// `digest` is the one of the `SharePreview` the user saw: `Conflict` when the
+    /// chat is another now.
+    571 MakeShare { session_id: Uuid, person: Option<Uuid>, digest: CopyDigest } => Call<MadeShare>
     /// The shares the caller made.
     572 ListShares {} => Call<Vec<MadeShare>>
     /// Cancels share `id`, unless it was delivered.

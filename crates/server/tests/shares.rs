@@ -39,9 +39,9 @@ use thingy_server::{
     api::http,
     app::{App, ServerTools, ShareTimes, Sharing},
     protocol::{
-        ApiError, Approval, CancelShare, Chat, DeleteSession, ListShares, MakeShare, OpenShare,
-        PreviewShare, RenameSession, SecretText, ShareSecret, ShareState, ShareTicket, SharedCopy,
-        Speaker, Upload, client::Client,
+        ApiError, Approval, CancelShare, Chat, CopyDigest, DeleteSession, ListShares, MakeShare,
+        OpenShare, PreviewShare, RenameSession, SecretText, SharePreview, ShareSecret, ShareState,
+        ShareTicket, SharedCopy, Speaker, Upload, client::Client,
     },
     push::Pulse,
     store::{CreateRun, FinishedTurn, RunStatus, Step, StepBody, TestDb, TurnRecord},
@@ -388,6 +388,21 @@ impl Harness {
             .expect("the turn is saved");
     }
 
+    /// The preview of `chat`, with the digest that a share of it needs.
+    async fn preview(&self, chat: Uuid) -> SharePreview {
+        let preview = PreviewShare { session_id: chat };
+        self.client().call(&preview).await.expect("a preview")
+    }
+
+    /// The request that shares `chat` as it is now.
+    async fn make(&self, chat: Uuid, person: Option<Uuid>) -> MakeShare {
+        MakeShare {
+            session_id: chat,
+            person,
+            digest: self.preview(chat).await.digest,
+        }
+    }
+
     /// The error `PreviewShare` and `MakeShare` both give for `chat`.
     async fn refusal(&self, chat: Uuid) -> ApiError {
         let client = self.client();
@@ -395,6 +410,7 @@ impl Harness {
         let make = MakeShare {
             session_id: chat,
             person: None,
+            digest: CopyDigest("none".into()),
         };
         assert_eq!(api_error(client.call(&make).await), preview);
         preview
@@ -487,10 +503,7 @@ async fn a_share_holds_only_text() {
     )
     .await;
 
-    let copy = client
-        .call(&PreviewShare { session_id: chat })
-        .await
-        .expect("a preview");
+    let copy = h.preview(chat).await.copy;
     let card = format!("Here:\n\n{NOTE}\n\nEnjoy.");
     assert_eq!(
         texts(&copy),
@@ -505,10 +518,7 @@ async fn a_share_holds_only_text() {
     assert!(copy.messages.iter().all(|message| message.sent_at > 0));
 
     let before = Utc::now();
-    let make = MakeShare {
-        session_id: chat,
-        person: None,
-    };
+    let make = h.make(chat, None).await;
     let made = client.call(&make).await.expect("a share");
     assert_eq!(made.session_id, chat);
     assert_eq!(made.title, copy.title);
@@ -527,6 +537,35 @@ async fn a_share_holds_only_text() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].id, made.id);
     assert_eq!(listed[0].url, None);
+}
+
+#[tokio::test]
+async fn a_chat_that_changed_since_its_preview_is_not_shared() {
+    let h = Harness::new().await;
+    let client = h.client();
+    let chat = h.chat_of(vec![asked("Plan the trip")]).await;
+    let seen = h.make(chat, None).await;
+
+    // The text, and the title, which goes to them too.
+    h.say(chat, "NOT-SEEN").await;
+    let renamed = h.make(chat, None).await;
+    let rename = RenameSession {
+        id: chat.to_string(),
+        title: "NOT-SEEN".into(),
+    };
+    client.call(&rename).await.expect("the chat is renamed");
+
+    for make in [seen, renamed] {
+        let refusal = api_error(client.call(&make).await);
+        assert!(
+            matches!(&refusal, ApiError::Conflict { message } if message.contains("changed")),
+            "{refusal:?}"
+        );
+    }
+    assert!(client.call(&ListShares {}).await.expect("none").is_empty());
+
+    let make = h.make(chat, None).await;
+    client.call(&make).await.expect("the text the user saw now");
 }
 
 #[tokio::test]
@@ -603,11 +642,7 @@ async fn interactive_cards_are_replaced_however_they_are_fenced() {
         .chat_of(cases.iter().map(|(sent, _)| replied(sent)).collect())
         .await;
 
-    let copy = h
-        .client()
-        .call(&PreviewShare { session_id: chat })
-        .await
-        .expect("a preview");
+    let copy = h.preview(chat).await.copy;
 
     let shared: Vec<&str> = copy.messages.iter().map(|m| m.text.as_str()).collect();
     let expected: Vec<String> = cases
@@ -651,10 +686,7 @@ async fn deleting_a_chat_cancels_its_share() {
     let kept = h.chat_of(vec![asked("there")]).await;
 
     for session_id in [chat, kept] {
-        let make = MakeShare {
-            session_id,
-            person: None,
-        };
+        let make = h.make(session_id, None).await;
         client.call(&make).await.expect("a share");
     }
 
@@ -673,10 +705,7 @@ async fn a_cancelled_share_is_listed_as_cancelled() {
     let h = Harness::new().await;
     let client = h.client();
     let chat = h.chat_of(vec![asked("hi")]).await;
-    let make = MakeShare {
-        session_id: chat,
-        person: None,
-    };
+    let make = h.make(chat, None).await;
     let older = client.call(&make).await.expect("a share");
     let made = client.call(&make).await.expect("another share");
 
@@ -708,10 +737,7 @@ async fn a_cancelled_share_is_listed_as_cancelled() {
 async fn a_share_of_another_account_is_not_found() {
     let h = Harness::new().await;
     let chat = h.chat_of(vec![asked("hi")]).await;
-    let make = MakeShare {
-        session_id: chat,
-        person: None,
-    };
+    let make = h.make(chat, None).await;
     let made = h.client().call(&make).await.expect("a share");
     let other = h.other().await;
     let shares = h.app.shares();
@@ -722,7 +748,7 @@ async fn a_share_of_another_account_is_not_found() {
     );
     assert_eq!(
         shares
-            .make(&other, chat, None)
+            .make(&other, chat, None, &make.digest)
             .await
             .expect_err("not theirs"),
         ApiError::NotFound {}
@@ -733,10 +759,7 @@ async fn a_share_of_another_account_is_not_found() {
     );
     assert!(shares.list(&other).await.expect("their shares").is_empty());
 
-    let unknown_person = MakeShare {
-        session_id: chat,
-        person: Some(Uuid::new_v4()),
-    };
+    let unknown_person = h.make(chat, Some(Uuid::new_v4())).await;
     assert_eq!(
         api_error(h.client().call(&unknown_person).await),
         ApiError::NotFound {}
@@ -770,10 +793,7 @@ async fn sharing_needs_iroh_and_a_saved_key() {
         .await;
         let chat = h.chat_of(vec![asked("hi")]).await;
         let client = h.client();
-        let make = MakeShare {
-            session_id: chat,
-            person: None,
-        };
+        let make = h.make(chat, None).await;
         let open = OpenShare {
             link: SecretText::new(link.web_url()),
         };

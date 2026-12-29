@@ -51,7 +51,7 @@ async fn a_share_keeps_the_previewed_text_and_only_a_hash_of_its_secret() {
     .expect("a saved person");
     let made = app
         .shares()
-        .make(&user, chat, Some(person))
+        .make(&user, chat, Some(person), &preview.digest)
         .await
         .expect("a share");
     assert_eq!(made.state, ShareState::Bound);
@@ -65,7 +65,10 @@ async fn a_share_keeps_the_previewed_text_and_only_a_hash_of_its_secret() {
             .fetch_one(&store.pool)
             .await
             .expect("the share's row");
-    assert_eq!(http::decode::<SharedCopy>(&copy).expect("a copy"), preview);
+    assert_eq!(
+        http::decode::<SharedCopy>(&copy).expect("a copy"),
+        preview.copy
+    );
     let url = made.url.expect("a link");
     let ticket: ShareTicket = url.expose().parse().expect("a share link");
     assert_eq!(hash, blake3::hash(&ticket.secret.0).as_bytes());
@@ -80,7 +83,12 @@ async fn a_share_keeps_the_previewed_text_and_only_a_hash_of_its_secret() {
     assert_eq!(listed[0].state, ShareState::Expired);
 
     // Cancelling drops the text, and an expired share stays expired.
-    let open = app.shares().make(&user, chat, None).await.expect("a share");
+    let seen = app.shares().preview(&user, chat).await.expect("a preview");
+    let open = app
+        .shares()
+        .make(&user, chat, None, &seen.digest)
+        .await
+        .expect("a share");
 
     for share in [made.id, open.id] {
         app.shares().cancel(&user, share).await.expect("cancelled");

@@ -7,7 +7,7 @@ use crate::{
         products::{self, ProductCard},
         tool_labels,
     },
-    error::{Result, known},
+    error::{DesktopError, Result, known},
     events::CoreEvent,
     thingy::{Field, Thingy, ToolDetails},
 };
@@ -531,7 +531,16 @@ impl Thingy {
                 return Ok(last);
             }
 
-            before = page.turns.first().map(|turn| turn.revision.id);
+            // A page that goes no further back would be asked for again without end.
+            let next = page.turns.first().map(|turn| turn.revision.id);
+
+            if next.is_none() || before.is_some_and(|before| next >= Some(before)) {
+                return Err(DesktopError::Other(anyhow::anyhow!(
+                    "the server did not say who wrote this chat"
+                )));
+            }
+
+            before = next;
         }
     }
 

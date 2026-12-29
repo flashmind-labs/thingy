@@ -82,8 +82,8 @@ struct PendingPin {
 
 /// Raised when `ChatInfo` gains a field the server may already have set: an
 /// older copy is then read again from the start. 1 added `archived`. 2 left
-/// out the tool outputs a chat does not draw. 3 added `shared_from` with
-/// `ChatMessage::copied`.
+/// out the tool outputs a chat does not draw. 3 added `shared_from` and
+/// `newest_only`, with `ChatMessage::copied`.
 const INDEX_VERSION: u32 = 3;
 
 /// `index.json`: the cursor and the chats, without their messages.

@@ -58,12 +58,22 @@ pub struct Click {
     pub ask: Option<Ask>,
 }
 
-/// The question `notice` asks, if it asks one.
+/// How the server ends the action of a card that would keep something from a
+/// chat another person shared.
+const FROM_SHARED_CHAT: &str = " from a shared chat";
+
+/// The question `notice` asks, if it asks one that a notification can answer.
 pub fn ask(notice: &Notice) -> Option<Ask> {
     let pending = notice.approval.as_ref()?;
     // A resolved question is news that it stopped waiting, not a question.
     // Group chats were removed, so a server that still has them asks nothing.
     if notice.changed || notice.group {
+        return None;
+    }
+
+    // A notification cuts long text, and this one can be another person's: only
+    // the chat, which shows all of it, allows it.
+    if pending.approval.action.ends_with(FROM_SHARED_CHAT) {
         return None;
     }
 
@@ -115,3 +125,7 @@ pub fn is_alert(alerts: Option<&[AlertView]>, notice: &Notice) -> bool {
             .any(|alert| alert.session_id.to_string() == notice.session_id)
     })
 }
+
+#[cfg(test)]
+#[path = "../tests/notices.rs"]
+mod tests;

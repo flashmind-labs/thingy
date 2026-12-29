@@ -256,6 +256,12 @@ impl Sample for SecretText {
     }
 }
 
+impl Sample for CopyDigest {
+    fn samples() -> Vec<Self> {
+        vec![CopyDigest("0123abcd".to_owned())]
+    }
+}
+
 impl Sample for McpSecretPair {
     fn samples() -> Vec<Self> {
         vec![McpSecretPair {

@@ -6,8 +6,8 @@ use crate::{
     account::user::User,
     agent::steps,
     protocol::{
-        ApiError, HistoryEntry, MadeShare, SecretText, SharePerson, ShareRequest, ShareSecret,
-        ShareState, ShareTicket, SharedCopy, SharedText, Speaker,
+        ApiError, CopyDigest, HistoryEntry, MadeShare, SecretText, SharePerson, SharePreview,
+        ShareRequest, ShareSecret, ShareState, ShareTicket, SharedCopy, SharedText, Speaker,
     },
     store::{CancelledShare, NewShare},
 };
@@ -17,22 +17,40 @@ use chrono::Utc;
 use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
+/// The digest of a frozen copy, by its encoded bytes: its title, texts and times.
+fn digest(encoded: &[u8]) -> CopyDigest {
+    CopyDigest(blake3::hash(encoded).to_hex().to_string())
+}
+
 impl Shares {
     /// The text `make` would share of `chat`, as it is now.
-    pub async fn preview(&self, user: &User, chat: Uuid) -> Result<SharedCopy, ApiError> {
-        Ok(self.freeze(user, chat).await?.0)
+    pub async fn preview(&self, user: &User, chat: Uuid) -> Result<SharePreview, ApiError> {
+        let (copy, encoded) = self.freeze(user, chat).await?;
+        Ok(SharePreview {
+            copy,
+            digest: digest(&encoded),
+        })
     }
 
     /// Freezes the text of `chat` and makes a link to it, for anyone to ask
-    /// for, or for `person` alone without an approval.
+    /// for, or for `person` alone without an approval. Refused when the text is no
+    /// longer the one `seen` names.
     pub async fn make(
         &self,
         user: &User,
         chat: Uuid,
         person: Option<Uuid>,
+        seen: &CopyDigest,
     ) -> Result<MadeShare, ApiError> {
         let server = self.exchange()?.endpoint.id();
         let (copy, encoded) = self.freeze(user, chat).await?;
+
+        if digest(&encoded) != *seen {
+            return Err(ApiError::Conflict {
+                message: "this chat changed since you looked at it".into(),
+            });
+        }
+
         let state = match person {
             Some(_) => ShareState::Bound,
             None => ShareState::Open,

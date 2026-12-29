@@ -20,7 +20,7 @@ function uuidText(bytes: Uint8Array): string {
 export function shareRequest(command: string, args: Args): Request | null {
   switch (command) {
     case "preview_share": return { op: "PreviewShare", payload: { session_id: uuidBytes(args.session) } };
-    case "make_share": return { op: "MakeShare", payload: { session_id: uuidBytes(args.session), person: optional(args.person) } };
+    case "make_share": return { op: "MakeShare", payload: { session_id: uuidBytes(args.session), person: optional(args.person), digest: typeof args.digest === "string" ? args.digest : "" } };
     case "list_shares": return { op: "ListShares", payload: {} };
     case "cancel_share": return { op: "CancelShare", payload: { id: uuidBytes(args.id) } };
     case "list_share_requests": return { op: "ListShareRequests", payload: {} };
@@ -67,7 +67,11 @@ export async function copiedUntil(id: string, call: (op: string, payload: Record
     // The time is the third part of the user's, the assistant's and a routine's entry.
     const times = page.turns.filter(turn => turn.copied === true).flatMap(turn => turn.entries ?? []).flatMap(entry => Array.isArray(entry) && typeof entry[2] === "number" ? [entry[2]] : []);
     if (times.length) return times.reduce((last, at) => Math.max(last, at));
-    if (!page.more || !page.turns.length) return null;
-    before = page.turns[0].revision.id;
+    if (!page.more) return null;
+    if (!page.turns.length) throw new Error("The server did not say who wrote this chat.");
+    // A page that goes no further back would be asked for again without end.
+    const next = page.turns[0].revision.id;
+    if (before !== null && next >= before) throw new Error("The server did not say who wrote this chat.");
+    before = next;
   }
 }

@@ -6,15 +6,20 @@ use crate::{api::router::Cx, protocol::*};
 pub(super) async fn preview_share(
     cx: Cx,
     PreviewShare { session_id }: PreviewShare,
-) -> Reply<SharedCopy> {
+) -> Reply<SharePreview> {
     cx.app.shares().preview(&cx.user, session_id).await
 }
 
 pub(super) async fn make_share(
     cx: Cx,
-    MakeShare { session_id, person }: MakeShare,
+    MakeShare {
+        session_id,
+        person,
+        digest,
+    }: MakeShare,
 ) -> Reply<MadeShare> {
-    cx.app.shares().make(&cx.user, session_id, person).await
+    let shares = cx.app.shares();
+    shares.make(&cx.user, session_id, person, &digest).await
 }
 
 pub(super) async fn list_shares(cx: Cx, _: ListShares) -> Reply<Vec<MadeShare>> {
