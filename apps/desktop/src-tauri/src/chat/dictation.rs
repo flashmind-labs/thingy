@@ -24,7 +24,7 @@ use thingy_proto::{
 };
 use tokio::{
     sync::{mpsc, oneshot},
-    time::{Instant, sleep_until, timeout},
+    time::{Instant, sleep, sleep_until, timeout},
 };
 
 /// Whether the page records and sends its sound with `dictation_audio`, as on
@@ -34,6 +34,16 @@ const PAGE_RECORDS: bool = cfg!(any(target_os = "android", target_os = "ios"));
 const MIC_CHUNKS: usize = 64;
 /// How long stopping waits for the last words.
 const FINISH_WAIT: Duration = Duration::from_secs(8);
+/// How long Talk keeps one transcription before it opens the next, at the
+/// first moment nobody is mid-sentence. The server ends one after five
+/// minutes of sound, wherever the user is in what they say.
+const TALK_RENEW: Duration = Duration::from_secs(4 * 60);
+/// How long a transcription lasts for Talk to count it as one that worked.
+const TALK_WORKED: Duration = Duration::from_secs(30);
+/// Transcriptions in a row that ended early with no words, before Talk gives up.
+const TALK_TRIES: u32 = 5;
+/// How long Talk waits before it opens another after one failed.
+const TALK_RETRY: Duration = Duration::from_secs(1);
 
 pub(crate) const NOT_SET_UP: &str = "Voice is not set up on your assistant yet.";
 const MIC_DENIED: &str =
@@ -47,6 +57,7 @@ const NO_LANGUAGE: &str =
 const PHONE_FAILED: &str = "The phone's speech recognition did not start. Try again in a moment.";
 const PHONE_MIC_DENIED: &str =
     "Allow the microphone for Thingy in your phone's settings, then try again.";
+const TALK_BROKE: &str = "Talk stopped: the connection to your assistant was lost.";
 const BROKE: &str = "Dictation stopped. Your words so far are kept.";
 
 /// What a dictation tells the chat window.
@@ -108,14 +119,17 @@ impl Dictations {
     }
 }
 
-/// Starts dictating into `on_event`, ending one that runs.
+/// Starts dictating into `on_event`, ending one that runs. With `talk` it
+/// listens until told to stop, through as many transcriptions as that takes.
 #[tauri::command]
 pub fn dictation_start(
     app: AppHandle,
     thingy: Service<'_>,
     dictations: State<'_, Arc<Dictations>>,
     on_event: Channel<DictationEvent>,
+    talk: Option<bool>,
 ) {
+    let talk = talk.unwrap_or_default();
     let thingy = thingy.inner().clone();
     let (speech, source) = if PAGE_RECORDS {
         let (chunks, sound) = mpsc::channel(MIC_CHUNKS);
@@ -135,7 +149,7 @@ pub fn dictation_start(
             // A window that closed hears nothing more.
             let _ = on_event.send(event);
         };
-        dictate(&app, &thingy, source, &emit).await;
+        dictate(&app, &thingy, source, talk, &emit).await;
     });
     *running = Some(Running {
         speech: Some(speech),
@@ -203,11 +217,12 @@ async fn dictate(
     app: &AppHandle,
     thingy: &Arc<Thingy>,
     source: Source,
+    talk: bool,
     emit: &impl Fn(DictationEvent),
 ) {
     let ended = match (source, thingy.dictation_language()) {
         (Source::Page(sound), Some(language)) => listen_on_phone(app, &language, sound, emit).await,
-        (source, _) => listen(thingy, source, emit).await,
+        (source, _) => listen(thingy, source, talk, emit).await,
     };
 
     if let Err(message) = ended {
@@ -310,9 +325,19 @@ fn after(settled: bool, text: String) -> String {
     }
 }
 
+/// Why a transcription ended before the speech did.
+enum Cut {
+    /// The server heard as much as it takes at once, or Talk opens another in
+    /// a quiet moment.
+    Full,
+    /// It broke off.
+    Broke,
+}
+
 async fn listen(
     thingy: &Arc<Thingy>,
     source: Source,
+    talk: bool,
     emit: &impl Fn(DictationEvent),
 ) -> Result<(), String> {
     let (mut uplink, mut words) = open(thingy).await.map_err(|e| {
@@ -328,11 +353,15 @@ async fn listen(
     };
     // `None` once the speech ended, which frees a microphone opened here.
     let mut audio = Some(audio);
+    let mut opened = Instant::now();
+    // Whether words that may still change are waiting to settle.
+    let mut unsettled = false;
+    let mut failures = 0;
     emit(DictationEvent::Listening);
 
-    loop {
-        tokio::select! {
-            chunk = sound.recv(), if audio.is_some() => {
+    while audio.is_some() {
+        let cut = tokio::select! {
+            chunk = sound.recv() => {
                 let Some(chunk) = chunk else {
                     // The page's sound ended, or the engine stopped by itself;
                     // the words so far still come.
@@ -342,38 +371,82 @@ async fn listen(
                 };
                 emit(DictationEvent::Level { level: chunk.level });
 
-                if let Err(e) = uplink.send(&ByteBuf::from(chunk.pcm)).await {
-                    log::warn!("dictation audio stopped going up: {e:#}");
-                    return Err(BROKE.to_owned());
+                match uplink.send(&ByteBuf::from(chunk.pcm)).await {
+                    Ok(()) if talk && !unsettled && opened.elapsed() >= TALK_RENEW => Cut::Full,
+                    Ok(()) => continue,
+                    Err(e) => {
+                        log::warn!("dictation audio stopped going up: {e:#}");
+                        Cut::Broke
+                    }
                 }
             }
-            () = told_to_stop(&mut stopped), if audio.is_some() => {
+            () = told_to_stop(&mut stopped) => {
                 // Finishing the uplink tells the server the speech ended.
                 audio = None;
                 let _ = uplink.finish();
+                continue;
             }
             heard = words.next() => match heard {
-                Ok(Some(Dictation::Words { text })) => emit(DictationEvent::Words { text }),
-                Ok(Some(Dictation::Partial { text })) => emit(DictationEvent::Partial { text }),
-                Ok(Some(Dictation::Done { .. })) => {
-                    emit(DictationEvent::Done);
-                    return Ok(());
+                Ok(Some(Dictation::Words { text })) => {
+                    unsettled = false;
+                    failures = 0;
+                    emit(DictationEvent::Words { text });
+                    continue;
                 }
+                Ok(Some(Dictation::Partial { text })) => {
+                    unsettled = !text.is_empty();
+                    emit(DictationEvent::Partial { text });
+                    continue;
+                }
+                Ok(Some(Dictation::Done { .. })) => Cut::Full,
                 Ok(Some(Dictation::Unavailable {})) => return Err(NOT_SET_UP.to_owned()),
                 Ok(None) => {
                     log::warn!("dictation ended without its last words");
-                    return Err(BROKE.to_owned());
+                    Cut::Broke
                 }
                 Err(e) => {
                     log::warn!("dictation failed: {e:#}");
-                    return Err(BROKE.to_owned());
+                    Cut::Broke
                 }
             },
+        };
+
+        if !talk {
+            return match cut {
+                Cut::Full => {
+                    emit(DictationEvent::Done);
+                    Ok(())
+                }
+                Cut::Broke => Err(BROKE.to_owned()),
+            };
         }
 
-        if audio.is_none() {
-            break;
+        // The last transcription gives its place back before the next opens;
+        // the microphone's sound waits meanwhile.
+        let _ = uplink.finish();
+        if unsettled {
+            unsettled = false;
+            emit(DictationEvent::Partial {
+                text: String::new(),
+            });
         }
+
+        // One that ran for a while worked, even if nobody spoke.
+        if opened.elapsed() >= TALK_WORKED {
+            failures = 0;
+        } else {
+            failures += 1;
+        }
+
+        drop(words);
+        (uplink, words) = tokio::select! {
+            again = open_again(thingy, &mut failures) => again?,
+            () = told_to_stop(&mut stopped) => {
+                emit(DictationEvent::Done);
+                return Ok(());
+            }
+        };
+        opened = Instant::now();
     }
 
     // The last words, once the audio ended.
@@ -404,6 +477,31 @@ async fn listen(
             log::warn!("dictation's last words did not come in time");
             emit(DictationEvent::Done);
             Ok(())
+        }
+    }
+}
+
+/// Opens the transcription Talk goes on with, trying again a few times.
+/// `failures` counts those in a row that heard no words.
+async fn open_again(
+    thingy: &Thingy,
+    failures: &mut u32,
+) -> Result<(Uplink<ByteBuf>, Words), String> {
+    loop {
+        if *failures > 0 {
+            if *failures >= TALK_TRIES {
+                return Err(TALK_BROKE.to_owned());
+            }
+
+            sleep(TALK_RETRY * *failures).await;
+        }
+
+        match open(thingy).await {
+            Ok(opened) => return Ok(opened),
+            Err(e) => {
+                log::warn!("talk did not open its next transcription: {e}");
+                *failures += 1;
+            }
         }
     }
 }

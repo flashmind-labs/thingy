@@ -9,7 +9,8 @@ servers). It reads freely and asks before a call that acts; a tool it does not
 know counts as one that acts.
 
 The desktop (`apps/desktop`) is the chat, memories, routines, skills, apps,
-settings, the tray bar and problem reports. Live mode watches the screen and
+settings, the tray bar and problem reports. Talk keeps the microphone on in the
+window's chat and sends at a pause (`apps/desktop/src/chat/talk.ts`). Live mode watches the screen and
 answers what is typed or said, acting on nothing (`apps/desktop/core/src/voice`);
 holding Option to talk is off (`OPTION_TALKS` there).
 

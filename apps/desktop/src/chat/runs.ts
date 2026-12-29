@@ -392,8 +392,10 @@ export async function runTurn(id: string | null, first: Turn, run: Promise<unkno
 }
 
 /// Sends `message` with what is attached, as Return does: into the running
-/// reply, in the queue, or as the chat's next message.
-export async function send(message: string) {
+/// reply, in the queue, or as the chat's next message. What Talk heard is
+/// `spoken`: what is typed stays in the prompt.
+export async function send(message: string, spoken = false) {
+  const clear = () => { if (!spoken) setAsk(""); };
   const prompt: QueuedPrompt = { text: message.trim(), pics: attached.pics.slice(), files: attached.files.slice() };
   const withAttachments = carries(prompt);
   if (!prompt.text && !withAttachments) return;
@@ -401,9 +403,9 @@ export async function send(message: string) {
   cancelDictation();
   const busy = here();
   // "go on" while the reply waits for the user on the Mac lets it go on, rather than queueing.
-  if (busy?.run && !withAttachments && await invoke<boolean>("desktop_go_on_said", { text: message }).catch(() => false)) return setAsk("");
+  if (busy?.run && !withAttachments && await invoke<boolean>("desktop_go_on_said", { text: message }).catch(() => false)) return clear();
   // Words sent while the reply waits on a question answer it.
-  if (busy?.run && !withAttachments && answerWithText(message)) return setAsk("");
+  if (busy?.run && !withAttachments && answerWithText(message)) return clear();
   const approval = !!busy?.approval;
   // Words that deny a card do not wait behind queued pictures.
   const behind = !approval && attachmentsWait(queued.get(S.session), canSteer());
@@ -415,10 +417,10 @@ export async function send(message: string) {
 
   attached.pics = [];
   attached.files = [];
-  if (to === "steer") return steer(prompt);
-  if (to === "queue") return enqueue(prompt);
+  if (to === "steer") return steer(prompt, spoken);
+  if (to === "queue") return enqueue(prompt, spoken);
 
-  setAsk("");
+  clear();
   await sendPrompt(prompt);
 }
 

@@ -27,6 +27,8 @@ const REACHED = 120;
 export const ALL_PAGES = "data-all-pages";
 /// Asks the reply a block is in to turn to its page.
 const TURN_TO = "reply-turn-to";
+/// Asks a reply for the section after or before the one it is at.
+const STEP = "reply-step";
 
 export interface ReplySections {
   titles: readonly string[];
@@ -168,6 +170,21 @@ export function useReplySections(box: RefObject<HTMLDivElement | null>): ReplySe
     return () => { text.removeEventListener(TURN_TO, turnTo); document.removeEventListener("keydown", key); };
   }, [mode, sectioned, at, titles]);
 
+  useEffect(() => {
+    const text = box.current;
+    if (!text || !sectioned) return;
+
+    const step = (event: Event) => {
+      if (!(event instanceof CustomEvent) || typeof event.detail !== "number") return;
+      const to = at + event.detail;
+      if (to < 0 || to >= titles.length) return;
+      event.preventDefault();
+      go(to);
+    };
+    text.addEventListener(STEP, step);
+    return () => text.removeEventListener(STEP, step);
+  }, [mode, sectioned, at, titles]);
+
   if (!sectioned) return null;
 
   const read = (next: Reading) => {
@@ -181,6 +198,17 @@ export function useReplySections(box: RefObject<HTMLDivElement | null>): ReplySe
   };
 
   return { titles, at: Math.min(at, titles.length - 1), reading: mode, go, read };
+}
+
+/// Turns the last reply in sight of `body` that has sections one on or back, as "next page" said
+/// in Talk asks; false when none has one there.
+export function stepReply(body: ChatBody, step: 1 | -1): boolean {
+  const view = body.getBoundingClientRect();
+  const text = [...body.querySelectorAll<HTMLElement>(".dreplytext")].reverse().find(reply => {
+    const own = reply.getBoundingClientRect();
+    return headings(reply).length > 0 && own.bottom > view.top && own.top < view.bottom;
+  });
+  return !!text && !text.dispatchEvent(new CustomEvent<number>(STEP, { detail: step, cancelable: true }));
 }
 
 /// Whether an arrow pressed on `target` may turn a page: with nothing typed in the prompt, or in the reply.

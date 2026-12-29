@@ -51,11 +51,11 @@ function tidy(id: string | null) {
 }
 
 /// Holds a prompt typed while the open chat's reply runs.
-export function enqueue(prompt: QueuedPrompt) {
+export function enqueue(prompt: QueuedPrompt, spoken = false) {
   const id = S.session;
   if (!id) return;
   queueOf(id).list.push(prompt);
-  setAsk("");
+  if (!spoken) setAsk("");
   drawQueue();
   refreshHints();
 }
@@ -72,10 +72,10 @@ export function queueIn(id: string, prompt: QueuedPrompt) {
 /// until the reply takes it, then as the user's message before the rest of
 /// the reply. One the reply does not take goes in the queue, as does one
 /// typed while the server is out of reach.
-export async function steer(prompt: QueuedPrompt) {
+export async function steer(prompt: QueuedPrompt, spoken = false) {
   const id = S.session, runId = here()?.run?.id;
-  if (!id || !runId || useReconnecting.getState() || !goesIn(steerable, carries(prompt))) return enqueue(prompt);
-  setAsk("");
+  if (!id || !runId || useReconnecting.getState() || !goesIn(steerable, carries(prompt))) return enqueue(prompt, spoken);
+  if (!spoken) setAsk("");
   await steerInto(id, runId, prompt);
 }
 
