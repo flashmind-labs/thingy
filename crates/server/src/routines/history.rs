@@ -33,6 +33,9 @@ pub(crate) struct PastRun {
     pub label: String,
     pub outcome: Outcome,
     pub result: String,
+    /// It had read a chat that another person shared, which `result` can repeat.
+    #[serde(default)]
+    pub read_shared: bool,
 }
 
 impl PastRun {
@@ -106,8 +109,14 @@ pub(crate) fn tag(conversation: &mut Conversation, run: &PastRun) {
 }
 
 /// Records how a run that stopped to ask the user ended once they answered, after what it did
-/// before. Does nothing when the answered turn is not a routine's.
-pub(crate) fn finish_answered(conversation: &mut Conversation, outcome: Outcome, result: &str) {
+/// before. `read_shared` is as for [`PastRun`]. Does nothing when the answered turn is not a
+/// routine's.
+pub(crate) fn finish_answered(
+    conversation: &mut Conversation,
+    outcome: Outcome,
+    result: &str,
+    read_shared: bool,
+) {
     let entries = conversation.entries();
     let Some(start) = entries.iter().rposition(opens_run) else {
         return;
@@ -126,10 +135,17 @@ pub(crate) fn finish_answered(conversation: &mut Conversation, outcome: Outcome,
         let run = PastRun {
             outcome,
             result,
+            read_shared: run.read_shared || read_shared,
             ..run
         };
         tag(conversation, &run);
     }
+}
+
+/// Whether `conversation` has a run of any routine that had read a shared chat.
+pub(crate) fn read_shared(conversation: &Conversation) -> bool {
+    let mut runs = conversation.entries().iter().filter_map(PastRun::of);
+    runs.any(|run| run.read_shared)
 }
 
 /// Replaces each tagged run of `routine` with its result, and drops all its quiet results but the

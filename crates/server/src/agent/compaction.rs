@@ -249,6 +249,12 @@ async fn note_compacted(store: &Store, session: &SessionRef) {
     store.note(&session.user, noted).await;
 }
 
+/// Whether a summary stands for the older messages of `conversation`.
+pub(crate) fn is_compacted(conversation: &Conversation) -> bool {
+    let mut entries = conversation.entries().iter();
+    entries.any(|entry| entry.is_summary() || entry.is_native_checkpoint())
+}
+
 /// Stubs long tool output older than the last `keep_recent_tokens`; returns the characters dropped.
 fn trim_tool_output(conversation: &mut Conversation, keep_recent_tokens: u32) -> usize {
     let keep_chars = keep_recent_tokens as usize * CHARS_PER_TOKEN;

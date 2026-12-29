@@ -88,6 +88,7 @@ impl LiveAsk {
             browser: true,
             trips: true,
             openui: true,
+            read_shared: false,
         }
     }
 }
@@ -455,6 +456,7 @@ impl Thingy {
             choices: true,
             bot_id: sent.bot_id,
             agents: true,
+            read_shared: false,
             browser: true,
             trips: true,
             openui: true,
@@ -504,6 +506,7 @@ impl Thingy {
                         secrets: true,
                         choices: true,
                         agents: true,
+                        read_shared: false,
                     };
                     self.stream(more).await
                 }
@@ -994,7 +997,8 @@ impl Thingy {
                 RunEvent::Sources { sources } => BarEvent::Sources { sources },
                 RunEvent::Usage { .. }
                 | RunEvent::MemoryScore { .. }
-                | RunEvent::AutoPicked { .. } => continue,
+                | RunEvent::AutoPicked { .. }
+                | RunEvent::ReadShared {} => continue,
             };
             let finished = matches!(out, BarEvent::Finished { .. });
 

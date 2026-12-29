@@ -18,6 +18,7 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
     let progress = Progress {
         compacting: req.progress,
         agents: req.agents,
+        read_shared: req.read_shared,
         secrets: req.secrets,
         choices: req.choices,
     };
@@ -133,6 +134,7 @@ pub(super) async fn chat_live(cx: Cx, req: ChatLive, sink: Sink<Event>) -> Reply
     let progress = Progress {
         compacting: true,
         agents: true,
+        read_shared: req.read_shared,
         secrets: req.secrets,
         choices: req.choices,
     };
@@ -379,6 +381,7 @@ pub(super) async fn get_events(cx: Cx, req: GetEvents, sink: Sink<Event>) -> Rep
         secrets,
         choices,
         agents,
+        read_shared,
     } = req;
 
     if after < 0 {
@@ -391,18 +394,21 @@ pub(super) async fn get_events(cx: Cx, req: GetEvents, sink: Sink<Event>) -> Rep
         secrets,
         choices,
         agents,
+        read_shared,
     };
     follow(&cx, run, after, progress, &sink).await
 }
 
 /// Which events older apps cannot read a stream carries: those that say
-/// what the run does while nothing else streams, and secret and choice cards.
+/// what the run does while nothing else streams, secret and choice cards, and
+/// that the reply can hold another person's text.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Progress {
     pub(super) compacting: bool,
     pub(super) secrets: bool,
     pub(super) choices: bool,
     pub(super) agents: bool,
+    pub(super) read_shared: bool,
 }
 
 impl Progress {
@@ -411,6 +417,7 @@ impl Progress {
         match event {
             RunEvent::Compacting {} | RunEvent::Compacted {} => self.compacting,
             RunEvent::AgentStarted { .. } => self.agents,
+            RunEvent::ReadShared {} => self.read_shared,
             RunEvent::DeviceQuery {
                 query: DeviceQuery::Secret { .. },
                 ..

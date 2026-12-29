@@ -222,6 +222,15 @@ impl LiveRun {
         events.push(event);
     }
 
+    /// Tells the apps, once a run, that the reply can hold a chat that another person shared.
+    pub(crate) fn tell_read_shared(&self) {
+        let told = |event: &Event| event.event == RunEvent::ReadShared {};
+
+        if !self.events().iter().any(told) {
+            self.push(RunEvent::ReadShared {});
+        }
+    }
+
     pub fn subscribe(&self, after: i64) -> Subscription {
         // Hold the lock so no event lands between the backlog and the receiver.
         let events = self.events();

@@ -222,6 +222,18 @@ impl App {
         let chat_context = (is_cron && answer.is_none() && sees == Sees::NoteOnly)
             .then(|| mem::replace(&mut conversation, Conversation::new()));
 
+        // Nobody wrote this message, and what a routine's run read can speak through the result
+        // it left here, or through the summary that has it now. A message of the user in
+        // between changes nothing about that.
+        if background
+            && (history::read_shared(&conversation)
+                || compaction::is_compacted(&conversation)
+                    && self.store.a_routine_read_shared(chat).await?)
+        {
+            self.store.note_read_shared(run).await?;
+            live.tell_read_shared();
+        }
+
         let thinking = message
             .thinking
             .or_else(|| resumed.as_ref().and_then(|turn| turn.thinking))
@@ -820,13 +832,14 @@ impl App {
 
         // What needs the Mac waits for it. Bots without commands and files never use it.
         // An answer's run gets it only to finish the call that asked.
-        let may_wait = !untrusted
-            && (allow_builtin(BotTool::Shell) || allow_builtin(BotTool::Files))
-            && (is_cron || open.iter().any(|call| call.name == waits::WAIT_FOR_USER));
-        let work = match may_wait {
+        let may_wait =
+            !untrusted && (allow_builtin(BotTool::Shell) || allow_builtin(BotTool::Files));
+        let asked_to_wait = open.iter().any(|call| call.name == waits::WAIT_FOR_USER);
+        let work = match is_cron || asked_to_wait {
             true => waits::work_of(self, run, message).await?,
             false => None,
         };
+        let work = work.filter(|_| may_wait);
         let leaves_work = work.is_some();
 
         if let Some(work) = work {
@@ -999,6 +1012,7 @@ impl App {
             Some(_) => tools::lasting::Asks::Always,
             None => tools::lasting::Asks::AfterReading {
                 run: run.clone(),
+                live: self.live(&run.id).await,
                 read: self.store.has_read_shared(run).await?,
             },
         };
@@ -1854,9 +1868,8 @@ impl App {
         let record = TurnRecord {
             model: model.to_string(),
             auto_thinking: message.thinking,
-            reasoning: String::new(),
             memory_score: if resuming { None } else { memory_score },
-            thoughts: Vec::new(),
+            ..TurnRecord::default()
         };
         let mut turns = TurnsByTime::new();
         let got_calls_done = !calls.is_empty();
@@ -1916,17 +1929,30 @@ impl App {
             _ => Outcome::Unfinished,
         };
 
+        // A failed read must not lose the turn, so then it counts as read.
+        let read_shared = self
+            .store
+            .has_read_shared(run)
+            .await
+            .unwrap_or_else(|error| {
+                log::warn!(
+                    "unable to read whether the run read a shared chat: {error:#}; run_id={}",
+                    run.id
+                );
+                true
+            });
         let past_run = message.cron_id.as_ref().map(|routine| PastRun {
             routine: routine.clone(),
             label: message.scheduled.clone().unwrap_or_default(),
             outcome,
             result: routine_output.clone(),
+            read_shared,
         });
 
         if let Some(run) = &past_run {
             history::tag(&mut conversation, run);
         } else if resuming {
-            history::finish_answered(&mut conversation, outcome, &routine_output);
+            history::finish_answered(&mut conversation, outcome, &routine_output, read_shared);
         }
 
         let shift = used.len();

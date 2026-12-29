@@ -10,6 +10,7 @@ use super::{
 };
 use crate::{
     account::user::UserKey,
+    agent::compaction::is_compacted,
     agent::shared_chat::{Copied, MARK, is_quote, is_too_long_to_quote, quote},
     memory::memories::keeper::mark_after,
     protocol::{Run, SharedCopy, Speaker},
@@ -41,7 +42,8 @@ impl Store {
         Ok(())
     }
 
-    /// Whether a tool gave `run`, or a run it carries on, copied text.
+    /// Whether copied text can speak through `run`: a tool gave it some, or an earlier run did
+    /// that it goes on from.
     pub(crate) async fn has_read_shared(&self, run: &Run) -> Result<bool> {
         Ok(
             sqlx::query_scalar("SELECT read_shared FROM runs WHERE id = $1")
@@ -49,6 +51,34 @@ impl Store {
                 .fetch_one(&self.pool)
                 .await?,
         )
+    }
+
+    /// Whether an earlier run of a routine in `chat` had read copied text.
+    pub(crate) async fn a_routine_read_shared(&self, chat: Uuid) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM runs
+                 WHERE chat_id = $1 AND read_shared AND routine_work IS NOT NULL)",
+        )
+        .bind(chat)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    /// Whether the reply of `run`, which starts now in `chat`, can hold copied text.
+    pub(crate) async fn can_repeat_shared(
+        &self,
+        user: &UserKey,
+        run: &Run,
+        chat: Uuid,
+    ) -> Result<bool> {
+        // The context is long, so it is read only when it can matter.
+        if !can_repeat(&mut *self.pool.acquire().await?, run, chat, true).await? {
+            return Ok(false);
+        }
+
+        let context = self.context(user, chat).await?;
+        let compacted = context.is_some_and(|context| is_compacted(&context.conversation));
+        can_repeat(&mut *self.pool.acquire().await?, run, chat, compacted).await
     }
 
     /// Whether a tool gave the turn of `message` copied text before it.
@@ -64,6 +94,44 @@ impl Store {
         .fetch_one(&self.pool)
         .await?)
     }
+}
+
+/// Whether the reply of `run` can hold copied text: the run read some, or a turn that did is
+/// still in `chat`. A summary, which `compacted` says the context has, can hold it for good.
+async fn can_repeat(db: &mut PgConnection, run: &Run, chat: Uuid, compacted: bool) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM runs WHERE id = $1 AND read_shared)
+             OR EXISTS (SELECT 1 FROM turns t JOIN messages m ON m.id = t.message_id
+                 WHERE m.chat_id = $2 AND t.read_shared)
+             OR $3 AND EXISTS (SELECT 1 FROM runs WHERE chat_id = $2 AND read_shared)",
+    )
+    .bind(&run.id)
+    .bind(chat)
+    .bind(compacted)
+    .fetch_one(db)
+    .await?)
+}
+
+/// Marks `turns` of `chat`, which `run` just saved, when they can hold copied text. Returns
+/// those that were not marked before.
+pub(super) async fn mark_turns(
+    tx: &mut PgConnection,
+    run: &Run,
+    chat: Uuid,
+    compacted: bool,
+    turns: &[i64],
+) -> Result<Vec<i64>> {
+    if !can_repeat(tx, run, chat, compacted).await? {
+        return Ok(Vec::new());
+    }
+
+    Ok(sqlx::query_scalar(
+        "UPDATE turns SET read_shared = TRUE
+         WHERE message_id = ANY($1) AND NOT read_shared RETURNING message_id",
+    )
+    .bind(turns)
+    .fetch_all(tx)
+    .await?)
 }
 
 /// The messages of `copy` as a chat keeps them.

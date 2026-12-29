@@ -62,7 +62,7 @@ requests! {
     /// `choices` says the same of `DeviceQuery::Choice` cards; without it the
     /// turn's questions come as text.
     /// `agents` asks for the run's `RunEvent::AgentStarted`, which older apps
-    /// cannot read.
+    /// cannot read. `read_shared` asks for its `RunEvent::ReadShared` the same way.
     /// `browser` says the app shows the server's browser (`WatchBrowser`): only
     /// then may the turn ask the user to sign in there.
     /// `trips` says the app draws a `show_route` result; without it the turn has
@@ -108,10 +108,12 @@ requests! {
         trips: bool,
         #[serde(default)]
         openui: bool,
+        #[serde(default)]
+        read_shared: bool,
     } => Stream<Event>
     3 GetRun { id: String } => Call<Run>
     4 CancelRun { id: String } => Call<()>
-    /// `progress`, `secrets`, `choices` and `agents` as for `Chat`.
+    /// `progress`, `secrets`, `choices`, `agents` and `read_shared` as for `Chat`.
     5 GetEvents {
         run_id: String,
         after: i64,
@@ -123,6 +125,8 @@ requests! {
         choices: bool,
         #[serde(default)]
         agents: bool,
+        #[serde(default)]
+        read_shared: bool,
     } => Stream<Event>
     /// Returns whether a run was still waiting for this answer.
     6 DeviceResult { run_id: String, query_id: String, answer: DeviceAnswer } => Call<bool>
@@ -1992,6 +1996,8 @@ requests! {
         trips: bool,
         #[serde(default)]
         openui: bool,
+        #[serde(default)]
+        read_shared: bool,
     } => Stream<Event>
     /// Moves the added server `id`, one that runs on the user's computer, to
     /// `computer`, a `LinkedDevice::id`. It stays where it was when it does not

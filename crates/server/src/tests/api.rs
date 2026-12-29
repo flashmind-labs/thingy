@@ -12,6 +12,7 @@ fn only_a_stream_that_asked_carries_what_older_apps_cannot_read() {
 
     let compacting = RunEvent::Compacting {};
     let compacted = RunEvent::Compacted {};
+    let read_shared = RunEvent::ReadShared {};
     let text = RunEvent::TextDelta { delta: "Hi".into() };
     let secret = RunEvent::DeviceQuery {
         query_id: "q".into(),
@@ -51,6 +52,7 @@ fn only_a_stream_that_asked_carries_what_older_apps_cannot_read() {
         secrets: true,
         choices: true,
         agents: true,
+        read_shared: true,
     };
     let none = Progress::default();
 
@@ -58,9 +60,11 @@ fn only_a_stream_that_asked_carries_what_older_apps_cannot_read() {
     assert!(all.sends(&compacted));
     assert!(all.sends(&secret));
     assert!(all.sends(&choice));
+    assert!(all.sends(&read_shared));
     assert!(!none.sends(&compacting));
     assert!(!none.sends(&compacted));
     assert!(!none.sends(&secret));
     assert!(!none.sends(&choice));
+    assert!(!none.sends(&read_shared));
     assert!(none.sends(&text));
 }

@@ -412,6 +412,7 @@ fn message(session_id: Uuid, text: &str, files: Vec<Upload>) -> Chat {
         secrets: false,
         choices: false,
         agents: false,
+        read_shared: false,
         thinking_pick: None,
         model_pick: None,
         bot_id: None,

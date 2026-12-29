@@ -26,10 +26,13 @@ use std::{
 use thingy_server::{
     memory::watchers::{self, WatchersConfig},
     protocol::{
-        ActiveRun, AnswerApproval, Approval, ApprovalDecision, DeleteCron, DeviceQuery,
-        HistoryEntry, ListMemories, RunCron, RunEvent, SteerRun, Steered,
+        ActiveRun, AnswerApproval, Approval, ApprovalDecision, Chat, DeleteCron, DeleteTurn,
+        DeviceQuery, Event as StreamEvent, GetEvents, GetUpdates, HistoryEntry, ListMemories,
+        MessageBody, RunCron, RunEvent, SteerRun, Steered, SyncSession, Update,
+        client::Replies,
         desktop::{Access, DESKTOP_ALPN, Push, write_frame},
     },
+    routines::wake::{Event, wake_webhook},
     store::{ChatSearchFilter, StepBody},
 };
 use tokio::time::timeout;
@@ -734,6 +737,7 @@ async fn a_turn_that_read_a_shared_chat_asks_after_a_message_sent_into_it() {
     h.idle(own).await;
 
     h.asks_for_each(own, &["one", "two"]).await;
+    assert_eq!(h.told_of(own).await, [false, true, true]);
 }
 
 #[tokio::test]
@@ -754,6 +758,9 @@ async fn a_turn_that_read_a_shared_chat_asks_after_it_was_compacted() {
     let last = turns.next().expect("the turn's last request");
     assert!(!whole(&last).contains(MARK), "it is not compacted");
     h.asks_for_each(own, &["one", "two"]).await;
+    // What the compacted turn still did went to the turn before it.
+    h.say(own, "go on").await;
+    assert_eq!(h.told_of(own).await, [true, true]);
 }
 
 /// How a server ends while a turn runs.
@@ -796,6 +803,342 @@ async fn a_turn_that_read_a_shared_chat_asks_after_a_restart() {
             assert_eq!(h.card(own).await, None);
             assert_eq!(h.memories().await.len(), 2);
         }
+
+        let told = h.told_of(own).await;
+        assert_eq!(told, [false, reads_shared, reads_shared], "{end:?}");
+    }))
+    .await;
+}
+
+/// A call that asks in any chat, to a server that is not there.
+const ADDS_SERVER: &str = r#"mcp_add {"name":"notes","url":"http://127.0.0.1:1/mcp"}"#;
+
+impl Harness {
+    /// Runs routine `id` now, with a model that makes `calls`, and waits for its end.
+    async fn run_routine(&self, chat: Uuid, id: &str, calls: &[&str]) {
+        self.model.script(calls, Then::Reply);
+        let run = RunCron { id: id.to_owned() };
+        self.client().call(&run).await.expect("it runs");
+        self.idle(chat).await;
+    }
+
+    /// An event wakes the assistant in `chat`, with a model that makes `calls`.
+    async fn wake(&self, chat: Uuid, calls: &[&str]) {
+        self.model.script(calls, Then::Reply);
+        let event = Event {
+            label: "Door".into(),
+            description: "It opened.".into(),
+            data: json!({}),
+        };
+        let run = wake_webhook(&self.app, &self.user, None, Some(chat), event).await;
+        run.expect("the store").expect("a run");
+        self.idle(chat).await;
+    }
+
+    /// For each turn of `chat`, oldest first, whether the apps are told that it can hold a
+    /// shared chat. Both ways they read a chat say the same.
+    async fn told_of(&self, chat: Uuid) -> Vec<bool> {
+        let sync = SyncSession {
+            id: chat,
+            before: None,
+            known: Vec::new(),
+            turns: None,
+        };
+        let page = self.client().call(&sync).await.expect("the chat");
+        let synced: Vec<bool> = page.turns.iter().map(|turn| turn.read_shared).collect();
+
+        let page = self.client().call(&GetUpdates { after: 0 }).await;
+        let updates = page.expect("the updates").updates;
+        let mut openers: Vec<(i64, bool)> = updates
+            .iter()
+            .filter_map(|update| match update {
+                Update::Message {
+                    chat_id, message, ..
+                } if *chat_id == chat => match &message.body {
+                    MessageBody::User { turn, .. } | MessageBody::Scheduled { turn, .. } => {
+                        Some((message.id, turn.read_shared))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        openers.sort_unstable();
+        let updated: Vec<bool> = openers.into_iter().map(|(_, told)| told).collect();
+        assert_eq!(synced, updated);
+        synced
+    }
+}
+
+#[tokio::test]
+async fn runs_nobody_wrote_ask_after_one_that_read_a_shared_chat() {
+    // A routine leaves its result to later runs, an event only the chat's flag.
+    join_all([false, true].map(async |event_reads| {
+        let h = Harness::new().await;
+        let shared = h.added(&COPIED).await;
+        let own = h.chat_of(vec![asked("hi")]).await;
+        let id = h.routine(own).await;
+
+        if event_reads {
+            h.wake(own, &[&read(shared), "notify_user {}"]).await;
+        } else {
+            // It does not end after one run.
+            h.run_routine(own, &id, &[&read(shared)]).await;
+            h.run_routine(own, &id, &[]).await;
+        }
+
+        // An event's run saves its turn in between.
+        h.wake(own, &["notify_user {}"]).await;
+        assert_eq!(h.card(own).await, None);
+        h.run_routine(own, &id, &[&store("one")]).await;
+
+        let (_, card) = h.card(own).await.expect("a card");
+        let why = "This chat read a chat that someone shared with you.";
+        assert_eq!(field(&card, "Why"), Some(why));
+        h.asks_for_each(own, &["one"]).await;
+    }))
+    .await;
+}
+
+#[tokio::test]
+async fn an_event_asks_after_a_routine_read_a_shared_chat_and_the_user_wrote() {
+    let h = Harness::new().await;
+    let shared = h.added(&COPIED).await;
+    let own = h.chat_of(vec![asked("hi")]).await;
+    let id = h.routine(own).await;
+    h.run_routine(own, &id, &[&read(shared)]).await;
+    h.model.script(&[], Then::Reply);
+    h.say(own, "thanks").await;
+
+    h.wake(own, &[&store("one")]).await;
+
+    h.asks_for_each(own, &["one"]).await;
+}
+
+#[tokio::test]
+async fn a_message_from_the_user_does_not_clear_what_a_routine_read() {
+    // Also when the chat was compacted, and the result is only in the summary.
+    join_all([false, true].map(async |compacted| {
+        let h = Harness::new().await;
+        let shared = h.added(&COPIED).await;
+        let own = h.chat_of(vec![asked("hi")]).await;
+        let id = h.routine(own).await;
+        h.run_routine(own, &id, &[&read(shared)]).await;
+
+        // The user's own turn does not ask: they are there.
+        h.model.script(&[&store("mine")], Then::Reply);
+
+        if compacted {
+            h.model.prompt_tokens.store(900_000, Ordering::Relaxed);
+            h.say(own, &"own words ".repeat(10_000)).await;
+            h.model.prompt_tokens.store(0, Ordering::Relaxed);
+        } else {
+            h.say(own, "something else").await;
+        }
+
+        assert_eq!(h.card(own).await, None);
+        assert_eq!(h.memories().await, ["mine"]);
+
+        for text in ["one", "two"] {
+            h.run_routine(own, &id, &[&store(text)]).await;
+            let card = h.card(own).await;
+            let (query, _) = card.unwrap_or_else(|| panic!("no card for {text}, {compacted}"));
+            h.answer_card(own, &query, ApprovalDecision::Deny {}).await;
+            h.model.script(&[], Then::Reply);
+            h.say(own, "and another thing").await;
+        }
+
+        assert_eq!(h.memories().await, ["mine"]);
+        // The apps are told of the first turn that read it and of all after it.
+        let told = h.told_of(own).await;
+        assert_eq!(told[..2], [false, false], "{told:?}");
+        assert!(told[2..].iter().all(|told| *told), "{told:?}");
+    }))
+    .await;
+}
+
+#[tokio::test]
+async fn a_routine_that_never_read_a_shared_chat_saves_without_a_card() {
+    let h = Harness::new().await;
+    h.added(&COPIED).await;
+    let own = h.chat_of(vec![asked("hi")]).await;
+    let other = h.chat_of(vec![asked("OWN notes")]).await;
+    let id = h.routine(own).await;
+
+    h.run_routine(own, &id, &[&read(other)]).await;
+    h.model.script(&[], Then::Reply);
+    h.say(own, "thanks").await;
+    h.run_routine(own, &id, &[&store("one")]).await;
+
+    assert_eq!(h.card(own).await, None);
+    assert_eq!(h.memories().await, ["one"]);
+    let told = h.told_of(own).await;
+    assert!(told.iter().all(|told| !told), "{told:?}");
+}
+
+impl Harness {
+    /// What the stream of a turn of `text` in `chat` says, for an app that asks to be told of
+    /// shared text or one that does not know of that.
+    async fn streamed(&self, chat: Uuid, text: &str, read_shared: bool) -> Vec<RunEvent> {
+        let message = Chat {
+            read_shared,
+            ..message(chat, text, Vec::new())
+        };
+        let events = self.client().stream(&message).await;
+        all(events.expect("it starts")).await
+    }
+
+    /// The whole stream of the run `run_id`.
+    async fn followed(&self, run_id: String) -> Vec<RunEvent> {
+        let get = GetEvents {
+            run_id,
+            after: 0,
+            progress: false,
+            secrets: false,
+            choices: false,
+            agents: false,
+            read_shared: true,
+        };
+        all(self.client().stream(&get).await.expect("the run")).await
+    }
+}
+
+async fn all(mut events: Replies<StreamEvent>) -> Vec<RunEvent> {
+    let mut all = Vec::new();
+
+    while let Some(event) = events.next().await.expect("the stream reads") {
+        all.push(event.event);
+    }
+
+    all
+}
+
+/// Where in `events` the apps are told of shared text, which is before any text of the reply
+/// that comes after `from`.
+fn told_at(events: &[RunEvent], from: usize) -> usize {
+    let told: Vec<usize> = (0..events.len())
+        .filter(|at| events[*at] == RunEvent::ReadShared {})
+        .collect();
+    let [told] = told.as_slice() else {
+        panic!("told {} times: {events:?}", told.len());
+    };
+    let text = |event: &RunEvent| matches!(event, RunEvent::TextDelta { .. });
+    let first = events[from..].iter().position(text).expect("a reply");
+    assert!(*told < from + first, "{events:?}");
+    *told
+}
+
+#[tokio::test]
+async fn the_apps_hear_of_shared_text_before_the_reply_that_can_hold_it() {
+    let h = Harness::new().await;
+    let shared = h.added(&COPIED).await;
+    let own = h.chat_of(vec![asked("hi")]).await;
+    let is_told = |events: &[RunEvent]| events.contains(&RunEvent::ReadShared {});
+
+    let before = h.streamed(own, "hello", true).await;
+    assert!(!is_told(&before));
+
+    h.model.script(&[&read(shared)], Then::Reply);
+    let events = h.streamed(own, "read it", true).await;
+    let result = |event: &RunEvent| matches!(event, RunEvent::ToolResult { name, .. } if name == "chat_read");
+    let result = events.iter().position(result).expect("the result");
+    assert!(told_at(&events, 0) <= result, "{events:?}");
+
+    // A script reads it the same way.
+    let other = h.chat_of(vec![asked("hi")]).await;
+    let code = format!("await tools.chat_read({{ chat: '{shared}' }});");
+    let script = format!("js {}", json!({ "code": code }));
+    h.model.script(&[&script], Then::Reply);
+    told_at(&h.streamed(other, "read it", true).await, 0);
+
+    // Later turns still have the text in their context: told before anything else.
+    h.model.script(&[ADDS_SERVER], Then::Reply);
+    let events = h.streamed(own, "go on", true).await;
+    let told = events.iter().position(|e| *e == RunEvent::ReadShared {});
+    assert_eq!(told, Some(1), "{events:?}");
+    // Not for an app that cannot read it, or on a card's answer that asks.
+    let (query_id, _) = h.card(own).await.expect("a card");
+    let answer = AnswerApproval {
+        session_id: own,
+        query_id,
+        decision: ApprovalDecision::Deny {},
+        for_session: false,
+        secrets: false,
+        choices: false,
+        browser: false,
+        trips: false,
+    };
+    h.model.script(&[], Then::Wait);
+    let run = h.client().call(&answer).await.expect("answered");
+    h.model.until_it_waits().await;
+    let (events, ()) = tokio::join!(h.followed(run.id), async {
+        h.model.script(&[], Then::Reply);
+    });
+    told_at(&events, 0);
+    assert!(!is_told(&h.streamed(own, "and now", false).await));
+
+    assert_eq!(h.told_of(own).await, [false, false, true, true, true]);
+    assert_eq!(h.told_of(other).await, [false, true]);
+}
+
+#[tokio::test]
+async fn a_turn_that_reads_a_shared_chat_after_a_card_is_told_again() {
+    let h = Harness::new().await;
+    let shared = h.added(&COPIED).await;
+    let own = h.chat_of(vec![asked("hi")]).await;
+    h.model.script(&[ADDS_SERVER], Then::Reply);
+    h.say(own, "add it").await;
+    assert_eq!(h.told_of(own).await, [false, false]);
+    let page = h.client().call(&GetUpdates { after: 0 }).await;
+    let seen = page.expect("the updates").last;
+
+    let (query, _) = h.card(own).await.expect("a card");
+    h.model.script(&[&read(shared)], Then::Reply);
+    h.answer_card(own, &query, ApprovalDecision::Deny {}).await;
+
+    assert_eq!(h.told_of(own).await, [false, true]);
+    // An app that has the turn already gets its first message again.
+    let page = h.client().call(&GetUpdates { after: seen }).await;
+    let updates = page.expect("the updates").updates;
+    assert!(
+        updates
+            .iter()
+            .any(|update| matches!(update, Update::Message { message, .. }
+        if matches!(&message.body, MessageBody::User { turn, .. } if turn.read_shared)))
+    );
+}
+
+#[tokio::test]
+async fn a_deleted_turn_counts_only_while_a_summary_has_it() {
+    join_all([false, true].map(async |compacted| {
+        let h = Harness::new().await;
+        let shared = h.added(&COPIED).await;
+        let own = h.chat_of(vec![asked("hi")]).await;
+        h.model.script(&[&read(shared)], Then::Reply);
+        h.say(own, "read it").await;
+        h.model.script(&[], Then::Reply);
+
+        if compacted {
+            h.model.prompt_tokens.store(900_000, Ordering::Relaxed);
+        }
+
+        h.say(own, &"own words ".repeat(10_000)).await;
+        h.model.prompt_tokens.store(0, Ordering::Relaxed);
+        h.say(own, "go on").await;
+        assert_eq!(h.told_of(own).await, [false, true, true, true]);
+
+        for entry in h.history(own).await.into_iter().skip(1) {
+            if let HistoryEntry::User { timestamp, .. } = entry {
+                let delete = DeleteTurn {
+                    session_id: own.to_string(),
+                    timestamp,
+                };
+                h.client().call(&delete).await.expect("deleted");
+            }
+        }
+
+        h.say(own, "and now").await;
+        assert_eq!(h.told_of(own).await, [false, compacted]);
     }))
     .await;
 }

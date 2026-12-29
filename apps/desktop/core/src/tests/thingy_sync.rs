@@ -25,6 +25,7 @@ fn user(id: i64, content: &str) -> ChatMessage {
                     reasoning: String::new(),
                     memory_score: None,
                     thoughts: Vec::new(),
+                    read_shared: false,
                 },
             },
         ),

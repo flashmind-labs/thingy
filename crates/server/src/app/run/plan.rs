@@ -44,6 +44,11 @@ impl App {
         mut message: Message,
         live: &LiveRun,
     ) -> Result<()> {
+        // Before any of the reply goes out.
+        if user.can_repeat_shared(run, message.session_id).await? {
+            live.tell_read_shared();
+        }
+
         if let Some(connection) = self.planner_mac(user, &message) {
             match self
                 .plan_turn(user, run, &message, live, connection)

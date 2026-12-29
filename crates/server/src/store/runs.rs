@@ -4,6 +4,7 @@ use super::{
     Store,
     alerts::clear_alert,
     chats::{SessionChat, drop_unsaved_session, ensure_session, touch},
+    copied_chats::mark_turns,
     messages::{
         Role, Step, StepBody, StepThought, TurnRecord, add_thoughts, drop_approvals, insert_steps,
         latest_turn, patch_turn,
@@ -11,7 +12,7 @@ use super::{
     pg_text,
     updates::{Bumped, Readers, UpdateOp, log_chat, log_messages},
 };
-use crate::{account::user::UserKey, protocol::Run};
+use crate::{account::user::UserKey, agent::compaction::is_compacted, protocol::Run};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use flashmind::{
@@ -484,7 +485,7 @@ impl Store {
             "INSERT INTO runs (id, user_id, chat_id, request_id, message, status, pickups,
                  read_shared, routine_work)
              VALUES ($1, $2, $3, $4, $5, 'running', $6,
-                 $8 OR $7 AND EXISTS (SELECT 1 FROM sessions WHERE chat_id = $3 AND read_shared),
+                 $8 AND EXISTS (SELECT 1 FROM sessions WHERE chat_id = $3 AND read_shared) OR $9,
                  (SELECT routine_work FROM sessions WHERE $7 AND chat_id = $3))
              ON CONFLICT DO NOTHING",
         )
@@ -495,6 +496,8 @@ impl Store {
         .bind(pg_text(message))
         .bind(matches!(opener, RunOpener::Prompt(_) | RunOpener::None).then_some(0))
         .bind(matches!(opener, RunOpener::None))
+        // Only a message of the user ends what an earlier run read.
+        .bind(!matches!(opener, RunOpener::Prompt(_)))
         .bind(matches!(opener, RunOpener::Scheduled(separator) if separator.read_shared))
         .execute(&mut *tx)
         .await?
@@ -690,13 +693,22 @@ impl Store {
                 .filter(|(step, _)| matches!(step.body, StepBody::User { .. }))
                 .map(|(step, id)| (step.sent_at, *id))
                 .collect();
+            let openers = turn.steps.iter().zip(&ids);
+            let openers = openers.filter(|(step, _)| step.body.opens_turn());
+            let mut turns: Vec<i64> = openers.map(|(_, id)| *id).collect();
+            // It gained steps, which can hold what this run read.
+            turns.extend(carried.filter(|_| !turn.steps.is_empty()));
+            let compacted = is_compacted(turn.context);
+            let newly_marked = mark_turns(&mut tx, run, chat, compacted, &turns).await?;
             let thought = add_thoughts(&mut tx, turn.steps, &ids, carried, turn.thoughts).await?;
             bumped.extend(
                 log_messages(&mut tx, chat, &ids, UpdateOp::Message, Readers::Members).await?,
             );
 
             if let Some(carried) = carried
-                && (thought || turn.carried != TurnRecord::default())
+                && (thought
+                    || newly_marked.contains(&carried)
+                    || turn.carried != TurnRecord::default())
             {
                 bumped.extend(patch_turn(&mut tx, chat, carried, &turn.carried).await?);
             }

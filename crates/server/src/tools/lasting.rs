@@ -6,7 +6,7 @@
 use super::{bots, connect::mcp_servers, dashboards, files::documents, habits, memory, skills};
 use crate::{
     account::user::User,
-    agent::shared_chat::is_marked,
+    agent::{live::LiveRun, shared_chat::is_marked},
     apps::permissions::{ASKS_FIRST, ApprovalPayload, Approved, capitalize, shown_arguments},
     invisible,
     protocol::{Approval, ApprovalField, Run},
@@ -99,8 +99,13 @@ const READERS: &[&str] = &["chat_read", "chat_search"];
 pub(crate) enum Asks {
     /// Each time: the chat is one that another person shared.
     Always,
-    /// Once a tool gave `run` text from such a chat, which `read` says one did.
-    AfterReading { run: Run, read: bool },
+    /// Once a tool gave `run` text from such a chat, which `read` says one did. The apps that
+    /// follow the run on `live` are told then.
+    AfterReading {
+        run: Run,
+        live: Option<Arc<LiveRun>>,
+        read: bool,
+    },
 }
 
 /// Makes the calls in `registry` that change something for good ask the user
@@ -119,7 +124,7 @@ pub(crate) fn ask_first(
         Asks::AfterReading { read, .. } => read,
     }));
 
-    if let Asks::AfterReading { run, .. } = asks {
+    if let Asks::AfterReading { run, live, .. } = asks {
         for name in READERS {
             if let Some(tool) = registry.get(name).cloned() {
                 registry.register(Arc::new(Watched {
@@ -127,6 +132,7 @@ pub(crate) fn ask_first(
                     does: Does::Reads {
                         store: store.clone(),
                         run: run.clone(),
+                        live: live.clone(),
                     },
                     description: None,
                     shared: shared.clone(),
@@ -150,6 +156,10 @@ pub(crate) fn ask_first(
                     store: store.clone(),
                     user: user.clone(),
                     approved: approved.clone(),
+                    why: match always {
+                        true => "Someone shared this chat with you.",
+                        false => "This chat read a chat that someone shared with you.",
+                    },
                 },
                 shared: shared.clone(),
             }));
@@ -171,11 +181,14 @@ enum Does {
     Reads {
         store: Store,
         run: Run,
+        live: Option<Arc<LiveRun>>,
     },
     Changes {
         store: Store,
         user: Arc<User>,
         approved: Approved,
+        /// Why it asks, as the card says it.
+        why: &'static str,
     },
 }
 
@@ -200,7 +213,7 @@ impl Tool for Watched {
         let id = ctx.tool_call_id;
 
         match &self.does {
-            Does::Reads { store, run } => {
+            Does::Reads { store, run, live } => {
                 let result = self.tool.execute(ctx).await?;
 
                 // Saved before the model gets the text, so however the run ends, what
@@ -208,6 +221,10 @@ impl Tool for Watched {
                 if is_marked(&result.output()) && !self.shared.load(Ordering::Relaxed) {
                     store.note_read_shared(run).await?;
                     self.shared.store(true, Ordering::Relaxed);
+
+                    if let Some(live) = live {
+                        live.tell_read_shared();
+                    }
                 }
 
                 Ok(result)
@@ -216,12 +233,15 @@ impl Tool for Watched {
                 store,
                 user,
                 approved,
+                why,
             } => match change(self.name(), &ctx.args) {
                 Some(change) if self.shared.load(Ordering::Relaxed) && !approved.covers(id) => {
+                    let mut fields = fields(store, user, self.name(), &ctx.args).await?;
+                    fields.insert(0, field("Why", (*why).to_owned()));
                     let approval = Approval {
                         app: change.app.to_owned(),
                         action: format!("{}{FROM_SHARED}", change.action),
-                        fields: fields(store, user, self.name(), &ctx.args).await?,
+                        fields,
                         arguments: shown_arguments(&shown_value(&ctx.args)),
                     };
                     Ok(ToolResult::interrupt(

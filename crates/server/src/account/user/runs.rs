@@ -89,6 +89,11 @@ impl User {
         Ok(created)
     }
 
+    /// Whether the reply of `run`, which starts now in `chat`, can hold copied text.
+    pub(crate) async fn can_repeat_shared(&self, run: &Run, chat: Uuid) -> Result<bool> {
+        self.store.can_repeat_shared(&self.key, run, chat).await
+    }
+
     /// Saves what running `run` has added to its chat so far.
     pub(crate) async fn save_checkpoint(&self, run: &Run, checkpoint: &str) -> Result<()> {
         self.store.save_checkpoint(&self.key, run, checkpoint).await

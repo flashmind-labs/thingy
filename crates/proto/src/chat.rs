@@ -214,7 +214,10 @@ ffi_enum! {
     /// `Compacted` that it is done; only a stream asked with `progress`
     /// carries them. `AgentStarted` says which model runs the agent of
     /// `spawn_agent` call `call_id` and its whole task; only a stream asked
-    /// with `agents` carries it.
+    /// with `agents` carries it. `ReadShared` says that the turn's reply can
+    /// repeat a chat that another person shared, as `TurnInfo::read_shared`;
+    /// only a stream asked with `read_shared` carries it. It comes once a run,
+    /// before any reply text it is about, and counts for the whole turn.
     #[derive(Debug, Clone, PartialEq)]
     pub enum RunEvent {
         0 TextDelta { delta: String }
@@ -233,6 +236,7 @@ ffi_enum! {
         13 Compacting {}
         14 Compacted {}
         15 AgentStarted { call_id: String, model: String, task: String }
+        16 ReadShared {}
     }
 }
 
@@ -526,6 +530,9 @@ ffi_structs! {
         /// as its variants never gain a field.
         #[serde(default)]
         pub copied: bool,
+        /// As `TurnInfo::read_shared`.
+        #[serde(default)]
+        pub read_shared: bool,
     }
 
     pub struct SessionPage {
@@ -619,6 +626,12 @@ ffi_structs! {
         /// server kept them; `reasoning` then has it all.
         #[serde(default)]
         pub thoughts: Vec<TurnThought>,
+        /// The turn read a chat that another person shared, or an earlier turn
+        /// of this chat did: its reply can hold what that person wrote. Not
+        /// said of the turns of a chat that is itself shared, see
+        /// `ChatInfo::shared_from`.
+        #[serde(default)]
+        pub read_shared: bool,
     }
 
     /// A piece of a turn's reasoning and where it goes.

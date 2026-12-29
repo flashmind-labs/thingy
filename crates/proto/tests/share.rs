@@ -263,9 +263,77 @@ fn released_apps_read_messages_and_turns_that_say_they_are_copied() {
             auto: None,
         }]),
         copied: true,
+        read_shared: true,
     };
     let read: ReleasedTurn = http::decode(&http::encode(&turn).unwrap()).unwrap();
     assert_eq!((read.revision, read.entries), (turn.revision, turn.entries));
+}
+
+#[test]
+fn released_apps_read_turns_that_say_they_read_a_shared_chat() {
+    /// `TurnInfo` as released apps have it.
+    #[derive(Debug, PartialEq, serde::Deserialize)]
+    struct ReleasedInfo {
+        model: String,
+        reasoning: String,
+        #[serde(default)]
+        thoughts: Vec<TurnThought>,
+    }
+
+    let info = TurnInfo {
+        model: "model".to_owned(),
+        auto: None,
+        reasoning: "because".to_owned(),
+        memory_score: None,
+        thoughts: vec![TurnThought {
+            before: 2,
+            text: "because".to_owned(),
+        }],
+        read_shared: true,
+    };
+    let bytes = http::encode(&info).unwrap();
+    let read: ReleasedInfo = http::decode(&bytes).unwrap();
+    assert_eq!((read.model, read.reasoning), (info.model, info.reasoning));
+    assert_eq!(read.thoughts, info.thoughts);
+
+    // Where it goes, in the body of a message, which is its fields in order.
+    #[derive(serde::Deserialize)]
+    struct ReleasedMessage {
+        body: (u8, String, Vec<ImageRef>, ReleasedInfo),
+    }
+    let turn = http::decode::<TurnInfo>(&bytes).unwrap();
+    assert!(turn.read_shared);
+    let message = ChatMessage {
+        id: 1,
+        turn_id: Some(1),
+        timestamp: 2,
+        body: MessageBody::User {
+            content: "hi".to_owned(),
+            images: Vec::new(),
+            turn,
+        },
+        copied: false,
+    };
+    let read: ReleasedMessage = http::decode(&http::encode(&message).unwrap()).unwrap();
+    let (_, content, _, turn) = read.body;
+    assert_eq!((content.as_str(), turn.model.as_str()), ("hi", "model"));
+
+    // An older server says nothing.
+    #[derive(serde::Serialize)]
+    struct OldInfo {
+        model: String,
+        auto: Option<AutoPick>,
+        reasoning: String,
+        memory_score: Option<f64>,
+    }
+    let old = OldInfo {
+        model: String::new(),
+        auto: None,
+        reasoning: String::new(),
+        memory_score: None,
+    };
+    let read: TurnInfo = http::decode(&http::encode(&old).unwrap()).unwrap();
+    assert!(!read.read_shared);
 }
 
 #[test]

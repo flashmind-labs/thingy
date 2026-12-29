@@ -56,6 +56,8 @@ pub struct TurnRecord {
     pub memory_score: Option<f64>,
     /// The same reasoning in pieces, placed among the turn's messages.
     pub thoughts: Vec<TurnThought>,
+    /// Its reply can hold a chat that another person shared. `Store::finish` finds that out.
+    pub read_shared: bool,
 }
 
 impl TurnRecord {
@@ -75,6 +77,7 @@ impl TurnRecord {
             },
             memory_score: self.memory_score,
             thoughts: self.thoughts.clone(),
+            read_shared: self.read_shared,
         }
     }
 }
@@ -362,7 +365,7 @@ impl StoredMessage {
 const COLUMNS: &str = "m.id, m.chat_id, m.turn_id, m.sent_at, m.author_id, m.author_name,
     m.role::text, m.content, t.model, t.auto_thinking::text, t.reasoning, t.memory_score,
     c.call_id, c.name, c.output, c.success, a.query_id, a.app, a.action,
-    c.description, t.thoughts, a.arguments, c.arguments, m.copied";
+    c.description, t.thoughts, a.arguments, c.arguments, m.copied, t.read_shared";
 
 const JOINS: &str = "messages m
     LEFT JOIN turns t ON t.message_id = m.id
@@ -377,6 +380,7 @@ fn turn_record(row: &PgRow) -> Result<TurnRecord> {
         reasoning: row.try_get::<Option<String>, _>(10)?.unwrap_or_default(),
         memory_score: row.try_get(11)?,
         thoughts: read_thoughts(row.try_get(20)?),
+        read_shared: row.try_get::<Option<bool>, _>(24)?.unwrap_or_default(),
     })
 }
 
@@ -789,7 +793,8 @@ impl Store {
     /// What the newest turn of `chat` ran with.
     pub(crate) async fn last_turn(&self, chat: Uuid) -> Result<Option<TurnRecord>> {
         let row = sqlx::query(
-            "SELECT t.model, t.auto_thinking::text, t.reasoning, t.memory_score, t.thoughts
+            "SELECT t.model, t.auto_thinking::text, t.reasoning, t.memory_score, t.thoughts,
+                 t.read_shared
              FROM turns t JOIN messages m ON m.id = t.message_id
              WHERE m.chat_id = $1 ORDER BY m.id DESC LIMIT 1",
         )
@@ -804,6 +809,7 @@ impl Store {
                 reasoning: row.try_get(2)?,
                 memory_score: row.try_get(3)?,
                 thoughts: read_thoughts(row.try_get(4)?),
+                read_shared: row.try_get(5)?,
             })
         })
         .transpose()
@@ -878,9 +884,10 @@ impl Store {
                 AND (turn_id = id OR turn_id IS NULL) ORDER BY id DESC LIMIT $4
              )
              SELECT p.id, COALESCE(max(u.update_id), 0), count(*), array_agg(m.id),
-                 bool_or(m.copied)
+                 bool_or(m.copied), COALESCE(bool_or(t.read_shared), FALSE)
              FROM page p JOIN messages m ON m.chat_id = $1 AND
                  (m.turn_id = p.id OR (m.turn_id IS NULL AND m.id = p.id))
+             LEFT JOIN turns t ON t.message_id = m.id
              LEFT JOIN updates u ON u.user_id = $3 AND u.message_id = m.id
              GROUP BY p.id ORDER BY p.id DESC",
         )
@@ -917,6 +924,7 @@ impl Store {
                 revision,
                 entries: (!known).then(Vec::new),
                 copied: row.try_get(4)?,
+                read_shared: row.try_get(5)?,
             });
         }
 
