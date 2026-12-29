@@ -66,6 +66,11 @@ export function muteTalk() {
   talk.setState({ phase: "muted", note: null }, true);
 }
 
+/// Says over the prompt why something from its Live button did not start.
+export function failTalk(error: string) {
+  if (!talking(talk.getState())) talk.setState({ phase: "off", error }, true);
+}
+
 /// Puts away why Talk ended.
 export function clearTalkError() {
   const state = talk.getState();

@@ -357,6 +357,7 @@ impl App {
             Some(speaker) => voice.speaking_with(speaker),
             None => voice,
         };
+        voice.set_scribe(elevenlabs_key.clone());
         let subagents = crate::agent::subagents::Subagents::new(provider.clone(), llm.clone());
         let memory_model = memory_model.unwrap_or_else(|| RoleModel {
             model: llm.model.clone(),

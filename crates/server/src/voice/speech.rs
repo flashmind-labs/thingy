@@ -1,5 +1,6 @@
 //! Voice notes: notices spoken and spoken replies transcribed. Keys and upstream bodies never reach clients.
 
+use super::scribe::Scribe;
 use crate::{
     memory::starters::Generator,
     protocol::{MAX_VOICE, Upload, VOICE_TYPES},
@@ -9,6 +10,7 @@ use flashmind::types::{
     SttRequest, TtsRequest,
 };
 use futures::StreamExt;
+use secrecy::SecretString;
 use serde::Deserialize;
 use std::{
     collections::{HashMap, VecDeque},
@@ -66,6 +68,8 @@ pub struct VoiceConfig {
     pub voice: Option<String>,
     /// Transcribes replies when the server has no `mistral_key`.
     pub transcription_model: Model,
+    /// Where ElevenLabs' API is.
+    pub elevenlabs_url: String,
     /// Mistral's model for replies, used instead with `mistral_key`.
     pub mistral_transcription_model: String,
     /// Mistral's realtime model for live words, used with `mistral_key`.
@@ -107,6 +111,7 @@ impl Default for VoiceConfig {
             speech_model: None,
             voice: None,
             transcription_model: openrouter("elevenlabs/scribe-v3"),
+            elevenlabs_url: "https://api.elevenlabs.io".to_owned(),
             mistral_transcription_model: "voxtral-mini-transcribe-3-0".to_owned(),
             realtime_model: "voxtral-mini-transcribe-realtime-3-1".to_owned(),
             elevenlabs_realtime_model: "scribe_v3_live".to_owned(),
@@ -200,6 +205,8 @@ pub struct Voice {
     pub(super) mistral: RwLock<Option<Arc<dyn LlmProvider>>>,
     /// ElevenLabs, which speaks in place of `provider` when set.
     pub(super) speaker: RwLock<Option<Arc<dyn LlmProvider>>>,
+    /// ElevenLabs on recordings, which goes before Mistral and `provider` when set.
+    scribe: RwLock<Option<Arc<Scribe>>>,
     pub(super) config: VoiceConfig,
     /// The owner's picks, over every model the config names.
     picks: RwLock<VoicePicks>,
@@ -251,6 +258,7 @@ impl Voice {
             provider,
             mistral: RwLock::new(mistral),
             speaker: RwLock::new(None),
+            scribe: RwLock::new(None),
             config,
             picks: RwLock::default(),
             permits: Semaphore::new(MAX_CALLS),
@@ -268,6 +276,22 @@ impl Voice {
     /// Hot-swaps the ElevenLabs speaker provider at runtime.
     pub fn set_speaker(&self, speaker: Option<Arc<dyn LlmProvider>>) {
         *crate::write(&self.speaker) = speaker;
+    }
+
+    /// Transcribes recordings through ElevenLabs with `key` from now on, or no longer.
+    pub fn set_scribe(&self, key: Option<SecretString>) {
+        let scribe = key.and_then(|key| match Scribe::new(key, &self.config.elevenlabs_url) {
+            Ok(scribe) => Some(Arc::new(scribe)),
+            Err(error) => {
+                log::warn!("ElevenLabs cannot take recordings: {error}");
+                None
+            }
+        });
+        *crate::write(&self.scribe) = scribe;
+    }
+
+    pub(crate) fn scribe(&self) -> Option<Arc<Scribe>> {
+        crate::read(&self.scribe).clone()
     }
 
     /// Hot-swaps the Mistral transcription provider at runtime.
@@ -413,6 +437,22 @@ impl Voice {
         media_type: &str,
     ) -> Result<String, VoiceError> {
         let picked = crate::read(&self.picks).recordings.clone();
+
+        if picked.is_none()
+            && let Some(scribe) = self.scribe()
+        {
+            let _permit = self.permit().await?;
+            let heard = timeout(CALL_TIMEOUT, scribe.text(audio.to_vec(), media_type))
+                .await
+                .map_err(|_| VoiceError::Provider)??;
+            let text = heard.trim();
+            return if text.is_empty() {
+                Err(VoiceError::Silent)
+            } else {
+                Ok(text.to_owned())
+            };
+        }
+
         let mistral = crate::read(&self.mistral).clone();
         let (provider, model) = match (picked, mistral) {
             (Some(model), _) => (self.provider.clone(), model),

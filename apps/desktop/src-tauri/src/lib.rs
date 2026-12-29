@@ -6,6 +6,7 @@ mod chat;
 mod desktop;
 mod error;
 mod events;
+mod meeting;
 mod navigation;
 mod notices;
 mod palette;
@@ -207,6 +208,14 @@ pub fn run_with(context: tauri::Context) {
             bar::live::set_voice_sounds,
             bar::live::set_show_avatar,
             bar::live::toggle_live,
+            meeting::meeting_discard,
+            meeting::meeting_fit,
+            meeting::meeting_later,
+            meeting::meeting_retry,
+            meeting::meeting_start,
+            meeting::meeting_state,
+            meeting::meeting_stop,
+            meeting::meeting_write,
             bar::appearance::appearance,
             bar::appearance::set_appearance,
             bar::pasted_image::read_pasted_image,
@@ -641,6 +650,13 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
         tauri::async_runtime::handle().inner().clone(),
     );
     app.manage(voice.clone());
+    app.manage(thingy_desktop_core::meeting::Meetings::new(
+        events.clone(),
+        thingy.clone(),
+        Arc::new(meeting::AppShell(handle.clone())),
+        tauri::async_runtime::handle().inner().clone(),
+        dir.join("meeting"),
+    ));
     let screen = Arc::new(desktop::ScreenOverlay::new(handle.clone()));
     app.manage(screen.clone());
     let desk = desktop::Desktop::new(screen, sign_in.connector());

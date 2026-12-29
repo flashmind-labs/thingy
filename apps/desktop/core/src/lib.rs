@@ -15,6 +15,7 @@ pub mod error;
 pub mod events;
 pub mod identity;
 pub mod link;
+pub mod meeting;
 pub mod notices;
 pub mod palette;
 pub mod platform;

@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use axum::{
     Json, Router,
-    http::{StatusCode, header},
+    body::Bytes,
+    http::{HeaderMap, StatusCode, header},
     response::{Html, IntoResponse},
     routing::{get, post},
 };
@@ -37,11 +38,12 @@ use thingy_server::{
         GetOnePassword, GetRun, GetSession, GetSessionAgents, GetSessionFiles, GetSessionImages,
         GetToolOutput, GetUpdates, GetUsageBreakdown, Health, Highlight, HistoryEntry,
         InviteDevice, LinkDevice, ListCrons, ListDevices, ListHighlights, ListMcpServers,
-        ListPlaces, ListSecrets, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES, MemorySource,
-        MessageBody, Notice, PeekInvite, RefreshOnePassword, RemoveDevice, RemoveHighlight,
-        RunEvent, SecretText, Session, SetAgents, SetCustomInstructions, SetOnePassword,
-        SpokenTurns, SteerRunWith, Steered, SuggestPrompts, Update, UpdateLocation, UpdatePlace,
-        Upload, UsageGroup, UsageSubject, WatchBrowser,
+        ListPlaces, ListSecrets, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES, MeetingHeard,
+        MeetingLine, MemorySource, MessageBody, Notice, PeekInvite, RefreshOnePassword,
+        RemoveDevice, RemoveHighlight, RunEvent, SecretText, Session, SetAgents,
+        SetCustomInstructions, SetOnePassword, SpokenTurns, SteerRunWith, Steered, SuggestPrompts,
+        TranscribeMeeting, Update, UpdateLocation, UpdatePlace, Upload, UsageGroup, UsageSubject,
+        WatchBrowser,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
         http as wire,
@@ -2263,6 +2265,96 @@ async fn a_slim_sync_leaves_out_outputs_the_chat_does_not_draw() {
             .downcast_ref::<ApiError>(),
         Some(ApiError::NotFound {})
     ));
+}
+
+/// An ElevenLabs that hears one person on the microphone and two on the call, whose first words the
+/// microphone picks up from the speakers.
+async fn scribe() -> String {
+    let word = |text: &str, start: f64, speaker: &str| json!({"type": "word", "text": text, "start": start, "end": start + 0.3, "speaker_id": speaker});
+    let space = json!({"type": "spacing", "text": " "});
+    let mine = json!({"text": "", "words": [
+        word("needs", 0.6, "speaker_0"), space, word("an", 1.0, "speaker_0"), space, word("answer.", 1.4, "speaker_0"),
+        word("I", 4.0, "speaker_0"), space, word("can", 4.3, "speaker_0"), space, word("call", 4.6, "speaker_0"), space, word("them.", 4.9, "speaker_0"),
+    ]});
+    let theirs = json!({"text": "", "words": [
+        word("Venue", 0.1, "speaker_0"), space, word("needs", 0.5, "speaker_0"), space, word("an", 0.9, "speaker_0"), space, word("answer.", 1.3, "speaker_0"),
+        word("By", 2.2, "speaker_1"), space, word("Thursday.", 2.5, "speaker_1"),
+        word("Good.", 6.0, "speaker_0"),
+    ]});
+    let hear = move |headers: HeaderMap, body: Bytes| async move {
+        assert_eq!(headers["xi-api-key"], "test-key");
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("scribe_v3") && body.contains("recording.m4a"));
+        Json(if body.contains("THE-CALL") {
+            theirs
+        } else {
+            mine
+        })
+    };
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let routes = Router::new().route("/v1/speech-to-text", post(hear));
+    tokio::spawn(async move { axum::serve(listener, routes).await });
+    base
+}
+
+#[tokio::test]
+async fn a_meeting_comes_back_as_who_said_what_without_the_echo_of_the_call() {
+    let mut tools = ServerTools {
+        elevenlabs_key: Some("test-key".to_owned().into()),
+        ..ServerTools::default()
+    };
+    tools.voice.elevenlabs_url = scribe().await;
+    let h = Harness::with(tools).await;
+    let c = h.client().await;
+    let ask = TranscribeMeeting {
+        mine_bytes: 13,
+        mime: "audio/mp4".into(),
+    };
+    let (mut up, mut replies) = c.duplex(&ask).await.unwrap();
+
+    // The files' ends do not fall on the frames'.
+    for piece in ["MY-MICRO", "PHONETHE", "-CALL"] {
+        up.send(&serde_bytes::ByteBuf::from(piece.as_bytes()))
+            .await
+            .unwrap();
+    }
+    up.finish().unwrap();
+
+    let line = |speaker, start_ms, text: &str| MeetingLine {
+        speaker,
+        start_ms,
+        text: text.into(),
+    };
+    assert_eq!(
+        replies.next().await.unwrap(),
+        Some(MeetingHeard::Done {
+            lines: vec![
+                line(1, 100, "Venue needs an answer."),
+                line(2, 2200, "By Thursday."),
+                line(0, 4000, "I can call them."),
+                line(1, 6000, "Good."),
+            ]
+        })
+    );
+
+    // A recording that stopped going up half way is not half a meeting.
+    let (up, mut replies) = c.duplex(&ask).await.unwrap();
+    let mut up = up;
+    up.finish().unwrap();
+    assert!(matches!(
+        api_error(replies.next().await.unwrap_err()),
+        ApiError::BadRequest { .. }
+    ));
+
+    // A server with no key says so.
+    let bare = Harness::new().await;
+    let (mut up, mut replies) = bare.client().await.duplex(&ask).await.unwrap();
+    let _ = up.finish();
+    assert_eq!(
+        replies.next().await.unwrap(),
+        Some(MeetingHeard::Unavailable {})
+    );
 }
 
 #[tokio::test]

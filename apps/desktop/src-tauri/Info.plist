@@ -9,7 +9,7 @@
     <key>NSCameraUsageDescription</key>
     <string>Scan a QR code to connect to your assistant.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Thingy listens in Talk and live mode, while you dictate, while you hold Option in the bar or after you tap it twice, so you can talk to it.</string>
+	<string>Thingy listens in Talk and live mode, in meetings you take notes of, while you dictate, while you hold Option in the bar or after you tap it twice, so you can talk to it.</string>
 	<!-- The assistant's commands run as Thingy's children, so macOS asks in Thingy's name, and
 	     denies without asking what has no text here. -->
 	<key>NSPhotoLibraryUsageDescription</key>

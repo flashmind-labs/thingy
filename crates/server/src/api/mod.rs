@@ -33,6 +33,7 @@ mod grants;
 mod listeners;
 mod live;
 mod location;
+mod meetings;
 mod memories;
 mod profile;
 pub(crate) mod retired;

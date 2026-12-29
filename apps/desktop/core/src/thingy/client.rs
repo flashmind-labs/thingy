@@ -479,6 +479,7 @@ impl Thingy {
                     s.mics_without_processing.insert(uid);
                 });
             }),
+            plain: false,
         }
     }
 

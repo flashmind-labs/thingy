@@ -16,11 +16,17 @@ async function hear(page: Page, event: Record<string, unknown>) {
 const calls = (page: Page, command: string) => page.evaluate(name => window.__navigation.calls().filter(c => c.command === name).length, command);
 const sent = (page: Page) => page.evaluate(() => window.__navigation.calls().filter(c => ["send_prompt", "steer_run"].includes(c.command)).map(c => String(c.args.message)));
 
+/// Picks Talk from the prompt's Live button.
+async function talkOn(page: Page) {
+  await page.getByRole("button", { name: "Live", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Talk" }).click();
+}
+
 async function startTalk(page: Page, turns: unknown[] = [], responses: Record<string, unknown> = {}) {
   await page.clock.install();
   await openDesktop(page, { ...quiet, open_session: turns, ...responses }, "simple");
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
-  await page.getByRole("button", { name: "Talk", exact: true }).click();
+  await talkOn(page);
   await expect.poll(() => calls(page, "dictation_start")).toBe(1);
   await hear(page, { kind: "listening" });
   await hear(page, { kind: "level", level: 0.4 });
@@ -120,7 +126,7 @@ test("the first words of a new chat start it, and Talk stays on", async ({ page 
   await page.clock.install();
   await openDesktop(page, { ...quiet, new_chat: null }, "simple");
   await page.evaluate(() => window.__navigation.open({ chat: { session: null } }));
-  await page.getByRole("button", { name: "Talk", exact: true }).click();
+  await talkOn(page);
   await expect.poll(() => calls(page, "dictation_start")).toBe(1);
   await hear(page, { kind: "words", text: "Teach me chess." });
   await page.clock.runFor(1100);
@@ -148,18 +154,18 @@ test("muting and ending let go of the microphone and keep unsent words in the pr
   await expect(ask).toHaveValue("Not finished yet");
   await expect.poll(() => calls(page, "dictation_cancel")).toBe(2);
 
-  await page.getByRole("button", { name: "Talk", exact: true }).click();
+  await talkOn(page);
   await expect.poll(() => calls(page, "dictation_start")).toBe(3);
   await hear(page, { kind: "failed", message: "Voice is not set up on your assistant yet." });
   await expect(page.getByRole("alert")).toContainText("Voice is not set up");
-  await expect(page.getByRole("button", { name: "Talk", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Live", exact: true })).toBeVisible();
 });
 
 test("a silent microphone and a long quiet are told", async ({ page }) => {
   await page.clock.install();
   await openDesktop(page, quiet, "simple");
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
-  await page.getByRole("button", { name: "Talk", exact: true }).click();
+  await talkOn(page);
   await expect.poll(() => calls(page, "dictation_start")).toBe(1);
   await hear(page, { kind: "listening" });
   await hear(page, { kind: "level", level: 0 });
@@ -190,4 +196,13 @@ test("\"next page\" turns the reply's page, and goes as a message where there is
   await hear(page, { kind: "words", text: "Go back" });
   await page.clock.runFor(1100);
   await expect.poll(() => sent(page)).toEqual(["Go back"]);
+});
+
+test("the Live button opens the meeting panel", async ({ page }) => {
+  await openDesktop(page, quiet, "simple");
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+  await page.getByRole("button", { name: "Live", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Meeting notes" }).click();
+  await expect.poll(() => calls(page, "meeting_start")).toBe(1);
+  expect(await calls(page, "dictation_start")).toBe(0);
 });

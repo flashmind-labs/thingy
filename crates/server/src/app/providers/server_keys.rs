@@ -436,6 +436,7 @@ impl App {
                 let elevenlabs = self.server_keys.key(ServerServiceKey::ElevenLabs);
                 let speaker = build_speaker(elevenlabs.as_ref())?;
                 self.voice.set_speaker(speaker);
+                self.voice.set_scribe(elevenlabs.clone());
                 self.rebuild_realtime();
                 self.elevenlabs_credits.set_key(elevenlabs).await;
             }

@@ -3,6 +3,7 @@
 
 use crate::{
     chat::alerts::AlertView,
+    meeting::MeetingView,
     state::LinkState,
     voice::{LiveEvent, NoticeCard},
 };
@@ -26,6 +27,8 @@ pub enum CoreEvent {
     AssistantFailed(String),
     /// Live mode changed, for the bar and the orb.
     Live(Box<LiveEvent>),
+    /// A meeting being recorded, or its notes, changed.
+    Meeting(Box<MeetingView>),
     /// The orb's card for a new notice came up, or went (None).
     NoticeCard(Option<NoticeCard>),
     /// A session changed in the local copy of the chats; None when the

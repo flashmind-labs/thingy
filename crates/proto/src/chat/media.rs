@@ -1,6 +1,6 @@
 //! Files, images and voice sent with a message.
 
-use crate::{Dictate, Duplex, LiveTalk, Transcribe};
+use crate::{Dictate, Duplex, LiveTalk, Transcribe, TranscribeMeeting};
 
 /// The MIME type of a media file `GetAgentFile` reads, by the extension of
 /// `path`, any case; `None` for any other file.
@@ -45,6 +45,38 @@ impl Duplex for Transcribe {
 
 impl Duplex for Dictate {
     type Up = serde_bytes::ByteBuf;
+}
+
+impl Duplex for TranscribeMeeting {
+    type Up = serde_bytes::ByteBuf;
+}
+
+/// The most sound one `TranscribeMeeting` may carry: over eight hours of
+/// both tracks as the app records them.
+pub const MAX_MEETING_BYTES: usize = 256 * 1024 * 1024;
+/// The most text one `MeetingSoFar` may carry.
+pub const MAX_MEETING_CHARS: usize = 512 * 1024;
+
+ffi_structs! {
+    /// What one person said in a meeting before another spoke.
+    #[derive(Eq)]
+    pub struct MeetingLine {
+        /// 0 is the user; the others count from 1 as they first speak.
+        pub speaker: u32,
+        /// When it began, from the start of the recording.
+        pub start_ms: u64,
+        pub text: String,
+    }
+}
+
+ffi_enum! {
+    /// How `TranscribeMeeting` goes.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum MeetingHeard {
+        0 Working {}
+        1 Done { lines: Vec<MeetingLine> }
+        2 Unavailable {}
+    }
 }
 
 impl Duplex for LiveTalk {

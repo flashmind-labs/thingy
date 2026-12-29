@@ -2,21 +2,31 @@
 // hears, with the microphone's button and End.
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { useStore } from "zustand";
-import { clearTalkError, endTalk, muteTalk, startTalk, talk, talking } from "./talk.ts";
+import { openMenuBy } from "../ui/menu.ts";
+import { MOBILE } from "../ui/platform.ts";
+import { invoke } from "../ui/tauri.ts";
+import { clearTalkError, endTalk, failTalk, muteTalk, startTalk, talk, talking } from "./talk.ts";
 import type { Talk } from "./talk-state.ts";
 
 const WAVE = <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M4 10v4M9 6v12M14 3v18M19 8v8" /></svg>;
 const MIC = <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>;
 const MIC_OFF = <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 9.5V6a3 3 0 0 0-5.9-.8M9 9v2a3 3 0 0 0 4.6 2.5M5 11a7 7 0 0 0 11.4 5.4M19 11a7 7 0 0 1-.4 2.3M12 18v3M4 3l16 18" /></svg>;
 
-/// Starts Talk; gone while it is on, as the bar over the field ends it.
-export function TalkButton() {
+/// Whether this computer can record a call: a Mac.
+const MEETINGS = !MOBILE && /Mac/.test(navigator.userAgent);
+
+const startMeeting = () => { invoke("meeting_start").catch((e: unknown) => failTalk(typeof e === "string" ? e : "The meeting did not start. Try again in a moment.")); };
+
+/// Starts Talk or a meeting's notes; gone while Talk is on, as the bar over the field ends it.
+export function LiveButton() {
   const state = useStore(talk);
   // Talk ends with the prompt: another chat has its own.
   useEffect(() => () => { endTalk(); clearTalkError(); }, []);
   if (state.phase !== "off") return null;
   return <>
-    <button type="button" className="dtalkgo" title="Talk hands-free: a pause sends, and answers come in writing" onClick={startTalk}>{WAVE}Talk</button>
+    {MEETINGS
+      ? <button type="button" className="dtalkgo" title="Talk hands-free, or take notes of a meeting" aria-haspopup="menu" onClick={event => openMenuBy(event.currentTarget, "Live", [{ label: "Talk", on: startTalk }, { label: "Meeting notes", on: startMeeting }])}>{WAVE}Live</button>
+      : <button type="button" className="dtalkgo" title="Talk hands-free: a pause sends, and answers come in writing" onClick={startTalk}>{WAVE}Talk</button>}
     {state.error && <span className="dmicerr" role="alert">{state.error}<button type="button" className="dbtn" onClick={clearTalkError}>OK</button></span>}
   </>;
 }

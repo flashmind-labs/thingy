@@ -257,6 +257,8 @@ pub fn router() -> Router {
         .call(live::expect_turn)
         .call(live::list_live_engines)
         .duplex(live::live_talk)
+        .duplex(super::meetings::transcribe_meeting)
+        .call(super::meetings::meeting_so_far)
         .duplex(browser::watch_browser)
         .call(browser::get_browser_field)
         .call(browser::use_browser_page)

@@ -6,4 +6,5 @@ pub use speech::{SpeechPick, Voice, VoiceConfig, VoiceError, spoken_text};
 
 pub mod filler;
 pub mod realtime;
+pub mod scribe;
 pub mod stt;

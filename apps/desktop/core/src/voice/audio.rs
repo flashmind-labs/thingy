@@ -33,6 +33,9 @@ pub struct InputDevice {
 pub struct Mics {
     pub without_processing: BTreeSet<DeviceUid>,
     pub remember: Box<dyn Fn(DeviceUid) + Send>,
+    /// Whether every device goes without voice processing, which turns other
+    /// apps' sound down.
+    pub plain: bool,
 }
 
 /// How the microphone is tried for `input`: with voice processing, again
@@ -503,7 +506,11 @@ mod engine {
     fn listen(mic: &Sender<MicChunk>, mics: &mut Mics) -> anyhow::Result<Running> {
         let began = Instant::now();
         let input = default_input();
-        let plan = tries(&input, &mics.without_processing);
+        let plan = if mics.plain {
+            vec![(false, Duration::ZERO), (false, super::DEVICE_SETTLE)]
+        } else {
+            tries(&input, &mics.without_processing)
+        };
         log::info!(
             "opening the microphone: Bluetooth {}, voice processing {}",
             input.bluetooth,
