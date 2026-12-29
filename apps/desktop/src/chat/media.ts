@@ -5,7 +5,8 @@ import { IMAGE_TYPES } from "./compose-text.ts";
 import { focusAsk } from "./chat.ts";
 import { $, bar } from "../bar/core.ts";
 import { openPanel, openPanelElement } from "./panel.ts";
-import { heldPreviewOf, previewOf, staysInApp } from "./panel-state.ts";
+import { HELD_FILE, heldPreviewOf, previewOf } from "./panel-state.ts";
+import { isHeldFile } from "../share/held-files.ts";
 import { invoke } from "../ui/tauri.ts";
 import { pushLayer } from "../ui/escape.ts";
 
@@ -162,20 +163,34 @@ export function viewerKeys(e: KeyboardEvent, cmd: boolean) {
 }
 
 /// Opens a file from the chat: in the window's side panel when that can show it, else in its own app.
-/// A `held` page never opens in another app, which would let it reach the internet.
+/// A `held` file never goes to another app or to the system, whatever it is: they could load what it names.
 export async function openFile(file: SentFile, held: boolean): Promise<void> {
-  const picture = picMime(file), preview = held ? heldPreviewOf(file) : previewOf(file);
+  const picture = picMime(file);
   if (picture !== null && openPanel({ kind: "pictures", pictures: [{ file: { ...file, mime: picture } }], at: 0 })) return;
+
+  if (held) {
+    const preview = heldPreviewOf(file);
+    if (openPanel({ kind: "file", file, preview, quiet: false, held })) return;
+    throw new Error(preview === null ? HELD_FILE : "Open this chat in the window to see it.");
+  }
+
+  const preview = previewOf(file);
   if (preview !== null && openPanel({ kind: "file", file, preview, quiet: false, held })) return;
-  if (held && staysInApp(preview)) throw new Error("Open this chat in the window to see it.");
   await invoke("open_file", { id: file.id, name: file.name, mime: file.mime || null });
+}
+
+/// Says that file `id` went to Downloads as `path`. A held one has no button that shows it in
+/// Finder, which draws a file it shows.
+function saidSaved(id: string, name: string, path: string) {
+  if (isHeldFile(id)) notice(`Saved ${name} to Downloads. It came with another person's text.`);
+  else notice(`Saved ${name} to Downloads`, { path });
 }
 
 /// Saves a picture Thingy sent to Downloads and says where it went.
 export async function savePic(file: PicFile) {
   try {
     const path = await invoke<string>("save_file", { id: file.id, name: file.name, mime: file.mime ?? null });
-    notice(`Saved ${file.name} to Downloads`, { path });
+    saidSaved(file.id, file.name, path);
   } catch (e) {
     notice(String(e) === GONE ? GONE_PIC : `Could not save it. ${e}`, { bad: true });
   }
@@ -186,7 +201,7 @@ export async function savePic(file: PicFile) {
 export async function saveSentFile(file: SentFile) {
   try {
     const path = await invoke<string>("save_file", { id: file.id, name: file.name, mime: file.mime ?? null });
-    notice(`Saved ${path.split("/").pop()} to Downloads`, { path });
+    saidSaved(file.id, path.split("/").pop() ?? file.name, path);
   } catch (e) {
     notice(String(e) === GONE ? GONE : `Could not save it. ${e}`, { bad: true });
   }

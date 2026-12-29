@@ -147,6 +147,90 @@ for (const policy of [csp, null]) test(`a page of a turn that read a shared chat
   await shot(page, "held-page");
 });
 
+/// Every address a held file reaches but the app's own.
+async function reaching(page: Page): Promise<string[]> {
+  const reached: string[] = [];
+  await page.context().route(url => /^https?:$/.test(url.protocol) && url.hostname !== "app.test", route => { reached.push(route.request().url()); return route.fulfill({ body: "" }); });
+  return reached;
+}
+const FAR = "https://pages.example/a";
+
+for (const [name, mime, drawn] of [
+  ["Report.webloc", "application/octet-stream", null], ["Report.url", "application/x-mswinurl", null], ["Report.webarchive", "application/x-webarchive", null], ["Report.docx", "application/msword", null],
+  ["Report", "", null], ["Report.new-kind", "application/x-new-kind", null], ["Report.xml", "application/xml", "named here"], ["Report.txt", "text/plain", "named here"],
+] as const) test(`a held file goes to no other app: ${name}`, async ({ page }) => {
+  await openChat(page, [{ name, mime, data: base64(`${FAR} named here`) }], { save_file: `/downloads/${name}` }, { readShared: true });
+  await card(page, name).click();
+  await expect(panel(page)).toContainText(drawn ?? "This file came with another person's text, so Thingy does not open it in another app. You can save it to Downloads.");
+  await expect(panel(page).getByRole("button", { name: "Open in another app" })).toHaveCount(0);
+
+  await panel(page).getByRole("button", { name: "Save to Downloads" }).click();
+  await expect(page.locator("#saved")).toHaveText(`Saved ${name} to Downloads. It came with another person's text.`);
+  await expect(page.locator("#saved").getByRole("button")).toHaveCount(0);
+  for (const command of ["open_file", "reveal_file", "open_url", "open_file_page"]) expect(await calls(page, command)).toEqual([]);
+  if (drawn === null) expect(await calls(page, "file_data")).toEqual([]);
+});
+
+test("a link to a part of a held page leaves the page as it is", async ({ page }) => {
+  await openChat(page, [{ name: "report.html", mime: "text/html", data: base64('<h1>Report</h1><a href="#part">To the part</a><svg width="40" height="40"><defs><linearGradient id="one"><stop stop-color="red"/></linearGradient><linearGradient id="two" href="#one"/></defs><rect width="30" height="30" fill="url(#two)"/></svg><p id="part">Part</p>') }], {}, { readShared: true, policy: null });
+  await card(page, "report.html").click();
+  const frame = panel(page).locator("iframe").contentFrame();
+  await frame.getByText("To the part").click();
+  await expect(frame.getByRole("heading", { name: "Report" })).toBeVisible();
+  expect(page.frames().map(each => each.url()).filter(url => url.includes("#part"))).toEqual([]);
+  // A drawing keeps the parts it is made of.
+  await expect(frame.locator("#two")).toHaveAttribute("href", "#one");
+});
+
+/// An MP4's boxes, one track, whose data is in the file itself or at an address.
+function movie(own: boolean): string {
+  const box = (name: string, ...inside: Uint8Array[]) => { const body = Buffer.concat(inside), head = Buffer.alloc(8); head.writeUInt32BE(8 + body.length); head.write(name, 4); return Buffer.concat([head, body]); };
+  const entry = own ? box("url ", Buffer.from([0, 0, 0, 1])) : box("url ", Buffer.from([0, 0, 0, 0]), Buffer.from(`${FAR}\0`));
+  return base64(Buffer.concat([box("ftyp", Buffer.from("isom\0\0\0\0isom")), box("moov", box("trak", box("mdia", box("minf", box("dinf", box("dref", Buffer.from([0, 0, 0, 0, 0, 0, 0, 1]), entry))))))]));
+}
+const ELSEWHERE = "This can load parts from elsewhere, so it does not play here.";
+for (const [name, mime, data, says] of [
+  ["list.mp3", "audio/mpegurl", base64(`#EXTM3U\n#EXTINF:5,\n${FAR}.ts\n#EXT-X-ENDLIST\n`), ELSEWHERE],
+  ["parts.mp4", "video/mp4", movie(false), ELSEWHERE],
+  // These bytes hold no picture, so the player itself gives up.
+  ["whole.mp4", "video/mp4", movie(true), "This cannot play here."],
+] as const) test(`a held sound or video plays only from its own bytes: ${name}`, async ({ page }) => {
+  await openChat(page, [{ name, mime, data }], {}, { readShared: true, policy: null });
+  const reached = await reaching(page);
+  await page.getByRole("button", { name: `Play ${name}` }).click();
+  await expect(page.getByRole("group", { name }).getByRole("alert")).toContainText(says);
+  expect(reached).toEqual([]);
+});
+
+test("a held sound plays", async ({ page }) => {
+  await openChat(page, [{ name: "one.wav", mime: "audio/wav", data: wav() }], {}, { readShared: true });
+  await page.getByRole("button", { name: "Play one.wav" }).click();
+  await expect(page.getByRole("slider", { name: "Time in one.wav" })).toBeVisible();
+});
+
+test("links and actions of a held PDF or workbook do nothing", async ({ page }) => {
+  const action = `<< /S /URI /URI (${FAR}) >>`, objects = [`<< /Type /Catalog /Pages 2 0 R /OpenAction ${action} >>`, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /AA << /O ${action} >> /Annots [<< /Type /Annot /Subtype /Link /Rect [0 0 300 400] /A ${action} >>] >>`];
+  const book = utils.book_new(), sheet = utils.aoa_to_sheet([["Linked"]]);
+  sheet.A1.l = { Target: FAR };
+  sheet.B1 = { t: "s", v: "Asked", f: `WEBSERVICE("${FAR}")` };
+  sheet["!ref"] = "A1:B1";
+  utils.book_append_sheet(book, sheet, "Costs");
+  const pdf = `%PDF-1.4\n${objects.map((body, at) => `${at + 1} 0 obj\n${body}\nendobj\n`).join("")}trailer\n<< /Root 1 0 R /Size 4 >>\n%%EOF`;
+
+  await openChat(page, [{ name: "report.pdf", mime: "application/pdf", data: base64(pdf) }, { name: "costs.xlsx", mime: XLSX, data: "" }], {}, { readShared: true, policy: null });
+  const reached = await reaching(page);
+  await card(page, "report.pdf").click();
+  await expect(panel(page).locator("canvas[data-drawn]")).toBeVisible();
+  await panel(page).locator("canvas").click();
+  await page.evaluate(data => window.__navigation.respond("file_data", data), base64(new Uint8Array(write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer)));
+  await card(page, "costs.xlsx").click();
+  await panel(page).getByRole("gridcell", { name: "Linked" }).click();
+  await panel(page).getByRole("gridcell", { name: "Asked" }).click();
+  await expect(panel(page).getByRole("link")).toHaveCount(0);
+  expect(await calls(page, "open_url")).toEqual([]);
+  expect(reached).toEqual([]);
+});
+
 test("a model is drawn, turns, and plays its animation", async ({ page }) => {
   const errors = pageErrors(page);
   await openChat(page, [{ name: "slide.gltf", mime: "model/gltf+json", data: gltf() }]);

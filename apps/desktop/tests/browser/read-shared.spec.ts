@@ -398,13 +398,15 @@ for (const [name, mime] of [["report.xhtml", "application/xhtml+xml"], ["drawing
   expect(await calls(page, "open_file")).toEqual([]);
 });
 
-test("the quick bar has no panel, so a held page opens nowhere there", async ({ page }) => {
-  await openDesktop(page, { ...APP, open_file: null, open_session: [user("One", 1), sent([sending({ file: file("report.html", "text/html") })], true)], status: { ...linked, session: "chat-0" } });
+test("the quick bar has no panel, so a held file opens nowhere there", async ({ page }) => {
+  await openDesktop(page, { ...APP, open_file: null, open_session: [user("One", 1), sent([sending({ file: file("report.html", "text/html") }), sending({ file: file("letter.docx", "application/msword") })], true)], status: { ...linked, session: "chat-0" } });
   await page.goto("https://app.test/index.html");
   await expect(page.locator("#bar")).toBeVisible();
   await page.evaluate(() => window.__navigation.emit("bar-shown", "open"));
   await card(page, "report.html").click();
   await expect(card(page, "report.html")).toContainText("Open this chat in the window to see it.");
+  await card(page, "letter.docx").click();
+  await expect(card(page, "letter.docx")).toContainText("Thingy does not open it in another app");
   expect(await calls(page, "open_file")).toEqual([]);
 });
 

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
 import { fileKind, fileSize } from "./file-label.ts";
+import { playsAlone } from "../share/held-media.ts";
 import { GONE, saveSentFile, type SentFile } from "./media.ts";
 import { extensionOf } from "./panel-state.ts";
 
@@ -23,16 +24,17 @@ function started(element: HTMLMediaElement) {
   playing = element;
 }
 
-/// The file's bytes as an address to play, once `load` asked for them.
-function useMedia(file: SentFile): { media: Media; load(): void; broken(): void } {
+/// The file's bytes as an address to play, once `load` asked for them. A `held` one plays only when
+/// it names no part elsewhere.
+function useMedia(file: SentFile, held: boolean): { media: Media; load(): void; broken(): void } {
   const [media, setMedia] = useState<Media>({ kind: "idle" });
-  const held = useRef<{ url: string | null; gone: boolean }>({ url: null, gone: false });
+  const made = useRef<{ url: string | null; gone: boolean }>({ url: null, gone: false });
   useEffect(() => {
-    held.current.gone = false;
+    made.current.gone = false;
     return () => {
-      held.current.gone = true;
-      if (held.current.url) URL.revokeObjectURL(held.current.url);
-      held.current.url = null;
+      made.current.gone = true;
+      if (made.current.url) URL.revokeObjectURL(made.current.url);
+      made.current.url = null;
     };
   }, [file.id]);
 
@@ -40,11 +42,13 @@ function useMedia(file: SentFile): { media: Media; load(): void; broken(): void 
     if (media.kind === "loading" || media.kind === "ready") return;
     setMedia({ kind: "loading" });
     invoke<string>("file_data", { id: file.id, name: file.name, mime: file.mime || null }).then(data => {
-      if (held.current.gone) return;
-      const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(data), char => char.charCodeAt(0))], { type: typeOf(file) }));
-      held.current.url = url;
+      if (made.current.gone) return;
+      const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0));
+      if (held && !playsAlone(bytes)) return setMedia({ kind: "failed", message: "This can load parts from elsewhere, so it does not play here. You can save it to Downloads." });
+      const url = URL.createObjectURL(new Blob([bytes], { type: typeOf(file) }));
+      made.current.url = url;
       setMedia({ kind: "ready", url });
-    }).catch(error => { if (!held.current.gone) setMedia({ kind: "failed", message: String(error) === GONE ? GONE : "Could not load it. Tap to try again." }); });
+    }).catch(error => { if (!made.current.gone) setMedia({ kind: "failed", message: String(error) === GONE ? GONE : "Could not load it. Tap to try again." }); });
   };
   return { media, load, broken: () => setMedia({ kind: "failed", message: "This cannot play here." }) };
 }
@@ -59,8 +63,8 @@ const Glyph = ({ children }: { children: ReactNode }) => <svg width="16" height=
 const PLAY = <Glyph><path d="M8 5v14l11-7z" /></Glyph>, PAUSE = <Glyph><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></Glyph>;
 
 /// A sound: play and pause, its place in time, and Save unless it is the user's own recording.
-export function AudioPlayer({ file, name = file.name, saves = true }: { file: SentFile; name?: string; saves?: boolean }) {
-  const { media, load, broken } = useMedia(file);
+export function AudioPlayer({ file, held, name = file.name, saves = true }: { file: SentFile; held: boolean; name?: string; saves?: boolean }) {
+  const { media, load, broken } = useMedia(file, held);
   const audio = useRef<HTMLAudioElement>(null);
   const [on, setOn] = useState(false), [at, setAt] = useState(0), [length, setLength] = useState(0);
   const about = media.kind === "failed" ? media.message : media.kind === "ready" ? `${clock(at)} / ${clock(length)}` : [fileKind(file), fileSize(file.size)].filter(Boolean).join(", ");
@@ -83,8 +87,8 @@ export function AudioPlayer({ file, name = file.name, saves = true }: { file: Se
 }
 
 /// A video: a card until it is played, then the video itself.
-export function VideoPlayer({ file }: { file: SentFile }) {
-  const { media, load, broken } = useMedia(file);
+export function VideoPlayer({ file, held }: { file: SentFile; held: boolean }) {
+  const { media, load, broken } = useMedia(file, held);
   const about = media.kind === "failed" ? media.message : [fileKind(file), fileSize(file.size)].filter(Boolean).join(", ");
   const gone = media.kind === "failed" && media.message === GONE;
   const save = <button type="button" className="dfsave" aria-label={`Save ${file.name}`} title="Save to Downloads" onClick={() => void saveSentFile(file)}><Icon name="save" /></button>;

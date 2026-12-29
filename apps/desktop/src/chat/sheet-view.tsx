@@ -1,4 +1,5 @@
 // A spreadsheet in the side panel, to read. Only the cells in view are drawn.
+import { CANNOT_SHOW } from "./panel-state.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { MOBILE } from "../ui/platform.ts";
 import { writeClipboard } from "../ui/parts.ts";
@@ -13,7 +14,7 @@ const WIDEST = MOBILE ? 200 : COLUMN_MAX;
 type Opened = { kind: "opening" } | { kind: "open"; sheets: SheetInfo[] } | { kind: "failed"; message: string };
 type Blocks = ReadonlyMap<string, SheetRow[]>;
 
-export default function SheetPages({ bytes, extension }: { bytes: Uint8Array<ArrayBuffer>; extension: string }) {
+export default function SheetPages({ bytes, extension, held }: { bytes: Uint8Array<ArrayBuffer>; extension: string; held: boolean }) {
   const [opened, setOpened] = useState<Opened>({ kind: "opening" });
   const [blocks, setBlocks] = useState<Blocks>(new Map());
   const [shown, setShown] = useState(0);
@@ -33,7 +34,7 @@ export default function SheetPages({ bytes, extension }: { bytes: Uint8Array<Arr
     return () => reader.terminate();
   }, [bytes, extension]);
 
-  if (opened.kind !== "open") return <div className="dmuted dcenter dfill cc-beside-note" role={opened.kind === "failed" ? "alert" : "status"}>{opened.kind === "failed" ? opened.message : "Opening the file..."}</div>;
+  if (opened.kind !== "open") return <div className="dmuted dcenter dfill cc-beside-note" role={opened.kind === "failed" ? "alert" : "status"}>{opened.kind === "failed" ? held ? CANNOT_SHOW : opened.message : "Opening the file..."}</div>;
   const sheet = opened.sheets[shown];
   const ask = (block: number) => {
     const key = `${shown}:${block}`;

@@ -67,6 +67,14 @@ export function TranscriptView({ store, body }: { store: StoreApi<TranscriptStat
 /// The ID of the chat a part is drawn in.
 const Session = createContext<string | null>(null);
 
+/// Whether `file`, which a tool sent, is held, and keeps that for where it opens later.
+function useHeldFile(file: { id: string } | null): boolean {
+  const inHeldTurn = useContext(HoldPictures), session = useContext(Session), id = file?.id ?? null;
+  // Before a press can come.
+  useLayoutEffect(() => { if (id !== null) noteFile(id, session, inHeldTurn); }, [id, session, inHeldTurn]);
+  return inHeldTurn || (id !== null && isHeldFile(id));
+}
+
 const SHARED_END = "The shared chat ends here. Your own messages start below.";
 
 const TurnRow = memo(function TurnRow({ view, locked, docked, shared }: { view: TurnView; locked: boolean; docked: boolean; shared: boolean }) {
@@ -484,7 +492,7 @@ function Product({ card }: { card: ProductCard }) {
   </div>;
 }
 function ReplyPicture({ image, images, index }: { image: SentImage; images: readonly SentImage[]; index: number }) {
-  const file = image.file, held = useContext(HoldPictures), place = useHeldPicture(file ? null : image.url, image.caption);
+  const file = image.file, held = useHeldFile(file ?? null), place = useHeldPicture(file ? null : image.url, image.caption);
   const [src, setSrc] = useState<string | null>(file ? null : image.url);
   const [gone, setGone] = useState(false), [waiting, setWaiting] = useState(true);
   useEffect(() => {
@@ -504,15 +512,14 @@ const ReplyPictures = memo(function ReplyPictures({ images }: { images: readonly
   return <>{images.map((image, index) => <ReplyPicture key={index} image={image} images={images} index={index} />)}</>;
 });
 function SentFileCard({ file }: { file: SentFile }) {
+  const held = useHeldFile(file);
   switch (playableAs(file)) {
-    case "audio": return <AudioPlayer file={file} />;
-    case "video": return <VideoPlayer file={file} />;
-    case null: return <DocumentCard file={file} />;
+    case "audio": return <AudioPlayer file={file} held={held} />;
+    case "video": return <VideoPlayer file={file} held={held} />;
+    case null: return <DocumentCard file={file} held={held} />;
   }
 }
-function DocumentCard({ file }: { file: SentFile }) {
-  const inHeldTurn = useContext(HoldPictures), session = useContext(Session);
-  useEffect(() => { if (session !== null) noteFile(file.id, session, inHeldTurn); }, [file.id, session, inHeldTurn]);
+function DocumentCard({ file, held }: { file: SentFile; held: boolean }) {
   const busy = useRef(false);
   const [status, setStatus] = useState<{ kind: "idle" } | { kind: "busy" } | { kind: "error"; message: string }>({ kind: "idle" });
   const about = [fileKind(file), fileSize(file.size)].filter(Boolean).join(", ");
@@ -522,7 +529,7 @@ function DocumentCard({ file }: { file: SentFile }) {
     if (busy.current || gone) return;
     busy.current = true;
     setStatus({ kind: "busy" });
-    void openFile(file, inHeldTurn || isHeldFile(file.id)).then(() => setStatus({ kind: "idle" }), e => setStatus({ kind: "error", message: e instanceof Error ? e.message : String(e) })).finally(() => { busy.current = false; });
+    void openFile(file, held).then(() => setStatus({ kind: "idle" }), e => setStatus({ kind: "error", message: e instanceof Error ? e.message : String(e) })).finally(() => { busy.current = false; });
   };
   const card = <button className={`dfile${gone ? " gone" : ""}`} onClick={open}><span className="ic" dangerouslySetInnerHTML={{ __html: ICON.doc }} /><span className="dcol"><span className="nm">{file.name}</span><span className="sz">{text}</span></span>{!gone && <span className="go">{status.kind === "busy" ? <span className="dspin" /> : <span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: ICON.chev }} />}</span>}</button>;
   if (gone) return card;
@@ -558,7 +565,7 @@ const FileChip = memo(function FileChip({ file }: { file: AskFile }) {
   const audio = file.mime?.startsWith("audio/");
   const about = [audio ? "Audio" : fileKind(file), fileSize(file.size)].filter(Boolean).join(", ");
   const content = <><span className="ic" dangerouslySetInnerHTML={{ __html: audio ? VOICE_ICON.mic : ICON.doc }} /><span className="dcol0"><span className="nm">{audio ? "Your recording" : file.name}</span><span className="sz">{error ?? about}</span></span></>;
-  if (file.id && playableAs({ name: file.name, mime: file.mime ?? "" }) === "audio") return <AudioPlayer file={{ id: file.id, name: file.name, mime: file.mime ?? "", size: file.size }} name={audio ? "Your recording" : file.name} saves={false} />;
+  if (file.id && playableAs({ name: file.name, mime: file.mime ?? "" }) === "audio") return <AudioPlayer file={{ id: file.id, name: file.name, mime: file.mime ?? "", size: file.size }} name={audio ? "Your recording" : file.name} saves={false} held={isHeldFile(file.id)} />;
   if (!file.id) return <span className="dachip" aria-label={audio ? "Open your recording" : undefined}>{content}</span>;
   return <button className={`dachip${error === GONE ? " gone" : ""}`} aria-label={audio ? "Open your recording" : undefined} onClick={() => { if (error !== GONE && file.id) void openFile({ id: file.id, name: file.name, mime: file.mime ?? "", size: file.size }, isHeldFile(file.id)).catch(e => setError(e instanceof Error ? e.message : String(e))); }}>{content}</button>;
 });

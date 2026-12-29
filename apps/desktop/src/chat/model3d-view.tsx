@@ -1,6 +1,7 @@
 // A 3D model in the side panel, with its animation when it has one. Loaded
 // with the first model opened, as three.js is large.
 import { useEffect, useRef, useState } from "react";
+import { CANNOT_SHOW } from "./panel-state.ts";
 import { mountModel, type Animation, type ModelView } from "./model3d.ts";
 
 type State = { kind: "drawing" } | { kind: "drawn"; view: ModelView } | { kind: "failed"; message: string };
@@ -20,7 +21,7 @@ export default function ModelStage({ bytes, extension, held }: { bytes: Uint8Arr
       setState({ kind: "drawn", view });
     }, (error: unknown) => {
       console.warn("drawing a model:", error);
-      if (active) setState({ kind: "failed", message: error instanceof Error && error.message.startsWith("It needs") ? error.message : "Could not draw this model. Try opening it in another app." });
+      if (active) setState({ kind: "failed", message: error instanceof Error && error.message.startsWith("It needs") ? error.message : held ? CANNOT_SHOW : "Could not draw this model. Try opening it in another app." });
     });
     return () => { active = false; view?.dispose(); };
   }, [bytes, extension, held]);
