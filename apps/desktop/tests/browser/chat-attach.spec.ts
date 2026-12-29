@@ -198,15 +198,23 @@ for (const [phone, use] of Object.entries(PHONES)) test.describe(`the phone's pi
 
   test("a live camera comes first, and a tap opens a tile over the screen", async ({ page }) => {
     const errors = pageErrors(page);
-    // A camera that sees a black picture with a white middle.
+    // Cameras that see a black picture with a white middle. As on a Samsung phone, the web
+    // view names them once one has opened, and opens the wide one unless told which.
     await page.addInitScript(() => {
-      Object.defineProperty(navigator, "mediaDevices", { value: { async getUserMedia() {
+      let named = false;
+      const cameras = [["front", "camera2 1, facing front"], ["wide", "camera2 2, facing back"], ["main", "camera2 0, facing back"]];
+      const enumerateDevices = async () => cameras.map(([deviceId, label]) => ({ kind: "videoinput", deviceId: named ? deviceId : "", label: named ? label : "" }));
+      Object.defineProperty(navigator, "mediaDevices", { value: { enumerateDevices, async getUserMedia({ video }: { video: { deviceId?: { exact: string } } }) {
+        named = true;
+        const opened = video.deviceId?.exact ?? "wide";
         const canvas = document.createElement("canvas"), cx = canvas.getContext("2d");
         canvas.width = 640; canvas.height = 480;
         const paint = () => { if (cx) { cx.fillStyle = "#000"; cx.fillRect(0, 0, 640, 480); cx.fillStyle = "#fff"; cx.fillRect(160, 120, 320, 240); } requestAnimationFrame(paint); };
         paint();
         const stream = canvas.captureStream();
-        Object.assign(window, { cameraTrack: stream.getTracks()[0] });
+        const track = stream.getVideoTracks()[0];
+        track.getSettings = () => ({ deviceId: opened });
+        Object.assign(window, { cameraTrack: track });
         return stream;
       } } });
     });
@@ -222,6 +230,8 @@ for (const [phone, use] of Object.entries(PHONES)) test.describe(`the phone's pi
     await expect(tiles).toHaveCount(61);
     await expect(tiles.first()).toHaveAttribute("aria-label", "Take a photo");
     await expect(tiles.first()).toBeEnabled();
+    // The main camera, as the wide one shows 0.6× where the page says 1×.
+    expect(await page.evaluate(() => (window as unknown as { cameraTrack: MediaStreamTrack }).cameraTrack.getSettings().deviceId)).toBe("main");
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/grid-${phone.replace(/ /g, "-")}.png` });
 
     // The end of the grid asks for older pictures than the last.

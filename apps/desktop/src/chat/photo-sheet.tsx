@@ -107,6 +107,20 @@ function PhotoSheet({ close, pickOthers }: { close(): void; pickOthers(): void }
   </>;
 }
 
+const openCamera = (id: string | null) => navigator.mediaDevices.getUserMedia({ video: { ...(id === null ? { facingMode: { ideal: "environment" } } : { deviceId: { exact: id } }), width: { ideal: 1920 }, height: { ideal: 1440 } } });
+
+/// The main back camera, null while the web view does not name the cameras. Android gives it the
+/// lowest number, as in "camera2 0, facing back", but the web view prefers the highest, which
+/// can be the ultra-wide one.
+async function mainCamera(): Promise<string | null> {
+  const back = (await navigator.mediaDevices.enumerateDevices()).flatMap(({ deviceId, label }) => {
+    const number = /^camera2? (\d+), facing back/.exec(label)?.[1];
+    return number === undefined ? [] : [{ deviceId, number: Number(number) }];
+  });
+  back.sort((one, other) => one.number - other.number);
+  return back[0]?.deviceId ?? null;
+}
+
 /// The back camera's picture while `wanted` and the app is in front.
 function useCamera(wanted: boolean): Camera {
   const [camera, setCamera] = useState<Camera>({ state: "starting" });
@@ -126,7 +140,17 @@ function useCamera(wanted: boolean): Camera {
 
     void (async () => {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1440 } } });
+        const known = await mainCamera();
+        if (!active) return;
+        stream = await openCamera(known);
+
+        // The first time, the cameras have names only once one is open.
+        const main = known ?? await mainCamera();
+        if (active && main !== null && stream.getVideoTracks()[0]?.getSettings().deviceId !== main) {
+          stop();
+          stream = await openCamera(main);
+        }
+
         if (active) setCamera({ state: "on", stream });
         else stop();
       } catch { if (active) setCamera({ state: "off" }); }
