@@ -213,6 +213,7 @@ fn printing_a_made_share_does_not_show_its_link() {
         title: "Trip".to_owned(),
         url: Some(SecretText::new(ticket().web_url())),
         state: ShareState::Open,
+        copy_sent: false,
         expires_at: 1,
     };
     let printed = format!("{made:?}");

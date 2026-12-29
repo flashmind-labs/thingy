@@ -2,7 +2,7 @@
 
 - Desktop, phone and web: share a text copy of a chat with a person who runs their own Thingy. Share, beside Archive and
   in the chat's menu, shows what they get and copies a link that works once, for 7 days. An open link shows in its chat,
-  where you can cancel it.
+  where you can cancel it. If the chat was sent by then, it says that they may have their copy.
 - Desktop, phone and web: the bell shows who asks for a chat, with a code to check with them before you approve. You can
   save a person under a name, and make links that only they can use.
 - Desktop, phone and web: open a share link from the chat list or the search, or click it on a Mac. Thingy says whose link

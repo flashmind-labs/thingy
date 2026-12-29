@@ -13,7 +13,8 @@ export interface SharePreview { copy: SharedCopy; digest: string }
 
 export type ShareState = "open" | "bound" | "delivered" | "cancelled" | "expired" | "unknown";
 /// A share the user made (`MadeShare`). `url` is a secret, only in the answer to `make_share`.
-export interface MadeShare { id: string; session_id: string; title: string; url: string | null; state: ShareState; expires_at: number }
+/// `copy_sent` once the whole copy went out, which the other Thingy can have before it says so.
+export interface MadeShare { id: string; session_id: string; title: string; url: string | null; state: ShareState; copy_sent: boolean; expires_at: number }
 /// A Thingy that waits for the user's approval (`ShareRequest`). `person` is a name the user
 /// saved; `claimed_name` is what the other side calls itself, which nothing checks.
 export interface ShareRequest { id: string; share_id: string; title: string; code: string; claimed_name: string | null; person: string | null }

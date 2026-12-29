@@ -269,6 +269,9 @@ ffi_structs! {
         /// no copy of its secret.
         pub url: Option<SecretText>,
         pub state: ShareState,
+        /// The whole copy went out to the approved server. It can have it, though
+        /// the share is not `Delivered`.
+        pub copy_sent: bool,
         /// In milliseconds since the Unix epoch.
         pub expires_at: i64,
     }

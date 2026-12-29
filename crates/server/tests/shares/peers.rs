@@ -111,10 +111,14 @@ impl Harness {
         .await
     }
 
-    async fn state(&self, share: Uuid) -> ShareState {
+    async fn made(&self, share: Uuid) -> MadeShare {
         let shares = self.client().call(&ListShares {}).await.expect("shares");
         let share = shares.into_iter().find(|made| made.id == share);
-        share.expect("the share is listed").state
+        share.expect("the share is listed")
+    }
+
+    async fn state(&self, share: Uuid) -> ShareState {
+        self.made(share).await.state
     }
 
     pub(super) async fn share_in(&self, share: Uuid, state: ShareState) {
@@ -963,7 +967,9 @@ async fn a_cancel_stops_a_copy_on_its_way_but_not_one_that_arrived() {
     let read = timeout(WAIT, AsyncReadExt::read_to_end(&mut line.recv, &mut rest)).await;
     let whole = read.expect("it ends in time").is_ok() && rest.len() > long.len();
     assert!(!whole, "the whole copy went out after the cancel");
-    assert_eq!(sender.state(first.id).await, ShareState::Cancelled);
+    let cancelled = sender.made(first.id).await;
+    assert_eq!(cancelled.state, ShareState::Cancelled);
+    assert!(!cancelled.copy_sent);
 
     // The peer has this one before the cancel, so it is delivered.
     let (second, ticket) = sender.share_of("hi").await;
@@ -978,6 +984,31 @@ async fn a_cancel_stops_a_copy_on_its_way_but_not_one_that_arrived() {
         .await
         .expect("sent");
     sender.share_in(second.id, ShareState::Delivered).await;
+}
+
+#[tokio::test]
+async fn a_cancel_after_the_copy_went_out_says_that_they_may_have_it() {
+    let sender = Harness::new().await;
+    let peer = Peer::new().await;
+    let (made, ticket) = sender.share_of("hi").await;
+    let mut line = peer.ask(&sender, &ticket.secret).await;
+    assert_eq!(line.reply().await, Some(PeerReply::Waiting));
+    let request = sender.request().await;
+    sender.answer(request.id, true, None).await;
+    line.copy().await;
+    // It leaves with the copy and sends no receipt.
+    drop(line);
+    sender
+        .until(async || sender.made(made.id).await.copy_sent.then_some(()))
+        .await;
+    let cancel = CancelShare { id: made.id };
+    sender.client().call(&cancel).await.expect("cancelled");
+    let cancelled = sender.made(made.id).await;
+    assert_eq!(cancelled.state, ShareState::Cancelled);
+    assert!(
+        cancelled.copy_sent,
+        "the app cannot say that they may have it"
+    );
 }
 
 #[tokio::test]

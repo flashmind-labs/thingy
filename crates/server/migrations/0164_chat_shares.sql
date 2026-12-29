@@ -12,6 +12,8 @@ CREATE TABLE chat_shares (
     state TEXT NOT NULL CHECK (state IN ('open', 'bound', 'delivered', 'cancelled')),
     -- The one server key that may fetch it, once there is one.
     bound_key BYTEA,
+    -- The whole copy went out to it, so it can have it with no receipt here.
+    copy_sent BOOLEAN NOT NULL DEFAULT FALSE,
     -- As many keys asked for it as may, and the user was told.
     crowded BOOLEAN NOT NULL DEFAULT FALSE,
     expires_at TIMESTAMPTZ NOT NULL,

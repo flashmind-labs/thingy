@@ -31,6 +31,7 @@ pub(crate) struct ShareRow {
     pub(crate) chat: Uuid,
     pub(crate) title: String,
     pub(crate) state: ShareState,
+    pub(crate) copy_sent: bool,
     pub(crate) expires_at: DateTime<Utc>,
 }
 
@@ -169,7 +170,7 @@ impl Store {
     /// The shares the user made, newest first.
     pub(crate) async fn chat_shares(&self, user: &UserKey) -> Result<Vec<ShareRow>> {
         sqlx::query(
-            "SELECT id, chat_id, title, expires_at,
+            "SELECT id, chat_id, title, copy_sent, expires_at,
                  CASE WHEN state IN ('open', 'bound') AND expires_at <= now() THEN 'expired'
                      ELSE state END AS state
              FROM chat_shares WHERE user_id = $1 ORDER BY created_at DESC, id",
@@ -184,6 +185,7 @@ impl Store {
                 chat: row.try_get("chat_id")?,
                 title: row.try_get("title")?,
                 state: share_state(row.try_get("state")?),
+                copy_sent: row.try_get("copy_sent")?,
                 expires_at: row.try_get("expires_at")?,
             })
         })
@@ -481,6 +483,16 @@ impl Store {
         .bind(&key.as_bytes()[..])
         .fetch_optional(&self.pool)
         .await?)
+    }
+
+    /// Records that the whole copy of `share` went out to the peer with `key`.
+    pub(crate) async fn note_copy_sent(&self, share: Uuid, key: &EndpointId) -> Result<()> {
+        sqlx::query("UPDATE chat_shares SET copy_sent = TRUE WHERE id = $1 AND bound_key = $2")
+            .bind(share)
+            .bind(&key.as_bytes()[..])
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     /// Records that the peer with `key` has the copy of `share`, and drops it

@@ -13,7 +13,7 @@ const APP_LINK = `thingy://share#${TICKET}`;
 
 const COPY = { title: "Trip to Lisbon", messages: [{ from: "user", text: "Plan the trip", sent_at: 1 }, { from: "assistant", text: "Here is a plan.", sent_at: 2 }] };
 const PREVIEW = { copy: COPY, digest: "d1" };
-const MADE = { id: "share-1", session_id: "chat-0", title: "Trip to Lisbon", url: null, state: "open", expires_at: Date.now() + 6 * DAY - 60_000 };
+const MADE = { id: "share-1", session_id: "chat-0", title: "Trip to Lisbon", url: null, state: "open", copy_sent: false, expires_at: Date.now() + 6 * DAY - 60_000 };
 const ASKING = { id: "request-1", share_id: "share-1", title: "Trip to Lisbon", code: CODE, claimed_name: "Ana", person: null };
 const WAITING = { id: "in-1", code: CODE, state: "waiting", title: null, copy: null, newest_only: false, refusal: null, from: null };
 const READY = { ...WAITING, state: "ready", title: "Trip to Lisbon", copy: COPY };
@@ -167,6 +167,13 @@ test.describe("sharing", () => {
     await press(dialog(page), "Cancel link");
     await expect(dialog(page)).toContainText("The link is cancelled.");
     await expect(dialog(page).getByRole("button", { name: "Cancel link" })).toHaveCount(0);
+
+    // Approved, sent, and nothing says that it arrived.
+    await respond(page, "list_shares", [{ ...MADE, state: "bound", copy_sent: true }]);
+    await sharesChanged(page);
+    await respond(page, "list_shares", [{ ...MADE, state: "cancelled", copy_sent: true }]);
+    await press(dialog(page), "Cancel link");
+    await expect(dialog(page)).toContainText("They may have their copy.");
   });
 
   test("an older server's refusal is shown", async ({ page }) => {

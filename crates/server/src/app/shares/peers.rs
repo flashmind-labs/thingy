@@ -219,6 +219,11 @@ impl Shares {
             }
         }
 
+        // A task of its own: the peer can have the copy now and end this.
+        let (store, share, key) = (self.store.clone(), peer.share, peer.key);
+        tokio::spawn(async move { store.note_copy_sent(share, &key).await }).await??;
+        self.changed(user);
+
         // Some of the copy may still be on its way. A cancel stops the rest,
         // and a peer that has all of it already still says so.
         let mut stopped = false;

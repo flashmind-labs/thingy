@@ -84,6 +84,7 @@ impl Shares {
             title: copy.title,
             url: Some(SecretText::new(ticket.web_url())),
             state,
+            copy_sent: false,
             expires_at: expires_at.timestamp_millis(),
         })
     }
@@ -99,6 +100,7 @@ impl Shares {
                 title: share.title,
                 url: None,
                 state: share.state,
+                copy_sent: share.copy_sent,
                 expires_at: share.expires_at.timestamp_millis(),
             })
             .collect())

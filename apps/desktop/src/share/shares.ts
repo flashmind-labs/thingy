@@ -38,15 +38,17 @@ async function read() {
   await Promise.all([fill("made", "list_shares"), fill("requests", "list_share_requests"), fill("incoming", "list_incoming_shares", { copyOf: null }), fill("people", "list_share_people")]);
 }
 
-/// Cancels share `id`. "delivered" when the copy had arrived first, which the list says after.
-export async function cancelShare(id: string): Promise<"cancelled" | "delivered"> {
+/// Cancels share `id`. "delivered" when the copy had arrived first, and "sent" when it went out
+/// and nothing says that it arrived. The list says both after.
+export async function cancelShare(id: string): Promise<keyof typeof CANCELLED> {
   const refusal: { error: unknown } | null = await invoke("cancel_share", { id }).then(() => null, (error: unknown) => ({ error }));
   await loadShares();
-  if (shares.getState().made.find(share => share.id === id)?.state === "delivered") return "delivered";
+  const now = shares.getState().made.find(share => share.id === id);
+  if (now?.state === "delivered") return "delivered";
   if (refusal) throw refusal.error;
-  return "cancelled";
+  return now?.copy_sent ? "sent" : "cancelled";
 }
-export const CANCELLED = { cancelled: "The link is cancelled.", delivered: "It arrived before you cancelled it. They have their copy." } as const;
+export const CANCELLED = { cancelled: "The link is cancelled.", sent: "The link is cancelled, but the chat was sent already. They may have their copy.", delivered: "It arrived before you cancelled it. They have their copy." } as const;
 
 /// Share `id` as it is now, with its text; `null` once it is answered.
 export async function readIncoming(id: string): Promise<IncomingShare | null> {
