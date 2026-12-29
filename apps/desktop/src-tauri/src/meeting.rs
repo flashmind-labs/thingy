@@ -142,6 +142,12 @@ pub fn meeting_stop(meetings: State<'_, Arc<Meetings>>) {
     meetings.stop();
 }
 
+/// Writes down what the user says too, or only the others.
+#[tauri::command]
+pub fn meeting_mic(meetings: State<'_, Arc<Meetings>>, on: bool) {
+    meetings.set_hears(on);
+}
+
 #[tauri::command]
 pub fn meeting_retry(meetings: State<'_, Arc<Meetings>>) {
     meetings.retry();

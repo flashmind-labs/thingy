@@ -1,6 +1,7 @@
 // What the meeting window shows, from the first word to the notes. Rust records and asks the
 // server; this draws the view it sends and passes on what the user presses.
 import { type FormEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { MIC, MIC_OFF } from "../ui/mic-icons.tsx";
 import { invoke } from "../ui/tauri.ts";
 
 interface Speaker { speaker: number; sample: string }
@@ -16,7 +17,7 @@ type Phase =
   | { phase: "failed"; message: string; kept: boolean };
 
 /// What Rust sends (MeetingView). `partial` holds the words that may still change, the user's first.
-export type MeetingView = Phase & { lines: Spoken[]; partial: [string, string]; notes: string; problem: string | null };
+export type MeetingView = Phase & { lines: Spoken[]; partial: [string, string]; notes: string; hears: boolean; problem: string | null };
 
 const act = (command: string, args: Record<string, unknown> = {}) => { void invoke(command, args).catch(e => console.warn(command, e)); };
 
@@ -100,8 +101,9 @@ function Recording({ view, began }: { view: MeetingView; began: number }) {
   useLayoutEffect(() => { if (lines.current) lines.current.scrollTop = lines.current.scrollHeight; }, [view.lines, view.partial]);
   const coming = [true, false].map((mine, side) => ({ mine, text: (view.partial[side] ?? "").trim() })).filter(line => line.text);
 
+  const mic = view.hears ? "Turn your microphone off" : "Turn your microphone on";
   return <>
-    <Head state={<><span className="mrec" />Recording {clock(now - began)}</>}><button type="button" className="dbtn" onClick={() => act("meeting_stop")}>Stop</button></Head>
+    <Head state={<><span className="mrec" />Recording {clock(now - began)}</>}><button type="button" className="dtalkmic" aria-label={mic} title={mic} aria-pressed={view.hears} onClick={() => act("meeting_mic", { on: !view.hears })}>{view.hears ? MIC : MIC_OFF}</button><button type="button" className="dbtn" onClick={() => act("meeting_stop")}>Stop</button></Head>
     {view.problem && <p className="mwarn" role="alert">{view.problem}</p>}
     <div className="mlines" ref={lines} aria-label="What is being said" role="log">
       {view.lines.map((line, index) => <p key={index} className={line.mine ? "mine" : undefined}><b>{line.mine ? "You" : "Others"}</b>{line.text}</p>)}
@@ -109,7 +111,7 @@ function Recording({ view, began }: { view: MeetingView; began: number }) {
       {!view.lines.length && !coming.length && <p className="dim">The words show here as people speak.</p>}
     </div>
     {view.notes && <section className="mnotes"><h2>Notes so far</h2><p>{view.notes}</p></section>}
-    <p className="mfoot">Let the others know you are recording. This panel stays out of a shared screen.</p>
+    <p className="mfoot">{view.hears ? "Let the others know you are recording. Muting yourself in the call does not mute you here." : "Your microphone is off, so only the others are written down."}</p>
   </>;
 }
 

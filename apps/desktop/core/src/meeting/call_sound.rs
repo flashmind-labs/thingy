@@ -198,7 +198,10 @@ mod mac {
                     Some(&queue),
                 )
                 .map_err(|e| {
-                    log::warn!("the Mac's sound has no listener: {}", e.localizedDescription());
+                    log::warn!(
+                        "the Mac's sound has no listener: {}",
+                        e.localizedDescription()
+                    );
                     FAILED.to_owned()
                 })?;
             let call = std::sync::Mutex::new(Some(CallSound {

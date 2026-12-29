@@ -21,7 +21,10 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 use thingy_proto::{Dictation, MeetingHeard, MeetingLine, MeetingSoFar, TranscribeMeeting};
@@ -136,6 +139,8 @@ pub struct MeetingView {
     pub partial: [String; 2],
     /// Short notes of the meeting so far.
     pub notes: String,
+    /// Whether the microphone is written down too.
+    pub hears: bool,
     /// Something that is not right, though the meeting goes on.
     pub problem: Option<String>,
 }
@@ -148,6 +153,9 @@ struct State {
     spoke: Instant,
     partial: [String; 2],
     notes: String,
+    /// Off, the user's side is silence: muting themselves in the call does
+    /// not reach Thingy. Shared with the task that records.
+    hears: Arc<AtomicBool>,
     problem: Option<String>,
     stop: Option<oneshot::Sender<()>>,
 }
@@ -161,6 +169,7 @@ impl State {
             spoke: Instant::now(),
             partial: Default::default(),
             notes: String::new(),
+            hears: Arc::new(AtomicBool::new(true)),
             problem: None,
             stop: None,
         }
@@ -224,13 +233,13 @@ impl Meetings {
             lines: state.lines[state.lines.len().saturating_sub(SHOWN)..].to_vec(),
             partial: state.partial.clone(),
             notes: state.notes.clone(),
+            hears: state.hears.load(Ordering::Relaxed),
             problem: state.problem.clone(),
         }
     }
 
     fn show(&self) {
-        self.events
-            .send(CoreEvent::Meeting(Box::new(self.view())));
+        self.events.send(CoreEvent::Meeting(Box::new(self.view())));
     }
 
     /// Changes the state of meeting `run` and shows it; false when that
@@ -263,10 +272,7 @@ impl Meetings {
         let run = {
             let mut state = self.state();
 
-            if !matches!(
-                state.phase,
-                Phase::Idle | Phase::Failed { kept: false, .. }
-            ) {
+            if !matches!(state.phase, Phase::Idle | Phase::Failed { kept: false, .. }) {
                 return;
             }
 
@@ -287,6 +293,16 @@ impl Meetings {
         if let Some(stop) = self.state().stop.take() {
             let _ = stop.send(());
         }
+    }
+
+    /// Stops writing down what the user says, or starts again.
+    pub fn set_hears(&self, on: bool) {
+        {
+            let mut state = self.state();
+            state.hears.store(on, Ordering::Relaxed);
+            state.partial[Side::Mine as usize].clear();
+        }
+        self.show();
     }
 
     /// Goes on with a recording whose notes were not written.
@@ -352,7 +368,12 @@ impl Meetings {
         };
         let problem = audio.as_ref().err().map(|e| {
             log::warn!("a meeting goes on without the microphone: {e:#}");
-            if e.is::<MicDenied>() { MIC_DENIED } else { NO_MIC }.to_owned()
+            if e.is::<MicDenied>() {
+                MIC_DENIED
+            } else {
+                NO_MIC
+            }
+            .to_owned()
         });
 
         let began = Instant::now();
@@ -392,9 +413,12 @@ impl Meetings {
         self.runtime
             .spawn(async move { me.words(run, Side::Theirs, hear_them).await });
         let me = self.clone();
-        self.runtime.spawn(async move { me.notes_so_far(run).await });
+        self.runtime
+            .spawn(async move { me.notes_so_far(run).await });
 
+        let hears = self.state().hears.clone();
         let kept = keep(
+            &hears,
             (my_sound, mine, my_words),
             (their_sound, theirs, their_words),
             stopped,
@@ -666,6 +690,7 @@ type Heard<T> = (Receiver<T>, Track, Sender<Vec<u8>>);
 /// Writes both sides to disk, and hands them on for the live words, until
 /// told to stop or neither has sound any more.
 async fn keep(
+    hears: &AtomicBool,
     (mut my_sound, mut mine, my_words): Heard<MicChunk>,
     (mut their_sound, mut theirs, their_words): Heard<Vec<u8>>,
     mut stopped: oneshot::Receiver<()>,
@@ -674,6 +699,11 @@ async fn keep(
         let written = tokio::select! {
             _ = &mut stopped => break Ok(()),
             Some(chunk) = my_sound.recv() => {
+                if !hears.load(Ordering::Relaxed) {
+                    // The track fills what is left out with silence.
+                    continue;
+                }
+
                 let written = mine.push(&chunk.pcm);
                 // Live words that fall behind miss a stretch.
                 let _ = my_words.try_send(chunk.pcm);

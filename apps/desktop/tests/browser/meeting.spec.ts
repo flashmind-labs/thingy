@@ -5,7 +5,7 @@ interface MeetingHarness { emit(payload: unknown): void; calls: { command: strin
 const harness = (page: Page) => page.evaluate(() => (Reflect.get(window, "__meeting") as MeetingHarness).calls);
 const called = async (page: Page, command: string) => (await harness(page)).filter(call => call.command === command).map(call => call.args);
 
-const nothing = { lines: [], partial: ["", ""], notes: "", problem: null };
+const nothing = { lines: [], partial: ["", ""], notes: "", hears: true, problem: null };
 const show = (page: Page, view: Record<string, unknown>) => page.evaluate(sent => (Reflect.get(window, "__meeting") as MeetingHarness).emit(sent), { ...nothing, ...view });
 
 /// Opens the meeting window's page on a stubbed native side, with `view` going on already.
@@ -43,6 +43,8 @@ test("a call shows who says what, the notes so far and how long it records", asy
   // The window grows with what it shows.
   await expect.poll(async () => (await called(page, "meeting_fit")).at(-1)!.height as number).toBeGreaterThan(short + 100);
 
+  await page.getByRole("button", { name: "Turn your microphone off" }).click();
+  await expect.poll(() => called(page, "meeting_mic")).toEqual([{ on: false }]);
   await page.getByRole("button", { name: "Stop" }).click();
   expect(await called(page, "meeting_stop")).toHaveLength(1);
   await show(page, { phase: "listening" });

@@ -211,6 +211,7 @@ pub fn run_with(context: tauri::Context) {
             meeting::meeting_discard,
             meeting::meeting_fit,
             meeting::meeting_later,
+            meeting::meeting_mic,
             meeting::meeting_retry,
             meeting::meeting_start,
             meeting::meeting_state,
