@@ -1658,6 +1658,7 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .oui-tab { min-height: 28px; padding: 0 13px; border: 0; border-radius: 999px; background: none; font: 500 12.5px/1 var(--body); color: var(--muted); cursor: pointer }
 .oui-tab[aria-selected="true"] { background: var(--elev); color: var(--fg); box-shadow: 0 1px 3px color-mix(in srgb, var(--shade) 18%, transparent) }
 .oui-tab:focus-visible, .oui-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.oui-waits { display: grid; place-items: center; min-width: 40px; min-height: 40px; padding: 4px 8px; border: 1px dashed var(--border-hi); border-radius: var(--radius-sm); color: var(--muted); font-size: 12px; overflow-wrap: anywhere }
 .oui-goes { font-size: .85em; font-weight: 400; opacity: .7; overflow-wrap: anywhere }
 .oui-link .oui-goes { display: inline-block; margin-left: 4px }
 .oui-btn .oui-goes { margin-left: 6px }

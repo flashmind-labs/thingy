@@ -9,7 +9,7 @@ import { z } from "zod/v4";
 import { ChartPlot } from "../chat/chart-plot.tsx";
 import { chartColor, type Chart } from "../chat/charts.ts";
 import { webUrl } from "../share/held-picture.ts";
-import { FixedPictures, useHeldPicture } from "../share/held-picture-view.tsx";
+import { useHeldPicture } from "../share/held-picture-view.tsx";
 import { stepsOf } from "./openui-rest.ts";
 import { linePlot } from "./openui-lines.ts";
 import { eventPick, mediaPick, placePick, productPick, type Pick } from "./openui-picks.ts";
@@ -58,20 +58,16 @@ function usePictureState(url: string | null): [PictureState, (state: PictureStat
   return [seen.url === url ? seen.state : "loading", state => setSeen({ url, state })];
 }
 
-/// A picture out of sight loads later. In a card that loads data all load at once: else that data,
-/// which can move or unfold one, would pick what the card asks for.
-const useLoading = (): "eager" | "lazy" => useContext(FixedPictures)?.loads ? "eager" : "lazy";
-
 /// A product thumbnail over its placeholder once loaded; a broken one collapses away.
 function ProductThumb({ url }: { url: string }) {
-  const [state, setState] = usePictureState(url), loading = useLoading();
+  const [state, setState] = usePictureState(url);
   if (state === "broken") return null;
   return (
     <span className="oui-prod-img">
       <img
         src={url}
         alt=""
-        loading={loading}
+        loading="lazy"
         className={state === "shown" ? "on" : undefined}
         onLoad={() => setState("shown")}
         onError={() => setState("broken")}
@@ -225,7 +221,7 @@ const ImageView = defineComponent({
   }),
   component: ({ props }) => {
     const href = safeWebUrl(props.url);
-    const [state, setState] = usePictureState(href), loading = useLoading();
+    const [state, setState] = usePictureState(href);
     const held = useHeldPicture(href, props.alt ?? props.caption ?? "");
     if (held) return held;
     if (!href || state === "broken") return null;
@@ -237,7 +233,7 @@ const ImageView = defineComponent({
           <img
             src={href}
             alt={props.alt ?? props.caption ?? ""}
-            loading={loading}
+            loading="lazy"
             className={state === "shown" ? "on" : undefined}
             onLoad={() => setState("shown")}
             onError={() => setState("broken")}

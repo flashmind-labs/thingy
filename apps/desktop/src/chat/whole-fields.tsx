@@ -1,4 +1,4 @@
-// The fields of a card that asks to keep something from a shared chat. They show whole, or
+// The fields of a card that asks to keep something with text of someone else (`showsAll`). They show whole, or
 // folded under a button that says how much more there is, and until all of it showed nothing
 // allows the card: not its buttons, and not the keys.
 import { useCallback } from "react";

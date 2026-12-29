@@ -58,9 +58,9 @@ pub struct Click {
     pub ask: Option<Ask>,
 }
 
-/// How the server ends the action of a card that would keep something from a
-/// chat another person shared.
-const FROM_SHARED_CHAT: &str = " from a shared chat";
+/// How the server ends the action of a card whose text can be someone else's:
+/// from a chat another person shared, or from what started the run.
+const FROM_OTHERS: [&str; 2] = [" from a shared chat", " from an outside event"];
 
 /// The question `notice` asks, if it asks one that a notification can answer.
 pub fn ask(notice: &Notice) -> Option<Ask> {
@@ -73,7 +73,9 @@ pub fn ask(notice: &Notice) -> Option<Ask> {
 
     // A notification cuts long text, and this one can be another person's: only
     // the chat, which shows all of it, allows it.
-    if pending.approval.action.ends_with(FROM_SHARED_CHAT) {
+    let action = &pending.approval.action;
+
+    if FROM_OTHERS.iter().any(|ending| action.ends_with(ending)) {
         return None;
     }
 

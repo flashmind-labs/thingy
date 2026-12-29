@@ -10,13 +10,13 @@ export interface AtRest {
   /// picture loads with no press.
   fixedPage(address: string): boolean;
   fixedPicture(address: string): boolean;
-  /// Whether the card loads anything.
-  loads: boolean;
+  /// Whether the card runs a query on anything but prices, so what it shows can tell of the user.
+  personal: boolean;
   /// Each request a query makes with the values of the text alone, by its key.
   requests: ReadonlySet<string>;
 }
 
-const NOTHING: AtRest = { fixedPage: () => false, fixedPicture: () => false, loads: true, requests: new Set() };
+const NOTHING: AtRest = { fixedPage: () => false, fixedPicture: () => false, personal: true, requests: new Set() };
 
 /// One spelling of an address, as the page that opens it reads it.
 function spelled(address: string): string {
@@ -78,17 +78,17 @@ function restOf(source: string, library: Library): AtRest {
   const elements = [...elementsIn(evaluateRoot(card, { ctx: text, library, store: null }))];
   const pages = spelledAll(elements.flatMap(({ typeName, props }) => pagesOf(typeName, props))), pictures = spelledAll(elements.map(({ typeName, props }) => pictureOf(typeName, props)));
   // The marks of a stored message could hide a query from this parser.
-  const loads = card.queryStatements.length > 0 || card.mutationStatements.length > 0 || source.includes("]]>");
+  const hidden = source.includes("]]>"), tools = [...card.queryStatements, ...card.mutationStatements].map(({ toolAST }) => toolAST);
 
   // With nothing to load, the reader alone picks what shows, among what the text says.
-  if (!loads) {
+  if (!hidden && !tools.length) {
     for (const address of spelledAll(tokenize(source).map(({ v }) => v))) { pages.add(address); pictures.add(address); }
   }
 
   return {
     fixedPage: address => pages.has(spelled(address)),
     fixedPicture: address => pictures.has(spelled(address)),
-    loads,
+    personal: hidden || tools.some(tool => tool?.k !== "Str" || tool.v !== "stock_quote"),
     requests: new Set(requests),
   };
 }

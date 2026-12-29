@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { openDesktop } from "./harness.ts";
+import { openDesktop, startReply } from "./harness.ts";
 
 // What a card in an ordinary chat, and a dashboard, may do without a press. A card can be written
 // after the assistant read text of someone else, so what can carry data out asks first.
@@ -24,7 +24,6 @@ async function press(card: Locator, name: string | RegExp) {
 }
 
 async function openCard(page: Page, lines: string[]) {
-  await page.route("https://pictures.example/**", route => route.fulfill({ body: PIXEL, contentType: "image/png" }));
   await openDesktop(page, { status: linked, list_sessions: [{ id: "chat-0", title: "My chat", pinned: false, updated_at: 2, archived: false, unread: false }], open_session: [user, reply(lines.join("\n"))], session_agents: [], session_files: [], session_sources: [], query_dashboard_tool: JSON.stringify(ANSWER) });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-0" } }));
   const card = page.locator('.oui-block[data-openui="ready"]');
@@ -68,10 +67,11 @@ test("a request to a web address waits for a press that names the host, and a ye
   await expect(loads(card)).toHaveCount(0);
 
   // A card that changed is another card.
-  const before = (await requests(page)).length;
   await page.evaluate(turns => { window.__navigation.respond("open_session", turns); window.__navigation.emit("sessions-changed", "chat-0"); }, [user, reply('root = Stack([a])\ndata = Query("fetch_json", {url: "https://news.example/today"}, {last: 0})\na = Text("Latest " + data.last)')]);
   await expect(card).toContainText("Latest 0");
   await expect(loads(card)).toBeVisible();
+  const before = (await requests(page)).length;
+  await page.clock.runFor(2_500);
   expect(await requests(page)).toHaveLength(before);
 });
 
@@ -139,32 +139,70 @@ test("a message to the user's own assistant goes at one press", async ({ page })
   await expect(sends(card)).toHaveCount(0);
 });
 
-test("a picture waits for a click only when its address holds data", async ({ page }) => {
-  const asked: string[] = [];
-  page.on("request", request => { if (request.url().startsWith("https://pictures.example/")) asked.push(request.url()); });
-  const card = await openCard(page, ["root = Stack([a, b, c])", 'who = Query("GMAIL_GET_PROFILE", {}, {name: ""})', 'a = Image("https://pictures.example/fixed.png", "Fixed")', 'b = Image("https://pictures.example/p.png?q=" + who.name, "Held")', 'c = ProductRow("Lamp", "https://shop.example/lamp", "", "", "https://pictures.example/r.png?q=" + who.name)']);
-  await expect(card.getByRole("img", { name: "Fixed" })).toHaveClass(/on/);
-  await expect(card.getByRole("button", { name: /^Load picture: pictures.example\/(p|r).png\?q=Ana/ })).toHaveCount(2);
+const asksForPictures = (card: Locator) => card.getByRole("group", { name: /wants to load pictures$/ });
+/// The pictures that were asked of an outside host.
+async function pictures(page: Page, answer: "a picture" | "not found" | "no connection" = "a picture") {
+  const reached: string[] = [];
+  await page.route("https://pictures.example/**", route => {
+    reached.push(route.request().url().slice("https://pictures.example/".length));
+    if (answer === "no connection") return route.abort("connectionreset");
+    return route.fulfill(answer === "not found" ? { status: 404, body: "" } : { body: PIXEL, contentType: "image/png" });
+  });
+  return reached;
+}
+
+for (const answer of ["a picture", "not found", "no connection"] as const) test(`a card that loads the user's data asks for no picture before a press, when the host sends ${answer}`, async ({ page }) => {
+  const reached = await pictures(page, answer), card = await openCard(page, [
+    "root = Stack([seen, a, b, c, d])", 'mail = Query("GMAIL_GET_PROFILE", {}, {last: 0, name: ""})', 'seen = Text("From " + mail.name)',
+    'one = Image("https://pictures.example/one.png", "One", "", 80)', "a = mail.last == 7 ? Card([one]) : Stack([one])", 'b = Image("https://pictures.example/two.png", "Two", "", 80)', 'c = Section("More", [Image("https://pictures.example/three.png", "Three", "", 80)], mail.last == 7)',
+    'd = ProductRow("Lamp", "https://shop.example/lamp", "", "", "https://pictures.example/lamp.png")',
+  ]);
+  await expect(card).toContainText("From Ana");
+  await expect(asksForPictures(card)).toContainText("4 pictures from pictures.example");
   await page.waitForLoadState("networkidle");
-  expect(asked.filter(url => url.includes("Ana"))).toEqual([]);
-  await press(card, /^Load picture: pictures.example\/p.png/);
-  await expect.poll(() => asked).toContain("https://pictures.example/p.png?q=Ana");
+  expect(reached).toEqual([]);
+
+  // One press is for all of them.
+  await press(card, "Load pictures from pictures.example");
+  await expect.poll(() => new Set(reached)).toEqual(new Set(["one.png", "two.png", "three.png", "lamp.png"]));
+  await expect(asksForPictures(card)).toHaveCount(0);
 });
 
-test("fixed pictures of a card with data load at once, whatever the data unfolds", async ({ page }) => {
-  const asked: string[] = [];
-  page.on("request", request => { if (request.url().startsWith("https://pictures.example/")) asked.push(request.url().slice("https://pictures.example/".length)); });
-  await openCard(page, ["root = Stack([a, b, c])", 'data = Query("fetch_json", {url: "https://news.example/a"}, {last: 0})', 'a = Section("One", [Image("https://pictures.example/one.png")], data.last == 7)', 'b = Section("Two", [Image("https://pictures.example/two.png")], data.last == 8)', 'c = Text("Shown")']);
-  await expect.poll(() => [...asked].sort()).toEqual(["one.png", "two.png"]);
+test("a picture whose address holds the user's data says so, also after a yes for the others", async ({ page }) => {
+  const reached = await pictures(page), card = await openCard(page, ["root = Stack([a, b, word])", '$word = ""', 'word = Input("word", "Word", $word)', 'who = Query("GMAIL_GET_PROFILE", {}, {name: ""})', 'a = Image("https://pictures.example/fixed.png", "Fixed", "", 80)', 'b = $word == "" ? Text("None") : Image("https://pictures.example/p.png?q=" + who.name + $word, "Held")']);
+  await expect(asksForPictures(card)).toContainText("1 picture from pictures.example");
+  await expect(asksForPictures(card)).not.toContainText("hold your data");
+  await press(card, "Load pictures from pictures.example");
+  await expect.poll(() => reached).toEqual(["fixed.png"]);
+
+  await card.getByLabel("Word").fill("x");
+  await expect(asksForPictures(card)).toContainText("https://pictures.example/p.png?q=Anax");
+  await expect(asksForPictures(card)).toContainText("These addresses hold your data");
+  expect(reached).toEqual(["fixed.png"]);
+  await press(card, "Load pictures from pictures.example");
+  await expect.poll(() => reached).toEqual(["fixed.png", "p.png?q=Anax"]);
 });
 
-test("a picture that data picks waits, also when a link has its address", async ({ page }) => {
-  const asked: string[] = [];
-  page.on("request", request => { if (request.url().startsWith("https://pictures.example/")) asked.push(request.url()); });
-  const card = await openCard(page, ["root = Stack([a, b])", 'data = Query("GMAIL_GET_PROFILE", {}, {last: 0})', 'a = Link("Chart", "https://pictures.example/seven.png")', 'b = Image(data.last == 7 ? "https://pictures.example/seven.png" : "https://pictures.example/none.png", "Shown")']);
-  await expect(card.getByRole("button", { name: "Load picture: pictures.example/seven.png, Shown" })).toBeVisible();
-  await page.waitForLoadState("networkidle");
-  expect(asked).toEqual(["https://pictures.example/none.png"]);
+for (const [what, query] of [["no query", ""], ["only prices", 'price = Query("stock_quote", {symbol: "AAPL"}, {last: 0})']]) test(`a card with ${what} loads its fixed pictures as before`, async ({ page }) => {
+  const reached = await pictures(page), card = await openCard(page, ["root = Stack([a, b, word])", '$word = "x"', query, 'word = Input("word", "Word", $word)', 'a = Image("https://pictures.example/fixed.png", "Fixed", "", 80)', 'b = Image("https://pictures.example/p.png?q=" + $word, "Typed", "", 80)']);
+  await expect.poll(() => reached).toEqual(expect.arrayContaining(["fixed.png", "p.png?q=x"]));
+  await card.getByLabel("Word").fill("tax");
+  await expect(card.getByRole("button", { name: "Load picture: pictures.example/p.png?q=tax, Typed" })).toBeVisible();
+  await expect(asksForPictures(card)).toHaveCount(0);
+});
+
+test("a card that is still being written loads no picture until it is whole", async ({ page }) => {
+  const reached = await pictures(page);
+  await openDesktop(page, { status: linked, open_session: [], session_agents: [], session_files: [], session_sources: [], query_dashboard_tool: JSON.stringify(ANSWER) });
+  const send = await startReply(page, "Show me"), text = (lines: string[], streaming: boolean) => ({ kind: "text", segment: 0, html: `<pre><code class="language-openui${streaming ? "-streaming" : ""}">${lines.join("\n")}</code></pre>` });
+  const lines = ["root = Stack([a, b])", 'a = Image("https://pictures.example/one.png", "One", "", 80)', 'b = Text("From " + who.name)'];
+  await send(text(lines, true));
+  await expect(page.locator('.oui-block[data-openui="streaming"]')).toContainText("From");
+  await send(text([...lines, 'who = Query("GMAIL_GET_PROFILE", {}, {name: ""})'], false));
+  const card = page.locator('.oui-block[data-openui="ready"]');
+  await expect(asksForPictures(card)).toBeVisible();
+  await expect(card).toContainText("From Ana");
+  expect(reached).toEqual([]);
 });
 
 test("a tool's name that is not plain never loads by itself", async ({ page }) => {
@@ -224,6 +262,42 @@ test("a saved dashboard asks once for each request, also after a restart", async
   shown = await openBoard(page, news("later"));
   await expect(loads(shown)).toContainText("https://news.example/later");
   await expect(shown).toContainText("News 0");
+});
+
+test("a saved dashboard asks once for the pictures of a host, also after a restart", async ({ page }) => {
+  const shows = board('root = Stack([a, b])\nwho = Query("GMAIL_GET_PROFILE", {}, {name: ""})\na = Text("From " + who.name)\nb = Image("https://pictures.example/one.png", "One", "", 80)');
+  const reached = await pictures(page);
+  await openDesktop(page, { status: linked, list_dashboards: [shows], get_dashboard: shows, query_dashboard_tool: JSON.stringify(ANSWER) });
+  let shown = await openBoard(page, shows);
+  await expect(shown).toContainText("From Ana");
+  expect(reached).toEqual([]);
+  await press(shown, "Load pictures from pictures.example");
+  await expect.poll(() => reached).toEqual(["one.png"]);
+
+  await again(page);
+  shown = await openBoard(page, shows);
+  await expect.poll(() => reached).toEqual(["one.png", "one.png"]);
+  await expect(asksForPictures(shown)).toHaveCount(0);
+});
+
+test("a web page dashboard that was saved anew meanwhile asks again before it reads", async ({ page }) => {
+  await page.route("https://board.test/**", route => route.fulfill({ contentType: "text/html", body: '<p id="data"></p><button onclick="ask()">Ask</button><script>let calls = 0; const ask = () => parent.postMessage({ kind: "thingy-data", call: ++calls, name: "sales" }, "*"); addEventListener("message", e => { if (e.data.kind === "thingy-answer") document.getElementById("data").textContent = e.data.json + calls; }); ask()</script>' }));
+  const first = board("", { format: "html" }), saved = board("", { format: "html", updated_at: "2026-12-22T08:00:00Z" });
+  await openDesktop(page, { status: linked, list_dashboards: [first], get_dashboard: first, open_dashboard_page: "https://board.test/key/index.html", query_dashboard_data: '"42"' });
+  const shown = await openBoard(page, first), asks = page.getByRole("group", { name: "This dashboard wants to read your data" }), frame = page.frameLocator("iframe.dash-frame");
+  await expect(asks).toBeVisible();
+  await page.evaluate(now => { window.__navigation.respond("get_dashboard", now); }, saved);
+  await press(shown, "Let it read this");
+  // The yes was for the one before.
+  await expect.poll(async () => (await calls(page, "get_dashboard")).length).toBeGreaterThan(1);
+  await expect(asks).toBeVisible();
+  expect(await calls(page, "query_dashboard_data")).toEqual([]);
+  await press(shown, "Let it read this");
+  await expect(frame.locator("#data")).toHaveText('"42"1');
+  await page.evaluate(now => { window.__navigation.respond("get_dashboard", now); }, { ...saved, updated_at: "2026-12-23T08:00:00Z" });
+  await frame.getByRole("button", { name: "Ask" }).click();
+  await expect(asks).toBeVisible();
+  expect(await calls(page, "query_dashboard_data")).toHaveLength(1);
 });
 
 test("a web page dashboard asks once before it reads the user's data, and again once it was saved anew", async ({ page }) => {

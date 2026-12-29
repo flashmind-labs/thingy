@@ -6,8 +6,8 @@
 import { memo, Suspense, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createDocumentScope } from "./document-root.tsx";
 import { CopyButton, Spinner } from "./kit.tsx";
-import { FixedPictures, HoldPictures } from "../share/held-picture-view.tsx";
-import { AskToAct, AskToLoad, asksFirst, shownPage, useAskedCalls, withOffer, type Asks, type KeptYes, type Offer, type ToolRequest } from "./openui-asks.tsx";
+import { CardPicturesContext, HoldPictures } from "../share/held-picture-view.tsx";
+import { AskForPictures, AskToAct, AskToLoad, asksFirst, shownPage, useAskedCalls, usePictureAsks, withOffer, type Asks, type KeptYes, type Offer, type ToolRequest } from "./openui-asks.tsx";
 import { invoke } from "./tauri.ts";
 
 /// Sends a button's message or a form's values as the user's next message.
@@ -170,6 +170,7 @@ function LoadedBlock({ source, streaming, held, kept, onAction }: BlockProps) {
   const [version, setVersion] = useState({ count: 0, source: streaming ? null : source });
   if (!streaming && version.source !== source) setVersion({ count: version.count + (version.source === null ? 0 : 1), source });
   const { callTool, asks } = useAskedCalls(version.count, request => !rest || asksFirst(request, rest), runQuery, kept);
+  const { pictures, asks: pictureAsks } = usePictureAsks(version.count, rest, streaming, kept);
 
   const [offers, setOffers] = useState<readonly Offer[]>([]);
   useEffect(() => { setOffers([]); }, [version.count]);
@@ -181,7 +182,7 @@ function LoadedBlock({ source, streaming, held, kept, onAction }: BlockProps) {
   };
   // Once a question was here, the focus can come back to the card.
   const asked = useRef(held);
-  asked.current ||= offers.length > 0 || asks.list.length > 0;
+  asked.current ||= offers.length > 0 || asks.list.length > 0 || pictureAsks.list.length > 0;
   const offerMessage = useCallback((message: string, done: () => void) => { setOffers(waiting => withOffer(waiting, { kind: "send", message, done })); }, []);
 
   if (!loaded) return <SourceAsCode source={source} />;
@@ -189,7 +190,7 @@ function LoadedBlock({ source, streaming, held, kept, onAction }: BlockProps) {
   const empty = parsed === "empty";
 
   return (
-    <HoldPictures.Provider value={held}><FixedPictures.Provider value={rest}><SendContext.Provider value={held ? offerMessage : null}><Renderer.Root
+    <HoldPictures.Provider value={held}><CardPicturesContext.Provider value={held ? null : pictures}><SendContext.Provider value={held ? offerMessage : null}><Renderer.Root
       key={version.count}
       response={source}
       library={thingyLibrary}
@@ -218,11 +219,12 @@ function LoadedBlock({ source, streaming, held, kept, onAction }: BlockProps) {
           )}
           {!streaming && <AskToAct offers={offers} act={accept} cancel={() => setOffers([])} />}
           {!streaming && <CardAsks asks={asks} kept={kept !== null} useDataSources={useDataSources} />}
+          {!streaming && <AskForPictures asks={pictureAsks} kept={kept !== null} />}
           {/* The drawn block stays mounted under its source, so what was typed in it is kept. */}
           <Renderer.Content className="oui-body" hidden={showSource} />
           {empty && <Loading />}
         </div>
       )}
-    </Renderer.Root></SendContext.Provider></FixedPictures.Provider></HoldPictures.Provider>
+    </Renderer.Root></SendContext.Provider></CardPicturesContext.Provider></HoldPictures.Provider>
   );
 }

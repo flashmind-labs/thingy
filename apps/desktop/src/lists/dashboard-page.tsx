@@ -37,8 +37,9 @@ interface Read { name: string; run(): void }
 export function DashboardPage({ dashboard: { id, title, updated_at } }: { dashboard: Dashboard }) {
   const [page, setPage] = useState<Page>({ state: "opening" });
   const [reads, setReads] = useState<readonly Read[]>([]);
-  // A save can put another query under a name, and the app does not see which one it is.
-  const yes = useMemo(() => yesOf(id), [id]), requestOf = (name: string) => JSON.stringify(["page data", name, updated_at]);
+  // A save can put another query under a name, and the app does not see which one it is. So a yes is
+  // for the dashboard as it was saved then.
+  const yes = useMemo(() => yesOf(id), [id]), saved = useRef(updated_at), requestOf = (name: string) => JSON.stringify(["page data", name, saved.current]);
   const frame = useRef<HTMLIFrameElement | null>(null);
 
   useEffect(() => {
@@ -61,16 +62,20 @@ export function DashboardPage({ dashboard: { id, title, updated_at } }: { dashbo
         case "thingy-data":
         case "thingy-json": {
           const { call } = request;
-          const answer = () => {
-            run(id, request).then(
-              json => { post({ kind: "thingy-answer", call, ok: true, json }); },
-              (error: unknown) => { post({ kind: "thingy-answer", call, ok: false, error: String(error) }); },
-            );
-          };
+          const answer = async () => {
+            // The page can send what it reads anywhere. Public JSON it could read by itself.
+            if (request.kind === "thingy-data") {
+              const { name } = request;
+              // It can have been saved anew since it opened, or since the yes.
+              saved.current = (await invoke<Dashboard>("get_dashboard", { id })).updated_at;
+              if (!yes.has(requestOf(name))) return setReads(waiting => [...waiting, { name, run: tell }]);
+            }
 
-          // The page can send what it reads anywhere. Public JSON it could read by itself.
-          if (request.kind === "thingy-data" && !yes.has(requestOf(request.name))) setReads(waiting => [...waiting, { name: request.name, run: answer }]);
-          else answer();
+            post({ kind: "thingy-answer", call, ok: true, json: await run(id, request) });
+          };
+          const tell = () => { answer().catch((error: unknown) => { post({ kind: "thingy-answer", call, ok: false, error: String(error) }); }); };
+
+          tell();
           break;
         }
         case undefined:

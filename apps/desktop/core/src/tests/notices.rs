@@ -24,13 +24,16 @@ fn asks(action: &str) -> Notice {
 }
 
 #[test]
-fn a_notification_allows_no_save_from_a_shared_chat() {
-    let save = asks("save a memory from a shared chat");
-    assert_eq!(ask(&save), None);
-    // A click still opens the chat, where all of the text shows.
-    assert!(matches!(
-        click_target(&save),
-        CenterTarget::Chat { session: Some(_) }
-    ));
+fn a_notification_allows_no_save_that_can_hold_text_of_others() {
+    for from in ["a shared chat", "an outside event"] {
+        let save = asks(&format!("save a memory from {from}"));
+        assert_eq!(ask(&save), None, "{from}");
+        // A click still opens the chat, where all of the text shows.
+        assert!(matches!(
+            click_target(&save),
+            CenterTarget::Chat { session: Some(_) }
+        ));
+    }
+
     assert!(ask(&asks("send email")).is_some());
 }

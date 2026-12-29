@@ -1079,8 +1079,20 @@ test.describe("an added chat", () => {
     await expect.poll(async () => (await answers()).length).toBe(1);
   });
 
-  test("a save from a shared chat offers no Always", async ({ page }) => {
-    const approval = { role: "approval", query_id: "q", app: "Memory", action: "save a memory from a shared chat", fields: [], arguments: "" };
+  test("a save from an outside event is allowed only where all of its text shows, and by no key before", async ({ page }) => {
+    const approval = { role: "approval", query_id: "q", app: "Memory", action: "save a memory from an outside event", fields: [{ label: "Memory", value: `Likes tea${"\n".repeat(60)}and more` }], arguments: "" };
+    await openChat(page, { open_session: [user("Before", 1, "<p>Before</p>"), approval], answer_approval: null });
+    const card = page.locator(".dcard"), allow = card.getByRole("button", { name: /^Allow/ }).first();
+    await expect(card.getByRole("button", { name: /always/i })).toHaveCount(0);
+    await expect(card.getByRole("button", { name: /^Show all/ })).toBeVisible();
+    await expect(allow).toBeDisabled();
+    await page.keyboard.press("Meta+Enter");
+    await expect(page.locator("#keys, .dhints")).not.toContainText(/allow/i);
+    expect(await calls(page, "answer_approval")).toEqual([]);
+  });
+
+  for (const from of ["a shared chat", "an outside event"]) test(`a save from ${from} offers no Always`, async ({ page }) => {
+    const approval = { role: "approval", query_id: "q", app: "Memory", action: `save a memory from ${from}`, fields: [], arguments: "" };
     await openChat(page, { ...SHARED, open_session: [...SHARED.open_session, approval] });
     await expect(page.locator(".dcard").getByRole("button", { name: /Allow/ }).first()).toBeVisible();
     await expect(page.locator(".dcard").getByRole("button", { name: /always/i })).toHaveCount(0);

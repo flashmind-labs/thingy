@@ -2,8 +2,10 @@
 // such as a mail or a web page. So nothing that can carry data out goes by itself, nor behind a
 // label the card chose: the card first shows the whole request, page or message, and a button in the
 // app's own words says whom it reaches. Where another person's text is sure to be, all of it asks.
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Folded } from "../share/folded.tsx";
+import type { CardPictures } from "../share/held-picture-view.tsx";
+import { webUrl } from "../share/held-picture.ts";
 import { bringIntoView, pressed, pressedInView } from "../share/steady.ts";
 import { toolLabel } from "../chat/tools.ts";
 import type { AtRest } from "./openui-rest.ts";
@@ -60,6 +62,65 @@ export function useAskedCalls<T>(card: number, asks: (request: ToolRequest) => b
         kept?.add(keys);
         setList(waiting => waiting.filter(ask => !keys.has(ask.key)));
         for (const ask of mine) if (keys.has(ask.key)) ask.run();
+      },
+    },
+  };
+}
+
+// ---------- Pictures ----------
+
+/// The pictures of a card that wait, by host: how many have a fixed address, and the addresses that
+/// hold what the card loaded or the reader entered, or that it picked.
+export interface PictureAsk { host: string; fixed: number; holding: readonly string[] }
+export interface PictureAsks { list: readonly PictureAsk[]; allow(asks: readonly PictureAsk[]): void }
+
+/// A yes for the pictures of `host`. One for addresses that hold data is for the others too.
+const pictureKey = (host: string, holding: boolean) => JSON.stringify(["pictures", host, holding]);
+
+/// How version `card` of a card treats its pictures, and those that wait. In a card that runs a query
+/// on the user's data none loads by itself: which ones it draws, and when, can tell of that data.
+/// Until a card is whole, nobody knows whether it runs one.
+export function usePictureAsks(card: number, rest: AtRest | null, streaming: boolean, kept: KeptYes | null): { pictures: CardPictures; asks: PictureAsks } {
+  const [wanted, setWanted] = useState<readonly { address: string }[]>([]);
+  const [allowed, setAllowed] = useState<{ card: number; keys: ReadonlySet<string> }>({ card, keys: new Set() });
+  const yes = allowed.card === card ? allowed.keys : null;
+
+  const want = useCallback((address: string) => {
+    const one = { address };
+    setWanted(all => [...all, one]);
+    return () => setWanted(all => all.filter(each => each !== one));
+  }, []);
+  const pictures = useMemo<CardPictures>(() => {
+    const has = (host: string, holding: boolean) => { const key = pictureKey(host, holding); return yes?.has(key) || kept?.has(key) || false; };
+
+    return {
+      want,
+      leave: address => {
+        const holding = !rest?.fixedPicture(address), host = webUrl(address)?.host;
+        if (streaming) return "card's question";
+        if (rest && !rest.personal) return holding ? "own press" : "loads";
+        return host !== undefined && (has(host, true) || (!holding && has(host, false))) ? "loads" : "card's question";
+      },
+    };
+  }, [rest, streaming, yes, kept, want]);
+
+  const hosts = new Map<string, { fixed: Set<string>; holding: Set<string> }>();
+  for (const { address } of streaming ? [] : wanted) {
+    const host = webUrl(address)?.host;
+    if (host === undefined || pictures.leave(address) !== "card's question") continue;
+    const of = hosts.get(host) ?? { fixed: new Set(), holding: new Set() };
+    hosts.set(host, of);
+    (rest?.fixedPicture(address) ? of.fixed : of.holding).add(address);
+  }
+
+  return {
+    pictures,
+    asks: {
+      list: [...hosts].map(([host, { fixed, holding }]) => ({ host, fixed: fixed.size, holding: [...holding] })),
+      allow: asks => {
+        const keys = asks.map(({ host, holding }) => pictureKey(host, holding.length > 0));
+        kept?.add(keys);
+        setAllowed({ card, keys: new Set([...yes ?? [], ...keys]) });
       },
     },
   };
@@ -174,6 +235,22 @@ export function AskToLoad({ asks, current, kept }: { asks: Asks; current: readon
     </Question>}
     {!now.length && notes && <p className="oui-asks">{notes}</p>}
   </div>;
+}
+
+/// The pictures of a card that wait, over it: one press for all of those from the hosts it names.
+export function AskForPictures({ asks, kept }: { asks: PictureAsks; kept: boolean }) {
+  const at = useRef<HTMLDivElement>(null), now = asks.list.slice(0, GROUPS), later = asks.list.length - now.length, id = JSON.stringify(now);
+  const notes = [
+    now.some(ask => ask.holding.length) ? "These addresses hold your data, or were picked by it. The host reads all of an address." : "The host can tell from its pictures what this shows.",
+    later ? `${later} more ${later === 1 ? "host comes" : "hosts come"} after ${now.length === 1 ? "this" : "these"}.` : "",
+  ].filter(Boolean).join(" ");
+
+  return <div ref={at}>{now.length > 0 && <Question key={id} id={id} title={`This ${kept ? "dashboard" : "card"} wants to load pictures`} note={notes} yes={`Load pictures from ${now.map(({ host }) => host).join(", ")}`} cancel={null} run={byKey => { asks.allow(now); focusCard(at.current, byKey); }}>
+    <ul>{now.flatMap(({ host, fixed, holding }) => [
+      ...fixed ? [<li key={host}>{fixed} {fixed === 1 ? "picture" : "pictures"} from {host}</li>] : [],
+      ...holding.map(address => <li key={address}><code>{plain(address)}</code></li>),
+    ])}</ul>
+  </Question>}</div>;
 }
 
 /// What a press on the card would do, in the order it asked: open a page, or send a message as the user.
