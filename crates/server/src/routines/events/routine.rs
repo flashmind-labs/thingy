@@ -180,7 +180,7 @@ pub(super) async fn start(app: &Arc<App>, user: &Arc<User>, rows: Vec<EventRow>)
                     return;
                 }
                 Ok(None) => log::warn!(
-                    "events: a routine did not start, its events go to triage; job_id={}",
+                    "events: a routine did not start, its events are queued again; job_id={}",
                     job.id
                 ),
                 Err(error) => log::warn!(
@@ -200,6 +200,8 @@ pub(super) async fn start(app: &Arc<App>, user: &Arc<User>, rows: Vec<EventRow>)
                 .await
             {
                 Ok(0) => {}
+                // The next sweep starts it again: right away it would only fail again.
+                Ok(_) if topic == Topic::Listeners => {}
                 Ok(_) => app.events.mark_pending_now(user.id()),
                 Err(error) => log::warn!("events: unable to requeue events: {error:#}"),
             }

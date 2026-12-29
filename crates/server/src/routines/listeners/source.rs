@@ -1,11 +1,15 @@
 //! What a listener connects to, as it is saved and as the agent's tool takes it.
 
 use crate::vault::{HostPattern, SecretName};
-use serde::{Deserialize, Serialize};
+use secrecy::{ExposeSecret, SecretString};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
+use serde_json::Value;
 use std::fmt;
 use url::{Host, Url};
 
 const MAX_TEXT: usize = 2000;
+/// The most messages sent once a WebSocket is open.
+pub(super) const MAX_SENT: usize = 10;
 
 /// The Tractive hosts: one signs in and the other streams.
 pub(super) const TRACTIVE_API: &str = "graph.tractive.com";
@@ -80,9 +84,92 @@ pub struct WebSocketSource {
     pub url: Url,
     #[serde(default)]
     pub auth: Option<Auth>,
-    /// Sent once the connection is open, for a server that waits for one.
+    /// Sent in this order once the connection is open, such as a login and a subscription.
     #[serde(default)]
-    pub subscribe: Option<String>,
+    pub send: Vec<Template>,
+}
+
+/// A message to send, with `{{NAME}}` where the value of the secret `NAME` goes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Template {
+    text: String,
+    /// The secrets `text` names, in order.
+    secrets: Vec<SecretName>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("write a secret in a message as {{{{NAME}}}}, with its name in Settings > Secrets")]
+pub struct TemplateError;
+
+impl TryFrom<String> for Template {
+    type Error = TemplateError;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        let secrets = text
+            .split("{{")
+            .skip(1)
+            .map(|after| {
+                let (name, _) = after.split_once("}}").ok_or(TemplateError)?;
+                let secret: SecretName = name.parse().map_err(|_| TemplateError)?;
+                // The name is put back as it is written, so spaces around it would not match.
+                (secret.as_ref() == name)
+                    .then_some(secret)
+                    .ok_or(TemplateError)
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self { text, secrets })
+    }
+}
+
+impl From<Template> for String {
+    fn from(template: Template) -> Self {
+        template.text
+    }
+}
+
+impl AsRef<str> for Template {
+    fn as_ref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl Template {
+    pub(super) fn secrets(&self) -> &[SecretName] {
+        &self.secrets
+    }
+
+    /// The message with the value `open` gives for each secret, escaped where the message is JSON.
+    pub(super) fn fill<E>(
+        &self,
+        mut open: impl FnMut(&SecretName) -> Result<SecretString, E>,
+    ) -> Result<SecretString, E> {
+        let json = serde_json::from_str::<IgnoredAny>(&self.text).is_ok();
+        let mut rest = self.text.as_str();
+        let mut filled = String::new();
+
+        // One pass from the left, so a value that looks like a placeholder stays as it is.
+        for name in &self.secrets {
+            let Some((before, after)) = rest.split_once(&format!("{{{{{name}}}}}")) else {
+                break;
+            };
+            let secret = open(name)?;
+            filled.push_str(before);
+
+            match json {
+                true => {
+                    let quoted = Value::from(secret.expose_secret()).to_string();
+                    filled.push_str(&quoted[1..quoted.len() - 1]);
+                }
+                false => filled.push_str(secret.expose_secret()),
+            }
+
+            rest = after;
+        }
+
+        filled.push_str(rest);
+        Ok(filled.into())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,6 +237,8 @@ pub enum SourceError {
     Credentials,
     #[error("Pick at least one signal.")]
     NoSignals,
+    #[error("At most {MAX_SENT} messages can be sent once it is connected.")]
+    TooManyMessages,
     #[error("The MQTT topic is not a valid topic filter.")]
     Topic,
     #[error("{0} is too long.")]
@@ -166,7 +255,14 @@ impl Source {
             },
             Source::Http(source) => check_url(&source.url, "https"),
             Source::Websocket(source) => {
-                short("subscribe", source.subscribe.as_deref().unwrap_or_default())?;
+                if source.send.len() > MAX_SENT {
+                    return Err(SourceError::TooManyMessages);
+                }
+
+                for message in &source.send {
+                    short("A message to send", message.as_ref())?;
+                }
+
                 check_url(&source.url, "wss")
             }
             Source::Mqtt(source) => {
@@ -197,9 +293,10 @@ impl Source {
     pub(super) fn secrets(&self) -> Vec<&SecretName> {
         match self {
             Source::Tractive(source) => vec![&source.email_secret, &source.password_secret],
-            Source::Http(HttpSource { auth, .. })
-            | Source::Websocket(WebSocketSource { auth, .. }) => {
-                auth.iter().map(Auth::secret).collect()
+            Source::Http(source) => source.auth.iter().map(Auth::secret).collect(),
+            Source::Websocket(source) => {
+                let sent = source.send.iter().flat_map(Template::secrets);
+                source.auth.iter().map(Auth::secret).chain(sent).collect()
             }
             Source::Mqtt(source) => source
                 .login

@@ -7,3 +7,7 @@
   connection or a restart, and tells you when a sign-in is refused.
   A listener wakes Thingy at most 6 times an hour unless you change it; events
   past that wait for the next time.
+  Its routine starts about 2 seconds after an event. A WebSocket can log in and
+  subscribe with up to 10 messages, such as JSON-RPC, and a refused one is
+  told instead of staying quiet. Thingy can also change what a listener
+  connects to and its rules, after asking you.

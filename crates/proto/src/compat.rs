@@ -112,7 +112,7 @@ sample_values! {
             auth: Some(ListenerAuth::Query { name: "key".to_owned(), secret: "KEY".to_owned() }) },
         ListenerSource::Websocket { url: "wss://stream.example.com/".to_owned(),
             auth: Some(ListenerAuth::Header { name: "x-key".to_owned(), secret: "KEY".to_owned() }),
-            subscribe: Some("all".to_owned()) },
+            send: vec!["all".to_owned()] },
         ListenerSource::Mqtt { host: "broker.example.com".to_owned(), port: 8883, topic: "home/#".to_owned(),
             login: Some(ListenerLogin { username: "user".to_owned(), password_secret: "KEY".to_owned() }) },
     ]

@@ -35,15 +35,18 @@ use thingy_server::{
     account::{credentials::CredentialKey, user::User},
     agent::models::ModelChoices,
     api::http,
-    app::{App, ServerTools},
+    app::{Answer, App, Draws, Message, ServerTools},
     protocol::{
-        ApiError, CreateListener, DeleteListener, ListListeners, ListenerInfo, ListenerPreview,
-        ListenerRules, ListenerStarts, ListenerState, PreviewListener, UpdateListener as Update,
-        client::Client,
+        ApiError, ApprovalDecision, CreateListener, DeleteListener, DeviceKind, ListListeners,
+        ListenerInfo, ListenerPreview, ListenerRules, ListenerStarts, ListenerState,
+        PreviewListener, UpdateListener as Update, client::Client,
     },
     push::Pulse,
     routines::{events, listeners},
-    store::{ListenerRow, NewListener, RecentEvent, SecretChange, SignIn, TestDb, UpdateListener},
+    store::{
+        CreateRun, ListenerRow, NewListener, RecentEvent, SecretChange, SignIn, StoredBody, TestDb,
+        UpdateListener,
+    },
 };
 use tokio::{
     net::{TcpListener, TcpStream},
@@ -51,7 +54,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 use tokio_rustls::{TlsAcceptor, server::TlsStream};
-use tokio_tungstenite::tungstenite::Message as WsFrame;
+use tokio_tungstenite::{WebSocketStream, tungstenite::Message as WsFrame};
 use tokio_util::codec::Framed;
 use uuid::Uuid;
 
@@ -62,6 +65,9 @@ const LATITUDE: &str = "41.987654";
 const API: &str = "graph.tractive.com";
 const CHANNEL: &str = "channel.tractive.com";
 const STREAM: &str = "stream.example.test";
+
+/// What a chat message says for the model to make its next call.
+const USE_TOOL: &str = "Use the tool";
 
 /// Everything logged by this test's process, which nextest gives each test.
 static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -102,6 +108,9 @@ fn assert_logs_are_clean() {
 struct Brain {
     tasks: Mutex<Vec<String>>,
     triages: Mutex<usize>,
+    /// The tool to call when next asked to, and the id of that call.
+    tool: Mutex<Option<(String, Value)>>,
+    called: Mutex<String>,
 }
 
 #[async_trait]
@@ -126,7 +135,21 @@ impl LlmProvider for Brain {
         let task = asked.contains("Tell me about the dog") && !request.tools.is_empty();
 
         if task {
-            self.tasks.lock().unwrap().push(asked);
+            self.tasks.lock().unwrap().push(asked.clone());
+        }
+
+        let tool = (asked.contains(USE_TOOL) && !request.tools.is_empty())
+            .then(|| self.tool.lock().unwrap().take())
+            .flatten();
+
+        if let Some((name, args)) = tool {
+            let id = Uuid::new_v4().to_string();
+            *self.called.lock().unwrap() = id.clone();
+            return Box::pin(async_stream::stream! {
+                yield Ok(StreamEvent::ToolCallStart { index: 0, id, name });
+                yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments: args.to_string() });
+                yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
+            });
         }
 
         Box::pin(async_stream::stream! {
@@ -487,6 +510,17 @@ impl Harness {
             .collect()
     }
 
+    /// Sends `message` in `chat` and waits for its run to end.
+    async fn chat(&self, message: Message) {
+        let CreateRun::Created(run) = self.app.submit(&self.alice, message).await.unwrap() else {
+            panic!("the run was not created");
+        };
+        until("the run ends", async || {
+            self.app.live(&run.id).await.is_none()
+        })
+        .await;
+    }
+
     /// Waits until a routine run read `text`, and returns all the tasks so far.
     async fn told(&self, text: &str) -> Vec<String> {
         until(&format!("a routine reads {text}"), async || {
@@ -519,7 +553,13 @@ async fn start(
     events::start(
         &app,
         events::Settings {
-            batch_window: Duration::ZERO,
+            // Mail waits long, and has no triage left: nothing a listener hears depends on either.
+            batch_window: Duration::from_secs(60 * 60),
+            limits: events::Limits {
+                wakes_per_hour: 0,
+                triages_per_hour: 0,
+            },
+            listener_window: Duration::ZERO,
             tick: Duration::from_millis(20),
             sweep_every: Duration::from_millis(100),
             poll: false,
@@ -858,7 +898,7 @@ async fn a_websocket_starts_its_routine_and_reconnects() {
     let source = json!({"websocket": {
         "url": format!("wss://{STREAM}/live"),
         "auth": {"header": {"name": "x-api-key", "secret": "STREAM_KEY"}},
-        "subscribe": "doors"
+        "send": ["doors"]
     }});
     let rules = json!({"on_change": {"fields": ["/open"], "per": "/door"}});
     h.listener(source, rules, true).await;
@@ -890,6 +930,195 @@ async fn a_websocket_starts_its_routine_and_reconnects() {
 
     assert_eq!(h.events().await.len(), 2);
     assert_logs_are_clean();
+}
+
+/// The next WebSocket connection, once it sent `count` messages.
+async fn socket(
+    connections: &mut mpsc::UnboundedReceiver<TlsStream<TcpStream>>,
+    count: usize,
+) -> (WebSocketStream<TlsStream<TcpStream>>, Vec<Value>) {
+    let stream = soon("it connects", connections.recv()).await.unwrap();
+    let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+    let mut sent = Vec::new();
+
+    for _ in 0..count {
+        let message = soon("it sends", socket.next()).await.unwrap().unwrap();
+        sent.push(serde_json::from_str(message.to_text().unwrap()).unwrap());
+    }
+
+    (socket, sent)
+}
+
+#[tokio::test]
+async fn a_json_rpc_subscription_signs_in_and_tells_its_errors() {
+    let tls = Tls::new();
+    let (addr, mut connections) = tls.listen().await;
+    let h = Harness::new(&tls, &[(STREAM, addr)]).await;
+    // Quotes in it must not end the text it is put in.
+    let key = format!("{PASSWORD}\"\\,{{{{NOT_A_SECRET}}}}");
+    h.secret("STREAM_KEY", &key, &[STREAM]).await;
+    let source = json!({"websocket": {
+        "url": format!("wss://{STREAM}/rpc"),
+        "send": [
+            r#"{"jsonrpc":"2.0","id":1,"method":"login","params":["{{STREAM_KEY}}"]}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"subscribe","params":["doors"]}"#
+        ]
+    }});
+    let id = h.listener(source, json!({}), true).await;
+
+    let (mut open, sent) = socket(&mut connections, 2).await;
+    assert_eq!(sent[0]["params"], json!([key]));
+    assert_eq!(sent[1]["method"], "subscribe");
+    // The first reply to each request is no event, while a later message with its id is one.
+    for message in [
+        json!({"id": 1, "result": {"token": "new"}}),
+        json!({"id": 2, "result": "sub-1"}),
+        json!({"id": 2, "result": {"door": "front", "error": null, "key": key}}),
+    ] {
+        open.send(WsFrame::text(message.to_string())).await.unwrap();
+    }
+    let told = h.told("front").await;
+    assert_eq!(told.len(), 1);
+    assert!(told[0].contains("[SECRET]") && !told[0].contains(PASSWORD));
+    assert_eq!(h.events().await.len(), 1);
+    open.close(None).await.unwrap();
+
+    // A subscription that fails is tried again, and the error's words are not kept.
+    let error = json!({"code": -32602, "message": LATITUDE});
+    let (mut open, _) = socket(&mut connections, 2).await;
+    let reply = json!({"id": 2, "error": error}).to_string();
+    open.send(WsFrame::text(reply)).await.unwrap();
+    let (mut open, _) = socket(&mut connections, 2).await;
+    until("the error is logged", async || {
+        let logged = LOGGED.lock().unwrap();
+        logged
+            .iter()
+            .any(|line| line.contains("with an error (-32602), connecting again"))
+    })
+    .await;
+
+    // A refused sign-in is not.
+    let reply = json!({"id": 1, "error": error}).to_string();
+    open.send(WsFrame::text(reply)).await.unwrap();
+    h.status(id, "refused the saved sign-in").await;
+    assert_eq!(h.events().await.len(), 1);
+    assert_logs_are_clean();
+}
+
+#[tokio::test]
+async fn the_agent_changes_what_a_listener_connects_to_once_allowed() {
+    let tls = Tls::new();
+    let (addr, mut connections) = tls.listen().await;
+    let h = Harness::new(&tls, &[(STREAM, addr)]).await;
+    let url = format!("wss://{STREAM}/");
+    let source = json!({"websocket": {"url": url, "send": [r#"{"old":true}"#]}});
+    let id = h.listener(source, json!({}), true).await;
+    let (mut old, sent) = socket(&mut connections, 1).await;
+    assert_eq!(sent, [json!({"old": true})]);
+
+    let change = json!({
+        "id": id,
+        "source": {"websocket": {"url": url, "send": [r#"{"key":"{{STREAM_KEY}}"}"#]}},
+        "rules": {"filter": [{"field": "/door", "op": "equals", "value": "front"}]}
+    });
+    let chat = Uuid::new_v4();
+    let ask = async || {
+        *h.brain.tool.lock().unwrap() = Some(("listener_update".to_owned(), change.clone()));
+        h.chat(typed(chat, USE_TOOL)).await;
+        let shown = h.alice.session_messages(chat).await.unwrap().unwrap();
+        shown
+            .into_iter()
+            .map(|message| message.body)
+            .collect::<Vec<_>>()
+    };
+
+    // Refused before it asks, as in Settings.
+    let shown = ask().await;
+    assert!(
+        !shown
+            .iter()
+            .any(|body| matches!(body, StoredBody::Approval { .. }))
+    );
+    assert!(format!("{shown:?}").contains("no secret named STREAM_KEY"));
+    h.secret("STREAM_KEY", PASSWORD, &[STREAM]).await;
+
+    let shown = ask().await;
+    let Some(StoredBody::Approval { approval, .. }) = shown.last() else {
+        panic!("the chat ends on a card");
+    };
+    let fields: Vec<_> = approval
+        .fields
+        .iter()
+        .map(|field| (field.label.as_str(), field.value.as_str()))
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            ("Listener", "Dog tracker"),
+            (
+                "Starts it for",
+                r#"each new message when /door equals "front""#
+            ),
+            ("Connects to", format!("WebSocket at {STREAM}").as_str()),
+            ("Uses the secrets", "STREAM_KEY"),
+            ("Sends", r#"{"key":"{{STREAM_KEY}}"}"#),
+        ]
+    );
+    assert!(connections.try_recv().is_err(), "nothing changed yet");
+
+    let answer = Answer {
+        call_id: h.brain.called.lock().unwrap().clone(),
+        decision: ApprovalDecision::Allow {},
+        for_session: false,
+    };
+    h.chat(Message {
+        answer: Some(answer),
+        ..typed(chat, "")
+    })
+    .await;
+    soon("the old connection closes", async {
+        while let Some(Ok(_)) = old.next().await {}
+    })
+    .await;
+    let (mut open, sent) = socket(&mut connections, 1).await;
+    assert_eq!(sent, [json!({"key": PASSWORD})]);
+
+    for door in ["back", "front"] {
+        let message = json!({"door": door}).to_string();
+        open.send(WsFrame::text(message)).await.unwrap();
+    }
+
+    let told = h.told("front").await;
+    assert!(!told[0].contains("back"), "{}", told[0]);
+    assert_logs_are_clean();
+}
+
+fn typed(chat: Uuid, text: &str) -> Message {
+    Message {
+        session_id: chat,
+        request_id: Uuid::new_v4(),
+        message: text.into(),
+        bot_id: None,
+        cron_id: None,
+        scheduled: None,
+        always_sent: false,
+        woken: None,
+        images: Vec::new(),
+        files: Vec::new(),
+        voice: None,
+        spoken: false,
+        screen: None,
+        answer: None,
+        model: None,
+        thinking: None,
+        origin: DeviceKind::Phone {},
+        platform: None,
+        draws: Draws::default(),
+        handed: None,
+        sight: None,
+        resumed: false,
+        untrusted: false,
+    }
 }
 
 #[tokio::test]

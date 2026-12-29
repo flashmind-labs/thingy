@@ -175,3 +175,31 @@ test("the live view shows what a stream sends, and its fields fill in the rules"
     { filter: [{ field: "/room", op: "equals", value: "12" }], on_change: { fields: ["/door/state"], per: null }, id_field: null, include: ["/door/state"] },
   ]);
 });
+
+test("a WebSocket sends its messages in order, and keeps them when edited", async ({ page }) => {
+  const login = '{"id":1,"method":"login","params":["{{STREAM_KEY}}"]}', watch = '{"id":2,"method":"subscribe"}';
+  const socket = { ...door, name: "Chain", source: { websocket: { url: "wss://rpc.example.com/", auth: null, send: [login, watch] } } };
+  await openDesktop(page, { ...base, list_listeners: [], create_listener: socket, update_listener: socket });
+  const sheet = await openListeners(page);
+  const form = sheet.getByRole("form", { name: "Add a listener" });
+  await form.getByLabel("Name", { exact: true }).fill("Chain");
+  await form.getByRole("radio", { name: "WebSocket" }).click();
+  await form.getByLabel("Address").fill("wss://rpc.example.com/");
+  await form.getByLabel("What to do").fill("Tell me");
+  await form.getByLabel("Send first").fill(Array.from({ length: 11 }, () => watch).join("\n"));
+  await form.getByRole("button", { name: "Add listener" }).click();
+  await expect(form.getByRole("alert")).toHaveText("Send at most 10 messages.");
+
+  await form.getByLabel("Send first").fill(`${login}\n\n ${watch}\n`);
+  await page.evaluate(added => window.__navigation.respond("list_listeners", [added]), socket);
+  await form.getByRole("button", { name: "Add listener" }).click();
+  await expect.poll(async () => (await calls(page, "create_listener")).map(call => call.source)).toEqual([socket.source]);
+
+  // Another part saved leaves them out of the request.
+  const row = sheet.getByRole("group", { name: "Chain" });
+  await row.getByRole("button", { name: "Edit" }).click();
+  await expect(row.getByLabel("Send first")).toHaveValue(`${login}\n${watch}`);
+  await row.getByLabel("Wakes an hour").fill("12");
+  await row.getByRole("button", { name: "Save" }).click();
+  await expect.poll(async () => (await calls(page, "update_listener")).map(call => [call.source, call.wakesPerHour])).toEqual([[null, 12]]);
+});

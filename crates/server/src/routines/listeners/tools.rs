@@ -5,6 +5,7 @@ use super::{
     Rules, Source,
     check::{self, MAX_FIELDS, MAX_NAME, MAX_WAKES, Refusal, WAKES_PER_HOUR},
     preview::Preview,
+    source::MAX_SENT,
 };
 use crate::{
     account::user::User,
@@ -78,7 +79,7 @@ fn source_schema() -> Value {
             "websocket": object(json!({
                 "url": url("wss"),
                 "auth": auth,
-                "subscribe": {"type": "string", "maxLength": 2000, "description": "A message to send once connected. Never a secret."}
+                "send": {"type": "array", "maxItems": MAX_SENT, "items": {"type": "string", "minLength": 1, "maxLength": 2000}, "description": "Messages to send once connected, in order, such as a login and a subscription. A secret goes in as {{NAME}}, its name in Settings > Secrets."}
             }), json!(["url"])),
             "mqtt": object(json!({
                 "host": text("The broker's host name"),
@@ -89,6 +90,42 @@ fn source_schema() -> Value {
         },
         "minProperties": 1,
         "maxProperties": 1,
+        "additionalProperties": false
+    })
+}
+
+/// The `rules` parameter.
+fn rules_schema() -> Value {
+    let pointer = json!({"type": "string", "pattern": "^/", "maxLength": 200, "description": "A JSON pointer, such as /device/state"});
+    let pointers = json!({"type": "array", "items": pointer, "maxItems": MAX_FIELDS});
+    let object = |properties: Value, required: Value| json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false});
+    json!({
+        "type": "object",
+        "description": "Which messages start the routine; every new one without rules. Not for tractive.",
+        "properties": {
+            "filter": {
+                "type": "array",
+                "maxItems": MAX_FIELDS,
+                "description": "All must hold.",
+                "items": object(json!({
+                    "field": pointer,
+                    "op": {"type": "string", "enum": ["equals", "not_equals", "contains", "at_least", "at_most"]},
+                    "value": {"type": ["string", "number", "boolean"]}
+                }), json!(["field", "op", "value"]))
+            },
+            "on_change": {
+                "type": "object",
+                "description": "Only when one of fields changes. The first value seen starts nothing.",
+                "properties": {
+                    "fields": pointers,
+                    "per": {"type": "string", "pattern": "^/", "maxLength": 200, "description": "The field that names the thing, when several share the stream"}
+                },
+                "required": ["fields"],
+                "additionalProperties": false
+            },
+            "id_field": {"type": "string", "pattern": "^/", "maxLength": 200, "description": "The field that tells messages apart. Without it, identical messages count once."},
+            "include": {"type": "array", "items": pointer, "maxItems": MAX_FIELDS, "description": "The only fields the routine reads. All by default; leave private ones out."}
+        },
         "additionalProperties": false
     })
 }
@@ -156,6 +193,8 @@ struct UpdateArgs {
     id: Uuid,
     name: Option<String>,
     routine: Option<Uuid>,
+    source: Option<Source>,
+    rules: Option<Rules>,
     enabled: Option<bool>,
     wakes_per_hour: Option<u32>,
 }
@@ -180,7 +219,7 @@ fn field(label: &str, value: impl Into<String>) -> ApprovalField {
     }
 }
 
-/// What a source connects to and signs in with, for the card.
+/// What a source connects to, signs in with and is sent, for the card.
 fn source_fields(source: &Source) -> Vec<ApprovalField> {
     let mut fields = vec![field("Connects to", source.to_string())];
     let secrets: Vec<&str> = source
@@ -193,7 +232,24 @@ fn source_fields(source: &Source) -> Vec<ApprovalField> {
         fields.push(field("Uses the secrets", secrets.join(", ")));
     }
 
+    if let Source::Websocket(source) = source
+        && !source.send.is_empty()
+    {
+        let sent: Vec<String> = source
+            .send
+            .iter()
+            .map(|message| shown_text(message.as_ref()))
+            .collect();
+        fields.push(field("Sends", sent.join("\n")));
+    }
+
     fields
+}
+
+/// Which messages start the routine; nothing for a source that takes no rules.
+fn rules_field(source: &Source, rules: &Rules) -> Option<ApprovalField> {
+    (!matches!(source, Source::Tractive(_)))
+        .then(|| field("Starts it for", shown_text(&rules.to_string())))
 }
 
 fn an_hour(times: i32) -> String {
@@ -262,12 +318,13 @@ impl Tool for ListListenersTool {
                 .map_or("never".to_owned(), |at| at.to_rfc3339());
             let _ = writeln!(
                 text,
-                "- {} (id: {}): {}. {}. routine: {}. last event: {heard}. started it {} of {} times \
+                "- {} (id: {}): {}. {}. starts for {}. routine: {}. last event: {heard}. started it {} of {} times \
                  this hour, {} events waiting",
                 row.name,
                 row.id,
                 standing(&self.app, row, routine_on),
                 row.source,
+                row.rules,
                 row.routine_id,
                 row.wakes_used,
                 row.wakes_per_hour,
@@ -382,47 +439,13 @@ impl Tool for CreateListenerTool {
     }
 
     fn parameters(&self) -> Value {
-        let pointer = json!({"type": "string", "pattern": "^/", "maxLength": 200, "description": "A JSON pointer, such as /device/state"});
-        let pointers = json!({"type": "array", "items": pointer, "maxItems": MAX_FIELDS});
-        let object = |properties: Value, required: Value| json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false});
-        let source = source_schema();
-        let rules = json!({
-            "type": "object",
-            "description": "Which messages start the routine; every new one without rules. Not for tractive.",
-            "properties": {
-                "filter": {
-                    "type": "array",
-                    "maxItems": MAX_FIELDS,
-                    "description": "All must hold.",
-                    "items": object(json!({
-                        "field": pointer,
-                        "op": {"type": "string", "enum": ["equals", "not_equals", "contains", "at_least", "at_most"]},
-                        "value": {"type": ["string", "number", "boolean"]}
-                    }), json!(["field", "op", "value"]))
-                },
-                "on_change": {
-                    "type": "object",
-                    "description": "Only when one of fields changes. The first value seen starts nothing.",
-                    "properties": {
-                        "fields": pointers,
-                        "per": {"type": "string", "pattern": "^/", "maxLength": 200, "description": "The field that names the thing, when several share the stream"}
-                    },
-                    "required": ["fields"],
-                    "additionalProperties": false
-                },
-                "id_field": {"type": "string", "pattern": "^/", "maxLength": 200, "description": "The field that tells messages apart. Without it, identical messages count once."},
-                "include": {"type": "array", "items": pointer, "maxItems": MAX_FIELDS, "description": "The only fields the routine reads. All by default; leave private ones out."}
-            },
-            "additionalProperties": false
-        });
-
         json!({
             "type": "object",
             "properties": {
                 "name": {"type": "string", "minLength": 1, "maxLength": MAX_NAME, "description": "A short name, such as Dog tracker"},
                 "routine": {"type": "string", "minLength": 36, "maxLength": 36, "description": "The id event_routine gave"},
-                "source": source,
-                "rules": rules,
+                "source": source_schema(),
+                "rules": rules_schema(),
                 "enabled": {"type": "boolean", "description": "Whether to connect right away. Off by default."},
                 "wakes_per_hour": wakes_schema()
             },
@@ -468,6 +491,7 @@ impl Tool for CreateListenerTool {
         if !self.approved.covers(call) {
             let mut fields = vec![field("Name", shown_text(name))];
             fields.extend(source_fields(&args.source));
+            fields.extend(rules_field(&args.source, &args.rules));
             fields.push(field("Starts the routine", label(&routine)));
             fields.push(field("At most", an_hour(wakes_per_hour)));
             fields.push(field("Turned", on_off(args.enabled)));
@@ -505,10 +529,9 @@ impl Tool for UpdateListenerTool {
     }
 
     fn description(&self) -> &str {
-        "Turn an event listener on or off, rename it, give it another routine or change how often it \
-         may start it. To change what \
-         it connects to or its rules, delete it and make another, or have the user edit it in \
-         Settings > Listeners. Asks the user."
+        "Change an event listener: turn it on or off, or change its name, routine, source, rules or \
+         how often it may start its routine. Only what is given changes, but source and rules are \
+         each replaced whole. Either starts over what it last saw. Asks the user."
     }
 
     fn parameters(&self) -> Value {
@@ -518,6 +541,8 @@ impl Tool for UpdateListenerTool {
                 "id": {"type": "string", "minLength": 36, "maxLength": 36, "description": "The id from listener_list"},
                 "name": {"type": "string", "minLength": 1, "maxLength": MAX_NAME},
                 "routine": {"type": "string", "minLength": 36, "maxLength": 36, "description": "An event routine with the topic listeners"},
+                "source": source_schema(),
+                "rules": rules_schema(),
                 "enabled": {"type": "boolean"},
                 "wakes_per_hour": wakes_schema()
             },
@@ -568,13 +593,24 @@ impl Tool for UpdateListenerTool {
             fields.push(field("At most", an_hour(wakes)));
         }
 
-        if let Some(enabled) = args.enabled {
-            if enabled && let Err(why) = check::secrets(&self.user, &row.source).await {
-                return refuse(why);
-            }
+        let (source, rules) = (args.source.as_ref(), args.rules.as_ref());
 
+        if let Err(why) = check::change(&self.user, row, source, rules, args.enabled).await {
+            return refuse(why);
+        }
+
+        let next = source.unwrap_or(&row.source);
+
+        if let Some(rules) = rules {
+            fields.extend(rules_field(next, rules));
+        }
+
+        if let Some(enabled) = args.enabled {
             fields.push(field("Turned", on_off(enabled)));
-            fields.extend(source_fields(&row.source));
+        }
+
+        if source.is_some() || args.enabled.is_some() {
+            fields.extend(source_fields(next));
         }
 
         if fields.len() == 1 {
@@ -590,20 +626,19 @@ impl Tool for UpdateListenerTool {
 
         let change = UpdateListener {
             name,
+            source,
+            rules,
             routine_id: args.routine,
             enabled: args.enabled,
             wakes_per_hour,
-            ..UpdateListener::default()
         };
 
         if !self.user.update_listener(args.id, change).await? {
             return Ok(ToolResult::failure(call, UNKNOWN));
         }
 
-        match args.enabled {
-            Some(false) => self.app.listeners.close(args.id),
-            _ => self.app.listeners.refresh(),
-        }
+        // It opens again as it is now, if it is on.
+        self.app.listeners.close(args.id);
 
         Ok(ToolResult::success(call, "Changed."))
     }

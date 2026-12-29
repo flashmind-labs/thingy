@@ -16,7 +16,7 @@ export type Auth =
 export type ListenerSource =
   | { tractive: { email_secret: string; password_secret: string; signals: Signal[] } }
   | { http: { url: string; method: Method; format: StreamFormat; auth: Auth | null } }
-  | { websocket: { url: string; auth: Auth | null; subscribe: string | null } }
+  | { websocket: { url: string; auth: Auth | null; send: string[] } }
   | { mqtt: { host: string; port: number; topic: string; login: { username: string; password_secret: string } | null } };
 
 export type RuleValue = string | number | boolean;
@@ -83,7 +83,8 @@ export interface ListenerDraft {
   /// The user name, header or query parameter `auth` takes.
   auth_name: string;
   auth_secret: string;
-  subscribe: string;
+  /// The messages to send, one on each line.
+  send: string;
   host: string;
   port: string;
   topic: string;
@@ -103,7 +104,7 @@ export interface ListenerDraft {
 
 export type ListenerField =
   | "name" | "email_secret" | "password_secret" | "signals" | "url" | "auth_name" | "auth_secret" | "host" | "port" | "topic"
-  | "subscribe" | "username" | "login_secret" | "conditions" | "watch" | "per" | "id_field" | "include" | "task" | "wakes";
+  | "send" | "username" | "login_secret" | "conditions" | "watch" | "per" | "id_field" | "include" | "task" | "wakes";
 
 export interface ListenerError {
   field: ListenerField | "form";
@@ -146,10 +147,12 @@ export const OPS: readonly (readonly [Op, string])[] = [
 const NO_RULES: ListenerRules = { filter: [], on_change: null, id_field: null, include: [] };
 const MQTTS_PORT = "8883";
 const MAX_WAKES = 60;
+const MAX_SENT = 10;
+const MAX_MESSAGE = 2000;
 
 export const EMPTY: ListenerDraft = {
   name: "", kind: "http", email_secret: "", password_secret: "", signals: ["low_battery"],
-  url: "", method: "get", format: "json_lines", auth: "none", auth_name: "", auth_secret: "", subscribe: "",
+  url: "", method: "get", format: "json_lines", auth: "none", auth_name: "", auth_secret: "", send: "",
   host: "", port: MQTTS_PORT, topic: "", username: "", login_secret: "",
   conditions: [], watch: "", per: "", id_field: "", include: "", routine: null, task: "", wakes: "6",
 };
@@ -169,8 +172,8 @@ function sourceDraft(source: ListenerSource): Partial<ListenerDraft> {
     return { kind: "http", url, method, format, ...authDraft(auth) };
   }
   if ("websocket" in source) {
-    const { url, auth, subscribe } = source.websocket;
-    return { kind: "websocket", url, subscribe: subscribe ?? "", ...authDraft(auth) };
+    const { url, auth, send } = source.websocket;
+    return { kind: "websocket", url, send: send.join("\n"), ...authDraft(auth) };
   }
   const { host, port, topic, login } = source.mqtt;
   return { kind: "mqtt", host, port: String(port), topic, username: login?.username ?? "", login_secret: login?.password_secret ?? "" };
@@ -212,6 +215,7 @@ export function withCondition(draft: ListenerDraft): ListenerDraft {
 }
 
 const pointers = (typed: string) => typed.split(",").map(field => field.trim()).filter(field => field !== "");
+const messages = (typed: string) => typed.split("\n").map(message => message.trim()).filter(message => message !== "");
 const isPointer = (field: string) => field.startsWith("/") && field.length <= 200;
 const POINTER = "Write each field as a path, such as /device/state.";
 
@@ -232,7 +236,11 @@ function sourceProblem(draft: ListenerDraft): ListenerError | null {
       return missing("email_secret", secret) ?? missing("password_secret", secret)
         ?? (draft.signals.length === 0 ? { field: "signals", message: "Pick at least one." } : null);
     case "http": return address("https") ?? auth();
-    case "websocket": return address("wss") ?? auth();
+    case "websocket": {
+      const sent = messages(draft.send);
+      if (sent.length > MAX_SENT) return address("wss") ?? auth() ?? { field: "send", message: `Send at most ${MAX_SENT} messages.` };
+      return address("wss") ?? auth() ?? (sent.every(message => message.length <= MAX_MESSAGE) ? null : { field: "send", message: `A message can have at most ${MAX_MESSAGE} characters.` });
+    }
     case "mqtt": {
       if (draft.host.trim() === "") return { field: "host", message: "Enter the broker's host name." };
       const port = Number(draft.port);
@@ -286,7 +294,7 @@ function sourceOf(draft: ListenerDraft): ListenerSource {
   switch (draft.kind) {
     case "tractive": return { tractive: { email_secret: draft.email_secret, password_secret: draft.password_secret, signals: SIGNALS.map(([signal]) => signal).filter(signal => draft.signals.includes(signal)) } };
     case "http": return { http: { url: draft.url.trim(), method: draft.method, format: draft.format, auth: authOf(draft) } };
-    case "websocket": return { websocket: { url: draft.url.trim(), auth: authOf(draft), subscribe: draft.subscribe.trim() || null } };
+    case "websocket": return { websocket: { url: draft.url.trim(), auth: authOf(draft), send: messages(draft.send) } };
     case "mqtt": return { mqtt: { host: draft.host.trim(), port: Number(draft.port), topic: draft.topic.trim(), login: draft.username.trim() === "" ? null : { username: draft.username.trim(), password_secret: draft.login_secret } } };
   }
 }

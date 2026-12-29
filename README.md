@@ -236,7 +236,7 @@ start one event routine.
 | Source | What it connects to |
 | --- | --- |
 | `http` | A response that stays open: JSON lines or server-sent events |
-| `websocket` | `wss://`, with an optional first message |
+| `websocket` | `wss://`, with up to 10 messages to send first, such as a login and a JSON-RPC subscription |
 | `mqtt` | MQTT 3.1.1 over TLS, port 8883 by default |
 | `tractive` | The pet trackers of a Tractive account |
 
@@ -264,6 +264,9 @@ How it behaves:
 - A new source or new rules start over: the first value seen starts nothing.
 - Settings and what was last seen are in Postgres, so a restart goes on where
   it was. Tokens stay in memory, so a restart signs in again.
+- A WebSocket message to send can hold a secret, as `{{NAME}}`. The first reply
+  to a request with an `id` is not an event. An error in it ends the connection:
+  it is tried again, or stops when the message held a secret.
 - Secrets go only over TLS, to hosts they are allowed for, at public
   addresses. Redirects are not followed. The logs hold no messages, secrets or
   positions.
@@ -277,7 +280,8 @@ Limits:
 
 - What happens while the connection is down is missed, unless the source sends
   it again.
-- Events are batched for about 90 seconds before the routine starts.
+- The routine starts about 2 seconds after an event. Six events a few seconds
+  apart can use all 6 starts of the hour, and the next one then waits.
 - A preview ends after 5 minutes or 500 messages, saves nothing, and is not
   offered for Tractive, whose messages say where the pet is.
 - Without `id_field` or `on_change`, identical messages count once in 14 days.

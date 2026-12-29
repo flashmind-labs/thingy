@@ -27,6 +27,9 @@ pub(crate) enum Failure {
     NoSecret(SecretName),
     #[error("the secret {0} is not allowed for every host it connects to")]
     SecretHost(SecretName),
+    /// An error in the reply to a request it was sent, with the code the reply gives.
+    #[error("it answered a message sent to it with an error{}", .0.map(|code| format!(" ({code})")).unwrap_or_default())]
+    Rejected(Option<i64>),
     #[error("its settings are no longer taken")]
     Settings,
     #[error("it answered {status}")]

@@ -1,13 +1,19 @@
 //! WebSocket streams over the listeners' own connection, so their address is checked.
+//!
+//! Many speak JSON-RPC or something like it: a request sent has an `id`, and the first message with
+//! that `id` and a `result` or an `error` is its reply. A reply is no event, and one with an error
+//! ends the connection, which would otherwise stay open and say nothing.
 
 use super::{
-    WebSocketSource,
+    Template, WebSocketSource,
     adapter::{Adapter, Dial, Failure, MAX_MESSAGE, Messages},
     http::sign,
 };
 use async_trait::async_trait;
 use futures::{SinkExt, StreamExt};
 use reqwest::StatusCode;
+use secrecy::ExposeSecret;
+use serde_json::Value;
 use tokio::time::timeout;
 use tokio_tungstenite::{
     client_async_with_config,
@@ -39,9 +45,13 @@ impl Adapter for WebSocketAdapter {
             .map_err(|_| Failure::Silent)?
             .map_err(refusal)?;
 
-        if let Some(subscribe) = &self.0.subscribe {
+        let mut asked = Vec::new();
+
+        for message in &self.0.send {
+            let filled = message.fill(|secret| dial.secret(secret, &[host]))?;
+            asked.extend(Asked::of(message));
             socket
-                .send(Frame::text(subscribe.clone()))
+                .send(Frame::text(filled.expose_secret()))
                 .await
                 .map_err(|_| Failure::Closed)?;
         }
@@ -49,15 +59,15 @@ impl Adapter for WebSocketAdapter {
         let idle = dial.idle;
         Ok(async_stream::try_stream! {
             // A quiet server is asked once whether it is still there.
-            let mut asked = false;
+            let mut pinged = false;
 
             loop {
                 let frame = match timeout(idle / 2, socket.next()).await {
                     Ok(Some(frame)) => frame.map_err(ended)?,
                     Ok(None) => Err(Failure::Closed)?,
-                    Err(_) if asked => Err(Failure::Silent)?,
+                    Err(_) if pinged => Err(Failure::Silent)?,
                     Err(_) => {
-                        asked = true;
+                        pinged = true;
                         socket
                             .send(Frame::Ping(Default::default()))
                             .await
@@ -65,10 +75,13 @@ impl Adapter for WebSocketAdapter {
                         continue;
                     }
                 };
-                asked = false;
+                pinged = false;
 
                 match frame {
-                    Frame::Text(text) => yield text.to_string(),
+                    Frame::Text(text) => match reply(&mut asked, &text)? {
+                        Reply::Taken => {}
+                        Reply::None => yield text.to_string(),
+                    },
                     Frame::Close(_) => Err(Failure::Closed)?,
                     // tungstenite answers pings itself.
                     _ => {}
@@ -76,6 +89,64 @@ impl Adapter for WebSocketAdapter {
             }
         }
         .boxed())
+    }
+}
+
+/// A request sent to the server that it has not answered.
+struct Asked {
+    id: Value,
+    /// Whether it holds a secret, so that an error is a refused sign-in.
+    signs_in: bool,
+}
+
+impl Asked {
+    /// `None` for a message without an `id`, which gets no reply that could be told apart.
+    fn of(message: &Template) -> Option<Self> {
+        let sent: Value = serde_json::from_str(message.as_ref()).ok()?;
+        let id = sent.get("id").filter(|id| !id.is_null())?.clone();
+        Some(Self {
+            id,
+            signs_in: !message.secrets().is_empty(),
+        })
+    }
+}
+
+enum Reply {
+    /// It answered one of the requests.
+    Taken,
+    /// It is a message of its own.
+    None,
+}
+
+/// Whether `text` answers one of `asked`, which is then answered. Later messages with its `id` are
+/// events: some servers put the subscription's on each of them.
+fn reply(asked: &mut Vec<Asked>, text: &str) -> Result<Reply, Failure> {
+    if asked.is_empty() {
+        return Ok(Reply::None);
+    }
+
+    let Ok(message) = serde_json::from_str::<Value>(text) else {
+        return Ok(Reply::None);
+    };
+    let error = message.get("error").filter(|error| !error.is_null());
+
+    if error.is_none() && message.get("result").is_none() {
+        return Ok(Reply::None);
+    }
+
+    let Some(index) = asked
+        .iter()
+        .position(|asked| message.get("id") == Some(&asked.id))
+    else {
+        return Ok(Reply::None);
+    };
+    let answered = asked.remove(index);
+
+    match error {
+        None => Ok(Reply::Taken),
+        Some(_) if answered.signs_in => Err(Failure::Refused),
+        // Its words may hold anything, so only the code is kept.
+        Some(error) => Err(Failure::Rejected(error.get("code").and_then(Value::as_i64))),
     }
 }
 

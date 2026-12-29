@@ -1,7 +1,12 @@
 //! What a listener must meet before it is saved, for the agent's tools and for Settings.
 
 use super::{Rules, Source, source::SourceError};
-use crate::{account::user::User, routines::events::Topic, vault::HostPattern, vault::SecretName};
+use crate::{
+    account::user::User,
+    routines::events::Topic,
+    store::ListenerRow,
+    vault::{HostPattern, SecretName},
+};
 use flashmind::cron::CronJob;
 use uuid::Uuid;
 
@@ -127,6 +132,28 @@ pub(crate) async fn secrets(user: &User, source: &Source) -> Result<(), Refusal>
                 hosts: missing.join(" and "),
             });
         }
+    }
+
+    Ok(())
+}
+
+/// Checks a new source or new rules for the listener `old`, and its secrets when it gets a source
+/// or is turned on.
+pub(crate) async fn change(
+    user: &User,
+    old: &ListenerRow,
+    source: Option<&Source>,
+    rules: Option<&Rules>,
+    enabled: Option<bool>,
+) -> Result<(), Refusal> {
+    let next = source.unwrap_or(&old.source);
+
+    if source.is_some() || rules.is_some() {
+        settings(next, rules.unwrap_or(&old.rules))?;
+    }
+
+    if source.is_some() || enabled == Some(true) {
+        secrets(user, next).await?;
     }
 
     Ok(())

@@ -1,11 +1,11 @@
 //! The path every account event takes: filtered, stored once, batched per user and triaged.
 
 use super::{
-    AppEvent, EventApp,
+    AppEvent, EventApp, EventKind,
     limit::{self, LimitedRun, Limits},
     poll,
     realtime::{self, Listener},
-    triage, triggers,
+    routine, triage, triggers,
 };
 use crate::{
     account::user::User,
@@ -52,6 +52,8 @@ const LABEL_CHARS: usize = 60;
 pub struct Settings {
     /// How long after a user's first waiting event the batch goes out.
     pub batch_window: Duration,
+    /// The same for what listeners heard, only to put messages sent together in one run.
+    pub listener_window: Duration,
     /// How often waiting batches are checked.
     pub tick: Duration,
     pub limits: Limits,
@@ -71,7 +73,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             batch_window: Duration::from_secs(90),
-            tick: Duration::from_secs(10),
+            listener_window: Duration::from_secs(2),
+            tick: Duration::from_secs(1),
             limits: Limits {
                 wakes_per_hour: 6,
                 triages_per_hour: 30,
@@ -99,6 +102,8 @@ pub struct Hub {
     stop: CancellationToken,
     /// Users with stored events waiting for a wake, and since when.
     pending: Mutex<HashMap<String, Instant>>,
+    /// The same for what their listeners heard, which no triage reads.
+    heard: Mutex<HashMap<String, Instant>>,
     limits: Mutex<Limits>,
     /// Each user's realtime channel, by user id.
     listeners: Mutex<HashMap<String, Listener>>,
@@ -113,6 +118,7 @@ impl Default for Hub {
             receiver: Mutex::new(Some(receiver)),
             stop: CancellationToken::new(),
             pending: Mutex::default(),
+            heard: Mutex::default(),
             limits: Mutex::new(Settings::default().limits),
             listeners: Mutex::default(),
             tasks: Mutex::default(),
@@ -171,20 +177,28 @@ impl Hub {
         lock(&self.pending).entry(user.to_owned()).or_insert(since);
     }
 
-    /// The users whose batch has waited `window`, taken off the list.
-    fn due(&self, now: Instant, window: Duration) -> Vec<String> {
-        let mut pending = lock(&self.pending);
-        let due: Vec<String> = pending
-            .iter()
-            .filter(|(_, since)| now.saturating_duration_since(**since) >= window)
-            .map(|(user, _)| user.clone())
-            .collect();
-        for user in &due {
-            pending.remove(user);
-        }
-
-        due
+    /// Starts `user`'s routines for what their listeners heard, soon.
+    fn mark_heard(&self, user: &str) {
+        lock(&self.heard)
+            .entry(user.to_owned())
+            .or_insert_with(Instant::now);
     }
+}
+
+/// The users in `waiting` whose batch has waited `window`, taken off it.
+fn due(waiting: &Mutex<HashMap<String, Instant>>, now: Instant, window: Duration) -> Vec<String> {
+    let mut waiting = lock(waiting);
+    let due: Vec<String> = waiting
+        .iter()
+        .filter(|(_, since)| now.saturating_duration_since(**since) >= window)
+        .map(|(user, _)| user.clone())
+        .collect();
+
+    for user in &due {
+        waiting.remove(user);
+    }
+
+    due
 }
 
 /// Starts the worker, the sweep and, with Composio, the realtime channel. Only the first call counts.
@@ -249,7 +263,12 @@ pub async fn accept(app: &App, user: &User, event: AppEvent) -> Result<Accepted>
         event.kind.as_ref(),
         event.source.as_ref()
     );
-    app.events.mark_pending_now(user.id());
+
+    match event.kind {
+        EventKind::Listener => app.events.mark_heard(user.id()),
+        _ => app.events.mark_pending_now(user.id()),
+    }
+
     Ok(Accepted::Stored(id))
 }
 
@@ -280,7 +299,29 @@ async fn work(app: Arc<App>, mut receiver: mpsc::Receiver<Incoming>, settings: S
                     log::warn!("events: unable to store an event: {error:#}; user={user}");
                 }
             }
-            _ = ticks.tick() => flush(&app, &settings).await,
+            _ = ticks.tick() => {
+                flush_heard(&app, settings.listener_window).await;
+                flush(&app, &settings).await;
+            }
+        }
+    }
+}
+
+/// Starts the routines of due listener events. Their rules picked them and each listener has its
+/// own hourly limit, so they need no triage and take nothing of its budget.
+async fn flush_heard(app: &Arc<App>, window: Duration) {
+    for id in due(&app.events.heard, Instant::now(), window) {
+        let Some(user) = app.user(&id) else { continue };
+
+        match user.take_heard_events().await {
+            Ok(rows) if rows.is_empty() => {}
+            Ok(rows) => {
+                routine::start(app, &user, rows).await;
+            }
+            // The sweep tries again.
+            Err(error) => {
+                log::warn!("events: unable to read what listeners heard: {error:#}; user={user}")
+            }
         }
     }
 }
@@ -289,7 +330,7 @@ async fn work(app: Arc<App>, mut receiver: mpsc::Receiver<Incoming>, settings: S
 async fn flush(app: &Arc<App>, settings: &Settings) {
     let now = Instant::now();
 
-    for id in app.events.due(now, settings.batch_window) {
+    for id in due(&app.events.pending, now, settings.batch_window) {
         let Some(user) = app.user(&id) else { continue };
         // Kept waiting; it goes out with whatever comes next.
         if !app.subagents.has_room(Pool::Triage, &id)
@@ -567,6 +608,9 @@ async fn sweep_user(app: &Arc<App>, user: &Arc<User>, settings: &Settings) {
     if let Err(error) = user.release_listener_events().await {
         log::warn!("events: unable to release a listener's events: {error:#}; user={user}");
     }
+
+    // Also what a restart or a routine that did not start left behind.
+    app.events.mark_heard(user.id());
 
     match user.events_in(EventState::Pending, Duration::ZERO, 1).await {
         Ok(rows) if !rows.is_empty() => app.events.mark_pending(user.id(), Instant::now()),

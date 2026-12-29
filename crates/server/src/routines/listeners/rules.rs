@@ -5,7 +5,7 @@ use super::{Signal, Source, TractiveSource};
 use crate::memory::memories::clip;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value, json};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fmt};
 
 /// How much of a message the routine reads.
 const DETAIL_CHARS: usize = 2000;
@@ -82,8 +82,9 @@ pub struct Condition {
     pub value: Scalar,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, strum::Display)]
 #[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
 pub enum Op {
     Equals,
     NotEquals,
@@ -98,6 +99,55 @@ pub enum Scalar {
     Bool(bool),
     Number(Number),
     Text(String),
+}
+
+/// As JSON writes it, so text stands out from a number.
+impl fmt::Display for Scalar {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Scalar::Bool(value) => value.fmt(f),
+            Scalar::Number(value) => value.fmt(f),
+            Scalar::Text(value) => write!(f, "{value:?}"),
+        }
+    }
+}
+
+/// The rules in one line, for the user's card and the agent's list.
+impl fmt::Display for Rules {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let joined = |fields: &[Field]| {
+            let fields: Vec<&str> = fields.iter().map(|field| field.0.as_str()).collect();
+            fields.join(", ")
+        };
+
+        match &self.on_change {
+            Some(change) => write!(f, "a change of {}", joined(&change.fields))?,
+            None => f.write_str("each new message")?,
+        }
+
+        if let Some(per) = self
+            .on_change
+            .as_ref()
+            .and_then(|change| change.per.as_ref())
+        {
+            write!(f, " for each {}", per.0)?;
+        }
+
+        for (index, Condition { field, op, value }) in self.filter.iter().enumerate() {
+            let when = if index == 0 { " when" } else { " and" };
+            write!(f, "{when} {} {op} {value}", field.0)?;
+        }
+
+        if let Some(id) = &self.id_field {
+            write!(f, ", told apart by {}", id.0)?;
+        }
+
+        if !self.include.is_empty() {
+            write!(f, ", reading only {}", joined(&self.include))?;
+        }
+
+        Ok(())
+    }
 }
 
 impl Condition {

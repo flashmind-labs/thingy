@@ -22,8 +22,9 @@ pub enum ListenerSource {
         url: String,
         #[serde(default)]
         auth: Option<ListenerAuth>,
+        /// Sent in this order once connected, with `{{NAME}}` where a secret goes.
         #[serde(default)]
-        subscribe: Option<String>,
+        send: Vec<String>,
     },
     Mqtt {
         host: String,

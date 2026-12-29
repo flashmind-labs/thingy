@@ -260,7 +260,8 @@ impl Store {
         .await?)
     }
 
-    /// Up to `limit` events in `state` received at least `age` ago, oldest first.
+    /// Up to `limit` events in `state` received at least `age` ago, oldest first. What listeners
+    /// heard is left out: [`Self::take_heard_events`] takes it.
     pub(crate) async fn events_in(
         &self,
         user: &UserKey,
@@ -271,12 +272,30 @@ impl Store {
         let rows = sqlx::query(
             "SELECT id, app, kind, summary, detail, ids, occurred_at, state FROM app_events
              WHERE user_id=$1 AND state=$2 AND received_at <= now() - make_interval(secs => $3)
+                 AND kind <> $5
              ORDER BY received_at, id LIMIT $4",
         )
         .bind(user.as_ref())
         .bind(state.as_ref())
         .bind(age.as_secs_f64())
         .bind(limit)
+        .bind(EventKind::Listener.as_ref())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(event_row).collect()
+    }
+
+    /// Moves what the user's listeners heard from pending to triaging, for their routines.
+    pub(crate) async fn take_heard_events(&self, user: &UserKey) -> Result<Vec<EventRow>> {
+        let rows = sqlx::query(
+            "UPDATE app_events SET state=$2, state_at=now()
+             WHERE user_id=$1 AND state=$3 AND kind=$4
+             RETURNING id, app, kind, summary, detail, ids, occurred_at, state",
+        )
+        .bind(user.as_ref())
+        .bind(EventState::Triaging.as_ref())
+        .bind(EventState::Pending.as_ref())
+        .bind(EventKind::Listener.as_ref())
         .fetch_all(&self.pool)
         .await?;
         rows.iter().map(event_row).collect()

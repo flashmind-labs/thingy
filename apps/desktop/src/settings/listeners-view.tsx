@@ -184,7 +184,7 @@ interface FieldsProps {
   refuse(error: ListenerError | null): void;
 }
 
-type TextField = "name" | "url" | "auth_name" | "subscribe" | "host" | "port" | "topic" | "username" | "watch" | "per" | "id_field" | "include" | "wakes";
+type TextField = "name" | "url" | "auth_name" | "host" | "port" | "topic" | "username" | "watch" | "per" | "id_field" | "include" | "wakes";
 type SecretField = "email_secret" | "password_secret" | "auth_secret" | "login_secret";
 
 /// The fields of the add and edit forms.
@@ -239,7 +239,9 @@ function SourceFields(p: FieldsProps) {
     case "websocket": return <>
       <TextRow {...p} field="url" title="Address" placeholder="wss://stream.example.com/events" note={null} mono={true} />
       <AuthFields {...p} />
-      <TextRow {...p} field="subscribe" title="First message" placeholder="Optional, sent once connected" note={null} mono={true} />
+      <FormRow title="Send first" id={`${p.id}-send`} error={mistake(error, "send")} note="One message a line, sent once connected. Write a secret as {{NAME}}, with its name in Settings > Secrets.">
+        <textarea id={`${p.id}-send`} className="url" rows={1} placeholder="Optional, such as a login or a subscription" spellCheck={false} disabled={busy} value={draft.send} onChange={e => change({ ...draft, send: e.currentTarget.value })} />
+      </FormRow>
     </>;
     case "mqtt": return <>
       <TextRow {...p} field="host" title="Broker" placeholder="broker.example.com" note={null} mono={true} />

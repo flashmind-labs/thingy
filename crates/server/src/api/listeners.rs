@@ -229,15 +229,7 @@ pub(super) async fn update_listener(cx: Cx, req: UpdateListener) -> Reply<Listen
     let name = req.name.as_deref().map(check::name).transpose()?;
     let source: Option<Source> = req.source.as_ref().map(taken).transpose()?;
     let rules: Option<Rules> = req.rules.as_ref().map(taken).transpose()?;
-    let next = source.as_ref().unwrap_or(&old.source);
-
-    if source.is_some() || rules.is_some() {
-        check::settings(next, rules.as_ref().unwrap_or(&old.rules))?;
-    }
-
-    if source.is_some() || req.enabled == Some(true) {
-        check::secrets(&cx.user, next).await?;
-    }
+    check::change(&cx.user, &old, source.as_ref(), rules.as_ref(), req.enabled).await?;
 
     let wakes_per_hour = req.wakes_per_hour.map(check::wakes).transpose()?;
     let routine_id = match &req.starts {

@@ -56,6 +56,11 @@ impl User {
         self.store.events_in(&self.key, state, age, limit).await
     }
 
+    /// Takes what the user's listeners heard, for their routines.
+    pub(crate) async fn take_heard_events(&self) -> Result<Vec<EventRow>> {
+        self.store.take_heard_events(&self.key).await
+    }
+
     pub(crate) async fn move_events(
         &self,
         ids: &[i64],

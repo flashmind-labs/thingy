@@ -30,5 +30,6 @@ pub use hub::{Hub, Settings, start};
 pub use rules::{Condition, Field, OnChange, Op, Rules, Seen};
 pub use session::Status;
 pub use source::{
-    Auth, Format, HttpSource, Method, MqttSource, Signal, Source, TractiveSource, WebSocketSource,
+    Auth, Format, HttpSource, Method, MqttSource, Signal, Source, Template, TractiveSource,
+    WebSocketSource,
 };
