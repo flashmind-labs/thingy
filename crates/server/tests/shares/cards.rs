@@ -793,6 +793,42 @@ async fn a_routine_on_an_event_asks_before_it_uses_the_phone() {
 }
 
 #[tokio::test]
+async fn the_phone_waits_for_a_yes_where_a_shared_chat_can_speak() {
+    let h = Harness::new().await;
+
+    for (chat, first) in chats(&h).await {
+        for (call, action, shown) in [
+            (
+                r#"set_alarm {"hour":7,"minute":0,"label":"THEIRS"}"#,
+                "set an alarm",
+                ("Label", "THEIRS"),
+            ),
+            (
+                r#"open_app {"app":"maps","action":"open it"}"#,
+                "open an app on your phone",
+                ("App", "maps"),
+            ),
+            (
+                r#"open_maps {"action":"place","query":"Lisbon"}"#,
+                "open a map on your phone",
+                ("Query", "Lisbon"),
+            ),
+        ] {
+            let mut calls: Vec<&str> = first.iter().map(String::as_str).collect();
+            calls.push(call);
+            h.on_the_phone(chat, &calls).await;
+            let (query, card) = h.card(chat).await.expect("a card");
+            assert_eq!(card.action, format!("{action} from a shared chat"));
+            assert!(field(&card, "Why").is_some());
+            assert_eq!(field(&card, shown.0), Some(shown.1), "{card:?}");
+            let note = field(&card, "Note").expect("a note");
+            assert!(note.contains("on your phone"), "{note}");
+            h.answer_card(chat, &query, DENY).await;
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_routine_that_sees_what_an_event_left_asks_before_it_keeps_something() {
     join_all(["event", "routine", "quiet"].map(async |which| {
         let h = Harness::new().await;

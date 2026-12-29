@@ -2,8 +2,9 @@
 //! that text can make the assistant want what the user does not. In a chat that
 //! somebody shared, and while a chat can repeat one that it read, each call that
 //! keeps something for good, runs a command, acts on a device or a page, or opens
-//! a web address shows the user a card. In a run on what an outside event brought, the calls that keep
-//! something or use the phone do. Everywhere else these tools are as ever.
+//! a web address shows the user a card. The cards of apps and added servers say there whose text
+//! it is, and save no rule. In a run on what an outside event brought, the calls that keep
+//! something or use the phone show a card. Everywhere else these tools are as ever.
 
 use super::{
     SEND_IMAGE, bots,
@@ -107,28 +108,33 @@ impl Speaks {
 
     /// Whether calls to `tool` can ask then.
     pub(crate) fn asks_for(self, tool: &str) -> bool {
-        let keeps = TOOLS.contains(&tool) || CHANGING_TOOLS.contains(&tool);
-        keeps
+        TOOLS.contains(&tool)
+            || CHANGING_TOOLS.contains(&tool)
+            || PHONE.contains(&tool)
             || match self {
                 Self::SharedChat | Self::ReadShared => {
                     ACTING.contains(&tool)
                         || STEPS.iter().any(|(_, name)| *name == tool)
                         || OPENING.contains(&tool)
                         || OPENING_FIRST.contains(&tool)
+                        || lookup(tool).is_some()
                 }
                 // A run on an event has no commands, and those of later runs do not ask for it.
-                Self::Event | Self::SawEvent => PHONE.contains(&tool),
+                Self::Event | Self::SawEvent => false,
             }
     }
 
     /// What `tool` with `args` would do that asks then.
     fn change(self, tool: &str, args: &Value) -> Option<Change> {
-        change(tool, args).or_else(|| match self {
+        let of_shared = || match self {
             Self::SharedChat | Self::ReadShared => act(tool, args)
                 .or_else(|| step(tool))
                 .or_else(|| opens(tool, args)),
-            Self::Event | Self::SawEvent => phone(tool),
-        })
+            Self::Event | Self::SawEvent => None,
+        };
+        change(tool, args)
+            .or_else(of_shared)
+            .or_else(|| phone(tool))
     }
 
     /// What the action of its cards ends with. The apps know the cards by it too.
@@ -140,11 +146,19 @@ impl Speaks {
     }
 }
 
-/// Whether `approval` is a card of a call that [`Guard`] stopped.
-pub(crate) fn is_card(approval: &Approval) -> bool {
+/// What says on `approval`, at the end of its action, whose text the run has; `None` when it is
+/// not a card of [`Guard`].
+pub(crate) fn ending(approval: &Approval) -> Option<&'static str> {
     [Speaks::SharedChat, Speaks::Event]
-        .iter()
-        .any(|speaks| approval.action.ends_with(speaks.from()))
+        .into_iter()
+        .map(Speaks::from)
+        .find(|from| approval.action.ends_with(from))
+}
+
+/// Whether `approval` is a card of a call that [`Guard`] stopped, or of an app's action that it
+/// marked: a yes to it is for that call alone.
+pub(crate) fn is_card(approval: &Approval) -> bool {
+    ending(approval).is_some()
 }
 
 /// What a call would do, as its card says it.
@@ -690,6 +704,32 @@ impl Guard {
             id,
             Arc::new(ApprovalPayload { approval }),
         ))
+    }
+
+    /// `approval`, the card of the action `tool` of an app or an added server with `args`. Where
+    /// the text of a shared chat can speak it says so, has each argument in full after
+    /// `warning`, and a yes is for that one call.
+    pub(crate) fn app_card(
+        &self,
+        approval: Approval,
+        warning: Option<ApprovalField>,
+        tool: &dyn Tool,
+        args: &Value,
+    ) -> Approval {
+        let read = self.read.load(Ordering::Relaxed);
+        let Some(speaks) = Speaks::of(self.shared_chat, read, None).next() else {
+            return approval;
+        };
+
+        let mut fields = vec![field(WHY, speaks.why().to_owned())];
+        fields.extend(warning);
+        fields.extend(arguments(&tool.parameters(), args));
+        Approval {
+            action: format!("{}{}", approval.action, speaks.from()),
+            fields,
+            arguments: shown_arguments(&shown_value(args)),
+            ..approval
+        }
     }
 
     /// The card of a call to `tool`, which does `change`.

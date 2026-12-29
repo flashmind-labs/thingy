@@ -766,6 +766,7 @@ impl App {
             &apps.judge.hinted,
             &apps.judge.said,
             None,
+            None,
         ) {
             registry.register(tool);
         }

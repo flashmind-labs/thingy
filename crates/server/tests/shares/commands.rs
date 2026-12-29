@@ -156,6 +156,18 @@ impl Harness {
         last.tools.iter().map(|tool| tool.name.clone()).collect()
     }
 
+    /// A turn in `chat` that the user writes on their phone, with a model that makes `calls`.
+    pub(super) async fn on_the_phone(&self, chat: Uuid, calls: &[&str]) {
+        self.model.script(calls, Then::Reply);
+        let message = Message {
+            origin: DeviceKind::Phone {},
+            ..typed(chat)
+        };
+        let sent = self.app.submit(&self.user, message).await;
+        sent.expect("it runs");
+        self.idle(chat).await;
+    }
+
     /// Runs routine `id` in `chat` on an event, whose text anyone can write.
     pub(super) async fn run_on_event(&self, chat: Uuid, id: &str, calls: &[&str]) {
         self.model.script(calls, Then::Reply);

@@ -29,7 +29,7 @@ use crate::{
         command_secrets::{AllowFor, CommandSecrets, Vault},
         files,
         js::{self, Follow},
-        lasting::Guard,
+        lasting::{self, Guard},
         usage::{Spent, UsageTool},
     },
 };
@@ -344,6 +344,7 @@ impl Turn {
             &toolkit.hinted,
             &toolkit.said,
             asker.clone(),
+            toolkit.guard.clone(),
         );
         let tools = self.guarded(tools, &readers, &asker);
         let mut tools = shelf::for_agent(tools, toolkit.groups.clone());
@@ -1133,6 +1134,7 @@ impl Tool for CallBotTool {
             &composio.hinted,
             &said,
             asker.clone(),
+            turn.toolkit.guard.clone(),
         );
         let groups = composio.groups.into_iter().chain(mcp.groups).collect();
         let scoped_tools = turn.guarded(scoped_tools, &readers, &asker);
@@ -1417,6 +1419,9 @@ impl Asker for AgentAsker {
             return Asked::Allowed(lasts);
         }
 
+        // A yes on such a card counts for this call alone.
+        let is_alone = lasting::is_card(&approval);
+
         let (decision, for_session) = match self.answer(call_id, approval, cancel).await {
             CardAnswer::Allowed {
                 decision,
@@ -1429,6 +1434,7 @@ impl Asker for AgentAsker {
 
         match decision {
             ApprovalDecision::Deny {} => Asked::Denied,
+            _ if is_alone => Asked::Allowed(AllowFor::Once),
             ApprovalDecision::Always {} => {
                 if let Err(error) = permissions::allow_always_in(user, tool, false).await {
                     log::warn!(

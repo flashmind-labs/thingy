@@ -7,7 +7,7 @@ use super::{
     group_fields, group_records, group_title, lookup, lookup_in, named_count, reads_by_hint,
     records,
     records::{chat_results, find_call, group_items, read_record},
-    row, shown_arguments, shown_calls, went_through,
+    row, shown_arguments, shown_calls, warning, went_through,
 };
 use crate::{
     account::user::User,
@@ -38,6 +38,8 @@ pub(super) struct Shared {
     grants: Option<Arc<RoutineGrants>>,
     /// Asks the user while the run goes on, in place of stopping it.
     asker: Option<Arc<dyn Asker>>,
+    /// Marks the cards of a run that a shared chat's text can speak through.
+    marks: Option<Arc<lasting::Guard>>,
 }
 
 /// Asks the user about one call and waits for the answer while the run goes on, for an
@@ -184,12 +186,14 @@ pub(crate) fn guard(
     hinted: &HashSet<ToolSlug>,
     said: &ServerHints,
     grants: Option<Arc<RoutineGrants>>,
+    marks: Option<Arc<lasting::Guard>>,
 ) -> Vec<Arc<dyn Tool>> {
     let shared = Shared {
         rules,
         approved,
         grants,
         asker: None,
+        marks,
     };
     guard_with(tools, shared, hinted, said)
 }
@@ -202,12 +206,14 @@ pub(crate) fn guard_asking(
     hinted: &HashSet<ToolSlug>,
     said: &ServerHints,
     asker: Arc<dyn Asker>,
+    marks: Arc<lasting::Guard>,
 ) -> Vec<Arc<dyn Tool>> {
     let shared = Shared {
         rules,
         approved: Approved::default(),
         grants: None,
         asker: Some(asker),
+        marks: Some(marks),
     };
     guard_with(tools, shared, hinted, said)
 }
@@ -503,8 +509,16 @@ pub(crate) async fn describe_parked(
         && mail_effect(&call.name, &call.arguments, &names).is_some()
         && let Some((app, _)) = lookup(&call.name)
     {
-        approval.action = call_title(&app, &call.name, &call.arguments, &names);
-        approval.fields = call_fields(&app, &call.name, &call.arguments, &names);
+        let title = call_title(&app, &call.name, &call.arguments, &names);
+
+        match lasting::ending(approval) {
+            // It has each argument already.
+            Some(ending) => approval.action = format!("{}{ending}", invisible::shown(&title)),
+            None => {
+                approval.action = title;
+                approval.fields = call_fields(&app, &call.name, &call.arguments, &names);
+            }
+        }
     }
 
     let mut records = describe_call(user, call_id, conversation).await;
@@ -673,6 +687,14 @@ impl Tool for Guarded {
 
                     return Ok(result);
                 }
+
+                let approval = match &self.shared.marks {
+                    Some(marks) => {
+                        let warning = warning(&self.app, &self.slug, &ctx.args);
+                        marks.app_card(approval, warning, self.tool.as_ref(), &ctx.args)
+                    }
+                    None => approval,
+                };
 
                 if let Some(asker) = &self.shared.asker {
                     let cancel = ctx.cancel_token().clone();

@@ -65,11 +65,22 @@ impl Harness {
     }
 
     pub(super) async fn answer_card(&self, chat: Uuid, query_id: &str, decision: ApprovalDecision) {
+        self.answer_card_for(chat, query_id, decision, false).await;
+    }
+
+    /// [`Self::answer_card`], with a yes for the rest of the chat when `for_session`.
+    pub(super) async fn answer_card_for(
+        &self,
+        chat: Uuid,
+        query_id: &str,
+        decision: ApprovalDecision,
+        for_session: bool,
+    ) {
         let answer = AnswerApproval {
             session_id: chat,
             query_id: query_id.to_owned(),
             decision,
-            for_session: false,
+            for_session,
             secrets: false,
             choices: false,
             browser: false,

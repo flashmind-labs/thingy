@@ -1033,6 +1033,7 @@ impl App {
             &composio.hinted,
             &said,
             routine_grants.clone(),
+            Some(guard.clone()),
         ) {
             registry.register(tool);
         }

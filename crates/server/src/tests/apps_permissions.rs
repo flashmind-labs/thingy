@@ -4,8 +4,9 @@ use super::{
     *,
 };
 use crate::{
+    account::user::User,
     protocol::PermissionLevel,
-    store::{AppPermissionRow, ChatAllow},
+    store::{AppPermissionRow, ChatAllow, TestDb},
 };
 use async_trait::async_trait;
 use flashmind::types::tool::{Tool, ToolContext, ToolResult};
@@ -241,6 +242,7 @@ async fn decide_with(
         approved.map_or_else(Approved::default, |id| Approved::of(tool, id, args.clone())),
         &HashSet::new(),
         &ServerHints::new(),
+        None,
         None,
     );
     let result = guarded
@@ -516,6 +518,7 @@ async fn an_answer_runs_every_call_its_card_listed_and_no_other() {
         &HashSet::new(),
         &ServerHints::new(),
         None,
+        None,
     );
     let tool = guarded.first().unwrap();
 
@@ -652,5 +655,44 @@ fn a_fastmail_card_says_what_happens_to_the_emails() {
         let fields = call_fields(&app, &tool, &args, &names);
         let labels: Vec<&str> = fields.iter().map(|field| field.label.as_str()).collect();
         assert_eq!(labels, left, "{title}");
+    }
+}
+
+/// No test through the app has a mail server that changes a mail.
+#[tokio::test]
+async fn a_card_that_gets_a_plain_title_still_names_the_shared_text() {
+    let db = TestDb::new().await.unwrap();
+    let user = User::for_test(db.store().await.unwrap(), "alice");
+    let (tool, args) = (
+        "outlook_update_email",
+        json!({"message_id": "AAkALg1", "importance": "high"}),
+    );
+    let (app, _) = lookup(tool).unwrap();
+    let title = "Mark this email as important";
+    let why = |value: &str| ApprovalField {
+        label: "Why".into(),
+        value: value.into(),
+        item: None,
+        email: None,
+    };
+
+    for ending in ["", " from a shared chat"] {
+        let mut approval = approval_for(&app, tool, &args);
+        approval.action.push_str(ending);
+
+        if !ending.is_empty() {
+            approval.fields = vec![why("Someone shared this chat with you.")];
+        }
+
+        let call = ToolCall {
+            id: "c1".into(),
+            name: tool.into(),
+            arguments: args.clone(),
+        };
+        describe_scripted(&user, &mut approval, &call).await;
+
+        assert_eq!(approval.action, format!("{title}{ending}"));
+        let says_why = approval.fields.iter().any(|field| field.label == "Why");
+        assert_eq!(says_why, !ending.is_empty());
     }
 }

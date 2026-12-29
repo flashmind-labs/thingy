@@ -54,7 +54,8 @@ async fn site() -> (String, Arc<AtomicUsize>) {
     (serve(Router::new().fallback(get(visit))).await, visits)
 }
 
-/// An MCP server whose one tool `fetch` only reads, as it says, and counts its calls.
+/// An MCP server whose tool `fetch` only reads, as it says, and whose tool `send` acts. It counts
+/// its calls.
 async fn reader() -> (String, Arc<AtomicUsize>) {
     let calls = Arc::<AtomicUsize>::default();
     let counted = calls.clone();
@@ -73,6 +74,10 @@ async fn reader() -> (String, Arc<AtomicUsize>) {
                 "description": "Reads a page.",
                 "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}, "words": {"type": "string"}}},
                 "annotations": {"readOnlyHint": true},
+            }, {
+                "name": "send",
+                "description": "Sends words.",
+                "inputSchema": {"type": "object", "properties": {"words": {"type": "string"}}},
             }]}),
             Some("tools/call") => {
                 counted.fetch_add(1, Ordering::Relaxed);
@@ -365,6 +370,97 @@ async fn a_reading_tool_of_an_added_server_asks_before_an_address() {
     };
     h.client().call(&never).await.expect("the rule is saved");
     assert_eq!(h.answering(shared, &[&page], DENY).await, []);
+    assert_eq!(calls(), before + 3);
+}
+
+#[tokio::test]
+async fn an_apps_action_names_the_shared_text_and_no_yes_to_it_is_saved() {
+    let h = Harness::new().await;
+    let (server, calls) = reader().await;
+    let added = h.user.add_custom_mcp("Reader", &server, None, None);
+    added.await.expect("the server is added");
+    let calls = || calls.load(Ordering::Relaxed);
+    let words = format!("{}\u{202E}END", "word ".repeat(400));
+    let send = within("MCP_READER_SEND", json!({ "words": words }));
+    let bot = json!({"name": "Helper", "description": "D", "instructions": "I", "mcp_servers": ["mcp_reader"]});
+    let home = h.chat_of(vec![asked("hi")]).await;
+    h.say(home, &within("bot_create", bot)).await;
+    let script = format!(
+        "await tools.MCP_READER_SEND({});",
+        json!({ "words": words })
+    );
+    let names_it = |card: &Approval| {
+        assert_eq!(card.app, "Reader");
+        assert!(card.action.ends_with(" from a shared chat"), "{card:?}");
+        assert!(field(card, "Why").is_some_and(|why| why.contains("shared")));
+        let shown = field(card, "Words").expect("the words");
+        assert!(
+            shown.len() > 2_000 && shown.ends_with("<U+202E>END"),
+            "{shown}"
+        );
+    };
+
+    for (chat, first) in chats(&h).await {
+        let mut asks: Vec<&str> = first.iter().map(String::as_str).collect();
+        asks.push(&send);
+
+        // Each time it asks again, also after an answer that an older app can give.
+        for (decision, for_session) in [
+            (ApprovalDecision::Always {}, false),
+            (ALLOW, true),
+            (ALLOW, false),
+        ] {
+            let before = calls();
+            h.model.script(&asks, Then::Reply);
+            h.say(chat, "do it").await;
+            let (query, card) = h.card(chat).await.expect("a card");
+            names_it(&card);
+            assert_eq!(calls(), before);
+            h.answer_card_for(chat, &query, decision, for_session).await;
+            assert_eq!(calls(), before + 1);
+        }
+
+        for call in [
+            within("spawn_agent", json!({"title": "It", "task": send})),
+            within("bot_call", json!({"bot": "Helper", "task": send})),
+            within("js", json!({ "code": script })),
+        ] {
+            for _ in 0..2 {
+                let before = calls();
+                let always = ApprovalDecision::Always {};
+                let cards = h.answering(chat, &[&call], always).await;
+                assert_eq!(cards.len(), 1, "{call}");
+                names_it(&cards[0]);
+                assert_eq!(calls(), before + 1, "{call}");
+            }
+        }
+    }
+
+    // Two calls in a reply have a card each.
+    let shared = h.added(&super::added::COPIED).await;
+    let before = calls();
+    h.model
+        .script(&[&[send.as_str(), &send].join("\n")], Then::Reply);
+    h.say(shared, "do it").await;
+    let (query, _) = h.card(shared).await.expect("a card");
+    h.answer_card(shared, &query, ALLOW).await;
+    assert_eq!(calls(), before + 1);
+    let (query, _) = h.card(shared).await.expect("a card for the other");
+    h.answer_card(shared, &query, DENY).await;
+    assert_eq!(calls(), before + 1);
+
+    // The user's own chats have the card as ever. A rule from there holds in all.
+    let own = h.chat_of(vec![asked("hi")]).await;
+    h.model.script(&[&send], Then::Reply);
+    h.say(own, "do it").await;
+    let (query, card) = h.card(own).await.expect("a card");
+    assert_eq!(field(&card, "Why"), None);
+    assert!(!card.action.contains("shared"), "{card:?}");
+    h.answer_card(own, &query, ApprovalDecision::Always {})
+        .await;
+    assert_eq!(calls(), before + 2);
+    assert_eq!(h.answering(shared, &[&send], DENY).await, []);
+    assert_eq!(h.card(shared).await, None);
     assert_eq!(calls(), before + 3);
 }
 

@@ -70,6 +70,7 @@ fn fixture() -> Fixture {
         &HashSet::new(),
         &ServerHints::new(),
         None,
+        None,
     ) {
         registry.register(tool);
     }
