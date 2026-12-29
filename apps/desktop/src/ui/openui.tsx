@@ -154,7 +154,7 @@ function LoadedBlock({ source, streaming, held, kept, onAction }: BlockProps) {
       const address = event.params.url;
       if (typeof address !== "string") return;
       // The desktop opens web links in the browser, and nothing else.
-      if (rest?.fixed(address)) invoke("open_url", { url: address }).catch(() => {});
+      if (rest?.fixedPage(address)) invoke("open_url", { url: address }).catch(() => {});
       else setOffers(waiting => withOffer(waiting, { kind: "open", address }));
       return;
     }

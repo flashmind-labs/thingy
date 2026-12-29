@@ -20,10 +20,14 @@ export const requestKey = (tool: string, args: Args) => JSON.stringify([tool, ar
 /// them but a stock symbol.
 const OWN_READS = new Set(["list_places", "list_routines", "stock_quote"]);
 
+/// The server trims a tool's name in its own way, so one with more than these could run as another
+/// tool than it says.
+const PLAIN_NAME = /^[A-Za-z0-9_.-]+$/;
+
 /// Whether a request waits for a yes in an ordinary chat or a dashboard: all do, but reads that can
 /// carry nothing out and a connected tool's request that stands in the card's own text, as `rest` has it.
 export const asksFirst = ({ name, arguments: args = {} }: ToolRequest, rest: AtRest) =>
-  !OWN_READS.has(name) && (name === "fetch_json" || !rest.requests.has(requestKey(name, args)));
+  !OWN_READS.has(name) && (name === "fetch_json" || !PLAIN_NAME.test(name) || !rest.requests.has(requestKey(name, args)));
 
 /// Yeses kept beyond this drawing of the card, by request.
 export interface KeptYes { has(request: string): boolean; add(requests: Iterable<string>): void }
@@ -88,10 +92,9 @@ function page(address: unknown, protocols: readonly string[]): URL | null {
 interface Reach { rank: number; group: string; what: string | null }
 
 /// Whom `ask` reaches, by the name as the server reads it; `null` for one that cannot be read, which
-/// is never offered. The server trims a name in its own way, so one with more than plain characters
-/// could run as another tool than it says.
+/// is never offered.
 function reach({ tool, args }: Ask): Reach | null {
-  if (!/^[A-Za-z0-9_.-]+$/.test(tool)) return null;
+  if (!PLAIN_NAME.test(tool)) return null;
 
   switch (tool) {
     case "fetch_json": {

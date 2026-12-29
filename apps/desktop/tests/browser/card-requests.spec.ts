@@ -169,6 +169,21 @@ test("fixed pictures of a card with data load at once, whatever the data unfolds
   await expect.poll(() => [...asked].sort()).toEqual(["one.png", "two.png"]);
 });
 
+test("a picture that data picks waits, also when a link has its address", async ({ page }) => {
+  const asked: string[] = [];
+  page.on("request", request => { if (request.url().startsWith("https://pictures.example/")) asked.push(request.url()); });
+  const card = await openCard(page, ["root = Stack([a, b])", 'data = Query("GMAIL_GET_PROFILE", {}, {last: 0})', 'a = Link("Chart", "https://pictures.example/seven.png")', 'b = Image(data.last == 7 ? "https://pictures.example/seven.png" : "https://pictures.example/none.png", "Shown")']);
+  await expect(card.getByRole("button", { name: "Load picture: pictures.example/seven.png, Shown" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  expect(asked).toEqual(["https://pictures.example/none.png"]);
+});
+
+test("a tool's name that is not plain never loads by itself", async ({ page }) => {
+  const card = await openCard(page, ["root = Stack([a])", 'data = Query("fetch_json ", {url: "https://news.example/a"}, {last: 0})', 'a = Text("News " + data.last)']);
+  await expect(card).toContainText("1 request cannot be read, so it is not loaded.");
+  expect(await requests(page)).toEqual([]);
+});
+
 test("Open in Maps shows the address first when the pin came from data", async ({ page }) => {
   const card = await openCard(page, ["root = Stack([mine, theirs])", 'data = Query("list_places", {}, {places: []})', '$one = "Museum"', '$two = "Home"', 'mine = Map([Pin("Museum", 38.72, -9.14)], $one)', 'theirs = Map(@Each(data.places, "p", Pin(p.name, p.latitude, p.longitude)), $two)']);
   const open = card.getByRole("button", { name: "Open in Maps" });

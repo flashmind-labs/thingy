@@ -6,8 +6,10 @@ import { requestKey } from "./openui-asks.tsx";
 import { mapsUrl, MAP_CREDIT } from "./openui-map.tsx";
 
 export interface AtRest {
-  /// Whether `address`, of a page or a picture, is fixed in the card's text.
-  fixed(address: string): boolean;
+  /// Whether `address` is fixed in the card's text, of a page or of a picture. Each for itself: a
+  /// picture loads with no press.
+  fixedPage(address: string): boolean;
+  fixedPicture(address: string): boolean;
   /// Whether the card loads anything.
   loads: boolean;
   /// Whether a button shows `label` whatever the card loads.
@@ -16,7 +18,7 @@ export interface AtRest {
   requests: ReadonlySet<string>;
 }
 
-const NOTHING: AtRest = { fixed: () => false, loads: true, labels: new Set(), requests: new Set() };
+const NOTHING: AtRest = { fixedPage: () => false, fixedPicture: () => false, loads: true, labels: new Set(), requests: new Set() };
 
 /// One spelling of an address, as the page that opens it reads it.
 function spelled(address: string): string {
@@ -33,17 +35,21 @@ function* elementsIn(value: unknown): Generator<{ typeName: string; props: Recor
   for (const prop of Object.values(value.props)) yield* elementsIn(prop);
 }
 
-/// The addresses that component `typeName` opens or loads.
-function addressesOf(typeName: string, props: Record<string, unknown>): unknown[] {
+/// The addresses of the pages that component `typeName` opens.
+function pagesOf(typeName: string, props: Record<string, unknown>): unknown[] {
   switch (typeName) {
     case "Link":
-    case "Image": return [props.url];
-    case "ProductRow": return [props.url, props.image];
+    case "ProductRow": return [props.url];
     case "Button": return stepsOf(props.action).map(step => step.url);
     case "Map": return [MAP_CREDIT, ...pinsOf(props.pins).map(mapsUrl)];
     default: return [];
   }
 }
+
+/// The address of the picture that component `typeName` loads.
+const pictureOf = (typeName: string, props: Record<string, unknown>) => typeName === "Image" ? props.url : typeName === "ProductRow" ? props.image : null;
+
+const spelledAll = (addresses: readonly unknown[]) => new Set(addresses.flatMap(address => typeof address === "string" ? [spelled(address)] : []));
 
 /// The steps of a button's action.
 export const stepsOf = (action: unknown): Record<string, unknown>[] => isRecord(action) && Array.isArray(action.steps) ? action.steps.filter(isRecord) : [];
@@ -72,17 +78,18 @@ function restOf(source: string, library: Library): AtRest {
     return typeof tool === "string" && isRecord(args) ? [requestKey(tool, args)] : [];
   });
   const elements = [...elementsIn(evaluateRoot(card, { ctx: text, library, store: null }))];
-  const addresses = new Set(elements.flatMap(({ typeName, props }) => addressesOf(typeName, props)).flatMap(address => typeof address === "string" ? [spelled(address)] : []));
+  const pages = spelledAll(elements.flatMap(({ typeName, props }) => pagesOf(typeName, props))), pictures = spelledAll(elements.map(({ typeName, props }) => pictureOf(typeName, props)));
   // The marks of a stored message could hide a query from this parser.
   const loads = card.queryStatements.length > 0 || card.mutationStatements.length > 0 || source.includes("]]>");
 
   // With nothing to load, the reader alone picks what shows, among what the text says.
   if (!loads) {
-    for (const { v } of tokenize(source)) if (typeof v === "string") addresses.add(spelled(v));
+    for (const address of spelledAll(tokenize(source).map(({ v }) => v))) { pages.add(address); pictures.add(address); }
   }
 
   return {
-    fixed: address => addresses.has(spelled(address)),
+    fixedPage: address => pages.has(spelled(address)),
+    fixedPicture: address => pictures.has(spelled(address)),
     loads,
     labels: new Set(elements.flatMap(({ typeName, props }) => typeName === "Button" && typeof props.label === "string" ? [props.label] : [])),
     requests: new Set(requests),
