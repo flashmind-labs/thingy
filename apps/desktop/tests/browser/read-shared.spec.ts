@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
 import { decode, encode } from "@msgpack/msgpack";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { decisionWire } from "../../src/chat/approvals.ts";
 import { captureRun, openDesktop, PHONES, runEvents, servePages } from "./harness.ts";
 
 // In an ordinary chat, a turn can read a chat that another person shared. The server says which
@@ -240,6 +241,14 @@ test("a chat opened from history holds the turns that read one, and no others", 
   await expect(page.locator(".turn").last().locator(".dlinkto")).toHaveText("pages.example/d");
 });
 
+test("a turn that was held only until the app knew goes on as others", async ({ page }) => {
+  const asked = outside(page);
+  await open(page, { open_session: [user("One", 1), reply(REACHES, true)] });
+  await held(page, page.locator(".turn").first(), asked);
+  await page.evaluate(turns => { window.__navigation.respond("open_session", turns); window.__navigation.emit("sessions-changed", "chat-0"); }, [user("One", 1), reply(REACHES, false)]);
+  await free(page.locator(".turn").first(), asked);
+});
+
 for (const [what, flag] of [["says no", false], ["is older and says nothing", undefined]] as const) test(`a turn stays as it was when the server ${what}`, async ({ page }) => {
   const asked = outside(page);
   await open(page, { open_session: [user("One", 1), reply(REACHES, flag)] });
@@ -381,6 +390,14 @@ test("a held file stays held in another chat, after a restart too", async ({ pag
   await expect(panel(page)).not.toContainText("This page has no internet");
 });
 
+for (const [name, mime] of [["report.xhtml", "application/xhtml+xml"], ["drawing.svg", "image/svg+xml"]]) test(`${name}, which a browser would run, opens held and in no other app`, async ({ page }) => {
+  await openFiles(page, [user("One", 1), sent([sending({ file: file(name, mime) })], true)], { file_data: base64('<svg xmlns="http://www.w3.org/2000/svg"><text y="15">Drawn</text></svg>') });
+  await card(page, name).click();
+  await expect(panel(page)).toContainText("This page has no internet");
+  await expect(panel(page).locator("iframe").contentFrame().getByText("Drawn")).toBeVisible();
+  expect(await calls(page, "open_file")).toEqual([]);
+});
+
 test("the quick bar has no panel, so a held page opens nowhere there", async ({ page }) => {
   await openDesktop(page, { ...APP, open_file: null, open_session: [user("One", 1), sent([sending({ file: file("report.html", "text/html") })], true)], status: { ...linked, session: "chat-0" } });
   await page.goto("https://app.test/index.html");
@@ -478,17 +495,27 @@ test("the web app reads further back while every turn has a mark, and holds a re
   expect(web.asked.filter(call => call.op === "SyncSession").map(call => call.body.before)).toEqual([null, 3]);
 });
 
-test("the web app sends each decision as the server reads it", () => {
+test("the web app sends each decision and prompt as the server reads it", async ({ page }) => {
   // The numbers of the server's own type, and the bytes it froze.
   const source = readFileSync(new URL("../../../../crates/proto/src/chat.rs", import.meta.url), "utf8").split("pub enum ApprovalDecision {")[1].split("\n    }")[0];
   const numbers = Object.fromEntries([...source.matchAll(/(\d+) (\w+) \{\}/g)].map(([, number, name]) => [name, Number(number)]));
   const fixture = decode(readFileSync(new URL("../../../../crates/proto/tests/wire/named/040-AnswerApproval.request", import.meta.url))) as { decision: unknown }[];
   expect(fixture.map(each => each.decision)).toEqual([[numbers.Deny], [numbers.Allow], [numbers.Always]]);
 
-  const sent = (said: string) => decode(encode(decisionWire(said)));
-  expect(sent("deny")).toEqual({ decision: [numbers.Deny], for_session: false });
-  expect(sent("allow")).toEqual({ decision: [numbers.Allow], for_session: false });
-  expect(sent("session")).toEqual({ decision: [numbers.Allow], for_session: true });
-  expect(sent("always")).toEqual({ decision: [numbers.Always], for_session: false });
-  expect(sent("something else")).toEqual({ decision: [numbers.Deny], for_session: false });
+  // The page asks through the same backend, bundled with its own connection.
+  const { outputFiles } = await build({ stdin: { contents: 'export { webInvoke } from "./src/web/backend.ts";', resolveDir: fileURLToPath(new URL("../..", import.meta.url)) }, bundle: true, format: "iife", globalName: "backend", write: false, jsx: "automatic", loader: { ".svg": "text" } });
+  const web = await openWeb(page, { ...WEB, AnswerApproval: { id: "run", session_id: ID, status: "running" } });
+  await page.addScriptTag({ content: outputFiles[0].text });
+  const invoke = (command: string, args: Record<string, unknown>) => page.evaluate(([name, given]) => { void Reflect.get(window, "backend").webInvoke(name, given); }, [command, args] as const);
+  const last = (op: string) => web.asked.filter(call => call.op === op).at(-1)?.body;
+
+  for (const [said, number, for_session] of [["deny", numbers.Deny, false], ["allow", numbers.Allow, false], ["session", numbers.Allow, true], ["always", numbers.Always, false], ["something else", numbers.Deny, false]] as const) {
+    await invoke("answer_approval", { session: ID, queryId: said, decision: said });
+    await expect.poll(() => last("AnswerApproval")).toMatchObject({ query_id: said, decision: [number], for_session });
+    expect(last("AnswerApproval")?.session_id).toHaveLength(16);
+  }
+
+  // A prompt's level goes by name, and its files as their bytes.
+  await invoke("send_prompt", { session: ID, message: "Read it", images: [], files: [{ name: "a.txt", mime: "text/plain", data: base64("abc") }], thinking: "low", model: null });
+  await expect.poll(() => last("Chat")).toMatchObject({ thinking_pick: "low", files: [{ name: "a.txt", mime: "text/plain", data: Uint8Array.from(Buffer.from("abc")) }] });
 });

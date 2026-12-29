@@ -114,7 +114,8 @@ const SourceAsCode = ({ source }: { source: string }) => <pre className="dcode">
 const Loading = () => <div className="oui-loading"><Spinner dot /> Drawing</div>;
 
 export const OpenUiBlock = memo(function OpenUiBlock(props: BlockProps) {
-  return <Suspense fallback={<Loading />}><LoadedBlock {...props} /></Suspense>;
+  // Held or free from now on, it starts anew: a query that waits for a press would wait for good.
+  return <Suspense fallback={<Loading />}><LoadedBlock key={props.held ? "held" : "free"} {...props} /></Suspense>;
 });
 
 /// What the runtime made of the source it was last given.

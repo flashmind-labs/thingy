@@ -301,20 +301,16 @@ function platformWire(): [number] {
   return [MOBILE ? 1 : 2];
 }
 
-function thinkingWire(level: unknown): [number] | null {
-  if (typeof level !== "string") return null;
-  switch (level.toLowerCase()) {
-    case "off":
-      return [0];
-    case "low":
-      return [1];
-    case "medium":
-      return [2];
-    case "high":
-      return [3];
-    default:
-      return null;
-  }
+/// A level by its name, as the server reads it.
+function thinkingWire(level: unknown): string | null {
+  const name = typeof level === "string" ? level.toLowerCase() : "";
+  return ["off", "low", "medium", "high"].includes(name) ? name : null;
+}
+
+/// The files of a prompt, which the page holds as base64, as the server reads them.
+function uploads(files: unknown): { name: string; mime: string; data: Uint8Array }[] {
+  if (!Array.isArray(files)) return [];
+  return files.map(({ name, mime, data }: Record<string, unknown>) => ({ name: String(name), mime: String(mime), data: Uint8Array.from(atob(String(data)), char => char.charCodeAt(0)) }));
 }
 
 /// The panel watching the server's browser, at most one.
@@ -1159,7 +1155,7 @@ export async function webInvoke<T = unknown>(
         model: null,
         thinking: null,
         platform: platformWire(),
-        files: Array.isArray(args.files) ? args.files : [],
+        files: uploads(args.files),
         research: false,
         voice: null,
         spoken: false,
@@ -1265,7 +1261,7 @@ export async function webInvoke<T = unknown>(
         id: strArg(args, "id") || randomUuid(),
         message: strArg(args, "message"),
         images: Array.isArray(args.images) ? args.images : [],
-        files: Array.isArray(args.files) ? args.files : [],
+        files: uploads(args.files),
       })) as T;
 
     case "drop_steer_with":
