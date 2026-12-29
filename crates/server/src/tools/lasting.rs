@@ -1,17 +1,22 @@
-//! Tools that ask first in a run that another person's text can speak through: a
-//! chat that somebody shared, a run that read one, or one that an outside event
-//! started. There each call that keeps something for good, runs a command or acts
-//! on a device or a page shows the user a card. That text can make the assistant
-//! want what the user does not. Everywhere else these tools are as ever.
+//! Tools that ask first in a run that another person's text can speak through, as
+//! that text can make the assistant want what the user does not. In a chat that
+//! somebody shared, and while a chat can repeat one that it read, each call that
+//! keeps something for good, runs a command or acts on a device or a page shows
+//! the user a card. In a run on what an outside event brought, the calls that keep
+//! something or use the phone do. Everywhere else these tools are as ever.
 
 use super::{
     bots,
+    browser::{BrowserTool, Reading},
     connect::{keep_alive, mcp_servers},
     dashboards,
-    devices::Devices,
+    devices::{
+        Devices,
+        mac::{Mac, MacTool},
+    },
     files::{documents, file},
     habits, memory, sessions,
-    shell::{self, command_secrets::AllowFor},
+    shell::{self, command_secrets::Vault},
     skills,
 };
 use crate::{
@@ -22,9 +27,12 @@ use crate::{
         shown_arguments,
     },
     invisible,
-    protocol::{Approval, ApprovalField, Run},
-    routines::{cron::CHANGING_TOOLS, waits::WAIT_FOR_USER},
-    store::Store,
+    protocol::{Approval, ApprovalField, Run, desktop::TabId},
+    routines::{
+        cron::{CHANGING_TOOLS, END_ROUTINE},
+        waits::WAIT_FOR_USER,
+    },
+    store::{Outside, Store},
 };
 use anyhow::Result;
 use async_trait::async_trait;
@@ -35,7 +43,7 @@ use flashmind::{
         tool::{Tool, ToolContext, ToolResult},
     },
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     sync::{
         Arc,
@@ -55,6 +63,8 @@ pub(crate) enum Speaks {
     ReadShared,
     /// Whoever wrote what an outside event brought, such as a mail.
     Event,
+    /// The same, in what an earlier run on such an event left in the chat.
+    SawEvent,
 }
 
 impl Speaks {
@@ -64,14 +74,56 @@ impl Speaks {
             Self::SharedChat => "Someone shared this chat with you.",
             Self::ReadShared => "This chat read a chat that someone shared with you.",
             Self::Event => "An event from outside, such as an email, started this.",
+            Self::SawEvent => {
+                "This chat has what an event from outside, such as an email, started before."
+            }
         }
+    }
+
+    /// Those whose text a run has, the one to name on a card first.
+    pub(crate) fn of(
+        shared_chat: bool,
+        read_shared: bool,
+        outside: Option<Outside>,
+    ) -> impl Iterator<Item = Self> {
+        [
+            shared_chat.then_some(Self::SharedChat),
+            read_shared.then_some(Self::ReadShared),
+            outside.map(|outside| match outside {
+                Outside::Event | Outside::Routine => Self::Event,
+                Outside::Seen => Self::SawEvent,
+            }),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    /// Whether calls to `tool` can ask then.
+    pub(crate) fn asks_for(self, tool: &str) -> bool {
+        let keeps = TOOLS.contains(&tool) || CHANGING_TOOLS.contains(&tool);
+        keeps
+            || match self {
+                Self::SharedChat | Self::ReadShared => {
+                    ACTING.contains(&tool) || STEPS.iter().any(|(_, name)| *name == tool)
+                }
+                // A run on an event has no commands, and those of later runs do not ask for it.
+                Self::Event | Self::SawEvent => PHONE.contains(&tool),
+            }
+    }
+
+    /// What `tool` with `args` would do that asks then.
+    fn change(self, tool: &str, args: &Value) -> Option<Change> {
+        change(tool, args).or_else(|| match self {
+            Self::SharedChat | Self::ReadShared => act(tool, args).or_else(|| step(tool)),
+            Self::Event | Self::SawEvent => phone(tool),
+        })
     }
 
     /// What the action of its cards ends with. The apps know the cards by it too.
     fn from(self) -> &'static str {
         match self {
             Self::SharedChat | Self::ReadShared => " from a shared chat",
-            Self::Event => " from an outside event",
+            Self::Event | Self::SawEvent => " from an outside event",
         }
     }
 }
@@ -136,15 +188,20 @@ fn step(tool: &str) -> Option<Change> {
     })
 }
 
-/// Whether a yes to `tool` counts for one call only in a run that asks.
-pub(crate) fn asks_each_time(tool: &str) -> bool {
-    let steps = STEPS.iter().map(|(_, name)| name);
-    let mut all = TOOLS
-        .iter()
-        .chain(CHANGING_TOOLS)
-        .chain(ACTING)
-        .chain(steps);
-    all.any(|name| *name == tool)
+/// The tools that act on the user's phone, which text from outside does not use by itself.
+const PHONE: &[&str] = &["set_alarm", "open_app", "open_maps"];
+
+fn phone(tool: &str) -> Option<Change> {
+    let action = match tool {
+        "set_alarm" => "set an alarm",
+        "open_app" => "open an app on your phone",
+        "open_maps" => "open a map on your phone",
+        _ => return None,
+    };
+    Some(Change {
+        app: "Phone",
+        action,
+    })
 }
 
 /// What `tool` with `args` would change for good; `None` when it changes nothing,
@@ -161,6 +218,7 @@ fn change(tool: &str, args: &Value) -> Option<Change> {
         "cron_edit" => ("Routines", "change a routine"),
         "cron_delete" => ("Routines", "delete a routine"),
         "routine_check" => ("Routines", "change what a routine reads first"),
+        END_ROUTINE => ("Routines", "end a routine"),
         tool if CHANGING_TOOLS.contains(&tool) => ("Routines", "add a routine"),
         "place_save" => ("Places", "save a place"),
         "place_delete" => ("Places", "delete a place"),
@@ -193,6 +251,7 @@ const TOOLS: &[&str] = &[
     bots::DELETE,
     dashboards::SAVE_NAME,
     dashboards::DELETE_NAME,
+    END_ROUTINE,
     WAIT_FOR_USER,
     mcp_servers::SET_ICON,
 ];
@@ -200,6 +259,90 @@ const TOOLS: &[&str] = &[
 /// The tools that read other chats, and so can bring in what another person
 /// shared. Scripts call them too.
 const READERS: &[&str] = &["chat_read", "chat_search"];
+
+/// Where a run's steps look.
+#[derive(Default)]
+pub(crate) struct Sights {
+    pub(crate) mac: Option<Arc<Mac>>,
+    pub(crate) browser: Option<Arc<Reading>>,
+}
+
+impl Sights {
+    /// What the step `tool` with `args` acts on, or why that is not known, which the assistant
+    /// can change with a new look. `None` when `args` say it.
+    async fn aim(&self, tool: &str, args: &Value) -> Result<Option<Aim>, String> {
+        if let (Some(mac), Ok(kind)) = (&self.mac, tool.parse::<MacTool>()) {
+            return mac.aim(kind, args).await;
+        }
+
+        if let (Some(reading), Ok(kind)) = (&self.browser, tool.parse::<BrowserTool>()) {
+            return reading.aim(kind, args).await.map(Some);
+        }
+
+        Ok(None)
+    }
+}
+
+/// What a step acts on, as the last look had it.
+pub(crate) struct Aim {
+    /// The element, such as `button "Save"`; `None` for what has the focus.
+    pub(crate) element: Option<String>,
+    pub(crate) on: On,
+}
+
+pub(crate) enum On {
+    /// A window on the Mac, by its app and title.
+    Window(String),
+    Page {
+        title: String,
+        address: String,
+        /// Its tab, where there are more.
+        tab: Option<TabId>,
+    },
+}
+
+/// The most of a name that a page gives itself on a card.
+const NAME_CHARS: usize = 300;
+
+impl Aim {
+    /// Whether `other` is the same element in the same place. A page's title can count what is
+    /// new on it, so it does not matter.
+    fn is(&self, other: &Self) -> bool {
+        let same_place = match (&self.on, &other.on) {
+            (On::Window(one), On::Window(other)) => one == other,
+            (On::Page { address: one, .. }, On::Page { address: other, .. }) => one == other,
+            _ => false,
+        };
+        same_place && self.element == other.element
+    }
+
+    /// The card's fields for it. A page and an app choose their names, so the labels say whose
+    /// words those are.
+    fn fields(&self) -> Vec<ApprovalField> {
+        let named = |label, name: &str| {
+            let name = match name.trim() {
+                "" => "(no name)".to_owned(),
+                name => invisible::start(name, NAME_CHARS),
+            };
+            field(label, name)
+        };
+        let element = |label| self.element.as_deref().map(|element| named(label, element));
+
+        match &self.on {
+            On::Window(window) => element("Element, as the app names it")
+                .into_iter()
+                .chain([named("Window, as the app names it", window)])
+                .collect(),
+            On::Page { title, address, .. } => element("Element, as the page names it")
+                .into_iter()
+                .chain([
+                    named("Page, as it names itself", title),
+                    field("Address", invisible::shown(address)),
+                ])
+                .collect(),
+        }
+    }
+}
 
 /// Makes the calls of a run ask, and those of its agents.
 pub(crate) struct Guard {
@@ -213,22 +356,21 @@ pub(crate) struct Guard {
     /// Where commands and files go, and the chat's command sessions, for the cards.
     pub(crate) devices: Arc<Devices>,
     pub(crate) sessions: Option<sessions::Place>,
-    /// Whose text the run has from its start; `None` for the user's own.
-    pub(crate) from_start: Option<Speaks>,
+    /// The user's secrets, which no card shows.
+    pub(crate) vault: Arc<Vault>,
+    /// What the run read of the pages and the screen that its steps act on.
+    pub(crate) sights: Sights,
+    /// The routine that the run is of.
+    pub(crate) routine: Option<Uuid>,
+    /// Another person shared the run's chat.
+    pub(crate) shared_chat: bool,
+    /// What text from outside has to do with the run.
+    pub(crate) outside: Option<Outside>,
     /// A tool gave the run text from a shared chat.
     pub(crate) read: AtomicBool,
 }
 
 impl Guard {
-    /// Whose text can speak through the run now, when its calls must ask.
-    fn speaks(&self) -> Option<Speaks> {
-        match self.from_start {
-            Some(Speaks::SharedChat) => Some(Speaks::SharedChat),
-            _ if self.read.load(Ordering::Relaxed) => Some(Speaks::ReadShared),
-            from_start => from_start,
-        }
-    }
-
     /// Puts the tools of `registry` that this is about behind the guard. No rule the
     /// user saved covers these calls: each asks. `steps` waits for the answers on
     /// [`STEPS`].
@@ -244,11 +386,18 @@ impl Guard {
         };
 
         // A shared chat is one for good.
-        if self.from_start != Some(Speaks::SharedChat) {
+        if !self.shared_chat {
             READERS.iter().for_each(|name| put(name, Does::Reads));
         }
 
-        for name in TOOLS.iter().chain(CHANGING_TOOLS).chain(ACTING) {
+        let phone = PHONE.iter().filter(|name| !ACTING.contains(name));
+
+        for name in TOOLS
+            .iter()
+            .chain(CHANGING_TOOLS)
+            .chain(ACTING)
+            .chain(phone)
+        {
             put(name, Does::Changes(Answer::Resumes));
         }
 
@@ -274,7 +423,9 @@ impl Guard {
 
     fn watched(self: &Arc<Self>, tool: Arc<dyn Tool>, does: Does) -> Watched {
         // A run that did not begin so offers its tools as ever, also where it goes on.
-        let asks = matches!(does, Does::Changes(_)) && self.from_start.is_some();
+        let asks = matches!(does, Does::Changes(_))
+            && Speaks::of(self.shared_chat, false, self.outside)
+                .any(|speaks| speaks.asks_for(tool.name()));
         Watched {
             description: asks.then(|| {
                 format!(
@@ -288,66 +439,100 @@ impl Guard {
         }
     }
 
-    /// The card of a call to `tool`, when it has to ask.
-    async fn card(&self, tool: &dyn Tool, args: &Value) -> Result<Option<Approval>> {
-        let name = tool.name();
-        let Some(speaks) = self.speaks() else {
-            return Ok(None);
-        };
-        let Some(change) = change(name, args)
-            .or_else(|| act(name, args))
-            .or_else(|| step(name))
-        else {
-            return Ok(None);
-        };
+    /// Whose text makes a call to `tool` with `args` ask, and what the call does; `None` when it
+    /// runs without a card.
+    fn asks(&self, tool: &str, args: &Value) -> Option<(Speaks, Change)> {
+        let read = self.read.load(Ordering::Relaxed);
+        Speaks::of(self.shared_chat, read, self.outside)
+            .find_map(|speaks| Some((speaks, speaks.change(tool, args)?)))
+    }
 
+    /// The card of a call to `tool`, which does `change`.
+    async fn card(
+        &self,
+        tool: &dyn Tool,
+        args: &Value,
+        (speaks, change): (Speaks, Change),
+        aim: Option<&Aim>,
+    ) -> Result<Approval> {
         let mut fields = vec![field("Why", speaks.why().to_owned())];
-        fields.extend(
-            self.place(tool, args)
-                .map(|(label, text)| field(label, invisible::shown(&text))),
-        );
-        fields.extend(self::fields(&self.store, &self.user, name, args).await?);
-        Ok(Some(Approval {
+        fields.extend(self.place(tool, args).await);
+        fields.extend(aim.into_iter().flat_map(Aim::fields));
+
+        if let Some(now) = self.now(tool.name(), args).await? {
+            fields.push(field("Now", invisible::shown(&now)));
+        }
+
+        fields.extend(notes(tool.name(), args));
+        fields.extend(arguments(&tool.parameters(), args));
+
+        Ok(Approval {
             app: change.app.to_owned(),
             action: format!("{}{}", change.action, speaks.from()),
             fields,
             arguments: shown_arguments(&shown_value(args)),
-        }))
+        })
     }
 
     /// Where a call to `tool` runs, as its arguments do not say it plainly.
-    fn place(&self, tool: &dyn Tool, args: &Value) -> Option<(&'static str, String)> {
-        let device = |args: &Value| {
-            let device = args.get("device").and_then(Value::as_str);
-            capitalize(
-                &self
-                    .devices
-                    .place(device.filter(|name| !name.trim().is_empty())),
-            )
+    async fn place(&self, tool: &dyn Tool, args: &Value) -> Vec<ApprovalField> {
+        let device = |device: Option<&str>| {
+            let device = device.filter(|name| !name.trim().is_empty());
+            let place = capitalize(&self.devices.place(device));
+            vec![field("Where", invisible::shown(&place))]
         };
-        let name = tool.name();
 
-        match name {
-            shell::NAME => Some(("Where", device(args))),
-            file::NAME => Some(("Where", device(args.get("to")?))),
-            sessions::SESSION => {
-                let session = args.get("session").and_then(Value::as_str)?.parse().ok()?;
-                let running = self.sessions.as_ref()?.running(session)?;
-                Some(("Into", running))
+        match tool.name() {
+            shell::NAME => device(args.get("device").and_then(Value::as_str)),
+            file::NAME => device(file::to(args).and_then(|to| to.device)),
+            sessions::SESSION => self.session(args).await.unwrap_or_default(),
+            name if step(name).is_some() => {
+                vec![field("Step", invisible::shown(&tool.humanize(args)))]
             }
-            _ => step(name).map(|_| ("Step", tool.humanize(args))),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The command that an input goes to, and what it printed last. It stays open while the
+    /// card waits.
+    async fn session(&self, args: &Value) -> Option<Vec<ApprovalField>> {
+        let place = self.sessions.as_ref()?;
+        let session = args.get("session").and_then(Value::as_str)?.parse().ok()?;
+        let running = place.running(session)?;
+        let output = place.last_output(session).await.unwrap_or_default();
+        place.keep_open(session);
+
+        let output = match output.trim().is_empty() {
+            true => "(nothing)".to_owned(),
+            false => invisible::end(&self.vault.hide(&output), OUTPUT_CHARS),
+        };
+        Some(vec![
+            field("Into", invisible::shown(&running)),
+            field("Last output", output),
+        ])
+    }
+
+    async fn now(&self, tool: &str, args: &Value) -> Result<Option<String>> {
+        let ends = json!({ "id": self.routine });
+
+        match tool {
+            END_ROUTINE => now(&self.store, &self.user, "cron_delete", &ends).await,
+            _ => now(&self.store, &self.user, tool, args).await,
         }
     }
 }
 
-/// Leaves only reading of what `registry` keeps for good, for a run that an outside event
-/// started and that no routine of the user is behind.
+/// The most of a command's last output that a card shows.
+const OUTPUT_CHARS: usize = 2_000;
+
+/// Leaves only reading of what `registry` keeps for good, and nothing on the phone, for a run
+/// that an outside event started and that no routine of the user is behind.
 pub(crate) fn only_reads(registry: &mut ToolRegistry, user: &Arc<User>) {
     if registry.contains(memory::NAME) {
         registry.register(memory::recall_tool(user));
     }
 
-    for name in TOOLS.iter().chain(CHANGING_TOOLS) {
+    for name in TOOLS.iter().chain(CHANGING_TOOLS).chain(PHONE) {
         match *name {
             memory::NAME => {}
             // These read too.
@@ -446,7 +631,7 @@ impl Tool for Watched {
         self.tool.parameters()
     }
 
-    async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
+    async fn execute(&self, mut ctx: ToolContext<'_>) -> Result<ToolResult> {
         let id = ctx.tool_call_id;
         let guard = &self.guard;
 
@@ -468,33 +653,72 @@ impl Tool for Watched {
                 Ok(result)
             }
             Does::Changes(answer) => {
-                if guard.approved.covers(id) {
-                    return self.run(ctx).await;
-                }
-
-                let Some(approval) = guard.card(self.tool.as_ref(), &ctx.args).await? else {
+                let name = self.tool.name();
+                let Some(asks) = guard.asks(name, &ctx.args) else {
                     return self.run(ctx).await;
                 };
-                let (asker, approved) = match answer {
+                let asker = match answer {
                     Answer::Resumes => {
+                        // Held until the call ended.
+                        if let Some(_allowed) = guard.approved.pass_on(name, id, &ctx.args) {
+                            return self.run(ctx).await;
+                        }
+
+                        let approval =
+                            (guard.card(self.tool.as_ref(), &ctx.args, asks, None)).await?;
                         return Ok(ToolResult::interrupt(
                             id,
                             Arc::new(ApprovalPayload { approval }),
                         ));
                     }
-                    Answer::Waits(asker) => (asker, None),
-                    Answer::WaitsFor(asker, approved) => (asker, Some(approved)),
+                    // A yes that the run goes on from is to the tool's own card, and does no
+                    // step by itself.
+                    Answer::Waits(_) if guard.approved.holds(name, id, &ctx.args) => {
+                        return self.run(ctx).await;
+                    }
+                    Answer::Waits(asker) | Answer::WaitsFor(asker, _) => asker.clone(),
                 };
+                let refused =
+                    |why: String| Ok(ToolResult::failure(id, format!("Not done: {why}.")));
+                let looking = guard.sights.aim(name, &ctx.args);
+                let aim = match keep_alive(&ctx, "Looking at the page", looking).await {
+                    Ok(aim) => aim,
+                    Err(why) => return refused(why),
+                };
+                let approval =
+                    (guard.card(self.tool.as_ref(), &ctx.args, asks, aim.as_ref())).await?;
                 let asked = ask(asker.as_ref(), id, approval, ctx.cancel_token());
 
                 if let Err(why) = keep_alive(&ctx, "Waiting for the user", asked).await {
                     return Ok(ToolResult::success(id, why));
                 }
 
-                if let Some(approved) = approved {
-                    approved.allow(id, AllowFor::Once);
+                // What was there can have changed while the card waited.
+                if let Some(aim) = aim {
+                    let looking = guard.sights.aim(name, &ctx.args);
+
+                    match keep_alive(&ctx, "Looking at the page", looking).await {
+                        Ok(Some(now)) if now.is(&aim) => {}
+                        Ok(_) => {
+                            return refused(
+                                "the page changed while the user answered: look again, then do \
+                                 the step"
+                                    .to_owned(),
+                            );
+                        }
+                        Err(why) => return refused(why),
+                    }
+
+                    // The tab on the card, also when another is in front by now.
+                    if let On::Page { tab: Some(tab), .. } = aim.on {
+                        ctx.args["tab"] = json!(tab.0);
+                    }
                 }
 
+                let _allowed = match answer {
+                    Answer::WaitsFor(_, approved) => Some(approved.runs(name, id, &ctx.args)),
+                    _ => None,
+                };
                 self.run(ctx).await
             }
         }
@@ -586,23 +810,18 @@ fn shown_value(value: &Value) -> Value {
     }
 }
 
-/// What the card shows: what the call changes, as it is now, then each argument
-/// in full. The user can only allow what they can see, so what does not show is
-/// written out.
-async fn fields(
-    store: &Store,
-    user: &User,
-    tool: &str,
-    args: &Value,
-) -> Result<Vec<ApprovalField>> {
+/// The card's fields for the arguments of a call, each in full. The user can only allow what
+/// they can see, so what does not show is written out. One that the tool's `parameters` do not
+/// have is named as such: it could pass for a field of the card's own.
+fn arguments(parameters: &Value, args: &Value) -> Vec<ApprovalField> {
     let mut fields = Vec::new();
 
-    if let Some(now) = now(store, user, tool, args).await? {
-        fields.push(field("Now", invisible::shown(&now)));
-    }
-
     for (key, value) in args.as_object().into_iter().flatten() {
-        if key == "action" || value.is_null() {
+        let known = parameters["properties"].get(key);
+        // What the call does is the card's title.
+        let is_title = key == "action" && known.is_some_and(|known| known.get("enum").is_some());
+
+        if is_title || value.is_null() {
             continue;
         }
 
@@ -611,16 +830,39 @@ async fn fields(
             Value::String(text) => text,
             value => value.to_string(),
         };
-        let label = capitalize(&key.replace('_', " "));
-        fields.push(field(&invisible::shown(&label), text));
+        let label = match known {
+            Some(_) => capitalize(&key.replace('_', " ")),
+            None => format!(
+                "Argument \"{}\", which this tool does not know",
+                invisible::shown(key)
+            ),
+        };
+        fields.push(field(&label, text));
     }
 
-    if tool == documents::INDEX && args.get("source").is_some_and(|source| !source.is_null()) {
+    fields
+}
+
+/// What the arguments of a call to `tool` do not say by themselves.
+fn notes(tool: &str, args: &Value) -> Vec<ApprovalField> {
+    let mut notes = Vec::new();
+    let hides_content = match tool {
+        documents::INDEX => args.get("source").is_some_and(|source| !source.is_null()),
+        file::NAME => file::source(args).is_ok_and(|source| !source.is_written_out()),
+        _ => false,
+    };
+
+    if hides_content {
         let note = "What the file holds is not shown here.";
-        fields.push(field("Content", note.to_owned()));
+        notes.push(field("Content", note.to_owned()));
     }
 
-    Ok(fields)
+    if tool == file::NAME && file::to(args).is_some_and(|to| to.overwrite) {
+        let note = "The file that is there, if there is one.";
+        notes.push(field("Replaces", note.to_owned()));
+    }
+
+    notes
 }
 
 fn field(label: &str, value: String) -> ApprovalField {

@@ -18,7 +18,7 @@ use crate::{
     agent::shared_chat::user_wrote,
     agent::steps::{self, TurnsByTime},
     protocol::{DeviceKind, Run, RunEvent, desktop::KeyPress},
-    store::{FinishedTurn, PicturesOf, RunStatus, SessionRef, TurnRecord},
+    store::{FinishedTurn, Others, PicturesOf, RunStatus, SessionRef, TurnRecord},
 };
 use anyhow::Result;
 use chrono::Utc;
@@ -45,20 +45,20 @@ impl App {
         live: &LiveRun,
     ) -> Result<()> {
         // Before any of the reply goes out.
-        if user.can_repeat_shared(run, message.session_id).await? {
-            // The user is not there to tell what the run keeps for good from it.
-            if message.is_background() {
-                self.store.note_read_shared(run).await?;
-            }
+        let repeats_shared = user
+            .can_repeat(run, message.session_id, Others::Shared)
+            .await?;
 
+        if repeats_shared {
+            self.store.note_read_shared(run).await?;
             live.tell_read_shared();
         }
 
-        // The planner runs commands and acts on the Mac with no card, so the assistant takes a
-        // shared chat itself.
-        let shared = user.shared_from(message.session_id).await?.is_some();
+        // The planner runs commands and acts on the Mac with no card, so where a shared chat can
+        // speak the assistant takes the turn itself.
+        let asks = repeats_shared || user.shared_from(message.session_id).await?.is_some();
 
-        if let Some(connection) = self.planner_mac(user, &message).filter(|_| !shared) {
+        if let Some(connection) = self.planner_mac(user, &message).filter(|_| !asks) {
             match self
                 .plan_turn(user, run, &message, live, connection)
                 .await?

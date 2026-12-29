@@ -467,7 +467,7 @@ impl Tool for CreateAppTriggerTool {
 
         let config = Value::Object(args.config.unwrap_or_default());
 
-        if !self.approved.covers(id) {
+        if self.approved.take(self.name(), id, &ctx.args).is_none() {
             let mut fields = vec![
                 approval_field("App", app.clone()),
                 approval_field(
@@ -603,7 +603,7 @@ impl Tool for DeleteAppTriggerTool {
             ));
         };
 
-        if !self.approved.covers(id) {
+        if self.approved.take(self.name(), id, &ctx.args).is_none() {
             let approval = Approval {
                 app: APP_NAME.to_owned(),
                 action: DELETE_ACTION.to_owned(),

@@ -1,13 +1,16 @@
 //! Sharing a chat, end to end: an app previews, makes, lists and cancels a
 //! share over HTTP, and the server keeps only the chat's text. `peers` has the
 //! tests with two servers, `added` those of a copy that became a chat,
-//! `asks` those of what the assistant may keep from such a chat, and `commands`
-//! those of what it may do there, or on an event from outside.
+//! `asks` those of what the assistant may keep from such a chat, `commands` those
+//! of what it may do there, or on an event from outside, and `cards` those of what
+//! a card says, and what a yes to it covers.
 
 #[path = "shares/added.rs"]
 mod added;
 #[path = "shares/asks.rs"]
 mod asks;
+#[path = "shares/cards.rs"]
+mod cards;
 #[path = "shares/commands.rs"]
 mod commands;
 #[path = "shares/peers.rs"]
@@ -33,7 +36,7 @@ use std::{
     collections::VecDeque,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::Duration,
 };
@@ -42,6 +45,7 @@ use thingy_server::{
     agent::models::ModelChoices,
     api::http,
     app::{App, ServerTools, ShareTimes, Sharing},
+    browser::BrowserHost,
     protocol::{
         ApiError, Approval, CancelShare, Chat, CopyDigest, DeleteSession, ListShares, MakeShare,
         OpenShare, PreviewShare, RenameSession, SecretText, SharePreview, ShareSecret, ShareState,
@@ -125,12 +129,15 @@ struct Replies {
     script: Arc<watch::Sender<Script>>,
     /// The size it says each prompt had.
     prompt_tokens: AtomicU32,
+    /// It gives all its calls the same ID.
+    repeats_ids: AtomicBool,
 }
 
 /// What the model does in a chat's turn, whatever the messages say.
 #[derive(Default)]
 struct Script {
-    /// The calls it makes next, each written as in a message.
+    /// The calls it makes next, each written as in a message. One with more lines makes a call
+    /// of each in one reply.
     calls: VecDeque<String>,
     then: Then,
     /// A request waits for the script to change.
@@ -171,32 +178,35 @@ impl Replies {
         self.requests.lock().expect("the requests").clone()
     }
 
-    /// The tool to call next for `request`, with its arguments; `None` to reply.
+    /// The tools to call next for `request`, with their arguments; none to reply.
     async fn next(
         script: &watch::Sender<Script>,
         request: &CompletionRequest,
-    ) -> Option<(String, String)> {
+    ) -> Vec<(String, String)> {
         if !request.tools.iter().any(|tool| tool.name == "chat_search") {
-            return Self::call(request);
+            return Self::call(request).into_iter().collect();
         }
 
         let mut changes = script.subscribe();
 
         loop {
-            let mut line = None;
+            let mut reply = None;
             script.send_modify(|script| {
-                line = script.calls.pop_front();
-                script.waits = line.is_none() && matches!(script.then, Then::Wait);
+                reply = script.calls.pop_front();
+                script.waits = reply.is_none() && matches!(script.then, Then::Wait);
             });
             let then = changes.borrow_and_update().then;
 
-            match (line, then) {
-                (Some(line), _) => {
-                    let (name, arguments) = line.split_once(' ').expect("a call");
-                    return Some((name.to_owned(), arguments.to_owned()));
+            match (reply, then) {
+                (Some(reply), _) => {
+                    let calls = reply.lines().map(|line| {
+                        let (name, arguments) = line.split_once(' ').expect("a call");
+                        (name.to_owned(), arguments.to_owned())
+                    });
+                    return calls.collect();
                 }
-                (None, Then::Reply) => return Self::call(request),
-                (None, Then::GoOn) => return Some(("get_time".to_owned(), "{}".to_owned())),
+                (None, Then::Reply) => return Self::call(request).into_iter().collect(),
+                (None, Then::GoOn) => return vec![("get_time".to_owned(), "{}".to_owned())],
                 (None, Then::Wait) => changes.changed().await.expect("the script is there"),
             }
         }
@@ -237,7 +247,7 @@ impl LlmProvider for Replies {
         Provider::OpenAi
     }
     fn complete(&self, request: CompletionRequest) -> CompletionStream {
-        let id = Uuid::new_v4().to_string();
+        let repeats_ids = self.repeats_ids.load(Ordering::Relaxed);
         let usage = TokenUsage {
             prompt_tokens: self.prompt_tokens.load(Ordering::Relaxed),
             ..TokenUsage::default()
@@ -252,9 +262,18 @@ impl LlmProvider for Replies {
                 yield Ok(StreamEvent::Usage(usage));
             }
 
-            if let Some((name, arguments)) = Self::next(&script, &request).await {
-                yield Ok(StreamEvent::ToolCallStart { index: 0, id, name });
-                yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments });
+            let calls = Self::next(&script, &request).await;
+
+            if !calls.is_empty() {
+                for (index, (name, arguments)) in calls.into_iter().enumerate() {
+                    let id = match repeats_ids {
+                        true => "call-1".to_owned(),
+                        false => Uuid::new_v4().to_string(),
+                    };
+                    yield Ok(StreamEvent::ToolCallStart { index, id, name });
+                    yield Ok(StreamEvent::ToolCallDelta { index, arguments });
+                }
+
                 yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
                 return;
             }
@@ -287,6 +306,9 @@ struct Setup {
     iroh: bool,
     times: ShareTimes,
     name: Option<&'static str>,
+    browser: Option<BrowserHost>,
+    /// How long a command session may be left alone.
+    command_idle: Option<Duration>,
 }
 
 impl Default for Setup {
@@ -301,6 +323,8 @@ impl Default for Setup {
                 ..ShareTimes::default()
             },
             name: None,
+            browser: None,
+            command_idle: None,
         }
     }
 }
@@ -325,6 +349,8 @@ impl Harness {
         let tools = ServerTools {
             sharing: setup.sharing,
             share_times: setup.times,
+            browser: setup.browser.clone(),
+            command_idle: setup.command_idle,
             instance,
             credential_key: Some(CredentialKey::derive(&setup.key)),
             ..ServerTools::default()

@@ -18,6 +18,8 @@ use uuid::Uuid;
 /// A guarded call the run stopped on.
 pub(crate) struct Parked {
     pub(crate) call_id: String,
+    /// What the answer names: the call's ID, unless the chat had a call with it before.
+    pub(crate) card: String,
     pub(crate) approval: Approval,
 }
 
@@ -25,10 +27,15 @@ impl Parked {
     pub(crate) fn from(call_id: &str, result: &ToolResult) -> Option<Self> {
         let payload = result.payload()?;
         let payload = payload.as_any().downcast_ref::<ApprovalPayload>()?;
-        Some(Self {
-            call_id: call_id.to_owned(),
-            approval: payload.approval.clone(),
-        })
+        Some(Self::new(call_id.to_owned(), payload.approval.clone()))
+    }
+
+    pub(crate) fn new(call_id: String, approval: Approval) -> Self {
+        Self {
+            card: call_id.clone(),
+            call_id,
+            approval,
+        }
     }
 }
 
@@ -48,9 +55,9 @@ impl App {
 
     /// Shows the call the run stopped on as a card and notification; the answer starts a new run.
     pub(crate) fn park(&self, user: &User, run: &Run, live: &LiveRun, parked: Parked) {
-        let Parked { call_id, approval } = parked;
+        let Parked { card, approval, .. } = parked;
         live.push(RunEvent::DeviceQuery {
-            query_id: call_id.clone(),
+            query_id: card.clone(),
             query: DeviceQuery::Approve {
                 approval: approval.clone(),
             },
@@ -70,7 +77,7 @@ impl App {
                 app: None,
                 approval: Some(PendingApproval {
                     run_id: run.id.clone(),
-                    query_id: call_id,
+                    query_id: card,
                     approval,
                 }),
                 changed: false,

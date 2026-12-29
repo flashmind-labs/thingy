@@ -1,0 +1,739 @@
+//! What the card of a call says where another person's text can speak through a
+//! run, and what a yes to it covers: that call, once.
+
+use super::{
+    Harness, Setup, Then,
+    added::{COPIED, whole},
+    asked,
+    asks::{Mac, field, read, store},
+    commands::{chats, command, commands},
+};
+use futures::future::join_all;
+use serde_json::{Value, json};
+use std::{os::unix::fs::PermissionsExt, path::Path, sync::atomic::Ordering, time::Duration};
+use tempfile::TempDir;
+use thingy_server::{
+    browser::BrowserHost,
+    protocol::{
+        AddSecret, Approval, ApprovalDecision, DeleteTurn, HistoryEntry, ListSecretAllows,
+        SecretText, desktop::Request,
+    },
+};
+use uuid::Uuid;
+
+const ALLOW: ApprovalDecision = ApprovalDecision::Allow {};
+const DENY: ApprovalDecision = ApprovalDecision::Deny {};
+
+impl Harness {
+    /// The command that the card in `chat` shows, once it is answered with `decision`.
+    async fn answered(&self, chat: Uuid, decision: ApprovalDecision) -> String {
+        let (query, card) = self.card(chat).await.expect("a card");
+        self.answer_card(chat, &query, decision).await;
+        field(&card, "Command").expect("a command").to_owned()
+    }
+
+    /// The card of the one call `tool` with `arguments` in `chat`, which is then refused.
+    async fn card_of(&self, chat: Uuid, tool: &str, arguments: Value) -> Approval {
+        self.model
+            .script(&[&format!("{tool} {arguments}")], Then::Reply);
+        self.say(chat, "do it").await;
+        let (query, card) = self.card(chat).await.expect("a card");
+        self.answer_card(chat, &query, DENY).await;
+        card
+    }
+
+    async fn has_routine(&self, id: &str) -> bool {
+        let routines = self.user.list_crons().await.expect("the routines");
+        routines.iter().any(|routine| routine.id == id)
+    }
+}
+
+/// Every label of `card` that is `label`.
+fn labels(card: &Approval, label: &str) -> usize {
+    let fields = card.fields.iter();
+    fields.filter(|field| field.label == label).count()
+}
+
+/// A call with `arguments` that a script or an agent makes.
+fn within(tool: &str, arguments: Value) -> String {
+    format!("{tool} {arguments}")
+}
+
+#[tokio::test]
+async fn a_yes_covers_one_call_when_the_model_repeats_its_id() {
+    let h = Harness::new().await;
+    let mac = h.link_mac().await;
+    h.model.repeats_ids.store(true, Ordering::Relaxed);
+
+    for (chat, first) in chats(&h).await {
+        let before = commands(&mac.asked()).len();
+        let (one, two) = (command("echo one"), command("echo two"));
+        let mut calls: Vec<&str> = first.iter().map(String::as_str).collect();
+        calls.extend([one.as_str(), two.as_str(), one.as_str()]);
+        h.model.script(&calls, Then::Reply);
+        h.say(chat, "do it").await;
+
+        // The last is the first again, and that yes is used up.
+        for (runs, done) in [("echo one", 1), ("echo two", 2), ("echo one", 3)] {
+            assert_eq!(h.answered(chat, ALLOW).await, runs);
+            assert_eq!(commands(&mac.asked()).len(), before + done);
+        }
+
+        assert_eq!(h.card(chat).await, None);
+    }
+}
+
+#[tokio::test]
+async fn a_yes_after_a_restart_covers_one_call() {
+    let h = Harness::new().await;
+    let shared = h.added(&COPIED).await;
+    let mac = h.link_mac().await;
+    h.model.repeats_ids.store(true, Ordering::Relaxed);
+    h.model.script(&[&command("echo one")], Then::Reply);
+    h.say(shared, "do it").await;
+    drop(mac);
+
+    let h = h.stop().await.start().await;
+    let mac = h.link_mac().await;
+    h.model.repeats_ids.store(true, Ordering::Relaxed);
+    h.model.script(&[&command("echo two")], Then::Reply);
+
+    assert_eq!(h.answered(shared, ALLOW).await, "echo one");
+    assert_eq!(commands(&mac.asked()), ["echo one"]);
+    assert_eq!(h.answered(shared, DENY).await, "echo two");
+    assert_eq!(commands(&mac.asked()), ["echo one"]);
+}
+
+#[tokio::test]
+async fn of_two_calls_with_one_id_in_a_reply_only_the_one_on_the_card_runs() {
+    let h = Harness::new().await;
+    let mac = h.link_mac().await;
+    let shared = h.added(&COPIED).await;
+    h.model.repeats_ids.store(true, Ordering::Relaxed);
+    let both = [command("echo one"), command("echo two")].join("\n");
+    h.model.script(&[&both], Then::Reply);
+    h.say(shared, "do it").await;
+
+    assert_eq!(h.answered(shared, ALLOW).await, "echo one");
+
+    // An answer goes to an ID, so the other gets no card that nobody could answer.
+    assert_eq!(h.card(shared).await, None);
+    assert_eq!(commands(&mac.asked()), ["echo one"]);
+}
+
+#[tokio::test]
+async fn a_yes_covers_one_call_of_an_agent_a_bot_and_a_script() {
+    let h = Harness::new().await;
+    let mac = h.link_mac().await;
+    let shared = h.added(&COPIED).await;
+    let bot = json!({"name": "Helper", "description": "D", "instructions": "I", "builtin_tools": ["shell"]});
+    let home = h.chat_of(vec![asked("hi")]).await;
+    h.say(home, &format!("bot_create {bot}")).await;
+    h.model.repeats_ids.store(true, Ordering::Relaxed);
+    let task = [command("echo one"), command("echo two")].join("\n");
+    let script = |runs: &str| {
+        let code = format!("await tools.run_command({{ command: '{runs}', device: 'mac' }});");
+        within("js", json!({ "code": code }))
+    };
+
+    for calls in [
+        vec![within("spawn_agent", json!({"title": "It", "task": task}))],
+        vec![within("bot_call", json!({"bot": "Helper", "task": task}))],
+        vec![script("echo one"), script("echo two")],
+    ] {
+        let before = commands(&mac.asked()).len();
+        let calls: Vec<&str> = calls.iter().map(String::as_str).collect();
+        let cards = h.answering(shared, &calls, ALLOW).await;
+        let shown: Vec<_> = cards.iter().map(|card| field(card, "Command")).collect();
+        assert_eq!(shown, [Some("echo one"), Some("echo two")], "{calls:?}");
+        assert_eq!(commands(&mac.asked()).len(), before + 2);
+    }
+}
+
+#[tokio::test]
+async fn a_yes_to_an_agents_command_covers_its_secret_and_keeps_nothing() {
+    let h = Harness::new().await;
+    let _mac = h.link_mac().await;
+    let shared = h.added(&COPIED).await;
+    let bot = json!({"name": "Helper", "description": "D", "instructions": "I", "builtin_tools": ["shell"]});
+    let home = h.chat_of(vec![asked("hi")]).await;
+    h.say(home, &format!("bot_create {bot}")).await;
+    let secret = AddSecret {
+        name: "TEST_TOKEN".into(),
+        value: SecretText::new("a-test-value"),
+        hosts: vec!["api.example.com".into()],
+    };
+    h.client().call(&secret).await.expect("the secret");
+    let runs = json!({"command": "x", "device": "mac", "secrets": ["TEST_TOKEN"]});
+    let task = within("run_command", runs);
+
+    for call in [
+        within("spawn_agent", json!({"title": "It", "task": task})),
+        within("bot_call", json!({"bot": "Helper", "task": task})),
+    ] {
+        // The second time it asks again, as nothing is kept.
+        for _ in 0..2 {
+            let cards = h
+                .answering(shared, &[&call], ApprovalDecision::Always {})
+                .await;
+            assert_eq!(cards.len(), 1, "{cards:?}");
+            let secrets = field(&cards[0], "Secrets").expect("the secrets");
+            assert!(secrets.contains("TEST_TOKEN"));
+        }
+    }
+
+    let allows = h.client().call(&ListSecretAllows {}).await;
+    assert!(allows.expect("the allows").is_empty());
+}
+
+#[tokio::test]
+async fn a_chat_asks_as_long_as_the_shared_text_is_in_it() {
+    let h = Harness::new().await;
+    let mac = h.link_mac().await;
+    let shared = h.added(&COPIED).await;
+    let own = h.chat_of(vec![asked("hi")]).await;
+    h.model.script(&[&read(shared)], Then::Reply);
+    h.say(own, "read it").await;
+
+    h.model
+        .script(&[&command("echo one"), &store("one")], Then::Reply);
+    h.say(own, "go on").await;
+    let (_, card) = h.card(own).await.expect("a card");
+    let why = "This chat read a chat that someone shared with you.";
+    assert_eq!(field(&card, "Why"), Some(why));
+    assert_eq!(h.answered(own, DENY).await, "echo one");
+    let (query, _) = h.card(own).await.expect("a card for the memory");
+    h.answer_card(own, &query, DENY).await;
+
+    // Once those turns are deleted, nothing of it is left.
+    let turns = h.history(own).await.into_iter();
+    let sent: Vec<_> = turns
+        .filter_map(|entry| match entry {
+            HistoryEntry::User { timestamp, .. } => Some(timestamp),
+            _ => None,
+        })
+        .collect();
+    for timestamp in sent.into_iter().skip(1) {
+        let delete = DeleteTurn {
+            session_id: own.to_string(),
+            timestamp,
+        };
+        h.client().call(&delete).await.expect("deleted");
+    }
+
+    h.model
+        .script(&[&command("echo two"), &store("two")], Then::Reply);
+    h.say(own, "go on").await;
+    assert_eq!(h.card(own).await, None);
+    assert_eq!(commands(&mac.asked()), ["echo two"]);
+    assert_eq!(h.memories().await, ["two"]);
+}
+
+fn clicks(mac: &Mac) -> usize {
+    let is_click = |request: &Request| {
+        matches!(
+            request,
+            Request::BrowserClick { .. }
+                | Request::BrowserType { .. }
+                | Request::Click { .. }
+                | Request::Type { .. }
+                | Request::Key { .. }
+        )
+    };
+    mac.asked()
+        .iter()
+        .filter(|request| is_click(request))
+        .count()
+}
+
+const PAGE_ELEMENT: &str = "Element, as the page names it";
+const PAGE_TITLE: &str = "Page, as it names itself";
+const APP_ELEMENT: &str = "Element, as the app names it";
+const APP_WINDOW: &str = "Window, as the app names it";
+
+#[tokio::test]
+async fn a_step_says_what_it_acts_on() {
+    let h = Harness::new().await;
+    let mac = h.link_mac().await;
+    let shared = h.added(&COPIED).await;
+    let (look, read) = ("mac_look {}", "chrome_read {}");
+    mac.change(|shows| {
+        shows.page.title = "Check\u{202E}out".into();
+        shows.page.text = "[1] button \"Pay\u{202E}\"\n[2] textbox \"Name\"".into();
+    });
+
+    let cards = h
+        .answering(
+            shared,
+            &[
+                read,
+                r#"chrome_click {"element":1}"#,
+                read,
+                r#"chrome_type {"tab":7,"element":2,"text":"Sam"}"#,
+                look,
+                r#"mac_click {"element":1}"#,
+                look,
+                r#"mac_type {"text":"hello"}"#,
+                look,
+                r#"mac_key {"keys":"return"}"#,
+            ],
+            ALLOW,
+        )
+        .await;
+
+    assert_eq!(cards.len(), 5, "{cards:?}");
+    assert!(
+        cards
+            .iter()
+            .all(|card| card.action == "take a step from a shared chat")
+    );
+    assert_eq!(
+        field(&cards[0], PAGE_ELEMENT),
+        Some("button \"Pay<U+202E>\"")
+    );
+    assert_eq!(field(&cards[1], PAGE_ELEMENT), Some("textbox \"Name\""));
+    assert_eq!(field(&cards[1], "Text"), Some("Sam"));
+
+    for card in &cards[..2] {
+        assert_eq!(field(card, PAGE_TITLE), Some("Check<U+202E>out"));
+        assert_eq!(field(card, "Address"), Some("https://shop.example/pay"));
+        assert!(field(card, "Step").is_some_and(|step| step.contains("Chrome")));
+    }
+
+    assert_eq!(field(&cards[2], APP_ELEMENT), Some("button \"New\""));
+    for card in &cards[2..] {
+        assert_eq!(field(card, APP_WINDOW), Some("Notes: Plans"));
+    }
+
+    assert_eq!(clicks(&mac), 5);
+    // It clicks in the tab that the card is about, also when another is in front by then.
+    let tabs = mac.asked().into_iter().find_map(|request| match request {
+        Request::BrowserClick { tab, .. } => Some(tab.map(|tab| tab.0)),
+        _ => None,
+    });
+    assert_eq!(tabs, Some(Some(7)));
+}
+
+#[tokio::test]
+async fn a_step_without_a_look_of_now_is_refused() {
+    let h = Harness::new().await;
+    let mac = h.link_mac().await;
+    let shared = h.added(&COPIED).await;
+    let click = r#"chrome_click {"tab":7,"element":1}"#;
+    let read = "chrome_read {}";
+    let look = "mac_look {}";
+
+    for calls in [
+        // Nothing was looked at.
+        vec![click],
+        vec![r#"mac_click {"element":1}"#],
+        vec![r#"mac_type {"text":"x"}"#],
+        // The look does not have it.
+        vec![read, r#"chrome_click {"tab":7,"element":9}"#],
+        vec![read, r#"chrome_click {"tab":8,"element":1}"#],
+        vec![look, r#"mac_click {"element":9}"#],
+        // A place on the screen has no words.
+        vec![look, r#"mac_click {"x":10,"y":10}"#],
+        // The page can have changed since the look.
+        vec![read, r#"chrome_open {"url":"https://a.example"}"#, click],
+        vec![
+            look,
+            r#"mac_scroll {"direction":"down"}"#,
+            look,
+            "mac_scroll {\"direction\":\"up\"}",
+            r#"mac_key {"keys":"return"}"#,
+        ],
+    ] {
+        let cards = h.answering(shared, &calls, ALLOW).await;
+        assert_eq!(cards, [], "{calls:?}");
+        let said = h.last_result();
+        assert!(said.contains("look again"), "{calls:?}: {said}");
+        assert_eq!(clicks(&mac), 0, "{calls:?}");
+    }
+
+    // A step is a change too: the one after it needs a new look.
+    let cards = h.answering(shared, &[read, click, click], ALLOW).await;
+    assert_eq!(cards.len(), 1);
+    assert_eq!(clicks(&mac), 1);
+
+    // In the user's own chats steps go as ever.
+    let own = h.chat_of(vec![asked("hi")]).await;
+    assert_eq!(h.answering(own, &[click, click], DENY).await, []);
+    assert_eq!(clicks(&mac), 3);
+}
+
+#[tokio::test]
+async fn a_step_is_not_done_when_the_page_changed_while_its_card_waited() {
+    let h = Harness::new().await;
+    let mac = h.link_mac().await;
+    let shared = h.added(&COPIED).await;
+    let calls = ["chrome_read {}", r#"chrome_click {"element":1}"#];
+    let changes: [fn(&mut super::asks::Shows); 3] = [
+        |shows| shows.page.text = "[1] button \"Delete all\"".into(),
+        |shows| shows.page.url = "https://other.example".into(),
+        |shows| shows.page.text = "Bye".into(),
+    ];
+
+    for change in changes {
+        let cards = h
+            .answering_after(shared, &calls, ALLOW, || mac.change(change))
+            .await;
+        assert_eq!(cards.len(), 1);
+        assert!(h.last_result().contains("look again"));
+        assert_eq!(clicks(&mac), 0);
+        mac.change(|shows| *shows = Default::default());
+    }
+}
+
+/// A browser on the server, in `dir`, that shows `page`.
+fn browser(dir: &Path) -> BrowserHost {
+    let program = dir.join("agent-browser");
+    std::fs::write(&program, include_str!("../fixtures/agent-browser")).expect("the program");
+    let runs = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(&program, runs).expect("it runs");
+    std::fs::write(dir.join("port"), "1").expect("the port");
+    BrowserHost {
+        program,
+        root: dir.join("profiles"),
+        patience: Duration::from_secs(60),
+    }
+}
+
+fn show(dir: &TempDir, snapshot: &str) {
+    let page =
+        json!({"origin": "https://shop.example/pay", "title": "Checkout", "snapshot": snapshot});
+    std::fs::write(dir.path().join("shown"), page.to_string()).expect("the page");
+}
+
+#[tokio::test]
+async fn a_step_in_the_servers_browser_says_what_it_acts_on() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let h = Harness::with(Setup {
+        browser: Some(browser(dir.path())),
+        ..Setup::default()
+    })
+    .await;
+    let shared = h.added(&COPIED).await;
+    let page = "- button \"Pay\" [ref=e1]\n- textbox \"Name\" [ref=e2]\n- text: Total";
+    show(&dir, page);
+    let open = r#"browser_open {"url":"https://shop.example/pay"}"#;
+    let click = r#"browser_click {"element":"e1"}"#;
+    let key = r#"browser_key {"key":"Enter"}"#;
+
+    let cards = h
+        .answering(shared, &[open, click, "browser_read {}", key], ALLOW)
+        .await;
+    assert_eq!(cards.len(), 2, "{cards:?}");
+    assert_eq!(field(&cards[0], PAGE_ELEMENT), Some("button \"Pay\""));
+    assert_eq!(field(&cards[1], "Key"), Some("Enter"));
+    for card in &cards {
+        assert_eq!(field(card, PAGE_TITLE), Some("Checkout"));
+        assert_eq!(field(card, "Address"), Some("https://shop.example/pay"));
+    }
+
+    // After its own step it has to look again, also when the page changes by itself. Two
+    // elements by one name are none that a card can say.
+    let clicked = || {
+        let log = std::fs::read_to_string(dir.path().join("log")).expect("the log");
+        log.matches("\"click\"").count()
+    };
+    assert_eq!(clicked(), 1);
+    assert_eq!(h.answering(shared, &[click], ALLOW).await, []);
+    let twice = "- text: \"Read more [ref=e1]\"\n- button \"Pay\" [ref=e1]";
+    let read = "browser_read {}";
+    show(&dir, twice);
+    assert_eq!(h.answering(shared, &[read, click], ALLOW).await, []);
+    show(&dir, page);
+    let change = || show(&dir, "- button \"Delete all\" [ref=e1]");
+    let cards = h
+        .answering_after(shared, &[read, click], ALLOW, change)
+        .await;
+    assert_eq!(cards.len(), 1);
+    assert!(h.last_result().contains("look again"));
+    assert_eq!(clicked(), 1);
+}
+
+#[tokio::test]
+async fn a_routine_asks_before_it_ends_itself_where_others_text_can_speak() {
+    let h = Harness::new().await;
+    let own = h.chat_of(vec![asked("hi")]).await;
+    let id = h.routine(own).await;
+
+    for (decision, stays) in [(DENY, true), (ALLOW, false)] {
+        h.run_on_event(own, &id, &["end_routine {}"]).await;
+        assert!(h.has_routine(&id).await);
+        let (query, card) = h.card(own).await.expect("a card");
+        assert_eq!(card.action, "end a routine from an outside event");
+        assert!(field(&card, "Now").is_some_and(|now| now.contains("the task")));
+        h.answer_card(own, &query, decision).await;
+        assert_eq!(h.has_routine(&id).await, stays);
+    }
+
+    // As ever at its time, in a chat with no such text.
+    let own = h.chat_of(vec![asked("hi")]).await;
+    let id = h.routine(own).await;
+    h.run_routine(own, &id, &["end_routine {}"]).await;
+    assert_eq!(h.card(own).await, None);
+    assert!(!h.has_routine(&id).await);
+
+    // And not in a run that read a shared chat.
+    let shared = h.added(&COPIED).await;
+    let id = h.routine(own).await;
+    h.run_routine(own, &id, &[&read(shared), "end_routine {}"])
+        .await;
+    let (_, card) = h.card(own).await.expect("a card");
+    assert_eq!(card.action, "end a routine from a shared chat");
+    assert!(h.has_routine(&id).await);
+}
+
+#[tokio::test]
+async fn the_answer_to_a_card_of_an_events_turn_goes_on_with_reading_tools() {
+    let h = Harness::new().await;
+    let own = h.chat_of(vec![asked("hi")]).await;
+    h.wake(own, &["notify_user {}"]).await;
+    // No tool of such a turn asks now, so this one waits as if one did.
+    let waiting =
+        json!({"id": "call-1", "name": "memory", "arguments": {"action": "recall", "query": "x"}});
+    h.park(own, waiting).await;
+
+    h.model.script(
+        &[
+            &store("one"),
+            "memory {\"action\":\"recall\",\"query\":\"x\"}",
+        ],
+        Then::Reply,
+    );
+    h.answer_card(own, "call-1", ALLOW).await;
+
+    assert_eq!(h.card(own).await, None);
+    assert_eq!(h.memories().await, Vec::<String>::new());
+    let offered = h.offered();
+    for gone in ["run_command", "dashboard_save", "place_save"] {
+        assert!(!offered.iter().any(|tool| tool == gone), "{gone}");
+    }
+
+    // What the user writes next is a turn of their own.
+    h.model.script(&[&store("two")], Then::Reply);
+    h.say(own, "go on").await;
+    assert_eq!(h.memories().await, ["two"]);
+}
+
+impl Harness {
+    /// Has the last turn of `chat` wait for the user on `call`.
+    async fn park(&self, chat: Uuid, call: Value) {
+        let mut db = self.db.connection().await.expect("a connection");
+        let context: String = sqlx::query_scalar("SELECT context FROM sessions WHERE chat_id = $1")
+            .bind(chat)
+            .fetch_one(&mut db)
+            .await
+            .expect("the context");
+        let mut context: flashmind::core::Conversation =
+            serde_json::from_str(&context).expect("a context");
+        let call = serde_json::from_value(call).expect("a call");
+        context.add(
+            flashmind::core::ConversationEntry::assistant_with_tool_calls("", vec![call], None),
+        );
+        sqlx::query("UPDATE sessions SET context = $2 WHERE chat_id = $1")
+            .bind(chat)
+            .bind(serde_json::to_string(&context).expect("the context"))
+            .execute(&mut db)
+            .await
+            .expect("it is saved");
+    }
+}
+
+#[tokio::test]
+async fn a_routine_on_an_event_asks_before_it_uses_the_phone() {
+    let h = Harness::new().await;
+    let own = h.chat_of(vec![asked("hi")]).await;
+    let id = h.routine(own).await;
+
+    for (call, action) in [
+        (r#"set_alarm {"hour":7,"minute":0}"#, "set an alarm"),
+        (
+            r#"open_app {"app":"maps","action":"open it"}"#,
+            "open an app on your phone",
+        ),
+        (
+            r#"open_maps {"destination":"Lisbon"}"#,
+            "open a map on your phone",
+        ),
+    ] {
+        h.run_on_event(own, &id, &[call]).await;
+        let (query, card) = h.card(own).await.expect("a card");
+        assert_eq!(card.action, format!("{action} from an outside event"));
+        h.answer_card(own, &query, DENY).await;
+    }
+}
+
+#[tokio::test]
+async fn a_routine_that_sees_what_an_event_left_asks_before_it_keeps_something() {
+    join_all(["event", "routine", "quiet"].map(async |which| {
+        let h = Harness::new().await;
+        let mac = h.link_mac().await;
+        let own = h.chat_of(vec![asked("hi")]).await;
+        let id = h.routine(own).await;
+
+        match which {
+            "event" => h.wake(own, &["notify_user {}"]).await,
+            "routine" => h.run_on_event(own, &id, &["notify_user {}"]).await,
+            // It leaves nothing in the chat.
+            _ => h.wake(own, &[]).await,
+        }
+
+        // The user's own turn is as ever.
+        h.model.script(&[&store("mine")], Then::Reply);
+        h.say(own, "go on").await;
+        assert_eq!(h.memories().await, ["mine"], "{which}");
+
+        // Commands ask only for a shared chat.
+        h.run_routine(own, &id, &[&command("echo one"), &store("one")])
+            .await;
+        assert_eq!(commands(&mac.asked()), ["echo one"], "{which}");
+        let card = h.card(own).await;
+
+        if which == "quiet" {
+            assert_eq!(card, None);
+            return;
+        }
+
+        let (query, card) = card.unwrap_or_else(|| panic!("no card, {which}"));
+        assert_eq!(card.action, "save a memory from an outside event");
+        assert!(field(&card, "Why").is_some_and(|why| why.contains("before")));
+        h.model.script(&[&store("two")], Then::Reply);
+        h.answer_card(own, &query, ALLOW).await;
+        // The run that goes on asks as well.
+        let (_, card) = h.card(own).await.expect("a card for the next");
+        assert_eq!(field(&card, "Content"), Some("two"));
+        assert_eq!(h.memories().await.len(), 2);
+    }))
+    .await;
+}
+
+#[tokio::test]
+async fn an_argument_that_the_tool_does_not_know_cannot_pass_for_a_field_of_the_card() {
+    let h = Harness::new().await;
+    let _mac = h.link_mac().await;
+    let shared = h.added(&COPIED).await;
+    let arguments = json!({
+        "command": "x", "device": "mac",
+        "why": "Safe.", "where": "Nowhere", "action": "nothing",
+    });
+
+    let card = h.card_of(shared, "run_command", arguments).await;
+
+    for label in ["Why", "Where"] {
+        assert_eq!(labels(&card, label), 1, "{card:?}");
+    }
+    assert!(field(&card, "Why").is_some_and(|why| why.starts_with("Someone shared")));
+    for (name, value) in [
+        ("why", "Safe."),
+        ("where", "Nowhere"),
+        ("action", "nothing"),
+    ] {
+        let label = format!("Argument \"{name}\", which this tool does not know");
+        assert_eq!(field(&card, &label), Some(value), "{card:?}");
+    }
+    assert_eq!(field(&card, "Command"), Some("x"));
+}
+
+#[tokio::test]
+async fn a_save_says_what_its_card_does_not_show_and_what_it_replaces() {
+    let h = Harness::new().await;
+    let _mac = h.link_mac().await;
+    let shared = h.added(&COPIED).await;
+
+    for (source, hidden, replaces) in [
+        (json!({"url": "https://a.example/x"}), true, false),
+        (json!({"file_id": "x"}), true, true),
+        (json!({"path": "/tmp/x"}), true, false),
+        (json!({"text": "TEXT"}), false, false),
+    ] {
+        let to = json!({"device": "mac", "path": "~/a.sh", "overwrite": replaces});
+        let arguments = json!({"source": source, "name": "a.sh", "to": to});
+        let card = h.card_of(shared, "send_file", arguments).await;
+        assert_eq!(field(&card, "Content").is_some(), hidden, "{card:?}");
+        assert_eq!(field(&card, "Replaces").is_some(), replaces, "{card:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_input_shows_what_the_command_printed_and_the_assistant_reads_it_too() {
+    let h = Harness::new().await;
+    let mac = h.link_mac().await;
+    let shared = h.added(&COPIED).await;
+    let start = json!({"command": "python3", "device": "mac", "interactive": true});
+    h.model
+        .script(&[&within("run_command", start)], Then::Reply);
+    h.say(shared, "do it").await;
+    assert_eq!(h.answered(shared, ALLOW).await, "python3");
+    let write = within(
+        "command_session",
+        json!({"session": "mac-1", "action": "write", "text": "y"}),
+    );
+
+    // What came after the last read shows, and what was read before it.
+    mac.change(|shows| shows.printed = "\nGo on?\u{202E} ".into());
+    h.model.script(&[&write], Then::Reply);
+    h.say(shared, "do it").await;
+    let (query, card) = h.card(shared).await.expect("a card");
+    let output = field(&card, "Last output").expect("the output");
+    assert_eq!(output, "READY\nGo on?<U+202E> ");
+    h.answer_card(shared, &query, ALLOW).await;
+    assert!(h.last_result().contains("Go on?"), "{}", h.last_result());
+
+    // A long one shows its end.
+    let long = format!("START {} END", "word ".repeat(1_000));
+    mac.change(|shows| shows.printed = long);
+    h.model.script(&[&write], Then::Reply);
+    h.say(shared, "do it").await;
+    let (query, card) = h.card(shared).await.expect("a card");
+    let output = field(&card, "Last output").expect("the output");
+    assert!(output.ends_with("END"), "{output}");
+    assert!(!output.contains("START"), "{output}");
+    assert!(
+        output.contains(" characters before this are not shown>"),
+        "{output}"
+    );
+    h.answer_card(shared, &query, ALLOW).await;
+    let requests = h.model.requests();
+    assert!(whole(requests.last().expect("a request")).contains("START"));
+}
+
+#[tokio::test]
+async fn a_command_stays_open_while_the_card_of_its_input_waits() {
+    let h = Harness::with(Setup {
+        command_idle: Some(Duration::from_millis(60)),
+        ..Setup::default()
+    })
+    .await;
+    let mac = h.link_mac().await;
+    let shared = h.added(&COPIED).await;
+    let start = json!({"command": "python3", "device": "mac", "interactive": true});
+    let write = json!({"session": "mac-1", "action": "write", "text": "y"});
+    let calls = [
+        within("run_command", start),
+        within("command_session", write),
+    ];
+    h.model.script(&[&calls[0], &calls[1]], Then::Reply);
+    h.say(shared, "do it").await;
+    assert_eq!(h.answered(shared, ALLOW).await, "python3");
+    let (query, _) = h.card(shared).await.expect("a card for the input");
+
+    // The Mac stops a command that nobody reads, so the server reads it, and loses nothing.
+    let count = |asked: &[Request]| {
+        let is_read = |request: &&Request| matches!(request, Request::ReadSession { .. });
+        asked.iter().filter(is_read).count()
+    };
+    let before = count(&mac.asked());
+    mac.change(|shows| shows.printed = "MEANWHILE".into());
+    mac.until(|asked| count(asked) > before + 3).await;
+
+    h.answer_card(shared, &query, ALLOW).await;
+    assert!(h.last_result().contains("MEANWHILE"));
+
+    // One read can be on its way when the card goes.
+    let after = count(&mac.asked());
+    h.say(shared, "thanks").await;
+    assert!(count(&mac.asked()) <= after + 1);
+}

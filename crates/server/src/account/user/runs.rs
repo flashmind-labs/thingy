@@ -3,7 +3,7 @@
 use super::User;
 use crate::{
     protocol::Run,
-    store::{CreateRun, Separator},
+    store::{CreateRun, Others, Separator},
 };
 use anyhow::Result;
 use uuid::Uuid;
@@ -89,9 +89,9 @@ impl User {
         Ok(created)
     }
 
-    /// Whether the reply of `run`, which starts now in `chat`, can hold copied text.
-    pub(crate) async fn can_repeat_shared(&self, run: &Run, chat: Uuid) -> Result<bool> {
-        self.store.can_repeat_shared(&self.key, run, chat).await
+    /// Whether the reply of `run`, which starts now in `chat`, can hold text of `kind`.
+    pub(crate) async fn can_repeat(&self, run: &Run, chat: Uuid, kind: Others) -> Result<bool> {
+        self.store.can_repeat(&self.key, run, chat, kind).await
     }
 
     /// Saves what running `run` has added to its chat so far.

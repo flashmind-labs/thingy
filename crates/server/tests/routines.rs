@@ -601,6 +601,7 @@ async fn a_tool_of_a_large_server_is_found_and_stays_loaded_with_its_card() {
     assert_eq!(times(&format!("{shown:?}"), "MAIL_WAS_SENT"), 0);
     let allow = Message {
         answer: Some(Answer {
+            card: call_id.clone(),
             call_id,
             decision: ApprovalDecision::Allow {},
             for_session: false,
@@ -660,6 +661,7 @@ async fn a_run_that_asks_is_unfinished_until_it_is_answered() {
     let call_id = h.model.call.lock().unwrap().clone();
     let allow = Message {
         answer: Some(Answer {
+            card: call_id.clone(),
             call_id,
             decision: ApprovalDecision::Allow {},
             for_session: false,
@@ -720,6 +722,7 @@ async fn the_model_reads_the_links_composio_masks_in_gmail() {
     let call_id = h.model.call.lock().unwrap().clone();
     h.run(Message {
         answer: Some(Answer {
+            card: call_id.clone(),
             call_id,
             decision: ApprovalDecision::Allow {},
             for_session: false,

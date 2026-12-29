@@ -6,7 +6,11 @@
 //! stop for. In a run that another person's text can speak through each step
 //! asks, see `tools::lasting`. A turn nobody watches only opens and reads pages.
 
-use super::{connect::keep_alive, devices::mac::web_address};
+use super::{
+    connect::keep_alive,
+    devices::mac::web_address,
+    lasting::{Aim, On},
+};
 use crate::{
     app::{
         App,
@@ -22,7 +26,10 @@ use flashmind::types::{
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 /// The most text one read returns.
 const PAGE_CHARS: usize = 12_000;
@@ -162,21 +169,26 @@ pub(crate) struct SignIn {
     pub(crate) session_id: String,
 }
 
-/// Registers the browser tools: only opening and reading unless the turn may
+/// Registers the browser tools, and returns what they read: only opening and reading unless the turn may
 /// `act`, and signing in when `sign_in` says how.
 pub(crate) fn register(
     registry: &mut ToolRegistry,
     browser: &Arc<Browser>,
     act: bool,
     sign_in: Option<SignIn>,
-) {
+) -> Arc<Reading> {
     use strum::IntoEnumIterator;
+
+    let reading = Arc::new(Reading {
+        browser: browser.clone(),
+        last: Mutex::default(),
+    });
 
     for kind in BrowserTool::iter() {
         if kind != BrowserTool::SignIn && (act || !kind.acts()) {
             registry.register(Arc::new(Step {
                 kind,
-                browser: browser.clone(),
+                reading: reading.clone(),
             }));
         }
     }
@@ -187,6 +199,8 @@ pub(crate) fn register(
             asks,
         }));
     }
+
+    reading
 }
 
 #[derive(Deserialize)]
@@ -276,15 +290,107 @@ fn args<T: DeserializeOwned>(args: &Value) -> Result<T, String> {
     serde_json::from_value(args.clone()).map_err(|e| format!("Bad arguments: {e}"))
 }
 
+/// The page in the turn's browser, and what the turn read of it.
+pub(crate) struct Reading {
+    browser: Arc<Browser>,
+    /// The last read, until a step, which can change the page.
+    last: Mutex<Option<Snapshot>>,
+}
+
+/// A page as one read got it.
+struct Snapshot {
+    selector: Option<String>,
+    address: String,
+    text: String,
+}
+
+impl Snapshot {
+    /// What `text` says of the element `mark`, such as `[ref=e12]`, when it names just one so.
+    fn element(&self, mark: &str) -> Option<&str> {
+        let mut named = self.text.lines().filter(|line| line.contains(mark));
+        let line = named.next().filter(|_| named.next().is_none())?;
+        let words = line.trim_start().trim_start_matches("- ");
+        (words.matches(mark).count() == 1).then_some(words)
+    }
+}
+
+impl Reading {
+    async fn snapshot(&self, selector: Option<String>) -> Result<Snapshot, String> {
+        let command = match &selector {
+            Some(selector) => json!(["snapshot", "--compact", "--selector", selector]),
+            None => json!(["snapshot", "--compact"]),
+        };
+        let page = self.browser.command(command).await?;
+        let text = |key: &str| page[key].as_str().unwrap_or_default().to_owned();
+        Ok(Snapshot {
+            selector,
+            address: text("origin"),
+            text: text("snapshot"),
+        })
+    }
+
+    /// What the step `kind` with `given` acts on, for its card, or why the last read cannot
+    /// say.
+    pub(crate) async fn aim(&self, kind: BrowserTool, given: &Value) -> Result<Aim, String> {
+        let again = "look again with browser_read";
+        let element = match kind {
+            BrowserTool::Click => Some(args::<ClickArgs>(given)?.element),
+            BrowserTool::Type => Some(args::<TypeArgs>(given)?.element),
+            BrowserTool::Select => Some(args::<SelectArgs>(given)?.element),
+            _ => None,
+        };
+        let mark =
+            element.map(|ElementRef(mark)| format!("[ref={}]", mark.trim_start_matches('@')));
+        let (selector, address, words) = {
+            let last = crate::lock(&self.last);
+            let last = (last.as_ref())
+                .ok_or_else(|| format!("the page was not read since the last step: {again}"))?;
+            let words = match &mark {
+                Some(mark) => Some(last.element(mark).map(str::to_owned).ok_or_else(|| {
+                    format!("the last read does not name one such element: {again}")
+                })?),
+                None => None,
+            };
+            (last.selector.clone(), last.address.clone(), words)
+        };
+
+        // The page can have changed by itself.
+        let now = self.snapshot(selector).await?;
+        let same_element = mark
+            .as_ref()
+            .is_none_or(|mark| now.element(mark) == words.as_deref());
+
+        if address.is_empty() || now.address != address || !same_element {
+            return Err(format!("the page is not as you read it: {again}"));
+        }
+
+        let title = self.browser.command(json!(["get", "title"])).await?;
+        Ok(Aim {
+            element: words
+                .zip(mark)
+                .map(|(words, mark)| words.replace(&mark, "").trim_end().to_owned()),
+            on: On::Page {
+                title: title["title"].as_str().unwrap_or_default().to_owned(),
+                address,
+                tab: None,
+            },
+        })
+    }
+}
+
 /// Every step but signing in.
 struct Step {
     kind: BrowserTool,
-    browser: Arc<Browser>,
+    reading: Arc<Reading>,
 }
 
 impl Step {
     async fn run(&self, given: &Value) -> Result<String, String> {
-        let browser = &self.browser;
+        let browser = &self.reading.browser;
+
+        if !matches!(self.kind, BrowserTool::Read) {
+            *crate::lock(&self.reading.last) = None;
+        }
 
         let command = match self.kind {
             BrowserTool::Open => {
@@ -348,13 +454,9 @@ impl Step {
     }
 
     async fn read(&self, selector: Option<String>) -> Result<String, String> {
-        let command = match selector {
-            Some(selector) => json!(["snapshot", "--compact", "--selector", selector]),
-            None => json!(["snapshot", "--compact"]),
-        };
-        let page = self.browser.command(command).await?;
-        let url = page["origin"].as_str().unwrap_or_default();
-        let text = page["snapshot"].as_str().unwrap_or_default();
+        let page = self.reading.snapshot(selector).await?;
+        let (url, text) = (page.address.clone(), page.text.clone());
+        *crate::lock(&self.reading.last) = Some(page);
 
         if text.trim().is_empty() {
             return Ok(format!(

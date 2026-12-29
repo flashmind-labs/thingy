@@ -433,7 +433,7 @@ impl Tool for AddMcpServerTool {
             ));
         }
 
-        if !self.approved.covers(id) {
+        if self.approved.take(self.name(), id, &ctx.args).is_none() {
             let approval = add_card(args.name.trim(), &checked, &given);
             return Ok(ToolResult::interrupt(
                 id,
@@ -871,7 +871,7 @@ impl Tool for DeployMcpServerTool {
                 .all(|(name, _)| has.iter().any(|known| known.as_ref() == name.as_ref()))
         });
 
-        if !allowed && !self.approved.covers(id) {
+        if !allowed && self.approved.take(self.name(), id, &ctx.args).is_none() {
             // The card comes only for something that can be deployed.
             if let Err(error) = self.user.check_mcp_source(&args.name) {
                 return Ok(ToolResult::failure(
@@ -1009,7 +1009,7 @@ impl Tool for SetMcpComputerTool {
             Err(reason) => return Ok(ToolResult::failure(id, format!("Not moved: {reason}"))),
         };
 
-        if !self.approved.covers(id) {
+        if self.approved.take(self.name(), id, &ctx.args).is_none() {
             let servers = match self.user.list_custom_mcp().await {
                 Ok(servers) => servers,
                 Err(error) => return Ok(ToolResult::failure(id, said(&error))),
@@ -1229,7 +1229,7 @@ impl Tool for RemoveMcpServerTool {
             ));
         };
 
-        if !self.approved.covers(id) {
+        if self.approved.take(self.name(), id, &ctx.args).is_none() {
             let field = |label: &str, value: String| ApprovalField {
                 label: label.to_owned(),
                 value,
@@ -1329,7 +1329,7 @@ impl Tool for SetMcpProxyTool {
             Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
         };
 
-        if !self.approved.covers(id) {
+        if self.approved.take(self.name(), id, &ctx.args).is_none() {
             let servers = match self.user.list_custom_mcp().await {
                 Ok(servers) => servers,
                 Err(error) => return Ok(ToolResult::failure(id, said(&error))),

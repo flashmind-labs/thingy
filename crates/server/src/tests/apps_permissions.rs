@@ -238,7 +238,7 @@ async fn decide_with(
     let guarded = guard(
         vec![Arc::new(Named(tool))],
         rules,
-        Approved::on_resume(approved.into_iter().map(str::to_owned)),
+        approved.map_or_else(Approved::default, |id| Approved::of(tool, id, args.clone())),
         &HashSet::new(),
         &ServerHints::new(),
         None,
@@ -499,18 +499,35 @@ fn a_card_carries_every_argument_with_secrets_masked() {
 #[tokio::test]
 async fn an_answer_runs_every_call_its_card_listed_and_no_other() {
     let token = tokio_util::sync::CancellationToken::new();
+    let moves = |message: &str| json!({"message_id": message, "destination_id": "archive"});
+    let approved = Approved::default();
+    for id in ["a", "b"] {
+        let call = ToolCall {
+            id: id.to_owned(),
+            name: "OUTLOOK_MOVE_MESSAGE".to_owned(),
+            arguments: moves(id),
+        };
+        approved.add(call, AllowFor::Once);
+    }
     let guarded = guard(
         vec![Arc::new(Named("OUTLOOK_MOVE_MESSAGE"))],
         Rules::default(),
-        Approved::on_resume(["a".to_owned(), "b".to_owned()]),
+        approved,
         &HashSet::new(),
         &ServerHints::new(),
         None,
     );
     let tool = guarded.first().unwrap();
 
-    for (id, asks) in [("a", false), ("b", false), ("c", true)] {
-        let args = json!({"message_id": "m1", "destination_id": "archive"});
+    // Each runs once, with the arguments that the card had.
+    for (id, message, asks) in [
+        ("a", "other", true),
+        ("a", "a", false),
+        ("a", "a", true),
+        ("b", "b", false),
+        ("c", "c", true),
+    ] {
+        let args = moves(message);
         let result = tool
             .execute(ToolContext::new(id, args, None, &token))
             .await

@@ -75,6 +75,13 @@ pub(crate) enum Source<'a> {
     },
 }
 
+impl Source<'_> {
+    /// Whether the call has the file's text itself, to read.
+    pub(crate) fn is_written_out(self) -> bool {
+        matches!(self, Self::Here(Here::Text(_)))
+    }
+}
+
 /// The arguments of `source` that each name one.
 const SOURCES: &[&str] = &["file_id", "path", "url", "data_base64", "text", "email_id"];
 
@@ -500,7 +507,7 @@ impl SendFileTool {
             );
         }
 
-        if !self.saves_free && !self.approved.covers(id) {
+        if !self.saves_free && self.approved.take(NAME, id, &ctx.args).is_none() {
             let approval = card(source, path, to.overwrite);
             let Some(asker) = &self.asker else {
                 return ToolResult::interrupt(id, Arc::new(ApprovalPayload { approval }));

@@ -266,6 +266,7 @@ pub async fn run(config_path: &Path) -> Result<()> {
             server_id: Some(secret_key.public()),
             sharing: Sharing::new(config.iroh, config.secret_key.is_some()),
             share_times: ShareTimes::default(),
+            command_idle: None,
             provider_auth: Some(provider_auth),
             server_keys: Some(server_keys),
         },

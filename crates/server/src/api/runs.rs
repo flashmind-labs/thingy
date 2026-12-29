@@ -560,6 +560,7 @@ pub(super) async fn answer_approval(cx: Cx, req: AnswerApproval) -> Reply<Run> {
         images: Vec::new(),
         files: Vec::new(),
         answer: Some(Answer {
+            card: query_id.clone(),
             call_id: query_id.clone(),
             decision,
             for_session,

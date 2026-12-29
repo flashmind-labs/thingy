@@ -480,7 +480,7 @@ impl Tool for CreateWebhookTool {
         };
 
         let current_public_url = self.app.public_url();
-        if !self.approved.covers(id) {
+        if self.approved.take(self.name(), id, &ctx.args).is_none() {
             let mut fields = vec![
                 approval_field("Name", name.clone()),
                 target.approval_field(),
@@ -716,7 +716,7 @@ impl Tool for UpdateWebhookTool {
             Err(reason) => return Ok(ToolResult::failure(id, format!("Not updated: {reason}"))),
         };
 
-        if !self.approved.covers(id) {
+        if self.approved.take(self.name(), id, &ctx.args).is_none() {
             let mut fields = vec![approval_field(
                 "Webhook",
                 name.as_deref().unwrap_or(&existing.name),
@@ -861,7 +861,7 @@ impl Tool for DeleteWebhookTool {
             }
         };
 
-        if !self.approved.covers(id) {
+        if self.approved.take(self.name(), id, &ctx.args).is_none() {
             let public_url = self.app.public_url();
             let url = webhook_url(
                 public_url.as_deref(),
@@ -952,7 +952,7 @@ impl Tool for SetPublicUrlTool {
             None => None,
         };
 
-        if !self.approved.covers(id) {
+        if self.approved.take(self.name(), id, &ctx.args).is_none() {
             let value = validated
                 .as_deref()
                 .map(permissions::shown_text)

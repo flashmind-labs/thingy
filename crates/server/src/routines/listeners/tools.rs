@@ -377,7 +377,7 @@ impl Tool for PreviewListenerTool {
             return Ok(ToolResult::failure(call, format!("Not opened: {why}")));
         }
 
-        if !self.approved.covers(call) {
+        if self.approved.take(self.name(), call, &ctx.args).is_none() {
             let mut fields = source_fields(&args.source);
             fields.push(field("Reads", "what it sends for 30 seconds"));
             return Ok(ask(call, "listen to a stream", fields));
@@ -488,7 +488,7 @@ impl Tool for CreateListenerTool {
             Err(why) => return refuse(why),
         };
 
-        if !self.approved.covers(call) {
+        if self.approved.take(self.name(), call, &ctx.args).is_none() {
             let mut fields = vec![field("Name", shown_text(name))];
             fields.extend(source_fields(&args.source));
             fields.push(starts_field(&args.source, &args.rules));
@@ -620,7 +620,7 @@ impl Tool for UpdateListenerTool {
             ));
         }
 
-        if !self.approved.covers(call) {
+        if self.approved.take(self.name(), call, &ctx.args).is_none() {
             return Ok(ask(call, "change a listener", fields));
         }
 
@@ -682,7 +682,7 @@ impl Tool for DeleteListenerTool {
             return Ok(ToolResult::failure(call, UNKNOWN));
         };
 
-        if !self.approved.covers(call) {
+        if self.approved.take(self.name(), call, &ctx.args).is_none() {
             let mut fields = vec![field("Listener", shown_text(&row.name))];
             fields.extend(source_fields(&row.source));
             return Ok(ask(call, "delete a listener", fields));

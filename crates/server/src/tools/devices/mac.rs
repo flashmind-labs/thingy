@@ -4,7 +4,11 @@
 //! to ask; then the turn's first such action asks once, and after they allow
 //! it, the rest of the turn acts without asking.
 
-use crate::tools::{args::text, files::Loaded};
+use crate::tools::{
+    args::text,
+    files::Loaded,
+    lasting::{Aim, On},
+};
 use crate::{
     agent::images::Describer,
     app::desktop::{MacError, MacSession},
@@ -88,8 +92,18 @@ pub(crate) struct Mac {
     pub(crate) told_chrome_setting: AtomicBool,
     /// The screen the last look read, whose numbers clicks name.
     pub(crate) seen: Mutex<Option<Tree>>,
+    /// What was read since the last step, which a card can say what a step acts on by.
+    pub(crate) looks: Mutex<Looks>,
     /// Risky steps the user said yes to this turn, by what they risk.
     pub(crate) risks_allowed: Mutex<HashSet<String>>,
+}
+
+/// What a turn read of the Mac since its last step there, which can have changed all of it.
+#[derive(Default)]
+pub(crate) struct Looks {
+    screen: Option<Tree>,
+    /// Chrome's pages, each with whether it was read as the active tab.
+    pages: Vec<(Page, bool)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::IntoStaticStr, strum::EnumString)]
@@ -476,7 +490,7 @@ impl Tool for MacCall {
 
         // The call the user allowed runs on resuming, after they answered on some screen,
         // in a new session whose element numbers are not yet known: it only allows.
-        if self.kind.asks() && mac.approved.covers(id) {
+        if self.kind.asks() && mac.approved.take(self.name(), id, &ctx.args).is_some() {
             mac.session.allow();
 
             if let Some(why) = confirm {
@@ -513,6 +527,10 @@ impl Tool for MacCall {
             ));
         }
 
+        if self.kind.acts() {
+            *crate::lock(&mac.looks) = Looks::default();
+        }
+
         let work = async {
             match self.kind {
                 MacTool::Look => look(mac, id).await,
@@ -534,6 +552,109 @@ impl Tool for MacCall {
 }
 
 impl Mac {
+    /// What the step `kind` with `args` acts on, for its card, or why the last look cannot say.
+    /// `None` when `args` say it all.
+    pub(crate) async fn aim(&self, kind: MacTool, args: &Value) -> Result<Option<Aim>, String> {
+        let request = request(kind, args)?;
+
+        match &request {
+            Request::BrowserClick { tab, element } | Request::BrowserType { tab, element, .. } => {
+                self.aim_in_chrome(*tab, *element).await.map(Some)
+            }
+            Request::Open { .. } => Ok(None),
+            _ => self.aim_on_screen(&request).map(Some),
+        }
+    }
+
+    fn aim_on_screen(&self, request: &Request) -> Result<Aim, String> {
+        let looks = crate::lock(&self.looks);
+        let screen = (looks.screen.as_ref())
+            .ok_or("the screen was not read since the last step: look again with mac_look")?;
+        let element = match request {
+            Request::Click {
+                target: Target::Element { index },
+                ..
+            } => {
+                let is_it = |line: &&str| {
+                    crate::agent::planner::element(line)
+                        .is_some_and(|(number, ..)| number == *index)
+                };
+                let line = screen.text.lines().find(is_it).ok_or_else(|| {
+                    format!("the last look has no element {index}: look again with mac_look")
+                })?;
+                Some(words(line).to_owned())
+            }
+            Request::Click { .. } => {
+                return Err(
+                    "a point does not say what is there: look again with mac_look, and click an \
+                     element by its number"
+                        .to_owned(),
+                );
+            }
+            _ => None,
+        };
+        let window = screen.window.as_deref().unwrap_or_default().trim();
+        let window = match window.is_empty() {
+            true => screen.app.clone(),
+            false => format!("{}: {window}", screen.app),
+        };
+
+        Ok(Aim {
+            element,
+            on: On::Window(window),
+        })
+    }
+
+    /// Asks the page itself for the element, as its text can hold what looks like one.
+    async fn aim_in_chrome(&self, tab: Option<TabId>, element: ElementRef) -> Result<Aim, String> {
+        let again = "look again with chrome_read";
+        let read: Vec<Page> = crate::lock(&self.looks)
+            .pages
+            .iter()
+            .filter(|(page, active)| tab.map_or(*active, |tab| tab == page.tab))
+            .map(|(page, _)| page.clone())
+            .collect();
+        let Some(tab) = read.last().map(|page| page.tab) else {
+            return Err(format!(
+                "this tab was not read since the last step: {again}"
+            ));
+        };
+
+        let find = Request::BrowserFind {
+            tab: Some(tab),
+            selector: format!("[{ELEMENT_NUMBER}=\"{element}\"]"),
+            max: 2,
+        };
+        let now = match self.session.ask(&find).await {
+            Ok(Reply::Page(page)) => page,
+            Ok(Reply::Failed { reason, .. }) => return Err(format!("{reason}: {again}")),
+            Ok(_) => return Err(format!("the Mac did not say what is there: {again}")),
+            Err(MacError::Stopped) => return Err(STOPPED.to_owned()),
+            Err(MacError::Lost(reason)) => return Err(format!("{reason}: {again}")),
+        };
+        let mut lines = now.text.lines();
+        let line = lines
+            .next()
+            .filter(|line| line.starts_with(&format!("[{element}]")) && lines.next().is_none())
+            .ok_or_else(|| format!("element {element} is not on the page now: {again}"))?;
+        let was_read = read.iter().any(|page| {
+            page.tab == tab && page.url == now.url && page.text.contains(to_name_end(line))
+        });
+
+        if !was_read {
+            return Err(format!("the page is not as you read it: {again}"));
+        }
+
+        Ok(Aim {
+            element: Some(words(line).to_owned()),
+            on: On::Page {
+                title: now.title,
+                address: now.url,
+                tab: Some(tab),
+            },
+        })
+    }
+
     /// What `request` risks, from the screen the last look read.
     fn risk(&self, request: &Request) -> Option<Risk> {
         let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
@@ -802,6 +923,33 @@ pub(crate) fn web_address(address: &str) -> Result<String, String> {
     }
 }
 
+/// The attribute in which the desktop keeps an element's number on a page.
+const ELEMENT_NUMBER: &str = "data-thingy-ref";
+
+/// An element's `line` without its number and its place on the screen.
+fn words(line: &str) -> &str {
+    let words = line.split_once(']').map_or(line, |(_, words)| words).trim();
+
+    match words.rsplit_once(" @") {
+        Some((words, at))
+            if at
+                .chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, ',' | '-')) =>
+        {
+            words
+        }
+        _ => words,
+    }
+}
+
+/// An element's `line` up to the end of its first name in quotes, as a page's text has it too.
+fn to_name_end(line: &str) -> &str {
+    let mut quotes = line.match_indices('"');
+    quotes
+        .nth(1)
+        .map_or(line, |(at, quote)| &line[..at + quote.len()])
+}
+
 /// Where a call points: an element, a point, or nowhere in particular.
 fn target(args: &Value) -> Result<Option<Target>, String> {
     if let Some(element) = args.get("element").filter(|value| !value.is_null()) {
@@ -890,7 +1038,15 @@ fn step(request: &Request) -> String {
 async fn chrome(mac: &Mac, id: &str, request: &Request) -> ToolResult {
     match mac.session.ask(request).await {
         Ok(Reply::Tabs { tabs }) => ToolResult::success(id, tabs_text(&tabs)),
-        Ok(Reply::Page(page)) => ToolResult::success(id, page_text(&page)),
+        Ok(Reply::Page(page)) => {
+            let text = page_text(&page);
+            let active = matches!(
+                request,
+                Request::BrowserRead { tab: None, .. } | Request::BrowserFind { tab: None, .. }
+            );
+            crate::lock(&mac.looks).pages.push((page, active));
+            ToolResult::success(id, text)
+        }
         Ok(Reply::Done { detail }) if detail.trim().is_empty() => ToolResult::success(id, "Done."),
         Ok(Reply::Done { detail }) => ToolResult::success(id, detail),
         Ok(reply) => other(mac, id, reply),
@@ -954,6 +1110,7 @@ async fn look(mac: &Mac, id: &str) -> ToolResult {
     {
         Ok(Reply::Tree(tree)) => {
             let text = tree_text(&tree);
+            crate::lock(&mac.looks).screen = Some(tree.clone());
             *mac.seen.lock().unwrap_or_else(PoisonError::into_inner) = Some(tree);
             text
         }

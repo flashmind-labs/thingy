@@ -44,18 +44,23 @@ impl App {
     pub async fn submit_answer(
         self: &Arc<Self>,
         user: &Arc<User>,
-        message: Message,
+        mut message: Message,
         query_id: &str,
     ) -> Result<Option<CreateRun>> {
         let runs = self.runs.lock().await;
-        let context = user.context(message.session_id).await?;
-        let waiting = context
-            .map(|context| permissions::open_calls(&context.conversation))
-            .and_then(|open| open.into_iter().next())
-            .is_some_and(|call| call.id == query_id);
-
-        if !waiting {
+        let Some(context) = user.context(message.session_id).await? else {
             return Ok(None);
+        };
+        let conversation = &context.conversation;
+        let open = permissions::open_calls(conversation).into_iter().next();
+        let Some(call) =
+            open.filter(|call| permissions::card_id(conversation, None, &call.id) == query_id)
+        else {
+            return Ok(None);
+        };
+
+        if let Some(answer) = &mut message.answer {
+            answer.call_id = call.id;
         }
 
         self.submit_locked(runs, user, message).await.map(Some)

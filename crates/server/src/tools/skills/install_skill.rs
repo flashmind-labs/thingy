@@ -113,7 +113,7 @@ impl Tool for InstallSkillTool {
         let given = args.url.trim();
 
         if let (Some(root), Some(folder)) = (&self.folders, GithubFolder::from_link(given)) {
-            return self.install_folder(id, root, given, folder).await;
+            return self.install_folder(&ctx, root, given, folder).await;
         }
 
         let source = match source_url(given) {
@@ -141,7 +141,7 @@ impl Tool for InstallSkillTool {
             return Ok(ToolResult::failure(id, reason));
         }
 
-        if !self.approved.covers(id) {
+        if self.approved.take(self.name(), id, &ctx.args).is_none() {
             return Ok(ask(id, skill.fields(given)));
         }
 
@@ -190,14 +190,15 @@ impl InstallSkillTool {
     /// The first call stages the folder and asks; the allowed one keeps what was staged.
     async fn install_folder(
         &self,
-        id: &str,
+        ctx: &ToolContext<'_>,
         root: &Path,
         link: &str,
         folder: GithubFolder,
     ) -> Result<ToolResult> {
+        let id = ctx.tool_call_id;
         let staged = skill_folder::staging(root, &[self.owner.as_ref(), id, link]);
 
-        if self.approved.covers(id) {
+        if self.approved.take(self.name(), id, &ctx.args).is_some() {
             return self.keep_folder(id, root, &staged).await;
         }
 

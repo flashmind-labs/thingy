@@ -35,6 +35,7 @@ pub(crate) use chat_shares::{
 };
 mod chats;
 mod copied_chats;
+pub(crate) use copied_chats::{Others, Outside};
 mod credentials;
 mod cron_jobs;
 mod crons;

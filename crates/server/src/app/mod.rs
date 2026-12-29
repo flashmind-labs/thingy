@@ -239,6 +239,9 @@ pub struct ServerTools {
     pub sharing: Sharing,
     /// How long shares live and how soon a server is asked again.
     pub share_times: ShareTimes,
+    /// How long a command session may be left alone before it is stopped; `None` for the usual
+    /// time.
+    pub command_idle: Option<Duration>,
     /// Live OAuth provider runtime (ChatGPT + OpenRouter hot-swap).
     pub provider_auth: Option<Arc<ProviderAuthRuntime>>,
     /// Live configurable server service keys runtime.
@@ -343,6 +346,7 @@ impl App {
             server_id,
             sharing,
             share_times,
+            command_idle,
             provider_auth,
             server_keys,
             browser,
@@ -414,7 +418,7 @@ impl App {
             users: Mutex::new(HashMap::new()),
             runs: AsyncMutex::new(HashMap::new()),
             device_queries: device::DeviceQueries::default(),
-            terminals: terminals::Terminals::default(),
+            terminals: terminals::Terminals::new(command_idle),
             choices: choices::Choices::default(),
             browsers: Browsers::new(browser.or_else(BrowserHost::find)),
             desktops,

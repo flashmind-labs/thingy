@@ -535,8 +535,10 @@ impl Harness {
 
     /// Allows the call the model made last in `chat`.
     async fn allow(&self, chat: Uuid) {
+        let call_id = self.brain.called.lock().unwrap().clone();
         let answer = Answer {
-            call_id: self.brain.called.lock().unwrap().clone(),
+            card: call_id.clone(),
+            call_id,
             decision: ApprovalDecision::Allow {},
             for_session: false,
         };
@@ -1268,6 +1270,7 @@ fn typed(chat: Uuid, text: &str) -> Message {
         sight: None,
         resumed: false,
         untrusted: false,
+        read_shared: false,
     }
 }
 

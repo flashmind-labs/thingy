@@ -1,6 +1,7 @@
 //! Chats made from a copy that another person sent. Their messages show like any
 //! others, but are marked `copied`: they are no turns of the assistant, and what
-//! the model reads of them is one quoted entry.
+//! the model reads of them is one quoted entry. Also which runs and turns can
+//! repeat what other people wrote: such copies, and text from outside.
 
 use super::{
     Store,
@@ -19,6 +20,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use flashmind::core::{Conversation, ConversationEntry};
 use sqlx::{PgConnection, Row};
+use strum::{AsRefStr, EnumString};
 use uuid::Uuid;
 
 impl Store {
@@ -32,8 +34,7 @@ impl Store {
         Ok(from.flatten())
     }
 
-    /// Notes that a tool gave `run` copied text. Nothing takes this back, and a run
-    /// that carries `run` on starts with it.
+    /// Notes that copied text can speak through `run`. Nothing takes this back.
     pub(crate) async fn note_read_shared(&self, run: &Run) -> Result<()> {
         sqlx::query("UPDATE runs SET read_shared = TRUE WHERE id = $1")
             .bind(&run.id)
@@ -42,8 +43,7 @@ impl Store {
         Ok(())
     }
 
-    /// Whether copied text can speak through `run`: a tool gave it some, or an earlier run did
-    /// that it goes on from.
+    /// Whether copied text can speak through `run`: a tool gave it some, or its chat has some.
     pub(crate) async fn has_read_shared(&self, run: &Run) -> Result<bool> {
         Ok(
             sqlx::query_scalar("SELECT read_shared FROM runs WHERE id = $1")
@@ -53,40 +53,42 @@ impl Store {
         )
     }
 
-    /// Whether the reply of `run`, which starts now in `chat`, can hold copied text.
-    pub(crate) async fn can_repeat_shared(
+    /// Whether the reply of `run`, which starts now in `chat`, can hold text of `kind`.
+    pub(crate) async fn can_repeat(
         &self,
         user: &UserKey,
         run: &Run,
         chat: Uuid,
+        kind: Others,
     ) -> Result<bool> {
         // The context is long, so it is read only when it can matter.
-        if !can_repeat(&mut *self.pool.acquire().await?, run, chat, true).await? {
+        if !can_repeat(&mut *self.pool.acquire().await?, run, chat, true, kind).await? {
             return Ok(false);
         }
 
         let context = self.context(user, chat).await?;
         let outlives = context.is_some_and(|context| outlives_turns(&context.conversation));
-        can_repeat(&mut *self.pool.acquire().await?, run, chat, outlives).await
+        can_repeat(&mut *self.pool.acquire().await?, run, chat, outlives, kind).await
     }
 
-    /// Notes that `run` works on text from outside. A run that answers its card does too.
-    pub(crate) async fn note_untrusted(&self, run: &Run) -> Result<()> {
-        sqlx::query("UPDATE runs SET untrusted = TRUE WHERE id = $1 AND NOT untrusted")
+    /// Notes what text from outside has to do with `run`. A run that answers its card has the
+    /// same.
+    pub(crate) async fn note_outside(&self, run: &Run, outside: Outside) -> Result<()> {
+        sqlx::query("UPDATE runs SET outside = $2 WHERE id = $1")
             .bind(&run.id)
+            .bind(outside.as_ref())
             .execute(&self.pool)
             .await?;
         Ok(())
     }
 
-    /// Whether `run`, or one whose card it answers, works on text from outside.
-    pub(crate) async fn is_untrusted(&self, run: &Run) -> Result<bool> {
-        Ok(
-            sqlx::query_scalar("SELECT untrusted FROM runs WHERE id = $1")
-                .bind(&run.id)
-                .fetch_one(&self.pool)
-                .await?,
-        )
+    /// What text from outside has to do with `run`, or with the one whose card it answers.
+    pub(crate) async fn outside(&self, run: &Run) -> Result<Option<Outside>> {
+        let outside: Option<String> = sqlx::query_scalar("SELECT outside FROM runs WHERE id = $1")
+            .bind(&run.id)
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(outside.map(|outside| outside.parse()).transpose()?)
     }
 
     /// Whether the turn of the message `id` can repeat copied text.
@@ -115,15 +117,54 @@ impl Store {
     }
 }
 
-/// Whether the reply of `run` can hold copied text: the run read some, or a turn that did is
+/// What text from outside, which anyone can write, such as a mail, has to do with a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, AsRefStr, EnumString)]
+#[strum(serialize_all = "snake_case")]
+pub(crate) enum Outside {
+    /// An event with such text started it, so it only reads.
+    Event,
+    /// A routine of the user started on it, so it only reads, and what it keeps asks.
+    Routine,
+    /// A routine's run at its time that can see the result of one of the others, so what it
+    /// keeps asks.
+    Seen,
+}
+
+/// Whose text a turn can repeat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Others {
+    /// Copied text, of a chat that another person shared.
+    Shared,
+    /// Text from outside.
+    Outside,
+}
+
+impl Others {
+    /// What a run and a turn that can hold it have in their rows.
+    fn marks(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Shared => ("read_shared", "read_shared"),
+            Self::Outside => ("outside IS NOT NULL", "outside"),
+        }
+    }
+}
+
+/// Whether the reply of `run` can hold text of `kind`: the run has some, or a turn that had is
 /// still in `chat`. `outlives` says that the context has text of turns that may be gone.
-async fn can_repeat(db: &mut PgConnection, run: &Run, chat: Uuid, outlives: bool) -> Result<bool> {
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM runs WHERE id = $1 AND read_shared)
+async fn can_repeat(
+    db: &mut PgConnection,
+    run: &Run,
+    chat: Uuid,
+    outlives: bool,
+    kind: Others,
+) -> Result<bool> {
+    let (of_run, of_turn) = kind.marks();
+    Ok(sqlx::query_scalar(&format!(
+        "SELECT EXISTS (SELECT 1 FROM runs WHERE id = $1 AND {of_run})
              OR EXISTS (SELECT 1 FROM turns t JOIN messages m ON m.id = t.message_id
-                 WHERE m.chat_id = $2 AND t.read_shared)
-             OR $3 AND EXISTS (SELECT 1 FROM runs WHERE chat_id = $2 AND read_shared)",
-    )
+                 WHERE m.chat_id = $2 AND t.{of_turn})
+             OR $3 AND EXISTS (SELECT 1 FROM runs WHERE chat_id = $2 AND {of_run})",
+    ))
     .bind(&run.id)
     .bind(chat)
     .bind(outlives)
@@ -131,7 +172,7 @@ async fn can_repeat(db: &mut PgConnection, run: &Run, chat: Uuid, outlives: bool
     .await?)
 }
 
-/// Marks `turns` of `chat`, which `run` just saved, when they can hold copied text. Returns
+/// Marks `turns` of `chat`, which `run` just saved, when they can hold text of `kind`. Returns
 /// those that were not marked before.
 pub(super) async fn mark_turns(
     tx: &mut PgConnection,
@@ -139,15 +180,17 @@ pub(super) async fn mark_turns(
     chat: Uuid,
     outlives: bool,
     turns: &[i64],
+    kind: Others,
 ) -> Result<Vec<i64>> {
-    if !can_repeat(tx, run, chat, outlives).await? {
+    if !can_repeat(tx, run, chat, outlives, kind).await? {
         return Ok(Vec::new());
     }
 
-    Ok(sqlx::query_scalar(
-        "UPDATE turns SET read_shared = TRUE
-         WHERE message_id = ANY($1) AND NOT read_shared RETURNING message_id",
-    )
+    let (_, of_turn) = kind.marks();
+    Ok(sqlx::query_scalar(&format!(
+        "UPDATE turns SET {of_turn} = TRUE
+         WHERE message_id = ANY($1) AND NOT {of_turn} RETURNING message_id",
+    ))
     .bind(turns)
     .fetch_all(tx)
     .await?)

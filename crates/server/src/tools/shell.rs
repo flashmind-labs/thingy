@@ -379,6 +379,7 @@ impl RunCommandTool {
     fn asking<'a>(&'a self, ctx: &'a ToolContext<'_>) -> Asking<'a> {
         Asking {
             approved: &self.approved,
+            args: &ctx.args,
             asks: self.asks_for_secrets,
             asker: self.asker.as_deref(),
             cancel: ctx.cancel_token(),
@@ -499,7 +500,7 @@ impl RunCommandTool {
             );
         }
 
-        if asks && !self.approved.covers(id) {
+        if asks && self.approved.take(NAME, id, &ctx.args).is_none() {
             let Some(asker) = &self.asker else {
                 return ToolResult::interrupt(
                     id,

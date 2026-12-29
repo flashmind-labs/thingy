@@ -22,10 +22,13 @@ use crate::{
 };
 use flashmind::{core::CancellationToken, types::tool::ToolResult};
 use secrecy::SecretString;
+use serde_json::Value;
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     sync::Arc,
 };
+use thingy_terminal::Scrubber;
 use uuid::Uuid;
 
 /// The app a chat's allowed secrets are kept under in `chat_allows`.
@@ -113,6 +116,25 @@ impl Vault {
         }
     }
 
+    /// Hides the secrets' values in every string of `args`.
+    pub(crate) fn hide_in(&self, args: &mut Value) {
+        let scrub = self.scrubber();
+
+        if !scrub.is_empty() {
+            hide_in(args, &scrub);
+        }
+    }
+
+    /// `text` with the secrets' values hidden.
+    pub(crate) fn hide(&self, text: &str) -> String {
+        self.scrubber().scrub(text).into_owned()
+    }
+
+    fn scrubber(&self) -> Scrubber {
+        let marks = self.marks();
+        Scrubber::named(marks.iter().map(|(mark, value)| (mark.as_str(), value)))
+    }
+
     /// The names and hosts, for the model: never the values.
     pub(crate) fn describe(&self) -> String {
         self.secrets
@@ -140,6 +162,19 @@ impl Vault {
             .iter()
             .find(|item| item.name.as_ref() == name)
             .map(Entry::OnePassword)
+    }
+}
+
+fn hide_in(value: &mut Value, scrub: &Scrubber) {
+    match value {
+        Value::String(text) => {
+            if let Cow::Owned(hidden) = scrub.scrub(text) {
+                *text = hidden;
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| hide_in(item, scrub)),
+        Value::Object(fields) => fields.values_mut().for_each(|field| hide_in(field, scrub)),
+        _ => {}
     }
 }
 
@@ -175,8 +210,10 @@ impl AllowFor {
 
 /// How a call may ask the user for a secret.
 pub(crate) struct Asking<'a> {
-    /// The call the user just allowed, after a card.
+    /// The calls the user just allowed, after a card.
     pub(crate) approved: &'a Approved,
+    /// The call's arguments, which a yes is for.
+    pub(crate) args: &'a Value,
     /// Whether a card may show at all; without, as in a routine, the secret is refused.
     pub(crate) asks: bool,
     /// Waits for the card's answer in place of stopping the turn, for an agent's call.
@@ -214,21 +251,13 @@ pub(crate) struct CommandSecrets {
     pub(crate) user: Arc<User>,
     pub(crate) chat: Uuid,
     pub(crate) vault: Arc<Vault>,
-    /// How long the yes on the card this turn resumes from lasts.
-    answer: AllowFor,
     allowed: std::sync::Mutex<Allowed>,
 }
 
 impl CommandSecrets {
     /// The turn's secrets, with those the user allowed in `chat` or for
-    /// good before. `answer` is the card's yes the turn resumes from, if any.
-    pub(crate) async fn new(
-        app: Arc<App>,
-        user: Arc<User>,
-        chat: Uuid,
-        vault: Arc<Vault>,
-        answer: AllowFor,
-    ) -> Self {
+    /// good before.
+    pub(crate) async fn new(app: Arc<App>, user: Arc<User>, chat: Uuid, vault: Arc<Vault>) -> Self {
         let mut allowed = Allowed::default();
 
         match user.chat_allows(chat).await {
@@ -260,7 +289,6 @@ impl CommandSecrets {
             user,
             chat,
             vault,
-            answer,
             allowed: std::sync::Mutex::new(allowed),
         }
     }
@@ -312,11 +340,11 @@ impl CommandSecrets {
                 )));
             }
 
-            if let Some(asker) = asking.asker {
-                self.ask(asker, &picked, command, id, asking.cancel).await?;
-            } else if asking.approved.covers(id) {
-                let lasts = asking.approved.lasts(id).unwrap_or(self.answer);
+            // First, as a yes to the whole command is one to its secrets too.
+            if let Some(lasts) = asking.approved.take(super::NAME, id, asking.args) {
                 self.allow(&unallowed, lasts).await;
+            } else if let Some(asker) = asking.asker {
+                self.ask(asker, &picked, command, id, asking.cancel).await?;
             } else {
                 return Err(Box::new(ToolResult::interrupt(
                     id,

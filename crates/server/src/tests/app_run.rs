@@ -611,6 +611,7 @@ fn answer(chat: Uuid) -> Message {
     Message {
         message: "allow".into(),
         answer: Some(crate::app::Answer {
+            card: "call-add".into(),
             call_id: "call-add".into(),
             decision: crate::protocol::ApprovalDecision::Allow {},
             for_session: false,

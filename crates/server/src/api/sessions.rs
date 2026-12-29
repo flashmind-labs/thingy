@@ -4,6 +4,8 @@ use super::{Reply, chat_id, found};
 use crate::{
     agent::steps::{self, Detail},
     api::router::Cx,
+    app::terminals::ChatKey,
+    apps::permissions::open_calls,
     protocol::{search::match_snippet, *},
     store::{DeletedTurn, FoundSession, Listing, TurnsToDelete},
 };
@@ -233,7 +235,10 @@ pub(super) async fn rename_session(
 }
 
 pub(super) async fn delete_session(cx: Cx, DeleteSession { id }: DeleteSession) -> Reply<()> {
-    found(cx.user.delete_session(chat_id(&id)?).await?)
+    let id = chat_id(&id)?;
+    let deleted = cx.user.delete_session(id).await?;
+    drop_cards(&cx, [id]);
+    found(deleted)
 }
 
 pub(super) async fn delete_sessions(cx: Cx, DeleteSessions { ids }: DeleteSessions) -> Reply<u64> {
@@ -242,7 +247,19 @@ pub(super) async fn delete_sessions(cx: Cx, DeleteSessions { ids }: DeleteSessio
     }
 
     let ids: Vec<Uuid> = ids.iter().filter_map(|id| chat_id(id).ok()).collect();
-    Ok(cx.user.delete_sessions(&ids).await?)
+    let deleted = cx.user.delete_sessions(&ids).await?;
+    drop_cards(&cx, ids);
+    Ok(deleted)
+}
+
+/// Lets the command sessions of `chats` stop, whose cards are gone.
+fn drop_cards(cx: &Cx, chats: impl IntoIterator<Item = Uuid>) {
+    for chat in chats {
+        cx.app.terminals().release(&ChatKey {
+            user: cx.user.id().to_owned(),
+            chat,
+        });
+    }
 }
 
 pub(super) async fn existing_sessions(
@@ -271,11 +288,7 @@ pub(super) async fn delete_turn(
         timestamp,
     }: DeleteTurn,
 ) -> Reply<()> {
-    deleted_turn(
-        cx.user
-            .delete_turn(chat_id(&session_id)?, timestamp, TurnsToDelete::One)
-            .await?,
-    )
+    delete_turns(&cx, &session_id, timestamp, TurnsToDelete::One).await
 }
 
 pub(super) async fn delete_turns_from(
@@ -285,16 +298,30 @@ pub(super) async fn delete_turns_from(
         timestamp,
     }: DeleteTurnsFrom,
 ) -> Reply<()> {
-    deleted_turn(
-        cx.user
-            .delete_turn(chat_id(&session_id)?, timestamp, TurnsToDelete::Onward)
-            .await?,
-    )
+    delete_turns(&cx, &session_id, timestamp, TurnsToDelete::Onward).await
 }
 
-fn deleted_turn(deleted: DeletedTurn) -> Reply<()> {
-    match deleted {
-        DeletedTurn::Deleted => Ok(()),
+async fn delete_turns(
+    cx: &Cx,
+    session_id: &str,
+    timestamp: i64,
+    turns: TurnsToDelete,
+) -> Reply<()> {
+    let chat = chat_id(session_id)?;
+
+    match cx.user.delete_turn(chat, timestamp, turns).await? {
+        DeletedTurn::Deleted => {
+            let context = cx.user.context(chat).await?;
+            let waits =
+                context.is_some_and(|context| !open_calls(&context.conversation).is_empty());
+
+            // The card that waited went with its turn.
+            if !waits {
+                drop_cards(cx, [chat]);
+            }
+
+            Ok(())
+        }
         DeletedTurn::NotFound => Err(ApiError::NotFound {}),
         DeletedTurn::Busy => Err(ApiError::Conflict {
             message: "the chat has a run in progress".into(),

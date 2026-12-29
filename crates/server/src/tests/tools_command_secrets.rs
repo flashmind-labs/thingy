@@ -12,13 +12,16 @@ use crate::{
     },
     apps::permissions::Asked,
     store::test_turn,
-    tools::{Devices, MacAccess, RunCommandTool, ServerAccess, sessions},
+    tools::{Devices, MacAccess, RunCommandTool, ServerAccess, sessions, shell::NAME},
     vault::{Proxy, proxy::ProxyConfig},
 };
 use async_trait::async_trait;
 use flashmind::{
     core::CancellationToken,
-    types::tool::{Tool, ToolContext},
+    types::{
+        ToolCall,
+        tool::{Tool, ToolContext},
+    },
 };
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -98,14 +101,29 @@ async fn setup() -> Setup {
     }
 }
 
-/// How a turn's `run_command` is set up: its chat, the call the user just
-/// allowed and how long that yes lasts, and whether it may show a card.
+/// How a turn's `run_command` is set up: its chat, how long the yes the user just
+/// gave to [`call`] lasts, and whether it may show a card.
 #[derive(Clone, Copy)]
 struct Turn {
     chat: Uuid,
-    approved: Option<&'static str>,
-    answer: AllowFor,
+    answer: Option<AllowFor>,
     asks: bool,
+}
+
+/// The yes to `call-1` with `args`, if the user gave one.
+fn approved(args: Value, answer: Option<AllowFor>) -> Approved {
+    let approved = Approved::default();
+
+    if let Some(lasts) = answer {
+        let call = ToolCall {
+            id: "call-1".to_owned(),
+            name: NAME.to_owned(),
+            arguments: args,
+        };
+        approved.add(call, lasts);
+    }
+
+    approved
 }
 
 impl Turn {
@@ -113,8 +131,7 @@ impl Turn {
     fn watched(chat: Uuid) -> Self {
         Self {
             chat,
-            approved: None,
-            answer: AllowFor::Once,
+            answer: None,
             asks: true,
         }
     }
@@ -122,8 +139,7 @@ impl Turn {
     /// The turn resumed by `answer` on the card of `call-1`.
     fn answered(chat: Uuid, answer: AllowFor) -> Self {
         Self {
-            approved: Some("call-1"),
-            answer,
+            answer: Some(answer),
             ..Self::watched(chat)
         }
     }
@@ -151,16 +167,11 @@ async fn tool_for(setup: &Setup, turn: Turn) -> Arc<dyn Tool> {
         setup.user.clone(),
         turn.chat,
         setup.vault.clone(),
-        turn.answer,
     )
     .await;
     let tool: Arc<dyn Tool> = Arc::new(
-        RunCommandTool::new(
-            Arc::new(devices),
-            Approved::on_resume(turn.approved.map(str::to_owned)),
-            None,
-        )
-        .with_secrets(Arc::new(secrets), turn.asks),
+        RunCommandTool::new(Arc::new(devices), approved(call(), turn.answer), None)
+            .with_secrets(Arc::new(secrets), turn.asks),
     );
     let owner = crate::app::terminals::ChatKey {
         user: "alice".to_owned(),
@@ -298,7 +309,6 @@ async fn agent_tool(setup: &Setup, chat: Uuid, answers: &Arc<Answers>) -> Arc<dy
         setup.user.clone(),
         chat,
         setup.vault.clone(),
-        AllowFor::Once,
     )
     .await;
     Arc::new(
@@ -445,7 +455,7 @@ mod on_the_mac {
     }
 
     /// `run_command` with the Mac, scrubbed as a turn's tools are.
-    async fn tool(mac: &Mac, approved: Option<&str>) -> Arc<dyn Tool> {
+    async fn tool(mac: &Mac, approved: Approved) -> Arc<dyn Tool> {
         let app = &mac.linked.app;
         let link = app
             .mac_of(mac.user.id())
@@ -457,25 +467,11 @@ mod on_the_mac {
             mac_name: None,
             mac: MacAccess::Full(link),
         };
-        let answer = match approved {
-            Some(_) => AllowFor::Chat,
-            None => AllowFor::Once,
-        };
-        let secrets = CommandSecrets::new(
-            app.clone(),
-            mac.user.clone(),
-            CHAT,
-            mac.vault.clone(),
-            answer,
-        )
-        .await;
+        let secrets =
+            CommandSecrets::new(app.clone(), mac.user.clone(), CHAT, mac.vault.clone()).await;
         let tool: Arc<dyn Tool> = Arc::new(
-            RunCommandTool::new(
-                Arc::new(devices),
-                Approved::on_resume(approved.map(str::to_owned)),
-                None,
-            )
-            .with_secrets(Arc::new(secrets), true),
+            RunCommandTool::new(Arc::new(devices), approved, None)
+                .with_secrets(Arc::new(secrets), true),
         );
         let owner = crate::app::terminals::ChatKey {
             user: mac.user.id().to_owned(),
@@ -563,14 +559,18 @@ mod on_the_mac {
         });
 
         // The same card as on the server, and nothing reaches the Mac.
-        let asked = run(&tool(&mac, None).await, args.clone()).await;
+        let asked = run(&tool(&mac, Approved::default()).await, args.clone()).await;
         assert!(
             matches!(asked, ToolResult::Interrupt { .. }),
             "a card: {asked:?}"
         );
 
         let serving = tokio::spawn(serve_one(mac.connection.clone()));
-        let ran = run(&tool(&mac, Some("call-1")).await, args).await;
+        let ran = run(
+            &tool(&mac, approved(args.clone(), Some(AllowFor::Chat))).await,
+            args,
+        )
+        .await;
         let key = timeout(testing::WAIT, serving).await.unwrap().unwrap();
         let output = ran.output();
 
@@ -655,7 +655,10 @@ for line in sys.stdin:
         run(
             &DeployMcpServerTool {
                 user: user.clone(),
-                approved: Approved::on_resume(approved.then(|| "call-1".to_owned())),
+                approved: match approved {
+                    true => Approved::of("mcp_deploy", "call-1", args.clone()),
+                    false => Approved::default(),
+                },
                 untrusted: false,
             },
             args,
@@ -851,11 +854,14 @@ for line in sys.stdin:
         let linked = testing::linked(Arc::new(NoModel), ServerTools::default()).await;
         let (user, _endpoint, mac) = testing::dial_mac(&linked).await;
         let desktop = linked.app.mac_of(user.id()).unwrap().connection;
-        let add = |desktop| AddMcpServerTool {
-            user: user.clone(),
-            desktop,
-            approved: Approved::on_resume(["call-1".to_owned()]),
-            untrusted: false,
+        let add = async |desktop, args: Value| {
+            let tool = AddMcpServerTool {
+                user: user.clone(),
+                desktop,
+                approved: Approved::of("mcp_add", "call-1", args.clone()),
+                untrusted: false,
+            };
+            run(&tool, args).await
         };
         let asks = Fake::start().await;
         // Like AWS: it lists its tools to anyone, and refuses the calls.
@@ -895,14 +901,14 @@ for line in sys.stdin:
         };
 
         // Without a Mac the user gets a link; added again with one, it signs in there.
-        let link = run(&add(None), args("Notes", &asks)).await;
+        let link = add(None, args("Notes", &asks)).await;
         assert!(
             link.output().contains("[Sign in to Notes]("),
             "{}",
             link.output()
         );
-        let with_mac = add(Some(desktop));
-        let (added, ()) = tokio::join!(run(&with_mac, args("Notes", &asks)), sign_in(&asks, true));
+        let with_mac = async |args| add(Some(desktop.clone()), args).await;
+        let (added, ()) = tokio::join!(with_mac(args("Notes", &asks)), sign_in(&asks, true));
         assert!(
             added.output().contains("MCP_NOTES_EXECUTE"),
             "{}",
@@ -910,15 +916,14 @@ for line in sys.stdin:
         );
 
         // A cancelled sign-in leaves what works without one.
-        let (cancelled, ()) =
-            tokio::join!(run(&with_mac, args("Cloud", &open)), sign_in(&open, false));
+        let (cancelled, ()) = tokio::join!(with_mac(args("Cloud", &open)), sign_in(&open, false));
         let said = cancelled.output();
         assert!(said.contains("access denied"), "{said}");
         assert!(said.contains("MCP_CLOUD_EXECUTE"), "{said}");
 
         let mut again = args("Cloud", &open);
         again["auth"] = json!("oauth");
-        let (added, ()) = tokio::join!(run(&with_mac, again), sign_in(&open, true));
+        let (added, ()) = tokio::join!(with_mac(again), sign_in(&open, true));
         assert!(ran(&added), "{}", added.output());
 
         // The call goes out signed in.
@@ -1009,7 +1014,7 @@ for line in sys.stdin:
         };
         let args = json!({"id": "mcp_local", "computer": "studio"});
         assert!(asks(&run(&to_studio, args.clone()).await));
-        to_studio.approved = Approved::on_resume(["call-1".to_owned()]);
+        to_studio.approved = Approved::of("mcp_set_computer", "call-1", args.clone());
         let moved = run(&to_studio, args).await;
         assert!(ran(&moved), "{}", moved.output());
         assert_eq!(starts(), (2, 1));

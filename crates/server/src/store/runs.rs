@@ -4,7 +4,7 @@ use super::{
     Store,
     alerts::clear_alert,
     chats::{SessionChat, drop_unsaved_session, ensure_session, touch},
-    copied_chats::mark_turns,
+    copied_chats::{Others, mark_turns},
     messages::{
         Role, Step, StepBody, StepThought, TurnRecord, add_thoughts, drop_approvals, insert_steps,
         latest_turn, patch_turn,
@@ -483,11 +483,10 @@ impl Store {
         // through the unique indexes; this one then reports what it lost to.
         let inserted = sqlx::query(
             "INSERT INTO runs (id, user_id, chat_id, request_id, message, status, pickups,
-                 read_shared, routine_work, untrusted)
-             VALUES ($1, $2, $3, $4, $5, 'running', $6,
-                 $8 AND EXISTS (SELECT 1 FROM sessions WHERE chat_id = $3 AND read_shared) OR $9,
+                 read_shared, routine_work, outside)
+             VALUES ($1, $2, $3, $4, $5, 'running', $6, $8,
                  (SELECT routine_work FROM sessions WHERE $7 AND chat_id = $3),
-                 $7 AND EXISTS (SELECT 1 FROM sessions WHERE chat_id = $3 AND untrusted))
+                 (SELECT outside FROM sessions WHERE $7 AND chat_id = $3))
              ON CONFLICT DO NOTHING",
         )
         .bind(&run.id)
@@ -497,8 +496,6 @@ impl Store {
         .bind(pg_text(message))
         .bind(matches!(opener, RunOpener::Prompt(_) | RunOpener::None).then_some(0))
         .bind(matches!(opener, RunOpener::None))
-        // Only a message of the user ends what an earlier run read.
-        .bind(!matches!(opener, RunOpener::Prompt(_)))
         .bind(matches!(opener, RunOpener::Scheduled(separator) if separator.read_shared))
         .execute(&mut *tx)
         .await?
@@ -649,17 +646,14 @@ impl Store {
 
         if let Some(turn) = turn {
             sqlx::query(
-                "INSERT INTO sessions (chat_id, context, context_tokens, read_shared,
-                     routine_work, untrusted)
+                "INSERT INTO sessions (chat_id, context, context_tokens, routine_work, outside)
                  VALUES ($1, $2, COALESCE($3, 0),
-                     EXISTS (SELECT 1 FROM runs WHERE id = $4 AND read_shared),
                      (SELECT routine_work FROM runs WHERE id = $4),
-                     EXISTS (SELECT 1 FROM runs WHERE id = $4 AND untrusted))
+                     (SELECT outside FROM runs WHERE id = $4))
                  ON CONFLICT (chat_id) DO UPDATE SET context=excluded.context,
                      context_tokens=COALESCE($3, sessions.context_tokens),
-                     read_shared=excluded.read_shared,
                      routine_work=excluded.routine_work,
-                     untrusted=excluded.untrusted",
+                     outside=excluded.outside",
             )
             .bind(chat)
             .bind(serde_json::to_string(turn.context)?)
@@ -702,7 +696,9 @@ impl Store {
             // It gained steps, which can hold what this run read.
             turns.extend(carried.filter(|_| !turn.steps.is_empty()));
             let outlives = outlives_turns(turn.context);
-            let newly_marked = mark_turns(&mut tx, run, chat, outlives, &turns).await?;
+            let newly_marked =
+                mark_turns(&mut tx, run, chat, outlives, &turns, Others::Shared).await?;
+            mark_turns(&mut tx, run, chat, outlives, &turns, Others::Outside).await?;
             let thought = add_thoughts(&mut tx, turn.steps, &ids, carried, turn.thoughts).await?;
             bumped.extend(
                 log_messages(&mut tx, chat, &ids, UpdateOp::Message, Readers::Members).await?,
@@ -734,12 +730,17 @@ impl Store {
             });
         }
 
-        sqlx::query("UPDATE runs SET status=$1, checkpoint=NULL WHERE id=$2 AND user_id=$3")
-            .bind(status.as_ref())
-            .bind(&run.id)
-            .bind(user.as_ref())
-            .execute(&mut *tx)
-            .await?;
+        // A run that left nothing in its chat gives later runs nothing from outside.
+        sqlx::query(
+            "UPDATE runs SET status=$1, checkpoint=NULL, outside=CASE WHEN $4 THEN outside END
+             WHERE id=$2 AND user_id=$3",
+        )
+        .bind(status.as_ref())
+        .bind(&run.id)
+        .bind(user.as_ref())
+        .bind(saved.is_some())
+        .execute(&mut *tx)
+        .await?;
         // A first run that failed or was stopped takes its chat along. A
         // completed one that showed nothing, like a quiet routine's, is left
         // to its caller, and one a restart cut off is sent again.

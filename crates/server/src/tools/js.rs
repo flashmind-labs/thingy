@@ -9,7 +9,7 @@ use crate::{
     account::user::User,
     agent::shared_chat,
     apps::{
-        permissions::{self, ApprovalPayload, Approved, Asked, Asker},
+        permissions::{self, Allowed, ApprovalPayload, Approved, Asked, Asker},
         shelf,
     },
     protocol::Approval,
@@ -190,7 +190,7 @@ impl ScriptTool {
 
         if let Some(approval) = asking(&result) {
             result = match self.ask(&call, approval, &cancel).await {
-                Ok(()) => run(parent, &call, &cancel).await,
+                Ok(_allowed) => run(parent, &call, &cancel).await,
                 Err(reason) => ToolResult::failure(&call.id, reason),
             };
         }
@@ -214,13 +214,14 @@ impl ScriptTool {
         let _ = answer.send(result);
     }
 
-    /// Asks the user about `call`; why it is not done when they did not allow it.
+    /// Asks the user about `call`, which is allowed while the result is kept; why it is not done
+    /// when they did not allow it.
     async fn ask(
         &self,
         call: &ToolCall,
         mut approval: Approval,
         cancel: &CancellationToken,
-    ) -> Result<(), &'static str> {
+    ) -> Result<Allowed, &'static str> {
         if media::pays(&call.name) {
             return Err(PAID);
         }
@@ -239,15 +240,11 @@ impl ScriptTool {
         // A yes on such a card counts for this call alone, and none from before covers it.
         if lasting::is_card(&approval) {
             lasting::ask(asker.as_ref(), &call.id, approval, cancel).await?;
-            approved.allow(&call.id, AllowFor::Once);
-            return Ok(());
+            return Ok(approved.allow(call, AllowFor::Once));
         }
 
         match asker.ask(&call.id, &call.name, approval, cancel).await {
-            Asked::Allowed(lasts) => {
-                approved.allow(&call.id, lasts);
-                Ok(())
-            }
+            Asked::Allowed(lasts) => Ok(approved.allow(call, lasts)),
             Asked::Denied => Err(permissions::DENIED),
             Asked::Skipped => Err(permissions::SKIPPED),
         }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Stands in for `agent-browser batch`: it logs each command, and a session has a page from
-# an `open` to a `close`. Chrome says it takes commands on the port in
-# `devtools`, or on one nothing answers. A snapshot hangs while `hangs` is there.
+# an `open` to a `close`, which shows what the file `shown` has. Chrome says it takes commands
+# on the port in `devtools`, or on one nothing answers. A snapshot hangs while `hangs` is there.
 import json, os, sys, time
 here = os.path.dirname(os.path.abspath(__file__))
 at = lambda name: os.path.join(here, name)
@@ -20,6 +20,10 @@ if command[0] == "open":
         with open(os.path.join(profile, "DevToolsActivePort"), "w") as port: port.write(chrome + "\n/devtools/browser/x")
 elif command[0] == "close":
     if os.path.exists(page): os.remove(page)
+elif command[0] == "snapshot" and os.path.exists(at("shown")):
+    result = json.load(open(at("shown")))
+elif command == ["get", "title"] and os.path.exists(at("shown")):
+    result = {"title": json.load(open(at("shown")))["title"]}
 elif command[0] == "eval":
     result = {"result": "password"}
 elif command == ["tab", "list"]:

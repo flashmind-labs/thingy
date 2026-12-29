@@ -179,6 +179,9 @@ pub struct Draws {
 /// The user's answer to the tool call a session stopped on.
 #[derive(Debug, Clone)]
 pub struct Answer {
+    /// The card it is on.
+    pub card: String,
+    /// The call that the card asked about.
     pub call_id: String,
     pub decision: ApprovalDecision,
     /// With `Allow`, the action also runs without asking for the rest of the chat.
@@ -186,10 +189,10 @@ pub struct Answer {
 }
 
 impl Message {
-    /// The run's request id, keyed by the call so answering twice returns the same run.
+    /// The run's request id, keyed by the card so answering twice returns the same run.
     pub(crate) fn request(&self) -> String {
         match &self.answer {
-            Some(answer) => format!("approval:{}", answer.call_id),
+            Some(answer) => format!("approval:{}:{}", self.session_id, answer.card),
             None => self.request_id.to_string(),
         }
     }

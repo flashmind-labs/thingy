@@ -20,6 +20,7 @@ use iroh::{
 };
 use serde_json::json;
 use std::{
+    mem,
     sync::{Arc, Mutex, atomic::Ordering},
     time::{Duration, Instant},
 };
@@ -32,14 +33,14 @@ use thingy_server::{
         ListMemories, MessageBody, RunCron, RunEvent, SteerRun, Steered, SyncSession, Update,
         client::Replies,
         desktop::{
-            Access, CommandRun, DESKTOP_ALPN, Push, Reply, Request, SessionRead, read_frame,
-            write_frame,
+            Access, CommandRun, DESKTOP_ALPN, Page, Push, Reply, Request, SessionRead, TabId, Tree,
+            read_frame, write_frame,
         },
     },
     routines::wake::{Event, wake_webhook},
     store::{ChatSearchFilter, StepBody},
 };
-use tokio::{process::Command, time::timeout};
+use tokio::{process::Command, sync::watch, time::timeout};
 use uuid::Uuid;
 
 /// What a job is told of a chat that another person shared.
@@ -727,9 +728,10 @@ async fn a_turn_that_read_a_shared_chat_asks_in_any_chat() {
     h.answer_card(own, &query, ApprovalDecision::Deny {}).await;
     assert_eq!(h.memories().await.len(), 2);
 
-    // The next turn read none of it, and its tools say what they always say.
+    // So does the next turn, as the text is still there. Its tools say what they always say.
     h.say(own, &store("four")).await;
-    assert_eq!(h.card(own).await, None);
+    let (query, _) = h.card(own).await.expect("a card for the next turn");
+    h.answer_card(own, &query, ApprovalDecision::Allow {}).await;
     assert_eq!(h.memories().await.len(), 3);
     let requests = h.model.requests();
     let turns = requests.iter().filter(|request| !is_keeper(request));
@@ -897,7 +899,9 @@ impl Harness {
             data: json!({}),
         };
         let run = wake_webhook(&self.app, &self.user, None, Some(chat), event).await;
-        run.expect("the store").expect("a run");
+        let run = run.expect("the store").expect("a run");
+        // One that tells the user nothing changes nothing that the apps hear of.
+        self.followed(run.id).await;
         self.idle(chat).await;
     }
 
@@ -1139,7 +1143,7 @@ async fn a_message_from_the_user_does_not_clear_what_a_routine_read() {
         let id = h.routine(own).await;
         h.run_routine(own, &id, &[&read(shared)]).await;
 
-        // The user's own turn does not ask: they are there.
+        // Nor does their own turn go without a card.
         h.model.script(&[&store("mine")], Then::Reply);
 
         if compacted {
@@ -1150,8 +1154,7 @@ async fn a_message_from_the_user_does_not_clear_what_a_routine_read() {
             h.say(own, "something else").await;
         }
 
-        assert_eq!(h.card(own).await, None);
-        assert_eq!(h.memories().await, ["mine"]);
+        h.asks_for_each(own, &["mine"]).await;
 
         for text in ["one", "two"] {
             h.run_routine(own, &id, &[&store(text)]).await;
@@ -1375,39 +1378,121 @@ pub(super) struct Mac {
     /// Sends what the link still has to say.
     _endpoint: Endpoint,
     /// What the server asked it to do.
-    asked: Arc<Mutex<Vec<Request>>>,
+    asked: watch::Sender<Vec<Request>>,
+    shows: Arc<Mutex<Shows>>,
+}
+
+/// What a test's Mac has on its screen, in its Chrome and in its command session.
+pub(super) struct Shows {
+    pub(super) window: Tree,
+    pub(super) page: Page,
+    /// What the session printed since the last read.
+    pub(super) printed: String,
+}
+
+impl Default for Shows {
+    fn default() -> Self {
+        Self {
+            window: Tree {
+                app: "Notes".into(),
+                window: Some("Plans".into()),
+                text:
+                    "window \"Plans\"\n  [1] button \"New\" @10,10\n  [2] button \"Delete\" @20,10"
+                        .into(),
+                elements: 2,
+                truncated: false,
+                table: None,
+            },
+            page: Page {
+                tab: TabId(7),
+                title: "Checkout".into(),
+                url: "https://shop.example/pay".into(),
+                text: "Total 10\n[1] button \"Pay\"\n[2] textbox \"Name\"".into(),
+                truncated: false,
+            },
+            printed: String::new(),
+        }
+    }
+}
+
+impl Shows {
+    /// The page with only the element that `selector` names by its number.
+    fn found(&self, selector: &str) -> Page {
+        let number: String = selector.chars().filter(char::is_ascii_digit).collect();
+        let is_it = |line: &&str| line.starts_with(&format!("[{number}]"));
+        let found: Vec<&str> = self.page.text.lines().filter(is_it).collect();
+        Page {
+            text: match found.is_empty() {
+                true => format!("Nothing on the page matches {selector}."),
+                false => found.join("\n"),
+            },
+            ..self.page.clone()
+        }
+    }
 }
 
 impl Mac {
     pub(super) fn asked(&self) -> Vec<Request> {
-        self.asked.lock().expect("the requests").clone()
+        self.asked.borrow().clone()
+    }
+
+    /// Waits until the server asked for all that `has` looks for.
+    pub(super) async fn until(&self, has: impl Fn(&[Request]) -> bool) {
+        let mut asked = self.asked.subscribe();
+        let asked = timeout(WAIT, asked.wait_for(|asked| has(asked))).await;
+        asked
+            .expect("it is asked in time")
+            .expect("the Mac is there");
+    }
+
+    /// Changes what the Mac shows.
+    pub(super) fn change(&self, change: impl FnOnce(&mut Shows)) {
+        change(&mut self.shows.lock().expect("what it shows"));
     }
 }
 
-/// Answers each request on `link` as done, and keeps it in `asked`.
-async fn serve(link: Connection, asked: Arc<Mutex<Vec<Request>>>) {
-    while let Ok((mut send, mut recv)) = link.accept_bi().await {
-        while let Ok(Some(request)) = read_frame::<Request>(&mut recv).await {
-            let reply = match &request {
-                Request::RunCommand { .. } => Reply::Ran(CommandRun {
-                    exit_code: Some(0),
-                    stdout: "RAN".into(),
-                    stderr: String::new(),
-                    timed_out: false,
-                }),
-                Request::StartSession { .. }
-                | Request::ReadSession { .. }
-                | Request::WriteSession { .. } => Reply::Session(SessionRead {
+impl Shows {
+    fn answer(&mut self, request: &Request) -> Reply {
+        match request {
+            Request::Tree { .. } => Reply::Tree(self.window.clone()),
+            Request::Windows {} => Reply::Windows {
+                windows: Vec::new(),
+            },
+            Request::BrowserRead { .. } => Reply::Page(self.page.clone()),
+            Request::BrowserFind { selector, .. } => Reply::Page(self.found(selector)),
+            Request::RunCommand { .. } => Reply::Ran(CommandRun {
+                exit_code: Some(0),
+                stdout: "RAN".into(),
+                stderr: String::new(),
+                timed_out: false,
+            }),
+            Request::StartSession { .. } => Reply::Session(SessionRead {
+                session: 1,
+                output: "READY".into(),
+                running: true,
+                exit_code: None,
+            }),
+            Request::ReadSession { .. } | Request::WriteSession { .. } => {
+                Reply::Session(SessionRead {
                     session: 1,
-                    output: "READY".into(),
+                    output: mem::take(&mut self.printed),
                     running: true,
                     exit_code: None,
-                }),
-                _ => Reply::Done {
-                    detail: String::new(),
-                },
-            };
-            asked.lock().expect("the requests").push(request);
+                })
+            }
+            _ => Reply::Done {
+                detail: String::new(),
+            },
+        }
+    }
+}
+
+/// Answers each request on `link` by what the Mac `shows`, and keeps it in `asked`.
+async fn serve(link: Connection, asked: watch::Sender<Vec<Request>>, shows: Arc<Mutex<Shows>>) {
+    while let Ok((mut send, mut recv)) = link.accept_bi().await {
+        while let Ok(Some(request)) = read_frame::<Request>(&mut recv).await {
+            let reply = shows.lock().expect("what it shows").answer(&request);
+            asked.send_modify(|asked| asked.push(request));
 
             if write_frame(&mut send, &reply).await.is_err() {
                 break;
@@ -1427,9 +1512,11 @@ impl Harness {
         let access = Push::Access(Access::ALL);
         write_frame(&mut pushes, &access).await.expect("it is told");
         pushes.finish().expect("the stream ends");
-        let asked = Arc::<Mutex<Vec<Request>>>::default();
-        tokio::spawn(serve(link.clone(), asked.clone()));
+        let asked = watch::Sender::default();
+        let shows = Arc::<Mutex<Shows>>::default();
+        tokio::spawn(serve(link.clone(), asked.clone(), shows.clone()));
         Mac {
+            shows,
             link,
             _endpoint: mac,
             asked,

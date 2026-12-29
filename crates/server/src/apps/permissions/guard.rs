@@ -350,6 +350,25 @@ pub(crate) fn open_calls(conversation: &Conversation) -> Vec<ToolCall> {
         .collect()
 }
 
+/// The ID of the card of the open call `call` in `asking`, which the answer names. A model can
+/// give a call an ID that an earlier one of the chat had: its card then has one of its own, so
+/// an answer never counts for another card. `before` is what else the chat has.
+pub(crate) fn card_id(asking: &Conversation, before: Option<&Conversation>, call: &str) -> String {
+    let is_result = |entry: &ConversationEntry| matches!(&entry.kind, EntryKind::Tool { call_id, .. } if call_id == call);
+    let mut entries = asking.entries().iter();
+    let mut earlier = before.into_iter().flat_map(Conversation::entries);
+
+    if !entries.any(is_result) && !earlier.any(is_result) {
+        return call.to_owned();
+    }
+
+    let asked = asking.entries().iter().rev().find(|entry| {
+        matches!(&entry.kind, EntryKind::Assistant { tool_calls: Some(calls), .. } if !calls.is_empty())
+    });
+    let at = asked.map_or(0, |entry| entry.timestamp.timestamp_millis());
+    format!("{call}~{at}")
+}
+
 /// Records `output` as the result of every open call.
 pub(crate) fn close_open_calls(conversation: &mut Conversation, output: &str) {
     for call in open_calls(conversation) {
@@ -609,7 +628,11 @@ impl Tool for Guarded {
         match check(&self.shared.rules, &self.app, self.slug.as_ref(), &ctx.args) {
             Check::Run => self.run(ctx).await,
             Check::Refuse(reason) => Ok(ToolResult::success(ctx.tool_call_id, reason)),
-            Check::Ask(_) if self.shared.approved.covers(ctx.tool_call_id) => {
+            Check::Ask(_)
+                if (self.shared.approved)
+                    .take(self.name(), ctx.tool_call_id, &ctx.args)
+                    .is_some() =>
+            {
                 self.tool.execute(ctx).await
             }
             Check::Ask(approval) => {

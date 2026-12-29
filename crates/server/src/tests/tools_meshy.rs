@@ -12,6 +12,7 @@ use axum::{
     routing::{get, post},
 };
 use flashmind::llm::three_d::ThreeDProvider;
+use std::sync::Mutex;
 
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAA=";
 const GLB_BYTES: &[u8] = b"glTF-fake-model";
@@ -105,29 +106,30 @@ impl Setup {
         }
     }
 
-    fn shared(&self, approved: Option<&str>) -> Meshy {
+    fn shared(&self, approved: Approved) -> Meshy {
         Meshy {
             user: self.user.clone(),
             chat: self.chat,
             sent: self.sent.clone(),
             client: self.client.clone(),
-            approved: Mutex::new(crate::apps::permissions::Approved::on_resume(
-                approved.map(str::to_owned),
-            )),
+            approved,
             owner: true,
             stop: self.stop.clone(),
         }
     }
 
-    fn tools(&self, approved: Option<&str>) -> ToolRegistry {
+    fn tools(&self, approved: Approved) -> ToolRegistry {
         let mut registry = ToolRegistry::new();
         register(&mut registry, self.shared(approved)).unwrap();
         registry
     }
 
     async fn call(&self, tool: &str, args: Value, approved: bool) -> ToolResult {
-        self.call_in(&self.tools(approved.then_some("call-1")), tool, args)
-            .await
+        let approved = match approved {
+            true => Approved::of(tool, "call-1", args.clone()),
+            false => Approved::default(),
+        };
+        self.call_in(&self.tools(approved), tool, args).await
     }
 
     async fn call_in(&self, tools: &ToolRegistry, tool: &str, args: Value) -> ToolResult {
@@ -218,7 +220,7 @@ fn output(result: &ToolResult) -> Value {
 #[tokio::test]
 async fn every_tool_that_can_cost_credits_asks_first() {
     let setup = Setup::new(rich()).await;
-    let tools = setup.tools(None);
+    let tools = setup.tools(Approved::default());
     let mut free = Vec::new();
 
     for name in tools.list() {
@@ -320,8 +322,8 @@ async fn a_call_that_cannot_run_never_shows_a_card() {
 async fn an_allowed_call_reaches_meshy_once() {
     let setup = Setup::new(rich()).await;
     setup.sent.sent(&[format!("data:image/png;base64,{PNG}")]);
-    let tools = setup.tools(Some("call-1"));
     let args = json!({ "images": [{ "attached": 1 }], "name": "fox" });
+    let tools = setup.tools(Approved::of("generate_3d", "call-1", args.clone()));
     let failed = setup.call_in(&tools, "generate_3d", args.clone()).await;
     assert!(failed.output().contains("refunded"), "{}", failed.output());
     let (endpoint, body) = setup.fake.started.lock().unwrap().remove(0);
@@ -379,12 +381,13 @@ async fn what_it_makes_is_kept_with_the_chat() {
             files,
             given: Mutex::default(),
         });
+        let args = json!({ "glb": { "file_id": castle }, "name": "knight" });
+        let approved = Approved::of("rig_3d", "call-1", args.clone());
         let mut tools = ToolRegistry::new();
         tools.register(Arc::new(MeshyTool {
             inner: inner.clone(),
-            shared: Arc::new(setup.shared(Some("call-1"))),
+            shared: Arc::new(setup.shared(approved)),
         }));
-        let args = json!({ "glb": { "file_id": castle }, "name": "knight" });
         let made = output(&setup.call_in(&tools, "rig_3d", args).await);
         assert_eq!(made["action"], action);
         assert_eq!(made["file"]["name"], name);

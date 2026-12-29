@@ -124,7 +124,7 @@ impl Tool for RequestGrantTool {
             Err(reason) => return Ok(ToolResult::failure(id, format!("Not asked: {reason}"))),
         };
 
-        if !self.approved.covers(id) {
+        if self.approved.take(self.name(), id, &ctx.args).is_none() {
             return Ok(ToolResult::interrupt(
                 id,
                 Arc::new(ApprovalPayload {

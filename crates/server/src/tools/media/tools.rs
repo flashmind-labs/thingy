@@ -469,7 +469,7 @@ impl Tool for VideoTool {
             return Ok(ToolResult::failure(id, reason));
         }
 
-        if !self.approved.covers(id) {
+        if self.approved.take(self.name(), id, &ctx.args).is_none() {
             let price = self.media.services.price(&picked, &request).await;
             let approval = card(&args, &picked, price);
             return Ok(ToolResult::interrupt(

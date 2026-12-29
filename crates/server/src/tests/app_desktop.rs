@@ -3,6 +3,7 @@ use crate::{
     agent::models::ModelChoices,
     api::peer,
     app::{ServerTools, testing::NoModel},
+    apps::permissions::Approved,
     protocol::desktop::{DESKTOP_ALPN, Tree, Window},
     store::TestDb,
     tools::mac::{self, ALLOWED, Mac, MacTool},
@@ -136,26 +137,29 @@ async fn run(registry: &ToolRegistry, id: &str, name: &str, args: Value) -> Tool
         .await
 }
 
-/// A turn's Mac tools on `connection`, with `approved` the call the user allowed, where the
-/// user set every action to ask.
-fn turn(connection: Connection, approved: Option<&str>) -> (Arc<Mac>, ToolRegistry) {
+/// A turn's Mac tools on `connection`, with `approved` the click the user allowed, by its ID and
+/// element, where the user set every action to ask.
+fn turn(connection: Connection, approved: Option<(&str, u32)>) -> (Arc<Mac>, ToolRegistry) {
     turn_freeing(connection, approved, HashSet::new())
 }
 
 /// [`turn`] where the actions in `free` run without asking.
 fn turn_freeing(
     connection: Connection,
-    approved: Option<&str>,
+    approved: Option<(&str, u32)>,
     free: HashSet<MacTool>,
 ) -> (Arc<Mac>, ToolRegistry) {
     let mac = Arc::new(Mac {
         session: MacSession::new(connection, "add milk to my shopping note".to_owned()),
         files: None,
-        approved: crate::apps::permissions::Approved::on_resume(approved.map(str::to_owned)),
+        approved: approved.map_or_else(Approved::default, |(id, element)| {
+            Approved::of("mac_click", id, json!({ "element": element }))
+        }),
         describer: None,
         free,
         told_chrome_setting: Default::default(),
         seen: Default::default(),
+        looks: Default::default(),
         risks_allowed: Default::default(),
     });
     let mut registry = ToolRegistry::new();
@@ -230,7 +234,7 @@ async fn the_allowed_call_alone_never_reaches_the_mac() {
         .await
         .expect("a link");
     let fake = fake_mac(mac_connection.clone(), willing);
-    let (mac, registry) = turn(connection, Some("click-1"));
+    let (mac, registry) = turn(connection, Some(("click-1", 0)));
     // Allowed always: the turn starts allowed, and the resumed call still only allows.
     mac.session.allow();
 
@@ -267,7 +271,7 @@ async fn a_click_that_deletes_asks_even_in_an_allowed_turn_once() {
     let fake = fake_mac(mac_connection.clone(), willing);
     let (mac, registry) = turn_freeing(
         connection,
-        Some("click-2"),
+        Some(("click-2", 0)),
         HashSet::from([MacTool::Click, MacTool::Type]),
     );
     mac.session.allow();

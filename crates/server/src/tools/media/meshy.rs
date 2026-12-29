@@ -32,7 +32,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
 };
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -83,7 +83,7 @@ pub(crate) struct Meshy {
     pub(crate) sent: SentPictures,
     pub(crate) client: ThreeDClient,
     /// The call the user just allowed, until it runs: one yes pays once.
-    pub(crate) approved: Mutex<Approved>,
+    pub(crate) approved: Approved,
     /// Whether the user owns the server. The account's records show everyone's tasks.
     pub(crate) owner: bool,
     /// Ends the turn. A paid call reads this one rather than its own, to settle with Meshy.
@@ -553,9 +553,8 @@ impl Tool for MeshyTool {
         let allowed = self
             .shared
             .approved
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take(id);
+            .take(self.name(), id, &ctx.args)
+            .is_some();
 
         if let Some((_, action)) = paid
             && !allowed

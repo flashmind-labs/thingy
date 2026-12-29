@@ -1358,10 +1358,7 @@ impl AgentAsker {
             &turn.user,
             &turn.run,
             &turn.live,
-            Parked {
-                call_id: query_id,
-                approval,
-            },
+            Parked::new(query_id, approval),
         );
 
         tokio::select! {

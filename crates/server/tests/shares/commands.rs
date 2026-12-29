@@ -20,14 +20,14 @@ use thingy_server::{
 };
 use uuid::Uuid;
 
-fn command(command: &str) -> String {
+pub(super) fn command(command: &str) -> String {
     format!(
         "run_command {}",
         json!({"command": command, "device": "mac"})
     )
 }
 
-fn commands(asked: &[Request]) -> Vec<&str> {
+pub(super) fn commands(asked: &[Request]) -> Vec<&str> {
     let commands = asked.iter().filter_map(|request| match request {
         Request::RunCommand { command, .. } => Some(command.as_str()),
         _ => None,
@@ -67,7 +67,7 @@ fn typed(chat: Uuid) -> Message {
 
 /// The chats where a turn that makes `calls` has another person's text: the shared chat itself,
 /// and one of the user's that reads it first.
-async fn chats(h: &Harness) -> [(Uuid, Vec<String>); 2] {
+pub(super) async fn chats(h: &Harness) -> [(Uuid, Vec<String>); 2] {
     let shared = h.added(&COPIED).await;
     let own = h.chat_of(vec![asked("hi")]).await;
     [(shared, Vec::new()), (own, vec![read(shared)])]
@@ -76,11 +76,22 @@ async fn chats(h: &Harness) -> [(Uuid, Vec<String>); 2] {
 impl Harness {
     /// A turn in `chat` with a model that makes `calls`. Its cards that wait while it runs get
     /// `decision`. Returns them.
-    async fn answering(
+    pub(super) async fn answering(
         &self,
         chat: Uuid,
         calls: &[&str],
         decision: ApprovalDecision,
+    ) -> Vec<Approval> {
+        self.answering_after(chat, calls, decision, || {}).await
+    }
+
+    /// [`Self::answering`], with `meanwhile` while each card waits.
+    pub(super) async fn answering_after(
+        &self,
+        chat: Uuid,
+        calls: &[&str],
+        decision: ApprovalDecision,
+        meanwhile: impl Fn(),
     ) -> Vec<Approval> {
         self.model.script(calls, Then::Reply);
         let client = self.client();
@@ -103,6 +114,7 @@ impl Harness {
             }
 
             cards.push(approval);
+            meanwhile();
             let answer = AnswerApproval {
                 session_id: chat,
                 query_id,
@@ -120,7 +132,7 @@ impl Harness {
     }
 
     /// The tools that the last request of a turn offers.
-    fn offered(&self) -> Vec<String> {
+    pub(super) fn offered(&self) -> Vec<String> {
         let requests = self.model.requests();
         let mut turns = requests.iter().rev().filter(|request| {
             let mut tools = request.tools.iter();
@@ -131,13 +143,14 @@ impl Harness {
     }
 
     /// Runs routine `id` in `chat` on an event, whose text anyone can write.
-    async fn run_on_event(&self, chat: Uuid, id: &str, calls: &[&str]) {
+    pub(super) async fn run_on_event(&self, chat: Uuid, id: &str, calls: &[&str]) {
         self.model.script(calls, Then::Reply);
         let run = Message {
             message: "the task and the event".into(),
             cron_id: Some(id.to_owned()),
             scheduled: Some("Check".into()),
             untrusted: true,
+            origin: DeviceKind::Phone {},
             ..typed(chat)
         };
         self.app.submit(&self.user, run).await.expect("it runs");
@@ -319,7 +332,7 @@ async fn a_yes_to_a_command_allows_its_secret_once() {
 }
 
 #[tokio::test]
-async fn files_saved_on_a_device_and_steps_on_a_page_ask() {
+async fn files_saved_on_a_device_ask() {
     let h = Harness::new().await;
     let mac = h.link_mac().await;
     let shared = h.added(&COPIED).await;
@@ -353,26 +366,6 @@ async fn files_saved_on_a_device_and_steps_on_a_page_ask() {
     let (query, _) = h.card(shared).await.expect("a card again");
     h.answer_card(shared, &query, ApprovalDecision::Deny {})
         .await;
-
-    // A step goes by what the last look showed, so its card waits in the turn.
-    let clicks = |asked: Vec<Request>| {
-        let clicks = asked.into_iter();
-        clicks
-            .filter(|request| matches!(request, Request::BrowserClick { .. }))
-            .count()
-    };
-    let click = r#"chrome_click {"tab":1,"element":1}"#;
-
-    for (decision, clicked) in [
-        (ApprovalDecision::Deny {}, 0),
-        (ApprovalDecision::Allow {}, 2),
-    ] {
-        let cards = h.answering(shared, &[click, click], decision).await;
-        assert_eq!(cards.len(), 2, "{cards:?}");
-        assert_eq!(cards[0].action, "take a step from a shared chat");
-        assert!(field(&cards[0], "Step").is_some_and(|step| step.contains("Chrome")));
-        assert_eq!(clicks(mac.asked()), clicked);
-    }
 }
 
 #[tokio::test]
@@ -402,6 +395,9 @@ async fn an_event_keeps_nothing_and_still_reads() {
         "document_index",
         "cron_create",
         "bot_create",
+        "set_alarm",
+        "open_app",
+        "open_maps",
     ] {
         assert!(!offered.iter().any(|tool| tool == gone), "{gone}");
     }
@@ -440,10 +436,8 @@ async fn a_routine_that_saves_on_an_event_asks_and_then_goes_on_with_reading_too
     h.model.script(&[&store("three")], Then::Reply);
     h.say(own, "go on").await;
     assert_eq!(h.card(own).await, None);
+    assert_eq!(h.memories().await.len(), 3);
     assert!(h.offered().iter().any(|tool| tool == "run_command"));
-    // And so is a run of the routine at its time.
-    h.run_routine(own, &id, &[&store("four")]).await;
-    assert_eq!(h.memories().await.len(), 4);
 }
 
 #[tokio::test]
@@ -500,13 +494,21 @@ async fn a_routine_asks_before_a_command_and_runs_it_on_the_answer() {
 
 #[tokio::test]
 async fn what_is_said_in_a_shared_chat_goes_to_the_assistant_with_its_cards() {
-    // Elsewhere a faster model acts on the Mac by itself.
-    join_all([false, true].map(async |in_shared| {
+    // So does what is said where such a chat was read. Elsewhere a faster model acts on the Mac
+    // by itself.
+    join_all(["own", "shared", "read"].map(async |which| {
         let h = Harness::new().await;
         let _mac = h.link_mac().await;
         let shared = h.added(&COPIED).await;
         let own = h.chat_of(vec![asked("hi")]).await;
-        let chat = if in_shared { shared } else { own };
+        let chat = if which == "shared" { shared } else { own };
+
+        if which == "read" {
+            h.model.script(&[&read(shared)], Then::Reply);
+            h.say(own, "read it").await;
+        }
+
+        let before = h.model.requests().len();
         let spoken = Message {
             spoken: true,
             ..typed(chat)
@@ -516,9 +518,9 @@ async fn what_is_said_in_a_shared_chat_goes_to_the_assistant_with_its_cards() {
         h.idle(chat).await;
 
         let requests = h.model.requests();
-        let first = requests.first().expect("a request");
+        let first = requests.get(before).expect("a request");
         let assistant = first.tools.iter().any(|tool| tool.name == "chat_search");
-        assert_eq!(assistant, in_shared);
+        assert_eq!(assistant, which != "own", "{which}");
     }))
     .await;
 }

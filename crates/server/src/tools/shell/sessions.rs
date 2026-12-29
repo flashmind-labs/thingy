@@ -36,6 +36,7 @@ use secrecy::SecretString;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use thingy_terminal::{Output, Scrubber};
+use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) const SESSION: &str = "command_session";
@@ -97,7 +98,7 @@ impl Place {
                     .map_err(|e| format!("The command could not start: {e}"))?;
                 let output = session.read(FIRST_WAIT, &self.others()).await;
 
-                Ok(server_report(number, output))
+                Ok(self.report_first(server_read(number, output), host))
             }
             SessionHost::Mac => {
                 if let Some(Risk::Blocked(why)) = safety::command(&call.command) {
@@ -122,19 +123,71 @@ impl Place {
                     },
                 );
 
-                Ok(report(&read, host))
+                Ok(self.report_first(read, host))
             }
         }
     }
 
+    /// What session `number`, which `host` just started, printed first.
+    fn report_first(&self, read: SessionRead, host: SessionHost) -> String {
+        let session = CommandSession {
+            host,
+            number: read.session,
+        };
+        self.app.terminals().started(&self.owner, session);
+        self.report(read, session)
+    }
+
     /// What session `session` printed since the last read.
     async fn read(&self, session: CommandSession, wait: Duration) -> Result<String, String> {
+        let read = self.poll(session, wait).await?;
+        Ok(self.report(read, session))
+    }
+
+    /// The last of what `session` printed, up to now. The assistant still gets what it did not
+    /// read. `None` once the session is gone.
+    pub(crate) async fn last_output(&self, session: CommandSession) -> Option<String> {
+        let read = self.poll(session, Duration::ZERO).await.ok()?;
+        let terminals = self.app.terminals();
+        Some(terminals.peek(&self.owner, session, &read.output))
+    }
+
+    /// Keeps `session` open while a card about it waits, until the next turn of the chat.
+    pub(crate) fn keep_open(&self, session: CommandSession) {
+        let terminals = self.app.terminals();
+        let done = CancellationToken::new();
+        terminals.wait_on(&self.owner, session, done.clone().drop_guard());
+
+        let every = terminals.idle / 3;
+        let app = Arc::downgrade(&self.app);
+        let (owner, server, mac) = (self.owner.clone(), self.server, self.mac.clone());
+        tokio::spawn(async move {
+            // Each read counts as a use of the session, on the server and on the Mac.
+            while done.run_until_cancelled(sleep(every)).await.is_some() {
+                let Some(app) = app.upgrade() else {
+                    return;
+                };
+                let place = Self {
+                    app,
+                    owner: owner.clone(),
+                    server,
+                    mac: mac.clone(),
+                };
+
+                if place.last_output(session).await.is_none() {
+                    return;
+                }
+            }
+        });
+    }
+
+    async fn poll(&self, session: CommandSession, wait: Duration) -> Result<SessionRead, String> {
         match session.host {
             SessionHost::Server => {
                 let running = self.server_session(session)?;
                 let output = running.read(wait, &self.others()).await;
 
-                Ok(server_report(session.number, output))
+                Ok(server_read(session.number, output))
             }
             SessionHost::Mac => {
                 self.mac_session(session)?;
@@ -142,11 +195,16 @@ impl Place {
                     session: session.number,
                     wait_ms: u32::try_from(wait.as_millis()).unwrap_or(u32::MAX),
                 };
-                let read = self.ask_mac(&request, wait).await?;
-
-                Ok(report(&read, session.host))
+                self.ask_mac(&request, wait).await
             }
         }
+    }
+
+    /// What the model reads of a session: `read`, after what a card read before it.
+    fn report(&self, mut read: SessionRead, session: CommandSession) -> String {
+        let terminals = self.app.terminals();
+        read.output = terminals.read(&self.owner, session, read.output);
+        report(&read, session)
     }
 
     /// Types `text` and Enter into session `session`, then reads what followed.
@@ -160,7 +218,7 @@ impl Place {
                     .map_err(|e| format!("Could not type into {session}: {e}"))?;
                 let output = running.read(FIRST_WAIT, &self.others()).await;
 
-                Ok(server_report(session.number, output))
+                Ok(self.report(server_read(session.number, output), session))
             }
             SessionHost::Mac => {
                 self.mac_session(session)?;
@@ -170,13 +228,15 @@ impl Place {
                 };
                 let read = self.ask_mac(&request, FIRST_WAIT).await?;
 
-                Ok(report(&read, session.host))
+                Ok(self.report(read, session))
             }
         }
     }
 
     /// Stops session `session` and everything it started.
     async fn stop(&self, session: CommandSession) -> Result<String, String> {
+        self.app.terminals().forget(&self.owner, session);
+
         match session.host {
             SessionHost::Server => match self
                 .app
@@ -269,6 +329,7 @@ pub(crate) fn stop_on_cancel(place: Place, cancel: CancellationToken, done: Canc
             _ = done.cancelled() => return,
         }
 
+        place.app.terminals().release(&place.owner);
         place.app.terminals().server.stop_all(&place.owner);
 
         let numbers = place.app.terminals().take_mac(&place.owner);
@@ -288,23 +349,18 @@ pub(crate) fn stop_on_cancel(place: Place, cancel: CancellationToken, done: Canc
     });
 }
 
-/// What the model reads of server session `number`.
-fn server_report(number: u32, output: Output) -> String {
-    let read = SessionRead {
+/// What a read of server session `number` got, as the Mac says it.
+fn server_read(number: u32, output: Output) -> SessionRead {
+    SessionRead {
         session: number,
         output: output.text,
         running: output.ended.is_none(),
         exit_code: output.ended.and_then(|ended| ended.exit_code()),
-    };
-    report(&read, SessionHost::Server)
+    }
 }
 
-/// What the model reads of a session.
-fn report(read: &SessionRead, host: SessionHost) -> String {
-    let session = CommandSession {
-        host,
-        number: read.session,
-    };
+/// What the model reads of `session`.
+fn report(read: &SessionRead, session: CommandSession) -> String {
     let state = match (read.running, read.exit_code) {
         (true, _) => format!(
             "Session {session} is running. Read it again or type into it with {SESSION}; when \
@@ -593,14 +649,8 @@ impl Tool for Scrubbed {
     }
 
     async fn execute(&self, mut ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
-        let marks = self.vault.marks();
-
         // A saved secret's value never goes out in what a tool sends or keeps either.
-        if !marks.is_empty() {
-            let saved = Scrubber::named(marks.iter().map(|(mark, value)| (mark.as_str(), value)));
-            hide_in_args(&mut ctx.args, &saved);
-        }
-
+        self.vault.hide_in(&mut ctx.args);
         let mut result = self.tool.execute(ctx).await?;
         let marks = self.vault.marks();
         let typed = self.app.terminals().secrets(&self.owner);
@@ -644,22 +694,6 @@ impl Tool for Scrubbed {
 
     fn humanize(&self, args: &Value) -> String {
         self.tool.humanize(args)
-    }
-}
-
-/// Hides the secrets `scrub` knows from every string in `args`.
-fn hide_in_args(args: &mut Value, scrub: &Scrubber) {
-    match args {
-        Value::String(text) => {
-            if let std::borrow::Cow::Owned(hidden) = scrub.scrub(text) {
-                *text = hidden;
-            }
-        }
-        Value::Array(items) => items.iter_mut().for_each(|item| hide_in_args(item, scrub)),
-        Value::Object(fields) => fields
-            .values_mut()
-            .for_each(|field| hide_in_args(field, scrub)),
-        _ => {}
     }
 }
 

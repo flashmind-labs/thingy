@@ -19,11 +19,13 @@ use crate::{
 use secrecy::SecretString;
 use std::{
     collections::HashMap,
+    mem,
     sync::{Arc, Mutex},
     time::Duration,
 };
 use thingy_terminal::{IDLE, Sessions};
 use tokio::{sync::oneshot, time::timeout};
+use tokio_util::sync::DropGuard;
 use uuid::Uuid;
 
 /// The chat a command session belongs to: only its turns use it.
@@ -54,8 +56,26 @@ pub(crate) enum SecretOutcome {
 pub(crate) struct Terminals {
     pub(crate) server: Arc<Sessions<ChatKey>>,
     mac: Mutex<HashMap<ChatKey, HashMap<u32, Started>>>,
+    /// What the sessions printed, for the cards about them.
+    printed: Mutex<HashMap<(ChatKey, CommandSession), Printed>>,
+    /// How long a session may be left alone before its host stops it.
+    pub(crate) idle: Duration,
     asks: Mutex<HashMap<String, Pending>>,
 }
+
+/// What a session printed.
+#[derive(Default)]
+struct Printed {
+    /// What the assistant read last.
+    read: String,
+    /// What came after it, read for a card: the assistant's next read starts with it.
+    unread: String,
+    /// Keeps the session open while its card waits.
+    open: Option<DropGuard>,
+}
+
+/// The most of a session's unread output kept, from its end.
+const MAX_UNREAD: usize = 64 * 1024;
 
 /// A secret card waiting for the user.
 struct Pending {
@@ -66,17 +86,74 @@ struct Pending {
     answer: oneshot::Sender<SecretOutcome>,
 }
 
-impl Default for Terminals {
-    fn default() -> Self {
+impl Terminals {
+    /// `idle` is how long a session may be left alone; `None` for the usual time.
+    pub(crate) fn new(idle: Option<Duration>) -> Self {
+        let idle = idle.unwrap_or(IDLE);
         Self {
-            server: Sessions::new(IDLE),
+            server: Sessions::new(idle),
             mac: Mutex::default(),
+            printed: Mutex::default(),
+            idle,
             asks: Mutex::default(),
         }
     }
-}
 
-impl Terminals {
+    /// Notes that `owner` started `session`, and forgets what sessions that are gone printed.
+    pub(crate) fn started(&self, owner: &ChatKey, session: CommandSession) {
+        lock(&self.printed).retain(|(of, other), _| {
+            let is_kept = match other.host {
+                SessionHost::Server => self.server.get(of, other.number).is_some(),
+                SessionHost::Mac => self.owns_mac(of, other.number),
+            };
+            is_kept && (of, *other) != (owner, session)
+        });
+    }
+
+    /// All that the assistant did not read of `session` yet, which now ends with `new`.
+    pub(crate) fn read(&self, owner: &ChatKey, session: CommandSession, new: String) -> String {
+        let mut printed = lock(&self.printed);
+        let printed = printed.entry((owner.clone(), session)).or_default();
+        let all = mem::take(&mut printed.unread) + &new;
+
+        if !all.trim().is_empty() {
+            printed.read.clone_from(&all);
+        }
+
+        all
+    }
+
+    /// The last of what `session` printed, which now ends with `new`. The assistant did not
+    /// read `new` yet.
+    pub(crate) fn peek(&self, owner: &ChatKey, session: CommandSession, new: &str) -> String {
+        let mut printed = lock(&self.printed);
+        let printed = printed.entry((owner.clone(), session)).or_default();
+        printed.unread.push_str(new);
+        let over = printed.unread.len().saturating_sub(MAX_UNREAD);
+        let start = printed.unread.ceil_char_boundary(over);
+        printed.unread.drain(..start);
+
+        format!("{}{}", printed.read, printed.unread)
+    }
+
+    /// Notes that a card about `session` waits, which `open` keeps it open for.
+    pub(crate) fn wait_on(&self, owner: &ChatKey, session: CommandSession, open: DropGuard) {
+        let mut printed = lock(&self.printed);
+        printed.entry((owner.clone(), session)).or_default().open = Some(open);
+    }
+
+    /// No card about a session of `owner` waits any more.
+    pub(crate) fn release(&self, owner: &ChatKey) {
+        let mut printed = lock(&self.printed);
+        let owned = printed.iter_mut().filter(|((of, _), _)| of == owner);
+        owned.for_each(|(_, printed)| printed.open = None);
+    }
+
+    /// Forgets what `session` printed, as it is gone.
+    pub(crate) fn forget(&self, owner: &ChatKey, session: CommandSession) {
+        lock(&self.printed).remove(&(owner.clone(), session));
+    }
+
     /// Notes Mac session `number`, started for `owner`.
     pub(crate) fn started_on_mac(&self, owner: &ChatKey, number: u32, started: Started) {
         lock(&self.mac)

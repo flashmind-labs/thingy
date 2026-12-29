@@ -47,8 +47,8 @@ struct Fixture {
     ran: Arc<Mutex<Vec<String>>>,
 }
 
-/// Outlook's move under ask first, with `approved` allowed once, beside a send and a serial tool.
-fn fixture(approved: &[&str]) -> Fixture {
+/// Outlook's move under ask first, beside a send and a serial tool.
+fn fixture() -> Fixture {
     let ran = Arc::new(Mutex::new(Vec::new()));
     let tool = |name, concurrent| {
         Arc::new(Moving {
@@ -66,7 +66,7 @@ fn fixture(approved: &[&str]) -> Fixture {
     for tool in permissions::guard(
         tools,
         Rules::default(),
-        Approved::on_resume(approved.iter().map(|&id| id.to_owned())),
+        Approved::default(),
         &HashSet::new(),
         &ServerHints::new(),
         None,
@@ -98,7 +98,7 @@ fn ids(closed: &[(ToolCall, ToolResult)]) -> Vec<&str> {
 
 #[tokio::test]
 async fn a_script_nobody_can_answer_fails_its_call_that_asks() {
-    let mut fixture = fixture(&[]);
+    let mut fixture = fixture();
     tools::js::register(&mut fixture.registry, Arc::new(()), None);
     let code = "const args = { message_id: 'm', destination_id: 'archive' };
         const asked = await tools.outlook_send_email(args);
@@ -126,7 +126,7 @@ async fn a_script_nobody_can_answer_fails_its_call_that_asks() {
 async fn a_denied_card_runs_none_it_covered_and_a_new_message_runs_none() {
     let open = moves(3);
     let covered: HashSet<String> = ["m0", "m1", "m2"].map(str::to_owned).into();
-    let fixture = fixture(&[]);
+    let fixture = fixture();
     let token = CancellationToken::new();
 
     let (closed, parked) = run_open_calls(
@@ -678,6 +678,7 @@ mod pictures_on_disk {
             sight: None,
             resumed: false,
             untrusted: false,
+            read_shared: false,
         };
         let CreateRun::Created(run) = linked.app.submit(&user, message).await.expect("submitted")
         else {

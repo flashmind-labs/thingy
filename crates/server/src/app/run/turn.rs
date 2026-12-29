@@ -50,12 +50,13 @@ use crate::{
     routines::waits,
     routines::wake,
     store::{
-        BotRow, BotTool, FinishedTurn, PicturesOf, RunStatus, SavedTurn, SessionRef, Step,
-        StepBody, TurnRecord, kept_before,
+        BotRow, BotTool, FinishedTurn, Others, Outside, PicturesOf, RunStatus, SavedTurn,
+        SessionRef, Step, StepBody, TurnRecord, kept_before,
     },
     tools::{
         self,
-        lasting::{self, Guard, Speaks},
+        command_secrets::AllowFor,
+        lasting::{self, Guard, Sights, Speaks},
         mac::Mac,
         media::{self, Media, Meshy, SentPictures},
         search::WebAccess,
@@ -76,7 +77,7 @@ use std::{
     collections::{HashMap, HashSet},
     mem,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::SystemTime,
@@ -86,6 +87,34 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 impl App {
+    /// What text from outside has to do with `run`, saved with it for the run that answers its
+    /// card.
+    async fn outside_of(
+        &self,
+        user: &User,
+        run: &Run,
+        message: &Message,
+    ) -> Result<Option<Outside>> {
+        let woken = message.woken.as_ref();
+        let outside = if woken.is_some_and(|woken| woken.rule.untrusted()) {
+            Outside::Event
+        } else if message.untrusted {
+            Outside::Routine
+        } else if message.cron_id.is_some() {
+            let chat = Uuid::parse_str(&run.session_id)?;
+
+            match user.can_repeat(run, chat, Others::Outside).await? {
+                true => Outside::Seen,
+                false => return Ok(None),
+            }
+        } else {
+            return self.store.outside(run).await;
+        };
+
+        self.store.note_outside(run, outside).await?;
+        Ok(Some(outside))
+    }
+
     pub(in crate::app) async fn execute(
         self: &Arc<Self>,
         user: &Arc<User>,
@@ -131,28 +160,18 @@ impl App {
             None
         };
 
-        // A turn woken by account events reads text anyone can send, so it only reads: below, no
-        // app tool that acts. So does one that goes on after such a turn's card.
-        let untrusted = message.untrusted
-            || message
-                .woken
-                .as_ref()
-                .is_some_and(|woken| woken.rule.untrusted())
-            || self.store.is_untrusted(run).await?;
-
-        if untrusted {
-            self.store.note_untrusted(run).await?;
-        }
+        let outside = self.outside_of(user, run, message).await?;
+        // A turn on text that anyone can send only reads: below, no app tool that acts.
+        let untrusted = matches!(outside, Some(Outside::Event | Outside::Routine));
 
         // Whose text can speak through the turn from its start.
         let shared_from = shared_from(user, chat).await?;
         let read_shared = self.store.has_read_shared(run).await?;
-        let from_start = match shared_from {
-            Some(_) => Some(Speaks::SharedChat),
-            None => untrusted.then_some(Speaks::Event),
-        };
         // An answer on the card of a call that asks each time counts for that call alone.
-        let asks_each_time = from_start.is_some() || read_shared;
+        let asks_each_time = |tool: &str| {
+            Speaks::of(shared_from.is_some(), read_shared, outside)
+                .any(|speaks| speaks.asks_for(tool))
+        };
 
         // The user's Mac, when one is linked now and they let the assistant use it.
         // External event wakes stay off the Mac; user-created routines may use Mac
@@ -245,6 +264,19 @@ impl App {
         let chat_context = (is_cron && answer.is_none() && sees == Sees::NoteOnly)
             .then(|| mem::replace(&mut conversation, Conversation::new()));
 
+        // Calls of the last model turn still without a result: the session
+        // stopped on the first one to ask the user.
+        let open = permissions::open_calls(&conversation);
+        // What the run works on when it is a routine's, or finishes a call of one that needs it.
+        let of_routine = |call: &ToolCall| {
+            matches!(call.name.as_str(), waits::WAIT_FOR_USER | cron::END_ROUTINE)
+        };
+        let work = match is_cron || open.iter().any(of_routine) {
+            true => waits::work_of(self, run, message).await?,
+            false => None,
+        };
+        let routine = work.as_ref().map(|work| work.routine);
+
         let thinking = message
             .thinking
             .or_else(|| resumed.as_ref().and_then(|turn| turn.thinking))
@@ -302,17 +334,19 @@ impl App {
 
         if is_cron {
             cron::remove_changing_tools(&mut registry);
-            // A watch ends itself once it has told the user; the digest is
-            // always sent and never ends.
-            if !message.always_sent
-                && let Some(routine) = message.cron_id.as_deref().and_then(|id| id.parse().ok())
-            {
-                registry.register(Arc::new(cron::EndRoutineTool::new(
-                    self.store.clone(),
-                    user.id(),
-                    routine,
-                )));
-            }
+        }
+
+        // A watch ends itself once it has told the user; the digest is always sent and never
+        // ends. An answer's run gets the tool only to finish the call that asked.
+        if !message.always_sent
+            && (is_cron || open.iter().any(|call| call.name == cron::END_ROUTINE))
+            && let Some(routine) = routine
+        {
+            registry.register(Arc::new(cron::EndRoutineTool::new(
+                self.store.clone(),
+                user.id(),
+                routine,
+            )));
         }
 
         if allow_builtin(BotTool::Web) {
@@ -366,10 +400,7 @@ impl App {
             }));
         }
 
-        // Calls of the last model turn still without a result: the session
-        // stopped on the first one to ask the user.
-        let open = permissions::open_calls(&conversation);
-        let lasts = |call: &&ToolCall| !(asks_each_time && lasting::asks_each_time(&call.name));
+        let lasts = |call: &&ToolCall| !asks_each_time(&call.name);
         let saved = answer
             .filter(|answer| answer.decision == (ApprovalDecision::Always {}))
             .and_then(|answer| open.iter().find(|call| call.id == answer.call_id))
@@ -384,26 +415,25 @@ impl App {
 
         // The calls an answer covers: the one asked about and the other calls of its tool its
         // card listed. Allowed, they run without asking again; denied, none of them runs.
-        let answered: HashSet<String> = answer
-            .map(|answer| {
-                permissions::approval_group(&open, &answer.call_id)
-                    .into_iter()
-                    .map(|call| call.id.clone())
-                    .collect()
-            })
+        let covered = answer
+            .map(|answer| permissions::approval_group(&open, &answer.call_id))
             .unwrap_or_default();
+        let answered: HashSet<String> = covered.iter().map(|call| call.id.clone()).collect();
         let allowed = answer.is_some_and(|answer| answer.decision != (ApprovalDecision::Deny {}));
-        // Tools outside the app rules allow only the call asked about.
-        let allowed_once = Approved::on_resume(
-            answer
-                .filter(|_| allowed)
-                .map(|answer| answer.call_id.clone()),
-        );
-        let approved = allowed_once.with_resumed(if allowed {
-            answered.clone()
-        } else {
-            HashSet::new()
-        });
+        // The user's secrets for commands: tool results hide their values, should one come back.
+        let vault = Arc::new(tools::command_secrets::Vault::load(self, user).await);
+        let approved = Approved::new(vault.clone());
+
+        if let Some(answer) = answer.filter(|_| allowed) {
+            for call in covered {
+                let lasts = match lasts(&call) {
+                    true => AllowFor::of(answer.decision, answer.for_session),
+                    false => AllowFor::Once,
+                };
+                approved.add(call.clone(), lasts);
+            }
+        }
+
         // A routine's run may act without asking where a grant of the
         // routine lets the call through.
         let routine_grants = message
@@ -446,8 +476,6 @@ impl App {
                 run.id
             );
         }
-        // The user's secrets for commands: tool results hide their values, should one come back.
-        let vault = Arc::new(tools::command_secrets::Vault::load(self, user).await);
         let mut rules = user.app_rules().await.unwrap_or_else(|error| {
             log::warn!("permissions: unable to load, asking for everything: {error:#}");
             Rules::default()
@@ -471,7 +499,7 @@ impl App {
             registry.register(Arc::new(tools::InstallSkillTool {
                 store: self.store.clone(),
                 owner: user.skill_owner(),
-                approved: allowed_once.clone(),
+                approved: approved.clone(),
                 folders: user
                     .runs_on_server()
                     .then(|| tools::skill_folder::ROOT.into()),
@@ -505,17 +533,17 @@ impl App {
                 registry.register(Arc::new(tools::mcp_servers::AddMcpServerTool {
                     user: user.clone(),
                     desktop: desktop.clone(),
-                    approved: allowed_once.clone(),
+                    approved: approved.clone(),
                     untrusted,
                 }));
                 registry.register(Arc::new(tools::mcp_servers::SetMcpProxyTool {
                     user: user.clone(),
-                    approved: allowed_once.clone(),
+                    approved: approved.clone(),
                     untrusted,
                 }));
                 registry.register(Arc::new(tools::mcp_servers::SetMcpComputerTool {
                     user: user.clone(),
-                    approved: allowed_once.clone(),
+                    approved: approved.clone(),
                     untrusted,
                 }));
                 registry.register(Arc::new(tools::mcp_servers::RestartMcpServerTool {
@@ -528,7 +556,7 @@ impl App {
                 }));
                 registry.register(Arc::new(tools::mcp_servers::RemoveMcpServerTool {
                     user: user.clone(),
-                    approved: allowed_once.clone(),
+                    approved: approved.clone(),
                     untrusted,
                 }));
 
@@ -536,7 +564,7 @@ impl App {
                 if user.hosting.is_some() {
                     registry.register(Arc::new(tools::mcp_servers::DeployMcpServerTool {
                         user: user.clone(),
-                        approved: allowed_once.clone(),
+                        approved: approved.clone(),
                         untrusted,
                     }));
                     registry.register(Arc::new(tools::mcp_servers::McpServerLogsTool {
@@ -557,25 +585,25 @@ impl App {
                 registry.register(Arc::new(listeners::tools::PreviewListenerTool {
                     app: self.clone(),
                     user: user.clone(),
-                    approved: allowed_once.clone(),
+                    approved: approved.clone(),
                     untrusted,
                 }));
                 registry.register(Arc::new(listeners::tools::CreateListenerTool {
                     app: self.clone(),
                     user: user.clone(),
-                    approved: allowed_once.clone(),
+                    approved: approved.clone(),
                     untrusted,
                 }));
                 registry.register(Arc::new(listeners::tools::UpdateListenerTool {
                     app: self.clone(),
                     user: user.clone(),
-                    approved: allowed_once.clone(),
+                    approved: approved.clone(),
                     untrusted,
                 }));
                 registry.register(Arc::new(listeners::tools::DeleteListenerTool {
                     app: self.clone(),
                     user: user.clone(),
-                    approved: allowed_once.clone(),
+                    approved: approved.clone(),
                     untrusted,
                 }));
             }
@@ -600,37 +628,37 @@ impl App {
                     app: self.clone(),
                     user: user.clone(),
                     chat,
-                    approved: allowed_once.clone(),
+                    approved: approved.clone(),
                     untrusted,
                 }));
                 registry.register(Arc::new(tools::webhooks::UpdateWebhookTool {
                     app: self.clone(),
                     user: user.clone(),
                     chat,
-                    approved: allowed_once.clone(),
+                    approved: approved.clone(),
                     untrusted,
                 }));
                 registry.register(Arc::new(tools::webhooks::DeleteWebhookTool {
                     app: self.clone(),
                     user: user.clone(),
-                    approved: allowed_once.clone(),
+                    approved: approved.clone(),
                     untrusted,
                 }));
                 registry.register(Arc::new(tools::app_triggers::CreateAppTriggerTool {
                     user: user.clone(),
-                    approved: allowed_once.clone(),
+                    approved: approved.clone(),
                     untrusted,
                 }));
                 registry.register(Arc::new(tools::app_triggers::DeleteAppTriggerTool {
                     user: user.clone(),
-                    approved: allowed_once.clone(),
+                    approved: approved.clone(),
                     untrusted,
                 }));
                 if bot.is_none() {
                     registry.register(Arc::new(tools::webhooks::SetPublicUrlTool {
                         app: self.clone(),
                         user: user.clone(),
-                        approved: allowed_once.clone(),
+                        approved: approved.clone(),
                         untrusted,
                     }));
                 }
@@ -649,6 +677,7 @@ impl App {
             }));
         }
 
+        let mut sights = Sights::default();
         // The browser on the server is signed in as the user, so a turn on
         // untrusted text gets none, and one nobody watches only reads.
         if allow_builtin(BotTool::Shell)
@@ -662,7 +691,12 @@ impl App {
                     run_id: run.id.clone(),
                     session_id: run.session_id.clone(),
                 });
-            tools::browser::register(&mut registry, &browser, !background, sign_in);
+            sights.browser = Some(tools::browser::register(
+                &mut registry,
+                &browser,
+                !background,
+                sign_in,
+            ));
         }
 
         // Command sessions keep running between calls for this chat, on the server
@@ -672,6 +706,8 @@ impl App {
             user: user.id().to_owned(),
             chat,
         };
+        // No card waits any more: this turn answers it, or goes on without an answer.
+        self.terminals().release(&owner);
         let sessions = (allow_builtin(BotTool::Shell) && !background && !untrusted)
             .then(|| tools::sessions::Place {
                 app: self.clone(),
@@ -726,18 +762,6 @@ impl App {
             mac: mac_access,
         });
 
-        let guard = Arc::new(Guard {
-            store: self.store.clone(),
-            user: user.clone(),
-            run: run.clone(),
-            live: self.live(&run.id).await,
-            approved: allowed_once.clone(),
-            devices: devices.clone(),
-            sessions: sessions.clone(),
-            from_start,
-            read: AtomicBool::new(read_shared),
-        });
-
         // Commands on the server or the Mac use the user's secrets; on the Mac they reach the
         // server's proxy through the desktop link. A turn someone watches shows a card on a
         // secret's first use; so do the turn's agents. A routine's run uses only those the
@@ -747,18 +771,11 @@ impl App {
         let secrets_offered = !untrusted && runs_somewhere && !vault.is_empty();
         let command_secrets = match secrets_offered {
             true => {
-                let answered = answer
-                    .filter(|_| !asks_each_time)
-                    .map(|answer| {
-                        tools::command_secrets::AllowFor::of(answer.decision, answer.for_session)
-                    })
-                    .unwrap_or(tools::command_secrets::AllowFor::Once);
                 let secrets = tools::command_secrets::CommandSecrets::new(
                     self.clone(),
                     user.clone(),
                     chat,
                     vault.clone(),
-                    answered,
                 )
                 .await;
                 Some(Arc::new(secrets))
@@ -775,7 +792,7 @@ impl App {
 
         if runs_commands {
             let mut run_command =
-                tools::RunCommandTool::new(devices.clone(), allowed_once.clone(), sessions.clone());
+                tools::RunCommandTool::new(devices.clone(), approved.clone(), sessions.clone());
 
             if let Some(secrets) = &command_secrets {
                 run_command = run_command.with_secrets(secrets.clone(), !background);
@@ -810,7 +827,7 @@ impl App {
                 user.clone(),
                 chat,
                 devices.clone(),
-                allowed_once.clone(),
+                approved.clone(),
                 saves_free,
             );
             registry.register(Arc::new(send_file.opening_pages(!untrusted)));
@@ -829,7 +846,7 @@ impl App {
                 sent: sent_pictures.clone(),
                 voices: self.openrouter_voices(),
             };
-            media::register(&mut registry, media, !background, allowed_once.clone());
+            media::register(&mut registry, media, !background, approved.clone());
 
             // Its card needs someone to answer it.
             if let Some(client) = self.meshy(user).filter(|_| !background) {
@@ -838,7 +855,7 @@ impl App {
                     chat,
                     sent: sent_pictures.clone(),
                     client,
-                    approved: Mutex::new(allowed_once.clone()),
+                    approved: approved.clone(),
                     owner: self.is_owner(user).await.unwrap_or(false),
                     stop: cancel.clone(),
                 };
@@ -855,10 +872,7 @@ impl App {
         let may_wait = !untrusted
             && (allow_builtin(BotTool::Shell) || allow_builtin(BotTool::Files))
             && (is_cron || open.iter().any(|call| call.name == waits::WAIT_FOR_USER));
-        let work = match may_wait {
-            true => waits::work_of(self, run, message).await?,
-            false => None,
-        };
+        let work = work.filter(|_| may_wait);
         let leaves_work = work.is_some();
 
         if let Some(work) = work {
@@ -893,18 +907,36 @@ impl App {
                 let mac = Arc::new(Mac {
                     session: MacSession::new(connection, goal),
                     files: Some(chat_files.clone()),
-                    approved: allowed_once.clone(),
+                    approved: approved.clone(),
                     describer: self.describer(user, &model, sees_images),
                     free: free.unwrap_or_default(),
                     told_chrome_setting: Default::default(),
                     seen: Default::default(),
+                    looks: Default::default(),
                     risks_allowed: Default::default(),
                 });
                 tools::mac::register(&mut registry, &mac, act);
+                sights.mac = Some(mac.clone());
                 Some(mac)
             }
             None => None,
         };
+
+        let guard = Arc::new(Guard {
+            store: self.store.clone(),
+            user: user.clone(),
+            run: run.clone(),
+            live: self.live(&run.id).await,
+            approved: approved.clone(),
+            devices: devices.clone(),
+            sessions: sessions.clone(),
+            vault: vault.clone(),
+            sights,
+            routine,
+            shared_chat: shared_from.is_some(),
+            outside,
+            read: AtomicBool::new(read_shared),
+        });
 
         let mut said = mcp.said;
         said.extend(composio.said);
@@ -967,14 +999,14 @@ impl App {
         if !is_cron && !untrusted && registry.contains("cron_create") {
             registry.register(Arc::new(RequestGrantTool {
                 user: user.clone(),
-                approved: allowed_once.clone(),
+                approved: approved.clone(),
             }));
         }
 
         for tool in permissions::guard(
             tools,
             rules,
-            approved,
+            approved.clone(),
             &composio.hinted,
             &said,
             routine_grants.clone(),
@@ -1032,7 +1064,7 @@ impl App {
 
         // The user asked for nothing in a turn that an event itself started, so it keeps
         // nothing. A routine of theirs can be meant to, so it asks.
-        if untrusted && message.woken.is_some() {
+        if outside == Some(Outside::Event) {
             lasting::only_reads(&mut registry, user);
         }
 
@@ -1058,7 +1090,7 @@ impl App {
         let asks = agent_turn.as_ref().map(|agent_turn| tools::js::Asks {
             user: user.clone(),
             asker: agent_turn.script_asker(),
-            approved: allowed_once.clone(),
+            approved: approved.clone(),
         });
         tools::js::register(&mut registry, scripts.clone(), asks);
 
@@ -1527,9 +1559,8 @@ impl App {
                                     .and_then(|payload| {
                                         payload.as_any().downcast_ref::<ApprovalPayload>()
                                     })
-                                    .map(|payload| Parked {
-                                        call_id: tool_call_id,
-                                        approval: payload.approval.clone(),
+                                    .map(|payload| {
+                                        Parked::new(tool_call_id, payload.approval.clone())
                                     });
                                 continue;
                             }
@@ -1621,6 +1652,11 @@ impl App {
 
         if parked.is_some() && status == RunStatus::Completed {
             status = RunStatus::Waiting;
+        }
+
+        // The card of a script's call or an agent's went with the turn.
+        if parked.is_none() {
+            self.terminals().release(&owner);
         }
 
         // What grants let the run do without asking. Each use already sent
@@ -1991,10 +2027,12 @@ impl App {
                 &conversation,
             )
             .await;
+            parked.card =
+                permissions::card_id(&conversation, chat_context.as_ref(), &parked.call_id);
             saved.steps.push(Step {
                 sent_at: Utc::now(),
                 body: StepBody::Approval {
-                    query_id: parked.call_id.clone(),
+                    query_id: parked.card.clone(),
                     approval: parked.approval.clone(),
                 },
             });
@@ -2372,6 +2410,10 @@ enum Resume<'a> {
     Allowed,
 }
 
+/// The result of a call that asks under an ID that an earlier call of its reply used.
+const SAME_ID: &str = "Not done: this call has the ID of another call in the same reply, so the \
+     user cannot be asked about it. Make it again by itself.";
+
 /// Runs the open calls of a resumed turn as `resume` says, in batches as the agent runs a
 /// reply's calls, at most [`bound::AT_ONCE`] at a time; `started` hears of each that runs.
 /// Returns the calls closed, with their results in call order, and the first call that asked
@@ -2386,6 +2428,7 @@ async fn run_open_calls(
 ) -> (Vec<(ToolCall, ToolResult)>, Option<Parked>) {
     let mut closed = Vec::with_capacity(open.len());
     let mut parked = None;
+    let mut ids = HashSet::new();
     let never = CancellationToken::new();
 
     for batch in resumed_batches(registry, open) {
@@ -2416,12 +2459,21 @@ async fn run_open_calls(
             .await;
 
         for (call, result) in batch.into_iter().zip(results) {
-            if let Some(stop) = Parked::from(&call.id, &result) {
-                parked.get_or_insert(stop);
-                continue;
-            }
+            let is_first = ids.insert(call.id.clone());
 
-            closed.push((call, result));
+            match Parked::from(&call.id, &result) {
+                Some(stop) if is_first => {
+                    parked.get_or_insert(stop);
+                }
+                // It asks again after the one before it.
+                Some(_) if parked.as_ref().is_some_and(|stop| stop.call_id == call.id) => {}
+                // The answer to its card would name an ID that already has a result.
+                Some(_) => {
+                    let result = ToolResult::failure(&call.id, SAME_ID);
+                    closed.push((call, result));
+                }
+                None => closed.push((call, result)),
+            }
         }
     }
 

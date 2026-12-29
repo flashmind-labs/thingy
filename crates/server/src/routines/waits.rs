@@ -170,8 +170,8 @@ impl Tool for WaitForUserTool {
     }
 }
 
-/// What `run` works on, when it may leave work for later: a routine's own run, or one that
-/// carries it on after its card. The last is known only from what the first saved here.
+/// What `run` works on: a routine's own run, or one that carries it on after its card. The last
+/// is known only from what the first saved here.
 pub(crate) async fn work_of(
     app: &App,
     run: &Run,

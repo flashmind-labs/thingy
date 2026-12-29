@@ -199,7 +199,7 @@ impl Fixture {
 
         let allowed = RequestGrantTool {
             user: self.user.clone(),
-            approved: Approved::on_resume(["ask".to_owned()]),
+            approved: Approved::of(REQUEST_GRANT, "ask", args.clone()),
         };
         let saved = allowed
             .execute(ToolContext::new("ask", args, None, &cancel))

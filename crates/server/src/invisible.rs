@@ -50,6 +50,39 @@ pub(crate) fn shown(text: &str) -> String {
     out
 }
 
+/// The first `chars` characters of `text` as [`shown`] writes them, with a note when that is
+/// not all.
+pub(crate) fn start(text: &str, chars: usize) -> String {
+    let count = text.chars().count();
+
+    if count <= chars {
+        return shown(text);
+    }
+
+    let kept: String = text.chars().take(chars).collect();
+    format!(
+        "{} <{} characters after this are not shown>",
+        shown(&kept),
+        count - chars
+    )
+}
+
+/// The last `chars` characters of `text`, as [`start`] gives the first.
+pub(crate) fn end(text: &str, chars: usize) -> String {
+    let count = text.chars().count();
+
+    if count <= chars {
+        return shown(text);
+    }
+
+    let kept: String = text.chars().skip(count - chars).collect();
+    format!(
+        "<{} characters before this are not shown> {}",
+        count - chars,
+        shown(&kept)
+    )
+}
+
 /// What stands for `run`, which holds only blanks and hidden characters, when it is
 /// long.
 fn long_run(run: &[(char, bool)]) -> Option<String> {

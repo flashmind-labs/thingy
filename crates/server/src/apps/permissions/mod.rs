@@ -10,7 +10,7 @@ pub(crate) use actions::{action_of, actions_since, describe_action, went_through
 use effects::{FolderNames, group_effect, mail_effect, unsaid};
 pub(crate) use guard::{
     ASKS_FIRST, ApprovalPayload, Asked, Asker, CardAnswer, DENIED, SKIPPED, SUPERSEDED,
-    allow_always_in, allow_in_chat, app_call_acts, approval_group, close_open_calls,
+    allow_always_in, allow_in_chat, app_call_acts, approval_group, card_id, close_open_calls,
     describe_parked, describe_scripted, guard, guard_asking, is_strictly_read_only, not_done,
     open_calls, read_tool_app, read_tools_only, remembers, waiting_approval,
 };
@@ -33,7 +33,7 @@ use crate::{
     },
     store::{AppPermissionRow, ChatAllow},
     tools::{
-        command_secrets::AllowFor,
+        command_secrets::{AllowFor, Vault},
         mac::{self, MacTool},
         mcp_servers,
     },
@@ -808,50 +808,121 @@ pub(crate) fn added_actions(tools: &[ServerTool]) -> Vec<String> {
         .collect()
 }
 
-/// The tool calls the user just allowed once, which run without asking: the call answered and
-/// the other calls of its tool that its card listed ([`approval_group`]).
-#[derive(Debug, Clone, Default)]
+/// The calls the user allowed. A yes is for one call, by its ID, its tool and its exact arguments,
+/// as a model can give several calls one ID. The call uses it up. The tools of a turn share them.
+#[derive(Clone, Default)]
 pub(crate) struct Approved {
-    /// The calls the answer the turn resumes from allowed.
-    resumed: HashSet<String>,
-    /// Calls of scripts allowed while they wait, and how long each yes lasts. Every tool of the
-    /// turn shares it.
-    waiting: Arc<Mutex<HashMap<String, AllowFor>>>,
+    yeses: Arc<Mutex<Vec<Arc<Yes>>>>,
+    /// Hides the user's secrets in the arguments, as the tools get them.
+    vault: Arc<Vault>,
+}
+
+/// One allowed call.
+struct Yes {
+    call: ToolCall,
+    lasts: AllowFor,
+    /// `tools::lasting` took the user's yes, and the call runs.
+    runs: bool,
+}
+
+/// A yes that ends when this is dropped, if its call did not use it up.
+pub(crate) struct Allowed {
+    approved: Approved,
+    yes: Arc<Yes>,
+}
+
+impl Drop for Allowed {
+    fn drop(&mut self) {
+        crate::lock(&self.approved.yeses).retain(|yes| !Arc::ptr_eq(yes, &self.yes));
+    }
 }
 
 impl Approved {
-    pub(crate) fn on_resume(calls: impl IntoIterator<Item = String>) -> Self {
+    pub(crate) fn new(vault: Arc<Vault>) -> Self {
         Self {
-            resumed: calls.into_iter().collect(),
-            waiting: Arc::default(),
+            yeses: Arc::default(),
+            vault,
         }
     }
 
-    /// The same waiting calls, with `calls` as the ones the resumed answer allowed.
-    pub(crate) fn with_resumed(&self, calls: impl IntoIterator<Item = String>) -> Self {
-        Self {
-            resumed: calls.into_iter().collect(),
-            waiting: self.waiting.clone(),
+    /// With a yes to the call `id` of `tool` with `args`.
+    #[cfg(test)]
+    pub(crate) fn of(tool: &str, id: &str, args: Value) -> Self {
+        let approved = Self::default();
+        let call = ToolCall {
+            id: id.to_owned(),
+            name: tool.to_owned(),
+            arguments: args,
+        };
+        approved.add(call, AllowFor::Once);
+        approved
+    }
+
+    /// Adds a yes that the answer a turn resumes from gave to `call`.
+    pub(crate) fn add(&self, call: ToolCall, lasts: AllowFor) {
+        self.put(call, lasts, false);
+    }
+
+    /// Allows `call` for as long as the result is kept.
+    pub(crate) fn allow(&self, call: &ToolCall, lasts: AllowFor) -> Allowed {
+        self.held(call.clone(), lasts, false)
+    }
+
+    /// Whether the user allowed the call `id` of `tool` with `args`, which nothing used yet.
+    pub(crate) fn holds(&self, tool: &str, id: &str, args: &Value) -> bool {
+        let yeses = crate::lock(&self.yeses);
+        yeses
+            .iter()
+            .any(|yes| !yes.runs && yes.covers(tool, id, args))
+    }
+
+    /// Uses up the yes to the call `id` of `tool` with `args`, if there is one, and says how long
+    /// it lasts.
+    pub(crate) fn take(&self, tool: &str, id: &str, args: &Value) -> Option<AllowFor> {
+        self.take_if(|yes| yes.covers(tool, id, args))
+    }
+
+    /// As [`Self::take`], for a guard around the tool. The tool itself then takes the call as
+    /// allowed once, for as long as the result is kept.
+    pub(crate) fn pass_on(&self, tool: &str, id: &str, args: &Value) -> Option<Allowed> {
+        self.take_if(|yes| !yes.runs && yes.covers(tool, id, args))?;
+        Some(self.runs(tool, id, args))
+    }
+
+    /// Has `tool` take its call `id` with `args`, which its guard just asked about, as allowed.
+    pub(crate) fn runs(&self, tool: &str, id: &str, args: &Value) -> Allowed {
+        let call = ToolCall {
+            id: id.to_owned(),
+            name: tool.to_owned(),
+            arguments: args.clone(),
+        };
+        self.held(call, AllowFor::Once, true)
+    }
+
+    fn held(&self, call: ToolCall, lasts: AllowFor, runs: bool) -> Allowed {
+        Allowed {
+            approved: self.clone(),
+            yes: self.put(call, lasts, runs),
         }
     }
 
-    pub(crate) fn allow(&self, call: &str, lasts: AllowFor) {
-        crate::lock(&self.waiting).insert(call.to_owned(), lasts);
+    fn put(&self, mut call: ToolCall, lasts: AllowFor, runs: bool) -> Arc<Yes> {
+        self.vault.hide_in(&mut call.arguments);
+        let yes = Arc::new(Yes { call, lasts, runs });
+        crate::lock(&self.yeses).push(yes.clone());
+        yes
     }
 
-    pub(crate) fn covers(&self, call: &str) -> bool {
-        self.resumed.contains(call) || self.lasts(call).is_some()
+    fn take_if(&self, picks: impl Fn(&Yes) -> bool) -> Option<AllowFor> {
+        let mut yeses = crate::lock(&self.yeses);
+        let at = yeses.iter().position(|yes| picks(yes))?;
+        Some(yeses.remove(at).lasts)
     }
+}
 
-    /// Whether `call` was allowed, which it then no longer is: one yes runs it once.
-    pub(crate) fn take(&mut self, call: &str) -> bool {
-        let waited = crate::lock(&self.waiting).remove(call).is_some();
-        self.resumed.remove(call) || waited
-    }
-
-    /// How long the yes to `call` lasts, when it was allowed while its script waits.
-    pub(crate) fn lasts(&self, call: &str) -> Option<AllowFor> {
-        crate::lock(&self.waiting).get(call).copied()
+impl Yes {
+    fn covers(&self, tool: &str, id: &str, args: &Value) -> bool {
+        self.call.id == id && self.call.name == tool && self.call.arguments == *args
     }
 }
 
