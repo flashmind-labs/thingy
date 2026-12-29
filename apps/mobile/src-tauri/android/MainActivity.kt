@@ -15,11 +15,6 @@ import androidx.core.view.WindowInsetsCompat
 class MainActivity : TauriActivity() {
   override val handleBackNavigation: Boolean = false
 
-  private companion object {
-    /// Whether this process has made a web view, and so has loaded Tauri's plugins.
-    var pluginsLoaded = false
-  }
-
   private var webView: WebView? = null
   private val backCallback = object : OnBackPressedCallback(false) {
     override fun handleOnBackPressed() {
@@ -35,16 +30,6 @@ class MainActivity : TauriActivity() {
         runOnUiThread { backCallback.isEnabled = enabled }
       }
     }, "__thingyAndroidBack")
-
-    // A plugin reads the link that started the process only. A later activity hands its own over.
-    if (pluginsLoaded && intent.action == Intent.ACTION_VIEW) getPluginManager().onNewIntent(intent)
-    pluginsLoaded = true
-  }
-
-  // A plugin that still loads reads the activity's intent, so a new link has to be in it.
-  override fun onNewIntent(intent: Intent) {
-    setIntent(intent)
-    super.onNewIntent(intent)
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
