@@ -105,10 +105,22 @@ git add <name>/server.py
 git commit -m "<name>: what changed and why" -- <name>/server.py
 ```
 
-- Commit only `server.py` files, by path: never `git add .`, data, logs or a key.
+- Commit only `server.py` files, and a script that generates one, by path: never `git add .`,
+  data, logs or a key.
 - To roll back, find the version with `git log --oneline -- <name>/server.py`, bring it back with
   `git restore --source=<commit> -- <name>/server.py`, run the check, deploy and commit. Never
   rewrite the history.
+
+Keep it clean, without being asked:
+
+- `mcp/<name>/` holds `server.py` and, if a script generates it, that script. Nothing else stays.
+- Never save a copy such as `before.py` or `server.old.py`: git has every version.
+- Put downloads, API specs, test scripts and output in a temporary folder outside `mcp/`, and
+  delete it when done.
+- In `server.py`, remove what a change leaves unused: code, imports, dependencies and tools that a
+  new one replaces. Keep no commented-out code.
+- Before each commit, run `git status --short` and `git ls-files`. Delete leftovers you made, with
+  `git rm` when they are committed. Ask before you delete a file you did not make.
 
 Backup: when `git remote` shows none, suggest once, after a deploy, to keep a copy in a private
 GitHub repository. It is optional: push nothing until the user says yes, and if they say no, do
