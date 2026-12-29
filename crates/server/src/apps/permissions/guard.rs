@@ -272,7 +272,7 @@ pub(crate) fn check(rules: &Rules, app: &ToolApp, tool: &str, args: &Value) -> C
 }
 
 /// Added to the description of a tool that waits for the user's OK.
-pub(super) const ASKS_FIRST: &str = "Thingy shows the user this call, with its full arguments, \
+pub(crate) const ASKS_FIRST: &str = "Thingy shows the user this call, with its full arguments, \
      and it runs only once they allow it.";
 
 pub(super) struct Guarded {

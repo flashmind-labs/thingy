@@ -6,7 +6,7 @@ use super::{Hit, did::redact, embeddings::Cut, when::local_instant};
 use crate::protocol::{AgentAction, AgentName};
 use crate::{
     account::user::User,
-    agent::shared_chat::{Results, is_quote},
+    agent::shared_chat::{Results, is_quote, learning_note},
     agent::subagents::Kind,
     apps::permissions::went_through,
     protocol::MemorySource,
@@ -90,8 +90,14 @@ const MAX_FOUND: usize = 15;
 /// How many known memories show up beside a stored one, at least `Cut::Related` close.
 const MAX_RELATED: usize = 3;
 
-/// The keeper's first message: the zone, the local time now and the related known memories.
-pub(crate) fn task(zone: Tz, now: DateTime<Utc>, known: &[Hit]) -> String {
+/// The keeper's first message: the zone, the local time now, the related known memories, and
+/// who shared the chat when another person did.
+pub(crate) fn task(
+    zone: Tz,
+    now: DateTime<Utc>,
+    known: &[Hit],
+    shared_from: Option<&str>,
+) -> String {
     let mut text = String::new();
     let _ = writeln!(
         text,
@@ -107,6 +113,10 @@ pub(crate) fn task(zone: Tz, now: DateTime<Utc>, known: &[Hit]) -> String {
 
     for hit in known {
         let _ = writeln!(text, "- {}", known_line(hit, zone));
+    }
+
+    if let Some(from) = shared_from {
+        let _ = writeln!(text, "\n{}", learning_note(from));
     }
 
     let _ = write!(

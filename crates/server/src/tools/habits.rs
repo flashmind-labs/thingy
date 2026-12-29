@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// What a `habit` call does, by its `action`.
+pub(super) const NAME: &str = "habit";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumString)]
 #[strum(serialize_all = "snake_case")]
 enum Action {
@@ -27,6 +29,16 @@ fn is_duplicate(error: &anyhow::Error) -> bool {
     error.is::<DuplicateHabit>()
 }
 
+/// What a call with `args` changes, as a card says it; `None` for one that only reads.
+pub(super) fn change(args: &Value) -> Option<&'static str> {
+    match action(args)? {
+        Action::Create => Some("add a habit"),
+        Action::Log => Some("log a habit"),
+        Action::Delete => Some("delete a habit"),
+        Action::Status => None,
+    }
+}
+
 fn action(args: &Value) -> Option<Action> {
     args.get("action")?.as_str()?.parse().ok()
 }
@@ -34,7 +46,7 @@ fn action(args: &Value) -> Option<Action> {
 #[async_trait]
 impl Tool for HabitTool {
     fn name(&self) -> &str {
-        "habit"
+        NAME
     }
     fn description(&self) -> &str {
         "Habits the user tracks. `create` starts tracking one (frequency daily, weekly or weekdays), \

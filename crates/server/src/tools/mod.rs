@@ -15,6 +15,7 @@ pub mod fetch;
 pub(crate) mod files;
 mod habits;
 pub(crate) mod js;
+pub(crate) mod lasting;
 pub(crate) mod media;
 pub(crate) mod memory;
 mod places;

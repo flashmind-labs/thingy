@@ -43,15 +43,24 @@ impl App {
                     return;
                 }
             };
-            let read = context
-                .entries()
-                .iter()
-                .filter(|entry| review.since.is_none_or(|since| entry.timestamp > since));
-            let transcript = skills::transcript(read);
+            let shared_from = match user.shared_from(chat).await {
+                Ok(from) => from,
+                Err(error) => {
+                    log::warn!("skill review could not read who shared the chat: {error:#}");
+                    return;
+                }
+            };
+            let transcript = skills::transcript(context.entries(), review.since);
             let llm = app.llm_for(user.id(), TurnKind::Chat);
             let generator = app.generator_on(user.id(), &llm);
             let owner = user.skill_owner();
-            let reviewing = skills::review(&app.store, generator, &owner, &transcript);
+            let reviewing = skills::review(
+                &app.store,
+                generator,
+                &owner,
+                &transcript,
+                shared_from.as_deref(),
+            );
             match as_agent(AgentName::SkillReview, reviewing).await {
                 Ok(done) => {
                     done.note(&user, AgentName::SkillReview, chat).await;

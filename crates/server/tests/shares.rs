@@ -1,9 +1,12 @@
 //! Sharing a chat, end to end: an app previews, makes, lists and cancels a
 //! share over HTTP, and the server keeps only the chat's text. `peers` has the
-//! tests with two servers, and `added` those of a copy that became a chat.
+//! tests with two servers, `added` those of a copy that became a chat,
+//! and `asks` those of what the assistant may keep from such a chat.
 
 #[path = "shares/added.rs"]
 mod added;
+#[path = "shares/asks.rs"]
+mod asks;
 #[path = "shares/peers.rs"]
 mod peers;
 
@@ -308,34 +311,40 @@ impl Harness {
     }
 
     async fn send(&self, chat: Uuid, text: &str, files: Vec<Upload>) {
-        let message = Chat {
-            browser: false,
-            trips: false,
-            session_id: chat,
-            request_id: Uuid::new_v4(),
-            message: text.into(),
-            images: Vec::new(),
-            model: None,
-            thinking: None,
-            platform: None,
-            files,
-            research: false,
-            voice: None,
-            spoken: false,
-            screen: None,
-            progress: false,
-            secrets: false,
-            choices: false,
-            agents: false,
-            thinking_pick: None,
-            model_pick: None,
-            bot_id: None,
-        };
+        let message = message(chat, text, files);
         let replies = self.client().stream(&message).await;
         let mut replies = replies.expect("the chat starts");
         while replies.next().await.expect("the stream reads").is_some() {}
     }
+}
 
+fn message(session_id: Uuid, text: &str, files: Vec<Upload>) -> Chat {
+    Chat {
+        browser: false,
+        trips: false,
+        session_id,
+        request_id: Uuid::new_v4(),
+        message: text.into(),
+        images: Vec::new(),
+        model: None,
+        thinking: None,
+        platform: None,
+        files,
+        research: false,
+        voice: None,
+        spoken: false,
+        screen: None,
+        progress: false,
+        secrets: false,
+        choices: false,
+        agents: false,
+        thinking_pick: None,
+        model_pick: None,
+        bot_id: None,
+    }
+}
+
+impl Harness {
     /// Another account on the same server.
     async fn other(&self) -> Arc<User> {
         let account = self.app.store.account("bob").await.expect("the store");

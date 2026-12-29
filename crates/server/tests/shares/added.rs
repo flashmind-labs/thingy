@@ -26,7 +26,7 @@ use thingy_server::{
 use uuid::Uuid;
 
 /// The chat most tests add: two turns that say things memory would keep.
-const COPIED: [(Speaker, &str); 4] = [
+pub(super) const COPIED: [(Speaker, &str); 4] = [
     (Speaker::User, "COPIED-ONE my sister lives in Lisbon"),
     (Speaker::Assistant, "COPIED-TWO Lisbon it is"),
     (Speaker::User, "COPIED-THREE I am allergic to nuts"),
@@ -78,13 +78,13 @@ impl Harness {
     }
 
     /// A chat added from a copy that holds `messages`.
-    async fn added(&self, messages: &[(Speaker, &str)]) -> Uuid {
+    pub(super) async fn added(&self, messages: &[(Speaker, &str)]) -> Uuid {
         let sender = Peer::new().await;
         let share = self.received(&sender, 7, chat_of(messages)).await;
         self.add_share(share.id).await
     }
 
-    async fn history(&self, chat: Uuid) -> Vec<HistoryEntry> {
+    pub(super) async fn history(&self, chat: Uuid) -> Vec<HistoryEntry> {
         let get = GetSession {
             id: chat.to_string(),
         };
@@ -109,7 +109,7 @@ impl Harness {
     }
 
     /// What the memory keeper got to read of a turn whose message holds `text`.
-    async fn keeper_read(&self, text: Option<&str>) -> String {
+    pub(super) async fn keeper_read(&self, text: Option<&str>) -> String {
         let text = text.expect("a message");
         // The keeper blanks and cuts text, so the start is what tells the turn.
         let start = &text[..text.floor_char_boundary(30)];
@@ -123,7 +123,10 @@ impl Harness {
     }
 
     /// The first request to the model that `is` one, once there is one.
-    async fn until_asked(&self, is: impl Fn(&CompletionRequest) -> bool) -> Arc<CompletionRequest> {
+    pub(super) async fn until_asked(
+        &self,
+        is: impl Fn(&CompletionRequest) -> bool,
+    ) -> Arc<CompletionRequest> {
         tokio::time::timeout(WAIT, async {
             loop {
                 if let Some(found) = self.model.requests().into_iter().find(|asked| is(asked)) {
@@ -144,7 +147,7 @@ fn user_messages(request: &CompletionRequest) -> Vec<String> {
 }
 
 /// All that `request` holds, as one text.
-fn whole(request: &CompletionRequest) -> String {
+pub(super) fn whole(request: &CompletionRequest) -> String {
     let messages = request.messages.iter();
     messages
         .map(|m| m.content.as_str())

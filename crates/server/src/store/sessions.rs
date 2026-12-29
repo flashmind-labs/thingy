@@ -11,7 +11,7 @@ use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
 use flashmind::core::{Conversation, ConversationEntry, EntryKind};
 use sqlx::{PgConnection, Postgres, Row, Transaction, postgres::PgRow};
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 use uuid::Uuid;
 
 /// Which turns `Store::delete_turn` removes.
@@ -347,13 +347,6 @@ impl Store {
             return Ok(Vec::new());
         };
 
-        // A saved result holds copied text once it, or one before it in its turn, is marked.
-        let holds_shared = format!(
-            "EXISTS (SELECT 1 FROM messages earlier
-                 JOIN tool_calls result ON result.message_id = earlier.id
-                 WHERE earlier.chat_id = msg.chat_id AND earlier.turn_id = msg.turn_id
-                   AND earlier.id <= msg.id AND starts_with(result.output, '{MARK}'))"
-        );
         let rows = sqlx::query(&format!(
             "WITH candidates AS (
                  SELECT msg.id, msg.chat_id, msg.sent_at,
@@ -379,7 +372,7 @@ impl Store {
                  UNION ALL
                  SELECT msg.id, msg.chat_id, msg.sent_at,
                         'tool ' || tc.name AS sender,
-                        tc.output AS body, {holds_shared} AS copied
+                        tc.output AS body, msg.copied
                  FROM messages msg
                  JOIN tool_calls tc ON tc.message_id = msg.id
                  JOIN chats c ON c.id = msg.chat_id
@@ -400,7 +393,7 @@ impl Store {
                  FROM candidates
              )
              SELECT r.chat_id, {SESSION_TITLE} AS title, r.sent_at, r.sender, r.body,
-                    r.copied, {SHARED_TITLE}
+                    r.copied, {SHARED_TITLE}, r.id
              FROM ranked r
              JOIN chats c ON c.id = r.chat_id
              WHERE r.per_chat <= 2
@@ -417,21 +410,20 @@ impl Store {
         .await?;
 
         if !rows.is_empty() || rest.is_empty() {
-            return rows.iter().map(chat_message_hit).collect();
+            return self.message_hits(&rows).await;
         }
 
         // Fall back to chats where every term appears across messages or tool outputs in that chat.
         let rows = sqlx::query(&format!(
             "SELECT c.id, {SESSION_TITLE} AS title, matched.sent_at, matched.sender, matched.body,
-                    matched.copied, {SHARED_TITLE}
+                    matched.copied, {SHARED_TITLE}, matched.id
              FROM chats c
              JOIN chat_members m ON m.chat_id = c.id
              CROSS JOIN LATERAL (
-                 SELECT hit.sent_at, hit.sender, hit.body, hit.copied
+                 SELECT hit.id, hit.sent_at, hit.sender, hit.body, hit.copied
                  FROM (
                      SELECT DISTINCT ON (term.ordinality)
-                            term.ordinality, msg.id, msg.sent_at,
-                            msg.copied OR msg.role = 'tool' AND {holds_shared} AS copied,
+                            term.ordinality, msg.id, msg.sent_at, msg.copied,
                             CASE WHEN msg.copied THEN 'shared ' ELSE '' END || CASE msg.role
                                 WHEN 'user' THEN 'user'
                                 WHEN 'scheduled' THEN 'routine'
@@ -484,7 +476,40 @@ impl Store {
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;
-        rows.iter().map(chat_message_hit).collect()
+        self.message_hits(&rows).await
+    }
+
+    /// The matches in `rows`, each with whether it holds copied text: a saved
+    /// result does once it, or one before it in its turn, is marked. Only the
+    /// rows found are looked up, as a turn can have thousands of results.
+    async fn message_hits(&self, rows: &[PgRow]) -> Result<Vec<ChatMessageHit>> {
+        let ids = rows
+            .iter()
+            .map(|row| row.try_get::<i64, _>(7))
+            .collect::<Result<Vec<_>, _>>()?;
+        let shared: HashSet<i64> = sqlx::query_scalar(
+            "SELECT msg.id FROM messages msg
+             WHERE msg.id = ANY($1) AND msg.role = 'tool' AND EXISTS (
+                 SELECT 1 FROM messages earlier
+                 JOIN tool_calls result ON result.message_id = earlier.id
+                 WHERE earlier.chat_id = msg.chat_id AND earlier.turn_id = msg.turn_id
+                   AND earlier.id <= msg.id AND starts_with(result.output, $2))",
+        )
+        .bind(&ids)
+        .bind(MARK)
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .collect();
+
+        rows.iter()
+            .zip(&ids)
+            .map(|(row, id)| {
+                let mut hit = chat_message_hit(row)?;
+                hit.copied |= shared.contains(id);
+                Ok(hit)
+            })
+            .collect()
     }
 
     pub(crate) async fn rename_session(

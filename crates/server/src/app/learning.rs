@@ -299,6 +299,7 @@ impl App {
             .memory_watermark(&session)
             .await?
             .unwrap_or(capture.started);
+        let shared_from = user.shared_from(capture.chat).await?;
         let zone = user.zone().await;
         let view = Arc::new(keeper::ChatView::new(&keeper::Source {
             conversation: &capture.conversation,
@@ -357,7 +358,7 @@ impl App {
             model,
             tools: keeper::tools(user, &capture.chat.to_string(), view.clone()),
             decisions: Vec::new(),
-            task: keeper::task(zone, Utc::now(), &known),
+            task: keeper::task(zone, Utc::now(), &known, shared_from.as_deref()),
             context: None,
             watch: Some(Watch {
                 cancel: CancellationToken::new(),

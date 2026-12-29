@@ -986,6 +986,13 @@ impl App {
             run: run.id.clone(),
             agent: None,
         }));
+        let shared_from = shared_from(user, chat).await?;
+
+        // What another person wrote must not make the assistant keep something by itself.
+        if shared_from.is_some() {
+            tools::lasting::ask_first(&mut registry, user, &allowed_once);
+        }
+
         // No tool result shows a secret typed into the chat's sessions.
         tools::sessions::scrub(&mut registry, self, &owner, &vault);
         // Apps and added servers are one line of context each until the model
@@ -1034,7 +1041,7 @@ impl App {
             secrets: allow_builtin(BotTool::Shell) && secrets_offered && !untrusted,
             bot: bot.as_ref(),
         });
-        conversation.set_system(with_chat_lines(user, chat, prompt).await?);
+        conversation.set_system(with_chat_lines(user, shared_from.as_deref(), prompt).await);
 
         let turn_label = if is_cron {
             "routine"
@@ -2505,18 +2512,22 @@ async fn with_user_lines(user: &User, prompt: String) -> String {
     }
 }
 
-/// `with_user_lines`, and in a chat that another person shared a line that says so.
-/// Fails when it cannot tell: a turn must not run without that line.
-pub(super) async fn with_chat_lines(user: &User, chat: Uuid, prompt: String) -> Result<String> {
-    let from = user
-        .shared_from(chat)
+/// Who shared `chat` with the user, if anyone. A turn must not run when this
+/// cannot tell: the model has to know whose text the chat holds.
+pub(super) async fn shared_from(user: &User, chat: Uuid) -> Result<Option<String>> {
+    user.shared_from(chat)
         .await
-        .context("unable to read who shared the chat")?;
+        .context("unable to read who shared the chat")
+}
+
+/// `with_user_lines`, and in a chat that `from` shared a line that says so.
+pub(super) async fn with_chat_lines(user: &User, from: Option<&str>, prompt: String) -> String {
     let prompt = with_user_lines(user, prompt).await;
-    Ok(match from {
-        Some(from) => format!("{prompt}\n\n{}", shared_chat::prompt_line(&from)),
+
+    match from {
+        Some(from) => format!("{prompt}\n\n{}", shared_chat::prompt_line(from)),
         None => prompt,
-    })
+    }
 }
 
 /// The system prompt with the languages the user speaks, when known.

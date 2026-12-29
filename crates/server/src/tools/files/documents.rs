@@ -21,10 +21,10 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use uuid::Uuid;
 
-const INDEX: &str = "document_index";
+pub(crate) const INDEX: &str = "document_index";
 pub(crate) const SEARCH: &str = "document_search";
 pub(crate) const READ: &str = "document_read";
-const FORGET: &str = "document_forget";
+pub(crate) const FORGET: &str = "document_forget";
 
 /// Results a search returns unless asked for more, and the most it does.
 const RESULTS: i64 = 5;

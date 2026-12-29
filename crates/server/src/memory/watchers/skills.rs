@@ -34,6 +34,7 @@ impl Watcher for SkillsWatcher {
             review.generator,
             &user.skill_owner(),
             &review.transcript.text,
+            review.shared_from.as_deref(),
         )
         .await?;
 

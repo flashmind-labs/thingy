@@ -396,6 +396,16 @@ pub(super) fn bound(
     Ok(Some(at))
 }
 
+/// What a call with `args` changes, as a card says it; `None` for one that only reads.
+pub(super) fn change(args: &Value) -> Option<&'static str> {
+    match action(args).ok()? {
+        Action::Store => Some("save a memory"),
+        Action::Update => Some("change a memory"),
+        Action::Forget => Some("delete a memory"),
+        Action::Recall | Action::History => None,
+    }
+}
+
 fn action(args: &Value) -> Result<Action> {
     let name = arg(args, "action")?;
     name.parse().map_err(|_| {

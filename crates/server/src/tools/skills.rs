@@ -136,6 +136,15 @@ fn handle_builtin(ctx: &ToolContext<'_>, action: Action, name: &str) -> Option<T
     })
 }
 
+/// What a call with `args` changes, as a card says it; `None` for one that only reads.
+pub(super) fn change(args: &Value) -> Option<&'static str> {
+    match action(args).ok()? {
+        Action::Create => Some("save a skill"),
+        Action::Update => Some("change a skill"),
+        Action::List | Action::View => None,
+    }
+}
+
 /// The `action` of a call; a call without one views, as `skill_view` did.
 fn action(args: &Value) -> Result<Action> {
     let Some(name) = opt_arg(args, "action") else {

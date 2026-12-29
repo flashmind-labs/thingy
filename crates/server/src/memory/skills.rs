@@ -6,12 +6,13 @@ use crate::{
 };
 use crate::{
     account::user::UserKey,
-    agent::shared_chat::{Results, is_quote},
+    agent::shared_chat::{Results, is_quote, learning_note},
     memory::memories::clip,
     memory::starters::Generator,
     store::{NewSkill, SkillPatch, SkillRow, Store},
 };
 use anyhow::{Context, Result};
+use chrono::{DateTime, Utc};
 use flashmind::core::{ConversationEntry, EntryKind};
 use serde::Deserialize;
 use std::fmt::Write;
@@ -212,15 +213,31 @@ pub fn list(skills: &[SkillRow]) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-/// The turns a review reads, written out; keeps the end when long.
-pub fn transcript<'a>(entries: impl IntoIterator<Item = &'a ConversationEntry>) -> String {
+/// The turns of a chat after `since`, all without it, written out; keeps the end when long.
+/// `entries` is the whole chat, as what a turn read before `since` counts for the rest of it.
+pub fn transcript<'a>(
+    entries: impl IntoIterator<Item = &'a ConversationEntry>,
+    since: Option<DateTime<Utc>>,
+) -> String {
     let mut text = String::new();
     let mut results = Results::default();
 
     for entry in entries.into_iter().filter(|entry| !is_quote(entry)) {
+        let learned = match &entry.kind {
+            EntryKind::User { .. } => {
+                results.turn_opens();
+                ""
+            }
+            EntryKind::Tool { output, .. } => results.learnable(output),
+            _ => "",
+        };
+
+        if since.is_some_and(|since| entry.timestamp <= since) {
+            continue;
+        }
+
         match &entry.kind {
             EntryKind::User { content, .. } => {
-                results.turn_opens();
                 let _ = write!(text, "\n\nUser: {content}");
             }
             EntryKind::Assistant {
@@ -237,12 +254,8 @@ pub fn transcript<'a>(entries: impl IntoIterator<Item = &'a ConversationEntry>) 
                     let _ = write!(text, "\n[call {} {arguments}]", call.name);
                 }
             }
-            EntryKind::Tool { output, .. } => {
-                let _ = write!(
-                    text,
-                    "\n[result {}]",
-                    clip(results.learnable(output), TOOL_CLIP)
-                );
+            EntryKind::Tool { .. } => {
+                let _ = write!(text, "\n[result {}]", clip(learned, TOOL_CLIP));
             }
             EntryKind::SystemPrompt(_) | EntryKind::Developer { .. } => {}
         }
@@ -361,20 +374,26 @@ impl Reviewed {
     }
 }
 
-/// Reviews `transcript` for `owner` and applies what it asks for.
+/// Reviews `transcript` for `owner` and applies what it asks for. `shared_from` is who shared
+/// the chat, when another person did.
 pub async fn review(
     store: &Store,
     generator: Generator<'_>,
     owner: &UserKey,
     transcript: &str,
+    shared_from: Option<&str>,
 ) -> Result<Reviewed> {
     if transcript.is_empty() {
         return Ok(Reviewed::default());
     }
 
     let skills = store.visible_skills(owner).await?;
+    let system = match shared_from {
+        Some(from) => format!("{REVIEW_SYSTEM}\n\n{}", learning_note(from)),
+        None => REVIEW_SYSTEM.to_owned(),
+    };
     let answer = generator
-        .text_up_to(REVIEW_SYSTEM, review_prompt(&skills, transcript), 6000)
+        .text_up_to(&system, review_prompt(&skills, transcript), 6000)
         .await?;
     let mut reviewed = Reviewed::default();
 

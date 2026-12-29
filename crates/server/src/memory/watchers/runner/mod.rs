@@ -65,6 +65,8 @@ pub(crate) struct Review<'a> {
     pub user: &'a Arc<User>,
     pub chat: Uuid,
     pub transcript: &'a Transcript,
+    /// Who shared the chat with the user, when another person did.
+    pub shared_from: Option<String>,
     /// Completions on the watcher's own model, metered to the user.
     pub generator: Generator<'a>,
 }
@@ -477,6 +479,7 @@ async fn attempt(
         user: &user,
         chat: job.chat,
         transcript: &transcript,
+        shared_from: user.shared_from(job.chat).await?,
         generator: Generator {
             reasoning: app
                 .thinking_pick(user.id(), model_job)
