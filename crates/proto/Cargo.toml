@@ -54,6 +54,7 @@ tokio-util = { version = "0.7", features = ["codec"] }
 tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
 tracing-log = { version = "0.2", default-features = false, features = ["std", "log-tracer"], optional = true }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "std", "tracing-log"], optional = true }
+url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 webpki-roots = { version = "1", optional = true }
 zstd = { version = "0.13", default-features = false }

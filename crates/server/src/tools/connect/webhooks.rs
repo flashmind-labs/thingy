@@ -916,7 +916,7 @@ impl Tool for SetPublicUrlTool {
 
     fn description(&self) -> &str {
         "Set or clear the server's public base URL / custom domain (such as \
-         https://hooks.example.com) used for inbound webhooks. Pass null to clear it. \
+         https://hooks.example.com) used for inbound webhooks and share links. Pass null to clear it. \
          Persists across restarts and takes effect immediately. Call webhook_verify_public_url first \
          to confirm the domain reaches this server. Requires user approval."
     }

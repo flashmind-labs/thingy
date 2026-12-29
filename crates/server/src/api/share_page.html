@@ -1,0 +1,83 @@
+<!doctype html>
+<!-- The page behind a share link, the same for everyone. The ticket is a secret in the
+     fragment of its address, on the origin of the web app: never write it into the page,
+     storage or the console, never send it anywhere, and make no HTML from it. Load nothing,
+     and add no link to a part of this page, which would replace the fragment. After a change
+     to the script or the style, a test prints the new hash for the policy in share_page.rs. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>A shared chat | Thingy</title>
+<link rel="icon" type="image/png" href="data:image/png;base64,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">
+<style>
+:root { --canvas: #181818; --surface: #1f1f1f; --line: #313131; --ink: #f5f5f4; --muted: #a3a3a3; --teal: #4fbf94; --coral: #f07b67; color-scheme: dark; }
+@media (prefers-color-scheme: light) {
+  :root { --canvas: #fafaf9; --surface: #ffffff; --line: #e0e0de; --ink: #1c1c1b; --muted: #5f5f5c; --teal: #17694c; --coral: #b23a26; color-scheme: light; }
+}
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+body { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; background: var(--canvas); color: var(--ink); font: 16px/1.5 ui-sans-serif, system-ui, sans-serif; text-wrap: pretty; }
+header { display: flex; justify-content: center; align-items: center; gap: 8px; padding: 32px 24px 0; font-weight: 600; }
+main { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; width: 100%; max-width: 608px; margin: 0 auto; padding: 48px 24px; text-align: center; }
+h1 { font-size: 36px; line-height: 1.1; font-weight: 600; letter-spacing: -0.025em; text-wrap: balance; }
+.lead { margin-top: 24px; font-size: 18px; color: var(--muted); }
+.state { margin-top: 40px; }
+.small { font-size: 14px; color: var(--muted); }
+.ready { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+.open { display: inline-flex; align-items: center; gap: 8px; padding: 12px 20px; border-radius: 8px; background: var(--ink); color: var(--canvas); font-weight: 600; text-decoration: none; }
+.open:hover { background: var(--teal); }
+.broken { padding: 16px 24px; border: 1px solid var(--coral); border-radius: 16px; background: var(--surface); }
+.wrong { display: flex; justify-content: center; align-items: center; gap: 8px; color: var(--coral); font-weight: 600; }
+.wrong + p { margin-top: 8px; }
+.asks { margin-top: 40px; padding-top: 24px; border-top: 1px solid var(--line); }
+.asks + p { margin-top: 16px; }
+.small a { color: var(--teal); font-weight: 600; text-underline-offset: 4px; }
+:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+@media (min-width: 640px) { h1 { font-size: 48px; } }
+/* A saved PDF would keep the ticket in the address of the button. */
+@media print { .ready { display: none; } }
+</style>
+</head>
+<body>
+<header><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAHKklEQVR42qWXT2xc1RXGf+e+92bGY3tiO44xOFFUQkmb/qESUkEqbdwGKkLVqkUymyoLWCBV3XbVjWN113033XSBWqGk7YYFiCRVEF0VEK1ApIg/iUISkon/zIxnxvPeu/ecLubNeGySkKhPGmmudHW/757zne+cK9zbJ3e5z/7vA5eWlqIjR47IBx98YKdOnVIRsXslu7S05Or1urwxN2ecPh3uloCIiJnZnUjLHW5uX3JhuxOB4YZnnz/xZK1WO5amva/71M/l6qsatKSqzkwxDahXggVUleAV1YBqUA2WqWnXVOve+wvd7ua5C2+/d/ZWJLYJLOM4afbYscfnHv7aIy9VqtWnWo0mrWaTLEsJIaBmmCmqhqliZqgqpoqaFv+t2NfHcM6hGui0O2c2N7dO1C9erBe4ChBv4y+zIuIOPH/i5crY2OKF99/3rWYLxMT6gRXDoDh89CcYIWgfeEjMzEwxsDiOKZXLT1Uq2cvAk1+IwNLSUnT69Olw9Gc/eXL/wv1nLn3yad5utxMXx9uAGBjFbbeJqCqdPKcSRVCstSAxjJAZzkkexXHS2+o9de2ji2eBCAgOoF6vC8BEtXK81Wxau92WKI6GIFgBbjakbvTXpSTmiYMLjEWOYDs1OBSyQAhBzDDnouMAHD0qAA5gcXFRAUIeDnfaHQETG8nzAIyRm5ciRyvNOHpwgT8/8wSPjJXo+oArNGYD0n0mmJmYqYjjMACLb+iQwMmTJw0gaNiX53mBYzvqRQAngnNCEjkaWz2qpYTv7Rnn13/6K+82NhmPHSLbt9+tGVUDYx8AK/3j40HdA6Jq1aABA9G+6rACOA1KJ00B8N7z6MI8Lzz6Tfa3N/h9p8elbka1FBPUqMQRichISoy+Vg0RqiOlKPHIJZ2pJqhhagjSF48I7TTlgWqF5771MAenatTKZX704H6mJyfwa6u8tv8B/nF9g2a3y6W1Dc5evMqlVptq7PDaz1w/HQZGUkQ+7ChDwKkFp6bDHIpAO8v4zv37+MMLv2RuZhqa65Cn0OmiGw3iOGF2eprn9s70UdKUX331Gi+ef5u3b25QcQ7dBkf64LckQNB+nlQVcYZDEFN+84PvMjdV47+vv8Z712/QcxEpEEQwDTgzymbUIsc39kxyaGqSFx/azzv1DfpeMFLKu8x3BwELYah8MSFTZSKKeGhqkt6/3+EvN1ZpPPFDkvGYjno6mrPW3mQr7RGpsnZ9g5+2u/zWexbGKowLtIOSiGBqt+wSbnQxtFMzBEi95+dHDjGVRGw0W7Tm55k9eB9Zb4t4qkS8b4zagSn2HpglcY7ZB+f5bKZGasKeOOLH9+/DhwCq276wq8ntJBCUUBAIqogZz3zlAJEpmc/pELi8XufNV/7J1W6LrYrARBmNhI/P/gdVxccxeZHoxfkZYoVQaMBuEYJdGug3FlPtb1UlW1+D+b1EBt2sR7PbYOGZb5OnGdLaQhCyzS0efvZxsswTiYBzmCo+86hpv6LUQO0L/XdHBIZdrTCONARe//QKvtejEgm+26O9lVGpjYFX6m99wo1/fYRlnvJ4mZDmjHsjwZGHwFs3Vkl9QIZmBJjenkAIYagBNSVC+Nvl66x1ukzEEY+JEH2+zubHN+g1OpTnJqnM1QjtHv7iKlObnsdmZnE+p5HlvHKljmPbjsUMk9unQNVUTQe2CYkT2j5w7eY6e2ZqPL9vml84R8dDr5XhpW/SCVB2jirKnm6TZqdDvZvSyQNJ7DA1XCiqwEQHs8AXCAQfclVFQ0BEcCK0sow/vnuB3z16GHWO6ShiBhAbdhq0iJ4PSjNNyQz+/vFnNPKMqaSfrkJVCJbvJjBwBwsauoUGTDCCwmQSc+ryNT5vNDk+P8veSomJJKYUOZz0LT0oZCGwmXtudnucuVrnzI01JsplNOigffd1jXRHMWOA5eVlWVlZMfVhdbSPDy5ZTRLOrbc4d32NMaAsjpITIunvCWpkGugFpeMDAZgsl3YpHFzkAFvtj2DLwspKn8D58+cdoHnuP4xL8XGznUOxAVOVMr4U432gHQrDCtszghi4KGI8iXEiw4CPvBIsThJLt3of0gd1gA40GQFh/tDBp6vj1VfzNMvVNBkcMPRxpfD2XQOKFi4/CNkggkN1K+WxSj4+MZHUr3x+vLWx8doAU3bNHPH8oYPnypXy933ufWFIYmagJkMvGzib6jC5YoXRFBtGp7dypUxtejpev7n6Zv3K1WOAH/DbTcBmFmb2l0oTL0VJvOic2zH9bvv5EGQkT9sDjAg4BBdHJKUSkTiajcb5+pVrJ4Aro2+D2z1MoqkH7juelJJjghwGmUVsHCUWLBqMXbJDZlK8mSyIOS+Ojoiseh8+7DRa5zYbjVeLGeA2D5M7PJ8KxxxMMu5L3oQDo9lR73c4+7afY4noLgBv/y0vO5aW7niG3Mtr9x7h7+qm/wNf+dZ95T3WaQAAAABJRU5ErkJggg==" alt="" width="24" height="24">Thingy</header>
+<main>
+<h1>Someone wants to share a Thingy chat with you</h1>
+<p class="lead">A share link gives you a copy of the text of one chat, from their Thingy to yours.</p>
+<div class="state" aria-live="polite">
+<!-- As served. It stays when scripts do not run. -->
+<p id="plain">Copy the link from the address bar and paste it in Thingy: Open a share link.</p>
+<div id="ready" class="ready" hidden>
+<a id="open" class="open" rel="noreferrer"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M224,104a8,8,0,0,1-16,0V59.32l-66.33,66.34a8,8,0,0,1-11.32-11.32L196.68,48H152a8,8,0,0,1,0-16h64a8,8,0,0,1,8,8Zm-40,24a8,8,0,0,0-8,8v72H48V80h72a8,8,0,0,0,0-16H48A16,16,0,0,0,32,80V208a16,16,0,0,0,16,16H176a16,16,0,0,0,16-16V136A8,8,0,0,0,184,128Z"/></svg>Open in Thingy</a>
+<p class="small">Did the button do nothing? Copy the link from the address bar and paste it in Thingy: Open a share link.</p>
+</div>
+<div id="broken" class="broken" hidden>
+<p class="wrong"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M236.8,188.09,149.35,36.22h0a24.76,24.76,0,0,0-42.7,0L19.2,188.09a23.51,23.51,0,0,0,0,23.72A24.35,24.35,0,0,0,40.55,224h174.9a24.35,24.35,0,0,0,21.33-12.19A23.51,23.51,0,0,0,236.8,188.09ZM222.93,203.8a8.5,8.5,0,0,1-7.48,4.2H40.55a8.5,8.5,0,0,1-7.48-4.2,7.59,7.59,0,0,1,0-7.72L120.52,44.21a8.75,8.75,0,0,1,15,0l87.45,151.87A7.59,7.59,0,0,1,222.93,203.8ZM120,144V104a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm20,36a12,12,0,1,1-12-12A12,12,0,0,1,140,180Z"/></svg>This link is not complete</p>
+<p class="small">Ask the sender for the whole link.</p>
+</div>
+</div>
+<p class="small asks">This page does not have the chat, and does not send the link anywhere. Thingy asks for the chat only after you press Ask there. Asking tells the sender's Thingy your Thingy's ID, its name and your IP address.</p>
+<p class="small">Do not have Thingy yet? <a href="https://thingy.flashmind.com/" rel="noreferrer">Get Thingy</a></p>
+</main>
+<script>
+// 65 bytes in URL-safe base64, as `ShareTicket` in crates/proto writes them.
+const TICKET = /^[A-Za-z0-9_-]{87}$/;
+const [plain, ready, broken, button] = ["plain", "ready", "broken", "open"].map(id => document.getElementById(id));
+
+function show() {
+  const ticket = location.hash.slice(1), complete = TICKET.test(ticket);
+  if (complete) button.setAttribute("href", `thingy://share#${ticket}`);
+  else button.removeAttribute("href");
+  plain.hidden = true;
+  ready.hidden = !complete;
+  broken.hidden = complete;
+}
+
+// Another fragment, and a page that comes back from the browser's cache.
+addEventListener("hashchange", show);
+addEventListener("pageshow", show);
+show();
+</script>
+</body>
+</html>

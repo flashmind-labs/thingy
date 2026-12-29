@@ -304,7 +304,7 @@ async fn publishing_routes_only_the_name_to_the_server() {
     assert_eq!(
         fake.body(&format!("PUT {TUNNEL}/t1/configurations"))["config"]["ingress"],
         json!([
-            {"hostname": "thingy.example.com", "path": "^/webhooks/[^/]+$", "service": "http://127.0.0.1:47122"},
+            {"hostname": "thingy.example.com", "path": "^/(webhooks/[^/]+|s/?)$", "service": "http://127.0.0.1:47122"},
             {"service": "http_status:404"},
         ])
     );

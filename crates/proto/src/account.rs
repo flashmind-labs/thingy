@@ -885,6 +885,10 @@ wire_structs! {
         /// Why it does not; `None` while connected.
         #[serde(default)]
         pub problem: Option<String>,
+        /// Whether share links can use it. An address from before them lets only
+        /// webhooks through, until the owner publishes again.
+        #[serde(default)]
+        pub share_page: bool,
     }
 
     /// How the server is published on the owner's Cloudflare domain.

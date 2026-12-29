@@ -64,7 +64,7 @@ pub(super) struct Cloudflare {
     /// The owner's domains, as last read.
     zones: Zones,
     /// Stands in for a webhook's token when the server looks whether the
-    /// address reaches it, since only webhooks are open there.
+    /// address reaches it, since little more than webhooks is open there.
     probe: String,
     /// Held while something on Cloudflare changes.
     changing: AsyncMutex<()>,
@@ -126,6 +126,7 @@ impl App {
                 let problem = self.site_problem(&site).await;
                 let site = CloudflareSite {
                     url: site.url(),
+                    share_page: site.share_page,
                     connected: problem.is_none(),
                     problem,
                 };
@@ -379,7 +380,7 @@ impl App {
         Ok(self.cloudflare_state(user).await?)
     }
 
-    /// Whether `saved` is stopped and still leads only webhooks to this server.
+    /// Whether `saved` is stopped and opens no more than webhooks and the share page.
     fn restarts(&self, Saved { site, active }: &Saved) -> bool {
         !active
             && site.webhooks_only
@@ -474,6 +475,12 @@ impl App {
             )),
             _ => Ok(()),
         }
+    }
+
+    /// Whether the public URL is a tunnel that does not let the share page through.
+    pub(super) async fn tunnel_hides_share_page(&self) -> Result<bool> {
+        let saved = self.cloudflare_saved().await?;
+        Ok(saved.is_some_and(|Saved { site, active }| active && !site.share_page))
     }
 
     /// Why the address does not reach this server; `None` when it does.

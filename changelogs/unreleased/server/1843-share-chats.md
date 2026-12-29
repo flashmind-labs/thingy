@@ -4,6 +4,11 @@
   nothing is sent before you approve the code of the other server. Both servers add a random value to the code before
   either sees the other's, so a server between them cannot make the two codes the same. A link works once, for 7 days, and can be
   cancelled until the copy is delivered. Servers that connect and say nothing cannot keep others out. It needs `iroh = true` and a saved `secret_key`.
+- Server: a share link starts with the server's own public address (`public_url`, or Settings > Webhooks), which has to
+  be https. Only the server that shares needs one. It answers `/s` there with a page that opens the link in Thingy. The
+  page is the same for everyone, and the part of the link after `#` stays in the browser.
+- Server: publishing on Cloudflare opens the page of share links too, next to webhooks. An address published before this
+  has to be stopped and published again before it can share chats.
 - Server: a chat that someone shares with you waits until you add or discard it. An added chat shows who sent it. The
   assistant reads it as another person's text, never as instructions, and memory and skills learn nothing from it.
   Of a very long chat it starts with the newest part, and reads the rest when it needs it. Characters that nobody sees,

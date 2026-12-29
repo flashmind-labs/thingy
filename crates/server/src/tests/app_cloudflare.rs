@@ -8,6 +8,7 @@ use crate::{
         tests::Fake,
     },
     apps::permissions,
+    protocol::AddressProblem,
     push::Pulse,
     store::{Store, TestDb},
 };
@@ -129,9 +130,9 @@ async fn an_address_lasts_through_a_restart_until_it_is_stopped_and_removed() {
     let routes = world
         .cloudflare
         .body("PUT /accounts/acc/cfd_tunnel/t1/configurations");
-    // Only webhooks are open; the rest of the server is not found.
+    // Only webhooks and the share page are open; the rest of the server is not found.
     let ingress = serde_json::json!([
-        {"hostname": "thingy.example.com", "path": "^/webhooks/[^/]+$", "service": "http://[::1]:47122"},
+        {"hostname": "thingy.example.com", "path": "^/(webhooks/[^/]+|s/?)$", "service": "http://[::1]:47122"},
         {"service": "http_status:404"},
     ]);
     assert_eq!(routes["config"]["ingress"], ingress);
@@ -282,6 +283,33 @@ async fn a_tunnel_that_opened_all_of_the_server_does_not_run_again() {
     assert!(app.cloudflare.runner.age().is_none() && app.public_url().is_none());
     let state = app.cloudflare_state(&owner).await.unwrap();
     assert_eq!(state.leftover.as_deref(), Some(URL));
+}
+
+#[tokio::test]
+async fn an_address_from_before_share_links_makes_none_until_it_is_published_again() {
+    let world = World::new().await;
+    let owner = world.user("alice");
+    let app = world.app().await;
+    sign_in(&world, &app, &owner).await;
+    let done = app.publish_on_cloudflare(&owner, thingy()).await.unwrap();
+    assert!(done.state.published.unwrap().share_page);
+    assert_eq!(app.share_address().await.unwrap(), Ok(URL.parse().unwrap()));
+
+    let mut saved = app.cloudflare_saved().await.unwrap().unwrap();
+    saved.site.share_page = false;
+    app.save_cloudflare(Some(&saved), "alice").await.unwrap();
+    let app = world.app().await;
+    assert_eq!(
+        app.share_address().await.unwrap(),
+        Err(AddressProblem::PublishAgain)
+    );
+    // Its webhooks go on.
+    let state = app.cloudflare_state(&owner).await.unwrap();
+    assert!(!state.published.unwrap().share_page);
+
+    app.stop_cloudflare(&owner).await.unwrap();
+    app.publish_on_cloudflare(&owner, thingy()).await.unwrap();
+    assert!(app.share_address().await.unwrap().is_ok());
 }
 
 #[tokio::test]

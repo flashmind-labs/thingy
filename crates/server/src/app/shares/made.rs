@@ -5,9 +5,11 @@ use super::{Shares, copy::sharable, secret_hash};
 use crate::{
     account::user::User,
     agent::steps::{self, Detail},
+    app::App,
     protocol::{
-        ApiError, CopyDigest, HistoryEntry, MadeShare, SecretText, SharePerson, SharePreview,
-        ShareRequest, ShareSecret, ShareState, ShareTicket, SharedCopy, SharedText, Speaker,
+        AddressProblem, ApiError, CopyDigest, HistoryEntry, MadeShare, NoShareAddress, SecretText,
+        ShareAddress, SharePerson, SharePreview, ShareRequest, ShareSecret, ShareState,
+        ShareTicket, SharedCopy, SharedText, Speaker,
     },
     store::{CancelledShare, NewShare},
 };
@@ -22,27 +24,80 @@ fn digest(encoded: &[u8]) -> CopyDigest {
     CopyDigest(blake3::hash(encoded).to_hex().to_string())
 }
 
+/// `MakeShare`'s answer to `problem`. An app that read the preview knows it before.
+fn no_address(problem: AddressProblem) -> ApiError {
+    ApiError::bad_request(match problem {
+        AddressProblem::Missing | AddressProblem::Unknown => {
+            "sharing needs a public https address for this server: set it in Settings > Webhooks"
+        }
+        AddressProblem::NotHttps => {
+            "sharing needs a public address that starts with https:// and has no user name in it: \
+             change it in Settings > Webhooks"
+        }
+        AddressProblem::PublishAgain => {
+            "the address on Cloudflare lets only webhooks through: stop publishing, then publish \
+             again, to share chats"
+        }
+    })
+}
+
+impl App {
+    /// The address that links to this server's shares start with now. A link holds all
+    /// that a server needs to ask, so one made before a change still works in the app.
+    pub async fn share_address(&self) -> Result<Result<ShareAddress, AddressProblem>, ApiError> {
+        let Some(address) = self.public_url() else {
+            return Ok(Err(AddressProblem::Missing));
+        };
+
+        if self.tunnel_hides_share_page().await? {
+            return Ok(Err(AddressProblem::PublishAgain));
+        }
+
+        Ok(address.parse().map_err(|_| AddressProblem::NotHttps))
+    }
+
+    /// What `user` is told before they read a preview, when no link can be made.
+    pub async fn no_share_address(&self, user: &User) -> Result<Option<NoShareAddress>, ApiError> {
+        Ok(match self.share_address().await? {
+            Ok(_) => None,
+            Err(problem) => Some(NoShareAddress {
+                problem,
+                can_set: self.is_owner(user).await?,
+            }),
+        })
+    }
+}
+
 impl Shares {
-    /// The text `make` would share of `chat`, as it is now.
-    pub async fn preview(&self, user: &User, chat: Uuid) -> Result<SharePreview, ApiError> {
+    /// The text `make` would share of `chat`, as it is now, with what keeps this server
+    /// from making a link.
+    pub async fn preview(
+        &self,
+        user: &User,
+        chat: Uuid,
+        no_address: Option<NoShareAddress>,
+    ) -> Result<SharePreview, ApiError> {
         let (copy, encoded) = self.freeze(user, chat).await?;
         Ok(SharePreview {
             copy,
             digest: digest(&encoded),
+            no_address,
         })
     }
 
     /// Freezes the text of `chat` and makes a link to it, for anyone to ask
     /// for, or for `person` alone without an approval. Refused when the text is no
-    /// longer the one `seen` names.
+    /// longer the one `seen` names, and without an `address` for the link.
     pub async fn make(
         &self,
         user: &User,
         chat: Uuid,
         person: Option<Uuid>,
         seen: &CopyDigest,
+        address: Result<ShareAddress, AddressProblem>,
     ) -> Result<MadeShare, ApiError> {
         let server = self.exchange()?.endpoint.id();
+        let address = address.map_err(no_address)?;
         let (copy, encoded) = self.freeze(user, chat).await?;
 
         if digest(&encoded) != *seen {
@@ -82,7 +137,7 @@ impl Shares {
             id,
             session_id: chat,
             title: copy.title,
-            url: Some(SecretText::new(ticket.web_url())),
+            url: Some(SecretText::new(ticket.web_url(&address))),
             state,
             copy_sent: false,
             expires_at: expires_at.timestamp_millis(),

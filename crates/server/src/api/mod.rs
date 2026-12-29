@@ -17,6 +17,7 @@ mod auth;
 pub mod http;
 pub mod peer;
 pub mod router;
+mod share_page;
 pub mod web;
 mod ws;
 

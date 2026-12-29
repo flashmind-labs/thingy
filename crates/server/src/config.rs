@@ -44,7 +44,7 @@ pub struct Config {
     pub http_listen: Option<SocketAddr>,
     /// The public base URL or custom domain that reaches this server's HTTP
     /// listener, such as `https://hooks.example.com`, used to build inbound
-    /// webhook URLs.
+    /// webhook URLs and share links. Share links need `https://`.
     pub public_url: Option<String>,
     /// Folder containing the built web app bundle to serve at `/` alongside
     /// `/v1/*`. Unset disables web UI serving.

@@ -7,7 +7,9 @@ pub(super) async fn preview_share(
     cx: Cx,
     PreviewShare { session_id }: PreviewShare,
 ) -> Reply<SharePreview> {
-    cx.app.shares().preview(&cx.user, session_id).await
+    let no_address = cx.app.no_share_address(&cx.user).await?;
+    let shares = cx.app.shares();
+    shares.preview(&cx.user, session_id, no_address).await
 }
 
 pub(super) async fn make_share(
@@ -18,8 +20,11 @@ pub(super) async fn make_share(
         digest,
     }: MakeShare,
 ) -> Reply<MadeShare> {
+    let address = cx.app.share_address().await?;
     let shares = cx.app.shares();
-    shares.make(&cx.user, session_id, person, &digest).await
+    shares
+        .make(&cx.user, session_id, person, &digest, address)
+        .await
 }
 
 pub(super) async fn list_shares(cx: Cx, _: ListShares) -> Reply<Vec<MadeShare>> {

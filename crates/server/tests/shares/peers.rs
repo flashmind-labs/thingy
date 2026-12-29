@@ -63,7 +63,7 @@ impl Harness {
 
     pub(super) async fn open(&self, ticket: &ShareTicket) -> IncomingShare {
         let open = OpenShare {
-            link: SecretText::new(ticket.web_url()),
+            link: SecretText::new(ticket.app_url()),
         };
         self.client().call(&open).await.expect("the link opens")
     }
@@ -1001,13 +1001,20 @@ async fn opening_a_link_twice_makes_one_incoming_share() {
 }
 
 #[tokio::test]
-async fn opening_your_own_link_is_refused() {
+async fn opening_your_own_link_or_another_address_is_refused() {
     let sender = Harness::new().await;
     let (_, ticket) = sender.share_of("hi").await;
+    let app = ticket.app_url();
+    let on = |page: &str| app.replace("thingy://share", page);
 
     for (link, says) in [
-        (ticket.web_url(), "your own"),
+        (on("https://chat.example.com/s"), "your own"),
+        (on("https://any.example.org:8443/thingy/s/"), "your own"),
+        (on("http://chat.example.com/s"), "not a share link"),
+        (on("https://ana@chat.example.com/s"), "not a share link"),
+        (on("https://chat.example.com/x"), "not a share link"),
         ("https://example.com/s#abc".into(), "not a share link"),
+        (app.clone(), "your own"),
     ] {
         let open = OpenShare {
             link: SecretText::new(link),

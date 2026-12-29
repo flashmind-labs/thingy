@@ -112,6 +112,8 @@ sample_values! {
         IncomingState::Unavailable, IncomingState::Added, IncomingState::Unknown]
     IncomingRefusal => [IncomingRefusal::Unavailable, IncomingRefusal::TooLong,
         IncomingRefusal::TooComplex, IncomingRefusal::NoText, IncomingRefusal::Unknown]
+    AddressProblem => [AddressProblem::Missing, AddressProblem::NotHttps,
+        AddressProblem::PublishAgain, AddressProblem::Unknown]
     ModelUse => [ModelUse::Chat, ModelUse::Voice, ModelUse::Unknown]
     AgentName => [AgentName::ChatTurn, AgentName::MemoryKeeper, AgentName::Unknown]
     UsageGroup => [UsageGroup::Agent, UsageGroup::Model, UsageGroup::Provider, UsageGroup::Chat]

@@ -5,7 +5,7 @@ use iroh::{EndpointId, SecretKey};
 use serde::Serialize;
 use thingy_proto::*;
 
-const WEB: &str = "https://thingy.flashmind.com/s#";
+const WEB: &str = "https://chat.example.com/s#";
 const APP: &str = "thingy://share#";
 
 fn id(seed: u8) -> EndpointId {
@@ -23,8 +23,12 @@ fn ticket() -> ShareTicket {
     }
 }
 
+fn web_url(ticket: &ShareTicket) -> String {
+    ticket.web_url(&"https://chat.example.com".parse().unwrap())
+}
+
 fn body(ticket: &ShareTicket) -> String {
-    ticket.web_url().strip_prefix(WEB).unwrap().to_owned()
+    web_url(ticket).strip_prefix(WEB).unwrap().to_owned()
 }
 
 #[test]
@@ -41,15 +45,59 @@ fn a_share_link_holds_the_version_the_server_and_the_secret() {
 #[test]
 fn every_share_link_form_reads_as_the_same_ticket() {
     let ticket = ticket();
-    let pasted = format!("  {}\n", ticket.web_url());
+    let body = body(&ticket);
+    let pasted = format!("  {}\n", web_url(&ticket));
 
-    for link in [ticket.web_url(), ticket.app_url(), body(&ticket), pasted] {
+    for link in [
+        web_url(&ticket),
+        ticket.app_url(),
+        pasted,
+        format!("https://192.0.2.1/s/#{body}"),
+        format!("https://example.com:8443/a/b/s?x=1#{body}"),
+        body,
+    ] {
         assert_eq!(link.parse::<ShareTicket>(), Ok(ticket.clone()), "{link}");
     }
 }
 
 #[test]
-fn a_share_link_of_another_version_length_or_host_is_refused() {
+fn a_share_link_is_on_the_public_address_of_its_server() {
+    let ticket = ticket();
+    let body = body(&ticket);
+
+    for (address, link) in [
+        ("https://chat.example.com", "https://chat.example.com/s"),
+        ("https://chat.example.com/", "https://chat.example.com/s"),
+        ("HTTPS://Chat.example.com:443", "https://chat.example.com/s"),
+        (
+            "https://example.com:8443/a%20b/thingy/",
+            "https://example.com:8443/a%20b/thingy/s",
+        ),
+    ] {
+        let url = ticket.web_url(&address.parse().unwrap());
+        assert_eq!(url, format!("{link}#{body}"));
+        assert_eq!(url.parse::<ShareTicket>(), Ok(ticket.clone()), "{url}");
+    }
+
+    for address in [
+        "http://chat.example.com",
+        "https://user@chat.example.com",
+        "https://user:word@chat.example.com",
+        "https://chat.example.com?x=1",
+        "https://chat.example.com#x",
+        "chat.example.com",
+        "",
+    ] {
+        assert_eq!(
+            address.parse::<ShareAddress>(),
+            Err(NotShareAddress),
+            "{address}"
+        );
+    }
+}
+
+#[test]
+fn a_share_link_of_another_version_length_or_place_is_refused() {
     let good = URL_SAFE_NO_PAD.decode(body(&ticket())).unwrap();
     let read = |bytes: &[u8]| URL_SAFE_NO_PAD.encode(bytes).parse::<ShareTicket>();
 
@@ -67,8 +115,14 @@ fn a_share_link_of_another_version_length_or_host_is_refused() {
 
     let body = body(&ticket());
     for link in [
-        format!("https://example.com/s#{body}"),
-        format!("https://thingy.flashmind.com/x#{body}"),
+        format!("http://chat.example.com/s#{body}"),
+        format!("https://user@chat.example.com/s#{body}"),
+        format!("https://:word@chat.example.com/s#{body}"),
+        format!("https://chat.example.com/x#{body}"),
+        format!("https://chat.example.com/xs#{body}"),
+        format!("https://chat.example.com/s/x#{body}"),
+        format!("https://chat.example.com/#{body}"),
+        format!("https://chat.example.com/s?{body}"),
         format!("thingy://other#{body}"),
         "not a link".to_owned(),
         // Valid base64 of another first byte, too short to be a ticket.
@@ -233,7 +287,7 @@ fn printing_a_made_share_does_not_show_its_link() {
         id: uuid::Uuid::nil(),
         session_id: uuid::Uuid::nil(),
         title: "Trip".to_owned(),
-        url: Some(SecretText::new(ticket().web_url())),
+        url: Some(SecretText::new(web_url(&ticket()))),
         state: ShareState::Open,
         copy_sent: false,
         expires_at: 1,

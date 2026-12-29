@@ -1,4 +1,4 @@
-//! Publishes the server's webhooks on the owner's Cloudflare domain, over
+//! Publishes the server's webhooks and share page on the owner's Cloudflare domain, over
 //! Cloudflare's own MCP server: the calls that make a tunnel and its DNS
 //! record, undoing them, and the process.
 

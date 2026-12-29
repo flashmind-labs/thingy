@@ -6,12 +6,16 @@ use crate::{
     agent::models::ModelChoices,
     api::peer,
     app::{App, ServerTools, Sharing, testing::NoModel},
-    protocol::{ShareState, ShareTicket, SharedCopy, http},
+    protocol::{AddressProblem, ShareAddress, ShareState, ShareTicket, SharedCopy, http},
     store::{TestDb, test_chat, test_turn},
 };
 use flashmind::types::AgentLlmConfig;
 use iroh::SecretKey;
 use std::sync::Arc;
+
+fn address() -> Result<ShareAddress, AddressProblem> {
+    Ok("https://chat.example.com".parse().expect("an address"))
+}
 
 #[tokio::test]
 async fn a_share_keeps_the_previewed_text_and_only_a_hash_of_its_secret() {
@@ -38,7 +42,11 @@ async fn a_share_keeps_the_previewed_text_and_only_a_hash_of_its_secret() {
         .await
         .expect("a turn");
 
-    let preview = app.shares().preview(&user, chat).await.expect("a preview");
+    let preview = app
+        .shares()
+        .preview(&user, chat, None)
+        .await
+        .expect("a preview");
     let friend = SecretKey::generate().public();
     let person = Uuid::new_v4();
     sqlx::query(
@@ -51,7 +59,7 @@ async fn a_share_keeps_the_previewed_text_and_only_a_hash_of_its_secret() {
     .expect("a saved person");
     let made = app
         .shares()
-        .make(&user, chat, Some(person), &preview.digest)
+        .make(&user, chat, Some(person), &preview.digest, address())
         .await
         .expect("a share");
     assert_eq!(made.state, ShareState::Bound);
@@ -83,10 +91,14 @@ async fn a_share_keeps_the_previewed_text_and_only_a_hash_of_its_secret() {
     assert_eq!(listed[0].state, ShareState::Expired);
 
     // Cancelling drops the text, and an expired share stays expired.
-    let seen = app.shares().preview(&user, chat).await.expect("a preview");
+    let seen = app
+        .shares()
+        .preview(&user, chat, None)
+        .await
+        .expect("a preview");
     let open = app
         .shares()
-        .make(&user, chat, None, &seen.digest)
+        .make(&user, chat, None, &seen.digest, address())
         .await
         .expect("a share");
 

@@ -8,11 +8,11 @@ use crate::{
         auth::Tokens,
         peer,
         router::{Answer, Cx, Kind, Router, UpFrames},
-        ws,
+        share_page, ws,
     },
     app::{Admission, App},
     protocol::{
-        ApiError, DeviceKind, Op, Platform,
+        ApiError, DeviceKind, Op, Platform, SHARE_PATH,
         http::{
             self, ACCEPT_HEADER, CONTENT_TYPE, Compressor, Decompressor, ENCODING_HEADER,
             EVENTS_PATH, MAX_FRAME, PLATFORM_HEADER, REFUSED_HEADER, Refusal, SERVER_PATH,
@@ -84,6 +84,8 @@ pub async fn service(app: Arc<App>, key: &SecretKey, pulse: Pulse) -> Result<axu
         .route(WS_PATH, get(ws::upgrade))
         .route("/v1/{name}", post(request))
         .route("/webhooks/{token}", post(webhook))
+        .route(SHARE_PATH, get(share_page::page))
+        .route(&format!("{SHARE_PATH}/"), get(share_page::page))
         .with_state(Arc::new(service)))
 }
 

@@ -20,12 +20,15 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use iroh::EndpointId;
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
+use url::Url;
 use uuid::Uuid;
 
 /// The protocol one server speaks to another to fetch a shared chat.
 pub const SHARE_ALPN: &[u8] = b"thingy-share/1";
 
-const WEB_PREFIX: &str = "https://thingy.flashmind.com/s#";
+/// The page of a server that hands a share link to the app. It is under the
+/// server's public address, whatever path that has.
+pub const SHARE_PATH: &str = "/s";
 const APP_PREFIX: &str = "thingy://share#";
 const TICKET_VERSION: u8 = 1;
 /// The version, the server's ID and the secret.
@@ -46,6 +49,33 @@ impl fmt::Debug for ShareSecret {
     }
 }
 
+/// The public https address of a server, which its share links start with. It can
+/// have a port, and a path that a proxy puts before the server's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShareAddress(Url);
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("not an https address that share links can start with")]
+pub struct NotShareAddress;
+
+/// Whether `url` can be the address of a share link. A name or a password in it
+/// would go out with each link, or make it look like one of another host.
+fn is_web(url: &Url) -> bool {
+    url.scheme() == "https" && url.username().is_empty() && url.password().is_none()
+}
+
+impl FromStr for ShareAddress {
+    type Err = NotShareAddress;
+
+    fn from_str(address: &str) -> Result<Self, NotShareAddress> {
+        Url::parse(address)
+            .ok()
+            .filter(|url| is_web(url) && url.query().is_none() && url.fragment().is_none())
+            .map(Self)
+            .ok_or(NotShareAddress)
+    }
+}
+
 /// What a share link holds: the sender's server and the share's secret. It
 /// never holds an IP address or a relay.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,10 +93,16 @@ pub enum TicketError {
 }
 
 impl ShareTicket {
-    /// The link to send to a person. The ticket is in the fragment, so a
-    /// browser does not send it to the website.
-    pub fn web_url(&self) -> String {
-        format!("{WEB_PREFIX}{}", self.encode())
+    /// The link to send to a person, on the sender's own server. The ticket is in
+    /// the fragment, so a browser does not send it to that server or a proxy.
+    pub fn web_url(&self, ShareAddress(address): &ShareAddress) -> String {
+        let mut url = address.clone();
+        url.set_path(&format!(
+            "{}{SHARE_PATH}",
+            address.path().trim_end_matches('/')
+        ));
+        url.set_fragment(Some(&self.encode()));
+        url.into()
     }
 
     /// The link that opens the app.
@@ -83,16 +119,27 @@ impl ShareTicket {
     }
 }
 
+/// The ticket in web link `link`, on any https host. Whoever sent the link chose
+/// the host, so it says nothing of them, and nothing here opens it.
+fn web_ticket(link: &str) -> Option<String> {
+    let url = Url::parse(link).ok().filter(is_web)?;
+    let path = url.path();
+    path.strip_suffix('/')
+        .unwrap_or(path)
+        .ends_with(SHARE_PATH)
+        .then(|| url.fragment().map(str::to_owned))?
+}
+
 /// Reads a web link, an app link or the bare ticket.
 impl FromStr for ShareTicket {
     type Err = TicketError;
 
     fn from_str(link: &str) -> Result<Self, TicketError> {
         let link = link.trim();
-        let ticket = link
-            .strip_prefix(WEB_PREFIX)
-            .or_else(|| link.strip_prefix(APP_PREFIX))
-            .unwrap_or(link);
+        let ticket = match link.strip_prefix(APP_PREFIX) {
+            Some(ticket) => ticket.to_owned(),
+            None => web_ticket(link).unwrap_or_else(|| link.to_owned()),
+        };
         let bytes = URL_SAFE_NO_PAD
             .decode(ticket)
             .map_err(|_| TicketError::Malformed)?;
@@ -298,6 +345,32 @@ pub enum IncomingRefusal {
     Unknown,
 }
 
+/// Why a server can make no share link: they start with its public address.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    strum::EnumString,
+    strum::IntoStaticStr,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum AddressProblem {
+    /// It has none.
+    Missing,
+    /// It is no plain https address, as `ShareAddress` reads one.
+    NotHttps,
+    /// Cloudflare publishing set it before there were share links, and lets only
+    /// webhooks through until the owner publishes again.
+    PublishAgain,
+    #[serde(other)]
+    Unknown,
+}
+
 /// Names the exact text of a `SharePreview`, so that `MakeShare` shares what the
 /// user saw and nothing newer. Only the server that made it reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -309,6 +382,15 @@ ffi_structs! {
     pub struct SharePreview {
         pub copy: SharedCopy,
         pub digest: CopyDigest,
+        /// Why `MakeShare` would refuse it; `None` when the server can make links.
+        pub no_address: Option<NoShareAddress>,
+    }
+
+    /// What keeps a server from making share links.
+    pub struct NoShareAddress {
+        pub problem: AddressProblem,
+        /// Whether the caller may set the server's public address.
+        pub can_set: bool,
     }
 
     /// The text of a chat, as it is sent.

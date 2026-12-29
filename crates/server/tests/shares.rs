@@ -3,7 +3,7 @@
 //! tests with two servers, `added` those of a copy that became a chat,
 //! `asks` those of what the assistant may keep from such a chat, `commands` those
 //! of what it may do there, or on an event from outside, `addresses` those of what
-//! it may open there, and `cards` those of what a card says, and what a yes to it
+//! it may open there, `links` those of what a link starts with and the page behind it, and `cards` those of what a card says, and what a yes to it
 //! covers.
 
 #[path = "shares/added.rs"]
@@ -16,6 +16,8 @@ mod asks;
 mod cards;
 #[path = "shares/commands.rs"]
 mod commands;
+#[path = "shares/links.rs"]
+mod links;
 #[path = "shares/peers.rs"]
 mod peers;
 
@@ -51,8 +53,8 @@ use thingy_server::{
     browser::BrowserHost,
     protocol::{
         ApiError, Approval, CancelShare, Chat, CopyDigest, DeleteSession, ListShares, MakeShare,
-        OpenShare, PreviewShare, RenameSession, SecretText, SharePreview, ShareSecret, ShareState,
-        ShareTicket, SharedCopy, Speaker, Upload, client::Client,
+        OpenShare, PreviewShare, RenameSession, SecretText, ShareAddress, SharePreview,
+        ShareSecret, ShareState, ShareTicket, SharedCopy, Speaker, Upload, client::Client,
     },
     push::Pulse,
     store::{CreateRun, FinishedTurn, RunStatus, Step, StepBody, TestDb, TurnRecord},
@@ -309,6 +311,8 @@ struct Setup {
     iroh: bool,
     times: ShareTimes,
     name: Option<&'static str>,
+    /// The public address in its config, which its links start with.
+    public_url: Option<&'static str>,
     browser: Option<BrowserHost>,
     /// Whether it has the tools that read web pages.
     web: bool,
@@ -328,6 +332,7 @@ impl Default for Setup {
                 ..ShareTimes::default()
             },
             name: None,
+            public_url: Some("https://chat.example.com"),
             browser: None,
             web: false,
             command_idle: None,
@@ -355,6 +360,7 @@ impl Harness {
         let tools = ServerTools {
             sharing: setup.sharing,
             share_times: setup.times,
+            public_url: setup.public_url.map(str::to_owned),
             browser: setup.browser.clone(),
             firecrawl_key: setup.web.then(|| "test".into()),
             command_idle: setup.command_idle,
@@ -505,6 +511,12 @@ impl Harness {
             .expect("the turn is saved");
     }
 
+    /// What its share links start with.
+    async fn address(&self) -> ShareAddress {
+        let address = self.app.share_address().await.expect("the settings");
+        address.expect("a public https address")
+    }
+
     /// The preview of `chat`, with the digest that a share of it needs.
     async fn preview(&self, chat: Uuid) -> SharePreview {
         let preview = PreviewShare { session_id: chat };
@@ -647,7 +659,7 @@ async fn a_share_holds_only_text() {
     let url = made.url.expect("the new share has a link");
     let ticket: ShareTicket = url.expose().parse().expect("a share link");
     assert_eq!(ticket.server, h.server);
-    assert_eq!(url.expose(), ticket.web_url());
+    assert_eq!(url.expose(), ticket.web_url(&h.address().await));
 
     // The link is given once.
     let listed = client.call(&ListShares {}).await.expect("the shares");
@@ -911,14 +923,18 @@ async fn a_share_of_another_account_is_not_found() {
     let made = h.client().call(&make).await.expect("a share");
     let other = h.other().await;
     let shares = h.app.shares();
+    let address = h.address().await;
 
     assert_eq!(
-        shares.preview(&other, chat).await.expect_err("not theirs"),
+        shares
+            .preview(&other, chat, None)
+            .await
+            .expect_err("not theirs"),
         ApiError::NotFound {}
     );
     assert_eq!(
         shares
-            .make(&other, chat, None, &make.digest)
+            .make(&other, chat, None, &make.digest, Ok(address))
             .await
             .expect_err("not theirs"),
         ApiError::NotFound {}
@@ -965,7 +981,7 @@ async fn sharing_needs_iroh_and_a_saved_key() {
         let client = h.client();
         let make = h.make(chat, None).await;
         let open = OpenShare {
-            link: SecretText::new(link.web_url()),
+            link: SecretText::new(link.app_url()),
         };
 
         for refusal in [

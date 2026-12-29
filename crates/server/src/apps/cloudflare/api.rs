@@ -24,8 +24,9 @@ const SCRIPT: &str = r#"const r = await fetch("https://api.cloudflare.com/client
 return { status: r.status, body: await r.json().catch(() => null) };"#;
 /// The record types a proxied CNAME cannot share a name with.
 const IN_THE_WAY: [&str; 3] = ["A", "AAAA", "CNAME"];
-/// All the internet may reach: deliveries to a webhook, whose token is one path segment.
-const OPEN_PATHS: &str = "^/webhooks/[^/]+$";
+/// All the internet may reach: deliveries to a webhook, whose token is one path
+/// segment, and the page of share links (`SHARE_PATH`).
+const OPEN_PATHS: &str = "^/(webhooks/[^/]+|s/?)$";
 
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Zone {
@@ -73,8 +74,13 @@ pub(crate) struct Site {
     /// Where the tunnel sends requests, as it was when it was made.
     pub(crate) origin: String,
     /// False for a tunnel made when all of the server was reachable: it must not run again.
+    /// True for one that opens `OPEN_PATHS`.
     #[serde(default)]
     pub(crate) webhooks_only: bool,
+    /// False for a tunnel made when `OPEN_PATHS` held no share page. Its paths change only
+    /// with the owner's sign-in, when they publish again.
+    #[serde(default)]
+    pub(crate) share_page: bool,
 }
 
 impl Site {
@@ -264,6 +270,7 @@ impl<'a> Api<'a> {
             token,
             origin: plan.origin.to_owned(),
             webhooks_only: true,
+            share_page: true,
         })
     }
 
