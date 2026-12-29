@@ -23,15 +23,24 @@ test("a disconnect shows a bar over a window that stays usable, and recovery pre
   await expect(draft).toHaveValue("Keep these words");
 });
 
-test("windows opened offline show retries, including the quick bar", async ({ page }) => {
+test("a window opened offline shows retries, and the quick bar only makes messages wait", async ({ page }) => {
   await page.setViewportSize({ width: 460, height: 520 });
   await openDesktop(page, { server_connection: true });
   const retry = page.getByRole("button", { name: "Retry now" });
   await expect(retry).toBeInViewport();
-  await page.goto("https://app.test/index.html");
-  await expect(retry).toBeInViewport();
   await page.evaluate(() => window.__navigation.emit("server-reconnecting", false));
   await expect(retry).toHaveCount(0);
+
+  await page.clock.install({ time: 0 });
+  await page.goto("https://app.test/index.html");
+  const ask = page.locator("#ask");
+  await expect(ask).toBeVisible();
+  await page.evaluate(() => window.__navigation.hold("send_prompt"));
+  await page.clock.runFor(3000);
+  await expect(page.locator(".server-reconnect")).toHaveCount(0);
+  await ask.fill("First");
+  await ask.press("Enter");
+  await expect(page.getByText("Not sent yet, goes out once reconnected")).toBeVisible();
 });
 
 test("messages sent while disconnected wait and go out on reconnecting", async ({ page }) => {

@@ -10,12 +10,17 @@ const BAR_AFTER_MS = 2000;
 /// True as soon as the server is lost, so messages wait from then on.
 export const useReconnecting = create<boolean>(() => false);
 
-/// Each window listens before reading the initial state. A newer event
-/// supersedes any snapshot still crossing the native bridge.
+/// Follows the connection and shows the bar while it is lost.
 export function mountServerConnection() {
-  const snapshot = latest();
   const scope = createDocumentScope<"connection">();
   scope.set([{ slot: "connection", host: document.body, content: <ServerConnection /> }]);
+  followServerConnection();
+}
+
+/// Each window listens before reading the initial state. A newer event
+/// supersedes any snapshot still crossing the native bridge.
+export function followServerConnection() {
+  const snapshot = latest();
 
   async function read() {
     const value = await snapshot.run(invoke("server_connection", { retry: false }));
