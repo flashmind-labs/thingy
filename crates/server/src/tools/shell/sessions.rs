@@ -591,18 +591,19 @@ impl Tool for Scrubbed {
 
         // A saved secret's value never goes out in what a tool sends or keeps either.
         if !marks.is_empty() {
-            let saved = Scrubber::named(marks.iter().map(|(mark, value)| (mark.as_str(), *value)));
+            let saved = Scrubber::named(marks.iter().map(|(mark, value)| (mark.as_str(), value)));
             hide_in_args(&mut ctx.args, &saved);
         }
 
         let mut result = self.tool.execute(ctx).await?;
+        let marks = self.vault.marks();
         let typed = self.app.terminals().secrets(&self.owner);
 
         if !typed.is_empty() || !marks.is_empty() {
             let scrub = Scrubber::named(
                 marks
                     .iter()
-                    .map(|(mark, value)| (mark.as_str(), *value))
+                    .map(|(mark, value)| (mark.as_str(), value))
                     .chain(typed.iter().map(|secret| (thingy_terminal::MARK, secret))),
             );
             hide(&mut result, &scrub);

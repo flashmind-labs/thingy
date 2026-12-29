@@ -12,10 +12,13 @@
 use crate::{
     account::user::User,
     app::App,
-    apps::permissions::{ApprovalPayload, Approved, Asker, CardAnswer, DENIED, SKIPPED},
+    apps::{
+        onepassword::OnePasswordItem,
+        permissions::{ApprovalPayload, Approved, Asker, CardAnswer, DENIED, SKIPPED},
+    },
     protocol::{Approval, ApprovalDecision, ApprovalField},
     store::{ChatAllow, OpenedSecret},
-    vault::{Lease, proxy::Grant},
+    vault::{HostPattern, Lease, SecretName, proxy::Grant},
 };
 use flashmind::{core::CancellationToken, types::tool::ToolResult};
 use secrecy::SecretString;
@@ -30,55 +33,118 @@ pub(crate) const ALLOW_APP: &str = "secrets";
 /// The card's app.
 pub(crate) const CARD_APP: &str = "Secrets";
 
-/// The user's secrets that open, for a turn.
+/// One secret entry visible in a turn: either opened locally or lazy from 1Password.
+enum Entry<'a> {
+    Local(&'a OpenedSecret),
+    OnePassword(&'a OnePasswordItem),
+}
+
+impl<'a> Entry<'a> {
+    fn name(&self) -> &'a SecretName {
+        match self {
+            Self::Local(s) => &s.name,
+            Self::OnePassword(item) => &item.name,
+        }
+    }
+
+    fn hosts(&self) -> &'a [HostPattern] {
+        match self {
+            Self::Local(s) => &s.hosts,
+            Self::OnePassword(item) => &item.hosts,
+        }
+    }
+}
+
+/// The user's secrets that open, plus metadata for 1Password items (revealed only on lease).
 #[derive(Default)]
 pub(crate) struct Vault {
     secrets: Vec<OpenedSecret>,
+    onepassword: Vec<OnePasswordItem>,
+    /// 1Password values revealed during this turn, kept so tool output scrubbing still hides them.
+    revealed: std::sync::Mutex<Vec<(String, SecretString)>>,
 }
 
 impl Vault {
-    /// The user's secrets; none when they cannot be read.
+    /// The user's local secrets and 1Password item metadata (no 1Password values revealed).
     pub(crate) async fn load(app: &App, user: &User) -> Self {
-        match user.open_secrets(&app.credential_key).await {
-            Ok(secrets) => Self { secrets },
+        let secrets = match user.open_secrets(&app.credential_key).await {
+            Ok(secrets) => secrets,
             Err(error) => {
                 log::warn!("secrets: unable to open the user's: {error:#}");
-                Self::default()
+                Vec::new()
             }
+        };
+        let local_names: HashSet<&str> = secrets.iter().map(|s| s.name.as_ref()).collect();
+        let onepassword = user
+            .onepassword_items()
+            .await
+            .into_iter()
+            .filter(|item| !local_names.contains(item.name.as_ref()))
+            .collect();
+
+        Self {
+            secrets,
+            onepassword,
+            revealed: std::sync::Mutex::default(),
         }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.secrets.is_empty()
+        self.secrets.is_empty() && self.onepassword.is_empty()
     }
 
     /// Each value and the mark that hides it, such as `[SECRET:GITHUB_TOKEN]`.
-    pub(crate) fn marks(&self) -> Vec<(String, &SecretString)> {
-        self.secrets
+    pub(crate) fn marks(&self) -> Vec<(String, SecretString)> {
+        let mut out: Vec<(String, SecretString)> = self
+            .secrets
             .iter()
-            .map(|secret| (format!("[SECRET:{}]", secret.name), &secret.value))
-            .collect()
+            .map(|secret| (format!("[SECRET:{}]", secret.name), secret.value.clone()))
+            .collect();
+        out.extend(crate::lock(&self.revealed).iter().cloned());
+        out
+    }
+
+    fn record_revealed(&self, name: &SecretName, value: &SecretString) {
+        let mark = format!("[SECRET:{name}]");
+        let mut revealed = crate::lock(&self.revealed);
+
+        if !revealed.iter().any(|(m, _)| m == &mark) {
+            revealed.push((mark, value.clone()));
+        }
     }
 
     /// The names and hosts, for the model: never the values.
     pub(crate) fn describe(&self) -> String {
         self.secrets
             .iter()
-            .map(|secret| format!("{} ({})", secret.name, hosts(secret)))
+            .map(|secret| format!("{} ({})", secret.name, hosts_of(&secret.hosts)))
+            .chain(
+                self.onepassword
+                    .iter()
+                    .map(|item| format!("{} ({})", item.name, hosts_of(&item.hosts))),
+            )
             .collect::<Vec<_>>()
             .join(", ")
     }
 
-    fn find(&self, name: &str) -> Option<&OpenedSecret> {
-        self.secrets
+    fn find(&self, name: &str) -> Option<Entry<'_>> {
+        if let Some(local) = self
+            .secrets
             .iter()
             .find(|secret| secret.name.as_ref() == name)
+        {
+            return Some(Entry::Local(local));
+        }
+
+        self.onepassword
+            .iter()
+            .find(|item| item.name.as_ref() == name)
+            .map(Entry::OnePassword)
     }
 }
 
-fn hosts(secret: &OpenedSecret) -> String {
-    secret
-        .hosts
+fn hosts_of(hosts: &[HostPattern]) -> String {
+    hosts
         .iter()
         .map(ToString::to_string)
         .collect::<Vec<_>>()
@@ -129,13 +195,13 @@ struct Allowed {
 
 impl Allowed {
     /// Allowed in the chat, or for good on each of its hosts.
-    fn covers(&self, secret: &OpenedSecret) -> bool {
-        let name = secret.name.as_ref();
+    fn covers(&self, secret: &Entry<'_>) -> bool {
+        let name = secret.name().as_ref();
 
         self.chat.contains(name)
             || self.always.get(name).is_some_and(|hosts| {
                 secret
-                    .hosts
+                    .hosts()
                     .iter()
                     .all(|host| hosts.contains(&host.to_string()))
             })
@@ -269,25 +335,51 @@ impl CommandSecrets {
             )));
         };
 
-        Ok(proxy.lease(
-            picked
-                .into_iter()
-                .map(|secret| Grant {
-                    name: secret.name.clone(),
-                    value: secret.value.clone(),
-                    hosts: secret.hosts.clone(),
-                })
-                .collect(),
-        ))
+        let mut grants = Vec::with_capacity(picked.len());
+
+        for entry in picked {
+            match entry {
+                Entry::Local(secret) => {
+                    grants.push(Grant {
+                        name: secret.name.clone(),
+                        value: secret.value.clone(),
+                        hosts: secret.hosts.clone(),
+                    });
+                }
+                Entry::OnePassword(item) => {
+                    let value = self
+                        .user
+                        .reveal_onepassword_secret(&item.item_id, &item.vault_id)
+                        .await
+                        .map_err(|error| {
+                            Box::new(ToolResult::failure(
+                                id,
+                                format!("Could not read {} from 1Password: {error}", item.name),
+                            ))
+                        })?;
+                    self.vault.record_revealed(&item.name, &value);
+                    grants.push(Grant {
+                        name: item.name.clone(),
+                        value,
+                        hosts: item.hosts.clone(),
+                    });
+                }
+            }
+        }
+
+        Ok(proxy.lease(grants))
     }
 
     /// Those of `secrets` the user has not allowed yet.
-    fn unallowed<'a>(&self, secrets: &[&'a OpenedSecret]) -> Vec<&'a OpenedSecret> {
+    fn unallowed<'a>(&self, secrets: &[Entry<'a>]) -> Vec<Entry<'a>> {
         let allowed = crate::lock(&self.allowed);
         secrets
             .iter()
-            .copied()
             .filter(|secret| !allowed.covers(secret))
+            .map(|secret| match secret {
+                Entry::Local(s) => Entry::Local(s),
+                Entry::OnePassword(item) => Entry::OnePassword(item),
+            })
             .collect()
     }
 
@@ -296,7 +388,7 @@ impl CommandSecrets {
     async fn ask(
         &self,
         asker: &dyn Asker,
-        secrets: &[&OpenedSecret],
+        secrets: &[Entry<'_>],
         command: &str,
         id: &str,
         cancel: &CancellationToken,
@@ -327,9 +419,9 @@ impl CommandSecrets {
 
     /// Keeps `secrets` allowed as the card's answer says: not at all for
     /// Allow, for the chat, or for good on their hosts.
-    async fn allow(&self, secrets: &[&OpenedSecret], answer: AllowFor) {
+    async fn allow(&self, secrets: &[Entry<'_>], answer: AllowFor) {
         for secret in secrets {
-            let name = secret.name.to_string();
+            let name = secret.name().to_string();
 
             match answer {
                 AllowFor::Once => {}
@@ -346,7 +438,7 @@ impl CommandSecrets {
                     crate::lock(&self.allowed).chat.insert(name);
                 }
                 AllowFor::Always => {
-                    if let Err(error) = self.user.allow_secret(&name, &secret.hosts).await {
+                    if let Err(error) = self.user.allow_secret(&name, secret.hosts()).await {
                         log::warn!("secrets: unable to keep an allow for good: {error:#}");
                     }
 
@@ -354,7 +446,7 @@ impl CommandSecrets {
                         .always
                         .entry(name)
                         .or_default()
-                        .extend(secret.hosts.iter().map(ToString::to_string));
+                        .extend(secret.hosts().iter().map(ToString::to_string));
                 }
             }
         }
@@ -362,17 +454,17 @@ impl CommandSecrets {
 }
 
 /// "GITHUB_TOKEN for api.github.com; NPM_TOKEN for registry.npmjs.org".
-fn uses(secrets: &[&OpenedSecret]) -> String {
+fn uses(secrets: &[Entry<'_>]) -> String {
     secrets
         .iter()
-        .map(|secret| format!("{} for {}", secret.name, hosts(secret)))
+        .map(|secret| format!("{} for {}", secret.name(), hosts_of(secret.hosts())))
         .collect::<Vec<_>>()
         .join("; ")
 }
 
 /// The card asking to use `secrets` for `command`: "use GITHUB_TOKEN for
 /// api.github.com".
-pub(crate) fn card(secrets: &[&OpenedSecret], command: &str) -> Approval {
+fn card(secrets: &[Entry<'_>], command: &str) -> Approval {
     let field = |label: &str, value: String| ApprovalField {
         label: label.to_owned(),
         value,

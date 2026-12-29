@@ -1,14 +1,13 @@
-//! 1Password Service Account integration: reads vaults and items via the
-//! official `op` CLI using `OP_SERVICE_ACCOUNT_TOKEN` and maps them into
-//! secrets for Thingy's secrets proxy.
+//! 1Password Service Account integration: reads vault and item metadata via the
+//! official `op` CLI using `OP_SERVICE_ACCOUNT_TOKEN`, and reveals a single
+//! item's secret value on demand only when the secrets proxy leases it.
 
 use crate::{
     protocol::{OnePasswordSecretSummary, OnePasswordVault},
-    store::{OpenedSecret, SecretRow},
+    store::SecretRow,
     vault::{HostPattern, SecretName},
 };
 use chrono::{DateTime, Utc};
-use futures::stream::{self, StreamExt};
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use std::{
@@ -31,8 +30,6 @@ const DEFAULT_BINARY: &str = "/usr/local/bin/op";
 const BIN_ENV: &str = "THINGY_OP_BIN";
 /// Maximum time a single `op` command may take.
 const CMD_TIMEOUT: Duration = Duration::from_secs(15);
-/// Maximum concurrent `op item get` calls when loading a vault.
-const MAX_CONCURRENT_GETS: usize = 4;
 /// Minimum secret value length (matches `api/secrets.rs`).
 const MIN_VALUE: usize = 8;
 /// Maximum secret value length (matches `api/secrets.rs`).
@@ -53,6 +50,8 @@ pub(crate) enum OnePasswordError {
     Unauthorized,
     #[error("This Service Account token has no vault access. Grant it read access to a vault.")]
     NoVaults,
+    #[error("1Password item has no usable secret value (must be 8 to 16384 characters).")]
+    NoSecretValue,
     #[error("Could not reach 1Password. Try again in a moment.")]
     Unreachable(String),
     #[error("1Password returned data Thingy could not read.")]
@@ -115,11 +114,11 @@ impl Install {
             .collect())
     }
 
-    /// Loads all vaults and eligible secrets accessible to `token`.
-    pub(crate) async fn load(
+    /// Lists vaults and item metadata accessible to `token` without revealing any secret values.
+    pub(crate) async fn list(
         &self,
         token: &SecretString,
-    ) -> Result<LoadedVaults, OnePasswordError> {
+    ) -> Result<ListedVaults, OnePasswordError> {
         if !token.expose_secret().starts_with("ops_") {
             return Err(OnePasswordError::NotServiceAccountToken);
         }
@@ -134,69 +133,76 @@ impl Install {
         let summaries: Vec<OpItemSummary> = serde_json::from_slice(&raw_items)
             .map_err(|e| OnePasswordError::Unreadable(e.to_string()))?;
 
-        let fetches = stream::iter(summaries)
-            .map(|summary| {
-                let binary = self.clone();
-                let token = token.clone();
-                async move {
-                    let read = OpRead::ItemGet {
-                        id: summary.id.as_str(),
-                        vault_id: summary.vault.id.as_str(),
-                    };
-                    match binary.run(&token, read).await {
-                        Ok(bytes) => match serde_json::from_slice::<OpItemDetail>(&bytes) {
-                            Ok(detail) => Some(detail),
-                            Err(error) => {
-                                log::warn!(
-                                    "onepassword: skipping unreadable item {}: {error}",
-                                    summary.id
-                                );
-                                None
-                            }
-                        },
-                        Err(error) => {
-                            log::warn!("onepassword: failed to read item {}: {error}", summary.id);
-                            None
-                        }
-                    }
-                }
-            })
-            .buffer_unordered(MAX_CONCURRENT_GETS)
-            .collect::<Vec<_>>()
-            .await;
-
         let mut seen_names = HashSet::new();
-        let mut secrets = Vec::new();
+        let mut items = Vec::new();
         let mut skipped_no_hosts = 0usize;
 
-        for detail in fetches.into_iter().flatten() {
-            let Some(name) = secret_name_from_title(&detail.title) else {
+        for summary in summaries {
+            let Some(name) = secret_name_from_title(&summary.title) else {
                 continue;
             };
-            let hosts = extract_hosts(&detail);
+            let hosts = extract_url_hosts(&summary.urls);
 
             if hosts.is_empty() {
                 skipped_no_hosts += 1;
                 continue;
             }
 
-            let Some(mapped) = map_item(name, hosts, detail) else {
+            if !seen_names.insert(name.clone()) {
                 continue;
+            }
+
+            let now = Utc::now();
+            let created_at = summary.created_at.unwrap_or(now);
+            let updated_at = summary.updated_at.unwrap_or(created_at);
+            let row = SecretRow {
+                name: name.to_string(),
+                hosts: hosts.iter().map(ToString::to_string).collect(),
+                created_at,
+                updated_at,
+                unreadable: false,
+                source: Some(SOURCE.to_owned()),
             };
 
-            if seen_names.insert(mapped.opened.name.clone()) {
-                secrets.push(mapped);
-            }
+            items.push(OnePasswordItem {
+                name,
+                hosts,
+                item_id: summary.id,
+                vault_id: summary.vault.id,
+                row,
+            });
         }
 
-        secrets.sort_by(|a, b| a.row.name.cmp(&b.row.name));
+        items.sort_by(|a, b| a.row.name.cmp(&b.row.name));
         let warnings = permission_warnings(&vaults, skipped_no_hosts);
 
-        Ok(LoadedVaults {
+        Ok(ListedVaults {
             vaults,
-            secrets,
+            items,
             warnings,
         })
+    }
+
+    /// Reveals the secret value of a single item on demand for a proxy lease.
+    pub(crate) async fn reveal(
+        &self,
+        token: &SecretString,
+        item_id: &str,
+        vault_id: &str,
+    ) -> Result<SecretString, OnePasswordError> {
+        let raw = self
+            .run(
+                token,
+                OpRead::ItemGet {
+                    id: item_id,
+                    vault_id,
+                },
+            )
+            .await?;
+        let detail: OpItemDetail = serde_json::from_slice(&raw)
+            .map_err(|e| OnePasswordError::Unreadable(e.to_string()))?;
+
+        extract_value(&detail.fields).ok_or(OnePasswordError::NoSecretValue)
     }
 
     async fn run(&self, token: &SecretString, op: OpRead<'_>) -> Result<Vec<u8>, OnePasswordError> {
@@ -269,26 +275,30 @@ enum OpRead<'a> {
     ItemGet { id: &'a str, vault_id: &'a str },
 }
 
-/// A 1Password item mapped into both its display row and opened proxy secret.
-pub(crate) struct OnePasswordSecret {
+/// Metadata for one 1Password item (never holds its secret value).
+#[derive(Clone)]
+pub(crate) struct OnePasswordItem {
+    pub(crate) name: SecretName,
+    pub(crate) hosts: Vec<HostPattern>,
+    pub(crate) item_id: String,
+    pub(crate) vault_id: String,
     pub(crate) row: SecretRow,
-    pub(crate) opened: OpenedSecret,
 }
 
-/// Snapshot of a user's 1Password vaults and mapped secrets.
-pub(crate) struct LoadedVaults {
+/// Snapshot of a user's 1Password vaults and item metadata (no secret values).
+pub(crate) struct ListedVaults {
     pub(crate) vaults: Vec<OnePasswordVault>,
-    pub(crate) secrets: Vec<OnePasswordSecret>,
+    pub(crate) items: Vec<OnePasswordItem>,
     pub(crate) warnings: Vec<String>,
 }
 
-impl LoadedVaults {
+impl ListedVaults {
     pub(crate) fn summaries(&self) -> Vec<OnePasswordSecretSummary> {
-        self.secrets
+        self.items
             .iter()
-            .map(|s| OnePasswordSecretSummary {
-                name: s.row.name.clone(),
-                hosts: s.row.hosts.clone(),
+            .map(|item| OnePasswordSecretSummary {
+                name: item.row.name.clone(),
+                hosts: item.row.hosts.clone(),
             })
             .collect()
     }
@@ -323,7 +333,7 @@ fn permission_warnings(vaults: &[OnePasswordVault], skipped_no_hosts: usize) -> 
             "items"
         };
         warnings.push(format!(
-            "Skipped {skipped_no_hosts} {noun} with no website URL or hosts field."
+            "Skipped {skipped_no_hosts} {noun} with no website URL."
         ));
     }
 
@@ -339,7 +349,14 @@ struct OpVault {
 #[derive(Deserialize)]
 struct OpItemSummary {
     id: String,
+    title: String,
     vault: OpVaultRef,
+    #[serde(default)]
+    urls: Vec<OpUrl>,
+    #[serde(default)]
+    created_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    updated_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Deserialize)]
@@ -349,15 +366,8 @@ struct OpVaultRef {
 
 #[derive(Deserialize)]
 struct OpItemDetail {
-    title: String,
-    #[serde(default)]
-    urls: Vec<OpUrl>,
     #[serde(default)]
     fields: Vec<OpField>,
-    #[serde(default)]
-    created_at: Option<DateTime<Utc>>,
-    #[serde(default)]
-    updated_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Deserialize)]
@@ -415,14 +425,15 @@ pub(crate) fn secret_name_from_title(title: &str) -> Option<SecretName> {
     truncated.parse::<SecretName>().ok()
 }
 
-/// Extracts allowed `HostPattern`s from an item's `urls` and any `hosts` / `allowed_hosts` / `hostname` field.
-fn extract_hosts(detail: &OpItemDetail) -> Vec<HostPattern> {
+/// Extracts allowed `HostPattern`s from an item's `urls` list.
+fn extract_url_hosts(urls: &[OpUrl]) -> Vec<HostPattern> {
     let mut patterns = Vec::new();
-    let mut push_host = |raw: &str| {
-        let trimmed = raw.trim();
+
+    for url in urls {
+        let trimmed = url.href.trim();
 
         if trimmed.is_empty() || patterns.len() >= MAX_HOSTS {
-            return;
+            continue;
         }
 
         let candidate = if trimmed.contains("://") {
@@ -444,26 +455,6 @@ fn extract_hosts(detail: &OpItemDetail) -> Vec<HostPattern> {
             && !patterns.contains(&pattern)
         {
             patterns.push(pattern);
-        }
-    };
-
-    for url in &detail.urls {
-        push_host(&url.href);
-    }
-
-    for field in &detail.fields {
-        let label = field.label.trim().to_ascii_lowercase();
-        let id = field.id.trim().to_ascii_lowercase();
-
-        let is_hosts_field = matches!(
-            label.as_str(),
-            "hosts" | "allowed_hosts" | "allowed hosts" | "host" | "hostname"
-        ) || matches!(id.as_str(), "hosts" | "allowed_hosts" | "hostname");
-
-        if is_hosts_field && let Some(value) = field.value.as_deref() {
-            for part in value.split(|c: char| c == ',' || c.is_whitespace()) {
-                push_host(part);
-            }
         }
     }
 
@@ -500,27 +491,4 @@ fn extract_value(fields: &[OpField]) -> Option<SecretString> {
                 )
             })
         })
-}
-
-fn map_item(
-    name: SecretName,
-    hosts: Vec<HostPattern>,
-    detail: OpItemDetail,
-) -> Option<OnePasswordSecret> {
-    let value = extract_value(&detail.fields)?;
-    let now = Utc::now();
-    let created_at = detail.created_at.unwrap_or(now);
-    let updated_at = detail.updated_at.unwrap_or(created_at);
-
-    let row = SecretRow {
-        name: name.to_string(),
-        hosts: hosts.iter().map(ToString::to_string).collect(),
-        created_at,
-        updated_at,
-        unreadable: false,
-        source: Some(SOURCE.to_owned()),
-    };
-    let opened = OpenedSecret { name, hosts, value };
-
-    Some(OnePasswordSecret { row, opened })
 }

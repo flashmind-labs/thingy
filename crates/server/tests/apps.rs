@@ -2460,23 +2460,26 @@ async fn onepassword_connects_lists_secrets_and_disconnects() {
     use std::os::unix::fs::PermissionsExt;
 
     let dir = tempfile::tempdir().unwrap();
+    let reveal_log = dir.path().join("reveals.log");
     let fake_op = dir.path().join("op");
     std::fs::write(
         &fake_op,
-        r#"#!/bin/sh
+        format!(
+            r#"#!/bin/sh
 if [ "$OP_SERVICE_ACCOUNT_TOKEN" != "ops_valid_token_9876" ]; then
   echo "[ERROR] invalid service account token" >&2
   exit 1
 fi
 case "$1 $2" in
   "vault list")
-    printf '[{"id":"v1","name":"Thingy"}]\n'
+    printf '[{{"id":"v1","name":"Thingy"}}]\n'
     ;;
   "item list")
-    printf '[{"id":"i1","vault":{"id":"v1"}}]\n'
+    printf '[{{"id":"i1","title":"GitHub Token","vault":{{"id":"v1"}},"urls":[{{"href":"https://api.github.com"}}]}}]\n'
     ;;
   "item get")
-    printf '{"title":"GitHub Token","urls":[{"href":"https://api.github.com"}],"fields":[{"id":"credential","type":"CONCEALED","label":"credential","value":"ghp_example_secret_123456"}]}\n'
+    echo "$*" >> "{}"
+    printf '{{"fields":[{{"id":"credential","type":"CONCEALED","label":"credential","value":"ghp_example_secret_123456"}}]}}\n'
     ;;
   *)
     echo "unexpected args: $*" >&2
@@ -2484,6 +2487,8 @@ case "$1 $2" in
     ;;
 esac
 "#,
+            reveal_log.display()
+        ),
     )
     .unwrap();
     std::fs::set_permissions(&fake_op, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -2545,6 +2550,9 @@ esac
     let refreshed = c.call(&RefreshOnePassword {}).await.unwrap();
     assert!(refreshed.connected);
     assert_eq!(refreshed.secret_count, 1);
+
+    // Connecting, listing, and refreshing must never reveal secret values via `op item get`.
+    assert!(!reveal_log.exists());
 
     let disconnected = c.call(&SetOnePassword { token: None }).await.unwrap();
     assert!(!disconnected.connected);

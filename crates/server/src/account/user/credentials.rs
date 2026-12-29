@@ -96,25 +96,13 @@ impl User {
         self.store.forget_secret_allow(&self.key, name, host).await
     }
 
-    /// The user's secrets that open, with their values.
+    /// The user's locally saved secrets that open, with their values.
+    /// 1Password secrets are never opened here; they are revealed on demand when leased.
     pub async fn open_secrets(
         &self,
         key: &crate::account::credentials::CredentialKey,
     ) -> Result<Vec<crate::store::OpenedSecret>> {
-        let mut opened = self.store.open_secrets(&self.key, key).await?;
-        let local_names: std::collections::HashSet<String> = opened
-            .iter()
-            .map(|secret| secret.name.as_ref().to_owned())
-            .collect();
-
-        for secret in self.onepassword_opened_secrets().await {
-            if !local_names.contains(secret.name.as_ref()) {
-                opened.push(secret);
-            }
-        }
-
-        opened.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(opened)
+        self.store.open_secrets(&self.key, key).await
     }
 
     /// The user's secrets with their hosts, without their values.
@@ -132,20 +120,41 @@ impl User {
         }
 
         let mut opened = self.open_secrets(&self.credential_key).await?;
+        let mut onepassword: Option<Vec<crate::apps::onepassword::OnePasswordItem>> = None;
         let mut grants = Vec::new();
 
         for name in names {
-            let at = opened
+            if let Some(at) = opened
                 .iter()
                 .position(|secret| secret.name.as_ref() == name.as_ref())
+            {
+                let secret = opened.swap_remove(at);
+                grants.push(crate::vault::proxy::Grant {
+                    name: secret.name,
+                    value: secret.value,
+                    hosts: secret.hosts,
+                });
+                continue;
+            }
+
+            let items = match onepassword.as_ref() {
+                Some(items) => items,
+                None => onepassword.insert(self.onepassword_items().await),
+            };
+            let item = items
+                .iter()
+                .find(|item| item.name.as_ref() == name.as_ref())
                 .with_context(|| {
                     format!("It needs the secret {name}, which is not in Settings > Secrets")
                 })?;
-            let secret = opened.swap_remove(at);
+            let value = self
+                .reveal_onepassword_secret(&item.item_id, &item.vault_id)
+                .await
+                .with_context(|| format!("Unable to read {name} from 1Password"))?;
             grants.push(crate::vault::proxy::Grant {
-                name: secret.name,
-                value: secret.value,
-                hosts: secret.hosts,
+                name: item.name.clone(),
+                value,
+                hosts: item.hosts.clone(),
             });
         }
 
