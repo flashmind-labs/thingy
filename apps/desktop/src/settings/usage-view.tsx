@@ -1,11 +1,14 @@
+import { lazy, Suspense } from "react";
 import { formatAgo } from "../ui/format.ts";
 import { Spinner } from "../ui/kit.tsx";
 import { usageColor, UsageChart } from "./usage-chart.tsx";
 import {
-  agentName, allTokens, COLORED, cost, GROUPS, logLine, PERIODS, share, subjectKey, subjectName, sumRows, sumTotals, tokens, usageLines, within,
+  agentName, allTokens, COLORED, cost, GROUPS, logLine, PERIODS, share, subjectAbout, subjectKey, subjectName, sumRows, sumTotals, tokens, usageLines, within,
   type AgentLogEntry, type Loaded, type Period, type UsageAsk, type UsageGroup, type UsageRow, type UsageShown, type UsageState, type UsageSubject,
 } from "./usage-state.ts";
 import { shortModelName } from "../chat/model-state.ts";
+
+const Explained = lazy(() => import("./explained.tsx"));
 
 export interface UsageProps {
   state: UsageState;
@@ -157,10 +160,14 @@ function UsageTable({ by, rows, open }: { by: UsageGroup; rows: UsageRow[]; open
       <thead><tr><th scope="col">{column}</th><th scope="col">Share</th><th scope="col">Calls</th><th scope="col" className="us-more">Input</th><th scope="col" className="us-more">Cached</th><th scope="col" className="us-more">Output</th><th scope="col">Spend</th><th scope="col">Tokens</th></tr></thead>
       <tbody>
         {rows.map((row, i) => {
-          const name = subjectName(row.subject), go = open(row.subject);
+          const name = subjectName(row.subject), about = subjectAbout(row.subject), go = open(row.subject);
+          const shown = go
+            ? <button type="button" className="us-name" onClick={go}>{name}</button>
+            : <span className="us-name" tabIndex={about === null ? undefined : 0}>{name}</span>;
+
           return <tr key={subjectKey(row.subject)} style={usageColor(i < COLORED ? i : null)}>
-            <th scope="row" title={row.subject.kind === "model" ? row.subject.model : name}>
-              {go ? <button type="button" className="us-name" onClick={go}>{name}</button> : <span className="us-name">{name}</span>}
+            <th scope="row" title={about !== null ? undefined : row.subject.kind === "model" ? row.subject.model : name}>
+              {about === null ? shown : <Suspense fallback={shown}><Explained about={about}>{shown}</Explained></Suspense>}
               <i className="us-share" style={{ width: `${all === 0 ? 0 : allTokens(row.totals) / all * 100}%` }} />
             </th>
             {cells(row)}

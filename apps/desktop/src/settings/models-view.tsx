@@ -11,6 +11,7 @@ import { embeddingProvider, litModel, modelDimensions, modelLabel, modelPrice, m
 import { MEDIA_KEY_META, currentModel, defaultLabel, picksThinking, providerLabel, type JobThinking, type KeyGuide, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, testLine, SERVER_KEY_META, firecrawlLine, type FirecrawlIntegration, type ListedModel, type MakerLogo, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
 
 /// A job's thinking menu, loaded on its own, as react-aria needs a DOM.
+const Explained = lazy(() => import("./explained.tsx"));
 const JobThinkingMenu = lazy(() => import("./job-thinking-view.tsx").then(({ JobThinkingMenu }) => ({ default: JobThinkingMenu })));
 
 /// A pick being checked on the server, or one it refused, for one kind of turn.
@@ -99,13 +100,14 @@ export function ModelsView(p: ModelsViewProps) {
     {p.firecrawl && <OwnFirecrawlKey info={p.firecrawl} busy={p.firecrawlBusy} error={p.firecrawlError} save={p.setFirecrawl} />}
     <h3 className="dsec-title">What each job uses</h3>
     <div className="djobs-box"><div className="djobs">
-      {pickableUses(p.models).map(({ use, title, about }) => {
+      {pickableUses(p.models).map(({ use, title, about, explained }) => {
         const testing = p.testing?.use === use ? p.testing : null;
         const model = settingOf(p.models, use).model;
         const rowChoices = use === "decisions" ? p.decisionChoices : p.choices;
+        const name = <div className="djob-k explained" role="note" tabIndex={0}>{title}</div>;
         return <div key={use} className="djob" role="group" aria-label={title}>
           <div className="djob-text">
-            <div className="djob-k">{title}</div>
+            <Suspense fallback={name}><Explained about={explained}>{name}</Explained></Suspense>
             {about && <div className="djob-about">{about}</div>}
           </div>
           <div className="djob-picks">

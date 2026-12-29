@@ -61,6 +61,14 @@ test("Usage draws tokens over time and opens an agent by model", async ({ page }
   await chart.press("ArrowLeft");
   await expect(chart.getByRole("status")).toContainText("Memory keeper");
 
+  // The tip follows a pointer that moves, once its own script has loaded.
+  await expect(async () => {
+    await page.mouse.move(5, 5);
+    await table.getByRole("button", { name: "Memory keeper" }).hover();
+    await expect(page.getByRole("tooltip")).toContainText("saves the facts, preferences, plans and events worth remembering", { timeout: 1000 });
+  }).toPass();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/usage-explained.png` });
+
   await page.evaluate(use => window.__navigation.respond("usage_breakdown", use), { ...byAgent, rows: [row({ kind: "model", model: "vendor/large" }, 1000)] });
   await table.getByRole("button", { name: "Memory keeper" }).click();
   await expect(sheet.getByRole("table", { name: "Tokens by model" }).getByRole("row", { name: /Large/ })).toBeVisible();

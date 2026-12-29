@@ -164,6 +164,29 @@ const AGENTS: Record<AgentName, string> = {
   unknown: "Another agent",
 };
 
+/// What each agent does, as its name explains it when pointed at.
+const AGENT_ABOUT: Record<AgentName, string> = {
+  chat_turn: "Thingy itself, answering you in chats and running your routines.",
+  sub_agent: "Helpers Thingy starts during a turn to work on part of a task.",
+  memory_keeper: "Reads the new part of a chat after each turn and saves the facts, preferences, plans and events worth remembering. It also corrects or forgets outdated ones.",
+  memory_watcher: "Reads a finished chat again for memories the memory keeper missed.",
+  skill_watcher: "Reads a finished chat for tasks worth keeping as a skill, and updates the skills you have.",
+  improvement_watcher: "Read finished chats for what Thingy could do better. It no longer runs.",
+  skill_review: "Checks a chat between turns for steps worth saving as a skill.",
+  feed_learner: "Reads new mail and Slack messages once a day for facts about you worth remembering.",
+  event_triage: "Decides which new events from your connected apps are worth telling you about.",
+  chat_titler: "Names your chats and routines.",
+  compaction: "Summarizes the older part of a long chat so it still fits the model.",
+  relation_indexer: "Links memories to the people, places and things they mention.",
+  category_filer: "Files each memory under a category.",
+  log_merger: "Merges the log of what Thingy did in one task into a single summary.",
+  memory_curation: "Tidies saved memories: merges duplicates and removes outdated ones.",
+  profile_curator: "Keeps your profile, and those of the people in your life, up to date from memories.",
+  embeddings: "Turns text into numbers so memories can be found by meaning.",
+  other: "Small model calls that belong to no agent above.",
+  unknown: "An agent this version of the app does not know. Update the app to see its name.",
+};
+
 const JOBS: Record<NonNullable<AgentUsage["job"]>, string> = {
   chat: "Chat",
   voice: "Voice",
@@ -179,6 +202,12 @@ const JOBS: Record<NonNullable<AgentUsage["job"]>, string> = {
 };
 
 export const agentName = (agent: AgentName) => AGENTS[agent] ?? AGENTS.unknown;
+
+/// What the agent of a row does; null for a row that is not an agent.
+export function subjectAbout(subject: UsageSubject): string | null {
+  if (subject.kind !== "agent" || subject.agent === null) return null;
+  return AGENT_ABOUT[subject.agent] ?? AGENT_ABOUT.unknown;
+}
 
 export function subjectName(subject: UsageSubject): string {
   switch (subject.kind) {

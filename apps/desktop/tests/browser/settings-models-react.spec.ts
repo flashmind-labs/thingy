@@ -77,6 +77,13 @@ test("each job lists what it does and picks its own model, following another's u
   // A clear name needs no text under it; an unclear one gets a few words.
   await expect(sheet.getByRole("group", { name: "Sub-agents" }).locator(".djob-text")).toHaveText("Sub-agents");
   await expect(sheet.getByRole("group", { name: "Small helpers" }).locator(".djob-about")).toHaveText("Titles, suggestions, summaries");
+  // The tip follows a pointer that moves, once its own script has loaded.
+  await expect(async () => {
+    await page.mouse.move(5, 5);
+    await rows.getByText("Routines").hover();
+    await expect(page.getByRole("tooltip")).toContainText("The same assistant as in your chats", { timeout: 1000 });
+  }).toPass();
+  if (shots) await page.screenshot({ path: `${shots}/models-explained.png` });
   if (shots) await sheet.screenshot({ path: `${shots}/models-jobs.png` });
 
   await agents.click();
