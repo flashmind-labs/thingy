@@ -100,13 +100,17 @@ impl App {
             Outside::Event
         } else if message.untrusted {
             Outside::Routine
-        } else if message.cron_id.is_some() {
+        } else if let Some(routine) = message.cron_id.as_deref() {
             let chat = Uuid::parse_str(&run.session_id)?;
 
-            match user.can_repeat(run, chat, Others::Outside).await? {
-                true => Outside::Seen,
-                false => return Ok(None),
+            // One that starts from scratch sees nothing of the chat.
+            if user.starts_fresh(routine).await?
+                || !user.can_repeat(run, chat, Others::Outside).await?
+            {
+                return Ok(None);
             }
+
+            Outside::Seen
         } else {
             return self.store.outside(run).await;
         };

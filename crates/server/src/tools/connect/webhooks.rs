@@ -724,6 +724,15 @@ impl Tool for UpdateWebhookTool {
             if let Some(target) = &target {
                 fields.push(target.approval_field());
             }
+            if let Some(prompt) = &prompt {
+                fields.push(approval_field(
+                    "Instructions",
+                    prompt
+                        .as_deref()
+                        .map(permissions::shown_text)
+                        .unwrap_or_else(|| "removed".to_owned()),
+                ));
+            }
             if let Some(enabled) = args.enabled {
                 fields.push(approval_field(
                     "Status",

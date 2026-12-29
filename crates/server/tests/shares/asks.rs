@@ -1012,7 +1012,12 @@ async fn a_routine_that_starts_from_scratch_still_asks_in_a_chat_that_read_a_sha
     h.say(own, &format!("{}\nroutine_context {fresh}", read(shared)))
         .await;
     let (query, card) = h.card(own).await.expect("a card for the change");
+    assert_eq!(
+        card.action,
+        "change what a routine starts with from a shared chat"
+    );
     assert_eq!(field(&card, "Context"), Some("fresh"));
+    assert!(field(&card, "Now").is_some_and(|now| now.contains("the task")));
     h.answer_card(own, &query, ApprovalDecision::Allow {}).await;
     let mut db = h.db.connection().await.expect("a connection");
     let fresh = sqlx::query_scalar("SELECT starts_fresh FROM crons WHERE id = $1").bind(&id);
@@ -1044,6 +1049,7 @@ async fn work_left_after_reading_a_shared_chat_asks_and_wakes_a_marked_turn() {
         assert_eq!(card.is_some(), reads);
 
         if let Some((query, card)) = card {
+            assert_eq!(card.action, "wait for work to end from a shared chat");
             assert_eq!(field(&card, "Note"), Some("the build"));
             assert!(h.user.list_crons().await.expect("the routines").is_empty());
             h.answer_card(own, &query, ApprovalDecision::Allow {}).await;

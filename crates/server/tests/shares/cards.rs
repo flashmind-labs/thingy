@@ -16,7 +16,7 @@ use thingy_server::{
     browser::BrowserHost,
     protocol::{
         AddSecret, AnswerApproval, Approval, ApprovalDecision, DeleteTurn, GetEvents, HistoryEntry,
-        ListSecretAllows, SecretText,
+        ListSecretAllows, SecretText, SetOnePassword,
         desktop::{Request, Window},
     },
 };
@@ -949,4 +949,220 @@ async fn a_command_stays_open_while_the_card_of_its_input_waits() {
     let after = count(&mac.asked());
     h.say(shared, "thanks").await;
     assert!(count(&mac.asked()) <= after + 1);
+}
+
+/// Finds the tools for places, as the model does before it calls one.
+const FINDS_PLACES: &str = r#"tool_search {"query":"place"}"#;
+
+fn place(name: &str) -> String {
+    let place = json!({"name": name, "latitude": 1.0, "longitude": 2.0});
+    within("place_save", place)
+}
+
+#[tokio::test]
+async fn a_tool_that_is_found_in_the_middle_of_a_run_asks_too() {
+    let h = Harness::new().await;
+    let shared = h.added(&COPIED).await;
+
+    // Also when the run reads the shared chat after it found the tool.
+    let own = h.chat_of(vec![asked("hi")]).await;
+    let reads = read(shared);
+    let save = place("Gym");
+    let code = "await tools.place_save({ name: 'Gym', latitude: 1, longitude: 2 });";
+    let script = within("js", json!({ "code": code }));
+
+    for (chat, before) in [
+        (shared, vec![FINDS_PLACES]),
+        (own, vec![FINDS_PLACES, reads.as_str()]),
+    ] {
+        let calls = [before.clone(), vec![save.as_str()]].concat();
+        h.model.script(&calls, Then::Reply);
+        h.say(chat, "do it").await;
+        let (query, card) = h.card(chat).await.expect("a card");
+        assert_eq!(card.action, "save a place from a shared chat");
+        h.answer_card(chat, &query, DENY).await;
+
+        let calls = [before, vec![script.as_str()]].concat();
+        let cards = h.answering(chat, &calls, DENY).await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert_eq!(cards[0].action, "save a place from a shared chat");
+    }
+
+    assert!(h.user.list_places().await.expect("the places").is_empty());
+}
+
+#[tokio::test]
+async fn an_event_finds_no_tool_that_keeps_something_and_its_routine_asks() {
+    let h = Harness::new().await;
+    let own = h.chat_of(vec![asked("hi")]).await;
+    let id = h.routine(own).await;
+    let save = place("Gym");
+
+    h.wake(own, &[FINDS_PLACES, "notify_user {}"]).await;
+    let requests = h.model.requests();
+    let found = requests
+        .iter()
+        .filter_map(|request| request.messages.last())
+        .find(|message| message.content.contains("place_list"))
+        .expect("what it found");
+    assert!(!found.content.contains("place_save"), "{}", found.content);
+    h.wake(own, &[FINDS_PLACES, &save, "notify_user {}"]).await;
+    assert_eq!(h.card(own).await, None);
+
+    h.run_on_event(own, &id, &[FINDS_PLACES, &save]).await;
+    let (query, card) = h.card(own).await.expect("a card");
+    assert_eq!(card.action, "save a place from an outside event");
+    h.answer_card(own, &query, DENY).await;
+
+    assert!(h.user.list_places().await.expect("the places").is_empty());
+}
+
+#[tokio::test]
+async fn an_agent_and_a_bot_find_no_tool_without_its_guard() {
+    let h = Harness::new().await;
+    let mac = h.link_mac().await;
+    let shared = h.added(&COPIED).await;
+    let bot = json!({"name": "Helper", "description": "D", "instructions": "I", "builtin_tools": ["files", "routines"]});
+    let home = h.chat_of(vec![asked("hi")]).await;
+    h.say(home, &format!("bot_create {bot}")).await;
+    let save = json!({"source": {"text": "TEXT"}, "to": {"device": "mac", "path": "~/a.sh"}});
+    let keeps = ["place_save", "dashboard_save", "mcp_add", "webhook_create"];
+
+    for (call, argument) in [("spawn_agent", "title"), ("bot_call", "bot")] {
+        let before = h.model.requests().len();
+        let task = within("send_file", save.clone());
+        let call = within(call, json!({argument: "Helper", "task": task}));
+        let cards = h.answering(shared, &[&call], DENY).await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert_eq!(cards[0].action, "save a file from a shared chat");
+
+        let requests = h.model.requests();
+        let theirs = requests[before..].iter().find(|request| {
+            let has = |name: &str| request.tools.iter().any(|tool| tool.name == name);
+            has("send_file") && !has("chat_search")
+        });
+        let theirs = theirs.expect("a request of theirs");
+        assert!(
+            !theirs
+                .tools
+                .iter()
+                .any(|tool| keeps.contains(&tool.name.as_str()))
+        );
+    }
+
+    let saves = |request: &Request| matches!(request, Request::SaveFile { .. });
+    assert!(!mac.asked().iter().any(saves));
+}
+
+#[tokio::test]
+async fn a_yes_covers_an_item_of_1password_once() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let op = dir.path().join("op");
+    let program = r#"#!/bin/sh
+case "$1 $2" in
+  "vault list") echo '[{"id":"v1","name":"Thingy"}]' ;;
+  "item list") echo '[{"id":"i1","title":"GitHub Token","vault":{"id":"v1"},"urls":[{"href":"https://api.github.com"}]}]' ;;
+  *) echo '{"fields":[{"id":"credential","type":"CONCEALED","label":"credential","value":"a-test-value-of-op"}]}' ;;
+esac
+"#;
+    std::fs::write(&op, program).expect("the program");
+    let runs = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(&op, runs).expect("it runs");
+    // SAFETY: nextest runs each test in a process of its own.
+    unsafe { std::env::set_var("THINGY_OP_BIN", &op) };
+
+    let h = Harness::new().await;
+    let _mac = h.link_mac().await;
+    let shared = h.added(&COPIED).await;
+    let bot = json!({"name": "Helper", "description": "D", "instructions": "I", "builtin_tools": ["shell"]});
+    let home = h.chat_of(vec![asked("hi")]).await;
+    h.say(home, &format!("bot_create {bot}")).await;
+    let token = Some(SecretText::new("ops_valid_token"));
+    let connects = h.client().call(&SetOnePassword { token }).await;
+    assert!(connects.expect("1Password").connected);
+    let always = ApprovalDecision::Always {};
+    let runs = json!({"command": "x", "device": "mac", "secrets": ["GITHUB_TOKEN"]});
+    let runs = within("run_command", runs);
+
+    for _ in 0..2 {
+        h.model.script(&[&runs], Then::Reply);
+        h.say(shared, "do it").await;
+        let (query, card) = h.card(shared).await.expect("a card");
+        assert_eq!(card.action, "run a command from a shared chat");
+        assert_eq!(field(&card, "Secrets"), Some("[\"GITHUB_TOKEN\"]"));
+        h.answer_card(shared, &query, always).await;
+        assert_eq!(h.card(shared).await, None);
+    }
+
+    for call in [
+        within("spawn_agent", json!({"title": "It", "task": runs})),
+        within("bot_call", json!({"bot": "Helper", "task": runs})),
+    ] {
+        for _ in 0..2 {
+            let cards = h.answering(shared, &[&call], always).await;
+            assert_eq!(cards.len(), 1, "{cards:?}");
+        }
+    }
+
+    let allows = h.client().call(&ListSecretAllows {}).await;
+    assert!(allows.expect("the allows").is_empty());
+}
+
+#[tokio::test]
+async fn cards_that_ask_in_every_chat_say_when_the_chat_holds_shared_text() {
+    let h = Harness::new().await;
+    let shared = h.added(&COPIED).await;
+    let own = h.chat_of(vec![asked("hi")]).await;
+    let create = |name: &str| json!({"name": name, "prompt": "do\u{202E} it"});
+
+    let card = h.card_of(own, "webhook_create", create("a\u{202E}b")).await;
+    assert_eq!(card.action, "create a webhook");
+    assert_eq!(field(&card, "Why"), None);
+
+    let card = h
+        .card_of(shared, "webhook_create", create("a\u{202E}b"))
+        .await;
+    assert_eq!(card.action, "create a webhook from a shared chat");
+    assert!(field(&card, "Why").is_some_and(|why| why.starts_with("Someone shared")));
+    assert_eq!(field(&card, "Name"), Some("a<U+202E>b"));
+    assert_eq!(field(&card, "Instructions"), Some("do<U+202E> it"));
+    assert!(!card.arguments.contains('\u{202E}'));
+
+    // A yes still makes it, and new instructions show.
+    let made = within("webhook_create", create("Door"));
+    h.model.script(&[&made], Then::Reply);
+    h.say(shared, "do it").await;
+    let (query, _) = h.card(shared).await.expect("a card");
+    h.answer_card(shared, &query, ApprovalDecision::Always {})
+        .await;
+    let said = h.last_result();
+    let id = said
+        .split("id: ")
+        .nth(1)
+        .and_then(|rest| rest.split(')').next());
+    let change = json!({"id": id.expect("its ID"), "prompt": "NEW\u{202E}"});
+    let card = h.card_of(shared, "webhook_update", change).await;
+    assert_eq!(card.action, "update a webhook from a shared chat");
+    assert_eq!(field(&card, "Instructions"), Some("NEW<U+202E>"));
+
+    let adds = json!({"name": "notes\u{202E}", "url": "http://127.0.0.1:1/mcp"});
+    let card = h.card_of(shared, "mcp_add", adds).await;
+    assert!(card.action.ends_with(" from a shared chat"), "{card:?}");
+    let shown = card.fields.iter().map(|field| field.value.as_str());
+    assert!(shown.collect::<String>().contains("<U+202E>"), "{card:?}");
+}
+
+#[tokio::test]
+async fn a_routine_that_starts_from_scratch_does_not_see_what_an_event_left() {
+    let h = Harness::new().await;
+    let own = h.chat_of(vec![asked("hi")]).await;
+    let id = h.routine(own).await;
+    h.wake(own, &["notify_user {}"]).await;
+    let fresh = json!({"routine": id, "context": "fresh"});
+    h.say(own, &within("routine_context", fresh)).await;
+
+    h.run_routine(own, &id, &[&store("one")]).await;
+
+    assert_eq!(h.card(own).await, None);
+    assert_eq!(h.memories().await, ["one"]);
 }

@@ -8,7 +8,7 @@
 use super::{
     bots,
     browser::{BrowserTool, Reading},
-    connect::{keep_alive, mcp_servers},
+    connect::{app_triggers, keep_alive, mcp_servers, webhooks},
     dashboards,
     devices::{
         Devices,
@@ -17,11 +17,12 @@ use super::{
     files::{documents, file},
     habits, memory, sessions,
     shell::{self, command_secrets::Vault},
-    skills,
+    skills::{self, install_skill},
 };
 use crate::{
     account::user::User,
     agent::{live::LiveRun, shared_chat::is_marked},
+    apps::grants::REQUEST_GRANT,
     apps::permissions::{
         ASKS_FIRST, ApprovalPayload, Approved, Asker, CardAnswer, DENIED, SKIPPED, capitalize,
         shown_arguments,
@@ -219,6 +220,8 @@ fn change(tool: &str, args: &Value) -> Option<Change> {
         "cron_delete" => ("Routines", "delete a routine"),
         "routine_check" => ("Routines", "change what a routine reads first"),
         END_ROUTINE => ("Routines", "end a routine"),
+        "routine_context" => ("Routines", "change what a routine starts with"),
+        "wake_me" => ("Routines", "wait for work to end"),
         tool if CHANGING_TOOLS.contains(&tool) => ("Routines", "add a routine"),
         "place_save" => ("Places", "save a place"),
         "place_delete" => ("Places", "delete a place"),
@@ -254,6 +257,23 @@ const TOOLS: &[&str] = &[
     END_ROUTINE,
     WAIT_FOR_USER,
     mcp_servers::SET_ICON,
+];
+
+/// The tools that ask by themselves in every chat, on cards of their own.
+const ASKING: &[&str] = &[
+    webhooks::CREATE,
+    webhooks::UPDATE,
+    webhooks::DELETE,
+    webhooks::SET_PUBLIC_URL,
+    app_triggers::CREATE,
+    app_triggers::DELETE,
+    mcp_servers::ADD,
+    mcp_servers::DEPLOY,
+    mcp_servers::REMOVE,
+    mcp_servers::SET_PROXY,
+    mcp_servers::SET_COMPUTER,
+    install_skill::NAME,
+    REQUEST_GRANT,
 ];
 
 /// The tools that read other chats, and so can bring in what another person
@@ -405,6 +425,10 @@ impl Guard {
             READERS.iter().for_each(|name| put(name, Does::Reads));
         }
 
+        for name in ASKING {
+            put(name, Does::Asks);
+        }
+
         let phone = PHONE.iter().filter(|name| !ACTING.contains(name));
 
         for name in TOOLS
@@ -460,6 +484,33 @@ impl Guard {
         let read = self.read.load(Ordering::Relaxed);
         Speaks::of(self.shared_chat, read, self.outside)
             .find_map(|speaks| Some((speaks, speaks.change(tool, args)?)))
+    }
+
+    /// `result` of call `id` with `args`, whose card, if it stopped on one, says whose text the
+    /// run has and hides nothing.
+    fn explained(&self, result: ToolResult, id: &str, args: &Value) -> ToolResult {
+        let read = self.read.load(Ordering::Relaxed);
+        let speaks = Speaks::of(self.shared_chat, read, self.outside).next();
+        let card = result
+            .payload()
+            .and_then(|payload| payload.as_any().downcast_ref::<ApprovalPayload>());
+        let (Some(speaks), Some(ApprovalPayload { approval })) = (speaks, card) else {
+            return result;
+        };
+
+        let mut fields = vec![field("Why", speaks.why().to_owned())];
+        fields.extend(approval.fields.iter().map(|field| ApprovalField {
+            label: invisible::shown(&field.label),
+            value: invisible::shown(&field.value),
+            ..field.clone()
+        }));
+        let approval = Approval {
+            app: approval.app.clone(),
+            action: format!("{}{}", approval.action, speaks.from()),
+            fields,
+            arguments: shown_arguments(&shown_value(args)),
+        };
+        ToolResult::interrupt(id, Arc::new(ApprovalPayload { approval }))
     }
 
     /// The card of a call to `tool`, which does `change`.
@@ -606,6 +657,8 @@ struct Watched {
 
 enum Does {
     Reads,
+    /// It shows a card of its own, which has to say whose text the run has.
+    Asks,
     Changes(Answer),
 }
 
@@ -679,6 +732,11 @@ impl Tool for Watched {
                 }
 
                 Ok(result)
+            }
+            Does::Asks => {
+                let args = ctx.args.clone();
+                let result = self.tool.execute(ctx).await?;
+                Ok(guard.explained(result, id, &args))
             }
             Does::Changes(answer) => {
                 let name = self.tool.name();
@@ -782,7 +840,7 @@ impl Tool for Watched {
     fn timeout_secs(&self) -> Option<u64> {
         match &self.does {
             Does::Changes(Answer::Waits(_) | Answer::WaitsFor(..)) => None,
-            Does::Reads | Does::Changes(Answer::Resumes) => self.tool.timeout_secs(),
+            Does::Reads | Does::Asks | Does::Changes(Answer::Resumes) => self.tool.timeout_secs(),
         }
     }
 
@@ -956,9 +1014,9 @@ async fn now(store: &Store, user: &User, tool: &str, args: &Value) -> Result<Opt
                 .find(|skill| skill.name.eq_ignore_ascii_case(name))
                 .map(|skill| format!("{}: {}\n\n{}", skill.name, skill.description, skill.body))
         }
-        "cron_edit" | "cron_delete" | "routine_check" => {
+        "cron_edit" | "cron_delete" | "routine_check" | "routine_context" => {
             let id = match tool {
-                "routine_check" => given("routine"),
+                "routine_check" | "routine_context" => given("routine"),
                 _ => given("id"),
             };
             let id = id.parse::<Uuid>().ok();

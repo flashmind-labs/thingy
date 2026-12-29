@@ -15,6 +15,12 @@
   what the command printed last, and that of a click or a key names the element, the page and its address. Each yes is
   for one call, and nothing happens when another window, field, page or Mac is there by then. Its agents and bots ask
   too. In all other chats commands run without asking, as before.
+- Server: in the same chats, the cards for webhooks, app triggers, MCP servers, skills and routine permissions say that
+  the chat holds text of another person, and show hidden characters.
+
+### Fixed
+
+- Server: the card for a change to a webhook shows its new instructions.
 
 ### Security
 
