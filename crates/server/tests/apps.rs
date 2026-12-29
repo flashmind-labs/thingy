@@ -925,6 +925,7 @@ async fn memory(c: &Client, arguments: serde_json::Value) -> String {
         secrets: false,
         choices: false,
         agents: false,
+        read_shared: false,
         thinking_pick: None,
         model_pick: None,
         bot_id: None,

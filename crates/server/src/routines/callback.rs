@@ -93,9 +93,10 @@ async fn start(app: &Arc<App>, job: &CronJob, ended: &Ended) -> Result<()> {
         return Ok(());
     };
     let text = task(&job.task, ended);
+    // The run takes from its chat whether it can repeat text that another person shared.
     let task = Task {
-        text: &text,
         outside: true,
+        ..text.as_str().into()
     };
 
     if cron::submit(app, &user, job, task, Start::Due)

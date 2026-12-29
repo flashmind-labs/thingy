@@ -36,7 +36,7 @@ use thingy_server::{
     routines::wake::{Event, wake_webhook},
     store::{ChatSearchFilter, StepBody},
 };
-use tokio::time::timeout;
+use tokio::{process::Command, time::timeout};
 use uuid::Uuid;
 
 /// What a job is told of a chat that another person shared.
@@ -910,7 +910,13 @@ impl Harness {
         let page = self.client().call(&sync).await.expect("the chat");
         let synced: Vec<bool> = page.turns.iter().map(|turn| turn.read_shared).collect();
 
-        let page = self.client().call(&GetUpdates { after: 0 }).await;
+        let page = self
+            .client()
+            .call(&GetUpdates {
+                after: 0,
+                slim: true,
+            })
+            .await;
         let updates = page.expect("the updates").updates;
         let mut openers: Vec<(i64, bool)> = updates
             .iter()
@@ -1000,6 +1006,81 @@ async fn a_routine_asks_after_another_turn_read_a_shared_chat_and_the_user_wrote
         let card = h.card(own).await;
         assert!(card.is_some(), "no card, event_reads: {event_reads}");
         h.asks_for_each(own, &["one"]).await;
+    }))
+    .await;
+}
+
+#[tokio::test]
+async fn a_routine_that_starts_from_scratch_still_asks_in_a_chat_that_read_a_shared_one() {
+    let h = Harness::new().await;
+    let shared = h.added(&COPIED).await;
+    let own = h.chat_of(vec![asked("hi")]).await;
+    let id = h.routine(own).await;
+    let fresh = json!({"routine": id, "context": "fresh"});
+    h.say(own, &format!("{}\nroutine_context {fresh}", read(shared)))
+        .await;
+    let (query, card) = h.card(own).await.expect("a card for the change");
+    assert_eq!(field(&card, "Context"), Some("fresh"));
+    h.answer_card(own, &query, ApprovalDecision::Allow {}).await;
+    let mut db = h.db.connection().await.expect("a connection");
+    let fresh = sqlx::query_scalar("SELECT starts_fresh FROM crons WHERE id = $1").bind(&id);
+    let fresh: bool = fresh.fetch_one(&mut db).await.expect("the routine");
+    assert!(fresh);
+
+    h.run_routine(own, &id, &[&store("one")]).await;
+
+    h.asks_for_each(own, &["one"]).await;
+}
+
+#[tokio::test]
+async fn work_left_after_reading_a_shared_chat_asks_and_wakes_a_marked_turn() {
+    join_all([false, true].map(async |reads| {
+        let h = Harness::new().await;
+        let url = Some(h.apps.url().to_owned());
+        let set = h.app.set_public_url(url, h.user.id()).await;
+        set.expect("an address");
+        let shared = h.added(&COPIED).await;
+        let own = h.chat_of(vec![asked("hi")]).await;
+        let work = json!({"note": "the build", "check_after_minutes": 60});
+        let calls = match reads {
+            true => format!("{}\nwake_me {work}", read(shared)),
+            false => format!("wake_me {work}"),
+        };
+        h.say(own, &calls).await;
+
+        let card = h.card(own).await;
+        assert_eq!(card.is_some(), reads);
+
+        if let Some((query, card)) = card {
+            assert_eq!(field(&card, "Note"), Some("the build"));
+            assert!(h.user.list_crons().await.expect("the routines").is_empty());
+            h.answer_card(own, &query, ApprovalDecision::Allow {}).await;
+        }
+
+        let requests = h.model.requests();
+        let told = requests.iter().rev().find_map(|request| {
+            let result = request.messages.last()?;
+            result.content.contains("/wake-").then_some(&result.content)
+        });
+        let address = told.expect("the commands").split('"');
+        let address = address.into_iter().find(|part| part.contains("/wake-"));
+        let address = address.expect("the address").split('?').next();
+        let called = Command::new("curl")
+            .args(["-sSf", "-X", "POST", "--data-binary", "done"])
+            .arg(address.expect("the address"))
+            .output()
+            .await
+            .expect("curl runs");
+        assert!(called.status.success(), "{called:?}");
+
+        h.until(async || {
+            let crons = h.user.list_crons().await.expect("the routines");
+            crons.is_empty().then_some(())
+        })
+        .await;
+        h.idle(own).await;
+        let told = h.told_of(own).await;
+        assert_eq!(told.last(), Some(&reads), "{told:?}");
     }))
     .await;
 }
@@ -1234,7 +1315,13 @@ async fn a_turn_that_reads_a_shared_chat_after_a_card_is_told_again() {
     h.model.script(&[ADDS_SERVER], Then::Reply);
     h.say(own, "add it").await;
     assert_eq!(h.told_of(own).await, [false, false]);
-    let page = h.client().call(&GetUpdates { after: 0 }).await;
+    let page = h
+        .client()
+        .call(&GetUpdates {
+            after: 0,
+            slim: true,
+        })
+        .await;
     let seen = page.expect("the updates").last;
 
     let (query, _) = h.card(own).await.expect("a card");
@@ -1243,7 +1330,13 @@ async fn a_turn_that_reads_a_shared_chat_after_a_card_is_told_again() {
 
     assert_eq!(h.told_of(own).await, [false, true]);
     // An app that has the turn already gets its first message again.
-    let page = h.client().call(&GetUpdates { after: seen }).await;
+    let page = h
+        .client()
+        .call(&GetUpdates {
+            after: seen,
+            slim: true,
+        })
+        .await;
     let updates = page.expect("the updates").updates;
     assert!(
         updates

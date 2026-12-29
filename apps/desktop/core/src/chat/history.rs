@@ -18,8 +18,7 @@ use std::{
 };
 use thingy_proto::{
     Chart, GetSession, GetSessionImages, GetToolArguments, GetToolLabels, GetToolOutput,
-    HistoryEntry, ImageRef, ListChats, SPAWN_AGENT, SentImages, SyncSession,
-    SyncedTurn,
+    HistoryEntry, ImageRef, ListChats, SPAWN_AGENT, SentImages, SyncSession, SyncedTurn,
 };
 use thingy_report::RedactError;
 use tokio::join;

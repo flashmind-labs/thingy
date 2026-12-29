@@ -31,7 +31,10 @@ fn a_notification_allows_no_save_that_can_hold_text_of_others() {
         // A click still opens the chat, where all of the text shows.
         assert!(matches!(
             click_target(&save),
-            CenterTarget::Chat { session: Some(_) }
+            CenterTarget::Chat {
+                session: Some(_),
+                ..
+            }
         ));
     }
 

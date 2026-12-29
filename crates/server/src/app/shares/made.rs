@@ -4,7 +4,7 @@
 use super::{Shares, copy::sharable, secret_hash};
 use crate::{
     account::user::User,
-    agent::steps,
+    agent::steps::{self, Detail},
     protocol::{
         ApiError, CopyDigest, HistoryEntry, MadeShare, SecretText, SharePerson, SharePreview,
         ShareRequest, ShareSecret, ShareState, ShareTicket, SharedCopy, SharedText, Speaker,
@@ -196,7 +196,7 @@ impl Shares {
             .ok_or(ApiError::NotFound {})?;
 
         // What the user typed and the replies; no tools or approvals.
-        let messages = steps::history(&messages)
+        let messages = steps::history(&messages, Detail::Slim)
             .into_iter()
             .filter_map(|entry| match entry {
                 HistoryEntry::User {

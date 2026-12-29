@@ -87,6 +87,7 @@ impl Harness {
     pub(super) async fn history(&self, chat: Uuid) -> Vec<HistoryEntry> {
         let get = GetSession {
             id: chat.to_string(),
+            slim: true,
         };
         self.client().call(&get).await.expect("the chat")
     }
@@ -207,7 +208,13 @@ async fn an_added_chat_shows_the_messages_and_who_sent_it() {
         .map(|m| (m.from, m.text, m.sent_at))
         .collect();
     assert_eq!(said(&recipient.history(id).await), expected);
-    let page = recipient.client().call(&GetUpdates { after: 0 }).await;
+    let page = recipient
+        .client()
+        .call(&GetUpdates {
+            after: 0,
+            slim: true,
+        })
+        .await;
     let page = page.expect("the updates");
     assert!(page.updates.iter().any(|update| matches!(update,
         Update::Chat { chat, .. } if chat.shared_from == session.shared_from)));
@@ -876,7 +883,10 @@ async fn a_list_of_large_copies_fits_in_one_reply() {
     let mut after = 0;
 
     loop {
-        let page = recipient.client().call(&GetUpdates { after }).await;
+        let page = recipient
+            .client()
+            .call(&GetUpdates { after, slim: true })
+            .await;
         let page = page.expect("the updates");
         updates.extend(page.updates);
         after = page.last;

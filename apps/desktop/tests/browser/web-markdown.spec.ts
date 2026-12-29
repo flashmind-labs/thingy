@@ -8,10 +8,13 @@ type Request = { type: "auth"; zstd: boolean } | { type: "ping" | "cancel" | "ch
 /// Opens the web app, with no Tauri, on a server whose one chat holds `replies`.
 async function openWebChat(page: Page, replies: readonly string[]): Promise<void> {
   const answer = (value: unknown) => ({ body: Buffer.from(encode(value)), contentType: "application/msgpack" });
+  // HistoryEntry: a prompt, then the replies.
+  const entries = [[0, "Hello", 1, null], ...replies.map((text, index) => [1, text, index + 2, [], null, "", ""])];
   const answers: Record<string, unknown> = {
-    ListSessions: [{ id: "chat-one", title: "Example chat", pinned: false, updated_at: Date.now() }],
-    // HistoryEntry: a prompt, then the replies.
-    GetSession: [[0, "Hello", 1, null], ...replies.map((text, index) => [1, text, index + 2, [], null, "", ""])],
+    ListSessions: [{ id: "11111111-2222-4333-8444-555555555555", title: "Example chat", pinned: false, updated_at: Date.now() }],
+    GetSession: entries,
+    // The user's own chat, with nothing of another person.
+    SyncSession: { more: false, turns: [{ revision: { id: 1 }, copied: false, read_shared: false, entries }] },
   };
   await servePages(page);
   await page.route("https://app.test/v1/server", route => route.fulfill(answer({ id: "0".repeat(64), login: false })));
