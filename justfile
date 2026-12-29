@@ -124,7 +124,24 @@ test-db:
 
 # Run the server tests against the local Postgres, all or a filter: just test --test apps
 test *filter: test-db
+    #!/usr/bin/env bash
+    set -euo pipefail
+    trap '{{just_executable()}} -f {{justfile()}} test-db-clean || true' EXIT
     THINGY_TEST_DATABASE_URL={{test_db_url}} cargo nextest run -p thingy-server {{filter}}
+
+# Drop the databases killed tests left in thingy-pg, which are held in memory
+test-db-clean:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # Other worktrees may be testing: a database in use, or made in the last
+    # minute and perhaps not connected to yet, stays for the next run to drop.
+    docker exec -i thingy-pg psql -q -U thingy -d thingy <<'SQL'
+    SELECT format('DROP DATABASE IF EXISTS %I', datname) FROM pg_database d
+    WHERE datname LIKE 'test\_%'
+      AND NOT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datid = d.oid)
+      AND (pg_stat_file('base/' || oid || '/PG_VERSION', true)).modification < now() - interval '1 minute'
+    \gexec
+    SQL
 
 # Runs in the server container, found by name or set with THINGY_SERVER_CONTAINER.
 # Add --fresh or --before-message TEXT, --thinking LEVEL, --max-calls N and --sequential.
