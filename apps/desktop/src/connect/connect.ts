@@ -1,8 +1,9 @@
 // The connect screen over the window: opened on first run, by Settings' Change and by a
 // `thingy://assistant` link that failed. connect-view.tsx draws it.
-import { createElement } from "react";
+import { createElement, useEffect } from "react";
 import { createStore, useStore } from "zustand";
 import { createDocumentView } from "../ui/document-root.tsx";
+import { incomingOpen } from "../share/incoming-view.tsx";
 import { useLayer } from "../ui/parts.ts";
 import { invoke } from "../ui/tauri.ts";
 import { ConnectView } from "./connect-view.tsx";
@@ -30,7 +31,7 @@ function mount() {
   window.addEventListener("keydown", e => {
     if (!screen.getState().shown) return;
     // A share link's dialog is drawn above this screen, and its keys are its own.
-    if (e.target instanceof Element && e.target.closest(".shr-over")) return;
+    if (incomingOpen.getState().open) return;
     if (e.key === "Escape" && canGoBack()) { e.preventDefault(); closeConnect(); }
     if (!(e.target instanceof Node && host?.contains(e.target)) || e.metaKey || e.ctrlKey) e.stopImmediatePropagation();
   }, true);
@@ -40,15 +41,18 @@ function mount() {
 const canGoBack = () => screen.getState().assistant?.address != null;
 
 function Screen() {
-  const { shown, assistant, linkError, invitation } = useStore(screen);
-  useLayer(shown && assistant?.address != null, closeConnect);
+  const { shown, assistant, linkError, invitation } = useStore(screen), covered = useStore(incomingOpen, state => state.open);
+  // Escape is the dialog's while a share link's dialog covers this.
+  useLayer(shown && !covered && assistant?.address != null, closeConnect);
+  useEffect(() => { if (shown && !covered && !host?.contains(document.activeElement)) document.getElementById("assistantAddress")?.focus(); }, [shown, covered]);
   if (!shown) return null;
-  return createElement(ConnectView, {
+  // Nothing in it takes the focus or a press while it is covered.
+  return createElement("div", { inert: covered }, createElement(ConnectView, {
     linkError,
     invitation,
     back: assistant?.address != null ? closeConnect : null,
     connected: () => { closeConnect(); whenConnected(); },
-  });
+  }));
 }
 
 /// Tells the window when the screen connected the app.

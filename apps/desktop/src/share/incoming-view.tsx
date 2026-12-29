@@ -22,6 +22,8 @@ type Step =
 
 /// The open dialog: how it closes, and the link it is about while that is known.
 let current: { close(): void; link: string | null } | null = null;
+/// Whether the dialog is open, for the connect screen behind it.
+export const incomingOpen = createStore<{ open: boolean }>(() => ({ open: false }));
 /// Links the app was opened with while the dialog was open, each once, the one opened last at
 /// the end. That one comes next. `justOpened` while it is the one opened last of all. In memory only.
 const waiting = createStore<{ links: readonly string[]; justOpened: boolean }>(() => ({ links: [], justOpened: false }));
@@ -39,6 +41,7 @@ function openIncoming(first: Step | { kind: "read"; id: string }) {
     onClose: () => {
       if (current !== mine) return;
       current = null;
+      incomingOpen.setState({ open: false });
       const { links } = waiting.getState(), next = links.at(-1);
       if (next === undefined) return;
       waiting.setState({ links: links.slice(0, -1), justOpened: false });
@@ -48,6 +51,7 @@ function openIncoming(first: Step | { kind: "read"; id: string }) {
   });
   const mine = { close, link: first.kind === "confirm" ? first.link : null };
   current = mine;
+  incomingOpen.setState({ open: true });
   settle(sheet);
   // The dialog, not one of its buttons, so a key held down presses nothing.
   sheet.tabIndex = -1;
@@ -63,7 +67,10 @@ export function openGivenLink(link: string) {
   const step = afterLink(link);
 
   if (current) {
-    if (step.kind === "confirm" && step.link !== current.link) waiting.setState({ links: [...waiting.getState().links.filter(link => link !== step.link), step.link].slice(-WAITING_LIMIT), justOpened: true });
+    if (step.kind !== "confirm") return;
+    // The one on screen is the one opened last now.
+    if (step.link === current.link) waiting.setState({ justOpened: false });
+    else waiting.setState({ links: [...waiting.getState().links.filter(link => link !== step.link), step.link].slice(-WAITING_LIMIT), justOpened: true });
     return;
   }
   openIncoming(step.kind === "paste" ? { kind: "over", text: step.error ?? "" } : step);

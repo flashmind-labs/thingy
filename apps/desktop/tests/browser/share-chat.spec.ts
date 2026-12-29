@@ -425,6 +425,30 @@ test.describe("receiving", () => {
     await expect(sheet).toHaveCount(0);
   });
 
+  test("opening the link on screen again makes it the one just opened", async ({ page }) => {
+    const other = `thingy://share#${Buffer.from([1, ...Array(32).fill(200), ...Array(32).fill(9)]).toString("base64url")}`;
+    await openChat(page);
+    const sheet = await follow(page, APP_LINK);
+    await follow(page, other);
+    await expect(sheet).toContainText("The link you just opened, from the Thingy with the ID c8c8c8c8c8, is waiting.");
+    await follow(page, APP_LINK);
+    await expect(sheet).toContainText("Your next link, from the Thingy with the ID c8c8c8c8c8, is waiting.");
+    await expect(sheet).not.toContainText("just opened");
+  });
+
+  test("a sheet opened over the dialog is drawn above it", async ({ page }) => {
+    await openChat(page);
+    const sheet = await follow(page, APP_LINK);
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press("Meta+/");
+    const later = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+    // A click fails on what something else covers.
+    await later.getByRole("textbox", { name: "Filter shortcuts" }).click();
+    await page.keyboard.press("Escape");
+    await expect(later).toHaveCount(0);
+    await expect(sheet).toBeVisible();
+  });
+
   test("only the newest 20 links wait, each once, and the last one opened is next", async ({ page }) => {
     const link = (seed: number) => `thingy://share#${Buffer.from([1, ...Array(32).fill(seed), ...Array(32).fill(9)]).toString("base64url")}`;
     const waits = (id: string) => `The link you just opened, from the Thingy with the ID ${id}, is waiting.`;
@@ -1153,6 +1177,25 @@ test("a share link's dialog stays above the connect screen of a linked app, and 
   await page.keyboard.press("Escape");
   await expect(sheet).toHaveCount(0);
   await expect(connect).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(connect).toHaveCount(0);
+});
+
+test("a connect screen that comes under a share link's dialog leaves it the focus and Escape", async ({ page }) => {
+  await openChat(page, { assistant: { address: "iroh:3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29", source: "saved", key: "ab".repeat(32) } });
+  await follow(page, APP_LINK);
+  const sheet = page.getByRole("dialog", { name: "Shared chat" }), connect = page.locator("#connect"), address = page.locator("#assistantAddress");
+  await expect(sheet).toBeVisible();
+  await page.evaluate(() => window.__navigation.emit("assistant-failed", "That did not work"));
+  await expect(connect.getByText("Back")).toBeVisible();
+  await expect(sheet).toBeFocused();
+  await page.keyboard.type("abc");
+  await expect(address).toHaveValue("");
+
+  await settled(sheet);
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await expect(address).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(connect).toHaveCount(0);
 });
