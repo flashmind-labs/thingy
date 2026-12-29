@@ -373,6 +373,23 @@ async fn a_reading_tool_of_an_added_server_asks_before_an_address() {
     assert_eq!(calls(), before + 3);
 }
 
+/// Words that a card could cut, with a hidden character before the last.
+fn long_words() -> String {
+    format!("{}\u{202E}END", "word ".repeat(400))
+}
+
+/// `card` is of the action of the server `reader`, and shows whose text it is and all of it.
+fn names_shared_text(card: &Approval) {
+    assert_eq!(card.app, "Reader");
+    assert!(card.action.ends_with(" from a shared chat"), "{card:?}");
+    assert!(field(card, "Why").is_some_and(|why| why.contains("shared")));
+    let shown = field(card, "Words").expect("the words");
+    assert!(
+        shown.len() > 2_000 && shown.ends_with("<U+202E>END"),
+        "{shown}"
+    );
+}
+
 #[tokio::test]
 async fn an_apps_action_names_the_shared_text_and_no_yes_to_it_is_saved() {
     let h = Harness::new().await;
@@ -380,27 +397,11 @@ async fn an_apps_action_names_the_shared_text_and_no_yes_to_it_is_saved() {
     let added = h.user.add_custom_mcp("Reader", &server, None, None);
     added.await.expect("the server is added");
     let calls = || calls.load(Ordering::Relaxed);
-    let words = format!("{}\u{202E}END", "word ".repeat(400));
-    let send = within("MCP_READER_SEND", json!({ "words": words }));
-    let bot = json!({"name": "Helper", "description": "D", "instructions": "I", "mcp_servers": ["mcp_reader"]});
-    let home = h.chat_of(vec![asked("hi")]).await;
-    h.say(home, &within("bot_create", bot)).await;
-    let script = format!(
-        "await tools.MCP_READER_SEND({});",
-        json!({ "words": words })
-    );
-    let names_it = |card: &Approval| {
-        assert_eq!(card.app, "Reader");
-        assert!(card.action.ends_with(" from a shared chat"), "{card:?}");
-        assert!(field(card, "Why").is_some_and(|why| why.contains("shared")));
-        let shown = field(card, "Words").expect("the words");
-        assert!(
-            shown.len() > 2_000 && shown.ends_with("<U+202E>END"),
-            "{shown}"
-        );
-    };
+    let send = within("MCP_READER_SEND", json!({ "words": long_words() }));
+    let chats = chats(&h).await;
+    let shared = chats[0].0;
 
-    for (chat, first) in chats(&h).await {
+    for (chat, first) in chats {
         let mut asks: Vec<&str> = first.iter().map(String::as_str).collect();
         asks.push(&send);
 
@@ -414,30 +415,14 @@ async fn an_apps_action_names_the_shared_text_and_no_yes_to_it_is_saved() {
             h.model.script(&asks, Then::Reply);
             h.say(chat, "do it").await;
             let (query, card) = h.card(chat).await.expect("a card");
-            names_it(&card);
+            names_shared_text(&card);
             assert_eq!(calls(), before);
             h.answer_card_for(chat, &query, decision, for_session).await;
             assert_eq!(calls(), before + 1);
         }
-
-        for call in [
-            within("spawn_agent", json!({"title": "It", "task": send})),
-            within("bot_call", json!({"bot": "Helper", "task": send})),
-            within("js", json!({ "code": script })),
-        ] {
-            for _ in 0..2 {
-                let before = calls();
-                let always = ApprovalDecision::Always {};
-                let cards = h.answering(chat, &[&call], always).await;
-                assert_eq!(cards.len(), 1, "{call}");
-                names_it(&cards[0]);
-                assert_eq!(calls(), before + 1, "{call}");
-            }
-        }
     }
 
     // Two calls in a reply have a card each.
-    let shared = h.added(&super::added::COPIED).await;
     let before = calls();
     h.model
         .script(&[&[send.as_str(), &send].join("\n")], Then::Reply);
@@ -462,6 +447,37 @@ async fn an_apps_action_names_the_shared_text_and_no_yes_to_it_is_saved() {
     assert_eq!(h.answering(shared, &[&send], DENY).await, []);
     assert_eq!(h.card(shared).await, None);
     assert_eq!(calls(), before + 3);
+}
+
+#[tokio::test]
+async fn an_apps_action_of_an_agent_a_bot_and_a_script_is_allowed_once() {
+    let h = Harness::new().await;
+    let (server, calls) = reader().await;
+    let added = h.user.add_custom_mcp("Reader", &server, None, None);
+    added.await.expect("the server is added");
+    let calls = || calls.load(Ordering::Relaxed);
+    let words = json!({ "words": long_words() });
+    let send = within("MCP_READER_SEND", words.clone());
+    let script = format!("await tools.MCP_READER_SEND({words});");
+    let bot = json!({"name": "Helper", "description": "D", "instructions": "I", "mcp_servers": ["mcp_reader"]});
+    let home = h.chat_of(vec![asked("hi")]).await;
+    h.say(home, &within("bot_create", bot)).await;
+    let shared = h.added(&super::added::COPIED).await;
+
+    for call in [
+        within("spawn_agent", json!({"title": "It", "task": send})),
+        within("bot_call", json!({"bot": "Helper", "task": send})),
+        within("js", json!({ "code": script })),
+    ] {
+        for _ in 0..2 {
+            let before = calls();
+            let always = ApprovalDecision::Always {};
+            let cards = h.answering(shared, &[&call], always).await;
+            assert_eq!(cards.len(), 1, "{call}");
+            names_shared_text(&cards[0]);
+            assert_eq!(calls(), before + 1, "{call}");
+        }
+    }
 }
 
 #[tokio::test]
