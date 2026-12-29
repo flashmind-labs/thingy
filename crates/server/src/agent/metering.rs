@@ -1,7 +1,7 @@
 //! Counts every model call's tokens and cost against the user it ran for,
 //! and against the chat it worked for when it ran inside one's work.
 
-use super::forward::forward_llm;
+use super::{forward::forward_llm, shared_chat};
 use crate::{
     protocol::{AgentName, ModelUse},
     store::Store,
@@ -104,6 +104,8 @@ forward_llm!(ForJob {
 
     fn complete(&self, mut request: CompletionRequest) -> CompletionStream {
         request.user.get_or_insert_with(|| self.user.clone());
+        // Here, as the agent also compacts within a turn.
+        shared_chat::drop_repeated_quotes(&mut request.messages);
 
         let call = || WORK.sync_scope(self.work, || self.inner.complete(request));
 

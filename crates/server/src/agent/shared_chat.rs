@@ -10,7 +10,7 @@ use crate::{
 use chrono::{DateTime, Utc};
 use flashmind::{
     core::{ConversationEntry, EntryKind},
-    types::{ContentPart, tool::ToolResult},
+    types::{ContentPart, Message, Role, tool::ToolResult},
 };
 use uuid::Uuid;
 
@@ -147,12 +147,14 @@ fn label(from: Speaker) -> &'static str {
     }
 }
 
-/// Whether `entry` quotes a shared chat: it starts and ends as `quote` writes it,
-/// with one ID in both lines around the messages.
+/// Whether `entry` quotes a shared chat.
 pub(crate) fn is_quote(entry: &ConversationEntry) -> bool {
-    let EntryKind::User { content, .. } = &entry.kind else {
-        return false;
-    };
+    matches!(&entry.kind, EntryKind::User { content, .. } if reads_as_quote(content))
+}
+
+/// Whether `content` starts and ends as `quote` writes it, with one ID in both
+/// lines around the messages.
+fn reads_as_quote(content: &str) -> bool {
     let id = content
         .rsplit_once("\n</")
         .and_then(|(_, end)| end.strip_prefix(MARKER)?.strip_suffix('>'))
@@ -161,6 +163,38 @@ pub(crate) fn is_quote(entry: &ConversationEntry) -> bool {
     id.is_some_and(|id| {
         content.starts_with(OPENING) && content.contains(&format!("\n<{MARKER}{id}>\n"))
     })
+}
+
+/// Takes quoted chats out of the user messages that a summary repeats.
+/// Compaction goes by the role of an entry, so it repeats a quote as words of
+/// the user. Each line of quoted text is marked, so none can end the block.
+pub(crate) fn drop_repeated_quotes(messages: &mut [Message]) {
+    const START: &str = "\n\n<user_message>\n";
+    const END: &str = "\n</user_message>";
+
+    for message in messages {
+        if message.role != Role::Developer || !message.content.contains(START) {
+            continue;
+        }
+
+        let mut kept = String::with_capacity(message.content.len());
+        let mut rest = message.content.as_str();
+
+        while let Some((before, block)) = rest.split_once(START) {
+            kept.push_str(before);
+
+            rest = match block.split_once(END) {
+                Some((text, after)) if reads_as_quote(text) => after,
+                _ => {
+                    kept.push_str(START);
+                    block
+                }
+            };
+        }
+
+        kept.push_str(rest);
+        message.content = kept;
+    }
 }
 
 /// Whether the user wrote `entry`: a quoted chat has their role, not their words.
