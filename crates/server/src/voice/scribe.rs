@@ -114,7 +114,7 @@ impl Scribe {
             route,
             key,
             api: api.trim_end_matches('/').to_owned(),
-            client: Client::builder().timeout(HEARING).build()?,
+            client: thingy_proto::https::client().timeout(HEARING).build()?,
         })
     }
 
