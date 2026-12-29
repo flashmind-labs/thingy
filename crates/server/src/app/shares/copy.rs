@@ -6,7 +6,10 @@ use crate::{
     protocol::{ApiError, IncomingRefusal, SharedCopy, SharedText, http},
 };
 use chrono::{DateTime, Utc};
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
+use pulldown_cmark::{CodeBlockKind, CowStr, Event, LinkType, Options, Parser, Tag, TagEnd};
+use std::ops::Range;
+use thingy_markdown::Formulas;
+use url::Url;
 
 /// The most bytes an encoded copy takes. Both servers check it, so it bounds
 /// what a peer can send.
@@ -18,11 +21,19 @@ const MAX_MESSAGES: usize = 20_000;
 const FIRST_SENT_AT: i64 = 946_684_800_000;
 /// What stands in for an interactive block, which would act as whoever views it.
 const CARD_NOTE: &str = "[Interactive card, not shared]";
+/// It does not show, and breaks a mark that it is put into: what the mark began is text then.
+const WORD_JOINER: char = '\u{2060}';
+/// The most of a picture's description that the apps show on its place
+/// (`apps/desktop/src/share/held-picture.ts`).
+const MAX_DESCRIPTION_CHARS: usize = 80;
+/// The longest name of a language that stays beside a block of code.
+const MAX_LANGUAGE_CHARS: usize = 16;
 /// The most passes that clean a message; known texts settle in three.
 const CLEANING_PASSES: usize = 6;
-/// The most text all passes over a copy may read together: three times the
-/// largest copy. The parser takes up to 0.3 s for one time.
-const MAX_PARSED_BYTES: usize = 3 * MAX_COPY_BYTES;
+/// The most text all passes over a copy may read together: six times the
+/// largest copy, as one with formulas is read twice in a pass. The parser takes up to
+/// 0.3 s for one time, and 1 s with formulas.
+const MAX_PARSED_BYTES: usize = 6 * MAX_COPY_BYTES;
 /// The most `nesting_cost` all passes over a copy may have together. The parser
 /// takes 1 to 2 ns for each. A 4 MiB chat of short nested lists has about a
 /// tenth of it.
@@ -185,7 +196,12 @@ fn without_cards(text: &str, effort: &mut Effort) -> Result<String, Unshareable>
 
     for _ in 0..CLEANING_PASSES {
         effort.spend_on(&text)?;
-        let cleaned = cleaning_pass(&text);
+        let mut cleaned = cleaning_pass(&text, Reader::Plain);
+
+        if may_hold_formulas(&cleaned) {
+            effort.spend_on(&cleaned)?;
+            cleaned = cleaning_pass(&cleaned, Reader::Formulas);
+        }
 
         if cleaned == text {
             return Ok(cleaned);
@@ -300,63 +316,388 @@ fn after_item_marker(text: &[u8]) -> Option<&[u8]> {
     matches!(rest, [] | [b' ' | b'\t', ..]).then_some(rest)
 }
 
-/// `text` with each fenced `openui` block replaced by `CARD_NOTE`, and every
-/// HTML tag outside code made text. It finds blocks and code as the desktop's
-/// renderer does (`apps/desktop/core/src/chat/markdown.rs`), with one
-/// difference: it does not read math, which is inline and moves no fence, so a
-/// `$` price never turns later code into a formula. What math turns into is
-/// for the desktop's renderer to keep safe.
-fn cleaning_pass(text: &str) -> String {
+/// Whether an app can read a formula in `text`.
+fn may_hold_formulas(text: &str) -> bool {
+    ["$", "\\(", "\\["].iter().any(|open| text.contains(open))
+}
+
+/// Who reads the Markdown. They differ in what is a formula, and so in what is code.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reader {
+    /// It knows no formulas, like the web app.
+    Plain,
+    /// It reads them as the desktop does (`apps/desktop/core/src/chat/markdown.rs`).
+    Formulas,
+}
+
+/// `text` with each fenced `openui` block replaced by `CARD_NOTE`, every HTML tag outside
+/// code made text, and no words that `reader` draws nowhere.
+///
+/// The parser says what it draws. Every other part of the text may hold only marks: words
+/// there show as text after this, or are gone. So a construct that is not named here loses
+/// its words too.
+fn cleaning_pass(text: &str, reader: Reader) -> String {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_GFM;
-    let mut out = String::with_capacity(text.len());
-    let mut kept = 0;
+    let (source, options) = match reader {
+        Reader::Plain => (None, options),
+        Reader::Formulas => (Some(Formulas::new(text)), options | Options::ENABLE_MATH),
+    };
+    let read = source.as_ref().map_or(text, |source| &source.text);
+    let mut pass = Pass {
+        text,
+        at: 0,
+        out: String::with_capacity(text.len()),
+        links: Vec::new(),
+        words: String::new(),
+    };
 
-    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
-        let card = match event {
-            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => is_card(&info),
-            Event::Start(Tag::CodeBlock(CodeBlockKind::Indented)) | Event::Code(_) => false,
-            _ => continue,
+    for (event, range) in Parser::new_ext(read, options).into_offset_iter() {
+        let range = match &source {
+            Some(source) => source.in_message(range),
+            None => range,
         };
-        push_without_tags(&mut out, &text[kept..range.start]);
-        kept = range.end;
+        pass.take(event, range);
+    }
 
-        if !card {
-            out.push_str(&text[range]);
+    pass.skip_to(text.len());
+    pass.out
+}
+
+/// One pass over a text.
+struct Pass<'a> {
+    text: &'a str,
+    /// What comes before is in `out`, or gone.
+    at: usize,
+    out: String,
+    /// The links and pictures that are open, the outer first.
+    links: Vec<OpenLink<'a>>,
+    /// What shows of the outermost of them so far.
+    words: String,
+}
+
+struct OpenLink<'a> {
+    is_picture: bool,
+    address: CowStr<'a>,
+    has_title: bool,
+    /// Where its own words begin in `Pass::words`.
+    words_from: usize,
+}
+
+impl<'a> Pass<'a> {
+    fn take(&mut self, event: Event<'a>, range: Range<usize>) {
+        // Inside a block that was taken whole.
+        if range.end <= self.at && !range.is_empty() {
+            return;
+        }
+
+        match event {
+            Event::Start(Tag::CodeBlock(kind)) => self.code_block(&kind, range),
+            Event::Start(Tag::Item) => {
+                self.skip_to(range.start);
+                // The number of the item, which shows, if not always as it is written.
+                let digits = self.text[range]
+                    .bytes()
+                    .take(9)
+                    .take_while(u8::is_ascii_digit)
+                    .count();
+                self.keep_to(self.at + digits);
+            }
+            Event::Start(Tag::BlockQuote(Some(_))) => {
+                self.skip_to(range.start);
+                // One of five fixed words, such as `[!NOTE]`.
+                let label = self.text[range].find(']').map_or(0, |end| end + 1);
+                self.keep_to(self.at + label);
+            }
+            Event::Start(Tag::Link {
+                link_type: LinkType::Autolink | LinkType::Email,
+                ..
+            }) => {}
+            Event::Start(Tag::Link {
+                dest_url, title, ..
+            }) => self.open_link(false, dest_url, &title, range),
+            Event::Start(Tag::Image {
+                dest_url, title, ..
+            }) => self.open_link(true, dest_url, &title, range),
+            Event::End(TagEnd::Link | TagEnd::Image) => self.close_link(range),
+            Event::Text(shown) => {
+                self.skip_to(range.start);
+
+                // The only text that is written in another way is a character's code.
+                if self.text[range.clone()].starts_with('&') && invisible::message(&shown) != *shown
+                {
+                    self.at = range.end;
+                } else {
+                    self.keep_to(range.end);
+                    self.show(&shown);
+                }
+            }
+            Event::Code(shown) => {
+                self.skip_to(range.start);
+                self.out.push_str(&self.text[range.clone()]);
+                self.at = range.end;
+                self.show(&shown);
+            }
+            Event::InlineMath(_) | Event::DisplayMath(_) => {
+                self.skip_to(range.start);
+                push_formula(&mut self.out, &self.text[range.clone()]);
+                self.at = range.end;
+            }
+            Event::Html(_)
+            | Event::InlineHtml(_)
+            | Event::SoftBreak
+            | Event::HardBreak
+            | Event::Rule
+            | Event::TaskListMarker(_) => {
+                self.skip_to(range.start);
+                self.keep_to(range.end);
+            }
+            // Those that end and begin are only marks. Notes are not read at all.
+            Event::Start(_) | Event::End(_) | Event::FootnoteReference(_) => {}
+        }
+    }
+
+    /// Copies the text up to `end`, which shows, with no HTML tag left in it.
+    fn keep_to(&mut self, end: usize) {
+        push_without_tags(&mut self.out, self.text, self.at..end.max(self.at));
+        self.at = end.max(self.at);
+    }
+
+    /// Goes to `end` past what no app draws. Its marks stay, and a definition of a link shows
+    /// from now on. Other words go.
+    fn skip_to(&mut self, end: usize) {
+        let part = self.at..end.max(self.at);
+        let marks = |c: char| c.is_ascii_punctuation() || c.is_whitespace() || c == WORD_JOINER;
+        let skipped = &self.text[part.clone()];
+
+        if skipped.chars().all(marks) {
+            return self.keep_to(part.end);
+        }
+
+        let shown = match skipped.contains("]:") {
+            true => skipped.replace("]:", &format!("]{WORD_JOINER}:")),
+            false => skipped.chars().filter(|c| marks(*c)).collect(),
+        };
+        push_without_tags(&mut self.out, &shown, 0..shown.len());
+        self.at = part.end;
+    }
+
+    /// Notes that `text` shows.
+    fn show(&mut self, text: &str) {
+        if !self.links.is_empty() {
+            self.words.push_str(text);
+        }
+    }
+
+    /// A block of code shows whole, but not what stands beside its fence.
+    fn code_block(&mut self, kind: &CodeBlockKind<'_>, range: Range<usize>) {
+        self.skip_to(range.start);
+        self.at = range.end;
+        let block = &self.text[range];
+        let CodeBlockKind::Fenced(info) = kind else {
+            return self.out.push_str(block);
+        };
+
+        if is_card(info) {
+            self.out.push_str(CARD_NOTE);
+
+            // The text after the block stays on its own line.
+            if block.ends_with('\n') {
+                self.out.push('\n');
+            }
+
+            return;
+        }
+
+        let line = &block[..block.find('\n').unwrap_or(block.len())];
+        let mark = if line.starts_with('`') { '`' } else { '~' };
+        let beside = line.trim_start_matches(mark);
+        let (fence, code) = (&line[..line.len() - beside.len()], &block[line.len()..]);
+        self.out.push_str(fence);
+        self.out.push_str(language(beside));
+        self.out.push_str(code);
+    }
+
+    fn open_link(
+        &mut self,
+        is_picture: bool,
+        address: CowStr<'a>,
+        title: &str,
+        range: Range<usize>,
+    ) {
+        self.skip_to(range.start);
+
+        if self.links.is_empty() {
+            self.words.clear();
+        }
+
+        self.links.push(OpenLink {
+            is_picture,
+            address,
+            has_title: !title.is_empty(),
+            words_from: self.words.len(),
+        });
+    }
+
+    /// Ends the innermost link or picture. It stays one when all that it holds shows: its
+    /// title goes, and one whose address does not show becomes text.
+    fn close_link(&mut self, range: Range<usize>) {
+        let is_autolink = self.text[range.clone()].starts_with('<');
+        let Some(link) = (!is_autolink).then(|| self.links.pop()).flatten() else {
+            return;
+        };
+        let rest = &self.text[self.at.min(range.end)..range.end];
+        // Without an address here it is a reference, whose definition shows from now on.
+        let Some(split) = rest.find("](") else {
+            return self.keep_to(range.end);
+        };
+
+        let words = &self.words[link.words_from..];
+        let in_picture = self.links.iter().any(|outer| outer.is_picture);
+        let shows = !in_picture
+            && shows_address(&link.address, words)
+            && !(link.is_picture && words.chars().count() > MAX_DESCRIPTION_CHARS);
+
+        if shows && !link.has_title {
+            return self.keep_to(range.end);
+        }
+
+        let (before, after) = rest.split_at(split + 1);
+        let end = match shows {
+            true => format!("{before}({})", address_in(&after[1..])),
+            false => format!("{before}{WORD_JOINER}{after}"),
+        };
+        push_without_tags(&mut self.out, &end, 0..end.len());
+        self.at = range.end;
+    }
+}
+
+/// Whether the apps show where a link or picture with these `words` goes. They name a web
+/// address beside it, but for a user name in it, and say nothing of any other.
+fn shows_address(address: &str, words: &str) -> bool {
+    let is_web = Url::parse(address).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.username().is_empty()
+            && url.password().is_none()
+    });
+    is_web || words.contains(address.strip_prefix("mailto:").unwrap_or(address))
+}
+
+/// The address at the start of `inside`, what the brackets after a link's words hold.
+fn address_in(inside: &str) -> &str {
+    let inside = inside.trim_start();
+    let end = match inside.starts_with('<') {
+        true => inside.find('>').map(|end| end + 1),
+        false => inside.find(|c: char| c.is_whitespace()),
+    };
+    &inside[..end.unwrap_or(inside.len())]
+}
+
+/// What of `beside`, the words after a fence, tells the language of the code. Nothing of
+/// them shows, so it has to look like one.
+fn language(beside: &str) -> &str {
+    let marks = beside.len() - beside.trim_start().len();
+    let named = |c: char| c.is_ascii_alphanumeric() || "+#._-".contains(c);
+    let word = &beside[marks..];
+    let word = &word[..word.find(|c| !named(c)).unwrap_or(word.len())];
+
+    match word.len() {
+        1..=MAX_LANGUAGE_CHARS => &beside[..marks + word.len()],
+        _ => "",
+    }
+}
+
+/// Appends `formula` so that the desktop's renderer (pulldown-latex) draws all of its words. A
+/// comment becomes a part of it. A command that defines something, or that takes words it
+/// does not draw, is made one that the renderer does not know, so the formula shows as it is
+/// written.
+fn push_formula(out: &mut String, formula: &str) {
+    let mut rest = formula;
+
+    while let Some(at) = rest.find(['\\', '%']) {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+
+        if let Some(after) = rest.strip_prefix('%') {
+            out.push_str("\\%");
+            rest = after;
             continue;
         }
 
-        out.push_str(CARD_NOTE);
+        let letters = rest[1..].bytes().take_while(u8::is_ascii_alphabetic);
+        let name_len = match letters.count() {
+            0 => rest[1..].chars().next().map_or(0, char::len_utf8),
+            letters => letters,
+        };
+        let (command, after) = rest.split_at(1 + name_len);
 
-        // The text after the block stays on its own line.
-        if text[range].ends_with('\n') {
-            out.push('\n');
+        match &command[1..] {
+            // The space after a line can stand in brackets.
+            "\\" if !is_length(after, '[', ']') => {
+                out.push_str(command);
+                out.push(WORD_JOINER);
+            }
+            name if hides_words(name, after) => {
+                out.push('\\');
+                out.push(WORD_JOINER);
+                out.push_str(name);
+            }
+            _ => out.push_str(command),
         }
+
+        rest = after;
     }
 
-    push_without_tags(&mut out, &text[kept..]);
-    out
+    out.push_str(rest);
 }
 
-/// Appends `text` with no HTML tag left in it: a word joiner, which does not
+/// Whether the command `name` before `after` can take words that a renderer does not draw.
+fn hides_words(name: &str, after: &str) -> bool {
+    match name {
+        "def" | "edef" | "gdef" | "xdef" | "let" | "futurelet" | "newcommand" | "renewcommand"
+        | "providecommand" | "genfrac" | "Space" | "phantom" | "hphantom" | "vphantom" => true,
+        "hspace" | "kern" | "mkern" | "hskip" | "mskip" => !is_length(after, '{', '}'),
+        "begin" => ["alignat", "alignedat"].iter().any(|counted| {
+            let after = after.trim_start();
+            let columns = after
+                .strip_prefix(&format!("{{{counted}}}"))
+                .or_else(|| after.strip_prefix(&format!("{{{counted}*}}")));
+            columns.is_some_and(|columns| !is_length(columns, '{', '}'))
+        }),
+        _ => false,
+    }
+}
+
+/// Whether what `after` starts with between `open` and `close`, if it does, is a number with
+/// a unit of two letters or with none.
+fn is_length(after: &str, open: char, close: char) -> bool {
+    let Some(inside) = after.trim_start().strip_prefix(open) else {
+        return true;
+    };
+    let inside = inside.split(close).next().unwrap_or_default().trim();
+    let unit = inside.trim_start_matches(|c: char| c.is_ascii_digit() || "+-., ".contains(c));
+    unit.is_empty() || unit.len() == 2 && unit.bytes().all(|c| c.is_ascii_lowercase())
+}
+
+/// Appends `part` of `text` with no HTML tag left in it: a word joiner, which does not
 /// show, follows each `<` that could start one.
-fn push_without_tags(out: &mut String, text: &str) {
-    let mut chars = text.chars().peekable();
+fn push_without_tags(out: &mut String, text: &str, part: Range<usize>) {
+    let mut kept = part.start;
 
-    while let Some(c) = chars.next() {
-        out.push(c);
+    for (at, _) in text[part.clone()].match_indices('<') {
+        let after = part.start + at + 1;
+        let next = text[after..].chars().next();
 
-        let opens_tag = c == '<'
-            && chars
-                .peek()
-                .is_some_and(|&next| next.is_ascii_alphabetic() || "/!?".contains(next));
-
-        if opens_tag {
-            out.push('\u{2060}');
+        if next.is_some_and(|next| next.is_ascii_alphabetic() || "/!?".contains(next)) {
+            out.push_str(&text[kept..after]);
+            out.push(WORD_JOINER);
+            kept = after;
         }
     }
+
+    out.push_str(&text[kept..part.end]);
 }
 
 /// Whether the desktop draws a fence with this info string as a card. It

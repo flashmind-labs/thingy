@@ -175,6 +175,8 @@ and `just report-solved <reference>` manage stored reports.
 - `crates/proto`: app messages, the HTTP client and wire compatibility fixtures.
 - `crates/server`: server API, agents, app tools, storage, memory and voice.
 - `crates/live`: the state of live voice, for the desktop.
+- `crates/markdown`: how a message's formulas are read, for the desktop's renderer and
+  the server's check of shared chats.
 - `crates/report`: problem reports, shared by the desktop and the server.
 - `crates/projects`: saved git credentials, the token check and repository
   names, for the server.

@@ -839,6 +839,129 @@ async fn words_that_nobody_sees_do_not_travel() {
     assert_eq!(shown(&received), expected);
 }
 
+/// What two servers make of `texts`: the one that shares them, whose digest fits, and the one
+/// that gets them from a server that changes nothing.
+async fn shared_and_received(texts: &[&str]) -> [Vec<String>; 2] {
+    let shown = |copy: &SharedCopy| copy.messages.iter().map(|m| m.text.clone()).collect();
+    let h = Harness::new().await;
+    let chat = h
+        .chat_of(texts.iter().map(|text| replied(text)).collect())
+        .await;
+    let preview = h.preview(chat).await;
+    let make = h.make(chat, None).await;
+    assert_eq!(make.digest, preview.digest);
+    h.client().call(&make).await.expect("a share of it");
+
+    let theirs: Vec<(Speaker, &str)> = texts
+        .iter()
+        .map(|text| (Speaker::Assistant, *text))
+        .collect();
+    let received = h.arrived(&theirs).await.copy.expect("a copy");
+    [shown(&preview.copy), shown(&received)]
+}
+
+#[tokio::test]
+async fn words_that_no_app_draws_show_or_do_not_travel() {
+    let long = "words ".repeat(20);
+    let long_picture = format!("![{long}](https://a.example/p.png)");
+    let shown_picture = format!("![{long}]WJ(https://a.example/p.png)");
+    let cases = [
+        // A definition of a link, which one that is not used has too.
+        (
+            "See [it][a].\n\n[a]: https://a.example \"WORDS\"\n[b]: <WORDS>",
+            "See [it][a].\n\n[a]WJ: https://a.example \"WORDS\"\n[b]WJ: <WJWORDS>",
+        ),
+        ("> - [a]: WORDS\n\nb", "> - [a]WJ: WORDS\n\nb"),
+        // What stands beside a fence.
+        ("```rust WORDS\nx\n```", "```rust\nx\n```"),
+        ("~~~ rust,WORDS\nx\n~~~\nb", "~~~ rust\nx\n~~~\nb"),
+        ("```WORDS-that-go-on-and-on\nx\n```", "```\nx\n```"),
+        // More cells than the table has columns.
+        (
+            "|a|b|\n|-|-|\n|1|2|WORDS|\n|3|4|\n\nc",
+            "|a|b|\n|-|-|\n|1|2||\n|3|4|\n\nc",
+        ),
+        // Titles, and addresses that no app names.
+        (
+            "[it](https://a.example/x \"WORDS\") b",
+            "[it](https://a.example/x) b",
+        ),
+        (
+            "[![it](https://a.example/p 'WORDS')](https://a.example (WORDS))",
+            "[![it](https://a.example/p)](https://a.example)",
+        ),
+        ("[it](WORDS)", "[it]WJ(WORDS)"),
+        (
+            "[it](mailto:a@b.example?subject=WORDS)",
+            "[it]WJ(mailto:a@b.example?subject=WORDS)",
+        ),
+        ("![](WORDS \"WORDS\")", "![]WJ(WORDS \"WORDS\")"),
+        (
+            "[it](https://WORDS@a.example)",
+            "[it]WJ(https://WORDS@a.example)",
+        ),
+        (
+            "![a [b](https://b.example/WORDS) c](https://a.example)",
+            "![a [b]WJ(https://b.example/WORDS) c](https://a.example)",
+        ),
+        (&long_picture, &shown_picture),
+        // Hidden characters by their codes.
+        ("a&#8203;b&#x200b;c&zwj;d&ZeroWidthSpace;e", "abcde"),
+        ("a&#82&#8203;03;b", "ab"),
+        (
+            "&#917505;&#xE0041;[a&#8203;](https://a.example)",
+            "[a](https://a.example)",
+        ),
+        ("a&amp;#8203;b", "a&amp;#8203;b"),
+        // What a formula does not draw.
+        ("$$\na % WORDS\nb\n$$", "$$\na \\% WORDS\nb\n$$"),
+        ("Is \\(\\def\\a{WORDS} b\\)", "Is \\(\\WJdef\\a{WORDS} b\\)"),
+        ("$a \\phantom{WORDS}$", "$a \\WJphantom{WORDS}$"),
+        ("$a \\hspace{1em WORDS} b$", "$a \\WJhspace{1em WORDS} b$"),
+        (
+            "\\[\\begin{matrix}a\\\\[1em WORDS]b\\end{matrix}\\]",
+            "\\[\\begin{matrix}a\\\\WJ[1em WORDS]b\\end{matrix}\\]",
+        ),
+        // Code for an app that knows no formulas, and none for one that does.
+        (
+            "\\(a`\\) <!-- WORDS --> `b`",
+            "\\(a`\\) <WJ!-- WORDS --> `b`",
+        ),
+        (
+            "\\(a`\\) [x](https://a.example \"WORDS\") `b`",
+            "\\(a`\\) [x](https://a.example) `b`",
+        ),
+    ];
+    let expected: Vec<String> = cases.iter().map(|(_, to)| to.replace("WJ", WJ)).collect();
+    let sent = cases.map(|(text, _)| text);
+    for shared in shared_and_received(&sent).await {
+        assert_eq!(shared, expected);
+    }
+}
+
+#[tokio::test]
+async fn ordinary_messages_travel_as_they_are() {
+    let messages = [
+        "# Plan\n\nSome **bold**, *soft* and ~~old~~ text, `code` and a\\\nbreak.  \nMore\n===\n\n***\n",
+        "1. One\n2. Two\n   - [x] done\n   - [ ] not `yet`\n\n   More of two.\n10. Ten\n\n+ a\n* b\n",
+        "> A quote\ngoes on\n> > and in\n>\n> ```py\n> x = \"1\"  # words\n> ```\n\n> [!NOTE]\n> Read this.",
+        "| Name | Cost |\n|:-----|----:|\n| Tea | $5 \\| more |\n| Cake |\n\nAfter",
+        "```rust\nlet a = \"[a]: b\";\n```\n\n~~~c++\nint a;\n~~~\n\n``` sh\nls\n```\n\n    indented [a](b \"c\")\n",
+        "```\n&#8203; % \\def [a]: b\n```\nand `&#8203; [a](b \"c\")` in a line",
+        "See [the page](https://a.example/x?a=1&b=2#part), [![a](https://a.example/p.png)](https://a.example/(x)) and https://b.example.",
+        "Open [src/main.rs](src/main.rs) and write to [a@b.example](mailto:a@b.example).",
+        "A &amp; B &copy;&nbsp;2026 &lt;tag&gt; 5 &#62; 4, AT&T, &unknown;",
+        "It is $5 for 100%, or $6 for 50%.",
+        "So $a^2 + b_1 = \\frac{1}{2}$, \\(x \\le 100\\%\\) and\n\n\\[\n\\begin{align} a &= b \\\\[1em] c &= \\text{all \\hspace{2em} words} \\end{align}\n\\]\n\n$$x \\quad y$$",
+        "[not a link] [x] (y), a [1]: b, f(x)[0]: 1 and \\[escaped\\]",
+        "\u{4F60}\u{597D} [\u{5317}\u{4EAC}](https://a.example/\u{5317}) \u{1F469}\u{200D}\u{1F4BB}\n1) \u{4E00}",
+    ];
+
+    for shared in shared_and_received(&messages).await {
+        assert_eq!(shared, messages);
+    }
+}
+
 #[tokio::test]
 async fn an_empty_or_oversized_chat_is_not_shared() {
     let h = Harness::new().await;

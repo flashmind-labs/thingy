@@ -30,7 +30,7 @@ pub(crate) use exchange::ShareExchange;
 const MAX_NAME_CHARS: usize = 64;
 
 /// Copies from other servers that are checked at once. Each takes a core for up
-/// to about a second, so more wait their turn.
+/// to a few seconds, so more wait their turn.
 const MAX_CHECKS: usize = 2;
 
 /// Whether the config lets this server share: a link names its iroh endpoint

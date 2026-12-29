@@ -6295,6 +6295,7 @@ dependencies = [
  "strum",
  "sysinfo",
  "thingy-live",
+ "thingy-markdown",
  "thingy-proto",
  "thingy-report",
  "thingy-terminal",
@@ -6314,6 +6315,10 @@ dependencies = [
  "strum",
  "thingy-proto",
 ]
+
+[[package]]
+name = "thingy-markdown"
+version = "0.1.0"
 
 [[package]]
 name = "thingy-proto"

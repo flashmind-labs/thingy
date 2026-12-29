@@ -30,7 +30,7 @@ export interface Address { text: string; whole: boolean }
 /// shows whole, as anything in it can name who gets the mail.
 export function shownAddress(url: URL): Address {
   if (url.protocol === "mailto:") return { text: `${url.pathname.replace(/@([^@,]*)/g, (_, host: string) => `@${mailHost(host)}`)}${url.search}`, whole: true };
-  const path = `${url.pathname === "/" ? "" : url.pathname}${url.search}`, cut = path.length > SHOWN_PATH;
+  const path = `${url.pathname === "/" ? "" : url.pathname}${url.search}${url.hash}`, cut = path.length > SHOWN_PATH;
   return { text: `${url.host}${cut ? `${path.slice(0, SHOWN_PATH)}…` : path}`, whole: !cut && !url.username && !url.password };
 }
 

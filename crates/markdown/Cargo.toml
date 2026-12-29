@@ -1,0 +1,9 @@
+[package]
+name = "thingy-markdown"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+description = "How Thingy reads the formulas in a message, for the desktop that draws it and the server that checks what another person shares"
+
+[dependencies]

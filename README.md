@@ -234,6 +234,7 @@ cargo run -q -p thingy-server -- probe http://127.0.0.1:47122 chat "What is on m
 | `crates/server` | The server: API, agent, apps, memory, routines, voice. Prompts are in `prompts/`, the schema in `migrations/` |
 | `crates/proto` | Messages between the apps and the server, and the HTTP client |
 | `crates/live` | Live voice state for the desktop |
+| `crates/markdown` | Finds the formulas in a message, for the desktop and the server |
 | `crates/openui` | Checks the interactive blocks a dashboard is saved with |
 | `crates/report` | Problem reports: redaction, packing and sending |
 | `crates/projects` | Saved git credentials and repository names |

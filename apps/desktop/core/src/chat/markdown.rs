@@ -9,6 +9,7 @@ use pulldown_cmark::{
     CodeBlockKind, CowStr, Event, LinkType, Options, Parser, Tag, TagEnd, TextMergeStream, html,
 };
 use pulldown_latex::{ParserError, RenderConfig, Storage, config::DisplayMode, push_mathml};
+use thingy_markdown::{Fence, Formulas};
 use uuid::Uuid;
 
 use crate::chat::products::{self, Product};
@@ -158,7 +159,7 @@ fn render(markdown: &str, author: Author) -> String {
         | Options::ENABLE_GFM
         | Options::ENABLE_MATH;
     let mark = Mark::new();
-    let source = dollar_delimiters(markdown);
+    let source = Formulas::new(markdown).text;
     let mut rows = Vec::new();
     let parsed = Parser::new_ext(&source, options)
         .into_offset_iter()
@@ -542,68 +543,6 @@ fn closed(block: &str) -> bool {
     lines.last().is_some_and(|last| open.closed_by(last))
 }
 
-/// The line that opens a fenced code block.
-struct Fence<'a> {
-    /// The fence's character, a backtick or a tilde.
-    mark: u8,
-    /// How many of it, at least three.
-    len: usize,
-    /// What follows the fence on its line.
-    info: &'a str,
-}
-
-impl<'a> Fence<'a> {
-    /// The fence `line` opens with, past any indent or blockquote markers.
-    fn open(line: &'a str) -> Option<Self> {
-        let line = line.trim_start_matches([' ', '\t', '>']);
-        let mark = *line.as_bytes().first()?;
-
-        if mark != b'`' && mark != b'~' {
-            return None;
-        }
-
-        let len = line.bytes().take_while(|&b| b == mark).count();
-        let info = &line[len..];
-        // A backtick fence's info string may not hold a backtick.
-        if len < 3 || (mark == b'`' && info.contains('`')) {
-            return None;
-        }
-
-        Some(Self { mark, len, info })
-    }
-
-    /// Whether `line` closes this fence: as many of the same character or
-    /// more, and nothing after them.
-    fn closed_by(&self, line: &str) -> bool {
-        Fence::open(line).is_some_and(|close| {
-            close.mark == self.mark && close.len >= self.len && close.info.trim().is_empty()
-        })
-    }
-}
-
-/// Where the code span closed by a run of exactly `ticks` backticks ends in
-/// `text`, or `None` when no such run follows.
-fn code_span_end(text: &str, ticks: usize) -> Option<usize> {
-    let bytes = text.as_bytes();
-    let mut i = 0;
-
-    while i < bytes.len() {
-        if bytes[i] != b'`' {
-            i += 1;
-            continue;
-        }
-
-        let run = bytes[i..].iter().take_while(|&&b| b == b'`').count();
-        i += run;
-
-        if run == ticks {
-            return Some(i);
-        }
-    }
-
-    None
-}
-
 fn safe_style(style: &str) -> bool {
     style
         .split(';')
@@ -640,148 +579,6 @@ fn mathml(latex: &str, display_mode: DisplayMode) -> Option<String> {
     // pulldown-latex writes `\ ` and `~` as an escaped `&nbsp;`, which would
     // show as text.
     Some(out.replace("&amp;nbsp;", "\u{a0}"))
-}
-
-/// Rewrites `\(x\)` as `$x$` and `\[x\]` as `$$x$$`, which is all the
-/// Markdown parser knows, and escapes dollars that are prices, leaving code
-/// spans and fenced blocks alone.
-fn dollar_delimiters(markdown: &str) -> String {
-    if !markdown.contains(['$', '\\']) {
-        return markdown.to_owned();
-    }
-
-    let mut out = String::with_capacity(markdown.len());
-    let mut fenced: Option<Fence> = None;
-    // Display math may span lines, so the open delimiter carries over.
-    let mut open: Option<&str> = None;
-
-    for line in markdown.split_inclusive('\n') {
-        if let Some(fence) = &fenced {
-            if fence.closed_by(line) {
-                fenced = None;
-            }
-
-            out.push_str(line);
-            continue;
-        }
-
-        if open.is_none()
-            && let Some(fence) = Fence::open(line)
-        {
-            fenced = Some(fence);
-            out.push_str(line);
-            continue;
-        }
-
-        let mut rest = line;
-
-        while !rest.is_empty() {
-            let next = match open {
-                Some(close) => rest.find(close).map(|i| (i, close)),
-                None => ["`", "\\(", "\\["]
-                    .iter()
-                    .filter_map(|token| rest.find(token).map(|i| (i, *token)))
-                    .min_by_key(|(i, _)| *i),
-            };
-            let Some((i, token)) = next else {
-                push_text(&mut out, rest, open.is_some());
-                break;
-            };
-            push_text(&mut out, &rest[..i], open.is_some());
-            rest = &rest[i + token.len()..];
-
-            match token {
-                "`" => {
-                    // A span opened by N backticks closes at the next run of
-                    // exactly N; without one the backticks are plain text.
-                    let ticks = 1 + rest.bytes().take_while(|&b| b == b'`').count();
-                    let end = code_span_end(&rest[ticks - 1..], ticks)
-                        .map_or(ticks - 1, |end| end + ticks - 1);
-                    out.push('`');
-                    out.push_str(&rest[..end]);
-                    rest = &rest[end..];
-                }
-                "\\(" => {
-                    out.push('$');
-                    open = Some("\\)");
-                }
-                "\\[" => {
-                    out.push_str("$$");
-                    open = Some("\\]");
-                }
-                "\\)" => {
-                    out.push('$');
-                    open = None;
-                }
-                _ => {
-                    out.push_str("$$");
-                    open = None;
-                }
-            }
-        }
-    }
-
-    out
-}
-
-fn push_text(out: &mut String, text: &str, math: bool) {
-    if math {
-        out.push_str(text);
-    } else {
-        escape_prices(out, text);
-    }
-}
-
-/// Pairs single dollars the way Pandoc does and escapes the ones left over,
-/// so "$4,957 of which $85" stays text. An opening `$` has no space after
-/// it; a closing one has no space before it and no digit after it.
-fn escape_prices(out: &mut String, text: &str) {
-    let bytes = text.as_bytes();
-    let at = |i: usize| bytes.get(i).copied();
-    // Lone dollars only: `\$` is already text and `$$` is display math.
-    let mut dollars = Vec::new();
-    let mut i = 0;
-
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' => i += 1,
-            b'$' if at(i + 1) == Some(b'$') => i += 1,
-            b'$' => dollars.push(i),
-            _ => {}
-        }
-        i += 1;
-    }
-
-    let opens = |i: usize| at(i + 1).is_some_and(|c| !c.is_ascii_whitespace());
-    let closes = |i: usize| {
-        i > 0
-            && !bytes[i - 1].is_ascii_whitespace()
-            && !at(i + 1).is_some_and(|c| c.is_ascii_digit())
-    };
-    let mut prices = Vec::new();
-    let mut k = 0;
-
-    while k < dollars.len() {
-        let open = dollars[k];
-
-        match dollars[k + 1..].iter().position(|&d| closes(d)) {
-            Some(n) if opens(open) => k += n + 2,
-            _ => {
-                prices.push(open);
-                k += 1;
-            }
-        }
-    }
-
-    let mut last = 0;
-
-    for p in prices {
-        out.push_str(&text[last..p]);
-        out.push('\\');
-        last = p;
-    }
-
-    out.push_str(&text[last..]);
 }
 
 #[cfg(test)]
