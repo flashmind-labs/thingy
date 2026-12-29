@@ -245,7 +245,6 @@ async fn app_provider_auth_enforces_owner_and_hot_swaps_openrouter() {
             crate::protocol::OpenRouterAuthSource::None,
             None,
             Default::default(),
-            None,
             crate::memory::memories::embeddings::EmbedderConfig::default(),
             None,
         )

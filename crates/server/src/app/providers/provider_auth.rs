@@ -12,7 +12,6 @@ use crate::{
             chatgpt::{self, ChatGptTokens},
             openrouter, random_state,
         },
-        cache_session::SharedCacheSessions,
         decision::{DecisionKeys, DecisionTool},
         provider::{CHATGPT_MODEL_PREFIX, MultiProvider},
     },
@@ -27,7 +26,6 @@ use flashmind::{
     llm::OpenRouterProvider,
     types::{LlmProvider, Model, Provider, ProviderPreferences},
 };
-use iroh::EndpointId;
 use secrecy::{ExposeSecret, SecretString};
 use std::{
     collections::HashMap,
@@ -44,7 +42,6 @@ pub struct ProviderAuthRuntime {
     openrouter_source: RwLock<OpenRouterAuthSource>,
     openrouter_key: RwLock<Option<SecretString>>,
     pub openrouter_routing: ProviderPreferences,
-    pub server_endpoint_id: Option<EndpointId>,
     pub embedder_config: RwLock<EmbedderConfig>,
     pub decision_default_model: Option<String>,
     pub chatgpt_endpoints: chatgpt::Endpoints,
@@ -64,7 +61,6 @@ impl ProviderAuthRuntime {
         openrouter_source: OpenRouterAuthSource,
         openrouter_key: Option<SecretString>,
         openrouter_routing: ProviderPreferences,
-        server_endpoint_id: Option<EndpointId>,
         embedder_config: EmbedderConfig,
         decision_default_model: Option<String>,
     ) -> Self {
@@ -78,7 +74,6 @@ impl ProviderAuthRuntime {
             openrouter_source: RwLock::new(openrouter_source),
             openrouter_key: RwLock::new(openrouter_key),
             openrouter_routing,
-            server_endpoint_id,
             embedder_config: RwLock::new(embedder_config),
             decision_default_model,
             chatgpt_endpoints: chatgpt::Endpoints::default(),
@@ -530,14 +525,10 @@ impl App {
         api_key: Option<SecretString>,
     ) -> Result<()> {
         let openrouter_provider: Option<Arc<dyn LlmProvider>> = api_key.as_ref().map(|key| {
-            let base: Arc<dyn LlmProvider> = Arc::new(
+            Arc::new(
                 OpenRouterProvider::new(key.expose_secret().to_owned())
                     .with_provider_preferences(runtime.openrouter_routing.clone()),
-            );
-            match runtime.server_endpoint_id {
-                Some(id) => Arc::new(SharedCacheSessions::new(base, &id)) as Arc<dyn LlmProvider>,
-                None => base,
-            }
+            ) as Arc<dyn LlmProvider>
         });
         runtime.multi.set_openrouter(openrouter_provider);
         self.credits.set_key(api_key.clone()).await;

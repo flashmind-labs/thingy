@@ -166,7 +166,6 @@ impl Server {
             OpenRouterAuthSource::Config,
             None,
             Default::default(),
-            None,
             EmbedderConfig::default(),
             None,
         );

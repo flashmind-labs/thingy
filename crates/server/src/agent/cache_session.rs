@@ -1,4 +1,5 @@
-//! One OpenRouter session per model for the whole server, so calls share the provider's prompt cache.
+//! One session per model for the whole server, so every chat's calls share the provider's prompt
+//! cache. OpenAI gets it as the prompt cache key.
 
 use super::forward::forward_llm;
 use flashmind::types::{

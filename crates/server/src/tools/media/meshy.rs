@@ -19,7 +19,10 @@ use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flashmind::{
     llm::three_d::{MeshyError, ThreeDClient},
-    tools::meshy::{FileKind, credits, file_arguments, hosted_tools},
+    tools::{
+        meshy::{FileKind, credits, file_arguments, hosted_tools},
+        protected::ProtectedPaths,
+    },
     types::{
         ToolRegistry,
         tool::{Tool, ToolContext, ToolResult},
@@ -90,7 +93,9 @@ pub(crate) struct Meshy {
 /// Registers every Meshy tool, for a turn someone watches: only they can answer the cards.
 /// The group lets them load on demand.
 pub(crate) fn register(registry: &mut ToolRegistry, meshy: Meshy) -> Result<Group> {
-    let mut tools = hosted_tools(&meshy.client, Path::new(OUTPUT))?;
+    let output = Path::new(OUTPUT);
+    let protected = Arc::new(ProtectedPaths::new(output));
+    let mut tools = hosted_tools(&meshy.client, output, &protected)?;
     tools.retain(|tool| meshy.owner || tool.name() != ACCOUNT);
     let names = tools
         .iter()

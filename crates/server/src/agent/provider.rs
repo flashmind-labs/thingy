@@ -8,22 +8,20 @@ use crate::protocol::SharedUse;
 use crate::store::{Access, Seat};
 use anyhow::anyhow;
 use async_trait::async_trait;
-use flashmind::llm::responses::{AccessTokenSource, ResponsesProvider};
+use flashmind::llm::responses::ResponsesProvider;
 use flashmind::types::{
     CompletionRequest, CompletionStream, LlmProvider, Model, ModelCapabilities, ModelInfo,
     Provider, ReasoningLevel, SttRequest, TtsRequest, Voice,
 };
 use futures::stream;
-use secrecy::ExposeSecret;
-use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{
     Arc, RwLock,
     atomic::{AtomicBool, Ordering},
 };
 use std::time::Duration;
+use tokio::time::timeout;
 
-const CHATGPT_MODELS_URL: &str = "https://api.openai.com/v1/models";
 const CHATGPT_MODELS_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Why a completion could not start. Each is shown to the user as it is, so it says
@@ -60,8 +58,6 @@ pub struct MultiProvider {
     openrouter_chat: AtomicBool,
     /// Each person's ChatGPT sign-in; nobody's calls run on another's.
     chatgpt: RwLock<HashMap<Seat, ChatGptSlot>>,
-    chatgpt_windows: RwLock<HashMap<String, u32>>,
-    http: reqwest::Client,
 }
 
 impl ChatGptSlot {
@@ -88,17 +84,11 @@ impl MultiProvider {
             .map(|tokens| (Seat::Admin, ChatGptSlot::new(tokens)))
             .into_iter()
             .collect();
-        let http = thingy_proto::https::client()
-            .timeout(CHATGPT_MODELS_TIMEOUT)
-            .build()
-            .unwrap_or_default();
         Self {
             access,
             openrouter: RwLock::new(openrouter),
             openrouter_chat: AtomicBool::new(true),
             chatgpt: RwLock::new(chatgpt),
-            chatgpt_windows: RwLock::default(),
-            http,
         }
     }
 
@@ -164,100 +154,23 @@ impl MultiProvider {
         request.user.as_deref().map(|user| self.access.seat(user))
     }
 
-    /// Lists ChatGPT plan models with `openai:`-prefixed IDs and caches any
-    /// context windows returned by OpenAI.
+    /// Lists ChatGPT plan models with `openai:`-prefixed IDs and readable names.
     async fn list_chatgpt_models(&self, slot: &ChatGptSlot) -> Option<Vec<ModelInfo>> {
-        let token = match slot.tokens.access_token().await {
-            Ok(token) => token,
-            Err(error) => {
-                log::warn!("unable to get ChatGPT token for model list: {error:#}");
-                return None;
-            }
+        let listing = timeout(CHATGPT_MODELS_TIMEOUT, slot.provider.list_models());
+        let Some(mut models) = listing.await.ok().flatten() else {
+            log::warn!("fetching ChatGPT models failed");
+            return None;
         };
 
-        let response: Value = match self
-            .http
-            .get(CHATGPT_MODELS_URL)
-            .bearer_auth(token.expose_secret())
-            .send()
-            .await
-            .and_then(|resp| resp.error_for_status())
-        {
-            Ok(resp) => resp.json().await.ok()?,
-            Err(error) => {
-                log::warn!("fetching ChatGPT models failed: {error:#}");
-                return None;
-            }
-        };
-
-        let models = parse_chatgpt_models(&response)?;
-        let mut windows = crate::write(&self.chatgpt_windows);
-
-        for info in &models {
-            if let Some(window) = info.context_length
-                && let Some(slug) = info.id.strip_prefix(CHATGPT_MODEL_PREFIX)
-            {
-                windows.insert(slug.to_owned(), window);
-            }
+        for info in &mut models {
+            let name = info.name.as_deref().map(str::trim);
+            let name = name.filter(|name| !name.is_empty()).unwrap_or(&info.id);
+            info.name = Some(format!("ChatGPT: {}", readable_model_name(name)));
+            info.id = format!("{CHATGPT_MODEL_PREFIX}{}", info.id);
         }
 
         Some(models)
     }
-}
-
-/// Parses OpenAI's `/v1/models` payload for ChatGPT plan usage, keeping
-/// `visibility == "list"` in server order with `openai:<slug>` IDs.
-pub(crate) fn parse_chatgpt_models(response: &Value) -> Option<Vec<ModelInfo>> {
-    let capabilities = ModelCapabilities {
-        tool_calling: true,
-        images: true,
-        documents: true,
-        reasoning: true,
-        ..Default::default()
-    };
-    let categories = capabilities.categories();
-    let array = response.get("models")?.as_array()?;
-
-    let models = array
-        .iter()
-        .filter_map(|entry| {
-            if entry.get("visibility")?.as_str()? != "list" {
-                return None;
-            }
-            let slug = entry.get("slug")?.as_str()?.trim();
-            if slug.is_empty() {
-                return None;
-            }
-            let raw_display = entry
-                .get("display_name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(slug);
-            let display = readable_model_name(raw_display);
-            // `context_window` is only the size OpenAI's own apps default to; a request
-            // may fill `max_context_window`.
-            let context_length = entry
-                .get("max_context_window")
-                .or_else(|| entry.get("context_window"))
-                .and_then(Value::as_u64)
-                .and_then(|n| u32::try_from(n).ok())
-                .filter(|n| *n > 0);
-            Some(ModelInfo {
-                id: format!("{CHATGPT_MODEL_PREFIX}{slug}"),
-                name: Some(format!("ChatGPT: {display}")),
-                created_at: None,
-                context_length,
-                max_completion_tokens: None,
-                capabilities,
-                categories: categories.clone(),
-                pricing: Default::default(),
-                image: Default::default(),
-            })
-        })
-        .collect();
-
-    Some(models)
 }
 
 /// Known brand and acronym spellings, matching Beep's `display_name`.
@@ -427,9 +340,20 @@ impl LlmProvider for MultiProvider {
 
     async fn context_window(&self, model: &Model) -> Option<u32> {
         match model.provider {
-            Provider::OpenAi => crate::read(&self.chatgpt_windows)
-                .get(model.name())
-                .copied(),
+            Provider::OpenAi => {
+                // A plan may lack a model that another one has.
+                let slots: Vec<_> = crate::read(&self.chatgpt).values().cloned().collect();
+
+                for slot in slots {
+                    let window = slot.provider.context_window(model);
+
+                    if let Ok(Some(window)) = timeout(CHATGPT_MODELS_TIMEOUT, window).await {
+                        return Some(window);
+                    }
+                }
+
+                None
+            }
             _ => match self.openrouter() {
                 Some(provider) => provider.context_window(model).await,
                 None => None,

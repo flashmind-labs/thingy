@@ -161,15 +161,12 @@ pub async fn run(config_path: &Path) -> Result<()> {
     store.set_embedders(embedders).await?;
 
     let openrouter_provider: Option<Arc<dyn LlmProvider>> = openrouter_key.as_ref().map(|key| {
-        Arc::new(SharedCacheSessions::new(
-            // Requests that send no routing of their own, such as a voice turn on a
-            // model the config does not route, keep to the server's.
-            Arc::new(
-                OpenRouterProvider::new(key.expose_secret().to_owned())
-                    .with_provider_preferences(config.routing.clone()),
-            ),
-            &secret_key.public(),
-        )) as Arc<dyn LlmProvider>
+        // Requests that send no routing of their own, such as a voice turn on a
+        // model the config does not route, keep to the server's.
+        Arc::new(
+            OpenRouterProvider::new(key.expose_secret().to_owned())
+                .with_provider_preferences(config.routing.clone()),
+        ) as Arc<dyn LlmProvider>
     });
     let chatgpt_tokens = chatgpt_auth.map(|auth| {
         Arc::new(ChatGptTokens::new(
@@ -191,12 +188,12 @@ pub async fn run(config_path: &Path) -> Result<()> {
         openrouter_source,
         openrouter_key.clone(),
         config.routing.clone(),
-        Some(secret_key.public()),
         embedder_config,
         config.decision_model.clone(),
     ));
 
-    let metered = Arc::new(Metered::new(multi, store.clone()).await);
+    let cached = Arc::new(SharedCacheSessions::new(multi, &secret_key.public()));
+    let metered = Arc::new(Metered::new(cached, store.clone()).await);
     // Outermost, so a retry after a leak is metered with its own provider.
     let provider = Arc::new(Routed::new(metered, store.clone(), config.routing.clone()));
     let models = ModelChoices::resolve(
