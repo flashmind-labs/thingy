@@ -54,7 +54,7 @@ pub struct ChatMessageHit {
     pub sent_at: DateTime<Utc>,
     pub from: String,
     pub text: String,
-    /// It came with a shared chat, or is what a tool returned that read one.
+    /// It came with a shared chat, or is what the assistant or a tool said that can repeat one.
     pub copied: bool,
 }
 
@@ -480,9 +480,9 @@ impl Store {
         self.message_hits(&rows).await
     }
 
-    /// The matches in `rows`, each with whether it holds copied text: a saved
-    /// result does once it, or one before it in its turn, is marked. Only the
-    /// rows found are looked up, as a turn can have thousands of results.
+    /// The matches in `rows`, each with whether it holds copied text, as
+    /// `shared_chat::holding_shared` tells it. Only the rows found are looked
+    /// up, as a turn can have thousands of results.
     async fn message_hits(&self, rows: &[PgRow]) -> Result<Vec<ChatMessageHit>> {
         let ids = rows
             .iter()
@@ -490,11 +490,15 @@ impl Store {
             .collect::<Result<Vec<_>, _>>()?;
         let shared: HashSet<i64> = sqlx::query_scalar(
             "SELECT msg.id FROM messages msg
-             WHERE msg.id = ANY($1) AND msg.role = 'tool' AND EXISTS (
-                 SELECT 1 FROM messages earlier
-                 JOIN tool_calls result ON result.message_id = earlier.id
-                 WHERE earlier.chat_id = msg.chat_id AND earlier.turn_id = msg.turn_id
-                   AND earlier.id <= msg.id AND starts_with(result.output, $2))",
+             JOIN chats c ON c.id = msg.chat_id
+             LEFT JOIN turns t ON t.message_id = msg.turn_id
+             WHERE msg.id = ANY($1) AND msg.role <> 'user' AND (
+                 c.shared_from IS NOT NULL OR t.read_shared
+                 OR msg.role = 'tool' AND EXISTS (
+                     SELECT 1 FROM messages earlier
+                     JOIN tool_calls result ON result.message_id = earlier.id
+                     WHERE earlier.chat_id = msg.chat_id AND earlier.turn_id = msg.turn_id
+                       AND earlier.id <= msg.id AND starts_with(result.output, $2)))",
         )
         .bind(&ids)
         .bind(MARK)

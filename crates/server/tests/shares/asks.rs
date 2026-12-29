@@ -1439,6 +1439,188 @@ async fn a_script_in_a_shared_chat_asks_too() {
     assert!(h.memories().await.is_empty());
 }
 
+impl Harness {
+    /// The index of the last message of `chat`, as `chat_read` counts them.
+    async fn last_message(&self, chat: Uuid) -> usize {
+        let messages = self.user.session_messages(chat).await.expect("the store");
+        messages.expect("the chat").len() - 1
+    }
+
+    /// What the last tool said that a turn called.
+    fn last_result(&self) -> String {
+        let requests = self.model.requests();
+        let mut results = requests.iter().rev().filter_map(|request| {
+            let last = request.messages.last()?;
+            (last.role == Role::Tool && !is_keeper(request)).then(|| last.content.clone())
+        });
+        results.next().expect("a result")
+    }
+
+    /// Has a new chat make `calls` and then save `text`. Returns the chat and what the last of
+    /// the calls said.
+    async fn reads_and_saves(&self, calls: &[&str], text: &str) -> (Uuid, String) {
+        let chat = self.chat_of(vec![asked("hi")]).await;
+        self.model.script(calls, Then::Reply);
+        self.say(chat, "read it").await;
+        let said = self.last_result();
+        self.model.script(&[calls[0], &store(text)], Then::Reply);
+        self.say(chat, "read it and save").await;
+        (chat, said)
+    }
+}
+
+#[tokio::test]
+async fn a_chat_that_reads_the_reply_of_a_turn_that_read_a_shared_chat_asks_too() {
+    let h = Harness::new().await;
+    let shared = h.added(&COPIED).await;
+    let first = h.chat_of(vec![asked("hi")]).await;
+    h.model.script(&[&read(shared)], Then::Reply);
+    h.say(first, "FIRST read it").await;
+    let reply = |chat: Uuid, at: usize| {
+        let arguments = json!({"chat": chat, "start": at, "count": 1});
+        format!("chat_read {arguments}")
+    };
+
+    // Only the reply, which the assistant wrote itself.
+    let read_reply = reply(first, h.last_message(first).await);
+    let (second, said) = h.reads_and_saves(&[&read_reply], "one").await;
+    assert!(
+        said.starts_with(MARK) && said.contains("assistant ("),
+        "{said}"
+    );
+    assert!(said.contains("\n> Enjoy."), "{said}");
+    let (query, _) = h.card(second).await.expect("a card");
+    h.answer_card(second, &query, ApprovalDecision::Deny {})
+        .await;
+    assert_eq!(h.told_of(second).await, [false, true, true]);
+    let kept = h.keeper_read(Some("read it")).await;
+    assert!(kept.contains("left out: it can hold text"), "{kept}");
+
+    // The apps hear of it before the reply.
+    let listening = h.chat_of(vec![asked("hi")]).await;
+    h.model.script(&[&read_reply], Then::Reply);
+    told_at(&h.streamed(listening, "read it", true).await, 0);
+
+    // A third chat that reads the second, a script, and both ways to search.
+    let last = h.last_message(second).await;
+    let code = format!(
+        "return (await tools.chat_read({})).output;",
+        json!({"chat": second, "start": last})
+    );
+    for (calls, text) in [
+        (reply(second, last), "two"),
+        (format!("js {}", json!({ "code": code })), "three"),
+        (
+            format!("chat_search {}", json!({"query": "enjoy", "chat": first})),
+            "four",
+        ),
+        (
+            format!("chat_search {}", json!({"query": "enjoy", "scope": "all"})),
+            "five",
+        ),
+    ] {
+        let (chat, said) = h.reads_and_saves(&[&calls], text).await;
+        assert!(said.starts_with(MARK), "{calls}: {said}");
+        assert!(h.card(chat).await.is_some(), "no card: {calls}");
+    }
+
+    assert!(h.memories().await.is_empty());
+}
+
+#[tokio::test]
+async fn the_assistants_reply_in_a_shared_chat_counts_as_its_text() {
+    let h = Harness::new().await;
+    let shared = h.added(&COPIED).await;
+    h.model.script(&[], Then::Reply);
+    h.say(shared, "OWN repeat it").await;
+    let last = h.last_message(shared).await;
+    let arguments = json!({"chat": shared, "start": last});
+
+    let read_reply = format!("chat_read {arguments}");
+    let (chat, said) = h.reads_and_saves(&[&read_reply], "one").await;
+
+    assert!(
+        said.contains("assistant (") && !said.contains("COPIED"),
+        "{said}"
+    );
+    assert!(h.card(chat).await.is_some(), "{said}");
+}
+
+#[tokio::test]
+async fn an_ordinary_turn_and_the_users_own_words_can_be_read_without_a_card() {
+    let h = Harness::new().await;
+    let shared = h.added(&COPIED).await;
+    let first = h.chat_of(vec![asked("hi")]).await;
+    h.model.script(&[], Then::Reply);
+    h.say(first, "ORDINARY turn").await;
+    h.model.script(&[&read(shared)], Then::Reply);
+    h.say(first, "FIRST read it").await;
+
+    // The turn before the one that read it, then what the user wrote in that one, which a call
+    // and a reply follow.
+    let own = h.last_message(first).await - 2;
+    let before = own - 2;
+    let ordinary = json!({"chat": first, "start": before, "count": own - before});
+    let users = json!({"chat": first, "start": own, "count": 1});
+    let found = json!({"query": "FIRST read", "scope": "all"});
+
+    for (at, call) in [
+        format!("chat_read {ordinary}"),
+        format!("chat_read {users}"),
+        format!("chat_search {found}"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let (chat, said) = h.reads_and_saves(&[call], &format!("memory {at}")).await;
+        assert!(!said.contains(MARK), "{call}: {said}");
+        assert!(said.contains("user"), "{call}: {said}");
+        assert_eq!(h.card(chat).await, None, "{call}");
+        assert_eq!(h.memories().await.len(), at + 1);
+        assert_eq!(h.told_of(chat).await, [false, false, false]);
+    }
+}
+
+#[tokio::test]
+async fn what_a_marked_turn_said_goes_into_no_title_and_no_list_of_routines() {
+    let h = Harness::new().await;
+    let shared = h.added(&COPIED).await;
+    let own = h.chat_of(vec![asked("hi")]).await;
+    let id = h.routine(own).await;
+    h.run_routine(own, &id, &[&read(shared)]).await;
+
+    let other = h.chat_of(vec![asked("hi")]).await;
+    h.model.script(&["cron_list {}"], Then::Reply);
+    h.say(other, "list them").await;
+    let listed = h.last_result();
+    assert!(listed.contains("completed"), "{listed}");
+    assert!(!listed.contains("Enjoy"), "{listed}");
+    // It gave no such text, so nothing asks.
+    assert_eq!(h.told_of(other).await, [false, false]);
+
+    let own = h.chat_of(vec![asked("hi")]).await;
+    h.model.script(&[&read(shared)], Then::Reply);
+    let long = "OWN words that say what this chat is about, enough of them for a title";
+    h.say(own, long).await;
+    let mut db = h.db.connection().await.expect("a connection");
+    sqlx::query(
+        "UPDATE chats SET updated_at = now() - interval '1 hour', titled_at = NULL WHERE id = $1",
+    )
+    .bind(own)
+    .execute(&mut db)
+    .await
+    .expect("saved");
+    h.app.retitle_idle_sessions().await;
+    let requests = h.model.requests();
+    let titling = requests.iter().map(|request| whole(request));
+    let mut titling = titling.filter(|text| text.contains("Chat:\nUser:"));
+    let titling = titling.next().expect("the chat is titled");
+    assert!(
+        titling.contains(long) && !titling.contains("Enjoy"),
+        "{titling}"
+    );
+}
+
 #[tokio::test]
 async fn searching_a_long_tool_turn_is_quick() {
     let h = Harness::new().await;
@@ -1471,5 +1653,46 @@ async fn searching_a_long_tool_turn_is_quick() {
 
     assert_eq!(found.len(), 2);
     assert!(found.iter().all(|hit| !hit.copied));
+    assert!(took < Duration::from_secs(1), "{took:?}");
+}
+
+#[tokio::test]
+async fn searching_many_marked_chats_is_quick() {
+    let h = Harness::new().await;
+    let mut db = h.db.connection().await.expect("a connection");
+    // 2,000 chats, each with a turn whose reply matches and can hold a shared chat.
+    for insert in [
+        "INSERT INTO chats (id, kind)
+         SELECT md5(n::text)::uuid, 'session' FROM generate_series(1, 2000) n",
+        "INSERT INTO chat_members (chat_id, user_id)
+         SELECT c.id, k.id FROM chats c, users k WHERE k.id = 'USER'",
+        "WITH openers AS (
+             INSERT INTO messages (id, chat_id, role, turn_id, content, sent_at)
+             SELECT id, chat_id, 'user', id, 'OWN words', now()
+             FROM (SELECT nextval(pg_get_serial_sequence('messages', 'id')) AS id, c.id AS chat_id
+                   FROM chats c) next
+             RETURNING id, chat_id
+         ), replies AS (
+             INSERT INTO messages (chat_id, role, turn_id, content, sent_at)
+             SELECT chat_id, 'assistant', id, 'needle', now() FROM openers
+         )
+         INSERT INTO turns (message_id, model, reasoning, read_shared)
+         SELECT id, '', '', TRUE FROM openers",
+    ] {
+        let insert = insert.replace("USER", h.user.id());
+        let insert = sqlx::query(&insert);
+        insert.execute(&mut db).await.expect("saved");
+    }
+
+    let started = Instant::now();
+    let found = h
+        .user
+        .search_chat_messages("needle", &ChatSearchFilter::default(), 20)
+        .await
+        .expect("matches");
+    let took = started.elapsed();
+
+    assert_eq!(found.len(), 20);
+    assert!(found.iter().all(|hit| hit.copied));
     assert!(took < Duration::from_secs(1), "{took:?}");
 }

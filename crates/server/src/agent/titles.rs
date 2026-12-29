@@ -1,7 +1,10 @@
 //! Names each session from its first message, then once from the whole chat when it first goes quiet. That title and typed ones are kept.
 
 use crate::{
-    agent::metering::{Charge, charged_to},
+    agent::{
+        metering::{Charge, charged_to},
+        shared_chat::holding_shared,
+    },
     app::{App, TurnKind},
     memory::starters::Generator,
     store::{
@@ -139,8 +142,11 @@ pub async fn retitle_idle(app: &App) -> Vec<SessionRef> {
 /// Returns whether the session got the new title.
 async fn retitle(store: &Store, generator: Generator<'_>, session: &SessionRef) -> Result<bool> {
     let mut chat = store.chat_messages(session.id).await?;
-    // Another person's text does not name the user's chat.
-    chat.retain(|message| !message.copied);
+    // Another person's text does not name the user's chat, also not as the assistant repeats it:
+    // other chats read its title.
+    let shared = store.shared_from(session.id).await?.is_some();
+    let mut holds_shared = holding_shared(&chat, shared).into_iter();
+    chat.retain(|_| !holds_shared.next().unwrap_or_default());
     let messages: Vec<&str> = chat
         .iter()
         .filter_map(|message| match &message.body {

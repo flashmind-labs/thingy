@@ -7,7 +7,9 @@ pub(crate) mod suggest;
 use super::memory::{arg, bound, opt_arg, reply};
 use crate::{
     account::user::User,
-    agent::shared_chat::{Results, SHARED_ASSISTANT, SHARED_TITLE, SHARED_USER, mark, marked},
+    agent::shared_chat::{
+        SHARED_ASSISTANT, SHARED_TITLE, SHARED_USER, holding_shared, mark, marked,
+    },
     memory::memories::{clip, keeper::parse_at, local_hour},
     store::{ChatSearchFilter, StoredBody, StoredMessage},
 };
@@ -72,14 +74,21 @@ fn line(message: &StoredMessage) -> Option<Line<'_>> {
     Some(Line { from, text })
 }
 
-/// The messages of the chat the call names, else of `current`, oldest first; fails when that
-/// chat is not the user's.
+/// A chat that a call reads.
+struct Read {
+    /// Oldest first.
+    messages: Vec<StoredMessage>,
+    /// Which of them hold text that another person shared.
+    holds_shared: Vec<bool>,
+}
+
+/// The chat the call names, else `current`; fails when that chat is not the user's.
 async fn messages(
     user: &User,
     current: Uuid,
     before: Option<DateTime<Utc>>,
     ctx: &ToolContext<'_>,
-) -> Result<Result<Vec<StoredMessage>, ToolResult>> {
+) -> Result<Result<Read, ToolResult>> {
     let named = ctx.args.get("chat").and_then(Value::as_str).map(str::trim);
     let chat = match named.map(str::parse::<Uuid>) {
         None => current,
@@ -99,7 +108,13 @@ async fn messages(
         .filter(|messages| !messages.is_empty());
 
     Ok(match messages {
-        Some(messages) => Ok(messages),
+        Some(messages) => {
+            let shared = user.shared_from(chat).await?.is_some();
+            Ok(Read {
+                holds_shared: holding_shared(&messages, shared),
+                messages,
+            })
+        }
         None if chat == current => Err(ToolResult::failure(
             ctx.tool_call_id,
             "This chat has no saved messages to read.",
@@ -130,23 +145,6 @@ fn snippet(text: &str, lower: &str, at: usize) -> String {
         .count()
         .saturating_sub(SNIPPET_CHARS / 3);
     text.chars().skip(start).take(SNIPPET_CHARS).collect()
-}
-
-/// Which of `messages`, a whole chat, hold text that another person shared: copied ones, and the
-/// saved results of tools that read them.
-fn holding_shared(messages: &[StoredMessage]) -> Vec<bool> {
-    let mut results = Results::default();
-    messages
-        .iter()
-        .map(|message| match &message.body {
-            StoredBody::User { .. } | StoredBody::Scheduled { .. } => {
-                results.turn_opens();
-                message.copied
-            }
-            StoredBody::Tool { output, .. } => results.shared_by(output),
-            _ => message.copied,
-        })
-        .collect()
 }
 
 /// `reply` with `text`, marked when it is `shared`: it holds text that came with a shared chat.
@@ -295,11 +293,13 @@ impl Tool for ChatSearchTool {
             return shown(&ctx, lines.join("\n"), shared);
         }
 
-        let messages = match messages(&self.user, self.chat, before, &ctx).await? {
-            Ok(messages) => messages,
+        let Read {
+            messages,
+            holds_shared,
+        } = match messages(&self.user, self.chat, before, &ctx).await? {
+            Ok(read) => read,
             Err(failure) => return Ok(failure),
         };
-        let holds_shared = holding_shared(&messages);
         let mut shared = false;
         let matches: Vec<String> = messages
             .iter()
@@ -366,8 +366,11 @@ impl Tool for ChatReadTool {
             .get("count")
             .and_then(Value::as_u64)
             .map_or(DEFAULT_COUNT, |count| (count as usize).clamp(1, MAX_COUNT));
-        let messages = match messages(&self.user, self.chat, self.before, &ctx).await? {
-            Ok(messages) => messages,
+        let Read {
+            messages,
+            holds_shared,
+        } = match messages(&self.user, self.chat, self.before, &ctx).await? {
+            Ok(read) => read,
             Err(failure) => return Ok(failure),
         };
         let start = match at {
@@ -378,7 +381,6 @@ impl Tool for ChatReadTool {
                 .unwrap_or_else(|| messages.len().saturating_sub(count)),
             None => ctx.args.get("start").and_then(Value::as_u64).unwrap_or(0) as usize,
         };
-        let holds_shared = holding_shared(&messages);
         let mut shared = false;
         let read: Vec<String> = messages
             .iter()

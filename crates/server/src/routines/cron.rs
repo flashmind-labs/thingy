@@ -820,6 +820,10 @@ impl Tool for ThingyCronListTool {
                     }
                     let note = if run.note.trim().is_empty() {
                         String::new()
+                    } else if run.read_shared {
+                        // Every chat can list the routines.
+                        ": (note left out: it can repeat a chat that another person shared)"
+                            .to_owned()
                     } else {
                         format!(": {}", run.note)
                     };

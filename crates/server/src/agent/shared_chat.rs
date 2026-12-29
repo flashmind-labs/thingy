@@ -2,7 +2,11 @@
 //! quotes its messages, so they never read as the user's words or the
 //! assistant's own.
 
-use crate::{agent::compaction::CHARS_PER_TOKEN, protocol::Speaker};
+use crate::{
+    agent::compaction::CHARS_PER_TOKEN,
+    protocol::Speaker,
+    store::{StoredBody, StoredMessage},
+};
 use chrono::{DateTime, Utc};
 use flashmind::{
     core::{ConversationEntry, EntryKind},
@@ -212,6 +216,31 @@ pub(crate) fn in_place_of(output: &str, note: String) -> String {
         true => format!("{MARK}{note}"),
         false => note,
     }
+}
+
+/// Which of `messages`, a whole chat, hold text that another person shared, as far as the server
+/// can tell: copied ones, and all that the assistant and its tools said in a turn that can repeat
+/// such text or in a `shared` chat. What the user wrote is theirs in any turn.
+pub(crate) fn holding_shared(messages: &[StoredMessage], shared: bool) -> Vec<bool> {
+    let mut results = Results::default();
+    let mut in_marked_turn = shared;
+    messages
+        .iter()
+        .map(|message| match &message.body {
+            StoredBody::User { turn, .. } => {
+                results.turn_opens();
+                in_marked_turn = shared || turn.read_shared;
+                message.copied
+            }
+            StoredBody::Scheduled { turn, .. } => {
+                results.turn_opens();
+                in_marked_turn = shared || turn.read_shared;
+                in_marked_turn
+            }
+            StoredBody::Tool { output, .. } => results.shared_by(output) || in_marked_turn,
+            _ => message.copied || in_marked_turn,
+        })
+        .collect()
 }
 
 /// Goes over a chat's tool results in order, as memory and skill learning may

@@ -37,6 +37,8 @@ pub(crate) struct CronRun {
     pub status: String,
     pub notified: bool,
     pub note: String,
+    /// `note` can repeat a chat that another person shared.
+    pub read_shared: bool,
 }
 
 /// Where a routine's name came from.
@@ -636,7 +638,8 @@ impl Store {
         per_routine: i64,
     ) -> Result<Vec<CronRun>> {
         let rows = sqlx::query(
-            "SELECT id, cron_id, started_at, finished_at, status, notified, note
+            "SELECT ranked.id, cron_id, started_at, finished_at, ranked.status, notified, note,
+                 COALESCE(r.read_shared OR c.shared_from IS NOT NULL, FALSE)
              FROM (
                  SELECT id, cron_id, started_at, finished_at, status, notified, note,
                         row_number() OVER (
@@ -645,8 +648,10 @@ impl Store {
                  FROM cron_runs
                  WHERE user_id = $1
              ) ranked
+             LEFT JOIN runs r ON r.id = ranked.id
+             LEFT JOIN chats c ON c.id = r.chat_id
              WHERE rn <= $2
-             ORDER BY cron_id, started_at DESC, id DESC",
+             ORDER BY cron_id, started_at DESC, ranked.id DESC",
         )
         .bind(user.as_ref())
         .bind(per_routine)
@@ -662,6 +667,7 @@ impl Store {
                     status: r.try_get(4)?,
                     notified: r.try_get(5)?,
                     note: r.try_get(6)?,
+                    read_shared: r.try_get(7)?,
                 })
             })
             .collect()
