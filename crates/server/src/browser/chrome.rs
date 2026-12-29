@@ -20,8 +20,9 @@ use uuid::Uuid;
 /// What Chrome leaves in a profile it did not close, which stops the next start.
 pub(super) const LOCKS: [&str; 3] = ["SingletonLock", "SingletonCookie", "SingletonSocket"];
 /// Chrome draws every page at double size, so its live pictures are sharp. The
-/// pages do not notice.
-const ARGS: &str = "--force-device-scale-factor=2";
+/// pages do not notice. The screen is a common size, as sites take the tiny one of
+/// a Chrome without a window for a bot.
+const ARGS: &str = "--force-device-scale-factor=2\n--screen-info={3840x2160 devicePixelRatio=2}";
 /// Where Chrome says how to reach it: a port, then the path of its socket.
 const ADDRESS: &str = "DevToolsActivePort";
 

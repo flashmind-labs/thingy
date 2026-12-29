@@ -714,8 +714,7 @@ async fn kill(process: &str) {
     }
 }
 
-/// Ends every process started with `argument`: the headless Chrome leaves no
-/// lock that names its own.
+/// Ends every process started with `argument`.
 async fn end_program(argument: &str) {
     let ended = Command::new("pkill")
         .args(["-KILL", "-f", "--", argument])

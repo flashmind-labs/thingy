@@ -56,19 +56,26 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && npm cache clean --force \
     && agent-browser --version \
     && printf '%s\n' 'PATH="/data/workspace/.npm-global/bin:/data/workspace/.uv/bin:/data/workspace/.bun/bin:$PATH"' > /etc/profile.d/thingy.sh
-# Chrome without its window: lighter, and with none of its own pop-ups, which
-# take the clicks from a page and do not show in its pictures. `agent-browser`
-# finds it as `chromium`.
-RUN case "$(uname -m)" in \
-        x86_64) arch=linux64 sum=698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802 ;; \
-        aarch64) arch=linux-arm64 sum=c9133d3f2ab193c266b6b5611e65d30813c8168896e15d00440df4030757bd00 ;; \
+# The full Chrome, which agent-browser runs without a window: sites block the
+# smaller chrome-headless-shell. `agent-browser` finds it as `chromium`. Its
+# offers to save or change a password are off, as they could take the clicks
+# from a page and do not show in its pictures.
+COPY deploy/chromium.sh /usr/bin/chromium
+RUN version=159.0.8154.112 \
+    && case "$(uname -m)" in \
+        x86_64) arch=linux64 sum=6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb ;; \
+        aarch64) arch=linux-arm64 sum=e843c235a8544e90d5db31d8113d49b3cffc40e57e3701280791a455c2994b5d ;; \
         *) echo "no Chrome build for $(uname -m)" >&2; exit 1 ;; \
     esac \
-    && curl -fsSL -o /tmp/chrome.zip "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/$arch/chrome-headless-shell-$arch.zip" \
+    && curl -fsSL -o /tmp/chrome.zip "https://storage.googleapis.com/chrome-for-testing-public/$version/$arch/chrome-$arch.zip" \
     && echo "$sum  /tmp/chrome.zip" | sha256sum -c - \
     && unzip -q /tmp/chrome.zip -d /opt \
     && rm /tmp/chrome.zip \
-    && ln -s "/opt/chrome-headless-shell-$arch/chrome-headless-shell" /usr/bin/chromium \
+    && mv "/opt/chrome-$arch" /opt/chrome \
+    && sed -i "s/@MAJOR@/${version%%.*}/" /usr/bin/chromium \
+    && chmod 755 /usr/bin/chromium \
+    && mkdir -p /etc/opt/chrome_for_testing/policies/managed \
+    && echo '{"PasswordLeakDetectionEnabled": false, "PasswordManagerEnabled": false}' > /etc/opt/chrome_for_testing/policies/managed/thingy.json \
     && chromium --version
 RUN case "$(uname -m)" in \
         x86_64) sum=72b2d02b9deddbd168e9aef5ee57636fd016585413d26f6d5846d48944343e82 ;; \
