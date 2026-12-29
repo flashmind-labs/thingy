@@ -17,9 +17,6 @@ use tauri::{AppHandle, Manager};
 use thingy_desktop_core::events::{CoreEvent, Events};
 use thingy_proto::link::{SignIn, read_sign_in};
 
-/// What starts an assistant's link.
-pub(crate) const LINK: &str = "thingy://assistant";
-
 /// What the connect screen and Settings show of the assistant.
 #[derive(Serialize)]
 pub struct AssistantView {

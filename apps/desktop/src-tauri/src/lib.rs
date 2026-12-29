@@ -664,7 +664,7 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     app.manage(center::window::Widened::default());
     app.manage(center::Pending::default());
     app.manage(center::CurrentTargets::default());
-    app.manage(chat::shares::OpenedLink::default());
+    app.manage(chat::shares::OpenedLinks::default());
     let voice = Voice::new(
         events.clone(),
         Arc::new(voice::AppShell(handle.clone())),

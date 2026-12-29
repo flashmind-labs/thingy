@@ -18,6 +18,7 @@ use thingy_proto::{
     SetOnePassword, SignInTailscale, SignOutTailscale, TailscaleState, TelegramAuthStep,
     UseRayfishForMcp, UseTailscaleForMcp,
 };
+use url::Url;
 
 use thingy_desktop_core::settings::apps::{AppView, Kind, PermissionsView, SignIn, ToolsView};
 
@@ -403,17 +404,61 @@ pub async fn remove_mcp_server(thingy: Service<'_>, id: String) -> Result<()> {
     thingy.call(RemoveMcpServer { id }).await
 }
 
+/// Where a link the system opened Thingy with goes.
+#[derive(Debug, PartialEq, Eq)]
+enum Route {
+    /// A share link, as the window reads it.
+    Share(String),
+    Assistant,
+    SignIn,
+}
+
+/// The share link with `ticket`, or with none, which the window says is no share link.
+fn share(ticket: Option<&str>) -> Route {
+    Route::Share(format!(
+        "{}{}",
+        crate::chat::shares::LINK,
+        ticket.unwrap_or_default()
+    ))
+}
+
+/// Reads where `link` goes: the one place that does. The scheme and the host
+/// must be exact, with no user, password or port, so that no address passes
+/// Android's filter as one thing and is taken here as another. A phone takes
+/// share links only, as any web page or app can send it an address.
+fn route(link: &str, phone: bool) -> Option<Route> {
+    let url = Url::parse(link).ok()?;
+    if !url.username().is_empty() || url.password().is_some() || url.port().is_some() {
+        return None;
+    }
+
+    match (url.scheme(), url.host_str()?) {
+        // A share address always shows something. Trackers add a query and
+        // some apps a slash, so only the fragment is read.
+        ("thingy", "share") => {
+            let ticket = matches!(url.path(), "" | "/")
+                .then(|| url.fragment())
+                .flatten();
+            Some(share(ticket))
+        }
+        ("https", "thingy.flashmind.com") if matches!(url.path(), "/s" | "/s/") => {
+            Some(share(url.fragment()))
+        }
+        ("thingy", "assistant") if !phone => Some(Route::Assistant),
+        ("thingy", "oauth") if !phone => Some(Route::SignIn),
+        _ => None,
+    }
+}
+
 /// Takes a `thingy://` link macOS opened Thingy with. The end of an MCP sign-in the assistant
 /// started in a chat goes to the server, and the user back to that chat; Apps opens only to
 /// say why one failed.
 pub fn open_link(app: &AppHandle, url: &str) {
-    if url.starts_with(crate::thingy::assistant::LINK) {
-        return crate::thingy::assistant::open_link(app, url);
-    }
-
-    if url.starts_with(crate::chat::shares::LINK) || url.starts_with(crate::chat::shares::WEB_LINK)
-    {
-        return crate::chat::shares::open_link(app, url);
+    match route(url, cfg!(any(target_os = "android", target_os = "ios"))) {
+        None => return,
+        Some(Route::Share(link)) => return crate::chat::shares::open_link(app, &link),
+        Some(Route::Assistant) => return crate::thingy::assistant::open_link(app, url),
+        Some(Route::SignIn) => {}
     }
 
     let callback = match mcp_link(url) {
@@ -449,3 +494,7 @@ fn back_to_chat(app: &AppHandle) {
         log::warn!("opening the window after a sign-in: {error}");
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/settings_links.rs"]
+mod tests;

@@ -47,7 +47,7 @@ async function openShare(page: Page, responses: Record<string, unknown> = {}): P
 }
 /// The app was opened with `link`.
 async function follow(page: Page, link: string): Promise<Locator> {
-  await respond(page, "take_share_link", link);
+  await respond(page, "take_share_link", [link]);
   await page.evaluate(() => window.__navigation.emit("share-link", null));
   return dialog(page);
 }
@@ -404,7 +404,7 @@ test.describe("receiving", () => {
     const sheet = await follow(page, APP_LINK);
     await settled(sheet);
     await follow(page, other);
-    await expect(sheet).toContainText("Another share link is waiting.");
+    await expect(sheet).toContainText("The link you just opened, from the Thingy with the ID c8c8c8c8c8, is waiting. It opens when this closes.");
     await expect(sheet).toContainText("0a0b0c0d0e");
     await press(sheet, "Ask");
     await expect(sheet.getByRole("region", { name: "Preview" })).toBeVisible();
@@ -413,31 +413,49 @@ test.describe("receiving", () => {
     await press(sheet, "Discard");
     await expect(sheet).toContainText("c8c8c8c8c8");
     await expect(sheet).toContainText("Ask for this chat?");
-    await expect(sheet).not.toContainText("Another share link is waiting.");
+    await expect(sheet).not.toContainText("is waiting");
     expect(await calls(page, "open_share")).toHaveLength(1);
 
     // Many of them can go at once.
     for (const seed of [1, 2, 3]) await follow(page, `thingy://share#${Buffer.from([1, ...Array(32).fill(seed), ...Array(32).fill(9)]).toString("base64url")}`);
-    await expect(sheet).toContainText("3 more share links are waiting.");
+    await expect(sheet).toContainText("2 more links wait behind it.");
     await press(sheet, "Discard the waiting links");
     await expect(sheet).not.toContainText("waiting");
     await press(sheet, "Cancel");
     await expect(sheet).toHaveCount(0);
   });
 
-  test("only the newest 20 links wait, each once", async ({ page }) => {
+  test("only the newest 20 links wait, each once, and the last one opened is next", async ({ page }) => {
     const link = (seed: number) => `thingy://share#${Buffer.from([1, ...Array(32).fill(seed), ...Array(32).fill(9)]).toString("base64url")}`;
+    const waits = (id: string) => `The link you just opened, from the Thingy with the ID ${id}, is waiting.`;
     await openChat(page);
     const sheet = await follow(page, APP_LINK);
     for (let seed = 1; seed <= 30; seed++) await follow(page, link(seed));
-    await follow(page, link(30));
-    await expect(sheet).toContainText("20 more share links are waiting.");
+    await expect(sheet).toContainText(waits("1e1e1e1e1e"));
+    await expect(sheet).toContainText("19 more links wait behind it.");
 
-    // The oldest ten went. The next one in line is the eleventh that came.
+    // With the queue full, a link the person opens is still named and comes next.
+    await follow(page, link(100));
+    await expect(sheet).toContainText(waits("6464646464"));
+    await follow(page, link(12));
+    await expect(sheet).toContainText(waits("0c0c0c0c0c"));
+    await expect(sheet).toContainText("19 more links wait behind it.");
+    await expect(sheet).toContainText("0a0b0c0d0e");
+
     await settled(sheet);
     await press(sheet, "Cancel");
-    await expect(sheet).toContainText("0b0b0b0b0b");
-    await expect(sheet).toContainText("19 more share links are waiting.");
+    await expect(sheet).toContainText("This link comes from the Thingy with the ID 0c0c0c0c0c.");
+    await expect(sheet).toContainText("Your next link, from the Thingy with the ID 6464646464, is waiting.");
+    await expect(sheet).toContainText("18 more links wait behind it.");
+  });
+
+  test("links that came while the window loaded all reach it", async ({ page }) => {
+    const other = `thingy://share#${Buffer.from([1, ...Array(32).fill(200), ...Array(32).fill(9)]).toString("base64url")}`;
+    await openChat(page);
+    await respond(page, "take_share_link", [APP_LINK, other]);
+    await page.evaluate(() => window.__navigation.emit("share-link", null));
+    await expect(dialog(page)).toContainText("This link comes from the Thingy with the ID 0a0b0c0d0e.");
+    await expect(dialog(page)).toContainText("The link you just opened, from the Thingy with the ID c8c8c8c8c8, is waiting.");
   });
 
   test("a link can be pasted, and other text is refused before anything is asked", async ({ page }) => {
@@ -1115,6 +1133,28 @@ for (const [phone, use] of Object.entries(PHONES)) test(`on ${phone}, a link ope
   await press(sheet, "Ask");
   await expect(sheet.getByLabel("Code")).toHaveText(CODE);
   await context.close();
+});
+
+// The connect screen also opens over a linked app: from Settings, or when a link to another server fails.
+test("a share link's dialog stays above the connect screen of a linked app, and Escape closes it first", async ({ page }) => {
+  await openChat(page, { assistant: { address: "iroh:3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29", source: "saved", key: "ab".repeat(32) } });
+  await page.evaluate(() => window.__navigation.emit("assistant-failed", "That did not work"));
+  const connect = page.getByRole("dialog", { name: "Hi, I am Thingy" });
+  await expect(connect.getByRole("button", { name: "Back" })).toBeVisible();
+
+  const sheet = page.getByRole("dialog", { name: "Shared chat" });
+  await follow(page, APP_LINK);
+  // A click fails on a dialog that something else covers.
+  await press(sheet, "Cancel");
+  await expect(sheet).toHaveCount(0);
+
+  await follow(page, APP_LINK);
+  await settled(sheet);
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await expect(connect).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(connect).toHaveCount(0);
 });
 
 test("the web app takes a pasted link and marks another person's messages", async ({ page }) => {

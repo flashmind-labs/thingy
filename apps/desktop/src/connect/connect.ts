@@ -29,6 +29,8 @@ function mount() {
   // While it shows, keys stay in it: nothing reaches the window behind.
   window.addEventListener("keydown", e => {
     if (!screen.getState().shown) return;
+    // A share link's dialog is drawn above this screen, and its keys are its own.
+    if (e.target instanceof Element && e.target.closest(".shr-over")) return;
     if (e.key === "Escape" && canGoBack()) { e.preventDefault(); closeConnect(); }
     if (!(e.target instanceof Node && host?.contains(e.target)) || e.metaKey || e.ctrlKey) e.stopImmediatePropagation();
   }, true);

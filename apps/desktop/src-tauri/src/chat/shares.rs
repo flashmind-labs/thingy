@@ -19,19 +19,35 @@ use uuid::Uuid;
 
 /// What starts a share link that opens the app.
 pub(crate) const LINK: &str = "thingy://share#";
-/// The same link as a web address, which Android hands the app as it is.
-pub(crate) const WEB_LINK: &str = "https://thingy.flashmind.com/s#";
 
-/// The share link the app was opened with, until the window takes it. It has
-/// its own place, as a `CenterTarget` goes into notifications and events.
+/// Another app can send any number of links. The window has the same limit.
+const WAITING_LIMIT: usize = 20;
+
+/// The share links the app was opened with, until the window takes them. They have
+/// their own place, as a `CenterTarget` goes into notifications and events.
 #[derive(Default)]
-pub(crate) struct OpenedLink(Mutex<Option<SecretText>>);
+pub(crate) struct OpenedLinks(Mutex<Vec<SecretText>>);
+
+impl OpenedLinks {
+    /// Keeps each link once, the one that came last at the end.
+    fn push(&self, link: SecretText) {
+        let mut links = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        links.retain(|waits| *waits != link);
+        links.push(link);
+
+        let over = links.len().saturating_sub(WAITING_LIMIT);
+        links.drain(..over);
+    }
+
+    fn take(&self) -> Vec<SecretText> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
 
 /// Takes a share link the system opened Thingy with. The window shows it and
 /// asks the user before anything goes to the sender's server.
 pub(crate) fn open_link(app: &AppHandle, url: &str) {
-    let opened = app.state::<OpenedLink>();
-    *opened.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(SecretText::new(url));
+    app.state::<OpenedLinks>().push(SecretText::new(url));
 
     if let Err(e) = center::open(app) {
         log::warn!("opening the window for a share link: {e}");
@@ -43,14 +59,10 @@ pub(crate) fn open_link(app: &AppHandle, url: &str) {
     }
 }
 
-/// The share link the app was opened with, once.
+/// The share links the app was opened with, oldest first, each once.
 #[tauri::command]
-pub fn take_share_link(opened: State<'_, OpenedLink>) -> Option<SecretText> {
-    opened
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take()
+pub fn take_share_link(opened: State<'_, OpenedLinks>) -> Vec<SecretText> {
+    opened.take()
 }
 
 /// What a request the user made answers, in words the window can show.
@@ -161,3 +173,7 @@ pub async fn answer_incoming_share(
 ) -> Result<Option<Session>> {
     told(thingy.call(AnswerIncomingShare { id, add }).await)
 }
+
+#[cfg(test)]
+#[path = "../tests/chat_shares.rs"]
+mod tests;

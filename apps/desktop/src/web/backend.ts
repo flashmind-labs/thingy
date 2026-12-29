@@ -865,7 +865,7 @@ export async function webInvoke<T = unknown>(
   switch (cmd) {
     // The page was not opened with a share link: a browser hands none to it.
     case "take_share_link":
-      return null as T;
+      return [] as T;
 
     // ---------- Status, Identity, Connection & Linking ----------
     case "status":

@@ -35,7 +35,7 @@ class MainActivity : TauriActivity() {
   // Android can hand a new link to an activity it just made, before Tauri's plugins load.
   // They read the activity's intent then, so the new one has to be in it.
   override fun onNewIntent(intent: Intent) {
-    setIntent(intent)
+    if (intent.action == Intent.ACTION_VIEW) setIntent(intent)
     super.onNewIntent(intent)
   }
 
@@ -44,8 +44,10 @@ class MainActivity : TauriActivity() {
   override fun onPause() {
     try {
       super.onPause()
-    } catch (_: UninitializedPropertyAccessException) {
-      // Android's own pause ran first, and a plugin that has not loaded has nothing to stop.
+    } catch (error: UninitializedPropertyAccessException) {
+      // The plugins load with the web view. Before it, Android's own pause has run and a
+      // plugin has nothing to stop. After it, this is a fault to hear of.
+      if (webView != null) throw error
     }
   }
 

@@ -80,8 +80,8 @@ export function mountShares() {
 /// once the window knows whether it is signed in.
 export function followLinks(opened: (link: string) => void) {
   const take = async () => {
-    const link = await invoke<string | null>("take_share_link").catch(() => null);
-    if (link) opened(link);
+    const links = await invoke<string[] | null>("take_share_link").catch(() => null);
+    for (const link of links ?? []) opened(link);
   };
   listen("share-link", () => { void take(); });
   void take();

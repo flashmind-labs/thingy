@@ -22,24 +22,26 @@ type Step =
 
 /// The open dialog: how it closes, and the link it is about while that is known.
 let current: { close(): void; link: string | null } | null = null;
-/// Links the app was opened with while the dialog was open, oldest first. In memory only.
-const waiting = createStore<readonly string[]>(() => []);
+/// Links the app was opened with while the dialog was open, each once, the one opened last at
+/// the end. That one comes next. `justOpened` while it is the one opened last of all. In memory only.
+const waiting = createStore<{ links: readonly string[]; justOpened: boolean }>(() => ({ links: [], justOpened: false }));
 /// Another app on a phone can send any number of links, so only the newest of them wait.
 const WAITING_LIMIT = 20;
 
 function openIncoming(first: Step | { kind: "read"; id: string }) {
   current?.close();
   const { sheet, close, render } = openSheet("Shared chat", "am-sheet shr-sheet", {
-    scrim: S.link === "linked" ? "" : "shr-over",
+    // Above the connect screen, which can be up or come later.
+    scrim: "shr-over",
     // A press beside a dialog that came just now was not meant for it; Escape was.
     canClose: () => !settling(sheet),
     onKey: event => { if (event.key !== "Escape") return false; close(); return true; },
     onClose: () => {
       if (current !== mine) return;
       current = null;
-      const [next, ...rest] = waiting.getState();
+      const { links } = waiting.getState(), next = links.at(-1);
       if (next === undefined) return;
-      waiting.setState(rest, true);
+      waiting.setState({ links: links.slice(0, -1), justOpened: false });
       // After what closed this one, such as going to the chat it added.
       setTimeout(() => openGivenLink(next));
     },
@@ -61,7 +63,7 @@ export function openGivenLink(link: string) {
   const step = afterLink(link);
 
   if (current) {
-    if (step.kind === "confirm" && step.link !== current.link && !waiting.getState().includes(step.link)) waiting.setState([...waiting.getState(), step.link].slice(-WAITING_LIMIT), true);
+    if (step.kind === "confirm" && step.link !== current.link) waiting.setState({ links: [...waiting.getState().links.filter(link => link !== step.link), step.link].slice(-WAITING_LIMIT), justOpened: true });
     return;
   }
   openIncoming(step.kind === "paste" ? { kind: "over", text: step.error ?? "" } : step);
@@ -88,7 +90,7 @@ function IncomingView({ first, close, changed }: { first: Step | { kind: "read";
 
   // The button that led here is gone with its step, and another can be in its place.
   useLayoutEffect(changed, [step.kind, share?.state]);
-  const others = useStore(waiting).length;
+  const queued = useStore(waiting);
 
   // A share that waits is read again with each change the server tells of.
   useEffect(() => {
@@ -165,7 +167,18 @@ function IncomingView({ first, close, changed }: { first: Step | { kind: "read";
     }
   };
 
-  return <><div className="am-head"><b>Shared chat</b>{!MOBILE && <kbd>esc</kbd>}</div>{others > 0 && <p className="shr-waiting" role="status">{others === 1 ? "Another share link is waiting. It opens" : `${others} more share links are waiting. The next opens`} when this closes. <button type="button" className="dbtn small" onClick={pressed(() => waiting.setState([], true))}>{others === 1 ? "Discard the waiting link" : "Discard the waiting links"}</button></p>}{S.link === "linked" ? body() : <><p>Connect to your Thingy first, then open the link again.</p>{foot(button("Close", close))}</>}</>;
+  return <><div className="am-head"><b>Shared chat</b>{!MOBILE && <kbd>esc</kbd>}</div><Waiting {...queued} />{S.link === "linked" ? body() : <><p>Connect to your Thingy first, then open the link again.</p>{foot(button("Close", close))}</>}</>;
+}
+
+/// Says that a link the app was opened with waits, and whose it is.
+function Waiting({ links, justOpened }: { links: readonly string[]; justOpened: boolean }) {
+  const last = links.at(-1);
+  if (last === undefined) return null;
+  const read = readLink(last), behind = links.length - 1;
+  return <p className="shr-waiting" role="status">
+    {justOpened ? "The link you just opened" : "Your next link"}, from the Thingy with the ID <code>{read.kind === "link" ? read.server : ""}</code>, is waiting. It opens when this closes.
+    {behind > 0 && ` ${behind === 1 ? "1 more link waits" : `${behind} more links wait`} behind it.`} <button type="button" className="dbtn small" onClick={pressed(() => waiting.setState({ links: [], justOpened: false }))}>{behind === 0 ? "Discard the waiting link" : "Discard the waiting links"}</button>
+  </p>;
 }
 
 function Paste({ step, change, next, close }: { step: Extract<Step, { kind: "paste" }>; change(text: string): void; next(): void; close(): void }) {
