@@ -80,6 +80,42 @@ test("speech goes into a running reply, and never answers a card", async ({ page
   expect(await calls(page, "answer_approval")).toBe(0);
 });
 
+test("a card from the chat's history is not answered by speech either", async ({ page }) => {
+  const card = { role: "approval", query_id: "q1", app: "Storage", action: "rename", fields: [], arguments: "{}" };
+  await startTalk(page, [{ role: "user", text: "Copy the plans", at: 1, images: [], model: "", thinking: "" }, card]);
+  await expect(page.locator(".dcard")).toBeVisible();
+  await hear(page, { kind: "words", text: "What does that do?" });
+  await page.clock.runFor(2000);
+  await expect(talk(page)).toContainText("a card waits for your answer");
+  await expect(page.locator(".dcard")).toBeVisible();
+  expect(await sent(page)).toEqual([]);
+});
+
+test("speech still going on holds the message, but noise does not hold it for long", async ({ page }) => {
+  await startTalk(page);
+  // A provider that writes words as they come: the user is still talking.
+  await hear(page, { kind: "words", text: "Tell me about" });
+  await page.clock.runFor(900);
+  await hear(page, { kind: "level", level: 0.5 });
+  await page.clock.runFor(400);
+  expect(await sent(page)).toEqual([]);
+  await hear(page, { kind: "words", text: " volcanoes." });
+  for (let at = 0; at < 12; at++) { await hear(page, { kind: "level", level: 0.5 }); await page.clock.runFor(500); }
+  await expect.poll(() => sent(page)).toEqual(["Tell me about volcanoes."]);
+});
+
+test("Escape closes find before it ends Talk", async ({ page }) => {
+  await startTalk(page);
+  const search = page.getByRole("search", { name: "Search conversation" });
+  await page.locator("#ask").press("Meta+f");
+  await expect(search).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(search).toHaveCount(0);
+  await expect(talk(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(talk(page)).toHaveCount(0);
+});
+
 test("the first words of a new chat start it, and Talk stays on", async ({ page }) => {
   await page.clock.install();
   await openDesktop(page, { ...quiet, new_chat: null }, "simple");

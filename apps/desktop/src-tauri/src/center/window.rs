@@ -3,6 +3,7 @@
 
 use crate::{
     bar,
+    chat::dictation::Dictations,
     error::{CommandError, Result},
     thingy::{
         Thingy,
@@ -663,6 +664,7 @@ pub(crate) fn hide_on_close<R: Runtime>(window: &Window<R>) -> bool {
 
     let app = window.app_handle();
     let others_open = center_open(app, LABEL);
+    app.state::<Arc<Dictations>>().stop_in(LABEL);
 
     // When this is the last visible window, save its frame and view before
     // hiding so quitting from the menu bar still restores it next launch.

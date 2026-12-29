@@ -184,7 +184,7 @@ document.addEventListener("keydown", e => {
   if (PANE && !cmd && t !== document.body && !bar.contains(t)) return;
   // The window's palette and pages are the window's.
   if (PANE && cmd && windowTakes(e.key)) return;
-  if (!e.isComposing && e.key === "Escape" && (discardNote() || stopDictation() || endTalk())) { e.preventDefault(); return; }
+  if (!e.isComposing && e.key === "Escape" && (discardNote() || stopDictation())) { e.preventDefault(); return; }
   if (!e.isComposing && e.key === "Escape" && closeChatFind()) { e.preventDefault(); return; }
   if (cmd && !e.altKey && !e.isComposing && e.key.toLowerCase() === "g" && stepChatFind(e.shiftKey ? -1 : 1)) { e.preventDefault(); return; }
 
@@ -208,6 +208,7 @@ document.addEventListener("keydown", e => {
     return openThingy();
   }
   if (e.key === "Escape" && LV.on) { e.preventDefault(); return invoke("cancel_live").catch(() => {}); }
+  if (e.key === "Escape" && !e.isComposing && !dialogOpen() && endTalk()) { e.preventDefault(); return; }
   if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); if (!back()) escapeAtRoot(); return; }
   if (S.view === "link" || S.view === "revoked") return;
   const key = e.key.toLowerCase();

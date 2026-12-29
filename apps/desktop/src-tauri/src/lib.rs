@@ -123,6 +123,11 @@ pub fn run_with(context: tauri::Context) {
                 }
             }
             WindowEvent::Destroyed => {
+                window
+                    .app_handle()
+                    .state::<Arc<chat::dictation::Dictations>>()
+                    .stop_in(window.label());
+
                 if center::is_center(window.label()) {
                     // Its chat is not on screen any more, so its notices must
                     // not be held back as seen.

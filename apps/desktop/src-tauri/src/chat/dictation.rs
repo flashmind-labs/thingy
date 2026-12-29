@@ -38,6 +38,13 @@ const FINISH_WAIT: Duration = Duration::from_secs(8);
 /// first moment nobody is mid-sentence. The server ends one after five
 /// minutes of sound, wherever the user is in what they say.
 const TALK_RENEW: Duration = Duration::from_secs(4 * 60);
+/// How long nobody speaks for Talk to open the next transcription, longer
+/// than the server takes to settle words.
+const TALK_LULL: Duration = Duration::from_secs(2);
+/// The microphone level, from 0 to 1, that counts as somebody speaking.
+const TALK_LOUD: f32 = 0.08;
+/// How long Talk waits for the last words of the transcription it leaves.
+const TALK_LAST: Duration = Duration::from_secs(3);
 /// How long a transcription lasts for Talk to count it as one that worked.
 const TALK_WORKED: Duration = Duration::from_secs(30);
 /// Transcriptions in a row that ended early with no words, before Talk gives up.
@@ -94,6 +101,8 @@ pub struct Dictations {
 }
 
 struct Running {
+    /// The label of the window it writes to.
+    window: String,
     /// `None` once the speech ended.
     speech: Option<Speech>,
     task: JoinHandle<()>,
@@ -117,6 +126,17 @@ impl Dictations {
     fn running(&self) -> std::sync::MutexGuard<'_, Option<Running>> {
         self.running.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// Stops the one `window` runs, as that window closes: a closed window
+    /// must not go on listening. Its last words still come.
+    pub fn stop_in(&self, window: &str) {
+        let speech = self
+            .running()
+            .as_mut()
+            .filter(|r| r.window == window)
+            .and_then(|r| r.speech.take());
+        end(speech);
+    }
 }
 
 /// Starts dictating into `on_event`, ending one that runs. With `talk` it
@@ -124,6 +144,7 @@ impl Dictations {
 #[tauri::command]
 pub fn dictation_start(
     app: AppHandle,
+    window: tauri::WebviewWindow,
     thingy: Service<'_>,
     dictations: State<'_, Arc<Dictations>>,
     on_event: Channel<DictationEvent>,
@@ -152,6 +173,7 @@ pub fn dictation_start(
         dictate(&app, &thingy, source, talk, &emit).await;
     });
     *running = Some(Running {
+        window: window.label().to_owned(),
         speech: Some(speech),
         task,
     });
@@ -192,8 +214,10 @@ pub async fn dictation_audio(
 /// Stops listening; the last words still come, then `Done`.
 #[tauri::command]
 pub fn dictation_stop(dictations: State<'_, Arc<Dictations>>) {
-    let speech = dictations.running().as_mut().and_then(|r| r.speech.take());
+    end(dictations.running().as_mut().and_then(|r| r.speech.take()));
+}
 
+fn end(speech: Option<Speech>) {
     match speech {
         Some(Speech::Here(stop)) => {
             // A dictation that ended needs no stopping.
@@ -327,8 +351,9 @@ fn after(settled: bool, text: String) -> String {
 
 /// Why a transcription ended before the speech did.
 enum Cut {
-    /// The server heard as much as it takes at once, or Talk opens another in
-    /// a quiet moment.
+    /// Talk opens another in a quiet moment, before the server ends it.
+    Renew,
+    /// The server heard as much as it takes at once.
     Full,
     /// It broke off.
     Broke,
@@ -354,6 +379,8 @@ async fn listen(
     // `None` once the speech ended, which frees a microphone opened here.
     let mut audio = Some(audio);
     let mut opened = Instant::now();
+    // When somebody last spoke, as far as the microphone tells.
+    let mut spoke = opened;
     // Whether words that may still change are waiting to settle.
     let mut unsettled = false;
     let mut failures = 0;
@@ -371,8 +398,19 @@ async fn listen(
                 };
                 emit(DictationEvent::Level { level: chunk.level });
 
+                if chunk.level >= TALK_LOUD {
+                    spoke = Instant::now();
+                }
+
                 match uplink.send(&ByteBuf::from(chunk.pcm)).await {
-                    Ok(()) if talk && !unsettled && opened.elapsed() >= TALK_RENEW => Cut::Full,
+                    Ok(())
+                        if talk
+                            && !unsettled
+                            && opened.elapsed() >= TALK_RENEW
+                            && spoke.elapsed() >= TALK_LULL =>
+                    {
+                        Cut::Renew
+                    }
                     Ok(()) => continue,
                     Err(e) => {
                         log::warn!("dictation audio stopped going up: {e:#}");
@@ -413,7 +451,7 @@ async fn listen(
 
         if !talk {
             return match cut {
-                Cut::Full => {
+                Cut::Renew | Cut::Full => {
                     emit(DictationEvent::Done);
                     Ok(())
                 }
@@ -424,6 +462,24 @@ async fn listen(
         // The last transcription gives its place back before the next opens;
         // the microphone's sound waits meanwhile.
         let _ = uplink.finish();
+
+        if matches!(cut, Cut::Renew) {
+            // Its last words count, and its place is free only once it ends.
+            let last = async {
+                while let Ok(Some(heard)) = words.next().await {
+                    match heard {
+                        Dictation::Words { text } => emit(DictationEvent::Words { text }),
+                        Dictation::Partial { text } => emit(DictationEvent::Partial { text }),
+                        Dictation::Done { .. } | Dictation::Unavailable {} => break,
+                    }
+                }
+            };
+
+            if timeout(TALK_LAST, last).await.is_err() {
+                log::warn!("talk's last words before a new transcription did not come in time");
+            }
+        }
+
         if unsettled {
             unsettled = false;
             emit(DictationEvent::Partial {
