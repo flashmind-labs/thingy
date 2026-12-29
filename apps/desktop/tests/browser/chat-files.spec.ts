@@ -191,6 +191,7 @@ function movie(own: boolean): string {
 const ELSEWHERE = "This can load parts from elsewhere, so it does not play here.";
 for (const [name, mime, data, says] of [
   ["list.mp3", "audio/mpegurl", base64(`#EXTM3U\n#EXTINF:5,\n${FAR}.ts\n#EXT-X-ENDLIST\n`), ELSEWHERE],
+  ["wide.mp3", "audio/mpegurl", base64(Buffer.from(`\ufeff#EXTM3U\n${FAR}.ts\n`, "utf16le")), ELSEWHERE],
   ["parts.mp4", "video/mp4", movie(false), ELSEWHERE],
   // These bytes hold no picture, so the player itself gives up.
   ["whole.mp4", "video/mp4", movie(true), "This cannot play here."],

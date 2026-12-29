@@ -35,8 +35,8 @@ function ownBoxes(bytes: Uint8Array, start: number, end: number): boolean {
 export function playsAlone(bytes: Uint8Array): boolean {
   const first = text(bytes, 0);
   if (["RIFF", "OggS", "fLaC", "\x1a\x45\xdf\xa3"].includes(first) || first.startsWith("ID3")) return true;
-  // The frames of MP3 and AAC.
-  if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return true;
+  // The frames of MP3 and AAC. 0xff 0xfe begins a text.
+  if (bytes[0] === 0xff && bytes[1] >= 0xe0 && bytes[1] < 0xfe) return true;
   if (!["ftyp", "moov", "mdat", "wide", "free", "skip"].includes(text(bytes, 4))) return false;
   try { return ownBoxes(bytes, 0, bytes.length); } catch { return false; }
 }

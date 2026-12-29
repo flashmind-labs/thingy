@@ -1191,6 +1191,9 @@ test("a connect screen that comes under a share link's dialog leaves it the focu
   await expect(sheet).toBeFocused();
   await page.keyboard.type("abc");
   await expect(address).toHaveValue("");
+  // The window's shortcuts stay off, as without the dialog.
+  await page.keyboard.press("Meta+/");
+  await expect(page.locator("[role=dialog]")).toHaveCount(2);
 
   await settled(sheet);
   await page.keyboard.press("Escape");

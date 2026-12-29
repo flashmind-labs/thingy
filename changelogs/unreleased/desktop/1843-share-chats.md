@@ -17,8 +17,8 @@
   wait for your click too, and its links show where they go.
 - Desktop, phone and web: in a shared chat, and where the assistant read one, pictures that a tool sends wait for your
   click, and a page that Thingy wrote opens only when you click it, with no internet and no scripts.
-- Desktop, phone and web: a file that Thingy sends there opens in Thingy or not at all, never in another app. You can still
-  save it to Downloads.
+- Desktop, phone and web: a file that Thingy sends there opens in Thingy or not at all, never in another app. The desktop
+  and phone apps can still save it to Downloads.
 
 ### Fixed
 

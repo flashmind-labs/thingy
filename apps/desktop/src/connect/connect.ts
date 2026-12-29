@@ -31,7 +31,11 @@ function mount() {
   window.addEventListener("keydown", e => {
     if (!screen.getState().shown) return;
     // A share link's dialog is drawn above this screen, and its keys are its own.
-    if (incomingOpen.getState().open) return;
+    if (incomingOpen.getState().open) {
+      // But a shortcut would open something under both.
+      if (e.metaKey || e.ctrlKey) e.stopImmediatePropagation();
+      return;
+    }
     if (e.key === "Escape" && canGoBack()) { e.preventDefault(); closeConnect(); }
     if (!(e.target instanceof Node && host?.contains(e.target)) || e.metaKey || e.ctrlKey) e.stopImmediatePropagation();
   }, true);
