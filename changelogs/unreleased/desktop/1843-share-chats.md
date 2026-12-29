@@ -10,7 +10,8 @@
 - Desktop, phone and web: a chat that someone shared says who shared it and where their messages end. Pictures in it load
   only when you click them, links show where they go, and their messages draw no cards. When the assistant asks to save something from
   it, the card shows all of the text before you can allow it. A card of the assistant there loads data only when you press its
-  button, which names the tools and hosts it uses.
+  button, which names the tools and hosts it uses, and shows the address or the message before it opens a page or sends
+  something as you.
 
 ### Fixed
 

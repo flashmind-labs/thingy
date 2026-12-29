@@ -3,12 +3,13 @@
 // components draw it with the skin's tokens. The assistant's instructions for
 // writing a block are generated from this library, so the two cannot drift:
 // `npm run openui-prompt` writes them where the server includes them.
-import { createContext, lazy, Suspense, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, lazy, Suspense, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { action, createLibrary, defineComponent, reactive, tagSchemaId, useFormName, useIsStreaming, useStateField, useTriggerAction, FormNameContext } from "@openuidev/react-lang";
 import { z } from "zod/v4";
 import { ChartPlot } from "../chat/chart-plot.tsx";
 import { chartColor, type Chart } from "../chat/charts.ts";
 import { heldPicture } from "../share/held-picture.ts";
+import { pressedInView, settle } from "../share/steady.ts";
 import { sourceSite } from "./format.ts";
 import { linePlot } from "./openui-lines.ts";
 import { eventPick, mediaPick, placePick, productPick, type Pick } from "./openui-picks.ts";
@@ -44,13 +45,24 @@ function safeWebUrl(raw: string | undefined): string | null {
 /// repeat an address of theirs, or put what it read into one.
 export const HoldPictures = createContext(false);
 
+/// How a form sends its message in such a chat: it is shown first, and `done` runs once it went out.
+export const SendContext = createContext<((message: string, done: () => void) => void) | null>(null);
+
 /// Whether a picture may load, and the place that shows until then.
 function useHeldPicture(url: string | null, alt: string): ReactNode | null {
   const hold = useContext(HoldPictures);
-  const [loaded, setLoaded] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<string | null>(null), [read, setRead] = useState<string | null>(null);
   if (!hold || url === null || loaded === url) return null;
   const place = heldPicture(url, alt);
-  return place && <button type="button" className="dheldpic" title="Load picture" aria-label={place.label} onClick={event => { event.stopPropagation(); setLoaded(url); }}><b>{place.alt}</b><small>{place.address}</small></button>;
+  if (!place) return null;
+  const all = place.rest === null || read === url;
+  const load = (event: MouseEvent<HTMLElement>) => {
+    event.stopPropagation();
+    const button = event.currentTarget;
+    // A long address shows whole first, as its end can hold what the card loaded.
+    pressedInView(() => { if (all) return setLoaded(url); setRead(url); settle(button); })(event);
+  };
+  return <button type="button" className="dheldpic" title="Load picture" aria-label={place.label} onClick={load}><b>{all ? place.rest ?? place.address : place.address}</b><small>{place.alt}</small></button>;
 }
 
 /// A product thumbnail over its placeholder once loaded; a broken one collapses away.
@@ -368,13 +380,13 @@ const ProductRow = defineComponent({
     tone: Tone.optional(),
   }),
   component: ({ props }) => {
-    const trigger = useTriggerAction();
+    const trigger = useTriggerAction(), held = useContext(HoldPictures);
     const href = safeWebUrl(props.url);
     const image = safeWebUrl(props.image);
     const detail = props.subtitle?.trim() || (href ? sourceSite(href) : "");
     const body = (
       <>
-        {image && <ProductThumb url={image} />}
+        {image && !(held && href) && <ProductThumb url={image} />}
         <div className="oui-row-main">
           <span className="oui-prod-title">{props.title}</span>
           {detail && <span className="oui-row-sub">{detail}</span>}
@@ -392,7 +404,7 @@ const ProductRow = defineComponent({
     );
 
     if (!href) return <div className="oui-row oui-product-row">{body}</div>;
-    return (
+    const row = (
       <button
         type="button"
         className="oui-row oui-product-row clickable"
@@ -402,6 +414,8 @@ const ProductRow = defineComponent({
         {body}
       </button>
     );
+    // The place of a held picture is a button of its own, so it stands beside the row's.
+    return held && image ? <div className="oui-held-row"><ProductThumb url={image} />{row}</div> : row;
   },
 });
 
@@ -769,7 +783,7 @@ const Form = defineComponent({
   description: "Its button sends the fields to you",
   props: z.object({ name: z.string(), fields: z.array(z.any()), submitLabel: z.string().optional() }),
   component: ({ props, renderNode }) => {
-    const trigger = useTriggerAction(), streaming = useIsStreaming();
+    const trigger = useTriggerAction(), streaming = useIsStreaming(), send = useContext(SendContext);
     const [fields] = useState(() => new Map<string, () => FieldEntry>());
     const [sent, setSent] = useState<string | null>(null);
 
@@ -777,6 +791,7 @@ const Form = defineComponent({
       event.preventDefault();
       if (streaming || sent !== null) return;
       const message = formMessage(props.name, [...fields.values()].map(read => read()));
+      if (send) return send(message, () => setSent(message));
       setSent(message);
       void trigger(message, props.name);
     };

@@ -3,10 +3,10 @@
 // A reply's markup is written as HTML, so each fenced `openui` block in it is
 // found after the write and drawn by React in a host placed before the block,
 // with the skin's tokens and no iframe.
-import { memo, Suspense, use, useCallback, useState, type ReactNode } from "react";
+import { memo, Suspense, use, useCallback, useEffect, useState, type ReactNode } from "react";
 import { createDocumentScope } from "./document-root.tsx";
 import { CopyButton, Spinner } from "./kit.tsx";
-import { AskToLoad, useAskedCalls, type Asks, type ToolRequest } from "./openui-asks.tsx";
+import { AskToAct, AskToLoad, shownPage, useAskedCalls, withOffer, type Asks, type Offer, type ToolRequest } from "./openui-asks.tsx";
 import { invoke } from "./tauri.ts";
 
 /// Sends a button's message or a form's values as the user's next message.
@@ -142,6 +142,12 @@ function LoadedBlock({ source, streaming, held, onAction }: BlockProps) {
   const [showSource, setShowSource] = useState(false);
 
   const act = useCallback((event: { type: string; params: Record<string, unknown>; humanFriendlyMessage: string }) => {
+    if (held && event.type === "open_url") {
+      const address = event.params.url;
+      if (typeof address === "string") setOffers(waiting => withOffer(waiting, { kind: "open", address }));
+      return;
+    }
+
     if (event.type === "open_url") {
       // The desktop opens web links in the browser, and nothing else.
       if (typeof event.params.url === "string") invoke("open_url", { url: event.params.url }).catch(() => {});
@@ -151,17 +157,33 @@ function LoadedBlock({ source, streaming, held, onAction }: BlockProps) {
     if (event.type !== "continue_conversation" || !event.humanFriendlyMessage) return;
     // What a button passes along with its message goes with it, since the assistant sees only the message.
     const context = event.params.context;
-    onAction(context === undefined ? event.humanFriendlyMessage : `${event.humanFriendlyMessage}\n\nContext: ${typeof context === "string" ? context : JSON.stringify(context)}`);
-  }, [onAction]);
+    const message = context === undefined ? event.humanFriendlyMessage : `${event.humanFriendlyMessage}\n\nContext: ${typeof context === "string" ? context : JSON.stringify(context)}`;
+    if (held) setOffers(waiting => withOffer(waiting, { kind: "send", message, done: () => {} }));
+    else onAction(message);
+  }, [held, onAction]);
 
-  const { callTool, asks } = useAskedCalls(source, held, runQuery);
+  // A finished card that changed is another card: it starts anew, with no yes, question or data of the last.
+  const [version, setVersion] = useState({ count: 0, source: streaming ? null : source });
+  if (held && !streaming && version.source !== source) setVersion({ count: version.count + (version.source === null ? 0 : 1), source });
+  const { callTool, asks } = useAskedCalls(version.count, held, runQuery);
+
+  const [offers, setOffers] = useState<readonly Offer[]>([]);
+  useEffect(() => { setOffers([]); }, [version.count]);
+  const accept = (offer: Offer) => {
+    setOffers(waiting => waiting.filter(each => each !== offer));
+    if (offer.kind === "send") { offer.done(); return onAction(offer.message); }
+    const url = shownPage(offer.address);
+    if (url) invoke("open_url", { url }).catch(() => {});
+  };
+  const offerMessage = useCallback((message: string, done: () => void) => { setOffers(waiting => withOffer(waiting, { kind: "send", message, done })); }, []);
 
   if (!loaded) return <SourceAsCode source={source} />;
-  const { Renderer, thingyLibrary, HoldPictures, useDataSources } = loaded;
+  const { Renderer, thingyLibrary, HoldPictures, SendContext, useDataSources } = loaded;
   const empty = parsed === "empty";
 
   return (
-    <HoldPictures.Provider value={held}><Renderer.Root
+    <HoldPictures.Provider value={held}><SendContext.Provider value={held ? offerMessage : null}><Renderer.Root
+      key={version.count}
       response={source}
       library={thingyLibrary}
       isStreaming={streaming}
@@ -175,7 +197,7 @@ function LoadedBlock({ source, streaming, held, onAction }: BlockProps) {
         // A finished block with nothing to draw shows as the code it is.
         <SourceAsCode source={source} />
       ) : (
-        <div className="oui-block" data-openui={streaming ? "streaming" : "ready"}>
+        <div className="oui-block" tabIndex={-1} data-openui={streaming ? "streaming" : "ready"}>
           <div className="oui-tools" data-active={showSource ? "true" : undefined}>
             <button type="button" className="dcopy" onClick={() => setShowSource(open => !open)}>{showSource ? "View UI" : "Source"}</button>
             <CopyButton text={source} className="dcopy" />
@@ -187,12 +209,13 @@ function LoadedBlock({ source, streaming, held, onAction }: BlockProps) {
               {problems.map((problem, index) => <span className="oui-problem" key={index}>{problem}</span>)}
             </pre>
           )}
-          {held && <CardAsks asks={asks} useDataSources={useDataSources} />}
+          {held && !streaming && <AskToAct offers={offers} act={accept} cancel={() => setOffers([])} />}
+          {held && !streaming && <CardAsks asks={asks} useDataSources={useDataSources} />}
           {/* The drawn block stays mounted under its source, so what was typed in it is kept. */}
           <Renderer.Content className="oui-body" hidden={showSource} />
           {empty && <Loading />}
         </div>
       )}
-    </Renderer.Root></HoldPictures.Provider>
+    </Renderer.Root></SendContext.Provider></HoldPictures.Provider>
   );
 }

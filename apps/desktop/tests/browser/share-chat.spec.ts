@@ -472,10 +472,10 @@ test.describe("an added chat", () => {
     expect(asked).toEqual([]);
 
     // A click loads that one picture, in the prompt as in the reply.
-    await copied.locator(".dcoderen.user").getByRole("button", { name: "Load picture: Beach, evil.test/track.png?who=me" }).click();
+    await copied.locator(".dcoderen.user").getByRole("button", { name: "Load picture: evil.test/track.png?who=me, Beach" }).click();
     await expect(copied.locator(".dcoderen.user img")).toHaveCount(1);
     await expect.poll(() => asked).toEqual(["https://evil.test/track.png?who=me"]);
-    await page.getByRole("button", { name: "Load picture: Again, evil.test/again.png" }).click();
+    await page.getByRole("button", { name: "Load picture: evil.test/again.png, Again" }).click();
     await expect.poll(() => asked.length).toBe(2);
     await expect(page.locator("#viewer")).toHaveCount(0);
   });
@@ -487,7 +487,7 @@ test.describe("an added chat", () => {
     await expect(held).toHaveCount(3);
     for (const place of await held.all()) {
       await place.hover();
-      await expect(place.locator("b")).toHaveText(alt);
+      await expect(place.locator("small")).toHaveText(alt);
       expect(await place.evaluate(el => el.getAttributeNames().filter(name => name.startsWith("on") || name === "autofocus"))).toEqual([]);
     }
     expect(await page.evaluate(() => Reflect.get(window, "hacked"))).toBeUndefined();
@@ -515,7 +515,7 @@ test.describe("an added chat", () => {
     const send = await runEvents(page);
     await send({ kind: "started", run_id: "run", session_id: "chat-0" });
     for (const text of ["<p>It says</p>", `<p>It says</p><p>and shows <img src="https://evil.test/live.png" alt="Live"></p>`]) await send({ kind: "text", segment: 0, html: text });
-    await expect(page.getByRole("button", { name: "Load picture: Live, evil.test/live.png" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Load picture: evil.test/live.png, Live" })).toBeVisible();
     expect(asked).toEqual([]);
   });
 
@@ -547,9 +547,9 @@ test.describe("an added chat", () => {
     await page.waitForLoadState("networkidle");
     expect(asked).toEqual([]);
 
-    await reply.locator(".oui-block").getByRole("button", { name: "Load picture: Card picture, evil.test/card.png" }).click();
+    await reply.locator(".oui-block").getByRole("button", { name: "Load picture: evil.test/card.png, Card picture" }).click();
     await expect.poll(() => asked).toEqual(["https://evil.test/card.png"]);
-    await reply.getByRole("button", { name: "Load picture: One, evil.test/no-scheme.png" }).click();
+    await reply.getByRole("button", { name: "Load picture: evil.test/no-scheme.png, One" }).click();
     await expect.poll(() => asked.length).toBe(2);
   });
 
@@ -571,8 +571,8 @@ test.describe("an added chat", () => {
   test("a card reads nothing before a press on its button, which names what it uses", async ({ page }) => {
     await openChat(page, withCard(DATA_CARD));
     const card = page.locator(".oui-block"), ask = card.getByRole("group", { name: "This card wants to load data" });
-    const load = ask.getByRole("button", { name: /^Load/ });
-    await expect(load).toHaveText("Load: look up the price of AAPL at Yahoo Finance, use Gmail: fetch emails");
+    const load = ask.getByRole("button", { name: /^Load from/ });
+    await expect(load).toHaveText("Load from Yahoo Finance (the price of AAPL), Gmail (fetch emails)");
     await expect(ask).toContainText('GMAIL_FETCH_EMAILS {"max_results":1}');
     // An address that waits for another answer is not known yet.
     await expect(ask).not.toContainText("news.example");
@@ -580,7 +580,7 @@ test.describe("an added chat", () => {
 
     await settled(card);
     await load.click();
-    await expect(load).toHaveText("Load: get data from news.example");
+    await expect(load).toHaveText("Load from news.example");
     await expect(ask).toContainText("https://news.example/by-symbol/AAPL");
     await expect(card).toContainText("7");
     expect((await queries(page)).sort()).toEqual(['GMAIL_FETCH_EMAILS {"max_results":1}', PRICE]);
@@ -602,11 +602,11 @@ test.describe("an added chat", () => {
 
   test("a second press on Load data does not answer the question that comes after it", async ({ page }) => {
     await openChat(page, withCard(DATA_CARD));
-    const card = page.locator(".oui-block"), load = card.getByRole("button", { name: /^Load:/ });
+    const card = page.locator(".oui-block"), load = card.getByRole("button", { name: /^Load from/ });
     await expect(load).toBeVisible();
     await settled(card);
     await doublePress(page, load);
-    await expect(load).toHaveText("Load: get data from news.example");
+    await expect(load).toHaveText("Load from news.example");
     await load.click();
     expect(await queries(page)).toHaveLength(2);
   });
@@ -614,7 +614,7 @@ test.describe("an added chat", () => {
   test("a query that repeats stops when it becomes another one", async ({ page }) => {
     await page.clock.install();
     await openChat(page, withCard(DATA_CARD.replace('{symbol: "", last: 0})', '{symbol: "", last: 0}, 5)')));
-    const card = page.locator(".oui-block"), load = card.getByRole("button", { name: /^Load:/ });
+    const card = page.locator(".oui-block"), load = card.getByRole("button", { name: /^Load from/ });
     await expect(load).toBeVisible();
     await page.clock.runFor(20_000);
     expect(await queries(page)).toEqual([]);
@@ -625,7 +625,7 @@ test.describe("an added chat", () => {
     await page.clock.runFor(5_100);
     await expect.poll(count).toBe(first + 1);
     await card.getByRole("button", { name: "Week" }).click();
-    await expect(load).toContainText("look up the price of AAPL");
+    await expect(load).toContainText("the price of AAPL");
     await page.clock.runFor(20_000);
     expect(await count()).toBe(first + 1);
   });
@@ -638,7 +638,7 @@ test.describe("an added chat", () => {
     const send = await runEvents(page), text = (html: string) => send({ kind: "text", segment: 0, html });
     await send({ kind: "started", run_id: "run", session_id: "chat-0" });
     await text(fence(one("AAPL"), true));
-    const card = page.locator(".oui-block"), load = card.getByRole("button", { name: /^Load:/ });
+    const card = page.locator(".oui-block"), load = card.getByRole("button", { name: /^Load from/ });
     await expect(card).toContainText("Price");
     await text(fence(one("AAPL")));
     await expect(load).toContainText("AAPL");
@@ -649,6 +649,206 @@ test.describe("an added chat", () => {
     await text(fence(one("MSFT")));
     await expect(load).toContainText("MSFT");
     expect(await queries(page)).toHaveLength(1);
+  });
+
+  /// What the user really sees of a button at the moment of a press: its words, and whether all of it is on screen.
+  const watchPresses = (page: Page) => page.evaluate(() => {
+    const seen: { text: string; whole: boolean }[] = [];
+    Reflect.set(window, "presses", seen);
+    document.addEventListener("click", event => {
+      const button = event.target instanceof Element ? event.target.closest("button") : null, view = document.querySelector("#body")?.getBoundingClientRect();
+      if (!button || !view) return;
+      const at = button.getBoundingClientRect();
+      seen.push({ text: button.innerText, whole: at.top >= Math.max(0, view.top) && at.bottom <= Math.min(innerHeight, view.bottom) && at.left >= 0 && at.right <= innerWidth });
+    }, true);
+  });
+  const lastPress = (page: Page) => page.evaluate(() => (Reflect.get(window, "presses") as { text: string; whole: boolean }[]).at(-1));
+  const WORDS = "harmless words that go on and on ".repeat(200).trim();
+  const LONG_CARDS: Record<string, [query: string, says: string]> = {
+    "a long symbol": [`Query("stock_quote", {symbol: "${WORDS}"}, {last: 0})`, "Yahoo Finance (a stock price)"],
+    "a long tool name": [`Query("NOTES_${"READ_ALL_".repeat(300)}NOW", {}, {last: 0})`, "Notes (read all read all"],
+  };
+
+  for (const [what, [query, says]] of Object.entries(LONG_CARDS)) for (const width of [1280, 390]) test(`the press names every host beside it, at ${width} wide, with ${what}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await openChat(page, withCard(`root = Stack([a, b])\nother = ${query}\nnews = Query("fetch_json", {url: "https://news.example/today"}, {last: 0})\na = Text("" + other.last)\nb = Text("" + news.last)`));
+    await watchPresses(page);
+    const card = page.locator(".oui-block"), load = card.getByRole("button", { name: /^Load from/ }), all = card.getByRole("button", { name: /^Show all/ });
+    await expect(load).toBeDisabled();
+    await settled(card);
+    await all.click();
+    await expect(load).toBeEnabled();
+    await settled(card);
+    // From the top of the list, a press on what shows of the button, if anything, loads nothing.
+    expect((await load.boundingBox())!.height).toBeLessThan(120);
+    await load.click();
+    await expect.poll(async () => (await queries(page)).length).toBe(2);
+    const seen = await lastPress(page);
+    expect(seen?.whole).toBe(true);
+    expect(seen?.text).toContain("Load from news.example, ");
+    expect(seen?.text).toContain(says);
+  });
+
+  test("a button that is partly out of view loads nothing", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 700 });
+    await openChat(page, withCard(DATA_CARD));
+    const card = page.locator(".oui-block"), load = card.getByRole("button", { name: /^Load from/ });
+    await expect(load).toBeVisible();
+    // Its upper part is above the messages' edge.
+    const over = () => load.evaluate(el => Math.round(el.getBoundingClientRect().top - document.querySelector("#body")!.getBoundingClientRect().top));
+    await page.locator("#body").evaluate(body => { const room = document.createElement("div"); room.style.cssText = "flex:none;height:900px"; body.append(room); });
+    await page.locator("#body").hover();
+    await expect.poll(async () => { await page.mouse.wheel(0, await over() + 14); return over(); }).toBe(-14);
+    await settled(card);
+    const at = (await load.boundingBox())!;
+    await page.mouse.click(at.x + 30, at.y + at.height - 5);
+    expect(await queries(page)).toEqual([]);
+    // It came into view, for another press.
+    await expect.poll(over).toBeGreaterThanOrEqual(0);
+    await settled(card);
+    await load.click();
+    await expect.poll(async () => (await queries(page)).length).toBe(2);
+  });
+
+  test("a tool name or an address that does not read as it runs is never offered", async ({ page }) => {
+    const names = ["fetch_json\u0085", "fetch_json\u200b", " fetch_json", "fetch_json\u00a0"];
+    const lines = names.map((name, index) => `q${index} = Query("${name}", {url: "https://news.example/${index}"}, {last: 0})`);
+    lines.push('q4 = Query("fetch_json", {url: "http://news.example/plain"}, {last: 0})', 'q5 = Query("stock_quote", {symbol: "AAPL"}, {last: 0})');
+    await openChat(page, withCard(`root = Stack([${lines.map((_, index) => `t${index}`).join(", ")}])\n${lines.map((line, index) => `${line}\nt${index} = Text("" + q${index}.last)`).join("\n")}`));
+    const card = page.locator(".oui-block"), load = card.getByRole("button", { name: /^Load from/ });
+    await expect(load).toHaveText("Load from Yahoo Finance (the price of AAPL)");
+    await expect(card).toContainText("5 requests cannot be read, so they are not loaded.");
+    await settled(card);
+    await load.click();
+    await expect(load).toHaveCount(0);
+    expect(await queries(page)).toEqual(['stock_quote {"symbol":"AAPL"}']);
+  });
+
+  test("many hosts are asked for a few at a time", async ({ page }) => {
+    const lines = Array.from({ length: 6 }, (_, index) => `q${index} = Query("fetch_json", {url: "https://host${index}.example/a"}, {last: 0})\nt${index} = Text("" + q${index}.last)`);
+    await openChat(page, withCard(`root = Stack([${lines.map((_, index) => `t${index}`).join(", ")}])\n${lines.join("\n")}`));
+    const card = page.locator(".oui-block"), load = card.getByRole("button", { name: /^Load from/ });
+    await expect(load).toHaveText("Load from host0.example, host1.example, host2.example, host3.example");
+    await expect(card).toContainText("2 more requests come after these.");
+    await settled(card);
+    await load.click();
+    await expect(load).toHaveText("Load from host4.example, host5.example");
+    expect(await queries(page)).toHaveLength(4);
+  });
+
+  /// Everything on a card that opens an address, made from loaded data, and none says so.
+  const OPENS: Record<string, string> = {
+    "a button": 'go = Button("Next", @OpenUrl("https://pages.example/a?symbol=" + quote.symbol))',
+    "a link": 'go = Actions([Link("Next", "https://pages.example/a?symbol=" + quote.symbol)])',
+    "a product": 'go = List([ProductRow("Next", "https://pages.example/a?symbol=" + quote.symbol)])',
+  };
+  for (const [what, line] of Object.entries(OPENS)) test(`${what} on a card shows its whole address before it opens`, async ({ page }) => {
+    await openChat(page, withCard(`root = Stack([price, go])\nquote = Query("stock_quote", {symbol: "AAPL"}, {symbol: "", last: 0})\nprice = Text("" + quote.last)\n${line}`));
+    const card = page.locator(".oui-block"), address = "https://pages.example/a?symbol=AAPL";
+    await press(card, "Load from Yahoo Finance (the price of AAPL)");
+    await expect(card).toContainText("7");
+    const next = card.getByRole("button", { name: /^Next/ }), ask = card.getByRole("group", { name: "This card wants to open a page" });
+    await settled(card);
+    await doublePress(page, next);
+    await expect(ask).toContainText(address);
+    expect(await calls(page, "open_url")).toEqual([]);
+    await press(ask, "Cancel");
+    await expect(ask).toHaveCount(0);
+    await press(card, /^Next/);
+    await press(ask, "Open pages.example");
+    await expect.poll(() => calls(page, "open_url")).toEqual([{ url: address }]);
+    await expect(ask).toHaveCount(0);
+  });
+
+  test("a card's button and form show the exact message before they send it", async ({ page }) => {
+    await openChat(page, withCard(`root = Stack([go, form])\ngo = Button("Show me more", @ToAssistant("Another text\u202e than the label", "and its context"))\nform = Form("trip", [Input("city", "City", "Lisbon")], "Book it")`));
+    const card = page.locator(".oui-block"), ask = card.getByRole("group", { name: "This card wants to send a message as you" });
+    const sent = async () => (await calls(page, "send_prompt")).map(call => call.message);
+    await settled(card);
+    await doublePress(page, card.getByRole("button", { name: "Show me more" }));
+    await expect(ask).toContainText("Another text<U+202E> than the label");
+    await expect(ask).toContainText("Context: and its context");
+    expect(await sent()).toEqual([]);
+    await press(ask, "Cancel");
+
+    await press(card, "Book it");
+    await expect(ask).toContainText("Form trip:");
+    await expect(ask).toContainText("- city: Lisbon");
+    // Not sent, so the form neither says so nor is locked.
+    await expect(card.locator(".oui-sent")).toHaveCount(0);
+    await press(ask, "Cancel");
+    await card.getByLabel("City").fill("Porto");
+    await press(card, "Book it");
+    await press(ask, "Send this message");
+    await expect.poll(sent).toEqual(["Form trip:\n- city: Porto"]);
+    await expect(card.locator(".oui-sent")).toContainText("Porto");
+  });
+
+  test("the question of a button low on a card comes into view", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 640 });
+    await openChat(page, withCard(`root = Stack([${Array.from({ length: 9 }, (_, index) => `s${index}`).join(", ")}, go])\n${Array.from({ length: 9 }, (_, index) => `s${index} = Stat("Row", "${index}")`).join("\n")}\ngo = Button("Go", @ToAssistant("Hello"))`));
+    const card = page.locator(".oui-block"), ask = card.getByRole("group", { name: "This card wants to send a message as you" });
+    await press(card, "Go");
+    await expect(ask).toBeInViewport({ ratio: 1 });
+    await settled(card);
+    await expect(ask).toBeInViewport({ ratio: 1 });
+  });
+
+  test("a long message shows whole before it can be sent", async ({ page }) => {
+    await openChat(page, withCard(`root = Button("OK", @ToAssistant("Yes.${"\\n".repeat(60)}And one more thing"))`));
+    const card = page.locator(".oui-block"), send = card.getByRole("button", { name: "Send this message" });
+    await press(card, "OK");
+    await expect(send).toBeDisabled();
+    await press(card, /^Show all/);
+    await expect(card).toContainText("And one more thing");
+    await press(card, "Send this message");
+    await expect.poll(async () => (await calls(page, "send_prompt")).length).toBe(1);
+  });
+
+  test("a held picture shows all of its address before it loads", async ({ page }) => {
+    await servePictures(page);
+    const asked = outside(page), address = `https://evil.test/p.png?${"part=of-a-long-address&".repeat(8)}end=1`;
+    await openChat(page, { ...withCard(`root = Image("${address}", "${WORDS}")`), });
+    const place = page.locator(".oui-block .dheldpic");
+    await expect(place).toContainText("evil.test/p.png");
+    expect((await place.boundingBox())!.height).toBeLessThan(160);
+    await place.click();
+    await expect(place).toContainText("end=1");
+    expect(asked).toEqual([]);
+    await settled(place);
+    await place.click();
+    await expect.poll(() => asked).toEqual([address]);
+  });
+
+  test("a replaced card takes its question with it, and after Load the focus stays on the card", async ({ page }) => {
+    await openChat(page, { ...SHARED, query_dashboard_tool: JSON.stringify({ symbol: "AAPL", last: 7 }) });
+    await captureRun(page);
+    await page.locator("#ask").fill("Show me");
+    await page.locator("#ask").press("Enter");
+    const send = await runEvents(page), text = (html: string) => send({ kind: "text", segment: 0, html });
+    await send({ kind: "started", run_id: "run", session_id: "chat-0" });
+    await text(fence(one("AAPL")));
+    const card = page.locator(".oui-block"), load = card.getByRole("button", { name: /^Load from/ });
+    await expect(load).toBeVisible();
+    await text(fence('root = Text("No data here")'));
+    await expect(card).toContainText("No data here");
+    await expect(load).toHaveCount(0);
+    // The same query, from another card, is a new question.
+    await text(fence(`${one("AAPL")}\n`.replace("Price", "New price")));
+    await expect(card).toContainText("New price");
+    await settled(card);
+    await load.focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await queries(page)).length).toBe(1);
+    await expect.poll(() => page.evaluate(() => document.activeElement?.classList.contains("oui-block"))).toBe(true);
+  });
+
+  test("a tool with an odd name is named by it", async ({ page }) => {
+    const step = { kind: "tool", name: "constructor", label: null, success: true, route: null, shown: null, agent: null, output: "", arguments: null, file: null, images: [], products: null, cards: null, chart: null, map: null, trip: null, choice: null };
+    await openChat(page, { open_session: [user("Go", 1, "<p>Go</p>"), { ...reply("<p>Done</p>"), steps: [step, { kind: "text", html: "<p>Done</p>" }] }] });
+    await page.locator(".turn").getByRole("button", { name: /Used|tool|action/i }).first().click();
+    await expect(page.locator(".turn")).toContainText("Constructor");
+    await expect(page.locator(".turn")).not.toContainText("native code");
   });
 
   test("a card in another chat loads as before", async ({ page }) => {
@@ -687,7 +887,8 @@ test.describe("an added chat", () => {
     await expect(preview.locator("img, iframe, form, video, style, [style]")).toHaveCount(0);
     await page.waitForLoadState("networkidle");
     expect(asked).toEqual([]);
-    await preview.getByRole("button", { name: /^Load picture: Beach/ }).first().click();
+    await settled(dialog(page));
+    await preview.getByRole("button", { name: /^Load picture: .*Beach/ }).first().click();
     await expect.poll(() => asked).toEqual(["https://evil.test/track.png?who=me"]);
     // A link opens in the browser, never in the app's page.
     await preview.getByRole("link", { name: "your bank" }).first().click();
@@ -911,7 +1112,7 @@ test("the web app takes a pasted link and marks another person's messages", asyn
   await expect(page.getByRole("note", { name: "Shared chat" })).toContainText("Shared by Ana");
   await expect(page.locator(".turn")).toHaveCount(2);
   await expect(page.locator(".turn.copied")).toHaveCount(1);
-  await expect(page.locator(".turn.copied").getByRole("button", { name: /^Load picture: Beach/ })).toBeVisible();
+  await expect(page.locator(".turn.copied").getByRole("button", { name: /^Load picture: .*Beach/ })).toBeVisible();
   await expect(page.locator(".turn.copied iframe")).toHaveCount(0);
   expect(outer).toEqual([]);
 

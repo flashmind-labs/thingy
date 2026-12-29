@@ -1485,8 +1485,15 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .oui-asks { margin: 0 0 10px; padding: 12px 14px; border: 1px solid var(--border-hi); border-radius: var(--radius); background: var(--surface); font-size: 13px; line-height: 19px; overflow-wrap: anywhere }
 .oui-asks ul { display: grid; gap: 4px; margin: 6px 0 8px !important; padding: 0 !important; list-style: none } .oui-asks li { padding: 0 !important } .oui-asks p { margin: 0 0 10px; color: var(--muted) }
 .oui-asks code { padding: 0 !important; border: 0; background: none; font-family: var(--mono); font-size: 12px; white-space: break-spaces; overflow-wrap: anywhere }
-.oui-asks .dbtn { height: auto; min-height: 32px; padding: 6px 12px; white-space: normal; text-align: left }
-[data-settling] > .oui-asks .dbtn, .dcard[data-settling] .kv.whole ~ .acts .dbtn.pri { opacity: .55 }
+.oui-asks:focus, .oui-block:focus { outline: 0 } .oui-asks:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.oui-asked { margin: 6px 0 8px; outline: 0; line-height: 19px } .oui-asked.folded { max-height: 171px; overflow: hidden } .oui-asked ul { margin: 0 !important }
+.oui-asks p.oui-asked-text { margin: 0; color: var(--fg); white-space: break-spaces; overflow-wrap: anywhere }
+.oui-asks .dshow-all { margin: 0 0 10px }
+.oui-asks, .oui-asks .dbtn, .dheldpic { scroll-margin: 8px }
+.oui-ask-acts { display: flex; flex-wrap: wrap; gap: 8px }
+.oui-asks .dbtn { height: auto; min-height: 32px; max-width: 100%; padding: 6px 12px; white-space: normal; text-align: left; overflow-wrap: anywhere }
+.oui-held-row { display: flex; align-items: center; gap: 8px } .oui-held-row > .clickable { flex: 1; min-width: 0 } .oui-held-row > .dheldpic { max-width: 45% }
+[data-settling] .oui-asks .dbtn, .dheldpic[data-settling], .dcard[data-settling] .kv.whole ~ .acts .dbtn.pri { opacity: .55 }
 .oui-source { margin: 0; padding: 10px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow-x: auto; scrollbar-width: none; font: 11.5px/1.5 var(--mono); color: var(--fg); white-space: pre }
 .oui-stack { display: flex; flex-direction: column; gap: 10px }
 .oui-stack.dir-row { flex-direction: row; flex-wrap: wrap; align-items: center }

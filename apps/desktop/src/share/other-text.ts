@@ -6,6 +6,7 @@ import { answerHtml } from "../chat/turnrows.ts";
 import { esc } from "../ui/format.ts";
 import { invoke } from "../ui/tauri.ts";
 import { heldPicture, shownAddress, webUrl } from "./held-picture.ts";
+import { inView, settle, settling } from "./steady.ts";
 
 /// Whose words a text of a chat is: the user's or their assistant's, the same
 /// in a chat that someone shared, where it can repeat that person, or that person's.
@@ -135,16 +136,27 @@ function pictureOf(picture: Element): Node[] {
   button.className = "dheldpic";
   button.dataset.picture = new URL(src, document.baseURI).href;
   button.dataset.alt = held.alt;
+  if (held.rest !== null) button.dataset.rest = held.rest;
   button.title = "Load picture";
   button.setAttribute("aria-label", held.label);
-  button.innerHTML = `<b>${esc(held.alt)}</b><small>${esc(held.address)}</small>`;
+  button.innerHTML = `<b>${esc(held.address)}</b><small>${esc(held.alt)}</small>`;
   return [button];
 }
 
-/// Loads the held picture a click on `target` asks for. Whether there was one.
+/// Loads the held picture a click on `target` asks for, or first shows its whole address. Whether there was one.
 export function loadHeldPicture(target: EventTarget | null): boolean {
   const place = target instanceof Element ? target.closest<HTMLButtonElement>(".dheldpic") : null;
   if (!place) return false;
+  if (settling(place) || !inView(place)) return true;
+
+  // A long address shows whole first, as its end can hold what the chat read.
+  if (place.dataset.rest !== undefined) {
+    const address = place.querySelector("b");
+    if (address) address.textContent = place.dataset.rest;
+    delete place.dataset.rest;
+    settle(place);
+    return true;
+  }
 
   const picture = document.createElement("img");
   picture.referrerPolicy = "no-referrer";

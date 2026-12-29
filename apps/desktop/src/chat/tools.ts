@@ -209,7 +209,7 @@ export const PAST: Record<string, string> = {
 export function doneLabel(label: string) {
   const text = label.replace(/[.\u2026\s]+$/, "");
   const head = text.split(" ", 1)[0];
-  const past = PAST[head.toLowerCase()];
+  const verb = head.toLowerCase(), past = Object.hasOwn(PAST, verb) ? PAST[verb] : null;
   return past ? past + text.slice(head.length) : text;
 }
 export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -226,7 +226,7 @@ export function stepLabel(name: string, description: string | null): string {
   return label || description || "Using a tool";
 }
 export function toolLabel(name: string) {
-  if (TOOL_LABELS[name]) return TOOL_LABELS[name];
+  if (Object.hasOwn(TOOL_LABELS, name)) return TOOL_LABELS[name];
   const server = /^MCP_([^_]+)_(.+)$/.exec(name);
   if (server) {
     const action = server[2].toLowerCase().split(/[_.-]+/).join(" ").trim();

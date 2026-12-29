@@ -24,10 +24,15 @@ export function shownAddress(url: URL): string {
   return text.length > SHOWN_ADDRESS ? `${text.slice(0, SHOWN_ADDRESS)}…` : text;
 }
 
-/// The words on the place of a held picture, whose description is `alt`.
-export function heldPicture(address: string, alt: string): { alt: string; address: string; label: string } | null {
+/// The most of a picture's description on its place, as it is another's text and stands beside the host.
+const SHOWN_ALT = 80;
+
+/// The words on the place of a held picture, whose description is `alt`: its address first. `rest`
+/// is the whole address when it is longer than what shows, to show before anything loads.
+export interface Held { alt: string; address: string; label: string; rest: string | null }
+export function heldPicture(address: string, alt: string): Held | null {
   const url = webUrl(address);
   if (!url) return null;
-  const said = alt.trim() || "Picture", place = shownAddress(url);
-  return { alt: said, address: place, label: `Load picture: ${said}, ${place}` };
+  const words = alt.trim() || "Picture", said = words.length > SHOWN_ALT ? `${words.slice(0, SHOWN_ALT)}\u2026` : words, place = shownAddress(url);
+  return { alt: said, address: place, label: `Load picture: ${place}, ${said}`, rest: place.endsWith("\u2026") || url.username || url.password ? url.href : null };
 }
