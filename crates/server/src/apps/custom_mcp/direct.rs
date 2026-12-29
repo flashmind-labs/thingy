@@ -2,6 +2,7 @@
 //! Each slot owns one connection and any local child behind it.
 
 use super::{
+    IDLE,
     hosted::Hosted,
     transport::{Auth, Computer, EnvVar, SavedProxy, Stdio, Transport},
 };
@@ -42,7 +43,7 @@ use thingy_terminal::Scrubber;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite},
     process::Command,
-    time::timeout,
+    time::{sleep, timeout},
 };
 
 /// How long connecting may take: starting a process, `npx` fetching its
@@ -199,7 +200,11 @@ impl McpConfigProvider for SingleConnection {
 struct Live {
     registry: McpRegistry,
     offered: Offered,
+    /// When it opened, which tells it from a later connection of the same server.
+    started: Instant,
     last_used: Instant,
+    /// Whether a process runs behind it, whose state the app shows.
+    stdio: bool,
     child: Option<tokio::process::Child>,
     stderr: Option<Tail>,
     /// The secrets its process uses, live for as long as it runs.
@@ -240,13 +245,17 @@ impl Live {
             .await
             .and_then(|config| config.instructions);
 
+        let now = Instant::now();
+
         Ok(Self {
             registry,
             offered: Offered {
                 tools,
                 instructions,
             },
-            last_used: Instant::now(),
+            started: now,
+            last_used: now,
+            stdio: false,
             child: None,
             stderr: None,
             _lease: None,
@@ -352,7 +361,7 @@ impl Direct {
 
     /// Connects `name` again from scratch and lists its tools.
     pub(crate) async fn connect(
-        &self,
+        self: &Arc<Self>,
         name: &str,
         target: &Target,
         mac: MacLink,
@@ -366,7 +375,7 @@ impl Direct {
     }
 
     pub(crate) async fn call(
-        &self,
+        self: &Arc<Self>,
         name: &str,
         target: &Target,
         mac: impl FnOnce() -> MacLink,
@@ -440,35 +449,51 @@ impl Direct {
         Some(text)
     }
 
-    /// Closes connections unused for `idle`; they start again on the next call.
-    pub(crate) async fn reap_idle(&self, idle: Duration) {
-        let slots: Vec<(String, Arc<AsyncMutex<Slot>>)> = self
-            .slots()
-            .iter()
-            .map(|(name, slot)| (name.clone(), slot.clone()))
-            .collect();
+    /// Closes the connection `name` opened at `started` once unused for `IDLE`; the next call
+    /// starts it again.
+    fn close_when_idle(self: &Arc<Self>, name: &str, started: Instant) {
+        let direct = Arc::downgrade(self);
+        let name = name.to_owned();
 
-        for (name, slot) in slots {
-            // A slot busy with a call is in use.
-            let Ok(mut slot) = slot.try_lock() else {
-                continue;
-            };
+        tokio::spawn(async move {
+            let mut wait = IDLE;
 
-            if slot
-                .live
-                .as_ref()
-                .is_some_and(|live| live.last_used.elapsed() >= idle)
-            {
-                log::info!("mcp: closing idle server {name}");
-                drop_live(&mut slot).await;
-                self.set_state(&name, McpProcess::Stopped);
+            loop {
+                sleep(wait).await;
+
+                let Some(direct) = direct.upgrade() else {
+                    return;
+                };
+                let Some(slot) = direct.slots().get(&name).cloned() else {
+                    return;
+                };
+                // Waits for a call under way, which counts as use.
+                let mut slot = slot.lock().await;
+                // A connection opened since has its own task.
+                let Some(live) = slot.live.as_ref().filter(|live| live.started == started) else {
+                    return;
+                };
+
+                wait = IDLE.saturating_sub(live.last_used.elapsed());
+
+                if wait.is_zero() {
+                    log::info!("mcp: closing idle server {name}");
+                    let stdio = live.stdio;
+                    drop_live(&mut slot).await;
+
+                    if stdio {
+                        direct.set_state(&name, McpProcess::Stopped);
+                    }
+
+                    return;
+                }
             }
-        }
+        });
     }
 
     /// Starts `target` into `slot`, keeping how it failed.
     async fn start(
-        &self,
+        self: &Arc<Self>,
         name: &str,
         slot: &mut Slot,
         target: &Target,
@@ -485,6 +510,8 @@ impl Direct {
         {
             Ok(Ok(mut live)) => {
                 let offered = std::mem::take(&mut live.offered);
+                live.stdio = target.is_stdio();
+                self.close_when_idle(name, live.started);
                 slot.live = Some(live);
                 slot.failures = 0;
                 slot.failed_at = None;

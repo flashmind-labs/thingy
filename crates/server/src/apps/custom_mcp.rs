@@ -675,15 +675,14 @@ impl Reaps {
     }
 }
 
-/// Closes `user`'s idle connections after `IDLE`, one waiting task per user. A stdio server's
-/// process stops with its connection and starts again on the next call.
-fn reap_later(registry: &McpRegistry, direct: &Arc<Direct>, user: &str) {
+/// Closes `user`'s idle registry connections after `IDLE`, one waiting task per user. `Direct`
+/// closes its own.
+fn reap_later(registry: &McpRegistry, user: &str) {
     if !REAPS.called(user, TokioInstant::now()) {
         return;
     }
 
     let registry = registry.clone();
-    let direct = direct.clone();
     let user = user.to_owned();
     tokio::spawn(async move {
         while let Some(at) = REAPS.due(&user, TokioInstant::now()) {
@@ -691,7 +690,6 @@ fn reap_later(registry: &McpRegistry, direct: &Arc<Direct>, user: &str) {
         }
 
         registry.reap_idle(IDLE).await;
-        direct.reap_idle(IDLE).await;
     });
 }
 
@@ -1127,7 +1125,6 @@ impl CustomTool {
                 args,
             )
             .await;
-        reap_later(&self.reach.registry, &self.reach.direct, &self.user);
 
         match result {
             Ok(result) => self.answered(ctx, result).await,
@@ -1254,7 +1251,7 @@ impl Tool for CustomTool {
                     .await
             }
         };
-        reap_later(&self.reach.registry, &self.reach.direct, &self.user);
+        reap_later(&self.reach.registry, &self.user);
 
         match result {
             Ok(result) => {
