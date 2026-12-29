@@ -7,7 +7,7 @@ use super::{
 };
 use crate::agent::{
     metering::{as_agent, for_job},
-    shared_chat::Results,
+    shared_chat::{Results, learning_note},
 };
 use crate::{
     account::user::User,
@@ -65,8 +65,8 @@ pub(crate) struct Review<'a> {
     pub user: &'a Arc<User>,
     pub chat: Uuid,
     pub transcript: &'a Transcript,
-    /// Who shared the chat with the user, when another person did.
-    pub shared_from: Option<String>,
+    /// The `learning_note` of what it reads.
+    pub shared_note: Option<String>,
     /// Completions on the watcher's own model, metered to the user.
     pub generator: Generator<'a>,
 }
@@ -469,6 +469,9 @@ async fn attempt(
     };
     let shared = app.store.read_shared_before(first).await?;
     let transcript = transcript(&messages, &arguments, Results::after(shared), BUDGET);
+    let shared_from = user.shared_from(job.chat).await?;
+    // Each turn after a marked one is marked too, so the last one read tells for all.
+    let repeats_shared = app.store.repeats_shared(transcript.last_seq).await?;
     let model_job = match watcher.kind() {
         WatcherKind::Memory => TurnKind::Background,
         WatcherKind::Skills => TurnKind::SkillReviewer,
@@ -479,7 +482,7 @@ async fn attempt(
         user: &user,
         chat: job.chat,
         transcript: &transcript,
-        shared_from: user.shared_from(job.chat).await?,
+        shared_note: learning_note(shared_from.as_deref(), repeats_shared),
         generator: Generator {
             reasoning: app
                 .thinking_pick(user.id(), model_job)

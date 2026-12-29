@@ -6,7 +6,7 @@ use crate::{
 };
 use crate::{
     account::user::UserKey,
-    agent::shared_chat::{Results, is_quote, learning_note},
+    agent::shared_chat::{Results, is_quote},
     memory::memories::clip,
     memory::starters::Generator,
     store::{NewSkill, SkillPatch, SkillRow, Store},
@@ -374,22 +374,22 @@ impl Reviewed {
     }
 }
 
-/// Reviews `transcript` for `owner` and applies what it asks for. `shared_from` is who shared
-/// the chat, when another person did.
+/// Reviews `transcript` for `owner` and applies what it asks for. `shared_note` is the
+/// `learning_note` of the chat.
 pub async fn review(
     store: &Store,
     generator: Generator<'_>,
     owner: &UserKey,
     transcript: &str,
-    shared_from: Option<&str>,
+    shared_note: Option<&str>,
 ) -> Result<Reviewed> {
     if transcript.is_empty() {
         return Ok(Reviewed::default());
     }
 
     let skills = store.visible_skills(owner).await?;
-    let system = match shared_from {
-        Some(from) => format!("{REVIEW_SYSTEM}\n\n{}", learning_note(from)),
+    let system = match shared_note {
+        Some(note) => format!("{REVIEW_SYSTEM}\n\n{note}"),
         None => REVIEW_SYSTEM.to_owned(),
     };
     let answer = generator

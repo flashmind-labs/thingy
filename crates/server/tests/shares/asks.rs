@@ -164,6 +164,68 @@ async fn jobs_that_learn_are_told_whose_chat_it_was() {
 }
 
 #[tokio::test]
+async fn jobs_that_learn_are_told_that_a_turn_read_a_shared_chat() {
+    let h = Harness::new().await;
+    let shared = h.added(&COPIED).await;
+    let own = h.chat_of(vec![asked("hi")]).await;
+    let read = read(shared);
+    let calls = enough_calls();
+    let mut untold = Vec::new();
+    // The words for a chat that is itself a copy would be wrong here.
+    let told = |request: &CompletionRequest| {
+        let text = whole(request);
+        assert!(!text.contains("This chat began as a copy"), "{text}");
+        text.contains(NOTE) && text.contains("read a chat that another person shared")
+    };
+
+    // The turn that read it, then one that still can repeat it.
+    for (turn, lines) in [("READ", [&read, &calls]), ("AFTER", [&calls, &calls])] {
+        let marker = format!("OWN {turn}");
+        h.say(own, &format!("{}\n{}\n{marker}", lines[0], lines[1]))
+            .await;
+        let has = |request: &CompletionRequest| whole(request).contains(&marker);
+        let kept = h.until_asked(|request| is_keeper(request) && has(request));
+        let kept = told(kept.await.as_ref());
+        let reviewed = h.until_asked(|request| is_job(request, "skills") && has(request));
+        let reviewed = told(reviewed.await.as_ref());
+        untold.extend((!kept).then(|| format!("keeper, {turn}")));
+        untold.extend((!reviewed).then(|| format!("skill review, {turn}")));
+    }
+
+    let result = |at: usize| StepBody::Tool {
+        call_id: format!("call-{at}"),
+        name: "read_email".into(),
+        output: "mail".into(),
+        success: true,
+        description: String::new(),
+        arguments: String::new(),
+    };
+    let steps = vec![
+        asked("WATCHED turn"),
+        result(1),
+        result(2),
+        result(3),
+        replied("Your sister lives in Lisbon."),
+    ];
+    h.add(own, steps).await;
+
+    let mut settings = watchers::Settings::new(&WatchersConfig::default(), h.app.llm());
+    settings.timing.quiet = TimeDelta::zero();
+    settings.sweep_every = Duration::from_millis(20);
+    watchers::start(&h.app, settings);
+
+    for job in ["long-term memory of Thingy", "skills"] {
+        let read = h.until_asked(|request| {
+            is_job(request, job) && whole(request).contains("] User: WATCHED turn")
+        });
+        let read = told(read.await.as_ref());
+        untold.extend((!read).then(|| format!("watcher: {job}")));
+    }
+
+    assert_eq!(untold, Vec::<String>::new());
+}
+
+#[tokio::test]
 async fn a_review_that_starts_inside_a_turn_looks_at_what_came_before() {
     let h = Harness::new().await;
     let chat = h.chat_of(vec![asked("hi")]).await;

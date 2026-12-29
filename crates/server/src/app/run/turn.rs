@@ -1710,6 +1710,7 @@ impl App {
                 started: turn_from,
                 descriptions: live.tool_descriptions(),
                 live: handed.into_iter().collect(),
+                repeats_shared: live.told_read_shared(),
             });
         }
 

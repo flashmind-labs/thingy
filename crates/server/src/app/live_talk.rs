@@ -250,6 +250,7 @@ impl Talk<'_> {
                     Conversation::new()
                 }
             };
+            let repeats_shared = app.newest_repeats_shared(&user, chat).await;
             app.capture_memories(
                 &user,
                 Capture {
@@ -258,6 +259,7 @@ impl Talk<'_> {
                     started,
                     descriptions: HashMap::new(),
                     live,
+                    repeats_shared,
                 },
             );
         });

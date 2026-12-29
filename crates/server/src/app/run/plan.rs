@@ -252,6 +252,7 @@ impl App {
             started: turn_started,
             descriptions: descriptions.clone(),
             live: Vec::new(),
+            repeats_shared: live.told_read_shared(),
         });
         let calls = steps::CallNotes {
             failed,

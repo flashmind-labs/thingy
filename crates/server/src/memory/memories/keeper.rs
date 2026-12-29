@@ -6,7 +6,7 @@ use super::{Hit, did::redact, embeddings::Cut, when::local_instant};
 use crate::protocol::{AgentAction, AgentName};
 use crate::{
     account::user::User,
-    agent::shared_chat::{Results, is_quote, learning_note},
+    agent::shared_chat::{Results, is_quote},
     agent::subagents::Kind,
     apps::permissions::went_through,
     protocol::MemorySource,
@@ -91,12 +91,12 @@ const MAX_FOUND: usize = 15;
 const MAX_RELATED: usize = 3;
 
 /// The keeper's first message: the zone, the local time now, the related known memories, and
-/// who shared the chat when another person did.
+/// `shared_note`, the `learning_note` of the chat.
 pub(crate) fn task(
     zone: Tz,
     now: DateTime<Utc>,
     known: &[Hit],
-    shared_from: Option<&str>,
+    shared_note: Option<&str>,
 ) -> String {
     let mut text = String::new();
     let _ = writeln!(
@@ -115,8 +115,8 @@ pub(crate) fn task(
         let _ = writeln!(text, "- {}", known_line(hit, zone));
     }
 
-    if let Some(from) = shared_from {
-        let _ = writeln!(text, "\n{}", learning_note(from));
+    if let Some(note) = shared_note {
+        let _ = writeln!(text, "\n{note}");
     }
 
     let _ = write!(

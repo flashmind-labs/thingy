@@ -3,7 +3,7 @@
 use super::{App, TurnKind};
 use crate::{
     account::user::User,
-    agent::metering::as_agent,
+    agent::{metering::as_agent, shared_chat::learning_note},
     memory::skills::{self, REVIEW_TOOL_CALLS, REVIEW_TURNS},
     protocol::AgentName,
     store::Review,
@@ -50,6 +50,8 @@ impl App {
                     return;
                 }
             };
+            let repeats_shared = app.newest_repeats_shared(&user, chat).await;
+            let shared_note = learning_note(shared_from.as_deref(), repeats_shared);
             let transcript = skills::transcript(context.entries(), review.since);
             let llm = app.llm_for(user.id(), TurnKind::Chat);
             let generator = app.generator_on(user.id(), &llm);
@@ -59,7 +61,7 @@ impl App {
                 generator,
                 &owner,
                 &transcript,
-                shared_from.as_deref(),
+                shared_note.as_deref(),
             );
             match as_agent(AgentName::SkillReview, reviewing).await {
                 Ok(done) => {

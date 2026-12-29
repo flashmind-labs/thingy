@@ -70,6 +70,17 @@ impl Store {
         can_repeat(&mut *self.pool.acquire().await?, run, chat, outlives).await
     }
 
+    /// Whether the turn of the message `id` can repeat copied text.
+    pub(crate) async fn repeats_shared(&self, id: i64) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM messages m JOIN turns t ON t.message_id = m.turn_id
+                 WHERE m.id = $1 AND t.read_shared)",
+        )
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
     /// Whether a tool gave the turn of `message` copied text before it.
     pub(crate) async fn read_shared_before(&self, message: &StoredMessage) -> Result<bool> {
         Ok(sqlx::query_scalar(

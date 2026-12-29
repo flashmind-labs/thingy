@@ -8,7 +8,7 @@ use crate::{
     agent::decision::Criteria,
     agent::followups,
     agent::live::LiveRun,
-    agent::shared_chat::user_wrote,
+    agent::shared_chat::{learning_note, user_wrote},
     agent::subagents::{Ended, Pool, Spec, Watch},
     config::RoleModel,
     memory::memories::{self, Exchange, Hit, Turn, graph, keeper},
@@ -191,6 +191,9 @@ pub(crate) struct Capture {
     pub(crate) descriptions: HashMap<String, String>,
     /// A live voice talk that is not in the conversation, as lines.
     pub(crate) live: Vec<String>,
+    /// As `TurnRecord::read_shared`, of the newest turn: it is so for each turn after one that
+    /// is marked.
+    pub(crate) repeats_shared: bool,
 }
 
 /// What one keeper run used and changed, for the log.
@@ -243,11 +246,23 @@ impl App {
                     started: watermark,
                     descriptions: HashMap::new(),
                     live: Vec::new(),
+                    repeats_shared: self.newest_repeats_shared(user, session.id).await,
                 };
                 self.keep(user, capture).await;
             }
             Ok(_) => {}
             Err(error) => log::warn!("unable to read for the memory keeper: {error:#}"),
+        }
+    }
+
+    /// Whether the newest saved turn of `chat` can repeat a shared chat; yes when unknown.
+    pub(super) async fn newest_repeats_shared(&self, user: &User, chat: Uuid) -> bool {
+        match user.last_turn(chat).await {
+            Ok(turn) => turn.is_some_and(|turn| turn.read_shared),
+            Err(error) => {
+                log::warn!("unable to read the last turn: {error:#}; chat={chat}");
+                true
+            }
         }
     }
 
@@ -300,6 +315,7 @@ impl App {
             .await?
             .unwrap_or(capture.started);
         let shared_from = user.shared_from(capture.chat).await?;
+        let shared_note = learning_note(shared_from.as_deref(), capture.repeats_shared);
         let zone = user.zone().await;
         let view = Arc::new(keeper::ChatView::new(&keeper::Source {
             conversation: &capture.conversation,
@@ -358,7 +374,7 @@ impl App {
             model,
             tools: keeper::tools(user, &capture.chat.to_string(), view.clone()),
             decisions: Vec::new(),
-            task: keeper::task(zone, Utc::now(), &known, shared_from.as_deref()),
+            task: keeper::task(zone, Utc::now(), &known, shared_note.as_deref()),
             context: None,
             watch: Some(Watch {
                 cancel: CancellationToken::new(),

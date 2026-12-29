@@ -5,7 +5,6 @@ use super::{
     runner::{Review, Watcher},
 };
 use crate::{
-    agent::shared_chat::learning_note,
     memory::memories::{Hit, LEARN_RULES, clip, days, parse_learn_ops},
     protocol::{AgentName, MemorySource},
     store::{NodeRow, Scope, StoredMessage},
@@ -58,8 +57,8 @@ impl Watcher for MemoryWatcher {
         let known = known(review).await?;
         let mut system = format!("{INTRO}\n{LEARN_RULES}\n{SCOPES}");
 
-        if let Some(from) = &review.shared_from {
-            let _ = write!(system, "\n\n{}", learning_note(from));
+        if let Some(note) = &review.shared_note {
+            let _ = write!(system, "\n\n{note}");
         }
 
         let today = user.today().await;
