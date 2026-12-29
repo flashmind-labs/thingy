@@ -2,6 +2,8 @@
 // such as a mail or a web page. So nothing that can carry data out goes by itself, nor behind a
 // label the card chose: the card first shows the whole request, page or message, and a button in the
 // app's own words says whom it reaches. Where another person's text is sure to be, all of it asks.
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Folded } from "../share/folded.tsx";
 import type { CardPictures } from "../share/held-picture-view.tsx";
@@ -31,8 +33,8 @@ const PLAIN_NAME = /^[A-Za-z0-9_.-]+$/;
 export const asksFirst = ({ name, arguments: args = {} }: ToolRequest, rest: AtRest) =>
   !OWN_READS.has(name) && (name === "fetch_json" || !PLAIN_NAME.test(name) || !rest.requests.has(requestKey(name, args)));
 
-/// Yeses kept beyond this drawing of the card, by request.
-export interface KeptYes { has(request: string): boolean; add(requests: Iterable<string>): void }
+/// Yeses kept beyond this drawing of the card, each for one request or by a `pictureKey`.
+export interface KeptYes { has(yes: string): boolean; add(yeses: Iterable<string>): void }
 
 export interface Asks { list: readonly Ask[]; allow(asks: readonly Ask[]): void }
 
@@ -74,13 +76,20 @@ export function useAskedCalls<T>(card: number, asks: (request: ToolRequest) => b
 export interface PictureAsk { host: string; fixed: number; holding: readonly string[] }
 export interface PictureAsks { list: readonly PictureAsk[]; allow(asks: readonly PictureAsk[]): void }
 
-/// A yes for the pictures of `host`. One for addresses that hold data is for the others too.
-const pictureKey = (host: string, holding: boolean) => JSON.stringify(["pictures", host, holding]);
+/// What a yes for pictures covers: those of a host whose address is fixed, or one address that holds data.
+type PictureYes = { kind: "fixed"; host: string } | { kind: "holding"; address: string };
 
-/// How version `card` of a card treats its pictures, and those that wait. In a card that runs a query
-/// on the user's data none loads by itself: which ones it draws, and when, can tell of that data.
-/// Until a card is whole, nobody knows whether it runs one.
-export function usePictureAsks(card: number, rest: AtRest | null, streaming: boolean, kept: KeptYes | null): { pictures: CardPictures; asks: PictureAsks } {
+/// A yes for pictures of the card `source`. It is a digest, as an address can hold the user's data
+/// and a dashboard keeps its yeses on the device.
+function pictureKey(source: string, yes: PictureYes): string {
+  const text = JSON.stringify([source, yes.kind, yes.kind === "fixed" ? yes.host : yes.address]);
+  return `picture:${bytesToHex(sha256(utf8ToBytes(text)))}`;
+}
+
+/// How version `card` of a card, written as `source`, treats its pictures, and those that wait. In a
+/// card that runs a query on the user's data none loads by itself: which ones it draws, and when, can
+/// tell of that data. Until a card is whole, nobody knows whether it runs one.
+export function usePictureAsks(card: number, source: string, rest: AtRest | null, streaming: boolean, kept: KeptYes | null): { pictures: CardPictures; asks: PictureAsks } {
   const [wanted, setWanted] = useState<readonly { address: string }[]>([]);
   const [allowed, setAllowed] = useState<{ card: number; keys: ReadonlySet<string> }>({ card, keys: new Set() });
   const yes = allowed.card === card ? allowed.keys : null;
@@ -91,7 +100,7 @@ export function usePictureAsks(card: number, rest: AtRest | null, streaming: boo
     return () => setWanted(all => all.filter(each => each !== one));
   }, []);
   const pictures = useMemo<CardPictures>(() => {
-    const has = (host: string, holding: boolean) => { const key = pictureKey(host, holding); return yes?.has(key) || kept?.has(key) || false; };
+    const has = (of: PictureYes) => { const key = pictureKey(source, of); return yes?.has(key) || kept?.has(key) || false; };
 
     return {
       want,
@@ -99,10 +108,10 @@ export function usePictureAsks(card: number, rest: AtRest | null, streaming: boo
         const holding = !rest?.fixedPicture(address), host = webUrl(address)?.host;
         if (streaming) return "card's question";
         if (rest && !rest.personal) return holding ? "own press" : "loads";
-        return host !== undefined && (has(host, true) || (!holding && has(host, false))) ? "loads" : "card's question";
+        return host !== undefined && has(holding ? { kind: "holding", address } : { kind: "fixed", host }) ? "loads" : "card's question";
       },
     };
-  }, [rest, streaming, yes, kept, want]);
+  }, [source, rest, streaming, yes, kept, want]);
 
   const hosts = new Map<string, { fixed: Set<string>; holding: Set<string> }>();
   for (const { address } of streaming ? [] : wanted) {
@@ -118,7 +127,11 @@ export function usePictureAsks(card: number, rest: AtRest | null, streaming: boo
     asks: {
       list: [...hosts].map(([host, { fixed, holding }]) => ({ host, fixed: fixed.size, holding: [...holding] })),
       allow: asks => {
-        const keys = asks.map(({ host, holding }) => pictureKey(host, holding.length > 0));
+        // For what the question showed, and nothing else.
+        const keys = asks.flatMap(({ host, fixed, holding }) => [
+          ...fixed ? [pictureKey(source, { kind: "fixed", host })] : [],
+          ...holding.map(address => pictureKey(source, { kind: "holding", address })),
+        ]);
         kept?.add(keys);
         setAllowed({ card, keys: new Set([...yes ?? [], ...keys]) });
       },
@@ -240,8 +253,10 @@ export function AskToLoad({ asks, current, kept }: { asks: Asks; current: readon
 /// The pictures of a card that wait, over it: one press for all of those from the hosts it names.
 export function AskForPictures({ asks, kept }: { asks: PictureAsks; kept: boolean }) {
   const at = useRef<HTMLDivElement>(null), now = asks.list.slice(0, GROUPS), later = asks.list.length - now.length, id = JSON.stringify(now);
+  const host = now.length === 1 ? "The host" : "Each host";
   const notes = [
-    now.some(ask => ask.holding.length) ? "These addresses hold your data, or were picked by it. The host reads all of an address." : "The host can tell from its pictures what this shows.",
+    now.some(ask => ask.fixed) ? `${host} can learn from these pictures what your data says.` : "",
+    now.some(ask => ask.holding.length) ? `These addresses hold your data, or were picked by it. ${host} reads all of an address.` : "",
     later ? `${later} more ${later === 1 ? "host comes" : "hosts come"} after ${now.length === 1 ? "this" : "these"}.` : "",
   ].filter(Boolean).join(" ");
 

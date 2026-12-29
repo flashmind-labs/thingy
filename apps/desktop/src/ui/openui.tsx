@@ -64,7 +64,8 @@ export function drawOpenUi(reply: HTMLElement, onAction: OpenUiActionHandler, he
     host.className = "oui-host";
     // The source stays in the page, out of sight, under what it draws.
     pre.hidden = true;
-    pre.before(host);
+    // One in its place stays there: a move would take the focus from a field in it.
+    if (host.nextSibling !== pre) pre.before(host);
     const streaming = code.classList.contains("language-openui-streaming");
     pending.push({ slot: `${id}:${index}`, host, content: <OpenUiBlock source={code.textContent ?? ""} streaming={streaming} held={held} kept={null} onAction={onAction} /> });
   });
@@ -170,7 +171,7 @@ function LoadedBlock({ source, streaming, held, kept, onAction }: BlockProps) {
   const [version, setVersion] = useState({ count: 0, source: streaming ? null : source });
   if (!streaming && version.source !== source) setVersion({ count: version.count + (version.source === null ? 0 : 1), source });
   const { callTool, asks } = useAskedCalls(version.count, request => !rest || asksFirst(request, rest), runQuery, kept);
-  const { pictures, asks: pictureAsks } = usePictureAsks(version.count, rest, streaming, kept);
+  const { pictures, asks: pictureAsks } = usePictureAsks(version.count, source, rest, streaming, kept);
 
   const [offers, setOffers] = useState<readonly Offer[]>([]);
   useEffect(() => { setOffers([]); }, [version.count]);

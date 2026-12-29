@@ -108,6 +108,7 @@ test("a streaming openui block draws line by line, keeps a form's edits, and unl
   await ready.getByLabel("Row").fill("14");
   await stream(`<p>Sure.</p>${code(lines)}<p>Tell me which row.</p>`);
   await expect(page.locator(".dcoderen.agent")).toContainText("Tell me which row.");
+  await expect(ready.getByLabel("Row")).toBeFocused();
   await expect(ready.getByLabel("Row")).toHaveValue("14");
   await expect(page.locator(".oui-block")).toHaveCount(1);
 

@@ -1,5 +1,5 @@
-// The requests that the reader allowed a dashboard to make, each for exactly that request. This
-// device keeps them, so a dashboard asks once and not at each start.
+// What the reader allowed a dashboard to do: each request for exactly that request, and pictures by a
+// key. This device keeps them, so a dashboard asks once and not at each start.
 
 const KEPT = "thingy.dashboardRequests";
 
@@ -18,7 +18,7 @@ function keep(all: Record<string, string[]>) {
   try { localStorage.setItem(KEPT, JSON.stringify(all)); } catch (error) { console.warn("keeping a dashboard's requests:", error); }
 }
 
-/// The yeses of dashboard `id`, by request.
+/// The yeses of dashboard `id`.
 export function yesOf(id: string) {
   return {
     has: (request: string) => Object.hasOwn(kept(), id) && kept()[id].includes(request),
