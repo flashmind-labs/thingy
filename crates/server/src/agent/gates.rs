@@ -18,6 +18,7 @@ pub const SCHEDULE_TOOLS: &[&str] = &[
     "schedule_once",
     "place_routine",
     "event_routine",
+    "wake_me",
 ];
 
 /// A tool call the turn made.
@@ -89,7 +90,7 @@ struct Check {
     settled: fn(&Draft) -> bool,
 }
 
-const CHECKS: [Check; 4] = [
+const CHECKS: [Check; 5] = [
     Check {
         key: "map",
         question: "Does Thingy's reply send the user to one specific place to go to now or soon, \
@@ -128,7 +129,25 @@ nothing already scheduled covers.",
 mentions something already scheduled.",
         },
         fix: "Your reply promises to do something later, but nothing is scheduled. Set it \
-up now with schedule_once, cron_create or place_routine, or tell the user you will not.",
+up now with schedule_once, cron_create, place_routine or, for work left running, wake_me, or tell the user you will not.",
+        settled: |draft| !draft.can_schedule || draft.called(SCHEDULE_TOOLS),
+    },
+    Check {
+        key: "running",
+        question: "Does Thingy's reply say that a job on a computer or server, such as a sync, a \
+build, a deploy, a download or a long command, is still running now and will end later, and does what the user asked concern that job \
+or depend on it?",
+        criteria: Criteria {
+            yes: "The reply says such a job is still going, it is the one asked about, one Thingy \
+started, or one the user's task waits for, and nothing already scheduled reports on it.",
+            no: "The reply names no such job, the user asked about another job and this one is \
+only mentioned beside it, every job it names has ended, it is a service that \
+is meant to stay up, something already scheduled reports on it, or the user said not to follow it.",
+        },
+        fix: "Your reply leaves work running, and the user would have to ask again how it went. \
+If the user cares how it ends, set up now that you report on it: call wake_me, if you have it, \
+and run its command on the machine that does the work, or set a cron_create check that ends \
+itself. Then add one short sentence: you will tell them here when it ends.",
         settled: |draft| !draft.can_schedule || draft.called(SCHEDULE_TOOLS),
     },
     Check {

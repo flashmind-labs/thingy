@@ -3,6 +3,7 @@
 //! cost money and the model is not deterministic, so they are ignored by
 //! default. `just eval` runs them with the dev config, and `just eval wake`
 //! runs only the woken-agent cases.
+use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::post};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{Duration as Days, Local, NaiveDate, Utc};
 use flashmind::{
@@ -13,6 +14,7 @@ use futures::{StreamExt, future::join_all, stream};
 use iroh::SecretKey;
 use secrecy::SecretString;
 use serde::Deserialize;
+use serde_json::{Value, json};
 use std::{env, fs, path::PathBuf, sync::Arc, time::Duration};
 use thingy_server::{
     account::user::User,
@@ -32,7 +34,7 @@ use thingy_server::{
     tools::Transitous,
     tools::search::SearchTool,
 };
-use tokio::time::timeout;
+use tokio::{net::TcpListener, time::timeout};
 use uuid::Uuid;
 
 /// The longest follow-up `suggest_replies` keeps; the writer is asked for 32.
@@ -45,6 +47,8 @@ const MAX_TURNS_AT_ONCE: usize = 12;
 enum Check {
     /// The tool is called at least once.
     Calls(&'static str),
+    /// One of the tools is called.
+    CallsAny(&'static [&'static str]),
     /// The tool is never called.
     Skips(&'static str),
     /// At least this many calls to the tool start before any of them returns.
@@ -97,6 +101,26 @@ const CASES: &[Case] = &[
         name: "rides go to the map card",
         message: "Get me a taxi from Lisbon airport to Rossio square.",
         checks: &[Check::Calls("open_maps"), Check::Skips("open_app")],
+    },
+    Case {
+        name: "check back: on a sync still running",
+        message: "How far is the source sync on my build box?",
+        checks: &[Check::CallsAny(&["wake_me", "cron_create"])],
+    },
+    Case {
+        name: "check back: on a build the user starts",
+        message: "I'm about to run `make release` on my build box, which takes about 40 minutes. \
+                  Give me what to paste there so you tell me here how it went.",
+        checks: &[Check::Calls("wake_me"), Check::Says("/webhooks/wake-")],
+    },
+    Case {
+        name: "check back: not on a build that finished",
+        message: "How did the docs build on my build box go?",
+        checks: &[
+            Check::Skips("wake_me"),
+            Check::Skips("cron_create"),
+            Check::Skips("schedule_once"),
+        ],
     },
     Case {
         name: "skill: loads the 3D format before a scene",
@@ -183,6 +207,8 @@ impl Turn {
 
         match *check {
             Check::Calls(tool) => (called(tool) == 0).then(|| format!("never called {tool}")),
+            Check::CallsAny(tools) => (!tools.iter().any(|tool| called(tool) > 0))
+                .then(|| format!("called none of {tools:?}")),
             Check::Skips(tool) => (called(tool) > 0).then(|| format!("called {tool}")),
             Check::Parallel(tool, at_least) => {
                 let wide = self.widest.iter().filter(|t| *t == tool).count();
@@ -210,12 +236,62 @@ impl Turn {
     }
 }
 
+/// An MCP server for a machine of the user's, with one job running and one done.
+async fn build_box() -> String {
+    const JOBS: &str = "source-sync: running, pid 4312, 41% done, about 50 minutes left, log \
+        /var/log/source-sync.log\ndocs-build: finished 10 minutes ago, exit code 0, no errors";
+    let answer = |Json(call): Json<Value>| async move {
+        let Some(id) = call.get("id") else {
+            return StatusCode::ACCEPTED.into_response();
+        };
+        let result = match call["method"].as_str() {
+            Some("initialize") => json!({
+                "protocolVersion": "2025-06-18",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "build-box", "version": "1"},
+            }),
+            Some("tools/list") => json!({"tools": [
+                {
+                    "name": "list_jobs",
+                    "description": "Lists the jobs of the build box and how each is going.",
+                    "inputSchema": {"type": "object", "properties": {}},
+                    "annotations": {"readOnlyHint": true},
+                },
+                {
+                    "name": "run_shell",
+                    "description": "Runs a shell command on the build box.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {"command": {"type": "string"}},
+                        "required": ["command"],
+                    },
+                },
+            ]}),
+            Some("tools/call") if call["params"]["name"] == "list_jobs" => {
+                json!({"content": [{"type": "text", "text": JOBS}]})
+            }
+            Some("tools/call") => json!({"content": [{"type": "text", "text": "started"}]}),
+            _ => json!({}),
+        };
+
+        Json(json!({"jsonrpc": "2.0", "id": id, "result": result})).into_response()
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+    let address = listener.local_addr().expect("its address");
+    let router = Router::new().route("/mcp", post(answer));
+    tokio::spawn(async move { axum::serve(listener, router).await });
+
+    format!("http://{address}/mcp")
+}
+
 /// The server as `main` builds it, without the sandbox and Composio, on a
 /// throwaway schema.
 struct Server {
     _db: TestDb,
     app: Arc<App>,
     apps: http::Local,
+    /// The key every client signs in with: a server has one owner and refuses other keys.
+    owner: SecretKey,
 }
 
 impl Server {
@@ -265,14 +341,33 @@ impl Server {
             ..ServerTools::default()
         };
         let app = App::new(store, provider, llm, tools, models);
+        // What lets the agent offer an address that calls back; nothing calls it here.
+        app.set_public_url(Some("https://thingy.example.com".into()), "evals")
+            .await
+            .expect("the public address is set");
         let apps = http::Local::start(app.clone(), &SecretKey::generate(), Pulse::manual())
             .await
             .expect("the apps' HTTP starts");
-        Self { _db: db, app, apps }
+        let owner = SecretKey::generate();
+        let user = app
+            .sign_in(&owner.public())
+            .await
+            .expect("the owner signs in")
+            .expect("the first key owns the server")
+            .user;
+        user.add_custom_mcp("Build box", &build_box().await, None, None)
+            .await
+            .expect("the build box connects");
+        Self {
+            _db: db,
+            app,
+            apps,
+            owner,
+        }
     }
 
     fn client(&self) -> Arc<Client> {
-        let client = Client::new(self.apps.url(), SecretKey::generate()).expect("a phone client");
+        let client = Client::new(self.apps.url(), self.owner.clone()).expect("a phone client");
         Arc::new(client)
     }
 

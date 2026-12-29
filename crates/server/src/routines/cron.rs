@@ -167,6 +167,7 @@ pub const CHANGING_TOOLS: &[&str] = &[
     "event_routine",
     "routine_check",
     "routine_context",
+    "wake_me",
 ];
 
 /// Takes [`CHANGING_TOOLS`] out of `registry`.

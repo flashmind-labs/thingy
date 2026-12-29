@@ -1,14 +1,18 @@
 //! Tools for when a routine starts and what its runs see: `event_routine`, `routine_check` and
-//! `routine_context`.
+//! `routine_context`; and `wake_me`, for work that goes on after the reply.
 
 use crate::{
     account::user::User,
+    api::webhooks::webhook_url,
+    app::App,
     routines::{
+        callback::{self, Work},
         events::{EventTrigger, Topic},
         source_check::{self, SourceCheck},
     },
 };
 use async_trait::async_trait;
+use chrono::{Duration, Utc};
 use flashmind::types::tool::{Tool, ToolContext, ToolResult};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -266,4 +270,122 @@ impl Tool for RoutineContextTool {
             },
         ))
     }
+}
+
+/// The latest a check on running work may be: 30 days, in minutes.
+const MAX_CHECK_MINUTES: i64 = 30 * 24 * 60;
+
+pub(crate) struct WakeMeTool {
+    pub app: Arc<App>,
+    pub user: Arc<User>,
+    pub chat: Uuid,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WakeMeArgs {
+    note: String,
+    check_after_minutes: i64,
+}
+
+#[async_trait]
+impl Tool for WakeMeTool {
+    fn name(&self) -> &str {
+        "wake_me"
+    }
+
+    fn description(&self) -> &str {
+        "Get woken in this chat when a command that goes on after your reply ends, on any machine \
+         that has curl and can reach the internet. Returns commands to paste: one starts new work, \
+         one waits for work already running. The run it wakes gets your note, the exit code and the \
+         last output, and tells the user; it cannot act. If nothing calls back, a check runs \
+         after check_after_minutes instead, and the address stops working. \
+         An address is used up by its first call: make one per job, and do not call it to test it."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "note": {"type": "string", "minLength": 1, "maxLength": MAX_TASK, "description": "A note to yourself: what runs and on which machine, how to read its state, and what the user wants to know. The run sees only this, not the chat"},
+                "check_after_minutes": {"type": "integer", "minimum": 1, "maximum": MAX_CHECK_MINUTES, "description": "When to check if nothing called back. Take about twice as long as the work should need"}
+            },
+            "required": ["note", "check_after_minutes"],
+            "additionalProperties": false
+        })
+    }
+
+    fn humanize(&self, _args: &Value) -> String {
+        "Waiting for work to end".to_owned()
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
+        let call = ctx.tool_call_id;
+        let args: WakeMeArgs = match serde_json::from_value(ctx.args.clone()) {
+            Ok(args) => args,
+            Err(error) => return Ok(ToolResult::failure(call, format!("Bad arguments: {error}"))),
+        };
+        let note = args.note.trim();
+
+        if note.is_empty() || note.chars().count() > MAX_TASK {
+            return Ok(ToolResult::failure(
+                call,
+                format!("note takes 1 to {MAX_TASK} characters"),
+            ));
+        }
+
+        if !(1..=MAX_CHECK_MINUTES).contains(&args.check_after_minutes) {
+            return Ok(ToolResult::failure(
+                call,
+                format!("check_after_minutes goes from 1 to {MAX_CHECK_MINUTES}"),
+            ));
+        }
+
+        let Some(public_url) = self.app.public_url() else {
+            return Ok(ToolResult::failure(
+                call,
+                "This server has no public address now. Use cron_create to check instead.",
+            ));
+        };
+        let work = Work {
+            user: self.user.id(),
+            chat: self.chat,
+            note,
+            check_at: Utc::now() + Duration::minutes(args.check_after_minutes),
+        };
+        let token = callback::expect(&self.app, work).await?;
+        self.user.changed("");
+        let url = webhook_url(Some(&public_url), None, &token);
+
+        Ok(ToolResult::success(call, wake_commands(&url)))
+    }
+}
+
+/// The shell commands that call `url` when work ends, for a POSIX shell on Linux or macOS. Both
+/// go on after the shell that started them closes.
+fn wake_commands(url: &str) -> String {
+    const CURL: &str = "curl -sS -o /dev/null --retry 8 --retry-connrefused";
+
+    format!(
+        "Run one of these on the machine that does the work. The address works once and is a \
+         secret: leave it out of your reply, unless the user is to run the command.\n\n\
+         New work, in place of YOUR COMMANDS (its output goes to the log it prints):\n\
+         ```sh\n\
+         dir=$(mktemp -d) && cat > \"$dir/job.sh\" <<'WAKE_ME'\n\
+         (\n\
+         YOUR COMMANDS\n\
+         ) > \"$1/log\" 2>&1\n\
+         code=$?\n\
+         tail -c 3000 \"$1/log\" | {CURL} --data-binary @- \"{url}?exit=$code\"\n\
+         WAKE_ME\n\
+         nohup sh \"$dir/job.sh\" \"$dir\" > /dev/null 2>&1 &\n\
+         echo \"$dir/log\"\n\
+         ```\n\n\
+         Work already running, with its process id for PID (its exit code is not known; for its \
+         last output, put the log in place of /dev/null after tail -c 3000):\n\
+         ```sh\n\
+         nohup sh -c 'while kill -0 PID 2> /dev/null || ps -p PID > /dev/null 2>&1; do sleep 5; done; tail -c 3000 /dev/null | \
+         {CURL} --data-binary @- \"{url}\"' > /dev/null 2>&1 &\n\
+         ```"
+    )
 }

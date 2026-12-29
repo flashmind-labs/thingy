@@ -8,6 +8,7 @@ use crate::{
         ApiError, CreateWebhook, CreatedWebhook, DeleteWebhook, ListWebhooks, SetPublicUrl,
         UpdateWebhook as UpdateWebhookReq, WebhookInfo, WebhooksState,
     },
+    routines::callback::{self, Ended},
     routines::events::{AppEvent, DedupeKey, EventApp, EventKind, Source, submit},
     store::{NewWebhook, UpdateWebhook, WebhookRow},
     tools::webhooks::validate_custom_domain,
@@ -21,6 +22,7 @@ use axum::{
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chrono::Utc;
 use hmac::{Hmac, Mac};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::Sha256;
 use std::{sync::Arc, time::SystemTime};
@@ -143,6 +145,44 @@ pub(crate) async fn receive(
         })),
     )
         .into_response()
+}
+
+/// What the address of a `wake_me` call says; any other webhook's is not read.
+#[derive(Deserialize)]
+pub(crate) struct EndedWork {
+    /// The exit code, as text: a shell may send nothing or something else.
+    exit: Option<String>,
+}
+
+/// Handles `POST /webhooks/wake-{token}`: work left running has ended.
+pub(crate) async fn work_ended(
+    app: &Arc<App>,
+    token: &str,
+    work: EndedWork,
+    body: &[u8],
+) -> Response {
+    // The caller tries again, and the server is back by then.
+    if app.draining() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+
+    let ended = Ended {
+        exit_code: work.exit.and_then(|code| code.trim().parse().ok()),
+        output: String::from_utf8_lossy(body).into_owned(),
+    };
+
+    match callback::called(app, token, ended).await {
+        Ok(true) => (StatusCode::ACCEPTED, Json(json!({ "accepted": true }))).into_response(),
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "already called, or past its time" })),
+        )
+            .into_response(),
+        Err(error) => {
+            log::warn!("webhooks: ended work was not taken: {error:#}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
 }
 
 /// Verifies `secret` against standard webhook headers:

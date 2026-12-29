@@ -185,6 +185,15 @@ pub fn registry(
     registry.register(Arc::new(routines::RoutineContextTool {
         user: user.clone(),
     }));
+    // Without a public address nothing can call back.
+    if let (Some(chat), Some(_)) = (chat_id, app.public_url()) {
+        registry.register(Arc::new(routines::WakeMeTool {
+            app: app.clone(),
+            user: user.clone(),
+            chat,
+        }));
+    }
+
     registry.register(Arc::new(progress::TaskProgressTool));
 
     if draws.charts {

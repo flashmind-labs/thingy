@@ -70,6 +70,7 @@ export const TOOL_LABELS: Record<string, string> = {
   event_routine: "Setting up an event routine",
   routine_check: "Setting what a routine checks first",
   routine_context: "Setting what a routine remembers",
+  wake_me: "Waiting for work to end",
   event_topics: "Checking which updates you get",
   mcp_list: "Checking MCP servers",
   mcp_add: "Adding an MCP server",

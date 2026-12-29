@@ -231,6 +231,29 @@ impl Store {
         Ok(deleted > 0)
     }
 
+    /// Lets a call with `token` start job `id` early.
+    pub(crate) async fn set_wake_token(&self, id: Uuid, token: &str) -> Result<()> {
+        sqlx::query("UPDATE crons SET wake_token=$2 WHERE id=$1")
+            .bind(id.to_string())
+            .bind(token)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// The enabled job `token` starts, which no later call finds.
+    pub(crate) async fn take_wake_token(&self, token: &str) -> Result<Option<CronJob>> {
+        let row = sqlx::query(&format!(
+            "UPDATE crons SET wake_token=NULL
+             WHERE wake_token=$1 AND enabled AND group_id IS NULL
+             RETURNING {COLUMNS}"
+        ))
+        .bind(token)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.as_ref().map(job_from).transpose()
+    }
+
     /// The read routine `id` makes before its agent starts, if it has one.
     pub(crate) async fn source_check(
         &self,

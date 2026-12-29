@@ -21,13 +21,16 @@ use std::{
 use thingy_server::{
     account::user::User,
     agent::models::ModelChoices,
+    api::http::Local,
     app::{Answer, App, Draws, Message, ServerTools},
     memory::skills::INDEX_HEADER,
     protocol::{ApprovalDecision, DeviceKind},
+    push::Pulse,
     store::{CreateRun, TestDb},
 };
 use tokio::{
     net::TcpListener,
+    process::Command,
     sync::Semaphore,
     time::{sleep, timeout},
 };
@@ -49,6 +52,8 @@ struct Seen {
 /// Does what the message says, `<action>:<name> <the rest>`, and ends on `Result of <name>`.
 struct Scripted {
     seen: Mutex<Vec<Seen>>,
+    /// What its last call returned.
+    result: Mutex<String>,
     /// The id of the last call it made.
     call: Mutex<String>,
     hanging: Semaphore,
@@ -83,6 +88,10 @@ impl LlmProvider for Scripted {
             .rfind(|message| message.role == Role::User)
             .map(|message| message.content.to_string())
             .unwrap_or_default();
+        if let Some(result) = request.messages.last().filter(|m| m.role == Role::Tool) {
+            *self.result.lock().unwrap() = result.content.to_string();
+        }
+
         let (action, rest) = asked.split_once(':').unwrap_or(("say", &asked));
         let word = rest.split_whitespace().next().unwrap_or_default();
         let reply = format!("Result of {word}");
@@ -106,6 +115,10 @@ impl LlmProvider for Scripted {
             )),
             (true, "schedule") => Some((
                 "cron_create".to_owned(),
+                serde_json::from_str(rest).expect("arguments"),
+            )),
+            (true, "wake") => Some((
+                "wake_me".to_owned(),
                 serde_json::from_str(rest).expect("arguments"),
             )),
             (true, "context") => Some((
@@ -180,6 +193,7 @@ impl Harness {
     async fn on(db: TestDb, key: SecretKey) -> Self {
         let model = Arc::new(Scripted {
             seen: Mutex::default(),
+            result: Mutex::default(),
             call: Mutex::default(),
             hanging: Semaphore::new(0),
         });
@@ -715,4 +729,82 @@ async fn a_routine_lives_in_the_chat_that_made_it() {
     let crons = h.user.list_crons().await.unwrap();
     assert_eq!(crons.len(), 1);
     assert_eq!(crons[0].chat_id, Some(chat.to_string()));
+}
+
+#[tokio::test]
+async fn work_left_running_wakes_its_chat_once_when_it_ends() {
+    let h = Harness::new().await;
+    let server = Local::start(h.app.clone(), &h.key, Pulse::manual())
+        .await
+        .unwrap();
+    let url = Some(server.url().to_owned());
+    h.app.set_public_url(url, h.user.id()).await.unwrap();
+    let chat = Uuid::new_v4();
+    let args = json!({"note": "SOURCE_SYNC, then offer the build", "check_after_minutes": 60});
+
+    h.run(typed(chat, &format!("wake:{args}"))).await;
+    let told = h.model.result.lock().unwrap().clone();
+    let scripts: Vec<&str> = told
+        .split("```sh\n")
+        .skip(1)
+        .filter_map(|block| block.split("```").next())
+        .collect();
+    let [new_work, _] = scripts[..] else {
+        panic!("two scripts in {told}");
+    };
+
+    // The work ends while the chat is busy with another turn.
+    let CreateRun::Created(busy) = h.app.submit(&h.user, typed(chat, "hang:on")).await.unwrap()
+    else {
+        panic!("the chat was busy");
+    };
+    let hangs = timeout(Duration::from_secs(20), h.model.hanging.acquire()).await;
+    hangs.expect("its tool ran").unwrap().forget();
+
+    // In the foreground, so the call has been answered once it returns.
+    let script = new_work
+        .replace(
+            "YOUR COMMANDS",
+            "echo 41% done; echo 'NO SPACE LEFT' >&2; exit 3",
+        )
+        .replace(" > /dev/null 2>&1 &", "");
+    let ran = Command::new("sh").arg("-c").arg(script).output().await;
+    let ran = ran.unwrap();
+    assert!(ran.status.success(), "{ran:?}");
+    assert_eq!(h.user.list_crons().await.unwrap().len(), 1, "the backup");
+
+    h.app.cancel(&busy.id).await;
+    let woken = timeout(Duration::from_secs(20), async {
+        loop {
+            let seen = h.model.seen.lock().unwrap().last().cloned();
+
+            if let Some(seen) = seen.filter(|seen| seen.asked.contains("has ended")) {
+                break seen;
+            }
+
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the chat is woken");
+    assert!(woken.asked.contains("SOURCE_SYNC"), "{}", woken.asked);
+    assert!(woken.asked.contains("Exit code: 3"), "{}", woken.asked);
+    assert!(woken.asked.contains("NO SPACE LEFT"), "{}", woken.asked);
+
+    // The backup is gone and the address is used up.
+    timeout(Duration::from_secs(20), async {
+        while !h.user.list_crons().await.unwrap().is_empty() {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the backup goes");
+    let address = new_work.split('"').find(|part| part.contains("/wake-"));
+    let again = Command::new("curl")
+        .args(["-s", "-o", "/dev/null", "-w", "%{http_code}", "-X", "POST"])
+        .arg(address.unwrap().split('?').next().unwrap())
+        .output()
+        .await
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&again.stdout), "404");
 }

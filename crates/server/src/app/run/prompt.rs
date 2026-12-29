@@ -145,6 +145,14 @@ const PARTS: &[Part] = &[
         text: include_str!("../../../prompts/assistant/routines.md"),
     },
     Part {
+        when: |offer| offer.has("wake_me"),
+        text: include_str!("../../../prompts/assistant/wake-me.md"),
+    },
+    Part {
+        when: |offer| offer.has("cron_create") && !offer.has("wake_me"),
+        text: include_str!("../../../prompts/assistant/check-back.md"),
+    },
+    Part {
         when: |offer| offer.has("request_grant"),
         text: include_str!("../../../prompts/assistant/grants.md"),
     },

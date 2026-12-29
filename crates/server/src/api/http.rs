@@ -20,6 +20,7 @@ use crate::{
         },
     },
     push::{Device, Events, Hub, Pulse, notices},
+    routines::callback,
 };
 use anyhow::Result;
 use axum::{
@@ -165,12 +166,18 @@ impl Local {
 async fn webhook(
     State(service): State<Arc<Service>>,
     Path(token): Path<String>,
+    Query(work): Query<api::webhooks::EndedWork>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     let Some(_permit) = service.permit() else {
         return busy();
     };
+
+    if callback::is_token(&token) {
+        return api::webhooks::work_ended(&service.app, &token, work, &body).await;
+    }
+
     api::webhooks::receive(service.app.clone(), token, headers, body).await
 }
 
