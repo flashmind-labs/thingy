@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { AppLogo, useAppName } from "../chat/applogo-view.tsx";
+import { webUrl } from "../share/held-picture.ts";
 import { Icon, type IconName } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
 import { leadFit, leadText, replyHint, rowHeading, rowLine, rowTime, STARTING, WAITING, type Island, type Lead, type Mode, type Row, type RowKind, type Trail } from "./pill-state.ts";
@@ -133,7 +134,7 @@ function Detail({ row }: { row: Row }) {
     {row.kind !== "product" && row.subtitle && <div className="lpsub">{row.kind === "mail" ? `From ${row.subtitle}` : row.subtitle}</div>}
     {people.length > 0 && <div className="lppeople">{people.map(person => <span key={person}><i>{person[0]?.toUpperCase()}</i>{person}</span>)}</div>}
     {row.facts.map((fact, i) => <p key={i} className="lpfact">{fact}</p>)}
-    {url && <button className="lpopen" onClick={e => { e.stopPropagation(); void invoke("open_url", { url }).catch(ignore); }}><OpenIcon />{row.app ? `Open in ${app}` : "Open"}</button>}
+    {url && <button className="lpopen" onClick={e => { e.stopPropagation(); void invoke("open_url", { url }).catch(ignore); }}><OpenIcon />{row.app ? `Open in ${app}` : ["Open", webUrl(url)?.host].filter(Boolean).join(" ")}</button>}
   </div>;
 }
 

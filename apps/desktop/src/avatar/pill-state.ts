@@ -47,6 +47,8 @@ export interface PanelView {
   step_app: string | null;
   /// The reply's whole text so far, when it comes as a message; `line` otherwise.
   reply: string;
+  /// The reply can hold another person's text, so its cards load no picture and open no page here.
+  held: boolean;
   /// What the reply's steps found.
   rows: Row[];
   /// How far a task with a checklist got.
@@ -387,6 +389,7 @@ export function readPanelView(payload: unknown): PanelView | null {
     step: text(record.step),
     step_app: text(record.step_app),
     reply: text(record.reply) ?? "",
+    held: record.held === true,
     progress: readProgress(record.progress),
     sounds: record.sounds !== false,
     ready: record.ready !== false,

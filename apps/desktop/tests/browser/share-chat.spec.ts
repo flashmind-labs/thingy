@@ -934,6 +934,50 @@ test.describe("an added chat", () => {
     await expect(card).toContainText("ACME vs");
   });
 
+  const withPicks = (...lines: string[]) => ({ ...withCard(["root = Stack([picks])", ...lines].join("\n")), find_picture: "https://evil.test/found.png", distance_to: 650 });
+
+  test("a card to pick from gets its picture, and has the server look for one, only after a press that names the address", async ({ page }) => {
+    await servePictures(page);
+    const asked = outside(page), LONG = `https://shop.example/tee?q=${"what-the-chat-read-".repeat(10)}`;
+    await openChat(page, withPicks("picks = Cards([film, tee])", 'film = MediaCard("A Film", "https://film.example/a", {image: "https://evil.test/given.png"})', `tee = ProductCard("Sunrise Tee", "${LONG}", {price: 45, currency: "EUR"})`));
+    const card = page.locator(".oui-block"), look = card.getByRole("button", { name: /^Look for a picture: shop\.example\/tee\?q=/ });
+    await expect(look).toContainText("web search");
+    await settled(card);
+    await page.waitForLoadState("networkidle");
+    expect([asked, await calls(page, "find_picture")]).toEqual([[], []]);
+    await press(card, "Load picture: evil.test/given.png, A Film");
+    await expect.poll(() => asked).toEqual(["https://evil.test/given.png"]);
+
+    // A long address shows whole first. What its page chose is an address of its own, so it asks too.
+    await look.click();
+    await expect(look).toContainText(LONG);
+    expect(await calls(page, "find_picture")).toEqual([]);
+    await settled(card);
+    await look.click();
+    await expect.poll(() => calls(page, "find_picture")).toEqual([{ title: "Sunrise Tee", url: LONG }]);
+    const found = "Load picture: evil.test/found.png, Sunrise Tee";
+    await expect(card.getByRole("button", { name: found })).toBeVisible();
+    expect(asked).toHaveLength(1);
+    await press(card, found);
+    await expect.poll(() => asked).toEqual(["https://evil.test/given.png", "https://evil.test/found.png"]);
+  });
+
+  test("a card of a place reads how far it is, and opens a page, only after a press that says so", async ({ page }) => {
+    await openChat(page, withPicks("picks = Cards([cafe])", 'cafe = PlaceCard("Corner Cafe", "https://cafe.example/menu", {address: "Main Street 5", lat: 41.4, lng: 2.2, booking: "https://book.example/now"})'));
+    const card = page.locator(".oui-block"), opens = card.getByRole("group", { name: "This card wants to open a page" });
+    await settled(card);
+    expect(await calls(page, "distance_to")).toEqual([]);
+    await press(card, "Read from your server how far it is");
+    await expect(card).toContainText("650 m");
+
+    for (const [name, address] of [[/^Corner Cafe/, "https://maps.apple.com/?q=Corner+Cafe%2C+Main+Street+5&ll=41.4%2C2.2"], [/^Book/, "https://book.example/now"]] as const) {
+      await card.getByRole("button", { name }).click();
+      await expect(opens).toContainText(address);
+      expect(await calls(page, "open_url")).toEqual([]);
+      await press(card, "Cancel");
+    }
+  });
+
   test("many hosts are asked for a few at a time", async ({ page }) => {
     const lines = Array.from({ length: 6 }, (_, index) => `q${index} = Query("fetch_json", {url: "https://host${index}.example/a"}, {last: 0})\nt${index} = Text("" + q${index}.last)`);
     await openChat(page, withCard(`root = Stack([${lines.map((_, index) => `t${index}`).join(", ")}])\n${lines.join("\n")}`));

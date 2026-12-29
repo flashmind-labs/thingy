@@ -143,7 +143,7 @@ function CardAsks({ asks, kept, useDataSources }: { asks: Asks; kept: boolean; u
 function LoadedBlock({ source, streaming, held, kept, onAction }: BlockProps) {
   const loaded = use(loadRuntime());
   // What stands in the card's own text, and so does not ask, but where all does.
-  const rest = useMemo(() => held || !loaded ? null : loaded.atRest(source, loaded.thingyLibrary), [held, loaded, source]);
+  const rest = useMemo(() => held || !loaded ? null : loaded.atRest(source, loaded.thingyLibrary, loaded.writtenPick), [held, loaded, source]);
   const [parsed, setParsed] = useState<Parsed>("unknown");
   const [problems, setProblems] = useState<readonly string[]>([]);
   const [showSource, setShowSource] = useState(false);

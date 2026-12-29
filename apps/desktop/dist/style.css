@@ -1550,6 +1550,9 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .oui-picks .oui-pick:is(.product, .media) .oui-pick-img img { object-fit: contain }
 .oui-picks .oui-pick.product .oui-pick-img img { background: #fff }
 .oui-picks .oui-pick .oui-pick-img img.on { opacity: 1 }
+.oui-pick-ask { display: grid; justify-items: start; padding: 10px 12px 0 }
+.oui-pick-ask .dbtn { height: auto; min-height: 32px; margin-bottom: 12px; white-space: normal; text-align: left }
+.oui-pick-act .oui-goes { margin-left: 6px }
 .oui-pick-day { position: absolute; left: 10px; top: 10px; display: grid; justify-items: center; width: 42px; padding: 4px 0; border-radius: var(--radius); background: var(--elev); border: 1.5px solid var(--border); line-height: 1.1 }
 .oui-pick-day small { font-size: 10.5px; font-weight: 600; color: var(--hot) }
 .oui-pick-day b { font-size: 17px; font-weight: 700 }
@@ -2277,7 +2280,7 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 .dlinkto { font-size: .8em; color: var(--muted); unicode-bidi: isolate; overflow-wrap: anywhere }
 /* A picture that loads only when pressed. */
 .dheldpic { display: inline-grid; max-width: 100%; margin: 2px 0; padding: 8px 12px; border: 1px dashed var(--border-hi); border-radius: var(--radius-sm); background: transparent; color: var(--fg); font: inherit; font-size: 13px; line-height: 18px; text-align: left; cursor: pointer; overflow-wrap: anywhere }
-.dheldpic::before { content: "Load picture"; color: var(--link); font-weight: 500 }
+.dheldpic::before { content: "Load picture"; color: var(--link); font-weight: 500 } .dheldpic[data-does]::before { content: attr(data-does) }
 .dheldpic b { font-weight: 500 } .dheldpic small { font-size: 12px; color: var(--muted) }
 .dheldpic:hover { background: var(--hover) } .dheldpic:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
 .shr-text img { max-width: 100%; height: auto }

@@ -417,6 +417,13 @@ impl Chats {
         self.synced().alerts.contains(&id)
     }
 
+    /// Whether another person shared chat `id` with the user, also when the copy cannot tell yet.
+    pub fn is_shared(&self, id: Uuid) -> bool {
+        let synced = self.synced();
+        let chat = synced.chats.get(&id);
+        !synced.ready || chat.is_some_and(|chat| chat.shared_from.is_some())
+    }
+
     /// The sessions, pinned first then newest, or `None` before the copy
     /// is worth showing.
     pub fn sessions(&self) -> Option<Vec<Session>> {

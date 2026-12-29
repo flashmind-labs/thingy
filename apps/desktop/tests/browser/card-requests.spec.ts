@@ -433,3 +433,34 @@ test("a web page dashboard asks once before it reads the user's data, and again 
   await expect(asks).toBeVisible();
   expect(await calls(page, "query_dashboard_data")).toEqual([]);
 });
+
+const cards = (...lines: string[]) => ["root = Stack([picks])", ...lines];
+const found = (page: Page, url: string) => page.evaluate(url => { window.__navigation.respond("find_picture", url); }, url);
+
+test("a card to pick from opens its fixed addresses at one press and shows their hosts", async ({ page }) => {
+  const card = await openCard(page, cards("picks = Cards([cafe, film])", 'cafe = PlaceCard("Corner Cafe", "https://cafe.example", {address: "Main Street 5", booking: "https://book.example/now"})', 'film = MediaCard("A Film", "https://film.example/a", {watch: "Example TV", watchUrl: "https://tv.example/a"})'));
+  for (const [name, host] of [["Corner Cafe", "maps.apple.com"], ["Book", "book.example"], ["A Film", "film.example"], ["Open Example TV", "tv.example"]]) {
+    await expect(card.getByRole("button", { name })).toContainText(host);
+    await card.getByRole("button", { name }).click();
+  }
+  await expect.poll(async () => (await calls(page, "open_url")).map(call => call.url)).toEqual(["https://maps.apple.com/?q=Corner+Cafe%2C+Main+Street+5", "https://book.example/now", "https://film.example/a", "https://tv.example/a"]);
+  await expect(opens(card)).toHaveCount(0);
+});
+
+test("a card to pick from that loads the user's data asks before it gets or looks for a picture", async ({ page }) => {
+  const reached = await pictures(page);
+  const card = await openCard(page, cards("picks = Cards([lamp, more])", 'mail = Query("GMAIL_GET_PROFILE", {}, {name: ""})', 'lamp = ProductCard("Lamp", "https://shop.example/lamp", {store: "For " + mail.name, image: "https://pictures.example/lamp.png"})', 'more = ProductCard("More", "https://shop.example/more?q=" + mail.name)'));
+  await found(page, "https://pictures.example/found.png");
+  await expect(card).toContainText("For Ana");
+  await expect(asksForPictures(card)).toContainText("1 picture from pictures.example");
+  await expect(asksForPictures(card)).toContainText("https://shop.example/more?q=Ana");
+  await page.waitForLoadState("networkidle");
+  expect([reached, await calls(page, "find_picture")]).toEqual([[], []]);
+  await press(card, "Load pictures from pictures.example, shop.example");
+  await expect.poll(() => [...reached].sort()).toEqual(["found.png", "lamp.png"]);
+  expect(await calls(page, "find_picture")).toEqual([{ title: "More", url: "https://shop.example/more?q=Ana" }]);
+
+  await card.getByRole("button", { name: /^More/ }).click();
+  await expect(opens(card)).toContainText("https://shop.example/more?q=Ana");
+  expect(await calls(page, "open_url")).toEqual([]);
+});

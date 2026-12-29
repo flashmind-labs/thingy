@@ -17,6 +17,11 @@
   it, the card shows all of the text before you can allow it, and waits in the chat, not on the prompt. A card of the assistant there loads data only when you press its
   button, which names the tools and hosts it uses, and shows the address or the message before it opens a page or sends
   something as you. A stock chart there reads its prices only when you press its button, which names each ticker.
+- Desktop, phone and web: in a shared chat, a card for a product, place, film or event gets its picture, looks for one or
+  reads how far a place is only when you press a button that says what it reads and from where. In live mode it shows
+  no picture and no Open button.
+- Desktop, phone and web: such a card says in every chat which site it and its button open. One that loads your data
+  asks before it gets pictures.
 - Desktop, phone and web: when the assistant reads a shared chat from one of your own chats, its cards and pictures there
   wait for your click too, and its links show where they go.
 - Desktop, phone and web: in a shared chat, and where the assistant read one, pictures that a tool sends wait for your

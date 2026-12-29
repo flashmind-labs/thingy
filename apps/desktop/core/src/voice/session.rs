@@ -159,6 +159,8 @@ pub(super) struct Session {
     pub(super) own_stop: u64,
     /// The reply's text so far, as the bar shows it.
     pub(super) reply_text: String,
+    /// The reply can hold text that another person shared.
+    pub(super) held: bool,
     /// An answer given while the reply was still read out, to follow once
     /// what came before the approval is said.
     pub(super) resume: Option<Heard>,
@@ -324,6 +326,7 @@ impl Voice {
                 stopping: None,
                 own_stop: 0,
                 reply_text: String::new(),
+                held: false,
                 resume: None,
                 reader: Reader::default(),
                 playing: None,

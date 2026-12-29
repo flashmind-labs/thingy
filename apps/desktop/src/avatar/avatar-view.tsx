@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { onlyOnce, OrbAsks, showsAll } from "../chat/approvals.ts";
 import { AppLogo } from "../chat/applogo-view.tsx";
 import { invoke, Channel, listen } from "../ui/tauri.ts";
@@ -208,7 +208,7 @@ export function Avatar() {
   // The capsule: a finished reply goes after a while unless the pointer is on it, and a click dismisses it.
   const [gone, setGone] = useState<string | null>(null);
   const [held, setHeld] = useState(false);
-  const cards = useCardRows(view?.reply ?? "");
+  const cards = useCardRows(view?.reply ?? "", view?.held ?? false);
   const full = view && cards.length ? { ...view, rows: [...view.rows, ...cards] } : view;
   const lines = shown.pill && live.current && full ? panelLines(full, sent) : null;
   const top = lines && full ? island(lines, full, toast, goal, gone, place) : null;
@@ -304,8 +304,9 @@ function CloseIcon() { return <svg width="10" height="10" viewBox="0 0 24 24" fi
 
 const NO_ROWS: Row[] = [];
 
-/// The cards the reply draws in the chat, as rows. The parser loads with the first block.
-function useCardRows(reply: string): Row[] {
+/// The cards the reply draws in the chat, as rows. The parser loads with the first block. Those of a
+/// `held` reply are words alone: in the chat, a press that names the address loads or opens the rest.
+function useCardRows(reply: string, held: boolean): Row[] {
   const blocks = openUiBlocks(reply), key = blocks.join("\n");
   const [read, setRead] = useState<{ key: string; rows: Row[] }>({ key: "", rows: NO_ROWS });
 
@@ -319,5 +320,7 @@ function useCardRows(reply: string): Row[] {
     return () => { gone = true; };
   }, [key]);
 
-  return key && read.key === key ? read.rows : NO_ROWS;
+  const rows = key && read.key === key ? read.rows : NO_ROWS;
+  // The capsule knows the row that is open by its object.
+  return useMemo(() => held ? rows.map(row => ({ ...row, url: null, image: null })) : rows, [held, rows]);
 }

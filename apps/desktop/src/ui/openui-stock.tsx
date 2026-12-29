@@ -1,9 +1,8 @@
 // The prices an OpenUI `StockChart` draws, read from the server.
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { ChartView } from "../chat/chart-view.tsx";
 import { compareStocks, type Chart } from "../chat/charts.ts";
-import { HoldPictures } from "../share/held-picture-view.tsx";
-import { pressedInView, settle } from "../share/steady.ts";
+import { AskFirst, HoldPictures } from "../share/held-picture-view.tsx";
 import { invoke } from "./tauri.ts";
 
 type StockState = { kind: "loading" } | { kind: "drawn"; chart: Chart } | { kind: "failed" };
@@ -19,14 +18,7 @@ export function StockChartView({ symbols, range }: { symbols: readonly string[];
 
   if (!held || allowed === wanted) return <Prices symbols={symbols} range={range} />;
   if (!symbols.every(symbol => TICKER.test(symbol))) return <div className="oui-chart-empty">These prices cannot be read</div>;
-  return <div className="oui-chart-empty"><AskForPrices key={wanted} symbols={symbols} load={() => setAllowed(wanted)} /></div>;
-}
-
-function AskForPrices({ symbols, load }: { symbols: readonly string[]; load(): void }) {
-  const button = useRef<HTMLButtonElement>(null);
-  // It can come under the pointer, in the place of one for other tickers.
-  useLayoutEffect(() => { if (button.current) settle(button.current); }, []);
-  return <button ref={button} type="button" className="dbtn" onClick={pressedInView(load)}>Load prices from Yahoo Finance ({symbols.join(", ")})</button>;
+  return <div className="oui-chart-empty"><AskFirst key={wanted} label={`Load prices from Yahoo Finance (${symbols.join(", ")})`} read={() => setAllowed(wanted)} /></div>;
 }
 
 /// Prices read when the block is drawn, so an old reply's chart is up to date.

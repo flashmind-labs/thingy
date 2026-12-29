@@ -38,11 +38,12 @@ export function shownAddress(url: URL): Address {
 const SHOWN_ALT = 80;
 
 /// The words on the place of a held picture, whose description is `alt`: its address first. `rest`
-/// is the whole address when it is longer than what shows, to show before anything loads.
+/// is the whole address when it is longer than what shows, to show before anything loads. `does` says
+/// what a press does.
 export interface Held { alt: string; address: string; label: string; rest: string | null }
-export function heldPicture(address: string, alt: string): Held | null {
+export function heldPicture(address: string, alt: string, does = "Load picture"): Held | null {
   const url = webUrl(address);
   if (!url) return null;
   const words = alt.trim() || "Picture", said = words.length > SHOWN_ALT ? `${words.slice(0, SHOWN_ALT)}\u2026` : words, { text, whole } = shownAddress(url);
-  return { alt: said, address: text, label: `Load picture: ${text}, ${said}`, rest: whole ? null : url.href };
+  return { alt: said, address: text, label: `${does}: ${text}, ${said}`, rest: whole ? null : url.href };
 }

@@ -59,20 +59,16 @@ function money(amount: number | undefined, currency: string | undefined): string
   return new Intl.NumberFormat("en-US", { style: "currency", currency: code, ...whole }).format(amount);
 }
 
-export function productPick({ title, url, details = {} }: Written<Rated & { store?: string; price?: number; was?: number; currency?: string }>): Pick {
+export function productPick({ title, details = {} }: Written<Rated & { store?: string; price?: number; was?: number; currency?: string }>): Pick {
   const price = money(details.price, details.currency);
   const was = price && details.was !== undefined && details.price !== undefined && details.was > details.price ? money(details.was, details.currency) : null;
   return {
     ...PLAIN,
     ...described(title, details),
     kind: "product",
-    subtitle: said(details.store) ?? site(url),
+    subtitle: said(details.store),
     status: price ? { text: price, was, tone: "strong" } : { text: "See price on the site", was: null, tone: "plain" },
   };
-}
-
-function site(url: string): string | null {
-  try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return null; }
 }
 
 export function placePick({ title, details = {} }: Written<Described & { address?: string; lat?: number; lng?: number; hours?: string; open?: boolean; booking?: string }>): Pick {

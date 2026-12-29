@@ -486,6 +486,7 @@ impl Voice {
             step: s.step.clone(),
             step_app: s.step_app.clone(),
             reply: s.reply_text.clone(),
+            held: s.held,
             rows: s.rows.clone(),
             progress: s.progress,
             sounds: self.thingy.voice_sounds(),

@@ -324,6 +324,8 @@ fn copied_messages_stay_marked_and_draw_no_cards() {
         chats.sessions().unwrap()[0].shared_from.as_deref(),
         Some("Ana")
     );
+    let shared = Uuid::parse_str(&chats.sessions().unwrap()[0].id).unwrap();
+    assert!(chats.is_shared(shared) && !chats.is_shared(Uuid::new_v4()));
     chats.clear();
 }
 

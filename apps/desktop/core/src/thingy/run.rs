@@ -383,6 +383,8 @@ impl<'a> RunSink<'a> {
 pub trait Listener: Sync {
     /// The run started, with its id, so it can be cancelled.
     fn started(&self, _run_id: &str) {}
+    /// The reply can hold text that another person shared.
+    fn read_shared(&self) {}
     /// More of the reply's text, as the model writes it.
     fn text(&self, _delta: &str) {}
     /// A tool step started.
@@ -1011,7 +1013,10 @@ impl Thingy {
                 RunEvent::Usage { .. }
                 | RunEvent::MemoryScore { .. }
                 | RunEvent::AutoPicked { .. } => continue,
-                RunEvent::ReadShared {} => BarEvent::ReadShared,
+                RunEvent::ReadShared {} => {
+                    hear.read_shared();
+                    BarEvent::ReadShared
+                }
             };
             let finished = matches!(out, BarEvent::Finished { .. });
 

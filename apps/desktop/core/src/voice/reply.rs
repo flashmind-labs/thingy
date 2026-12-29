@@ -118,6 +118,7 @@ impl Voice {
             s.run = None;
             s.run_done = false;
             s.reply_text.clear();
+            s.held = self.thingy.chats().is_shared(chat);
             s.resume = None;
             text.clone_into(&mut s.said);
             s.prev = None;

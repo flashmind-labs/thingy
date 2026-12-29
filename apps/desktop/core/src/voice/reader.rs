@@ -176,6 +176,7 @@ impl Voice {
                     outcome.started = true;
                     self.started(id, run, announce.then_some(said.as_str()));
                 }
+                RunNews::ReadShared => self.hold_reply(id),
                 RunNews::Text(delta) => {
                     if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
                         s.reply_text.push_str(&delta);
@@ -200,6 +201,15 @@ impl Voice {
         }
 
         outcome
+    }
+
+    /// The reply can hold another person's text from now on, so its cards load and open nothing here.
+    fn hold_reply(&self, id: u64) {
+        if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
+            s.held = true;
+        }
+
+        self.show(id);
     }
 
     /// Adds what a tool step found to the card under the reply.
@@ -268,6 +278,7 @@ impl Voice {
                         outcome.started = true;
                         self.started(id, run, announce.then_some(said.as_str()));
                     }
+                    Some(RunNews::ReadShared) => self.hold_reply(id),
                     Some(RunNews::Text(delta)) => {
                         if let Some(s) = self.state().live.as_mut().filter(|s| s.id == id) {
                             s.reply_text.push_str(&delta);

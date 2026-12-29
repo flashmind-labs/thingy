@@ -8,8 +8,7 @@ import { action, createLibrary, defineComponent, reactive, tagSchemaId, useFormN
 import { z } from "zod/v4";
 import { ChartPlot } from "../chat/chart-plot.tsx";
 import { chartColor, type Chart } from "../chat/charts.ts";
-import { webUrl } from "../share/held-picture.ts";
-import { useHeldPicture } from "../share/held-picture-view.tsx";
+import { Goes, useHeldPicture } from "../share/held-picture-view.tsx";
 import { stepsOf } from "./openui-rest.ts";
 import { linePlot } from "./openui-lines.ts";
 import { eventPick, mediaPick, placePick, productPick, type Pick } from "./openui-picks.ts";
@@ -44,12 +43,6 @@ function safeWebUrl(raw: string | undefined): string | null {
 
 /// How a form sends its message in a chat another person shared: it is shown first, and `done` runs once it went out.
 export const SendContext = createContext<((message: string, done: () => void) => void) | null>(null);
-
-/// Where a link goes, beside its words.
-const Goes = ({ url }: { url: unknown }) => {
-  const to = typeof url === "string" ? webUrl(url) : null;
-  return to && <small className="oui-goes">{` ${to.host}`}</small>;
-};
 
 type PictureState = "loading" | "shown" | "broken";
 /// What became of the picture at `url`. Another address starts anew.
@@ -439,7 +432,7 @@ function PickCard({ pick, url }: { pick: Pick; url: string }) {
   const page = safeWebUrl(url);
   if (!page) return null;
   const open = (href: string) => void trigger(pick.title, undefined, { type: "open_url", params: { url: href } });
-  return <Suspense fallback={null}><PickCardView pick={pick} page={page} streaming={streaming} open={open} /></Suspense>;
+  return <Suspense fallback={null}><PickCardView pick={{ ...pick, image: safeWebUrl(pick.image ?? undefined) }} page={page} streaming={streaming} open={open} /></Suspense>;
 }
 
 const picture = { image: z.string().optional(), rating: z.number().optional(), reviews: z.number().optional(), note: z.string().optional() };

@@ -1,4 +1,5 @@
 use super::*;
+use crate::voice::news::{self, RunNews};
 
 #[test]
 fn every_stream_asks_which_replies_can_hold_a_shared_chat() {
@@ -18,4 +19,11 @@ fn every_stream_asks_which_replies_can_hold_a_shared_chat() {
     // The name the windows listen for.
     let told = serde_json::to_value(BarEvent::ReadShared).expect("an event");
     assert_eq!(told, serde_json::json!({ "kind": "read_shared" }));
+}
+
+#[tokio::test]
+async fn live_mode_hears_that_a_reply_can_hold_a_shared_chat() {
+    let (teller, mut heard) = news::channel();
+    Listener::read_shared(&teller);
+    assert_eq!(heard.recv().await, Some(RunNews::ReadShared));
 }

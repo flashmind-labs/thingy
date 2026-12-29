@@ -20,6 +20,8 @@ use tokio::sync::Notify;
 pub enum RunNews {
     /// The run started, with its id, so live mode can cancel it.
     Started(String),
+    /// The reply can hold text that another person shared.
+    ReadShared,
     /// More of the reply's text, as the model writes it.
     Text(String),
     /// A tool step started.
@@ -139,6 +141,10 @@ impl Drop for Heard {
 impl Listener for Teller {
     fn started(&self, run_id: &str) {
         self.tell(RunNews::Started(run_id.to_owned()));
+    }
+
+    fn read_shared(&self) {
+        self.tell(RunNews::ReadShared);
     }
 
     fn text(&self, delta: &str) {

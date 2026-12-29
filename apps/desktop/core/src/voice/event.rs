@@ -31,6 +31,8 @@ pub enum LiveEvent {
         step_app: Option<String>,
         /// The reply's whole text so far, when it comes as a message.
         reply: String,
+        /// The reply can hold text that another person shared.
+        held: bool,
         /// What the reply's tool steps found.
         rows: Vec<Row>,
         /// How far a task with a checklist got.

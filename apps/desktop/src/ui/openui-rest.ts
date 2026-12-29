@@ -4,6 +4,7 @@
 import { createParser, evaluate, evaluateRoot, isElementNode, tokenize, type EvaluationContext, type Library, type ParseResult } from "@openuidev/lang-core";
 import { requestKey } from "./openui-asks.tsx";
 import { mapsUrl, MAP_CREDIT } from "./openui-map.tsx";
+import type { Pick } from "./openui-picks.ts";
 
 export interface AtRest {
   /// Whether `address` is fixed in the card's text, of a page or of a picture. Each for itself: a
@@ -33,19 +34,35 @@ function* elementsIn(value: unknown): Generator<{ typeName: string; props: Recor
   for (const prop of Object.values(value.props)) yield* elementsIn(prop);
 }
 
+/// Reads a component as a card of `Cards`; null for any other.
+type ReadPick = (typeName: string, props: Record<string, unknown>) => { pick: Pick; url: string } | null;
+
 /// The addresses of the pages that component `typeName` opens.
-function pagesOf(typeName: string, props: Record<string, unknown>): unknown[] {
+function pagesOf(typeName: string, props: Record<string, unknown>, readPick: ReadPick): unknown[] {
   switch (typeName) {
     case "Link":
     case "ProductRow": return [props.url];
     case "Button": return stepsOf(props.action).map(step => step.url);
     case "Map": return [MAP_CREDIT, ...pinsOf(props.pins).map(mapsUrl)];
-    default: return [];
+    default: {
+      const card = readPick(typeName, props);
+      return card ? [card.url, card.pick.opens, card.pick.action?.url] : [];
+    }
   }
 }
 
-/// The address of the picture that component `typeName` loads.
-const pictureOf = (typeName: string, props: Record<string, unknown>) => typeName === "Image" ? props.url : typeName === "ProductRow" ? props.image : null;
+/// The addresses that component `typeName` gets its picture from. A card without one has the server
+/// look for it on its page.
+function picturesOf(typeName: string, props: Record<string, unknown>, readPick: ReadPick): unknown[] {
+  switch (typeName) {
+    case "Image": return [props.url];
+    case "ProductRow": return [props.image];
+    default: {
+      const card = readPick(typeName, props);
+      return card ? [card.pick.image, card.url] : [];
+    }
+  }
+}
 
 const spelledAll = (addresses: readonly unknown[]) => new Set(addresses.flatMap(address => typeof address === "string" ? [spelled(address)] : []));
 
@@ -55,9 +72,9 @@ export const stepsOf = (action: unknown): Record<string, unknown>[] => isRecord(
 const pinsOf = (pins: unknown) => [...elementsIn(pins)].flatMap(({ props: { label, lat, lng } }) => typeof label === "string" && typeof lat === "number" && typeof lng === "number" ? [{ label: label.trim(), lat, lng }] : []);
 
 /// What the card `source` holds at rest, by the runtime's own parser and evaluator.
-export function atRest(source: string, library: Library): AtRest {
+export function atRest(source: string, library: Library, readPick: ReadPick): AtRest {
   try {
-    return restOf(source, library);
+    return restOf(source, library, readPick);
   } catch (error) {
     // A card that cannot be read this way asks for all it does.
     console.warn("reading a card:", error);
@@ -65,7 +82,7 @@ export function atRest(source: string, library: Library): AtRest {
   }
 }
 
-function restOf(source: string, library: Library): AtRest {
+function restOf(source: string, library: Library, readPick: ReadPick): AtRest {
   const card: ParseResult = createParser(library.toJSONSchema(), library.root).parse(source);
   const defaults = new Map<string, unknown>();
   const text: EvaluationContext = { getState: name => card.stateDeclarations[name] ?? null, resolveRef: name => defaults.get(name) ?? null };
@@ -76,7 +93,7 @@ function restOf(source: string, library: Library): AtRest {
     return typeof tool === "string" && isRecord(args) ? [requestKey(tool, args)] : [];
   });
   const elements = [...elementsIn(evaluateRoot(card, { ctx: text, library, store: null }))];
-  const pages = spelledAll(elements.flatMap(({ typeName, props }) => pagesOf(typeName, props))), pictures = spelledAll(elements.map(({ typeName, props }) => pictureOf(typeName, props)));
+  const pages = spelledAll(elements.flatMap(({ typeName, props }) => pagesOf(typeName, props, readPick))), pictures = spelledAll(elements.flatMap(({ typeName, props }) => picturesOf(typeName, props, readPick)));
   // The marks of a stored message could hide a query from this parser.
   const hidden = source.includes("]]>"), tools = [...card.queryStatements, ...card.mutationStatements].map(({ toolAST }) => toolAST);
 
