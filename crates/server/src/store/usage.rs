@@ -51,13 +51,16 @@ const MAX_BREAKDOWN_ROWS: usize = 100;
 
 /// The calls of user $1 since the first of the times $2, each with the agent, model, provider and
 /// chat it is shown under. $3 is the embedding models, whose calls outside an agent's work are
-/// kept as `other`, or as nothing from before agents were recorded.
+/// kept as `other`, or as nothing from before agents were recorded. ChatGPT's replies name no
+/// provider, so its `openai:` models do.
 const CALLS: &str = "WITH calls AS (
          SELECT CASE WHEN COALESCE(agent, 'other') = 'other'
                      AND regexp_replace(model, '^openrouter:', '') = ANY($3) THEN 'embeddings'
                  ELSE agent END AS agent,
              CASE WHEN agent IS NULL THEN job END AS job,
-             regexp_replace(model, '^openrouter:', '') AS model, provider, chat_id,
+             regexp_replace(model, '^openrouter:', '') AS model,
+             COALESCE(provider, CASE WHEN model LIKE 'openai:%' THEN 'ChatGPT' END) AS provider,
+             chat_id,
              width_bucket((EXTRACT(EPOCH FROM created_at) * 1000)::bigint, $2::bigint[]) AS span,
              prompt_tokens, cached_tokens, completion_tokens, cost
          FROM model_calls

@@ -2857,6 +2857,7 @@ async fn usage_is_broken_down_by_agent_model_and_time() {
         let turn = as_agent(AgentName::ChatTurn, call("openrouter:vendor/large"));
         charged_to(Charge::turn(chat, "run"), turn).await;
         call("openrouter:google/gemini-embedding-2").await;
+        as_agent(AgentName::LogMerger, call("openai:gpt-test")).await;
     })
     .await;
 
@@ -2872,7 +2873,7 @@ async fn usage_is_broken_down_by_agent_model_and_time() {
         loop {
             let use_ = c.call(&asked(UsageGroup::Agent, None)).await.unwrap();
 
-            if use_.rows.iter().map(|row| row.totals.calls).sum::<u32>() == 4 {
+            if use_.rows.iter().map(|row| row.totals.calls).sum::<u32>() == 5 {
                 break use_;
             }
 
@@ -2896,7 +2897,7 @@ async fn usage_is_broken_down_by_agent_model_and_time() {
             .iter()
             .any(|row| row.subject == agent(AgentName::Embeddings))
     );
-    assert_eq!(by_agent.models.len(), 3);
+    assert_eq!(by_agent.models.len(), 4);
 
     let keeper = asked(UsageGroup::Model, Some(AgentName::MemoryKeeper));
     let mut models: Vec<UsageSubject> = c
@@ -2910,6 +2911,20 @@ async fn usage_is_broken_down_by_agent_model_and_time() {
     models.sort_by_key(|subject| format!("{subject:?}"));
     let model = |id: &str| UsageSubject::Model { model: id.into() };
     assert_eq!(models, [model("vendor/large"), model("vendor/small")]);
+
+    let by_provider = c.call(&asked(UsageGroup::Provider, None)).await.unwrap();
+    let providers: Vec<(&UsageSubject, u32)> = by_provider
+        .rows
+        .iter()
+        .map(|row| (&row.subject, row.totals.calls))
+        .collect();
+    let provider = |name: Option<&str>| UsageSubject::Provider {
+        provider: name.map(Into::into),
+    };
+    assert_eq!(
+        providers,
+        [(&provider(None), 4), (&provider(Some("ChatGPT")), 1)]
+    );
 
     let by_chat = c.call(&asked(UsageGroup::Chat, None)).await.unwrap();
     let [outside, inside] = &by_chat.rows[..] else {
