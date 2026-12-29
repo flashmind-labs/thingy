@@ -67,6 +67,13 @@ ffi_structs! {
         pub start_ms: u64,
         pub text: String,
     }
+
+    /// What a speaker of a meeting is likely called, from what was said.
+    #[derive(Eq)]
+    pub struct MeetingName {
+        pub speaker: u32,
+        pub name: String,
+    }
 }
 
 ffi_enum! {
@@ -74,7 +81,7 @@ ffi_enum! {
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum MeetingHeard {
         0 Working {}
-        1 Done { lines: Vec<MeetingLine> }
+        1 Done { lines: Vec<MeetingLine>, names: Vec<MeetingName> }
         2 Unavailable {}
     }
 }

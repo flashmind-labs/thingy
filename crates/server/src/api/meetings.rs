@@ -9,6 +9,7 @@ use crate::{
         ApiError, MAX_MEETING_BYTES, MAX_MEETING_CHARS, MeetingHeard, MeetingSoFar,
         TranscribeMeeting, VOICE_TYPES,
     },
+    voice::scribe::Conversation,
 };
 use serde_bytes::ByteBuf;
 use std::time::Duration;
@@ -56,15 +57,15 @@ pub(super) async fn transcribe_meeting(
     let listening = scribe.meeting(audio, theirs, &req.mime);
     tokio::pin!(listening);
 
-    let lines = loop {
+    let heard = loop {
         match timeout(STILL_EVERY, &mut listening).await {
-            Ok(lines) => break lines,
+            Ok(heard) => break heard,
             Err(_) => sink.send(&MeetingHeard::Working {}).await?,
         }
     };
-    let lines = lines.map_err(|_| ApiError::Internal {})?;
+    let Conversation { lines, names } = heard.map_err(|_| ApiError::Internal {})?;
     log::info!("a meeting was transcribed: {} lines", lines.len());
-    Ok(sink.send(&MeetingHeard::Done { lines }).await?)
+    Ok(sink.send(&MeetingHeard::Done { lines, names }).await?)
 }
 
 pub(super) async fn meeting_so_far(

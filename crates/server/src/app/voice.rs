@@ -153,7 +153,7 @@ impl App {
     pub(crate) fn scribe(&self) -> Option<Arc<Scribe>> {
         self.voice.scribe().or_else(|| {
             let key = self.credits.key()?;
-            Scribe::through_openrouter(key, "https://openrouter.ai")
+            Scribe::through_openrouter(key, &self.voice.config().openrouter_url)
                 .inspect_err(|error| log::warn!("OpenRouter cannot take recordings: {error}"))
                 .ok()
                 .map(Arc::new)

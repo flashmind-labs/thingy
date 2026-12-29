@@ -39,11 +39,11 @@ use thingy_server::{
         GetToolOutput, GetUpdates, GetUsageBreakdown, Health, Highlight, HistoryEntry,
         InviteDevice, LinkDevice, ListCrons, ListDevices, ListHighlights, ListMcpServers,
         ListPlaces, ListSecrets, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES, MeetingHeard,
-        MeetingLine, MemorySource, MessageBody, Notice, PeekInvite, RefreshOnePassword,
-        RemoveDevice, RemoveHighlight, RunEvent, SecretText, Session, SetAgents,
-        SetCustomInstructions, SetOnePassword, SpokenTurns, SteerRunWith, Steered, SuggestPrompts,
-        TranscribeMeeting, Update, UpdateLocation, UpdatePlace, Upload, UsageGroup, UsageSubject,
-        WatchBrowser,
+        MeetingLine, MeetingName, MemorySource, MessageBody, Notice, PeekInvite,
+        RefreshOnePassword, RemoveDevice, RemoveHighlight, RunEvent, SecretText, Session,
+        SetAgents, SetCustomInstructions, SetOnePassword, SpokenTurns, SteerRunWith, Steered,
+        SuggestPrompts, TranscribeMeeting, Update, UpdateLocation, UpdatePlace, Upload, UsageGroup,
+        UsageSubject, WatchBrowser,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
         http as wire,
@@ -2276,7 +2276,7 @@ async fn scribe() -> String {
         word("needs", 0.6, "speaker_0"), space, word("an", 1.0, "speaker_0"), space, word("answer.", 1.4, "speaker_0"),
         word("I", 4.0, "speaker_0"), space, word("can", 4.3, "speaker_0"), space, word("call", 4.6, "speaker_0"), space, word("them.", 4.9, "speaker_0"),
     ]});
-    let theirs = json!({"text": "", "words": [
+    let theirs = json!({"text": "", "speaker_names": {"speaker_1": "Ana"}, "words": [
         word("Venue", 0.1, "speaker_0"), space, word("needs", 0.5, "speaker_0"), space, word("an", 0.9, "speaker_0"), space, word("answer.", 1.3, "speaker_0"),
         word("By", 2.2, "speaker_1"), space, word("Thursday.", 2.5, "speaker_1"),
         word("Good.", 6.0, "speaker_0"),
@@ -2334,7 +2334,11 @@ async fn a_meeting_comes_back_as_who_said_what_without_the_echo_of_the_call() {
                 line(2, 2200, "By Thursday."),
                 line(0, 4000, "I can call them."),
                 line(1, 6000, "Good."),
-            ]
+            ],
+            names: vec![MeetingName {
+                speaker: 2,
+                name: "Ana".into(),
+            }],
         })
     );
 
@@ -2346,6 +2350,44 @@ async fn a_meeting_comes_back_as_who_said_what_without_the_echo_of_the_call() {
         api_error(replies.next().await.unwrap_err()),
         ApiError::BadRequest { .. }
     ));
+
+    // Without an ElevenLabs key it goes through OpenRouter, whose words come without spaces.
+    let heard = json!({"text": "", "words": [
+        {"word": "Hello", "start": 0.2, "end": 0.5, "speaker": 0},
+        {"word": "all.", "start": 0.6, "end": 0.9, "speaker": 0},
+        {"word": "Hi!", "start": 1.0, "end": 1.2, "speaker": 1},
+    ]});
+    let hear = move |headers: HeaderMap, body: Bytes| async move {
+        assert_eq!(headers["authorization"], "Bearer router-key");
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("elevenlabs/scribe-v3") && body.contains("verbose_json"));
+        Json(heard)
+    };
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let mut tools = ServerTools {
+        openrouter_key: Some("router-key".to_owned().into()),
+        ..ServerTools::default()
+    };
+    tools.voice.openrouter_url = format!("http://{}", listener.local_addr().unwrap());
+    let routes = Router::new().route("/api/v1/audio/transcriptions", post(hear));
+    tokio::spawn(async move { axum::serve(listener, routes).await });
+    let routed = Harness::with(tools).await;
+    let ask = TranscribeMeeting {
+        mine_bytes: 0,
+        ..ask
+    };
+    let (mut up, mut replies) = routed.client().await.duplex(&ask).await.unwrap();
+    up.send(&serde_bytes::ByteBuf::from(b"THE-CALL".as_slice()))
+        .await
+        .unwrap();
+    up.finish().unwrap();
+    assert_eq!(
+        replies.next().await.unwrap(),
+        Some(MeetingHeard::Done {
+            lines: vec![line(1, 200, "Hello all."), line(2, 1000, "Hi!")],
+            names: Vec::new(),
+        })
+    );
 
     // A server with no key says so.
     let bare = Harness::new().await;

@@ -2074,8 +2074,8 @@ requests! {
     /// user's microphone, its first `mine_bytes`, then what the call played. The server streams
     /// `MeetingHeard::Working` while it listens, then one `Done`, or only `Unavailable` when it
     /// has nothing that tells speakers apart. It keeps none of it. See `Duplex`.
-    600 TranscribeMeeting { mine_bytes: u64, mime: String } => Stream<MeetingHeard>
+    620 TranscribeMeeting { mine_bytes: u64, mime: String } => Stream<MeetingHeard>
     /// Short notes, as text for the user, of a meeting still going on, from what was heard so
     /// far, at most `MAX_MEETING_CHARS` bytes. Nothing is kept.
-    601 MeetingSoFar { transcript: String } => Call<String>
+    621 MeetingSoFar { transcript: String } => Call<String>
 }

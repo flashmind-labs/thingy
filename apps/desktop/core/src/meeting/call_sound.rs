@@ -15,6 +15,8 @@ impl CallSound {
     pub fn open(_: Sender<Vec<u8>>) -> Result<Self, String> {
         Err("Meeting notes work on a Mac only.".to_owned())
     }
+
+    pub async fn ended(&self) {}
 }
 
 #[cfg(target_os = "macos")]
@@ -33,18 +35,34 @@ mod mac {
         SCContentFilter, SCShareableContent, SCStream, SCStreamConfiguration, SCStreamDelegate,
         SCStreamOutput, SCStreamOutputType,
     };
-    use std::{ptr::NonNull, sync::mpsc, time::Duration};
+    use std::{
+        ptr::NonNull,
+        sync::{
+            Arc,
+            atomic::{AtomicU32, Ordering},
+            mpsc,
+        },
+        time::Duration,
+    };
+    use tokio::sync::Notify;
 
     /// How long macOS gets to answer.
     const WAIT: Duration = Duration::from_secs(10);
     const DENIED: &str = "Thingy cannot hear the call. Allow it in System Settings, Privacy & Security, Screen & System Audio Recording, then open Thingy again.";
     const FAILED: &str = "The Mac's sound did not start. Try again in a moment.";
 
+    struct Hearing {
+        sound: Sender<Vec<u8>>,
+        ended: Arc<Notify>,
+        /// Stretches of sound nobody took in time.
+        dropped: AtomicU32,
+    }
+
     define_class!(
         // SAFETY: `NSObject` has no subclassing requirements and `Ear` does
         // not implement `Drop`.
         #[unsafe(super(NSObject))]
-        #[ivars = Sender<Vec<u8>>]
+        #[ivars = Hearing]
         struct Ear;
 
         // SAFETY: `NSObjectProtocol` has no safety requirements.
@@ -60,7 +78,9 @@ mod mac {
 
                 if let Some(samples) = samples(buffer) {
                     // A full queue drops a stretch, which the track fills.
-                    let _ = self.ivars().try_send(pcm16(&samples));
+                    if self.ivars().sound.try_send(pcm16(&samples)).is_err() {
+                        self.ivars().dropped.fetch_add(1, Ordering::Relaxed);
+                    }
                 }
             }
         }
@@ -69,17 +89,19 @@ mod mac {
         unsafe impl SCStreamDelegate for Ear {
             #[unsafe(method(stream:didStopWithError:))]
             fn stopped(&self, _: &SCStream, error: &NSError) {
-                log::warn!(
-                    "the Mac's sound stopped: {}",
-                    error.localizedDescription()
-                );
+                log::warn!("the Mac's sound stopped: {}", error.localizedDescription());
+                self.ivars().ended.notify_one();
             }
         }
     );
 
     impl Ear {
-        fn new(sound: Sender<Vec<u8>>) -> Retained<Self> {
-            let this = Self::alloc().set_ivars(sound);
+        fn new(sound: Sender<Vec<u8>>, ended: Arc<Notify>) -> Retained<Self> {
+            let this = Self::alloc().set_ivars(Hearing {
+                sound,
+                ended,
+                dropped: AtomicU32::new(0),
+            });
             // SAFETY: `NSObject`'s `init` takes nothing.
             unsafe { msg_send![super(this), init] }
         }
@@ -114,7 +136,8 @@ mod mac {
     /// The Mac's sound, until dropped.
     pub struct CallSound {
         stream: Retained<SCStream>,
-        _ear: Retained<Ear>,
+        ear: Retained<Ear>,
+        ended: Arc<Notify>,
         _queue: DispatchRetained<DispatchQueue>,
     }
 
@@ -157,6 +180,11 @@ mod mac {
             unsafe { SCShareableContent::getShareableContentWithCompletionHandler(&on_content) };
             rx.recv_timeout(WAIT).map_err(|_| FAILED.to_owned())?
         }
+
+        /// Waits until macOS ends the sound by itself.
+        pub async fn ended(&self) {
+            self.ended.notified().await;
+        }
     }
 
     fn start(
@@ -183,7 +211,8 @@ mod mac {
             config.setHeight(2);
             config.setMinimumFrameInterval(CMTime::new(10, 1));
 
-            let ear = Ear::new(sound);
+            let ended = Arc::new(Notify::new());
+            let ear = Ear::new(sound, ended.clone());
             let queue = DispatchQueue::new("thingy.meeting.call", DispatchQueueAttr::SERIAL);
             let stream = SCStream::initWithFilter_configuration_delegate(
                 SCStream::alloc(),
@@ -206,7 +235,8 @@ mod mac {
                 })?;
             let call = std::sync::Mutex::new(Some(CallSound {
                 stream: stream.clone(),
-                _ear: ear,
+                ear,
+                ended,
                 _queue: queue,
             }));
             let opened = opened.clone();
@@ -231,6 +261,10 @@ mod mac {
 
     impl Drop for CallSound {
         fn drop(&mut self) {
+            log::info!(
+                "the Mac's sound was let go; stretches dropped: {}",
+                self.ear.ivars().dropped.load(Ordering::Relaxed)
+            );
             // SAFETY: stopping a stream that stopped already only fails.
             unsafe { self.stream.stopCaptureWithCompletionHandler(None) };
         }

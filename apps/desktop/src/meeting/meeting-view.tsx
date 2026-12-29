@@ -4,7 +4,8 @@ import { type FormEvent, type ReactNode, useEffect, useLayoutEffect, useRef, use
 import { MIC, MIC_OFF } from "../ui/mic-icons.tsx";
 import { invoke } from "../ui/tauri.ts";
 
-interface Speaker { speaker: number; sample: string }
+/// `name` is a guess from the conversation, empty when it gave none.
+interface Speaker { speaker: number; sample: string; name: string }
 interface Spoken { mine: boolean; text: string }
 
 type Phase =
@@ -117,7 +118,7 @@ function Recording({ view, began }: { view: MeetingView; began: number }) {
 
 /// Asks who the speakers were, each by something they said.
 function Naming({ speakers, problem }: { speakers: Speaker[]; problem: string | null }) {
-  const [names, setNames] = useState<Record<number, string>>({});
+  const [names, setNames] = useState<Record<number, string>>(() => Object.fromEntries(speakers.map(({ speaker, name }) => [speaker, name])));
   const write = (event: FormEvent) => { event.preventDefault(); act("meeting_write", { names }); };
   return <form className="mpanel-form" onSubmit={write} style={{ display: "contents" }}>
     <Head state={null} />

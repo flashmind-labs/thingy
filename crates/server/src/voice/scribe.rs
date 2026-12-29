@@ -13,7 +13,7 @@ use std::{
     collections::{BTreeSet, HashMap},
     time::Duration,
 };
-use thingy_proto::MeetingLine;
+use thingy_proto::{MeetingLine, MeetingName};
 
 /// How long Scribe may take over a recording of hours.
 const HEARING: Duration = Duration::from_secs(20 * 60);
@@ -60,12 +60,28 @@ struct Phrase {
     end: f64,
 }
 
+/// All a provider heard in one recording.
+#[derive(Default)]
+struct Heard {
+    text: String,
+    words: Vec<Word>,
+    /// Names for the speakers the conversation gave away, by the provider's id.
+    names: HashMap<String, String>,
+}
+
+/// A meeting as one conversation.
+pub struct Conversation {
+    pub lines: Vec<MeetingLine>,
+    pub names: Vec<MeetingName>,
+}
+
 #[derive(Deserialize)]
 struct ElevenLabsHeard {
     #[serde(default)]
     text: String,
     #[serde(default)]
     words: Vec<ElevenLabsWord>,
+    speaker_names: Option<HashMap<String, String>>,
 }
 
 #[derive(Deserialize)]
@@ -120,7 +136,7 @@ impl Scribe {
 
     /// All that was said in `audio`, of type `mime`.
     pub async fn text(&self, audio: Vec<u8>, mime: &str) -> Result<String, VoiceError> {
-        Ok(self.hear(audio, mime, false).await?.0)
+        Ok(self.hear(audio, mime, false).await?.text)
     }
 
     /// The meeting on two recordings that started together: `mine`, the
@@ -131,25 +147,20 @@ impl Scribe {
         mine: Vec<u8>,
         theirs: Vec<u8>,
         mime: &str,
-    ) -> Result<Vec<MeetingLine>, VoiceError> {
-        let (mine, theirs) = tokio::try_join!(self.words(mine, mime), self.words(theirs, mime))?;
-        Ok(lines(mine, &theirs))
+    ) -> Result<Conversation, VoiceError> {
+        let (mine, theirs) = tokio::try_join!(self.side(mine, mime), self.side(theirs, mime))?;
+        Ok(conversation(&mine.words, &theirs))
     }
 
-    async fn words(&self, audio: Vec<u8>, mime: &str) -> Result<Vec<Word>, VoiceError> {
+    async fn side(&self, audio: Vec<u8>, mime: &str) -> Result<Heard, VoiceError> {
         if audio.is_empty() {
-            return Ok(Vec::new());
+            return Ok(Heard::default());
         }
 
-        Ok(self.hear(audio, mime, true).await?.1)
+        self.hear(audio, mime, true).await
     }
 
-    async fn hear(
-        &self,
-        audio: Vec<u8>,
-        mime: &str,
-        speakers: bool,
-    ) -> Result<(String, Vec<Word>), VoiceError> {
+    async fn hear(&self, audio: Vec<u8>, mime: &str, speakers: bool) -> Result<Heard, VoiceError> {
         let file = Part::bytes(audio)
             .file_name(match mime {
                 "audio/mp4" | "audio/m4a" => "recording.m4a",
@@ -172,7 +183,8 @@ impl Scribe {
                     form.text("model_id", "scribe_v3")
                         .text("timestamps_granularity", "word")
                         .text("tag_audio_events", "false")
-                        .text("diarize", speakers.to_string()),
+                        .text("diarize", speakers.to_string())
+                        .text("infer_speaker_names", speakers.to_string()),
                 ),
             Route::OpenRouter => self
                 .client
@@ -205,7 +217,11 @@ impl Scribe {
         Ok(match self.route {
             Route::ElevenLabs => {
                 let heard: ElevenLabsHeard = response.json().await.map_err(unread)?;
-                (heard.text, spaced(heard.words))
+                Heard {
+                    text: heard.text,
+                    words: spaced(heard.words),
+                    names: heard.speaker_names.unwrap_or_default(),
+                }
             }
             Route::OpenRouter => {
                 let heard: OpenRouterHeard = response.json().await.map_err(unread)?;
@@ -219,7 +235,11 @@ impl Scribe {
                         speaker: word.speaker.map(|speaker| speaker.to_string()),
                     })
                     .collect();
-                (heard.text, words)
+                Heard {
+                    text: heard.text,
+                    words,
+                    names: HashMap::new(),
+                }
             }
         })
     }
@@ -298,15 +318,15 @@ fn is_echo(phrase: &Phrase, theirs: &[Word]) -> bool {
 }
 
 /// Both tracks as one conversation, in the order it was said.
-fn lines(mine: Vec<Word>, theirs: &[Word]) -> Vec<MeetingLine> {
-    let mut said: Vec<(u32, Phrase)> = phrases(&mine)
+fn conversation(mine: &[Word], theirs: &Heard) -> Conversation {
+    let mut said: Vec<(u32, Phrase)> = phrases(mine)
         .into_iter()
-        .filter(|phrase| !is_echo(phrase, theirs))
+        .filter(|phrase| !is_echo(phrase, &theirs.words))
         .map(|phrase| (0, phrase))
         .collect();
     let mut speakers: HashMap<Option<String>, u32> = HashMap::new();
 
-    for phrase in phrases(theirs) {
+    for phrase in phrases(&theirs.words) {
         let next = u32::try_from(speakers.len()).unwrap_or(u32::MAX - 1) + 1;
         let speaker = *speakers.entry(phrase.speaker.clone()).or_insert(next);
         said.push((speaker, phrase));
@@ -337,5 +357,14 @@ fn lines(mine: Vec<Word>, theirs: &[Word]) -> Vec<MeetingLine> {
         ended = phrase.end;
     }
 
-    lines
+    let mut names: Vec<MeetingName> = speakers
+        .into_iter()
+        .filter_map(|(id, speaker)| {
+            let name = theirs.names.get(id.as_deref()?)?.clone();
+            Some(MeetingName { speaker, name })
+        })
+        .collect();
+    names.sort_by_key(|name| name.speaker);
+
+    Conversation { lines, names }
 }

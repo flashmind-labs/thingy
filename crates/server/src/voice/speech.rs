@@ -70,6 +70,8 @@ pub struct VoiceConfig {
     pub transcription_model: Model,
     /// Where ElevenLabs' API is.
     pub elevenlabs_url: String,
+    /// Where OpenRouter is, for recordings of meetings with no ElevenLabs key.
+    pub openrouter_url: String,
     /// Mistral's model for replies, used instead with `mistral_key`.
     pub mistral_transcription_model: String,
     /// Mistral's realtime model for live words, used with `mistral_key`.
@@ -112,6 +114,7 @@ impl Default for VoiceConfig {
             voice: None,
             transcription_model: openrouter("elevenlabs/scribe-v3"),
             elevenlabs_url: "https://api.elevenlabs.io".to_owned(),
+            openrouter_url: "https://openrouter.ai".to_owned(),
             mistral_transcription_model: "voxtral-mini-transcribe-3-0".to_owned(),
             realtime_model: "voxtral-mini-transcribe-realtime-3-1".to_owned(),
             elevenlabs_realtime_model: "scribe_v3_live".to_owned(),

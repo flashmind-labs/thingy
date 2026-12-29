@@ -1,6 +1,5 @@
 //! Meeting notes in the Tauri app: the core's
-//! (`thingy_desktop_core::meeting`), with a small window over the call that
-//! stays out of a shared screen.
+//! (`thingy_desktop_core::meeting`), with a small window over the call.
 
 use crate::center;
 use std::{collections::BTreeMap, sync::Arc};
@@ -77,7 +76,8 @@ fn panel(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     .always_on_top(true)
     .skip_taskbar(true)
     .visible_on_all_workspaces(true)
-    // Nobody on the call sees it when the user shares their screen.
+    // Keeps it out of a shared screen where macOS and the call app honour
+    // that; not all do, so the app does not promise it.
     .content_protected(true)
     .accept_first_mouse(true)
     .focused(false)
