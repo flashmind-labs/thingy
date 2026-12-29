@@ -150,7 +150,9 @@ impl Shares {
     /// Lets the share's user see the request of `requester`, which showed the nonce of its
     /// commitment. They have one notice of it, however often it starts over.
     async fn reveal(&self, share: &AskedShare, requester: &Requester, code: &str) -> Result<()> {
-        let revealed = self.store.reveal_share_request(share.id, requester, code);
+        let revealed = self
+            .store
+            .reveal_share_request(share.id, requester, &share.nonce, code);
         let revealed = revealed.await?.context("the request is gone")?;
 
         if revealed.asks && !revealed.told {

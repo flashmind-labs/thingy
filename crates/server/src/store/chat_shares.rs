@@ -514,12 +514,13 @@ impl Store {
     }
 
     /// Saves `code` for the request of `requester`, which showed the nonce it holds itself
-    /// to. The user sees the request from here on, and a link for a
+    /// to after it got `nonce`. The user sees the request from here on, and a link for a
     /// saved person is for this request alone. `None` when the request is gone.
     pub(crate) async fn reveal_share_request(
         &self,
         share: Uuid,
         requester: &Requester,
+        nonce: &ShareNonce,
         code: &str,
     ) -> Result<Option<Revealed>> {
         let mut tx = self.pool.begin().await?;
@@ -538,10 +539,11 @@ impl Store {
             return Ok(None);
         };
 
+        // An older connection can have another nonce, and so another code.
         let revealed: Option<(Uuid, bool, bool)> = sqlx::query_as(
-            "UPDATE chat_share_requests r SET code = $4, told = TRUE
+            "UPDATE chat_share_requests r SET code = $5, told = TRUE
              FROM (SELECT id, code, told FROM chat_share_requests
-                   WHERE share_id = $1 AND requester_key = $2 AND commitment = $3
+                   WHERE share_id = $1 AND requester_key = $2 AND commitment = $3 AND nonce = $4
                        AND NOT refused) was
              WHERE r.id = was.id
              RETURNING r.id, was.code IS NULL, was.told",
@@ -549,6 +551,7 @@ impl Store {
         .bind(share)
         .bind(&requester.key.as_bytes()[..])
         .bind(commitment)
+        .bind(&nonce.0[..])
         .bind(code)
         .fetch_optional(&mut *tx)
         .await?;

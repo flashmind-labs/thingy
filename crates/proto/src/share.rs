@@ -250,8 +250,9 @@ pub struct PeerReveal {
 /// fails to decode.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum PeerReply {
-    /// The secret is right. The same key with the same commitment always gets the
-    /// same nonce, and any other commitment a new one.
+    /// The secret is right. A server that asks again gets the same nonce for as long as
+    /// its request is kept, which a request of the same `ShareAsker` with another
+    /// commitment ends. After that the old commitment gets a new nonce too.
     Nonce(ShareNonce),
     /// The sender has not approved yet. The stream stays open.
     Waiting,

@@ -1150,6 +1150,36 @@ async fn a_refusal_is_for_one_user_of_a_server() {
 }
 
 #[tokio::test]
+async fn a_request_has_one_code_for_as_long_as_it_has_its_id() {
+    let sender = Harness::new().await;
+    let peer = Peer::new().await;
+    let (_, ticket) = sender.share_of("hi").await;
+    let commitment = |nonce: &ShareNonce| nonce.commitment(&peer.0.id(), &sender.endpoint().id());
+    let other = ShareNonce([6; 32]);
+    let mut late = peer
+        .request(&sender, &ticket.secret, commitment(&NONCE), None)
+        .await;
+    let old = late.nonce().await;
+
+    // It starts over, and then again as it was.
+    let mut between = peer
+        .request(&sender, &ticket.secret, commitment(&other), None)
+        .await;
+    between.nonce().await;
+    let mut line = peer
+        .request(&sender, &ticket.secret, commitment(&NONCE), None)
+        .await;
+    assert_ne!(line.nonce().await, old);
+    line.reveal(&NONCE).await;
+    assert_eq!(line.reply().await, Some(PeerReply::Waiting));
+    let seen = sender.request().await;
+
+    late.reveal(&NONCE).await;
+    assert_eq!(late.reply().await, None);
+    assert_eq!(sender.requests().await, [seen]);
+}
+
+#[tokio::test]
 async fn opening_a_link_twice_makes_one_incoming_share() {
     let (sender, recipient) = two_servers().await;
     let (_, ticket) = sender.share_of("hi").await;
