@@ -1094,6 +1094,21 @@ for (const [phone, use] of Object.entries(PHONES)) test(`on ${phone}, a link tha
   await context.close();
 });
 
+for (const [phone, use] of Object.entries(PHONES)) test(`on ${phone}, a link opened right after the first connect can be asked for`, async ({ browser }) => {
+  const context = await browser.newContext(use), page = await context.newPage();
+  await openDesktop(page, { ...APP, open_share: WAITING, list_incoming_shares: [WAITING], status: { link: "unlinked", signed_out: false, server: true, live: false, session: null, needs_address: true }, assistant: { address: null, source: null, key: "ab".repeat(32) } });
+  const connect = page.getByRole("dialog", { name: "Hi, I am Thingy" });
+  await connect.getByLabel("Server address").fill("iroh:3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29");
+  await connect.getByRole("button", { name: "Connect", exact: true }).tap();
+  await expect(connect).toHaveCount(0);
+
+  await follow(page, APP_LINK);
+  const sheet = page.getByRole("dialog", { name: "Shared chat" });
+  await press(sheet, "Ask");
+  await expect(sheet.getByLabel("Code")).toHaveText(CODE);
+  await context.close();
+});
+
 test("the web app takes a pasted link and marks another person's messages", async ({ page }) => {
   const id = "01234567-89ab-cdef-0123-456789abcdef", bytes = Uint8Array.from(Buffer.from(id.replaceAll("-", ""), "hex"));
   const mine = { id, title: "Trip to Lisbon", pinned: false, updated_at: Date.now(), archived: false, unread: false, shared_from: "Ana" };
