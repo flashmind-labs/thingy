@@ -13,6 +13,8 @@ import { type Completion, type WaitingPrompt, completed, waiting, resolved, aler
 import { onShownChange, paneShown } from "../ui/active.ts";
 import { chatList, paneOn } from "./sidebar.ts";
 import { go } from "./views.ts";
+import { openIncomingShare } from "../share/incoming-view.tsx";
+import { shares } from "../share/shares.ts";
 import { pushLayer } from "../ui/escape.ts";
 
 /// Opens the pane, on alert `session` when one is named. Set by `mountNotices`.
@@ -83,8 +85,8 @@ export function mountNotices() {
     const focused = inPop ? active.closest<HTMLElement>(".nt-row") : null;
     const index = focused ? [...host.querySelectorAll(".nt-row")].indexOf(focused) : -1;
     const action = focused ? [...focused.querySelectorAll("button")].indexOf(active as HTMLButtonElement) : -1;
-    const shown = opened ? find(items, opened) : null;
-    placeWindowParts({ notices: createElement(NoticesView, { items, open, shown, toggle: () => toggle(!open), back: backToList, dismiss, openItem, reply }) });
+    const shown = opened ? find(items, opened) : null, { requests, incoming } = shares.getState();
+    placeWindowParts({ notices: createElement(NoticesView, { items, open, shown, requests, incoming, openShare: id => { toggle(false); openIncomingShare(id); }, toggle: () => toggle(!open), back: backToList, dismiss, openItem, reply }) });
 
     if (focused && !focused.isConnected && open) {
       const list = [...host.querySelectorAll<HTMLElement>(".nt-row")];
@@ -211,6 +213,7 @@ export function mountNotices() {
       toggle(false);
     }
   });
+  shares.subscribe(draw);
   listen<Alerts>("alerts", e => setAlerts(e.payload));
   for (const name of ["link-state", "reconnected"]) listen(name, () => void loadAlerts());
   draw();

@@ -43,7 +43,7 @@ export function SidebarGroup({ name, group }: { name: string; group: GroupSlot<u
     {name === "bots" && !MOBILE && <BotsGrip />}
     <h3>
       {head.onTitle ? <button type="button" className="cc-gt" onClick={head.onTitle}>{head.back && "‹ "}{head.title}</button> : head.title}
-      {head.actions.length > 0 && <span className="cc-acts">{head.actions.map(action => <button key={action.label} type="button" aria-label={action.label} title={action.label} aria-pressed={action.icon === "archive" ? action.pressed : undefined} onClick={event => { event.stopPropagation(); action.run(); }}>{action.icon === "new" ? <span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: IC.plus }} /> : <Icon name="archive" size={13} />}</button>)}</span>}
+      {head.actions.length > 0 && <span className="cc-acts">{head.actions.map(action => <button key={action.label} type="button" aria-label={action.label} title={action.label} aria-pressed={action.icon === "archive" ? action.pressed : undefined} onClick={event => { event.stopPropagation(); action.run(); }}>{action.icon === "new" ? <span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: IC.plus }} /> : <Icon name={action.icon} size={13} />}</button>)}</span>}
     </h3>
     <div key={head.title} className={`cc-list ${slide}`}>
       {!items.length && none && <span className="cc-si none">{none}</span>}

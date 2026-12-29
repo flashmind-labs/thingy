@@ -117,7 +117,7 @@ export function drawQueue() {
   const q = queued.get(S.session);
   const update = (index: number, edit: boolean) => { takeBackQueued(index, edit); focusAsk(); };
   flushSync(() => shell.page.show({ view: "chat", props: {
-    body: shell.body, hints: currentChatHints(), running: !!here()?.run, approval: !!here()?.approval, steerable: canSteer(), followUp: S.session != null, bot: findCachedBot(S.botId), dock: shell.dock, queue: q ?? null, attachments: attached,
+    body: shell.body, session: S.session, hints: currentChatHints(), running: !!here()?.run, approval: !!here()?.approval, steerable: canSteer(), followUp: S.session != null, bot: findCachedBot(S.botId), dock: shell.dock, queue: q ?? null, attachments: attached,
     recent: barRecent(), switcher: switcherShown ? { rows: switchChats(), current: S.session } : null, openRecent: (id: string) => void openRecent(id),
 
     unattach: (index: number) => { unattach(index); focusAsk(); },

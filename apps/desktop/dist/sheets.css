@@ -1,5 +1,5 @@
 /* Sheets over the window: Add a machine, Add and Import a project, New project, groups, confirmations, Report a problem. */
-.am-scrim { position: fixed; inset: 0; z-index: 35; overflow-y: auto; background: color-mix(in srgb, var(--shade) 45%, transparent); display: grid; justify-items: center; align-content: start; padding: 90px 0 24px }
+.am-scrim { position: fixed; inset: 0; z-index: 35; overflow-y: auto; background: color-mix(in srgb, var(--shade) 45%, transparent); display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-content: start; padding: 90px 0 24px }
 .am-sheet { width: 560px; max-width: calc(100% - 40px); padding: 18px 20px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow-pop); color: var(--fg) }
 .am-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px }
 .am-head b { font-size: 15px; font-weight: 600 }
@@ -139,3 +139,48 @@ button.rp-row:hover, button.rp-row[aria-current="true"] { background: color-mix(
 .ph-shutter:active { transform: scale(.94) }
 .ph-zoom { position: absolute; left: 12px; min-width: 48px; height: 44px; padding: 0 10px; border: 0; border-radius: 22px; background: #fff2; color: #fff; font: 600 13px/1 var(--body) }
 @media (prefers-reduced-motion: reduce) { .ph-sheet { animation: none } }
+
+/* ---------- Sharing a chat ---------- */
+.am-sheet.shr-sheet { width: 520px; max-width: calc(100% - 32px); box-sizing: border-box; overflow-wrap: anywhere; font-size: 14px; line-height: 21px }
+.shr-sheet:focus { outline: 0 }
+.am-scrim:has(> .shr-sheet) { padding: min(90px, 8vh) 0 24px }
+.shr-sheet .am-head { gap: 12px }
+.shr-sheet p { margin: 0 0 12px }
+.shr-sheet p code { font-family: var(--mono); font-size: 13px }
+.shr-preview { display: grid; gap: 14px; max-height: min(320px, 38vh); overflow-y: auto; overscroll-behavior: contain; margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--ink) }
+.shr-preview:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.shr-msg { min-width: 0 }
+.shr-msg > b { display: block; margin-bottom: 2px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--muted) }
+.shr-text { font-size: 13.5px; line-height: 20px }
+.shr-text > :first-child { margin-top: 0 } .shr-text > :last-child { margin-bottom: 0 }
+.shr-text :is(p, ul, ol, pre, blockquote, table) { margin: 0 0 8px } .shr-text :is(ul, ol) { padding-left: 20px }
+.shr-text :is(h1, h2, h3, h4, h5, h6) { margin: 10px 0 4px; font-size: 14px; line-height: 20px; font-weight: 600 }
+.shr-text pre { overflow-x: auto; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--elev) } .shr-text code { font-family: var(--mono); font-size: 12.5px }
+.shr-text a { color: var(--link) }
+/* The preview copies as any text does, so its blocks need no buttons. */
+.shr-text .dcopy { display: none }
+.shr-facts { display: grid; gap: 2px; margin: 0 0 14px; padding-left: 18px }
+.shr-who { display: grid; gap: 4px; min-width: 0; margin: 0; padding: 0; border: 0 }
+.shr-who legend { padding: 0 0 6px; font-weight: 600 }
+.shr-who > div { display: flex; align-items: center; gap: 8px } .shr-who > div > label { flex: 1; min-width: 0 }
+.shr-who label { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; cursor: pointer }
+.shr-who input { flex: none; width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--accent) }
+.shr-who label small { display: block; font-size: 12.5px; line-height: 18px; color: var(--muted) }
+.shr-who p { margin: 4px 0 0; color: var(--muted) }
+.shr-made .am-line { margin-bottom: 8px }
+.shr-links { display: grid; gap: 6px }
+.shr-links > div { display: flex; align-items: center; gap: 10px; min-width: 0 } .shr-links > div > span { flex: 1; min-width: 0 }
+.shr-sheet .shr-links { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border) }
+.shr-code { display: block; margin: 4px 0; font-family: var(--mono); font-size: 25px; line-height: 34px; font-weight: 600; letter-spacing: .04em; color: var(--fg); white-space: nowrap; -webkit-user-select: text; user-select: text }
+.shr-code i { padding: 0 .22em; font-style: normal; font-weight: 400; color: var(--muted) }
+.shr-sheet .shr-code { margin: 0 0 12px; padding: 14px 0; border-radius: var(--radius); background: var(--ink); text-align: center }
+
+/* The bell: who asks for a chat. */
+.shr-ask { display: grid; gap: 4px; padding: 14px; border-top: 1px solid var(--border); font-size: 13.5px; line-height: 20px; overflow-wrap: anywhere }
+.nt-list > .shr-ask:first-child { border-top: 0 }
+.shr-ask > b { font-size: 14px; font-weight: 600 }
+.shr-ask p { margin: 0 } .shr-ask .shr-check { font-weight: 600 } .shr-ask .shr-claim { color: var(--muted) }
+.shr-ask label { margin-top: 8px; font-size: 12.5px; color: var(--muted) }
+.shr-ask .ip-field { width: 100%; box-sizing: border-box }
+.shr-acts { display: flex; gap: 8px; margin-top: 10px } .shr-acts .dbtn { flex: 1; justify-content: center; min-height: 32px }
+button.nt-row { width: 100%; border-width: 1px 0 0; background: none; color: inherit; font: inherit; text-align: left }

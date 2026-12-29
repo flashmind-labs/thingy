@@ -16,6 +16,7 @@ import { forgetHeight } from "./size.ts";
 import { show } from "./views.ts";
 import { copyCode } from "../chat/turnrows.ts";
 import { COPY_ICON, ICON } from "../ui/icons.tsx";
+import { loadHeldPicture } from "../share/other-text.ts";
 import { invoke, listen } from "../ui/tauri.ts";
 import { ambient, paneShown } from "../ui/active.ts";
 
@@ -86,6 +87,8 @@ bar.addEventListener("click", e => {
     copy(link.dataset.copy ?? "");
     return flash(link, ICON.check, COPY_ICON);
   }
+
+  if (loadHeldPicture(t)) return e.preventDefault();
 
   const code = t.closest<HTMLElement>(".dcoderen.agent [data-copy]");
   if (code) return copyCode(code);

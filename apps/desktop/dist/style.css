@@ -2239,3 +2239,20 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 /* A reply not read yet. */
 .dchat.unread:not([aria-selected="true"]) { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .dchat.unread .t > span { font-weight: 600; color: var(--fg); }
+
+/* ---------- A chat that another person shared ---------- */
+/* Over the messages, where it does not scroll away: who shared the chat, and the links the user made to it. */
+.dshared { flex: none; margin: 0 var(--col-r, 16px) 8px var(--col-l, 16px); padding: 8px 12px; border-radius: var(--radius); background: var(--elev); font-size: 13px; line-height: 19px; overflow-wrap: anywhere }
+.dshared > span { font-weight: 600 } .dshared small { display: block; font-size: 12.5px; color: var(--muted) }
+/* Their messages stand in from a rule, so they never look like the user's own chat. */
+.turn.copied { padding-left: 14px; border-left: 2px solid var(--border-hi) }
+.dshared-end { display: flex; align-items: center; gap: 12px; flex: none; margin: 10px 0; font-size: 12.5px; line-height: 18px; color: var(--muted); text-align: center }
+.dshared-end::before, .dshared-end::after { content: ""; flex: 1; min-width: 12px; border-top: 1px solid var(--border) }
+/* Where a link goes, after its text. */
+.dlinkto { font-size: .8em; color: var(--muted); unicode-bidi: isolate; overflow-wrap: anywhere }
+/* A picture that loads only when pressed. */
+.dheldpic { display: inline-grid; max-width: 100%; margin: 2px 0; padding: 8px 12px; border: 1px dashed var(--border-hi); border-radius: var(--radius-sm); background: transparent; color: var(--fg); font: inherit; font-size: 13px; line-height: 18px; text-align: left; cursor: pointer; overflow-wrap: anywhere }
+.dheldpic::before { content: "Load picture"; color: var(--link); font-weight: 500 }
+.dheldpic b { font-weight: 500 } .dheldpic small { font-size: 12px; color: var(--muted) }
+.dheldpic:hover { background: var(--hover) } .dheldpic:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.shr-text img { max-width: 100%; height: auto }

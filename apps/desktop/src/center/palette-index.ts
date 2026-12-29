@@ -14,6 +14,7 @@ import { openSub, pageLabel, selectPage, type SettingsPage, type SettingsPlace, 
 import type { MacSettings } from "../settings/settings.ts";
 import type { Listener } from "../settings/listeners-state.ts";
 import type { WebhooksState } from "../settings/webhooks-state.ts";
+import { openShareLink } from "../share/incoming-view.tsx";
 import { MOBILE } from "../ui/platform.ts";
 import { setMode } from "../ui/skin.ts";
 import { invoke } from "../ui/tauri.ts";
@@ -120,6 +121,7 @@ function commands(): Found[] {
     ...lists.missing.has("secrets") ? [] : [command("Add secret", ["new secret", "add a secret", "add token", "add password"], add("secrets", ["Add a secret"], { kind: "add" }))],
     ...lists.missing.has("webhooks") ? [] : [command("Add webhook", ["new webhook", "add a webhook", "create webhook"], add("webhooks", ["Add a webhook"], { kind: "add" }))],
     ...S.server && !S.signedOut ? [command("Link a device", ["add device", "link phone", "pair phone", "add phone", "qr code"], deps => { deps.go("invite"); })] : [],
+    command("Open a share link", ["paste share link", "shared chat", "receive chat"], () => openShareLink()),
     ...S.view === "chat" && S.session !== null ? [command("Archive this chat", ["close chat"], deps => deps.archiveChat())] : [],
     ...lists.mac && S.server && !MOBILE ? [command("Set up Mac access", ["permissions", "accessibility", "screen recording", "full disk access"], deps => deps.macAccess())] : [],
     ...(lists.apps ?? []).filter(app => !app.connected && app.configured).map(app =>

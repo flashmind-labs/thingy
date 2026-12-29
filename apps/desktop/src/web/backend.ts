@@ -4,6 +4,7 @@ import QRCode from "qrcode";
 import { encode as mpEncode, decode as mpDecode } from "@msgpack/msgpack";
 import { getIdentity, resetIdentity, signLinkOfferBytes } from "./identity.ts";
 import { renderMarkdownHtml } from "./markdown.ts";
+import { copiedUntil, shareAnswer, shareFailure, shareRequest } from "./share-wire.ts";
 import { ThingyWsClient } from "./ws-client.ts";
 import { randomUuid } from "../ui/random-uuid.ts";
 import type { Member, PendingMember, People } from "../settings/people-state.ts";
@@ -288,6 +289,8 @@ client.onEvent(event => {
   } else if (tag === 0) {
     // AppEvent::Notice { id, notice }
     void webEmit("notice", { id: event[1], notice: event[2] });
+    // News in no chat, such as a server that asks for a shared chat, does not say what it is about.
+    if (typeof event[2] === "object" && event[2] !== null && "session_id" in event[2] && event[2].session_id === "") void webEmit("shares-changed", null);
     void webEmit("alerts-changed", null);
   }
 });
@@ -539,7 +542,36 @@ function parseRunEvent(
   }
 }
 
-function shapeHistory(entries: unknown[]): unknown[] {
+/// The chats another person shared, as the lists said so far.
+const sharedChats = new Set<string>();
+/// The chats of the last list, so one it did not name is asked for again.
+let listedChats = new Set<string>();
+function noteChats(listed: unknown): unknown {
+  if (!Array.isArray(listed)) return listed;
+  listedChats = new Set();
+
+  for (const chat of listed as { id?: unknown; shared_from?: unknown }[]) {
+    if (typeof chat.id !== "string") continue;
+    listedChats.add(chat.id);
+    if (typeof chat.shared_from === "string") sharedChats.add(chat.id);
+  }
+
+  return listed;
+}
+
+/// `entries` of chat `id` as the page shows them, with another person's messages marked.
+/// Without knowing whose they are, the chat does not open.
+async function openHistory(id: string): Promise<unknown[]> {
+  if (!listedChats.has(id)) noteChats(await client.call("ListSessions", {}));
+  const [entries, until] = await Promise.all([
+    client.call<unknown[]>("GetSession", { id, slim: true }),
+    sharedChats.has(id) ? copiedUntil(id, (op, payload) => client.call(op, payload)) : null,
+  ]);
+  return shapeHistory(Array.isArray(entries) ? entries : [], until);
+}
+
+function shapeHistory(entries: unknown[], copiedUntil: number | null): unknown[] {
+  const copied = (at: unknown) => copiedUntil !== null && typeof at === "number" && at <= copiedUntil;
   const turns: unknown[] = [];
 
   for (const raw of entries) {
@@ -558,6 +590,7 @@ function shapeHistory(entries: unknown[]): unknown[] {
           images: [],
           model: typeof auto?.model === "string" ? auto.model : "",
           thinking: typeof auto?.thinking === "string" ? auto.thinking : "",
+          copied: copied(raw[2]),
         });
       } else if (tag === 1) {
         // HistoryEntry::Assistant { content, timestamp, tools, memory_score, reasoning, model }
@@ -608,6 +641,7 @@ function shapeHistory(entries: unknown[]): unknown[] {
           model,
           cut_short: false,
           stopped: null,
+          copied: copied(raw[2]),
         });
       } else if (tag === 2) {
         // HistoryEntry::Scheduled { label, timestamp }
@@ -632,6 +666,7 @@ function shapeHistory(entries: unknown[]): unknown[] {
         images: [],
         model: typeof entry.model === "string" ? entry.model : "",
         thinking: "",
+        copied: copied(at),
       });
     } else if (role === "assistant") {
       const steps: unknown[] = [];
@@ -646,6 +681,7 @@ function shapeHistory(entries: unknown[]): unknown[] {
         model: typeof entry.model === "string" ? entry.model : "",
         cut_short: false,
         stopped: null,
+        copied: copied(at),
       });
     }
   }
@@ -832,7 +868,14 @@ export async function webInvoke<T = unknown>(
   cmd: string,
   args: Record<string, unknown> = {},
 ): Promise<T> {
+  const share = shareRequest(cmd, args);
+  if (share) return shareAnswer(await client.call(share.op, share.payload).catch((error: unknown) => shareFailure(cmd, error))) as T;
+
   switch (cmd) {
+    // The page was not opened with a share link: a browser hands none to it.
+    case "take_share_link":
+      return null as T;
+
     // ---------- Status, Identity, Connection & Linking ----------
     case "status":
       return (await computeStatus()) as T;
@@ -1030,7 +1073,7 @@ export async function webInvoke<T = unknown>(
 
     // ---------- Chats & Runs ----------
     case "list_sessions":
-      return (await client.call("ListSessions", {})) as T;
+      return noteChats(await client.call("ListSessions", {})) as T;
 
     case "search_sessions":
       return (await client.call("SearchSessions", { query: strArg(args, "query") })) as T;
@@ -1043,8 +1086,7 @@ export async function webInvoke<T = unknown>(
     case "open_session": {
       const id = strArg(args, "id");
       currentSession = id;
-      const entries = await client.call<unknown[]>("GetSession", { id, slim: true });
-      return shapeHistory(Array.isArray(entries) ? entries : []) as T;
+      return (await openHistory(id)) as T;
     }
 
     case "tool_output": {

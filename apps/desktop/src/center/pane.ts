@@ -16,6 +16,7 @@ import { paneOn, chatList, drawSide, reloadGroup, setArchived, setPinned } from 
 import { findCachedBot, openBotSheet } from "../lists/bots.ts";
 import { dashboardUpdatedMs } from "../lists/dashboards-state.ts";
 import { deleteDashboardById, findCachedDashboard, reloadOpenDashboard } from "../lists/dashboards.ts";
+import { openShare } from "../share/share-view.tsx";
 import { confirmSheet } from "../ui/menu.ts";
 import { showNotices } from "./notices.ts";
 
@@ -56,9 +57,10 @@ export function paneTitle(): ViewHead {
         key: "bot-config",
         onClick: () => { openBotSheet(bot); },
       }, "Configure") : null,
-      // On a phone the title needs the room; both are in the chat's menu in the list.
+      // On a phone the title needs the room; all are in the chat's menu in the list.
       c && !MOBILE ? highlightsButton(c) : null,
       c && !MOBILE ? pinButton(c) : null,
+      c && !MOBILE ? shareButton(c) : null,
       c && !MOBILE ? archiveButton(c) : null,
     ].filter(Boolean);
     return {
@@ -128,6 +130,10 @@ function highlightsButton(c: ChatItem) {
 function pinButton(c: ChatItem) {
   const label = c.pinned ? "Unpin" : "Pin to top";
   return createElement("button", { type: "button", className: c.pinned ? "dbtn quiet pin-btn on" : "dbtn quiet pin-btn", key: "pin", title: label, "aria-label": label, "aria-pressed": c.pinned, onClick: () => { void setPinned(c, !c.pinned); } }, createElement(Icon, { name: "pin", size: 14 }));
+}
+
+function shareButton(c: ChatItem) {
+  return createElement("button", { type: "button", className: "dbtn quiet pin-btn", key: "share", title: "Share", "aria-label": "Share", onClick: () => { openShare(c); } }, createElement(Icon, { name: "share", size: 14 }));
 }
 
 function archiveButton(c: ChatItem) {

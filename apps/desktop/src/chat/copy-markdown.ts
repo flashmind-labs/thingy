@@ -5,19 +5,26 @@ const markdown = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fen
 markdown.use(gfm);
 markdown.escape = text => text;
 
+/// Takes out of `copy` what the page put into a text: its buttons, and where a link goes. A
+/// picture that was not loaded leaves its address as words, so no copy of it loads by itself.
+function withoutControls(copy: ParentNode) {
+  for (const picture of copy.querySelectorAll<HTMLElement>(".dheldpic")) picture.replaceWith(`[${picture.getAttribute("aria-label")?.replace("Load picture", "Picture") ?? "Picture"}]`);
+  for (const control of copy.querySelectorAll("button, .dlinkto")) control.remove();
+}
+
 /// The markdown of a rendered quote, without its copy buttons. Turndown reads
 /// a detached copy, so the page is left as it is.
 export function quotedMarkdown(quote: Element): string {
   const container = document.createElement("div");
   container.append(...[...quote.childNodes].map(node => node.cloneNode(true)));
-  container.querySelectorAll("button").forEach(button => button.remove());
+  withoutControls(container);
   return markdown.turndown(container);
 }
 
 /// The markdown of the selected part of a reply, without its copy buttons.
 export function rangeMarkdown(range: Range): string {
   const fragment = range.cloneContents();
-  fragment.querySelectorAll("button").forEach(button => button.remove());
+  withoutControls(fragment);
 
   const inside = range.commonAncestorContainer;
   const el = inside instanceof Element ? inside : inside.parentElement;

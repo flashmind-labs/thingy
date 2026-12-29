@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { OrbAsks } from "../chat/approvals.ts";
+import { onlyOnce, OrbAsks } from "../chat/approvals.ts";
 import { AppLogo } from "../chat/applogo-view.tsx";
 import { invoke, Channel, listen } from "../ui/tauri.ts";
 import { ZOOMED } from "../ui/zoom-state.ts";
@@ -258,7 +258,7 @@ export function Avatar() {
   }
 
   const behind = asks.current.count - 1;
-  const grant = /for a routine$|^install |^remove an MCP server$|^change an MCP proxy$/.test(waiting?.approval.action ?? "");
+  const grant = onlyOnce(waiting?.approval.action);
   const shownAsk = waiting ? askedCard(waiting.approval) : null;
   const fields = shownAsk?.fields.slice(0, 3) ?? [];
   const more = (shownAsk?.fields.length ?? 0) - fields.length;

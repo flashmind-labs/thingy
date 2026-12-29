@@ -6,6 +6,8 @@ import { pane } from "../bar/pane.ts";
 import { live, S, type View } from "../bar/core.ts";
 import { nextChat, withPin } from "../bar/recent-state.ts";
 import { refreshHints } from "../bar/hints.ts";
+import { openShareLink } from "../share/incoming-view.tsx";
+import { openShare } from "../share/share-view.tsx";
 import { confirmSheet, openMenu, renameSheet } from "../ui/menu.ts";
 import { openNewWindow } from "./pane.ts";
 import { type ChatItem, type GroupHead, type HeadAction, state, type GroupSlot, type SidebarGroup, groups } from "./state.ts";
@@ -17,7 +19,7 @@ import { onSettingsChange, openSettings, settingsIsOpen } from "../settings/shee
 import { IC, ICON } from "../ui/icons.tsx";
 import { createElement, type ReactNode } from "react";
 import { placeWindowParts } from "./window-root.ts";
-import { windowHost } from "./window-shell.tsx";
+import { closeDrawer, windowHost } from "./window-shell.tsx";
 import { SidebarShell, SidebarItem, SidebarGroup as SidebarGroupView, type SideFooter, type SideLink } from "./sidebar-shell.tsx";
 import { SidebarBotGroup, SidebarChatRow } from "./sidebar-rows.tsx";
 import { splitChatsByBot, type Bot } from "../lists/bots-state.ts";
@@ -239,6 +241,7 @@ function chatMenu(e: MouseEvent, c: ChatItem) {
     ...(MOBILE ? [] : [{ label: "Open in new window", on: () => openNewWindow({ chat: { session: c.id } }) }]),
     { label: c.pinned ? "Unpin" : "Pin to top", on: () => setPinned(c, !c.pinned) },
     { label: c.unread ? "Mark as read" : "Mark as unread", on: () => setUnread(c, !c.unread) },
+    { label: "Share…", on: () => { closeDrawer(); openShare(c); } },
     { label: c.archived ? "Restore" : "Archive", on: () => setArchived(c, !c.archived) },
     { label: "Rename…", on: () => renameSheet({ title: "Rename chat", value: c.title, run: async title => { await invoke("rename_session", { id: c.id, title }); await reloadChats(); } }) },
     { label: "Delete…", warn: true, on: () => deleteChat(c) },
@@ -334,9 +337,11 @@ function chatsHead(): GroupHead {
   const archived = chatListView === "archived";
   const archive: HeadAction = { label: "Archived chats", icon: "archive", pressed: archived, run: () => { showChats(archived ? "open" : "archived"); } };
   const newChat: HeadAction = { label: "New chat", icon: "new", pressed: false, run: () => { go({ chat: { session: null, botId: null } }); } };
+  const shareLink: HeadAction = { label: "Open a share link", icon: "link", pressed: false, run: () => { closeDrawer(); openShareLink(); } };
   // The same buttons in both views, so the archive button stays under the pointer to go back.
-  if (archived) return { title: "Archived", onTitle: () => { showChats("open"); }, back: true, actions: [archive, newChat] };
-  return { title: "Chats", onTitle: () => { go("chats"); }, back: false, actions: [archive, newChat] };
+  const actions = [shareLink, archive, newChat];
+  if (archived) return { title: "Archived", onTitle: () => { showChats("open"); }, back: true, actions };
+  return { title: "Chats", onTitle: () => { go("chats"); }, back: false, actions };
 }
 
 registerSidebarGroup<ChatItem>("chats", {

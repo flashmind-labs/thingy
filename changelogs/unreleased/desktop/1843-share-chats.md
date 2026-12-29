@@ -1,0 +1,15 @@
+### Added
+
+- Desktop, phone and web: share a text copy of a chat with a person who runs their own Thingy. Share, beside Archive and
+  in the chat's menu, shows what they get and copies a link that works once, for 7 days. An open link shows in its chat,
+  where you can cancel it.
+- Desktop, phone and web: the bell shows who asks for a chat, with a code to check with them before you approve. You can
+  save a person under a name, and make links that only they can use.
+- Desktop, phone and web: open a share link from the chat list or the search, or click it on a Mac. Thingy says whose link
+  it is before it asks for the chat, then shows the text so you can add or discard it.
+- Desktop, phone and web: a chat that someone shared says who shared it and where their messages end. Pictures in it load
+  only when you click them, links show where they go, and their messages draw no cards.
+
+### Fixed
+
+- Desktop, phone and web: a dialog with a question no longer runs off the side of a narrow screen.

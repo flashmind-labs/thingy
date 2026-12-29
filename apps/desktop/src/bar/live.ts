@@ -1,7 +1,7 @@
 import { turnState } from "../chat/turn-state.ts";
 import { turnsOf } from "../chat/transcript.ts";
 import { askText, newTurn, removeChatSuggestions, setPrompt } from "../chat/turns.ts";
-import { approvalNotice, type Decision, forRoutine, settle } from "../chat/approval-cards.ts";
+import { approvalNotice, type Decision, onlyOnce, settle } from "../chat/approval-cards.ts";
 import { body, focusAsk, forgetChat, renderChat, setChatDock, scrollDown } from "../chat/chat.ts";
 import { followAnswered, startRun } from "../chat/runs.ts";
 import { touch } from "../chat/chats.ts";
@@ -120,7 +120,7 @@ export function liveParts(v: LiveView) {
     : waiting ? "Thingy goes on once you answer"
     : v.hears && mode === "listen" && !v.pause_sends ? "Say “send” when you are done"
     : "";
-  const grant = asked && (e?.approval ? e.approval.once : forRoutine((asked as HeldQuestion).action));
+  const grant = asked && (e?.approval ? e.approval.once : onlyOnce((asked as HeldQuestion).action));
   // While a reply is written or read out it can be cancelled, on the server too.
   const replying = !note && (v.phase === "thinking" || v.phase === "speaking");
   const keys = note ? [["esc", "dismiss"]]

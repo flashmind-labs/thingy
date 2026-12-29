@@ -1,6 +1,6 @@
 import { sourceSite } from "../ui/format.ts";
 import { turnState } from "./turn-state.ts";
-import { batchViews, placeTurns, prependTurns, setView, shownTurn, transcriptRevision, turnElement, turnsOf, viewOf, type Turn } from "./transcript.ts";
+import { batchViews, placeTurns, prependTurns, setShared, setView, shownTurn, transcriptRevision, turnElement, turnsOf, viewOf, type Turn } from "./transcript.ts";
 import { savedCard } from "./shown-state.ts";
 import { turnAt } from "./jump-state.ts";
 import { askText, drawWork, failed, makeTurn, newTurn, suggestions, toolOutput } from "./turns.ts";
@@ -20,6 +20,7 @@ import { replyActs, stoppedRow, stoppedView } from "./rerun.ts";
 import { QUIET_TOOLS, stepLabel } from "./tools.ts";
 import { HISTORY_CHUNK, chatGone, windowStart } from "./history-state.ts";
 import { keepWaitingQuestions } from "../bar/work.ts";
+import { senders } from "../share/shares.ts";
 import { invoke } from "../ui/tauri.ts";
 import type { AgentRun, ChatBody, Step, StepOutput } from "../ui/turn.ts";
 
@@ -99,10 +100,11 @@ const stoppedSaid: Record<StoppedWhy, string> = { stopped: "Stopped", cut_off: "
 
 /// One message of a chat, as `open_session` lists it (`Turn`).
 export type HistoryTurn =
-  | { role: "user"; text: string; html: string; at: number; images: ImageRef[]; model: string; thinking: string }
+  | { role: "user"; text: string; html: string; at: number; images: ImageRef[]; model: string; thinking: string; copied: boolean }
   /// `cut_short`: it ended before its reply did, so its last call stays in view.
   /// `stopped`: the user stopped it or a restart cut it off.
-  | { role: "assistant"; at: number | null; steps: ReplyStep[]; replies: string[]; model: string; cut_short: boolean; stopped: StoppedWhy | null }
+  /// `copied`, here and above: it came with a chat that another person shared.
+  | { role: "assistant"; at: number | null; steps: ReplyStep[]; replies: string[]; model: string; cut_short: boolean; stopped: StoppedWhy | null; copied: boolean }
   | { role: "scheduled"; label: string }
   | ({ role: "approval" } & Asking);
 
@@ -275,6 +277,7 @@ export function drawHistory(id: string, turns: HistoryTurn[]) {
   const kept = turns.findIndex(t => t.role === "user" && t.at === shown);
   const start = kept >= 0 ? kept : windowStart(turns.map(t => t.role), HISTORY_CHUNK);
   undrawn.set(b, turns.slice(0, start));
+  if (senders.getState()[id] || turns.some(t => "copied" in t && t.copied === true)) setShared(b);
 
   if (!watching.has(b)) {
     watching.add(b);
@@ -340,7 +343,7 @@ function buildTurns(id: string, b: ChatBody, turns: HistoryTurn[]) {
       turn = drawTurn(t.text, t.images);
       turnState(turn).user = true;
       turnState(turn).messageAt = t.at;
-      setView(turn, t.text && t.html ? { at: t.at, prompt: t.html } : { at: t.at });
+      setView(turn, { at: t.at, copied: t.copied === true, ...t.text && t.html ? { prompt: t.html } : {} });
     } else if (t.role === "scheduled") {
       // The server started this turn: a small line, not a message the user sent.
       turn = drawTurn("");
@@ -348,7 +351,10 @@ function buildTurns(id: string, b: ChatBody, turns: HistoryTurn[]) {
       turnState(turn).user = false;
     } else if (t.role === "assistant") {
       turn ??= drawTurn("");
-      const steps = t.steps.map((x): ReplyStep => x.kind === "text" ? { kind: "text", html: answerHtml(x.html) } : x);
+      const copied = t.copied === true;
+      setView(turn, { copied });
+      // Another person's text gets its copy controls as it is drawn (`drawnHtml`).
+      const steps = t.steps.map((x): ReplyStep => x.kind === "text" && !copied ? { kind: "text", html: answerHtml(x.html) } : x);
       turnState(turn).steps.push(...savedSteps(steps, savedCall));
       for (const x of t.steps) if (x.kind === "tool") for (const call of [x, ...x.agent?.steps ?? []]) toolOutput(turn, call, savedCard(call));
       last = t.replies.length ? { turn, replies: t.replies } : null;
@@ -444,6 +450,7 @@ function mergeTurn(old: Turn, fresh: Turn) {
     : was.stopped;
 
   setView(old, {
+    copied: next.copied,
     system: next.system === null ? was.system : changedPart(was.system, next.system),
     prompt: was.prompt ?? next.prompt,
     pictures: was.pictures ?? next.pictures,

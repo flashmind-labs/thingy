@@ -52,16 +52,16 @@ export function unreadCount(items: Item[]): number {
   return items.filter(i => !i.read).length;
 }
 
-/// The badge's text, empty when everything is read.
-export function badge(items: Item[]): string {
-  const n = unreadCount(items);
+/// The badge's text, empty when everything is read and none of `waiting`, the shares that ask for the user.
+export function badge(items: Item[], waiting: number): string {
+  const n = unreadCount(items) + waiting;
   if (!n) return "";
   return n > BADGE_MAX ? `${BADGE_MAX}+` : String(n);
 }
 
 /// The bell's spoken name.
-export function bellLabel(items: Item[]): string {
-  const n = unreadCount(items);
+export function bellLabel(items: Item[], waiting: number): string {
+  const n = unreadCount(items) + waiting;
   return n ? `Notifications, ${n} unread` : "Notifications";
 }
 

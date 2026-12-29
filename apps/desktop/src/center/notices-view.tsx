@@ -1,16 +1,19 @@
 import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { SharesInBell } from "../share/requests-view.tsx";
+import { waitingShares, type IncomingShare, type ShareRequest } from "../share/share-state.ts";
 import { formatAgo } from "../ui/format.ts";
 import { IC } from "../ui/icons.tsx";
 import { badge, bellLabel, subLine, unreadCount, type Item } from "./notices-state.ts";
 
 interface Props {
   items: Item[]; open: boolean; shown: Item | null;
+  requests: readonly ShareRequest[]; incoming: readonly IncomingShare[]; openShare(id: string): void;
   toggle(): void; back(): void; dismiss(ids: string[]): void; openItem(item: Item): void; reply(item: Item, text: string): void;
 }
 const BELL = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg>';
 export function NoticesView(p: Props) {
-  const count = badge(p.items), shown = p.shown;
-  return <><button type="button" className="nt-bell" title="Notifications (⌘B)" aria-label={bellLabel(p.items)} aria-expanded={p.open} onClick={p.toggle}><span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: BELL }} />{count && <span className="nt-n">{count}</span>}</button>{p.open && (shown ? <Opened key={shown.id} item={shown} p={p} /> : <List p={p} />)}</>;
+  const waiting = waitingShares(p.requests, p.incoming), count = badge(p.items, waiting), shown = p.shown;
+  return <><button type="button" className="nt-bell" title="Notifications (⌘B)" aria-label={bellLabel(p.items, waiting)} aria-expanded={p.open} onClick={p.toggle}><span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: BELL }} />{count && <span className="nt-n">{count}</span>}</button>{p.open && (shown ? <Opened key={shown.id} item={shown} p={p} /> : <List p={p} />)}</>;
 }
 function List({ p }: { p: Props }) {
   const unread = unreadCount(p.items), list = useRef<HTMLDivElement>(null);
@@ -26,7 +29,7 @@ function List({ p }: { p: Props }) {
     const row = rows[next];
     if (row instanceof HTMLElement) row.focus();
   };
-  return <div className="nt-pop" tabIndex={-1} onKeyDown={move}><div className="nt-h"><b>Notifications</b>{!!unread && <span>{unread} unread</span>}{!!p.items.length && <button type="button" className="dbtn small quiet" onClick={() => p.dismiss(p.items.map(i => i.id))}>Clear</button>}</div><div className="nt-list" ref={list}>{p.items.length ? p.items.map(i => <Row key={i.id} item={i} p={p} />) : <div className="nt-empty">No notifications</div>}</div></div>;
+  return <div className="nt-pop" tabIndex={-1} onKeyDown={move}><div className="nt-h"><b>Notifications</b>{!!unread && <span>{unread} unread</span>}{!!p.items.length && <button type="button" className="dbtn small quiet" onClick={() => p.dismiss(p.items.map(i => i.id))}>Clear</button>}</div><div className="nt-list" ref={list}><SharesInBell requests={p.requests} incoming={p.incoming} open={p.openShare} />{p.items.length || p.requests.length || p.incoming.length ? p.items.map(i => <Row key={i.id} item={i} p={p} />) : <div className="nt-empty">No notifications</div>}</div></div>;
 }
 function Row({ item: i, p }: { item: Item; p: Props }) {
   return <div className={`nt-row${i.read ? "" : " unread"}`} tabIndex={0} data-id={i.id} role="button" onClick={() => p.openItem(i)} onKeyDown={e => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); p.openItem(i); } }}><span className="nt-dot" /><span className="nt-t"><b>{i.title}</b><span>{subLine(i, formatAgo(i.at, "short"))}</span></span><button type="button" className="dbtn quiet" aria-label="Dismiss" title="Dismiss" onClick={e => { e.stopPropagation(); p.dismiss([i.id]); }} dangerouslySetInnerHTML={{ __html: IC.x }} /></div>;

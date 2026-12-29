@@ -28,6 +28,7 @@ import { fileKind, fileSize, GONE, GONE_PIC, loadPic, openFile, openViewer, pict
 import { VOICE_ICON } from "../bar/live.ts";
 import { drawOpenUi, dropOpenUi } from "../ui/openui.tsx";
 import { paneShown } from "../ui/active.ts";
+import { drawnHtml, type TextOrigin } from "../share/other-text.ts";
 import { fadeIn, reducedMotion } from "../ui/dom.ts";
 import { patchHtml, textLength } from "../ui/patch-html.ts";
 import { chatAsk } from "./chat-shell.tsx";
@@ -49,27 +50,31 @@ import { approvalDock, placeTurnElement, setView, type ApprovalView, type Choice
 // chat. A turn draws again only when its view changes.
 
 export function TranscriptView({ store, body }: { store: StoreApi<TranscriptState>; body: ChatBody }) {
-  const { turns, background } = useStore(store);
+  const { turns, background, shared } = useStore(store);
   const dock = useStore(approvalDock, ({ at }) => at?.body === body ? at.host : null);
   const waiting = dock ? turns.findLast(view => view.approval) ?? null : null;
   // A prompt cannot be edited while the chat answers or waits on a card.
   const locked = turns.some(view => view.work?.running || view.approval);
-  return <>{turns.map(view => <TurnRow key={view.turn.key} view={view} locked={locked} docked={view === waiting} />)}{dock && <DockedApproval value={waiting?.approval ?? null} host={dock} />}{background && <div className="dworkq dgrid8"><BackgroundView value={background} /></div>}</>;
+  const lastCopied = turns.findLastIndex(view => view.copied);
+  return <>{turns.map((view, index) => <Fragment key={view.turn.key}><TurnRow view={view} locked={locked} docked={view === waiting} shared={shared} />{index === lastCopied && <div className="dshared-end" role="separator" aria-label={SHARED_END}>{SHARED_END}</div>}</Fragment>)}{dock && <DockedApproval value={waiting?.approval ?? null} host={dock} />}{background && <div className="dworkq dgrid8"><BackgroundView value={background} /></div>}</>;
 }
 
-const TurnRow = memo(function TurnRow({ view, locked, docked }: { view: TurnView; locked: boolean; docked: boolean }) {
-  const { turn } = view;
+const SHARED_END = "The shared chat ends here. Your own messages start below.";
+
+const TurnRow = memo(function TurnRow({ view, locked, docked, shared }: { view: TurnView; locked: boolean; docked: boolean; shared: boolean }) {
+  const { turn, copied } = view;
+  const origin: TextOrigin = copied ? "shared" : shared ? "beside_shared" : "own";
   // What comes after the turn was seen running arrives; a turn read back is there at once.
   const live = useRef(false);
   live.current ||= !!view.work?.running;
-  return <div className="turn dcoderlog" data-at={view.at ?? undefined} ref={element => placeTurnElement(turn, element)}>
+  return <div className={`turn dcoderlog${copied ? " copied" : ""}`} data-at={view.at ?? undefined} ref={element => placeTurnElement(turn, element)}>
     {view.system !== null && <div className="dsystem" role="separator">{view.system}</div>}
-    {view.prompt !== null && <Prompt turn={turn} html={view.prompt} fresh={view.fresh} locked={locked} onShown={() => setView(turn, { fresh: false })} />}
+    {view.prompt !== null && <Prompt turn={turn} html={view.prompt} origin={origin} fresh={view.fresh} locked={locked} onShown={() => setView(turn, { fresh: false })} />}
     {view.steered && <div className="dmuted dsteered">Sent during the reply</div>}
     {view.pictures && <div className="dpics"><PromptPictures images={view.pictures} /></div>}
     {view.files && <div className="dachips"><Files files={view.files} /></div>}
     {view.at !== null && <MessageTime at={view.at} />}
-    {view.work && <WorkFlow value={view.work} />}
+    {view.work && <WorkFlow value={view.work} origin={origin} />}
     {view.sent && <SentBox sent={view.sent} live={live.current} />}
     {view.sources.length > 0 && <Arriving live={live.current} className="dsources" label="Sources"><Sources items={view.sources} open={url => void invoke("open_url", { url }).catch(() => {})} /></Arriving>}
     {view.approval && !docked && <Arriving live={live.current} className="dcard"><Approval value={view.approval} docked={false} /></Arriving>}
@@ -77,7 +82,7 @@ const TurnRow = memo(function TurnRow({ view, locked, docked }: { view: TurnView
     {view.secret && <SecretCard value={view.secret} />}
     {view.choice && <ChoiceCard value={view.choice} />}
     {view.error !== null && <Arriving live={live.current} className="derrcard"><b>The turn did not finish</b><span>{view.error}</span></Arriving>}
-    {view.stopped && <Stopped value={view.stopped} />}
+    {view.stopped && <Stopped value={copied ? { ...view.stopped, retry: null } : view.stopped} />}
     {view.replies && <Arriving live={live.current} className="dreplies"><Suggestions replies={view.replies.list} send={view.replies.send} /></Arriving>}
     {view.actions && <Arriving live={live.current} className="dreplyacts"><ReplyActionsView value={view.actions} /></Arriving>}
   </div>;
@@ -121,12 +126,14 @@ function selecting(node: HTMLElement | null) {
   return !!node && !!selection && !selection.isCollapsed && selection.containsNode(node, true);
 }
 
-/// What the user said. A prompt sent just now fades in once. Edit opens it as a field in its place.
-function Prompt({ turn, html, fresh, locked, onShown }: { turn: Turn; html: string; fresh: boolean; locked: boolean; onShown(): void }) {
-  const box = useArrival<HTMLDivElement>(fresh), shown = useHeld(html, box);
+/// What the user said, or the person who shared the chat. A prompt sent just now fades in once.
+/// Edit opens the user's own as a field in its place.
+function Prompt({ turn, html, origin, fresh, locked, onShown }: { turn: Turn; html: string; origin: TextOrigin; fresh: boolean; locked: boolean; onShown(): void }) {
+  const box = useArrival<HTMLDivElement>(fresh), safe = useMemo(() => drawnHtml(html, origin), [html, origin]), shown = useHeld(safe, box);
+  const theirs = origin === "shared";
   const [editing, setEditing] = useState(false);
   if (editing) return <PromptEditor turn={turn} locked={locked} close={() => setEditing(false)} />;
-  return <div className={`dcoderen user md${fresh ? " fresh" : ""}`} ref={box} onAnimationEnd={event => { if (fresh && event.target === event.currentTarget) onShown(); }}><b>You</b><div className="said" dangerouslySetInnerHTML={{ __html: shown }} />{!locked && <button type="button" className="dcopy dprompt-edit-open" data-act="editPrompt" aria-label="Edit message" title="Edit" onClick={() => setEditing(true)}><Icon name="edit" /></button>}</div>;
+  return <div className={`dcoderen user md${fresh ? " fresh" : ""}`} ref={box} onAnimationEnd={event => { if (fresh && event.target === event.currentTarget) onShown(); }}><b>{theirs ? "Them" : "You"}</b><div className="said" dangerouslySetInnerHTML={{ __html: shown }} />{!locked && !theirs && <button type="button" className="dcopy dprompt-edit-open" data-act="editPrompt" aria-label="Edit message" title="Edit" onClick={() => setEditing(true)}><Icon name="edit" /></button>}</div>;
 }
 
 /// What the turn did and wrote, in order: boxes of thoughts and tool calls
@@ -134,7 +141,7 @@ function Prompt({ turn, html, fresh, locked, onShown }: { turn: Turn; html: stri
 /// it. The heading heads the first box, the live line ends the last, or
 /// follows the text or question that came after it. While the turn writes
 /// its last text, a caret breathes at that text's end.
-function WorkFlow({ value }: { value: WorkView }) {
+function WorkFlow({ value, origin }: { value: WorkView; origin: TextOrigin }) {
   const endsInText = value.blocks.at(-1)?.kind === "text";
   const trailing = value.live !== null && value.blocks.at(-1)?.kind !== "work";
   const writing = value.running && value.live === null && endsInText;
@@ -142,7 +149,7 @@ function WorkFlow({ value }: { value: WorkView }) {
   const last = value.blocks.length - 1;
   const draw = (block: WorkBlock, index: number) => {
     switch (block.kind) {
-      case "text": return <Reply key={block.key} html={block.html} face={block.face} writing={writing && index === last} last={index === last} running={value.running && index === last} />;
+      case "text": return <Reply key={block.key} html={block.html} origin={origin} face={block.face && origin !== "shared"} writing={writing && index === last} last={index === last} running={value.running && index === last} />;
       case "choice": return <AnsweredChoiceCard key={block.key} choice={block.choice} />;
       case "work": return <WorkBox key={block.key} box={block.key} work={value} rows={block.rows} heading={index === 0 ? value.heading : null} fold={block.fold} live={index === lastWork ? value.live : null} />;
     }
@@ -158,8 +165,9 @@ const NO_ROWS: readonly WorkRow[] = [];
 /// in a block, not a `display: contents` box: WebKit finds no paragraph end
 /// through one, so a triple click ran on into the next blocks. While it is
 /// written it types out, and goes on to its end unless something follows it.
-const Reply = memo(function Reply({ html, face, writing, last, running }: { html: string; face: boolean; writing: boolean; last: boolean; running: boolean }) {
+const Reply = memo(function Reply({ html: written, origin, face, writing, last, running }: { html: string; origin: TextOrigin; face: boolean; writing: boolean; last: boolean; running: boolean }) {
   const box = useRef<HTMLDivElement>(null);
+  const html = useMemo(() => drawnHtml(written, origin), [written, origin]);
 
   useLayoutEffect(() => {
     if (!box.current) return;

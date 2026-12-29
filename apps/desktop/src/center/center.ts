@@ -25,6 +25,8 @@ import { openSettings, closeSettings } from "../settings/sheet.ts";
 import { mountServerConnection } from "../ui/server-connection.tsx";
 import { followSkin } from "../ui/skin.ts";
 import { openReport } from "../report/report.ts";
+import { openGivenLink } from "../share/incoming-view.tsx";
+import { followLinks, loadShares, mountShares } from "../share/shares.ts";
 import { toggleShortcuts } from "../ui/shortcutsheet.tsx";
 import { guardClicks } from "../ui/clickguard.ts";
 import { dialogOpen } from "../ui/parts.ts";
@@ -42,6 +44,7 @@ followSkin();
 guardClicks();
 mountServerConnection();
 mountNotices();
+mountShares();
 mountCredits();
 mountContext();
 mountChatRoutines();
@@ -136,6 +139,7 @@ async function readStatus() {
     introduceOnceConnected();
     openConnect();
   } else if (state.subscribed) void continueIntro();
+  void loadShares();
 }
 
 /// Pane views that sign this app in.
@@ -179,4 +183,4 @@ for (const name of ["sessions-changed", "reconnected"]) listen(name, () => chats
 
 // A reload starts with no chat open, as the window just opened does. The first page is what
 // the bar or the tray asked for, else the home.
-void Promise.all([readPending(), readStatus(), invoke("new_chat").catch(() => {})]).then(([pending]) => showPending(pending, true));
+void Promise.all([readPending(), readStatus(), invoke("new_chat").catch(() => {})]).then(([pending]) => { showPending(pending, true); followLinks(openGivenLink); });

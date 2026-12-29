@@ -20,7 +20,7 @@ export const state = {
 /// A button at the right of a group's heading.
 export interface HeadAction {
   label: string;
-  icon: "new" | "archive";
+  icon: "new" | "archive" | "link";
   pressed: boolean;
   run(): void;
 }

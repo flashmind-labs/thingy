@@ -7,6 +7,8 @@ import { openSession } from "./history.ts";
 import { esc } from "../ui/format.ts";
 import { ICON } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
+import { openShare } from "../share/share-view.tsx";
+import { noteSenders } from "../share/shares.ts";
 import { paneShown } from "../ui/active.ts";
 import { MOBILE } from "../ui/platform.ts";
 
@@ -25,6 +27,8 @@ export interface SessionSummary {
   archived: boolean;
   /// Thingy replied since it was last read.
   unread: boolean;
+  /// Who shared it with the user: a name they saved, or a code. Absent from older servers.
+  shared_from?: string | null;
   snippet?: string;
 }
 
@@ -37,9 +41,10 @@ interface SessionMatch {
 
 /// A chat action, as the row buttons name it.
 export type ChatAction =
-  | "rename" | "delete" | "cancel" | "rename-save" | "delete-yes" | "pin" | "archive" | "unread";
+  | "rename" | "delete" | "cancel" | "rename-save" | "delete-yes" | "pin" | "archive" | "unread" | "share";
 
 export function rows(sessions: SessionSummary[]) {
+  noteSenders(sessions);
   const all: ChatRow[] = sessions.map(s => ({ id: s.id, title: s.title || "New chat", pinned: s.pinned, updated_at: s.updated_at, bot_id: s.bot_id ?? null, archived: Boolean(s.archived), unread: Boolean(s.unread), snippet: s.snippet })).sort(byRecent);
   // Archived chats come last, with their own limit, so they never push others out.
   return [false, true].flatMap(archived => all.filter(c => c.archived === archived).slice(0, 50));
@@ -205,6 +210,9 @@ export async function chatAction(a: ChatAction) {
         break;
       case "pin":
         await pinRow(c);
+        break;
+      case "share":
+        openShare(c);
         break;
       case "unread":
         await invoke(c.unread ? "read_session" : "unread_session", { id: c.id });

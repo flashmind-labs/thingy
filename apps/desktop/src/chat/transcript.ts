@@ -66,6 +66,8 @@ export interface Sent { pictures: readonly SentImage[]; items: readonly SentItem
 /// a part out.
 export interface TurnView {
   turn: Turn;
+  /// Another person wrote it: it came with a chat they shared.
+  copied: boolean;
   /// When the prompt was sent. The saved time replaces the local one on sync.
   at: number | null;
   /// The line of a turn the server started, such as a routine's.
@@ -102,6 +104,8 @@ export interface TurnView {
 export interface TranscriptState {
   turns: readonly TurnView[];
   background: BackgroundQuestions | null;
+  /// Another person shared the chat, so any of its texts can repeat theirs.
+  shared: boolean;
 }
 
 /// Where a waiting approval shows instead of its turn: the prompt of the chat whose `body` is open.
@@ -136,7 +140,7 @@ function transcript(body: ChatBody): Transcript {
   const known = transcripts.get(body);
   if (known) return known;
 
-  const store = createStore<TranscriptState>(() => ({ turns: [], background: null }));
+  const store = createStore<TranscriptState>(() => ({ turns: [], background: null, shared: false }));
   const made: Transcript = { store, view: createDocumentView(body), revision: 0, disposed: false };
   transcripts.set(body, made);
   flushSync(() => made.view.render(createElement(TranscriptView, { store, body })));
@@ -155,7 +159,7 @@ function update(body: ChatBody, change: (state: TranscriptState) => Partial<Tran
 export function createTurn(body: ChatBody, view: Partial<Omit<TurnView, "turn">> = {}): Turn {
   const turn: Turn = { key: ++nextKey, body };
   views.set(turn, {
-    turn, at: null, system: null, prompt: null, fresh: false, steered: false, pictures: null, files: null, work: null,
+    turn, copied: false, at: null, system: null, prompt: null, fresh: false, steered: false, pictures: null, files: null, work: null,
     sent: null, sources: [], approval: null, answered: null, secret: null, choice: null, error: null, stopped: null, actions: null, replies: null, ...view,
   });
   return turn;
@@ -246,6 +250,9 @@ export const transcriptRevision = (body: ChatBody) => transcript(body).revision;
 export function invalidateTranscript(body: ChatBody) { transcript(body).revision++; }
 
 export function setBackground(body: ChatBody, background: BackgroundQuestions | null) { update(body, () => ({ background })); }
+
+/// Another person shared the chat `body` shows.
+export function setShared(body: ChatBody) { if (!transcript(body).store.getState().shared) update(body, () => ({ shared: true })); }
 
 /// The body is on screen again: parts that read while it was away read now.
 
