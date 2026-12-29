@@ -1,11 +1,12 @@
 // What the server says each agent used and changed, and how Settings words it.
 
+import { shortModelName } from "../chat/model-state.ts";
 import type { ModelUse } from "./models-state.ts";
 
 export type AgentName =
   | "chat_turn" | "sub_agent" | "memory_keeper" | "memory_watcher" | "skill_watcher" | "improvement_watcher"
   | "skill_review" | "feed_learner" | "event_triage" | "chat_titler" | "compaction" | "relation_indexer"
-  | "category_filer" | "log_merger" | "memory_curation" | "profile_curator" | "other" | "unknown";
+  | "category_filer" | "log_merger" | "memory_curation" | "profile_curator" | "embeddings" | "other" | "unknown";
 
 export type AgentAction =
   | "memory_added" | "memory_updated" | "memory_forgotten" | "skill_created" | "skill_updated" | "finding_recorded"
@@ -34,6 +35,47 @@ export interface AgentMetrics {
   month: AgentUsage[];
 }
 
+export type UsageGroup = "agent" | "model" | "provider" | "chat";
+
+/// What one row is about.
+export type UsageSubject =
+  | { kind: "agent"; agent: AgentName | null; job: AgentUsage["job"] }
+  | { kind: "model"; model: string }
+  | { kind: "provider"; provider: string | null }
+  /// A null id is work outside the user's chats.
+  | { kind: "chat"; id: string | null; title: string | null }
+  /// The `count` smallest rows, summed.
+  | { kind: "rest"; count: number };
+
+export interface UsageRow {
+  subject: UsageSubject;
+  totals: UsageTotals;
+  /// Input and output tokens in each time span; empty from a server that only has sums.
+  tokens: number[];
+}
+
+export interface UsageBreakdown {
+  /// The most tokens first.
+  rows: UsageRow[];
+  agents: AgentName[];
+  models: string[];
+}
+
+/// What the page asks for.
+export interface UsageAsk {
+  period: Period;
+  by: UsageGroup;
+  /// Only this agent's calls; null for all.
+  agent: AgentName | null;
+  model: string | null;
+}
+
+/// An answer, with what it answers.
+export type UsageShown =
+  | { kind: "spans"; ask: UsageAsk; starts: number[]; use: UsageBreakdown }
+  /// From a server that cannot group, filter or say when.
+  | { kind: "sums"; metrics: AgentMetrics };
+
 export interface AgentLogEntry {
   id: number;
   at_ms: number;
@@ -60,8 +102,10 @@ export type Loaded<T> =
   | { kind: "ready"; value: T };
 
 export interface UsageState {
-  period: Period;
-  metrics: Loaded<AgentMetrics>;
+  ask: UsageAsk;
+  use: Loaded<UsageShown>;
+  /// The answer to `ask` is on its way, and `use` still shows the one before.
+  waiting: boolean;
   log: Loaded<AgentLogPage>;
   /// Older entries are on their way.
   more: boolean;
@@ -71,7 +115,27 @@ export type Period = keyof AgentMetrics;
 
 export const PERIODS: ReadonlyArray<[Period, string]> = [["day", "24 hours"], ["week", "7 days"], ["month", "30 days"]];
 
-export const NEW_USAGE: UsageState = { period: "day", metrics: { kind: "loading" }, log: { kind: "loading" }, more: false };
+export const NEW_USAGE: UsageState = { ask: { period: "day", by: "agent", agent: null, model: null }, use: { kind: "loading" }, waiting: false, log: { kind: "loading" }, more: false };
+
+export const GROUPS: ReadonlyArray<[UsageGroup, string]> = [["agent", "Agent"], ["model", "Model"], ["provider", "Provider"], ["chat", "Chat"]];
+
+const HOUR_MS = 3_600_000;
+
+/// When the time spans of `period` begin, up to `now`: each hour, every 3 hours, or each day, on
+/// the user's own clock.
+export function spanStarts(period: Period, now: number): number[] {
+  const at = new Date(now);
+
+  if (period === "day") {
+    const hour = new Date(now).setMinutes(0, 0, 0);
+    return Array.from({ length: 24 }, (_, i) => hour - (23 - i) * HOUR_MS);
+  }
+
+  const [days, hours] = period === "week" ? [7, [0, 3, 6, 9, 12, 15, 18, 21]] : [30, [0]];
+  return Array.from({ length: days }, (_, i) => at.getDate() - (days - 1 - i))
+    .flatMap(day => hours.map(hour => new Date(at.getFullYear(), at.getMonth(), day, hour).getTime()))
+    .filter(start => start <= now);
+}
 
 /// `page` with the older entries of `older` after it.
 export function withOlder(page: AgentLogPage, older: AgentLogPage): AgentLogPage {
@@ -95,6 +159,7 @@ const AGENTS: Record<AgentName, string> = {
   log_merger: "Log merger",
   memory_curation: "Memory curation",
   profile_curator: "Profile curator",
+  embeddings: "Embeddings",
   other: "Other",
   unknown: "Another agent",
 };
@@ -115,9 +180,89 @@ const JOBS: Record<NonNullable<AgentUsage["job"]>, string> = {
 
 export const agentName = (agent: AgentName) => AGENTS[agent] ?? AGENTS.unknown;
 
-export function usageName(row: AgentUsage): string {
-  if (row.agent !== null) return agentName(row.agent);
-  return row.job === null ? "Earlier calls" : `Earlier: ${JOBS[row.job] ?? JOBS.unknown}`;
+export function subjectName(subject: UsageSubject): string {
+  switch (subject.kind) {
+    case "agent":
+      if (subject.agent !== null) return agentName(subject.agent);
+      return subject.job === null ? "Earlier calls" : `Earlier: ${JOBS[subject.job] ?? JOBS.unknown}`;
+    case "model": return shortModelName(subject.model);
+    case "provider": return subject.provider ?? "Provider not reported";
+    case "chat": return subject.id === null ? "Outside your chats" : subject.title ?? "Conversation";
+    case "rest": return `${subject.count} more`;
+  }
+}
+
+export function subjectKey(subject: UsageSubject): string {
+  switch (subject.kind) {
+    case "agent": return `agent:${subject.agent}:${subject.job}`;
+    case "model": return `model:${subject.model}`;
+    case "provider": return `provider:${subject.provider}`;
+    case "chat": return `chat:${subject.id}`;
+    case "rest": return "rest";
+  }
+}
+
+/// What a click on a row asks for: an agent by model, or a model by agent.
+export function within(ask: UsageAsk, subject: UsageSubject): UsageAsk | null {
+  if (subject.kind === "agent" && subject.agent !== null && subject.agent !== "unknown") return { ...ask, by: "model", agent: subject.agent };
+  if (subject.kind === "model") return { ...ask, by: "agent", model: subject.model };
+  return null;
+}
+
+/// Input holds the cached tokens already.
+export const allTokens = (totals: UsageTotals) => totals.input_tokens + totals.output_tokens;
+
+export function sumTotals(rows: UsageRow[]): UsageTotals {
+  const sum: UsageTotals = { calls: 0, input_tokens: 0, output_tokens: 0, cached_tokens: 0, cost: 0 };
+
+  for (const { totals } of rows) {
+    sum.calls += totals.calls;
+    sum.input_tokens += totals.input_tokens;
+    sum.output_tokens += totals.output_tokens;
+    sum.cached_tokens += totals.cached_tokens;
+    sum.cost += totals.cost;
+  }
+
+  return sum;
+}
+
+/// The rows of a server that only has sums, the most tokens first.
+export function sumRows(uses: AgentUsage[]): UsageRow[] {
+  return uses
+    .map(({ agent, job, totals }): UsageRow => ({ subject: { kind: "agent", agent, job }, totals, tokens: [] }))
+    .sort((a, b) => allTokens(b.totals) - allTokens(a.totals));
+}
+
+/// Rows with a line and a color of their own; the chart sums the others.
+export const COLORED = 5;
+
+export interface UsageLine {
+  name: string;
+  /// The place of its color, or null for the sum of the smaller rows.
+  color: number | null;
+  tokens: number[];
+}
+
+export function usageLines(rows: UsageRow[]): UsageLine[] {
+  const lines = rows.slice(0, COLORED).map((row, i): UsageLine => ({ name: subjectName(row.subject), color: i, tokens: row.tokens }));
+  const others = rows.slice(COLORED), first = others[0];
+  if (!first) return lines;
+
+  const count = others.reduce((sum, { subject }) => sum + (subject.kind === "rest" ? subject.count : 1), 0);
+  return [...lines, { name: `${count} more`, color: null, tokens: first.tokens.map((_, i) => others.reduce((sum, row) => sum + (row.tokens[i] ?? 0), 0)) }];
+}
+
+/// A round step that takes at most four to reach `top`.
+export function axisStep(top: number): number {
+  const rough = Math.max(1, top / 4), unit = 10 ** Math.floor(Math.log10(rough));
+  return unit * ([1, 2, 2.5, 5].find(factor => unit * factor >= rough) ?? 10);
+}
+
+/// "50%", and "<1%" for a little.
+export function share(part: number, whole: number): string {
+  if (part === 0 || whole === 0) return "0%";
+  const percent = part / whole * 100;
+  return percent < 1 ? "<1%" : `${Math.round(percent)}%`;
 }
 
 /// What each action did. `about` is how its chat follows the words.

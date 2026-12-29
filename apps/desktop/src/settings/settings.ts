@@ -24,7 +24,7 @@ import type { WebhooksState } from "./webhooks-state.ts";
 import { ListenersView } from "./listeners-view.tsx";
 import type { Listener } from "./listeners-state.ts";
 import { UsageView } from "./usage-view.tsx";
-import { NEW_USAGE, withOlder, type AgentLogPage, type AgentMetrics, type Loaded, type Period, type UsageState } from "./usage-state.ts";
+import { NEW_USAGE, spanStarts, withOlder, type AgentLogPage, type AgentMetrics, type Loaded, type UsageAsk, type UsageBreakdown, type UsageShown, type UsageState } from "./usage-state.ts";
 import { MobileSettingsRoot, SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading } from "./settings-shell-view.tsx";
 import { MOBILE } from "../ui/platform.ts";
 import type { PanePage } from "../bar/pane.ts";
@@ -768,7 +768,7 @@ function localView(kind: LocalView): ReactNode {
     case "instructions": return SET.instructions !== null ? createElement(InstructionsView, { saved: SET.instructions, update: keepInstructions }) : null;
     case "webhooks": return SET.webhooks ? createElement(WebhooksView, { startAdding: startsAdding(), state: SET.webhooks, update: editWebhooks, openCloudflare: () => goTo(openSub(CLOUDFLARE_SUB)) }) : null;
     case "listeners": return SET.listeners ? createElement(ListenersView, { listeners: SET.listeners, update: showListeners }) : null;
-    case "usage": return createElement(UsageView, { state: SET.usage, pick: pickPeriod, openChat: openLoggedChat, older: () => void readOlder() });
+    case "usage": return createElement(UsageView, { state: SET.usage, pick: askUsage, openChat: openLoggedChat, older: () => void readOlder() });
 
   }
 }
@@ -929,13 +929,25 @@ function showListeners(list: Listener[]) {
 }
 
 // Each read of the log drops the older pages asked for before it.
-const metricsRead = latest();
+const useRead = latest();
 const logRead = latest();
 function readUsage(alive: () => boolean) {
   SET.usage = { ...SET.usage, more: false };
   const shown = () => { if (alive()) redrawSettings(); };
-  void readPart(metricsRead, invoke<AgentMetrics | null>("agent_metrics"), metrics => { SET.usage = { ...SET.usage, metrics }; }).then(shown);
+  void readUse().then(shown);
   void readPart(logRead, invoke<AgentLogPage | null>("agent_log", { before: null }), log => { SET.usage = { ...SET.usage, log }; }).then(shown);
+}
+
+/// Reads the use the page asks for. A server too old to group it still has sums per agent.
+async function readUse() {
+  const ask = SET.usage.ask, starts = spanStarts(ask.period, Date.now());
+  const answer = async (): Promise<UsageShown | null> => {
+    const use = await invoke<UsageBreakdown | null>("usage_breakdown", { starts, by: ask.by, agent: ask.agent, model: ask.model });
+    if (use) return { kind: "spans", ask, starts, use };
+    const metrics = await invoke<AgentMetrics | null>("agent_metrics");
+    return metrics && { kind: "sums", metrics };
+  };
+  await readPart(useRead, answer(), use => { SET.usage = { ...SET.usage, use, waiting: false }; });
 }
 
 /// Keeps what `answer` says, unless a newer read started.
@@ -947,9 +959,10 @@ async function readPart<T>(read: ReturnType<typeof latest>, answer: Promise<T | 
   } catch (error) { keep({ kind: "failed", error: String(error) }); }
 }
 
-function pickPeriod(period: Period) {
-  SET.usage = { ...SET.usage, period };
+function askUsage(ask: UsageAsk) {
+  SET.usage = { ...SET.usage, ask, waiting: true };
   redrawSettings();
+  void readUse().then(redrawSettings);
 }
 
 async function readOlder() {

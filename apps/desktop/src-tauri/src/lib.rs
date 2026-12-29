@@ -413,6 +413,7 @@ pub fn run_with(context: tauri::Context) {
             settings::models::credits,
             settings::models::usage_details,
             settings::usage::agent_metrics,
+            settings::usage::usage_breakdown,
             settings::usage::agent_log,
             settings::models::owner_model_choices,
             settings::models::test_owner_model,

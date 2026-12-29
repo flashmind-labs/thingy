@@ -5,8 +5,9 @@ use chrono::{Days, Utc};
 use flashmind::cron::{CronJob, CronRegistry, JobSchedule};
 use flashmind::types::{
     AgentLlmConfig, CompletionRequest, CompletionStream, ContentPart, FinishReason, LlmProvider,
-    Provider, Role, StreamEvent, SttRequest,
+    Provider, Role, StreamEvent, SttRequest, TokenUsage,
 };
+use futures::StreamExt;
 use iroh::{EndpointId, SecretKey};
 use serde_json::json;
 use std::{
@@ -19,21 +20,23 @@ use std::{
 };
 use thingy_server::{
     account::user::User,
+    agent::metering::{Charge, Metered, as_agent, billed_to, charged_to},
     agent::models::ModelChoices,
     api::http,
     app::{App, Reach, ServerTools, UserNotice, admin},
     browser::BrowserHost,
     protocol::{
-        AddHighlight, ApiError, AppEvent, BrowserEvent, BrowserInput, CancelRun, Chat, CreateCron,
-        DeleteLocation, DeletePlace, DeleteTurnsFrom, DeviceKind, DeviceQuery, Event,
+        AddHighlight, AgentName, ApiError, AppEvent, BrowserEvent, BrowserInput, CancelRun, Chat,
+        CreateCron, DeleteLocation, DeletePlace, DeleteTurnsFrom, DeviceKind, DeviceQuery, Event,
         ExistingSessions, GetAgents, GetCustomInstructions, GetEvents, GetOnePassword, GetRun,
         GetSession, GetSessionAgents, GetSessionFiles, GetSessionImages, GetToolOutput, GetUpdates,
-        Health, Highlight, HistoryEntry, InviteDevice, LinkDevice, ListCrons, ListDevices,
-        ListHighlights, ListPlaces, ListSecrets, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES,
-        MemorySource, MessageBody, Notice, PeekInvite, RefreshOnePassword, RemoveDevice,
-        RemoveHighlight, RunEvent, SecretText, Session, SetAgents, SetCustomInstructions,
-        SetOnePassword, SpokenTurns, SteerRunWith, Steered, SuggestPrompts, Update, UpdateLocation,
-        UpdatePlace, Upload, WatchBrowser,
+        GetUsageBreakdown, Health, Highlight, HistoryEntry, InviteDevice, LinkDevice, ListCrons,
+        ListDevices, ListHighlights, ListPlaces, ListSecrets, ListSessions,
+        MAX_CUSTOM_INSTRUCTIONS_BYTES, MemorySource, MessageBody, Notice, PeekInvite,
+        RefreshOnePassword, RemoveDevice, RemoveHighlight, RunEvent, SecretText, Session,
+        SetAgents, SetCustomInstructions, SetOnePassword, SpokenTurns, SteerRunWith, Steered,
+        SuggestPrompts, Update, UpdateLocation, UpdatePlace, Upload, UsageGroup, UsageSubject,
+        WatchBrowser,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
         http as wire,
@@ -2586,4 +2589,124 @@ esac
 
     let after = c.call(&ListSecrets {}).await.unwrap();
     assert!(after.is_empty());
+}
+
+/// A model whose every call uses 100 tokens in and 10 out.
+struct UsingTokens;
+
+#[async_trait]
+impl LlmProvider for UsingTokens {
+    fn name(&self) -> &str {
+        "using-tokens"
+    }
+    fn provider(&self) -> Provider {
+        Provider::OpenAi
+    }
+    fn complete(&self, _request: CompletionRequest) -> CompletionStream {
+        Box::pin(async_stream::stream! {
+            yield Ok(StreamEvent::Usage(TokenUsage {
+                prompt_tokens: 100,
+                completion_tokens: 10,
+                ..TokenUsage::default()
+            }));
+            yield Ok(StreamEvent::Finished(FinishReason::Stop));
+        })
+    }
+}
+
+/// Usage is grouped, filtered and counted in the time spans asked for, and only the caller's own.
+#[tokio::test]
+async fn usage_is_broken_down_by_agent_model_and_time() {
+    let h = Harness::new().await;
+    let metered = Metered::new(Arc::new(UsingTokens), h.db.store().await.unwrap()).await;
+    let call = async |model: &str| {
+        let request = CompletionRequest::new(model.parse().unwrap(), Vec::new());
+        metered.complete(request).count().await
+    };
+    let c = h.client().await;
+    let chat = chat_with_a_turn(&c).await;
+    // Another user's, which must not show in hers.
+    billed_to("bob", call("openrouter:vendor/other")).await;
+    billed_to(&h.alice_id, async {
+        as_agent(AgentName::MemoryKeeper, call("openrouter:vendor/large")).await;
+        as_agent(AgentName::MemoryKeeper, call("openrouter:vendor/small")).await;
+        let turn = as_agent(AgentName::ChatTurn, call("openrouter:vendor/large"));
+        charged_to(Charge::turn(chat, "run"), turn).await;
+        call("openrouter:google/gemini-embedding-2").await;
+    })
+    .await;
+
+    let now = Utc::now().timestamp_millis();
+    let asked = |by, agent| GetUsageBreakdown {
+        starts: vec![now - 7_200_000, now - 3_600_000],
+        by,
+        agent,
+        model: None,
+    };
+    // Each call is saved beside its reply, so it may come just after it.
+    let by_agent = timeout(Duration::from_secs(4), async {
+        loop {
+            let use_ = c.call(&asked(UsageGroup::Agent, None)).await.unwrap();
+
+            if use_.rows.iter().map(|row| row.totals.calls).sum::<u32>() == 4 {
+                break use_;
+            }
+
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the calls are saved");
+
+    let agent = |agent| UsageSubject::Agent {
+        agent: Some(agent),
+        job: None,
+    };
+    let largest = &by_agent.rows[0];
+    assert_eq!(largest.subject, agent(AgentName::MemoryKeeper));
+    assert_eq!(largest.totals.calls, 2);
+    assert_eq!(largest.tokens, [0, 220]);
+    assert!(
+        by_agent
+            .rows
+            .iter()
+            .any(|row| row.subject == agent(AgentName::Embeddings))
+    );
+    assert_eq!(by_agent.models.len(), 3);
+
+    let keeper = asked(UsageGroup::Model, Some(AgentName::MemoryKeeper));
+    let mut models: Vec<UsageSubject> = c
+        .call(&keeper)
+        .await
+        .unwrap()
+        .rows
+        .into_iter()
+        .map(|row| row.subject)
+        .collect();
+    models.sort_by_key(|subject| format!("{subject:?}"));
+    let model = |id: &str| UsageSubject::Model { model: id.into() };
+    assert_eq!(models, [model("vendor/large"), model("vendor/small")]);
+
+    let by_chat = c.call(&asked(UsageGroup::Chat, None)).await.unwrap();
+    let [outside, inside] = &by_chat.rows[..] else {
+        panic!("one chat and the work outside chats: {by_chat:?}");
+    };
+    let no_chat = UsageSubject::Chat {
+        id: None,
+        title: None,
+    };
+    assert_eq!(outside.subject, no_chat);
+    assert!(matches!(
+        &inside.subject,
+        UsageSubject::Chat { id: Some(id), title: Some(_) } if *id == chat
+    ));
+
+    let falling = GetUsageBreakdown {
+        starts: vec![now, now - 1],
+        ..asked(UsageGroup::Agent, None)
+    };
+    assert!(matches!(
+        c.call(&falling).await.unwrap_err().downcast_ref(),
+        Some(ApiError::BadRequest { .. })
+    ));
 }

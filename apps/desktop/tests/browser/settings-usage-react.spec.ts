@@ -15,12 +15,14 @@ async function openUsage(page: import("@playwright/test").Page, responses: Recor
   return sheet;
 }
 
-test("Usage shows tokens per agent and opens a chat from the log", async ({ page }) => {
+test("Usage of a server that only has sums is shown without the chart, and the log opens a chat", async ({ page }) => {
   const errors = pageErrors(page);
-  const sheet = await openUsage(page, { agent_metrics: metrics, agent_log: { entries: [line], next: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
+  const sheet = await openUsage(page, { usage_breakdown: null, agent_metrics: metrics, agent_log: { entries: [line], next: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
   const table = sheet.getByRole("table", { name: "Tokens by agent" });
 
   await expect(table.getByRole("row", { name: /Memory keeper/ })).toContainText("12.3K");
+  await expect(sheet.getByText("Update the Thingy server to see tokens over time")).toBeVisible();
+  await expect(sheet.getByRole("group", { name: "Tokens an hour" })).toHaveCount(0);
   await sheet.getByRole("radio", { name: "7 days" }).click();
   await expect(table.getByRole("row", { name: /Earlier: Helpers/ })).toBeVisible();
   await sheet.getByRole("radio", { name: "30 days" }).click();
@@ -36,6 +38,37 @@ test("Usage shows tokens per agent and opens a chat from the log", async ({ page
 });
 
 test("Usage says an older server cannot report", async ({ page }) => {
-  const sheet = await openUsage(page, { agent_metrics: null, agent_log: null });
+  const sheet = await openUsage(page, { usage_breakdown: null, agent_metrics: null, agent_log: null });
   await expect(sheet.getByText("Your Thingy server is too old to report usage.")).toBeVisible();
+});
+
+/// A day of use: `total` tokens of `subject`, most of them in the latest hours.
+const row = (subject: Record<string, unknown>, total: number, cost = 0) => {
+  const weights = Array.from({ length: 24 }, (_, i) => 1 + (i * 7 + total) % 11), sum = weights.reduce((a, b) => a + b);
+  return { subject, totals: { calls: 1519, input_tokens: total * 0.9, output_tokens: total * 0.1, cached_tokens: total * 0.45, cost }, tokens: weights.map(weight => total * weight / sum) };
+};
+const agent = (name: string) => ({ kind: "agent", agent: name, job: null });
+const agents = ["chat_turn", "memory_keeper", "profile_curator", "skill_watcher", "sub_agent", "relation_indexer", "embeddings"];
+const byAgent = { rows: agents.map((name, i) => row(agent(name), 60_000_000 / 2 ** i, i === 0 ? 0.033 : 0)), agents, models: ["vendor/large", "vendor/small"] };
+
+test("Usage draws tokens over time and opens an agent by model", async ({ page }) => {
+  const errors = pageErrors(page);
+  const sheet = await openUsage(page, { usage_breakdown: byAgent, agent_log: { entries: [], next: null } });
+  const table = sheet.getByRole("table", { name: "Tokens by agent" }), chart = sheet.getByRole("group", { name: "Tokens an hour" });
+
+  await expect(table.getByRole("row", { name: /Chat turns/ })).toContainText("50%");
+  await expect(sheet.getByRole("list", { name: "Lines" }).getByRole("listitem")).toHaveText(["Chat turns", "Memory keeper", "Profile curator", "Skill watcher", "Sub-agents", "2 more"]);
+  await chart.press("ArrowLeft");
+  await expect(chart.getByRole("status")).toContainText("Memory keeper");
+
+  await page.evaluate(use => window.__navigation.respond("usage_breakdown", use), { ...byAgent, rows: [row({ kind: "model", model: "vendor/large" }, 1000)] });
+  await table.getByRole("button", { name: "Memory keeper" }).click();
+  await expect(sheet.getByRole("table", { name: "Tokens by model" }).getByRole("row", { name: /Large/ })).toBeVisible();
+  await expect(sheet.getByRole("combobox", { name: "Agent" })).toHaveValue("memory_keeper");
+  await expect(sheet.getByRole("radio", { name: "Model" })).toBeChecked();
+
+  const asked = await page.evaluate(() => window.__navigation.calls().filter(call => call.command === "usage_breakdown").at(-1)?.args);
+  expect(asked).toMatchObject({ by: "model", agent: "memory_keeper", model: null });
+  expect(asked?.starts).toHaveLength(24);
+  expect(errors).toEqual([]);
 });

@@ -598,8 +598,54 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dhosts-tbl td:has(.dhosts-why) { white-space: normal }
 .dhosts-tbl td:last-child, .dhosts-tbl th:last-child { width: 1%; padding-right: 0 }
 .dhosts-tbl tr.out > :not(:last-child) { color: var(--muted) }
-.dusage { overflow-x: auto }
-.dusage .dhosts-tbl td { font-variant-numeric: tabular-nums }
+/* Usage: totals, tokens over time and the rows behind them. A row's color is its line's. */
+.us { container-type: inline-size; --us-0: #338ced; --us-1: #e76624; --us-2: #00a888; --us-3: #d28e05; --us-4: #e24d8b; --us-rest: var(--muted); transition: opacity .15s }
+:root:is([data-skin="classic-light"], [data-skin="paper"], [data-skin="solarized"], [data-skin="macos"], [data-skin="warm"], [data-skin="motion"]) .us { --us-0: #257de0; --us-1: #f47230; --us-2: #00b894; --us-3: #f2a600; --us-4: #ee7fac }
+.us[aria-busy="true"] { opacity: .55 }
+.us-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 14px }
+.us-bar .dsegs { margin: 0 }
+.us-bar select { width: 104px; text-overflow: ellipsis }
+.us-gap { flex: 1 }
+.us-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; margin: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; background: var(--border) }
+.us-tiles > div { padding: 12px 14px; background: var(--surface) }
+.us-tiles :is(dt, small) { color: var(--muted); font-size: 12px; line-height: 17px }
+.us-tiles dd { margin: 2px 0 0 }
+.us-tiles b { display: block; font-size: 22px; line-height: 30px; font-weight: 500 }
+.us-h { margin: 22px 0 8px; color: var(--muted); font-size: 12px; line-height: 17px; font-weight: 500 }
+.us-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 10px; padding: 0; list-style: none; color: var(--muted); font-size: 12.5px }
+.us-key li, .us-tip li { display: flex; align-items: center; gap: 7px; min-width: 0 }
+.us-key i, .us-tip i { flex: none; width: 12px; height: 2px; border-radius: 1px; background: var(--us) }
+.us-key span, .us-tip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.us-plot { position: relative; outline: 0 }
+.us-plot:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px }
+.us-plot svg { display: block; overflow: visible }
+.us-plot text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums }
+.us-grid { stroke: var(--border); stroke-dasharray: 2 4 }
+.us-base { stroke: var(--border-hi) }
+.us-cross { stroke: var(--muted); stroke-width: 1 }
+.us-line { fill: none; stroke: var(--us); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round }
+.us-dot { fill: var(--us); stroke: var(--ink); stroke-width: 2 }
+.us-tip { position: absolute; top: 0; z-index: 2; width: 210px; padding: 8px 10px; border: 1px solid var(--border-hi); border-radius: var(--radius-sm); background: var(--elev); box-shadow: var(--shadow-pop); font-size: 12px; line-height: 18px; pointer-events: none }
+.us-tip ul { margin: 4px 0 0; padding: 0; list-style: none }
+.us-tip :is(li, header) b { margin-left: auto; padding-left: 8px; font-weight: 500; font-variant-numeric: tabular-nums }
+.us-tip header { display: flex; color: var(--muted) }
+.us-tip header b { color: var(--fg) }
+.us-tip li span { color: var(--muted) }
+.us-tbl { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px }
+.us-tbl :is(th, td) { padding: 8px 0 8px 10px; border-bottom: 1px solid var(--border); text-align: right; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap }
+.us-tbl thead th { padding-top: 4px; color: var(--muted); font-size: 12px }
+.us-tbl th:first-child { width: 34%; padding-left: 0; text-align: left }
+.us-tbl tfoot :is(th, td) { border-bottom: 0; font-weight: 500 }
+.us-name { display: block; max-width: 100%; padding: 0; border: 0; background: none; color: var(--fg); font: inherit; line-height: 18px; text-align: left; overflow: hidden; text-overflow: ellipsis }
+button.us-name { cursor: pointer }
+button.us-name:hover { text-decoration: underline; text-underline-offset: 3px }
+button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.us-share { display: block; height: 2px; min-width: 2px; margin-top: 4px; border-radius: 1px; background: var(--us) }
+@container (max-width: 600px) {
+  .us-tbl .us-more { display: none }
+  .us-tbl th:first-child { width: 46% }
+  .us-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+}
 .dlog { list-style: none; margin: 0; padding: 0; font-size: 13px; line-height: 19px }
 .dlog li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere }
 .dlog time, .dlog small { color: var(--muted); font-size: 12px }

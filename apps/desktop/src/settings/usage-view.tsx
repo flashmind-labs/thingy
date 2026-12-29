@@ -1,28 +1,31 @@
 import { formatAgo } from "../ui/format.ts";
 import { Spinner } from "../ui/kit.tsx";
-import { cost, logLine, PERIODS, tokens, usageName, type AgentLogEntry, type AgentUsage, type Loaded, type Period, type UsageState } from "./usage-state.ts";
+import { usageColor, UsageChart } from "./usage-chart.tsx";
+import {
+  agentName, allTokens, COLORED, cost, GROUPS, logLine, PERIODS, share, subjectKey, subjectName, sumRows, sumTotals, tokens, usageLines, within,
+  type AgentLogEntry, type Loaded, type Period, type UsageAsk, type UsageGroup, type UsageRow, type UsageShown, type UsageState, type UsageSubject,
+} from "./usage-state.ts";
+import { shortModelName } from "../chat/model-state.ts";
 
 export interface UsageProps {
   state: UsageState;
-  pick(period: Period): void;
+  pick(ask: UsageAsk): void;
   openChat(id: string): void;
   older(): void;
 }
 
 export function UsageView({ state, pick, openChat, older }: UsageProps) {
-  const { period, metrics, log } = state;
+  const { ask, use, log, waiting } = state;
 
-  if (metrics.kind === "old-server" || log.kind === "old-server") {
+  if (use.kind === "old-server" || log.kind === "old-server") {
     return <div className="dmuted">Your Thingy server is too old to report usage. Update the server to see it here.</div>;
   }
 
   return <>
-    <h3 className="dsec-title">Tokens by agent</h3>
-    <div className="dchips dgap" role="radiogroup" aria-label="Period">
-      {PERIODS.map(([key, label]) =>
-        <button key={key} className="dchip" role="radio" aria-checked={period === key} aria-pressed={period === key} onClick={() => pick(key)}>{label}</button>)}
+    <div className="us" aria-busy={waiting}>
+      <Filters ask={ask} shown={use.kind === "ready" ? use.value : null} pick={pick} />
+      <Part part={use}>{shown => <Use shown={shown} ask={ask} pick={pick} openChat={openChat} />}</Part>
     </div>
-    <Part part={metrics}>{value => <UsageTable rows={value[period]} />}</Part>
     <h3 className="dsec-title">Activity, last 7 days</h3>
     <Part part={log}>{page => page.entries.length === 0
       ? <div className="dmuted">No changes by background agents yet.</div>
@@ -45,24 +48,128 @@ function Part<T>({ part, children }: { part: Exclude<Loaded<T>, { kind: "old-ser
   }
 }
 
-function UsageTable({ rows }: { rows: AgentUsage[] }) {
+function Choices<T extends string>({ label, choices, chosen, pick }: { label: string; choices: ReadonlyArray<[T, string]>; chosen: T; pick(choice: T): void }) {
+  return <div className="dsegs" role="radiogroup" aria-label={label}>
+    {choices.map(([key, name]) => <button key={key} type="button" role="radio" aria-checked={chosen === key} onClick={() => pick(key)}>{name}</button>)}
+  </div>;
+}
+
+/// The period and, from a server that can, the filters and what the rows are.
+function Filters({ ask, shown, pick }: { ask: UsageAsk; shown: UsageShown | null; pick(ask: UsageAsk): void }) {
+  const period = <Choices label="Period" choices={PERIODS} chosen={ask.period} pick={period => pick({ ...ask, period })} />;
+  if (shown?.kind !== "spans") return <div className="us-bar">{period}</div>;
+
+  // A picked one stays listed in a period without its calls.
+  const { agents, models } = shown.use;
+  const agentChoices = ask.agent !== null && !agents.includes(ask.agent) ? [ask.agent, ...agents] : agents;
+  const modelChoices = ask.model !== null && !models.includes(ask.model) ? [ask.model, ...models] : models;
+
+  return <div className="us-bar">
+    {period}
+    <Choices label="Group by" choices={GROUPS} chosen={ask.by} pick={by => pick({ ...ask, by })} />
+    <span className="us-gap" />
+    <span className="dfilter"><select aria-label="Agent" value={ask.agent ?? ""} onChange={e => pick({ ...ask, agent: agentChoices.find(agent => agent === e.currentTarget.value) ?? null })}>
+      <option value="">All agents</option>
+      {agentChoices.map(agent => <option key={agent} value={agent}>{agentName(agent)}</option>)}
+    </select></span>
+    <span className="dfilter"><select aria-label="Model" value={ask.model ?? ""} onChange={e => pick({ ...ask, model: e.currentTarget.value || null })}>
+      <option value="">All models</option>
+      {modelChoices.map(model => <option key={model} value={model}>{shortModelName(model)}</option>)}
+    </select></span>
+  </div>;
+}
+
+const CHART_TITLES: Record<Period, string> = { day: "Tokens an hour", week: "Tokens every 3 hours", month: "Tokens a day" };
+
+function Use({ shown, ask, pick, openChat }: { shown: UsageShown; ask: UsageAsk; pick(ask: UsageAsk): void; openChat(id: string): void }) {
+  const rows = shown.kind === "spans" ? shown.use.rows : sumRows(shown.metrics[ask.period]);
   if (rows.length === 0) return <div className="dmuted">No model calls in this period.</div>;
 
-  return <div className="dusage">
-    <table className="dhosts-tbl" aria-label="Tokens by agent">
-      <thead><tr><th scope="col">Agent</th><th scope="col">Calls</th><th scope="col">Input</th><th scope="col">Cached</th><th scope="col">Output</th><th scope="col">Cost</th></tr></thead>
+  // The answer on screen may be to the question before.
+  const by = shown.kind === "spans" ? shown.ask.by : "agent";
+  const open = (subject: UsageSubject): (() => void) | null => {
+    if (subject.kind === "chat") {
+      const id = subject.id;
+      return id === null ? null : () => openChat(id);
+    }
+    const inside = shown.kind === "spans" ? within(ask, subject) : null;
+    return inside && (() => pick(inside));
+  };
+
+  return <>
+    <Tiles rows={rows} />
+    {shown.kind === "spans"
+      ? <OverTime period={shown.ask.period} starts={shown.starts} rows={rows} />
+      : <p className="dmuted">Update the Thingy server to see tokens over time, and by model, provider and chat.</p>}
+    <UsageTable by={by} rows={rows} open={open} />
+  </>;
+}
+
+function Tiles({ rows }: { rows: UsageRow[] }) {
+  const sum = sumTotals(rows);
+  const tiles: Array<[string, string, string]> = [
+    ["Tokens", tokens(allTokens(sum)), `${sum.calls.toLocaleString("en")} ${sum.calls === 1 ? "call" : "calls"}`],
+    ["Input", tokens(sum.input_tokens), `${share(sum.cached_tokens, sum.input_tokens)} from cache`],
+    ["Output", tokens(sum.output_tokens), `${share(sum.output_tokens, allTokens(sum))} of tokens`],
+    ["Spend", cost(sum.cost), "on the API"],
+  ];
+
+  return <dl className="us-tiles" aria-label="Totals">
+    {tiles.map(([label, value, note]) => <div key={label}><dt>{label}</dt><dd><b>{value}</b><small>{note}</small></dd></div>)}
+  </dl>;
+}
+
+function OverTime({ period, starts, rows }: { period: Period; starts: number[]; rows: UsageRow[] }) {
+  const lines = usageLines(rows), title = CHART_TITLES[period];
+
+  return <>
+    <h4 className="us-h">{title}</h4>
+    <ul className="us-key" aria-label="Lines">
+      {lines.map((line, i) => <li key={i} style={usageColor(line.color)}><i /><span>{line.name}</span></li>)}
+    </ul>
+    <UsageChart period={period} starts={starts} lines={lines} label={title} />
+  </>;
+}
+
+const TABLE_TITLES: Record<UsageGroup, [title: string, column: string]> = {
+  agent: ["Tokens by agent", "Agent"],
+  model: ["Tokens by model", "Model"],
+  provider: ["Tokens by provider", "Provider"],
+  chat: ["Tokens by chat", "Chat"],
+};
+
+function UsageTable({ by, rows, open }: { by: UsageGroup; rows: UsageRow[]; open(subject: UsageSubject): (() => void) | null }) {
+  const [title, column] = TABLE_TITLES[by];
+  const sum = sumTotals(rows), all = allTokens(sum);
+  const cells = ({ totals }: Pick<UsageRow, "totals">) => <>
+    <td>{share(allTokens(totals), all)}</td>
+    <td>{totals.calls.toLocaleString("en")}</td>
+    <td className="us-more">{tokens(totals.input_tokens)}</td>
+    <td className="us-more">{tokens(totals.cached_tokens)}</td>
+    <td className="us-more">{tokens(totals.output_tokens)}</td>
+    <td>{totals.cost > 0 && cost(totals.cost)}</td>
+    <td>{tokens(allTokens(totals))}</td>
+  </>;
+
+  return <>
+    <h4 className="us-h">{title}</h4>
+    <table className="us-tbl" aria-label={title}>
+      <thead><tr><th scope="col">{column}</th><th scope="col">Share</th><th scope="col">Calls</th><th scope="col" className="us-more">Input</th><th scope="col" className="us-more">Cached</th><th scope="col" className="us-more">Output</th><th scope="col">Spend</th><th scope="col">Tokens</th></tr></thead>
       <tbody>
-        {rows.map(row => <tr key={`${row.agent}:${row.job}`}>
-          <th scope="row">{usageName(row)}</th>
-          <td>{row.totals.calls}</td>
-          <td>{tokens(row.totals.input_tokens)}</td>
-          <td>{tokens(row.totals.cached_tokens)}</td>
-          <td>{tokens(row.totals.output_tokens)}</td>
-          <td>{cost(row.totals.cost)}</td>
-        </tr>)}
+        {rows.map((row, i) => {
+          const name = subjectName(row.subject), go = open(row.subject);
+          return <tr key={subjectKey(row.subject)} style={usageColor(i < COLORED ? i : null)}>
+            <th scope="row" title={row.subject.kind === "model" ? row.subject.model : name}>
+              {go ? <button type="button" className="us-name" onClick={go}>{name}</button> : <span className="us-name">{name}</span>}
+              <i className="us-share" style={{ width: `${all === 0 ? 0 : allTokens(row.totals) / all * 100}%` }} />
+            </th>
+            {cells(row)}
+          </tr>;
+        })}
       </tbody>
+      <tfoot><tr><th scope="row">Total</th>{cells({ totals: sum })}</tr></tfoot>
     </table>
-  </div>;
+  </>;
 }
 
 function Line({ entry, openChat }: { entry: AgentLogEntry; openChat(id: string): void }) {

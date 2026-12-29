@@ -1,15 +1,19 @@
 //! Token usage and cost per user, day, model and kind of turn, and per chat
 //! and turn.
 
-use super::Store;
+use super::{Store, chats::SESSION_TITLE};
 use crate::{
     agent::metering::{CallUsage, Charge},
+    memory::memories::embeddings,
     protocol::{
-        AgentMetrics, AgentName, AgentUsage, HostCalls, ModelServed, ModelUse, UsageTotals,
+        AgentMetrics, AgentName, AgentUsage, GetUsageBreakdown, HostCalls, ModelServed, ModelUse,
+        UsageBreakdown, UsageGroup, UsageRow, UsageSubject, UsageTotals,
     },
 };
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::{Deserialize, de::value::StringDeserializer};
+use sqlx::{FromRow, Row, postgres::PgRow};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 /// Tracked ChatGPT plan usage (`openai:*` models) in Thingy.
@@ -41,6 +45,52 @@ const SUMS: &str = "COALESCE(sum(calls), 0)::bigint,
      COALESCE(sum(prompt_tokens), 0)::bigint, COALESCE(sum(cached_tokens), 0)::bigint,
      COALESCE(sum(cache_write_tokens), 0)::bigint, COALESCE(sum(completion_tokens), 0)::bigint,
      sum(reasoning_tokens)::bigint, COALESCE(sum(cost), 0)::float8";
+
+/// Rows a breakdown keeps apart; the smaller ones are summed.
+const MAX_BREAKDOWN_ROWS: usize = 100;
+
+/// The calls of user $1 since the first of the times $2, each with the agent, model, provider and
+/// chat it is shown under. $3 is the embedding models, whose calls outside an agent's work are
+/// kept as `other`, or as nothing from before agents were recorded.
+const CALLS: &str = "WITH calls AS (
+         SELECT CASE WHEN COALESCE(agent, 'other') = 'other'
+                     AND regexp_replace(model, '^openrouter:', '') = ANY($3) THEN 'embeddings'
+                 ELSE agent END AS agent,
+             CASE WHEN agent IS NULL THEN job END AS job,
+             regexp_replace(model, '^openrouter:', '') AS model, provider, chat_id,
+             width_bucket((EXTRACT(EPOCH FROM created_at) * 1000)::bigint, $2::bigint[]) AS span,
+             prompt_tokens, cached_tokens, completion_tokens, cost
+         FROM model_calls
+         WHERE user_id = $1 AND created_at >= to_timestamp(($2::bigint[])[1] / 1000.0)
+     )";
+
+/// One key's calls in one time span, as `usage_breakdown` reads them.
+struct SpanUse {
+    key: Option<String>,
+    job: Option<String>,
+    /// The time span, from 1.
+    span: i32,
+    sums: Sums,
+}
+
+impl FromRow<'_, PgRow> for SpanUse {
+    fn from_row(row: &PgRow) -> sqlx::Result<Self> {
+        Ok(Self {
+            key: row.try_get("key")?,
+            job: row.try_get("job")?,
+            span: row.try_get("span")?,
+            sums: (
+                row.try_get("calls")?,
+                row.try_get("prompt")?,
+                row.try_get("cached")?,
+                0,
+                row.try_get("completion")?,
+                None,
+                row.try_get("cost")?,
+            ),
+        })
+    }
+}
 
 impl Store {
     /// Adds one model call to the user's usage for today.
@@ -140,6 +190,112 @@ impl Store {
                 })
             })
             .collect())
+    }
+
+    /// `user`'s calls since the first of `asked.starts`, as `asked` groups and filters them.
+    pub(crate) async fn usage_breakdown(
+        &self,
+        user: &str,
+        asked: &GetUsageBreakdown,
+    ) -> Result<UsageBreakdown> {
+        let embedding_models: Vec<&str> = embeddings::MODELS.iter().map(|model| model.id).collect();
+        let (key, job) = match asked.by {
+            UsageGroup::Agent => ("agent", "job"),
+            UsageGroup::Model => ("model", "NULL::text"),
+            UsageGroup::Provider => ("provider", "NULL::text"),
+            UsageGroup::Chat => ("found.id::text", "NULL::text"),
+        };
+        // Only a chat the user still has may be named.
+        let chats = match asked.by {
+            UsageGroup::Chat => {
+                "LEFT JOIN (SELECT c.id FROM chats c
+                     JOIN chat_members m ON m.chat_id = c.id AND m.user_id = $1
+                     WHERE c.kind = 'session') found ON found.id = calls.chat_id"
+            }
+            UsageGroup::Agent | UsageGroup::Model | UsageGroup::Provider => "",
+        };
+        let spans: Vec<SpanUse> = sqlx::query_as(&format!(
+            "{CALLS} SELECT {key} AS key, {job} AS job, span, count(*)::bigint AS calls,
+                 sum(prompt_tokens)::bigint AS prompt, sum(cached_tokens)::bigint AS cached,
+                 sum(completion_tokens)::bigint AS completion, sum(cost)::float8 AS cost
+             FROM calls {chats}
+             WHERE ($4::text IS NULL OR agent = $4) AND ($5::text IS NULL OR model = $5)
+             GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
+        ))
+        .bind(user)
+        .bind(&asked.starts)
+        .bind(&embedding_models)
+        .bind(asked.agent.map(Into::<&'static str>::into))
+        .bind(&asked.model)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let used: Vec<(Option<String>, String)> = sqlx::query_as(&format!(
+            "{CALLS} SELECT DISTINCT agent, model FROM calls ORDER BY 1, 2"
+        ))
+        .bind(user)
+        .bind(&asked.starts)
+        .bind(&embedding_models)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut agents: Vec<AgentName> = used
+            .iter()
+            .filter_map(|(agent, _)| agent.as_deref()?.parse().ok())
+            .collect();
+        agents.dedup();
+        let mut models: Vec<String> = used.into_iter().map(|(_, model)| model).collect();
+        models.sort();
+        models.dedup();
+
+        let mut rows: Vec<UsageRow> = Vec::new();
+
+        for same in spans.chunk_by(|a, b| a.key == b.key && a.job == b.job) {
+            rows.push(usage_row(asked, same)?);
+        }
+
+        rows.sort_by_key(|row| std::cmp::Reverse(all_tokens(row)));
+        fold_smallest(&mut rows);
+
+        if asked.by == UsageGroup::Chat {
+            self.name_chats(&mut rows).await?;
+        }
+
+        Ok(UsageBreakdown {
+            rows,
+            agents,
+            models,
+        })
+    }
+
+    /// Writes the titles of the chats `rows` are about.
+    async fn name_chats(&self, rows: &mut [UsageRow]) -> Result<()> {
+        let ids: Vec<Uuid> = rows
+            .iter()
+            .filter_map(|row| match row.subject {
+                UsageSubject::Chat { id, .. } => id,
+                _ => None,
+            })
+            .collect();
+        let mut titles: HashMap<Uuid, Option<String>> = sqlx::query_as(&format!(
+            "SELECT c.id, {SESSION_TITLE} FROM chats c WHERE c.id = ANY($1)"
+        ))
+        .bind(&ids)
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .collect();
+
+        for row in rows {
+            if let UsageSubject::Chat {
+                id: Some(id),
+                title,
+            } = &mut row.subject
+            {
+                *title = titles.remove(id).flatten();
+            }
+        }
+
+        Ok(())
     }
 
     /// Adds one model call to the usage of the chat turn or chat upkeep in `charge`.
@@ -315,6 +471,78 @@ impl Store {
             calls_week: u32::try_from(calls_week).unwrap_or(u32::MAX),
         })
     }
+}
+
+/// The row of `spans`, which are all of one key.
+fn usage_row(asked: &GetUsageBreakdown, spans: &[SpanUse]) -> Result<UsageRow> {
+    let first = spans.first().context("a row has a time span")?;
+    let key = first.key.clone();
+    let subject = match asked.by {
+        UsageGroup::Agent => UsageSubject::Agent {
+            agent: key.map(|name| name.parse().unwrap_or(AgentName::Unknown)),
+            job: first.job.clone().map(job_named),
+        },
+        UsageGroup::Model => UsageSubject::Model {
+            model: key.unwrap_or_default(),
+        },
+        UsageGroup::Provider => UsageSubject::Provider { provider: key },
+        UsageGroup::Chat => UsageSubject::Chat {
+            id: key.map(|id| id.parse()).transpose()?,
+            title: None,
+        },
+    };
+    let mut row = UsageRow {
+        subject,
+        totals: UsageTotals::default(),
+        tokens: vec![0; asked.starts.len()],
+    };
+
+    for span in spans {
+        let used = totals(span.sums).context("a counted time span has calls")?;
+        let index = usize::try_from(span.span - 1)?;
+        row.tokens[index] = used.input_tokens + used.output_tokens;
+        add_totals(&mut row.totals, &used);
+    }
+
+    Ok(row)
+}
+
+fn all_tokens(row: &UsageRow) -> u64 {
+    row.totals.input_tokens + row.totals.output_tokens
+}
+
+fn add_totals(sum: &mut UsageTotals, more: &UsageTotals) {
+    sum.calls = sum.calls.saturating_add(more.calls);
+    sum.input_tokens += more.input_tokens;
+    sum.output_tokens += more.output_tokens;
+    sum.cached_tokens += more.cached_tokens;
+    sum.cost += more.cost;
+}
+
+/// Sums the rows past the largest `MAX_BREAKDOWN_ROWS` into one.
+fn fold_smallest(rows: &mut Vec<UsageRow>) {
+    if rows.len() <= MAX_BREAKDOWN_ROWS {
+        return;
+    }
+
+    let smallest = rows.split_off(MAX_BREAKDOWN_ROWS);
+    let mut rest = UsageRow {
+        subject: UsageSubject::Rest {
+            count: u32::try_from(smallest.len()).unwrap_or(u32::MAX),
+        },
+        totals: UsageTotals::default(),
+        tokens: vec![0; smallest[0].tokens.len()],
+    };
+
+    for row in &smallest {
+        add_totals(&mut rest.totals, &row.totals);
+
+        for (sum, tokens) in rest.tokens.iter_mut().zip(&row.tokens) {
+            *sum += tokens;
+        }
+    }
+
+    rows.push(rest);
 }
 
 /// The job stored as `name`.

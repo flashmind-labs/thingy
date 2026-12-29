@@ -374,6 +374,7 @@ ffi_structs! {
     }
 
     /// The tokens and cost of a set of model calls.
+    #[derive(Default)]
     pub struct UsageTotals {
         /// Model calls.
         pub calls: u32,

@@ -89,7 +89,7 @@ const full = {
   speaking_languages: { languages: [], automatic: [], choices: [{ code: "en", name: "English" }] },
   compaction_settings: { enabled: true, percent: 80, tokens: null }, embedding_settings: { models: [embeddings], default: embeddings.id, picked: null, current: embeddings.id, moving: null },
   routed_models: { uses: [{ purpose: "chat", label: "Chat", model: "vendor/chat", name: "Vendor Chat", tools: true }], served: [] }, model_privacy: { zdr: true, deny_data_collection: true },
-  agent_metrics: { day: [], week: [], month: [] }, agent_log: { entries: [], next: null },
+  usage_breakdown: { rows: [{ subject: { kind: "agent", agent: "chat_turn", job: null }, totals: { calls: 1, input_tokens: 10, output_tokens: 1, cached_tokens: 0, cost: 0 }, tokens: [11] }], agents: ["chat_turn"], models: ["vendor/chat"] }, agent_log: { entries: [], next: null },
 };
 
 /// Types `query` into the palette and picks the row called `title`.

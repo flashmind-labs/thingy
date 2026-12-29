@@ -1581,6 +1581,8 @@ export async function webInvoke<T = unknown>(
       return (await client.call("SetPublicUrl", { url: optStrArg(args, "url") })) as T;
     case "agent_metrics":
       return (await client.call("GetAgentMetrics", {})) as T;
+    case "usage_breakdown":
+      return (await client.call("GetUsageBreakdown", args)) as T;
     case "agent_log":
       return (await client.call("ListAgentLog", args)) as T;
     case "maker_icon":

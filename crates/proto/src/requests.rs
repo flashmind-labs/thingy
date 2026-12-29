@@ -2055,4 +2055,13 @@ requests! {
     /// What the source of listener `id` says, live, on a connection of its own. It ends by itself
     /// after a few minutes, starts nothing, and nothing heard is stored.
     591 WatchListener { id: String } => Stream<ListenerWatch>
+    /// The caller's model use from the first of `starts` to now, one row per `by`. `starts` are
+    /// when the time spans to count tokens in begin, in Unix milliseconds: 1 to 400, rising, and
+    /// each span ends where the next begins. `agent` and `model` leave out the calls of others.
+    592 GetUsageBreakdown {
+        starts: Vec<i64>,
+        by: UsageGroup,
+        #[serde(default)] agent: Option<AgentName>,
+        #[serde(default)] model: Option<String>,
+    } => Call<UsageBreakdown>
 }

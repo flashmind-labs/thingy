@@ -43,6 +43,8 @@ pub enum AgentName {
     LogMerger,
     MemoryCuration,
     ProfileCurator,
+    /// Turning text into vectors outside any agent's work; only in a [`UsageBreakdown`].
+    Embeddings,
     /// Any other model call.
     Other,
     /// An agent this app does not know.
@@ -87,7 +89,61 @@ pub enum AgentAction {
     Unknown,
 }
 
+/// What the rows of a [`UsageBreakdown`] are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageGroup {
+    Agent,
+    Model,
+    Provider,
+    Chat,
+}
+
+/// What one row of a [`UsageBreakdown`] is about.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum UsageSubject {
+    /// Calls from before agents were recorded have no `agent` and are summed by `job`.
+    Agent {
+        agent: Option<AgentName>,
+        job: Option<ModelUse>,
+    },
+    Model {
+        model: String,
+    },
+    /// `None` when the call's router did not say who served it.
+    Provider {
+        provider: Option<String>,
+    },
+    /// `None` for work outside the caller's chats.
+    Chat {
+        id: Option<Uuid>,
+        title: Option<String>,
+    },
+    /// The `count` smallest rows, summed.
+    Rest {
+        count: u32,
+    },
+}
+
 ffi_structs! {
+    /// What one row used.
+    pub struct UsageRow {
+        pub subject: UsageSubject,
+        pub totals: UsageTotals,
+        /// Input and output tokens of each time span asked for.
+        pub tokens: Vec<u64>,
+    }
+
+    /// The caller's model use over time.
+    pub struct UsageBreakdown {
+        /// The most tokens first; a `Rest` is last.
+        pub rows: Vec<UsageRow>,
+        /// The agents and models with calls in the whole time, whatever the filters.
+        pub agents: Vec<AgentName>,
+        pub models: Vec<String>,
+    }
+
     /// What one agent used. Calls from before agents were recorded have no
     /// `agent` and are summed by `job`.
     pub struct AgentUsage {

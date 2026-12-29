@@ -131,6 +131,22 @@ pub(super) async fn get_agent_metrics(cx: Cx, _: GetAgentMetrics) -> Reply<Agent
     Ok(cx.app.store.agent_metrics(cx.user.id()).await?)
 }
 
+/// Most time spans one breakdown counts tokens in.
+const MAX_USAGE_SPANS: usize = 400;
+
+/// The caller's model use over time.
+pub(super) async fn get_usage_breakdown(cx: Cx, asked: GetUsageBreakdown) -> Reply<UsageBreakdown> {
+    let spans = asked.starts.len();
+
+    if spans == 0 || spans > MAX_USAGE_SPANS || !asked.starts.is_sorted_by(|a, b| a < b) {
+        return Err(ApiError::bad_request(
+            "The time spans must be 1 to 400 rising times.",
+        ));
+    }
+
+    Ok(cx.app.store.usage_breakdown(cx.user.id(), &asked).await?)
+}
+
 /// What background agents changed for the caller.
 pub(super) async fn list_agent_log(
     cx: Cx,

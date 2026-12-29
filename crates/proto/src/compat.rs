@@ -107,6 +107,15 @@ sample_values! {
     LiveSource => [LiveSource::Screen, LiveSource::Camera, LiveSource::Unknown]
     ModelUse => [ModelUse::Chat, ModelUse::Voice, ModelUse::Unknown]
     AgentName => [AgentName::ChatTurn, AgentName::MemoryKeeper, AgentName::Unknown]
+    UsageGroup => [UsageGroup::Agent, UsageGroup::Model, UsageGroup::Provider, UsageGroup::Chat]
+    UsageSubject => [
+        UsageSubject::Agent { agent: Some(AgentName::ChatTurn), job: None },
+        UsageSubject::Agent { agent: None, job: Some(ModelUse::Chat) },
+        UsageSubject::Model { model: "vendor/model".to_owned() },
+        UsageSubject::Provider { provider: Some("Provider".to_owned()) },
+        UsageSubject::Chat { id: Some(Uuid::nil()), title: Some("Title".to_owned()) },
+        UsageSubject::Rest { count: 3 }
+    ]
     AgentAction => [AgentAction::MemoryAdded, AgentAction::ChatTitled, AgentAction::Unknown]
     ModelProviderAuth => [ModelProviderAuth::ChatGpt, ModelProviderAuth::OpenRouter, ModelProviderAuth::Unknown]
     OpenRouterAuthSource => [OpenRouterAuthSource::None, OpenRouterAuthSource::Oauth, OpenRouterAuthSource::Config, OpenRouterAuthSource::Unknown]

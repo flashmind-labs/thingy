@@ -94,7 +94,7 @@ export const SETTINGS: readonly SettingEntry[] = [
   page("listeners", ["event listeners", "streams", "websocket", "mqtt", "tractive", "events"]),
 
   page("usage", ["cost", "spending"]),
-  row("usage", "Tokens by agent", ["cost", "spending"]),
+  row("usage", "Tokens by agent", ["cost", "spending", "model", "provider", "chart"]),
   row("usage", "Activity, last 7 days", ["log", "background agents"]),
 
   page("devices", ["account", "server"]),
