@@ -9,12 +9,14 @@ try { askHeight = Number(localStorage.getItem(ASK_HEIGHT)) || null; } catch {}
 /// user dragged it to is the least it shows, so its lines still fit; a
 /// single line sits in the middle of that height, level with the buttons.
 export function grow(ask: HTMLTextAreaElement) {
-  delete ask.dataset.lines;
+  // Marked on the box: on the prompt, the rules for what stands beside it restyle the whole chat.
+  const box = ask.closest<HTMLElement>(".dinput");
+  if (box) delete box.dataset.lines;
   ask.style.height = "auto";
   ask.style.paddingTop = ask.style.paddingBottom = "";
   const oneLine = 2 * parseFloat(getComputedStyle(ask).lineHeight);
   // More than a line in the prompt's one row: the words take a row of their own (window.css), which is wider.
-  if (ask.scrollHeight >= oneLine) ask.dataset.lines = "many";
+  if (ask.scrollHeight >= oneLine && box) box.dataset.lines = "many";
   const lines = Math.min(ask.scrollHeight, 156);
   const dragged = askHeight && ask.id === "ask" ? Math.min(askHeight, ASK_MAX) : 0;
   const height = Math.max(lines, dragged);

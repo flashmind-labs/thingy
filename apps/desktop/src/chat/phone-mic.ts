@@ -1,15 +1,18 @@
 // The phone's microphone. The native side opens the microphone itself on a
 // Mac only, so on a phone the page records and sends it the sound.
 import { MOBILE } from "../ui/platform.ts";
-import { invoke, IS_TAURI } from "../ui/tauri.ts";
+import { invoke, IS_TAURI, logError } from "../ui/tauri.ts";
 
 /// Whether the page records for the native side.
 export const PAGE_RECORDS = IS_TAURI && MOBILE;
 
 /// The rate the server's live transcription takes.
 const RATE = 16_000;
-/// How many samples come at a time, a quarter of a second: a busy page has that long to take them.
+/// How many samples come at a time where the page takes them itself, a quarter of a second: sound
+/// is lost when the page is busy for longer.
 const CHUNK = 4096;
+/// How long the last sound may take to come from the audio thread, which stops with the app hidden.
+const LAST_SOUND_MS = 500;
 
 export interface PhoneMic {
   /// Sends what was heard so far and all that comes, once `begun` resolves.
@@ -18,6 +21,36 @@ export interface PhoneMic {
   finish(): Promise<void>;
   /// Lets go of the microphone and drops what was not sent.
   close(): void;
+}
+
+/// The node that hears the microphone, and how to get what it still holds.
+interface Ear { node: AudioNode; last(): Promise<void> }
+
+/// Listens on the audio thread, or on the page where the web view does not load the worklet.
+async function listen(context: AudioContext, heard: (samples: Int16Array) => void): Promise<Ear> {
+  try {
+    await context.audioWorklet.addModule("mic-worklet.js");
+  } catch (error) {
+    logError(`the microphone is heard on the page, as its worklet did not load: ${error}`);
+    const node = context.createScriptProcessor(CHUNK, 1, 1);
+    node.onaudioprocess = event => heard(pcm16(event.inputBuffer.getChannelData(0)));
+    return { node, last: () => Promise.resolve() };
+  }
+
+  const node = new AudioWorkletNode(context, "microphone", { channelCount: 1, channelCountMode: "explicit" });
+  let ended = () => {};
+  node.port.onmessage = ({ data }: MessageEvent<Int16Array<ArrayBuffer> | null>) => {
+    if (data) heard(data);
+    else ended();
+  };
+  return {
+    node,
+    last: () => new Promise(resolve => {
+      ended = resolve;
+      setTimeout(resolve, LAST_SOUND_MS);
+      node.port.postMessage("end");
+    }),
+  };
 }
 
 /// Opens the microphone, which asks the user the first time. `onHidden` runs
@@ -32,6 +65,7 @@ export async function openPhoneMic(onHidden: () => void): Promise<PhoneMic> {
     if (context.state !== "closed") void context.close();
   };
   const hidden = () => { if (document.hidden) onHidden(); };
+  let ear: Ear | null = null;
   let waiting: Int16Array[] = [];
   let sending: Promise<void> | null = null;
   let started: Promise<unknown> | null = null;
@@ -53,12 +87,10 @@ export async function openPhoneMic(onHidden: () => void): Promise<PhoneMic> {
 
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    // An audio worklet would load a script of its own, which not every web view does from an app's files.
-    const heard = context.createScriptProcessor(CHUNK, 1, 1);
-    heard.onaudioprocess = event => { waiting.push(pcm16(event.inputBuffer.getChannelData(0))); flush(); };
-    context.createMediaStreamSource(stream).connect(heard);
+    ear = await listen(context, samples => { waiting.push(samples); flush(); });
+    context.createMediaStreamSource(stream).connect(ear.node);
     // Only a node that leads to the speaker runs; this one plays nothing.
-    heard.connect(context.destination);
+    ear.node.connect(context.destination);
     await context.resume();
   } catch (error) {
     release();
@@ -68,7 +100,7 @@ export async function openPhoneMic(onHidden: () => void): Promise<PhoneMic> {
 
   return {
     sendAfter(begun) { started = begun; flush(); },
-    async finish() { release(); flush(); await sending; },
+    async finish() { await ear?.last(); release(); flush(); await sending; },
     close() { release(); waiting = []; },
   };
 }

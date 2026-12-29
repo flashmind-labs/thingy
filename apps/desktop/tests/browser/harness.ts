@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { extname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, type Locator, type Page } from "@playwright/test";
@@ -43,30 +44,46 @@ export function pageErrors(page: Page): string[] {
   return errors;
 }
 
+const DIST = fileURLToPath(new URL("../../dist/", import.meta.url));
+const CONTENT_TYPES = new Map([[".html", "text/html"], [".js", "text/javascript"], [".css", "text/css"], [".svg", "image/svg+xml"], [".woff2", "font/woff2"]]);
+
+/// The built file at `url`, with `csp` as a page's policy.
+async function builtFile(url: string, csp: string | null): Promise<{ status: number; body: Buffer; headers: Record<string, string> }> {
+  const path = resolve(DIST, decodeURIComponent(new URL(url).pathname).replace(/^\/+/, "")), within = relative(DIST, path);
+  if (within.startsWith("..") || isAbsolute(within)) return { status: 403, body: Buffer.alloc(0), headers: {} };
+
+  const headers: Record<string, string> = { "Content-Type": CONTENT_TYPES.get(extname(path)) ?? "application/octet-stream" };
+  if (csp && extname(path) === ".html") headers["Content-Security-Policy"] = csp;
+  try { return { status: 200, body: await readFile(path), headers }; }
+  catch { return { status: 404, body: Buffer.alloc(0), headers: {} }; }
+}
+
 /// Serves the built pages at `https://app.test/`, with `csp` as their policy.
 export async function servePages(page: Page, csp: string | null = null): Promise<void> {
-  const dist = fileURLToPath(new URL("../../dist/", import.meta.url));
-  const contentTypes = new Map([[".html", "text/html"], [".js", "text/javascript"], [".css", "text/css"], [".svg", "image/svg+xml"], [".woff2", "font/woff2"]]);
-  await page.route("https://app.test/**", async route => {
-    const path = resolve(dist, decodeURIComponent(new URL(route.request().url()).pathname).replace(/^\/+/, ""));
-    const within = relative(dist, path);
-    if (within.startsWith("..") || isAbsolute(within)) return route.fulfill({ status: 403 });
+  await page.route("https://app.test/**", async route => { await route.fulfill(await builtFile(route.request().url(), csp)); });
+}
 
-    const headers: Record<string, string> = csp && extname(path) === ".html" ? { "Content-Security-Policy": csp } : {};
-    try { await route.fulfill({ body: await readFile(path), contentType: contentTypes.get(extname(path)) ?? "application/octet-stream", headers }); }
-    catch { await route.fulfill({ status: 404 }); }
+/// Serves the built pages from this computer, for a page that loads an audio worklet: Playwright
+/// does not answer a worklet's requests. Gives their origin and what stops it.
+export async function serveLocally(csp: string | null = null): Promise<{ origin: string; stop(): void }> {
+  const server = createServer((request, response) => {
+    void builtFile(new URL(request.url ?? "/", "http://localhost").href, csp).then(({ status, body, headers }) => response.writeHead(status, headers).end(body));
   });
+  await new Promise<void>(listening => { server.listen(0, "127.0.0.1", listening); });
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("the page server has no port");
+  return { origin: `http://127.0.0.1:${address.port}`, stop() { server.closeAllConnections(); server.close(); } };
 }
 
 /// Opens the main window on a stubbed native side: a signed in app unless `responses` says otherwise.
 /// Opens the window with `responses` for the native calls. The specs look at everything the
 /// windows can show unless they ask for the simple look the app starts in. `csp` is the policy
-/// the window's pages are served with.
-export async function openDesktop(page: Page, responses: Record<string, unknown> = {}, detail: "full" | "simple" = "full", csp: string | null = null): Promise<void> {
+/// the window's pages are served with, and `origin` where they are when not at `https://app.test`.
+export async function openDesktop(page: Page, responses: Record<string, unknown> = {}, detail: "full" | "simple" = "full", csp: string | null = null, origin = "https://app.test"): Promise<void> {
   await servePages(page, csp);
   await page.addInitScript(installNativeBoundary, responses);
   await page.addInitScript(kept => { if (localStorage.getItem("thingy.detail") === null) localStorage.setItem("thingy.detail", kept); }, detail);
-  await page.goto("https://app.test/center.html");
+  await page.goto(`${origin}/center.html`);
   await page.waitForFunction(() => window.__navigation.ready());
 }
 

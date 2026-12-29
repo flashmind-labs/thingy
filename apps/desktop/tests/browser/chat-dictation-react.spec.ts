@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { openDesktop, pageErrors, PHONES } from "./harness.ts";
+import { openDesktop, pageErrors, PHONES, serveLocally } from "./harness.ts";
 
 const phoneCsp: string = JSON.parse(readFileSync(new URL("../../../mobile/src-tauri/tauri.conf.json", import.meta.url), "utf8")).app.security.csp;
 
@@ -60,20 +60,24 @@ test.describe("on a phone", () => {
   }));
   const microphoneOn = (page: Page) => page.evaluate(() => Reflect.get(window, "microphone")?.readyState === "live");
 
+  let pages: Awaited<ReturnType<typeof serveLocally>>;
+  test.beforeAll(async () => { pages = await serveLocally(phoneCsp); });
+  test.afterAll(() => pages.stop());
+
   test.beforeEach(async ({ page }) => {
-    // A microphone that hears a steady 1 kHz tone, or is refused.
+    // A microphone that hears a steady tone, or is refused. No whole number of its waves fits in a chunk, so a lost chunk cuts it.
     await page.addInitScript(() => {
       Object.defineProperty(navigator, "mediaDevices", { value: { async getUserMedia() {
         if (Reflect.get(window, "refuseMicrophone")) throw new DOMException("Denied", "NotAllowedError");
         const context = new AudioContext(), tone = context.createOscillator(), out = context.createMediaStreamDestination();
-        tone.frequency.value = 1000;
+        tone.frequency.value = 1003;
         tone.connect(out);
         tone.start();
         Object.assign(window, { microphone: out.stream.getTracks()[0] });
         return out.stream;
       } } });
     });
-    await openDesktop(page, { status: linked, open_session: [], session_agents: [], session_files: [], session_sources: [] }, "simple", phoneCsp);
+    await openDesktop(page, { status: linked, open_session: [], session_agents: [], session_files: [], session_sources: [] }, "simple", phoneCsp, pages.origin);
     await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
   });
 
@@ -109,6 +113,31 @@ test.describe("on a phone", () => {
     await expect(mic).toHaveAttribute("data-phase", "idle");
     expect(await microphoneOn(page)).toBe(false);
     expect(errors).toEqual([]);
+  });
+
+  test("a page busy drawing loses none of the sound", async ({ page }) => {
+    await page.getByRole("button", { name: "Dictate" }).tap();
+    await expect.poll(() => calls(page, "dictation_start")).toBe(1);
+    await hear(page, { kind: "listening" });
+    await expect.poll(async () => (await sent(page)).length).toBeGreaterThan(8000);
+
+    // Longer than a chunk of sound, as a long chat takes to draw on a phone.
+    await page.evaluate(async () => {
+      for (let i = 0; i < 2; i++) {
+        const until = performance.now() + 700;
+        while (performance.now() < until);
+        await new Promise(resolve => setTimeout(resolve));
+      }
+    });
+    const before = (await sent(page)).length;
+    await expect.poll(async () => (await sent(page)).length).toBeGreaterThan(before + 4000);
+
+    // Each sample of a steady tone follows from the two before it, unless sound between them was
+    // lost. The tone itself starts unevenly, so its first samples do not count.
+    const swing = 2 * Math.cos(2 * Math.PI * 1003 / 16_000);
+    const samples = (await sent(page)).slice(8000);
+    const cuts = samples.filter((sample, i) => i > 1 && Math.abs(sample - swing * samples[i - 1]! + samples[i - 2]!) > 2000);
+    expect(cuts).toEqual([]);
   });
 
   test("a refused microphone says where to allow it", async ({ page }) => {

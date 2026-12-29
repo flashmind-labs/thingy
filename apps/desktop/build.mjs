@@ -49,6 +49,8 @@ const options = {
     meeting: "src/meeting/meeting.ts",
     // The side panel reads spreadsheets in it.
     "sheet-worker": "src/chat/sheet-worker.ts",
+    // The phone's microphone, on the audio thread.
+    "mic-worklet": "src/chat/mic-worklet.ts",
   },
   outdir: "dist",
   bundle: true,
