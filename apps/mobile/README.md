@@ -7,15 +7,20 @@ With the Android SDK and NDK configured, run:
 
 ```sh
 npm run tauri android init
-npm run tauri android build -- --apk --target aarch64
+npm run tauri android build -- --apk --target aarch64 \
+  --config '{"build":{"beforeBuildCommand":"cd ../desktop && npm run build"}}'
 ```
+
+Tauri runs `beforeBuildCommand` here, not in `src-tauri`, so the path in `tauri.conf.json` does not
+lead to the desktop app. `--config` puts the right one in its place.
 
 On Apple Silicon with Xcode and a booted iPhone simulator, run
 `bash simulator.sh`. To generate the full Xcode project with Tauri, use:
 
 ```sh
 npm run tauri ios init
-npm run tauri ios build -- --debug --target aarch64-sim
+npm run tauri ios build -- --debug --target aarch64-sim \
+  --config '{"build":{"beforeBuildCommand":"cd ../desktop && npm run build"}}'
 ```
 
 On Android, `tauri.android.conf.json` names the one link that opens the app:
