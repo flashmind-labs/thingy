@@ -169,8 +169,8 @@ pub(crate) struct SignIn {
     pub(crate) session_id: String,
 }
 
-/// Registers the browser tools, and returns what they read: only opening and reading unless the turn may
-/// `act`, and signing in when `sign_in` says how.
+/// Registers the browser tools, and returns what they read of the page: only opening and
+/// reading unless the turn may `act`, and signing in when `sign_in` says how.
 pub(crate) fn register(
     registry: &mut ToolRegistry,
     browser: &Arc<Browser>,

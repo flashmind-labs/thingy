@@ -311,12 +311,10 @@ async fn delete_turns(
 
     match cx.user.delete_turn(chat, timestamp, turns).await? {
         DeletedTurn::Deleted => {
-            let context = cx.user.context(chat).await?;
-            let waits =
-                context.is_some_and(|context| !open_calls(&context.conversation).is_empty());
-
-            // The card that waited went with its turn.
-            if !waits {
+            // The turn can have taken the card that waited with it.
+            if let Ok(context) = cx.user.context(chat).await
+                && context.is_none_or(|context| open_calls(&context.conversation).is_empty())
+            {
                 drop_cards(cx, [chat]);
             }
 
