@@ -65,7 +65,7 @@ const SHARED_END = "The shared chat ends here. Your own messages start below.";
 
 const TurnRow = memo(function TurnRow({ view, locked, docked, shared }: { view: TurnView; locked: boolean; docked: boolean; shared: boolean }) {
   const { turn, copied } = view;
-  const origin: TextOrigin = copied ? "shared" : shared ? "beside_shared" : "own";
+  const origin: TextOrigin = copied ? "shared" : shared ? "beside_shared" : "own", replyOrigin = origin === "own" && view.readShared ? "beside_shared" : origin;
   // What comes after the turn was seen running arrives; a turn read back is there at once.
   const live = useRef(false);
   live.current ||= !!view.work?.running;
@@ -76,7 +76,7 @@ const TurnRow = memo(function TurnRow({ view, locked, docked, shared }: { view: 
     {view.pictures && <div className="dpics"><PromptPictures images={view.pictures} /></div>}
     {view.files && <div className="dachips"><Files files={view.files} /></div>}
     {view.at !== null && <MessageTime at={view.at} />}
-    {view.work && <WorkFlow value={view.work} origin={origin} />}
+    {view.work && <WorkFlow value={view.work} origin={replyOrigin} />}
     {view.sent && <SentBox sent={view.sent} live={live.current} />}
     {view.sources.length > 0 && <Arriving live={live.current} className="dsources" label="Sources"><Sources items={view.sources} open={url => void invoke("open_url", { url }).catch(() => {})} /></Arriving>}
     {view.approval && !docked && <Arriving live={live.current} className="dcard"><Approval key={view.approval.queryId} value={view.approval} docked={false} /></Arriving>}
@@ -196,9 +196,9 @@ function ReplyFace() {
   return <AvatarFace mood="idle" className="dreplyface" still />;
 }
 
-/// A reply being typed: its newest markup, how much of its text shows and
+/// A reply being typed: its newest markup, whether it is held, how much of its text shows and
 /// the frame that types on, `null` once all of it shows in full color.
-interface Typing { html: string; total: number; shown: number; at: number; frame: number | null }
+interface Typing { html: string; held: boolean; total: number; shown: number; at: number; frame: number | null }
 const typing = new WeakMap<HTMLElement, Typing>();
 
 function stopTyping(el: HTMLElement) {
@@ -211,9 +211,10 @@ function stopTyping(el: HTMLElement) {
 /// Types the text new in `html` out in `el`, each word fading in. Off screen, with Reduce motion
 /// or under a selection it shows as `showHtml` does.
 function typeHtml(el: HTMLElement, html: string, held: boolean) {
-  const now = typing.get(el) ?? { html, total: 0, shown: 0, at: 0, frame: null };
+  const now = typing.get(el) ?? { html, held, total: 0, shown: 0, at: 0, frame: null };
   typing.set(el, now);
   now.html = html;
+  now.held = held;
   now.total = textLength(html);
   if (now.frame !== null) return;
 
@@ -222,7 +223,7 @@ function typeHtml(el: HTMLElement, html: string, held: boolean) {
     const at = performance.now();
 
     if (!paneShown() || !el.isConnected || reducedMotion() || selecting(el)) {
-      showHtml(el, now.html, held);
+      showHtml(el, now.html, now.held);
       now.shown = now.total;
       endTextFade(el);
       return;
@@ -233,8 +234,8 @@ function typeHtml(el: HTMLElement, html: string, held: boolean) {
     now.at = at;
 
     const whole = now.shown >= now.total;
-    if (whole) showHtml(el, now.html, held);
-    else keepingScroll(el, () => { patchHtml(el, now.html, Math.floor(now.shown)); written.delete(el); drawOpenUi(el, answerFromBlock, held); });
+    if (whole) showHtml(el, now.html, now.held);
+    else keepingScroll(el, () => { patchHtml(el, now.html, Math.floor(now.shown)); written.set(el, { html: null, held: now.held }); drawOpenUi(el, answerFromBlock, now.held); });
 
     const fading = fadeNewText(el, at);
     if (whole && !fading) return;
@@ -246,7 +247,8 @@ function typeHtml(el: HTMLElement, html: string, held: boolean) {
   step();
 }
 
-const written = new WeakMap<HTMLElement, { html: string; held: boolean }>(), waiting = new WeakMap<HTMLElement, string>();
+/// What each text shows, `null` while only part of it does, and what waits for a selection to leave.
+const written = new WeakMap<HTMLElement, { html: string | null; held: boolean }>(), waiting = new WeakMap<HTMLElement, { html: string; held: boolean }>();
 
 /// Runs `write`, which replaces what `el` holds, and keeps its log where the
 /// reader left it. When a layout is still due as the old nodes go, WebKit
@@ -262,11 +264,13 @@ function keepingScroll(el: HTMLElement, write: () => void) {
 }
 
 /// Puts sanitized `html` in `el`, unless it shows it already. While the
-/// user selects in `el` the newest waits until the selection leaves.
+/// user selects in `el` the newest waits until the selection leaves, but a text that is held
+/// from now on does not wait.
 export function showHtml(el: HTMLElement, html: string, held: boolean) {
-  if (!selecting(el)) {
+  const shown = written.get(el);
+  if (!selecting(el) || (held && shown && !shown.held)) {
     waiting.delete(el);
-    if (written.get(el)?.html !== html || written.get(el)?.held !== held) keepingScroll(el, () => { patchHtml(el, html); written.set(el, { html, held }); drawOpenUi(el, answerFromBlock, held); });
+    if (shown?.html !== html || shown.held !== held) keepingScroll(el, () => { patchHtml(el, html); written.set(el, { html, held }); drawOpenUi(el, answerFromBlock, held); });
     return;
   }
 
@@ -276,12 +280,12 @@ export function showHtml(el: HTMLElement, html: string, held: boolean) {
       if (next === undefined || !el.isConnected) { waiting.delete(el); document.removeEventListener("selectionchange", resume); return; }
       if (selecting(el)) return;
       document.removeEventListener("selectionchange", resume);
-      showHtml(el, next, held);
+      showHtml(el, next.html, next.held);
     };
     document.addEventListener("selectionchange", resume);
   }
 
-  waiting.set(el, html);
+  waiting.set(el, { html, held });
 }
 
 /// A button or a form in an OpenUI block sends its text as the next prompt

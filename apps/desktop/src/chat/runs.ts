@@ -65,6 +65,8 @@ export type BarEvent =
   /// The server summarizes the chat's older messages before it goes on.
   | { kind: "compacting" }
   | { kind: "compacted" }
+  /// The turn's reply can repeat a chat that another person shared, what it wrote already too.
+  | { kind: "read_shared" }
   /// The server is out of reach while the app keeps trying it, or back.
   | { kind: "connection"; reach: "lost" | "back" };
 
@@ -205,6 +207,10 @@ export function follow(id: string | null, first: Turn) {
     if (work) { work = false; drawWork(turn); }
     if (followed(turn)) keepDown();
   };
+  const holdReply = (at: Turn) => {
+    turnState(at).readShared = true;
+    setView(at, { readShared: true });
+  };
   const later = () => { frame ||= requestAnimationFrame(flush); };
   const moveOn = (prompt: QueuedPrompt) => {
     flush();
@@ -220,6 +226,7 @@ export function follow(id: string | null, first: Turn) {
     turnState(next).user = true;
     turnState(next).begun = Date.now();
     setView(next, { steered: true });
+    if (viewOf(was).readShared) holdReply(next);
     drawWork(next);
     cut = written;
     turn = next;
@@ -235,6 +242,8 @@ export function follow(id: string | null, first: Turn) {
   };
   steerers.set(turn, moveOn);
   channel.onmessage = ev => {
+    // Before anything draws, text that waits for the next frame too.
+    if (ev.kind === "read_shared") return turns.forEach(holdReply);
     // A stopped turn only needs its run's id, to stop it.
     if (turnState(turn).stopped) return ev.kind === "started" && turnState(turn).started?.(ev.run_id);
     // Whatever the server says, it has the prompt; `connection` comes from the app itself.

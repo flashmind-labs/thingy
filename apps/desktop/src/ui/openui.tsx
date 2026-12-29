@@ -197,7 +197,7 @@ function LoadedBlock({ source, streaming, held, onAction }: BlockProps) {
         // A finished block with nothing to draw shows as the code it is.
         <SourceAsCode source={source} />
       ) : (
-        <div className="oui-block" tabIndex={-1} data-openui={streaming ? "streaming" : "ready"}>
+        <div className="oui-block" tabIndex={held ? -1 : undefined} data-openui={streaming ? "streaming" : "ready"}>
           <div className="oui-tools" data-active={showSource ? "true" : undefined}>
             <button type="button" className="dcopy" onClick={() => setShowSource(open => !open)}>{showSource ? "View UI" : "Source"}</button>
             <CopyButton text={source} className="dcopy" />

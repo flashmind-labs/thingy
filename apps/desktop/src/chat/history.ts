@@ -104,7 +104,8 @@ export type HistoryTurn =
   /// `cut_short`: it ended before its reply did, so its last call stays in view.
   /// `stopped`: the user stopped it or a restart cut it off.
   /// `copied`, here and above: it came with a chat that another person shared.
-  | { role: "assistant"; at: number | null; steps: ReplyStep[]; replies: string[]; model: string; cut_short: boolean; stopped: StoppedWhy | null; copied: boolean }
+  /// `read_shared`: its turn read such a chat, or can have, so it can repeat it.
+  | { role: "assistant"; at: number | null; steps: ReplyStep[]; replies: string[]; model: string; cut_short: boolean; stopped: StoppedWhy | null; copied: boolean; read_shared: boolean }
   | { role: "scheduled"; label: string }
   | ({ role: "approval" } & Asking);
 
@@ -352,7 +353,7 @@ function buildTurns(id: string, b: ChatBody, turns: HistoryTurn[]) {
     } else if (t.role === "assistant") {
       turn ??= drawTurn("");
       const copied = t.copied === true;
-      setView(turn, { copied });
+      setView(turn, { copied, readShared: viewOf(turn).readShared || t.read_shared === true });
       // Another person's text gets its copy controls as it is drawn (`drawnHtml`).
       const steps = t.steps.map((x): ReplyStep => x.kind === "text" && !copied ? { kind: "text", html: answerHtml(x.html) } : x);
       turnState(turn).steps.push(...savedSteps(steps, savedCall));
@@ -451,6 +452,7 @@ function mergeTurn(old: Turn, fresh: Turn) {
 
   setView(old, {
     copied: next.copied,
+    readShared: turnState(old).readShared || next.readShared,
     system: next.system === null ? was.system : changedPart(was.system, next.system),
     prompt: was.prompt ?? next.prompt,
     pictures: was.pictures ?? next.pictures,

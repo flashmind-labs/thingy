@@ -12,10 +12,14 @@ use crate::{
     thingy::{Field, Thingy, ToolDetails},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 use thingy_proto::{
     Chart, GetSession, GetSessionImages, GetToolArguments, GetToolLabels, GetToolOutput,
     HistoryEntry, ImageRef, ListChats, SPAWN_AGENT, SentImages, SyncSession,
+    SyncedTurn,
 };
 use thingy_report::RedactError;
 use tokio::join;
@@ -95,6 +99,9 @@ pub enum Turn {
         stopped: Option<Stopped>,
         /// It came with a chat another person shared.
         copied: bool,
+        /// Its turn read a chat that another person shared, or can have, so it
+        /// can hold text of theirs.
+        read_shared: bool,
     },
     Scheduled {
         label: String,
@@ -469,7 +476,7 @@ impl Thingy {
             return Ok(with_arguments(with_labels(turns, labels), arguments));
         }
 
-        let (entries, images, labels, arguments, copied_until) = join!(
+        let (entries, images, labels, arguments, whose) = join!(
             self.call(GetSession {
                 id: id.clone(),
                 slim: false,
@@ -477,38 +484,38 @@ impl Thingy {
             self.call(GetSessionImages { session_id: id }),
             self.tool_labels(session_id),
             self.tool_arguments(session_id),
-            self.copied_until(session_id),
+            self.whose(session_id),
         );
         let mut pictures = Pictures::new(images);
         // Not knowing whose text this is, the chat does not open.
-        let copied_until = copied_until?;
+        let whose = whose?;
         let turns = entries?
             .into_iter()
-            .map(|entry| turn(entry, &mut pictures, copied_until))
+            .map(|entry| turn(entry, &mut pictures, &whose))
             .collect();
         Ok(with_arguments(with_labels(turns, labels), arguments))
     }
 
-    /// The time of the last message in chat `id` that came with a chat another
-    /// person shared, or `None` for a chat of the user's own. `GetSession`
-    /// does not say. The copied messages come first, so the search goes back
-    /// from the newest page to the first copied turn.
-    async fn copied_until(&self, id: Option<Uuid>) -> Result<Option<i64>> {
-        let Some(id) = id else {
-            return Ok(None);
-        };
+    /// Whether another person shared chat `id` with the user.
+    async fn is_shared(&self, id: Uuid) -> Result<bool> {
         // A server from before this request does not share either.
-        let Some(listed) = known(self.call(ListChats {}).await)? else {
-            return Ok(None);
-        };
-        let shared = listed
+        let listed = known(self.call(ListChats {}).await)?.unwrap_or_default();
+        Ok(listed
             .iter()
-            .any(|chat| chat.id == id.to_string() && chat.shared_from.is_some());
+            .any(|chat| chat.id == id.to_string() && chat.shared_from.is_some()))
+    }
 
-        if !shared {
-            return Ok(None);
-        }
-
+    /// Whose text the messages of chat `id` hold, which `GetSession` does not say.
+    /// Copied messages come first, so in a chat that was shared the search goes
+    /// back from the newest page to the first copied turn. In any other it goes
+    /// back to an answered turn with no mark, as the server marks each turn that
+    /// follows a marked one.
+    async fn whose(&self, id: Option<Uuid>) -> Result<Whose> {
+        let mut whose = Whose::default();
+        let Some(id) = id else {
+            return Ok(whose);
+        };
+        let shared = self.is_shared(id).await?;
         let mut before = None;
 
         loop {
@@ -518,26 +525,42 @@ impl Thingy {
                 known: Vec::new(),
                 turns: None,
             };
-            let page = self.call(page).await?;
-            let last = page
-                .turns
-                .iter()
-                .filter(|turn| turn.copied)
-                .flat_map(|turn| turn.entries.iter().flatten())
-                .filter_map(sent_at)
-                .max();
+            let page = match known(self.call(page).await) {
+                Ok(Some(page)) => page,
+                // A server from before this request.
+                Ok(None) => return Ok(whose),
+                Err(e) if shared => return Err(e),
+                Err(e) => {
+                    log::info!("a chat's replies are held, as nothing says what they hold: {e}");
+                    whose.unknown = true;
+                    return Ok(whose);
+                }
+            };
+            let next = page.turns.first().map(|turn| turn.revision.id);
+            whose.add(&page.turns);
 
-            if last.is_some() || !page.more {
-                return Ok(last);
+            let found = match shared {
+                true => whose.copied_until.is_some(),
+                false => page
+                    .turns
+                    .iter()
+                    .any(|turn| !turn.read_shared && answered(turn)),
+            };
+
+            if found || !page.more {
+                return Ok(whose);
             }
 
             // A page that goes no further back would be asked for again without end.
-            let next = page.turns.first().map(|turn| turn.revision.id);
-
             if next.is_none() || before.is_some_and(|before| next >= Some(before)) {
-                return Err(DesktopError::Other(anyhow::anyhow!(
-                    "the server did not say who wrote this chat"
-                )));
+                if shared {
+                    return Err(DesktopError::Other(anyhow::anyhow!(
+                        "the server did not say who wrote this chat"
+                    )));
+                }
+
+                whose.unknown = true;
+                return Ok(whose);
             }
 
             before = next;
@@ -850,6 +873,67 @@ fn with_arguments(mut turns: Vec<Turn>, mut arguments: HashMap<String, String>) 
     turns
 }
 
+/// Whether a run answered `turn`: it has an opener, of the user or a routine, and a reply.
+fn answered(turn: &SyncedTurn) -> bool {
+    let has = |wanted: fn(&HistoryEntry) -> bool| turn.entries.iter().flatten().any(wanted);
+    has(|entry| matches!(entry, HistoryEntry::Assistant { .. }))
+        && has(|entry| {
+            matches!(
+                entry,
+                HistoryEntry::User { .. } | HistoryEntry::Scheduled { .. }
+            )
+        })
+}
+
+/// What `SyncSession` says of a chat's turns, by their times.
+#[derive(Debug, Default)]
+struct Whose {
+    /// The time of the last message another person wrote.
+    copied_until: Option<i64>,
+    /// When each turn began, and whether it read a chat that another person
+    /// shared.
+    turns: BTreeMap<i64, bool>,
+    /// The time of the newest entry it knows.
+    newest: Option<i64>,
+    /// The server could not be asked: any reply can hold such text.
+    unknown: bool,
+}
+
+impl Whose {
+    fn add(&mut self, turns: &[SyncedTurn]) {
+        for turn in turns {
+            let times = || turn.entries.iter().flatten().filter_map(sent_at);
+
+            if let Some(began) = times().min() {
+                self.turns.insert(began, turn.read_shared);
+            }
+
+            self.newest = self.newest.max(times().max());
+
+            if turn.copied {
+                self.copied_until = self.copied_until.max(times().max());
+            }
+        }
+    }
+
+    /// Whether the message sent at `at` is another person's.
+    fn copied(&self, at: Option<i64>) -> bool {
+        at.is_some_and(|at| self.copied_until.is_some_and(|until| at <= until))
+    }
+
+    /// Whether the turn going on at `at` read a chat that another person shared,
+    /// or can have: one saved after `newest` is not known.
+    fn read_shared(&self, at: i64) -> bool {
+        self.unknown
+            || self.newest.is_some_and(|newest| at > newest)
+            || self
+                .turns
+                .range(..=at)
+                .next_back()
+                .is_some_and(|(_, read)| *read)
+    }
+}
+
 /// When `entry` was sent, in milliseconds.
 fn sent_at(entry: &HistoryEntry) -> Option<i64> {
     match entry {
@@ -860,8 +944,8 @@ fn sent_at(entry: &HistoryEntry) -> Option<i64> {
     }
 }
 
-fn turn(entry: HistoryEntry, pictures: &mut Pictures, copied_until: Option<i64>) -> Turn {
-    let copied = sent_at(&entry).is_some_and(|at| copied_until.is_some_and(|until| at <= until));
+fn turn(entry: HistoryEntry, pictures: &mut Pictures, whose: &Whose) -> Turn {
+    let copied = whose.copied(sent_at(&entry));
 
     match entry {
         HistoryEntry::User {
@@ -928,6 +1012,7 @@ fn turn(entry: HistoryEntry, pictures: &mut Pictures, copied_until: Option<i64>)
                     .unwrap_or_default(),
                 model,
                 copied,
+                read_shared: whose.read_shared(timestamp),
             }
         }
         HistoryEntry::Scheduled { label, .. } => Turn::Scheduled { label },
@@ -940,3 +1025,7 @@ fn turn(entry: HistoryEntry, pictures: &mut Pictures, copied_until: Option<i64>)
         },
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/chat_history.rs"]
+mod tests;

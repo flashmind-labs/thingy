@@ -6,6 +6,7 @@ import { modelToSend } from "../chat/model.ts";
 import { thinkingToSend } from "../chat/thinking.ts";
 import { Channel, invoke } from "../ui/tauri.ts";
 import type { BarEvent } from "../chat/runs.ts";
+import { senders } from "../share/shares.ts";
 import {
   dashboardUpdatePrompt,
   removeDashboard,
@@ -93,6 +94,9 @@ let activeRunId: string | null = null;
 let loadedChatId: string | null = null;
 let turnCounter = 0;
 
+/// Whether another person shared chat `id`.
+const isShared = (id: string) => id in senders.getState();
+
 async function hydrateLinkedChat(dashboardId: string, chatId: string | null) {
   if (!chatId || loadedChatId === chatId) return;
   loadedChatId = chatId;
@@ -100,7 +104,7 @@ async function hydrateLinkedChat(dashboardId: string, chatId: string | null) {
     const history = await invoke<LinkedHistoryTurn[]>("open_session", { id: chatId });
     if (S.view !== "dashboard" || S.dashboardId !== dashboardId) return;
     if (!Array.isArray(history) || drawerBusy) return;
-    drawerTurns = turnsFromHistory(history);
+    drawerTurns = turnsFromHistory(history, isShared(chatId));
     drawDashboard();
   } catch {
     // A linked chat that was deleted or unavailable leaves the drawer empty.
@@ -192,6 +196,13 @@ async function sendFromDashboard(text: string) {
   const prompt = dashboardUpdatePrompt(board, trimmed);
   const channel = new Channel<BarEvent>();
   const segments = new Map<number, string>();
+  let held = board.chat_id !== null && isShared(board.chat_id);
+  const drawReply = () => {
+    const html = [...segments.entries()].sort((a, b) => a[0] - b[0]).map(([, s]) => s).filter(Boolean).join("");
+    const withoutReply = drawerTurns.filter(t => t.id !== replyTurnId);
+    drawerTurns = html ? [...withoutReply, { id: replyTurnId, role: "assistant", html, origin: held ? "beside_shared" : "own" }] : withoutReply;
+    drawDashboard();
+  };
 
   channel.onmessage = ev => {
     if (S.view !== "dashboard" || S.dashboardId !== board.id) return;
@@ -208,14 +219,14 @@ async function sendFromDashboard(text: string) {
           void refreshOpenDashboard();
         }
         break;
-      case "text": {
-        segments.set(ev.segment, ev.html);
-        const html = [...segments.entries()].sort((a, b) => a[0] - b[0]).map(([, s]) => s).filter(Boolean).join("");
-        const withoutReply = drawerTurns.filter(t => t.id !== replyTurnId);
-        drawerTurns = html ? [...withoutReply, { id: replyTurnId, role: "assistant", html }] : withoutReply;
-        drawDashboard();
+      case "read_shared":
+        held = true;
+        drawReply();
         break;
-      }
+      case "text":
+        segments.set(ev.segment, ev.html);
+        drawReply();
+        break;
       case "error":
         drawerStatus = ev.message;
         drawDashboard();

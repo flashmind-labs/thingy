@@ -13,8 +13,11 @@
   it, the card shows all of the text before you can allow it. A card of the assistant there loads data only when you press its
   button, which names the tools and hosts it uses, and shows the address or the message before it opens a page or sends
   something as you.
+- Desktop, phone and web: when the assistant reads a shared chat from one of your own chats, its cards and pictures there
+  wait for your click too, and its links show where they go.
 
 ### Fixed
 
 - Desktop: holding down the shortcut that allows or denies no longer answers a card that has just come.
 - Desktop, phone and web: a dialog with a question no longer runs off the side of a narrow screen.
+- Web: sending a message, and following a reply that another device started, no longer fail.

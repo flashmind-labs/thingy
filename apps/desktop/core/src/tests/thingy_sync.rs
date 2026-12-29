@@ -326,3 +326,78 @@ fn copied_messages_stay_marked_and_draw_no_cards() {
     );
     chats.clear();
 }
+
+#[test]
+fn a_kept_reply_says_whether_its_turn_read_a_shared_chat() {
+    let dir = dir("read-shared");
+    let id = Uuid::new_v4();
+    let reads = |message: ChatMessage| match message.body {
+        MessageBody::User {
+            content,
+            images,
+            turn,
+        } => ChatMessage {
+            body: MessageBody::User {
+                content,
+                images,
+                turn: TurnInfo {
+                    read_shared: true,
+                    ..turn
+                },
+            },
+            ..message
+        },
+        _ => message,
+    };
+    let chat = Update::Chat {
+        update_id: 1,
+        chat: info(id, ChatKind::Session {}, "Mine"),
+    };
+    let put = |update_id, message| Update::Message {
+        update_id,
+        chat_id: id,
+        message,
+    };
+    let held = |chats: &Chats| -> Vec<bool> {
+        let turns = chats.session(id).unwrap();
+        let replies = turns.iter().filter_map(|turn| match turn {
+            Turn::Assistant { read_shared, .. } => Some(*read_shared),
+            _ => None,
+        });
+        replies.collect()
+    };
+
+    let chats = Chats::load(dir.clone());
+    chats.apply(page(
+        5,
+        vec![
+            chat,
+            put(2, user(1, "one")),
+            put(3, in_turn(1, reply(2, "first"))),
+            put(4, user(3, "two")),
+            put(5, in_turn(3, reply(4, "second"))),
+        ],
+    ));
+    assert_eq!(held(&chats), [false, false]);
+
+    // The server says it later, with the message that opened the turn. A reply
+    // whose turn is not known here can then be one of them too.
+    chats.apply(page(
+        7,
+        vec![
+            put(6, reads(user(3, "two"))),
+            put(7, in_turn(99, reply(5, "lost"))),
+        ],
+    ));
+    assert_eq!(held(&chats), [false, true, true]);
+    assert_eq!(held(&Chats::load(dir.clone())), [false, true, true]);
+
+    // A copy an earlier version kept cannot tell: it holds all until it is read again.
+    let index = dir.join("index.json");
+    let kept = fs::read_to_string(&index).unwrap();
+    let now = format!("\"version\":{INDEX_VERSION}");
+    assert!(kept.contains(&now));
+    fs::write(&index, kept.replace(&now, "\"version\":3")).unwrap();
+    assert_eq!(held(&Chats::load(dir)), [true, true, true]);
+    chats.clear();
+}

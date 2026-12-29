@@ -1,9 +1,10 @@
 // Full-pane view for a persistent dashboard with a docked linked-chat drawer
 // reusing Thingy's native ChatComposer.
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { OpenUiBlock } from "../ui/openui.tsx";
 import { Spinner } from "../ui/kit.tsx";
 import { RETURN_SENDS } from "../ui/platform.ts";
+import { drawnHtml, type TextOrigin } from "../share/other-text.ts";
 import { ChatComposer } from "../chat/composer-view.tsx";
 import { PANE } from "../bar/core.ts";
 import { DashboardPage } from "./dashboard-page.tsx";
@@ -24,6 +25,11 @@ export interface DashboardViewProps {
   onSend(text: string): void;
   onStop(): void;
   onOpenChat(chatId: string): void;
+}
+
+function DrawerReply({ html, origin }: { html: string; origin: TextOrigin }) {
+  const safe = useMemo(() => drawnHtml(html, origin), [html, origin]);
+  return <div className="dreplytext dash-reply" dangerouslySetInnerHTML={{ __html: safe }} />;
 }
 
 export function DashboardView({
@@ -156,11 +162,7 @@ export function DashboardView({
                     turn.role === "user" ? (
                       <div key={turn.id} className="ask dash-ask">{turn.text}</div>
                     ) : (
-                      <div
-                        key={turn.id}
-                        className="dreplytext dash-reply"
-                        dangerouslySetInnerHTML={{ __html: turn.html }}
-                      />
+                      <DrawerReply key={turn.id} html={turn.html} origin={turn.origin} />
                     ),
                   )
                 )}

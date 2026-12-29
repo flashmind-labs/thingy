@@ -88,7 +88,7 @@ impl LiveAsk {
             browser: true,
             trips: true,
             openui: true,
-            read_shared: false,
+            read_shared: true,
         }
     }
 }
@@ -218,6 +218,9 @@ pub enum BarEvent {
     Finished {
         status: String,
     },
+    /// The reply can hold text of a chat that another person shared, the part
+    /// that came already too.
+    ReadShared,
     /// The agent summarizes the chat's older messages before it goes on.
     Compacting,
     /// It is done summarizing.
@@ -317,6 +320,38 @@ impl Sent {
             model,
             bot_id: None,
         }
+    }
+
+    /// The request that sends this to `session_id`, with its pictures and files read.
+    fn request(self, session_id: Uuid) -> Result<Chat> {
+        let images = image_uris(self.images)?;
+        let files = uploads(self.files)?;
+        Ok(Chat {
+            session_id,
+            request_id: Uuid::new_v4(),
+            message: self.message,
+            images,
+            // Settings > Models > Chat is used unless the user overrode them per turn.
+            model: None,
+            thinking: None,
+            thinking_pick: self.thinking,
+            model_pick: self.model,
+            platform: Some(crate::link::current_platform()),
+            files,
+            research: false,
+            voice: self.voice,
+            spoken: self.spoken,
+            screen: self.screen,
+            progress: true,
+            secrets: true,
+            choices: true,
+            bot_id: self.bot_id,
+            agents: true,
+            read_shared: true,
+            browser: true,
+            trips: true,
+            openui: true,
+        })
     }
 }
 
@@ -424,6 +459,19 @@ pub fn chat_id(session: Option<&str>) -> Uuid {
         .unwrap_or_else(Uuid::new_v4)
 }
 
+/// The request that follows run `run_id` after event `seq`.
+fn events_of(run_id: String, seq: i64) -> GetEvents {
+    GetEvents {
+        run_id,
+        after: seq,
+        progress: true,
+        secrets: true,
+        choices: true,
+        agents: true,
+        read_shared: true,
+    }
+}
+
 /// `session` as the chat id a request takes.
 pub fn session_uuid(session: &str) -> Result<Uuid> {
     Uuid::parse_str(session).map_err(|_| DesktopError::BadRequest("bad session".into()))
@@ -433,34 +481,7 @@ impl Thingy {
     /// Sends `sent` to `session_id` and streams the run into `sink`,
     /// leaving the bar's chat as it is. Returns the reply's text.
     pub async fn post(&self, session_id: Uuid, sent: Sent, sink: RunSink<'_>) -> Result<String> {
-        let images = image_uris(sent.images)?;
-        let files = uploads(sent.files)?;
-        let chat = Chat {
-            session_id,
-            request_id: Uuid::new_v4(),
-            message: sent.message,
-            images,
-            // Settings > Models > Chat is used unless the user overrode them per turn.
-            model: None,
-            thinking: None,
-            thinking_pick: sent.thinking,
-            model_pick: sent.model,
-            platform: Some(crate::link::current_platform()),
-            files,
-            research: false,
-            voice: sent.voice,
-            spoken: sent.spoken,
-            screen: sent.screen,
-            progress: true,
-            secrets: true,
-            choices: true,
-            bot_id: sent.bot_id,
-            agents: true,
-            read_shared: false,
-            browser: true,
-            trips: true,
-            openui: true,
-        };
+        let chat = sent.request(session_id)?;
         let session = session_id.to_string();
         let from = RunSource::Chat(Box::new(chat));
         let replies = self.first_open(&from).await?;
@@ -499,15 +520,7 @@ impl Thingy {
                 RunSource::Chat(chat) => self.stream(chat.as_ref().clone()).await,
                 RunSource::Live(chat) => self.stream(chat.as_ref().clone()).await,
                 RunSource::Run(run_id) => {
-                    let more = GetEvents {
-                        run_id: run_id.clone(),
-                        after: seq,
-                        progress: true,
-                        secrets: true,
-                        choices: true,
-                        agents: true,
-                        read_shared: false,
-                    };
+                    let more = events_of(run_id.clone(), seq);
                     self.stream(more).await
                 }
             }
@@ -997,8 +1010,8 @@ impl Thingy {
                 RunEvent::Sources { sources } => BarEvent::Sources { sources },
                 RunEvent::Usage { .. }
                 | RunEvent::MemoryScore { .. }
-                | RunEvent::AutoPicked { .. }
-                | RunEvent::ReadShared {} => continue,
+                | RunEvent::AutoPicked { .. } => continue,
+                RunEvent::ReadShared {} => BarEvent::ReadShared,
             };
             let finished = matches!(out, BarEvent::Finished { .. });
 
@@ -1055,3 +1068,7 @@ fn retried_at(prompts: &[SavedPrompt], prompt: &Retried) -> Option<i64> {
         .find(|saved| saved.text.trim() == text)
         .map(|saved| saved.at)
 }
+
+#[cfg(test)]
+#[path = "../tests/thingy_run.rs"]
+mod tests;

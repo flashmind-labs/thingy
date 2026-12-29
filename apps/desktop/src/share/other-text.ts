@@ -8,8 +8,8 @@ import { invoke } from "../ui/tauri.ts";
 import { heldPicture, shownAddress, webUrl } from "./held-picture.ts";
 import { inView, settle, settling } from "./steady.ts";
 
-/// Whose words a text of a chat is: the user's or their assistant's, the same
-/// in a chat that someone shared, where it can repeat that person, or that person's.
+/// Whose words a text of a chat is: the user's or their assistant's, the same where it can
+/// repeat a person who shared a chat, as in that chat or in a turn that read it, or that person's.
 export type TextOrigin = "own" | "beside_shared" | "shared";
 
 /// `html`, sanitized, as a text of `origin` is drawn.
@@ -42,17 +42,17 @@ const DROPPED = new Set(["script", "style", "template", "noscript", "svg", "obje
 interface Rules {
   elements: ReadonlySet<string>;
   attributes: ReadonlySet<string>;
-  /// Whether links say where they go after their text.
-  places: boolean;
+  /// Whether links to a mail address stay.
+  mail: boolean;
 }
 
 /// Another person's text: its words, their shape, its links and a place for each picture.
-const THEIRS: Rules = { elements: new Set([...TEXT, ...MATH]), attributes: new Set(["start", ...MATH_ATTRIBUTES]), places: true };
+const THEIRS: Rules = { elements: new Set([...TEXT, ...MATH]), attributes: new Set(["start", ...MATH_ATTRIBUTES]), mail: false };
 /// The user's or their assistant's, beside it: also what draws the assistant's cards.
 const OWN: Rules = {
   elements: new Set([...TEXT, ...MATH, ...ICON, "span", "button", "details", "summary"]),
   attributes: new Set(["start", "class", "title", "type", "align", "colspan", "rowspan", "aria-label", "aria-hidden", "data-copy", "style", ...MATH_ATTRIBUTES, ...ICON_ATTRIBUTES]),
-  places: false,
+  mail: true,
 };
 
 /// Whether attribute `name` may hold `value`: no style or color reads an address.
@@ -101,10 +101,10 @@ function keepAttributes(from: Element, to: Element, rules: Rules) {
 
 // ---------- Links and pictures ----------
 
-/// The link to `href` around `inside`, in place of `was`. Where it goes stands after it when
-/// `rules` say so, unless its text says it.
+/// The link to `href` around `inside`, in place of `was`. Where it goes stands after it, unless
+/// its text says it. In a link that is a whole card it stands with the card's words.
 function linked(href: string | null, inside: Node[], rules: Rules, was: Element | null = null): Node[] {
-  const mail = !rules.places && href !== null && /^mailto:/i.test(href);
+  const mail = rules.mail && href !== null && /^mailto:/i.test(href);
   const url = mail ? new URL(href) : webUrl(href);
   if (!url) return inside;
 
@@ -112,15 +112,15 @@ function linked(href: string | null, inside: Node[], rules: Rules, was: Element 
   if (was) keepAttributes(was, link, rules);
   link.href = url.href;
   link.append(...inside);
-  if (!rules.places) return [link];
-
   link.title = url.href;
-  const said = (link.textContent ?? "").trim();
-  if (said === href || said === url.href) return [link];
+  const said = (link.textContent ?? "").trim(), address = shownAddress(url);
+  if (said === href || said === url.href || said === address) return [link];
 
   const place = document.createElement("small");
   place.className = "dlinkto";
-  place.textContent = shownAddress(url);
+  place.textContent = address;
+  const words = link.querySelector(".dprod-info, .drec-info");
+  if (words) { words.append(place); return [link]; }
   return [link, document.createTextNode(" "), place];
 }
 

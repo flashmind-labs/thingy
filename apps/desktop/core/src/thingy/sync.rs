@@ -83,8 +83,8 @@ struct PendingPin {
 /// Raised when `ChatInfo` gains a field the server may already have set: an
 /// older copy is then read again from the start. 1 added `archived`. 2 left
 /// out the tool outputs a chat does not draw. 3 added `shared_from` and
-/// `newest_only`, with `ChatMessage::copied`.
-const INDEX_VERSION: u32 = 3;
+/// `newest_only`, with `ChatMessage::copied`. 4 added `TurnInfo::read_shared`.
+const INDEX_VERSION: u32 = 4;
 
 /// `index.json`: the cursor and the chats, without their messages.
 #[derive(Serialize, Deserialize)]
@@ -490,7 +490,7 @@ impl Chats {
         }
 
         let messages = synced.messages.get(&id)?;
-        Some(turns(messages.values()))
+        Some(turns(messages.values(), synced.outdated))
     }
 }
 
@@ -571,8 +571,14 @@ fn chat_file(dir: &Path, id: Uuid) -> PathBuf {
 /// and thinking go in order on one reply, with its suggested replies, and a
 /// waiting approval follows its turn. A step from another turn than the open
 /// one, such as a routine's notice with no turn, closes it, so the turn
-/// before keeps its own steps.
-fn turns<'a>(messages: impl IntoIterator<Item = &'a ChatMessage>) -> Vec<Turn> {
+/// before keeps its own steps. A copy that is `outdated` cannot say which turns
+/// read a chat that another person shared, so each may have.
+fn turns<'a>(
+    messages: impl IntoIterator<Item = &'a ChatMessage, IntoIter: Clone>,
+    outdated: bool,
+) -> Vec<Turn> {
+    let messages = messages.into_iter();
+    let readers = Readers::new(messages.clone(), outdated);
     let mut out = Vec::new();
     let mut open = OpenTurn::default();
 
@@ -618,6 +624,8 @@ fn turns<'a>(messages: impl IntoIterator<Item = &'a ChatMessage>) -> Vec<Turn> {
                 });
             }
             MessageBody::Assistant { content } => {
+                open.read_shared = readers.has(message.turn_id);
+
                 if !content.trim().is_empty() {
                     open.reply_at = Some(message.timestamp);
                 }
@@ -687,6 +695,35 @@ fn turns<'a>(messages: impl IntoIterator<Item = &'a ChatMessage>) -> Vec<Turn> {
     out
 }
 
+/// The turns that read a chat that another person shared, by the message that
+/// opened each: only that one says so.
+struct Readers {
+    openers: HashMap<i64, bool>,
+    /// A step whose turn is not known here counts as one of them.
+    unknown: bool,
+}
+
+impl Readers {
+    fn new<'a>(messages: impl Iterator<Item = &'a ChatMessage>, outdated: bool) -> Self {
+        let openers: HashMap<i64, bool> = messages
+            .filter_map(|message| match &message.body {
+                MessageBody::User { turn, .. } | MessageBody::Scheduled { turn, .. } => {
+                    let id = message.turn_id.unwrap_or(message.id);
+                    Some((id, turn.read_shared || outdated))
+                }
+                _ => None,
+            })
+            .collect();
+        let unknown = outdated || openers.values().any(|read| *read);
+        Self { openers, unknown }
+    }
+
+    fn has(&self, turn: Option<i64>) -> bool {
+        turn.and_then(|turn| self.openers.get(&turn).copied())
+            .unwrap_or(self.unknown)
+    }
+}
+
 #[derive(Default)]
 struct OpenTurn {
     /// The message that opened the turn, `None` for steps outside any turn.
@@ -703,6 +740,8 @@ struct OpenTurn {
     steered: bool,
     /// Its reply came with a chat another person shared.
     copied: bool,
+    /// Its reply can hold text of a chat that another person shared.
+    read_shared: bool,
 }
 
 impl OpenTurn {
@@ -760,6 +799,7 @@ impl OpenTurn {
                 replies: turn.replies,
                 model: turn.model,
                 copied: turn.copied,
+                read_shared: turn.read_shared,
             });
         }
 

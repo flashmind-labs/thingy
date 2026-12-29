@@ -4,7 +4,7 @@ import QRCode from "qrcode";
 import { encode as mpEncode, decode as mpDecode } from "@msgpack/msgpack";
 import { getIdentity, resetIdentity, signLinkOfferBytes } from "./identity.ts";
 import { renderMarkdownHtml } from "./markdown.ts";
-import { copiedUntil, shareAnswer, shareFailure, shareRequest } from "./share-wire.ts";
+import { copiedUntil, readShared, shareAnswer, shareFailure, shareRequest, uuidBytes } from "./share-wire.ts";
 import { ThingyWsClient } from "./ws-client.ts";
 import { randomUuid } from "../ui/random-uuid.ts";
 import type { Member, PendingMember, People } from "../settings/people-state.ts";
@@ -527,6 +527,11 @@ function parseRunEvent(
       onEvent.onmessage({ kind: "compacted" });
       return;
     }
+    case 16: {
+      // ReadShared {}
+      onEvent.onmessage({ kind: "read_shared" });
+      return;
+    }
     case 4: {
       // Error { message }
       onEvent.onmessage({ kind: "error", message: String(raw[1] ?? "Run failed") });
@@ -559,18 +564,22 @@ function noteChats(listed: unknown): unknown {
   return listed;
 }
 
-/// `entries` of chat `id` as the page shows them, with another person's messages marked.
-/// Without knowing whose they are, the chat does not open.
+/// The messages of chat `id` as the page shows them, with those of another person marked, and the
+/// replies that can repeat one. Without knowing whose the messages are, the chat does not open.
 async function openHistory(id: string): Promise<unknown[]> {
   if (!listedChats.has(id)) noteChats(await client.call("ListSessions", {}));
-  const [entries, until] = await Promise.all([
-    client.call<unknown[]>("GetSession", { id, slim: true }),
-    sharedChats.has(id) ? copiedUntil(id, (op, payload) => client.call(op, payload)) : null,
+  const call = (op: string, payload: Record<string, unknown>) => client.call<never>(op, payload);
+  const shared = sharedChats.has(id);
+  const [entries, until, read] = await Promise.all([
+    client.call<unknown>("GetSession", { id, slim: true }),
+    shared ? copiedUntil(id, call) : null,
+    // All of a shared chat is held.
+    shared ? () => true : readShared(id, call),
   ]);
-  return shapeHistory(Array.isArray(entries) ? entries : [], until);
+  return shapeHistory(Array.isArray(entries) ? entries : [], until, read);
 }
 
-function shapeHistory(entries: unknown[], copiedUntil: number | null): unknown[] {
+function shapeHistory(entries: unknown[], copiedUntil: number | null, readShared: (at: number | null) => boolean): unknown[] {
   const copied = (at: unknown) => copiedUntil !== null && typeof at === "number" && at <= copiedUntil;
   const turns: unknown[] = [];
 
@@ -642,6 +651,7 @@ function shapeHistory(entries: unknown[], copiedUntil: number | null): unknown[]
           cut_short: false,
           stopped: null,
           copied: copied(raw[2]),
+          read_shared: readShared(at),
         });
       } else if (tag === 2) {
         // HistoryEntry::Scheduled { label, timestamp }
@@ -682,6 +692,7 @@ function shapeHistory(entries: unknown[], copiedUntil: number | null): unknown[]
         cut_short: false,
         stopped: null,
         copied: copied(at),
+        read_shared: readShared(at),
       });
     }
   }
@@ -1141,10 +1152,7 @@ export async function webInvoke<T = unknown>(
       return (await client.call("UnreadSession", { id: strArg(args, "id") })) as T;
 
     case "active_run": {
-      const session = strArg(args, "session");
-      const run = await client.call<Record<string, unknown> | null>("ActiveRun", {
-        session_id: session,
-      });
+      const run = await client.call<Record<string, unknown> | null>("ActiveRun", { session_id: uuidBytes(args.session) });
       if (!run) return null as T;
       return { id: run.id, scheduled: run.scheduled ?? null } as T;
     }
@@ -1160,8 +1168,8 @@ export async function webInvoke<T = unknown>(
       const segIdx = { current: 0 };
 
       const payload: Record<string, unknown> = {
-        session_id: sessionId,
-        request_id: randomUuid(),
+        session_id: uuidBytes(sessionId),
+        request_id: uuidBytes(randomUuid()),
         message: strArg(args, "message"),
         images: Array.isArray(args.images) ? args.images : [],
         model: null,
@@ -1182,6 +1190,7 @@ export async function webInvoke<T = unknown>(
         openui: true,
         bot_id: optStrArg(args, "botId"),
         agents: true,
+        read_shared: true,
       };
 
       const { done } = await client.stream<unknown>("Chat", payload, frame => {
@@ -1220,7 +1229,7 @@ export async function webInvoke<T = unknown>(
       const segIdx = { current: 0 };
       const { done } = await client.stream<unknown>(
         "GetEvents",
-        { run_id: runId, after_seq: 0, progress: true, secrets: true, choices: true, agents: true },
+        { run_id: runId, after: 0, progress: true, secrets: true, choices: true, agents: true, read_shared: true },
         frame => {
           if (onEvent) {
             const runEvent =
@@ -1289,7 +1298,7 @@ export async function webInvoke<T = unknown>(
 
     case "answer_approval":
       return (await client.call("AnswerApproval", {
-        session_id: strArg(args, "session"),
+        session_id: uuidBytes(args.session),
         query_id: strArg(args, "queryId"),
         decision: approvalDecisionWire(args.decision),
         for_session: strArg(args, "decision") === "session",

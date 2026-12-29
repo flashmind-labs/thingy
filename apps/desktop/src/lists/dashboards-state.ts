@@ -1,5 +1,7 @@
 // Pure types and helpers for persistent dashboards.
 
+import type { TextOrigin } from "../share/other-text.ts";
+
 export interface Dashboard {
   id: string;
   title: string;
@@ -15,12 +17,12 @@ export interface Dashboard {
 /// One message shown inside the dashboard's collapsible linked-chat drawer.
 export type DashboardChatTurn =
   | { id: string; role: "user"; text: string }
-  | { id: string; role: "assistant"; html: string };
+  | { id: string; role: "assistant"; html: string; origin: TextOrigin };
 
 /// Minimal shape of a saved chat turn returned by `open_session`.
 export type LinkedHistoryTurn =
   | { role: "user"; text: string }
-  | { role: "assistant"; steps: readonly { kind: string; html?: string }[] }
+  | { role: "assistant"; steps: readonly { kind: string; html?: string }[]; copied: boolean; read_shared: boolean }
   | { role: "scheduled" | "approval" };
 
 const DASHBOARD_PREFIX = /^\[Dashboard "[^"]*" \(id: [^\)]+\)\]\s*/;
@@ -31,8 +33,9 @@ export function stripDashboardPrefix(text: string): string {
   return text.replace(DASHBOARD_PREFIX, "").trim();
 }
 
-/// Converts a linked chat's saved `open_session` turns into drawer messages.
-export function turnsFromHistory(history: readonly LinkedHistoryTurn[]): DashboardChatTurn[] {
+/// Converts a linked chat's saved `open_session` turns into drawer messages. `shared`: another
+/// person shared the chat.
+export function turnsFromHistory(history: readonly LinkedHistoryTurn[], shared: boolean): DashboardChatTurn[] {
   const turns: DashboardChatTurn[] = [];
   for (let i = 0; i < history.length; i++) {
     const item = history[i];
@@ -44,7 +47,7 @@ export function turnsFromHistory(history: readonly LinkedHistoryTurn[]): Dashboa
         .filter((step): step is { kind: "text"; html: string } => step.kind === "text" && typeof step.html === "string" && step.html.trim().length > 0)
         .map(step => step.html)
         .join("");
-      if (html) turns.push({ id: `h-a-${i}`, role: "assistant", html });
+      if (html) turns.push({ id: `h-a-${i}`, role: "assistant", html, origin: item.copied ? "shared" : shared || item.read_shared ? "beside_shared" : "own" });
     }
   }
   return turns.slice(-MAX_DRAWER_TURNS);

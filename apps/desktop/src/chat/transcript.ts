@@ -68,6 +68,8 @@ export interface TurnView {
   turn: Turn;
   /// Another person wrote it: it came with a chat they shared.
   copied: boolean;
+  /// It read a chat that another person shared, or can have, so its reply can repeat theirs.
+  readShared: boolean;
   /// When the prompt was sent. The saved time replaces the local one on sync.
   at: number | null;
   /// The line of a turn the server started, such as a routine's.
@@ -159,7 +161,7 @@ function update(body: ChatBody, change: (state: TranscriptState) => Partial<Tran
 export function createTurn(body: ChatBody, view: Partial<Omit<TurnView, "turn">> = {}): Turn {
   const turn: Turn = { key: ++nextKey, body };
   views.set(turn, {
-    turn, copied: false, at: null, system: null, prompt: null, fresh: false, steered: false, pictures: null, files: null, work: null,
+    turn, copied: false, readShared: false, at: null, system: null, prompt: null, fresh: false, steered: false, pictures: null, files: null, work: null,
     sent: null, sources: [], approval: null, answered: null, secret: null, choice: null, error: null, stopped: null, actions: null, replies: null, ...view,
   });
   return turn;

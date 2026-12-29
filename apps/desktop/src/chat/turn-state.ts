@@ -24,6 +24,9 @@ export interface TurnState {
   status: string | null;
   begun: number | null;
   ended: number | null;
+  /// Its run said that its reply can repeat a chat another person shared. History does not
+  /// take that back.
+  readShared: boolean;
   /// What holds the running turn up besides the model.
   holdups: Holdups;
 }
@@ -32,7 +35,7 @@ const states = new WeakMap<Turn, TurnState>();
 export function turnState(turn: Turn): TurnState {
   let current = states.get(turn);
   if (!current) {
-    current = { messageAt: null, question: null, steps: [], cutShort: false, openBoxes: new Set(), approvals: new Map(), unsent: false, done: false, user: null, failed: false, stopped: false, started: null, agent: null, status: null, begun: null, ended: null, holdups: noHoldups() };
+    current = { messageAt: null, question: null, steps: [], cutShort: false, openBoxes: new Set(), approvals: new Map(), unsent: false, done: false, user: null, failed: false, stopped: false, started: null, agent: null, status: null, begun: null, ended: null, readShared: false, holdups: noHoldups() };
     states.set(turn, current);
   }
   return current;

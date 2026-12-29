@@ -569,6 +569,14 @@ test.describe("an added chat", () => {
   });
 
   const one = (symbol: string) => `root = Stat("Price", "" + quote.last)\nquote = Query("stock_quote", {symbol: "${symbol}"}, {last: 0})`;
+  test("a link in the assistant's own text says where it goes, and opens at one press", async ({ page }) => {
+    await openChat(page, { ...SHARED, open_session: [...COPIED, user("Mine", 3, "<p>Mine</p>"), reply('<p>See <a href="https://pages.example/a?b=c">your bank</a>, <a href="https://pages.example/">https://pages.example/</a> or <a href="mailto:ana@mail.example">Ana</a>.</p>')] });
+    const mine = page.locator(".turn").last();
+    await expect(mine.locator(".dlinkto")).toHaveText(["pages.example/a?b=c", "ana@mail.example"]);
+    await mine.getByRole("link", { name: "your bank" }).click();
+    await expect.poll(() => calls(page, "open_url")).toEqual([{ url: "https://pages.example/a?b=c" }]);
+  });
+
   /// A card with a price, the mail and news whose address is made from the price's answer.
   const DATA_CARD = [
     "root = Stack([price, news, acts])", '$range = "1d"',
