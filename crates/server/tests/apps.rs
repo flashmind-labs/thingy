@@ -3039,10 +3039,22 @@ async fn a_card_says_how_far_its_place_is_once_the_location_is_known() {
     };
     assert_eq!(c.call(&far).await.unwrap(), None);
 
-    // An address that is not public is never fetched.
-    let inside = FindPicture {
-        title: "Example".into(),
-        url: "http://localhost/page".into(),
-    };
-    assert_eq!(c.call(&inside).await.unwrap(), None);
+    // An address that is not public is never fetched, however it is written.
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let visits = Arc::<AtomicUsize>::default();
+    let counted = visits.clone();
+    let site = Router::new().fallback(move || async move {
+        counted.fetch_add(1, Ordering::Relaxed);
+    });
+    tokio::spawn(async move { axum::serve(listener, site).await });
+
+    for host in ["localhost", "localhost.", "127.0.0.1", "[::ffff:127.0.0.1]"] {
+        let inside = FindPicture {
+            title: "Example".into(),
+            url: format!("http://{host}:{port}/page"),
+        };
+        assert_eq!(c.call(&inside).await.unwrap(), None);
+    }
+    assert_eq!(visits.load(Ordering::Relaxed), 0);
 }

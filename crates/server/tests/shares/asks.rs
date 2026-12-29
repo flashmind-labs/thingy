@@ -37,10 +37,17 @@ use thingy_server::{
             Tree, Window, read_frame, write_frame,
         },
     },
-    routines::wake::{Event, wake_webhook},
+    routines::{
+        cron,
+        wake::{Event, wake_webhook},
+    },
     store::{ChatSearchFilter, StepBody},
 };
-use tokio::{process::Command, sync::watch, time::timeout};
+use tokio::{
+    process::Command,
+    sync::watch,
+    time::{sleep, timeout},
+};
 use uuid::Uuid;
 
 /// What a job is told of a chat that another person shared.
@@ -888,6 +895,73 @@ async fn a_turn_that_read_a_shared_chat_asks_after_a_restart() {
         assert_eq!(told, [false, reads_shared, reads_shared], "{end:?}");
     }))
     .await;
+}
+
+impl Harness {
+    /// Waits until the user has `count` routines.
+    async fn has_routines(&self, count: usize) {
+        timeout(WAIT, async {
+            while self.user.list_crons().await.expect("the routines").len() != count {
+                sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the routines change in time");
+    }
+}
+
+#[tokio::test]
+async fn a_reminder_that_a_stopping_server_saves_again_asks_after_the_restart() {
+    for (reads_shared, from) in [
+        (true, " from a shared chat"),
+        (false, " from an outside event"),
+    ] {
+        let logs = tempfile::tempdir().expect("a folder");
+        let h = Harness::new().await;
+        let shared = h.added(&COPIED).await;
+        let own = h.chat_of(vec![asked("hi")]).await;
+        let reminder = json!({"datetime": "2999-01-01T09:00:00Z", "task": "the task"});
+        h.say(own, &format!("schedule_once {reminder}")).await;
+        let id = h.routine(own).await;
+
+        if reads_shared {
+            h.say(own, &read(shared)).await;
+        } else {
+            h.run_on_event(own, &id, &["get_time {}"]).await;
+        }
+
+        h.user.delete_cron(&id).await.expect("deleted");
+        let crons = h.user.list_crons().await.expect("the routines");
+        let [reminder] = crons.as_slice() else {
+            panic!("one reminder: {crons:?}");
+        };
+
+        // It comes up while its chat is busy, so it is no longer saved when the server stops.
+        h.model.script(&[], Then::Wait);
+        let busy = message(own, "wait", Vec::new());
+        let _busy = h.client().stream(&busy).await.expect("it starts");
+        h.model.until_it_waits().await;
+        let past = Some("2020-01-01T09:00:00+00:00");
+        let due = h
+            .user
+            .update_cron_with_bot(&reminder.id, None, None, past, None);
+        assert!(due.await.expect("changed"));
+        let runner = cron::start(h.app.clone(), logs.path());
+        tokio::spawn(async move { runner.start().await });
+        h.has_routines(0).await;
+        h.app.drain(Duration::ZERO).await;
+        h.model.script(&[], Then::Reply);
+        h.has_routines(1).await;
+
+        let h = h.stop().await.start().await;
+        h.model.script(&[&store("one")], Then::Reply);
+        let runner = cron::start(h.app.clone(), logs.path());
+        tokio::spawn(async move { runner.start().await });
+        let (_, card) = h.until(async || h.card(own).await).await;
+
+        assert_eq!(card.action, format!("save a memory{from}"));
+        assert_eq!(h.memories().await, Vec::<String>::new());
+    }
 }
 
 /// A call that asks in any chat, to a server that is not there.
