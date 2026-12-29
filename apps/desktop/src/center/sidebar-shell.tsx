@@ -163,26 +163,40 @@ export function SidebarShell({ host, links, groups, shortcuts, footer, signIn }:
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  return <><div className="cc-head" data-tauri-drag-region="" /><div className="cc-brand"><span className="cc-mark"><AvatarFace mood="idle" /><b>Thingy</b></span><button type="button" className="cc-side-toggle" aria-label={label} aria-keyshortcuts={WINDOWS ? "Control+\\" : "Meta+\\"} data-tip-always="" data-keys={TOGGLE_KEYS} aria-expanded={!collapsed} aria-controls="side-content" onClick={toggle}><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></svg></span></button></div><div ref={list} className="cc-side-list" id="side-content"><div className="cc-grp cc-nav">{links.map(link => <button key={link.label} type="button" className={`cc-si${link.className ? ` ${link.className}` : ""}`} aria-label={link.label} aria-current={link.current ? "true" : undefined} onClick={link.open}><span className="sidebar-icon" style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: link.svg }} /><span className="tt">{link.label}</span>{link.shortcut && <kbd>{link.shortcut}</kbd>}</button>)}</div>{groups}</div><div className="cc-side-bottom">{shortcuts}{footer.dot !== "on" && <div className="cc-foot"><span><span className={`ddot ${footer.dot}`} /> {footer.text}</span>{footer.action === "signin" && <button type="button" className="quiet small" onClick={signIn}>Sign in</button>}</div>}</div><RailTip host={host} /></>;
+  const nav = <div className="cc-grp cc-nav">{links.map(link => <button key={link.label} type="button" className={`cc-si${link.className ? ` ${link.className}` : ""}`} aria-label={link.label} aria-current={link.current ? "true" : undefined} onClick={link.open}><span className="sidebar-icon" style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: link.svg }} /><span className="tt">{link.label}</span>{link.shortcut && <kbd>{link.shortcut}</kbd>}</button>)}</div>;
+
+  return <>
+    <div className="cc-head" data-tauri-drag-region="" />
+    <div className="cc-brand"><span className="cc-mark"><AvatarFace mood="idle" /><b>Thingy</b></span></div>
+    <button type="button" className="cc-si cc-side-toggle" aria-label={label} aria-keyshortcuts={WINDOWS ? "Control+\\" : "Meta+\\"} data-tip-always="" data-keys={TOGGLE_KEYS} aria-expanded={!collapsed} aria-controls="side-content" onClick={toggle}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" /><rect className="pane" x="6" y="7" width="6" height="10" rx="1" fill="currentColor" stroke="none" /></svg>
+      <span className="tt">{collapsed ? "Expand" : "Collapse"}</span>
+    </button>
+    {!MOBILE && nav}
+    <div ref={list} className="cc-side-list" id="side-content">{MOBILE && nav}{groups}</div>
+    <div className="cc-side-bottom">{shortcuts}{footer.dot !== "on" && <div className="cc-foot"><span><span className={`ddot ${footer.dot}`} /> {footer.text}</span>{footer.action === "signin" && <button type="button" className="quiet small" onClick={signIn}>Sign in</button>}</div>}</div>
+    <RailTip host={host} />
+  </>;
 }
 
-interface Tip { text: string; keys: string; top: number; left: number; above: boolean }
+interface Tip { text: string; keys: string; top: number; left: number }
 
 /// The label and shortcut of the sidebar button under the pointer or keyboard focus, beside it.
-/// Fixed, so the sidebar's scrolling list does not clip it. Labels show in the open sidebar, so
-/// only the collapse button and the row of page icons get one there, the icons' above them.
+/// Fixed, so the sidebar's scrolling list does not clip it. Names show in the open sidebar, so
+/// only the collapse button, a cut name and a bot's description get one there.
 function RailTip({ host }: { host: HTMLElement }) {
   const [tip, setTip] = useState<Tip | null>(null);
 
   useEffect(() => {
     const show = (target: EventTarget | null) => {
-      const button = target instanceof Element ? target.closest<HTMLElement>("button[aria-label]") : null;
+      const button = target instanceof Element ? target.closest<HTMLElement>("button:is([aria-label], .cc-bot-open)") : null;
       const rail = host.closest(".cwin")?.classList.contains("side-collapsed") ?? false;
-      const above = !rail && !MOBILE && !!button?.closest(".cc-side-bottom .views");
-      if (!button || !host.contains(button) || (!rail && !above && !button.hasAttribute("data-tip-always"))) { setTip(null); return; }
+      const name = button?.querySelector<HTMLElement>(".tt") ?? null;
+      const cut = !!name && name.scrollWidth > name.clientWidth;
+      if (!button || !host.contains(button) || !(rail || cut || button.dataset.tip || button.hasAttribute("data-tip-always"))) { setTip(null); return; }
 
       const box = button.getBoundingClientRect();
-      setTip({ text: button.getAttribute("aria-label") ?? "", keys: button.dataset.keys ?? button.querySelector("kbd")?.textContent ?? "", top: above ? box.top - 6 : box.top + box.height / 2, left: above ? box.left : box.right + 8, above });
+      setTip({ text: (rail ? null : button.dataset.tip) ?? button.getAttribute("aria-label") ?? name?.textContent ?? "", keys: button.dataset.keys ?? button.querySelector("kbd")?.textContent ?? "", top: box.top + box.height / 2, left: box.right + 8 });
     };
     const over = (e: Event) => show(e.target), focus = (e: FocusEvent) => { if (e.target instanceof Element && e.target.matches(":focus-visible")) show(e.target); };
     const hide = () => setTip(null);
@@ -201,5 +215,5 @@ function RailTip({ host }: { host: HTMLElement }) {
   }, [host]);
 
   if (!tip) return null;
-  return <div className={`cc-tip${tip.above ? " above" : ""}`} role="tooltip" style={{ top: tip.top, left: tip.left }}>{tip.text}{tip.keys && <kbd>{tip.keys}</kbd>}</div>;
+  return <div className="cc-tip" role="tooltip" style={{ top: tip.top, left: tip.left }}>{tip.text}{tip.keys && <kbd>{tip.keys}</kbd>}</div>;
 }

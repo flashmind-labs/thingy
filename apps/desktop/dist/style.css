@@ -124,7 +124,7 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 /* A visual block still being written shows a label, not its source. */
 .dcoderen.agent.running pre:has(> code:is(.language-mermaid-pending, .language-svg-pending, .language-3d-pending)) > code { display: none }
 .dcoderen.agent.running pre:has(> code:is(.language-mermaid-pending, .language-svg-pending, .language-3d-pending))::before { content: "Generating..."; color: var(--muted) }
-.dok { color: var(--accent); display: grid } .dbad { color: var(--err); display: grid }
+.dok { color: var(--done); display: grid } .dbad { color: var(--err); display: grid }
 .dok.drawn > * { grid-area: 1 / 1; place-self: center }
 /* The ring is the spinner it took over from, not one that shows work still running. */
 .dok.drawn .dring { display: grid; animation: dring-out 220ms var(--ease-out) forwards }
@@ -149,8 +149,8 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dbody math { font-size: 1.1em }
 .dbody math[display="block"] { font-size: 1.3em; margin: 16px 0; padding: 2px 0; overflow-x: auto }
 .dreplies { display: flex; flex-wrap: wrap; gap: 6px }
-.dbtn.pri { background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: 600 }
-.dbtn.pri kbd { background: color-mix(in srgb, var(--on-accent) 18%, transparent); border-color: transparent; color: var(--on-accent) }
+.dbtn.pri { background: var(--action); border-color: transparent; color: var(--on-action); font-weight: 600 }
+.dbtn.pri kbd { background: color-mix(in srgb, var(--on-action) 18%, transparent); border-color: transparent; color: var(--on-action) }
 .dbtn.warn { color: var(--err) }
 .dbtn:disabled { opacity: .5 }
 /* The one small size, in rows and section heads. */
@@ -349,7 +349,7 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dfile.gone { opacity: .6; cursor: default }
 /* Sound and video, played in the chat. */
 .dplayer { display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 340px; max-width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev); -webkit-user-select: none; user-select: none }
-.dplayer .go { flex: none; display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent); cursor: pointer }
+.dplayer .go { flex: none; display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: var(--action); color: var(--on-action); cursor: pointer }
 .dplayer .col { flex: 1; min-width: 0; display: grid; gap: 1px }
 .dplayer .nm { font-size: 13.5px; line-height: 18px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .dplayer .sz { font-size: 12px; line-height: 16px; color: var(--muted); font-variant-numeric: tabular-nums }
@@ -416,7 +416,7 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dslot { display: grid; gap: 8px; padding: 14px 0 }
 .dslot + .dslot { border-top: 1px solid var(--border) }
 .dslot-actions { flex: none; display: flex; gap: 8px; align-items: center }
-.dslot-ok { color: var(--accent) }
+.dslot-ok { color: var(--done) }
 .dvendor { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; color: var(--fg) }
 .dvendor svg, .dvendor img, .dvendor i { width: 18px; height: 18px; display: block; object-fit: contain }
 .dvendor i { background: currentColor; mask: center / contain no-repeat }
@@ -709,7 +709,7 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dchart .ch small { font-size: 12px; color: var(--muted) }
 .dchart .px { text-align: right; display: grid; line-height: 20px; font-variant-numeric: tabular-nums }
 .dchart .px b { font-size: 18px }
-.dchart .up { color: var(--accent) } .dchart .down { color: var(--err) }
+.dchart .up { color: var(--done) } .dchart .down { color: var(--err) }
 .dchart .plot { position: relative; min-height: 150px; transition: opacity .15s }
 .dchart .plot.wait { opacity: .35 }
 .dchart svg { display: block; overflow: visible }
@@ -799,7 +799,7 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dsec.dservers { align-items: center }
 .dsec.dservers .dbtn { text-transform: none; letter-spacing: normal; font-weight: 400 }
 .dmono { font-family: var(--mono) }
-.dtag.ok { color: var(--accent) }
+.dtag.ok { color: var(--done) }
 .dtag.ask { color: var(--hot); align-self: auto; max-width: none; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--elev); white-space: nowrap }
 
 /* Pictures pasted or dropped into the prompt, sent with the next message. */
@@ -852,7 +852,7 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dcloud .dsecret-top small b { font: inherit; font-weight: 500; color: var(--fg) }
 .dcloud-account { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 14px; font-size: 12px }
 .dcloud-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--dim) }
-.dcloud-dot.on { background: var(--accent) }
+.dcloud-dot.on { background: var(--done) }
 .dcloud-address { display: flex; align-items: center; max-width: 100%; font-size: 12.5px }
 .dcloud-address > input { flex: 0 1 auto; width: auto; height: 24px; box-sizing: content-box; border-bottom: 1px dashed var(--dim); font-family: inherit }
 .dcloud-address > input:focus { border-bottom: 1px solid var(--accent) }
@@ -959,7 +959,7 @@ button.dachip:hover { border-color: var(--border-hi) }
 .lpask input { flex: 1; min-width: 0; border: 0; outline: 0; padding: 0; background: none; color: var(--fg); font: inherit; font-size: 14px; line-height: 20px; caret-color: var(--accent) }
 .lpask input::placeholder { color: var(--muted) }
 .lpask .dmic.on { color: var(--accent) }
-.lpsend { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: var(--radius-sm); background: var(--accent); color: var(--on-accent) }
+.lpsend { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: var(--radius-sm); background: var(--action); color: var(--on-action) }
 .lpsend:disabled { opacity: .45 }
 .lpsend:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 .dsoon { width: 140px; height: 3px; border-radius: 2px; background: var(--border); overflow: hidden }
@@ -1678,7 +1678,7 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .dbar[data-mode="window"]:is([data-view="chat"], [data-view="dashboard"]) .dinput.dgrow textarea { align-self: center; min-height: 20px; padding: 0 4px }
 .dbar[data-mode="window"]:is([data-view="chat"], [data-view="dashboard"]) .dinput :is(#stopRun, .dstop) { align-self: flex-end; min-height: 32px; padding: 0 12px; border-radius: var(--radius-sm) }
 .dbar[data-mode="window"][data-view="chat"] .dhints { order: 3; justify-content: center; margin: -12px var(--col-r) 12px var(--col-l); padding: 0; border-top: 0; background: transparent; color: var(--dim) }
-.dsend { flex: none; width: 32px; height: 32px; border: 0; border-radius: var(--radius-sm); background: var(--accent); color: var(--on-accent); display: grid; place-items: center; cursor: pointer }
+.dsend { flex: none; width: 32px; height: 32px; border: 0; border-radius: var(--radius-sm); background: var(--action); color: var(--on-action); display: grid; place-items: center; cursor: pointer }
 .dsend svg { width: 16px; height: 16px }
 .dsend:hover { filter: brightness(1.1) }
 .dsend:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
@@ -1925,7 +1925,7 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .mi-report progress { width: 100%; height: 6px; border: none; border-radius: 6px; overflow: hidden }
 .mi-report progress::-webkit-progress-bar { background: var(--border) }
 .mi-report progress::-webkit-progress-value { background: var(--accent) }
-.mi-report strong[data-status=completed], .mi-report strong[data-status=running] { color: var(--accent) }
+.mi-report strong[data-status=completed], .mi-report strong[data-status=running] { color: var(--done) }
 .mi-report strong[data-status=failed] { color: var(--err) }
 .mi-report .mi-line:first-child span { margin-right: auto }
 .mi-body summary { color: var(--muted); font-size: 13px; cursor: pointer; padding: 4px 0 }

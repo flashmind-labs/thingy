@@ -57,10 +57,10 @@ function Preview({ dark }: { dark: boolean }) {
       <rect x="10" y="12" width="140" height="80" rx="7" fill={dark ? "#1f1f1f" : "#fff"} />
       <path d="M50 12v64" stroke="currentColor" opacity=".14" />
       {[20, 26, 32].map(x => <circle key={x} cx={x} cy="21" r="1.7" opacity=".44" />)}
-      <rect x="17" y="31" width="26" height="7" rx="2" fill={dark ? "#3b9b7a" : "#167556"} />
+      <rect x="17" y="31" width="26" height="7" rx="2" fill={dark ? "#ee7d6d" : "#c04a3b"} />
       <path d="M19 46h20M19 54h14M63 44h43M63 51h31" stroke="currentColor" strokeWidth="3" strokeLinecap="round" opacity=".22" />
       <rect x="61" y="26" width="44" height="6" rx="3" opacity=".85" />
-      <rect x="111" y="58" width="27" height="10" rx="4" fill={dark ? "#3b9b7a" : "#167556"} />
+      <rect x="111" y="58" width="27" height="10" rx="4" fill={dark ? "#f0f0f0" : "#1a1a1a"} />
     </svg>
   </span>;
 }

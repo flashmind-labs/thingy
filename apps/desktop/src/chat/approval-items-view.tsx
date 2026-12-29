@@ -6,18 +6,26 @@ import type { EmailRef } from "./reader-state.ts";
 
 type OpenReader = (email: EmailRef, title: string) => void;
 
-export function ApprovalActions({ once, answer, shortcuts }: {
+/// The answers of an approval card. With `icons`, all but Allow are icons.
+export function ApprovalActions({ once, answer, shortcuts, icons = false }: {
   once: boolean;
   answer: (decision: Decision) => void;
   shortcuts: boolean;
+  icons?: boolean;
 }) {
   return <div className="acts">
     <button className="dbtn pri" data-d="allow" onClick={() => answer("allow")}>Allow{shortcuts && <kbd>⌘<Icon name="ret" /></kbd>}</button>
-    {!once && <>
+    {!once && icons && <>
+      <button className="dbtn dico" data-d="session" aria-label="Allow in this chat" title="Allow in this chat, without asking until it ends" onClick={() => answer("session")}><Icon name="allowChat" /></button>
+      <button className="dbtn dico" data-d="always" aria-label="Always allow this tool" title="Always allow this tool. Change it under Apps in Settings." onClick={() => answer("always")}><Icon name="allowAlways" /></button>
+    </>}
+    {!once && !icons && <>
       <button className="dbtn" data-d="session" title="Allow this action without asking until this chat ends" onClick={() => answer("session")}>Allow in this chat{shortcuts && <kbd>⇧⌘<Icon name="ret" /></kbd>}</button>
       <button className="dbtn" data-d="always" title="Let this tool run without asking from now on. Change it under Apps in Settings." onClick={() => answer("always")}>Always allow this tool{shortcuts && <kbd>⌥⌘<Icon name="ret" /></kbd>}</button>
     </>}
-    <button className="dbtn warn" data-d="deny" onClick={() => answer("deny")}>Deny{shortcuts && <kbd>⌘D</kbd>}</button>
+    {icons
+      ? <button className="dbtn dico warn" data-d="deny" aria-label="Deny" title="Deny" onClick={() => answer("deny")}><Icon name="cross" size={14} /></button>
+      : <button className="dbtn warn" data-d="deny" onClick={() => answer("deny")}>Deny{shortcuts && <kbd>⌘D</kbd>}</button>}
   </div>;
 }
 

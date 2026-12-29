@@ -34,6 +34,8 @@ export interface ComposerInputProps {
   onStop: (() => void) | null;
   /** Optional extra controls placed beside the thinking picker (e.g. MicButton). */
   extra?: ReactNode;
+  /** What waits on the prompt, over its field. */
+  top?: ReactNode;
   /** Optional trailing element inside the card (e.g. AskGrip). */
   trailing?: ReactNode;
 }
@@ -63,6 +65,7 @@ export function ComposerInput({
   onSend,
   onStop,
   extra,
+  top,
   trailing,
 }: ComposerInputProps) {
   const stops = running && onStop !== null;
@@ -70,6 +73,7 @@ export function ComposerInput({
   return (
     <div className={`dinput dgrow${hidden ? " lhid" : ""}`} data-busy={running ? "" : undefined}>
       <span className="drim" aria-hidden="true" />
+      {top}
       {avatar && <AvatarFace mood={running ? "thinking" : "idle"} color={botColor} className={bigAvatar ? "big" : ""} />}
       <textarea
         ref={textareaRef}

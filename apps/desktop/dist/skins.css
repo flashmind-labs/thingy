@@ -8,6 +8,8 @@
   --ok: #4cb782; --err: #eb5757; --warn: #f2c94c; --link: #8a9cf0;
   --body: Inter, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
   --radius: 8px; --label-case: none; --label-track: 0; --label-size: 12px;
+  /* The main button, and what a skin says is done, on or allowed. */
+  --action: var(--accent); --on-action: var(--on-accent); --done: var(--accent);
   /* Derived; a skin may set them itself. */
   --dim: color-mix(in srgb, var(--muted) 62%, var(--ink));
   --deep: color-mix(in srgb, var(--ink) 80%, #000);
@@ -36,11 +38,13 @@
   --body: Inter, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
   --radius: 8px;
 }
-/* Classic follows the system unless a fixed theme was selected. */
+/* Classic follows the system unless a fixed theme was selected. Its page is plain grey and its main
+   button black or white: the one color is the robot's, Thingy's coral or the bot's in a bot's chat. */
 :is(:root, .dpalette)[data-skin|="classic"] {
-  --ink: #181818; --surface: #1F1F1F; --elev: #272727; --border: #272727; --border-hi: #333333; --hover: #1F1F1F;
-  --fg: #ECECEC; --muted: #9B9B9B; --dim: #858585; --accent: #3B9B7A; --on-accent: #04140E; --hot: #F07A6A;
-  --ok: #6FCF97; --err: #F07A6A; --warn: #E9B949; --link: #9DC3F0; --deep: #131313;
+  --ink: #161616; --surface: #1d1d1d; --elev: #242424; --border: #262626; --border-hi: #343434; --hover: #1d1d1d;
+  --fg: #f0f0f0; --muted: #a0a0a0; --dim: #868686; --accent: #ee7d6d; --on-accent: #1f0b07; --hot: #ff6b81;
+  --ok: #8fd3b0; --err: #ff6b81; --warn: #e9b949; --link: #9dc3f0; --deep: #111;
+  --action: var(--fg); --on-action: var(--ink); --done: var(--ok);
   --body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Inter, "Helvetica Neue", sans-serif;
   --display: var(--body);
   --radius: 12px; --radius-sm: 8px; --radius-lg: 12px; --label-case: uppercase; --label-track: .06em; --label-size: 12px;
@@ -48,10 +52,10 @@
 }
 :is(:root, .dpalette)[data-skin="classic-light"] {
   color-scheme: light;
-  --ink: #f6f7f7; --surface: #fff; --elev: #edf0ef; --border: #e0e5e3; --border-hi: #bdc7c3; --hover: #e8eeeb;
-  --fg: #191e1c; --muted: #606b67; --dim: #697670; --deep: #f1f3f2; --shade: #17241f;
-  --accent: #167556; --on-accent: #fff; --hot: #bd493f; --link: #23689e;
-  --ok: #147552; --err: #b6312b; --warn: #896000;
+  --ink: #f6f6f6; --surface: #fff; --elev: #ececec; --border: #e2e2e2; --border-hi: #c4c4c4; --hover: #ebebeb;
+  --fg: #1a1a1a; --muted: #636363; --dim: #6b6b6b; --deep: #f2f2f2; --shade: #1a1a1a;
+  --accent: #c04a3b; --on-accent: #fff; --hot: #c2264a; --link: #23689e;
+  --ok: #1f7a55; --err: #c2264a; --warn: #896000;
 }
 :is(:root, .dpalette)[data-skin="quiet"] {
   --ink: #121614; --surface: #161b18; --elev: #1f2622; --border: #232a26;
@@ -187,18 +191,14 @@
   --shadow-float: 0 0 0 1px var(--hairline), 0 2px 6px color-mix(in srgb, var(--shade) 14%, transparent), 0 12px 24px -6px color-mix(in srgb, var(--shade) 22%, transparent), 0 32px 64px -16px color-mix(in srgb, var(--shade) 34%, transparent);
 }
 :root[data-app="desktop"][data-skin|="classic"] {
-  --ink: #171717; --surface: #1f1f1f; --elev: #292929; --border: #2d2d2d; --border-hi: #444; --hover: #ffffff0d;
-  --fg: #ededed; --muted: #a3a3a3; --dim: #858585; --deep: #0e0e0e;
-  --accent: #45b08c; --on-accent: #04140e; --knob: #fff;
+  --elev: #282828; --border: #2a2a2a; --border-hi: #3d3d3d; --hover: #ffffff0d; --knob: #fff;
   --body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", "Segoe UI", "Helvetica Neue", sans-serif;
   --radius: 12px; --radius-sm: 8px; --radius-lg: 20px; --label-case: none; --label-track: 0;
   --shadow-card: 0 1px 2px #0000003d, 0 6px 16px -4px #0000003d;
 }
 :root[data-app="desktop"][data-skin="classic-light"] {
-  --ink: #fff; --surface: #fff; --elev: #f1f3f2; --border: #e5e8e6; --border-hi: #c4cbc8; --hover: #17241f0d;
-  --fg: #171b19; --muted: #5f6965; --dim: #67726d; --deep: #f3f5f4;
-  --accent: #167556; --on-accent: #fff; --selected: #17241f12;
-  --shadow-card: 0 1px 2px #17241f0f, 0 6px 16px -4px #17241f14;
+  --ink: #fff; --elev: #f2f2f2; --border: #e6e6e6; --border-hi: #c9c9c9; --hover: #0000000a; --selected: #00000012;
+  --shadow-card: 0 1px 2px #0000000f, 0 6px 16px -4px #00000014;
 }
 /* Themes whose --deep is no darker than the page. */
 :root[data-app="desktop"]:is([data-skin="paper"], [data-skin="solarized"], [data-skin="warm"], [data-skin="motion"]) { --frame: color-mix(in srgb, var(--fg) 5%, var(--ink)) }
@@ -206,3 +206,16 @@
 :root[data-app="desktop"][data-skin="mono"] { --hairline: var(--border); --selected: var(--elev) }
 /* Dark themes whose --surface is the page's own color. */
 :root[data-app="desktop"]:is([data-skin="github"], [data-skin="geist"], [data-skin="mono"]) { --raised: var(--elev) }
+
+/* A bot's chat, and its chats in the sidebar, take the bot's color. A coral bot has Thingy's. */
+:root[data-skin|="classic"] :is(.dbar:has(> [data-bar-page] > [data-bot-color="sky"]), .cc-bot-block[data-bot-color="sky"]) { --accent: #6aa9e8 }
+:root[data-skin|="classic"] :is(.dbar:has(> [data-bar-page] > [data-bot-color="mint"]), .cc-bot-block[data-bot-color="mint"]) { --accent: #5bc496 }
+:root[data-skin|="classic"] :is(.dbar:has(> [data-bar-page] > [data-bot-color="pink"]), .cc-bot-block[data-bot-color="pink"]) { --accent: #e67dc8 }
+:root[data-skin|="classic"] :is(.dbar:has(> [data-bar-page] > [data-bot-color="yellow"]), .cc-bot-block[data-bot-color="yellow"]) { --accent: #e5b742 }
+:root[data-skin|="classic"] :is(.dbar:has(> [data-bar-page] > [data-bot-color="link"]), .cc-bot-block[data-bot-color="link"]) { --accent: #a894ee }
+:root[data-skin="classic-light"] :is(.dbar:has(> [data-bar-page] > [data-bot-color="sky"]), .cc-bot-block[data-bot-color="sky"]) { --accent: #2f74b8 }
+:root[data-skin="classic-light"] :is(.dbar:has(> [data-bar-page] > [data-bot-color="mint"]), .cc-bot-block[data-bot-color="mint"]) { --accent: #1f7a55 }
+:root[data-skin="classic-light"] :is(.dbar:has(> [data-bar-page] > [data-bot-color="pink"]), .cc-bot-block[data-bot-color="pink"]) { --accent: #a83f8b }
+:root[data-skin="classic-light"] :is(.dbar:has(> [data-bar-page] > [data-bot-color="yellow"]), .cc-bot-block[data-bot-color="yellow"]) { --accent: #87640a }
+:root[data-skin="classic-light"] :is(.dbar:has(> [data-bar-page] > [data-bot-color="link"]), .cc-bot-block[data-bot-color="link"]) { --accent: #6a52c4 }
+:root[data-skin|="classic"] .dbar:has(> [data-bar-page] > [data-bot-color]) { --halo: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent) }

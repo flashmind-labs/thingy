@@ -80,6 +80,8 @@ export function useDialogRef<T extends Element>() {
 
 interface SheetFrameOptions {
   host: HTMLElement; scrimClass: string; onScrim(): void;
+  /// Whether it keeps the rest of the window out of reach; true unless set.
+  modal?: boolean;
   /// The dialog takes focus itself and keeps its keys from the page behind.
   ownKeys?: boolean;
 }
@@ -92,7 +94,7 @@ export function mountSheetFrame(label: string, cls: string, options: SheetFrameO
   const frame = (content: ReactNode, named = label) => createElement("div", {
     className: options.scrimClass, ref: rootRef,
     onMouseDown: (event: ReactMouseEvent) => { if (event.target === event.currentTarget) options.onScrim(); },
-  }, createElement("div", { className: cls, role: "dialog", "aria-modal": true, "aria-label": named, ref: sheetRef,
+  }, createElement("div", { className: cls, role: "dialog", "aria-modal": options.modal ?? true, "aria-label": named, ref: sheetRef,
     ...options.ownKeys ? { tabIndex: -1, onKeyDown: (event: ReactKeyboardEvent) => event.stopPropagation() } : {} }, content));
   owner.set([{ slot: "sheet", host: options.host, content: frame(null) }]);
   const root = rootRef.current, sheet = sheetRef.current;

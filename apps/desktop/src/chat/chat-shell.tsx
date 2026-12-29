@@ -11,12 +11,14 @@ import { LiveDock, LiveSheet } from "../bar/live-dock.tsx";
 import { LIVE_CHATS, VOICE_ICON, type LiveView } from "../bar/live.ts";
 import type { ChatRow } from "../bar/core.ts";
 import { formatAgo } from "../ui/format.ts";
-import { RETURN_SENDS, WINDOWS } from "../ui/platform.ts";
+import { MOBILE, RETURN_SENDS, WINDOWS } from "../ui/platform.ts";
 import { ICON } from "../ui/icons.tsx";
 import { ChatNavigation } from "./navigation-view.tsx";
 import { fileKind, fileSize } from "./media.ts";
 import { carries, goesIn, type Attachment, type QueuedPrompt, type Steerable } from "./queue-state.ts";
 import type { ChatBody } from "../ui/turn.ts";
+import { reducedMotion } from "../ui/dom.ts";
+import { approvalDock } from "./transcript.ts";
 import { Welcome, type Suggestions } from "./welcome.tsx";
 import { useReconnecting } from "../ui/server-connection.tsx";
 import { invoke } from "../ui/tauri.ts";
@@ -37,6 +39,44 @@ function editFirst(prompt: string) {
   setAsk([prompt, chatAsk.current?.value ?? ""].filter(value => value.trim()).join("\n\n"));
   // Edit was tapped to type, so the keyboard opens on a phone too.
   chatAsk.current?.focus();
+}
+
+/// The window's prompt holds the chat's waiting approval and moves; the bar's and a phone's do not.
+const DOCKS = PANE && !MOBILE;
+
+/// The place on top of the prompt where the open chat's waiting approval shows.
+function ApprovalPlace({ body }: { body: ChatBody }) {
+  const place = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const host = place.current;
+    if (!host) return;
+    approvalDock.setState({ at: { body, host } });
+    return () => { if (approvalDock.getState().at?.host === host) approvalDock.setState({ at: null }); };
+  }, [body]);
+  return <div className="dasks" ref={place} />;
+}
+
+/// Slides the prompt from under a new chat's greeting to the page's end as the first message is sent.
+function usePromptSlide(greets: boolean) {
+  const greeted = useRef(greets);
+  const prompt = () => chatAsk.current?.closest<HTMLElement>(".dinput") ?? null;
+  // Read before React moves the prompt: the page can have been resized since the last draw.
+  const from = DOCKS && greeted.current && !greets ? prompt()?.getBoundingClientRect() ?? null : null;
+
+  useLayoutEffect(() => {
+    greeted.current = greets;
+    const el = prompt();
+    if (!from || !el || reducedMotion()) return;
+
+    // The first turn fills the page after this draw and before the next frame; only then is the prompt at the end.
+    requestAnimationFrame(() => {
+      const to = el.getBoundingClientRect();
+      el.animate([
+        { transform: `translate(${from.left - to.left}px, ${from.top - to.top}px)`, width: `${from.width}px` },
+        { transform: "none", width: `${to.width}px` },
+      ], { duration: 450, easing: "cubic-bezier(.32, .72, 0, 1)" });
+    });
+  }, [greets]);
 }
 
 /// The grip under the prompt: dragging it sets the prompt's height, kept for
@@ -156,7 +196,9 @@ export function ChatShell({ body, hints, running, approval, steerable, followUp,
   const dictating = useStore(dictation, active);
   const seen = new Map<string, number>();
   const botColor = bot ? normalizeBotColor(bot.avatar_color) : null;
-  return <>{(attachments.pics.length > 0 || attachments.files.length > 0 || attachments.error) && <div className="dthumbs" id="thumbs">{attachments.pics.map((url, index) => <span className="dthumb" key={`${url}:${index}`}><img src={url} alt={`Image ${index + 1}`} /><button aria-label={`Remove image ${index + 1}`} data-i={index} onClick={() => unattach(index)} dangerouslySetInnerHTML={{ __html: ICON.x }} /></span>)}{attachments.files.map((file, index) => <span className="dachip" key={`${file.name}:${index}`}><span className="ic" dangerouslySetInnerHTML={{ __html: ICON.doc }} /><span className="dcol0"><span className="nm">{file.name}</span><span className="sz">{[fileKind(file), fileSize(file.size)].filter(Boolean).join(", ")}</span></span><button aria-label={`Remove ${file.name}`} data-i={attachments.pics.length + index} onClick={() => unattach(attachments.pics.length + index)} dangerouslySetInnerHTML={{ __html: ICON.x }} /></span>)}{attachments.error && <span className="derr">{attachments.error}</span>}</div>}{!followUp && !running && <Welcome suggest={S.server && !S.signedOut ? suggestPrompts : null} bot={bot} send={text => void sendMessage(text)} edit={editFirst} />}<ChatComposer running={running} placeholder={listening ? "Listening…" : askPlaceholder(attachments, followUp, bot)} botColor={botColor} bigAvatar={!followUp} hidden={!!dock} showThinking textareaRef={chatAsk} textareaId="ask" readOnly={dictating} onInput={clearDictationError} stopId="stopRun" sendId="sendAsk" sendsWhileRunning={!RETURN_SENDS} onSend={sendTyped} onStop={() => { stop(); focusAsk(); }} leading={PANE ? <AttachButton send={sendTyped} /> : null} extra={<MicButton />} trailing={<AskGrip />} />{recent.length > 0 && <RecentChats rows={recent} open={openRecent} />}{switcher && switcher.rows.length > 0 && <SwitchStrip switcher={switcher} open={openRecent} />}{dock && <LiveDock view={dock} />}{dock?.sheet && <LiveSheet />}<div ref={host} data-bot-color={botColor ?? undefined} style={{ display: "contents" }} />{queue && !!(queue.list.length || queue.sending.length) && <div className="ag-queue" id="queue">{queue.sending.map((prompt, index) => <div className="it sending" key={`sending\0${index}\0${prompt.text}`}><span className="lbl">Sending</span><QueuedAttachments prompt={prompt} /><span className="t" title={prompt.text}>{prompt.text}</span><span className="w">{running ? "at the reply's next step" : "after the reply"}</span><button data-sending={index} data-act="edit" title="Take it back to edit" onClick={() => takeBack(index, true)}>Edit</button><button data-sending={index} aria-label="Take back" title="Take it back before the reply reads it" onClick={() => takeBack(index, false)} dangerouslySetInnerHTML={{ __html: ICON.x }} /></div>)}{queue.list.map((prompt, index) => {
+  const greets = !followUp && !running;
+  usePromptSlide(greets);
+  return <>{(attachments.pics.length > 0 || attachments.files.length > 0 || attachments.error) && <div className="dthumbs" id="thumbs">{attachments.pics.map((url, index) => <span className="dthumb" key={`${url}:${index}`}><img src={url} alt={`Image ${index + 1}`} /><button aria-label={`Remove image ${index + 1}`} data-i={index} onClick={() => unattach(index)} dangerouslySetInnerHTML={{ __html: ICON.x }} /></span>)}{attachments.files.map((file, index) => <span className="dachip" key={`${file.name}:${index}`}><span className="ic" dangerouslySetInnerHTML={{ __html: ICON.doc }} /><span className="dcol0"><span className="nm">{file.name}</span><span className="sz">{[fileKind(file), fileSize(file.size)].filter(Boolean).join(", ")}</span></span><button aria-label={`Remove ${file.name}`} data-i={attachments.pics.length + index} onClick={() => unattach(attachments.pics.length + index)} dangerouslySetInnerHTML={{ __html: ICON.x }} /></span>)}{attachments.error && <span className="derr">{attachments.error}</span>}</div>}{greets && <Welcome suggest={S.server && !S.signedOut ? suggestPrompts : null} bot={bot} send={text => void sendMessage(text)} edit={editFirst} />}<ChatComposer running={running} placeholder={listening ? "Listening…" : askPlaceholder(attachments, followUp, bot)} botColor={botColor} bigAvatar={!followUp} hidden={!!dock} showThinking textareaRef={chatAsk} textareaId="ask" readOnly={dictating} onInput={clearDictationError} stopId="stopRun" sendId="sendAsk" sendsWhileRunning={!RETURN_SENDS} onSend={sendTyped} onStop={() => { stop(); focusAsk(); }} leading={PANE ? <AttachButton send={sendTyped} /> : null} extra={<MicButton />} top={DOCKS && !dock ? <ApprovalPlace body={body} /> : null} trailing={<AskGrip />} />{recent.length > 0 && <RecentChats rows={recent} open={openRecent} />}{switcher && switcher.rows.length > 0 && <SwitchStrip switcher={switcher} open={openRecent} />}{dock && <LiveDock view={dock} />}{dock?.sheet && <LiveSheet />}<div ref={host} data-bot-color={botColor ?? undefined} style={{ display: "contents" }} />{queue && !!(queue.list.length || queue.sending.length) && <div className="ag-queue" id="queue">{queue.sending.map((prompt, index) => <div className="it sending" key={`sending\0${index}\0${prompt.text}`}><span className="lbl">Sending</span><QueuedAttachments prompt={prompt} /><span className="t" title={prompt.text}>{prompt.text}</span><span className="w">{running ? "at the reply's next step" : "after the reply"}</span><button data-sending={index} data-act="edit" title="Take it back to edit" onClick={() => takeBack(index, true)}>Edit</button><button data-sending={index} aria-label="Take back" title="Take it back before the reply reads it" onClick={() => takeBack(index, false)} dangerouslySetInnerHTML={{ __html: ICON.x }} /></div>)}{queue.list.map((prompt, index) => {
     const { text } = prompt, occurrence = seen.get(text) ?? 0; seen.set(text, occurrence + 1);
     return <div className="it" key={`${text}\0${occurrence}`}><span className="lbl">Queued</span><QueuedAttachments prompt={prompt} /><span className="t" title={text}>{text}</span><span className="w">{queue.held ? "not sent" : approval ? "once you answer" : reconnecting ? "once reconnected" : "after the reply"}</span>{running ? <button data-q="now" title={goesIn(steerable, carries(prompt)) ? "Send this into the reply now" : "Stop the reply and send the queue now"} onClick={() => send(index)}>Send now</button> : queue.held && !index && <button data-q="send" onClick={() => send(index)}>Send</button>}<button data-q={index} data-act="edit" onClick={() => edit(index)}>Edit</button><button data-q={index} aria-label="Remove" onClick={() => remove(index)} dangerouslySetInnerHTML={{ __html: ICON.x }} /></div>;
   })}</div>}<HintView value={hints} /><ChatNavigation body={body} /><SelectionActs body={body} /></>;

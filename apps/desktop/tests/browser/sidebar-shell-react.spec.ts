@@ -143,6 +143,8 @@ test("the Bots section resizes from its top edge, keeps its height, and resets",
     list_bots: Array.from({ length: 12 }, (_, i) => ({ id: `bot-${i}`, name: `Bot ${i}`, description: "", instructions: "", avatar_color: "purple", enabled: true })),
     list_sessions: Array.from({ length: 30 }, (_, i) => ({ id: `chat-${i}`, title: `Chat ${i}`, pinned: false, updated_at: 100 - i })),
   };
+  // Tall enough that the bots' edge has room to go down.
+  await page.setViewportSize({ width: 1280, height: 1100 });
   await openDesktop(page, responses);
   const list = page.locator("#side .cc-side-list"), bots = list.locator(".cc-grp.bots"), chats = list.locator(".cc-chat-scroll");
   const grip = page.getByRole("separator", { name: "Resize the bots" });

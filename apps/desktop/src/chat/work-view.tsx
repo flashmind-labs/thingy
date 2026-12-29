@@ -5,6 +5,7 @@ import { ApprovalActions, ApprovalFields } from "./approval-items-view.tsx";
 import { AllParameters } from "./approval-params-view.tsx";
 
 import { Fragment, memo, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { useStore, type StoreApi } from "zustand";
 import { COPY_ICON, ICON, Icon } from "../ui/icons.tsx";
 import { AvatarFace } from "../ui/avatar.tsx";
@@ -33,27 +34,30 @@ import { chatAsk } from "./chat-shell.tsx";
 import { ReplyPager, SectionList, useReplySections } from "./reply-sections.tsx";
 import { setAsk } from "./queue.ts";
 import { endTextFade, fadeNewText } from "../ui/text-fade.ts";
+import type { ChatBody } from "../ui/turn.ts";
 import { typeOn } from "./typing-state.ts";
 import { send } from "./runs.ts";
 import { PromptEditor } from "./prompt-editor.tsx";
 import type { AskFile } from "./attach.ts";
 import { destination, phaseNotice } from "./secret-cards-state.ts";
 import { answeredChoice, answerLine, typed, type AnsweredChoice } from "./choice-cards-state.ts";
-import { placeTurnElement, setView, type ApprovalView, type ChoiceView, type SecretView, type WorkLive, type WorkRow, type ReplyActions, type Sent, type SentItem, type StoppedView, type TranscriptState, type Turn, type TurnView, type WorkThought, type WorkView } from "./transcript.ts";
+import { approvalDock, placeTurnElement, setView, type ApprovalView, type ChoiceView, type SecretView, type WorkLive, type WorkRow, type ReplyActions, type Sent, type SentItem, type StoppedView, type TranscriptState, type Turn, type TurnView, type WorkThought, type WorkView } from "./transcript.ts";
 
 
 // A chat's transcript as React draws it: one list of turns, each drawn from
 // its view in the transcript store, then the background work waiting on the
 // chat. A turn draws again only when its view changes.
 
-export function TranscriptView({ store }: { store: StoreApi<TranscriptState> }) {
+export function TranscriptView({ store, body }: { store: StoreApi<TranscriptState>; body: ChatBody }) {
   const { turns, background } = useStore(store);
+  const dock = useStore(approvalDock, ({ at }) => at?.body === body ? at.host : null);
+  const waiting = dock ? turns.findLast(view => view.approval) ?? null : null;
   // A prompt cannot be edited while the chat answers or waits on a card.
   const locked = turns.some(view => view.work?.running || view.approval);
-  return <>{turns.map(view => <TurnRow key={view.turn.key} view={view} locked={locked} />)}{background && <div className="dworkq dgrid8"><BackgroundView value={background} /></div>}</>;
+  return <>{turns.map(view => <TurnRow key={view.turn.key} view={view} locked={locked} docked={view === waiting} />)}{dock && <DockedApproval value={waiting?.approval ?? null} host={dock} />}{background && <div className="dworkq dgrid8"><BackgroundView value={background} /></div>}</>;
 }
 
-const TurnRow = memo(function TurnRow({ view, locked }: { view: TurnView; locked: boolean }) {
+const TurnRow = memo(function TurnRow({ view, locked, docked }: { view: TurnView; locked: boolean; docked: boolean }) {
   const { turn } = view;
   // What comes after the turn was seen running arrives; a turn read back is there at once.
   const live = useRef(false);
@@ -68,7 +72,7 @@ const TurnRow = memo(function TurnRow({ view, locked }: { view: TurnView; locked
     {view.work && <WorkFlow value={view.work} />}
     {view.sent && <SentBox sent={view.sent} live={live.current} />}
     {view.sources.length > 0 && <Arriving live={live.current} className="dsources" label="Sources"><Sources items={view.sources} open={url => void invoke("open_url", { url }).catch(() => {})} /></Arriving>}
-    {view.approval && <Arriving live={live.current} className="dcard"><Approval value={view.approval} /></Arriving>}
+    {view.approval && !docked && <Arriving live={live.current} className="dcard"><Approval value={view.approval} docked={false} /></Arriving>}
     {view.answered !== null && <div className="dmuted">{view.answered}</div>}
     {view.secret && <SecretCard value={view.secret} />}
     {view.choice && <ChoiceCard value={view.choice} />}
@@ -544,12 +548,40 @@ const ReplyActionsView = memo(function ReplyActionsView({ value }: { value: Repl
     {value.agent && <span className="dagent" title="The agent that answered">{value.agent}</span>}
   </>;
 });
-const Approval = memo(function Approval({ value }: { value: ApprovalView }) {
+const Approval = memo(function Approval({ value, docked }: { value: ApprovalView; docked: boolean }) {
   return <><div className="head"><AppLogo app={value.app} /><div className="dcol"><b>{value.action}?</b><small>{value.app} asks first</small></div></div>
-    <ApprovalFields openReader={openReader} fields={value.fields} />
-    <AllParameters json={value.arguments} />
-    <ApprovalActions once={value.once} answer={value.answer} shortcuts /></>;
+    <div className="dcard-asks"><ApprovalFields openReader={openReader} fields={value.fields} />
+      <AllParameters json={value.arguments} /></div>
+    <ApprovalActions once={value.once} answer={value.answer} shortcuts icons={docked} /></>;
 });
+
+/// The approval that waits, on top of the prompt. It opens when it comes while the chat shows, and
+/// once answered it stays, out of reach, until it has folded away.
+function DockedApproval({ value, host }: { value: ApprovalView | null; host: HTMLElement }) {
+  const box = useRef<HTMLDivElement>(null), wasOpen = useRef(value !== null);
+  const [shown, setShown] = useState(value);
+  if (value !== null && value !== shown) setShown(value);
+  const open = value !== null;
+
+  useLayoutEffect(() => {
+    const card = box.current, moved = wasOpen.current !== open;
+    wasOpen.current = open;
+    if (!card || !moved) return;
+
+    if (reducedMotion()) {
+      if (!open) setShown(null);
+      return;
+    }
+
+    const folded = { height: "0px", opacity: 0 }, full = { height: `${card.offsetHeight}px`, opacity: 1 };
+    const motion = card.animate(open ? [folded, full] : [full, folded], { duration: 260, easing: "cubic-bezier(.32, .72, 0, 1)", fill: open ? "none" : "forwards" });
+    if (!open) motion.onfinish = () => setShown(null);
+    return () => motion.cancel();
+  }, [open]);
+
+  return shown && createPortal(<div className="dcard" ref={box} inert={!open}><Approval value={shown} docked /></div>, host);
+}
+
 /// A running command asking for a secret. The field is left to the browser,
 /// so the secret is in no state: it is read once on send, then cleared.
 const SecretCard = memo(function SecretCard({ value }: { value: SecretView }) {

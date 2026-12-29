@@ -10,6 +10,11 @@ test("Command-backslash collapses and expands the sidebar", async ({ page }, inf
   await expect(side.getByRole("button", { name: "Weekly email" })).toBeVisible();
   await page.keyboard.press(keys);
   await expect(side.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+  // The rail keeps the chats and names the one under the pointer.
+  await side.getByRole("button", { name: "Weekly email" }).hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Weekly email");
+  await expect(side.locator(".cc-initial").last()).toHaveText("W");
+  await expect(side.locator(".cc-chat .tt").first()).toBeHidden();
   await page.keyboard.press(keys);
   await expect(side.getByRole("button", { name: "Collapse sidebar" })).toBeVisible();
   await expect(side.getByRole("button", { name: "Weekly email" })).toBeVisible();

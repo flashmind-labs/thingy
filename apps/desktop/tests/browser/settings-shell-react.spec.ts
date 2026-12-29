@@ -19,6 +19,14 @@ test("Escape returns from a nested page before closing Settings", async ({ page 
   await expect(apps).toHaveAttribute("aria-current", "true");
   await page.keyboard.press("Escape");
   await expect(settings).toHaveCount(0);
+
+  // Settings is a page beside the sidebar, which still goes to other pages.
+  const side = page.locator("#side"), row = side.getByRole("button", { name: "Settings", exact: true });
+  await row.click();
+  await expect(row).toHaveAttribute("aria-current", "true");
+  await side.getByRole("button", { name: "New chat", exact: true }).first().click();
+  await expect(settings).toHaveCount(0);
+  await expect(row).not.toHaveAttribute("aria-current", "true");
 });
 
 test("Settings load failure replaces the placeholder and can recover in the same dialog", async ({ page }) => {

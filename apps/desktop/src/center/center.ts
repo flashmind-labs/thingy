@@ -156,7 +156,7 @@ function linkChanged(link: LinkState) {
   // needs the account: the page that signs in.
   const on = paneOn();
   const shown = on.session ? { chat: { session: on.session } } : page.target;
-  if (now ? on.view !== null && SIGN_IN_VIEWS.has(on.view) : pageHidden(shown, false)) goHome();
+  if (now ? on.view !== null && SIGN_IN_VIEWS.has(on.view) : pageHidden(shown, false)) goHome("keep");
 }
 
 // The connect screen connected: the app is its assistant's owner, signed in.

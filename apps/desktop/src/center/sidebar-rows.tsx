@@ -3,7 +3,7 @@ import type { ChatItem } from "./state.ts";
 import { Spinner } from "../ui/kit.tsx";
 import { formatSidebarAge } from "./sidebar-scroll-state.ts";
 import { BotAvatar } from "../lists/bots-view.tsx";
-import type { Bot } from "../lists/bots-state.ts";
+import { normalizeBotColor, type Bot } from "../lists/bots-state.ts";
 
 function Pin({ id, pinned, toggle }: { id: string; pinned: boolean; toggle(): void }) {
   return <button type="button" className="pa" data-id={id} aria-label={pinned ? "Unpin" : "Pin to top"} onClick={event => { event.stopPropagation(); toggle(); }}><Icon name="pin" /></button>;
@@ -49,8 +49,9 @@ export function SidebarChatRow({
       onClick={open}
       onContextMenu={event => menu(event.nativeEvent)}
     >
-      <button type="button" className="open" title={chat.title} aria-label={unread ? `${chat.title}, unread` : chat.title} aria-current={current ? "true" : undefined}>
+      <button type="button" className="open" aria-label={unread ? `${chat.title}, unread` : chat.title} aria-current={current ? "true" : undefined}>
         <span className="sidebar-icon" style={{ display: "contents" }}><Icon name={pinned ? "pin" : "chat"} /></span>
+        <span className="cc-initial" aria-hidden="true">{[...chat.title.trim()][0]?.toUpperCase()}</span>
         <span className="tt">{chat.title}</span>
         {bot && <span className="cc-chat-bot" title={bot.name}><BotAvatar color={bot.avatar_color} size={16} /></span>}
         {!answering && age && <span className="n cc-age">{age}</span>}
@@ -95,7 +96,7 @@ export function SidebarBotGroup({
   onChatMenu(event: MouseEvent, chat: ChatItem): void;
 }) {
   return (
-    <div className="cc-bot-block">
+    <div className="cc-bot-block" data-bot-color={normalizeBotColor(bot.avatar_color)}>
       <div
         className={`cc-si cc-bot-row${bot.enabled ? "" : " off"}`}
         aria-current={currentBot ? "true" : undefined}
@@ -112,7 +113,7 @@ export function SidebarBotGroup({
             <path d="M3 2l4 3-4 3z" />
           </svg>
         </button>
-        <button type="button" className="cc-bot-open" title={bot.description || bot.name} onClick={onOpenBot}>
+        <button type="button" className="cc-bot-open" data-tip={bot.description || undefined} onClick={onOpenBot}>
           <BotAvatar color={bot.avatar_color} size={20} />
           <span className="tt">{bot.name}</span>
           {chats.length > 0 && <span className="n">{chats.length}</span>}

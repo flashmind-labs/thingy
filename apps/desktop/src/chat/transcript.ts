@@ -103,6 +103,10 @@ export interface TranscriptState {
   background: BackgroundQuestions | null;
 }
 
+/// Where a waiting approval shows instead of its turn: the prompt of the chat whose `body` is open.
+interface ApprovalDock { at: { body: ChatBody; host: HTMLElement } | null }
+export const approvalDock = createStore<ApprovalDock>(() => ({ at: null }));
+
 interface Transcript { store: StoreApi<TranscriptState>; view: DocumentView; revision: number; disposed: boolean }
 
 const transcripts = new WeakMap<ChatBody, Transcript>();
@@ -134,7 +138,7 @@ function transcript(body: ChatBody): Transcript {
   const store = createStore<TranscriptState>(() => ({ turns: [], background: null }));
   const made: Transcript = { store, view: createDocumentView(body), revision: 0, disposed: false };
   transcripts.set(body, made);
-  flushSync(() => made.view.render(createElement(TranscriptView, { store })));
+  flushSync(() => made.view.render(createElement(TranscriptView, { store, body })));
   return made;
 }
 

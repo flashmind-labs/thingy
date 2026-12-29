@@ -13,12 +13,12 @@ test("a card answered on another device goes, and the chat follows the reply it 
     open_session: [user, reply(call("List")), card], session_agents: [], session_files: [], session_sources: [], active_run: null,
   });
   await page.evaluate(id => window.__navigation.open({ chat: { session: id } }), chat);
-  await expect(page.locator("#body .dcard")).toContainText("rename?");
+  await expect(page.locator(".dcard")).toContainText("rename?");
 
   // News that leaves the question waiting keeps its card.
   await page.evaluate(id => window.__navigation.emit("sessions-changed", id), chat);
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "open_session").length)).toBeGreaterThan(1);
-  await expect(page.locator("#body .dcard")).toContainText("rename?");
+  await expect(page.locator(".dcard")).toContainText("rename?");
 
   // The phone allows it: the server drops the question and the run goes on.
   await page.evaluate(({ turns, id }) => {
@@ -35,7 +35,7 @@ test("a card answered on another device goes, and the chat follows the reply it 
     window.__navigation.emit("sessions-changed", id);
   }, { turns: [user, reply(call("List"), call("Rename"))], id: chat });
 
-  await expect(page.locator("#body .dcard")).toHaveCount(0);
+  await expect(page.locator(".dcard")).toHaveCount(0);
   await expect(page.locator("#body")).toContainText("All renamed");
   await expect(page.locator("#body").getByText("Copy the plans", { exact: true })).toHaveCount(1);
 });

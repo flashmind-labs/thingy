@@ -48,11 +48,12 @@ export function isDrawerOpen(): boolean {
 }
 
 /// The window's elements other modules work in.
-type Host = "side" | "pane-box" | "routines" | "credits" | "bell";
+type Host = "side" | "main" | "pane-box" | "routines" | "credits" | "bell";
 const hosts = new Map<Host, HTMLElement>();
 const keep = (name: Host) => (el: HTMLElement | null) => { if (el) hosts.set(name, el); else hosts.delete(name); };
 const refs = {
   side: keep("side"),
+  main: keep("main"),
   paneBox: (el: HTMLElement | null) => { keep("pane-box")(el); adoptBar(el); },
   routines: keep("routines"),
   credits: keep("credits"),
@@ -89,7 +90,7 @@ export function CenterWindow() {
     <div className="cc-drawer-scrim" hidden={!drawerOpen} onClick={closeDrawer} />
     <aside className={`cc-side${drawerOpen ? " drawer-open" : ""}`} id="side" ref={refs.side}>{parts.sidebar}</aside>
     <SideGrip />
-    <div className="cc-main" id="main">
+    <div className="cc-main" id="main" ref={refs.main}>
       <div className="cc-top" data-tauri-drag-region="">
         {subPage ? <button type="button" className="cc-menu-btn" aria-label="Back" onClick={() => mobileBackHandler?.()}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

@@ -13,7 +13,7 @@ import { type ChatListView, leftArchived, listedChats } from "./sidebar-chats-st
 import { currentLocation, go, goHome, drawTop } from "./views.ts";
 import { thingyViews } from "../settings/subscription.ts";
 import { assistantFooter, signedOutFooter } from "../settings/server-state.ts";
-import { openSettings } from "../settings/sheet.ts";
+import { onSettingsChange, openSettings, settingsIsOpen } from "../settings/sheet.ts";
 import { IC, ICON } from "../ui/icons.tsx";
 import { createElement, type ReactNode } from "react";
 import { placeWindowParts } from "./window-root.ts";
@@ -67,11 +67,14 @@ export function paneOn(): { view: View | null; session: string | null; botId: st
   return currentLocation() ? pane.current() : { view: null, session: null, botId: null, dashboardId: null };
 }
 
+/// The page the sidebar highlights: none while Settings covers it.
+const litPane = (): ReturnType<typeof paneOn> => settingsIsOpen() ? { view: null, session: null, botId: null, dashboardId: null } : paneOn();
+
 export function drawSide() {
-  const on = paneOn(), linked = S.link === "linked";
+  const on = litPane(), linked = S.link === "linked";
   const links: SideLink[] = [
     // The chat is the window's home.
-    { svg: linked ? IC.compose : IC.chat, label: linked ? "New chat" : "Sign in", current: linked && on.view === "chat" && on.session === null && on.botId === null, className: "", shortcut: "", open: goHome },
+    { svg: linked ? IC.compose : IC.chat, label: linked ? "New chat" : "Sign in", current: linked && on.view === "chat" && on.session === null && on.botId === null, className: "", shortcut: "", open: () => goHome() },
     { svg: IC.find, label: "Search", current: false, className: "cc-search", open: openPalette, shortcut: WINDOWS ? "Ctrl+K" : "⌘K" },
   ];
   if (linked && S.server && !S.signedOut) {
@@ -261,7 +264,7 @@ function deleteChat(c: ChatItem) {
 }
 
 function chatReact(c: ChatItem) {
-  const on = paneOn(), current = on.view === "chat" && on.session === c.id;
+  const on = litPane(), current = on.view === "chat" && on.session === c.id;
   return createElement(SidebarChatRow, { chat: c, bot: c.pinned ? findCachedBot(c.bot_id) : null, current, answering: running().has(c.id),
     open: () => { go({ chat: { session: c.id } }); }, pin: () => { void setPinned(c, !c.pinned); },
     archive: () => { void setArchived(c, !c.archived); },
@@ -293,7 +296,7 @@ function dashboardMenu(e: MouseEvent, d: Dashboard) {
 }
 
 function dashboardReact(d: Dashboard): ReactNode {
-  const on = paneOn();
+  const on = litPane();
   const current = on.view === "dashboard" && on.dashboardId === d.id;
   return createElement("button", {
     type: "button",
@@ -402,7 +405,8 @@ function botReact(bot: Bot) {
   const { byBot } = splitChatsByBot(openChats().filter(c => !c.pinned));
   const chats = byBot.get(bot.id) ?? [];
   const activeChat = on.view === "chat" && chats.some(c => c.id === on.session);
-  const currentBot = on.view === "chat" && on.session === null && on.botId === bot.id;
+  const lit = litPane();
+  const currentBot = lit.view === "chat" && lit.session === null && lit.botId === bot.id;
   const expanded = expandedBots.has(bot.id) || activeChat;
 
   return createElement(SidebarBotGroup, {
@@ -410,7 +414,7 @@ function botReact(bot: Bot) {
     chats,
     expanded,
     currentBot,
-    currentSession: on.view === "chat" ? on.session : null,
+    currentSession: lit.view === "chat" ? lit.session : null,
     running: running(),
     onToggleExpand: () => toggleBotExpanded(bot.id),
     onOpenBot: () => {
@@ -457,6 +461,7 @@ registerSidebarGroup<Bot>("bots", {
 });
 
 onBotsChanged(() => { void reloadGroup("bots"); });
+onSettingsChange(drawSide);
 setInterval(() => { if (!document.hidden && state.subscribed) drawSide(); }, 60_000);
 
 registerSidebarGroup("views", {
@@ -471,5 +476,5 @@ registerSidebarGroup("views", {
     { view: "settings" as const, label: "Settings", svg: IC.gear },
   ], state.subscribed),
   key: v => v.view,
-  render: v => createElement(SidebarItem, { svg: v.svg, label: v.label, current: v.view !== "settings" && paneOn().view === v.view, shortcut: v.view === "settings" ? (WINDOWS ? "Ctrl+," : "⌘,") : "", open: () => { go(v.view); } }),
+  render: v => createElement(SidebarItem, { svg: v.svg, label: v.label, current: v.view === "settings" ? settingsIsOpen() : litPane().view === v.view, shortcut: v.view === "settings" ? (WINDOWS ? "Ctrl+," : "⌘,") : "", open: () => { go(v.view); } }),
 });

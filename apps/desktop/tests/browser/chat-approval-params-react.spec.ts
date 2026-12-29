@@ -64,6 +64,14 @@ test("an approval lists every parameter, folded until opened", async ({ page }) 
   // A short list is open, its items numbered.
   await expect(rows.nth(4)).toContainText("1:");
   await expect(rows.nth(4)).toContainText("email: sam@example.com");
+
+  // The card is part of the prompt, and its answers stay in view however long it is.
+  await expect(page.locator(".dinput .dcard")).toHaveCount(1);
+  await expect(page.locator("#body .dcard")).toHaveCount(0);
+  for (const name of ["Allow", "Allow in this chat", "Always allow this tool", "Deny"]) await expect(card.getByRole("button", { name: new RegExp(`^${name}`) }).first()).toBeInViewport({ ratio: 1 });
   if (process.env.APPROVAL_PARAMS_SCREEN) await card.screenshot({ path: process.env.APPROVAL_PARAMS_SCREEN });
+  await card.getByRole("button", { name: "Deny", exact: true }).click();
+  await expect(card).toHaveCount(0);
+  await expect(page.locator("#body .turn .dmuted").last()).toContainText("Denied");
   expect(errors).toEqual([]);
 });

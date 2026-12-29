@@ -1,14 +1,13 @@
 /* The look of the main window, over the shared parts in style.css and center.css. Only
    center.html loads it: the phone app builds on those two files, and the quick bar on style.css.
-   The page is a rounded sheet on a darker frame that the sidebar is part of. Color marks what
+   The sidebar and the page share one ground, with a hairline between them. Color marks what
    acts or is new; what is selected is a neutral tint. Spacing sits on a 4px grid, type is 12, 13
    and 15 with 20 for a page's title. Movement is transform and opacity only, and never ambient. */
 
 /* ---------- Frame ---------- */
-html, body.cbody { background: var(--frame) }
-.cwin { --side-w: 240px; background: var(--frame) }
-.cwin > .cc-main { margin: 8px 8px 8px 0; border-radius: 14px; background: var(--ink); box-shadow: 0 0 0 1px var(--hairline), var(--shadow-card); overflow: clip }
-.cwin.side-collapsed > .cc-main { margin-left: 0 }
+html, body.cbody { background: var(--ink) }
+.cwin { --side-w: 240px; background: var(--ink) }
+.cwin > .cc-main { background: var(--ink); overflow: clip }
 .cc-main > .cc-top { min-height: 48px; padding: 8px 12px 8px 24px; border-bottom: 0 }
 .cwin.side-collapsed > .cc-main > .cc-top { padding-left: 24px }
 .cc-main > .cc-top h2 { font-family: var(--body); font-size: 15px; font-weight: 600; letter-spacing: -.005em; line-height: 20px; color: var(--fg) }
@@ -20,16 +19,14 @@ html, body.cbody { background: var(--frame) }
 :root[data-detail="simple"] :is(.cc-side .cc-si kbd, .cc-main > .cc-top small) { display: none }
 
 /* ---------- Sidebar ---------- */
-.cwin > .cc-side { padding: 8px 12px 0; border-right: 0; background: transparent }
+.cwin > .cc-side { padding: 8px 12px 0; border-right: 0; background: transparent; box-shadow: inset -1px 0 var(--hairline) }
 .cwin > .cc-side > .cc-brand { margin-bottom: 0; padding: 4px 4px 12px 8px }
 .cc-side .cc-brand b { font-family: var(--body); font-size: 15px; font-weight: 650; letter-spacing: -.02em; line-height: 20px }
 .cc-side .cc-mark { gap: 8px }
 .cc-side .cc-mark .davatar { width: 24px; height: 24px }
-.cc-side .cc-side-toggle { border-radius: var(--radius-sm); color: var(--dim) }
-.cc-side .cc-side-toggle:hover { background: var(--hover); color: var(--fg) }
 .cc-side .cc-side-list { gap: 20px }
 .cc-side .cc-grp { gap: 1px }
-.cc-side .cc-si { gap: 10px; min-height: 30px; padding: 5px 8px; border-radius: var(--radius-sm); font-size: 13px; line-height: 20px; color: color-mix(in srgb, var(--fg) 74%, var(--frame)); cursor: pointer }
+.cc-side .cc-si { gap: 10px; min-height: 30px; padding: 5px 8px; border-radius: var(--radius-sm); font-size: 13px; line-height: 20px; color: color-mix(in srgb, var(--fg) 74%, var(--ink)); cursor: pointer }
 .cc-side .cc-si svg { width: 16px; height: 16px; color: var(--dim) }
 .cc-side .cc-si:hover { background: var(--hover); color: var(--fg) }
 .cc-side .cc-si.none:hover { background: transparent; color: var(--dim) }
@@ -41,17 +38,29 @@ html, body.cbody { background: var(--frame) }
 .cc-side .cc-si.cc-chat:is(:hover, :focus-within) .open { padding-right: 54px }
 .cc-side .cc-chat :is(.pa, .arc) svg { width: 14px; height: 14px; color: inherit }
 .cc-side .cc-grp h3 { min-height: 20px; margin-bottom: 4px; padding: 0 8px; font-size: 12px; font-weight: 500; line-height: 20px; letter-spacing: 0; text-transform: none; color: var(--dim) }
-/* The pages are one row of icons; the collapsed rail stacks them. */
-.cwin:not(.side-collapsed) .cc-side-bottom { padding: 6px 0 8px }
-.cwin:not(.side-collapsed) .cc-side-bottom .views > h3,
-.cwin:not(.side-collapsed) .cc-side-bottom .views .cc-si > :is(.tt, kbd) { display: none }
-.cwin:not(.side-collapsed) .cc-side-bottom .views .cc-list { display: flex; justify-content: space-between; gap: 2px }
-.cwin:not(.side-collapsed) .cc-side-bottom .views .cc-si { flex: 1; min-width: 0; justify-content: center; padding: 5px 0 }
 .cc-side .cc-foot { padding: 8px 8px 12px; font-size: 12px; color: var(--dim) }
-/* A new chat is the one raised button; the links under it are plain rows. */
-.cwin:not(.side-collapsed) > .cc-side .cc-nav:not(.views) .cc-si:first-child { min-height: 36px; margin-bottom: 6px; padding: 8px 10px; background: var(--surface); box-shadow: 0 0 0 1px var(--hairline), 0 1px 2px color-mix(in srgb, var(--shade) 16%, transparent); color: var(--fg); font-weight: 500 }
-.cwin:not(.side-collapsed) > .cc-side .cc-nav:not(.views) .cc-si:first-child:hover { background: var(--elev) }
-.cwin:not(.side-collapsed) > .cc-side .cc-nav:not(.views) .cc-si:first-child svg { color: var(--accent) }
+@media (min-width: 720.02px) { @media (hover: hover), (pointer: fine), (pointer: none) {
+  .cwin > .cc-side > .cc-brand { padding-left: 4px }
+  .cc-side > .cc-side-toggle { flex: none; margin-bottom: 1px }
+  .cc-side-toggle .pane { transform-origin: left; transition: transform .28s var(--ease-sheet) }
+  .side-collapsed .cc-side-toggle .pane { transform: scaleX(.4) }
+  .cc-side > .cc-nav { flex: none; padding-bottom: 14px }
+  .side-collapsed .cc-side > .cc-nav { padding-bottom: 0 }
+  .cc-side > .cc-side-bottom { padding: 8px 0; border-top: 0 }
+  .cc-side-bottom .views > h3 { display: none }
+  /* Every row starts with a 16px mark in one column. A bot's arrow goes after its name. */
+  .cc-side .cc-chat:not(.cc-bot-chat, .pinned) .sidebar-icon { display: none !important }
+  .cc-side .cc-chat:not(.cc-bot-chat, .pinned) .cc-initial, .side-collapsed .cc-chat .cc-initial { display: block; flex: none; width: 16px; text-align: center; font-weight: 600 }
+  .cc-side .cc-chat.pinned .sidebar-icon svg { box-sizing: border-box; width: 16px; height: 16px; padding: 1px }
+  .cc-side .cc-si.cc-chat .open { gap: 10px }
+  .cc-side .cc-si.cc-bot-row { padding: 0 6px }
+  .cc-side .cc-bot-open { gap: 8px; padding: 5px 0 }
+  .cc-side .cc-bot-add { order: 1; margin-left: -22px }
+  .cc-side .cc-bot-row:is(:hover, :focus-within) .cc-bot-open .n { visibility: hidden }
+  .cc-side .cc-bot-twist { order: 2 }
+  .cc-side .cc-bot-chats { margin-left: 0; padding-left: 0; border-left: 0 }
+  .cc-side .cc-si.cc-chat.cc-bot-chat .open { padding: 5px 8px 5px 34px; font-size: 13px }
+} }
 /* A reply not read yet: a dot, and its title in full strength. */
 .cc-side .cc-chat.unread { color: var(--fg) }
 .cc-side .cc-chat.unread .tt { font-weight: 600 }
@@ -101,6 +110,14 @@ html, body.cbody { background: var(--frame) }
 #pane-box .dinput .dattach:not(:has(~ .dmodel)) { margin-right: auto }
 #pane-box .dsend, #pane-box .dmic, #pane-box .dmic::after { border-radius: 50% }
 #pane-box .dmic:hover { background: var(--hover) }
+/* One line sits in one row with the controls, where there is room. Two or more take a row of their own (ask-height.ts). */
+@container (min-width: 560px) {
+  :root:not([data-mobile="1"]) #pane-box > .dbar[data-view="chat"] .dinput.dgrow:not(:has(> textarea[data-lines])) { align-items: center; padding: 8px }
+  :root:not([data-mobile="1"]) #pane-box > .dbar[data-view="chat"] .dinput.dgrow > textarea:not([data-lines]) { flex: 1 1 160px; padding: 0 4px }
+  :root:not([data-mobile="1"]) #pane-box > .dbar .dinput.dgrow:not(:has(> textarea[data-lines])) > .dasks { margin: -8px -8px 0 }
+  :root:not([data-mobile="1"]) #pane-box .dinput > textarea:not([data-lines]) ~ .dattach { order: -1; margin: 0 }
+  :root:not([data-mobile="1"]) #pane-box .dinput > textarea:not([data-lines]) ~ .dmodel { margin: 0 }
+}
 /* Nothing typed: the button waits, without its color. */
 #pane-box .dinput textarea:placeholder-shown ~ .dsend { opacity: 1; background: var(--elev); color: var(--dim) }
 
@@ -109,6 +126,7 @@ html, body.cbody { background: var(--frame) }
 #pane-box > .dbar[data-view="chat"] .dcoderen.agent { font-size: 16px; line-height: 26px }
 #pane-box > .dbar[data-view="chat"] .dcoderen.user { font-size: 16px; line-height: 24px }
 #pane-box > .dbar[data-view="chat"] .dcoderen.user:not(.dprompt-edit) { padding: 10px 18px; border: 0; border-radius: 22px; background: var(--elev) }
+:root:not([data-mobile="1"]) #pane-box > .dbar[data-view="chat"] .dcoderen.user:not(.dprompt-edit) { padding: 9px 17px; border: 1px solid var(--border-hi); background: transparent }
 #pane-box .dcoderen.agent.md :is(h1, h2, h3, h4, h5, h6) { font-weight: 600; text-wrap: balance }
 #pane-box .dcoderen.agent.md h1 { margin: 36px 0 12px; font-size: 24px; line-height: 32px; letter-spacing: -.02em }
 /* A rule and room above set each section apart. */
@@ -205,6 +223,15 @@ html, body.cbody { background: var(--frame) }
 #pane-box .dcard .head { padding: 16px 16px 0 }
 #pane-box .dcard .kv { padding: 14px 16px 0; gap: 6px 16px }
 #pane-box .dcard .acts { padding: 16px }
+/* On top of the prompt it is part of the prompt's box. A long one scrolls, so its answers stay in view. */
+#pane-box .dasks { order: -2; flex: 1 0 100%; min-width: 0; margin: -14px -10px 0 -14px; font-size: 14px; line-height: 20px }
+#pane-box .dasks:empty { display: none }
+#pane-box .dasks > .dcard { border: 0; border-bottom: 1px solid var(--border-hi); border-radius: 0; background: transparent; box-shadow: none }
+#pane-box .dasks .dcard-asks { max-height: min(40vh, 340px); overflow: auto; scrollbar-width: thin }
+#pane-box .dasks .acts { align-items: center; gap: 6px; padding-bottom: 14px }
+#pane-box .dasks .acts .dico { width: 32px; min-height: 32px; justify-content: center; padding: 0; border-color: transparent; background: transparent; color: var(--muted) }
+#pane-box .dasks .acts .dico:hover { background: var(--hover); color: var(--fg) }
+#pane-box .dasks .acts .dico.warn:hover { color: var(--err) }
 
 /* ---------- Buttons and switches ---------- */
 #pane-box .dbtn:not(.pri, .quiet):hover, .cc-set .dbtn:not(.pri, .quiet):hover { background: color-mix(in srgb, var(--fg) 6%, var(--elev)) }
@@ -258,6 +285,12 @@ html, body.cbody { background: var(--frame) }
 .cwin .nt-pop { border: 0; border-radius: 16px; background: var(--surface); box-shadow: var(--shadow-float) }
 .cc-set-scrim > .cc-set { border: 0; border-radius: 20px; font-family: var(--body); background: var(--ink); box-shadow: var(--shadow-float) }
 .cc-set-scrim > .cc-set .dset-nav { border-right: 0; background: var(--frame) }
+/* In the window Settings is a page: it fills the main area, in the page's own colors. */
+#main > .cc-set-page { position: absolute; z-index: 6; padding: 28px 0 0; background: var(--ink); animation: dset-in .24s var(--ease-out) }
+@keyframes dset-in { from { opacity: 0; transform: translateY(6px) } }
+.cc-set-page > .cc-set { width: min(1040px, 100%); height: 100%; border-radius: 0; box-shadow: none }
+.cc-set-page > .cc-set .dset-nav { background: transparent }
+@media (prefers-reduced-motion: reduce) { #main > .cc-set-page { animation: none } }
 .cc-set .dset-pages button { min-height: 34px; gap: 10px; border-radius: var(--radius-sm); font-size: 13px }
 .cc-set .dset-pages button[aria-current="true"] { background: var(--selected); font-weight: 500 }
 .cc-set .dset-pages button[aria-current="true"] svg { color: var(--fg) }
@@ -362,9 +395,9 @@ html, body.cbody { background: var(--frame) }
 
 /* With no room for both, the panel covers the chat and slides over it. */
 @media (max-width: 1040px) {
-  :where(.cwin:not([data-room])) .cc-beside { --panel-w: auto; grid-column: 2; z-index: 5; width: auto; margin: 8px 8px 8px 0; padding: 0; --slide: 0px; transform: translateX(var(--slide)); animation-name: panel-over-in }
+  :where(.cwin:not([data-room])) .cc-beside { --panel-w: auto; grid-column: 2; z-index: 5; width: auto; margin: 0; padding: 0; --slide: 0px; transform: translateX(var(--slide)); animation-name: panel-over-in }
   :where(.cwin:not([data-room])) .cc-beside[data-leaving] { animation-name: panel-over-out }
-  :where(.cwin:not([data-room])) .cc-beside-page { width: 100% }
+  :where(.cwin:not([data-room])) .cc-beside-page { width: 100%; border-radius: 0 }
 }
 /* The window grows to uncover the panel and shrinks back over it (`panel-room.ts`). The columns hold still and reach past its edge. */
 .cwin[data-room] { --panel-w: var(--room-w); grid-template-columns: var(--side-w) var(--chat-w) var(--room-w); overflow: clip }
@@ -378,7 +411,7 @@ html, body.cbody { background: var(--frame) }
 .cc-beside.full > .cc-beside-page { width: 100%; border-radius: 0; box-shadow: none }
 /* The Mac's window buttons sit over its corner. */
 .cc-beside.full[data-lights] .cc-beside-head { padding-left: 84px }
-@media (min-width: 1041px) { .cwin:has(.cc-beside.full:not([data-leaving])) > .cc-main { margin-right: calc(var(--panel-w) + 8px) } }
+@media (min-width: 1041px) { .cwin:has(.cc-beside.full:not([data-leaving])) > .cc-main { margin-right: var(--panel-w) } }
 @media (prefers-reduced-motion: reduce) { .cc-beside, .cc-beside[data-leaving], .cc-beside-page { animation: none } }
 
 /* ---------- Introduction ---------- */

@@ -7,7 +7,7 @@ import { perfOpened, perfView, perfViewOf } from "../ui/perf.ts";
 import { type PaneTarget, pane } from "../bar/pane.ts";
 import { S } from "../bar/core.ts";
 import { assistantHome, pageHidden } from "../settings/subscription.ts";
-import { openSettings } from "../settings/sheet.ts";
+import { closeSettings, openSettings } from "../settings/sheet.ts";
 import { type Location, state } from "./state.ts";
 import { paneTitle } from "./pane.ts";
 import { ChatTitle } from "./chat-title.tsx";
@@ -30,8 +30,8 @@ export function currentLocation(): Location | null {
 }
 
 /// Shows the window's home: a new chat once signed in, else the page that signs in.
-export function goHome(): boolean {
-  return go(assistantHome(S.link));
+export function goHome(settings: "close" | "keep" = "close"): boolean {
+  return go(assistantHome(S.link), settings);
 }
 
 /// Goes one page back (⌘[) or forward (⌘]), if there is one; false when there is none.
@@ -50,19 +50,20 @@ export function goHistory(forward: boolean): boolean {
   return true;
 }
 
-/// Shows `target` in the pane.
-export function go(target: PaneTarget): boolean {
+/// Shows `target` in the pane. Settings, which cover it, close unless the page changes under them.
+export function go(target: PaneTarget, settings: "close" | "keep" = "close"): boolean {
   closeDrawer();
   // A link to a page only an account has lands on the page that signs in.
-  if (pageHidden(target, state.subscribed)) return goHome();
+  if (pageHidden(target, state.subscribed)) return goHome(settings);
 
-  // Settings open over whatever shows, which stays as it is.
+  // Settings show over the page, which stays as it is until another one opens.
   if (target === "settings") {
     if (!currentPage) goHome();
     openSettings();
     return true;
   }
 
+  if (settings === "close") closeSettings();
   const afterMount = pageTiming.start(pageName(target));
   const previous = currentPage, next: Location = { target };
   if (!moving) { if (previous) windowHistory.visit(previous, next); else windowHistory.start(next); }
