@@ -67,6 +67,11 @@ fn route(app: &AppHandle, thingy: &Arc<Thingy>, voice: &Arc<Voice>, notice: Noti
         return;
     }
 
+    // Shares are in no chat, and their notices do not say what they are about.
+    if notice.session_id.is_empty() {
+        let _ = app.emit("shares-changed", ());
+    }
+
     if notice.changed {
         // The assistant started or ended an alert if the session is empty.
         if notice.session_id.is_empty() {

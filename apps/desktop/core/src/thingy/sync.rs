@@ -82,8 +82,9 @@ struct PendingPin {
 
 /// Raised when `ChatInfo` gains a field the server may already have set: an
 /// older copy is then read again from the start. 1 added `archived`. 2 left
-/// out the tool outputs a chat does not draw.
-const INDEX_VERSION: u32 = 2;
+/// out the tool outputs a chat does not draw. 3 added `shared_from` with
+/// `ChatMessage::copied`.
+const INDEX_VERSION: u32 = 3;
 
 /// `index.json`: the cursor and the chats, without their messages.
 #[derive(Serialize, Deserialize)]
@@ -454,7 +455,7 @@ impl Chats {
                             .rev()
                             .find_map(|message| match &message.body {
                                 MessageBody::User { content, .. } => {
-                                    Some((match_snippet(content, term)?, true))
+                                    Some((match_snippet(content, term)?, !message.copied))
                                 }
                                 MessageBody::Assistant { content } => {
                                     Some((match_snippet(content, term)?, false))
@@ -605,6 +606,7 @@ fn turns<'a>(messages: impl IntoIterator<Item = &'a ChatMessage>) -> Vec<Turn> {
                         .as_ref()
                         .map(|pick| pick.thinking.to_string())
                         .unwrap_or_default(),
+                    copied: message.copied,
                 });
             }
             MessageBody::Scheduled { label, turn } => {
@@ -619,9 +621,10 @@ fn turns<'a>(messages: impl IntoIterator<Item = &'a ChatMessage>) -> Vec<Turn> {
                     open.reply_at = Some(message.timestamp);
                 }
 
+                open.copied |= message.copied;
                 open.think_before(message.id);
                 open.steps.push(ReplyStep::Text {
-                    html: markdown::to_html(content),
+                    html: history::reply_html(content, message.copied),
                     text: content.clone(),
                 });
             }
@@ -697,6 +700,8 @@ struct OpenTurn {
     model: String,
     /// A prompt was sent into the turn before its reply came.
     steered: bool,
+    /// Its reply came with a chat another person shared.
+    copied: bool,
 }
 
 impl OpenTurn {
@@ -737,8 +742,13 @@ impl OpenTurn {
         let rest = mem::take(&mut self.thoughts);
         self.think(rest);
         let mut turn = mem::take(self);
-        let cut_short = turn.steered || history::cut_short(&turn.steps);
-        let stopped = history::take_stopped(&mut turn.steps);
+        // Another person's text can end as the note of a stopped turn does.
+        let cut_short = !turn.copied && (turn.steered || history::cut_short(&turn.steps));
+        let stopped = if turn.copied {
+            None
+        } else {
+            history::take_stopped(&mut turn.steps)
+        };
 
         if !turn.steps.is_empty() || !turn.replies.is_empty() || stopped.is_some() {
             out.push(Turn::Assistant {
@@ -748,6 +758,7 @@ impl OpenTurn {
                 steps: turn.steps,
                 replies: turn.replies,
                 model: turn.model,
+                copied: turn.copied,
             });
         }
 

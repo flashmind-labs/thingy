@@ -7,7 +7,7 @@ use crate::{
         products::{self, ProductCard},
         tool_labels,
     },
-    error::Result,
+    error::{Result, known},
     events::CoreEvent,
     thingy::{Field, Thingy, ToolDetails},
 };
@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, sync::Arc};
 use thingy_proto::{
     Chart, GetSession, GetSessionImages, GetToolArguments, GetToolLabels, GetToolOutput,
-    HistoryEntry, ImageRef, SPAWN_AGENT, SentImages,
+    HistoryEntry, ImageRef, ListChats, SPAWN_AGENT, SentImages, SyncSession,
 };
 use thingy_report::RedactError;
 use tokio::join;
@@ -75,6 +75,8 @@ pub enum Turn {
         model: String,
         /// The thinking level, known only when Auto picked it.
         thinking: String,
+        /// Another person wrote it: it came with a chat they shared.
+        copied: bool,
     },
     /// What Thingy did in one turn, step by step in order.
     Assistant {
@@ -91,6 +93,8 @@ pub enum Turn {
         /// Why it stopped, when the user stopped it or a restart cut it off:
         /// a row under it says so, with Retry, instead of its text.
         stopped: Option<Stopped>,
+        /// It came with a chat another person shared.
+        copied: bool,
     },
     Scheduled {
         label: String,
@@ -130,6 +134,15 @@ impl Stopped {
     fn of(text: &str) -> Option<Self> {
         let text = text.trim_end();
         Self::ALL.into_iter().find(|why| text.ends_with(why.note()))
+    }
+}
+
+/// A reply's text as HTML. One that another person shared draws no cards.
+pub fn reply_html(text: &str, copied: bool) -> String {
+    if copied {
+        markdown::file_html(text)
+    } else {
+        markdown::to_html(text)
     }
 }
 
@@ -456,7 +469,7 @@ impl Thingy {
             return Ok(with_arguments(with_labels(turns, labels), arguments));
         }
 
-        let (entries, images, labels, arguments) = join!(
+        let (entries, images, labels, arguments, copied_until) = join!(
             self.call(GetSession {
                 id: id.clone(),
                 slim: false,
@@ -464,13 +477,62 @@ impl Thingy {
             self.call(GetSessionImages { session_id: id }),
             self.tool_labels(session_id),
             self.tool_arguments(session_id),
+            self.copied_until(session_id),
         );
         let mut pictures = Pictures::new(images);
+        // Not knowing whose text this is, the chat does not open.
+        let copied_until = copied_until?;
         let turns = entries?
             .into_iter()
-            .map(|entry| turn(entry, &mut pictures))
+            .map(|entry| turn(entry, &mut pictures, copied_until))
             .collect();
         Ok(with_arguments(with_labels(turns, labels), arguments))
+    }
+
+    /// The time of the last message in chat `id` that came with a chat another
+    /// person shared, or `None` for a chat of the user's own. `GetSession`
+    /// does not say. The copied messages come first, so the search goes back
+    /// from the newest page to the first copied turn.
+    async fn copied_until(&self, id: Option<Uuid>) -> Result<Option<i64>> {
+        let Some(id) = id else {
+            return Ok(None);
+        };
+        // A server from before this request does not share either.
+        let Some(listed) = known(self.call(ListChats {}).await)? else {
+            return Ok(None);
+        };
+        let shared = listed
+            .iter()
+            .any(|chat| chat.id == id.to_string() && chat.shared_from.is_some());
+
+        if !shared {
+            return Ok(None);
+        }
+
+        let mut before = None;
+
+        loop {
+            let page = SyncSession {
+                id,
+                before,
+                known: Vec::new(),
+                turns: None,
+            };
+            let page = self.call(page).await?;
+            let last = page
+                .turns
+                .iter()
+                .filter(|turn| turn.copied)
+                .flat_map(|turn| turn.entries.iter().flatten())
+                .filter_map(sent_at)
+                .max();
+
+            if last.is_some() || !page.more {
+                return Ok(last);
+            }
+
+            before = page.turns.first().map(|turn| turn.revision.id);
+        }
     }
 
     /// Fetches chat `id`'s tool details, and says so when they hold more
@@ -779,7 +841,19 @@ fn with_arguments(mut turns: Vec<Turn>, mut arguments: HashMap<String, String>) 
     turns
 }
 
-fn turn(entry: HistoryEntry, pictures: &mut Pictures) -> Turn {
+/// When `entry` was sent, in milliseconds.
+fn sent_at(entry: &HistoryEntry) -> Option<i64> {
+    match entry {
+        HistoryEntry::User { timestamp, .. }
+        | HistoryEntry::Assistant { timestamp, .. }
+        | HistoryEntry::Scheduled { timestamp, .. } => Some(*timestamp),
+        HistoryEntry::Approval { .. } => None,
+    }
+}
+
+fn turn(entry: HistoryEntry, pictures: &mut Pictures, copied_until: Option<i64>) -> Turn {
+    let copied = sent_at(&entry).is_some_and(|at| copied_until.is_some_and(|until| at <= until));
+
     match entry {
         HistoryEntry::User {
             content,
@@ -797,6 +871,7 @@ fn turn(entry: HistoryEntry, pictures: &mut Pictures) -> Turn {
             thinking: auto
                 .map(|pick| pick.thinking.to_string())
                 .unwrap_or_default(),
+            copied,
         },
         HistoryEntry::Assistant {
             content,
@@ -813,7 +888,7 @@ fn turn(entry: HistoryEntry, pictures: &mut Pictures) -> Turn {
             let thinking =
                 (!reasoning.trim().is_empty()).then_some(ReplyStep::Thinking { text: reasoning });
             let text = (!content.trim().is_empty()).then(|| ReplyStep::Text {
-                html: markdown::to_html(&content),
+                html: reply_html(&content, copied),
                 text: content.clone(),
             });
             let steps: Vec<ReplyStep> = thinking
@@ -825,9 +900,14 @@ fn turn(entry: HistoryEntry, pictures: &mut Pictures) -> Turn {
                 }))
                 .chain(text)
                 .collect();
-            let cut_short = cut_short(&steps);
+            let cut_short = !copied && cut_short(&steps);
             let mut steps = steps;
-            let stopped = take_stopped(&mut steps);
+            // Another person's text can end as such a note does.
+            let stopped = if copied {
+                None
+            } else {
+                take_stopped(&mut steps)
+            };
             Turn::Assistant {
                 at: (!content.trim().is_empty()).then_some(timestamp),
                 cut_short,
@@ -838,6 +918,7 @@ fn turn(entry: HistoryEntry, pictures: &mut Pictures) -> Turn {
                     .find_map(|t| suggested_replies(&t.output))
                     .unwrap_or_default(),
                 model,
+                copied,
             }
         }
         HistoryEntry::Scheduled { label, .. } => Turn::Scheduled { label },

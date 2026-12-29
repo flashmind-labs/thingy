@@ -112,7 +112,7 @@ pub async fn delete_turns_from(thingy: Service<'_>, session: String, timestamp: 
 
 /// A prompt the bar has just sent as cleaned HTML, drawn as a reply is but
 /// keeping its line breaks.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn prompt_markup(text: String) -> String {
     markdown::prompt_html(&text)
 }

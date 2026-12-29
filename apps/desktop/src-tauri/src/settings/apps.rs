@@ -411,6 +411,10 @@ pub fn open_link(app: &AppHandle, url: &str) {
         return crate::thingy::assistant::open_link(app, url);
     }
 
+    if url.starts_with(crate::chat::shares::LINK) {
+        return crate::chat::shares::open_link(app, url);
+    }
+
     let callback = match mcp_link(url) {
         None => return,
         Some(McpLink::Cancelled) => return back_to_chat(app),

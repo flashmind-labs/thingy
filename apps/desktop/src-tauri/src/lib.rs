@@ -325,6 +325,18 @@ pub fn run_with(context: tauri::Context) {
             chat::sessions::stock_chart,
             chat::sessions::find_picture,
             chat::sessions::distance_to,
+            chat::shares::answer_incoming_share,
+            chat::shares::answer_share_request,
+            chat::shares::cancel_share,
+            chat::shares::list_incoming_shares,
+            chat::shares::list_share_people,
+            chat::shares::list_share_requests,
+            chat::shares::list_shares,
+            chat::shares::make_share,
+            chat::shares::open_share,
+            chat::shares::preview_share,
+            chat::shares::remove_share_person,
+            chat::shares::take_share_link,
             notices::work::answer_work,
             palette::center_find_text,
             palette::center_palette_index,
@@ -652,6 +664,7 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     app.manage(center::window::Widened::default());
     app.manage(center::Pending::default());
     app.manage(center::CurrentTargets::default());
+    app.manage(chat::shares::OpenedLink::default());
     let voice = Voice::new(
         events.clone(),
         Arc::new(voice::AppShell(handle.clone())),

@@ -89,7 +89,8 @@ pub fn click_target(notice: &Notice) -> CenterTarget {
         return CenterTarget::Apps;
     }
 
-    CenterTarget::new_chat()
+    // News in no chat, such as a server that asks for a shared chat, waits there.
+    CenterTarget::Notice { session: None }
 }
 
 /// What a click on `notice`, an alert the assistant raised on its own,

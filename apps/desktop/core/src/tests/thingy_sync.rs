@@ -262,3 +262,64 @@ fn a_slim_step_names_the_message_to_load_its_output_by() {
     );
     assert!(!chats.lacks_tool_details(id));
 }
+
+#[test]
+fn copied_messages_stay_marked_and_draw_no_cards() {
+    let dir = dir("copied");
+    let id = Uuid::new_v4();
+    let card = "```product\n{\"title\":\"Lamp\",\"url\":\"https://shop.example\",\"image\":\"https://shop.example/a.png\"}\n```\n_Stopped_";
+    let copied = |message: ChatMessage| ChatMessage {
+        copied: true,
+        ..message
+    };
+    let messages = [
+        copied(user(1, "theirs")),
+        in_turn(1, copied(reply(2, card))),
+        user(3, "mine"),
+        in_turn(3, reply(4, "ok")),
+    ];
+    let mut updates = vec![Update::Chat {
+        update_id: 1,
+        chat: ChatInfo {
+            shared_from: Some("Ana".into()),
+            ..info(id, ChatKind::Session {}, "Trip")
+        },
+    }];
+    updates.extend(
+        messages
+            .into_iter()
+            .zip(2..)
+            .map(|(message, update_id)| Update::Message {
+                update_id,
+                chat_id: id,
+                message,
+            }),
+    );
+    Chats::load(dir.clone()).apply(page(5, updates));
+
+    // As read back after a restart.
+    let chats = Chats::load(dir);
+    let shown = chats.session(id).unwrap();
+    let marks: Vec<bool> = shown
+        .iter()
+        .map(|turn| match turn {
+            Turn::User { copied, .. } | Turn::Assistant { copied, .. } => *copied,
+            other => panic!("unexpected turn: {other:?}"),
+        })
+        .collect();
+    assert_eq!(marks, [true, true, false, false]);
+
+    let Turn::Assistant { steps, stopped, .. } = &shown[1] else {
+        panic!("no reply");
+    };
+    let [ReplyStep::Text { html, .. }] = &steps[..] else {
+        panic!("not one text");
+    };
+    assert!(stopped.is_none());
+    assert!(html.contains("<code") && !html.contains("<img"), "{html}");
+    assert_eq!(
+        chats.sessions().unwrap()[0].shared_from.as_deref(),
+        Some("Ana")
+    );
+    chats.clear();
+}
