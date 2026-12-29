@@ -2062,12 +2062,14 @@ requests! {
     571 MakeShare { session_id: Uuid, person: Option<Uuid>, digest: CopyDigest } => Call<MadeShare>
     /// The shares the caller made.
     572 ListShares {} => Call<Vec<MadeShare>>
-    /// Cancels share `id`, unless it was delivered.
+    /// Cancels share `id`, unless it was delivered. The other server can have the
+    /// copy all the same when `MadeShare::copy_sent` says that it went out.
     573 CancelShare { id: Uuid } => Call<()>
     /// The servers that wait for the caller's approval.
     574 ListShareRequests {} => Call<Vec<ShareRequest>>
     /// Approves or refuses request `id`. Approving with `save_as` saves the
-    /// requester's key under that name.
+    /// requester's key under that name. A server that starts over has another code,
+    /// and another request: the old ID is `NotFound`.
     575 AnswerShareRequest { id: Uuid, approve: bool, save_as: Option<String> } => Call<()>
     /// The keys the caller saved.
     576 ListSharePeople {} => Call<Vec<SharePerson>>
