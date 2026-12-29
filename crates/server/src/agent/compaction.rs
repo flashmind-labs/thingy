@@ -19,11 +19,11 @@ use flashmind::{
 };
 use std::ops::RangeInclusive;
 
-/// What a user who never changed them gets: 80% of the window, at most 250k.
+/// What a user who never changed them gets: 80% of the window, at most 350k.
 pub const DEFAULTS: CompactionSettings = CompactionSettings {
     enabled: true,
     percent: 80,
-    cap_tokens: 250_000,
+    cap_tokens: 350_000,
 };
 /// The percents of the window a user may pick or type.
 pub const PERCENTS: RangeInclusive<u8> = 10..=100;

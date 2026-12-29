@@ -12,7 +12,11 @@ use super::{
 };
 use crate::{
     account::user::User,
-    agent::{compaction, gates, live::LiveRun},
+    agent::{
+        compaction, gates,
+        live::LiveRun,
+        metering::{ForJob, current_work},
+    },
     app::{
         Draws, Message,
         admin::{CallOutcome, EvalEvent, EvalModels, RunTotals},
@@ -523,7 +527,12 @@ impl App {
             .await
             .unwrap_or(compaction::DEFAULTS);
         let window = self.provider.context_window(model).await;
-        let mut agent = Agent::builder(self.provider.clone())
+        let provider = Arc::new(ForJob::new(
+            self.provider.clone(),
+            current_work(),
+            user.id(),
+        ));
+        let mut agent = Agent::builder(provider)
             .llm(llm)
             .tools(registry)
             .allow_parallel_tool_calls(true)

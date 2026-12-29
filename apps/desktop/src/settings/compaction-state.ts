@@ -15,7 +15,7 @@ export interface CompactionSettings {
 /// The shares of the window Settings offers.
 export const PERCENT_CHOICES: readonly number[] = [50, 65, 80, 95];
 /// The caps Settings offers, in tokens.
-export const CAP_CHOICES: readonly number[] = [100_000, 250_000, 500_000, 1_000_000];
+export const CAP_CHOICES: readonly number[] = [100_000, 350_000, 500_000, 1_000_000];
 
 /// The shares of the window a user may type, as the server accepts.
 export const PERCENT_RANGE = { min: 10, max: 100 } as const;

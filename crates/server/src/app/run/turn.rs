@@ -1166,7 +1166,7 @@ impl App {
             job: Some(kind.into()),
             agent: Some(AgentName::ChatTurn),
         };
-        let provider = Arc::new(ForJob::new(self.provider.clone(), work));
+        let provider = Arc::new(ForJob::new(self.provider.clone(), work, user.id()));
         let mut agent = Agent::builder(provider)
             .llm(llm)
             .tools(registry)

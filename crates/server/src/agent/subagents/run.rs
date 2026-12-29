@@ -133,7 +133,7 @@ impl Subagents {
         let (events, received) = mpsc::unbounded_channel();
         let manager = AgentManager::new(1, 1).with_event_sender(events);
         // The agent runs in a task of its own, so its calls take the caller's work here.
-        let provider = Arc::new(ForJob::new(self.provider.clone(), current_work()));
+        let provider = Arc::new(ForJob::new(self.provider.clone(), current_work(), user));
         let builder = SpawnBuilder::new(task, provider)
             .system_prompt(kind.instructions)
             .llm(llm)

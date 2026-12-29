@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use flashmind::types::{
     AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider, Role,
-    StreamEvent,
+    StreamEvent, TokenUsage,
 };
 use futures::StreamExt;
 use iroh::SecretKey;
@@ -26,12 +26,13 @@ use thingy_server::{
     browser::BrowserHost,
     memory::memories::embeddings::EmbedderConfig,
     protocol::{
-        AddMcpServerWith, ApiError, CancelMemberInvite, Chat, DeleteMemberData, GetCredits,
-        GetFirecrawlIntegration, GetOwnerModels, GetProviderAuth, GetServerKeys, GetServerPeople,
-        InviteDevice, InviteMember, JoinAccount, ListSessions, McpAuth, McpPlace, McpTransport,
-        MeetingHeard, ModelProviderAuth, ModelUse, OpenRouterAuthSource, PeekInvite, RemoveMember,
-        RunEvent, Say, ServerPeople, SetOwnerModel, SetPublicUrl, SetSharedUse, SharedUse,
-        StartProviderAuth, TranscribeMeeting, client::Client,
+        AddMcpServerWith, ApiError, CancelMemberInvite, Chat, CompactionSettings, DeleteMemberData,
+        GetCredits, GetFirecrawlIntegration, GetOwnerModels, GetProviderAuth, GetServerKeys,
+        GetServerPeople, InviteDevice, InviteMember, JoinAccount, ListSessions, McpAuth, McpPlace,
+        McpTransport, MeetingHeard, ModelProviderAuth, ModelUse, OpenRouterAuthSource, PeekInvite,
+        RemoveMember, RunEvent, Say, ServerPeople, SetCompactionSettings, SetOwnerModel,
+        SetPublicUrl, SetSharedUse, SharedUse, StartProviderAuth, TranscribeMeeting,
+        client::Client,
     },
     push::Pulse,
     store::{NewKey, Seat, TestDb},
@@ -40,6 +41,8 @@ use thingy_server::{
 use uuid::Uuid;
 
 const MODEL: &str = "openrouter:vendor/model";
+/// The prompt size the model reports with a tool call.
+const PROMPT_TOKENS: u32 = 50_000;
 
 /// The server's OpenRouter, noting who called it and with which tools.
 #[derive(Default)]
@@ -53,6 +56,13 @@ impl OpenRouter {
     fn calls_of(&self, user: &str) -> usize {
         let calls = self.calls.lock().unwrap();
         calls.iter().filter(|(caller, _)| caller == user).count()
+    }
+
+    /// Calls such as a compaction, which offer the model nothing to use.
+    fn calls_without_tools(&self, user: &str) -> usize {
+        let calls = self.calls.lock().unwrap();
+        let without = |(caller, tools): &&(String, Vec<String>)| caller == user && tools.is_empty();
+        calls.iter().filter(without).count()
     }
 
     /// Whether `user`'s last chat turn was offered `tool`.
@@ -107,6 +117,10 @@ impl LlmProvider for OpenRouter {
                         index: 0,
                         arguments,
                     }),
+                    Ok(StreamEvent::Usage(TokenUsage {
+                        prompt_tokens: PROMPT_TOKENS,
+                        ..TokenUsage::default()
+                    })),
                     Ok(StreamEvent::Finished(FinishReason::ToolCalls)),
                 ]));
             }
@@ -251,10 +265,14 @@ async fn chat(client: &Client) -> Option<String> {
 }
 
 async fn say(client: &Client, message: &str) -> Option<String> {
+    say_in(client, Uuid::new_v4(), message).await
+}
+
+async fn say_in(client: &Client, session_id: Uuid, message: &str) -> Option<String> {
     let chat = Chat {
         browser: true,
         trips: false,
-        session_id: Uuid::new_v4(),
+        session_id,
         request_id: Uuid::new_v4(),
         message: message.into(),
         images: Vec::new(),
@@ -672,4 +690,29 @@ fn request(model: &str, user: Option<&str>) -> CompletionRequest {
         provider_preferences: None,
         session_id: None,
     }
+}
+
+#[tokio::test]
+async fn a_turn_that_outgrows_its_limit_compacts_and_goes_on() {
+    let server = Server::new().await;
+    let settings = CompactionSettings {
+        enabled: true,
+        percent: 80,
+        cap_tokens: PROMPT_TOKENS / 2,
+    };
+    server
+        .admin
+        .call(&SetCompactionSettings { settings })
+        .await
+        .unwrap();
+    let session = Uuid::new_v4();
+    let history = "an old story ".repeat(10_000);
+    assert_eq!(say_in(&server.admin, session, &history).await, None);
+
+    let before = server.openrouter.calls_without_tools(&server.admin_id);
+    let failed = say_in(&server.admin, session, "read /etc/hostname").await;
+
+    assert_eq!(failed, None);
+    assert!(server.openrouter.calls_without_tools(&server.admin_id) > before);
+    assert_eq!(server.openrouter.read.lock().unwrap().len(), 1);
 }

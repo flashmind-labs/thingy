@@ -165,7 +165,7 @@ impl MultiProvider {
     }
 
     /// Lists ChatGPT plan models with `openai:`-prefixed IDs and caches any
-    /// `context_window` values returned by OpenAI.
+    /// context windows returned by OpenAI.
     async fn list_chatgpt_models(&self, slot: &ChatGptSlot) -> Option<Vec<ModelInfo>> {
         let token = match slot.tokens.access_token().await {
             Ok(token) => token,
@@ -235,8 +235,11 @@ pub(crate) fn parse_chatgpt_models(response: &Value) -> Option<Vec<ModelInfo>> {
                 .filter(|s| !s.is_empty())
                 .unwrap_or(slug);
             let display = readable_model_name(raw_display);
+            // `context_window` is only the size OpenAI's own apps default to; a request
+            // may fill `max_context_window`.
             let context_length = entry
-                .get("context_window")
+                .get("max_context_window")
+                .or_else(|| entry.get("context_window"))
                 .and_then(Value::as_u64)
                 .and_then(|n| u32::try_from(n).ok())
                 .filter(|n| *n > 0);

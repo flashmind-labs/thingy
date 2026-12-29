@@ -80,14 +80,17 @@ pub fn with_work<T>(work: Work, call: impl FnOnce() -> T) -> T {
 /// in tasks of their own. They count for the chat it was made in, too.
 pub struct ForJob {
     inner: Arc<dyn LlmProvider>,
+    user: String,
     work: Work,
     charge: Option<Charge>,
 }
 
 impl ForJob {
-    pub fn new(inner: Arc<dyn LlmProvider>, work: Work) -> Self {
+    /// `user` is billed for the calls that name nobody, such as the agent's own compaction.
+    pub fn new(inner: Arc<dyn LlmProvider>, work: Work, user: &str) -> Self {
         Self {
             inner,
+            user: user.to_owned(),
             work,
             charge: CHARGED_TO.try_with(Charge::clone).ok(),
         }
@@ -99,7 +102,9 @@ forward_llm!(ForJob {
         self.inner.list_models().await
     }
 
-    fn complete(&self, request: CompletionRequest) -> CompletionStream {
+    fn complete(&self, mut request: CompletionRequest) -> CompletionStream {
+        request.user.get_or_insert_with(|| self.user.clone());
+
         let call = || WORK.sync_scope(self.work, || self.inner.complete(request));
 
         match &self.charge {
