@@ -132,3 +132,21 @@ test("the Highlights page lists every mark, and one opens at its words in a long
   await expect.poll(() => painted(page, "chat-marked-lit")).toBe("Answer number 2.");
   await expect(page.getByText("Answer number 2.", { exact: true })).toBeInViewport();
 });
+
+test("copying from a reply does not escape underscores or flatten code blocks", async ({ page }) => {
+  const html = "<p>Set APP_EMAIL and <code>APP_TOKEN</code> in <strong>.env</strong>.</p><pre><code>APP_EMAIL=a\n  APP_TOKEN=b</code></pre>";
+  await openChat(page, {}, [history[0], { ...history[1], steps: [{ kind: "text", html }] }]);
+
+  const copySelected = async (selector: string) => {
+    await select(page, selector);
+    return page.evaluate(() => {
+      const data = new DataTransfer();
+      document.dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }));
+      return data.getData("text/plain");
+    });
+  };
+
+  expect(await copySelected(".dcoderen.agent p")).toBe("Set APP_EMAIL and `APP_TOKEN` in **.env**.");
+  expect(await copySelected(".dcoderen.agent p code")).toBe("APP_TOKEN");
+  expect(await copySelected(".dcoderen.agent pre code")).toBe("APP_EMAIL=a\n  APP_TOKEN=b");
+});

@@ -3,6 +3,7 @@ import { gfm } from "turndown-plugin-gfm";
 
 const markdown = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced" });
 markdown.use(gfm);
+markdown.escape = text => text;
 
 /// The markdown of a rendered quote, without its copy buttons. Turndown reads
 /// a detached copy, so the page is left as it is.
@@ -17,6 +18,11 @@ export function quotedMarkdown(quote: Element): string {
 export function rangeMarkdown(range: Range): string {
   const fragment = range.cloneContents();
   fragment.querySelectorAll("button").forEach(button => button.remove());
+
+  const inside = range.commonAncestorContainer;
+  const el = inside instanceof Element ? inside : inside.parentElement;
+  if (el?.closest("pre, code")) return fragment.textContent ?? "";
+
   const container = document.createElement("div");
   container.append(fragment);
   return markdown.turndown(container);
