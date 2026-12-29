@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { HintView, type HintViewModel } from "../bar/hints-view.tsx";
 import type { ChatHighlight } from "../chat/highlights.ts";
+import { drawnHtml } from "../share/other-text.ts";
 import { formatAgo } from "../ui/format.ts";
 import { Icon } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
@@ -25,14 +26,15 @@ export function HighlightsList({ list, loaded, error, hints, open, remove }: Pro
   </>;
 }
 
-/// One mark, with its formatting. All of it opens its chat, so the links in it do too.
+/// One mark, with its formatting. All of it opens its chat, so the links in it do too. A mark does
+/// not say whose words it holds, so each is drawn as if beside a shared chat, where nothing loads.
 function Row({ highlight, open, remove }: { highlight: ChatHighlight; open: Props["open"]; remove: Props["remove"] }) {
   const { text, markdown, title, created_at } = highlight;
   const [html, setHtml] = useState<string | null>(null);
 
   useEffect(() => {
     let shown = true;
-    invoke<string | null>("prompt_markup", { text: markdown }).then(html => { if (shown) setHtml(html); }, () => {});
+    invoke<string | null>("prompt_markup", { text: markdown }).then(html => { if (shown) setHtml(html && drawnHtml(html, "beside_shared")); }, () => {});
     return () => { shown = false; };
   }, [markdown]);
 

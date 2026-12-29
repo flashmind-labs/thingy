@@ -278,6 +278,20 @@ test("the chat beside a dashboard holds pictures and shows where links go", asyn
   await expect.poll(() => asked).toEqual(["https://pictures.example/a.png"]);
 });
 
+test("a window that opens on a dashboard holds the replies of its shared chat before the list names it", async ({ page }) => {
+  const board = { id: "dash", title: "Watch", description: "", source: 'root = Text("Hi")', chat_id: "chat-0", created_at: "2026-12-21T18:00:00Z", updated_at: "2026-12-21T18:05:00Z" };
+  const theirs = [{ ...user("Theirs", 1), copied: true }, reply("<p>Theirs</p>", false, { copied: true })];
+  await openDesktop(page, { ...APP, list_dashboards: [board], get_dashboard: board, open_session: [...theirs, user("One", 3), reply(REACHES, false)] });
+  const asked = outside(page);
+  await page.evaluate(() => window.__navigation.open({ dashboard: { id: "dash" } }));
+  await page.getByRole("button", { name: "Chat (4)" }).click();
+  const last = page.locator(".dash-page .dash-reply").last();
+  await expect(last.getByRole("button", { name: /^Load picture/ })).toBeVisible();
+  await expect(last.locator(".dlinkto")).toHaveText("pages.example/b");
+  await page.waitForLoadState("networkidle");
+  expect(asked).toEqual([]);
+});
+
 test.describe("on a phone", () => {
   test.use(PHONES["a phone"]);
   test("a held reply takes a finger", async ({ page }) => {

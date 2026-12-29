@@ -19,6 +19,8 @@
   click, and a page that Thingy wrote opens only when you click it, with no internet and no scripts.
 - Desktop, phone and web: a file that Thingy sends there opens in Thingy or not at all, never in another app. The desktop
   and phone apps can still save it to Downloads.
+- Desktop and web: a highlight on the Highlights page shows the address of a picture in place of the picture, and where
+  each link goes, as its words can come from a shared chat.
 
 ### Fixed
 

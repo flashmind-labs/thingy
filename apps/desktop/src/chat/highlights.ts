@@ -51,8 +51,9 @@ export async function loadHighlights(): Promise<void> {
 
 /// The words of a turn that can be marked: what the user said and what Thingy wrote.
 const WORDS = ".dcoderen.user .said, .dcoderen.agent .dreplytext";
-/// What is among them but not the turn's own words, such as copy buttons and drawings.
-const SKIPPED = 'button,script,style,svg,textarea,input,[aria-hidden="true"],.oui-block';
+/// What is among them but not the turn's own words, such as copy buttons, drawings and the
+/// address that stands beside a link.
+const SKIPPED = 'button,script,style,svg,textarea,input,[aria-hidden="true"],.oui-block,.dlinkto';
 
 /// The text nodes of a turn, and where each starts in `text`, all of them in a row.
 interface Words { nodes: { node: Text; start: number }[]; text: string }

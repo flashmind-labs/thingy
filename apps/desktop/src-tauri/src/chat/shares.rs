@@ -8,7 +8,7 @@ use crate::{
     thingy::Service,
 };
 use std::sync::{Mutex, PoisonError};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, Window};
 use thingy_proto::{
     AnswerIncomingShare, AnswerShareRequest, ApiError, CancelShare, CopyDigest, IncomingShare,
     ListIncomingShares, ListSharePeople, ListShareRequests, ListShares, MadeShare, MakeShare,
@@ -59,10 +59,14 @@ pub(crate) fn open_link(app: &AppHandle, link: SecretText) {
     }
 }
 
-/// The share links the app was opened with, oldest first, each once.
+/// The share links the app was opened with, oldest first, each once. Only the main window, the
+/// one `open_link` shows, gets them.
 #[tauri::command]
-pub fn take_share_link(opened: State<'_, OpenedLinks>) -> Vec<SecretText> {
-    opened.take()
+pub fn take_share_link(window: Window, opened: State<'_, OpenedLinks>) -> Vec<SecretText> {
+    match window.label() {
+        center::window::LABEL => opened.take(),
+        _ => Vec::new(),
+    }
 }
 
 /// What a request the user made answers, in words the window can show.

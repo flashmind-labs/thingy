@@ -96,8 +96,11 @@ let activeRunId: string | null = null;
 let loadedChatId: string | null = null;
 let turnCounter = 0;
 
+/// Linked chats whose saved turns hold another person's text. A window can open on a dashboard
+/// before the list of chats says so.
+const sharedLinks = new Set<string>();
 /// Whether another person shared chat `id`.
-const isShared = (id: string) => id in senders.getState();
+const isShared = (id: string) => sharedLinks.has(id) || id in senders.getState();
 
 async function hydrateLinkedChat(dashboardId: string, chatId: string | null) {
   if (!chatId || loadedChatId === chatId) return;
@@ -105,7 +108,9 @@ async function hydrateLinkedChat(dashboardId: string, chatId: string | null) {
   try {
     const history = await invoke<LinkedHistoryTurn[]>("open_session", { id: chatId });
     if (S.view !== "dashboard" || S.dashboardId !== dashboardId) return;
-    if (!Array.isArray(history) || drawerBusy) return;
+    if (!Array.isArray(history)) return;
+    if (history.some(turn => "copied" in turn && turn.copied === true)) sharedLinks.add(chatId);
+    if (drawerBusy) return;
     drawerTurns = turnsFromHistory(history, isShared(chatId));
     drawDashboard();
   } catch {
