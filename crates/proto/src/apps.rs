@@ -537,6 +537,12 @@ ffi_structs! {
         pub name: String,
     }
 
+    /// One secret exposed from 1Password, with the hosts it may go to.
+    pub struct OnePasswordSecretSummary {
+        pub name: String,
+        pub hosts: Vec<String>,
+    }
+
     /// The caller's 1Password Service Account integration.
     pub struct OnePasswordState {
         /// Why this server cannot use 1Password; `None` when it can.
@@ -553,6 +559,12 @@ ffi_structs! {
         /// Number of secrets currently loaded from 1Password.
         #[serde(default)]
         pub secret_count: u32,
+        /// Secrets exposed from 1Password and the hosts each may go to.
+        #[serde(default)]
+        pub secrets: Vec<OnePasswordSecretSummary>,
+        /// Permission warnings (for example, access to multiple vaults or a personal vault).
+        #[serde(default)]
+        pub warnings: Vec<String>,
         /// Last error when reading from 1Password, if any.
         #[serde(default)]
         pub error: Option<String>,

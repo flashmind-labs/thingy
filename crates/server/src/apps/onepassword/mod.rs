@@ -3,7 +3,7 @@
 //! secrets for Thingy's secrets proxy.
 
 use crate::{
-    protocol::OnePasswordVault,
+    protocol::{OnePasswordSecretSummary, OnePasswordVault},
     store::{OpenedSecret, SecretRow},
     vault::{HostPattern, SecretName},
 };
@@ -45,6 +45,10 @@ const MAX_HOSTS: usize = 32;
 pub(crate) enum OnePasswordError {
     #[error("1Password CLI (op) is not installed on this server.")]
     Unavailable,
+    #[error(
+        "Paste a 1Password Service Account token (starts with ops_), not your account password or Secret Key."
+    )]
+    NotServiceAccountToken,
     #[error("1Password rejected that Service Account token. Check that it is valid and active.")]
     Unauthorized,
     #[error("This Service Account token has no vault access. Grant it read access to a vault.")]
@@ -98,7 +102,7 @@ impl Install {
         &self,
         token: &SecretString,
     ) -> Result<Vec<OnePasswordVault>, OnePasswordError> {
-        let raw = self.run(token, &["vault", "list", "--format=json"]).await?;
+        let raw = self.run(token, OpRead::VaultList).await?;
         let parsed: Vec<OpVault> = serde_json::from_slice(&raw)
             .map_err(|e| OnePasswordError::Unreadable(e.to_string()))?;
 
@@ -116,13 +120,17 @@ impl Install {
         &self,
         token: &SecretString,
     ) -> Result<LoadedVaults, OnePasswordError> {
+        if !token.expose_secret().starts_with("ops_") {
+            return Err(OnePasswordError::NotServiceAccountToken);
+        }
+
         let vaults = self.vaults(token).await?;
 
         if vaults.is_empty() {
             return Err(OnePasswordError::NoVaults);
         }
 
-        let raw_items = self.run(token, &["item", "list", "--format=json"]).await?;
+        let raw_items = self.run(token, OpRead::ItemList).await?;
         let summaries: Vec<OpItemSummary> = serde_json::from_slice(&raw_items)
             .map_err(|e| OnePasswordError::Unreadable(e.to_string()))?;
 
@@ -131,16 +139,11 @@ impl Install {
                 let binary = self.clone();
                 let token = token.clone();
                 async move {
-                    let args = [
-                        "item",
-                        "get",
-                        summary.id.as_str(),
-                        "--vault",
-                        summary.vault.id.as_str(),
-                        "--reveal",
-                        "--format=json",
-                    ];
-                    match binary.run(&token, &args).await {
+                    let read = OpRead::ItemGet {
+                        id: summary.id.as_str(),
+                        vault_id: summary.vault.id.as_str(),
+                    };
+                    match binary.run(&token, read).await {
                         Ok(bytes) => match serde_json::from_slice::<OpItemDetail>(&bytes) {
                             Ok(detail) => Some(detail),
                             Err(error) => {
@@ -164,9 +167,20 @@ impl Install {
 
         let mut seen_names = HashSet::new();
         let mut secrets = Vec::new();
+        let mut skipped_no_hosts = 0usize;
 
         for detail in fetches.into_iter().flatten() {
-            let Some(mapped) = map_item(detail) else {
+            let Some(name) = secret_name_from_title(&detail.title) else {
+                continue;
+            };
+            let hosts = extract_hosts(&detail);
+
+            if hosts.is_empty() {
+                skipped_no_hosts += 1;
+                continue;
+            }
+
+            let Some(mapped) = map_item(name, hosts, detail) else {
                 continue;
             };
 
@@ -176,19 +190,51 @@ impl Install {
         }
 
         secrets.sort_by(|a, b| a.row.name.cmp(&b.row.name));
+        let warnings = permission_warnings(&vaults, skipped_no_hosts);
 
-        Ok(LoadedVaults { vaults, secrets })
+        Ok(LoadedVaults {
+            vaults,
+            secrets,
+            warnings,
+        })
     }
 
-    async fn run(&self, token: &SecretString, args: &[&str]) -> Result<Vec<u8>, OnePasswordError> {
+    async fn run(&self, token: &SecretString, op: OpRead<'_>) -> Result<Vec<u8>, OnePasswordError> {
         let mut cmd = Command::new(&self.binary);
-        cmd.args(args)
+        cmd.env_clear()
             .env("OP_SERVICE_ACCOUNT_TOKEN", token.expose_secret())
             .env("OP_BIOMETRIC_UNLOCK_ENABLED", "false")
+            .env("HOME", "/tmp")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+
+        for keep in ["PATH", "SSL_CERT_FILE", "SSL_CERT_DIR"] {
+            if let Ok(val) = env::var(keep) {
+                cmd.env(keep, val);
+            }
+        }
+
+        match op {
+            OpRead::VaultList => {
+                cmd.args(["vault", "list", "--format=json"]);
+            }
+            OpRead::ItemList => {
+                cmd.args(["item", "list", "--format=json"]);
+            }
+            OpRead::ItemGet { id, vault_id } => {
+                cmd.args([
+                    "item",
+                    "get",
+                    id,
+                    "--vault",
+                    vault_id,
+                    "--reveal",
+                    "--format=json",
+                ]);
+            }
+        }
 
         let output = timeout(CMD_TIMEOUT, cmd.output())
             .await
@@ -216,6 +262,13 @@ impl Install {
     }
 }
 
+/// The only `op` operations Thingy may execute: strictly read-only.
+enum OpRead<'a> {
+    VaultList,
+    ItemList,
+    ItemGet { id: &'a str, vault_id: &'a str },
+}
+
 /// A 1Password item mapped into both its display row and opened proxy secret.
 pub(crate) struct OnePasswordSecret {
     pub(crate) row: SecretRow,
@@ -226,6 +279,55 @@ pub(crate) struct OnePasswordSecret {
 pub(crate) struct LoadedVaults {
     pub(crate) vaults: Vec<OnePasswordVault>,
     pub(crate) secrets: Vec<OnePasswordSecret>,
+    pub(crate) warnings: Vec<String>,
+}
+
+impl LoadedVaults {
+    pub(crate) fn summaries(&self) -> Vec<OnePasswordSecretSummary> {
+        self.secrets
+            .iter()
+            .map(|s| OnePasswordSecretSummary {
+                name: s.row.name.clone(),
+                hosts: s.row.hosts.clone(),
+            })
+            .collect()
+    }
+}
+
+fn permission_warnings(vaults: &[OnePasswordVault], skipped_no_hosts: usize) -> Vec<String> {
+    let mut warnings = Vec::new();
+
+    if vaults.len() > 1 {
+        warnings.push(format!(
+            "This token can read {} vaults. Scope it to one dedicated vault for Thingy.",
+            vaults.len()
+        ));
+    }
+
+    for vault in vaults {
+        if matches!(
+            vault.name.trim().to_ascii_lowercase().as_str(),
+            "personal" | "private" | "employee"
+        ) {
+            warnings.push(format!(
+                "This token can read your \"{}\" vault. Use a dedicated vault instead.",
+                vault.name
+            ));
+        }
+    }
+
+    if skipped_no_hosts > 0 {
+        let noun = if skipped_no_hosts == 1 {
+            "item"
+        } else {
+            "items"
+        };
+        warnings.push(format!(
+            "Skipped {skipped_no_hosts} {noun} with no website URL or hosts field."
+        ));
+    }
+
+    warnings
 }
 
 #[derive(Deserialize)]
@@ -400,14 +502,11 @@ fn extract_value(fields: &[OpField]) -> Option<SecretString> {
         })
 }
 
-fn map_item(detail: OpItemDetail) -> Option<OnePasswordSecret> {
-    let name = secret_name_from_title(&detail.title)?;
-    let hosts = extract_hosts(&detail);
-
-    if hosts.is_empty() {
-        return None;
-    }
-
+fn map_item(
+    name: SecretName,
+    hosts: Vec<HostPattern>,
+    detail: OpItemDetail,
+) -> Option<OnePasswordSecret> {
     let value = extract_value(&detail.fields)?;
     let now = Utc::now();
     let created_at = detail.created_at.unwrap_or(now);

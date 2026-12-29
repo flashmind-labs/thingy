@@ -364,13 +364,20 @@ function OnePasswordIntegrationRow({ p }: { p: Props }) {
         : <button type="button" className="dbtn pri" onClick={p.openOnePassword}>Connect</button>)}
     </div>
     {p.onepasswordOpen && <form className="dform dmcp" onSubmit={e => { e.preventDefault(); p.saveOnePasswordToken(); }}>
+      {info.connected && <div className="dblock" role="region" aria-label="1Password permissions">
+        {info.warnings.map(warning => <div key={warning} className="derr" role="alert">{warning}</div>)}
+        <small className="note">Read-only access via `op`. Vaults: {vaultNames || "none"}. Commands still ask for approval before using any secret and never see raw values.</small>
+        {info.secrets.length > 0 && <div className="dmuted" style={{ marginTop: 6 }}>
+          {info.secrets.map(secret => <div key={secret.name}><span className="dmono">{secret.name}</span> to <span className="dmono">{secret.hosts.join(", ")}</span></div>)}
+        </div>}
+      </div>}
       <label className={`dfield${p.onepasswordError ? " err" : ""}`}>
         <span>{p.onepasswordError || "1Password Service Account token"}</span>
         <input id="onepassword-token" type="password" autoComplete="off" spellCheck={false} maxLength={2048}
-          placeholder="ops_..." defaultValue={p.onepasswordToken} disabled={p.onepasswordBusy} autoFocus
+          placeholder="ops_..." defaultValue={p.onepasswordToken} disabled={p.onepasswordBusy} autoFocus={!info.connected}
           onChange={e => p.changeOnePasswordToken(e.currentTarget.value)}
           onKeyDown={e => { if (e.key === "Escape") p.cancelOnePassword(); }} />
-        <small className="note">Create a read-only Service Account in 1Password scoped to one vault. Item website URLs become allowed hosts.</small>
+        <small className="note">Create a read-only Service Account scoped to one dedicated vault (never Personal or Private). Item website URLs become allowed hosts; commands still ask before use.</small>
       </label>
       <div className="dline">
         {p.onepasswordBusy
@@ -378,7 +385,7 @@ function OnePasswordIntegrationRow({ p }: { p: Props }) {
           : <>
               <button type="submit" className="dbtn pri">{info.connected ? "Update token" : "Connect"}</button>
               {info.connected && <button type="button" className="dbtn quiet warn" onClick={p.removeOnePasswordToken}>Disconnect</button>}
-              <button type="button" className="dbtn quiet" onClick={p.cancelOnePassword}>Cancel</button>
+              <button type="button" className="dbtn quiet" onClick={p.cancelOnePassword}>{info.connected ? "Done" : "Cancel"}</button>
             </>}
       </div>
     </form>}

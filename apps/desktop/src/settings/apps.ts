@@ -87,6 +87,12 @@ export interface OnePasswordVault {
   name: string;
 }
 
+/// One secret exposed from 1Password, with the hosts it may go to.
+export interface OnePasswordSecretSummary {
+  name: string;
+  hosts: string[];
+}
+
 /// The user's 1Password Service Account integration (never carries the token).
 export interface OnePasswordState {
   unavailable: string | null;
@@ -94,6 +100,8 @@ export interface OnePasswordState {
   last4: string | null;
   vaults: OnePasswordVault[];
   secret_count: number;
+  secrets: OnePasswordSecretSummary[];
+  warnings: string[];
   error: string | null;
 }
 
@@ -525,7 +533,7 @@ async function saveOnePasswordToken() {
     const updated = await invoke<OnePasswordState>("set_onepassword", { token });
     A.onepassword = updated;
     A.onepasswordToken = "";
-    A.onepasswordOpen = false;
+    A.onepasswordOpen = true;
     A.onepasswordError = "";
   } catch (error) {
     A.onepasswordError = String(error);

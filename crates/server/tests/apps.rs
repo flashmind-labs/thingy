@@ -2500,6 +2500,16 @@ esac
     assert!(!initial.connected);
     assert!(initial.unavailable.is_none());
 
+    let non_sa = c
+        .call(&SetOnePassword {
+            token: Some(SecretText::new("not-a-service-account-token")),
+        })
+        .await;
+    assert!(matches!(
+        non_sa.unwrap_err().downcast_ref::<ApiError>(),
+        Some(ApiError::BadRequest { .. })
+    ));
+
     let bad = c
         .call(&SetOnePassword {
             token: Some(SecretText::new("ops_wrong_token")),
@@ -2521,6 +2531,10 @@ esac
     assert_eq!(connected.vaults.len(), 1);
     assert_eq!(connected.vaults[0].name, "Thingy");
     assert_eq!(connected.secret_count, 1);
+    assert_eq!(connected.secrets.len(), 1);
+    assert_eq!(connected.secrets[0].name, "GITHUB_TOKEN");
+    assert_eq!(connected.secrets[0].hosts, vec!["api.github.com"]);
+    assert!(connected.warnings.is_empty());
 
     let secrets = c.call(&ListSecrets {}).await.unwrap();
     assert_eq!(secrets.len(), 1);

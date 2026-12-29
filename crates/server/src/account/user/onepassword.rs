@@ -34,6 +34,8 @@ impl User {
                 last4: None,
                 vaults: Vec::new(),
                 secret_count: 0,
+                secrets: Vec::new(),
+                warnings: Vec::new(),
                 error: None,
             });
         };
@@ -51,6 +53,8 @@ impl User {
                 last4: None,
                 vaults: Vec::new(),
                 secret_count: 0,
+                secrets: Vec::new(),
+                warnings: Vec::new(),
                 error: None,
             });
         };
@@ -59,13 +63,15 @@ impl User {
         self.ensure_onepassword_loaded(&install, &mut cache, false)
             .await;
 
-        let (vaults, secret_count, error) = match cache.as_ref() {
+        let (vaults, secret_count, secrets, warnings, error) = match cache.as_ref() {
             Some(entry) => (
                 entry.snapshot.vaults.clone(),
                 u32::try_from(entry.snapshot.secrets.len()).unwrap_or(u32::MAX),
+                entry.snapshot.summaries(),
+                entry.snapshot.warnings.clone(),
                 entry.last_error.clone(),
             ),
-            None => (Vec::new(), 0, None),
+            None => (Vec::new(), 0, Vec::new(), Vec::new(), None),
         };
 
         Ok(OnePasswordState {
@@ -74,6 +80,8 @@ impl User {
             last4: Some(last4),
             vaults,
             secret_count,
+            secrets,
+            warnings,
             error,
         })
     }
@@ -115,6 +123,8 @@ impl User {
         let last4 = key_last4(&raw);
         let vaults = snapshot.vaults.clone();
         let secret_count = u32::try_from(snapshot.secrets.len()).unwrap_or(u32::MAX);
+        let secrets = snapshot.summaries();
+        let warnings = snapshot.warnings.clone();
 
         let mut cache = self.user_onepassword.lock().await;
         self.store
@@ -137,6 +147,8 @@ impl User {
             last4: Some(last4),
             vaults,
             secret_count,
+            secrets,
+            warnings,
             error: None,
         })
     }
@@ -150,6 +162,8 @@ impl User {
                 last4: None,
                 vaults: Vec::new(),
                 secret_count: 0,
+                secrets: Vec::new(),
+                warnings: Vec::new(),
                 error: None,
             });
         };
@@ -167,6 +181,8 @@ impl User {
                 last4: None,
                 vaults: Vec::new(),
                 secret_count: 0,
+                secrets: Vec::new(),
+                warnings: Vec::new(),
                 error: None,
             });
         };
@@ -175,13 +191,15 @@ impl User {
         self.ensure_onepassword_loaded(&install, &mut cache, true)
             .await;
 
-        let (vaults, secret_count, error) = match cache.as_ref() {
+        let (vaults, secret_count, secrets, warnings, error) = match cache.as_ref() {
             Some(entry) => (
                 entry.snapshot.vaults.clone(),
                 u32::try_from(entry.snapshot.secrets.len()).unwrap_or(u32::MAX),
+                entry.snapshot.summaries(),
+                entry.snapshot.warnings.clone(),
                 entry.last_error.clone(),
             ),
-            None => (Vec::new(), 0, None),
+            None => (Vec::new(), 0, Vec::new(), Vec::new(), None),
         };
 
         Ok(OnePasswordState {
@@ -190,6 +208,8 @@ impl User {
             last4: Some(last4),
             vaults,
             secret_count,
+            secrets,
+            warnings,
             error,
         })
     }
@@ -293,6 +313,7 @@ impl User {
                         snapshot: LoadedVaults {
                             vaults: Vec::new(),
                             secrets: Vec::new(),
+                            warnings: Vec::new(),
                         },
                         last_error: Some(error.to_string()),
                     });
