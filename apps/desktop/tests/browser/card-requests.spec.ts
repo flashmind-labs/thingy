@@ -226,6 +226,14 @@ test("a refresh that brings a new picture address asks for that one, and the pic
   await expect(card.getByLabel("Word")).toBeFocused();
   await page.waitForLoadState("networkidle");
   expect(reached).not.toContain("i.png?n=3");
+
+  // A yes for the new one takes none back.
+  await page.clock.runFor(1_500);
+  await press(card, "Load pictures from pictures.example");
+  await expect.poll(() => reached).toContain("i.png?n=3");
+  await expect(asksForPictures(card)).toHaveCount(0);
+  await expect(stays).toHaveAttribute("data-identity", "kept");
+  expect(reached.filter(path => path === "i.png?n=2")).toHaveLength(1);
 });
 
 test("twenty picture addresses that hold data are one question and one press, and the next one asks", async ({ page }) => {
@@ -357,16 +365,20 @@ test("a dashboard that changed asks for its pictures again", async ({ page }) =>
 
   await again(page);
   shown = await openBoard(page, first);
-  await expect.poll(() => reached.length).toBe(4);
+  // The browser can hold a picture from before, so what shows counts and not what was asked for.
+  const drawn = shown.locator('img.on[src^="https://pictures.example/"]');
+  await expect(drawn).toHaveCount(2);
   await expect(asksForPictures(shown)).toHaveCount(0);
 
   await again(page);
+  const before = reached.length;
   shown = await openBoard(page, changed);
   await expect(shown).toContainText("Mail of Ana");
   await expect(asksForPictures(shown)).toContainText("1 picture from pictures.example");
   await expect(asksForPictures(shown)).toContainText("p.png?q=Ana");
   await page.waitForLoadState("networkidle");
-  expect(reached).toHaveLength(4);
+  await expect(drawn).toHaveCount(0);
+  expect(reached).toHaveLength(before);
 });
 
 test("a yes for a host that an earlier version kept does not count", async ({ page }) => {
