@@ -17,7 +17,7 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use flashmind::{
     core::{Conversation, ConversationEntry, EntryKind},
-    types::ReasoningLevel,
+    types::{ContentPart, ReasoningLevel},
 };
 use std::{sync::Arc, time::Duration};
 use tokio::time::timeout;
@@ -92,8 +92,8 @@ fn kept(entries: Vec<ConversationEntry>) -> Vec<ConversationEntry> {
     let mut kept = Conversation::new();
 
     for mut entry in entries.into_iter().filter(|entry| !entry.is_memory()) {
-        if let EntryKind::User { parts, .. } = &mut entry.kind {
-            *parts = None;
+        if let EntryKind::User { content, parts } = &mut entry.kind {
+            *parts = lost_parts(content);
         }
 
         kept.add(entry);
@@ -101,6 +101,16 @@ fn kept(entries: Vec<ConversationEntry>) -> Vec<ConversationEntry> {
 
     tool_attachments::drop_attachments(&mut kept);
     kept.entries().to_vec()
+}
+
+/// What stands for the lost pictures and files of a prompt that says `text`:
+/// something only when it has no words, as models refuse an empty message.
+fn lost_parts(text: &str) -> Option<Vec<ContentPart>> {
+    text.trim().is_empty().then(|| {
+        vec![ContentPart::Text {
+            text: "[Pictures or files, lost in a server restart.]".to_owned(),
+        }]
+    })
 }
 
 /// Marks `run`, saved as cut off by a restart, to be picked up on the next
@@ -170,7 +180,10 @@ impl App {
             // It died before its first checkpoint: the prompt is the turn,
             // at the time the chat shows it.
             (None, Some((prompt, sent_at))) => {
-                let mut asked = ConversationEntry::user(prompt.clone());
+                let mut asked = ConversationEntry::user_with_parts(
+                    prompt.clone(),
+                    lost_parts(prompt).unwrap_or_default(),
+                );
                 asked.timestamp = *sent_at;
                 context.add(asked);
                 (*sent_at, String::new())

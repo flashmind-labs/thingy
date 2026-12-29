@@ -285,10 +285,13 @@ impl Describer {
     /// Describes every image at once, `None` for one that failed.
     pub async fn describe_all(&self, images: &[ContentPart], message: &str) -> Vec<Option<String>> {
         join_all(images.iter().map(|image| async move {
-            let prompt = format!(
-                "The user sent this image with the message: {message}\n\
-                 Describe the whole image, not only what the message asks about."
-            );
+            let prompt = match message.trim() {
+                "" => "The user sent this image without a message. Describe it.".to_owned(),
+                message => format!(
+                    "The user sent this image with the message: {message}\n\
+                     Describe the whole image, not only what the message asks about."
+                ),
+            };
 
             match self.describe(image, prompt).await {
                 Ok(text) => Some(text),

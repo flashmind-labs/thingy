@@ -33,7 +33,7 @@ import { changesBots } from "../lists/bots-state.ts";
 import { refreshDashboards } from "../lists/dashboards.ts";
 import { changesDashboards } from "../lists/dashboards-state.ts";
 import { canSteer, enqueue, releaseSending, sendQueued, setAsk, steer, steerQueued } from "./queue.ts";
-import { attachmentsWait, carries, deniesCard, promptText, route, type QueuedPrompt } from "./queue-state.ts";
+import { attachmentsWait, carries, deniesCard, route, type QueuedPrompt } from "./queue-state.ts";
 import { useReconnecting } from "../ui/server-connection.tsx";
 import { cancelDictation } from "./dictation.ts";
 import { modelToSend } from "./model.ts";
@@ -208,7 +208,7 @@ export function follow(id: string | null, first: Turn) {
   const later = () => { frame ||= requestAnimationFrame(flush); };
   const moveOn = (prompt: QueuedPrompt) => {
     flush();
-    const was = turn, next = turnIn(was.body, promptText(prompt), prompt.pics.map(url => ({ url })), [...prompt.files]);
+    const was = turn, next = turnIn(was.body, prompt.text, prompt.pics.map(url => ({ url })), [...prompt.files]);
     turnState(was).done = true;
     turnState(was).ended = Date.now();
     endThought(was);
@@ -424,7 +424,7 @@ export async function send(message: string) {
 
 /// Sends `prompt` as the open chat's next message, or a new chat's first.
 export async function sendPrompt(prompt: QueuedPrompt) {
-  const message = promptText(prompt), { pics, files } = prompt;
+  const { text: message, pics, files } = prompt;
   // The chat has begun: the prompt asks for a follow-up.
   const began = S.session === null;
   const id = S.session ??= newId();
@@ -438,7 +438,7 @@ export async function sendPrompt(prompt: QueuedPrompt) {
   turnState(turn).unsent = true;
   if (useReconnecting.getState()) turnState(turn).holdups = heldUp(noHoldups(), { kind: "connection", reach: "lost" }, Date.now());
   startRun(id, turn, null);
-  touch(id, message);
+  touch(id, message || "New chat");
   refreshHints();
   scrollDown();
   await stopping.get(id);

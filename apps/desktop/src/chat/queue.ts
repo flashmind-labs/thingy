@@ -16,7 +16,7 @@ import { MESSAGE_LIMITS, reattach } from "./attach.ts";
 import { useReconnecting } from "../ui/server-connection.tsx";
 import { invoke, listen } from "../ui/tauri.ts";
 import { notice } from "./media.ts";
-import { carries, drain, goesIn, promptText, settle, stillTakingBack, takeMessage, takeSteer, type ChatQueue, type DropOutcome, type QueuedPrompt, type Steerable, type SteerOutcome, type TakeBack } from "./queue-state.ts";
+import { carries, drain, goesIn, settle, stillTakingBack, takeMessage, takeSteer, type ChatQueue, type DropOutcome, type QueuedPrompt, type Steerable, type SteerOutcome, type TakeBack } from "./queue-state.ts";
 
 /// What the server takes into a running reply; prompts it does not take wait in
 /// the queue for the reply to end. Asked again once the app links to a server
@@ -96,7 +96,7 @@ const inFlight: InFlight[] = [];
 
 /// Asks the server to put the prompt in its reply, and answers once it is.
 async function sendInto({ runId, prompt, steerId }: InFlight): Promise<SteerOutcome> {
-  const message = promptText(prompt);
+  const message = prompt.text;
   const files = prompt.files.map(({ name, mime, data }) => ({ name, mime, data }));
   const asked: Promise<unknown> = carries(prompt)
     ? invoke("steer_run_with", { runId, steerId, message, images: prompt.pics, files })
@@ -109,7 +109,7 @@ async function sendInto({ runId, prompt, steerId }: InFlight): Promise<SteerOutc
 async function dropFrom({ runId, prompt, steerId }: InFlight): Promise<DropOutcome> {
   const asked: Promise<unknown> = carries(prompt)
     ? invoke("drop_steer_with", { runId, steerId })
-    : invoke("drop_steer", { runId, message: promptText(prompt) });
+    : invoke("drop_steer", { runId, message: prompt.text });
   const answer = await asked.catch(() => "failed");
   return answer === "dropped" || answer === "missed" || answer === "unsupported" ? answer : "failed";
 }

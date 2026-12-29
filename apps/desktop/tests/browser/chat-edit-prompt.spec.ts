@@ -66,6 +66,21 @@ test("an edited prompt replaces itself and every later turn, with its attachment
   expect(errors).toEqual([]);
 });
 
+test("Retry sends a picture and a file without words again", async ({ page }) => {
+  const errors = pageErrors(page);
+  const picture = { ...user("", 3, [{ id: "pic-1", mime: "image/png", width: 1, height: 1 }]), html: "" };
+  const cutOff = { ...reply("Here", 4), cut_short: true, stopped: "cut_off" };
+  await open(page, { open_session: [user("First question", 1), reply("First answer", 2), user("Second", 2.5), picture, cutOff] });
+  await page.locator("#body .dstopped").getByRole("button", { name: "Retry" }).click();
+
+  await expect.poll(() => calls(page, "send_prompt")).toHaveLength(1);
+  expect(await calls(page, "delete_turns_from")).toEqual([{ session: SESSION, timestamp: 3 }]);
+  expect(await calls(page, "rerun_prompt")).toEqual([]);
+  const [sent] = await calls(page, "send_prompt");
+  expect(sent).toMatchObject({ message: "", images: [PIXEL], files: [{ name: "plan.pdf", data: "ZmlsZQ==" }] });
+  expect(errors).toEqual([]);
+});
+
 test("Escape and Cancel leave the chat as it was", async ({ page }) => {
   await open(page);
   let editor = await edit(page, "And the food?");

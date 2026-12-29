@@ -21,11 +21,6 @@ export interface QueuedPrompt {
 /// Whether `prompt` has pictures or files.
 export const carries = (prompt: QueuedPrompt) => prompt.pics.length + prompt.files.length > 0;
 
-/// The words `prompt` is sent with: pictures or files alone ask what they are.
-export function promptText({ text, pics, files }: QueuedPrompt) {
-  return text || (pics.length + files.length > 1 ? "What are these?" : "What is this?");
-}
-
 /// What the server takes into a running reply: any prompt, only words from an
 /// older one, or nothing from one older still.
 export type Steerable = "all" | "text" | "none";

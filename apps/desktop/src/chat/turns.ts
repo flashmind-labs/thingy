@@ -51,7 +51,7 @@ export function newTurn(question: string, images?: PicRef[], files?: AskFile[]) 
 /// A turn for `question` at the end of chat body `owner`, which need not be on screen.
 export function turnIn(owner: ChatBody, question: string, images?: PicRef[], files?: AskFile[]) {
   const turn = makeTurn(owner, question, images, files);
-  if (question) setView(turn, { fresh: true, at: Date.now() });
+  if (question || images?.length || files?.length) setView(turn, { fresh: !!question, at: Date.now() });
   appendTurn(turn);
   if (question) void drawPrompt(turn, question);
   return turn;

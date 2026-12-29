@@ -150,6 +150,20 @@ impl Reader<'_> {
     }
 }
 
+/// What the model reads later of `pictures` and `files` whose turn was stopped
+/// before they were read.
+pub(super) fn unread(pictures: &[String], files: &[Upload]) -> Vec<ContentPart> {
+    let mut parts = images::described(&vec![None; pictures.len()]);
+    parts.extend(files.iter().map(|file| {
+        let handed = handed(file);
+        text_part(match handed.audio() {
+            Some(_) => attachments::transcript(&handed, None),
+            None => attachments::describe(&handed),
+        })
+    }));
+    parts
+}
+
 fn handed(file: &Upload) -> Handed<'_> {
     Handed {
         name: &file.name,

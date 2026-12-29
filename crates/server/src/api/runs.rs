@@ -23,7 +23,7 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
     };
     let untyped = req.message.trim().is_empty();
 
-    if untyped && req.voice.is_none() {
+    if untyped && req.voice.is_none() && req.images.is_empty() && req.files.is_empty() {
         return Err(ApiError::bad_request("the message is empty"));
     }
 
@@ -326,7 +326,7 @@ pub(super) async fn steer_run_with(cx: Cx, mut req: SteerRunWith) -> Reply<Steer
 }
 
 async fn steer(cx: &Cx, run_id: &str, message: SteerMessage) -> Reply<Steered> {
-    if message.text.trim().is_empty() {
+    if message.text.trim().is_empty() && !message.carries() {
         return Err(ApiError::bad_request("the message is empty"));
     }
 

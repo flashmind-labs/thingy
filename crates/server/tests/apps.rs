@@ -32,8 +32,8 @@ use thingy_server::{
         ListHighlights, ListPlaces, ListSecrets, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES,
         MemorySource, MessageBody, Notice, PeekInvite, RefreshOnePassword, RemoveDevice,
         RemoveHighlight, RunEvent, SecretText, Session, SetAgents, SetCustomInstructions,
-        SetOnePassword, SpokenTurns, SuggestPrompts, Update, UpdateLocation, UpdatePlace, Upload,
-        WatchBrowser,
+        SetOnePassword, SpokenTurns, SteerRunWith, Steered, SuggestPrompts, Update, UpdateLocation,
+        UpdatePlace, Upload, WatchBrowser,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
         http as wire,
@@ -757,13 +757,34 @@ async fn cancellation_busy_session_and_invalid_input() {
     );
 
     tokio::time::sleep(Duration::from_millis(200)).await;
-    c.call(&CancelRun { id: slow_run }).await.unwrap();
+    let steer = |images| SteerRunWith {
+        run_id: slow_run.clone(),
+        id: Uuid::new_v4(),
+        message: String::new(),
+        images,
+        files: Vec::new(),
+    };
+    assert!(matches!(
+        api_error(c.call(&steer(Vec::new())).await.unwrap_err()),
+        ApiError::BadRequest { .. }
+    ));
+    c.call(&CancelRun {
+        id: slow_run.clone(),
+    })
+    .await
+    .unwrap();
 
     let evts = drain(&mut slow_events).await;
     assert!(
         evts.iter()
             .any(|e| matches!(e, RunEvent::RunFinished { status, .. } if status == "cancelled"))
     );
+    // A picture alone is a message: refused only as the run has ended.
+    let picture = vec!["data:image/png;base64,AAAA".to_owned()];
+    assert!(matches!(
+        c.call(&steer(picture)).await.unwrap(),
+        Steered::Ended {}
+    ));
 
     h.app.shutdown().await;
 }
@@ -2257,7 +2278,7 @@ async fn a_heic_photo_reaches_the_model_and_the_chat_as_an_upright_jpeg() {
             trips: false,
             session_id: session,
             request_id: Uuid::new_v4(),
-            message: "This one".into(),
+            message: String::new(),
             images: Vec::new(),
             model: None,
             thinking: None,
@@ -2303,6 +2324,10 @@ async fn a_heic_photo_reaches_the_model_and_the_chat_as_an_upright_jpeg() {
     assert!(red > 200 && blue < 60, "the top is red");
     let [red, _, blue] = shown.get_pixel(64, 170).0;
     assert!(red < 60 && blue > 200, "the bottom is blue");
+    // Sent alone, it goes with no words, and the chat is still listed by a name.
+    assert_eq!(*h.provider.asked.lock().unwrap(), [""]);
+    let sessions = c.call(&ListSessions {}).await.unwrap();
+    assert_eq!(sessions[0].title, "New chat");
 
     // The chat keeps the picture, and the one that cannot be read as a file.
     let session_id = session.to_string();

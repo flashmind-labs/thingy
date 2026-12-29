@@ -77,6 +77,24 @@ test("the + picks files and pictures on a computer", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("a picture sent alone adds no words", async ({ page }) => {
+  const errors = pageErrors(page);
+  await openChat(page);
+  const chooser = page.waitForEvent("filechooser");
+  await choose(page, "Files…");
+  await (await chooser).setFiles({ name: "dot.png", mimeType: "image/png", buffer: PNG });
+  await expect(page.locator(".dthumb")).toHaveCount(1);
+  await page.locator("#sendAsk").click();
+
+  await expect.poll(async () => (await sent(page)).length).toBe(1);
+  expect((await sent(page))[0]).toMatchObject({ message: "", images: [expect.stringMatching(/^data:image\/jpeg;base64,/)] });
+  const turn = page.locator("#body .turn").last();
+  await expect(turn.locator(".dpics img")).toHaveCount(1);
+  await expect(turn.locator(".dmessage-time")).toHaveCount(1);
+  await expect(turn.locator(".dcoderen.user")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("a drawing is sent at once, with what is typed", async ({ page }) => {
   const errors = pageErrors(page);
   await openChat(page);

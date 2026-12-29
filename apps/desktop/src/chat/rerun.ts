@@ -12,7 +12,7 @@ import { thinkingToSend } from "./thinking.ts";
 import type { AskFile } from "./attach.ts";
 import { refreshSession } from "./history.ts";
 import { savedAt } from "./history-state.ts";
-import { loadPic, type PicRef } from "./media.ts";
+import { loadPic, notice, type PicRef } from "./media.ts";
 import { queueIn } from "./queue.ts";
 import { EDIT_LOCKED } from "./prompt-editor-view.tsx";
 import type { Attachment, QueuedPrompt } from "./queue-state.ts";
@@ -48,10 +48,18 @@ function replyText(html: string | null) {
 /// Sends `turn`'s prompt again, dropping it and the turns after it first.
 /// The server finds the prompt by its time, once the chat has it from the
 /// server, else by its words. The server picks the model, as for any prompt.
+/// One with pictures or files goes out with them again.
 export async function rerun(turn: Turn) {
   const id = S.session, busy = here();
   if (!id || busy?.run || busy?.approval) return;
-  const at = turnState(turn).messageAt, question = askText(turn);
+  const at = turnState(turn).messageAt, question = askText(turn), { pictures, files } = viewOf(turn);
+
+  // With no words it had some, even when they are not shown yet.
+  if (!question || pictures?.length || files?.length) {
+    await resendEdited(turn, question).catch((error: unknown) => notice(error instanceof Error ? error.message : String(error), { bad: true }));
+    return;
+  }
+
   dropFrom(turn);
   const fresh = newTurn(question);
   turnState(fresh).user = true;

@@ -2163,7 +2163,9 @@ impl App {
         let status = self.stopped();
         let kept = status == RunStatus::Cancelled
             && message.is_prompt()
-            && !message.message.trim().is_empty();
+            && !(message.message.trim().is_empty()
+                && message.images.is_empty()
+                && message.files.is_empty());
 
         let finished = if let Some(ran) = ran {
             let restarted = status == RunStatus::Interrupted;
@@ -2191,10 +2193,24 @@ impl App {
                 .map_or_else(Conversation::new, |context| context.conversation);
             drop_follow_ups(&mut conversation);
             let turn_started = Utc::now();
-            conversation.add(ConversationEntry::user(message.message.clone()));
+            conversation.add(ConversationEntry::user_with_parts(
+                message.message.clone(),
+                attached::unread(&message.images, &message.files),
+            ));
             keep_stopped(&mut conversation, String::new(), String::new(), false);
             let calls = steps::CallNotes::default();
-            finish_stopped(user, run, &conversation, turn_started, &calls, status).await?
+            let finished =
+                finish_stopped(user, run, &conversation, turn_started, &calls, status).await?;
+
+            if let Some(message_id) = finished.as_ref().and_then(|saved| saved.opened) {
+                let of = PicturesOf {
+                    chat,
+                    message: message_id,
+                };
+                attached::keep(user, run, of, &message.images, &message.files).await;
+            }
+
+            finished
         } else {
             user.finish(run, None, status).await?
         };

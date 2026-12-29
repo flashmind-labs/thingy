@@ -21,8 +21,8 @@ const PAGE_UPDATES: i64 = 500;
 const PAGE_BYTES: usize = 2 * 1024 * 1024;
 
 /// A session's list title: its given title, else the start of its first message. Reads `chats c`.
-pub(super) const SESSION_TITLE: &str = "COALESCE(c.title, (SELECT substr(r.message, 1, 80)
-    FROM runs r WHERE r.chat_id = c.id ORDER BY r.seq LIMIT 1), 'Conversation')";
+pub(super) const SESSION_TITLE: &str = "COALESCE(c.title, NULLIF((SELECT substr(r.message, 1, 80)
+    FROM runs r WHERE r.chat_id = c.id ORDER BY r.seq LIMIT 1), ''), 'New chat')";
 
 /// Whose a session is, when a run starts in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

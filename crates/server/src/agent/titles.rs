@@ -142,15 +142,18 @@ pub async fn retitle_idle(
 /// Returns whether the session got the new title.
 async fn retitle(store: &Store, generator: Generator<'_>, session: &SessionRef) -> Result<bool> {
     let chat = store.chat_messages(session.id).await?;
-    let said: usize = chat
+    let messages: Vec<&str> = chat
         .iter()
-        .map(|message| match &message.body {
-            StoredBody::User { content, .. } => words(content),
-            _ => 0,
+        .filter_map(|message| match &message.body {
+            StoredBody::User { content, .. } => Some(content.trim()),
+            _ => None,
         })
-        .sum();
+        .collect();
+    let said: usize = messages.iter().map(|content| words(content)).sum();
+    // A chat of only pictures or files has no words to be listed by.
+    let wordless = !messages.is_empty() && messages.iter().all(|content| content.is_empty());
 
-    if said < MIN_TITLE_WORDS {
+    if said < MIN_TITLE_WORDS && !wordless {
         return Ok(false);
     }
 
