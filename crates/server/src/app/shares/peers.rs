@@ -189,7 +189,7 @@ impl Shares {
 
         // Held before its share is read again, so no change is missed.
         let deleted = self.store.sessions_deleted();
-        let Some(mut place) = exchange.hold(share, card, deleted) else {
+        let Some(mut place) = exchange.hold(&user, share, card, deleted) else {
             bail!("too many servers wait");
         };
         drop(stranger);

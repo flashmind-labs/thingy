@@ -33,6 +33,9 @@ const MAX_STRANGERS_PER_KEY: usize = 8;
 /// everyone together. They may stay for days, but cost only an idle connection.
 /// `MAX_REQUESTS_PER_SHARE` keeps one leaked link from taking every place.
 const MAX_HELD: usize = 256;
+/// The same on the shares of one user, so their links cannot keep out the peers of others. It
+/// is room for all the requests of two links.
+const MAX_HELD_PER_USER: usize = 64;
 /// Requests that one share may have, refused ones too. It bounds the rows and
 /// the notices one leaked link can cause; its user can cancel it and make
 /// another.
@@ -100,8 +103,9 @@ pub(super) struct Exchange {
 }
 
 /// A peer on a share.
-#[derive(Default)]
 struct Held {
+    /// Who made its share.
+    user: String,
     /// Its share may have changed: read it again.
     wake: Notify,
     /// The same request came again on a newer connection.
@@ -227,10 +231,11 @@ impl Exchange {
         })
     }
 
-    /// Holds the peer whose request has `card` on `share`, in place of its older
-    /// connection; `None` when too many are held.
+    /// Holds the peer whose request has `card` on `user`'s `share`, in place of its older
+    /// connection; `None` when too many are held, on their shares or on all.
     pub(super) fn hold(
         &self,
+        user: &str,
         share: Uuid,
         card: Uuid,
         sessions_deleted: watch::Receiver<()>,
@@ -238,11 +243,18 @@ impl Exchange {
         let mut places = crate::lock(&self.held);
         let at = (share, card);
 
-        if places.len() >= MAX_HELD && !places.contains_key(&at) {
+        let of_user = places.values().filter(|held| held.user == user).count();
+        let is_full = places.len() >= MAX_HELD || of_user >= MAX_HELD_PER_USER;
+
+        if is_full && !places.contains_key(&at) {
             return None;
         }
 
-        let held = Arc::<Held>::default();
+        let held = Arc::new(Held {
+            user: user.to_owned(),
+            wake: Notify::new(),
+            replaced: CancellationToken::new(),
+        });
 
         if let Some(older) = places.insert(at, held.clone()) {
             older.replaced.cancel();

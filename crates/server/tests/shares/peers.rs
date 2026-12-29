@@ -1489,6 +1489,54 @@ async fn one_link_holds_only_so_many_requests() {
     assert_eq!((full.count(), notices.len()), (1, 33), "{notices:?}");
 }
 
+// Many endpoints take a while to start on one thread.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_links_of_one_user_leave_room_for_the_others() {
+    let sender = Harness::new().await;
+    let peers = join_all((0..32).map(|_| Peer::new())).await;
+    let mut held = Vec::new();
+
+    // Each peer waits on both links, which is all that the user's links may hold.
+    for text in ["one", "two"] {
+        let (_, ticket) = sender.share_of(text).await;
+        let asking = peers.iter().map(async |peer| {
+            let mut line = peer.ask(&sender, &ticket.secret).await;
+            assert_eq!(line.reply().await, Some(PeerReply::Waiting));
+            line
+        });
+        held.extend(join_all(asking).await);
+    }
+
+    let (_, ticket) = sender.share_of("three").await;
+    let mut line = peers[0].ask(&sender, &ticket.secret).await;
+    assert_eq!(line.reply().await, None);
+
+    // One of another user of the server.
+    let (made, ticket) = sender.share_of("theirs").await;
+    let mut db = sender.db.connection().await.expect("a connection");
+    sqlx::query("UPDATE chat_shares SET user_id = 'bob' WHERE id = $1")
+        .bind(made.id)
+        .execute(&mut db)
+        .await
+        .expect("bob has it");
+    let mut line = peers[0].ask(&sender, &ticket.secret).await;
+    assert_eq!(line.reply().await, Some(PeerReply::Waiting));
+
+    // One that leaves makes room.
+    let (_, ticket) = sender.share_of("four").await;
+    held.pop();
+    let waits = async {
+        while peers[1]
+            .ask(&sender, &ticket.secret)
+            .await
+            .reply()
+            .await
+            .is_none()
+        {}
+    };
+    timeout(WAIT, waits).await.expect("there is room again");
+}
+
 #[tokio::test]
 async fn a_request_always_comes_with_its_notice() {
     let sender = Harness::new().await;
