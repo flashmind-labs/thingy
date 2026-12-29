@@ -88,7 +88,7 @@ pub async fn answer(
             choices: true,
             browser: true,
             trips: true,
-            openui_charts: true,
+            openui: true,
         })
         .await;
     match asked {

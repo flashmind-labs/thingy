@@ -11,7 +11,7 @@ pub(crate) enum Value {
     Num(f64),
     Str(String),
     List(Vec<Value>),
-    Object,
+    Object(Vec<(String, Value)>),
     Element(Component),
     /// An expression that only has a value at runtime.
     Expr(Node),

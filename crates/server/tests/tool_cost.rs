@@ -20,7 +20,7 @@ use thingy_server::{
     agent::decision::DecisionTool,
     agent::models::ModelChoices,
     agent::tool_cost::{Cost, Costs, size},
-    app::{App, ChartsBy, Draws, Message, ServerTools},
+    app::{App, Draws, Message, ServerTools},
     protocol::DeviceKind,
     store::{CreateRun, TestDb},
     tools::Transitous,
@@ -76,8 +76,7 @@ fn message(cron_id: Option<String>) -> Message {
         origin: DeviceKind::Phone {},
         platform: None,
         draws: Draws {
-            charts: ChartsBy::OpenUi,
-            cards: true,
+            openui: true,
             sources: true,
             secrets: false,
             choices: false,

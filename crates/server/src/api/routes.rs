@@ -234,6 +234,8 @@ pub fn router() -> Router {
         .call(delete_skill)
         .call(undo_skill)
         .call(stock_chart)
+        .call(find_picture)
+        .call(distance_to)
         .call(speak_notice)
         .call(list_memory_scopes)
         .call(list_memory_history)

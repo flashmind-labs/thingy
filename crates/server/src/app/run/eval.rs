@@ -14,7 +14,7 @@ use crate::{
     account::user::User,
     agent::{compaction, gates, live::LiveRun},
     app::{
-        ChartsBy, Draws, Message,
+        Draws, Message,
         admin::{CallOutcome, EvalEvent, EvalModels, RunTotals},
     },
     apps::{
@@ -51,8 +51,7 @@ use uuid::Uuid;
 
 /// What the desktop app draws under a reply; the eval runs as a desktop turn.
 const DRAWS: Draws = Draws {
-    charts: ChartsBy::OpenUi,
-    cards: true,
+    openui: true,
     sources: true,
     secrets: false,
     choices: true,
@@ -197,7 +196,6 @@ fn server_tool_reads(tool: &str, args: &Value) -> Option<bool> {
         "mcp_list",
         shelf::NAME,
         "task_progress",
-        "show_products",
         tools::STOCK_QUOTE,
     ];
     let action = || args.get("action").and_then(Value::as_str);
@@ -642,7 +640,6 @@ impl App {
                 draws: DRAWS,
                 transitous: self.tools.transitous.clone(),
             },
-            &web,
         );
         tools::memory::register_before(&mut registry, user, &run.session_id, seen.before);
         registry.register(Arc::new(chat::ChatSearchTool {

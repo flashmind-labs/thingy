@@ -249,6 +249,43 @@ test("an openui stock chart says when it has no prices", async ({ page }) => {
   await expect(page.locator('.oui-block[data-openui="ready"]')).toContainText("No prices for MISSING");
 });
 
+test("openui cards show what they were given, open their pages, and look for a missing picture", async ({ page }) => {
+  await page.route("https://cdn.example.test/good.png", route => route.fulfill({ status: 200, contentType: "image/png", body: TINY_PNG }));
+  await page.route("https://cdn.example.test/broken.png", route => route.fulfill({ status: 404, body: "" }));
+
+  await openReply(page, [
+    "root = Stack([picks])",
+    "picks = Cards([tee, cafe, film, gig, unsafe])",
+    'tee = ProductCard("Sunrise Tee", "https://www.shop.example.test/tee", {price: 45, was: 60, currency: "EUR", image: "https://cdn.example.test/broken.png", rating: 4.6, reviews: 1204, note: "Softest"})',
+    'cafe = PlaceCard("Corner Cafe", "https://cafe.example.test", {address: "Main Street 5", lat: 41.4, lng: 2.2, open: true, booking: "https://cafe.example.test/book"})',
+    'film = MediaCard("A Film", "https://film.example.test", {year: 2022, creator: "Ana Example", watch: "Example TV"})',
+    'gig = EventCard("A Gig", "https://gig.example.test", {start: "2026-10-18T21:00:00+02:00", venue: "The Hall", tickets: "https://gig.example.test/tickets"})',
+    'unsafe = ProductCard("Bad Link", "javascript:alert(1)")',
+  ].join("\n"), { find_picture: "https://cdn.example.test/good.png", distance_to: 650 });
+
+  const cards = page.locator('.oui-block[data-openui="ready"] .oui-pick');
+  await expect(cards).toHaveCount(4);
+  await expect(cards.nth(0)).toContainText("shop.example.test");
+  await expect(cards.nth(0)).toContainText("\u20ac45\u20ac60");
+  await expect(cards.nth(0)).toContainText("4.6 \u2605 (1,204) \u00b7 Softest");
+  await expect(cards.nth(0).locator("img.on")).toHaveAttribute("src", "https://cdn.example.test/good.png");
+  // The picture stays in its frame, off the words and buttons under it.
+  expect(await cards.nth(0).locator("img").evaluate(img => img.getBoundingClientRect().height)).toBeLessThanOrEqual(120);
+  await expect(cards.nth(1)).toContainText("650 m");
+  await expect(cards.nth(1)).toContainText("Open now");
+  await expect(cards.nth(2)).toContainText("2022 \u00b7 Ana Example");
+  await expect(cards.nth(3)).toContainText("Sun 18 Oct, 21:00");
+
+  await cards.nth(0).getByRole("button").click();
+  await cards.nth(1).getByRole("button", { name: "Corner Cafe" }).click();
+  await cards.nth(3).getByRole("button", { name: "Tickets" }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "open_url").map(call => call.args.url))).toEqual([
+    "https://www.shop.example.test/tee",
+    "https://maps.apple.com/?q=Corner+Cafe%2C+Main+Street+5&ll=41.4%2C2.2",
+    "https://gig.example.test/tickets",
+  ]);
+});
+
 test("openui timelines list events in order, and a folded section keeps its form", async ({ page }) => {
   await openReply(page, layouts);
   const ready = page.locator('.oui-block[data-openui="ready"]');

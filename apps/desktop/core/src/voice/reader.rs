@@ -66,14 +66,20 @@ pub(super) struct Shown {
 }
 
 impl Shown {
-    /// More text: the line to show now.
-    pub(super) fn text(&mut self, delta: &str) -> &str {
+    /// More text: the line to show now, without the fenced blocks the chat draws.
+    pub(super) fn text(&mut self, delta: &str) -> String {
         if std::mem::take(&mut self.after_tool) {
             self.text.clear();
         }
 
         self.text.push_str(delta);
-        &self.text
+        let mut in_block = false;
+        let lines = self.text.split_inclusive('\n').filter(|line| {
+            let fence = line.trim_start().starts_with("```");
+            in_block ^= fence;
+            !fence && !in_block
+        });
+        lines.collect()
     }
 
     /// A tool step started: the next text starts a new line.
@@ -175,7 +181,7 @@ impl Voice {
                         s.reply_text.push_str(&delta);
                     }
 
-                    let line = shown.text(&delta).to_owned();
+                    let line = shown.text(&delta);
                     self.show_line(id, &line);
                 }
                 RunNews::Tool(step) => {

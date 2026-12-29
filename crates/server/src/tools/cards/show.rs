@@ -3,7 +3,6 @@
 //! with `GetShownCard`; the model and older apps get a short text naming
 //! what was shown.
 
-use crate::tools::cards::products::clip;
 use crate::{
     account::user::User,
     protocol::{EmailRef, FileRef, MailApp, ShownCard, ShownEmail},
@@ -226,4 +225,13 @@ fn counted(count: usize, what: &str) -> String {
     } else {
         format!("{count} {what}s")
     }
+}
+
+fn clip(text: &str, max: usize) -> String {
+    text.trim()
+        .chars()
+        .take(max)
+        .collect::<String>()
+        .trim_end()
+        .to_owned()
 }

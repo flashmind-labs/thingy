@@ -323,6 +323,8 @@ pub fn run_with(context: tauri::Context) {
             chat::sessions::session_sources,
             chat::sessions::context_usage,
             chat::sessions::stock_chart,
+            chat::sessions::find_picture,
+            chat::sessions::distance_to,
             notices::work::answer_work,
             palette::center_find_text,
             palette::center_palette_index,

@@ -26,9 +26,9 @@ pub(crate) mod shell;
 pub(crate) mod skills;
 pub(crate) mod usage;
 
-pub(crate) use cards::charts::QUOTE as STOCK_QUOTE;
-use cards::{charts, image, products};
-pub(crate) use cards::{show, stocks};
+use cards::image;
+pub(crate) use cards::stocks::QUOTE as STOCK_QUOTE;
+pub(crate) use cards::{pictures, show, stocks};
 pub(crate) use chat::{ask_user, suggest};
 pub(crate) use connect::ConnectAppTool;
 pub(crate) use connect::{app_triggers, mcp_servers, webhooks};
@@ -43,6 +43,7 @@ pub(crate) use image::{NAME as SEND_IMAGE, SendImageTool, image_mime};
 pub(crate) use install_skill::InstallSkillTool;
 pub(crate) use memory::recall_tool;
 pub(crate) use notify_user::{NAME as NOTIFY_USER, NotifyUserTool};
+pub(crate) use places::maps::FRESH_LOCATION;
 pub(crate) use places::trip::{NAME as SHOW_ROUTE, ShowRouteTool};
 use places::{location, maps, route};
 pub(crate) use read_file::ReadFileTool;
@@ -57,11 +58,10 @@ pub(crate) use suggest::{
 
 use crate::{
     account::user::User,
-    app::{App, ChartsBy, Draws},
+    app::{App, Draws},
     protocol::{DeviceAnswer, DeviceKind, Run, SPAWN_AGENT},
 };
 use flashmind::types::{ToolRegistry, tool::ToolResult};
-use search::WebAccess;
 use std::sync::Arc;
 
 /// Whether the apps draw the result of `tool` in the chat, beside the tools
@@ -69,16 +69,16 @@ use std::sync::Arc;
 pub(crate) fn drawn(tool: &str) -> bool {
     [
         ask_user::NAME,
-        cards::NAME,
-        charts::CHART,
-        charts::STOCK,
         maps::NAME,
-        products::NAME,
         SHOW_ROUTE,
         SPAWN_AGENT,
         SUGGEST_REPLIES,
-        // The server no longer has it; older chats do.
+        // The server no longer has these; older chats do.
         "code_agent",
+        "show_cards",
+        "show_chart",
+        "show_products",
+        "show_stock_chart",
     ]
     .contains(&tool)
 }
@@ -100,13 +100,7 @@ pub struct Caller<'a> {
     pub transitous: Option<Arc<Transitous>>,
 }
 
-pub fn registry(
-    app: Arc<App>,
-    run: &Run,
-    user: &Arc<User>,
-    caller: Caller<'_>,
-    web: &WebAccess,
-) -> ToolRegistry {
+pub fn registry(app: Arc<App>, run: &Run, user: &Arc<User>, caller: Caller<'_>) -> ToolRegistry {
     let Caller {
         timezone,
         origin,
@@ -161,16 +155,6 @@ pub fn registry(
         timezone,
     );
     registry.register(Arc::new(location::GetLocationTool { user: user.clone() }));
-    registry.register(Arc::new(products::ShowProductsTool {
-        search: web.search.clone(),
-    }));
-
-    if draws.cards {
-        registry.register(Arc::new(cards::ShowCardsTool {
-            user: user.clone(),
-            search: web.search.clone(),
-        }));
-    }
 
     registry.register(Arc::new(habits::HabitTool { user: user.clone() }));
 
@@ -200,15 +184,8 @@ pub fn registry(
 
     registry.register(Arc::new(progress::TaskProgressTool));
 
-    match draws.charts {
-        ChartsBy::Nothing => {}
-        ChartsBy::Tools => {
-            registry.register(Arc::new(charts::ShowChartTool));
-            registry.register(Arc::new(charts::ShowStockChartTool));
-        }
-        ChartsBy::OpenUi => {
-            registry.register(Arc::new(charts::StockQuoteTool));
-        }
+    if draws.openui {
+        registry.register(Arc::new(stocks::StockQuoteTool));
     }
 
     // These act on the phone, which a run started on a computer cannot reach.

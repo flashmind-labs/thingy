@@ -15,10 +15,11 @@ use tauri::{Manager, State, WebviewWindow, ipc::Channel};
 use thingy_desktop_core::thingy::{image_uris, uploads};
 use thingy_proto::{
     ApiError, ArchiveSession, CancelRun, Chart, ChartRange, ContextUsage, DeleteSession,
-    DeleteTurnsFrom, DropSteer, DropSteerWith, GetContextUsage, GetRouteCard, GetSessionAgents,
-    GetSessionFiles, GetSessionSources, GetShownCard, ListActiveRuns, PinSession, ReadSession,
-    ReasoningLevel, RenameSession, RouteCard, SentFiles, Session, SessionMatch, ShownCard,
-    SteerRun, SteerRunWith, Steered, StockChart, StopAgent, TurnAgent, TurnSources, UnreadSession,
+    DeleteTurnsFrom, DistanceTo, DropSteer, DropSteerWith, FindPicture, GetContextUsage,
+    GetRouteCard, GetSessionAgents, GetSessionFiles, GetSessionSources, GetShownCard,
+    ListActiveRuns, PinSession, ReadSession, ReasoningLevel, RenameSession, RouteCard, SentFiles,
+    Session, SessionMatch, ShownCard, SteerRun, SteerRunWith, Steered, StockChart, StopAgent,
+    TurnAgent, TurnSources, UnreadSession,
 };
 use uuid::Uuid;
 
@@ -435,6 +436,31 @@ pub async fn delete_session(
 #[tauri::command]
 pub async fn stock_chart(thingy: Service<'_>, symbol: String, range: ChartRange) -> Result<Chart> {
     thingy.call(StockChart { symbol, range }).await
+}
+
+/// A picture for a card of a reply that came without one.
+#[tauri::command]
+pub async fn find_picture(
+    thingy: Service<'_>,
+    title: String,
+    url: String,
+) -> Result<Option<String>> {
+    thingy.call(FindPicture { title, url }).await
+}
+
+/// How many metres a card's place is from the user, when that is known.
+#[tauri::command]
+pub async fn distance_to(
+    thingy: Service<'_>,
+    latitude: f64,
+    longitude: f64,
+) -> Result<Option<u32>> {
+    thingy
+        .call(DistanceTo {
+            latitude,
+            longitude,
+        })
+        .await
 }
 
 /// The card of emails and files a `show` call put in the chat.

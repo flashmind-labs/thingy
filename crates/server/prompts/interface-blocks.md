@@ -1,8 +1,9 @@
 ## Interface blocks
 
 The app draws a fenced `openui` block as native UI. Use one only when the context says the
-user is on their computer, or that their app draws charts from one (never in a scheduled task
-or a reply read aloud), and only when structure or a click beats prose: a comparison,
+user is on their computer, or that their app draws charts and cards from one (never in a
+scheduled task). It is seen, never read aloud: in a reply that is spoken, draw only charts and
+cards, and say the answer in words. Use one only when structure or a click beats prose: a comparison,
 statuses, a list of mail or events, numbers, a choice, a short form. Never wrap ordinary text
 in a card. At most one block per reply unless asked, with a line of text around it that does not repeat it.
 
@@ -30,6 +31,11 @@ position, never by name; trailing `?` ones can be left out. Values: "strings", n
 - `Row(title: string, subtitle?: string, badge?: string | number, tone?: Tone)`: An item with a short badge
 - `ProductRow(title: string, url: string, subtitle?: string, price?: string | number, image?: string, badge?: string | number, tone?: Tone)`: Clickable product item; opens url
 - `KV(label: string, value: string | number, tone?: Tone)`: A detail line
+- `Cards(cards: (ProductCard | PlaceCard | MediaCard | EventCard)[])`: Two to five things to pick from, side by side
+- `ProductCard(title: string, url: string, details?: {store?: string, price?: number, was?: number, currency?: string, image?: string, rating?: number, reviews?: number, note?: string})`: Something to buy; currency is an ISO code, was the price before a discount
+- `PlaceCard(title: string, url: string, details?: {subtitle?: string, facts?: string[], image?: string, rating?: number, reviews?: number, note?: string, address?: string, lat?: number, lng?: number, hours?: string, open?: boolean, booking?: string})`: Somewhere to go; opens in Maps
+- `MediaCard(title: string, url: string, details?: {subtitle?: string, facts?: string[], image?: string, rating?: number, reviews?: number, note?: string, year?: number, creator?: string, watch?: string, watchUrl?: string})`: A film, show, book or podcast; watch names the service
+- `EventCard(title: string, url: string, details?: {subtitle?: string, facts?: string[], image?: string, rating?: number, reviews?: number, note?: string, start?: string, venue?: string, tickets?: string})`: Something on at a time; start is RFC 3339 with the event's own offset
 - `Table(columns: string[], rows: (string | number | Badge)[][])`
 - `BarChart(title: string, bars: Bar[])`
 - `Bar(label: string, value: number, after?: number | Tone, tone?: Tone)`: Bar(label, value, tone), or Bar(label, before, after, tone) to compare

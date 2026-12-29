@@ -1,0 +1,7 @@
+root = Stack([picks])
+picks = Cards([tee, cafe, film, gig, bare])
+tee = ProductCard("Sunrise Tee", "https://example.com/tee", {price: 45, was: 60, currency: "EUR", rating: 4.6})
+cafe = PlaceCard("Corner Cafe", "https://example.com/cafe", {facts: ["$$"], lat: 41.4, lng: 2.2, open: "yes", parking: 5, facts: "$$"})
+film = MediaCard("A Film", "https://example.com/film", "2022")
+gig = EventCard("A Gig", "https://example.com/gig", {start: 5})
+bare = PlaceCard("No link")

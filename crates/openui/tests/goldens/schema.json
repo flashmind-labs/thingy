@@ -56,6 +56,21 @@
   "KV": {
    "$ref": "#/$defs/KV"
   },
+  "Cards": {
+   "$ref": "#/$defs/Cards"
+  },
+  "ProductCard": {
+   "$ref": "#/$defs/ProductCard"
+  },
+  "PlaceCard": {
+   "$ref": "#/$defs/PlaceCard"
+  },
+  "MediaCard": {
+   "$ref": "#/$defs/MediaCard"
+  },
+  "EventCard": {
+   "$ref": "#/$defs/EventCard"
+  },
   "Table": {
    "$ref": "#/$defs/Table"
   },
@@ -133,6 +148,11 @@
   "Row",
   "ProductRow",
   "KV",
+  "Cards",
+  "ProductCard",
+  "PlaceCard",
+  "MediaCard",
+  "EventCard",
   "Table",
   "BarChart",
   "Bar",
@@ -540,6 +560,253 @@
    ],
    "additionalProperties": false,
    "description": "Clickable product item; opens url"
+  },
+  "Cards": {
+   "type": "object",
+   "properties": {
+    "cards": {
+     "type": "array",
+     "items": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/ProductCard"
+       },
+       {
+        "$ref": "#/$defs/PlaceCard"
+       },
+       {
+        "$ref": "#/$defs/MediaCard"
+       },
+       {
+        "$ref": "#/$defs/EventCard"
+       }
+      ]
+     }
+    }
+   },
+   "required": [
+    "cards"
+   ],
+   "additionalProperties": false,
+   "description": "Two to five things to pick from, side by side"
+  },
+  "ProductCard": {
+   "type": "object",
+   "properties": {
+    "title": {
+     "type": "string"
+    },
+    "url": {
+     "type": "string"
+    },
+    "details": {
+     "type": "object",
+     "properties": {
+      "store": {
+       "type": "string"
+      },
+      "price": {
+       "type": "number"
+      },
+      "was": {
+       "type": "number"
+      },
+      "currency": {
+       "type": "string"
+      },
+      "image": {
+       "type": "string"
+      },
+      "rating": {
+       "type": "number"
+      },
+      "reviews": {
+       "type": "number"
+      },
+      "note": {
+       "type": "string"
+      }
+     },
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "title",
+    "url"
+   ],
+   "additionalProperties": false,
+   "description": "Something to buy; currency is an ISO code, was the price before a discount"
+  },
+  "PlaceCard": {
+   "type": "object",
+   "properties": {
+    "title": {
+     "type": "string"
+    },
+    "url": {
+     "type": "string"
+    },
+    "details": {
+     "type": "object",
+     "properties": {
+      "subtitle": {
+       "type": "string"
+      },
+      "facts": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "image": {
+       "type": "string"
+      },
+      "rating": {
+       "type": "number"
+      },
+      "reviews": {
+       "type": "number"
+      },
+      "note": {
+       "type": "string"
+      },
+      "address": {
+       "type": "string"
+      },
+      "lat": {
+       "type": "number"
+      },
+      "lng": {
+       "type": "number"
+      },
+      "hours": {
+       "type": "string"
+      },
+      "open": {
+       "type": "boolean"
+      },
+      "booking": {
+       "type": "string"
+      }
+     },
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "title",
+    "url"
+   ],
+   "additionalProperties": false,
+   "description": "Somewhere to go; opens in Maps"
+  },
+  "MediaCard": {
+   "type": "object",
+   "properties": {
+    "title": {
+     "type": "string"
+    },
+    "url": {
+     "type": "string"
+    },
+    "details": {
+     "type": "object",
+     "properties": {
+      "subtitle": {
+       "type": "string"
+      },
+      "facts": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "image": {
+       "type": "string"
+      },
+      "rating": {
+       "type": "number"
+      },
+      "reviews": {
+       "type": "number"
+      },
+      "note": {
+       "type": "string"
+      },
+      "year": {
+       "type": "number"
+      },
+      "creator": {
+       "type": "string"
+      },
+      "watch": {
+       "type": "string"
+      },
+      "watchUrl": {
+       "type": "string"
+      }
+     },
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "title",
+    "url"
+   ],
+   "additionalProperties": false,
+   "description": "A film, show, book or podcast; watch names the service"
+  },
+  "EventCard": {
+   "type": "object",
+   "properties": {
+    "title": {
+     "type": "string"
+    },
+    "url": {
+     "type": "string"
+    },
+    "details": {
+     "type": "object",
+     "properties": {
+      "subtitle": {
+       "type": "string"
+      },
+      "facts": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "image": {
+       "type": "string"
+      },
+      "rating": {
+       "type": "number"
+      },
+      "reviews": {
+       "type": "number"
+      },
+      "note": {
+       "type": "string"
+      },
+      "start": {
+       "type": "string"
+      },
+      "venue": {
+       "type": "string"
+      },
+      "tickets": {
+       "type": "string"
+      }
+     },
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "title",
+    "url"
+   ],
+   "additionalProperties": false,
+   "description": "Something on at a time; start is RFC 3339 with the event's own offset"
   },
   "Table": {
    "type": "object",

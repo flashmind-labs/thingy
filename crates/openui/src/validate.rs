@@ -72,6 +72,23 @@ impl Report {
 
                 true
             }
+            Shape::Object(params) => {
+                let Value::Object(fields) = value else {
+                    self.mismatch(path, "object", actual);
+                    return false;
+                };
+
+                for param in params {
+                    // A key written twice keeps its last value.
+                    if let Some((key, value)) =
+                        fields.iter().rev().find(|(key, _)| key == param.name)
+                    {
+                        self.check(value, param.shape, &format!("{path}/{key}"));
+                    }
+                }
+
+                true
+            }
             Shape::Enum(values) => {
                 let written = match value {
                     _ if self.partial => return true,
@@ -109,6 +126,7 @@ impl Shape {
             Shape::Num => Some("number"),
             Shape::Bool => Some("boolean"),
             Shape::List(_) => Some("array"),
+            Shape::Object(_) => Some("object"),
             Shape::Any | Shape::Scalar | Shape::Components(_) | Shape::Union => None,
         }
     }

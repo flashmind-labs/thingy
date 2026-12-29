@@ -224,17 +224,20 @@ impl Parser<'_> {
     /// `{key: value, ...}`.
     fn object(&mut self) -> Node {
         self.advance();
-        let mut values = Vec::new();
+        let mut fields = Vec::new();
 
         while !self.at_end_or(&Token::RBrace) {
-            // The key.
-            self.advance();
+            let key = match self.advance() {
+                Token::Ident(key) | Token::Type(key) | Token::Str(key) => key,
+                Token::Num(key) => key.to_string(),
+                _ => String::new(),
+            };
             self.eat(&Token::Colon);
-            values.push(self.expr(0));
+            fields.push((key, self.expr(0)));
             self.eat(&Token::Comma);
         }
 
         self.eat(&Token::RBrace);
-        Node::Object(values)
+        Node::Object(fields)
     }
 }

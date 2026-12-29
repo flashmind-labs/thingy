@@ -272,7 +272,7 @@ function trailOf(lead: Lead, view: PanelView): Trail {
 
 /// The reply's words: the whole message when it came as one, else the line on screen.
 function replyText(view: PanelView): string {
-  return plain(view.reply) || (view.line ? flat(view.line) : "");
+  return plain(view.reply) || (view.line ? plain(view.line) : "");
 }
 
 /// The reply as one string, so a dismissed reply stays gone and a new one, or new rows, come back.
@@ -280,9 +280,18 @@ export function replyKey(view: PanelView): string {
   return `${replyText(view)}|${view.rows.length}`;
 }
 
-/// `markdown` read as plain words: no emphasis marks, code ticks, heading marks or link targets.
+/// A fenced block in a reply: drawn in the chat, not words to show here. One still being written has no end.
+const BLOCKS = /^\s*```(\w*)[^\n]*\n([\s\S]*?)(?:^\s*```\s*$|$(?![\s\S]))/gm;
+
+/// The finished OpenUI blocks of `reply`.
+export function openUiBlocks(reply: string): string[] {
+  return [...reply.matchAll(BLOCKS)].filter(([block, language]) => language === "openui" && block.trimEnd().endsWith("```")).map(([, , source]) => source ?? "");
+}
+
+/// `markdown` read as plain words: no fenced blocks, emphasis marks, code ticks, heading marks or link targets.
 export function plain(markdown: string): string {
   return flat(markdown
+    .replace(BLOCKS, "")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/(\*\*|__|`)/g, "")
     .replace(/^\s{0,3}(#{1,6}|[-*+]|\d+\.)\s+/gm, ""));

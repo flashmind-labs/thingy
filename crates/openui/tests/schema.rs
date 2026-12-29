@@ -27,6 +27,14 @@ fn describe(shape: Shape) -> String {
                 .collect::<Vec<_>>()
                 .join("|")
         ),
+        Shape::Object(params) => {
+            let mut fields: Vec<String> = params
+                .iter()
+                .map(|param| format!("{}: {}", param.name, describe(param.shape)))
+                .collect();
+            fields.sort_unstable();
+            format!("object({})", fields.join(", "))
+        }
         Shape::Union => "union".into(),
     }
 }
@@ -69,6 +77,16 @@ fn describe_json(schema: &Json, defs: &Json, components: &[&str]) -> String {
     }
 
     match &schema["type"] {
+        Json::String(kind) if kind == "object" => {
+            let mut fields: Vec<String> = schema["properties"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(name, field)| format!("{name}: {}", describe_json(field, defs, components)))
+                .collect();
+            fields.sort_unstable();
+            format!("object({})", fields.join(", "))
+        }
         Json::Array(_) => "scalar".into(),
         Json::String(kind) if kind == "array" => format!(
             "list({})",

@@ -10,6 +10,7 @@ import { ChartPlot } from "../chat/chart-plot.tsx";
 import { chartColor, type Chart } from "../chat/charts.ts";
 import { sourceSite } from "./format.ts";
 import { linePlot } from "./openui-lines.ts";
+import { eventPick, mediaPick, placePick, productPick, type Pick } from "./openui-picks.ts";
 import { OpenUiMap, type MapPin } from "./openui-map.tsx";
 
 export { Renderer } from "@openuidev/react-lang";
@@ -403,6 +404,94 @@ const List = defineComponent({
   description: "",
   props: z.object({ rows: z.array(z.union([Row.ref, KV.ref, ProductRow.ref])) }),
   component: ({ props, renderNode }) => <div className="oui-list">{renderNode(props.rows)}</div>,
+});
+
+// ---------- Cards ----------
+
+/// Loaded when drawn: they ask the app for a missing picture and how far a place is.
+const PickCardView = lazy(() => import("./openui-cards.tsx").then(view => ({ default: view.PickCardView })));
+
+/// A card a click opens at `pick.href`; nothing without a web page to open.
+function PickCard({ pick, url }: { pick: Pick; url: string }) {
+  const trigger = useTriggerAction();
+  const streaming = useIsStreaming();
+  const page = safeWebUrl(url);
+  if (!page) return null;
+  const open = (href: string) => void trigger(pick.title, undefined, { type: "open_url", params: { url: href } });
+  return <Suspense fallback={null}><PickCardView pick={pick} page={page} streaming={streaming} open={open} /></Suspense>;
+}
+
+const picture = { image: z.string().optional(), rating: z.number().optional(), reviews: z.number().optional(), note: z.string().optional() };
+const facts = z.array(z.string()).optional();
+
+const ProductCard = defineComponent({
+  name: "ProductCard",
+  description: "Something to buy; currency is an ISO code, was the price before a discount",
+  props: z.object({
+    title: z.string(),
+    url: z.string(),
+    details: z.object({ store: z.string().optional(), price: z.number().optional(), was: z.number().optional(), currency: z.string().optional(), ...picture }).optional(),
+  }),
+  component: ({ props }) => <PickCard url={props.url} pick={productPick(props)} />,
+});
+
+const PlaceCard = defineComponent({
+  name: "PlaceCard",
+  description: "Somewhere to go; opens in Maps",
+  props: z.object({
+    title: z.string(),
+    url: z.string(),
+    details: z.object({
+      subtitle: z.string().optional(), facts, ...picture, address: z.string().optional(), lat: z.number().optional(), lng: z.number().optional(),
+      hours: z.string().optional(), open: z.boolean().optional(), booking: z.string().optional(),
+    }).optional(),
+  }),
+  component: ({ props }) => <PickCard url={props.url} pick={placePick(props)} />,
+});
+
+const MediaCard = defineComponent({
+  name: "MediaCard",
+  description: "A film, show, book or podcast; watch names the service",
+  props: z.object({
+    title: z.string(),
+    url: z.string(),
+    details: z.object({ subtitle: z.string().optional(), facts, ...picture, year: z.number().optional(), creator: z.string().optional(), watch: z.string().optional(), watchUrl: z.string().optional() }).optional(),
+  }),
+  component: ({ props }) => <PickCard url={props.url} pick={mediaPick(props)} />,
+});
+
+const EventCard = defineComponent({
+  name: "EventCard",
+  description: "Something on at a time; start is RFC 3339 with the event's own offset",
+  props: z.object({
+    title: z.string(),
+    url: z.string(),
+    details: z.object({ subtitle: z.string().optional(), facts, ...picture, start: z.string().optional(), venue: z.string().optional(), tickets: z.string().optional() }).optional(),
+  }),
+  component: ({ props }) => <PickCard url={props.url} pick={eventPick(props)} />,
+});
+
+/// What the card `type` written with `props` says; null for any other component, or one that is not whole.
+export function writtenPick(type: unknown, props: unknown): { pick: Pick; url: string } | null {
+  switch (type) {
+    case ProductCard.name: return readPick(ProductCard.props.safeParse(props), productPick);
+    case PlaceCard.name: return readPick(PlaceCard.props.safeParse(props), placePick);
+    case MediaCard.name: return readPick(MediaCard.props.safeParse(props), mediaPick);
+    case EventCard.name: return readPick(EventCard.props.safeParse(props), eventPick);
+    default: return null;
+  }
+}
+
+function readPick<Props extends { url: string }>(read: { success: true; data: Props } | { success: false }, pick: (props: Props) => Pick) {
+  const url = read.success ? safeWebUrl(read.data.url) : null;
+  return read.success && url ? { pick: pick(read.data), url } : null;
+}
+
+const Cards = defineComponent({
+  name: "Cards",
+  description: "Two to five things to pick from, side by side",
+  props: z.object({ cards: z.array(z.union([ProductCard.ref, PlaceCard.ref, MediaCard.ref, EventCard.ref])) }),
+  component: ({ props, renderNode }) => <div className="oui-picks">{renderNode(props.cards)}</div>,
 });
 
 const Table = defineComponent({
@@ -828,5 +917,5 @@ const Choice = defineComponent({
 export const thingyLibrary = createLibrary({
   id: "thingy",
   root: "Stack",
-  components: [Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, ImageView, Badge, Callout, Stat, List, Row, ProductRow, KV, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, TimelineEvent, MapView, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice],
+  components: [Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, ImageView, Badge, Callout, Stat, List, Row, ProductRow, KV, Cards, ProductCard, PlaceCard, MediaCard, EventCard, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, TimelineEvent, MapView, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice],
 });

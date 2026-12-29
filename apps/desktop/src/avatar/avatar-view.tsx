@@ -6,7 +6,7 @@ import { ZOOMED } from "../ui/zoom-state.ts";
 import { FRONT, type Place } from "../overlay/overlay-state.ts";
 import { asked as askedCard, caption, face, readCorner, readWork, readWorkPlace, replyDone, REPLY_SHOWN_MS, type Approval, type Corner } from "./avatar-state.ts";
 import { earconForToast, earconForView, mayPlay, play, prime, type Earcon } from "./earcons.ts";
-import { island, panelLines, readPanelView, replyShownMs, toastMs, type PanelView, type PillToast } from "./pill-state.ts";
+import { island, openUiBlocks, panelLines, readPanelView, replyShownMs, toastMs, type PanelView, type PillToast, type Row } from "./pill-state.ts";
 import { Capsule, type Notch } from "./pill-view.tsx";
 import { animateThrow, type ThrowAnimation } from "./throw-animation.ts";
 import { Robot } from "../ui/avatar.tsx";
@@ -208,8 +208,10 @@ export function Avatar() {
   // The capsule: a finished reply goes after a while unless the pointer is on it, and a click dismisses it.
   const [gone, setGone] = useState<string | null>(null);
   const [held, setHeld] = useState(false);
-  const lines = shown.pill && live.current && view ? panelLines(view, sent) : null;
-  const top = lines && view ? island(lines, view, toast, goal, gone, place) : null;
+  const cards = useCardRows(view?.reply ?? "");
+  const full = view && cards.length ? { ...view, rows: [...view.rows, ...cards] } : view;
+  const lines = shown.pill && live.current && full ? panelLines(full, sent) : null;
+  const top = lines && full ? island(lines, full, toast, goal, gone, place) : null;
   const reply = top?.reply ?? null;
   const settled = top?.lead.kind === "reply" && !top.lead.streaming;
   const shownFor = replyShownMs(top?.rows.length ?? 0);
@@ -295,3 +297,23 @@ export function Avatar() {
 }
 
 function CloseIcon() { return <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>; }
+
+const NO_ROWS: Row[] = [];
+
+/// The cards the reply draws in the chat, as rows. The parser loads with the first block.
+function useCardRows(reply: string): Row[] {
+  const blocks = openUiBlocks(reply), key = blocks.join("\n");
+  const [read, setRead] = useState<{ key: string; rows: Row[] }>({ key: "", rows: NO_ROWS });
+
+  useEffect(() => {
+    if (!key) return;
+    let gone = false;
+    import("./pill-cards.ts").then(
+      ({ cardRows }) => { if (!gone) setRead({ key, rows: cardRows(blocks) }); },
+      (error: unknown) => console.warn("reading a reply's cards:", error),
+    );
+    return () => { gone = true; };
+  }, [key]);
+
+  return key && read.key === key ? read.rows : NO_ROWS;
+}

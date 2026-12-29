@@ -18,8 +18,8 @@ pub(crate) enum Node {
     Bool(bool),
     Null,
     Array(Vec<Node>),
-    /// An object literal, by its values.
-    Object(Vec<Node>),
+    /// An object literal.
+    Object(Vec<(String, Node)>),
 }
 
 /// A call with its arguments.
@@ -36,12 +36,12 @@ impl Node {
     pub(crate) fn walk(&self, visit: &mut impl FnMut(&Node)) {
         visit(self);
 
-        if let Node::Call(Call { args: nodes, .. })
-        | Node::Runtime(nodes)
-        | Node::Array(nodes)
-        | Node::Object(nodes) = self
-        {
-            nodes.iter().for_each(|node| node.walk(visit));
+        match self {
+            Node::Call(Call { args: nodes, .. }) | Node::Runtime(nodes) | Node::Array(nodes) => {
+                nodes.iter().for_each(|node| node.walk(visit));
+            }
+            Node::Object(fields) => fields.iter().for_each(|(_, node)| node.walk(visit)),
+            _ => {}
         }
     }
 }

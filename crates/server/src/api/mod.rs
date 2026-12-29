@@ -3,7 +3,9 @@
 mod feeds;
 mod routes;
 mod runs;
-use feeds::{ack_notice, get_updates, health, stock_chart, suggest_prompts};
+use feeds::{
+    ack_notice, distance_to, find_picture, get_updates, health, stock_chart, suggest_prompts,
+};
 pub use routes::router;
 use runs::{
     active_run, answer_approval, answer_choice, answer_secret, cancel_run, chat, chat_live,

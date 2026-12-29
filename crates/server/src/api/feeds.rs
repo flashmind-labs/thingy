@@ -5,8 +5,18 @@ use crate::{
     agent::steps::Detail,
     api::router::Cx,
     protocol::*,
-    tools::stocks::{self, StockError, Symbol},
+    routines::places::Point,
+    tools::{
+        FRESH_LOCATION,
+        stocks::{self, StockError, Symbol},
+    },
 };
+use chrono::Utc;
+
+/// The longest title, in bytes, a picture is searched for.
+const MAX_PICTURE_TITLE: usize = 400;
+/// From here on, a distance says little about whether to go.
+const FAR_METRES: f64 = 1_000_000.0;
 
 pub(super) async fn health(_: Cx, _: Health) -> Reply<()> {
     Ok(())
@@ -24,6 +34,33 @@ pub(super) async fn stock_chart(_: Cx, req: StockChart) -> Reply<Chart> {
             Err(ApiError::Internal {})
         }
     }
+}
+
+/// A picture for a card that came without one.
+pub(super) async fn find_picture(cx: Cx, req: FindPicture) -> Reply<Option<String>> {
+    if req.title.len() > MAX_PICTURE_TITLE {
+        return Err(ApiError::bad_request("the title is too long"));
+    }
+
+    Ok(cx.app.find_picture(&cx.user, &req.title, &req.url).await)
+}
+
+/// How far a card's place is from the caller.
+pub(super) async fn distance_to(cx: Cx, req: DistanceTo) -> Reply<Option<u32>> {
+    let there = Point {
+        latitude: req.latitude,
+        longitude: req.longitude,
+    };
+    let metres = cx
+        .user
+        .get_location()
+        .await?
+        .filter(|fix| Utc::now() - fix.updated_at < FRESH_LOCATION)
+        .map(|fix| Point::from(&fix).distance_m(there));
+
+    Ok(metres
+        .filter(|metres| *metres < FAR_METRES)
+        .map(|metres| ((metres / 10.0).round() * 10.0) as u32))
 }
 
 pub(super) async fn suggest_prompts(

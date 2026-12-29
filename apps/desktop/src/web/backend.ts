@@ -1137,7 +1137,7 @@ export async function webInvoke<T = unknown>(
         choices: true,
         browser: true,
         trips: true,
-        openui_charts: true,
+        openui: true,
         bot_id: optStrArg(args, "botId"),
         agents: true,
       };
@@ -1255,7 +1255,7 @@ export async function webInvoke<T = unknown>(
         choices: true,
         browser: true,
         trips: true,
-        openui_charts: true,
+        openui: true,
       })) as T;
 
     case "answer_choice":
@@ -1392,6 +1392,11 @@ export async function webInvoke<T = unknown>(
       })) as T;
     case "stock_chart":
       return (await client.call("StockChart", { symbol: strArg(args, "symbol"), range: strArg(args, "range") })) as T;
+
+    case "find_picture":
+      return (await client.call("FindPicture", { title: strArg(args, "title"), url: strArg(args, "url") })) as T;
+    case "distance_to":
+      return (await client.call("DistanceTo", { latitude: args.latitude, longitude: args.longitude })) as T;
 
     case "query_dashboard_tool":
       return (await client.call("QueryDashboardTool", args)) as T;

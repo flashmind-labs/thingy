@@ -37,7 +37,7 @@ mod vault;
 mod voice;
 
 pub use live_talk::TalkError;
-pub use notice::{Answer, ChartsBy, Draws, Message, Reach, Sight, UserNotice};
+pub use notice::{Answer, Draws, Message, Reach, Sight, UserNotice};
 pub(crate) use owner_models::openrouter_model;
 pub(crate) use vault::VaultProxy;
 pub use voice::LiveTranscription;
@@ -62,6 +62,7 @@ use crate::{
     protocol::{DeviceKind, SharedUse},
     store::{Account, Seat, SessionRef, Store},
     tools::Transitous,
+    tools::pictures::Pictures,
     tools::search::{SearchTool, WebAccess},
     voice::realtime::Brains,
     voice::stt::{RealtimeStt, Unavailable},
@@ -176,6 +177,8 @@ pub struct App {
     /// One lock per chat, so its memory captures run in order.
     captures: Mutex<HashMap<Uuid, Arc<AsyncMutex<()>>>>,
     /// One lock per chat, so it is compacted once at a time.
+    /// Pictures found for cards.
+    pictures: Pictures,
     compactions: Mutex<HashMap<Uuid, Arc<AsyncMutex<()>>>>,
 }
 
@@ -425,8 +428,15 @@ impl App {
             background_models,
             captures: Mutex::default(),
             compactions: Mutex::default(),
+            pictures: Pictures::default(),
             resuming: Default::default(),
         })
+    }
+
+    /// A picture for a card of `title`, whose page is `url`.
+    pub(crate) async fn find_picture(&self, user: &User, title: &str, url: &str) -> Option<String> {
+        let web = self.web_access(user).await;
+        self.pictures.find(title, url, web.search.as_deref()).await
     }
 
     /// What `user`'s turns reach the web with: their own Firecrawl key, or else

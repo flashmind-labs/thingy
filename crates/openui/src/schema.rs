@@ -27,6 +27,11 @@ pub enum Component {
     #[strum(serialize = "KV")]
     Kv,
     ProductRow,
+    Cards,
+    ProductCard,
+    PlaceCard,
+    MediaCard,
+    EventCard,
     Table,
     BarChart,
     Bar,
@@ -74,6 +79,8 @@ pub enum Shape {
     List(&'static Shape),
     /// One of these components only.
     Components(&'static [Component]),
+    /// A plain object with these fields, none of them required.
+    Object(&'static [Param]),
     /// A union with data in it (`string | number | Badge`, an action), not checked.
     Union,
 }
@@ -100,6 +107,55 @@ const fn param(name: &'static str, required: bool, shape: Shape) -> Param {
         shape,
     }
 }
+
+/// What a card may say besides its title and page.
+const PRODUCT: &[Param] = &[
+    param("store", false, Shape::Str),
+    param("price", false, Shape::Num),
+    param("was", false, Shape::Num),
+    param("currency", false, Shape::Str),
+    param("image", false, Shape::Str),
+    param("rating", false, Shape::Num),
+    param("reviews", false, Shape::Num),
+    param("note", false, Shape::Str),
+];
+const PLACE: &[Param] = &[
+    param("subtitle", false, Shape::Str),
+    param("facts", false, STR_LIST),
+    param("image", false, Shape::Str),
+    param("rating", false, Shape::Num),
+    param("reviews", false, Shape::Num),
+    param("note", false, Shape::Str),
+    param("address", false, Shape::Str),
+    param("lat", false, Shape::Num),
+    param("lng", false, Shape::Num),
+    param("hours", false, Shape::Str),
+    param("open", false, Shape::Bool),
+    param("booking", false, Shape::Str),
+];
+const MEDIA: &[Param] = &[
+    param("subtitle", false, Shape::Str),
+    param("facts", false, STR_LIST),
+    param("image", false, Shape::Str),
+    param("rating", false, Shape::Num),
+    param("reviews", false, Shape::Num),
+    param("note", false, Shape::Str),
+    param("year", false, Shape::Num),
+    param("creator", false, Shape::Str),
+    param("watch", false, Shape::Str),
+    param("watchUrl", false, Shape::Str),
+];
+const EVENT: &[Param] = &[
+    param("subtitle", false, Shape::Str),
+    param("facts", false, STR_LIST),
+    param("image", false, Shape::Str),
+    param("rating", false, Shape::Num),
+    param("reviews", false, Shape::Num),
+    param("note", false, Shape::Str),
+    param("start", false, Shape::Str),
+    param("venue", false, Shape::Str),
+    param("tickets", false, Shape::Str),
+];
 
 impl Component {
     /// Every component, in the library's order.
@@ -180,6 +236,36 @@ impl Component {
                 param("image", false, Shape::Str),
                 param("badge", false, Shape::Scalar),
                 param("tone", false, TONE),
+            ],
+            Cards => params![param(
+                "cards",
+                true,
+                Shape::List(&Shape::Components(&[
+                    ProductCard,
+                    PlaceCard,
+                    MediaCard,
+                    EventCard
+                ]))
+            )],
+            ProductCard => params![
+                param("title", true, Shape::Str),
+                param("url", true, Shape::Str),
+                param("details", false, Shape::Object(PRODUCT)),
+            ],
+            PlaceCard => params![
+                param("title", true, Shape::Str),
+                param("url", true, Shape::Str),
+                param("details", false, Shape::Object(PLACE)),
+            ],
+            MediaCard => params![
+                param("title", true, Shape::Str),
+                param("url", true, Shape::Str),
+                param("details", false, Shape::Object(MEDIA)),
+            ],
+            EventCard => params![
+                param("title", true, Shape::Str),
+                param("url", true, Shape::Str),
+                param("details", false, Shape::Object(EVENT)),
             ],
             Kv => params![
                 param("label", true, Shape::Str),
@@ -341,6 +427,7 @@ impl Shape {
                     .join("|"),
             ),
             Shape::List(_) => Some("array".into()),
+            Shape::Object(_) => Some("object".into()),
             Shape::Components([only]) => Some(only.to_string()),
             Shape::Any | Shape::Scalar | Shape::Components(_) | Shape::Union => None,
         }

@@ -60,3 +60,15 @@ test("the capsule is as tall as the notch and keeps the notch's space empty in i
   await emit(page, "avatar-notch", null);
   await expect.poll(() => pill.evaluate(el => el.clientHeight)).toBe(24);
 });
+
+test("a reply's cards show as rows in the capsule, and its block is never shown as words", async ({ page }) => {
+  const block = ["```openui", "root = Stack([picks])", "picks = Cards([a, b])", 'a = PlaceCard("Corner Cafe", "https://cafe.example.test", {address: "Main Street 5"})', 'b = ProductCard("Sunrise Tee", "https://shop.example.test/tee", {price: 45, currency: "EUR"})', "```"].join("\n");
+  const pill = page.locator("#pill");
+
+  await openDocked(page, view({ phase: "thinking", reply: `Try these.\n\n${block.slice(0, 60)}`, line: `Try these.\n\n${block.slice(0, 60)}` }));
+  await expect(pill.locator("#reply")).toHaveText("Try these.");
+
+  await openDocked(page, view({ reply: `Try these.\n\n${block}`, line: `Try these.\n\n${block}` }));
+  await expect(pill.locator(".lprowitem")).toContainText(["Corner Cafe", "Sunrise Tee"]);
+  await expect(pill.locator("#reply")).toHaveText("Try these.");
+});

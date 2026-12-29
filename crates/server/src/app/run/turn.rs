@@ -255,7 +255,6 @@ impl App {
                 draws: message.draws,
                 transitous: self.tools.transitous.clone(),
             },
-            &web,
         );
 
         let allow_builtin = |tool: BotTool| bot.as_ref().is_none_or(|b| b.has_builtin(tool));
@@ -273,11 +272,7 @@ impl App {
             }
             if !bot.has_builtin(BotTool::Charts) {
                 registry.remove("show");
-                registry.remove("show_chart");
-                registry.remove("show_stock_chart");
                 registry.remove(tools::STOCK_QUOTE);
-                registry.remove("show_products");
-                registry.remove("show_cards");
             }
         }
 

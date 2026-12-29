@@ -620,11 +620,17 @@ pub(super) fn fallback(title: &str, body: &str) -> String {
     }
 }
 
-/// Text without markdown marks, links and line breaks.
+/// Text without markdown marks, fenced blocks, links and line breaks.
 pub(super) fn plain(text: &str) -> String {
     let mut out = Vec::new();
+    let mut in_block = false;
+    let lines = text.lines().filter(|line| {
+        let fence = line.trim_start().starts_with("```");
+        in_block ^= fence;
+        !fence && !in_block
+    });
 
-    for word in text.split_whitespace() {
+    for word in lines.flat_map(str::split_whitespace) {
         // A markdown link keeps its words: [the invoice](https://...).
         let word = match word.find("](") {
             Some(at) => &word[..at],

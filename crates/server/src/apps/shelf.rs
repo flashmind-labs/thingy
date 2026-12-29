@@ -122,17 +122,10 @@ pub(crate) fn built_in_groups() -> impl Iterator<Item = Group> {
             &["dashboard_save", "dashboard_list", "dashboard_delete"],
         ),
         (
-            "cards",
-            "Cards and charts",
-            "Show products, recommendations (places, films, books, events), charts and \
-             stock prices",
-            &[
-                "show_products",
-                "show_cards",
-                "show_chart",
-                "show_stock_chart",
-                "stock_quote",
-            ],
+            "stocks",
+            "Stock prices",
+            "The latest price of a stock, fund, index, currency or crypto",
+            &["stock_quote"],
         ),
         (
             "listeners",

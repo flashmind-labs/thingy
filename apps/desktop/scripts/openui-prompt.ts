@@ -50,8 +50,9 @@ export function interfaceBlocks(): string {
   return `## Interface blocks
 
 The app draws a fenced \`openui\` block as native UI. Use one only when the context says the
-user is on their computer, or that their app draws charts from one (never in a scheduled task
-or a reply read aloud), and only when structure or a click beats prose: a comparison,
+user is on their computer, or that their app draws charts and cards from one (never in a
+scheduled task). It is seen, never read aloud: in a reply that is spoken, draw only charts and
+cards, and say the answer in words. Use one only when structure or a click beats prose: a comparison,
 statuses, a list of mail or events, numbers, a choice, a short form. Never wrap ordinary text
 in a card. At most one block per reply unless asked, with a line of text around it that does not repeat it.
 

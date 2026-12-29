@@ -67,8 +67,8 @@ requests! {
     /// then may the turn ask the user to sign in there.
     /// `trips` says the app draws a `show_route` result; without it the turn has
     /// no such tool.
-    /// `openui_charts` says the app draws `StockChart` and bars of several
-    /// series in OpenUI blocks; the turn then has no chart tools.
+    /// `openui` says the app draws `StockChart` and `Cards` in OpenUI blocks;
+    /// only then is the turn told to use them.
     2 Chat {
         session_id: Uuid,
         request_id: Uuid,
@@ -107,7 +107,7 @@ requests! {
         #[serde(default)]
         trips: bool,
         #[serde(default)]
-        openui_charts: bool,
+        openui: bool,
     } => Stream<Event>
     3 GetRun { id: String } => Call<Run>
     4 CancelRun { id: String } => Call<()>
@@ -199,9 +199,9 @@ requests! {
     /// session"); for a card of background work in the chat, such as a
     /// coding agent's question, its later cards of the same kind are
     /// allowed too. Servers from before it allow once. `secrets`,
-    /// `choices`, `browser`, `trips` and `openui_charts` as for `Chat`, for
+    /// `choices`, `browser`, `trips` and `openui` as for `Chat`, for
     /// the run it resumes.
-    40 AnswerApproval { session_id: Uuid, query_id: String, decision: ApprovalDecision, #[serde(default)] for_session: bool, #[serde(default)] secrets: bool, #[serde(default)] choices: bool, #[serde(default)] browser: bool, #[serde(default)] trips: bool, #[serde(default)] openui_charts: bool } => Call<Run>
+    40 AnswerApproval { session_id: Uuid, query_id: String, decision: ApprovalDecision, #[serde(default)] for_session: bool, #[serde(default)] secrets: bool, #[serde(default)] choices: bool, #[serde(default)] browser: bool, #[serde(default)] trips: bool, #[serde(default)] openui: bool } => Call<Run>
     /// The models the caller can pick for their own turns.
     41 GetModels {} => Call<Models>
     /// Picks the model for the caller's turns.
@@ -329,8 +329,8 @@ requests! {
     /// Turns agents on or off for every user. Ignored now: there are no
     /// agents to turn on.
     86 SetAgents { enabled: bool } => Call<Agents>
-    /// The price chart of `symbol` over `range`, as `show_stock_chart`
-    /// draws it, for a chart's range buttons.
+    /// The price chart of `symbol` over `range`, as the
+    /// `StockChart` component draws it.
     87 StockChart { symbol: String, range: ChartRange } => Call<Chart>
     /// A code another device scans or types to join the caller's account,
     /// bringing its own account's chats, memories and devices along.
@@ -1990,6 +1990,8 @@ requests! {
         browser: bool,
         #[serde(default)]
         trips: bool,
+        #[serde(default)]
+        openui: bool,
     } => Stream<Event>
     /// Moves the added server `id`, one that runs on the user's computer, to
     /// `computer`, a `LinkedDevice::id`. It stays where it was when it does not
@@ -2069,6 +2071,12 @@ requests! {
         #[serde(default)] agent: Option<AgentName>,
         #[serde(default)] model: Option<String>,
     } => Call<UsageBreakdown>
+    /// A web address of a picture of `title`, found on its page `url` or by a search of that
+    /// site; none when there is none. For a card whose own picture is missing or does not load.
+    593 FindPicture { title: String, url: String } => Call<Option<String>>
+    /// How many metres a place is from where the caller was in the last hours; none when that is
+    /// not known, or when it is too far for a distance to say much.
+    594 DistanceTo { latitude: f64, longitude: f64 } => Call<Option<u32>>
     /// Who may use the server, and what the admin shares with them. A member gets only what is
     /// shared. Servers from before it do not answer it, and the app offers no people.
     600 GetServerPeople {} => Call<ServerPeople>

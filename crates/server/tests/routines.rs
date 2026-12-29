@@ -581,7 +581,7 @@ async fn setup_tools_load_when_a_search_finds_them() {
     let first = h.model.turn("find:+bot_ create");
     assert!(first.deferred.iter().any(|name| name == "bot_create"));
     assert!(first.deferred.iter().any(|name| name == "mcp_add"));
-    assert!(first.deferred.iter().any(|name| name == "show_products"));
+    assert!(first.deferred.iter().any(|name| name == "mcp_list"));
     assert!(!first.deferred.iter().any(|name| name == "bot_call"));
     assert!(first.text.contains("- Custom bots (`bot_`, 4 tools)"));
 

@@ -1,0 +1,298 @@
+[
+ {
+  "chars": 21,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [
+   "picks"
+  ],
+  "errors": []
+ },
+ {
+  "chars": 22,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [
+   "picks"
+  ],
+  "errors": []
+ },
+ {
+  "chars": 65,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [
+   "tee",
+   "cafe",
+   "film",
+   "gig",
+   "bare"
+  ],
+  "errors": []
+ },
+ {
+  "chars": 66,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [
+   "tee",
+   "cafe",
+   "film",
+   "gig",
+   "bare"
+  ],
+  "errors": []
+ },
+ {
+  "chars": 87,
+  "hasRoot": true,
+  "incomplete": true,
+  "unresolved": [
+   "cafe",
+   "film",
+   "gig",
+   "bare"
+  ],
+  "errors": [
+   "missing required field \"/url\" — signature: ProductCard(title*: string, url*: string, details: object)"
+  ]
+ },
+ {
+  "chars": 177,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [
+   "cafe",
+   "film",
+   "gig",
+   "bare"
+  ],
+  "errors": []
+ },
+ {
+  "chars": 178,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [
+   "cafe",
+   "film",
+   "gig",
+   "bare"
+  ],
+  "errors": []
+ },
+ {
+  "chars": 198,
+  "hasRoot": true,
+  "incomplete": true,
+  "unresolved": [
+   "film",
+   "gig",
+   "bare"
+  ],
+  "errors": [
+   "missing required field \"/url\" — signature: PlaceCard(title*: string, url*: string, details: object)"
+  ]
+ },
+ {
+  "chars": 249,
+  "hasRoot": true,
+  "incomplete": true,
+  "unresolved": [
+   "film",
+   "gig",
+   "bare"
+  ],
+  "errors": []
+ },
+ {
+  "chars": 250,
+  "hasRoot": true,
+  "incomplete": true,
+  "unresolved": [
+   "film",
+   "gig",
+   "bare"
+  ],
+  "errors": []
+ },
+ {
+  "chars": 309,
+  "hasRoot": true,
+  "incomplete": true,
+  "unresolved": [
+   "film",
+   "gig",
+   "bare"
+  ],
+  "errors": [
+   "field \"/details/facts\" expects array but got string",
+   "field \"/details/open\" expects boolean but got string"
+  ]
+ },
+ {
+  "chars": 310,
+  "hasRoot": true,
+  "incomplete": true,
+  "unresolved": [
+   "film",
+   "gig",
+   "bare"
+  ],
+  "errors": [
+   "field \"/details/facts\" expects array but got string",
+   "field \"/details/open\" expects boolean but got string"
+  ]
+ },
+ {
+  "chars": 313,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [
+   "film",
+   "gig",
+   "bare"
+  ],
+  "errors": [
+   "field \"/details/facts\" expects array but got string",
+   "field \"/details/open\" expects boolean but got string"
+  ]
+ },
+ {
+  "chars": 314,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [
+   "film",
+   "gig",
+   "bare"
+  ],
+  "errors": [
+   "field \"/details/facts\" expects array but got string",
+   "field \"/details/open\" expects boolean but got string"
+  ]
+ },
+ {
+  "chars": 334,
+  "hasRoot": true,
+  "incomplete": true,
+  "unresolved": [
+   "gig",
+   "bare"
+  ],
+  "errors": [
+   "field \"/details/facts\" expects array but got string",
+   "field \"/details/open\" expects boolean but got string",
+   "missing required field \"/url\" — signature: MediaCard(title*: string, url*: string, details: object)"
+  ]
+ },
+ {
+  "chars": 376,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [
+   "gig",
+   "bare"
+  ],
+  "errors": [
+   "field \"/details/facts\" expects array but got string",
+   "field \"/details/open\" expects boolean but got string",
+   "field \"/details\" expects object but got string"
+  ]
+ },
+ {
+  "chars": 377,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [
+   "gig",
+   "bare"
+  ],
+  "errors": [
+   "field \"/details/facts\" expects array but got string",
+   "field \"/details/open\" expects boolean but got string",
+   "field \"/details\" expects object but got string"
+  ]
+ },
+ {
+  "chars": 396,
+  "hasRoot": true,
+  "incomplete": true,
+  "unresolved": [
+   "bare"
+  ],
+  "errors": [
+   "field \"/details/facts\" expects array but got string",
+   "field \"/details/open\" expects boolean but got string",
+   "field \"/details\" expects object but got string",
+   "missing required field \"/url\" — signature: EventCard(title*: string, url*: string, details: object)"
+  ]
+ },
+ {
+  "chars": 440,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [
+   "bare"
+  ],
+  "errors": [
+   "field \"/details/facts\" expects array but got string",
+   "field \"/details/open\" expects boolean but got string",
+   "field \"/details\" expects object but got string",
+   "field \"/details/start\" expects string but got number"
+  ]
+ },
+ {
+  "chars": 441,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [
+   "bare"
+  ],
+  "errors": [
+   "field \"/details/facts\" expects array but got string",
+   "field \"/details/open\" expects boolean but got string",
+   "field \"/details\" expects object but got string",
+   "field \"/details/start\" expects string but got number"
+  ]
+ },
+ {
+  "chars": 461,
+  "hasRoot": true,
+  "incomplete": true,
+  "unresolved": [],
+  "errors": [
+   "field \"/details/facts\" expects array but got string",
+   "field \"/details/open\" expects boolean but got string",
+   "field \"/details\" expects object but got string",
+   "field \"/details/start\" expects string but got number",
+   "missing required field \"/url\" — signature: PlaceCard(title*: string, url*: string, details: object)"
+  ]
+ },
+ {
+  "chars": 468,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [],
+  "errors": [
+   "field \"/details/facts\" expects array but got string",
+   "field \"/details/open\" expects boolean but got string",
+   "field \"/details\" expects object but got string",
+   "field \"/details/start\" expects string but got number",
+   "missing required field \"/url\" — signature: PlaceCard(title*: string, url*: string, details: object)"
+  ]
+ },
+ {
+  "chars": 469,
+  "hasRoot": true,
+  "incomplete": false,
+  "unresolved": [],
+  "errors": [
+   "field \"/details/facts\" expects array but got string",
+   "field \"/details/open\" expects boolean but got string",
+   "field \"/details\" expects object but got string",
+   "field \"/details/start\" expects string but got number",
+   "missing required field \"/url\" — signature: PlaceCard(title*: string, url*: string, details: object)"
+  ]
+ }
+]

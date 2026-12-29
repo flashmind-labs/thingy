@@ -177,7 +177,8 @@ ffi_structs! {
 }
 
 ffi_structs! {
-    /// A chart under a reply, as `show_chart` and `show_stock_chart` return it
+    /// A chart under a reply, as the answer to `StockChart` and, in older chats, a result of
+    /// `show_chart` and `show_stock_chart`
     /// in their tool result and `StockChart` answers it.
     pub struct Chart {
         pub title: String,

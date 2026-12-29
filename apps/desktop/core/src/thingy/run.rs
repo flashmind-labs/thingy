@@ -87,6 +87,7 @@ impl LiveAsk {
             choices: true,
             browser: true,
             trips: true,
+            openui: true,
         }
     }
 }
@@ -456,7 +457,7 @@ impl Thingy {
             agents: true,
             browser: true,
             trips: true,
-            openui_charts: true,
+            openui: true,
         };
         let session = session_id.to_string();
         let from = RunSource::Chat(Box::new(chat));
@@ -600,7 +601,7 @@ impl Thingy {
                 choices: true,
                 browser: true,
                 trips: true,
-                openui_charts: true,
+                openui: true,
             })
             .await?;
         Ok(run.id)

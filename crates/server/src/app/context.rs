@@ -1,6 +1,6 @@
 //! The developer message each turn starts with.
 
-use super::{App, ChartsBy, Message};
+use super::{App, Message};
 use crate::{
     account::user::User,
     apps::shelf::Shelf,
@@ -168,12 +168,10 @@ impl App {
             None
         };
 
-        let charts = match input.bot {
-            Some(bot) if !bot.has_builtin(BotTool::Charts) => ChartsBy::Nothing,
-            _ => input.message.draws.charts,
-        };
+        let openui = input.message.draws.openui
+            && input.bot.is_none_or(|bot| bot.has_builtin(BotTool::Charts));
         let sections = StatefulSections {
-            client: Some(client_block(input.message, charts)),
+            client: Some(client_block(input.message, openui)),
             apps: apps_line(input.apps),
             bots,
             shelf: input.shelf.shelved_context(),
@@ -319,22 +317,39 @@ fn last_ctx_hashes(chat: &Conversation) -> BTreeMap<String, String> {
         .unwrap_or_default()
 }
 
-/// How to draw a chart without loading the `openui` skill first.
-const OPENUI_CHARTS: &str = "\
-Their app draws charts from a fenced `openui` block in your reply, on the computer and the \
-phone. Chart only numbers a tool or page gave you in this chat, when they read better so. For a \
-stock, fund, index, currency or crypto price, get the numbers you write about with \
-`stock_quote`, then draw the chart, which reads its own prices:
+/// How to draw charts and cards without loading the `openui` skill first.
+const OPENUI: &str = "\
+Their app draws charts and cards from a fenced `openui` block in your reply, on the computer and \
+the phone. A block is seen, never read aloud, so a spoken reply may have one too: say the answer \
+in words and leave out what the block shows.
+Chart only numbers a tool or page gave you in this chat, when they read better so. For a stock, \
+fund, index, currency or crypto price, get the numbers you write about with `stock_quote`, then \
+draw the chart, which reads its own prices:
 ```openui
 root = Stack([chart])
 chart = StockChart([\"AAPL\"], \"1mo\")
 ```
 For other numbers, the chart is one of these, the last argument `\"bar\"` for bars side by side:
 `LineChart(\"Rain\", [Line(\"Porto\", [3, 8]), Line(\"Lisbon\", [1, 2])], \"mm\", [\"Mon\", \"Tue\"], \"bar\")`
-`LineChart(\"Weight\", [Line(\"You\", [{time: \"2026-10-01\", value: 71.5}])], \"kg\")`";
+`LineChart(\"Weight\", [Line(\"You\", [{time: \"2026-10-01\", value: 71.5}])], \"kg\")`
+When the user is shopping, or you recommend places to eat, drink or visit, films, shows, books, \
+events or anything else to pick from, search first, then show two to five as cards:
+```openui
+root = Stack([picks])
+picks = Cards([a, b])
+a = PlaceCard(\"Example Cafe\", \"https://example.com/cafe\", {subtitle: \"Coffee, Main Street\", facts: [\"€€\"], rating: 4.6, reviews: 812, note: \"Quiet in the morning\", address: \"Main Street 5\", lat: 41.4, lng: 2.17, hours: \"Open until 20:00\", open: true, booking: \"https://example.com/book\"})
+b = PlaceCard(\"Example Bar\", \"https://example.com/bar\")
+```
+The other cards take a title, a url and their own details:
+`ProductCard(title, url, {store, price: 45, was: 60, currency: \"EUR\", image, rating, reviews, note})`
+`MediaCard(title, url, {subtitle, year: 2022, creator, watch: \"Filmin\", watchUrl, image, facts, rating, reviews, note})` for a film, show, book or podcast
+`EventCard(title, url, {subtitle, start: \"2026-10-18T21:00:00+02:00\", venue, tickets: \"https://...\", image, facts, note})`
+The url is the thing's own page. Give only what a tool or page gave you and leave out a detail you \
+do not know; a missing picture is looked for. Keep the reply short: what you looked for and which \
+one you would pick, without repeating the cards.";
 
 /// Client platform and rendering capability instructions for the turn.
-fn client_block(message: &Message, charts: ChartsBy) -> String {
+fn client_block(message: &Message, openui: bool) -> String {
     let mut lines = Vec::new();
 
     if let Some(platform) = message.platform {
@@ -349,15 +364,14 @@ fn client_block(message: &Message, charts: ChartsBy) -> String {
         );
     }
 
-    match charts {
-        ChartsBy::Nothing => {}
-        ChartsBy::Tools => lines.push(
-            "Their app draws charts under your reply: use show_stock_chart for a stock, \
-             index, currency or crypto price, and show_chart for numbers a tool or page \
-             gave you that read better as a chart."
-                .to_owned(),
-        ),
-        ChartsBy::OpenUi => lines.push(OPENUI_CHARTS.to_owned()),
+    if openui {
+        lines.push(OPENUI.to_owned());
+
+        if message.origin == (DeviceKind::Phone {}) {
+            lines.push(
+                "For a single place the user will go to, open_maps is still right.".to_owned(),
+            );
+        }
     }
 
     if message.draws.trips {
@@ -370,22 +384,6 @@ fn client_block(message: &Message, charts: ChartsBy) -> String {
     }
 
     lines.push(sources_line(message.draws.sources).to_owned());
-
-    if message.draws.cards {
-        lines.push(format!(
-            "Their app draws recommendation cards under your reply. When you recommend \
-             places to eat, drink or visit, films, shows, books, events or anything else \
-             to pick from, search first, then call show_cards with two to five, each with \
-             its real page URL and the part for its kind. Keep the reply short: what you \
-             looked for and which one you would pick, without repeating the cards' details. \
-             Products still go in show_products.{}",
-            if message.origin == (DeviceKind::Phone {}) {
-                " For a single place the user will go to, open_maps is still right."
-            } else {
-                ""
-            }
-        ));
-    }
 
     lines.join("\n")
 }

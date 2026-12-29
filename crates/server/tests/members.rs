@@ -269,7 +269,7 @@ async fn say(client: &Client, message: &str) -> Option<String> {
         progress: false,
         secrets: false,
         choices: false,
-        openui_charts: false,
+        openui: false,
         agents: false,
         thinking_pick: None,
         model_pick: None,

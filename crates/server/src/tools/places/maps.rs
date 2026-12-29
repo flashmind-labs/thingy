@@ -18,7 +18,7 @@ const MAX_PINS: usize = 8;
 /// A match farther than this from where a search looks is not near it.
 const NEARBY_M: f64 = 30_000.0;
 /// A location older than this does not say where the user is.
-const FRESH_LOCATION: TimeDelta = TimeDelta::hours(3);
+pub(crate) const FRESH_LOCATION: TimeDelta = TimeDelta::hours(3);
 
 /// Words a place's name is as often written without.
 const SMALL_WORDS: [&str; 21] = [

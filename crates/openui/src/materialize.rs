@@ -91,7 +91,12 @@ impl<'a> Materializer<'a> {
         match node {
             Node::Runtime(operands) => Node::Runtime(all(operands)),
             Node::Array(items) => Node::Array(all(items)),
-            Node::Object(values) => Node::Object(all(values)),
+            Node::Object(fields) => Node::Object(
+                fields
+                    .iter()
+                    .map(|(key, node)| (key.clone(), self.expr_scoped(node, scoped)))
+                    .collect(),
+            ),
             Node::Call(call) => self.expr_call(call, scoped),
             Node::Ref(name) if !scoped.contains(name) => self
                 .resolve(name, |node| node, |this| &mut this.exprs, Self::expr)
@@ -157,13 +162,12 @@ impl<'a> Materializer<'a> {
 
                 Value::List(values)
             }
-            Node::Object(values) => {
-                for value in values {
-                    self.value(value);
-                }
-
-                Value::Object
-            }
+            Node::Object(fields) => Value::Object(
+                fields
+                    .iter()
+                    .map(|(key, node)| (key.clone(), self.value(node)))
+                    .collect(),
+            ),
             Node::Call(call) => self.value_call(call),
             Node::Query(_) | Node::Runtime(_) => Value::Expr(self.expr(node)),
         }

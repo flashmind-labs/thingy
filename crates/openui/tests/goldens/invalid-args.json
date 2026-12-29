@@ -306,7 +306,7 @@
    "missing required field \"/text\" — signature: Callout(tone*: \"ok\"|\"warn\"|\"err\"|\"accent\"|\"muted\", text*: string, title: string)",
    "Heading takes 2 arg(s), got 3 (1 excess dropped)",
    "field \"/rows/0\" expects Row | KV | ProductRow but got string",
-   "Unknown component \"Fancy\" — not found in catalog or builtins. Available components: Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, Image, Badge, Callout, Stat, List, Row, KV, ProductRow, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, Event, Map, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice"
+   "Unknown component \"Fancy\" — not found in catalog or builtins. Available components: Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, Image, Badge, Callout, Stat, List, Row, KV, ProductRow, Cards, ProductCard, PlaceCard, MediaCard, EventCard, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, Event, Map, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice"
   ]
  },
  {
@@ -324,7 +324,7 @@
    "field \"/tone\" expects one of [\"ok\", \"warn\", \"err\", \"accent\", \"muted\"] but got \"loud\"",
    "Heading takes 2 arg(s), got 3 (1 excess dropped)",
    "field \"/rows/0\" expects Row | KV | ProductRow but got string",
-   "Unknown component \"Fancy\" — not found in catalog or builtins. Available components: Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, Image, Badge, Callout, Stat, List, Row, KV, ProductRow, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, Event, Map, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice"
+   "Unknown component \"Fancy\" — not found in catalog or builtins. Available components: Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, Image, Badge, Callout, Stat, List, Row, KV, ProductRow, Cards, ProductCard, PlaceCard, MediaCard, EventCard, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, Event, Map, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice"
   ]
  },
  {
@@ -342,7 +342,7 @@
    "field \"/tone\" expects one of [\"ok\", \"warn\", \"err\", \"accent\", \"muted\"] but got \"loud\"",
    "Heading takes 2 arg(s), got 3 (1 excess dropped)",
    "field \"/rows/0\" expects Row | KV | ProductRow but got string",
-   "Unknown component \"Fancy\" — not found in catalog or builtins. Available components: Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, Image, Badge, Callout, Stat, List, Row, KV, ProductRow, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, Event, Map, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice"
+   "Unknown component \"Fancy\" — not found in catalog or builtins. Available components: Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, Image, Badge, Callout, Stat, List, Row, KV, ProductRow, Cards, ProductCard, PlaceCard, MediaCard, EventCard, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, Event, Map, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice"
   ]
  },
  {
@@ -357,7 +357,7 @@
    "missing required field \"/text\" — signature: Callout(tone*: \"ok\"|\"warn\"|\"err\"|\"accent\"|\"muted\", text*: string, title: string)",
    "Heading takes 2 arg(s), got 3 (1 excess dropped)",
    "field \"/rows/0\" expects Row | KV | ProductRow but got string",
-   "Unknown component \"Fancy\" — not found in catalog or builtins. Available components: Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, Image, Badge, Callout, Stat, List, Row, KV, ProductRow, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, Event, Map, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice",
+   "Unknown component \"Fancy\" — not found in catalog or builtins. Available components: Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, Image, Badge, Callout, Stat, List, Row, KV, ProductRow, Cards, ProductCard, PlaceCard, MediaCard, EventCard, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, Event, Map, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice",
    "missing required field \"/value\" — signature: Stat(label*: string, value*, detail: string, tone: \"ok\"|\"warn\"|\"err\"|\"accent\"|\"muted\")"
   ]
  },
@@ -375,7 +375,7 @@
    "field \"/tone\" expects one of [\"ok\", \"warn\", \"err\", \"accent\", \"muted\"] but got \"loud\"",
    "Heading takes 2 arg(s), got 3 (1 excess dropped)",
    "field \"/rows/0\" expects Row | KV | ProductRow but got string",
-   "Unknown component \"Fancy\" — not found in catalog or builtins. Available components: Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, Image, Badge, Callout, Stat, List, Row, KV, ProductRow, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, Event, Map, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice",
+   "Unknown component \"Fancy\" — not found in catalog or builtins. Available components: Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, Image, Badge, Callout, Stat, List, Row, KV, ProductRow, Cards, ProductCard, PlaceCard, MediaCard, EventCard, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, Event, Map, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice",
    "missing required field \"/value\" — signature: Stat(label*: string, value*, detail: string, tone: \"ok\"|\"warn\"|\"err\"|\"accent\"|\"muted\")"
   ]
  },
@@ -393,7 +393,7 @@
    "field \"/tone\" expects one of [\"ok\", \"warn\", \"err\", \"accent\", \"muted\"] but got \"loud\"",
    "Heading takes 2 arg(s), got 3 (1 excess dropped)",
    "field \"/rows/0\" expects Row | KV | ProductRow but got string",
-   "Unknown component \"Fancy\" — not found in catalog or builtins. Available components: Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, Image, Badge, Callout, Stat, List, Row, KV, ProductRow, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, Event, Map, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice",
+   "Unknown component \"Fancy\" — not found in catalog or builtins. Available components: Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, Image, Badge, Callout, Stat, List, Row, KV, ProductRow, Cards, ProductCard, PlaceCard, MediaCard, EventCard, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, Event, Map, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice",
    "missing required field \"/value\" — signature: Stat(label*: string, value*, detail: string, tone: \"ok\"|\"warn\"|\"err\"|\"accent\"|\"muted\")"
   ]
  },
@@ -410,7 +410,7 @@
    "field \"/tone\" expects one of [\"ok\", \"warn\", \"err\", \"accent\", \"muted\"] but got \"loud\"",
    "Heading takes 2 arg(s), got 3 (1 excess dropped)",
    "field \"/rows/0\" expects Row | KV | ProductRow but got string",
-   "Unknown component \"Fancy\" — not found in catalog or builtins. Available components: Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, Image, Badge, Callout, Stat, List, Row, KV, ProductRow, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, Event, Map, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice",
+   "Unknown component \"Fancy\" — not found in catalog or builtins. Available components: Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, Image, Badge, Callout, Stat, List, Row, KV, ProductRow, Cards, ProductCard, PlaceCard, MediaCard, EventCard, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, Event, Map, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice",
    "missing required field \"/value\" — signature: Stat(label*: string, value*, detail: string, tone: \"ok\"|\"warn\"|\"err\"|\"accent\"|\"muted\")",
    "Divider takes 0 arg(s), got 1 (1 excess dropped)"
   ]
@@ -428,7 +428,7 @@
    "field \"/tone\" expects one of [\"ok\", \"warn\", \"err\", \"accent\", \"muted\"] but got \"loud\"",
    "Heading takes 2 arg(s), got 3 (1 excess dropped)",
    "field \"/rows/0\" expects Row | KV | ProductRow but got string",
-   "Unknown component \"Fancy\" — not found in catalog or builtins. Available components: Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, Image, Badge, Callout, Stat, List, Row, KV, ProductRow, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, Event, Map, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice",
+   "Unknown component \"Fancy\" — not found in catalog or builtins. Available components: Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, Image, Badge, Callout, Stat, List, Row, KV, ProductRow, Cards, ProductCard, PlaceCard, MediaCard, EventCard, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, Event, Map, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice",
    "missing required field \"/value\" — signature: Stat(label*: string, value*, detail: string, tone: \"ok\"|\"warn\"|\"err\"|\"accent\"|\"muted\")",
    "Divider takes 0 arg(s), got 1 (1 excess dropped)"
   ]
@@ -444,7 +444,7 @@
    "field \"/tone\" expects one of [\"ok\", \"warn\", \"err\", \"accent\", \"muted\"] but got \"loud\"",
    "Heading takes 2 arg(s), got 3 (1 excess dropped)",
    "field \"/rows/0\" expects Row | KV | ProductRow but got string",
-   "Unknown component \"Fancy\" — not found in catalog or builtins. Available components: Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, Image, Badge, Callout, Stat, List, Row, KV, ProductRow, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, Event, Map, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice",
+   "Unknown component \"Fancy\" — not found in catalog or builtins. Available components: Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, Image, Badge, Callout, Stat, List, Row, KV, ProductRow, Cards, ProductCard, PlaceCard, MediaCard, EventCard, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, Event, Map, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice",
    "missing required field \"/value\" — signature: Stat(label*: string, value*, detail: string, tone: \"ok\"|\"warn\"|\"err\"|\"accent\"|\"muted\")",
    "Divider takes 0 arg(s), got 1 (1 excess dropped)"
   ]
@@ -460,7 +460,7 @@
    "field \"/tone\" expects one of [\"ok\", \"warn\", \"err\", \"accent\", \"muted\"] but got \"loud\"",
    "Heading takes 2 arg(s), got 3 (1 excess dropped)",
    "field \"/rows/0\" expects Row | KV | ProductRow but got string",
-   "Unknown component \"Fancy\" — not found in catalog or builtins. Available components: Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, Image, Badge, Callout, Stat, List, Row, KV, ProductRow, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, Event, Map, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice",
+   "Unknown component \"Fancy\" — not found in catalog or builtins. Available components: Stack, Grid, Split, Section, Card, Divider, Tabs, Tab, Heading, Text, Image, Badge, Callout, Stat, List, Row, KV, ProductRow, Cards, ProductCard, PlaceCard, MediaCard, EventCard, Table, BarChart, Bar, LineChart, Line, StockChart, Timeline, Event, Map, Pin, Actions, Button, Link, Form, Input, TextArea, Select, Toggle, Choice",
    "missing required field \"/value\" — signature: Stat(label*: string, value*, detail: string, tone: \"ok\"|\"warn\"|\"err\"|\"accent\"|\"muted\")",
    "Divider takes 0 arg(s), got 1 (1 excess dropped)"
   ]
