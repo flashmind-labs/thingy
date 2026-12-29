@@ -543,7 +543,8 @@ async fn a_tool_of_a_large_server_is_found_and_stays_loaded_with_its_card() {
     h.run(typed(chat, "mail:later")).await;
 
     let first = h.model.turn("find:+office send");
-    assert_eq!(first.deferred.len(), 41);
+    let of_office = |name: &&String| name.starts_with("MCP_OFFICE_");
+    assert_eq!(first.deferred.iter().filter(of_office).count(), 41);
     assert!(first.found.is_empty());
     assert!(first.text.contains("- Office (`MCP_OFFICE_`, 41 tools)"));
     assert!(!first.text.contains("Sign every mail."));
@@ -567,6 +568,24 @@ async fn a_tool_of_a_large_server_is_found_and_stays_loaded_with_its_card() {
     h.run(allow).await;
     let shown = h.user.session_messages(chat).await.unwrap().unwrap();
     assert_eq!(times(&format!("{shown:?}"), "MAIL_WAS_SENT"), 1);
+}
+
+#[tokio::test]
+async fn setup_tools_load_when_a_search_finds_them() {
+    let h = Harness::new().await;
+    let chat = Uuid::new_v4();
+
+    h.run(typed(chat, "find:+bot_ create")).await;
+    h.run(typed(chat, "say:later")).await;
+
+    let first = h.model.turn("find:+bot_ create");
+    assert!(first.deferred.iter().any(|name| name == "bot_create"));
+    assert!(first.deferred.iter().any(|name| name == "mcp_add"));
+    assert!(!first.deferred.iter().any(|name| name == "bot_call"));
+    assert!(first.text.contains("- Custom bots (`bot_`, 4 tools)"));
+
+    let second = h.model.turn("say:later");
+    assert!(second.found.iter().any(|name| name == "bot_create"));
 }
 
 #[tokio::test]

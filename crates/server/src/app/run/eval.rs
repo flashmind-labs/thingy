@@ -761,8 +761,14 @@ impl App {
         }
 
         dry_run(&mut registry, apps.judge.clone(), blocked);
-        // Apps with many tools are deferred, as in a turn.
-        let shelf = Shelf::take(&mut registry, apps.groups.clone(), conversation);
+        // Apps with many tools and the setup tools are deferred, as in a turn.
+        let groups = apps
+            .groups
+            .iter()
+            .cloned()
+            .chain(shelf::setup_groups())
+            .collect();
+        let shelf = Shelf::take(&mut registry, groups, conversation);
         // Last, so that scripts call the dry tools.
         tools::js::register(&mut registry, Arc::new(()), None);
 

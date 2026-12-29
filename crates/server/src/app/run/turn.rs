@@ -37,7 +37,7 @@ use crate::{
     agent::tool_cost,
     apps::grants::{RequestGrantTool, RoutineGrants},
     apps::permissions::{self, ApprovalPayload, Approved, Rules},
-    apps::shelf::{Group, Shelf},
+    apps::shelf::{self, Group, Shelf},
     apps::{bound, kept, markdown},
     config::RoleModel,
     memory::memories::{self, Exchange, Turn, did},
@@ -951,6 +951,7 @@ impl App {
             .into_iter()
             .chain(mcp.groups)
             .chain(meshy_group)
+            .chain(shelf::setup_groups())
             .collect();
         let shelf = Shelf::take(&mut registry, groups, &conversation);
 

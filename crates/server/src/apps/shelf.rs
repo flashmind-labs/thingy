@@ -2,7 +2,8 @@
 //! MCP server that publishes instructions, is one line in the turn's context; its tools are
 //! deferred, and flashmind sends each one's schema only after [`NAME`] found it or the model
 //! called it. That holds for the rest of the chat, until it is compacted. Every tool can be found,
-//! and each keeps its own name, rules and cards.
+//! and each keeps its own name, rules and cards. Thingy's own tools that only set things up are
+//! deferred the same way, see [`setup_groups`].
 //!
 //! An MCP server's author may send instructions on how to use it. They are sanitized, indented,
 //! wrapped in `<mcp_instructions>` and delivered with the first of its tools that is found (or once
@@ -64,6 +65,74 @@ enum Members {
     Prefix(String),
     /// A Composio app's tools, by their slugs in upper case.
     Composio(HashSet<String>),
+    /// Built-in tools, by their names. They are deferred however few they are.
+    BuiltIn(&'static [&'static str]),
+}
+
+/// Built-in tools a chat rarely needs, which took over a quarter of every request's tool schemas.
+/// `bot_call` is not here: any message may be one to delegate.
+pub(crate) fn setup_groups() -> impl Iterator<Item = Group> {
+    [
+        (
+            "webhooks",
+            "Webhooks",
+            "Set up, change, list and delete inbound webhooks, and the server's public address",
+            &[
+                "webhook_create",
+                "webhook_update",
+                "webhook_list",
+                "webhook_delete",
+                "webhook_set_public_url",
+                "webhook_verify_public_url",
+            ][..],
+        ),
+        (
+            "triggers",
+            "App triggers",
+            "Run something when a connected app has an event, such as a new email",
+            &["trigger_create", "trigger_list", "trigger_delete"],
+        ),
+        (
+            "places",
+            "Saved places",
+            "Save, list and delete the user's places, and run a routine on arriving or leaving",
+            &["place_save", "place_list", "place_delete", "place_routine"],
+        ),
+        (
+            "bots",
+            "Custom bots",
+            "List, create, change and delete the user's bots",
+            &["bot_list", "bot_create", "bot_update", "bot_delete"],
+        ),
+        (
+            "mcp_servers",
+            "MCP servers",
+            "Add, list, restart, remove and configure the user's MCP servers",
+            &[
+                "mcp_add",
+                "mcp_list",
+                "mcp_remove",
+                "mcp_restart",
+                "mcp_set_computer",
+                "mcp_set_icon",
+                "mcp_set_proxy",
+            ],
+        ),
+        (
+            "dashboards",
+            "Dashboards",
+            "Save, list and delete dashboards in the desktop app",
+            &["dashboard_save", "dashboard_list", "dashboard_delete"],
+        ),
+    ]
+    .into_iter()
+    .map(|(id, label, about, tools)| Group {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        about: Some(about.to_owned()),
+        members: Members::BuiltIn(tools),
+        instructions: None,
+    })
 }
 
 impl Group {
@@ -145,14 +214,22 @@ impl Group {
         match &self.members {
             Members::Prefix(prefix) => name.starts_with(prefix.as_str()),
             Members::Composio(all) => all.contains(&name.to_ascii_uppercase()),
+            Members::BuiltIn(all) => all.contains(&name),
         }
+    }
+
+    /// Whether `tools` tools of this group load on demand rather than go with every request.
+    fn defers(&self, tools: usize) -> bool {
+        tools > DEFER_ABOVE
+            || self.instructions.is_some()
+            || matches!(self.members, Members::BuiltIn(_))
     }
 
     /// The tool's name on its server, as the summary shows it.
     fn short<'a>(&self, name: &'a str) -> &'a str {
         match &self.members {
             Members::Prefix(prefix) => name.strip_prefix(prefix.as_str()).unwrap_or(name),
-            Members::Composio(_) => name,
+            Members::Composio(_) | Members::BuiltIn(_) => name,
         }
     }
 }
@@ -307,8 +384,7 @@ pub(crate) struct Shelf {
 }
 
 impl Shelf {
-    /// Defers the tools in `registry` of each of `groups` that has more than [`DEFER_ABOVE`] or
-    /// carries its author's instructions, and gives `registry` the search that finds them.
+    /// Defers the tools in `registry` of each of `groups` that [`Group::defers`], and gives `registry` the search that finds them.
     pub(crate) fn take(
         registry: &mut ToolRegistry,
         groups: Vec<Group>,
@@ -328,7 +404,7 @@ impl Shelf {
                 .cloned()
                 .collect();
 
-            if tools.is_empty() || (tools.len() <= DEFER_ABOVE && group.instructions.is_none()) {
+            if tools.is_empty() || !group.defers(tools.len()) {
                 offered.push(group);
                 continue;
             }
@@ -371,7 +447,7 @@ impl Shelf {
         }
 
         let mut text = format!(
-            "These apps' tools are not loaded yet. Find the ones you need with `{NAME}`, by \
+            "These tools are not loaded yet. Find the ones you need with `{NAME}`, by \
              keywords and `+` with the start of their names, before calling them; they then stay \
              loaded for the rest of the chat."
         );

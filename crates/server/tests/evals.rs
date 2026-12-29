@@ -133,6 +133,21 @@ const CASES: &[Case] = &[
         checks: &[Check::Calls("skill")],
     },
     Case {
+        name: "setup: finds the tool that saves a place",
+        message: "Save my gym as a place: 38.7223 N, 9.1393 W.",
+        checks: &[Check::Calls("place_save")],
+    },
+    Case {
+        name: "setup: finds the tool that makes a bot",
+        message: "Make me a bot called Chef that only suggests vegetarian recipes.",
+        checks: &[Check::Calls("bot_create")],
+    },
+    Case {
+        name: "setup: finds the tool that lists MCP servers",
+        message: "Which MCP servers do I have?",
+        checks: &[Check::Calls("mcp_list")],
+    },
+    Case {
         name: "skill: draws a flowchart without loading one",
         message: "Draw a flowchart of how a bill becomes a law.",
         checks: &[Check::Skips("skill"), Check::Says("```mermaid")],

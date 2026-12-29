@@ -10,5 +10,5 @@ several, ask which unless it is clear, and give its name in `computer`. `mcp_set
 it to another.
 When a server you add or list has no icon, find its product's icon and set it with
 `mcp_set_icon`.
-A server or app the context lists as loading on demand needs `tools` with `load` and its id
-before you call its tools; they then stay loaded for the chat.
+Find a listed server's tools with `tool_search` before you call them; they then stay loaded
+for the chat.
