@@ -34,8 +34,8 @@ test("the page shows how each listener is doing, and changes nothing", async ({ 
   await expect(row).toContainText("4 of 6 wakes this hour");
   await expect(pet).toContainText("No events yet");
   await expect(sheet).toContainText("Ask Thingy in a chat to add, change or stop one.");
-  // Only the look at a stream is offered, and none at where a pet is.
-  await expect(row.getByRole("button")).toHaveCount(1);
+  // Only the chat and the look at a stream are offered. The pet's routine is gone, and where a pet is stays hidden.
+  await expect(row.getByRole("button")).toHaveCount(2);
   await expect(pet.getByRole("button")).toHaveCount(0);
   await expect(sheet.getByRole("group", { name: "Doors" }).getByRole("switch")).toHaveCount(0);
   await expect(sheet.getByRole("form")).toHaveCount(0);
@@ -87,4 +87,22 @@ test("a stream is watched live, one at a time", async ({ page }) => {
   await other.getByRole("button", { name: "Stop watching" }).click();
   await expect(other.getByRole("group", { name: "Live" })).toHaveCount(0);
   expect(await calls(page, "stop_watching_listener")).toHaveLength(2);
+});
+
+test("a click on a listener opens the chat of its routine", async ({ page }) => {
+  await openDesktop(page, {
+    ...base, list_listeners: [door], open_cron_chat: "chat-door", open_session: [], session_agents: [], session_files: [], session_sources: [],
+    list_sessions: [{ id: "chat-door", title: "Front door", pinned: false, updated_at: at, snippet: null }],
+  });
+  // Also when that chat is the one behind Settings.
+  for (const click of ["text", "button"] as const) {
+    const sheet = await openListeners(page);
+    const row = sheet.getByRole("group", { name: "Doors" });
+    await expect(row.getByRole("button", { name: "Open chat" })).toBeVisible();
+    await (click === "text" ? row.getByText("Doors", { exact: true }) : row.getByRole("button", { name: "Open chat" })).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(page.locator("#ask")).toBeVisible();
+  }
+  expect(await calls(page, "open_cron_chat")).toEqual([{ id: "r1" }, { id: "r1" }]);
+  expect((await calls(page, "open_session")).map(call => call.id)).toContain("chat-door");
 });

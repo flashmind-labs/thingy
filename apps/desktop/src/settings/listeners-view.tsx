@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "../ui/tauri.ts";
+import { windowHooks } from "../bar/core.ts";
 import { Icon } from "../ui/icons.tsx";
 import { IconAction, Spinner } from "../ui/kit.tsx";
 import type { Cron } from "../lists/routines.ts";
@@ -8,8 +9,8 @@ import { NEW_WATCH, heard, stateText, wakesText, watchText, type Listener, type 
 /// How often the page reads how the listeners are doing.
 const REFRESH_MS = 3000;
 
-/// Settings > Listeners: each with how it is doing, and its stream live. It changes nothing: the
-/// assistant sets them up.
+/// Settings > Listeners: each with how it is doing, and its stream live. A click opens the
+/// chat of the routine it starts. It changes nothing: the assistant sets them up.
 export function ListenersView({ listeners, update }: { listeners: Listener[]; update(list: Listener[]): void }) {
   const [routines, setRoutines] = useState<ReadonlyMap<string, string>>(new Map());
   // One stream at a time: the app keeps one open.
@@ -46,21 +47,41 @@ export function ListenersView({ listeners, update }: { listeners: Listener[]; up
 
 /// One listener: where it connects, how it is doing and what it did.
 function ListenerRow({ listener, routine, watching, watch }: { listener: Listener; routine: string | null; watching: boolean; watch(on: boolean): void }) {
+  const [opening, setOpening] = useState(false);
+  const [error, setError] = useState("");
+  const canOpen = routine !== null && !opening;
   const facts = [
     listener.last_event_at === null ? "No events yet" : `Last event ${formatTime(listener.last_event_at)}`,
     ...listener.enabled ? [wakesText(listener)] : [],
   ].join(" · ");
 
+  const openChat = async () => {
+    setOpening(true);
+    setError("");
+
+    try {
+      const chat = await invoke<string>("open_cron_chat", { id: listener.routine_id });
+      windowHooks?.openChat(chat);
+    } catch (failure) {
+      setError(String(failure));
+    } finally {
+      setOpening(false);
+    }
+  };
+
   return <div className="dsecret-row" role="group" aria-label={listener.name}>
     <div className="dsecret-top">
       <Icon name="listener" size={16} />
-      <span className="tt">
+      {/* The button beside it does the same for the keyboard. */}
+      <span className="tt" style={canOpen ? { cursor: "pointer" } : undefined} onClick={canOpen ? () => void openChat() : undefined}>
         <b>{listener.name}</b>
         <small>{listener.source}</small>
         <small className={listener.state === "needs_user" ? "derr" : undefined}>{stateText(listener)}</small>
         <small>{`Starts ${routine ?? "its routine"} for ${listener.starts_for}`}</small>
         <small>{facts}</small>
+        {error && <small className="derr" role="alert">{error}</small>}
       </span>
+      {routine !== null && <IconAction icon="chat" label="Open chat" disabled={opening} run={() => void openChat()} />}
       {listener.can_watch && <IconAction icon={watching ? "x" : "play"} label={watching ? "Stop watching" : "Watch live"} disabled={false} run={() => watch(!watching)} />}
     </div>
     {watching && <LiveStream id={listener.id} />}
