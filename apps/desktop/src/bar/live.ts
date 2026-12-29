@@ -190,7 +190,7 @@ export function liveTurn(id: string, text: string, runId: string) {
 
   // A new message leaves an earlier question unanswered on the server.
   if (e.approval) {
-    approvalNotice(e.approval.turn, "Not answered");
+    approvalNotice(e.approval.turn, e.approval.queryId, "Not answered");
     e.approval = null;
   }
 

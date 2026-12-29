@@ -236,7 +236,14 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dchoice-answered .dchoice-option[aria-pressed="true"]:disabled { opacity: 1 }
 .dchoice .acts input { flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--ink); color: var(--fg); font: inherit; font-size: 13px; outline: 0; -webkit-user-select: text; user-select: text }
 .dchoice .acts input:focus-visible { border-color: var(--accent) }
-.dchoice-answer { padding: 10px 12px 12px; font-size: 12.5px; line-height: 18px; color: var(--muted); overflow-wrap: anywhere }
+.dchoice-answered summary { display: grid; grid-template-columns: minmax(0, 1fr) 16px; gap: 2px 8px; padding: 10px 12px; border-radius: inherit; list-style: none; cursor: pointer; font-size: 13.5px; line-height: 20px }
+.dchoice-answered summary::-webkit-details-marker { display: none }
+.dchoice-answered summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.dchoice-answered summary b { white-space: pre-wrap; overflow-wrap: anywhere }
+.dchoice-answered summary .cv { display: grid; place-items: center; color: var(--dim) }
+.dchoice-answered[open] summary .cv { transform: rotate(90deg) }
+.dchoice-answered .dchoice-options { padding: 0 12px 12px }
+.dchoice-answer { grid-column: 1 / -1; font-size: 12.5px; line-height: 18px; color: var(--muted); overflow-wrap: anywhere }
 .dchoice-error { padding: 8px 12px 0; font-size: 12.5px; line-height: 18px; color: var(--err); overflow-wrap: anywhere }
 .dsecret-error { padding: 8px 12px 0; font-size: 12.5px; line-height: 18px; color: var(--err); overflow-wrap: anywhere }
 /* An email row opens the reader. */

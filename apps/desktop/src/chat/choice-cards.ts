@@ -1,6 +1,6 @@
 // Choice cards in a chat's turns, and answering them by click, number key or
-// typed words. Once the call's result comes, its answered card shows under
-// the reply in this card's place.
+// typed words. Once the call's result comes, its answered card shows among
+// the turn's steps in this card's place.
 import { setView, turnsOf, viewOf, type Turn } from "./transcript.ts";
 import { body } from "./chat.ts";
 import { invoke } from "../ui/tauri.ts";
@@ -12,7 +12,7 @@ export function choiceCard(turn: Turn, ask: ChoiceAsk) {
 }
 
 /// Takes away `turn`'s card: its call returned, so its answered card shows
-/// under the reply, or its run ended.
+/// among the steps, or its run ended.
 export function dropChoiceCard(turn: Turn) {
   if (viewOf(turn).choice) setView(turn, { choice: null });
 }

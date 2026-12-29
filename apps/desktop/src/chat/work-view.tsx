@@ -41,7 +41,7 @@ import { PromptEditor } from "./prompt-editor.tsx";
 import type { AskFile } from "./attach.ts";
 import { destination, phaseNotice } from "./secret-cards-state.ts";
 import { answeredChoice, answerLine, typed, type AnsweredChoice } from "./choice-cards-state.ts";
-import { approvalDock, placeTurnElement, setView, type ApprovalView, type ChoiceView, type SecretView, type WorkLive, type WorkRow, type ReplyActions, type Sent, type SentItem, type StoppedView, type TranscriptState, type Turn, type TurnView, type WorkThought, type WorkView } from "./transcript.ts";
+import { approvalDock, placeTurnElement, setView, type ApprovalView, type ChoiceView, type SecretView, type WorkLive, type WorkBlock, type WorkRow, type ReplyActions, type Sent, type SentItem, type StoppedView, type TranscriptState, type Turn, type TurnView, type WorkThought, type WorkView } from "./transcript.ts";
 
 
 // A chat's transcript as React draws it: one list of turns, each drawn from
@@ -73,7 +73,7 @@ const TurnRow = memo(function TurnRow({ view, locked, docked }: { view: TurnView
     {view.sent && <SentBox sent={view.sent} live={live.current} />}
     {view.sources.length > 0 && <Arriving live={live.current} className="dsources" label="Sources"><Sources items={view.sources} open={url => void invoke("open_url", { url }).catch(() => {})} /></Arriving>}
     {view.approval && !docked && <Arriving live={live.current} className="dcard"><Approval value={view.approval} docked={false} /></Arriving>}
-    {view.answered !== null && <div className="dmuted">{view.answered}</div>}
+    {view.answered !== null && <div className="dmuted">{view.answered.said}</div>}
     {view.secret && <SecretCard value={view.secret} />}
     {view.choice && <ChoiceCard value={view.choice} />}
     {view.error !== null && <Arriving live={live.current} className="derrcard"><b>The turn did not finish</b><span>{view.error}</span></Arriving>}
@@ -130,18 +130,24 @@ function Prompt({ turn, html, fresh, locked, onShown }: { turn: Turn; html: stri
 }
 
 /// What the turn did and wrote, in order: boxes of thoughts and tool calls
-/// between its texts, each under the line that folds it. The heading heads
-/// the first box, the live line ends the last, or follows the text written
-/// last when something holds the turn up after it. While the turn writes
+/// between its texts and answered questions, each under the line that folds
+/// it. The heading heads the first box, the live line ends the last, or
+/// follows the text or question that came after it. While the turn writes
 /// its last text, a caret breathes at that text's end.
 function WorkFlow({ value }: { value: WorkView }) {
   const endsInText = value.blocks.at(-1)?.kind === "text";
-  const trailing = value.live !== null && endsInText;
+  const trailing = value.live !== null && value.blocks.at(-1)?.kind !== "work";
   const writing = value.running && value.live === null && endsInText;
   const lastWork = trailing ? -1 : value.blocks.findLastIndex(block => block.kind === "work");
-  return <>{value.blocks.map((block, index) => block.kind === "text"
-    ? <Reply key={block.key} html={block.html} face={block.face} writing={writing && index === value.blocks.length - 1} last={index === value.blocks.length - 1} running={value.running && index === value.blocks.length - 1} />
-    : <WorkBox key={block.key} box={block.key} work={value} rows={block.rows} heading={index === 0 ? value.heading : null} fold={block.fold} live={index === lastWork ? value.live : null} />)}
+  const last = value.blocks.length - 1;
+  const draw = (block: WorkBlock, index: number) => {
+    switch (block.kind) {
+      case "text": return <Reply key={block.key} html={block.html} face={block.face} writing={writing && index === last} last={index === last} running={value.running && index === last} />;
+      case "choice": return <AnsweredChoiceCard key={block.key} choice={block.choice} />;
+      case "work": return <WorkBox key={block.key} box={block.key} work={value} rows={block.rows} heading={index === 0 ? value.heading : null} fold={block.fold} live={index === lastWork ? value.live : null} />;
+    }
+  };
+  return <>{value.blocks.map(draw)}
     {trailing && <WorkBox key="live" box="live" work={value} rows={NO_ROWS} heading={null} fold={null} live={value.live} />}</>;
 }
 const NO_ROWS: readonly WorkRow[] = [];
@@ -329,7 +335,6 @@ function SentPart({ item }: { item: SentItem }) {
     case "location": return <LocationAsk />;
     case "route": return <div className="dchart droute"><RouteView callId={item.callId} /></div>;
     case "shown": return <ShownView callId={item.callId} File={SentFileCard} />;
-    case "choice": return <AnsweredChoiceCard choice={item.choice} />;
   }
 }
 
@@ -637,16 +642,14 @@ const ChoiceCard = memo(function ChoiceCard({ value }: { value: ChoiceView }) {
     </form>
   </div>;
 });
-/// A question the user answered: its options, disabled, with theirs marked.
+/// A question the user answered, with the answer. It opens to its options, theirs marked.
 const AnsweredChoiceCard = memo(function AnsweredChoiceCard({ choice }: { choice: AnsweredChoice }) {
-  const questionId = useId();
-  return <div className="dcard dchoice dchoice-answered" role="group" aria-labelledby={questionId}>
-    <div className="head"><b id={questionId}>{choice.question}</b></div>
+  return <details className="dcard dchoice dchoice-answered">
+    <summary><b>{choice.question}</b><span className="cv"><Icon name="chev" /></span><span className="dchoice-answer">{answerLine(choice)}</span></summary>
     <div className="dchoice-options">{choice.options.map((option, index) => <button key={`${index}:${option.label}`} type="button" className="dbtn dchoice-option" aria-pressed={choice.picked.includes(option.label)} disabled>
       <span className="dcol"><span>{option.label}</span>{option.description && <small>{option.description}</small>}</span>
     </button>)}</div>
-    <div className="dchoice-answer">{answerLine(choice)}</div>
-  </div>;
+  </details>;
 });
 const Suggestions = memo(function Suggestions({ replies, send }: { replies: readonly string[]; send: (text: string) => void }) {
   return <>{replies.map((reply, i) => <button className="dbtn" key={`${i}:${reply}`} onClick={() => send(reply)}>{reply}</button>)}</>;

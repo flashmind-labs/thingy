@@ -33,8 +33,9 @@ export type WorkLive = LiveLine;
 export type WorkRow = { kind: "thinking"; thought: WorkThought } | { kind: "agents"; key: string; steps: WorkStep[] } | { kind: "tool"; step: WorkStep } | { kind: "tools"; group: WorkStepGroup } | { kind: "script"; step: WorkStep; calls: WorkRow[] };
 /// A box of thoughts and tool calls, or a text the turn wrote between them.
 /// `face` marks the turn's first text, which Thingy's face sits beside; a
-/// box's `fold` is the line that opens and folds its steps.
-export type WorkBlock = { kind: "work"; key: string; fold: TurnHeading | null; rows: WorkRow[] } | { kind: "text"; key: string; html: string; face: boolean };
+/// box's `fold` is the line that opens and folds its steps. A question the
+/// user answered shows between the steps around it.
+export type WorkBlock = { kind: "work"; key: string; fold: TurnHeading | null; rows: WorkRow[] } | { kind: "text"; key: string; html: string; face: boolean } | { kind: "choice"; key: string; choice: AnsweredChoice };
 /// What the turn did, in order, with its toggles. `key` names the turn; the
 /// heading heads the first box and the live line ends the last.
 export interface WorkView { key: string; heading: TurnHeading | null; blocks: WorkBlock[]; live: WorkLive | null; running: boolean; toggleThought(index: number, open: boolean): void; toggleSteps(box: string): void; touched(key: string): void }
@@ -58,8 +59,7 @@ export type SentItem =
   | { kind: "trip"; trip: TripCard }
   /// The button that shares the phone's location, for a call that lacked it.
   | { kind: "location" }
-  | CalledCard
-  | { kind: "choice"; choice: AnsweredChoice };
+  | CalledCard;
 export interface Sent { pictures: readonly SentImage[]; items: readonly SentItem[] }
 
 /// What a turn shows, part by part, in the order it shows them. Null leaves
@@ -84,8 +84,9 @@ export interface TurnView {
   sent: Sent | null;
   sources: readonly Source[];
   approval: ApprovalView | null;
-  /// How the approval card was answered, in its place.
-  answered: string | null;
+  /// How the approval card was answered, in its place until the row of its
+  /// call says it. `call` is `null` for a line that stays.
+  answered: { call: string | null; said: string } | null;
   /// A running command asking for a secret, or how that card was answered.
   secret: SecretView | null;
   /// A question the run waits on, until its call returns.

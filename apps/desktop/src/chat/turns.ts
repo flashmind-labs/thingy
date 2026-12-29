@@ -2,7 +2,7 @@
 // what tools sent under it.
 import { turnState } from "./turn-state.ts";
 import { appendTurn, createTurn, setView, turnsOf, viewOf, type Sent, type SentItem, type Turn, type WorkBlock, type WorkRow, type WorkThought, type WorkView } from "./transcript.ts";
-import { endThinking, layout, liveLine, think, write, type WorkRowAt } from "./turn-steps-state.ts";
+import { endThinking, findCall, layout, liveLine, think, write, type WorkRowAt } from "./turn-steps-state.ts";
 import type { AskFile } from "./attach.ts";
 import { type Chart } from "./charts.ts";
 import type { AnsweredChoice } from "./choice-cards-state.ts";
@@ -36,7 +36,7 @@ export interface ToolOutput {
   map: MapCard | null;
   /// A `show_route` result's trip.
   trip: TripCard | null;
-  /// An `ask_user` result's card, answered.
+  /// The question an `ask_user` call asked, answered. It shows among the steps.
   choice: AnsweredChoice | null;
 }
 
@@ -105,19 +105,23 @@ export function drawWork(turn: Turn) {
   for (const [index, step] of steps.entries()) if (step.kind === "thinking" && !drawn.has(index)) step.thought.ended = true;
   const drawRow = (row: WorkRowAt): WorkRow => {
     switch (row.kind) {
-      case "tool": return { kind: "tool", step: stepRow(row.step, row.index, stop) };
-      case "tools": return { kind: "tools", group: stepsRow(row.steps, row.index, stop) };
-      case "script": return { kind: "script", step: stepRow(row.step, row.index, stop), calls: row.calls.map(drawRow) };
+      case "tool": return { kind: "tool", step: stepRow(row.step, row.index, stop, data.approvals) };
+      case "tools": return { kind: "tools", group: stepsRow(row.steps, row.index, stop, data.approvals) };
+      case "script": return { kind: "script", step: stepRow(row.step, row.index, stop, data.approvals), calls: row.calls.map(drawRow) };
       case "agents": {
-        const steps = row.steps.map((step, at) => ({ ...stepRow(step, row.index, stop), key: step.id || `step:${row.index}:${at}` }));
+        const steps = row.steps.map((step, at) => ({ ...stepRow(step, row.index, stop, data.approvals), key: step.id || `step:${row.index}:${at}` }));
         return { kind: "agents", key: `agents:${steps[0].key}`, steps };
       }
       case "thinking": return { kind: "thinking", thought: thoughtRow(row.thought, `chat:${key}:${row.index}`, row.index, running) };
     }
   };
-  const blocks = laid.map((block): WorkBlock => block.kind === "text"
-    ? { kind: "text", key: block.key, html: block.html, face: block.index === firstText }
-    : { kind: "work", key: block.key, fold: block.fold && turnHeading({ state: "working", start: null, ms: null, stats: block.fold.summary, turn: `${key}:${block.key}`, opened: block.fold.opened }), rows: block.rows.map(drawRow) });
+  const blocks = laid.map((block): WorkBlock => {
+    switch (block.kind) {
+      case "text": return { kind: "text", key: block.key, html: block.html, face: block.index === firstText };
+      case "choice": return block;
+      case "work": return { kind: "work", key: block.key, fold: block.fold && turnHeading({ state: "working", start: null, ms: null, stats: block.fold.summary, turn: `${key}:${block.key}`, opened: block.fold.opened }), rows: block.rows.map(drawRow) };
+    }
+  });
 
   const ms = data.begun == null ? null : (data.ended ?? Date.now()) - data.begun;
   const thoughtAt = (index: number) => {
@@ -148,7 +152,9 @@ export function drawWork(turn: Turn) {
       if (thought) thought.touched = true;
     },
   };
-  setView(turn, { work });
+  // The row of the call says how its approval was answered.
+  const answered = view.answered?.call && findCall(steps, view.answered.call) ? null : view.answered;
+  setView(turn, { work, answered });
 }
 
 /// A thought as its row draws it: the live one open and following its
@@ -188,7 +194,6 @@ export function toolOutput(turn: Turn, x: ToolOutput, called: CalledCard | null)
   if (x.trip) items.push({ kind: "trip", trip: x.trip });
   if (wantsLocation(x.name, x.success) && !items.some(item => item.kind === "location")) items.push({ kind: "location" });
   if (called) items.push(called);
-  if (x.choice) items.push({ kind: "choice", choice: x.choice });
   const sent: Sent = { pictures, items };
   if (pictures.length || items.length) setView(turn, { sent });
 }

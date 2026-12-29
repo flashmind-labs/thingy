@@ -118,7 +118,7 @@ listen<{ session: string; query_id: string } | null>("approval-answered", e => {
   const en = live.get(session!), pending = en?.approval;
   if (!en || !pending || pending.queryId !== query_id) return;
   en.approval = null;
-  approvalNotice(pending.turn, "Answered");
+  approvalNotice(pending.turn, pending.queryId, "Answered");
   turnState(pending.turn).done = false;
   if (!en.run) live.delete(session!);
   if (session !== S.session || S.view !== "chat") return;

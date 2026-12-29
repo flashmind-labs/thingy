@@ -269,7 +269,7 @@ export function follow(id: string | null, first: Turn) {
         if (QUIET_TOOLS.has(ev.name)) break;
         if (usesBrowser(ev.name) && id !== null && id === S.session) browserStep(turn, ev.name);
         const agent = ev.name === SPAWN_AGENT && ev.parent === null ? { title: ev.description, task: ev.description, model: null, ms: null, began: Date.now(), summary: null, steps: [], dropped: 0 } : null;
-        const step: Step = { id: ev.call_id, name: ev.name, label: stepLabel(ev.name, ev.description), state: "run", agent, args: null, output: { kind: "none" } };
+        const step: Step = { id: ev.call_id, name: ev.name, label: stepLabel(ev.name, ev.description), state: "run", agent, args: null, output: { kind: "none" }, choice: null };
         if (ev.parent === null) startTool(turnState(turn).steps, step, Date.now());
         else {
           const at = holding(ev.parent);
@@ -287,7 +287,7 @@ export function follow(id: string | null, first: Turn) {
       }
       case "tool_result": {
         const at = holding(ev.call_id);
-        endTool(turnState(at).steps, ev.call_id, ev.success, ev.output);
+        endTool(turnState(at).steps, ev.call_id, ev.success, ev.output, ev.choice);
         if (ev.agent) endAgent(turnState(at).steps, ev.call_id, agentRun(ev.agent), agentState(ev.agent));
         drawWork(at);
         if ((ev.name === "ask_user" || ev.name === BROWSER_SIGN_IN) && ev.parent === null) dropChoiceCard(at);

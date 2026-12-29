@@ -4,7 +4,8 @@ import type { ToolKind } from "./turn-format.ts";
 import { stepKind } from "./turn-steps-state.ts";
 import { DESCRIBED, doneLabel, stepDetail, toolLabel } from "./tools.ts";
 
-export interface WorkStep { key: string; kind: ToolKind; verb: string; target: string; label: string; state: "run" | "ok" | "bad" | "stop"; agent: WorkAgent | null; details: StepDetails | null }
+/// A call's row. `approval` is how the user answered when it asked to run.
+export interface WorkStep { key: string; kind: ToolKind; verb: string; target: string; label: string; state: "run" | "ok" | "bad" | "stop"; agent: WorkAgent | null; details: StepDetails | null; approval: string | null }
 /// What a call was called with and returned, shown when its row opens.
 export interface StepDetails { args: string | null; output: StepOutput }
 /// An agent's step opens to its own calls and its report. `stop` stops it
@@ -17,8 +18,9 @@ export interface WorkStepGroup { key: string; kind: ToolKind; label: string; cou
 export type StopAgent = ((id: string) => void) | null;
 
 /// A tool's stable, typed row; React updates its status in place. An
-/// agent's row holds its own calls' rows, and `stop` stops it.
-export function stepRow(step: Step, index: number, stop: StopAgent): WorkStep {
+/// agent's row holds its own calls' rows, and `stop` stops it. `approvals`
+/// says how the calls that asked to run were answered, by call id.
+export function stepRow(step: Step, index: number, stop: StopAgent, approvals: ReadonlyMap<string, string>): WorkStep {
   const done = (text: string) => step.state === "ok" || step.state === "bad" ? doneLabel(text) : text;
   const label = done(step.label);
   // The row says what the call was about; a row of repeated calls keeps the
@@ -36,18 +38,18 @@ export function stepRow(step: Step, index: number, stop: StopAgent): WorkStep {
     ms: step.agent.ms,
     began: step.agent.began,
     dropped: step.agent.dropped,
-    steps: step.agent.steps.map((call, at) => ({ ...stepRow(call, at, stop), key: call.id || `${key}:${at}` })),
+    steps: step.agent.steps.map((call, at) => ({ ...stepRow(call, at, stop, approvals), key: call.id || `${key}:${at}` })),
     summary: step.agent.summary,
     stop: stop && step.state === "run" && step.id ? () => stop(step.id) : null,
   };
   const details = agent ? null : { args: step.args, output: step.output };
-  return { key, kind: stepKind(step.name), verb, target, label, state: step.state, agent, details };
+  return { key, kind: stepKind(step.name), verb, target, label, state: step.state, agent, details, approval: approvals.get(step.id) ?? null };
 }
 
 /// Repeated calls of one tool as one row: running while one runs, stopped
 /// when one stopped, failed only when every one failed.
-export function stepsRow(steps: readonly Step[], index: number, stop: StopAgent): WorkStepGroup {
-  const rows = steps.map((step, at) => ({ ...stepRow(step, index, stop), key: step.id || `step:${index}:${at}` }));
+export function stepsRow(steps: readonly Step[], index: number, stop: StopAgent, approvals: ReadonlyMap<string, string>): WorkStepGroup {
+  const rows = steps.map((step, at) => ({ ...stepRow(step, index, stop, approvals), key: step.id || `step:${index}:${at}` }));
   const first = rows[0];
   const failed = rows.filter(row => row.state === "bad").length;
   const state = rows.some(row => row.state === "run") ? "run" : rows.some(row => row.state === "stop") ? "stop" : failed === rows.length ? "bad" : "ok";

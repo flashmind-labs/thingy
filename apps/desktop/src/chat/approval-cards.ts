@@ -26,10 +26,11 @@ export function approvalCard(id: string | null, turn: Turn, { query_id, app, act
   if (id === S.session) refreshHints();
 }
 
-/// Takes chat `id`'s approval card away, saying how it was answered, and
-/// readies its turn for the run the answer resumes.
-export function approvalNotice(turn: Turn, message: string) {
-  setView(turn, { approval: null, answered: message });
+/// Takes away the card of call `queryId` in `turn`, saying how it was
+/// answered: in the card's place, then on the call's row as the turn goes on.
+export function approvalNotice(turn: Turn, queryId: string, message: string) {
+  turnState(turn).approvals.set(queryId, message);
+  setView(turn, { approval: null, answered: { call: queryId, said: message } });
 }
 
 export function settle(id: string | null, e: LiveEntry, pending: PendingApproval, decision: Decision) {
@@ -39,7 +40,7 @@ export function settle(id: string | null, e: LiveEntry, pending: PendingApproval
     ? { allow: pending.grant ? "Allowed for this routine" : "Allowed once", deny: "Denied" }[decision as "allow" | "deny"]
     : { allow: "Allowed once", session: "Allowed for the rest of this chat", always: "Allowed, and always allowed from now on", deny: "Denied" }[decision];
   const turn = pending.turn;
-  approvalNotice(turn, String(said));
+  approvalNotice(turn, pending.queryId, String(said));
   turnState(turn).done = false;
   turnState(turn).ended = null;
   e.run = { id: null, turn };
@@ -55,7 +56,7 @@ export function deniedByMessage(id: string | null) {
   if (!e || !pending) return;
   e.approval = null;
   answeredTurns.mark(pending.queryId, id);
-  approvalNotice(pending.turn, DENIED_BY_MESSAGE);
+  approvalNotice(pending.turn, pending.queryId, DENIED_BY_MESSAGE);
   if (id === S.session) refreshHints();
 }
 
@@ -67,7 +68,7 @@ export function dropAnsweredCard(id: string, waiting: ReadonlySet<string>) {
   if (!e || !pending?.listed || waiting.has(pending.queryId)) return;
   e.approval = null;
   answeredTurns.mark(pending.queryId, id);
-  approvalNotice(pending.turn, "Answered on another device");
+  approvalNotice(pending.turn, pending.queryId, "Answered on another device");
   turnState(pending.turn).done = false;
   if (!e.run) live.delete(id);
   if (id === S.session) refreshHints();
@@ -104,13 +105,14 @@ async function answerAgentCall(id: string | null, e: LiveEntry, pending: Pending
   e.approval = null;
   answeredTurns.mark(pending.queryId, id);
   const said = { allow: "Allowed once", session: "Allowed for the rest of this chat", always: "Allowed, and always allowed from now on", deny: "Denied" }[decision];
-  approvalNotice(pending.turn, said);
+  approvalNotice(pending.turn, pending.queryId, said);
   if (id === S.session) refreshHints();
 
   try {
     await invoke("answer_agent_approval", { session: id, queryId: pending.queryId, decision });
   } catch (err) {
     answeredTurns.forget(pending.queryId);
-    approvalNotice(pending.turn, `The answer did not go through: ${String(err)}`);
+    turnState(pending.turn).approvals.delete(pending.queryId);
+    setView(pending.turn, { answered: { call: null, said: `The answer did not go through: ${String(err)}` } });
   }
 }

@@ -67,7 +67,7 @@ function savedOutput(x: ToolStep): StepOutput {
 export function savedCall(x: ToolStep): Step | null {
   if (QUIET_TOOLS.has(x.name)) return null;
   // Copies from before details carried neither.
-  const details = { args: typeof x.arguments === "string" ? x.arguments : null, output: savedOutput(x) };
+  const details = { args: typeof x.arguments === "string" ? x.arguments : null, output: savedOutput(x), choice: x.choice ?? null };
   // Copies from before steps had their call's id carry none.
   const id = x.call_id ?? "";
   if (!x.agent) return { id, name: x.name, label: stepLabel(x.name, x.label), state: x.success ? "ok" : "bad", agent: null, ...details };

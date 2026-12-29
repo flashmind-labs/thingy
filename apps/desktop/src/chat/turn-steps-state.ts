@@ -4,6 +4,7 @@
 import type { AgentRun, Step, TurnThought } from "../ui/turn.ts";
 import { thoughtLabel, type ToolKind } from "./turn-format.ts";
 import { plural } from "../ui/format.ts";
+import type { AnsweredChoice } from "./choice-cards-state.ts";
 
 /// One step of a turn. A text step from a live run carries its `segment`,
 /// the number the run gave that piece of text; one read back has none.
@@ -88,9 +89,12 @@ export function write(steps: TurnStep[], segment: number, html: string, now: num
   steps.push({ kind: "text", segment, html });
 }
 
-/// A tool call started.
+/// A tool call started. One that waited for an approval starts again once
+/// allowed, and goes on in the row it has.
 export function startTool(steps: TurnStep[], step: Step, now: number) {
   endThinking(steps, now);
+  const waited = step.id ? findCall(steps, step.id) : null;
+  if (waited) { waited.state = "run"; return; }
   steps.push({ kind: "tool", step });
 }
 
@@ -102,12 +106,14 @@ export function startAgentCall(steps: TurnStep[], parent: string, step: Step, no
   else startTool(steps, step, now);
 }
 
-/// Tool call `id`, of the turn or one of its agents, ended with `output`.
-export function endTool(steps: TurnStep[], id: string, ok: boolean, output: string) {
+/// Tool call `id`, of the turn or one of its agents, ended with `output`,
+/// and with `choice` when it asked the user a question.
+export function endTool(steps: TurnStep[], id: string, ok: boolean, output: string, choice: AnsweredChoice | null) {
   const call = findCall(steps, id);
   if (!call) return;
   call.state = ok ? "ok" : "bad";
   call.output = { kind: "text", text: output };
+  call.choice = choice;
 }
 
 /// The calls the server lists, `args` by call id, take what they were
@@ -284,16 +290,18 @@ function addTool(rows: WorkRowAt[], index: number, step: Step) {
 /// reader opened it.
 export interface Fold { summary: string; opened: boolean }
 
-/// What a turn shows, in order: boxes of work rows between its texts. A text
-/// is named by its count among the texts and a box by the text before it,
-/// or `start`, so opening a box keeps it open. The first block is always
+/// What a turn shows, in order: boxes of work rows between its texts and the
+/// questions the user answered. A text is named by its count among the
+/// texts, a question by its count among the questions, and a box by the one
+/// before it, or `start`, so opening a box keeps it open. The first block is always
 /// the `start` box, which holds the turn's heading. A box with steps to
 /// hide has a `fold`.
 export type TurnBlock =
   | { kind: "work"; key: string; fold: Fold | null; rows: WorkRowAt[] }
-  | { kind: "text"; key: string; index: number; html: string };
+  | { kind: "text"; key: string; index: number; html: string }
+  | { kind: "choice"; key: string; choice: AnsweredChoice };
 
-/// The blocks of a turn. Each run of thoughts and calls between two texts
+/// The blocks of a turn. Each run of thoughts and calls between two texts or questions
 /// is a box that folds under one line, as a coding agent's log does. Boxes
 /// start folded; `openBoxes` holds the keys of the ones the reader opened.
 /// An open box shows every step. Folded, it keeps in view the calls of
@@ -306,13 +314,16 @@ export function layout(steps: readonly TurnStep[], phase: TurnPhase, openBoxes: 
   const blocks: TurnBlock[] = [];
   // Texts are named by their count, so a thought the server's copy lacks
   // does not draw a text again.
-  let texts = 0, box: { key: string; at: number[] } = { key: "start", at: [] };
+  let texts = 0, choices = 0, box: { key: string; at: number[] } = { key: "start", at: [] };
   const boxes: { key: string; at: number[] }[] = [box];
 
   steps.forEach((step, index) => {
-    if (step.kind !== "text") { box.at.push(index); return; }
-    blocks.push({ kind: "text", key: `text:${texts}`, index, html: step.html });
-    box = { key: `after:text:${texts++}`, at: [] };
+    const choice = step.kind === "tool" ? step.step.choice : null;
+    if (step.kind === "text") blocks.push({ kind: "text", key: `text:${texts++}`, index, html: step.html });
+    else if (choice) blocks.push({ kind: "choice", key: `choice:${choices++}`, choice });
+    else { box.at.push(index); return; }
+
+    box = { key: `after:${blocks[blocks.length - 1].key}`, at: [] };
     boxes.push(box);
   });
 
@@ -352,7 +363,7 @@ export function layout(steps: readonly TurnStep[], phase: TurnPhase, openBoxes: 
     return { kind: "work", key: each.key, fold, rows };
   });
 
-  // Each box goes before the text that ends it; one with nothing to show is
+  // Each box goes before the text or question that ends it; one with nothing to show is
   // left out, but for the first, which holds the heading.
   const shows = (block: TurnBlock) => block.kind === "work" && (block.key === "start" || block.fold !== null || block.rows.length > 0);
   return work.flatMap((block, at) => [...shows(block) ? [block] : [], ...at < blocks.length ? [blocks[at]] : []]);

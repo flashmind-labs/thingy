@@ -1,4 +1,5 @@
 // The shapes of a chat turn that the bar, the window and the agent views draw.
+import type { AnsweredChoice } from "../chat/choice-cards-state.ts";
 
 /// A tool step of a turn, as the chat shows it. A step still running when
 /// its turn ends is marked stopped.
@@ -14,6 +15,8 @@ export interface Step {
   /// the server lists it, or when it kept none.
   args: string | null;
   output: StepOutput;
+  /// The question an `ask_user` call asked, once answered.
+  choice: AnsweredChoice | null;
 }
 
 /// What a call returned, with secrets blanked and cut short: nothing while it

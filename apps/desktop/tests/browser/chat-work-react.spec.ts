@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openDesktop, pageErrors, startReply } from "./harness.ts";
+import { captureRun, openDesktop, pageErrors, runEvents, startReply } from "./harness.ts";
 
 test("reply files stay mounted during refresh and open in the side panel", async ({ page }) => {
   const history = [{ role: "user", text: "Make a file", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "tool", name: "send_file", label: "Send file", success: true, route: null, file: { id: "result-1", name: "result.txt", mime: "text/plain", size: 6 }, images: [], products: null, cards: null, chart: null }, { kind: "text", html: "<p>Done.</p>" }], replies: [], model: "" }];
@@ -66,6 +66,27 @@ test("live approval shows its answer after the card is removed", async ({ page }
   await page.locator(".dcard").getByRole("button", { name: /^Allow in this chat/ }).click();
   await expect(page.locator(".turn .dmuted")).toContainText("Allowed for the rest of this chat");
   await expect(page.locator(".dcard")).toHaveCount(0);
+});
+
+test("an allowed call says so on its own row once it goes on", async ({ page }) => {
+  await openDesktop(page, { open_session: [], session_agents: [], session_files: [], session_sources: [] });
+  const send = await startReply(page, "Do this");
+  const started = { kind: "tool_started", call_id: "call-1", name: "mcp_storage", description: "Rename file", parent: null };
+  await send({ kind: "started", run_id: "run-1", session_id: "live-chat" });
+  await send(started);
+  await send({ kind: "approval", query_id: "call-1", app: "Example", action: "Update", fields: [] });
+  await send({ kind: "finished", status: "waiting" });
+  await captureRun(page, "answer_approval");
+  await page.evaluate(() => Reflect.deleteProperty(window, "runEvent"));
+  await page.locator(".dcard").getByRole("button", { name: /^Allow in this chat/ }).click();
+
+  // The run the answer resumes names the call again.
+  const resumed = await runEvents(page);
+  await resumed(started);
+  const row = page.locator("#body .dcoderen.tool.row");
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("Allowed for the rest of this chat");
+  await expect(page.locator(".turn .dmuted")).toHaveCount(0);
 });
 
 test("the live line says when the chat is summarized and when the server is out of reach", async ({ page }) => {
