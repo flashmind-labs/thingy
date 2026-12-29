@@ -530,6 +530,33 @@ ffi_structs! {
         /// The other machines, by name.
         pub machines: Vec<TailscaleMachine>,
     }
+
+    /// One 1Password vault the user's Service Account can read.
+    pub struct OnePasswordVault {
+        pub id: String,
+        pub name: String,
+    }
+
+    /// The caller's 1Password Service Account integration.
+    pub struct OnePasswordState {
+        /// Why this server cannot use 1Password; `None` when it can.
+        #[serde(default)]
+        pub unavailable: Option<String>,
+        /// Whether the user has connected a Service Account token.
+        pub connected: bool,
+        /// The last four characters of the saved token, when connected.
+        #[serde(default)]
+        pub last4: Option<String>,
+        /// Vaults the connected Service Account can read.
+        #[serde(default)]
+        pub vaults: Vec<OnePasswordVault>,
+        /// Number of secrets currently loaded from 1Password.
+        #[serde(default)]
+        pub secret_count: u32,
+        /// Last error when reading from 1Password, if any.
+        #[serde(default)]
+        pub error: Option<String>,
+    }
 }
 
 /// A mailbox an approval card's email is in, as `ReadEmail` reads it.

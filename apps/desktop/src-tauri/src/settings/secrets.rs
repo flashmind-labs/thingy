@@ -27,6 +27,8 @@ pub struct SecretView {
     /// Its hosts the user allowed it on with Always, where commands in any
     /// chat, routine or agent use it without asking.
     pub always: Vec<String>,
+    /// Where the secret comes from when not saved directly in Thingy, such as `1Password`.
+    pub source: Option<String>,
 }
 
 impl From<Secret> for SecretView {
@@ -38,6 +40,7 @@ impl From<Secret> for SecretView {
             updated_at: epoch_ms(secret.updated_at),
             unreadable: secret.unreadable,
             always: Vec::new(),
+            source: secret.source,
         }
     }
 }

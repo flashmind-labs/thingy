@@ -10,6 +10,7 @@ fn a_listed_secret_reads_times_in_milliseconds() {
         created_at: at,
         updated_at: at + Duration::from_secs(1),
         unreadable: true,
+        source: None,
     };
 
     let view = SecretView::from(secret);
@@ -28,6 +29,7 @@ fn each_secret_lists_its_own_always_hosts() {
         created_at: at,
         updated_at: at,
         unreadable: false,
+        source: None,
     };
     let allow = |name: &str, host: &str| SecretAllow {
         name: name.into(),

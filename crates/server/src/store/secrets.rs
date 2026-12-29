@@ -26,6 +26,8 @@ pub struct SecretRow {
     pub updated_at: DateTime<Utc>,
     /// Its value no longer opens, or its name or hosts are no longer taken.
     pub unreadable: bool,
+    /// Where the secret comes from when not stored locally, such as `1Password`.
+    pub source: Option<String>,
 }
 
 /// A secret opened for a command.
@@ -295,6 +297,7 @@ fn shown(row: &PgRow, user: &UserKey, key: &CredentialKey) -> Result<SecretRow> 
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
         unreadable: open(row, user, key).is_err(),
+        source: None,
     })
 }
 

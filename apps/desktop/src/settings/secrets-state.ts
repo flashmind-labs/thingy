@@ -15,6 +15,8 @@ export interface Secret {
   /// Its hosts the user allowed it on with Always: commands in any chat,
   /// routine or agent use it there without asking.
   always: string[];
+  /// Where the secret comes from when not saved directly in Thingy, such as `1Password`.
+  source?: string | null;
 }
 
 /// The add form as typed.

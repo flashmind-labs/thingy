@@ -2043,4 +2043,10 @@ requests! {
     /// output was left out. `NotFound` when none of the caller's sessions
     /// has such a call.
     581 GetToolOutput { message_id: i64 } => Call<ToolOutput>
+    /// The caller's 1Password Service Account integration.
+    582 GetOnePassword {} => Call<OnePasswordState>
+    /// Connects 1Password with a Service Account token, or disconnects when `None`.
+    583 SetOnePassword { token: Option<SecretText> } => Call<OnePasswordState>
+    /// Reloads vaults and secrets from 1Password immediately.
+    584 RefreshOnePassword {} => Call<OnePasswordState>
 }

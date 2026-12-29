@@ -163,6 +163,7 @@ fn secret(row: SecretRow) -> Secret {
         created_at: SystemTime::from(row.created_at),
         updated_at: SystemTime::from(row.updated_at),
         unreadable: row.unreadable,
+        source: row.source,
     }
 }
 

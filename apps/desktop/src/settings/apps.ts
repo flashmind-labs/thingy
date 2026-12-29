@@ -81,6 +81,22 @@ export interface ComposioIntegration {
   last4: string | null;
 }
 
+/// One 1Password vault the user's Service Account can read.
+export interface OnePasswordVault {
+  id: string;
+  name: string;
+}
+
+/// The user's 1Password Service Account integration (never carries the token).
+export interface OnePasswordState {
+  unavailable: string | null;
+  connected: boolean;
+  last4: string | null;
+  vaults: OnePasswordVault[];
+  secret_count: number;
+  error: string | null;
+}
+
 /// A remote MCP server the user added.
 export interface McpServer {
   id: string;
@@ -213,6 +229,11 @@ interface AppsState {
   composioKey: string;
   composioBusy: boolean;
   composioError: string;
+  onepassword: OnePasswordState | null;
+  onepasswordOpen: boolean;
+  onepasswordToken: string;
+  onepasswordBusy: boolean;
+  onepasswordError: string;
   /// Live search across Composio apps under Settings > Apps.
   appQuery: string;
   searchResults: App[] | null;
@@ -229,6 +250,7 @@ export const A: AppsState = { apps: null, error: "", connecting: null, connectEr
   server: null, tools: null, serverPerms: null, unadd: false, authEdit: null, authError: null, nameEdit: null, nameError: null,
   accounts: {}, removing: null, accountsError: "",
   rayfish: null, tailscale: null, cloudflare: null, composio: null, composioOpen: false, composioKey: "", composioBusy: false, composioError: "",
+  onepassword: null, onepasswordOpen: false, onepasswordToken: "", onepasswordBusy: false, onepasswordError: "",
   appQuery: "", searchResults: null, searching: false, searchError: "",
   telegramLogin: null };
 
@@ -355,6 +377,7 @@ export async function loadApps() {
   void readRayfish();
   void readTailscale();
   void readCloudflare();
+  void readOnePassword();
   const [servers, composio, ...accounts] = await Promise.all([
     invoke<McpServer[] | null>("list_mcp_servers").catch(() => A.servers),
     invoke<ComposioIntegration | null>("get_composio_integration").catch(() => A.composio),
@@ -385,6 +408,11 @@ async function readTailscale() {
 /// Apart from the lists too: it asks the public address whether it answers.
 async function readCloudflare() {
   try { A.cloudflare = await invoke<CloudflareState | null>("get_cloudflare") ?? null; } catch { return; }
+  if (listShown()) drawApps();
+}
+
+async function readOnePassword() {
+  try { A.onepassword = await invoke<OnePasswordState | null>("get_onepassword") ?? null; } catch { return; }
   if (listShown()) drawApps();
 }
 
@@ -482,6 +510,65 @@ async function removeComposioKey() {
   }
 }
 
+async function saveOnePasswordToken() {
+  if (A.onepasswordBusy) return;
+  const token = A.onepasswordToken.trim();
+  if (!token) {
+    A.onepasswordError = "Paste your 1Password Service Account token.";
+    drawApps();
+    return;
+  }
+  A.onepasswordBusy = true;
+  A.onepasswordError = "";
+  drawApps();
+  try {
+    const updated = await invoke<OnePasswordState>("set_onepassword", { token });
+    A.onepassword = updated;
+    A.onepasswordToken = "";
+    A.onepasswordOpen = false;
+    A.onepasswordError = "";
+  } catch (error) {
+    A.onepasswordError = String(error);
+  } finally {
+    A.onepasswordBusy = false;
+    if (listShown()) drawApps();
+  }
+}
+
+async function removeOnePasswordToken() {
+  if (A.onepasswordBusy) return;
+  A.onepasswordBusy = true;
+  A.onepasswordError = "";
+  drawApps();
+  try {
+    const updated = await invoke<OnePasswordState>("set_onepassword", { token: null });
+    A.onepassword = updated;
+    A.onepasswordToken = "";
+    A.onepasswordOpen = false;
+    A.onepasswordError = "";
+  } catch (error) {
+    A.onepasswordError = String(error);
+  } finally {
+    A.onepasswordBusy = false;
+    if (listShown()) drawApps();
+  }
+}
+
+async function refreshOnePassword() {
+  if (A.onepasswordBusy) return;
+  A.onepasswordBusy = true;
+  A.onepasswordError = "";
+  drawApps();
+  try {
+    A.onepassword = await invoke<OnePasswordState>("refresh_onepassword");
+  } catch (error) {
+    A.onepasswordError = String(error);
+  } finally {
+    A.onepasswordBusy = false;
+    if (listShown()) drawApps();
+  }
+}
+
 async function loadAccounts(app: App) {
   const accounts = app.connected ? await invoke<AppAccount[]>("list_app_accounts", { slug: app.slug }).catch(() => null) : [];
   if (accounts) A.accounts[app.slug] = accounts;
@@ -517,6 +604,17 @@ export function drawApps() {
     changeComposioKey: (value: string) => { A.composioKey = value; if (A.composioError) { A.composioError = ""; drawApps(); } },
     saveComposioKey: () => void saveComposioKey(),
     removeComposioKey: () => void removeComposioKey(),
+    onepassword: A.onepassword,
+    onepasswordOpen: A.onepasswordOpen,
+    onepasswordToken: A.onepasswordToken,
+    onepasswordBusy: A.onepasswordBusy,
+    onepasswordError: A.onepasswordError,
+    openOnePassword: () => { A.onepasswordOpen = true; A.onepasswordToken = ""; A.onepasswordError = ""; drawApps(); },
+    cancelOnePassword: () => { A.onepasswordOpen = false; A.onepasswordToken = ""; A.onepasswordError = ""; drawApps(); },
+    changeOnePasswordToken: (value: string) => { A.onepasswordToken = value; if (A.onepasswordError) { A.onepasswordError = ""; drawApps(); } },
+    saveOnePasswordToken: () => void saveOnePasswordToken(),
+    removeOnePasswordToken: () => void removeOnePasswordToken(),
+    refreshOnePassword: () => void refreshOnePassword(),
     appQuery: A.appQuery,
     searchResults: A.searchResults,
     searching: A.searching,

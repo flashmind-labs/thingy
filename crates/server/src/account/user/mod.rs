@@ -15,6 +15,7 @@ mod machines;
 mod mcp;
 mod mcp_config;
 mod memories;
+mod onepassword;
 mod places;
 mod profile;
 mod rayfish;
@@ -98,6 +99,8 @@ pub struct User {
     /// Search on the user's own Firecrawl key, read from `user_integrations` on first use:
     /// `None` = not yet read, `Some(None)` = no key of their own.
     user_firecrawl: AsyncMutex<Option<Option<Arc<SearchTool>>>>,
+    /// Cached 1Password vaults and secrets loaded from the user's Service Account token.
+    user_onepassword: AsyncMutex<Option<onepassword::CachedOnePassword>>,
     /// Files memories under a category; without it they stay unfiled.
     decision: Arc<RwLock<Option<Arc<DecisionTool>>>>,
     /// MCP servers the user connected, such as Fastmail, made on first use.
@@ -158,6 +161,7 @@ impl User {
             credential_key: shared.credential_key.clone(),
             user_composio: AsyncMutex::new(None),
             user_firecrawl: AsyncMutex::new(None),
+            user_onepassword: AsyncMutex::new(None),
             decision: shared.decision.clone(),
             mcp: Arc::default(),
             custom_mcp: OnceCell::new(),

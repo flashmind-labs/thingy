@@ -120,6 +120,18 @@ RUN case "$(uname -m)" in \
     && groupadd --system --gid 47201 cloudflared \
     && useradd --system --uid 47201 --gid cloudflared --no-create-home --shell /usr/sbin/nologin cloudflared \
     && cloudflared --version
+# 1Password CLI, for users who connect a 1Password Service Account for secrets.
+RUN case "$(uname -m)" in \
+        x86_64) arch=amd64 sum=261fe3844a43e7e83a3d85e8a9f36411729436a1d3add1dc7dd46cbbceebe9e5 ;; \
+        aarch64) arch=arm64 sum=e56c379fabafb393ce699258e484694abe464870fb41f35ce1b5c3f17868ba61 ;; \
+        *) echo "no 1Password CLI build for $(uname -m)" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL -o /tmp/op.zip "https://cache.agilebits.com/dist/1P/op2/pkg/v2.42.0/op_linux_${arch}_v2.42.0.zip" \
+    && echo "$sum  /tmp/op.zip" | sha256sum -c - \
+    && unzip -q /tmp/op.zip op -d /usr/local/bin \
+    && rm /tmp/op.zip \
+    && chmod 755 /usr/local/bin/op \
+    && op --version
 COPY --from=build /usr/local/bin/thingy-server /usr/local/bin/
 COPY --from=web /src/apps/desktop/dist /usr/local/share/thingy-web
 COPY deploy/entrypoint.sh /usr/local/bin/thingy-entrypoint

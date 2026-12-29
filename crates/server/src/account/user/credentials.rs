@@ -35,7 +35,18 @@ impl User {
         &self,
         key: &crate::account::credentials::CredentialKey,
     ) -> Result<Vec<crate::store::SecretRow>> {
-        self.store.secrets(&self.key, key).await
+        let mut rows = self.store.secrets(&self.key, key).await?;
+        let local_names: std::collections::HashSet<String> =
+            rows.iter().map(|row| row.name.clone()).collect();
+
+        for row in self.onepassword_secret_rows().await {
+            if !local_names.contains(&row.name) {
+                rows.push(row);
+            }
+        }
+
+        rows.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(rows)
     }
 
     /// Seals and saves a new secret; `None` when one has its name.
@@ -90,7 +101,20 @@ impl User {
         &self,
         key: &crate::account::credentials::CredentialKey,
     ) -> Result<Vec<crate::store::OpenedSecret>> {
-        self.store.open_secrets(&self.key, key).await
+        let mut opened = self.store.open_secrets(&self.key, key).await?;
+        let local_names: std::collections::HashSet<String> = opened
+            .iter()
+            .map(|secret| secret.name.as_ref().to_owned())
+            .collect();
+
+        for secret in self.onepassword_opened_secrets().await {
+            if !local_names.contains(secret.name.as_ref()) {
+                opened.push(secret);
+            }
+        }
+
+        opened.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(opened)
     }
 
     /// The user's secrets with their hosts, without their values.

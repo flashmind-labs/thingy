@@ -26,13 +26,14 @@ use thingy_server::{
     protocol::{
         AddHighlight, ApiError, AppEvent, BrowserEvent, BrowserInput, CancelRun, Chat, CreateCron,
         DeleteLocation, DeletePlace, DeleteTurnsFrom, DeviceKind, DeviceQuery, Event,
-        ExistingSessions, GetAgents, GetCustomInstructions, GetEvents, GetRun, GetSession,
-        GetSessionAgents, GetSessionFiles, GetSessionImages, GetToolOutput, GetUpdates, Health,
-        Highlight, HistoryEntry, InviteDevice, LinkDevice, ListCrons, ListDevices, ListHighlights,
-        ListPlaces, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES, MemorySource, MessageBody, Notice,
-        PeekInvite, RemoveDevice, RemoveHighlight, RunEvent, Session, SetAgents,
-        SetCustomInstructions, SpokenTurns, SuggestPrompts, Update, UpdateLocation, UpdatePlace,
-        Upload, WatchBrowser,
+        ExistingSessions, GetAgents, GetCustomInstructions, GetEvents, GetOnePassword, GetRun,
+        GetSession, GetSessionAgents, GetSessionFiles, GetSessionImages, GetToolOutput, GetUpdates,
+        Health, Highlight, HistoryEntry, InviteDevice, LinkDevice, ListCrons, ListDevices,
+        ListHighlights, ListPlaces, ListSecrets, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES,
+        MemorySource, MessageBody, Notice, PeekInvite, RefreshOnePassword, RemoveDevice,
+        RemoveHighlight, RunEvent, SecretText, Session, SetAgents, SetCustomInstructions,
+        SetOnePassword, SpokenTurns, SuggestPrompts, Update, UpdateLocation, UpdatePlace, Upload,
+        WatchBrowser,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
         http as wire,
@@ -2452,4 +2453,90 @@ async fn the_agent_has_the_user_sign_in_to_its_browser() {
     while watching.next().await.unwrap().expect("still watching")
         != (BrowserEvent::Control { user: false })
     {}
+}
+
+#[tokio::test]
+async fn onepassword_connects_lists_secrets_and_disconnects() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let fake_op = dir.path().join("op");
+    std::fs::write(
+        &fake_op,
+        r#"#!/bin/sh
+if [ "$OP_SERVICE_ACCOUNT_TOKEN" != "ops_valid_token_9876" ]; then
+  echo "[ERROR] invalid service account token" >&2
+  exit 1
+fi
+case "$1 $2" in
+  "vault list")
+    printf '[{"id":"v1","name":"Thingy"}]\n'
+    ;;
+  "item list")
+    printf '[{"id":"i1","vault":{"id":"v1"}}]\n'
+    ;;
+  "item get")
+    printf '{"title":"GitHub Token","urls":[{"href":"https://api.github.com"}],"fields":[{"id":"credential","type":"CONCEALED","label":"credential","value":"ghp_example_secret_123456"}]}\n'
+    ;;
+  *)
+    echo "unexpected args: $*" >&2
+    exit 2
+    ;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake_op, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    // SAFETY: nextest runs each test in its own process; setting THINGY_OP_BIN is isolated.
+    unsafe {
+        std::env::set_var("THINGY_OP_BIN", &fake_op);
+    }
+
+    let h = Harness::with(ServerTools::default()).await;
+    let c = h.client().await;
+
+    let initial = c.call(&GetOnePassword {}).await.unwrap();
+    assert!(!initial.connected);
+    assert!(initial.unavailable.is_none());
+
+    let bad = c
+        .call(&SetOnePassword {
+            token: Some(SecretText::new("ops_wrong_token")),
+        })
+        .await;
+    assert!(matches!(
+        bad.unwrap_err().downcast_ref::<ApiError>(),
+        Some(ApiError::BadRequest { .. })
+    ));
+
+    let connected = c
+        .call(&SetOnePassword {
+            token: Some(SecretText::new("ops_valid_token_9876")),
+        })
+        .await
+        .unwrap();
+    assert!(connected.connected);
+    assert_eq!(connected.last4.as_deref(), Some("9876"));
+    assert_eq!(connected.vaults.len(), 1);
+    assert_eq!(connected.vaults[0].name, "Thingy");
+    assert_eq!(connected.secret_count, 1);
+
+    let secrets = c.call(&ListSecrets {}).await.unwrap();
+    assert_eq!(secrets.len(), 1);
+    assert_eq!(secrets[0].name, "GITHUB_TOKEN");
+    assert_eq!(secrets[0].hosts, vec!["api.github.com"]);
+    assert_eq!(secrets[0].source.as_deref(), Some("1Password"));
+
+    let refreshed = c.call(&RefreshOnePassword {}).await.unwrap();
+    assert!(refreshed.connected);
+    assert_eq!(refreshed.secret_count, 1);
+
+    let disconnected = c.call(&SetOnePassword { token: None }).await.unwrap();
+    assert!(!disconnected.connected);
+    assert!(disconnected.vaults.is_empty());
+    assert_eq!(disconnected.secret_count, 0);
+
+    let after = c.call(&ListSecrets {}).await.unwrap();
+    assert!(after.is_empty());
 }

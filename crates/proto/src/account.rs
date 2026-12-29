@@ -297,6 +297,9 @@ ffi_structs! {
         /// The server can no longer open it; the user has to enter it again.
         #[serde(default)]
         pub unreadable: bool,
+        /// Where the secret comes from when not saved directly in Thingy, such as `1Password`.
+        #[serde(default)]
+        pub source: Option<String>,
     }
 
     /// A host the user allowed a secret for with Always on its card:

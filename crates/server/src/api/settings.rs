@@ -701,6 +701,22 @@ pub(super) async fn sign_out_tailscale(cx: Cx, _: SignOutTailscale) -> Reply<Tai
     cx.user.sign_out_tailscale().await
 }
 
+pub(super) async fn get_onepassword(cx: Cx, _: GetOnePassword) -> Reply<OnePasswordState> {
+    cx.user.onepassword_state().await
+}
+
+pub(super) async fn set_onepassword(
+    cx: Cx,
+    SetOnePassword { token }: SetOnePassword,
+) -> Reply<OnePasswordState> {
+    let secret = token.map(|s| secrecy::SecretString::from(s.expose().to_owned()));
+    cx.user.set_onepassword(secret).await
+}
+
+pub(super) async fn refresh_onepassword(cx: Cx, _: RefreshOnePassword) -> Reply<OnePasswordState> {
+    cx.user.refresh_onepassword().await
+}
+
 pub(super) async fn get_rayfish(cx: Cx, _: GetRayfish) -> Reply<RayfishState> {
     Ok(cx.user.rayfish_state().await)
 }

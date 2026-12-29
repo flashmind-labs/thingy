@@ -15,7 +15,7 @@ import { tailscaleOffered, type TailscaleState } from "./tailscale-state.ts";
 import { TailscaleRow } from "./tailscale-view.tsx";
 import type { CloudflareState } from "./cloudflare-state.ts";
 import { CloudflareRow } from "./cloudflare-view.tsx";
-import type { AddFields, App, AppAccount, ComposioIntegration, ConnectError, McpRefresh, McpServer, TelegramLogin } from "./apps.ts";
+import type { AddFields, App, AppAccount, ComposioIntegration, ConnectError, McpRefresh, McpServer, OnePasswordState, TelegramLogin } from "./apps.ts";
 import { appRefreshKey } from "./apps.ts";
 import { AUTH_CHOICES, addRow, chooseAuth, editRow, parseAuthChoice, removeRow, serverIcon, serverSubtitle, type AddDraft, type AuthDraft, type FormField, type PairRow, type ProxyDraft } from "./mcp-add-state.ts";
 
@@ -54,6 +54,18 @@ interface Props {
   changeComposioKey(value: string): void;
   saveComposioKey(): void;
   removeComposioKey(): void;
+  /// 1Password Service Account integration.
+  onepassword: OnePasswordState | null;
+  onepasswordOpen: boolean;
+  onepasswordToken: string;
+  onepasswordBusy: boolean;
+  onepasswordError: string;
+  openOnePassword(): void;
+  cancelOnePassword(): void;
+  changeOnePasswordToken(value: string): void;
+  saveOnePasswordToken(): void;
+  removeOnePasswordToken(): void;
+  refreshOnePassword(): void;
   /// Live search across Composio apps.
   appQuery: string;
   searchResults: App[] | null;
@@ -325,6 +337,53 @@ function ComposioIntegrationRow({ p }: { p: Props }) {
     </form>}
   </>;
 }
+function OnePasswordIntegrationRow({ p }: { p: Props }) {
+  const info = p.onepassword;
+  if (!info) return null;
+  const vaultNames = info.vaults.map(v => v.name).join(", ");
+  const subtitle = info.unavailable
+    ? info.unavailable
+    : info.connected
+      ? [
+          vaultNames || "Connected",
+          plural(info.secret_count, "secret", "secrets"),
+          info.last4 ? `••••${info.last4}` : null,
+        ].filter(Boolean).join(" · ")
+      : "Load secrets from a 1Password vault into the secrets proxy";
+
+  return <>
+    <div className={`dappr${info.connected ? " on" : ""}`} data-integration="onepassword">
+      <span className="dalogo"><Icon name="key" size={16} /></span>
+      <span className="tt"><b>1Password</b>{info.error ? <small className="derr" role="alert">{info.error}</small> : <small>{subtitle}</small>}</span>
+      {info.unavailable ? <span className="dmuted">Unavailable</span> : !p.onepasswordOpen && (info.connected
+        ? <>
+            <span className="dtag ok">Connected</span>
+            <button type="button" className="dbtn quiet small" aria-label="Refresh 1Password" title="Reload secrets from 1Password" disabled={p.onepasswordBusy} onClick={p.refreshOnePassword}>{p.onepasswordBusy ? <Spinner /> : <Icon name="sync" size={13} />}</button>
+            <button type="button" className="dbtn quiet small" onClick={p.openOnePassword}>Manage</button>
+          </>
+        : <button type="button" className="dbtn pri" onClick={p.openOnePassword}>Connect</button>)}
+    </div>
+    {p.onepasswordOpen && <form className="dform dmcp" onSubmit={e => { e.preventDefault(); p.saveOnePasswordToken(); }}>
+      <label className={`dfield${p.onepasswordError ? " err" : ""}`}>
+        <span>{p.onepasswordError || "1Password Service Account token"}</span>
+        <input id="onepassword-token" type="password" autoComplete="off" spellCheck={false} maxLength={2048}
+          placeholder="ops_..." defaultValue={p.onepasswordToken} disabled={p.onepasswordBusy} autoFocus
+          onChange={e => p.changeOnePasswordToken(e.currentTarget.value)}
+          onKeyDown={e => { if (e.key === "Escape") p.cancelOnePassword(); }} />
+        <small className="note">Create a read-only Service Account in 1Password scoped to one vault. Item website URLs become allowed hosts.</small>
+      </label>
+      <div className="dline">
+        {p.onepasswordBusy
+          ? <span className="dmuted"><Spinner /> Verifying…</span>
+          : <>
+              <button type="submit" className="dbtn pri">{info.connected ? "Update token" : "Connect"}</button>
+              {info.connected && <button type="button" className="dbtn quiet warn" onClick={p.removeOnePasswordToken}>Disconnect</button>}
+              <button type="button" className="dbtn quiet" onClick={p.cancelOnePassword}>Cancel</button>
+            </>}
+      </div>
+    </form>}
+  </>;
+}
 export function AppsListView(p: Props) {
   const connectedApps = (p.apps ?? []).filter(app => app.connected);
   const composioConfigured = p.composio ? p.composio.configured : true;
@@ -336,9 +395,10 @@ export function AppsListView(p: Props) {
   const shownMore = searching ? (p.searchResults ?? []) : moreApps;
   const hasMore = shownMore.length > 0 || p.servers !== null || !!p.composio?.configured;
   return <div className="dlist dapps" id="alist">{p.error ? <div className="derr dpad">{p.error}</div> : !p.apps && <div className="dmuted dpad"><Spinner /></div>}
-    {(p.composio || p.rayfish || p.tailscale || p.servers) && <div className="dsec dsplit dservers"><span>{p.composio || p.rayfish || p.tailscale ? "Integrations" : ""}</span>{p.servers && !p.adding && <button type="button" className="dbtn quiet small" onClick={p.startAdd}><Icon name="add" size={12} />New connection</button>}</div>}
+    {(p.composio || p.onepassword || p.rayfish || p.tailscale || p.servers) && <div className="dsec dsplit dservers"><span>{p.composio || p.onepassword || p.rayfish || p.tailscale ? "Integrations" : ""}</span>{p.servers && !p.adding && <button type="button" className="dbtn quiet small" onClick={p.startAdd}><Icon name="add" size={12} />New connection</button>}</div>}
     {p.servers && p.adding && <AddServer p={p} />}
     <ComposioIntegrationRow p={p} />
+    <OnePasswordIntegrationRow p={p} />
     {p.rayfish && <RayfishRow state={p.rayfish} open={p.openRayfish} />}
     {p.tailscale && <TailscaleRow state={p.tailscale} open={p.openTailscale} />}
     <CloudflareRow state={p.cloudflare} open={p.openCloudflare} />

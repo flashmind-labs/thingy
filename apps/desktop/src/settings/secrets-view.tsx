@@ -120,11 +120,13 @@ function SecretRow({ secret, update }: { secret: Secret; update: ListEdit }) {
   return <div className="dsecret-row" role="group" aria-label={secret.name}>
     <div className="dsecret-top">
       <Icon name="key" size={16} />
-      <span className="tt"><b className="dmono">{secret.name}</b><small><span className="dmono">{hostsText(secret.hosts)}</span> · Updated {updatedOn(secret.updated_at)}</small></span>
-      {mode.kind === "view" && <>
-        <IconAction icon="edit" label={secret.unreadable ? "Enter again" : "Edit"} disabled={false} run={() => setMode({ kind: "edit", draft: { hosts: hostsText(secret.hosts), value: "" } })} />
-        <IconAction icon="remove" label="Delete" disabled={false} run={() => { setError(null); setMode({ kind: "delete" }); }} />
-      </>}
+      <span className="tt"><b className="dmono">{secret.name}</b><small><span className="dmono">{hostsText(secret.hosts)}</span> · {secret.source ? secret.source : `Updated ${updatedOn(secret.updated_at)}`}</small></span>
+      {secret.source
+        ? <span className="dtag">{secret.source}</span>
+        : mode.kind === "view" && <>
+            <IconAction icon="edit" label={secret.unreadable ? "Enter again" : "Edit"} disabled={false} run={() => setMode({ kind: "edit", draft: { hosts: hostsText(secret.hosts), value: "" } })} />
+            <IconAction icon="remove" label="Delete" disabled={false} run={() => { setError(null); setMode({ kind: "delete" }); }} />
+          </>}
     </div>
     {secret.unreadable && <div className="derr dsecret-under" role="status">Thingy can no longer read this value. Enter it again.</div>}
     {secret.always.length > 0 && <AlwaysList secret={secret} update={update} />}

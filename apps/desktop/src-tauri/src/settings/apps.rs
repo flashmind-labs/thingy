@@ -10,11 +10,12 @@ use thingy_desktop_core::{
     thingy::Thingy,
 };
 use thingy_proto::{
-    AppAccount, ComposioIntegration, CreateRayfishNetwork, DisconnectApp, InviteToRayfishNetwork,
-    JoinRayfishNetwork, LeaveRayfishNetwork, ListAppAccounts, ListMcpServers, ListMcpTools,
-    McpAuth, McpSecretPair, McpServer, McpTools, McpTransport, RayfishInvite, RayfishState,
-    RemoveAppAccount, RemoveMcpServer, RenameMcpServer, SecretText, SetMcpComputer, SetMcpProxy,
-    SetMcpTool, SignInTailscale, SignOutTailscale, TailscaleState, TelegramAuthStep,
+    AppAccount, ComposioIntegration, CreateRayfishNetwork, DisconnectApp, GetOnePassword,
+    InviteToRayfishNetwork, JoinRayfishNetwork, LeaveRayfishNetwork, ListAppAccounts,
+    ListMcpServers, ListMcpTools, McpAuth, McpSecretPair, McpServer, McpTools, McpTransport,
+    OnePasswordState, RayfishInvite, RayfishState, RefreshOnePassword, RemoveAppAccount,
+    RemoveMcpServer, RenameMcpServer, SecretText, SetMcpComputer, SetMcpProxy, SetMcpTool,
+    SetOnePassword, SignInTailscale, SignOutTailscale, TailscaleState, TelegramAuthStep,
     UseRayfishForMcp, UseTailscaleForMcp,
 };
 
@@ -225,6 +226,25 @@ pub async fn sign_out_tailscale(thingy: Service<'_>) -> Result<TailscaleState> {
 #[tauri::command]
 pub async fn use_tailscale_for_mcp(thingy: Service<'_>, id: String) -> Result<McpServer> {
     thingy.call(UseTailscaleForMcp { id }).await
+}
+
+#[tauri::command]
+pub async fn get_onepassword(thingy: Service<'_>) -> Result<Option<OnePasswordState>> {
+    crate::error::known(thingy.call(GetOnePassword {}).await)
+}
+
+#[tauri::command]
+pub async fn set_onepassword(
+    thingy: Service<'_>,
+    token: Option<String>,
+) -> Result<OnePasswordState> {
+    let token = token.map(SecretText::new);
+    thingy.call(SetOnePassword { token }).await
+}
+
+#[tauri::command]
+pub async fn refresh_onepassword(thingy: Service<'_>) -> Result<OnePasswordState> {
+    thingy.call(RefreshOnePassword {}).await
 }
 
 /// Moves an added server to another of the user's computers.

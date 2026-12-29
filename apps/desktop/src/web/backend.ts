@@ -1517,6 +1517,12 @@ export async function webInvoke<T = unknown>(
       return (await client.call("GetComposioIntegration", {})) as T;
     case "set_composio_integration":
       return (await client.call("SetComposioIntegration", args)) as T;
+    case "get_onepassword":
+      return (await client.call("GetOnePassword", {})) as T;
+    case "set_onepassword":
+      return (await client.call("SetOnePassword", { token: optStrArg(args, "token") })) as T;
+    case "refresh_onepassword":
+      return (await client.call("RefreshOnePassword", {})) as T;
     case "firecrawl_integration":
       return (await client.call("GetFirecrawlIntegration", {})) as T;
     case "set_firecrawl_integration":
