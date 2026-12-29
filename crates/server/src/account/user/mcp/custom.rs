@@ -377,7 +377,7 @@ impl User {
             .await
             .map_err(|error| ApiError::bad_request(error.to_string()))?;
         self.store
-            .set_mcp_icon(&self.key, id, icon_url.as_str())
+            .set_mcp_icon(&self.key, id, &icon_url)
             .await
             .map_err(internal("save MCP icon"))?;
         Ok(custom.label)

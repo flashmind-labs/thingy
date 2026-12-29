@@ -22,7 +22,8 @@ ffi_structs! {
         pub sign_in: bool,
         /// The tools Thingy gets from it, as the server names them.
         pub tools: Vec<String>,
-        /// The icon of the server's site, when it has one.
+        /// The icon of the server's site, when it has one: a URL, or a `data:` URL when the
+        /// site lets no other app load it.
         #[serde(default)]
         pub icon_url: Option<String>,
         /// How Thingy reaches it, without any secret. `None` from servers

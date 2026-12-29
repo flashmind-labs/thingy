@@ -725,7 +725,7 @@ fn server_line(server: &McpServer) -> String {
         }
     );
 
-    if server.icon_url.as_deref().and_then(icon::https).is_none() {
+    if !server.icon_url.as_deref().is_some_and(icon::loadable) {
         line.push_str("; no icon");
     }
 

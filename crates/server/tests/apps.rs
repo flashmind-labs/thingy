@@ -1,5 +1,10 @@
 use async_trait::async_trait;
-use axum::{Json, Router, routing::get};
+use axum::{
+    Json, Router,
+    http::{StatusCode, header},
+    response::{Html, IntoResponse},
+    routing::{get, post},
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{Days, Utc};
 use flashmind::cron::{CronJob, CronRegistry, JobSchedule};
@@ -9,7 +14,7 @@ use flashmind::types::{
 };
 use futures::StreamExt;
 use iroh::{EndpointId, SecretKey};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     ops::Deref,
     sync::{
@@ -26,17 +31,17 @@ use thingy_server::{
     app::{App, Reach, ServerTools, UserNotice, admin},
     browser::BrowserHost,
     protocol::{
-        AddHighlight, AgentName, ApiError, AppEvent, BrowserEvent, BrowserInput, CancelRun, Chat,
-        CreateCron, DeleteLocation, DeletePlace, DeleteTurnsFrom, DeviceKind, DeviceQuery, Event,
-        ExistingSessions, GetAgents, GetCustomInstructions, GetEvents, GetOnePassword, GetRun,
-        GetSession, GetSessionAgents, GetSessionFiles, GetSessionImages, GetToolOutput, GetUpdates,
-        GetUsageBreakdown, Health, Highlight, HistoryEntry, InviteDevice, LinkDevice, ListCrons,
-        ListDevices, ListHighlights, ListPlaces, ListSecrets, ListSessions,
-        MAX_CUSTOM_INSTRUCTIONS_BYTES, MemorySource, MessageBody, Notice, PeekInvite,
-        RefreshOnePassword, RemoveDevice, RemoveHighlight, RunEvent, SecretText, Session,
-        SetAgents, SetCustomInstructions, SetOnePassword, SpokenTurns, SteerRunWith, Steered,
-        SuggestPrompts, Update, UpdateLocation, UpdatePlace, Upload, UsageGroup, UsageSubject,
-        WatchBrowser,
+        AddHighlight, AddMcpServer, AgentName, ApiError, AppEvent, BrowserEvent, BrowserInput,
+        CancelRun, Chat, CreateCron, DeleteLocation, DeletePlace, DeleteTurnsFrom, DeviceKind,
+        DeviceQuery, Event, ExistingSessions, GetAgents, GetCustomInstructions, GetEvents,
+        GetOnePassword, GetRun, GetSession, GetSessionAgents, GetSessionFiles, GetSessionImages,
+        GetToolOutput, GetUpdates, GetUsageBreakdown, Health, Highlight, HistoryEntry,
+        InviteDevice, LinkDevice, ListCrons, ListDevices, ListHighlights, ListMcpServers,
+        ListPlaces, ListSecrets, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES, MemorySource,
+        MessageBody, Notice, PeekInvite, RefreshOnePassword, RemoveDevice, RemoveHighlight,
+        RunEvent, SecretText, Session, SetAgents, SetCustomInstructions, SetOnePassword,
+        SpokenTurns, SteerRunWith, Steered, SuggestPrompts, Update, UpdateLocation, UpdatePlace,
+        Upload, UsageGroup, UsageSubject, WatchBrowser,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
         http as wire,
@@ -1471,6 +1476,76 @@ async fn a_routine_waits_for_its_busy_chat_instead_of_opening_another() {
         .expect("a run starts");
     assert_eq!(run.session_id, session.to_string());
     run_over(&h.app, &run.id).await;
+}
+
+/// The app cannot load an image whose site keeps it from others, so it gets a copy.
+#[tokio::test]
+async fn an_added_server_shows_an_icon_its_site_keeps_from_other_sites() {
+    let _ = thingy_proto::https::crypto_provider().install_default();
+    let h = Harness::new().await;
+    let c = h.client().await;
+    let icon = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01";
+    let copy = format!("data:image/png;base64,{}", STANDARD.encode(icon));
+
+    for (policy, copied) in [("same-site", true), ("cross-origin", false)] {
+        let site = mcp_site(icon, policy).await;
+        let added = c
+            .call(&AddMcpServer {
+                name: format!("Pets {policy}"),
+                url: format!("{site}/mcp"),
+                redirect_uri: None,
+                token: None,
+            })
+            .await
+            .unwrap();
+        let shown = if copied {
+            copy.clone()
+        } else {
+            format!("{site}/icon.png")
+        };
+        assert_eq!(added.server.icon_url.as_ref(), Some(&shown));
+
+        let listed = c.call(&ListMcpServers {}).await.unwrap();
+        let listed = listed.iter().find(|s| s.id == added.server.id).unwrap();
+        assert_eq!(listed.icon_url.as_ref(), Some(&shown));
+    }
+}
+
+/// A site with an MCP server and an icon served under `policy`.
+async fn mcp_site(icon: &'static [u8], policy: &'static str) -> String {
+    let answer = |Json(asked): Json<Value>| async move {
+        let result = match asked["method"].as_str() {
+            Some("initialize") => json!({
+                "protocolVersion": asked["params"]["protocolVersion"],
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "pets", "version": "1"},
+            }),
+            Some("tools/list") => json!({"tools": [
+                {"name": "find_pet", "description": "Finds a pet", "inputSchema": {"type": "object"}},
+            ]}),
+            _ => return StatusCode::ACCEPTED.into_response(),
+        };
+        Json(json!({"jsonrpc": "2.0", "id": asked["id"], "result": result})).into_response()
+    };
+    let picture = move || async move {
+        let headers = [
+            (header::CONTENT_TYPE, "image/png"),
+            (
+                header::HeaderName::from_static("cross-origin-resource-policy"),
+                policy,
+            ),
+        ];
+        (headers, icon)
+    };
+    let page = || async { Html(r#"<link rel="icon" href="/icon.png">"#) };
+    let routes = Router::new()
+        .route("/", get(page))
+        .route("/icon.png", get(picture))
+        .route("/mcp", post(answer));
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, routes).await });
+    base
 }
 
 /// A geocoder that knows a shop nearby, one closer by and one in another country.

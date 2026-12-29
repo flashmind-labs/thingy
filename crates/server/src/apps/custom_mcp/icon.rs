@@ -1,13 +1,18 @@
 //! The icon of an added server's site: a `<link rel="icon">` on its home page, else
 //! `/favicon.ico`. Any failure just means no icon. An agent can also choose one, which is
-//! checked first.
+//! checked first. The app cannot load an image whose site keeps it from other sites, so the
+//! server keeps a copy of those as a `data:` URL.
 
-use crate::tools::fetch::{fetch_up_to, is_public};
+use crate::tools::{
+    fetch::{content_type, fetch_up_to, is_public},
+    image_mime,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use html5ever::{
     tendril::StrTendril,
     tokenizer::{BufferQueue, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer},
 };
-use reqwest::{Client, Response, redirect::Policy};
+use reqwest::{Client, Response, header::HeaderMap, redirect::Policy};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -24,6 +29,9 @@ const MAX_PAGE_BYTES: usize = 512 * 1024;
 const MAX_REDIRECTS: usize = 3;
 /// Largest image taken as an icon.
 const MAX_ICON_BYTES: u64 = 5 * 1024 * 1024;
+/// Largest icon kept as a copy, since every list of servers carries it.
+const MAX_COPY_BYTES: usize = 256 * 1024;
+const COPY_PREFIX: &str = "data:image/";
 /// How long after a search that found nothing a site is searched again.
 const RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
 
@@ -46,7 +54,8 @@ pub(crate) fn due(server_url: &str) -> bool {
     true
 }
 
-/// The icon of the site `server_url` is on, as an http or https URL.
+/// The icon of the site `server_url` is on, as an http or https URL, or as a copy when the
+/// app could not load it from there.
 pub(crate) async fn find(server_url: &str) -> Option<String> {
     let origin = Url::parse(server_url).ok()?.join("/").ok()?;
 
@@ -61,16 +70,47 @@ pub(crate) async fn find(server_url: &str) -> Option<String> {
         .ok()?;
 
     if let Some(icon) = from_page(&client, origin.clone()).await {
-        return Some(icon.into());
+        let shown = loaded(&client, &icon).await;
+        return Some(shown.unwrap_or_else(|| icon.into()));
     }
 
     let favicon = origin.join("/favicon.ico").ok()?;
-    let found = client
-        .get(favicon.clone())
-        .send()
-        .await
-        .is_ok_and(|response| response.status().is_success());
-    found.then(|| favicon.into())
+    loaded(&client, &favicon).await
+}
+
+/// `url` when it answers, or a copy of its image when only its own site may show it.
+async fn loaded(client: &Client, url: &Url) -> Option<String> {
+    let response = client.get(url.clone()).send().await.ok()?;
+
+    if !response.status().is_success() {
+        return None;
+    }
+
+    if !own_site_only(response.headers()) {
+        return Some(url.to_string());
+    }
+
+    let kind = content_type(&response);
+    let data = read_bytes(response, MAX_COPY_BYTES + 1).await;
+    copy_of(kind.as_deref(), &data).ok()
+}
+
+/// Whether the site lets only its own pages show the image, which the app is not.
+fn own_site_only(headers: &HeaderMap) -> bool {
+    headers
+        .get("cross-origin-resource-policy")
+        .is_some_and(|policy| matches!(policy.as_bytes(), b"same-site" | b"same-origin"))
+}
+
+/// The image as a `data:` URL.
+fn copy_of(content_type: Option<&str>, data: &[u8]) -> Result<String, IconError> {
+    let mime = mime_of(content_type, data).ok_or(IconError::NotImage)?;
+
+    if data.len() > MAX_COPY_BYTES {
+        return Err(IconError::TooLargeToCopy);
+    }
+
+    Ok(format!("data:{mime};base64,{}", STANDARD.encode(data)))
 }
 
 /// The icon the home page at `origin` links, resolved against where the page ended up.
@@ -86,7 +126,11 @@ async fn from_page(client: &Client, origin: Url) -> Option<Url> {
     icon_in(&page, &base)
 }
 
-pub(super) async fn read_capped(mut response: Response, max: usize) -> String {
+pub(super) async fn read_capped(response: Response, max: usize) -> String {
+    String::from_utf8_lossy(&read_bytes(response, max).await).into_owned()
+}
+
+async fn read_bytes(mut response: Response, max: usize) -> Vec<u8> {
     let mut body = Vec::new();
 
     while body.len() < max {
@@ -97,7 +141,7 @@ pub(super) async fn read_capped(mut response: Response, max: usize) -> String {
     }
 
     body.truncate(max);
-    String::from_utf8_lossy(&body).into_owned()
+    body
 }
 
 /// The icon `page` links, resolved against `base`: the first `icon` or `shortcut icon`, else
@@ -130,34 +174,57 @@ pub(crate) enum IconError {
     Unreachable(anyhow::Error),
     #[error("That URL is not an image. Give the URL of the image itself, not of a page.")]
     NotImage,
+    #[error(
+        "That site lets no other app show the image, and it is over {} KiB, too large to keep \
+         a copy. Give a smaller one.",
+        MAX_COPY_BYTES / 1024
+    )]
+    TooLargeToCopy,
 }
 
-/// The URL of an icon someone chose, once it loads as an image from the public internet.
-pub(crate) async fn check(icon_url: &str) -> Result<Url, IconError> {
+/// What to save for an icon someone chose, once it loads as an image from the public
+/// internet: its URL, or a copy when only its own site may show it.
+pub(crate) async fn check(icon_url: &str) -> Result<String, IconError> {
     let url = https(icon_url).ok_or(IconError::NotHttps)?;
     let fetched = fetch_up_to(url.as_str(), MAX_ICON_BYTES)
         .await
         .map_err(IconError::Unreachable)?;
 
-    if !is_image(fetched.content_type.as_deref(), &fetched.data) {
-        return Err(IconError::NotImage);
+    let kind = fetched.content_type.as_deref();
+
+    if own_site_only(&fetched.headers) {
+        return copy_of(kind, &fetched.data);
     }
 
-    Ok(url)
+    mime_of(kind, &fetched.data).ok_or(IconError::NotImage)?;
+    Ok(url.into())
 }
 
 /// Whether an icon a server has shows in the app. The app loads only https images; one on the
 /// user's own network cannot be checked from here, so it counts as shown.
 pub(crate) async fn shows(icon_url: &str) -> bool {
+    if is_copy(icon_url) {
+        return true;
+    }
+
     let Some(url) = https(icon_url) else {
         return false;
     };
 
-    on_private_network(&url).await || check(icon_url).await.is_ok()
+    on_private_network(&url).await || check(icon_url).await.is_ok_and(|shown| !is_copy(&shown))
 }
 
-/// `text` as an https URL without credentials, the only kind the app loads.
-pub(crate) fn https(text: &str) -> Option<Url> {
+/// Whether the app can load a saved icon at all: a copy, or an https URL.
+pub(crate) fn loadable(icon_url: &str) -> bool {
+    is_copy(icon_url) || https(icon_url).is_some()
+}
+
+fn is_copy(icon_url: &str) -> bool {
+    icon_url.starts_with(COPY_PREFIX)
+}
+
+/// `text` as an https URL without credentials, the only kind the app loads from a site.
+fn https(text: &str) -> Option<Url> {
     Url::parse(text.trim()).ok().filter(|url| {
         url.scheme() == "https" && url.username().is_empty() && url.password().is_none()
     })
@@ -174,14 +241,22 @@ async fn on_private_network(url: &Url) -> bool {
     }
 }
 
-/// Whether a browser would draw `data`: a known picture format, or an SVG served as one.
-fn is_image(content_type: Option<&str>, data: &[u8]) -> bool {
+/// The MIME type of `data` when a browser would draw it: a known picture format, or an SVG
+/// served as one.
+fn mime_of(content_type: Option<&str>, data: &[u8]) -> Option<&'static str> {
     let svg = content_type.is_some_and(|kind| {
         kind.split(';')
             .next()
             .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("image/svg+xml"))
     });
-    svg || imagesize::image_type(data).is_ok()
+
+    if svg {
+        return Some("image/svg+xml");
+    }
+
+    // Browsers read the format of any other picture, such as an ICO, from its bytes.
+    imagesize::image_type(data).ok()?;
+    Some(image_mime(data).unwrap_or("image/x-icon"))
 }
 
 fn web(url: &Url) -> bool {

@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use futures::StreamExt;
 use reqwest::{
     Response, StatusCode, Url,
-    header::{CONTENT_TYPE, LOCATION},
+    header::{CONTENT_TYPE, HeaderMap, LOCATION},
     redirect::Policy,
 };
 use std::{
@@ -62,6 +62,7 @@ pub(crate) struct Fetched {
     /// The URL's last path segment, cleaned up.
     pub(crate) name: String,
     pub(crate) content_type: Option<String>,
+    pub(crate) headers: HeaderMap,
     pub(crate) data: Vec<u8>,
 }
 
@@ -88,6 +89,7 @@ pub(crate) async fn fetch_at_most(url: &str, max: u64) -> Result<Fetched> {
         too_large()
     );
     let content_type = content_type(&response);
+    let headers = response.headers().clone();
     let mut data = Vec::new();
     let mut body = response.bytes_stream();
 
@@ -100,6 +102,7 @@ pub(crate) async fn fetch_at_most(url: &str, max: u64) -> Result<Fetched> {
     Ok(Fetched {
         name: file_name(None, &url),
         content_type,
+        headers,
         data,
     })
 }

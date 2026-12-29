@@ -39,7 +39,7 @@ pub(crate) use devices::{Devices, MacAccess, ServerAccess};
 use devices::{alarm, contacts, notify_user, open_app};
 pub(crate) use file::SendFileTool;
 pub(crate) use files::{documents, file, read_file};
-pub(crate) use image::{NAME as SEND_IMAGE, SendImageTool};
+pub(crate) use image::{NAME as SEND_IMAGE, SendImageTool, image_mime};
 pub(crate) use install_skill::InstallSkillTool;
 pub(crate) use memory::recall_tool;
 pub(crate) use notify_user::{NAME as NOTIFY_USER, NotifyUserTool};
