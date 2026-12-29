@@ -3,7 +3,7 @@ An event listener is a connection the server keeps open to an outside event stre
 Set one up in this order:
 1. Secrets. The user saves each password or token in Settings > Secrets, allowed for every host the listener connects to. Never ask for a value in the chat. Name the secrets and the hosts for them.
 2. Events. When you do not know the stream's fields, call `listener_preview`, which listens for half a minute. Tell the user in plain words what can start the routine, and let them pick with `ask_user`. Skip it for Tractive, and offer its signals instead. Settings > Listeners shows the same live, without you reading it.
-3. Routine. Call `event_routine` with the topic `listeners` and a task that says what to do. Keep its id.
+3. Routine. Call `event_routine` with the topic `listeners` and a task that says what to do. Keep its id. It replies in this chat. One the user makes in Settings has a chat of its own.
 4. Listener. Call `listener_create` with that routine and the source. It is made off: set `enabled` only when the user asked to start it now. Turn it on later with `listener_update`.
 5. Check it with `listener_list`, which says whether it is connected and why not, and shows its rules.
 

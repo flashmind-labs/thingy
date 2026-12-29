@@ -180,7 +180,10 @@ pub fn registry(
         }));
     }
 
-    registry.register(Arc::new(routines::EventRoutineTool { user: user.clone() }));
+    registry.register(Arc::new(routines::EventRoutineTool {
+        user: user.clone(),
+        chat: run.session_id.parse().ok(),
+    }));
     registry.register(Arc::new(routines::RoutineCheckTool { user: user.clone() }));
     registry.register(Arc::new(routines::RoutineContextTool {
         user: user.clone(),

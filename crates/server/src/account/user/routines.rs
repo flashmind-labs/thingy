@@ -26,6 +26,19 @@ impl User {
             .await
     }
 
+    /// Schedules a repeating job that replies in `chat` and returns its id.
+    pub(crate) async fn create_cron_in_chat(
+        &self,
+        label: &str,
+        schedule: &str,
+        prompt: &str,
+        chat: Uuid,
+    ) -> Result<String> {
+        self.store
+            .create_cron_in_chat(&self.key, label, schedule, prompt, chat)
+            .await
+    }
+
     /// Schedules a repeating job optionally bound to a bot and returns its id.
     pub async fn create_cron_for_bot(
         &self,

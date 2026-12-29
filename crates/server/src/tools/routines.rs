@@ -25,6 +25,8 @@ const MAX_TOOL_NAME: usize = 128;
 
 pub(crate) struct EventRoutineTool {
     pub user: Arc<User>,
+    /// The chat it is asked for in.
+    pub chat: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +49,7 @@ impl Tool for EventRoutineTool {
          that keeps checking: it costs nothing until the event comes. Only events the task covers \
          start it, so name the sender or subject in the task. Its runs only read: they cannot send, \
          change or delete anything. Write the task as a note to yourself, as for other routines. \
+         One with the topic listeners replies in this chat, and the others in a chat of their own. \
          List, pause or delete it with the cron tools."
     }
 
@@ -93,11 +96,17 @@ impl Tool for EventRoutineTool {
 
         let schedule = EventTrigger(topic).to_string();
 
-        match self
-            .user
-            .create_cron(&args.label, &schedule, args.task.trim())
-            .await
-        {
+        let (label, task) = (&args.label, args.task.trim());
+        let created = match self.chat {
+            Some(chat) if topic == Topic::Listeners => {
+                self.user
+                    .create_cron_in_chat(label, &schedule, task, chat)
+                    .await
+            }
+            _ => self.user.create_cron(label, &schedule, task).await,
+        };
+
+        match created {
             Ok(id) => {
                 self.user.changed("");
                 Ok(ToolResult::success(

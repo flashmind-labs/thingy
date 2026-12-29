@@ -1006,6 +1006,43 @@ async fn a_json_rpc_subscription_signs_in_and_tells_its_errors() {
 }
 
 #[tokio::test]
+async fn a_routine_asked_for_in_a_chat_replies_there() {
+    let tls = Tls::new();
+    let mut http = Http::new(&tls).await;
+    let h = Harness::new(&tls, &[(STREAM, http.addr)]).await;
+    let chat = Uuid::new_v4();
+    let routine = json!({"topic": "listeners", "label": "Dog", "task": "Tell me about the dog"});
+    *h.brain.tool.lock().unwrap() = Some(("event_routine".to_owned(), routine));
+    h.chat(typed(chat, USE_TOOL)).await;
+    let routine = h.alice.list_crons().await.unwrap().remove(0);
+    assert_eq!(routine.chat_id, Some(chat.to_string()));
+
+    h.alice
+        .create_listener(NewListener {
+            name: "Dog tracker",
+            source: &serde_json::from_value(
+                json!({"http": {"url": format!("https://{STREAM}/"), "format": "json_lines"}}),
+            )
+            .unwrap(),
+            rules: &listeners::Rules::default(),
+            routine_id: routine.id.parse().unwrap(),
+            enabled: true,
+            wakes_per_hour: 6,
+        })
+        .await
+        .unwrap();
+    h.app.listeners.refresh();
+    let before = h.alice.session_messages(chat).await.unwrap().unwrap().len();
+    http.next().await.say(json!({"door": "front"})).await;
+    h.told("front").await;
+    until("it replies in the chat", async || {
+        let shown = h.alice.session_messages(chat).await.unwrap().unwrap();
+        shown.len() > before && matches!(shown.last().unwrap().body, StoredBody::Assistant { .. })
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn the_agent_changes_what_a_listener_connects_to_once_allowed() {
     let tls = Tls::new();
     let (addr, mut connections) = tls.listen().await;

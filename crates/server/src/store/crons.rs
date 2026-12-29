@@ -144,7 +144,20 @@ impl Store {
         schedule: &str,
         prompt: &str,
     ) -> Result<String> {
-        self.create_cron_for_bot(user, label, schedule, prompt, None)
+        self.insert_cron(user, label, schedule, prompt, None, Uuid::new_v4())
+            .await
+    }
+
+    /// A routine whose runs reply in `chat`, which it was asked for in.
+    pub(crate) async fn create_cron_in_chat(
+        &self,
+        user: &UserKey,
+        label: &str,
+        schedule: &str,
+        prompt: &str,
+        chat: Uuid,
+    ) -> Result<String> {
+        self.insert_cron(user, label, schedule, prompt, None, chat)
             .await
     }
 
@@ -155,6 +168,19 @@ impl Store {
         schedule: &str,
         prompt: &str,
         bot_id: Option<&str>,
+    ) -> Result<String> {
+        self.insert_cron(user, label, schedule, prompt, bot_id, Uuid::new_v4())
+            .await
+    }
+
+    async fn insert_cron(
+        &self,
+        user: &UserKey,
+        label: &str,
+        schedule: &str,
+        prompt: &str,
+        bot_id: Option<&str>,
+        chat_id: Uuid,
     ) -> Result<String> {
         // Stored trimmed, so the generated place_id sees a place trigger.
         let schedule = schedule.trim();
@@ -176,7 +202,6 @@ impl Store {
         let bot_id = self.checked_bot(user, bot_id).await?;
 
         let id = Uuid::new_v4().to_string();
-        let chat_id = Uuid::new_v4();
         sqlx::query(
             "INSERT INTO crons (user_id, id, label, prompt, schedule, run_once, chat_id, label_source, bot_id)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
