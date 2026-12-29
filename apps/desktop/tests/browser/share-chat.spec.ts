@@ -425,6 +425,21 @@ test.describe("receiving", () => {
     await expect(sheet).toHaveCount(0);
   });
 
+  test("only the newest 20 links wait, each once", async ({ page }) => {
+    const link = (seed: number) => `thingy://share#${Buffer.from([1, ...Array(32).fill(seed), ...Array(32).fill(9)]).toString("base64url")}`;
+    await openChat(page);
+    const sheet = await follow(page, APP_LINK);
+    for (let seed = 1; seed <= 30; seed++) await follow(page, link(seed));
+    await follow(page, link(30));
+    await expect(sheet).toContainText("20 more share links are waiting.");
+
+    // The oldest ten went. The next one in line is the eleventh that came.
+    await settled(sheet);
+    await press(sheet, "Cancel");
+    await expect(sheet).toContainText("0b0b0b0b0b");
+    await expect(sheet).toContainText("19 more share links are waiting.");
+  });
+
   test("a link can be pasted, and other text is refused before anything is asked", async ({ page }) => {
     await openChat(page, { open_share: { ...WAITING, state: "added" } });
     await page.locator("#side").getByRole("button", { name: "Open a share link" }).click();
@@ -1064,6 +1079,19 @@ for (const [phone, use] of Object.entries(PHONES)) test.describe(`on ${phone}`, 
     await expect(sheet.getByRole("textbox", { name: "Share link" })).toHaveValue(WEB_LINK);
     await fits(page, sheet);
   });
+});
+
+for (const [phone, use] of Object.entries(PHONES)) test(`on ${phone}, a link that comes before a server says so over the connect screen`, async ({ browser }) => {
+  const context = await browser.newContext(use), page = await context.newPage();
+  await openDesktop(page, { ...APP, status: { link: "unlinked", signed_out: false, server: true, live: false, session: null, needs_address: true }, assistant: { address: null, source: null, key: "ab".repeat(32) } });
+  await expect(page.getByRole("dialog", { name: "Hi, I am Thingy" })).toBeVisible();
+
+  const sheet = await follow(page, APP_LINK).then(() => page.getByRole("dialog", { name: "Shared chat" }));
+  await expect(sheet).toContainText("Connect to your Thingy first, then open the link again.");
+  // A tap fails on a dialog that something else covers.
+  await press(sheet, "Close");
+  await expect(sheet).toHaveCount(0);
+  await context.close();
 });
 
 test("the web app takes a pasted link and marks another person's messages", async ({ page }) => {

@@ -24,10 +24,13 @@ type Step =
 let current: { close(): void; link: string | null } | null = null;
 /// Links the app was opened with while the dialog was open, oldest first. In memory only.
 const waiting = createStore<readonly string[]>(() => []);
+/// Another app on a phone can send any number of links, so only the newest of them wait.
+const WAITING_LIMIT = 20;
 
 function openIncoming(first: Step | { kind: "read"; id: string }) {
   current?.close();
   const { sheet, close, render } = openSheet("Shared chat", "am-sheet shr-sheet", {
+    scrim: S.link === "linked" ? "" : "shr-over",
     // A press beside a dialog that came just now was not meant for it; Escape was.
     canClose: () => !settling(sheet),
     onKey: event => { if (event.key !== "Escape") return false; close(); return true; },
@@ -58,7 +61,7 @@ export function openGivenLink(link: string) {
   const step = afterLink(link);
 
   if (current) {
-    if (step.kind === "confirm" && step.link !== current.link && !waiting.getState().includes(step.link)) waiting.setState([...waiting.getState(), step.link], true);
+    if (step.kind === "confirm" && step.link !== current.link && !waiting.getState().includes(step.link)) waiting.setState([...waiting.getState(), step.link].slice(-WAITING_LIMIT), true);
     return;
   }
   openIncoming(step.kind === "paste" ? { kind: "over", text: step.error ?? "" } : step);

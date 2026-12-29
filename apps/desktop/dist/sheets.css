@@ -144,6 +144,8 @@ button.rp-row:hover, button.rp-row[aria-current="true"] { background: color-mix(
 .am-sheet.shr-sheet { width: 520px; max-width: calc(100% - 32px); box-sizing: border-box; overflow-wrap: anywhere; font-size: 14px; line-height: 21px }
 .shr-sheet:focus { outline: 0 }
 .am-scrim:has(> .shr-sheet) { padding: min(90px, 8vh) 0 24px }
+/* Above the connect screen: a link can come before the app has a server. */
+.am-scrim.shr-over { z-index: 46 }
 .shr-sheet .am-head { gap: 12px }
 .shr-sheet p { margin: 0 0 12px }
 .shr-sheet p code { font-family: var(--mono); font-size: 13px }
