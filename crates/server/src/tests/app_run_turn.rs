@@ -523,3 +523,226 @@ mod live_watch {
         assert!(on_mac(&requests));
     }
 }
+
+/// `read_file` on a picture on the user's Mac.
+mod pictures_on_disk {
+    use crate::{
+        app::{
+            Draws, Message, ServerTools,
+            testing::{WAIT, dial_mac, linked},
+        },
+        protocol::{
+            DeviceKind,
+            desktop::{Access, MacFile, Push, Reply, Request, read_frame, write_frame},
+        },
+        store::CreateRun,
+    };
+    use async_trait::async_trait;
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use flashmind::types::{
+        CompletionRequest, CompletionStream, ContentPart, FinishReason, LlmProvider, Model,
+        ModelCapabilities, Provider, StreamEvent,
+    };
+    use image::{ImageFormat, Rgb, RgbImage};
+    use serde_json::json;
+    use std::{
+        io::Cursor,
+        sync::{Arc, Mutex, PoisonError},
+    };
+    use tokio::time::timeout;
+    use uuid::Uuid;
+
+    /// A model that opens the picture, then a part on its right, then one outside it.
+    struct Opens {
+        sees: bool,
+        requests: Arc<Mutex<Vec<CompletionRequest>>>,
+    }
+
+    #[async_trait]
+    impl LlmProvider for Opens {
+        fn name(&self) -> &str {
+            "test"
+        }
+        fn provider(&self) -> Provider {
+            Provider::OpenAi
+        }
+        async fn capabilities(&self, _model: &Model) -> ModelCapabilities {
+            ModelCapabilities {
+                images: self.sees,
+                ..ModelCapabilities::default()
+            }
+        }
+        fn complete(&self, request: CompletionRequest) -> CompletionStream {
+            let main = request.tools.iter().any(|tool| tool.name == "read_file");
+            let mut requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
+
+            if main {
+                requests.push(request);
+            }
+
+            let crop = match (main, requests.len()) {
+                (true, 1) => Some(json!(null)),
+                (true, 2) => Some(json!({"x": 2300, "y": 0, "width": 400, "height": 50})),
+                (true, 3) => Some(json!({"x": 2400, "y": 0, "width": 10, "height": 10})),
+                _ => None,
+            };
+            Box::pin(async_stream::stream! {
+                let Some(crop) = crop else {
+                    yield Ok(StreamEvent::ContentDelta("It is blue.".into()));
+                    yield Ok(StreamEvent::Finished(FinishReason::Stop));
+                    return;
+                };
+                yield Ok(StreamEvent::ToolCallStart {
+                    index: 0,
+                    id: Uuid::new_v4().to_string(),
+                    name: "read_file".into(),
+                });
+                yield Ok(StreamEvent::ToolCallDelta {
+                    index: 0,
+                    arguments: json!({"path": "~/shot.png", "device": "mac", "crop": crop})
+                        .to_string(),
+                });
+                yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
+            })
+        }
+    }
+
+    /// 2400 by 1200 pixels, red with a blue right half.
+    fn shot() -> Vec<u8> {
+        let picture = RgbImage::from_fn(2400, 1200, |x, _| match x < 1200 {
+            true => Rgb([255, 0, 0]),
+            false => Rgb([0, 0, 255]),
+        });
+        let mut png = Cursor::new(Vec::new());
+        picture
+            .write_to(&mut png, ImageFormat::Png)
+            .expect("the picture encodes");
+        png.into_inner()
+    }
+
+    /// What the main turn asked the model, one request per step.
+    async fn open(sees: bool) -> Vec<CompletionRequest> {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let model = Opens {
+            sees,
+            requests: requests.clone(),
+        };
+        let linked = linked(Arc::new(model), ServerTools::default()).await;
+        let (user, _mac, connection) = dial_mac(&linked).await;
+        let mut push = connection.open_uni().await.expect("a push stream opens");
+        write_frame(&mut push, &Push::Access(Access::ALL))
+            .await
+            .expect("the access is pushed");
+        push.finish().expect("the push stream finishes");
+        let mac = tokio::spawn(async move {
+            while let Ok((mut send, mut recv)) = connection.accept_bi().await {
+                while let Ok(Some(request)) = read_frame::<Request>(&mut recv).await {
+                    let reply = match request {
+                        Request::ReadFile { .. } => Reply::File(MacFile {
+                            name: "shot.png".into(),
+                            data: shot(),
+                        }),
+                        _ => Reply::Done {
+                            detail: String::new(),
+                        },
+                    };
+
+                    if write_frame(&mut send, &reply).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        let message = Message {
+            session_id: Uuid::new_v4(),
+            request_id: Uuid::new_v4(),
+            message: "what colour is the right of shot.png?".into(),
+            bot_id: None,
+            cron_id: None,
+            scheduled: None,
+            always_sent: false,
+            woken: None,
+            images: Vec::new(),
+            files: Vec::new(),
+            voice: None,
+            spoken: false,
+            screen: None,
+            answer: None,
+            model: None,
+            thinking: None,
+            origin: DeviceKind::Desktop {},
+            platform: None,
+            draws: Draws::default(),
+            handed: None,
+            sight: None,
+            resumed: false,
+            untrusted: false,
+        };
+        let CreateRun::Created(run) = linked.app.submit(&user, message).await.expect("submitted")
+        else {
+            panic!("the run was not created");
+        };
+        let live = linked.app.live(&run.id).await.expect("the run is live");
+        timeout(WAIT, live.done.cancelled())
+            .await
+            .expect("the run finishes");
+        mac.abort();
+
+        std::mem::take(&mut *requests.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn pictures(request: &CompletionRequest) -> Vec<RgbImage> {
+        request
+            .messages
+            .iter()
+            .filter_map(|message| message.parts.as_ref())
+            .flatten()
+            .filter_map(|part| match part {
+                ContentPart::Image { data, .. } => {
+                    let jpeg = STANDARD.decode(data).expect("the picture is base64");
+                    let picture = image::load_from_memory(&jpeg).expect("the picture decodes");
+                    Some(picture.into_rgb8())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_model_sees_a_picture_file_and_a_part_of_it_at_full_size() {
+        let requests = open(true).await;
+        let [_, whole, part, outside] = &requests[..] else {
+            panic!("expected four requests, got {}", requests.len());
+        };
+
+        let [shown] = &pictures(whole)[..] else {
+            panic!("the whole picture is shown");
+        };
+        assert_eq!(shown.dimensions(), (2048, 1024));
+        assert!(format!("{:?}", whole.messages).contains("The full picture is 2400x1200"));
+
+        // The part reaches past the right edge, so it is cut there.
+        let shown = pictures(part);
+        let part = shown.last().expect("the part is shown");
+        assert_eq!(part.dimensions(), (100, 50));
+        let [red, _, blue] = part.get_pixel(50, 25).0;
+        assert!(red < 60 && blue > 200, "the part is from the right half");
+
+        let said = format!("{:?}", outside.messages);
+        assert!(said.contains("the crop is outside the picture, which is 2400x1200 pixels"));
+    }
+
+    #[tokio::test]
+    async fn a_model_without_vision_gets_no_picture() {
+        let requests = open(false).await;
+        assert_eq!(requests.len(), 4);
+
+        for request in &requests {
+            assert!(pictures(request).is_empty());
+        }
+
+        let said = format!("{:?}", requests[1].messages);
+        assert!(said.contains("No model here can see pictures"));
+        assert!(said.contains("It is kept as file"));
+    }
+}

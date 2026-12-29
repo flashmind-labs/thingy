@@ -713,15 +713,16 @@ impl App {
         }
 
         let saves_free = permissions::mac_saves_free(&rules);
+        let sees_images = self.provider.capabilities(&model).await.images;
+        let describer = self.describer(user, &model, sees_images);
         if allow_builtin(BotTool::Files) {
             if self.store.has_embedders() {
-                let sees_images = self.provider.capabilities(&model).await.images;
                 tools::documents::register(
                     &mut registry,
                     user,
                     chat,
                     devices.clone(),
-                    self.describer(user, &model, sees_images),
+                    describer.clone(),
                     message.files.clone(),
                 );
             }
@@ -730,6 +731,7 @@ impl App {
                 user.clone(),
                 chat,
                 devices.clone(),
+                describer.clone(),
             )));
             // Saving a file on the Mac asks, until the user allows saves in this chat or always.
             let send_file = tools::SendFileTool::new(
@@ -849,6 +851,7 @@ impl App {
                     user.clone(),
                     chat,
                     devices.clone(),
+                    describer.clone(),
                 )),
             ];
 

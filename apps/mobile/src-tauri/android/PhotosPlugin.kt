@@ -36,6 +36,9 @@ private const val PAGE = 60
 /** Above this, the system's thumbnails are too coarse and the picture itself is read. */
 private const val THUMBNAIL = 512
 
+/** The largest JPEG sent: the server takes 2 MiB of base64, with its `data:` prefix. */
+private const val MAX_JPEG_BYTES = 1500 * 1024
+
 @InvokeArg
 class PageArgs {
   /** The last picture of the page before, or null for the newest. */
@@ -95,7 +98,11 @@ class PhotosPlugin(private val activity: Activity) : Plugin(activity) {
         val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, args.id)
         val picture = bitmap(uri, args.side)
         val bytes = ByteArrayOutputStream()
-        picture.compress(Bitmap.CompressFormat.JPEG, 85, bytes)
+        for (quality in intArrayOf(85, 65, 45)) {
+          bytes.reset()
+          picture.compress(Bitmap.CompressFormat.JPEG, quality, bytes)
+          if (bytes.size() <= MAX_JPEG_BYTES) break
+        }
         picture.recycle()
         val data = Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
         invoke.resolve(JSObject().apply { put("url", "data:image/jpeg;base64,$data") })

@@ -6,7 +6,7 @@ use crate::{
     apps::kept::{jpeg, opaque},
     protocol::{LiveSource, Upload},
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
 use flashmind::{
@@ -17,16 +17,17 @@ use flashmind::{
     },
 };
 use futures::{StreamExt, future::join_all};
-use image::{DynamicImage, RgbaImage, imageops::FilterType};
+use image::{DynamicImage, ImageDecoder, ImageReader, RgbaImage, imageops::FilterType};
 use imagesize::ImageType;
-use std::sync::Arc;
+use serde::Deserialize;
+use std::{io::Cursor, sync::Arc};
 
 /// Most images one message may carry.
 pub const MAX_IMAGES: usize = 8;
 /// Largest data URI accepted per image.
 pub const MAX_IMAGE_BYTES: usize = 2 * 1024 * 1024;
-/// The longest side of a converted photo, the same as the apps send.
-const PHOTO_SIDE: u32 = 1024;
+/// The longest side of a picture shown to the model, the same as the apps send.
+pub(crate) const PICTURE_SIDE: u32 = 2048;
 
 const SYSTEM: &str = "You describe images for an assistant that cannot see them. \
 First copy out any text in the image exactly, keeping numbers, names, prices and dates. \
@@ -108,8 +109,15 @@ pub(crate) async fn convert_photos(images: &mut Vec<String>, files: &mut Vec<Upl
     *files = kept;
 }
 
-/// The HEIC photo in `data`, upright, as the data URI of a JPEG.
-fn photo_uri(data: &[u8]) -> Result<String> {
+/// A picture ready to draw, upright and without transparency.
+struct Drawn {
+    picture: DynamicImage,
+    /// The ICC profile of its colours.
+    colours: Option<Vec<u8>>,
+}
+
+/// The HEIC photo in `data`.
+fn draw_photo(data: &[u8]) -> Result<Drawn> {
     let photo = heic_decoder::decode(data)?;
     let rgba = photo.to_rgba8()?;
     let rgba = RgbaImage::from_raw(
@@ -118,15 +126,100 @@ fn photo_uri(data: &[u8]) -> Result<String> {
         rgba.data,
     )
     .context("the photo is not the size it says")?;
-    let mut picture = DynamicImage::ImageRgb8(opaque(DynamicImage::ImageRgba8(rgba)));
+    Ok(Drawn {
+        picture: DynamicImage::ImageRgb8(opaque(DynamicImage::ImageRgba8(rgba))),
+        colours: photo.metadata.icc_profile,
+    })
+}
 
-    if picture.width().max(picture.height()) > PHOTO_SIDE {
-        picture = picture.resize(PHOTO_SIDE, PHOTO_SIDE, FilterType::Triangle);
+/// The PNG, JPEG, WebP, GIF or HEIC in `data`.
+fn draw(data: &[u8]) -> Result<Drawn> {
+    if matches!(imagesize::image_type(data), Ok(ImageType::Heif(_))) {
+        return draw_photo(data);
     }
 
-    let jpeg = jpeg(&picture, photo.metadata.icc_profile)
-        .context("the photo cannot be written as a JPEG")?;
+    let mut decoder = ImageReader::new(Cursor::new(data))
+        .with_guessed_format()?
+        .into_decoder()?;
+    let turn = decoder.orientation()?;
+    // The JPEG is written in RGB, so only the profile of an RGB picture fits it.
+    let colours = match decoder.color_type().has_color() {
+        true => decoder.icc_profile()?,
+        false => None,
+    };
+    let mut picture = DynamicImage::from_decoder(decoder)?;
+    picture.apply_orientation(turn);
+    Ok(Drawn {
+        picture: DynamicImage::ImageRgb8(opaque(picture)),
+        colours,
+    })
+}
+
+/// The HEIC photo in `data`, upright, as the data URI of a JPEG.
+fn photo_uri(data: &[u8]) -> Result<String> {
+    let Drawn { picture, colours } = draw_photo(data)?;
+    let jpeg = jpeg(&shown(picture), colours).context("the photo cannot be written as a JPEG")?;
     Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg)))
+}
+
+/// `picture`, no longer than `PICTURE_SIDE` on its longest side.
+fn shown(picture: DynamicImage) -> DynamicImage {
+    if picture.width().max(picture.height()) <= PICTURE_SIDE {
+        return picture;
+    }
+
+    picture.resize(PICTURE_SIDE, PICTURE_SIDE, FilterType::Triangle)
+}
+
+/// Part of a picture, in pixels of the whole one shown upright.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Crop {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+}
+
+/// A picture file as the model sees it.
+pub(crate) struct View {
+    pub(crate) part: ContentPart,
+    /// The size of `part` in pixels.
+    pub(crate) size: (u32, u32),
+    /// The size of the whole picture in pixels.
+    pub(crate) full: (u32, u32),
+}
+
+/// The picture in `data`, or the `crop` of it, as the model sees it. Takes long and a lot of
+/// memory for a big picture.
+pub(crate) fn view(data: &[u8], crop: Option<Crop>) -> Result<View> {
+    let Drawn {
+        mut picture,
+        colours,
+    } = draw(data)?;
+    let full = (picture.width(), picture.height());
+
+    if let Some(crop) = crop {
+        ensure!(
+            crop.width > 0 && crop.height > 0 && crop.x < full.0 && crop.y < full.1,
+            "the crop is outside the picture, which is {}x{} pixels",
+            full.0,
+            full.1
+        );
+        // `crop_imm` cuts what reaches past the edges.
+        picture = picture.crop_imm(crop.x, crop.y, crop.width, crop.height);
+    }
+
+    let picture = shown(picture);
+    let jpeg = jpeg(&picture, colours).context("the picture cannot be written as a JPEG")?;
+    Ok(View {
+        part: ContentPart::Image {
+            media_type: "image/jpeg".to_owned(),
+            data: STANDARD.encode(jpeg),
+        },
+        size: (picture.width(), picture.height()),
+        full,
+    })
 }
 
 /// The images as parts, each after its label when there are several.
@@ -258,6 +351,12 @@ impl Describer {
         );
         let text = self.ask(&image, prompt, LOCATE_TOKENS).await?;
         Ok(point_in(&text, size))
+    }
+
+    /// Describes the picture file `name`, or a crop of it.
+    pub(crate) async fn describe_file(&self, image: &ContentPart, name: &str) -> Result<String> {
+        let prompt = format!("The assistant opened this picture file: {name}\nDescribe it.");
+        self.describe(image, prompt).await
     }
 
     /// What a scanned PDF page says and shows, so a text model can find it.

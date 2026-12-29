@@ -93,7 +93,7 @@ test("a drawing is sent at once, with what is typed", async ({ page }) => {
   const [{ message, images }] = await sent(page);
   expect(message).toBe("What is this?");
   const seen = await look(page, (images as string[])[0]);
-  expect(Math.max(seen.width, seen.height)).toBeLessThanOrEqual(1024);
+  expect(Math.max(seen.width, seen.height)).toBeLessThanOrEqual(2048);
   expect(seen.dark).toBeGreaterThan(500);
   expect(seen.corner).toBeGreaterThan(250);
   await expect(page.locator(".dthumb")).toHaveCount(0);

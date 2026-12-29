@@ -2,7 +2,7 @@
 // A tap opens one over the whole screen, to look at closely or to take a photo.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { MAX_IMAGES, PIC_SIDE, attachedCount, attachPicture, attachError } from "./attach.ts";
+import { MAX_IMAGES, PIC_SIDE, attachedCount, attachPicture, attachError, canvasJpeg } from "./attach.ts";
 import { usePinchZoom } from "./pinch-zoom.ts";
 import { pinchStep, type Touches } from "./viewer-state.ts";
 import { pushLayer } from "../ui/escape.ts";
@@ -277,7 +277,7 @@ function frame(video: HTMLVideoElement, zoom: number): string | null {
   const cx = canvas.getContext("2d");
   if (!cx) return null;
   cx.drawImage(video, (video.videoWidth - width) / 2, (video.videoHeight - height) / 2, width, height, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL("image/jpeg", .85);
+  return canvasJpeg(canvas, .85);
 }
 
 const CameraIcon = () => <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" /><circle cx="12" cy="13" r="3.5" /></svg>;

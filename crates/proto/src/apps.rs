@@ -627,7 +627,7 @@ ffi_structs! {
 }
 
 /// The largest file `GetEmailAttachment` sends: the whole file goes in one
-/// reply, and a reply frame holds at most 8 MiB.
+/// reply, and released apps take a reply frame of at most 8 MiB.
 pub const MAX_EMAIL_ATTACHMENT: u64 = 6 * 1024 * 1024;
 
 // Every field compares exactly, so an approval card that names an email can too.

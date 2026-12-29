@@ -78,8 +78,8 @@ const ZSTD_LEVEL: i32 = 3;
 /// How far back a stream looks for repeats, as a power of two: 256 KiB, so
 /// that thousands of open streams fit in memory.
 const STREAM_WINDOW: u32 = 18;
-/// The furthest back a compressed body may make its reader look: 8 MiB, as
-/// much as `MAX_FRAME` holds, so a few bytes cannot ask for more memory.
+/// The furthest back a compressed body may make its reader look: 8 MiB, so a
+/// few bytes cannot ask for more memory.
 const MAX_WINDOW: u32 = 23;
 
 /// How long a `SessionToken` is good for.
@@ -89,8 +89,9 @@ pub const SESSION_SKEW: Duration = Duration::from_secs(5 * 60);
 /// The longest the events stream stays quiet; Cloudflare closes a stream
 /// idle for about 100 seconds.
 pub const HEARTBEAT: Duration = Duration::from_secs(30);
-/// The largest frame or body either side takes.
-pub const MAX_FRAME: usize = 8 * 1024 * 1024;
+/// The largest frame or body either side takes: eight pictures of 2 MiB and
+/// 5 MiB of files in one message.
+pub const MAX_FRAME: usize = 24 * 1024 * 1024;
 
 /// Stream frame tags.
 pub const OK: u8 = 0;

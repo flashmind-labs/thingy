@@ -24,7 +24,10 @@ export interface AskFile {
 export const attached: { pics: string[]; files: Attachment[]; error: string; timer?: ReturnType<typeof setTimeout> } = { pics: [], files: [], error: "" };
 export const MAX_IMAGES = 8;
 export const MAX_UPLOAD = 5 * 1024 * 1024;
-export const PIC_SIDE = 1024;
+/// The longest side of a picture sent to the assistant, in pixels.
+export const PIC_SIDE = 2048;
+/// The longest data URI the server takes for one picture.
+const MAX_PIC_CHARS = 2 * 1024 * 1024;
 export const MESSAGE_LIMITS: MessageLimits = { attachments: MAX_IMAGES, bytes: MAX_UPLOAD };
 
 export const attachedCount = () => attached.pics.length + attached.files.length;
@@ -107,6 +110,13 @@ export function fileBase64(file: Blob) {
   });
 }
 
+/// `canvas` as a JPEG data URI, at lower quality when it is too large for the server.
+export function canvasJpeg(canvas: HTMLCanvasElement, quality: number) {
+  let url = canvas.toDataURL("image/jpeg", quality);
+  for (let lower = quality - .2; url.length > MAX_PIC_CHARS && lower > .2; lower -= .2) url = canvas.toDataURL("image/jpeg", lower);
+  return url;
+}
+
 /// `file` as a JPEG data URI no longer than `PIC_SIDE` on its longest side.
 export async function shrinkPic(file: Blob) {
   const img = await createImageBitmap(file);
@@ -120,7 +130,7 @@ export async function shrinkPic(file: Blob) {
   cx.fillRect(0, 0, canvas.width, canvas.height);
   cx.drawImage(img, 0, 0, canvas.width, canvas.height);
   img.close();
-  return canvas.toDataURL("image/jpeg", 0.8);
+  return canvasJpeg(canvas, .8);
 }
 
 document.addEventListener("paste", e => {

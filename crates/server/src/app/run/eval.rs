@@ -730,6 +730,7 @@ impl App {
             user.clone(),
             chat,
             devices.clone(),
+            None,
         )));
         registry.register(Arc::new(tools::SendFileTool::new(
             user.clone(),

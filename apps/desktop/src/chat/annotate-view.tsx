@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
 import { pushLayer } from "../ui/escape.ts";
 import { commandKey } from "../ui/platform.ts";
-import { MAX_IMAGES, PIC_SIDE, attachError, attachPicture, attachedCount } from "./attach.ts";
+import { MAX_IMAGES, PIC_SIDE, attachError, attachPicture, attachedCount, canvasJpeg } from "./attach.ts";
 import { focusAsk } from "./chat.ts";
 import { chatAsk } from "./chat-shell.tsx";
 import { setAsk } from "./queue.ts";
@@ -423,7 +423,7 @@ function captureText(container: HTMLElement, viewport: Rect, name: string): Capt
 
 function safeToJpeg(canvas: HTMLCanvasElement): string | null {
   try {
-    return canvas.toDataURL("image/jpeg", 0.9);
+    return canvasJpeg(canvas, .9);
   } catch {
     return null;
   }
