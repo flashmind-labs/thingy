@@ -57,7 +57,8 @@ import { approvalDock, placeTurnElement, setView, type ApprovalView, type Choice
 export function TranscriptView({ store, body }: { store: StoreApi<TranscriptState>; body: ChatBody }) {
   const { turns, background, shared, session } = useStore(store);
   const dock = useStore(approvalDock, ({ at }) => at?.body === body ? at.host : null);
-  const waiting = dock ? turns.findLast(view => view.approval) ?? null : null;
+  // The prompt has little room, so a long card scrolls there. One that has to show all of its text stays in the chat.
+  const waiting = dock ? turns.findLast(view => view.approval && !showsAll(view.approval.action)) ?? null : null;
   // A prompt cannot be edited while the chat answers or waits on a card.
   const locked = turns.some(view => view.work?.running || view.approval);
   const lastCopied = turns.findLastIndex(view => view.copied);

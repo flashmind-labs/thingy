@@ -1138,6 +1138,12 @@ test.describe("an added chat", () => {
     await expect(page.locator(".dcard").getByRole("button", { name: /Show all/ })).toHaveCount(0);
   });
 
+  for (const [action, docks] of [["save a memory from a shared chat", false], ["save a memory from an outside event", false], ["send email", true]] as const) test(`a card to ${action} waits ${docks ? "on the prompt" : "in the chat, where all of it has room"}`, async ({ page }) => {
+    await openChat(page, { ...SHARED, open_session: [...SHARED.open_session, { ...save(`Likes tea${"\n".repeat(60)}and more`), action }] });
+    await expect(page.locator(docks ? ".dasks > .dcard" : ".turn .dcard")).toBeVisible();
+    await expect(page.locator(".dcard")).toHaveCount(1);
+  });
+
   test("a card for another action stays as it was", async ({ page }) => {
     await openChat(page, { ...SHARED, open_session: [...SHARED.open_session, { ...save("a\n".repeat(60)), action: "send email" }] });
     await expect(page.locator(".dcard")).toContainText("send email?");
