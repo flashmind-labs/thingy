@@ -3,7 +3,6 @@
 use super::{
     MAX_FIELDS, MAX_RECORDS, MAX_VALUE_CHARS, ToolApp, ToolSlug, capitalize,
     effects::{FolderNames, group_effect, mail_effect, unsaid},
-    is_listed,
 };
 use crate::{
     account::user::User,
@@ -28,8 +27,6 @@ pub(crate) enum Risk {
     Sends,
     #[strum(serialize = "Deletes or moves to the bin")]
     Deletes,
-    #[strum(serialize = "Thingy does not know this tool, so it may change or delete things")]
-    Unknown,
     #[strum(serialize = "Its server says this tool can delete or overwrite things")]
     Destroys,
 }
@@ -66,25 +63,23 @@ pub(super) const MOVES: &[&str] = &[
     "FASTMAIL_UPDATE_EMAIL",
 ];
 
-/// What a call of `tool` with `args` risks; `None` for a change the user can undo.
+/// What a call of `tool` with `args` is known to risk; `None` for a change the user can undo,
+/// and for a tool Thingy cannot judge, which still asks.
 pub(super) fn risk(app: &ToolApp, tool: &ToolSlug, args: &Value) -> Option<Risk> {
     let slug = tool.as_ref();
 
     match app {
-        ToolApp::Mac => None,
         ToolApp::Added {
             destructive: true, ..
         } => Some(Risk::Destroys),
-        ToolApp::Added { .. } => Some(Risk::Unknown),
-        ToolApp::Catalog(app) if !is_listed(app, tool) => Some(Risk::Unknown),
         ToolApp::Catalog(_) if SENDS.contains(&slug) => Some(Risk::Sends),
         ToolApp::Catalog(_) if DELETES.contains(&slug) => Some(Risk::Deletes),
         ToolApp::Catalog(_) if MOVES.contains(&slug) && names_bin(args) => Some(Risk::Deletes),
-        ToolApp::Catalog(_) => None,
+        ToolApp::Mac | ToolApp::Added { .. } | ToolApp::Catalog(_) => None,
     }
 }
 
-/// The card's first line for a call that sends, deletes or is unknown.
+/// The card's first line for a call that sends, deletes or overwrites.
 pub(super) fn warning(app: &ToolApp, tool: &ToolSlug, args: &Value) -> Option<ApprovalField> {
     risk(app, tool, args).map(|risk| ApprovalField {
         label: "Warning".to_owned(),

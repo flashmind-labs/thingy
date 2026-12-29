@@ -316,11 +316,7 @@ async fn an_unknown_tool_is_a_write() {
             "{tool}"
         );
         let approval = approval_for(&found, tool, &json!({}));
-        assert_eq!(
-            approval.fields[0].value,
-            Risk::Unknown.to_string(),
-            "{tool}"
-        );
+        assert!(approval.fields.is_empty(), "{tool}");
         // Read only takes it away.
         let read_only = level_of(app, PermissionLevel::ReadOnly {}, &[]);
         assert_eq!(decide(tool, read_only, None).await, None, "{tool}");
