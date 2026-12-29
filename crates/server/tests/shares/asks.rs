@@ -85,7 +85,7 @@ impl Harness {
             choices: false,
             browser: false,
             trips: false,
-            openui_charts: false,
+            openui: false,
         };
         self.client().call(&answer).await.expect("answered");
         self.idle(chat).await;
@@ -1302,7 +1302,7 @@ async fn the_apps_hear_of_shared_text_before_the_reply_that_can_hold_it() {
         choices: false,
         browser: false,
         trips: false,
-        openui_charts: false,
+        openui: false,
     };
     h.model.script(&[], Then::Wait);
     let run = h.client().call(&answer).await.expect("answered");
@@ -1734,7 +1734,7 @@ async fn a_script_in_a_shared_chat_asks_too() {
             choices: false,
             browser: false,
             trips: false,
-            openui_charts: false,
+            openui: false,
         };
         client.call(&answer).await.expect("answered");
     }

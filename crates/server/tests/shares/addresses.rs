@@ -182,11 +182,6 @@ async fn the_card_shows_each_whole_address_as_a_browser_reads_it() {
         ),
         // As older calls gave it.
         ("send_file", page(&long), vec![long.as_str()]),
-        (
-            "show_products",
-            json!({"products": [{"title": "Tea", "url": long, "image": "https://b.example/i"}]}),
-            vec!["https://b.example/i", long.as_str()],
-        ),
     ] {
         let card = h.card_of(shared, tool, args).await;
         assert_eq!(card.action, OPENS, "{tool}");

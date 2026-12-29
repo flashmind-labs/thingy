@@ -9,7 +9,6 @@
 use super::{
     SEND_IMAGE, bots,
     browser::{BrowserTool, Reading},
-    cards::{self, products},
     connect::{app_triggers, keep_alive, mcp_servers, webhooks},
     dashboards,
     devices::{
@@ -208,8 +207,6 @@ const OPENING: &[&str] = &[
     "web_crawl",
     "web_extract",
     SEND_IMAGE,
-    products::NAME,
-    cards::NAME,
     webhooks::VERIFY_PUBLIC_URL,
 ];
 

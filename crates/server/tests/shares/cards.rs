@@ -60,7 +60,7 @@ impl Harness {
             choices: false,
             browser: false,
             trips: false,
-            openui_charts: false,
+            openui: false,
         };
         let client = self.client();
         let run = client.call(&answer).await.expect("answered");

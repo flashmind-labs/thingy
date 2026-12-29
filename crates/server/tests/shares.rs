@@ -69,7 +69,8 @@ use tokio::{sync::watch, time::timeout};
 use uuid::Uuid;
 
 /// A reply with an interactive block, which must not travel.
-const CARD_REPLY: &str = "Here:\n\n```openui\nroot = Stack([])\n```\n\nEnjoy.";
+const CARD_REPLY: &str = "Here:\n\n```openui\nroot = Stack([picks])\npicks = Cards([a])\n\
+    a = PlaceCard(\"Cafe\", \"https://cafe.example\", {address: \"Main Street 5\"})\n```\n\nEnjoy.";
 const NOTE: &str = "[Interactive card, not shared]";
 
 /// Put after a `<`, it makes it text: no HTML tag starts with it.
@@ -453,7 +454,7 @@ fn message(session_id: Uuid, text: &str, files: Vec<Upload>) -> Chat {
     Chat {
         browser: false,
         trips: false,
-        openui_charts: false,
+        openui: false,
         session_id,
         request_id: Uuid::new_v4(),
         message: text.into(),
