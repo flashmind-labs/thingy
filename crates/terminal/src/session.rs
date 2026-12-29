@@ -180,6 +180,8 @@ impl Session {
         let chars = secret.expose_secret().chars().count();
         let mut input = self.input.lock().await;
         let echoed = self.set_echo(false)?;
+        // Before it is typed: the command can print it back at once.
+        lock(&self.secrets).push(secret.clone());
 
         let written = async {
             input.write_all(secret.expose_secret().as_bytes()).await?;
@@ -187,7 +189,6 @@ impl Session {
             input.flush().await
         }
         .await;
-        lock(&self.secrets).push(secret);
 
         if echoed {
             sleep(ECHO_SETTLE).await;
@@ -249,8 +250,9 @@ impl Session {
     /// Takes the unread output, hiding secrets, holding back an unfinished
     /// character or secret while the command still runs.
     fn take(&self, others: &[SecretString]) -> Output {
-        let own = Scrubber::new(lock(&self.secrets).iter().chain(others));
         let mut state = lock(&self.state);
+        // After the output is held: a secret in it was recorded before it was typed.
+        let own = Scrubber::new(lock(&self.secrets).iter().chain(others));
         let mut bytes = std::mem::take(&mut state.unread);
 
         if state.ended.is_none() {
