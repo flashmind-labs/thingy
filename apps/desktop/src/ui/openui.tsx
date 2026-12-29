@@ -3,11 +3,11 @@
 // A reply's markup is written as HTML, so each fenced `openui` block in it is
 // found after the write and drawn by React in a host placed before the block,
 // with the skin's tokens and no iframe.
-import { memo, Suspense, use, useCallback, useEffect, useState, type ReactNode } from "react";
+import { memo, Suspense, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createDocumentScope } from "./document-root.tsx";
 import { CopyButton, Spinner } from "./kit.tsx";
-import { HoldPictures } from "../share/held-picture-view.tsx";
-import { AskToAct, AskToLoad, shownPage, useAskedCalls, withOffer, type Asks, type Offer, type ToolRequest } from "./openui-asks.tsx";
+import { FixedPictures, HoldPictures } from "../share/held-picture-view.tsx";
+import { AskToAct, AskToLoad, asksFirst, shownPage, useAskedCalls, withOffer, type Asks, type KeptYes, type Offer, type ToolRequest } from "./openui-asks.tsx";
 import { invoke } from "./tauri.ts";
 
 /// Sends a button's message or a form's values as the user's next message.
@@ -42,7 +42,8 @@ const OPENUI_BLOCKS = "pre > code.language-openui, pre > code.language-openui-st
 
 /// Draws the OpenUI blocks in `reply`, whose markup was just written. A block
 /// keeps its host from one write to the next, so a reply that streams on does
-/// not reset a form the reader is filling in. With `held`, pictures and data load only when pressed.
+/// not reset a form the reader is filling in. With `held`, all that a card does
+/// waits for a press.
 export function drawOpenUi(reply: HTMLElement, onAction: OpenUiActionHandler, held: boolean) {
   const codes = reply.querySelectorAll<HTMLElement>(OPENUI_BLOCKS);
   let state = drawn.get(reply) ?? null;
@@ -65,7 +66,7 @@ export function drawOpenUi(reply: HTMLElement, onAction: OpenUiActionHandler, he
     pre.hidden = true;
     pre.before(host);
     const streaming = code.classList.contains("language-openui-streaming");
-    pending.push({ slot: `${id}:${index}`, host, content: <OpenUiBlock source={code.textContent ?? ""} streaming={streaming} held={held} onAction={onAction} /> });
+    pending.push({ slot: `${id}:${index}`, host, content: <OpenUiBlock source={code.textContent ?? ""} streaming={streaming} held={held} kept={null} onAction={onAction} /> });
   });
 
   for (let index = hosts.length - 1; index >= codes.length; index--) {
@@ -108,7 +109,8 @@ function loadRuntime(): Promise<Runtime | null> {
 
 // ---------- One block ----------
 
-interface BlockProps { source: string; streaming: boolean; held: boolean; onAction: OpenUiActionHandler }
+/// `held`: all that the card does asks first. `kept`: where a dashboard keeps its yeses, else null.
+interface BlockProps { source: string; streaming: boolean; held: boolean; kept: KeptYes | null; onAction: OpenUiActionHandler }
 
 const SourceAsCode = ({ source }: { source: string }) => <pre className="dcode"><code className="language-openui-source">{source}</code></pre>;
 const Loading = () => <div className="oui-loading"><Spinner dot /> Drawing</div>;
@@ -131,28 +133,29 @@ async function runQuery(request: ToolRequest) {
   return { content: [{ type: "text", text: raw }] };
 }
 
-/// The questions of a held card, with what its queries ask for now. Only the renderer knows that.
-function CardAsks({ asks, useDataSources }: { asks: Asks; useDataSources: Runtime["useDataSources"] }) {
+/// The questions of a card, with what its queries ask for now. Only the renderer knows that.
+function CardAsks({ asks, kept, useDataSources }: { asks: Asks; kept: boolean; useDataSources: Runtime["useDataSources"] }) {
   const queries = useDataSources()?.queries ?? {};
-  return <AskToLoad asks={asks} current={Object.values(queries).flatMap(({ toolName, args }) => toolName === undefined ? [] : [{ tool: toolName, args: typeof args === "object" && args !== null ? Object.fromEntries(Object.entries(args)) : {} }])} />;
+  return <AskToLoad asks={asks} kept={kept} current={Object.values(queries).flatMap(({ toolName, args }) => toolName === undefined ? [] : [{ tool: toolName, args: typeof args === "object" && args !== null ? Object.fromEntries(Object.entries(args)) : {} }])} />;
 }
 
-function LoadedBlock({ source, streaming, held, onAction }: BlockProps) {
+function LoadedBlock({ source, streaming, held, kept, onAction }: BlockProps) {
   const loaded = use(loadRuntime());
+  // What stands in the card's own text, and so does not ask, but where all does.
+  const rest = useMemo(() => held || !loaded ? null : loaded.atRest(source, loaded.thingyLibrary), [held, loaded, source]);
+  /// The label of the button pressed last, which its message can differ from.
+  const pressed = useRef<string | null>(null);
   const [parsed, setParsed] = useState<Parsed>("unknown");
   const [problems, setProblems] = useState<readonly string[]>([]);
   const [showSource, setShowSource] = useState(false);
 
   const act = useCallback((event: { type: string; params: Record<string, unknown>; humanFriendlyMessage: string }) => {
-    if (held && event.type === "open_url") {
-      const address = event.params.url;
-      if (typeof address === "string") setOffers(waiting => withOffer(waiting, { kind: "open", address }));
-      return;
-    }
-
     if (event.type === "open_url") {
+      const address = event.params.url;
+      if (typeof address !== "string") return;
       // The desktop opens web links in the browser, and nothing else.
-      if (typeof event.params.url === "string") invoke("open_url", { url: event.params.url }).catch(() => {});
+      if (rest?.fixed(address)) invoke("open_url", { url: address }).catch(() => {});
+      else setOffers(waiting => withOffer(waiting, { kind: "open", address }));
       return;
     }
 
@@ -160,14 +163,14 @@ function LoadedBlock({ source, streaming, held, onAction }: BlockProps) {
     // What a button passes along with its message goes with it, since the assistant sees only the message.
     const context = event.params.context;
     const message = context === undefined ? event.humanFriendlyMessage : `${event.humanFriendlyMessage}\n\nContext: ${typeof context === "string" ? context : JSON.stringify(context)}`;
-    if (held) setOffers(waiting => withOffer(waiting, { kind: "send", message, done: () => {} }));
-    else onAction(message);
-  }, [held, onAction]);
+    if (rest?.labels.has(message) && message === pressed.current) onAction(message);
+    else setOffers(waiting => withOffer(waiting, { kind: "send", message, done: () => {} }));
+  }, [rest, onAction]);
 
   // A finished card that changed is another card: it starts anew, with no yes, question or data of the last.
   const [version, setVersion] = useState({ count: 0, source: streaming ? null : source });
-  if (held && !streaming && version.source !== source) setVersion({ count: version.count + (version.source === null ? 0 : 1), source });
-  const { callTool, asks } = useAskedCalls(version.count, held, runQuery);
+  if (!streaming && version.source !== source) setVersion({ count: version.count + (version.source === null ? 0 : 1), source });
+  const { callTool, asks } = useAskedCalls(version.count, request => !rest || asksFirst(request, rest), runQuery, kept);
 
   const [offers, setOffers] = useState<readonly Offer[]>([]);
   useEffect(() => { setOffers([]); }, [version.count]);
@@ -177,14 +180,17 @@ function LoadedBlock({ source, streaming, held, onAction }: BlockProps) {
     const url = shownPage(offer.address);
     if (url) invoke("open_url", { url }).catch(() => {});
   };
+  // Once a question was here, the focus can come back to the card.
+  const asked = useRef(held);
+  asked.current ||= offers.length > 0 || asks.list.length > 0;
   const offerMessage = useCallback((message: string, done: () => void) => { setOffers(waiting => withOffer(waiting, { kind: "send", message, done })); }, []);
 
   if (!loaded) return <SourceAsCode source={source} />;
-  const { Renderer, thingyLibrary, SendContext, useDataSources } = loaded;
+  const { Renderer, thingyLibrary, PressedLabel, SendContext, useDataSources } = loaded;
   const empty = parsed === "empty";
 
   return (
-    <HoldPictures.Provider value={held}><SendContext.Provider value={held ? offerMessage : null}><Renderer.Root
+    <HoldPictures.Provider value={held}><FixedPictures.Provider value={rest}><PressedLabel.Provider value={pressed}><SendContext.Provider value={offerMessage}><Renderer.Root
       key={version.count}
       response={source}
       library={thingyLibrary}
@@ -199,7 +205,7 @@ function LoadedBlock({ source, streaming, held, onAction }: BlockProps) {
         // A finished block with nothing to draw shows as the code it is.
         <SourceAsCode source={source} />
       ) : (
-        <div className="oui-block" tabIndex={held ? -1 : undefined} data-openui={streaming ? "streaming" : "ready"}>
+        <div className="oui-block" tabIndex={asked.current ? -1 : undefined} data-openui={streaming ? "streaming" : "ready"}>
           <div className="oui-tools" data-active={showSource ? "true" : undefined}>
             <button type="button" className="dcopy" onClick={() => setShowSource(open => !open)}>{showSource ? "View UI" : "Source"}</button>
             <CopyButton text={source} className="dcopy" />
@@ -211,13 +217,13 @@ function LoadedBlock({ source, streaming, held, onAction }: BlockProps) {
               {problems.map((problem, index) => <span className="oui-problem" key={index}>{problem}</span>)}
             </pre>
           )}
-          {held && !streaming && <AskToAct offers={offers} act={accept} cancel={() => setOffers([])} />}
-          {held && !streaming && <CardAsks asks={asks} useDataSources={useDataSources} />}
+          {!streaming && <AskToAct offers={offers} act={accept} cancel={() => setOffers([])} />}
+          {!streaming && <CardAsks asks={asks} kept={kept !== null} useDataSources={useDataSources} />}
           {/* The drawn block stays mounted under its source, so what was typed in it is kept. */}
           <Renderer.Content className="oui-body" hidden={showSource} />
           {empty && <Loading />}
         </div>
       )}
-    </Renderer.Root></SendContext.Provider></HoldPictures.Provider>
+    </Renderer.Root></SendContext.Provider></PressedLabel.Provider></FixedPictures.Provider></HoldPictures.Provider>
   );
 }

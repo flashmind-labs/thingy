@@ -1,11 +1,12 @@
-// What a card in a shared chat may do. The assistant writes the card and can have read another
-// person's text, so nothing on it reads, opens or sends by itself, nor behind a label the card
-// chose: the card first shows the whole request, page or message, and a button in the app's own
-// words says whom it reaches.
+// What a card may do. The assistant writes the card and can have read text that someone else wrote,
+// such as a mail or a web page. So nothing that can carry data out goes by itself, nor behind a
+// label the card chose: the card first shows the whole request, page or message, and a button in the
+// app's own words says whom it reaches. Where another person's text is sure to be, all of it asks.
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Folded } from "../share/folded.tsx";
 import { bringIntoView, pressed, pressedInView } from "../share/steady.ts";
 import { toolLabel } from "../chat/tools.ts";
+import type { AtRest } from "./openui-rest.ts";
 
 type Args = Record<string, unknown>;
 export interface ToolRequest { name: string; arguments?: Args }
@@ -13,13 +14,26 @@ export interface ToolRequest { name: string; arguments?: Args }
 interface Ask { key: string; card: number; tool: string; args: Args; run(): void }
 
 /// A query as it goes out, so a yes for one is none for another.
-const keyOf = (tool: string, args: Args) => JSON.stringify([tool, args]);
+export const requestKey = (tool: string, args: Args) => JSON.stringify([tool, args]);
+
+/// Queries that read the user's own places and routines, or a price. The server takes no words with
+/// them but a stock symbol.
+const OWN_READS = new Set(["list_places", "list_routines", "stock_quote"]);
+
+/// Whether a request waits for a yes in an ordinary chat or a dashboard: all do, but reads that can
+/// carry nothing out and a connected tool's request that stands in the card's own text, as `rest` has it.
+export const asksFirst = ({ name, arguments: args = {} }: ToolRequest, rest: AtRest) =>
+  !OWN_READS.has(name) && (name === "fetch_json" || !rest.requests.has(requestKey(name, args)));
+
+/// Yeses kept beyond this drawing of the card, by request.
+export interface KeptYes { has(request: string): boolean; add(requests: Iterable<string>): void }
 
 export interface Asks { list: readonly Ask[]; allow(asks: readonly Ask[]): void }
 
-/// `call` for version `card` of a card, which waits for a yes first when `held`, and the questions
-/// that wait. A card that changed is another card: neither a yes nor a question of the last one counts.
-export function useAskedCalls<T>(card: number, held: boolean, call: (request: ToolRequest) => Promise<T>): { callTool(request: ToolRequest): Promise<T>; asks: Asks } {
+/// `call` for version `card` of a card, which waits for a yes first when it `asks`, and the questions
+/// that wait. A card that changed is another card: neither a yes nor a question of the last one counts,
+/// but for what is `kept`.
+export function useAskedCalls<T>(card: number, asks: (request: ToolRequest) => boolean, call: (request: ToolRequest) => Promise<T>, kept: KeptYes | null): { callTool(request: ToolRequest): Promise<T>; asks: Asks } {
   const [list, setList] = useState<readonly Ask[]>([]);
   const allowed = useRef({ card, keys: new Set<string>() });
   if (allowed.current.card !== card) allowed.current = { card, keys: new Set() };
@@ -27,8 +41,8 @@ export function useAskedCalls<T>(card: number, held: boolean, call: (request: To
 
   return {
     callTool: request => {
-      const tool = request.name, args = request.arguments ?? {}, key = keyOf(tool, args);
-      if (!held || allowed.current.keys.has(key)) return call(request);
+      const tool = request.name, args = request.arguments ?? {}, key = requestKey(tool, args);
+      if (!asks(request) || allowed.current.keys.has(key) || kept?.has(key)) return call(request);
       return new Promise((resolve, reject) => {
         const run = () => { call(request).then(resolve, reject); };
         setList(asks => [...asks.filter(ask => ask.card === card), { key, card, tool, args, run }]);
@@ -39,6 +53,7 @@ export function useAskedCalls<T>(card: number, held: boolean, call: (request: To
       allow: asks => {
         const keys = new Set(asks.map(ask => ask.key));
         for (const key of keys) allowed.current.keys.add(key);
+        kept?.add(keys);
         setList(waiting => waiting.filter(ask => !keys.has(ask.key)));
         for (const ask of mine) if (keys.has(ask.key)) ask.run();
       },
@@ -138,20 +153,20 @@ function focusCard(from: HTMLElement | null, byKey: boolean) {
 
 /// The queries of a card that wait, over it. `current` holds what the card's queries ask for now, so
 /// one that the card gave up, as when the reader picked another value, does not stay.
-export function AskToLoad({ asks, current }: { asks: Asks; current: readonly { tool: string; args: Args }[] }) {
-  const wanted = new Set(current.map(({ tool, args }) => keyOf(tool, args))), once = useRef(new Set<string>()), at = useRef<HTMLDivElement>(null);
+export function AskToLoad({ asks, current, kept }: { asks: Asks; current: readonly { tool: string; args: Args }[]; kept: boolean }) {
+  const wanted = new Set(current.map(({ tool, args }) => requestKey(tool, args))), once = useRef(new Set<string>()), at = useRef<HTMLDivElement>(null);
   for (const key of wanted) once.current.add(key);
   const waiting = asks.list.filter((ask, index) => (wanted.has(ask.key) || !once.current.has(ask.key)) && asks.list.findIndex(each => each.key === ask.key) === index);
   const { now, words, later, unread } = nextOf(waiting), id = now.map(ask => ask.key).join("\n");
   const notes = [
-    now.length ? "Whoever gets a request reads all of it. While the card is open, it can repeat the same request." : "",
+    now.length ? kept ? "Whoever gets a request reads all of it. This dashboard can repeat the same request without asking." : "Whoever gets a request reads all of it. While the card is open, it can repeat the same request." : "",
     later ? `${later} more ${later === 1 ? "request comes" : "requests come"} after these.` : "",
     unread ? `${unread} ${unread === 1 ? "request cannot be read, so it is" : "requests cannot be read, so they are"} not loaded.` : "",
   ].filter(Boolean).join(" ");
 
   return <div ref={at}>
     {/* Other requests are another question, folded again. */}
-    {now.length > 0 && <Question key={id} id={id} title="This card wants to load data" note={notes} yes={`Load from ${words}`} cancel={null} run={byKey => { asks.allow(now); focusCard(at.current, byKey); }}>
+    {now.length > 0 && <Question key={id} id={id} title={`This ${kept ? "dashboard" : "card"} wants to load data`} note={notes} yes={`Load from ${words}`} cancel={null} run={byKey => { asks.allow(now); focusCard(at.current, byKey); }}>
       <ul>{now.map(ask => <li key={ask.key}><code>{plain(ask.tool)} {plain(JSON.stringify(ask.args))}</code></li>)}</ul>
     </Question>}
     {!now.length && notes && <p className="oui-asks">{notes}</p>}
@@ -184,3 +199,12 @@ export function AskToAct({ offers, act, cancel }: { offers: readonly Offer[]; ac
 
 /// The address `offer` opens, as it was shown.
 export const shownPage = (address: string) => page(address, ["https:", "http:"])?.href ?? null;
+
+/// Asks before a dashboard's web page gets the data it declared under `names`. The page can send it
+/// anywhere, and the app does not know which app a name stands for.
+export function AskToRead({ names, allow }: { names: readonly string[]; allow(): void }) {
+  const id = names.join("\n");
+  return <div className="oui-block dash-asks">
+    <Question key={id} id={id} title="This dashboard wants to read your data" note="It is a web page: it can send what it reads to any address." yes="Let it read this" run={allow} cancel={null}><ul>{names.map(name => <li key={name}>{plain(name)}</li>)}</ul></Question>
+  </div>;
+}

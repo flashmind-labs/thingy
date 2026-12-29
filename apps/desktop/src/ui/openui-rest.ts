@@ -1,0 +1,90 @@
+// What a card holds at rest: before any query answers and before the reader touches a field. All of
+// it is in the card's own text, so an address, a picture or a request that is not among it holds, or
+// was picked by, something the card loaded or the reader entered.
+import { createParser, evaluate, evaluateRoot, isElementNode, tokenize, type EvaluationContext, type Library, type ParseResult } from "@openuidev/lang-core";
+import { requestKey } from "./openui-asks.tsx";
+import { mapsUrl, MAP_CREDIT } from "./openui-map.tsx";
+
+export interface AtRest {
+  /// Whether `address`, of a page or a picture, is fixed in the card's text.
+  fixed(address: string): boolean;
+  /// Whether the card loads anything.
+  loads: boolean;
+  /// Whether a button shows `label` whatever the card loads.
+  labels: ReadonlySet<string>;
+  /// Each request a query makes with the values of the text alone, by its key.
+  requests: ReadonlySet<string>;
+}
+
+const NOTHING: AtRest = { fixed: () => false, loads: true, labels: new Set(), requests: new Set() };
+
+/// One spelling of an address, as the page that opens it reads it.
+function spelled(address: string): string {
+  try { return new URL(address.trim()).href; } catch { return address; }
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/// The components in `value`, with those in them.
+function* elementsIn(value: unknown): Generator<{ typeName: string; props: Record<string, unknown> }> {
+  if (Array.isArray(value)) { for (const each of value) yield* elementsIn(each); return; }
+  if (!isElementNode(value)) return;
+  yield value;
+  for (const prop of Object.values(value.props)) yield* elementsIn(prop);
+}
+
+/// The addresses that component `typeName` opens or loads.
+function addressesOf(typeName: string, props: Record<string, unknown>): unknown[] {
+  switch (typeName) {
+    case "Link":
+    case "Image": return [props.url];
+    case "ProductRow": return [props.url, props.image];
+    case "Button": return stepsOf(props.action).map(step => step.url);
+    case "Map": return [MAP_CREDIT, ...pinsOf(props.pins).map(mapsUrl)];
+    default: return [];
+  }
+}
+
+/// The steps of a button's action.
+export const stepsOf = (action: unknown): Record<string, unknown>[] => isRecord(action) && Array.isArray(action.steps) ? action.steps.filter(isRecord) : [];
+
+const pinsOf = (pins: unknown) => [...elementsIn(pins)].flatMap(({ props: { label, lat, lng } }) => typeof label === "string" && typeof lat === "number" && typeof lng === "number" ? [{ label: label.trim(), lat, lng }] : []);
+
+/// What the card `source` holds at rest, by the runtime's own parser and evaluator.
+export function atRest(source: string, library: Library): AtRest {
+  try {
+    return restOf(source, library);
+  } catch (error) {
+    // A card that cannot be read this way asks for all it does.
+    console.warn("reading a card:", error);
+    return NOTHING;
+  }
+}
+
+function restOf(source: string, library: Library): AtRest {
+  const card: ParseResult = createParser(library.toJSONSchema(), library.root).parse(source);
+  const defaults = new Map<string, unknown>();
+  const text: EvaluationContext = { getState: name => card.stateDeclarations[name] ?? null, resolveRef: name => defaults.get(name) ?? null };
+  for (const { statementId, defaultsAST } of card.queryStatements) defaults.set(statementId, defaultsAST ? evaluate(defaultsAST, text) : null);
+
+  const requests = [...card.queryStatements, ...card.mutationStatements].flatMap(({ toolAST, argsAST }) => {
+    const tool = toolAST && evaluate(toolAST, text), args = argsAST ? evaluate(argsAST, text) : {};
+    return typeof tool === "string" && isRecord(args) ? [requestKey(tool, args)] : [];
+  });
+  const elements = [...elementsIn(evaluateRoot(card, { ctx: text, library, store: null }))];
+  const addresses = new Set(elements.flatMap(({ typeName, props }) => addressesOf(typeName, props)).flatMap(address => typeof address === "string" ? [spelled(address)] : []));
+  // The marks of a stored message could hide a query from this parser.
+  const loads = card.queryStatements.length > 0 || card.mutationStatements.length > 0 || source.includes("]]>");
+
+  // With nothing to load, the reader alone picks what shows, among what the text says.
+  if (!loads) {
+    for (const { v } of tokenize(source)) if (typeof v === "string") addresses.add(spelled(v));
+  }
+
+  return {
+    fixed: address => addresses.has(spelled(address)),
+    loads,
+    labels: new Set(elements.flatMap(({ typeName, props }) => typeName === "Button" && typeof props.label === "string" ? [props.label] : [])),
+    requests: new Set(requests),
+  };
+}

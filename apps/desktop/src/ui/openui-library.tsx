@@ -8,13 +8,15 @@ import { action, createLibrary, defineComponent, reactive, tagSchemaId, useFormN
 import { z } from "zod/v4";
 import { ChartPlot } from "../chat/chart-plot.tsx";
 import { chartColor, type Chart } from "../chat/charts.ts";
-import { HoldPictures, useHeldPicture } from "../share/held-picture-view.tsx";
-import { sourceSite } from "./format.ts";
+import { webUrl } from "../share/held-picture.ts";
+import { FixedPictures, useHeldPicture } from "../share/held-picture-view.tsx";
+import { stepsOf } from "./openui-rest.ts";
 import { linePlot } from "./openui-lines.ts";
 import { eventPick, mediaPick, placePick, productPick, type Pick } from "./openui-picks.ts";
 import { OpenUiMap, type MapPin } from "./openui-map.tsx";
 
 export { Renderer, useDataSources } from "@openuidev/react-lang";
+export { atRest } from "./openui-rest.ts";
 
 // ---------- Shared argument types ----------
 
@@ -40,22 +42,39 @@ function safeWebUrl(raw: string | undefined): string | null {
   }
 }
 
-/// How a form sends its message in a chat another person shared: it is shown first, and `done` runs once it went out.
-export const SendContext = createContext<((message: string, done: () => void) => void) | null>(null);
+/// How a form sends its message: it is shown first, and `done` runs once it went out.
+export const SendContext = createContext<(message: string, done: () => void) => void>(() => {});
+
+/// Where a button leaves the label it was pressed by.
+export const PressedLabel = createContext<{ current: string | null }>({ current: null });
+
+/// Where a link goes, beside its words.
+const Goes = ({ url }: { url: unknown }) => {
+  const to = typeof url === "string" ? webUrl(url) : null;
+  return to && <small className="oui-goes">{` ${to.host}`}</small>;
+};
+
+type PictureState = "loading" | "shown" | "broken";
+/// What became of the picture at `url`. Another address starts anew.
+function usePictureState(url: string | null): [PictureState, (state: PictureState) => void] {
+  const [seen, setSeen] = useState<{ url: string | null; state: PictureState }>({ url, state: "loading" });
+  return [seen.url === url ? seen.state : "loading", state => setSeen({ url, state })];
+}
+
+/// A picture out of sight loads later. In a card that loads data all load at once: else that data,
+/// which can move or unfold one, would pick what the card asks for.
+const useLoading = (): "eager" | "lazy" => useContext(FixedPictures)?.loads ? "eager" : "lazy";
 
 /// A product thumbnail over its placeholder once loaded; a broken one collapses away.
 function ProductThumb({ url }: { url: string }) {
-  const [state, setState] = useState<"loading" | "shown" | "broken">("loading");
-  useEffect(() => { setState("loading"); }, [url]);
-  const held = useHeldPicture(url, "");
-  if (held) return held;
+  const [state, setState] = usePictureState(url), loading = useLoading();
   if (state === "broken") return null;
   return (
     <span className="oui-prod-img">
       <img
         src={url}
         alt=""
-        loading="lazy"
+        loading={loading}
         className={state === "shown" ? "on" : undefined}
         onLoad={() => setState("shown")}
         onError={() => setState("broken")}
@@ -209,8 +228,7 @@ const ImageView = defineComponent({
   }),
   component: ({ props }) => {
     const href = safeWebUrl(props.url);
-    const [state, setState] = useState<"loading" | "shown" | "broken">("loading");
-    useEffect(() => { setState("loading"); }, [href]);
+    const [state, setState] = usePictureState(href), loading = useLoading();
     const held = useHeldPicture(href, props.alt ?? props.caption ?? "");
     if (held) return held;
     if (!href || state === "broken") return null;
@@ -222,7 +240,7 @@ const ImageView = defineComponent({
           <img
             src={href}
             alt={props.alt ?? props.caption ?? ""}
-            loading="lazy"
+            loading={loading}
             className={state === "shown" ? "on" : undefined}
             onLoad={() => setState("shown")}
             onError={() => setState("broken")}
@@ -358,16 +376,17 @@ const ProductRow = defineComponent({
     tone: Tone.optional(),
   }),
   component: ({ props }) => {
-    const trigger = useTriggerAction(), held = useContext(HoldPictures);
+    const trigger = useTriggerAction();
     const href = safeWebUrl(props.url);
-    const image = safeWebUrl(props.image);
-    const detail = props.subtitle?.trim() || (href ? sourceSite(href) : "");
+    const image = safeWebUrl(props.image), place = useHeldPicture(image, "");
+    const detail = props.subtitle?.trim();
     const body = (
       <>
-        {image && !(held && href) && <ProductThumb url={image} />}
+        {image && !place && <ProductThumb url={image} />}
         <div className="oui-row-main">
           <span className="oui-prod-title">{props.title}</span>
           {detail && <span className="oui-row-sub">{detail}</span>}
+          <Goes url={href} />
         </div>
         <div className="oui-prod-side">
           {props.price !== undefined && props.price !== "" && <span className="oui-prod-price">{props.price}</span>}
@@ -381,8 +400,7 @@ const ProductRow = defineComponent({
       </>
     );
 
-    if (!href) return <div className="oui-row oui-product-row">{body}</div>;
-    const row = (
+    const row = !href ? <div className="oui-row oui-product-row">{body}</div> : (
       <button
         type="button"
         className="oui-row oui-product-row clickable"
@@ -393,7 +411,7 @@ const ProductRow = defineComponent({
       </button>
     );
     // The place of a held picture is a button of its own, so it stands beside the row's.
-    return held && image ? <div className="oui-held-row"><ProductThumb url={image} />{row}</div> : row;
+    return place ? <div className="oui-held-row">{place}{row}</div> : row;
   },
 });
 
@@ -660,14 +678,18 @@ const Button = defineComponent({
   description: "\"primary\" for the one you recommend",
   props: z.object({ label: z.string(), action: action().optional(), variant: z.enum(["primary", "secondary", "quiet", "danger"]).optional() }),
   component: ({ props }) => {
-    const trigger = useTriggerAction(), form = useFormName(), streaming = useIsStreaming();
+    const trigger = useTriggerAction(), form = useFormName(), streaming = useIsStreaming(), pressed = useContext(PressedLabel);
     // The parser lets a plain string through where an action belongs: it is the message to send.
     const written: unknown = props.action;
-    const click = () => void (typeof written === "string" ? trigger(written, form) : trigger(props.label, form, props.action));
+    const click = () => {
+      pressed.current = props.label;
+      void (typeof written === "string" ? trigger(written, form) : trigger(props.label, form, props.action));
+    };
 
     return (
       <button type="button" className={`${BUTTON_LOOK[props.variant ?? "secondary"]} oui-btn`} disabled={streaming} title={streaming ? WAIT_HINT : undefined} onClick={click}>
         {props.label}
+        {stepsOf(props.action).map((step, index) => <Goes key={index} url={step.url} />)}
       </button>
     );
   },
@@ -680,7 +702,7 @@ const Link = defineComponent({
   component: ({ props }) => {
     const trigger = useTriggerAction();
     // The page opens the way a button's `@OpenUrl` does, never inside the app's own window.
-    return <button type="button" className="oui-link" title={props.url} onClick={() => void trigger(props.label, undefined, { type: "open_url", params: { url: props.url } })}>{props.label}</button>;
+    return <button type="button" className="oui-link" title={props.url} onClick={() => void trigger(props.label, undefined, { type: "open_url", params: { url: props.url } })}>{props.label}<Goes url={props.url} /></button>;
   },
 });
 
@@ -761,7 +783,7 @@ const Form = defineComponent({
   description: "Its button sends the fields to you",
   props: z.object({ name: z.string(), fields: z.array(z.any()), submitLabel: z.string().optional() }),
   component: ({ props, renderNode }) => {
-    const trigger = useTriggerAction(), streaming = useIsStreaming(), send = useContext(SendContext);
+    const streaming = useIsStreaming(), send = useContext(SendContext);
     const [fields] = useState(() => new Map<string, () => FieldEntry>());
     const [sent, setSent] = useState<string | null>(null);
 
@@ -769,9 +791,7 @@ const Form = defineComponent({
       event.preventDefault();
       if (streaming || sent !== null) return;
       const message = formMessage(props.name, [...fields.values()].map(read => read()));
-      if (send) return send(message, () => setSent(message));
-      setSent(message);
-      void trigger(message, props.name);
+      send(message, () => setSent(message));
     };
 
     return (

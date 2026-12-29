@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
 
 const linked = { link: "linked", signed_out: false, server: true, live: false, session: null };
@@ -16,6 +16,13 @@ const block = [
 ].join("\n");
 
 const code = (source: string, streaming = false) => `<pre><code class="language-openui${streaming ? "-streaming" : ""}">${source}</code></pre>`;
+
+/// Sends the message that a card shows first.
+async function confirm(card: Locator, message: string) {
+  await expect(card.getByRole("group", { name: "This card wants to send a message as you" })).toContainText(message);
+  await expect(card.locator("xpath=(ancestor-or-self::*|descendant::*)[@data-settling]")).toHaveCount(0);
+  await card.getByRole("button", { name: "Send this message" }).click();
+}
 
 test("openui blocks in a chat reply draw natively, follow the skin, and send button and form answers as prompts", async ({ page }) => {
   const history = [
@@ -50,6 +57,7 @@ test("openui blocks in a chat reply draw natively, follow the skin, and send but
   // A draft in the prompt field survives a button's send.
   await page.locator("#ask").fill("half a thought");
   await ready.getByRole("button", { name: "Show cheaper days" }).click();
+  await confirm(ready, "Show me cheaper days");
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "send_prompt").map(call => call.args.message))).toEqual(["Show me cheaper days"]);
   await expect(page.locator(".dcoderen.user").last()).toContainText("Show me cheaper days");
   await expect(page.locator("#ask")).toHaveValue("half a thought");
@@ -61,6 +69,7 @@ test("openui blocks in a chat reply draw natively, follow the skin, and send but
   await ready.getByLabel("Name").pressSequentially("Grace");
   await ready.getByRole("switch", { name: "Checked bag" }).click();
   await ready.getByLabel("Name").press("Enter");
+  await confirm(ready, "- name: Grace");
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "send_prompt").map(call => call.args.message)))
     .toContain("Form booking:\n- seat: window\n- name: Grace\n- bag: no");
 
@@ -113,6 +122,7 @@ test("a streaming openui block draws line by line, keeps a form's edits, and unl
 
   // The reply still runs, so the answer waits in the queue like a typed prompt.
   await ready.getByRole("button", { name: "Choose" }).click();
+  await confirm(ready, "Form seat:");
   await expect(page.locator("#queue")).toContainText("Form seat:");
 });
 

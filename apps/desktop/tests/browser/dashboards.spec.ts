@@ -165,11 +165,19 @@ async function openPageDashboard(page: Page, responses: Record<string, unknown> 
   return { frame: page.frameLocator("iframe.dash-frame"), loads: () => loads };
 }
 
+/// Answers the question that a web page dashboard asks once.
+async function letItRead(page: Page) {
+  await expect(page.getByRole("group", { name: "This dashboard wants to read your data" })).toContainText("sales");
+  await expect(page.locator(".dash-page [data-settling]")).toHaveCount(0);
+  await page.getByRole("button", { name: "Let it read this" }).click();
+}
+
 const callsOf = (page: Page, command: string) =>
   page.evaluate(name => window.__navigation.calls().filter(call => call.command === name).map(call => call.args), command);
 
 test("a web page dashboard draws apart from the app and gets its declared data", async ({ page }) => {
   const { frame } = await openPageDashboard(page);
+  await letItRead(page);
 
   await expect(frame.locator("#data")).toHaveText("Total 42");
   await expect(frame.locator("#reach")).toHaveText("apart");
@@ -188,6 +196,7 @@ test("a web page dashboard draws apart from the app and gets its declared data",
 
 test("a link in a web page dashboard opens in the browser, and only from a click", async ({ page }) => {
   const { frame } = await openPageDashboard(page);
+  await letItRead(page);
   await expect(frame.locator("#data")).toHaveText("Total 42");
 
   await frame.getByRole("link", { name: "Report" }).click();
@@ -197,6 +206,7 @@ test("a link in a web page dashboard opens in the browser, and only from a click
 
 test("Refresh loads a web page dashboard again", async ({ page }) => {
   const { frame, loads } = await openPageDashboard(page);
+  await letItRead(page);
   await expect(frame.locator("#data")).toHaveText("Total 42");
   expect(loads()).toBe(1);
 

@@ -7,6 +7,7 @@ import { RETURN_SENDS } from "../ui/platform.ts";
 import { drawnHtml, type TextOrigin } from "../share/other-text.ts";
 import { ChatComposer } from "../chat/composer-view.tsx";
 import { PANE } from "../bar/core.ts";
+import { yesOf } from "./dashboard-yes.ts";
 import { DashboardPage } from "./dashboard-page.tsx";
 import type { Dashboard, DashboardChatTurn } from "./dashboards-state.ts";
 
@@ -50,6 +51,7 @@ export function DashboardView({
   const [draft, setDraft] = useState("");
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
+  const id = dashboard?.id ?? null, yes = useMemo(() => id === null ? null : yesOf(id), [id]);
 
   useEffect(() => {
     const el = transcriptRef.current;
@@ -107,11 +109,12 @@ export function DashboardView({
   return (
     <div className="dash-page" data-dashboard-id={dashboard.id}>
       {dashboard.format === "html" ? (
-        <DashboardPage key={`${dashboard.id}:${dashboard.updated_at}:${reloads}`} id={dashboard.id} title={dashboard.title} />
+        <DashboardPage key={`${dashboard.id}:${dashboard.updated_at}:${reloads}`} dashboard={dashboard} />
       ) : (
         <div className="dash-canvas">
           <OpenUiBlock
             held={false}
+            kept={yes}
             key={`${dashboard.id}:${dashboard.updated_at}`}
             source={dashboard.source}
             streaming={false}

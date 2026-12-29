@@ -91,7 +91,11 @@ function pinKey(pins: readonly MapPin[]): string {
   return pins.map(p => `${p.id}:${p.lat.toFixed(5)},${p.lng.toFixed(5)}`).join("|");
 }
 
-function mapsUrl(pin: MapPin): string {
+/// The page of the map's makers.
+export const MAP_CREDIT = "https://openfreemap.org/";
+
+/// Where "Open in Maps" goes for `pin`.
+export function mapsUrl(pin: Pick<MapPin, "label" | "lat" | "lng">): string {
   const lng = pin.lng - 360 * Math.round(pin.lng / 360);
   const ll = `${pin.lat.toFixed(6)},${lng.toFixed(6)}`;
   // On Android this opens the Maps app; Apple's address does not.
@@ -392,7 +396,7 @@ export function OpenUiMap({ pins, lines = NO_LINES, selectedId, onSelect, onOpen
           type="button"
           className="oui-map-attrib"
           title="OpenStreetMap & OpenFreeMap"
-          onClick={() => onOpenUrl("https://openfreemap.org/", "OpenFreeMap")}
+          onClick={() => onOpenUrl(MAP_CREDIT, "OpenFreeMap")}
         >
           © OpenStreetMap · OpenFreeMap
         </button>

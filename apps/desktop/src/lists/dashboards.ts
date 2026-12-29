@@ -7,6 +7,7 @@ import { thinkingToSend } from "../chat/thinking.ts";
 import { Channel, invoke } from "../ui/tauri.ts";
 import type { BarEvent } from "../chat/runs.ts";
 import { senders } from "../share/shares.ts";
+import { forgetYesOf } from "./dashboard-yes.ts";
 import {
   dashboardUpdatePrompt,
   removeDashboard,
@@ -63,6 +64,7 @@ export async function refreshDashboards(): Promise<Dashboard[]> {
 
 export async function deleteDashboardById(id: string): Promise<boolean> {
   await invoke("delete_dashboard", { id });
+  forgetYesOf(id);
   cache = removeDashboard(cache, id);
   notifyChanged();
   return true;

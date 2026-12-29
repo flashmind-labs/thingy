@@ -1658,6 +1658,9 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .oui-tab { min-height: 28px; padding: 0 13px; border: 0; border-radius: 999px; background: none; font: 500 12.5px/1 var(--body); color: var(--muted); cursor: pointer }
 .oui-tab[aria-selected="true"] { background: var(--elev); color: var(--fg); box-shadow: 0 1px 3px color-mix(in srgb, var(--shade) 18%, transparent) }
 .oui-tab:focus-visible, .oui-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.oui-goes { font-size: .85em; font-weight: 400; opacity: .7; overflow-wrap: anywhere }
+.oui-link .oui-goes { display: inline-block; margin-left: 4px }
+.oui-btn .oui-goes { margin-left: 6px }
 .oui-link { align-self: flex-start; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--link); cursor: pointer; text-decoration: underline; text-underline-offset: 2px }
 
 /* OpenUI Image and interactive Map components (ui/openui-library.tsx, ui/openui-map.tsx) */
@@ -1731,6 +1734,7 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .dash-canvas .oui-grid { gap: 12px }
 .dash-canvas .oui-card { padding: 16px; box-shadow: var(--shadow-card) }
 .dash-canvas .oui-stat { box-shadow: var(--shadow-card) }
+.dash-asks { flex: none; padding: 12px 28px 0 }
 .dash-state { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 32px; color: var(--muted); font-size: 13.5px }
 .dash-state.err { color: var(--err) }
 .dash-dock { flex: none; padding: 10px 28px 18px; border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); background: linear-gradient(180deg, color-mix(in srgb, var(--ink) 82%, transparent), var(--ink)) }
