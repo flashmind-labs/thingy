@@ -9,6 +9,7 @@ pub mod apps;
 pub mod browser;
 pub mod config;
 mod documents;
+mod invisible;
 pub mod memory;
 pub mod push;
 pub mod reports;

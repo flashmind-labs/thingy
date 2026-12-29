@@ -198,15 +198,15 @@ impl Listing {
     }
 }
 
-/// Session id, title, pinned, updated_at, bot_id, archived, unread and shared_from columns, reading `chats c` and `chat_members m`.
+/// Session id, title, pinned, updated_at, bot_id, archived, unread, shared_from and newest_only columns, reading `chats c` and `chat_members m`.
 fn session_columns() -> String {
     format!(
         "c.id, {SESSION_TITLE}, m.pinned, c.updated_at, c.bot_id, m.archived, m.unread,
-         c.shared_from"
+         c.shared_from, c.newest_only"
     )
 }
 
-/// A session from the columns id, title, pinned, updated_at, bot_id, archived, unread and shared_from.
+/// A session from the columns id, title, pinned, updated_at, bot_id, archived, unread, shared_from and newest_only.
 fn session(r: &PgRow) -> Result<Session> {
     Ok(Session {
         id: r.try_get::<Uuid, _>(0)?.to_string(),
@@ -217,6 +217,7 @@ fn session(r: &PgRow) -> Result<Session> {
         archived: r.try_get(5)?,
         unread: r.try_get(6)?,
         shared_from: r.try_get(7)?,
+        newest_only: r.try_get(8)?,
     })
 }
 
@@ -324,8 +325,8 @@ impl Store {
             .map(|r| {
                 Ok(FoundSession {
                     session: session(r)?,
-                    text: r.try_get(8)?,
-                    from_user: r.try_get(9)?,
+                    text: r.try_get(9)?,
+                    from_user: r.try_get(10)?,
                 })
             })
             .collect()

@@ -171,7 +171,7 @@ impl Store {
 
         let rows = sqlx::query(&format!(
             "SELECT c.id, {SESSION_TITLE}, m.pinned, c.bot_id, m.archived, m.unread,
-                 c.shared_from
+                 c.shared_from, c.newest_only
              FROM chats c JOIN chat_members m ON m.chat_id = c.id AND m.user_id = $1
              WHERE c.id = ANY($2) AND c.kind = 'session'"
         ))
@@ -193,6 +193,7 @@ impl Store {
                     archived: row.try_get(4)?,
                     unread: row.try_get(5)?,
                     shared_from: row.try_get(6)?,
+                    newest_only: row.try_get(7)?,
                 })
             })
             .collect()

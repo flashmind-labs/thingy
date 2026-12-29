@@ -268,6 +268,79 @@ fn released_apps_read_messages_and_turns_that_say_they_are_copied() {
     assert_eq!((read.revision, read.entries), (turn.revision, turn.entries));
 }
 
+#[test]
+fn released_apps_read_chats_that_say_what_the_assistant_started_with() {
+    /// `Session` as released apps have it.
+    #[derive(Debug, serde::Deserialize)]
+    struct ReleasedSession {
+        id: String,
+        updated_at: i64,
+        #[serde(default)]
+        shared_from: Option<String>,
+    }
+
+    /// `ChatInfo` as released apps have it.
+    #[derive(Debug, serde::Deserialize)]
+    struct ReleasedChat {
+        id: uuid::Uuid,
+        title: String,
+        #[serde(default)]
+        shared_from: Option<String>,
+    }
+
+    let session = Session {
+        id: "a".to_owned(),
+        title: "Trip".to_owned(),
+        pinned: false,
+        updated_at: 5,
+        bot_id: None,
+        archived: false,
+        unread: false,
+        shared_from: Some("Ana".to_owned()),
+        newest_only: true,
+    };
+    let bytes = http::encode(&session).unwrap();
+    let read: ReleasedSession = http::decode(&bytes).unwrap();
+    assert_eq!((read.id, read.updated_at), (session.id, 5));
+    assert_eq!(read.shared_from, session.shared_from);
+
+    let chat = ChatInfo {
+        id: uuid::Uuid::nil(),
+        kind: ChatKind::Session {},
+        title: "Trip".to_owned(),
+        pinned: false,
+        members: Vec::new(),
+        apps_shared: false,
+        bot_id: None,
+        archived: false,
+        unread: false,
+        shared_from: Some("Ana".to_owned()),
+        newest_only: true,
+    };
+    let bytes = http::encode(&chat).unwrap();
+    let read: ReleasedChat = http::decode(&bytes).unwrap();
+    assert_eq!((read.id, read.title), (chat.id, chat.title));
+    assert_eq!(read.shared_from, chat.shared_from);
+
+    // A chat from a server before the field.
+    #[derive(serde::Serialize)]
+    struct OlderSession {
+        id: &'static str,
+        title: &'static str,
+        pinned: bool,
+        updated_at: i64,
+    }
+
+    let older = OlderSession {
+        id: "a",
+        title: "Trip",
+        pinned: false,
+        updated_at: 5,
+    };
+    let read: Session = http::decode(&http::encode(&older).unwrap()).unwrap();
+    assert!(!read.newest_only);
+}
+
 /// A `HistoryEntry` is its fields in order, and a reader refuses one more. So
 /// `copied` is on the structs around it.
 #[test]

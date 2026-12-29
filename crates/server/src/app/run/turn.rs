@@ -989,9 +989,14 @@ impl App {
         let shared_from = shared_from(user, chat).await?;
 
         // What another person wrote must not make the assistant keep something by itself.
-        if shared_from.is_some() {
-            tools::lasting::ask_first(&mut registry, user, &allowed_once);
-        }
+        let asks = match shared_from {
+            Some(_) => tools::lasting::Asks::Always,
+            // Only a turn that goes on has results already.
+            None => tools::lasting::Asks::AfterReading {
+                read: resuming && self.store.turn_read_shared(chat).await?,
+            },
+        };
+        tools::lasting::ask_first(&mut registry, &self.store, user, &allowed_once, asks);
 
         // No tool result shows a secret typed into the chat's sessions.
         tools::sessions::scrub(&mut registry, self, &owner, &vault);

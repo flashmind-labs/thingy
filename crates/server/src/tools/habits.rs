@@ -7,9 +7,9 @@ use flashmind::types::tool::{Tool, ToolContext, ToolResult};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-/// What a `habit` call does, by its `action`.
 pub(super) const NAME: &str = "habit";
 
+/// What a `habit` call does, by its `action`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumString)]
 #[strum(serialize_all = "snake_case")]
 enum Action {

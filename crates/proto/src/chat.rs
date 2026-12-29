@@ -495,6 +495,10 @@ ffi_structs! {
         /// Who the chat was copied from, a saved name or a share code.
         #[serde(default)]
         pub shared_from: Option<String>,
+        /// The copy was long: the assistant started with only its newest part, and
+        /// reads the rest when it needs it.
+        #[serde(default)]
+        pub newest_only: bool,
     }
 
     /// A shared copy of a session. Sharing was removed; released apps still read it.
@@ -580,6 +584,9 @@ ffi_structs! {
         /// Who the chat was copied from, as `Session::shared_from`.
         #[serde(default)]
         pub shared_from: Option<String>,
+        /// As `Session::newest_only`.
+        #[serde(default)]
+        pub newest_only: bool,
     }
 
     /// One step of a chat: a message, a tool call, an approval card.

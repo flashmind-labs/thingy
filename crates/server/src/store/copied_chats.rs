@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     account::user::UserKey,
-    agent::shared_chat::{Copied, MARK, is_quote, quote},
+    agent::shared_chat::{Copied, MARK, is_quote, is_too_long_to_quote, quote},
     memory::memories::keeper::mark_after,
     protocol::{SharedCopy, Speaker},
 };
@@ -29,6 +29,19 @@ impl Store {
                 .fetch_optional(&self.pool)
                 .await?;
         Ok(from.flatten())
+    }
+
+    /// Whether a tool gave the newest turn of `chat` copied text.
+    pub(crate) async fn turn_read_shared(&self, chat: Uuid) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM tool_calls c JOIN messages m ON m.id = c.message_id
+             WHERE m.chat_id = $1 AND starts_with(c.output, $2) AND m.turn_id = (
+                 SELECT max(id) FROM messages WHERE chat_id = $1 AND turn_id = id))",
+        )
+        .bind(chat)
+        .bind(MARK)
+        .fetch_one(&self.pool)
+        .await?)
     }
 
     /// Whether a tool gave the turn of `message` copied text before it.
@@ -70,14 +83,17 @@ pub(super) async fn insert_copied(
     copy: &SharedCopy,
 ) -> Result<(Uuid, Vec<Bumped>)> {
     let chat = Uuid::new_v4();
+    let messages = copied(copy)?;
     // Settled: no title is made from another person's text.
     sqlx::query(
-        "INSERT INTO chats (id, kind, title, titled_at, title_settled, shared_from)
-         VALUES ($1, 'session', $2, now(), TRUE, $3)",
+        "INSERT INTO chats (id, kind, title, titled_at, title_settled, shared_from,
+             newest_only)
+         VALUES ($1, 'session', $2, now(), TRUE, $3, $4)",
     )
     .bind(chat)
     .bind(pg_text(&copy.title))
     .bind(from)
+    .bind(is_too_long_to_quote(&messages))
     .execute(&mut *tx)
     .await?;
     sqlx::query("INSERT INTO chat_members (chat_id, user_id) VALUES ($1, $2)")
@@ -86,7 +102,6 @@ pub(super) async fn insert_copied(
         .execute(&mut *tx)
         .await?;
 
-    let messages = copied(copy)?;
     let ids = insert_messages(tx, chat, &messages).await?;
 
     let mut context = Conversation::new();

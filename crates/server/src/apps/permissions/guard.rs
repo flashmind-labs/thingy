@@ -439,7 +439,8 @@ pub(crate) async fn describe_parked(
         group = find_call(call_id, conversation).into_iter().collect();
     }
 
-    if !group.is_empty() {
+    // A card that shows its one call its own way keeps that.
+    if group.len() > 1 || (!group.is_empty() && approval.arguments.is_empty()) {
         approval.arguments = shown_calls(group.iter().map(|call| &call.arguments));
     }
 

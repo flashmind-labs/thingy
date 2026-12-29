@@ -870,6 +870,29 @@ async fn a_list_of_large_copies_fits_in_one_reply() {
     let again = recipient.open(&sender.ticket(1)).await;
     assert_eq!(again.state, IncomingState::Added);
     assert!(again.newest_only);
+    // Any device can say so later, and a short copy does not.
+    let short = recipient.added(&COPIED).await;
+    let mut updates = Vec::new();
+    let mut after = 0;
+
+    loop {
+        let page = recipient.client().call(&GetUpdates { after }).await;
+        let page = page.expect("the updates");
+        updates.extend(page.updates);
+        after = page.last;
+
+        if !page.more {
+            break;
+        }
+    }
+
+    for (id, newest_only) in [(chat, true), (short, false)] {
+        let sessions = recipient.sessions().await;
+        let session = sessions.iter().find(|session| session.id == id.to_string());
+        assert_eq!(session.expect("the chat").newest_only, newest_only);
+        assert!(updates.iter().any(|update| matches!(update,
+            Update::Chat { chat, .. } if chat.id == id && chat.newest_only == newest_only)));
+    }
 }
 
 #[tokio::test]

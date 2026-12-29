@@ -51,6 +51,7 @@ fn keep_a_chat(chats: &Chats) -> Uuid {
                     archived: false,
                     unread: false,
                     shared_from: None,
+                    newest_only: false,
                 },
             },
             message(

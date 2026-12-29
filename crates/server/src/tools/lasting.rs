@@ -1,13 +1,17 @@
 //! Tools that change what Thingy keeps for the user, in a chat that another
-//! person shared: there each such call shows the user a card first. The text of
-//! that person can make the assistant want to keep something the user does not.
+//! person shared or a turn that read one: there each such call shows the user a
+//! card first. The text of that person can make the assistant want to keep
+//! something the user does not.
 
 use super::{bots, connect::mcp_servers, dashboards, files::documents, habits, memory, skills};
 use crate::{
     account::user::User,
+    agent::shared_chat::is_marked,
     apps::permissions::{ASKS_FIRST, ApprovalPayload, Approved, capitalize, shown_arguments},
+    invisible,
     protocol::{Approval, ApprovalField},
     routines::cron::CHANGING_TOOLS,
+    store::Store,
 };
 use anyhow::Result;
 use async_trait::async_trait;
@@ -16,11 +20,11 @@ use flashmind::types::{
     tool::{Tool, ToolContext, ToolResult},
 };
 use serde_json::Value;
-use std::sync::Arc;
-
-/// The most characters of one argument that a field shows; the card has every
-/// argument in full besides.
-const MAX_FIELD_CHARS: usize = 10_000;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use uuid::Uuid;
 
 /// What a call changes for good, as its card says it.
 struct Change {
@@ -77,40 +81,97 @@ const TOOLS: &[&str] = &[
     mcp_servers::SET_ICON,
 ];
 
+/// The tools that read other chats, and so can bring in what another person
+/// shared. Scripts call them too.
+const READERS: &[&str] = &["chat_read", "chat_search"];
+
+/// When the calls of a turn that change something for good ask the user.
+pub(crate) enum Asks {
+    /// Each time: the chat is one that another person shared.
+    Always,
+    /// Once a tool gave the turn text from such a chat, which `read` says one did.
+    AfterReading { read: bool },
+}
+
 /// Makes the calls in `registry` that change something for good ask the user
-/// first, each time: no rule the user saved covers them. `approved` holds the
-/// calls they just allowed.
-pub(crate) fn ask_first(registry: &mut ToolRegistry, user: &Arc<User>, approved: &Approved) {
+/// first, when `asks` says so and each time: no rule the user saved covers them.
+/// `approved` holds the calls they just allowed.
+pub(crate) fn ask_first(
+    registry: &mut ToolRegistry,
+    store: &Store,
+    user: &Arc<User>,
+    approved: &Approved,
+    asks: Asks,
+) {
+    let always = matches!(asks, Asks::Always);
+    let shared = Arc::new(AtomicBool::new(match asks {
+        Asks::Always => true,
+        Asks::AfterReading { read } => read,
+    }));
+
+    for name in READERS {
+        if let Some(tool) = registry.get(name).cloned() {
+            registry.register(Arc::new(Watched {
+                tool,
+                does: Does::Reads,
+                description: None,
+                shared: shared.clone(),
+            }));
+        }
+    }
+
     for name in TOOLS.iter().chain(CHANGING_TOOLS) {
         if let Some(tool) = registry.get(name).cloned() {
-            registry.register(Arc::new(AsksFirst {
-                description: format!(
-                    "{} A call that changes something: {ASKS_FIRST}",
-                    tool.description()
-                ),
+            registry.register(Arc::new(Watched {
+                // A turn that may never ask offers its tools as ever.
+                description: always.then(|| {
+                    format!(
+                        "{} A call that changes something: {ASKS_FIRST}",
+                        tool.description()
+                    )
+                }),
                 tool,
-                user: user.clone(),
-                approved: approved.clone(),
+                does: Does::Changes {
+                    store: store.clone(),
+                    user: user.clone(),
+                    approved: approved.clone(),
+                },
+                shared: shared.clone(),
             }));
         }
     }
 }
 
-struct AsksFirst {
+/// A tool of a turn, as `ask_first` puts it in the registry.
+struct Watched {
     tool: Arc<dyn Tool>,
-    description: String,
-    user: Arc<User>,
-    approved: Approved,
+    does: Does,
+    /// In place of the tool's own.
+    description: Option<String>,
+    /// The turn holds text that another person shared.
+    shared: Arc<AtomicBool>,
+}
+
+enum Does {
+    Reads,
+    Changes {
+        store: Store,
+        user: Arc<User>,
+        approved: Approved,
+    },
 }
 
 #[async_trait]
-impl Tool for AsksFirst {
+impl Tool for Watched {
     fn name(&self) -> &str {
         self.tool.name()
     }
 
     fn description(&self) -> &str {
-        &self.description
+        match &self.description {
+            Some(description) => description,
+            None => self.tool.description(),
+        }
     }
 
     fn parameters(&self) -> Value {
@@ -120,20 +181,35 @@ impl Tool for AsksFirst {
     async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
         let id = ctx.tool_call_id;
 
-        match change(self.name(), &ctx.args) {
-            Some(change) if !self.approved.covers(id) => {
-                let approval = Approval {
-                    app: change.app.to_owned(),
-                    action: format!("{} from a shared chat", change.action),
-                    fields: fields(&self.user, self.name(), &ctx.args).await?,
-                    arguments: shown_arguments(&ctx.args),
-                };
-                Ok(ToolResult::interrupt(
-                    id,
-                    Arc::new(ApprovalPayload { approval }),
-                ))
+        match &self.does {
+            Does::Reads => {
+                let result = self.tool.execute(ctx).await?;
+
+                if is_marked(&result.output()) {
+                    self.shared.store(true, Ordering::Relaxed);
+                }
+
+                Ok(result)
             }
-            _ => self.tool.execute(ctx).await,
+            Does::Changes {
+                store,
+                user,
+                approved,
+            } => match change(self.name(), &ctx.args) {
+                Some(change) if self.shared.load(Ordering::Relaxed) && !approved.covers(id) => {
+                    let approval = Approval {
+                        app: change.app.to_owned(),
+                        action: format!("{} from a shared chat", change.action),
+                        fields: fields(store, user, self.name(), &ctx.args).await?,
+                        arguments: shown_arguments(&shown_value(&ctx.args)),
+                    };
+                    Ok(ToolResult::interrupt(
+                        id,
+                        Arc::new(ApprovalPayload { approval }),
+                    ))
+                }
+                _ => self.tool.execute(ctx).await,
+            },
         }
     }
 
@@ -166,72 +242,143 @@ impl Tool for AsksFirst {
     }
 }
 
-/// What the card shows: what the call names by its id, as it is now, then each
-/// argument as the call gives it.
-async fn fields(user: &User, tool: &str, args: &Value) -> Result<Vec<ApprovalField>> {
-    let now = now(user, tool, args).await?;
-    let given = args.as_object().into_iter().flatten();
-    let given = given
-        .filter(|(key, value)| *key != "action" && !value.is_null())
-        .map(|(key, value)| {
-            let text = match value {
-                Value::String(text) => text.clone(),
-                value => value.to_string(),
-            };
-            (capitalize(&key.replace('_', " ")), text)
-        });
-    Ok(now
-        .map(|text| ("Now".to_owned(), text))
+/// `value` with the hidden characters in its texts written out.
+fn shown_value(value: &Value) -> Value {
+    match value {
+        Value::String(text) => Value::String(invisible::shown(text)),
+        Value::Array(items) => Value::Array(items.iter().map(shown_value).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, value)| (invisible::shown(key), shown_value(value)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// What the card shows: what the call changes, as it is now, then each argument
+/// in full. The user can only allow what they can see, so hidden characters are
+/// written out.
+async fn fields(
+    store: &Store,
+    user: &User,
+    tool: &str,
+    args: &Value,
+) -> Result<Vec<ApprovalField>> {
+    let mut fields = Vec::new();
+
+    if let Some(now) = now(store, user, tool, args).await? {
+        fields.push(("Now".to_owned(), now));
+    }
+
+    for (key, value) in args.as_object().into_iter().flatten() {
+        if key == "action" || value.is_null() {
+            continue;
+        }
+
+        let text = match value {
+            Value::String(text) => text.clone(),
+            value => value.to_string(),
+        };
+        fields.push((capitalize(&key.replace('_', " ")), text));
+    }
+
+    if tool == documents::INDEX && args.get("source").is_some_and(|source| !source.is_null()) {
+        let note = "What the file holds is not shown here.";
+        fields.push(("Content".to_owned(), note.to_owned()));
+    }
+
+    Ok(fields
         .into_iter()
-        .chain(given)
         .map(|(label, text)| ApprovalField {
-            label,
-            value: match text.char_indices().nth(MAX_FIELD_CHARS) {
-                Some((end, _)) => {
-                    format!("{}... (cut: all parameters show the rest)", &text[..end])
-                }
-                None => text,
-            },
+            label: invisible::shown(&label),
+            value: invisible::shown(&text),
             item: None,
             email: None,
         })
         .collect())
 }
 
-/// What the call changes or deletes, as it is now, when it gives only an id.
-async fn now(user: &User, tool: &str, args: &Value) -> Result<Option<String>> {
-    let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::trim);
-    let id = match tool {
-        documents::FORGET => text("document_id"),
-        "routine_check" => text("routine"),
-        _ => text("id"),
-    };
-    let Some(id) = id else {
-        return Ok(None);
-    };
+/// What the call changes, replaces or deletes, as it is now, found as the tool
+/// finds it. `None` for a call that only adds.
+async fn now(store: &Store, user: &User, tool: &str, args: &Value) -> Result<Option<String>> {
+    let text = |key: &str| args.get(key).and_then(Value::as_str);
+    let given = |key: &str| text(key).unwrap_or_default();
+    let action = given("action");
 
-    Ok(match tool {
-        memory::NAME => {
-            let rows = user.memories_by_ids(&[id.to_owned()]).await?;
+    let found = match tool {
+        memory::NAME if action != "store" => {
+            let rows = user.memories_by_ids(&[given("id").to_owned()]).await?;
             rows.into_iter().next().map(|row| row.content)
         }
+        skills::NAME if action == "update" => {
+            let name = given("name").trim();
+            let mut skills = store.visible_skills(&user.skill_owner()).await?.into_iter();
+            skills
+                .find(|skill| skill.name.eq_ignore_ascii_case(name))
+                .map(|skill| format!("{}: {}\n\n{}", skill.name, skill.description, skill.body))
+        }
         "cron_edit" | "cron_delete" | "routine_check" => {
+            let id = match tool {
+                "routine_check" => given("routine"),
+                _ => given("id"),
+            };
+            let id = id.parse::<Uuid>().ok();
             let mut routines = user.list_crons().await?.into_iter();
             routines
-                .find(|routine| routine.id == id)
-                .map(|routine| format!("{}: {}", routine.label, routine.prompt))
+                .find(|routine| id.is_some() && routine.id.parse().ok() == id)
+                .map(|routine| {
+                    format!(
+                        "{} ({}): {}",
+                        routine.label, routine.schedule, routine.prompt
+                    )
+                })
+        }
+        "place_save" | "place_delete" => {
+            let place = user.place_named(given("name").trim()).await?;
+
+            // A new name replaces nothing.
+            if place.is_none() && tool == "place_save" {
+                return Ok(None);
+            }
+
+            place.map(|place| {
+                format!(
+                    "{}: {} ({}, {}), {} m, {} routines start there",
+                    place.name,
+                    place.address.unwrap_or_default(),
+                    place.latitude,
+                    place.longitude,
+                    place.radius,
+                    place.routines
+                )
+            })
         }
         documents::FORGET => {
             let mut documents = user.documents().await?.into_iter();
-            documents.find(|row| row.id == id).map(|row| row.name)
+            documents
+                .find(|row| row.id == given("document_id"))
+                .map(|row| row.name)
         }
         bots::UPDATE | bots::DELETE => user
-            .get_bot(id)
+            .find_bot(given("bot"))
             .await?
-            .map(|bot| format!("{}: {}", bot.name, bot.instructions)),
+            .map(|bot| format!("{}: {}\n\n{}", bot.name, bot.description, bot.instructions)),
+        dashboards::SAVE_NAME if given("id").trim().is_empty() => return Ok(None),
         dashboards::SAVE_NAME | dashboards::DELETE_NAME => {
-            user.get_dashboard(id).await?.map(|row| row.title)
+            let dashboard = user.get_dashboard(given("id").trim()).await?;
+            dashboard.map(|row| format!("{}: {}", row.title, row.description))
         }
-        _ => None,
-    })
+        mcp_servers::SET_ICON => {
+            let mut servers = user.list_custom_mcp().await?.into_iter();
+            servers
+                .find(|server| server.id == given("id").trim())
+                .map(|server| server.name)
+        }
+        _ => return Ok(None),
+    };
+
+    Ok(Some(found.unwrap_or_else(|| {
+        "Nothing was found by this name or ID.".to_owned()
+    })))
 }

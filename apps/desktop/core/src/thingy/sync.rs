@@ -513,6 +513,7 @@ impl Synced {
             archived: chat.archived,
             unread: chat.unread,
             shared_from: chat.shared_from.clone(),
+            newest_only: chat.newest_only,
         }
     }
 

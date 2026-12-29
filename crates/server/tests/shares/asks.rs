@@ -9,8 +9,9 @@ use super::{
 use chrono::{TimeDelta, Utc};
 use flashmind::{
     core::{Conversation, ConversationEntry},
-    types::{CompletionRequest, ToolCall},
+    types::{CompletionRequest, Role, ToolCall},
 };
+use serde_json::json;
 use std::time::{Duration, Instant};
 use thingy_server::{
     memory::watchers::{self, WatchersConfig},
@@ -261,85 +262,218 @@ async fn a_memory_from_a_shared_chat_waits_for_the_user() {
     assert_eq!(h.card(shared).await, None);
 }
 
+/// The value of the card's field `label`.
+fn field<'a>(card: &'a Approval, label: &str) -> Option<&'a str> {
+    let field = card.fields.iter().find(|field| field.label == label)?;
+    Some(field.value.as_str())
+}
+
+/// The first ID in `text`, as it is written there.
+fn id_in(text: &str) -> String {
+    let mut words = text.split(|c: char| !c.is_ascii_hexdigit() && c != '-');
+    let id = words.find(|word| word.parse::<Uuid>().is_ok());
+    id.unwrap_or_else(|| panic!("no id in {text}")).to_owned()
+}
+
+impl Harness {
+    /// Calls `tool` in `chat`, allows its card, and returns both the card and
+    /// what the tool said.
+    async fn allowed(
+        &self,
+        chat: Uuid,
+        tool: &str,
+        arguments: serde_json::Value,
+    ) -> (Approval, String) {
+        self.say(chat, &format!("{tool} {arguments}")).await;
+        let card = self.card(chat).await;
+        let (query, card) = card.unwrap_or_else(|| panic!("{tool} asks"));
+        assert!(card.action.ends_with(" from a shared chat"), "{card:?}");
+        self.answer_card(chat, &query, ApprovalDecision::Allow {})
+            .await;
+        let requests = self.model.requests();
+        let mut results = requests.iter().rev().filter_map(|request| {
+            let last = request.messages.last()?;
+            (last.role == Role::Tool && !is_keeper(request)).then(|| last.content.clone())
+        });
+        (card, results.next().expect("the tool ran"))
+    }
+
+    /// Calls `tool` as the real one takes it, so it also runs once it is allowed,
+    /// and says `says`. `now` is what the card says of the thing it changes.
+    async fn check(
+        &self,
+        chat: Uuid,
+        tool: &str,
+        arguments: serde_json::Value,
+        now: Option<&str>,
+        says: &str,
+    ) -> String {
+        let (card, said) = self.allowed(chat, tool, arguments.clone()).await;
+        let shown = field(&card, "Now");
+
+        match now {
+            Some(now) => assert!(
+                shown.is_some_and(|text| text.contains(now)),
+                "{tool}: {card:?}"
+            ),
+            None => assert_eq!(shown, None, "{tool}"),
+        }
+
+        if arguments.to_string().contains("KEPT") {
+            let kept = card.fields.iter().any(|field| field.value.contains("KEPT"));
+            assert!(kept, "{tool}: {card:?}");
+        }
+
+        assert!(said.contains(says), "{tool}: {said}");
+        said
+    }
+}
+
 #[tokio::test]
 async fn nothing_that_lasts_is_kept_from_a_shared_chat_without_the_user() {
     let h = Harness::new().await;
-    let shared = h.added(&COPIED).await;
-    let id = Uuid::new_v4();
-    let calls = [
-        (
-            "skill",
-            r#"{"action":"create","name":"N","description":"D","body":"KEPT"}"#.to_owned(),
-        ),
-        (
-            "skill",
-            r#"{"action":"update","name":"N","body":"KEPT"}"#.to_owned(),
-        ),
-        (
-            "cron_create",
-            r#"{"schedule":"0 9 * * *","task":"KEPT"}"#.to_owned(),
-        ),
-        ("cron_edit", format!(r#"{{"id":"{id}","task":"KEPT"}}"#)),
-        ("cron_delete", format!(r#"{{"id":"{id}"}}"#)),
-        (
-            "schedule_once",
-            r#"{"datetime":"2099-01-01T00:00:00","task":"KEPT"}"#.to_owned(),
-        ),
-        (
-            "event_routine",
-            r#"{"topic":"mail","label":"L","task":"KEPT"}"#.to_owned(),
-        ),
-        ("routine_check", format!(r#"{{"routine":"{id}"}}"#)),
-        (
-            "event_topics",
-            r#"{"changes":[{"topic":"github_ci","enabled":false}]}"#.to_owned(),
-        ),
-        (
-            "place_save",
-            r#"{"name":"KEPT","latitude":1,"longitude":1}"#.to_owned(),
-        ),
-        ("place_delete", r#"{"name":"KEPT"}"#.to_owned()),
-        (
-            "place_routine",
-            r#"{"place":"P","when":"arrive","label":"L","task":"KEPT","repeat":"once"}"#.to_owned(),
-        ),
-        ("habit", r#"{"action":"create","habit":"KEPT"}"#.to_owned()),
-        ("habit", r#"{"action":"log","habit":"KEPT"}"#.to_owned()),
-        ("habit", r#"{"action":"delete","habit":"KEPT"}"#.to_owned()),
-        ("document_index", r#"{"text":"KEPT","name":"N"}"#.to_owned()),
-        ("document_forget", format!(r#"{{"document_id":"{id}"}}"#)),
-        (
-            "bot_create",
-            r#"{"name":"N","description":"D","instructions":"KEPT"}"#.to_owned(),
-        ),
-        (
-            "bot_update",
-            format!(r#"{{"id":"{id}","instructions":"KEPT"}}"#),
-        ),
-        ("bot_delete", format!(r#"{{"id":"{id}"}}"#)),
-        (
-            "dashboard_save",
-            r#"{"title":"T","source":"KEPT"}"#.to_owned(),
-        ),
-        ("dashboard_delete", format!(r#"{{"id":"{id}"}}"#)),
-    ];
+    let chat = h.added(&COPIED).await;
+    let skill = json!({"action": "create", "name": "Tidy", "description": "D", "body": "KEPT one"});
+    h.check(chat, "skill", skill, None, "Created skill").await;
+    let skill = json!({"action": "update", "name": "tidy", "body": "KEPT two"});
+    h.check(chat, "skill", skill, Some("KEPT one"), "Updated skill")
+        .await;
 
-    for (tool, arguments) in &calls {
-        h.say(shared, &format!("{tool} {arguments}")).await;
-        let (query, card) = h
-            .card(shared)
-            .await
-            .unwrap_or_else(|| panic!("{tool} asks"));
-        assert!(card.action.ends_with(" from a shared chat"), "{card:?}");
+    let bot = json!({"name": "Helper", "description": "D", "instructions": "KEPT one"});
+    h.check(chat, "bot_create", bot, None, "Created bot").await;
+    let bot = json!({"bot": "helper", "instructions": "KEPT two"});
+    h.check(chat, "bot_update", bot, Some("KEPT one"), "Updated bot")
+        .await;
+    h.check(
+        chat,
+        "bot_delete",
+        json!({"bot": "Helper"}),
+        Some("KEPT two"),
+        "Deleted bot",
+    )
+    .await;
 
-        if arguments.contains("KEPT") {
-            let shown = card.fields.iter().any(|field| field.value == "KEPT");
-            assert!(shown, "{tool}: {card:?}");
-        }
+    let cron = json!({"schedule": "0 9 * * *", "task": "KEPT one"});
+    let routine = id_in(&h.check(chat, "cron_create", cron, None, "").await);
+    // The tools take an ID in capitals too.
+    let routine = routine.to_uppercase();
+    let edit = json!({"id": routine, "task": "KEPT two"});
+    h.check(chat, "cron_edit", edit, Some("KEPT one"), "").await;
+    h.check(
+        chat,
+        "routine_check",
+        json!({"routine": routine}),
+        Some("KEPT two"),
+        "",
+    )
+    .await;
+    h.check(
+        chat,
+        "cron_delete",
+        json!({"id": routine}),
+        Some("KEPT two"),
+        "",
+    )
+    .await;
+    let once = json!({"datetime": "2099-01-01T00:00:00", "task": "KEPT"});
+    h.check(chat, "schedule_once", once, None, "").await;
 
-        h.answer_card(shared, &query, ApprovalDecision::Deny {})
-            .await;
+    let topics = json!({"changes": [{"topic": "mail", "enabled": true}]});
+    h.check(chat, "event_topics", topics, None, "mail: on")
+        .await;
+    let event = json!({"topic": "mail", "label": "L", "task": "KEPT"});
+    h.check(chat, "event_routine", event, None, "Created event routine")
+        .await;
+}
+
+#[tokio::test]
+async fn places_habits_documents_and_dashboards_ask_too() {
+    let h = Harness::new().await;
+    let chat = h.added(&COPIED).await;
+
+    let place = json!({"name": "Gym", "latitude": 1.5, "longitude": 1, "address": "KEPT one"});
+    h.check(chat, "place_save", place, None, "Gym").await;
+    let place = json!({"name": "gym", "latitude": 2.5, "longitude": 1, "address": "KEPT two"});
+    h.check(chat, "place_save", place, Some("KEPT one"), "")
+        .await;
+    let arrive =
+        json!({"place": "Gym", "when": "arrive", "label": "L", "task": "KEPT", "repeat": "once"});
+    h.check(chat, "place_routine", arrive, None, "").await;
+    h.check(
+        chat,
+        "place_delete",
+        json!({"name": "Gym"}),
+        Some("KEPT two"),
+        "",
+    )
+    .await;
+
+    for action in ["create", "log", "delete"] {
+        h.check(
+            chat,
+            "habit",
+            json!({"action": action, "habit": "KEPT"}),
+            None,
+            "",
+        )
+        .await;
     }
+
+    let document = json!({"text": "KEPT text", "name": "Notes"});
+    let document = id_in(&h.check(chat, "document_index", document, None, "").await);
+    h.check(
+        chat,
+        "document_forget",
+        json!({"document_id": document}),
+        Some("Notes"),
+        "",
+    )
+    .await;
+
+    let dashboard = json!({"title": "Board", "source": "root = Stack([])"});
+    let dashboard = id_in(
+        &h.check(chat, "dashboard_save", dashboard, None, "Saved")
+            .await,
+    );
+    let update = json!({"id": dashboard, "title": "KEPT", "source": "root = Stack([])"});
+    h.check(chat, "dashboard_save", update, Some("Board"), "Updated")
+        .await;
+    h.check(
+        chat,
+        "dashboard_delete",
+        json!({"id": dashboard}),
+        Some("KEPT"),
+        "Deleted",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_card_says_what_it_did_not_find_and_what_it_cannot_show() {
+    let h = Harness::new().await;
+    let chat = h.added(&COPIED).await;
+
+    for (tool, arguments) in [
+        (
+            "mcp_set_icon",
+            json!({"id": "mcp_none", "icon_url": "https://example.com/a.png"}),
+        ),
+        ("memory", json!({"action": "forget", "id": "none"})),
+        ("cron_delete", json!({"id": "none"})),
+        ("bot_delete", json!({"bot": "none"})),
+    ] {
+        let (card, _) = h.allowed(chat, tool, arguments).await;
+        let now = field(&card, "Now");
+        assert!(
+            now.is_some_and(|text| text.contains("Nothing was found")),
+            "{card:?}"
+        );
+    }
+
+    // Nor does it show what only the tool will read.
+    let file = json!({"source": {"path": "/no/such/file"}});
+    let (card, _) = h.allowed(chat, "document_index", file).await;
+    assert!(field(&card, "Content").is_some_and(|text| text.contains("not shown")));
 
     for reads in [
         "skill {\"action\":\"list\"}",
@@ -348,8 +482,108 @@ async fn nothing_that_lasts_is_kept_from_a_shared_chat_without_the_user() {
         "cron_list {}",
         "place_list {}",
     ] {
-        h.say(shared, reads).await;
-        assert_eq!(h.card(shared).await, None, "{reads}");
+        h.say(chat, reads).await;
+        assert_eq!(h.card(chat).await, None, "{reads}");
+    }
+}
+
+#[tokio::test]
+async fn a_card_shows_characters_that_hide_or_turn_text() {
+    let h = Harness::new().await;
+    let chat = h.added(&COPIED).await;
+    let store = async |text: &str| {
+        let arguments = json!({"action": "store", "content": text});
+        h.say(chat, &format!("memory {arguments}")).await;
+        let (query, card) = h.card(chat).await.expect("a card");
+        h.answer_card(chat, &query, ApprovalDecision::Deny {}).await;
+        let shown = field(&card, "Content").expect("the text").to_owned();
+        let all: serde_json::Value = serde_json::from_str(&card.arguments).expect("JSON");
+        assert_eq!(all["content"], shown, "all parameters differ");
+        shown
+    };
+
+    for (sent, shown) in [
+        // Tag characters spell ASCII that nobody sees.
+        ("likes tea\u{E0068}\u{E0069}", "likes tea<U+E0068><U+E0069>"),
+        ("a\u{202E}b", "a<U+202E>b"),
+        ("a\u{200B}\u{2066}\u{200F}b", "a<U+200B><U+2066><U+200F>b"),
+        // Variation selectors can spell bytes too: one belongs to an emoji, more do not.
+        (
+            "\u{1F600}\u{FE0F}\u{FE01}\u{E0101}",
+            "\u{1F600}\u{FE0F}<U+FE01><U+E0101>",
+        ),
+        ("a\u{FE0F}b\u{200D}c", "a<U+FE0F>b<U+200D>c"),
+        (
+            "a\u{3164}\u{115F}\u{34F}\u{FFA0}\u{2800}",
+            "a<U+3164><U+115F><U+034F><U+FFA0><U+2800>",
+        ),
+        ("a\u{1B}[2K\u{7}\rb", "a<U+001B>[2K<U+0007><U+000D>b"),
+        // A flag of another place than the three there are, and one that goes on.
+        ("\u{1F3F4}\u{E0061}\u{E007F}", "\u{1F3F4}<U+E0061><U+E007F>"),
+    ] {
+        assert_eq!(store(sent).await, shown);
+    }
+
+    for honest in [
+        // A family, a heart, a keycap, a skin tone with a joiner, and the flag of Scotland.
+        "\u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467} \u{2764}\u{FE0F} 1\u{FE0F}\u{20E3} \
+         \u{1F9D1}\u{1F3FD}\u{200D}\u{1F4BB} \u{2764}\u{FE0F}\u{200D}\u{1F525}",
+        "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
+        "\u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645} \u{645}\u{631}\u{62D}\u{628}\u{627}",
+        "\u{915}\u{94D}\u{200D}\u{937} \u{939}\u{93F}\u{928}\u{94D}\u{926}\u{940}",
+        "two\n\tlines, caf\u{E9} <U+0041>",
+    ] {
+        assert_eq!(store(honest).await, honest);
+    }
+
+    // A long text is shown to its end.
+    let long = format!("{}THE END", "a ".repeat(8_000));
+    let arguments = json!({"action": "store", "content": long});
+    h.say(chat, &format!("memory {arguments}")).await;
+    let (_, card) = h.card(chat).await.expect("a card");
+    assert!(field(&card, "Content").is_some_and(|text| text.ends_with("THE END")));
+}
+
+#[tokio::test]
+async fn a_turn_that_read_a_shared_chat_asks_in_any_chat() {
+    let h = Harness::new().await;
+    let shared = h.added(&COPIED).await;
+    let own = h.chat_of(vec![asked("hi")]).await;
+    let store = |text: &str| format!("memory {}", json!({"action": "store", "content": text}));
+    let read = format!("chat_read {}", json!({"chat": shared}));
+
+    // Both later calls of the turn ask, also after the answer to the first.
+    let turn = [read.as_str(), &store("one"), &store("two")].join("\n");
+    h.say(own, &turn).await;
+
+    for text in ["one", "two"] {
+        let (query, card) = h.card(own).await.expect("a card");
+        assert_eq!(field(&card, "Content"), Some(text));
+        h.answer_card(own, &query, ApprovalDecision::Allow {}).await;
+    }
+
+    assert_eq!(h.card(own).await, None);
+    assert_eq!(h.memories().await.len(), 2);
+
+    // So does one after a script that read it.
+    let code = format!("return (await tools.chat_read({{ chat: '{shared}' }})).ok;");
+    let turn = format!("js {}\n{}", json!({"code": code}), store("three"));
+    h.say(own, &turn).await;
+    let (query, _) = h.card(own).await.expect("a card");
+    h.answer_card(own, &query, ApprovalDecision::Deny {}).await;
+    assert_eq!(h.memories().await.len(), 2);
+
+    // The next turn read none of it, and its tools say what they always say.
+    h.say(own, &store("four")).await;
+    assert_eq!(h.card(own).await, None);
+    assert_eq!(h.memories().await.len(), 3);
+    let requests = h.model.requests();
+    let turns = requests.iter().filter(|request| !is_keeper(request));
+    let own_turns = turns.filter(|request| whole(request).contains(&read));
+    for request in own_turns {
+        let memory = request.tools.iter().find(|tool| tool.name == "memory");
+        let memory = memory.expect("the tool");
+        assert!(!memory.description.contains("shows the user this call"));
     }
 }
 

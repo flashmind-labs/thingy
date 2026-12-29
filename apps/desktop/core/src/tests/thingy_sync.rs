@@ -60,6 +60,7 @@ fn info(id: Uuid, kind: ChatKind, title: &str) -> ChatInfo {
         archived: false,
         unread: false,
         shared_from: None,
+        newest_only: false,
     }
 }
 
@@ -282,6 +283,7 @@ fn copied_messages_stay_marked_and_draw_no_cards() {
         update_id: 1,
         chat: ChatInfo {
             shared_from: Some("Ana".into()),
+            newest_only: false,
             ..info(id, ChatKind::Session {}, "Trip")
         },
     }];

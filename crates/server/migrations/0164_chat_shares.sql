@@ -72,4 +72,6 @@ CREATE TABLE incoming_shares (
 
 -- Who a copied chat came from, and the messages that came with it.
 ALTER TABLE chats ADD COLUMN shared_from TEXT;
+-- The assistant started with only the newest part of that chat.
+ALTER TABLE chats ADD COLUMN newest_only BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE messages ADD COLUMN copied BOOLEAN NOT NULL DEFAULT FALSE;
