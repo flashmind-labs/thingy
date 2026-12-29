@@ -15,7 +15,8 @@ use thingy_server::{
     app::{Draws, Message},
     protocol::{
         AddSecret, AnswerApproval, Approval, ApprovalDecision, DeleteSession, DeviceKind,
-        DeviceQuery, ListSecretAllows, RunEvent, SecretText, desktop::Request,
+        DeviceQuery, Event as StreamEvent, ListSecretAllows, RunEvent, SecretText, client::Replies,
+        desktop::Request,
     },
 };
 use uuid::Uuid;
@@ -96,7 +97,19 @@ impl Harness {
         self.model.script(calls, Then::Reply);
         let client = self.client();
         let message = message(chat, "do it", Vec::new());
-        let mut events = client.stream(&message).await.expect("the chat starts");
+        let events = client.stream(&message).await.expect("the chat starts");
+        self.answer_each(chat, events, decision, meanwhile).await
+    }
+
+    /// Gives the cards that wait while the run of `events` goes on `decision`. Returns them.
+    pub(super) async fn answer_each(
+        &self,
+        chat: Uuid,
+        mut events: Replies<StreamEvent>,
+        decision: ApprovalDecision,
+        meanwhile: impl Fn(),
+    ) -> Vec<Approval> {
+        let client = self.client();
         let mut cards = Vec::new();
 
         while let Some(event) = events.next().await.expect("the stream reads") {

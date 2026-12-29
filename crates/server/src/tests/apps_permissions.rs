@@ -507,7 +507,7 @@ async fn an_answer_runs_every_call_its_card_listed_and_no_other() {
             name: "OUTLOOK_MOVE_MESSAGE".to_owned(),
             arguments: moves(id),
         };
-        approved.add(call, AllowFor::Once);
+        approved.add(call, AllowFor::Once, None);
     }
     let guarded = guard(
         vec![Arc::new(Named("OUTLOOK_MOVE_MESSAGE"))],

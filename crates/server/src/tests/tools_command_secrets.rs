@@ -120,7 +120,7 @@ fn approved(args: Value, answer: Option<AllowFor>) -> Approved {
             name: NAME.to_owned(),
             arguments: args,
         };
-        approved.add(call, lasts);
+        approved.add(call, lasts, None);
     }
 
     approved

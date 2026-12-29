@@ -821,6 +821,8 @@ pub(crate) struct Approved {
 struct Yes {
     call: ToolCall,
     lasts: AllowFor,
+    /// The device that its card named, if it did.
+    device: Option<String>,
     /// `tools::lasting` took the user's yes, and the call runs.
     runs: bool,
 }
@@ -829,6 +831,13 @@ struct Yes {
 pub(crate) struct Allowed {
     approved: Approved,
     yes: Arc<Yes>,
+}
+
+impl Allowed {
+    /// The device that the call's card named, if it did.
+    pub(crate) fn device(&self) -> Option<&str> {
+        self.yes.device.as_deref()
+    }
 }
 
 impl Drop for Allowed {
@@ -854,18 +863,29 @@ impl Approved {
             name: tool.to_owned(),
             arguments: args,
         };
-        approved.add(call, AllowFor::Once);
+        approved.add(call, AllowFor::Once, None);
         approved
     }
 
-    /// Adds a yes that the answer a turn resumes from gave to `call`.
-    pub(crate) fn add(&self, call: ToolCall, lasts: AllowFor) {
-        self.put(call, lasts, false);
+    /// Adds a yes that the answer a turn resumes from gave to `call`, on a card that named
+    /// `device`.
+    pub(crate) fn add(&self, call: ToolCall, lasts: AllowFor, device: Option<String>) {
+        self.keep(Yes {
+            call,
+            lasts,
+            device,
+            runs: false,
+        });
     }
 
     /// Allows `call` for as long as the result is kept.
     pub(crate) fn allow(&self, call: &ToolCall, lasts: AllowFor) -> Allowed {
-        self.held(call.clone(), lasts, false)
+        self.put(Yes {
+            call: call.clone(),
+            lasts,
+            device: None,
+            runs: false,
+        })
     }
 
     /// Whether the user allowed the call `id` of `tool` with `args`, which nothing used yet.
@@ -879,14 +899,20 @@ impl Approved {
     /// Uses up the yes to the call `id` of `tool` with `args`, if there is one, and says how long
     /// it lasts.
     pub(crate) fn take(&self, tool: &str, id: &str, args: &Value) -> Option<AllowFor> {
-        self.take_if(|yes| yes.covers(tool, id, args))
+        let yes = self.take_if(|yes| yes.covers(tool, id, args))?;
+        Some(yes.lasts)
     }
 
     /// As [`Self::take`], for a guard around the tool. The tool itself then takes the call as
     /// allowed once, for as long as the result is kept.
     pub(crate) fn pass_on(&self, tool: &str, id: &str, args: &Value) -> Option<Allowed> {
-        self.take_if(|yes| !yes.runs && yes.covers(tool, id, args))?;
-        Some(self.runs(tool, id, args))
+        let yes = self.take_if(|yes| !yes.runs && yes.covers(tool, id, args))?;
+        Some(self.put(Yes {
+            call: yes.call.clone(),
+            lasts: AllowFor::Once,
+            device: yes.device.clone(),
+            runs: true,
+        }))
     }
 
     /// Has `tool` take its call `id` with `args`, which its guard just asked about, as allowed.
@@ -896,27 +922,32 @@ impl Approved {
             name: tool.to_owned(),
             arguments: args.clone(),
         };
-        self.held(call, AllowFor::Once, true)
+        self.put(Yes {
+            call,
+            lasts: AllowFor::Once,
+            device: None,
+            runs: true,
+        })
     }
 
-    fn held(&self, call: ToolCall, lasts: AllowFor, runs: bool) -> Allowed {
+    fn put(&self, yes: Yes) -> Allowed {
         Allowed {
             approved: self.clone(),
-            yes: self.put(call, lasts, runs),
+            yes: self.keep(yes),
         }
     }
 
-    fn put(&self, mut call: ToolCall, lasts: AllowFor, runs: bool) -> Arc<Yes> {
-        self.vault.hide_in(&mut call.arguments);
-        let yes = Arc::new(Yes { call, lasts, runs });
+    fn keep(&self, mut yes: Yes) -> Arc<Yes> {
+        self.vault.hide_in(&mut yes.call.arguments);
+        let yes = Arc::new(yes);
         crate::lock(&self.yeses).push(yes.clone());
         yes
     }
 
-    fn take_if(&self, picks: impl Fn(&Yes) -> bool) -> Option<AllowFor> {
+    fn take_if(&self, picks: impl Fn(&Yes) -> bool) -> Option<Arc<Yes>> {
         let mut yeses = crate::lock(&self.yeses);
         let at = yeses.iter().position(|yes| picks(yes))?;
-        Some(yeses.remove(at).lasts)
+        Some(yeses.remove(at))
     }
 }
 

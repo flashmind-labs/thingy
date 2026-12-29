@@ -375,8 +375,6 @@ pub(crate) struct Guard {
     pub(crate) vault: Arc<Vault>,
     /// What the run read of the pages and the screen that its steps act on.
     pub(crate) sights: Sights,
-    /// Where the card that the run answers said its call goes.
-    pub(crate) allowed_on: Option<String>,
     /// The routine that the run is of.
     pub(crate) routine: Option<Uuid>,
     /// Another person shared the run's chat.
@@ -690,10 +688,10 @@ impl Tool for Watched {
                 let asker = match answer {
                     Answer::Resumes => {
                         // Held until the call ended.
-                        if let Some(_allowed) = guard.approved.pass_on(name, id, &ctx.args) {
+                        if let Some(allowed) = guard.approved.pass_on(name, id, &ctx.args) {
                             // The user's Mac can be another one than when the card showed.
-                            if let Some(on) = &guard.allowed_on
-                                && guard.device(name, &ctx.args).is_some_and(|now| now != *on)
+                            if let Some(on) = allowed.device()
+                                && guard.device(name, &ctx.args).is_some_and(|now| now != on)
                             {
                                 return Ok(ToolResult::failure(id, OTHER_DEVICE));
                             }

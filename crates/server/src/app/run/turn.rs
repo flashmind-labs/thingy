@@ -425,12 +425,15 @@ impl App {
         let approved = Approved::new(vault.clone());
 
         if let Some(answer) = answer.filter(|_| allowed) {
+            let device = self.store.card_field(chat, &answer.card, lasting::WHERE);
+            let device = device.await?;
+
             for call in covered {
                 let lasts = match lasts(&call) {
                     true => AllowFor::of(answer.decision, answer.for_session),
                     false => AllowFor::Once,
                 };
-                approved.add(call.clone(), lasts);
+                approved.add(call.clone(), lasts, device.clone());
             }
         }
 
@@ -922,10 +925,6 @@ impl App {
             None => None,
         };
 
-        let allowed_on = match answer.filter(|_| allowed) {
-            Some(answer) => (self.store.card_field(chat, &answer.card, lasting::WHERE)).await?,
-            None => None,
-        };
         let guard = Arc::new(Guard {
             store: self.store.clone(),
             user: user.clone(),
@@ -936,7 +935,6 @@ impl App {
             sessions: sessions.clone(),
             vault: vault.clone(),
             sights,
-            allowed_on,
             routine,
             shared_chat: shared_from.is_some(),
             outside,

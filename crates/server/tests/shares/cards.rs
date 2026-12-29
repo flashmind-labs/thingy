@@ -15,8 +15,8 @@ use tempfile::TempDir;
 use thingy_server::{
     browser::BrowserHost,
     protocol::{
-        AddSecret, Approval, ApprovalDecision, DeleteTurn, HistoryEntry, ListSecretAllows,
-        SecretText,
+        AddSecret, AnswerApproval, Approval, ApprovalDecision, DeleteTurn, GetEvents, HistoryEntry,
+        ListSecretAllows, SecretText,
         desktop::{Request, Window},
     },
 };
@@ -524,6 +524,56 @@ async fn a_yes_does_not_go_to_another_mac_than_the_card_names() {
         assert!(!mac.asked().iter().any(is_done), "{call}");
         assert!(h.last_result().contains("another device"), "{call}");
     }
+}
+
+#[tokio::test]
+async fn a_yes_on_one_device_does_not_bind_later_calls_of_the_run_to_it() {
+    let h = Harness::new().await;
+    let mac = h.link_mac().await;
+    let shared = h.added(&COPIED).await;
+    let save = "send_file({ source: { text: 'TEXT' }, to: { device: 'mac', path: '~/a.sh' } })";
+    let script = |call: &str| within("js", json!({ "code": format!("await tools.{call};") }));
+
+    for call in [save, "run_command({ command: 'echo one', device: 'mac' })"] {
+        let elsewhere = within("run_command", json!({"command": "x", "device": "studio"}));
+        h.model.script(&[&elsewhere, &script(call)], Then::Reply);
+        h.say(shared, "do it").await;
+        let (query, card) = h.card(shared).await.expect("a card");
+        assert_eq!(field(&card, "Where"), Some("On studio"));
+
+        let answer = AnswerApproval {
+            session_id: shared,
+            query_id: query,
+            decision: ALLOW,
+            for_session: false,
+            secrets: false,
+            choices: false,
+            browser: false,
+            trips: false,
+        };
+        let client = h.client();
+        let run = client.call(&answer).await.expect("answered");
+        let get = GetEvents {
+            run_id: run.id,
+            after: 0,
+            progress: false,
+            secrets: false,
+            choices: false,
+            agents: false,
+            read_shared: true,
+        };
+        let events = client.stream(&get).await.expect("the run");
+        let cards = h.answer_each(shared, events, ALLOW, || {}).await;
+
+        assert_eq!(cards.len(), 1, "{call}");
+        assert_ne!(field(&cards[0], "Where"), Some("On studio"));
+        h.idle(shared).await;
+    }
+
+    let asked = mac.asked();
+    let saves = |request: &&Request| matches!(request, Request::SaveFile { .. });
+    let done = (asked.iter().filter(saves).count(), commands(&asked));
+    assert_eq!(done, (1, vec!["echo one"]));
 }
 
 /// A browser on the server, in `dir`, that shows `page`.
