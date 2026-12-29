@@ -14,8 +14,8 @@ or 3D visual on its own (a page or a saved dashboard may hold them).
 - **Mermaid** (fenced `mermaid`): flowcharts, sequences, timelines, state, class, ER or
   architecture graphs. Plain labels only; no init directives, HTML, links or external resources.
 - **2D SVG drawing** (fenced `svg`): custom illustrations, schematics, cross-sections, geometry
-  or layouts. Include a `viewBox`, readable labels, and clean colors; no `<script>`,
-  `<foreignObject>`, `<image>` or external links (internal `#id` gradients/markers are fine).
+  or layouts. Load the `drawings` skill before the first one in a chat: it has the colors,
+  sizes and layout that make a drawing look like part of the app.
 - **Interactive 3D scene** (fenced `3d`): JSON the app renders live, with optional staged
   motion, 3D models and real datasets. Load the `3d-scenes` skill for the format before the
   first one in a chat.

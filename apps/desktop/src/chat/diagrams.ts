@@ -85,7 +85,7 @@ function render(diagram: Diagram) {
     inset: diagram.expanded ? chromeInset() : 0,
     desktop: true,
     dark: getComputedStyle(document.documentElement).colorScheme === "dark",
-    palette: palette(),
+    ...skinColors(diagram.format),
     ...(diagram.worker || diagram.format !== "mermaid" ? {} : cache.get(diagram.source)),
   }, "*");
 }
@@ -103,7 +103,7 @@ function giveFiles(diagram: Diagram) {
 
 /// The skin's colors as hex, since the renderer bakes them into SVG/WebGL.
 /// Cached Mermaid drawings in another skin's colors are dropped when the skin changes.
-interface Palette { bg: string; fg: string; muted: string; box: string; line: string; accent: string }
+interface Palette { page: string; bg: string; fg: string; muted: string; box: string; line: string; accent: string; red: string; yellow: string; green: string; blue: string }
 let lastPalette = "";
 function palette(): Palette {
   const probe = document.createElement("i");
@@ -115,13 +115,20 @@ function palette(): Palette {
     context.fillStyle = "#000000"; context.fillStyle = getComputedStyle(probe).color;
     return context.fillStyle;
   };
-  const colors: Palette = { bg: hex("--surface"), fg: hex("--fg"), muted: hex("--muted"), box: hex("--elev"), line: hex("--border-hi"), accent: hex("--accent") };
+  const colors: Palette = { page: hex("--ink"), bg: hex("--surface"), fg: hex("--fg"), muted: hex("--muted"), box: hex("--elev"), line: hex("--border-hi"), accent: hex("--accent"),
+    red: hex("--err"), yellow: hex("--warn"), green: hex("--ok"), blue: hex("--link") };
   probe.remove();
 
   const key = JSON.stringify(colors);
   if (key !== lastPalette) { lastPalette = key; cache.clear(); }
 
   return colors;
+}
+
+/// A 3D scene sits on a card; a diagram or drawing sits on the page itself.
+function skinColors(format: VisualFormat) {
+  const { page, red, yellow, green, blue, ...card } = palette();
+  return { palette: format === "3d" ? card : { ...card, bg: page }, hues: { red, yellow, green, blue } };
 }
 
 function makeFrame(source: string, format: VisualFormat, expanded: boolean, fallback?: HTMLElement, isWorker = false) {

@@ -11,12 +11,29 @@
     dark: { bg: "#151617", fg: "#e3e4e6", muted: "#8a8f98", box: "#1c1d1f", line: "#34363c", accent: "#5e6ad2" },
     light: { bg: "#ffffff", fg: "#242b37", muted: "#6b6f74", box: "#f0f0ee", line: "#d0d0cc", accent: "#5e6ad2" },
   };
+  // The hues a drawing names, such as `var(--red)`, for a skin that has fewer than four.
+  const hues = {
+    dark: { red: "#f07a6a", yellow: "#e9b949", green: "#6fcf97", blue: "#9dc3f0" },
+    light: { red: "#c4473d", yellow: "#dc9a14", green: "#1f8a62", blue: "#2f76b5" },
+  };
   let colors = palettes.dark;
   function paletteFor(input) {
     const base = input.dark === false ? palettes.light : palettes.dark;
     const given = input.palette && typeof input.palette === "object" ? input.palette : {};
     return Object.fromEntries(Object.entries(base).map(([key, value]) =>
       [key, typeof given[key] === "string" && /^#[0-9a-f]{6}$/i.test(given[key]) ? given[key] : value]));
+  }
+  function drawingColors(input) {
+    const base = input.dark === false ? hues.light : hues.dark;
+    const given = Object.entries(input.hues ?? {}).filter(([name, value]) => name in base && /^#[0-9a-f]{6}$/i.test(value));
+    const own = new Set(given.map(([, value]) => value)).size === 4 ? Object.fromEntries(given) : base;
+    // A light skin's yellow is dark enough to read as text, which is brown as a fill.
+    if (input.dark === false) own.yellow = base.yellow;
+    return { ...own, fg: colors.fg, muted: colors.muted, line: colors.line, panel: colors.box, bg: colors.bg };
+  }
+  /// Writes the colors a drawing names into it, so what is saved shows the same anywhere.
+  function colorDrawing(text, named) {
+    return text.replace(/var\(\s*--([a-z]+)\s*(?:,[^()]*)?\)/g, (whole, name) => Object.hasOwn(named, name) ? named[name] : whole);
   }
   function themeVariables(c, dark) {
     return { darkMode: dark, background: c.bg, fontFamily: "system-ui, sans-serif", fontSize: "14px",
@@ -173,7 +190,8 @@
     document.body.classList.toggle("expanded", expanded);
     document.body.style.setProperty("--inset", `${expanded && Number.isFinite(input.inset) ? input.inset : 0}px`);
     $("expand").setAttribute("aria-label", expanded ? "Close" : "Expand");
-    if (expanded) $("expand").textContent = "Close";
+    $("expand").title = expanded ? "Close" : "Expand";
+    if (expanded) $("expand").innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
     $("kind").textContent = isDrawing ? "Drawing" : kindOf(source);
     document.querySelector("main").setAttribute("aria-label", isDrawing ? "SVG drawing" : "Mermaid diagram");
     code.textContent = source;
@@ -187,7 +205,7 @@
       // Configuration stays with the app. A Mermaid diagram cannot change its security or resource limits.
       if (!isDrawing && /%%\s*\{|^\s*---/.test(source)) throw new Error("Diagram configuration is not supported.");
       if (input.failed) throw new Error("Invalid diagram.");
-      let image = isDrawing ? source : input.svg;
+      let image = isDrawing ? colorDrawing(source, drawingColors(input)) : input.svg;
 
       if (!isDrawing && (typeof image !== "string" || image.length > 4000000)) {
         await loadEngine();
@@ -210,13 +228,12 @@
         : (source.match(/^\s*accTitle\s*:\s*(.+)$/m)?.[1] || "Mermaid diagram");
       await picture.decode();
       stage.hidden = false; code.hidden = true; status.textContent = "";
-      $("source").disabled = false; $("source").setAttribute("aria-pressed", "false");
+      $("source").textContent = "Show source";
       setExports(true);
       fit();
       send("rendered", { svg, source, format });
     } catch (error) {
       svg = ""; stage.hidden = true; code.hidden = false;
-      $("source").disabled = true; $("source").setAttribute("aria-pressed", "true");
       status.textContent = error.message === "Diagram configuration is not supported."
         ? error.message
         : (isDrawing ? "Could not render drawing. Source is shown below." : "Could not render diagram. Source is shown below.");
@@ -231,7 +248,7 @@
   addEventListener("message", event => {
     if (event.source === parent && event.data?.kind === "thingy-diagram" && event.data.action === "render") render(event.data);
   });
-  function setExports(enabled) { for (const id of ["export", "copy-image", "png", "svg"]) $(id).disabled = !enabled; }
+  function setExports(enabled) { for (const id of ["tool-copy", "tool-save", "export", "copy-image", "png", "svg", "source"]) $(id).disabled = !enabled; }
   function openMenu(x, y) {
     menu.hidden = false;
     menu.style.left = `${Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4))}px`;
@@ -261,11 +278,12 @@
       stage.scrollTo(0, 0);
     }
   });
-  $("source").onclick = () => {
+  function toggleSource() {
     code.hidden = !code.hidden; stage.hidden = !code.hidden;
-    $("source").setAttribute("aria-pressed", String(!code.hidden)); resize();
-  };
-  $("copy").onclick = () => send("copy", { text: source });
+    $("source").textContent = code.hidden ? "Show source" : "Show picture"; resize();
+  }
+  $("tool-copy").onclick = () => imageAction(true);
+  $("tool-save").onclick = () => imageAction(false);
   const baseName = () => format === "svg" ? "drawing" : "diagram";
   const saveSvg = () => { if (svg) send("save", { name: `${baseName()}.svg`, mime: "image/svg+xml", data: encoded(svg) }); };
   function pngData() {
@@ -296,7 +314,8 @@
     closeMenu();
     if (action === "copy" || action === "save") imageAction(action === "copy");
     else if (action === "svg") saveSvg();
-    else $("copy").click();
+    else if (action === "source") toggleSource();
+    else send("copy", { text: source });
   };
   addEventListener("pointerdown", event => { if (!menu.contains(event.target) && !$("export").contains(event.target)) closeMenu(); });
   addEventListener("blur", closeMenu);

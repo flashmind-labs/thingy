@@ -26,9 +26,9 @@ test('PNG export, expansion, source and copying', async t => {
   const before = await page.locator('#picture').evaluate(img => img.clientWidth);
   await page.getByRole('button', {name:'Zoom in'}).click();
   assert.ok(await page.locator('#picture').evaluate(img => img.clientWidth) > before);
-  await page.locator('#source').click();
+  await page.locator('#export').click(); await page.locator('#source').click();
   assert.equal(await page.locator('#code').textContent(), source);
-  await page.locator('#copy').click();
+  await page.locator('#export').click(); await page.locator('#copy').click();
   assert.equal(await page.evaluate(() => window.messages.find(m => m.action === 'copy').text), source);
   await page.locator('#expand').click();
   assert.ok(await page.evaluate(() => window.messages.some(m => m.action === 'close')));
@@ -63,9 +63,11 @@ test('renders inline SVG drawing, keeps internal refs, strips unsafe nodes, and 
     <use href="#cell" x="150" y="40"/>
     <use href="https://evil.example/a.svg#x" x="200" y="40"/>
     <a href="javascript:alert(3)"><text x="20" y="60">Bad</text></a>
-    <text x="20" y="140" fill="currentColor">Battery to Motor</text>
+    <text x="20" y="140" fill="var(--red, #123456)">Battery to Motor</text>
+    <text x="20" y="160" fill="var(--other, #123456)">Unknown color</text>
   </svg>`;
-  const page = await pageFor(t, source, true, { format: 'svg' });
+  const hues = { red: '#aa0001', yellow: '#aa0002', green: '#aa0003', blue: '#aa0004' };
+  const page = await pageFor(t, source, true, { format: 'svg', hues });
   await page.locator('#picture').waitFor({ state: 'visible', timeout: 10000 });
   assert.equal(await page.locator('#kind').textContent(), 'Motor schematic');
   await page.locator('#export').click();
@@ -75,6 +77,8 @@ test('renders inline SVG drawing, keeps internal refs, strips unsafe nodes, and 
   const out = Buffer.from(saved.data, 'base64').toString();
   assert.match(out, /url\(#g1\)/);
   assert.match(out, /href="#cell"/);
+  assert.match(out, /fill="#aa0001"/);
+  assert.match(out, /var\(--other, #123456\)/);
   assert.doesNotMatch(out, /<script|onclick|evil\.example|<a\b|javascript:/);
 });
 
@@ -109,7 +113,7 @@ test('renders interactive 3D scene with controls, animation toggle, and PNG expo
   const saved = await page.evaluate(() => window.messages.find(m => m.action === 'save'));
   assert.equal(saved.name, 'scene-3d.png');
   assert.equal(Buffer.from(saved.data, 'base64').subarray(1, 4).toString(), 'PNG');
-  await page.locator('#source').click();
+  await page.locator('#export').click(); await page.locator('#source').click();
   assert.equal(await page.locator('#code').isVisible(), true);
 });
 

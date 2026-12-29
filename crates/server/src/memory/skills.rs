@@ -85,6 +85,14 @@ pub const BUILTIN_TEACH_ME: BuiltinSkill = BuiltinSkill {
     listing: Listing::Everywhere,
 };
 
+/// How to draw an `svg` block well, named by the prompt's part on inline visuals.
+pub const BUILTIN_DRAWINGS: BuiltinSkill = BuiltinSkill {
+    name: "drawings",
+    description: "The colors, sizes and layout of a 2D SVG drawing in a reply, with a worked example",
+    body: include_str!("../../prompts/skills/drawings.md"),
+    listing: Listing::Named,
+};
+
 /// The format of a `3d` block, named by the prompt's part on inline visuals.
 pub const BUILTIN_3D_SCENES: BuiltinSkill = BuiltinSkill {
     name: "3d-scenes",
@@ -122,6 +130,7 @@ pub const BUILTINS: &[BuiltinSkill] = &[
     BUILTIN_OPENUI,
     BUILTIN_WEB_DASHBOARD,
     BUILTIN_TEACH_ME,
+    BUILTIN_DRAWINGS,
     BUILTIN_3D_SCENES,
     BUILTIN_WEBHOOK_SETUP,
     BUILTIN_MAC_PERMISSIONS,
