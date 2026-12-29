@@ -118,6 +118,7 @@ test("Composio integration saves and removes a personal API key and enables app 
     list_apps: [app],
     list_mcp_servers: [],
     get_composio_integration: unconfigured,
+    get_onepassword: { unavailable: null, connected: false, last4: null, vaults: [], secret_count: 0, secrets: [], warnings: [], error: null },
     set_composio_integration: configured,
     search_apps: [linear],
   });
@@ -126,6 +127,8 @@ test("Composio integration saves and removes a personal API key and enables app 
 
   const row = settings.locator("[data-integration=composio]");
   await expect(row).toContainText("Composio");
+  const logo = settings.locator("[data-integration=onepassword] img.dalogo");
+  await expect.poll(() => logo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await expect(settings.getByRole("searchbox", { name: "Search apps" })).toHaveCount(0);
 
   await row.getByRole("button", { name: "Configure" }).click();

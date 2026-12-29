@@ -353,7 +353,7 @@ function OnePasswordIntegrationRow({ p }: { p: Props }) {
 
   return <>
     <div className={`dappr${info.connected ? " on" : ""}`} data-integration="onepassword">
-      <span className="dalogo"><Icon name="key" size={16} /></span>
+      <img className="dalogo" src="1password.svg" alt="" />
       <span className="tt"><b>1Password</b>{info.error ? <small className="derr" role="alert">{info.error}</small> : <small>{subtitle}</small>}</span>
       {info.unavailable ? <span className="dmuted">Unavailable</span> : !p.onepasswordOpen && (info.connected
         ? <>
