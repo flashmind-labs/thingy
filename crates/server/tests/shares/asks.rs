@@ -24,11 +24,12 @@ use std::{
     time::{Duration, Instant},
 };
 use thingy_server::{
+    app::{Draws, Message},
     memory::watchers::{self, WatchersConfig},
     protocol::{
         ActiveRun, AnswerApproval, Approval, ApprovalDecision, Chat, DeleteCron, DeleteTurn,
-        DeviceQuery, Event as StreamEvent, GetEvents, GetUpdates, HistoryEntry, ListMemories,
-        MessageBody, RunCron, RunEvent, SteerRun, Steered, SyncSession, Update,
+        DeviceKind, DeviceQuery, Event as StreamEvent, GetEvents, GetUpdates, HistoryEntry,
+        ListMemories, MessageBody, RunCron, RunEvent, SteerRun, Steered, SyncSession, Update,
         client::Replies,
         desktop::{Access, DESKTOP_ALPN, Push, write_frame},
     },
@@ -911,6 +912,88 @@ async fn an_event_asks_after_a_routine_read_a_shared_chat_and_the_user_wrote() {
     h.say(own, "thanks").await;
 
     h.wake(own, &[&store("one")]).await;
+
+    h.asks_for_each(own, &["one"]).await;
+}
+
+#[tokio::test]
+async fn a_routine_asks_after_another_turn_read_a_shared_chat_and_the_user_wrote() {
+    join_all([false, true].map(async |event_reads| {
+        let h = Harness::new().await;
+        let shared = h.added(&COPIED).await;
+        let own = h.chat_of(vec![asked("hi")]).await;
+        let id = h.routine(own).await;
+
+        if event_reads {
+            h.wake(own, &[&read(shared), "notify_user {}"]).await;
+        } else {
+            h.model.script(&[&read(shared)], Then::Reply);
+            h.say(own, "read it").await;
+        }
+
+        h.model.script(&[], Then::Reply);
+        h.say(own, "thanks").await;
+        h.run_routine(own, &id, &[&store("one")]).await;
+
+        let card = h.card(own).await;
+        assert!(card.is_some(), "no card, event_reads: {event_reads}");
+        h.asks_for_each(own, &["one"]).await;
+    }))
+    .await;
+}
+
+#[tokio::test]
+async fn the_result_of_a_deleted_run_still_makes_a_routine_ask() {
+    let h = Harness::new().await;
+    let shared = h.added(&COPIED).await;
+    let own = Uuid::new_v4();
+    let id = h.routine(own).await;
+    // A run on outside text puts only its result in the chat's context, and that stays when
+    // the user deletes the run.
+    h.model.script(&[&read(shared)], Then::Reply);
+    let run = Message {
+        session_id: own,
+        request_id: Uuid::new_v4(),
+        message: "the task".into(),
+        bot_id: None,
+        cron_id: Some(id.clone()),
+        scheduled: Some("Check".into()),
+        always_sent: true,
+        woken: None,
+        images: Vec::new(),
+        files: Vec::new(),
+        voice: None,
+        spoken: false,
+        screen: None,
+        answer: None,
+        model: None,
+        thinking: None,
+        origin: DeviceKind::Phone {},
+        platform: None,
+        draws: Draws::default(),
+        handed: None,
+        sight: None,
+        resumed: false,
+        untrusted: true,
+        read_shared: false,
+    };
+    h.app.submit(&h.user, run).await.expect("it runs");
+    h.idle(own).await;
+    let last = h.history(own).await.into_iter().rev();
+    let sent = last.into_iter().find_map(|entry| match entry {
+        HistoryEntry::Scheduled { timestamp, .. } => Some(timestamp),
+        _ => None,
+    });
+    let delete = DeleteTurn {
+        session_id: own.to_string(),
+        timestamp: sent.expect("the run"),
+    };
+    h.client().call(&delete).await.expect("deleted");
+
+    h.model.script(&[], Then::Reply);
+    h.say(own, "thanks").await;
+    assert_eq!(h.told_of(own).await, [false, true]);
+    h.run_routine(own, &id, &[&store("one")]).await;
 
     h.asks_for_each(own, &["one"]).await;
 }

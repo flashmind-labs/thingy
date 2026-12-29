@@ -140,6 +140,11 @@ impl Message {
             && self.answer.is_none()
     }
 
+    /// Whether nobody asked for the turn: a routine or an event started it.
+    pub(super) fn is_background(&self) -> bool {
+        self.cron_id.is_some() || self.woken.is_some()
+    }
+
     /// Said aloud for the fast voice model and the planner to act on. What
     /// the user shows live needs the chat model instead.
     pub(super) fn is_voice_turn(&self) -> bool {

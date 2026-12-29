@@ -94,8 +94,7 @@ impl App {
     ) -> Result<()> {
         let cancel = &live.cancel;
         let is_cron = message.cron_id.is_some();
-        // Nobody asked for a routine's or an event's turn.
-        let background = is_cron || message.woken.is_some();
+        let background = message.is_background();
         let mut timer = TurnTimer::start();
         // An answer, or a pick-up after a restart, carries on the turn before
         // it from its saved history instead of starting one.
@@ -221,18 +220,6 @@ impl App {
         // Such a run goes without the chat's history; its turn joins the context once it ends.
         let chat_context = (is_cron && answer.is_none() && sees == Sees::NoteOnly)
             .then(|| mem::replace(&mut conversation, Conversation::new()));
-
-        // Nobody wrote this message, and what a routine's run read can speak through the result
-        // it left here, or through the summary that has it now. A message of the user in
-        // between changes nothing about that.
-        if background
-            && (history::read_shared(&conversation)
-                || compaction::is_compacted(&conversation)
-                    && self.store.a_routine_read_shared(chat).await?)
-        {
-            self.store.note_read_shared(run).await?;
-            live.tell_read_shared();
-        }
 
         let thinking = message
             .thinking
@@ -832,14 +819,13 @@ impl App {
 
         // What needs the Mac waits for it. Bots without commands and files never use it.
         // An answer's run gets it only to finish the call that asked.
-        let may_wait =
-            !untrusted && (allow_builtin(BotTool::Shell) || allow_builtin(BotTool::Files));
-        let asked_to_wait = open.iter().any(|call| call.name == waits::WAIT_FOR_USER);
-        let work = match is_cron || asked_to_wait {
+        let may_wait = !untrusted
+            && (allow_builtin(BotTool::Shell) || allow_builtin(BotTool::Files))
+            && (is_cron || open.iter().any(|call| call.name == waits::WAIT_FOR_USER));
+        let work = match may_wait {
             true => waits::work_of(self, run, message).await?,
             false => None,
         };
-        let work = work.filter(|_| may_wait);
         let leaves_work = work.is_some();
 
         if let Some(work) = work {
@@ -1929,30 +1915,17 @@ impl App {
             _ => Outcome::Unfinished,
         };
 
-        // A failed read must not lose the turn, so then it counts as read.
-        let read_shared = self
-            .store
-            .has_read_shared(run)
-            .await
-            .unwrap_or_else(|error| {
-                log::warn!(
-                    "unable to read whether the run read a shared chat: {error:#}; run_id={}",
-                    run.id
-                );
-                true
-            });
         let past_run = message.cron_id.as_ref().map(|routine| PastRun {
             routine: routine.clone(),
             label: message.scheduled.clone().unwrap_or_default(),
             outcome,
             result: routine_output.clone(),
-            read_shared,
         });
 
         if let Some(run) = &past_run {
             history::tag(&mut conversation, run);
         } else if resuming {
-            history::finish_answered(&mut conversation, outcome, &routine_output, read_shared);
+            history::finish_answered(&mut conversation, outcome, &routine_output);
         }
 
         let shift = used.len();

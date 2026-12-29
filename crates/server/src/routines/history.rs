@@ -2,6 +2,7 @@
 //! answer it, and only the result of those before it.
 
 use crate::{
+    agent::compaction::is_compacted,
     app::context::CTX_METADATA_KEY,
     routines::{cron, wake},
 };
@@ -33,9 +34,6 @@ pub(crate) struct PastRun {
     pub label: String,
     pub outcome: Outcome,
     pub result: String,
-    /// It had read a chat that another person shared, which `result` can repeat.
-    #[serde(default)]
-    pub read_shared: bool,
 }
 
 impl PastRun {
@@ -109,14 +107,8 @@ pub(crate) fn tag(conversation: &mut Conversation, run: &PastRun) {
 }
 
 /// Records how a run that stopped to ask the user ended once they answered, after what it did
-/// before. `read_shared` is as for [`PastRun`]. Does nothing when the answered turn is not a
-/// routine's.
-pub(crate) fn finish_answered(
-    conversation: &mut Conversation,
-    outcome: Outcome,
-    result: &str,
-    read_shared: bool,
-) {
+/// before. Does nothing when the answered turn is not a routine's.
+pub(crate) fn finish_answered(conversation: &mut Conversation, outcome: Outcome, result: &str) {
     let entries = conversation.entries();
     let Some(start) = entries.iter().rposition(opens_run) else {
         return;
@@ -135,17 +127,18 @@ pub(crate) fn finish_answered(
         let run = PastRun {
             outcome,
             result,
-            read_shared: run.read_shared || read_shared,
             ..run
         };
         tag(conversation, &run);
     }
 }
 
-/// Whether `conversation` has a run of any routine that had read a shared chat.
-pub(crate) fn read_shared(conversation: &Conversation) -> bool {
-    let mut runs = conversation.entries().iter().filter_map(PastRun::of);
-    runs.any(|run| run.read_shared)
+/// Whether `conversation` has text of turns that can be deleted from their chat and leave it
+/// here: a summary, or only the result of a routine's run.
+pub(crate) fn outlives_turns(conversation: &Conversation) -> bool {
+    let mut results = conversation.entries().iter();
+    is_compacted(conversation)
+        || results.any(|entry| !opens_run(entry) && PastRun::of(entry).is_some())
 }
 
 /// Replaces each tagged run of `routine` with its result, and drops all its quiet results but the

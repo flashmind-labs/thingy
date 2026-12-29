@@ -46,6 +46,11 @@ impl App {
     ) -> Result<()> {
         // Before any of the reply goes out.
         if user.can_repeat_shared(run, message.session_id).await? {
+            // The user is not there to tell what the run keeps for good from it.
+            if message.is_background() {
+                self.store.note_read_shared(run).await?;
+            }
+
             live.tell_read_shared();
         }
 

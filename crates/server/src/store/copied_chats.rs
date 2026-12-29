@@ -10,10 +10,10 @@ use super::{
 };
 use crate::{
     account::user::UserKey,
-    agent::compaction::is_compacted,
     agent::shared_chat::{Copied, MARK, is_quote, is_too_long_to_quote, quote},
     memory::memories::keeper::mark_after,
     protocol::{Run, SharedCopy, Speaker},
+    routines::history::outlives_turns,
 };
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -53,17 +53,6 @@ impl Store {
         )
     }
 
-    /// Whether an earlier run of a routine in `chat` had read copied text.
-    pub(crate) async fn a_routine_read_shared(&self, chat: Uuid) -> Result<bool> {
-        Ok(sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM runs
-                 WHERE chat_id = $1 AND read_shared AND routine_work IS NOT NULL)",
-        )
-        .bind(chat)
-        .fetch_one(&self.pool)
-        .await?)
-    }
-
     /// Whether the reply of `run`, which starts now in `chat`, can hold copied text.
     pub(crate) async fn can_repeat_shared(
         &self,
@@ -77,8 +66,8 @@ impl Store {
         }
 
         let context = self.context(user, chat).await?;
-        let compacted = context.is_some_and(|context| is_compacted(&context.conversation));
-        can_repeat(&mut *self.pool.acquire().await?, run, chat, compacted).await
+        let outlives = context.is_some_and(|context| outlives_turns(&context.conversation));
+        can_repeat(&mut *self.pool.acquire().await?, run, chat, outlives).await
     }
 
     /// Whether a tool gave the turn of `message` copied text before it.
@@ -97,8 +86,8 @@ impl Store {
 }
 
 /// Whether the reply of `run` can hold copied text: the run read some, or a turn that did is
-/// still in `chat`. A summary, which `compacted` says the context has, can hold it for good.
-async fn can_repeat(db: &mut PgConnection, run: &Run, chat: Uuid, compacted: bool) -> Result<bool> {
+/// still in `chat`. `outlives` says that the context has text of turns that may be gone.
+async fn can_repeat(db: &mut PgConnection, run: &Run, chat: Uuid, outlives: bool) -> Result<bool> {
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM runs WHERE id = $1 AND read_shared)
              OR EXISTS (SELECT 1 FROM turns t JOIN messages m ON m.id = t.message_id
@@ -107,7 +96,7 @@ async fn can_repeat(db: &mut PgConnection, run: &Run, chat: Uuid, compacted: boo
     )
     .bind(&run.id)
     .bind(chat)
-    .bind(compacted)
+    .bind(outlives)
     .fetch_one(db)
     .await?)
 }
@@ -118,10 +107,10 @@ pub(super) async fn mark_turns(
     tx: &mut PgConnection,
     run: &Run,
     chat: Uuid,
-    compacted: bool,
+    outlives: bool,
     turns: &[i64],
 ) -> Result<Vec<i64>> {
-    if !can_repeat(tx, run, chat, compacted).await? {
+    if !can_repeat(tx, run, chat, outlives).await? {
         return Ok(Vec::new());
     }
 

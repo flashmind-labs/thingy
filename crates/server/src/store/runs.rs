@@ -12,7 +12,7 @@ use super::{
     pg_text,
     updates::{Bumped, Readers, UpdateOp, log_chat, log_messages},
 };
-use crate::{account::user::UserKey, agent::compaction::is_compacted, protocol::Run};
+use crate::{account::user::UserKey, protocol::Run, routines::history::outlives_turns};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use flashmind::{
@@ -698,8 +698,8 @@ impl Store {
             let mut turns: Vec<i64> = openers.map(|(_, id)| *id).collect();
             // It gained steps, which can hold what this run read.
             turns.extend(carried.filter(|_| !turn.steps.is_empty()));
-            let compacted = is_compacted(turn.context);
-            let newly_marked = mark_turns(&mut tx, run, chat, compacted, &turns).await?;
+            let outlives = outlives_turns(turn.context);
+            let newly_marked = mark_turns(&mut tx, run, chat, outlives, &turns).await?;
             let thought = add_thoughts(&mut tx, turn.steps, &ids, carried, turn.thoughts).await?;
             bumped.extend(
                 log_messages(&mut tx, chat, &ids, UpdateOp::Message, Readers::Members).await?,
