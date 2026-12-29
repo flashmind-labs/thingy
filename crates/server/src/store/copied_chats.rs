@@ -70,6 +70,25 @@ impl Store {
         can_repeat(&mut *self.pool.acquire().await?, run, chat, outlives).await
     }
 
+    /// Notes that `run` works on text from outside. A run that answers its card does too.
+    pub(crate) async fn note_untrusted(&self, run: &Run) -> Result<()> {
+        sqlx::query("UPDATE runs SET untrusted = TRUE WHERE id = $1 AND NOT untrusted")
+            .bind(&run.id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Whether `run`, or one whose card it answers, works on text from outside.
+    pub(crate) async fn is_untrusted(&self, run: &Run) -> Result<bool> {
+        Ok(
+            sqlx::query_scalar("SELECT untrusted FROM runs WHERE id = $1")
+                .bind(&run.id)
+                .fetch_one(&self.pool)
+                .await?,
+        )
+    }
+
     /// Whether the turn of the message `id` can repeat copied text.
     pub(crate) async fn repeats_shared(&self, id: i64) -> Result<bool> {
         Ok(sqlx::query_scalar(

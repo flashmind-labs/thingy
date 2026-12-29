@@ -4,7 +4,8 @@
 //! into Terminal, where keystrokes can land in another window. Either way it
 //! returns the exit code and the end of the output.
 //!
-//! It runs without asking: the user chose that. [`ASKS_BEFORE_RUNNING`] is
+//! It runs without asking: the user chose that. Only a run that another person's
+//! text can speak through asks, see `tools::lasting`. [`ASKS_BEFORE_RUNNING`] is
 //! the one switch that turns a card before every command on the Mac back on,
 //! and a Homebrew install on the Mac asks every time. Both are outside the
 //! user's rules, so neither Always nor a turn's Mac allow covers them.

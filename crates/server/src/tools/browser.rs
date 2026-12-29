@@ -3,7 +3,8 @@
 //! there themselves.
 //!
 //! Like the `chrome_` tools it runs without asking; the prompt says what to
-//! stop for. A turn nobody watches only opens and reads pages.
+//! stop for. In a run that another person's text can speak through each step
+//! asks, see `tools::lasting`. A turn nobody watches only opens and reads pages.
 
 use super::{connect::keep_alive, devices::mac::web_address};
 use crate::{

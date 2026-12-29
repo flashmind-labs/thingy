@@ -20,7 +20,7 @@ use iroh::{
 };
 use serde_json::json;
 use std::{
-    sync::atomic::Ordering,
+    sync::{Arc, Mutex, atomic::Ordering},
     time::{Duration, Instant},
 };
 use thingy_server::{
@@ -31,7 +31,10 @@ use thingy_server::{
         DeviceKind, DeviceQuery, Event as StreamEvent, GetEvents, GetUpdates, HistoryEntry,
         ListMemories, MessageBody, RunCron, RunEvent, SteerRun, Steered, SyncSession, Update,
         client::Replies,
-        desktop::{Access, DESKTOP_ALPN, Push, write_frame},
+        desktop::{
+            Access, CommandRun, DESKTOP_ALPN, Push, Reply, Request, SessionRead, read_frame,
+            write_frame,
+        },
     },
     routines::wake::{Event, wake_webhook},
     store::{ChatSearchFilter, StepBody},
@@ -46,21 +49,21 @@ const NOTE: &str = "Only what the user wrote themself in this chat counts";
 const MARK: &str = "[Holds text from a chat that another person shared]\n";
 
 impl Harness {
-    async fn memories(&self) -> Vec<String> {
+    pub(super) async fn memories(&self) -> Vec<String> {
         let memories = self.client().call(&ListMemories {}).await;
         let memories = memories.expect("the memories").into_iter();
         memories.map(|memory| memory.content).collect()
     }
 
     /// The card that waits in `chat`, with its call.
-    async fn card(&self, chat: Uuid) -> Option<(String, Approval)> {
+    pub(super) async fn card(&self, chat: Uuid) -> Option<(String, Approval)> {
         match self.history(chat).await.pop()? {
             HistoryEntry::Approval { query_id, approval } => Some((query_id, approval)),
             _ => None,
         }
     }
 
-    async fn answer_card(&self, chat: Uuid, query_id: &str, decision: ApprovalDecision) {
+    pub(super) async fn answer_card(&self, chat: Uuid, query_id: &str, decision: ApprovalDecision) {
         let answer = AnswerApproval {
             session_id: chat,
             query_id: query_id.to_owned(),
@@ -76,7 +79,7 @@ impl Harness {
     }
 
     /// Waits until no run goes on in `chat`.
-    async fn idle(&self, chat: Uuid) {
+    pub(super) async fn idle(&self, chat: Uuid) {
         let active = ActiveRun { session_id: chat };
 
         self.until(async || {
@@ -342,7 +345,7 @@ async fn a_memory_from_a_shared_chat_waits_for_the_user() {
 }
 
 /// The value of the card's field `label`.
-fn field<'a>(card: &'a Approval, label: &str) -> Option<&'a str> {
+pub(super) fn field<'a>(card: &'a Approval, label: &str) -> Option<&'a str> {
     let field = card.fields.iter().find(|field| field.label == label)?;
     Some(field.value.as_str())
 }
@@ -739,11 +742,11 @@ async fn a_turn_that_read_a_shared_chat_asks_in_any_chat() {
 }
 
 /// The call that saves `text` as a memory.
-fn store(text: &str) -> String {
+pub(super) fn store(text: &str) -> String {
     format!("memory {}", json!({"action": "store", "content": text}))
 }
 
-fn read(chat: Uuid) -> String {
+pub(super) fn read(chat: Uuid) -> String {
     format!("chat_read {}", json!({"chat": chat}))
 }
 
@@ -878,7 +881,7 @@ const ADDS_SERVER: &str = r#"mcp_add {"name":"notes","url":"http://127.0.0.1:1/m
 
 impl Harness {
     /// Runs routine `id` now, with a model that makes `calls`, and waits for its end.
-    async fn run_routine(&self, chat: Uuid, id: &str, calls: &[&str]) {
+    pub(super) async fn run_routine(&self, chat: Uuid, id: &str, calls: &[&str]) {
         self.model.script(calls, Then::Reply);
         let run = RunCron { id: id.to_owned() };
         self.client().call(&run).await.expect("it runs");
@@ -886,7 +889,7 @@ impl Harness {
     }
 
     /// An event wakes the assistant in `chat`, with a model that makes `calls`.
-    async fn wake(&self, chat: Uuid, calls: &[&str]) {
+    pub(super) async fn wake(&self, chat: Uuid, calls: &[&str]) {
         self.model.script(calls, Then::Reply);
         let event = Event {
             label: "Door".into(),
@@ -967,21 +970,6 @@ async fn runs_nobody_wrote_ask_after_one_that_read_a_shared_chat() {
         h.asks_for_each(own, &["one"]).await;
     }))
     .await;
-}
-
-#[tokio::test]
-async fn an_event_asks_after_a_routine_read_a_shared_chat_and_the_user_wrote() {
-    let h = Harness::new().await;
-    let shared = h.added(&COPIED).await;
-    let own = h.chat_of(vec![asked("hi")]).await;
-    let id = h.routine(own).await;
-    h.run_routine(own, &id, &[&read(shared)]).await;
-    h.model.script(&[], Then::Reply);
-    h.say(own, "thanks").await;
-
-    h.wake(own, &[&store("one")]).await;
-
-    h.asks_for_each(own, &["one"]).await;
 }
 
 #[tokio::test]
@@ -1382,15 +1370,55 @@ async fn a_deleted_turn_counts_only_while_a_summary_has_it() {
 }
 
 /// The user's Mac, linked to the server until it is dropped.
-struct Mac {
+pub(super) struct Mac {
     link: Connection,
     /// Sends what the link still has to say.
     _endpoint: Endpoint,
+    /// What the server asked it to do.
+    asked: Arc<Mutex<Vec<Request>>>,
+}
+
+impl Mac {
+    pub(super) fn asked(&self) -> Vec<Request> {
+        self.asked.lock().expect("the requests").clone()
+    }
+}
+
+/// Answers each request on `link` as done, and keeps it in `asked`.
+async fn serve(link: Connection, asked: Arc<Mutex<Vec<Request>>>) {
+    while let Ok((mut send, mut recv)) = link.accept_bi().await {
+        while let Ok(Some(request)) = read_frame::<Request>(&mut recv).await {
+            let reply = match &request {
+                Request::RunCommand { .. } => Reply::Ran(CommandRun {
+                    exit_code: Some(0),
+                    stdout: "RAN".into(),
+                    stderr: String::new(),
+                    timed_out: false,
+                }),
+                Request::StartSession { .. }
+                | Request::ReadSession { .. }
+                | Request::WriteSession { .. } => Reply::Session(SessionRead {
+                    session: 1,
+                    output: "READY".into(),
+                    running: true,
+                    exit_code: None,
+                }),
+                _ => Reply::Done {
+                    detail: String::new(),
+                },
+            };
+            asked.lock().expect("the requests").push(request);
+
+            if write_frame(&mut send, &reply).await.is_err() {
+                break;
+            }
+        }
+    }
 }
 
 impl Harness {
     /// Links the user's Mac, which allows everything.
-    async fn link_mac(&self) -> Mac {
+    pub(super) async fn link_mac(&self) -> Mac {
         let mac = Endpoint::builder(presets::Minimal).secret_key(phone());
         let mac = mac.bind().await.expect("the Mac binds");
         let link = mac.connect(self.endpoint().addr(), DESKTOP_ALPN).await;
@@ -1399,9 +1427,12 @@ impl Harness {
         let access = Push::Access(Access::ALL);
         write_frame(&mut pushes, &access).await.expect("it is told");
         pushes.finish().expect("the stream ends");
+        let asked = Arc::<Mutex<Vec<Request>>>::default();
+        tokio::spawn(serve(link.clone(), asked.clone()));
         Mac {
             link,
             _endpoint: mac,
+            asked,
         }
     }
 
@@ -1413,7 +1444,7 @@ impl Harness {
     }
 
     /// Sets up a routine in `chat` and returns its ID.
-    async fn routine(&self, chat: Uuid) -> String {
+    pub(super) async fn routine(&self, chat: Uuid) -> String {
         let cron = json!({"schedule": "0 9 * * *", "task": "the task"});
         self.say(chat, &format!("cron_create {cron}")).await;
 
@@ -1602,7 +1633,7 @@ impl Harness {
     }
 
     /// What the last tool said that a turn called.
-    fn last_result(&self) -> String {
+    pub(super) fn last_result(&self) -> String {
         let requests = self.model.requests();
         let mut results = requests.iter().rev().filter_map(|request| {
             let last = request.messages.last()?;

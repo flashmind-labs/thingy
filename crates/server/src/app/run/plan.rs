@@ -54,7 +54,11 @@ impl App {
             live.tell_read_shared();
         }
 
-        if let Some(connection) = self.planner_mac(user, &message) {
+        // The planner runs commands and acts on the Mac with no card, so the assistant takes a
+        // shared chat itself.
+        let shared = user.shared_from(message.session_id).await?.is_some();
+
+        if let Some(connection) = self.planner_mac(user, &message).filter(|_| !shared) {
             match self
                 .plan_turn(user, run, &message, live, connection)
                 .await?

@@ -13,7 +13,7 @@ use crate::{
         shelf,
     },
     protocol::Approval,
-    tools::{mac, media},
+    tools::{command_secrets::AllowFor, lasting, mac, media},
 };
 use async_trait::async_trait;
 use flashmind::{
@@ -235,6 +235,13 @@ impl ScriptTool {
         };
 
         permissions::describe_scripted(user, &mut approval, call).await;
+
+        // A yes on such a card counts for this call alone, and none from before covers it.
+        if lasting::is_card(&approval) {
+            lasting::ask(asker.as_ref(), &call.id, approval, cancel).await?;
+            approved.allow(&call.id, AllowFor::Once);
+            return Ok(());
+        }
 
         match asker.ask(&call.id, &call.name, approval, cancel).await {
             Asked::Allowed(lasts) => {

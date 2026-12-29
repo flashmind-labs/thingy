@@ -29,6 +29,7 @@ use crate::{
         command_secrets::{AllowFor, CommandSecrets, Vault},
         files,
         js::{self, Follow},
+        lasting::Guard,
         usage::{Spent, UsageTool},
     },
 };
@@ -202,6 +203,8 @@ pub(super) struct Toolkit {
     pub(super) groups: Vec<shelf::Group>,
     /// The devices commands and files work on.
     pub(super) devices: Arc<Devices>,
+    /// Makes the run's calls ask when another person's text can speak through it.
+    pub(super) guard: Arc<Guard>,
     /// Whether some device runs commands.
     pub(super) commands: bool,
     pub(super) secrets: Option<Arc<CommandSecrets>>,
@@ -351,14 +354,16 @@ impl Turn {
     /// `send_file` for one agent.
     fn send_file(&self, asker: Arc<AgentAsker>) -> Arc<dyn Tool> {
         let toolkit = &self.toolkit;
+        let approved = Approved::default();
         let tool = tools::SendFileTool::new(
             self.user.clone(),
             self.chat,
             toolkit.devices.clone(),
-            Approved::default(),
+            approved.clone(),
             toolkit.saves_free,
         );
-        self.scrubbed(Arc::new(tool.waiting_for(asker)))
+        let tool = Arc::new(tool.waiting_for(asker.clone()));
+        self.scrubbed(toolkit.guard.for_agent(tool, asker, approved))
     }
 
     /// `run_command` for one agent, when some device runs commands.
@@ -369,15 +374,15 @@ impl Turn {
             return None;
         }
 
-        let mut tool =
-            tools::RunCommandTool::new(toolkit.devices.clone(), Approved::default(), None)
-                .waiting_for(asker);
+        let approved = Approved::default();
+        let mut tool = tools::RunCommandTool::new(toolkit.devices.clone(), approved.clone(), None)
+            .waiting_for(asker.clone());
 
         if let Some(secrets) = &toolkit.secrets {
             tool = tool.with_secrets(secrets.clone(), true);
         }
 
-        Some(self.scrubbed(Arc::new(tool)))
+        Some(self.scrubbed(toolkit.guard.for_agent(Arc::new(tool), asker, approved)))
     }
 
     /// `tool`, hiding the user's secrets from the agent as from the turn.
@@ -408,7 +413,8 @@ impl Turn {
             .clone()
     }
 
-    /// Asks the user about calls of the turn's own scripts.
+    /// Asks the user about calls of the turn's own that wait for the answer, such as those of
+    /// its scripts.
     pub(super) fn script_asker(self: &Arc<Self>) -> Arc<dyn Asker> {
         Arc::new(AgentAsker {
             turn: self.clone(),
@@ -1315,13 +1321,13 @@ impl AgentAsker {
         cancel: &CancellationToken,
     ) -> Option<Answered> {
         let turn = &self.turn;
-        // A script's card goes under its `js` call: the apps let a turn go on from an id of
-        // this form, and resume one from any other.
+        // A script's card goes under its `js` call, and one of the turn's own under itself: the
+        // apps let a turn go on from an id of this form, and resume one from any other.
         let parent = self
             .agent
             .as_deref()
             .or_else(|| js::script_of(call_id))
-            .unwrap_or_default();
+            .unwrap_or(call_id);
         let query_id = agent_step_id(parent, call_id);
         let (answer, answered) = oneshot::channel();
 

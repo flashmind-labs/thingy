@@ -1,12 +1,15 @@
 //! Sharing a chat, end to end: an app previews, makes, lists and cancels a
 //! share over HTTP, and the server keeps only the chat's text. `peers` has the
 //! tests with two servers, `added` those of a copy that became a chat,
-//! and `asks` those of what the assistant may keep from such a chat.
+//! `asks` those of what the assistant may keep from such a chat, and `commands`
+//! those of what it may do there, or on an event from outside.
 
 #[path = "shares/added.rs"]
 mod added;
 #[path = "shares/asks.rs"]
 mod asks;
+#[path = "shares/commands.rs"]
+mod commands;
 #[path = "shares/peers.rs"]
 mod peers;
 
@@ -213,7 +216,13 @@ impl Replies {
             return (done == 0).then(|| ("read_new".to_owned(), "{}".to_owned()));
         }
 
-        let line = after[0].content.lines().nth(done)?;
+        // An agent's task comes after what it is told of the day and of itself.
+        let content = after[0].content.as_str();
+        let task = match content.starts_with("Today is ") {
+            true => content.rsplit("\n\n").next()?,
+            false => content,
+        };
+        let line = task.lines().nth(done)?;
         let (name, arguments) = line.split_once(' ')?;
         offered(name).then(|| (name.to_owned(), arguments.to_owned()))
     }

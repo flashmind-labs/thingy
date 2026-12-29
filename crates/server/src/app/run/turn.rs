@@ -55,6 +55,7 @@ use crate::{
     },
     tools::{
         self,
+        lasting::{self, Guard, Speaks},
         mac::Mac,
         media::{self, Media, Meshy, SentPictures},
         search::WebAccess,
@@ -130,6 +131,29 @@ impl App {
             None
         };
 
+        // A turn woken by account events reads text anyone can send, so it only reads: below, no
+        // app tool that acts. So does one that goes on after such a turn's card.
+        let untrusted = message.untrusted
+            || message
+                .woken
+                .as_ref()
+                .is_some_and(|woken| woken.rule.untrusted())
+            || self.store.is_untrusted(run).await?;
+
+        if untrusted {
+            self.store.note_untrusted(run).await?;
+        }
+
+        // Whose text can speak through the turn from its start.
+        let shared_from = shared_from(user, chat).await?;
+        let read_shared = self.store.has_read_shared(run).await?;
+        let from_start = match shared_from {
+            Some(_) => Some(Speaks::SharedChat),
+            None => untrusted.then_some(Speaks::Event),
+        };
+        // An answer on the card of a call that asks each time counts for that call alone.
+        let asks_each_time = from_start.is_some() || read_shared;
+
         // The user's Mac, when one is linked now and they let the assistant use it.
         // External event wakes stay off the Mac; user-created routines may use Mac
         // commands and files (not screen control) within the user's Mac access settings.
@@ -141,7 +165,7 @@ impl App {
                     .context(chat)
                     .await?
                     .is_some_and(|context| was_live(&context.conversation)));
-        let linked_mac = (message.woken.is_none() && !message.untrusted && !watches)
+        let linked_mac = (message.woken.is_none() && !untrusted && !watches)
             .then(|| self.mac_of(user.id()))
             .flatten()
             .filter(|mac| mac.access.any());
@@ -311,14 +335,7 @@ impl App {
             }));
         }
 
-        // A turn woken by account events reads text anyone can send, so it
-        // only reads: below, no app tool that acts.
-        let untrusted = message.untrusted
-            || message
-                .woken
-                .as_ref()
-                .is_some_and(|woken| woken.rule.untrusted());
-        // Nor does it change routines: a routine's run is trusted, so one made here would act on the text.
+        // Outside text does not change routines: a routine's run is trusted, so one made here would act on the text.
         if untrusted {
             cron::remove_changing_tools(&mut registry);
             registry.register(Arc::new(tools::dashboards::SaveDashboardTool {
@@ -352,14 +369,17 @@ impl App {
         // Calls of the last model turn still without a result: the session
         // stopped on the first one to ask the user.
         let open = permissions::open_calls(&conversation);
+        let lasts = |call: &&ToolCall| !(asks_each_time && lasting::asks_each_time(&call.name));
         let saved = answer
             .filter(|answer| answer.decision == (ApprovalDecision::Always {}))
             .and_then(|answer| open.iter().find(|call| call.id == answer.call_id))
+            .filter(lasts)
             .map(|call| call.name.clone());
         // Allow in this chat saves the same action for this chat only.
         let for_chat = answer
             .filter(|answer| answer.for_session && answer.decision == (ApprovalDecision::Allow {}))
             .and_then(|answer| open.iter().find(|call| call.id == answer.call_id))
+            .filter(lasts)
             .map(|call| call.name.clone());
 
         // The calls an answer covers: the one asked about and the other calls of its tool its
@@ -706,6 +726,18 @@ impl App {
             mac: mac_access,
         });
 
+        let guard = Arc::new(Guard {
+            store: self.store.clone(),
+            user: user.clone(),
+            run: run.clone(),
+            live: self.live(&run.id).await,
+            approved: allowed_once.clone(),
+            devices: devices.clone(),
+            sessions: sessions.clone(),
+            from_start,
+            read: AtomicBool::new(read_shared),
+        });
+
         // Commands on the server or the Mac use the user's secrets; on the Mac they reach the
         // server's proxy through the desktop link. A turn someone watches shows a card on a
         // secret's first use; so do the turn's agents. A routine's run uses only those the
@@ -716,6 +748,7 @@ impl App {
         let command_secrets = match secrets_offered {
             true => {
                 let answered = answer
+                    .filter(|_| !asks_each_time)
                     .map(|answer| {
                         tools::command_secrets::AllowFor::of(answer.decision, answer.for_session)
                     })
@@ -913,6 +946,7 @@ impl App {
                 app_tools: agent_app_tools,
                 groups: composio.groups.iter().chain(&mcp.groups).cloned().collect(),
                 devices: devices.clone(),
+                guard: guard.clone(),
                 commands: runs_commands,
                 secrets: command_secrets.clone(),
                 saves_free,
@@ -991,18 +1025,16 @@ impl App {
             run: run.id.clone(),
             agent: None,
         }));
-        let shared_from = shared_from(user, chat).await?;
 
-        // What another person wrote must not make the assistant keep something by itself.
-        let asks = match shared_from {
-            Some(_) => tools::lasting::Asks::Always,
-            None => tools::lasting::Asks::AfterReading {
-                run: run.clone(),
-                live: self.live(&run.id).await,
-                read: self.store.has_read_shared(run).await?,
-            },
-        };
-        tools::lasting::ask_first(&mut registry, &self.store, user, &allowed_once, asks);
+        // What another person wrote must not make the assistant keep or do something by itself.
+        let steps = agent_turn.as_ref().map(|turn| turn.script_asker());
+        guard.wrap(&mut registry, steps);
+
+        // The user asked for nothing in a turn that an event itself started, so it keeps
+        // nothing. A routine of theirs can be meant to, so it asks.
+        if untrusted && message.woken.is_some() {
+            lasting::only_reads(&mut registry, user);
+        }
 
         // No tool result shows a secret typed into the chat's sessions.
         tools::sessions::scrub(&mut registry, self, &owner, &vault);

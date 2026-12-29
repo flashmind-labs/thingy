@@ -10,3 +10,11 @@
   routine, a place, a habit, a document, a bot or a dashboard, and before a routine leaves work for when your Mac
   connects. The card says why it asks, shows hidden characters, and says how long a
   long run of spaces or line breaks is.
+- Server: in a chat that someone shares with you, and while a chat reads that one, Thingy asks you before each command,
+  each input to a running command, each file it saves on your server or Mac, and each click or text on your Mac, in
+  Chrome and in its browser. Its agents and bots ask too. In all other chats commands run without asking, as before.
+
+### Security
+
+- Server: what an outside event starts, such as an incoming email, no longer saves memories, skills, habits, places,
+  documents or dashboards by itself. A routine of yours that saves something on an event now asks you first.

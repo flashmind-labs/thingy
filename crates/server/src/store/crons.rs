@@ -600,7 +600,12 @@ impl Store {
     ) -> Result<()> {
         sqlx::query(
             "UPDATE cron_runs
-             SET finished_at = now(), status = $2, notified = $3, note = $4
+             SET finished_at = now(), status = $2, notified = $3, note = $4,
+                 -- The chat and its runs can go before the routine does. One gone already counts.
+                 read_shared = COALESCE((
+                     SELECT r.read_shared OR c.shared_from IS NOT NULL
+                     FROM runs r JOIN chats c ON c.id = r.chat_id WHERE r.id = $1
+                 ), TRUE)
              WHERE id = $1",
         )
         .bind(run_id)
@@ -638,20 +643,17 @@ impl Store {
         per_routine: i64,
     ) -> Result<Vec<CronRun>> {
         let rows = sqlx::query(
-            "SELECT ranked.id, cron_id, started_at, finished_at, ranked.status, notified, note,
-                 COALESCE(r.read_shared OR c.shared_from IS NOT NULL, FALSE)
+            "SELECT id, cron_id, started_at, finished_at, status, notified, note, read_shared
              FROM (
-                 SELECT id, cron_id, started_at, finished_at, status, notified, note,
+                 SELECT id, cron_id, started_at, finished_at, status, notified, note, read_shared,
                         row_number() OVER (
                             PARTITION BY cron_id ORDER BY started_at DESC, id DESC
                         ) AS rn
                  FROM cron_runs
                  WHERE user_id = $1
              ) ranked
-             LEFT JOIN runs r ON r.id = ranked.id
-             LEFT JOIN chats c ON c.id = r.chat_id
              WHERE rn <= $2
-             ORDER BY cron_id, started_at DESC, ranked.id DESC",
+             ORDER BY cron_id, started_at DESC, id DESC",
         )
         .bind(user.as_ref())
         .bind(per_routine)

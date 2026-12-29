@@ -68,6 +68,12 @@ impl Place {
         self.server || self.mac.is_some()
     }
 
+    /// What runs in `session` of the chat, while it may still run.
+    pub(crate) fn running(&self, session: CommandSession) -> Option<String> {
+        let started = self.app.terminals().describe(&self.owner, session)?;
+        Some(started.command)
+    }
+
     /// Starts `call` as a session on `host`; what the model reads.
     pub(crate) async fn start(&self, host: SessionHost, call: &Call) -> Result<String, String> {
         let shown_cwd = call

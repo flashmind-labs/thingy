@@ -1,13 +1,26 @@
-//! Tools that change what Thingy keeps for the user, in a chat that another
-//! person shared or a turn that read one: there each such call shows the user a
-//! card first. The text of that person can make the assistant want to keep
-//! something the user does not.
+//! Tools that ask first in a run that another person's text can speak through: a
+//! chat that somebody shared, a run that read one, or one that an outside event
+//! started. There each call that keeps something for good, runs a command or acts
+//! on a device or a page shows the user a card. That text can make the assistant
+//! want what the user does not. Everywhere else these tools are as ever.
 
-use super::{bots, connect::mcp_servers, dashboards, files::documents, habits, memory, skills};
+use super::{
+    bots,
+    connect::{keep_alive, mcp_servers},
+    dashboards,
+    devices::Devices,
+    files::{documents, file},
+    habits, memory, sessions,
+    shell::{self, command_secrets::AllowFor},
+    skills,
+};
 use crate::{
     account::user::User,
     agent::{live::LiveRun, shared_chat::is_marked},
-    apps::permissions::{ASKS_FIRST, ApprovalPayload, Approved, capitalize, shown_arguments},
+    apps::permissions::{
+        ASKS_FIRST, ApprovalPayload, Approved, Asker, CardAnswer, DENIED, SKIPPED, capitalize,
+        shown_arguments,
+    },
     invisible,
     protocol::{Approval, ApprovalField, Run},
     routines::{cron::CHANGING_TOOLS, waits::WAIT_FOR_USER},
@@ -15,30 +28,123 @@ use crate::{
 };
 use anyhow::Result;
 use async_trait::async_trait;
-use flashmind::types::{
-    ToolRegistry,
-    tool::{Tool, ToolContext, ToolResult},
+use flashmind::{
+    core::CancellationToken,
+    types::{
+        ToolRegistry,
+        tool::{Tool, ToolContext, ToolResult},
+    },
 };
 use serde_json::Value;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
+use tokio::time::timeout;
 use uuid::Uuid;
 
-/// What the action of each card ends with. The apps know these cards by it too.
-const FROM_SHARED: &str = " from a shared chat";
-
-/// Whether `approval` is a card of a call that `ask_first` stopped.
-pub(crate) fn is_card(approval: &Approval) -> bool {
-    approval.action.ends_with(FROM_SHARED)
+/// Whose text can speak through a run, so its calls ask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Speaks {
+    /// The person who shared the chat.
+    SharedChat,
+    /// The person who shared a chat that this one read.
+    ReadShared,
+    /// Whoever wrote what an outside event brought, such as a mail.
+    Event,
 }
 
-/// What a call changes for good, as its card says it.
+impl Speaks {
+    /// Why the card asks.
+    fn why(self) -> &'static str {
+        match self {
+            Self::SharedChat => "Someone shared this chat with you.",
+            Self::ReadShared => "This chat read a chat that someone shared with you.",
+            Self::Event => "An event from outside, such as an email, started this.",
+        }
+    }
+
+    /// What the action of its cards ends with. The apps know the cards by it too.
+    fn from(self) -> &'static str {
+        match self {
+            Self::SharedChat | Self::ReadShared => " from a shared chat",
+            Self::Event => " from an outside event",
+        }
+    }
+}
+
+/// Whether `approval` is a card of a call that [`Guard`] stopped.
+pub(crate) fn is_card(approval: &Approval) -> bool {
+    [Speaks::SharedChat, Speaks::Event]
+        .iter()
+        .any(|speaks| approval.action.ends_with(speaks.from()))
+}
+
+/// What a call would do, as its card says it.
 struct Change {
     app: &'static str,
     /// Such as "save a memory". The card adds where it comes from.
     action: &'static str,
+}
+
+/// What `tool` with `args` would run, write or do on a device or a page, which can
+/// also send out what the run knows. `None` when it only reads.
+fn act(tool: &str, args: &Value) -> Option<Change> {
+    let given = |key: &str| args.get(key).is_some_and(|value| !value.is_null());
+    let (app, action) = match tool {
+        shell::NAME => ("Commands", "run a command"),
+        sessions::SESSION => {
+            let writes = args.get("action").and_then(Value::as_str) == Some("write");
+            writes.then_some(("Commands", "type into a running command"))?
+        }
+        // A file saved on a device can be one that runs later.
+        file::NAME => given("to").then_some(("Files", "save a file"))?,
+        "open_app" => given("uri").then_some(("Phone", "open a link on your phone"))?,
+        _ => return None,
+    };
+    Some(Change { app, action })
+}
+
+/// The tools `act` knows.
+const ACTING: &[&str] = &[shell::NAME, sessions::SESSION, file::NAME, "open_app"];
+
+/// The tools that press, type and choose on the user's Mac, in their Chrome and in
+/// the server's browser. Each step goes by what the last look showed, so its card
+/// waits while the run goes on. Looking, scrolling and opening a page do not ask.
+const STEPS: &[(&str, &str)] = &[
+    ("Mac", "mac_click"),
+    ("Mac", "mac_type"),
+    ("Mac", "mac_key"),
+    ("Mac", "mac_open"),
+    ("Chrome", "chrome_click"),
+    ("Chrome", "chrome_type"),
+    ("Browser", "browser_click"),
+    ("Browser", "browser_type"),
+    ("Browser", "browser_select"),
+    ("Browser", "browser_key"),
+];
+
+/// The app of `tool` when it is one of [`STEPS`].
+fn step(tool: &str) -> Option<Change> {
+    let (app, _) = STEPS.iter().find(|(_, name)| *name == tool)?;
+    Some(Change {
+        app,
+        action: "take a step",
+    })
+}
+
+/// Whether a yes to `tool` counts for one call only in a run that asks.
+pub(crate) fn asks_each_time(tool: &str) -> bool {
+    let steps = STEPS.iter().map(|(_, name)| name);
+    let mut all = TOOLS
+        .iter()
+        .chain(CHANGING_TOOLS)
+        .chain(ACTING)
+        .chain(steps);
+    all.any(|name| *name == tool)
 }
 
 /// What `tool` with `args` would change for good; `None` when it changes nothing,
@@ -95,101 +201,232 @@ const TOOLS: &[&str] = &[
 /// shared. Scripts call them too.
 const READERS: &[&str] = &["chat_read", "chat_search"];
 
-/// When the calls of a turn that change something for good ask the user.
-pub(crate) enum Asks {
-    /// Each time: the chat is one that another person shared.
-    Always,
-    /// Once a tool gave `run` text from such a chat, which `read` says one did. The apps that
-    /// follow the run on `live` are told then.
-    AfterReading {
-        run: Run,
-        live: Option<Arc<LiveRun>>,
-        read: bool,
-    },
+/// Makes the calls of a run ask, and those of its agents.
+pub(crate) struct Guard {
+    pub(crate) store: Store,
+    pub(crate) user: Arc<User>,
+    pub(crate) run: Run,
+    /// Told when the run reads a shared chat.
+    pub(crate) live: Option<Arc<LiveRun>>,
+    /// The calls the user just allowed.
+    pub(crate) approved: Approved,
+    /// Where commands and files go, and the chat's command sessions, for the cards.
+    pub(crate) devices: Arc<Devices>,
+    pub(crate) sessions: Option<sessions::Place>,
+    /// Whose text the run has from its start; `None` for the user's own.
+    pub(crate) from_start: Option<Speaks>,
+    /// A tool gave the run text from a shared chat.
+    pub(crate) read: AtomicBool,
 }
 
-/// Makes the calls in `registry` that change something for good ask the user
-/// first, when `asks` says so and each time: no rule the user saved covers them.
-/// `approved` holds the calls they just allowed.
-pub(crate) fn ask_first(
-    registry: &mut ToolRegistry,
-    store: &Store,
-    user: &Arc<User>,
-    approved: &Approved,
-    asks: Asks,
-) {
-    let always = matches!(asks, Asks::Always);
-    let shared = Arc::new(AtomicBool::new(match asks {
-        Asks::Always => true,
-        Asks::AfterReading { read, .. } => read,
-    }));
-
-    if let Asks::AfterReading { run, live, .. } = asks {
-        for name in READERS {
-            if let Some(tool) = registry.get(name).cloned() {
-                registry.register(Arc::new(Watched {
-                    tool,
-                    does: Does::Reads {
-                        store: store.clone(),
-                        run: run.clone(),
-                        live: live.clone(),
-                    },
-                    description: None,
-                    shared: shared.clone(),
-                }));
-            }
+impl Guard {
+    /// Whose text can speak through the run now, when its calls must ask.
+    fn speaks(&self) -> Option<Speaks> {
+        match self.from_start {
+            Some(Speaks::SharedChat) => Some(Speaks::SharedChat),
+            _ if self.read.load(Ordering::Relaxed) => Some(Speaks::ReadShared),
+            from_start => from_start,
         }
+    }
+
+    /// Puts the tools of `registry` that this is about behind the guard. No rule the
+    /// user saved covers these calls: each asks. `steps` waits for the answers on
+    /// [`STEPS`].
+    pub(crate) fn wrap(
+        self: &Arc<Self>,
+        registry: &mut ToolRegistry,
+        steps: Option<Arc<dyn Asker>>,
+    ) {
+        let mut put = |name: &str, does: Does| {
+            if let Some(tool) = registry.get(name).cloned() {
+                registry.register(Arc::new(self.watched(tool, does)));
+            }
+        };
+
+        // A shared chat is one for good.
+        if self.from_start != Some(Speaks::SharedChat) {
+            READERS.iter().for_each(|name| put(name, Does::Reads));
+        }
+
+        for name in TOOLS.iter().chain(CHANGING_TOOLS).chain(ACTING) {
+            put(name, Does::Changes(Answer::Resumes));
+        }
+
+        // Without anyone to wait for, the run has none of these.
+        for (_, name) in STEPS {
+            put(
+                name,
+                Does::Changes(steps.clone().map_or(Answer::Resumes, Answer::Waits)),
+            );
+        }
+    }
+
+    /// `tool` of an agent of the run, whose card `asker` waits on. The tool takes the calls
+    /// of `approved` as allowed.
+    pub(crate) fn for_agent(
+        self: &Arc<Self>,
+        tool: Arc<dyn Tool>,
+        asker: Arc<dyn Asker>,
+        approved: Approved,
+    ) -> Arc<dyn Tool> {
+        Arc::new(self.watched(tool, Does::Changes(Answer::WaitsFor(asker, approved))))
+    }
+
+    fn watched(self: &Arc<Self>, tool: Arc<dyn Tool>, does: Does) -> Watched {
+        // A run that did not begin so offers its tools as ever, also where it goes on.
+        let asks = matches!(does, Does::Changes(_)) && self.from_start.is_some();
+        Watched {
+            description: asks.then(|| {
+                format!(
+                    "{} A call that changes something: {ASKS_FIRST}",
+                    tool.description()
+                )
+            }),
+            tool,
+            does,
+            guard: self.clone(),
+        }
+    }
+
+    /// The card of a call to `tool`, when it has to ask.
+    async fn card(&self, tool: &dyn Tool, args: &Value) -> Result<Option<Approval>> {
+        let name = tool.name();
+        let Some(speaks) = self.speaks() else {
+            return Ok(None);
+        };
+        let Some(change) = change(name, args)
+            .or_else(|| act(name, args))
+            .or_else(|| step(name))
+        else {
+            return Ok(None);
+        };
+
+        let mut fields = vec![field("Why", speaks.why().to_owned())];
+        fields.extend(
+            self.place(tool, args)
+                .map(|(label, text)| field(label, invisible::shown(&text))),
+        );
+        fields.extend(self::fields(&self.store, &self.user, name, args).await?);
+        Ok(Some(Approval {
+            app: change.app.to_owned(),
+            action: format!("{}{}", change.action, speaks.from()),
+            fields,
+            arguments: shown_arguments(&shown_value(args)),
+        }))
+    }
+
+    /// Where a call to `tool` runs, as its arguments do not say it plainly.
+    fn place(&self, tool: &dyn Tool, args: &Value) -> Option<(&'static str, String)> {
+        let device = |args: &Value| {
+            let device = args.get("device").and_then(Value::as_str);
+            capitalize(
+                &self
+                    .devices
+                    .place(device.filter(|name| !name.trim().is_empty())),
+            )
+        };
+        let name = tool.name();
+
+        match name {
+            shell::NAME => Some(("Where", device(args))),
+            file::NAME => Some(("Where", device(args.get("to")?))),
+            sessions::SESSION => {
+                let session = args.get("session").and_then(Value::as_str)?.parse().ok()?;
+                let running = self.sessions.as_ref()?.running(session)?;
+                Some(("Into", running))
+            }
+            _ => step(name).map(|_| ("Step", tool.humanize(args))),
+        }
+    }
+}
+
+/// Leaves only reading of what `registry` keeps for good, for a run that an outside event
+/// started and that no routine of the user is behind.
+pub(crate) fn only_reads(registry: &mut ToolRegistry, user: &Arc<User>) {
+    if registry.contains(memory::NAME) {
+        registry.register(memory::recall_tool(user));
     }
 
     for name in TOOLS.iter().chain(CHANGING_TOOLS) {
-        if let Some(tool) = registry.get(name).cloned() {
-            registry.register(Arc::new(Watched {
-                // A turn that may never ask offers its tools as ever.
-                description: always.then(|| {
-                    format!(
-                        "{} A call that changes something: {ASKS_FIRST}",
-                        tool.description()
-                    )
-                }),
-                tool,
-                does: Does::Changes {
-                    store: store.clone(),
-                    user: user.clone(),
-                    approved: approved.clone(),
-                    why: match always {
-                        true => "Someone shared this chat with you.",
-                        false => "This chat read a chat that someone shared with you.",
-                    },
-                },
-                shared: shared.clone(),
-            }));
+        match *name {
+            memory::NAME => {}
+            // These read too.
+            skills::NAME | habits::NAME | "event_topics" => {
+                if let Some(tool) = registry.get(name).cloned() {
+                    registry.register(Arc::new(ReadsOnly { tool }));
+                }
+            }
+            name => {
+                registry.remove(name);
+            }
         }
     }
 }
 
-/// A tool of a turn, as `ask_first` puts it in the registry.
+/// Shows `approval` for call `id`, which counts for that call alone, and waits on `asker`
+/// for the answer; what the model reads when it is no.
+pub(crate) async fn ask(
+    asker: &dyn Asker,
+    id: &str,
+    approval: Approval,
+    cancel: &CancellationToken,
+) -> Result<(), &'static str> {
+    let Some(_asking) = asker.turn_to_ask(cancel).await else {
+        return Err(DENIED);
+    };
+
+    match asker.answer(id, approval, cancel).await {
+        CardAnswer::Allowed { .. } => Ok(()),
+        CardAnswer::Denied => Err(DENIED),
+        CardAnswer::Skipped => Err(SKIPPED),
+    }
+}
+
+/// A tool of a run, as [`Guard`] puts it in the registry.
 struct Watched {
     tool: Arc<dyn Tool>,
     does: Does,
     /// In place of the tool's own.
     description: Option<String>,
-    /// The turn holds text that another person shared.
-    shared: Arc<AtomicBool>,
+    guard: Arc<Guard>,
 }
 
 enum Does {
-    Reads {
-        store: Store,
-        run: Run,
-        live: Option<Arc<LiveRun>>,
-    },
-    Changes {
-        store: Store,
-        user: Arc<User>,
-        approved: Approved,
-        /// Why it asks, as the card says it.
-        why: &'static str,
-    },
+    Reads,
+    Changes(Answer),
+}
+
+/// How a call gets the answer on its card.
+enum Answer {
+    /// The run ends on the card, and the answer starts one that goes on.
+    Resumes,
+    /// The call waits. The tool may show a card of its own after it.
+    Waits(Arc<dyn Asker>),
+    /// The call waits, and the tool takes the yes as one to its own card.
+    WaitsFor(Arc<dyn Asker>, Approved),
+}
+
+impl Watched {
+    /// Runs the tool within its own time, which a card that waits does not use up.
+    async fn run(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
+        let limit = match self.timeout_secs() {
+            Some(_) => None,
+            None => self.tool.timeout_secs(),
+        };
+        let Some(secs) = limit else {
+            return self.tool.execute(ctx).await;
+        };
+        let id = ctx.tool_call_id;
+        let run = timeout(Duration::from_secs(secs), self.tool.execute(ctx)).await;
+
+        run.unwrap_or_else(|_| {
+            let name = self.name();
+            Ok(ToolResult::failure(
+                id,
+                format!("Tool '{name}' timed out after {secs}s"),
+            ))
+        })
+    }
 }
 
 #[async_trait]
@@ -211,51 +448,64 @@ impl Tool for Watched {
 
     async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
         let id = ctx.tool_call_id;
+        let guard = &self.guard;
 
         match &self.does {
-            Does::Reads { store, run, live } => {
+            Does::Reads => {
                 let result = self.tool.execute(ctx).await?;
 
                 // Saved before the model gets the text, so however the run ends, what
                 // carries it on knows.
-                if is_marked(&result.output()) && !self.shared.load(Ordering::Relaxed) {
-                    store.note_read_shared(run).await?;
-                    self.shared.store(true, Ordering::Relaxed);
+                if is_marked(&result.output()) && !guard.read.load(Ordering::Relaxed) {
+                    guard.store.note_read_shared(&guard.run).await?;
+                    guard.read.store(true, Ordering::Relaxed);
 
-                    if let Some(live) = live {
+                    if let Some(live) = &guard.live {
                         live.tell_read_shared();
                     }
                 }
 
                 Ok(result)
             }
-            Does::Changes {
-                store,
-                user,
-                approved,
-                why,
-            } => match change(self.name(), &ctx.args) {
-                Some(change) if self.shared.load(Ordering::Relaxed) && !approved.covers(id) => {
-                    let mut fields = fields(store, user, self.name(), &ctx.args).await?;
-                    fields.insert(0, field("Why", (*why).to_owned()));
-                    let approval = Approval {
-                        app: change.app.to_owned(),
-                        action: format!("{}{FROM_SHARED}", change.action),
-                        fields,
-                        arguments: shown_arguments(&shown_value(&ctx.args)),
-                    };
-                    Ok(ToolResult::interrupt(
-                        id,
-                        Arc::new(ApprovalPayload { approval }),
-                    ))
+            Does::Changes(answer) => {
+                if guard.approved.covers(id) {
+                    return self.run(ctx).await;
                 }
-                _ => self.tool.execute(ctx).await,
-            },
+
+                let Some(approval) = guard.card(self.tool.as_ref(), &ctx.args).await? else {
+                    return self.run(ctx).await;
+                };
+                let (asker, approved) = match answer {
+                    Answer::Resumes => {
+                        return Ok(ToolResult::interrupt(
+                            id,
+                            Arc::new(ApprovalPayload { approval }),
+                        ));
+                    }
+                    Answer::Waits(asker) => (asker, None),
+                    Answer::WaitsFor(asker, approved) => (asker, Some(approved)),
+                };
+                let asked = ask(asker.as_ref(), id, approval, ctx.cancel_token());
+
+                if let Err(why) = keep_alive(&ctx, "Waiting for the user", asked).await {
+                    return Ok(ToolResult::success(id, why));
+                }
+
+                if let Some(approved) = approved {
+                    approved.allow(id, AllowFor::Once);
+                }
+
+                self.run(ctx).await
+            }
         }
     }
 
+    /// None when a card can wait inside the call: [`Self::run`] then times the tool alone.
     fn timeout_secs(&self) -> Option<u64> {
-        self.tool.timeout_secs()
+        match &self.does {
+            Does::Changes(Answer::Waits(_) | Answer::WaitsFor(..)) => None,
+            Does::Reads | Does::Changes(Answer::Resumes) => self.tool.timeout_secs(),
+        }
     }
 
     fn max_output_bytes(&self) -> usize {
@@ -276,6 +526,45 @@ impl Tool for Watched {
 
     fn supports_background(&self) -> bool {
         self.tool.supports_background()
+    }
+
+    fn humanize(&self, args: &Value) -> String {
+        self.tool.humanize(args)
+    }
+}
+
+/// A tool that reads and changes, in a run that may only read.
+struct ReadsOnly {
+    tool: Arc<dyn Tool>,
+}
+
+#[async_trait]
+impl Tool for ReadsOnly {
+    fn name(&self) -> &str {
+        self.tool.name()
+    }
+
+    fn description(&self) -> &str {
+        self.tool.description()
+    }
+
+    fn parameters(&self) -> Value {
+        self.tool.parameters()
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
+        match change(self.name(), &ctx.args) {
+            Some(_) => Ok(ToolResult::failure(
+                ctx.tool_call_id,
+                "Not done: an outside event started this turn, so it only reads. Tell the user \
+                 what you would change, and they can ask for it.",
+            )),
+            None => self.tool.execute(ctx).await,
+        }
+    }
+
+    fn concurrent(&self) -> bool {
+        self.tool.concurrent()
     }
 
     fn humanize(&self, args: &Value) -> String {

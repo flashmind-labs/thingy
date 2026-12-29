@@ -483,10 +483,11 @@ impl Store {
         // through the unique indexes; this one then reports what it lost to.
         let inserted = sqlx::query(
             "INSERT INTO runs (id, user_id, chat_id, request_id, message, status, pickups,
-                 read_shared, routine_work)
+                 read_shared, routine_work, untrusted)
              VALUES ($1, $2, $3, $4, $5, 'running', $6,
                  $8 AND EXISTS (SELECT 1 FROM sessions WHERE chat_id = $3 AND read_shared) OR $9,
-                 (SELECT routine_work FROM sessions WHERE $7 AND chat_id = $3))
+                 (SELECT routine_work FROM sessions WHERE $7 AND chat_id = $3),
+                 $7 AND EXISTS (SELECT 1 FROM sessions WHERE chat_id = $3 AND untrusted))
              ON CONFLICT DO NOTHING",
         )
         .bind(&run.id)
@@ -649,14 +650,16 @@ impl Store {
         if let Some(turn) = turn {
             sqlx::query(
                 "INSERT INTO sessions (chat_id, context, context_tokens, read_shared,
-                     routine_work)
+                     routine_work, untrusted)
                  VALUES ($1, $2, COALESCE($3, 0),
                      EXISTS (SELECT 1 FROM runs WHERE id = $4 AND read_shared),
-                     (SELECT routine_work FROM runs WHERE id = $4))
+                     (SELECT routine_work FROM runs WHERE id = $4),
+                     EXISTS (SELECT 1 FROM runs WHERE id = $4 AND untrusted))
                  ON CONFLICT (chat_id) DO UPDATE SET context=excluded.context,
                      context_tokens=COALESCE($3, sessions.context_tokens),
                      read_shared=excluded.read_shared,
-                     routine_work=excluded.routine_work",
+                     routine_work=excluded.routine_work,
+                     untrusted=excluded.untrusted",
             )
             .bind(chat)
             .bind(serde_json::to_string(turn.context)?)
