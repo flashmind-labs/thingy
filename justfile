@@ -123,9 +123,8 @@ test-db:
     echo "export THINGY_TEST_DATABASE_URL={{test_db_url}}"
 
 # Run the server tests against the local Postgres, all or a filter: just test --test apps
-# kache drops incremental builds, which makes a one-line edit a full compile.
 test *filter: test-db
-    RUSTC_WRAPPER= THINGY_TEST_DATABASE_URL={{test_db_url}} cargo nextest run -p thingy-server {{filter}}
+    THINGY_TEST_DATABASE_URL={{test_db_url}} cargo nextest run -p thingy-server {{filter}}
 
 # Runs in the server container, found by name or set with THINGY_SERVER_CONTAINER.
 # Add --fresh or --before-message TEXT, --thinking LEVEL, --max-calls N and --sequential.

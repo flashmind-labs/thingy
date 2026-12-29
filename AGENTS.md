@@ -109,8 +109,6 @@ and wire representations independently. Prefer explicit
 - Server tests need Postgres: use `just test`. It starts one shared container,
   `thingy-pg`, and reuses it. Every worktree shares it, since each test gets its
   own database: never start another one.
-- `just test` turns kache off so builds are incremental. Set `RUSTC_WRAPPER=` when
-  you call cargo directly.
 - The desktop is a separate Cargo workspace. Use `just desktop-dev`,
   `just desktop-check` and `just desktop-build`.
 - For app tools, check actual arguments with `just tool-schema` before coding.
