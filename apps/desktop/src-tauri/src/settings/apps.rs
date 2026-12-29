@@ -408,18 +408,18 @@ pub async fn remove_mcp_server(thingy: Service<'_>, id: String) -> Result<()> {
 #[derive(Debug, PartialEq, Eq)]
 enum Route {
     /// A share link, as the window reads it.
-    Share(String),
+    Share(SecretText),
     Assistant,
     SignIn,
 }
 
 /// The share link with `ticket`, or with none, which the window says is no share link.
 fn share(ticket: Option<&str>) -> Route {
-    Route::Share(format!(
+    Route::Share(SecretText::new(format!(
         "{}{}",
         crate::chat::shares::LINK,
         ticket.unwrap_or_default()
-    ))
+    )))
 }
 
 /// Reads where `link` goes: the one place that does. The scheme and the host
@@ -456,7 +456,7 @@ fn route(link: &str, phone: bool) -> Option<Route> {
 pub fn open_link(app: &AppHandle, url: &str) {
     match route(url, cfg!(any(target_os = "android", target_os = "ios"))) {
         None => return,
-        Some(Route::Share(link)) => return crate::chat::shares::open_link(app, &link),
+        Some(Route::Share(link)) => return crate::chat::shares::open_link(app, link),
         Some(Route::Assistant) => return crate::thingy::assistant::open_link(app, url),
         Some(Route::SignIn) => {}
     }
@@ -496,5 +496,5 @@ fn back_to_chat(app: &AppHandle) {
 }
 
 #[cfg(test)]
-#[path = "../tests/settings_links.rs"]
+#[path = "../tests/settings_apps.rs"]
 mod tests;

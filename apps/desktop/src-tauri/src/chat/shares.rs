@@ -46,8 +46,8 @@ impl OpenedLinks {
 
 /// Takes a share link the system opened Thingy with. The window shows it and
 /// asks the user before anything goes to the sender's server.
-pub(crate) fn open_link(app: &AppHandle, url: &str) {
-    app.state::<OpenedLinks>().push(SecretText::new(url));
+pub(crate) fn open_link(app: &AppHandle, link: SecretText) {
+    app.state::<OpenedLinks>().push(link);
 
     if let Err(e) = center::open(app) {
         log::warn!("opening the window for a share link: {e}");

@@ -1,9 +1,11 @@
-use super::{Route, route};
+use super::{Route, SecretText, route};
 
 const TICKET: &str = "AddamAGCsQq31Uv-08lk";
 
 fn share(ticket: &str) -> Option<Route> {
-    Some(Route::Share(format!("thingy://share#{ticket}")))
+    Some(Route::Share(SecretText::new(format!(
+        "thingy://share#{ticket}"
+    ))))
 }
 
 #[test]
