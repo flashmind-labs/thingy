@@ -54,13 +54,12 @@ taken or skipped",
 fact about the user or the world that does not change how the task is done",
 };
 
-/// What Jev reads about a finished turn, and which of its questions apply.
+/// What Jev reads about a finished turn.
 pub(super) struct TurnState<'a> {
     /// The memories closest to the turn, from `related_memories`.
     pub(super) known: &'a [Hit],
     pub(super) exchange: &'a Exchange,
     pub(super) follow_up: &'a followups::Input<'a>,
-    pub(super) kind: followups::Kind,
 }
 
 impl fmt::Display for TurnState<'_> {
@@ -95,13 +94,10 @@ pub(super) struct TurnScores {
     pub(super) memory: Option<f64>,
     /// Whether the user corrected the earlier turn's approach, worth a skill review now.
     pub(super) corrected: bool,
-    /// How likely the reply invites follow-ups; only asked when it does not end on a question.
-    pub(super) follow_up: Option<f64>,
 }
 
 const MEMORY: &str = "memory";
 const CORRECTED: &str = "corrected";
-const FOLLOW_UP: &str = "follow_up";
 
 impl App {
     /// Only accepted tool calls supply annotations. A final message has no effect.
@@ -149,7 +145,7 @@ impl App {
         Ok(())
     }
 
-    /// Asks Jev everything about a finished turn in one request; nothing is scored on failure.
+    /// Asks Jev about memory and correction for a finished turn in one request; nothing is scored on failure.
     pub(super) async fn score_turn(&self, state: &TurnState<'_>) -> TurnScores {
         let Some(decision) = self.decision() else {
             return TurnScores::default();
@@ -157,9 +153,6 @@ impl App {
         let mut questions = vec![(MEMORY, MEMORY_QUESTION, &MEMORY_CRITERIA)];
         if !state.exchange.earlier.is_empty() {
             questions.push((CORRECTED, CORRECTION_QUESTION, &CORRECTION_CRITERIA));
-        }
-        if state.kind == followups::Kind::FollowUps {
-            questions.push((FOLLOW_UP, followups::QUESTION, &followups::CRITERIA));
         }
 
         let answers = match decision.probabilities(&state.to_string(), &questions).await {
@@ -169,17 +162,12 @@ impl App {
                 return TurnScores::default();
             }
         };
-        let follow_up = answers.get(FOLLOW_UP).copied();
 
-        if let Some(probability) = follow_up {
-            log::info!("follow-up score {probability:.2}");
-        }
         TurnScores {
             memory: answers.get(MEMORY).copied(),
             corrected: answers
                 .get(CORRECTED)
                 .is_some_and(|probability| *probability >= CORRECTION_THRESHOLD),
-            follow_up,
         }
     }
 }

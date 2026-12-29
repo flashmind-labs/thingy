@@ -21,11 +21,18 @@ const MAX_CONTEXT_CHARS: usize = 1500;
 const MAX_RESULT_CHARS: usize = 600;
 const MAX_RESULTS: usize = 6;
 
-pub(crate) const QUESTION: &str = "Would the user likely want tappable follow-ups under the latest reply: a question to dig deeper into the topic, or something the assistant could do next with what it just said?";
+const QUESTION: &str = "Would the user likely want tappable follow-ups under the latest reply: a question to dig deeper into the topic, or something the assistant could do next with what it just said?";
 
-pub(crate) const CRITERIA: Criteria = Criteria {
+const CRITERIA: Criteria = Criteria {
     yes: "The reply explains a topic, answers a factual question, recommends or compares things, or finds something that leads to an action like a reminder, directions, a calendar event or a search.",
     no: "Small talk, thanks or goodbyes, a finished task with nothing left to do, or a reply that already asks the user a question.",
+};
+
+const ANSWERS_QUESTION: &str = "Does the assistant's latest reply end with a question that has 2 to 4 short, obvious tappable answers the user would pick instead of typing?";
+
+const ANSWERS_CRITERIA: Criteria = Criteria {
+    yes: "A yes/no question, a choice between named options, or a question asking for a concrete time, date or short confirmation.",
+    no: "An open-ended question asking for a name, address, message text, explanation or free-form details, a rhetorical question, or a reply that does not ask the user anything.",
 };
 
 const SYSTEM: &str = "You write follow-ups, shown as tappable chips under an assistant's \
@@ -66,7 +73,7 @@ description, or the reply does not ask the user anything, answer with nothing.";
 pub enum Kind {
     /// Things to ask or do next, when Jev thinks the reply invites them.
     FollowUps,
-    /// Answers to the question the reply ends on.
+    /// Answers to the question the reply ends on, when Jev thinks short choices fit.
     Answers,
 }
 
@@ -222,6 +229,10 @@ pub async fn write(
     reply: &str,
     score: Option<f64>,
 ) -> Option<String> {
+    if score? < THRESHOLD {
+        return None;
+    }
+
     match kind {
         Kind::Answers => {
             let output = choice_output(items(generator, ANSWERS_SYSTEM, state, reply).await?);
@@ -232,25 +243,24 @@ pub async fn write(
 
             output
         }
-        Kind::FollowUps => {
-            if score? < THRESHOLD {
-                return None;
-            }
-
-            draft(generator, state, reply).await
-        }
+        Kind::FollowUps => draft(generator, state, reply).await,
     }
 }
 
-/// Jev's estimate that the turn calls for follow-ups, asked on its own.
-pub async fn score(decision: &DecisionTool, state: &str) -> Option<f64> {
-    match decision.probability_with(state, QUESTION, &CRITERIA).await {
+/// Jev's estimate that the turn calls for chips of `kind`, asked on its own.
+pub async fn score(decision: &DecisionTool, state: &str, kind: Kind) -> Option<f64> {
+    let (question, criteria) = match kind {
+        Kind::FollowUps => (QUESTION, &CRITERIA),
+        Kind::Answers => (ANSWERS_QUESTION, &ANSWERS_CRITERIA),
+    };
+
+    match decision.probability_with(state, question, criteria).await {
         Ok(probability) => {
-            log::info!("follow-up score {probability:.2}");
+            log::info!("follow-up score {probability:.2}; kind={kind:?}");
             Some(probability)
         }
         Err(error) => {
-            log::warn!("follow-up score failed: {error}");
+            log::warn!("follow-up score failed: {error}; kind={kind:?}");
             None
         }
     }

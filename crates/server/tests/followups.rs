@@ -158,7 +158,7 @@ async fn follow_up_evals() {
                 .collect(),
         }
         .to_string();
-        let score = followups::score(&decision, &input).await;
+        let score = followups::score(&decision, &input, followups::Kind::of(&latest.reply)).await;
         let chips = followups::draft(generator, input.clone(), &latest.reply)
             .await
             .and_then(|output| serde_json::from_str::<Suggestions>(&output).ok())

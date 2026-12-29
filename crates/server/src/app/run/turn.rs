@@ -1667,16 +1667,22 @@ impl App {
                 },
             };
 
-            if !background {
-                let llm = self.llm_for(TurnKind::Helpers);
-                let generator = self.generator_at(user.id(), &llm);
-                let follow_up = followups::Input::new(
-                    &conversation,
-                    turn_from,
-                    &exchange.earlier,
-                    &exchange.latest,
-                );
-                let kind = followups::Kind::of(&exchange.latest.reply);
+            let llm = self.llm_for(TurnKind::Helpers);
+            let generator = self.generator_at(user.id(), &llm);
+            let follow_up_input = followups::Input::new(
+                &conversation,
+                turn_from,
+                &exchange.earlier,
+                &exchange.latest,
+            );
+            let kind = followups::Kind::of(&exchange.latest.reply);
+            let follow_up_state = follow_up_input.to_string();
+
+            let scoring = async {
+                if self.decision().is_none() {
+                    return TurnScores::default();
+                }
+
                 let known = user
                     .related_memories(&exchange)
                     .await
@@ -1687,46 +1693,49 @@ impl App {
                         );
                         Vec::new()
                     });
-                let scores = self
-                    .score_turn(&TurnState {
-                        known: &known,
-                        exchange: &exchange,
-                        follow_up: &follow_up,
-                        kind,
-                    })
-                    .await;
-                if let Some(probability) = scores.memory {
-                    live.push(RunEvent::MemoryScore { probability });
-                }
+                self.score_turn(&TurnState {
+                    known: &known,
+                    exchange: &exchange,
+                    follow_up: &follow_up_input,
+                })
+                .await
+            };
 
-                let follow_up = follow_up.to_string();
-                // Follow-ups are written only with Jev set up.
-                let follow_up = async {
-                    self.decision()?;
-                    let writing = followups::write(
-                        generator,
-                        follow_up,
-                        kind,
-                        &exchange.latest.reply,
-                        scores.follow_up,
-                    );
-                    as_agent(AgentName::Other, for_job(TurnKind::Helpers.into(), writing)).await
-                };
-                memory_score = scores.memory;
-                corrected = scores.corrected;
+            // Follow-ups run concurrently with memory scoring so they do not wait
+            // on related_memories or the memory decision.
+            let follow_up = async {
+                let decision = self.decision()?;
+                let score = followups::score(&decision, &follow_up_state, kind).await;
+                let writing = followups::write(
+                    generator,
+                    follow_up_state,
+                    kind,
+                    &exchange.latest.reply,
+                    score,
+                );
+                as_agent(AgentName::Other, for_job(TurnKind::Helpers.into(), writing)).await
+            };
 
-                if let Some(output) = follow_up.await {
-                    add_server_calls(
-                        &mut conversation,
-                        live,
-                        vec![ServerCall {
-                            name: tools::SUGGEST_REPLIES.to_owned(),
-                            arguments: serde_json::json!({}),
-                            description: tools::SUGGESTING_REPLIES.to_owned(),
-                            output,
-                        }],
-                    );
-                }
+            let (scores, follow_up) = tokio::join!(scoring, follow_up);
+
+            if let Some(probability) = scores.memory {
+                live.push(RunEvent::MemoryScore { probability });
+            }
+
+            memory_score = scores.memory;
+            corrected = scores.corrected;
+
+            if let Some(output) = follow_up {
+                add_server_calls(
+                    &mut conversation,
+                    live,
+                    vec![ServerCall {
+                        name: tools::SUGGEST_REPLIES.to_owned(),
+                        arguments: serde_json::json!({}),
+                        description: tools::SUGGESTING_REPLIES.to_owned(),
+                        output,
+                    }],
+                );
             }
         }
 
