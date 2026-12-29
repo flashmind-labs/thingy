@@ -137,6 +137,7 @@ impl Harness {
                 choices: false,
                 browser: false,
                 trips: false,
+                openui_charts: false,
             };
             client.call(&answer).await.expect("answered");
         }

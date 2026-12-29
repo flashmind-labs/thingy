@@ -2978,6 +2978,7 @@ async fn charts_and_cards_come_from_the_reply_only_in_an_app_that_draws_them() {
                 browser: false,
                 trips: false,
                 openui,
+                read_shared: false,
                 session_id: Uuid::new_v4(),
                 request_id: Uuid::new_v4(),
                 message: "Hello".into(),

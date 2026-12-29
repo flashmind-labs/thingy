@@ -447,6 +447,7 @@ fn message(session_id: Uuid, text: &str, files: Vec<Upload>) -> Chat {
     Chat {
         browser: false,
         trips: false,
+        openui_charts: false,
         session_id,
         request_id: Uuid::new_v4(),
         message: text.into(),
