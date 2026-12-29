@@ -125,6 +125,24 @@ pub(crate) fn read_tools_only(
         .collect()
 }
 
+/// The `tools` of servers the user added that run with no card because their server says that
+/// they only read. What such a tool reaches is known only to that server, so it can be any web
+/// address. Not those of a server that the user set to never ask.
+pub(crate) fn read_unasked(
+    tools: &[Arc<dyn Tool>],
+    rules: &Rules,
+    hinted: &HashSet<ToolSlug>,
+    said: &ServerHints,
+) -> Vec<String> {
+    let unasked = tools.iter().map(|tool| tool.name()).filter(|name| {
+        classify(name, hinted).is_some_and(|(app, _)| {
+            reads_by_hint(&app, &ToolSlug::new(name), said)
+                && rules.level(app.as_ref()) != (PermissionLevel::Allow {})
+        })
+    });
+    unasked.map(str::to_owned).collect()
+}
+
 /// Whether a call of app tool `tool` with `args` acts, whatever the user's rules allow;
 /// `None` when `tool` is not an app tool.
 pub(crate) fn app_call_acts(
@@ -454,6 +472,11 @@ pub(crate) async fn describe_parked(
 ) {
     let open = open_calls(conversation);
     let mut group = approval_group(&open, call_id);
+
+    // Such a card is for its one call, also of an app's tool.
+    if lasting::is_card(approval) {
+        group.retain(|call| call.id == call_id);
+    }
 
     if group.is_empty() {
         group = find_call(call_id, conversation).into_iter().collect();

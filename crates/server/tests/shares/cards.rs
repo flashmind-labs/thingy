@@ -22,8 +22,8 @@ use thingy_server::{
 };
 use uuid::Uuid;
 
-const ALLOW: ApprovalDecision = ApprovalDecision::Allow {};
-const DENY: ApprovalDecision = ApprovalDecision::Deny {};
+pub(super) const ALLOW: ApprovalDecision = ApprovalDecision::Allow {};
+pub(super) const DENY: ApprovalDecision = ApprovalDecision::Deny {};
 
 impl Harness {
     /// The command that the card in `chat` shows, once it is answered with `decision`.
@@ -34,13 +34,46 @@ impl Harness {
     }
 
     /// The card of the one call `tool` with `arguments` in `chat`, which is then refused.
-    async fn card_of(&self, chat: Uuid, tool: &str, arguments: Value) -> Approval {
+    pub(super) async fn card_of(&self, chat: Uuid, tool: &str, arguments: Value) -> Approval {
         self.model
             .script(&[&format!("{tool} {arguments}")], Then::Reply);
         self.say(chat, "do it").await;
         let (query, card) = self.card(chat).await.expect("a card");
         self.answer_card(chat, &query, DENY).await;
         card
+    }
+
+    /// Allows the card `query` in `chat`. The cards that wait while the run goes on from there
+    /// get `decision`. Returns them.
+    pub(super) async fn go_on(
+        &self,
+        chat: Uuid,
+        query: String,
+        decision: ApprovalDecision,
+    ) -> Vec<Approval> {
+        let answer = AnswerApproval {
+            session_id: chat,
+            query_id: query,
+            decision: ALLOW,
+            for_session: false,
+            secrets: false,
+            choices: false,
+            browser: false,
+            trips: false,
+        };
+        let client = self.client();
+        let run = client.call(&answer).await.expect("answered");
+        let get = GetEvents {
+            run_id: run.id,
+            after: 0,
+            progress: false,
+            secrets: false,
+            choices: false,
+            agents: false,
+            read_shared: true,
+        };
+        let events = client.stream(&get).await.expect("the run");
+        self.answer_each(chat, events, decision, || {}).await
     }
 
     async fn has_routine(&self, id: &str) -> bool {
@@ -56,7 +89,7 @@ fn labels(card: &Approval, label: &str) -> usize {
 }
 
 /// A call with `arguments` that a script or an agent makes.
-fn within(tool: &str, arguments: Value) -> String {
+pub(super) fn within(tool: &str, arguments: Value) -> String {
     format!("{tool} {arguments}")
 }
 
@@ -350,7 +383,9 @@ async fn a_step_without_a_look_of_now_is_refused() {
             r#"mac_key {"keys":"return"}"#,
         ],
     ] {
-        let cards = h.answering(shared, &calls, ALLOW).await;
+        let mut cards = h.answering(shared, &calls, ALLOW).await;
+        // One that opens an address asks for that.
+        cards.retain(|card| !card.action.starts_with("open a web address"));
         assert_eq!(cards, [], "{calls:?}");
         let said = h.last_result();
         assert!(said.contains("look again"), "{calls:?}: {said}");
@@ -541,29 +576,7 @@ async fn a_yes_on_one_device_does_not_bind_later_calls_of_the_run_to_it() {
         let (query, card) = h.card(shared).await.expect("a card");
         assert_eq!(field(&card, "Where"), Some("On studio"));
 
-        let answer = AnswerApproval {
-            session_id: shared,
-            query_id: query,
-            decision: ALLOW,
-            for_session: false,
-            secrets: false,
-            choices: false,
-            browser: false,
-            trips: false,
-        };
-        let client = h.client();
-        let run = client.call(&answer).await.expect("answered");
-        let get = GetEvents {
-            run_id: run.id,
-            after: 0,
-            progress: false,
-            secrets: false,
-            choices: false,
-            agents: false,
-            read_shared: true,
-        };
-        let events = client.stream(&get).await.expect("the run");
-        let cards = h.answer_each(shared, events, ALLOW, || {}).await;
+        let cards = h.go_on(shared, query, ALLOW).await;
 
         assert_eq!(cards.len(), 1, "{call}");
         assert_ne!(field(&cards[0], "Where"), Some("On studio"));
@@ -577,7 +590,7 @@ async fn a_yes_on_one_device_does_not_bind_later_calls_of_the_run_to_it() {
 }
 
 /// A browser on the server, in `dir`, that shows `page`.
-fn browser(dir: &Path) -> BrowserHost {
+pub(super) fn browser(dir: &Path) -> BrowserHost {
     let program = dir.join("agent-browser");
     std::fs::write(&program, include_str!("../fixtures/agent-browser")).expect("the program");
     let runs = std::fs::Permissions::from_mode(0o755);
@@ -614,10 +627,11 @@ async fn a_step_in_the_servers_browser_says_what_it_acts_on() {
     let cards = h
         .answering(shared, &[open, click, "browser_read {}", key], ALLOW)
         .await;
-    assert_eq!(cards.len(), 2, "{cards:?}");
-    assert_eq!(field(&cards[0], PAGE_ELEMENT), Some("button \"Pay\""));
-    assert_eq!(field(&cards[1], "Key"), Some("Enter"));
-    for card in &cards {
+    assert_eq!(cards.len(), 3, "{cards:?}");
+    assert_eq!(cards[0].action, "open a web address from a shared chat");
+    assert_eq!(field(&cards[1], PAGE_ELEMENT), Some("button \"Pay\""));
+    assert_eq!(field(&cards[2], "Key"), Some("Enter"));
+    for card in &cards[1..] {
         assert_eq!(field(card, PAGE_TITLE), Some("Checkout"));
         assert_eq!(field(card, "Address"), Some("https://shop.example/pay"));
     }

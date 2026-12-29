@@ -330,6 +330,12 @@ impl Turn {
             turn: self.clone(),
             agent: Some(agent.to_owned()),
         });
+        let readers = permissions::read_unasked(
+            &toolkit.app_tools,
+            &toolkit.rules,
+            &toolkit.hinted,
+            &toolkit.said,
+        );
         let mut app_tools = bound::wrap(toolkit.app_tools.clone());
         app_tools.push(self.send_file(asker.clone()));
         let tools = permissions::guard_asking(
@@ -339,16 +345,30 @@ impl Turn {
             &toolkit.said,
             asker.clone(),
         );
+        let tools = self.guarded(tools, &readers, &asker);
         let mut tools = shelf::for_agent(tools, toolkit.groups.clone());
-        tools.extend(toolkit.plain.iter().cloned());
-        tools.extend(self.run_command(asker));
+        let mut own = toolkit.plain.clone();
 
         if let Some((key, chrome)) = &toolkit.firecrawl {
-            tools.extend(super::run::web_tools(key, *chrome));
+            own.extend(super::run::web_tools(key, *chrome));
         }
+
+        tools.extend(self.guarded(own, &[], &asker));
+        tools.extend(self.run_command(asker));
 
         self.finish_tools(agent, &mut tools);
         tools
+    }
+
+    /// `tools` of one agent, asking before a web address where another person's text can speak.
+    fn guarded(
+        &self,
+        tools: Vec<Arc<dyn Tool>>,
+        readers: &[String],
+        asker: &Arc<AgentAsker>,
+    ) -> Vec<Arc<dyn Tool>> {
+        let asker: Arc<dyn Asker> = asker.clone();
+        self.toolkit.guard.for_agent_tools(tools, readers, &asker)
     }
 
     /// `send_file` for one agent.
@@ -1089,6 +1109,10 @@ impl Tool for CallBotTool {
             chat: turn.chat,
         };
         let app_tools: Vec<Arc<dyn Tool>> = composio.tools.into_iter().chain(mcp.tools).collect();
+        let mut said = mcp.said;
+        said.extend(composio.said);
+        let rules = &turn.toolkit.rules;
+        let readers = permissions::read_unasked(&app_tools, rules, &composio.hinted, &said);
         let mut app_tools = bound::wrap(crate::apps::kept::wrap(
             crate::apps::markdown::wrap(app_tools),
             &chat_files,
@@ -1103,17 +1127,17 @@ impl Tool for CallBotTool {
             app_tools.push(turn.send_file(asker.clone()));
         }
 
-        let mut said = mcp.said;
-        said.extend(composio.said);
         let scoped_tools = permissions::guard_asking(
             app_tools,
-            turn.toolkit.rules.clone(),
+            rules.clone(),
             &composio.hinted,
             &said,
             asker.clone(),
         );
         let groups = composio.groups.into_iter().chain(mcp.groups).collect();
+        let scoped_tools = turn.guarded(scoped_tools, &readers, &asker);
         let mut scoped_tools = shelf::for_agent(scoped_tools, groups);
+        let mut own = Vec::new();
 
         for tool in &turn.toolkit.plain {
             let allow = match tool.name() {
@@ -1124,18 +1148,20 @@ impl Tool for CallBotTool {
                 _ => false,
             };
             if allow {
-                scoped_tools.push(tool.clone());
+                own.push(tool.clone());
             }
-        }
-
-        if bot.has_builtin(crate::store::BotTool::Shell) {
-            scoped_tools.extend(turn.run_command(asker));
         }
 
         if bot.has_builtin(crate::store::BotTool::Web)
             && let Some((key, chrome)) = &turn.toolkit.firecrawl
         {
-            scoped_tools.extend(super::run::web_tools(key, *chrome));
+            own.extend(super::run::web_tools(key, *chrome));
+        }
+
+        scoped_tools.extend(turn.guarded(own, &[], &asker));
+
+        if bot.has_builtin(crate::store::BotTool::Shell) {
+            scoped_tools.extend(turn.run_command(asker));
         }
 
         turn.finish_tools(call, &mut scoped_tools);

@@ -404,7 +404,15 @@ impl App {
             }));
         }
 
-        let lasts = |call: &&ToolCall| !asks_each_time(&call.name);
+        // A card of the guard, which counts for its one call.
+        let is_alone = match answer {
+            Some(answer) => {
+                let why = self.store.card_field(chat, &answer.card, lasting::WHY);
+                why.await?.is_some()
+            }
+            None => false,
+        };
+        let lasts = |call: &&ToolCall| !is_alone && !asks_each_time(&call.name);
         let saved = answer
             .filter(|answer| answer.decision == (ApprovalDecision::Always {}))
             .and_then(|answer| open.iter().find(|call| call.id == answer.call_id))
@@ -419,9 +427,14 @@ impl App {
 
         // The calls an answer covers: the one asked about and the other calls of its tool its
         // card listed. Allowed, they run without asking again; denied, none of them runs.
-        let covered = answer
+        let mut covered = answer
             .map(|answer| permissions::approval_group(&open, &answer.call_id))
             .unwrap_or_default();
+
+        if is_alone {
+            covered.retain(|call| answer.is_some_and(|answer| call.id == answer.call_id));
+        }
+
         let answered: HashSet<String> = covered.iter().map(|call| call.id.clone()).collect();
         let allowed = answer.is_some_and(|answer| answer.decision != (ApprovalDecision::Deny {}));
         // The user's secrets for commands: tool results hide their values, should one come back.
@@ -1010,6 +1023,8 @@ impl App {
             }));
         }
 
+        let readers = permissions::read_unasked(&tools, &rules, &composio.hinted, &said);
+
         for tool in permissions::guard(
             tools,
             rules,
@@ -1067,7 +1082,7 @@ impl App {
 
         // What another person wrote must not make the assistant keep or do something by itself.
         let steps = agent_turn.as_ref().map(|turn| turn.script_asker());
-        guard.wrap(&mut registry, steps);
+        guard.wrap(&mut registry, &readers, steps);
 
         // The user asked for nothing in a turn that an event itself started, so it keeps
         // nothing. A routine of theirs can be meant to, so it asks.

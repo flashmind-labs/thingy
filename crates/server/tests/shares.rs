@@ -2,11 +2,14 @@
 //! share over HTTP, and the server keeps only the chat's text. `peers` has the
 //! tests with two servers, `added` those of a copy that became a chat,
 //! `asks` those of what the assistant may keep from such a chat, `commands` those
-//! of what it may do there, or on an event from outside, and `cards` those of what
-//! a card says, and what a yes to it covers.
+//! of what it may do there, or on an event from outside, `addresses` those of what
+//! it may open there, and `cards` those of what a card says, and what a yes to it
+//! covers.
 
 #[path = "shares/added.rs"]
 mod added;
+#[path = "shares/addresses.rs"]
+mod addresses;
 #[path = "shares/asks.rs"]
 mod asks;
 #[path = "shares/cards.rs"]
@@ -307,6 +310,8 @@ struct Setup {
     times: ShareTimes,
     name: Option<&'static str>,
     browser: Option<BrowserHost>,
+    /// Whether it has the tools that read web pages.
+    web: bool,
     /// How long a command session may be left alone.
     command_idle: Option<Duration>,
 }
@@ -324,6 +329,7 @@ impl Default for Setup {
             },
             name: None,
             browser: None,
+            web: false,
             command_idle: None,
         }
     }
@@ -350,6 +356,7 @@ impl Harness {
             sharing: setup.sharing,
             share_times: setup.times,
             browser: setup.browser.clone(),
+            firecrawl_key: setup.web.then(|| "test".into()),
             command_idle: setup.command_idle,
             instance,
             credential_key: Some(CredentialKey::derive(&setup.key)),

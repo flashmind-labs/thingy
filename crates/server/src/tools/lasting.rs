@@ -1,20 +1,21 @@
 //! Tools that ask first in a run that another person's text can speak through, as
 //! that text can make the assistant want what the user does not. In a chat that
 //! somebody shared, and while a chat can repeat one that it read, each call that
-//! keeps something for good, runs a command or acts on a device or a page shows
-//! the user a card. In a run on what an outside event brought, the calls that keep
+//! keeps something for good, runs a command, acts on a device or a page, or opens
+//! a web address shows the user a card. In a run on what an outside event brought, the calls that keep
 //! something or use the phone do. Everywhere else these tools are as ever.
 
 use super::{
-    bots,
+    SEND_IMAGE, bots,
     browser::{BrowserTool, Reading},
+    cards::{self, products},
     connect::{app_triggers, keep_alive, mcp_servers, webhooks},
     dashboards,
     devices::{
         Devices,
         mac::{Mac, MacTool},
     },
-    files::{documents, file},
+    files::{Here, documents, file},
     habits, memory, sessions,
     shell::{self, command_secrets::Vault},
     skills::{self, install_skill},
@@ -25,7 +26,7 @@ use crate::{
     apps::grants::REQUEST_GRANT,
     apps::permissions::{
         ASKS_FIRST, ApprovalPayload, Approved, Asker, CardAnswer, DENIED, SKIPPED, capitalize,
-        shown_arguments,
+        lookup, shown_arguments,
     },
     invisible,
     protocol::{Approval, ApprovalField, Run, desktop::TabId},
@@ -46,6 +47,7 @@ use flashmind::{
 };
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -53,6 +55,7 @@ use std::{
     time::Duration,
 };
 use tokio::time::timeout;
+use url::Url;
 use uuid::Uuid;
 
 /// Whose text can speak through a run, so its calls ask.
@@ -105,7 +108,10 @@ impl Speaks {
         keeps
             || match self {
                 Self::SharedChat | Self::ReadShared => {
-                    ACTING.contains(&tool) || STEPS.iter().any(|(_, name)| *name == tool)
+                    ACTING.contains(&tool)
+                        || STEPS.iter().any(|(_, name)| *name == tool)
+                        || OPENING.contains(&tool)
+                        || OPENING_FIRST.contains(&tool)
                 }
                 // A run on an event has no commands, and those of later runs do not ask for it.
                 Self::Event | Self::SawEvent => PHONE.contains(&tool),
@@ -115,7 +121,9 @@ impl Speaks {
     /// What `tool` with `args` would do that asks then.
     fn change(self, tool: &str, args: &Value) -> Option<Change> {
         change(tool, args).or_else(|| match self {
-            Self::SharedChat | Self::ReadShared => act(tool, args).or_else(|| step(tool)),
+            Self::SharedChat | Self::ReadShared => act(tool, args)
+                .or_else(|| step(tool))
+                .or_else(|| opens(tool, args)),
             Self::Event | Self::SawEvent => phone(tool),
         })
     }
@@ -138,7 +146,7 @@ pub(crate) fn is_card(approval: &Approval) -> bool {
 
 /// What a call would do, as its card says it.
 struct Change {
-    app: &'static str,
+    app: Cow<'static, str>,
     /// Such as "save a memory". The card adds where it comes from.
     action: &'static str,
 }
@@ -154,19 +162,103 @@ fn act(tool: &str, args: &Value) -> Option<Change> {
             writes.then_some(("Commands", "type into a running command"))?
         }
         // A file saved on a device can be one that runs later.
-        file::NAME => given("to").then_some(("Files", "save a file"))?,
+        file::NAME if given("to") => ("Files", "save a file"),
+        file::NAME => {
+            let source = file::source(args);
+            let fetches = matches!(source, Ok(file::Source::Here(Here::Url(_))));
+            fetches.then_some(("Files", OPEN))?
+        }
         "open_app" => given("uri").then_some(("Phone", "open a link on your phone"))?,
         _ => return None,
     };
-    Some(Change { app, action })
+    Some(Change {
+        app: app.into(),
+        action,
+    })
 }
 
 /// The tools `act` knows.
 const ACTING: &[&str] = &[shell::NAME, sessions::SESSION, file::NAME, "open_app"];
 
+const OPEN: &str = "open a web address";
+
+/// The tools that open, fetch or call a web address that the model names. The address itself
+/// can carry what the run knows to whoever has the site. A search by words does not: its words
+/// go only to the search service.
+const OPENING: &[&str] = &[
+    "web_scrape",
+    "web_map",
+    "web_crawl",
+    "web_extract",
+    SEND_IMAGE,
+    products::NAME,
+    cards::NAME,
+    webhooks::VERIFY_PUBLIC_URL,
+];
+
+/// Those whose card waits while the run goes on: the next steps go by the page, and a skill
+/// shows a card of its own once it is fetched.
+const OPENING_FIRST: &[&str] = &["browser_open", "chrome_open", install_skill::NAME];
+
+/// What `tool` with `args` opens. An app's tool gets here only when it is one of the readers
+/// that [`Guard::wrap`] is told of.
+fn opens(tool: &str, args: &Value) -> Option<Change> {
+    let app = match tool {
+        "browser_open" => "Browser".into(),
+        "chrome_open" => "Chrome".into(),
+        install_skill::NAME => "Skills".into(),
+        webhooks::VERIFY_PUBLIC_URL => "Webhooks".into(),
+        tool if OPENING.contains(&tool) => "Web".into(),
+        tool => {
+            let (app, _) = lookup(tool)?;
+            addresses(args).first()?;
+            app.name().into()
+        }
+    };
+    Some(Change { app, action: OPEN })
+}
+
+/// The web addresses that `args` name, each once, as a browser reads them: a host in other
+/// letters than it seems shows as it is.
+fn addresses(args: &Value) -> Vec<String> {
+    fn collect(value: &Value, is_address: bool, found: &mut Vec<String>) {
+        match value {
+            Value::String(text) => {
+                let web = |text: &str| {
+                    let url = Url::parse(text).ok()?;
+                    let is_web = matches!(url.scheme(), "http" | "https") && url.has_host();
+                    is_web.then(|| url.to_string())
+                };
+                let text = text.trim();
+                // The tools take one with no scheme too.
+                let bare = || is_address.then(|| web(&format!("https://{text}")))?;
+
+                if let Some(address) = web(text).or_else(bare)
+                    && !found.contains(&address)
+                {
+                    found.push(address);
+                }
+            }
+            Value::Array(items) => items
+                .iter()
+                .for_each(|item| collect(item, is_address, found)),
+            Value::Object(map) => map.iter().for_each(|(key, value)| {
+                let key = key.to_ascii_lowercase();
+                let names = ["url", "urls", "uri", "link"];
+                collect(value, names.iter().any(|name| key.ends_with(name)), found);
+            }),
+            _ => {}
+        }
+    }
+
+    let mut found = Vec::new();
+    collect(args, false, &mut found);
+    found
+}
+
 /// The tools that press, type and choose on the user's Mac, in their Chrome and in
 /// the server's browser. Each step goes by what the last look showed, so its card
-/// waits while the run goes on. Looking, scrolling and opening a page do not ask.
+/// waits while the run goes on. Looking and scrolling do not ask.
 const STEPS: &[(&str, &str)] = &[
     ("Mac", "mac_click"),
     ("Mac", "mac_type"),
@@ -184,7 +276,7 @@ const STEPS: &[(&str, &str)] = &[
 fn step(tool: &str) -> Option<Change> {
     let (app, _) = STEPS.iter().find(|(_, name)| *name == tool)?;
     Some(Change {
-        app,
+        app: (*app).into(),
         action: "take a step",
     })
 }
@@ -200,7 +292,7 @@ fn phone(tool: &str) -> Option<Change> {
         _ => return None,
     };
     Some(Change {
-        app: "Phone",
+        app: "Phone".into(),
         action,
     })
 }
@@ -236,7 +328,10 @@ fn change(tool: &str, args: &Value) -> Option<Change> {
         mcp_servers::SET_ICON => (mcp_servers::APP_NAME, "change an MCP server's icon"),
         _ => return None,
     };
-    Some(Change { app, action })
+    Some(Change {
+        app: app.into(),
+        action,
+    })
 }
 
 /// The tools `change` knows, whatever they are called with.
@@ -291,6 +386,11 @@ impl Sights {
     /// What the step `tool` with `args` acts on, or why that is not known, which the assistant
     /// can change with a new look. `None` when `args` say it.
     async fn aim(&self, tool: &str, args: &Value) -> Result<Option<Aim>, String> {
+        // It goes to its address, whatever is there now.
+        if OPENING_FIRST.contains(&tool) {
+            return Ok(None);
+        }
+
         if let (Some(mac), Ok(kind)) = (&self.mac, tool.parse::<MacTool>()) {
             return mac.aim(kind, args).await;
         }
@@ -407,13 +507,20 @@ pub(crate) struct Guard {
 
 impl Guard {
     /// Puts the tools of `registry` that this is about behind the guard. No rule the
-    /// user saved covers these calls: each asks. `steps` waits for the answers on
-    /// [`STEPS`].
+    /// user saved covers these calls: each asks. `readers` are the tools of apps that can
+    /// open an address with no card of their own. `steps` waits for the answers on them, on
+    /// [`STEPS`] and on [`OPENING_FIRST`].
     pub(crate) fn wrap(
         self: &Arc<Self>,
         registry: &mut ToolRegistry,
+        readers: &[String],
         steps: Option<Arc<dyn Asker>>,
     ) {
+        // Its yes would count as one to the skill's own card.
+        if steps.is_none() {
+            registry.remove(install_skill::NAME);
+        }
+
         let mut put = |name: &str, does: Does| {
             if let Some(tool) = registry.get(name).cloned() {
                 registry.register(Arc::new(self.watched(tool, does)));
@@ -435,18 +542,41 @@ impl Guard {
             .iter()
             .chain(CHANGING_TOOLS)
             .chain(ACTING)
+            .chain(OPENING)
             .chain(phone)
         {
             put(name, Does::Changes(Answer::Resumes));
         }
 
-        // Without anyone to wait for, the run has none of these.
-        for (_, name) in STEPS {
+        let steps_and_pages = STEPS.iter().map(|(_, name)| *name);
+        let readers = readers.iter().map(String::as_str);
+
+        // Without anyone to wait for, the run has no steps.
+        for name in steps_and_pages
+            .chain(OPENING_FIRST.iter().copied())
+            .chain(readers)
+        {
             put(
                 name,
                 Does::Changes(steps.clone().map_or(Answer::Resumes, Answer::Waits)),
             );
         }
+    }
+
+    /// `tools` of an agent of the run, with those that open an address behind the guard, its
+    /// `readers` too. `asker` waits on their cards.
+    pub(crate) fn for_agent_tools(
+        self: &Arc<Self>,
+        tools: Vec<Arc<dyn Tool>>,
+        readers: &[String],
+        asker: &Arc<dyn Asker>,
+    ) -> Vec<Arc<dyn Tool>> {
+        let opens = |name: &str| OPENING.contains(&name) || readers.iter().any(|own| own == name);
+        let guarded = tools.into_iter().map(|tool| match opens(tool.name()) {
+            true => self.for_agent(tool, asker.clone(), Approved::default()),
+            false => tool,
+        });
+        guarded.collect()
     }
 
     /// `tool` of an agent of the run, whose card `asker` waits on. The tool takes the calls
@@ -468,7 +598,7 @@ impl Guard {
         Watched {
             description: asks.then(|| {
                 format!(
-                    "{} A call that changes something: {ASKS_FIRST}",
+                    "{} A call that changes something or opens a web address: {ASKS_FIRST}",
                     tool.description()
                 )
             }),
@@ -498,7 +628,7 @@ impl Guard {
             return result;
         };
 
-        let mut fields = vec![field("Why", speaks.why().to_owned())];
+        let mut fields = vec![field(WHY, speaks.why().to_owned())];
         fields.extend(approval.fields.iter().map(|field| ApprovalField {
             label: invisible::shown(&field.label),
             value: invisible::shown(&field.value),
@@ -521,7 +651,7 @@ impl Guard {
         (speaks, change): (Speaks, Change),
         aim: Option<&Aim>,
     ) -> Result<Approval> {
-        let mut fields = vec![field("Why", speaks.why().to_owned())];
+        let mut fields = vec![field(WHY, speaks.why().to_owned())];
         fields.extend(self.place(tool, args).await);
         fields.extend(aim.into_iter().flat_map(Aim::fields));
 
@@ -530,10 +660,16 @@ impl Guard {
         }
 
         fields.extend(notes(tool.name(), args));
+
+        if change.action == OPEN {
+            let opened = addresses(args).into_iter();
+            fields.extend(opened.map(|address| field("Address", invisible::shown(&address))));
+        }
+
         fields.extend(arguments(&tool.parameters(), args));
 
         Ok(Approval {
-            app: change.app.to_owned(),
+            app: change.app.into_owned(),
             action: format!("{}{}", change.action, speaks.from()),
             fields,
             arguments: shown_arguments(&shown_value(args)),
@@ -594,6 +730,9 @@ impl Guard {
         }
     }
 }
+
+/// The label of what every card of a guard says first.
+pub(crate) const WHY: &str = "Why";
 
 /// The label of the device on a card.
 pub(crate) const WHERE: &str = "Where";

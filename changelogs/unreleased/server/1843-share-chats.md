@@ -17,6 +17,11 @@
   what the command printed last, and that of a click or a key names the element, the page and its address. Each yes is
   for one call, and nothing happens when another window, field, page or Mac is there by then. Its agents and bots ask
   too. In all other chats commands run without asking, as before.
+- Server: in the same chats, Thingy asks you before it opens or reads a web page, sends or shows something from a web
+  address, checks a public address, or fetches a skill. So do its agents, bots and scripts, and the reading tools of
+  MCP servers you added when they get an address, unless you set that server to never ask. The card shows the whole
+  address, with a host in other letters as it really is, and each yes is for that one call. A web search by words does
+  not ask.
 - Server: in the same chats, the cards for webhooks, app triggers, MCP servers, skills and routine permissions say that
   the chat holds text of another person, and show hidden characters.
 
