@@ -7,14 +7,18 @@ import { pushLayer } from "../ui/escape.ts";
 import { MOBILE } from "../ui/platform.ts";
 import type { SentFile } from "./media.ts";
 import { giveRoomBack, makeRoom, roomDone } from "./panel-room.ts";
-import { panelIdentity, type PanelContent } from "./panel-state.ts";
+import { panelIdentity, type AttachmentEdit, type PanelContent } from "./panel-state.ts";
 import { SidePanel } from "./panel-view.tsx";
 
 /// How long the panel slides, as `--panel-ms` in `window.css`.
 const SLIDE_MS = 200;
 
 /// What kind of thing the panel shows, for the buttons that open it.
-export const panelKind = createStore<{ kind: PanelContent["kind"] | null }>(() => ({ kind: null }));
+export const panelKind = createStore<{
+  kind: PanelContent["kind"] | null;
+  draft: AttachmentEdit | null;
+  imageModel: string | null;
+}>(() => ({ kind: null, draft: null, imageModel: null }));
 
 const overlays = createDocumentScope<"panel">();
 /// What shows, until it has slid out.
@@ -44,7 +48,7 @@ export function openPanel(content: PanelContent): boolean {
   }
 
   shown = content;
-  panelKind.setState({ kind: content.kind });
+  panelKind.setState({ kind: content.kind, draft: content.kind === "pictures" ? content.draft ?? null : null, imageModel: null });
   leaveLayer ??= pushLayer(() => closePanel());
   draw(host);
   return true;
@@ -76,7 +80,7 @@ export function closePanel() {
   leaveLayer = null;
   if (focused && focusBack?.isConnected) focusBack.focus({ preventScroll: true });
   focusBack = null;
-  panelKind.setState({ kind: null });
+  panelKind.setState({ kind: null, draft: null, imageModel: null });
 
   const closing = leaving = { off: false };
   draw(host);

@@ -6,8 +6,22 @@ import { invoke } from "../ui/tauri.ts";
 import { useEffect } from "react";
 import { overrideOf } from "./thinking-state.ts";
 import { ModelPicker, bare } from "./model-picker.tsx";
+import { panelKind } from "./panel.ts";
+import { useImageEditModels } from "./image-edit-view.tsx";
+
+function AttachmentModelPicker() {
+  const images = useImageEditModels();
+  const model = useStore(panelKind, state => state.imageModel);
+  return <ModelPicker images={images} modelOverride={model}
+    setModelPick={imageModel => panelKind.setState({ imageModel })} />;
+}
 
 export function ChatModelPicker() {
+  const editing = useStore(panelKind, state => state.draft !== null);
+  return editing ? <AttachmentModelPicker /> : <ConversationModelPicker />;
+}
+
+function ConversationModelPicker() {
   const state = useStore(chatModels);
   const levels = useStore(picks);
   useEffect(() => { ensureChatModelsLoaded(); }, []);

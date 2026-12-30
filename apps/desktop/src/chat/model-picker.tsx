@@ -2,6 +2,7 @@
 // compact pill opening a three-column popover with providers on the left,
 // searchable single-line models in the middle and thinking levels on the right.
 
+import type { ImageEditModelOption } from "./image-edits-state.ts";
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Icon, providerMark } from "../ui/icons.tsx";
 import { PANE } from "../bar/core.ts";
@@ -53,20 +54,38 @@ interface Lit {
   readonly by: "keys" | "pointer";
 }
 
-export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, thinkingOverride, setModelPick, setPick, providerAuth, openUsage }: {
+interface PickerSelection {
+  modelOverride: string | null;
+  setModelPick: (model: string | null) => void;
+}
+
+interface ConversationPicker extends PickerSelection {
+  images?: never;
   providerAuth: ProviderAuthStatus | null;
   openUsage: (url: string) => void;
   all: readonly ListedModel[];
   defaultId: string;
-  modelOverride: string | null;
   settingsThinking: ThinkingLevel;
   thinkingOverride: ThinkingLevel | null;
-  setModelPick: (model: string | null) => void;
   setPick: (level: ThinkingLevel | null) => void;
-}) {
+}
+
+interface ImagePicker extends PickerSelection {
+  images: readonly ImageEditModelOption[];
+}
+
+export function ModelPicker(props: ConversationPicker | ImagePicker) {
+  const { images, modelOverride, setModelPick } = props;
+  const chat = props.images ? null : props;
+  const all = chat?.all ?? [];
+  const defaultId = chat?.defaultId ?? "";
+  const providerAuth = chat?.providerAuth ?? null;
+  const settingsThinking = chat?.settingsThinking ?? "off";
+  const thinkingOverride = chat?.thinkingOverride ?? null;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [provider, setProvider] = useState<ModelPickerProvider>("open_router");
+  const [service, setService] = useState("");
   const [lit, setLit] = useState<Lit | null>(null);
   const [place, setPlace] = useState<PickerPlacement | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -82,18 +101,24 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
   const defaultListed = useMemo(() => all.find(model => model.id === (defaultId ?? "")) ?? bare(defaultId ?? ""), [all, defaultId]);
 
   const rail = useMemo(() => providerRailItems(providerAuth, all), [providerAuth, all]);
-  const activeProviderLabel = rail.find(item => item.id === provider)?.label ?? "Model";
+  const activeImage = images?.find(item => item.id === modelOverride);
+  const activeProviderLabel = images ? service : rail.find(item => item.id === provider)?.label ?? "Model";
 
   const activeThinking = thinkingOverride ?? settingsThinking;
   const isDefaultThinking = thinkingOverride === null;
-  const reasons = activeListed.reasoning !== false;
+  const reasons = !images && activeListed.reasoning !== false;
 
   // A search looks in every provider, so typing a name is enough to pick it.
   const scope = query.trim() ? undefined : provider;
-  const { rows, more } = useMemo(
-    () => (open && defaultId ? chatModelRows(all, defaultListed, query, scope) : { rows: [] as readonly ChatModelRow[], more: 0 }),
-    [open, defaultId, all, defaultListed, query, scope],
+  const { rows: chatRows, more } = useMemo(
+    () => (open && !images && defaultId ? chatModelRows(all, defaultListed, query, scope) : { rows: [] as readonly ChatModelRow[], more: 0 }),
+    [open, images, defaultId, all, defaultListed, query, scope],
   );
+  const rows: readonly ChatModelRow[] = images ? images
+    .filter(item => query.trim()
+      ? item.label.toLowerCase().includes(query.trim().toLowerCase())
+      : item.service === service)
+    .map(item => ({ kind: "typed", id: item.id, label: item.label, thinking: null, note: "" })) : chatRows;
   const highlight = lit === null ? -1 : rows.findIndex(row => chatModelRowKey(row) === lit.key);
   const previewThinking = (rows[highlight] ?? rows[0])?.thinking ?? null;
 
@@ -103,7 +128,7 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
     const anchor = pill.getBoundingClientRect();
     return placeModelPicker(
       { top: anchor.top, left: anchor.left, width: anchor.width, height: anchor.height },
-      SIZE,
+      images ? { ...SIZE, width: 490 } : SIZE,
       { width: window.innerWidth, height: window.innerHeight },
       MARGIN,
     );
@@ -123,7 +148,8 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
   };
 
   const openWith = (initialQuery: string) => {
-    setProvider(initialPickerProvider(activeId, rail));
+    if (images) setService(activeImage?.service ?? images[0]?.service ?? "");
+    else setProvider(initialPickerProvider(activeId, rail));
     setQuery(initialQuery);
     setLit(null);
     setPlace(initialPlace());
@@ -218,12 +244,12 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
 
   const pickRow = (row: ChatModelRow) => {
     setModelPick(chatModelRowValue(row));
-    if (row.thinking !== null) setPick(row.thinking);
+    if (row.thinking !== null) chat?.setPick(row.thinking);
     close("ask");
   };
 
   const pickThinkingLevel = (level: ThinkingLevel | null) => {
-    setPick(level);
+    chat?.setPick(level);
   };
 
   const selectProvider = (next: ModelPickerProvider) => {
@@ -274,7 +300,7 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
     }
   };
 
-  const pill = modelPillView(shortModelName(activeListed.name), !isDefaultModel, activeThinking, !isDefaultThinking, reasons);
+  const pill = modelPillView(images ? activeImage?.label ?? "Auto image model" : shortModelName(activeListed.name), !isDefaultModel, activeThinking, !isDefaultThinking, reasons);
   const thinkingChoices = THINKING_PICKS.filter(choice => takesThinking(activeListed, choice.pick) || choice.pick === activeThinking);
   const dialogStyle: CSSProperties | undefined = place
     ? {
@@ -294,7 +320,7 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
       aria-haspopup="dialog"
       aria-expanded={open}
       aria-label={pill.ariaLabel}
-      title={pill.title}
+      title={images ? "Choose an image editing model" : pill.title}
       onClick={() => (open ? close("pill") : openWith(""))}
       onKeyDown={event => {
         if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Enter" || event.key === " ") {
@@ -316,13 +342,19 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
       ref={dialog}
       className="dmodel-pick"
       role="dialog"
-      aria-label="Provider, model and thinking"
-      style={dialogStyle}
+      aria-label={images ? "Image editing model" : "Provider, model and thinking"}
+      style={images ? { ...dialogStyle, gridTemplateColumns: "132px minmax(0, 1fr)" } : dialogStyle}
       data-keeps-escape=""
       onKeyDown={onDialogKeyDown}
     >
       <div className="dmodel-rail" role="group" aria-label="Provider">
-        {rail.map(item => <button
+        {images ? Array.from(new Set(images.map(item => item.service)), name => <button
+          key={name} type="button" aria-pressed={service === name}
+          onClick={() => { setService(name); setQuery(""); setLit(null); search.current?.focus(); }}
+        >
+          <span className="dmodel-rmk">{providerMark(name.toLowerCase()) ?? <Icon name="paneModel" />}</span>
+          <span className="dmodel-rname">{name}</span>
+        </button>) : rail.map(item => <button
           key={item.id}
           type="button"
           data-provider={item.id}
@@ -359,7 +391,7 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
         <div className="dmodel-rows" role="listbox" id={listId} ref={list} aria-label="Model for this turn">
           {rows.map((row, index) => {
             const key = chatModelRowKey(row);
-            const heading = chatModelHeading(rows, index, query, scope);
+            const heading = images ? null : chatModelHeading(rows, index, query, scope);
             const active = isSelectedRow(row);
             const hi = index === highlight;
             const badgeId = row.kind === "default" ? row.model : row.kind === "listed" ? row.model.id : row.id;
@@ -372,7 +404,7 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
                 role="option"
                 tabIndex={-1}
                 aria-selected={active}
-                title={chatModelTooltip(row)}
+                title={images ? row.label : chatModelTooltip(row)}
                 className={`dmodel-row${active ? " on" : ""}${hi ? " hi" : ""}`}
                 onMouseMove={event => {
                   if (index !== highlight && (event.movementX || event.movementY)) setLit({ key, by: "pointer" });
@@ -388,18 +420,18 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
             </Fragment>;
           })}
           {!rows.length && <p className="dmodel-none" role="status">
-            {provider === "chat_gpt"
+            {images ? "No matching image models." : provider === "chat_gpt"
               ? "No ChatGPT model matches. Type openai:<model> to use it anyway."
               : "No OpenRouter model matches. Type vendor/model to use it anyway."}
           </p>}
           {provider === "chat_gpt" && providerAuth?.chatgpt_connected && <p className="dmodel-none">
-            Using ChatGPT plan · <button type="button" className="dlink" onClick={() => openUsage(providerAuth.chatgpt_usage_url)}>Manage usage</button>
+            Using ChatGPT plan · <button type="button" className="dlink" onClick={() => chat?.openUsage(providerAuth.chatgpt_usage_url)}>Manage usage</button>
           </p>}
           {more > 0 && <p className="dmodel-none" role="status">{more} more: keep typing to narrow.</p>}
         </div>
       </div>
 
-      <div className="dmodel-think" role="radiogroup" aria-label="Thinking">
+      {!images && <div className="dmodel-think" role="radiogroup" aria-label="Thinking">
         <h5>Thinking</h5>
         <button
           type="button"
@@ -429,7 +461,7 @@ export function ModelPicker({ all, defaultId, modelOverride, settingsThinking, t
           </button>;
         })}
         {!reasons && <p className="dmodel-none">This model does not support thinking.</p>}
-      </div>
+      </div>}
 
       <div className="dmodel-foot" aria-hidden="true">
         <span><kbd>↑</kbd><kbd>↓</kbd>move</span>

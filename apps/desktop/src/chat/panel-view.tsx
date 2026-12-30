@@ -5,7 +5,7 @@ import { pushLayer } from "../ui/escape.ts";
 import { MOBILE, WINDOWS } from "../ui/platform.ts";
 import { invoke } from "../ui/tauri.ts";
 import { copyPic, copyUrl, fileKind, fileSize, GONE, savePic, saveSentFile, saveUrl, type SentFile, type ViewerPic } from "./media.ts";
-import { CANNOT_SHOW, extensionOf, HELD_FILE, swipeCloses, type FilePreview, type PanelContent } from "./panel-state.ts";
+import { CANNOT_SHOW, extensionOf, HELD_FILE, swipeCloses, type AttachmentEdit, type FilePreview, type PanelContent } from "./panel-state.ts";
 import { heldPage } from "../share/held-page.ts";
 import { drawnHtml, loadHeldPicture } from "../share/other-text.ts";
 import { BrowserPage } from "./browser-view.tsx";
@@ -52,7 +52,7 @@ export function SidePanel({ content, identity, leaving, show, close }: Props) {
 function Page({ content, show, close }: Pick<Props, "content" | "show" | "close">) {
   switch (content.kind) {
     case "file": return <FilePage file={content.file} preview={content.preview} quiet={content.quiet} held={content.held} close={close} />;
-    case "pictures": return <PicturesPage pictures={content.pictures} at={content.at} initialEditing={content.editing === true} rootKey={content.rootKey ?? null} turn={at => show({ ...content, at, editing: false })} close={close} />;
+    case "pictures": return <PicturesPage draft={content.draft ?? null} pictures={content.pictures} at={content.at} initialEditing={content.editing === true} rootKey={content.rootKey ?? null} turn={at => show({ ...content, at, editing: false })} close={close} />;
     case "browser": return <BrowserPanel quiet={content.quiet} close={close} />;
     case "email": return <EmailPanel email={content.email} title={content.title} close={close} />;
   }
@@ -216,6 +216,7 @@ function WebPage({ file, bytes }: { file: SentFile; bytes: Uint8Array<ArrayBuffe
 // ---------- Pictures ----------
 
 function PicturesPage({
+  draft,
   pictures: initialPictures,
   at: initialAt,
   initialEditing,
@@ -223,6 +224,7 @@ function PicturesPage({
   turn,
   close,
 }: {
+  draft: AttachmentEdit | null;
   pictures: ViewerPic[];
   at: number;
   initialEditing: boolean;
@@ -274,8 +276,8 @@ function PicturesPage({
     else if (event.key === "ArrowRight") move(1);
   }}>
     <Head title={pictureName(picture)} about={about} close={close}>
-      <Act label="Edit picture" pressed={editing} run={toggleEdit}><Icon name="highlight" size={14} /></Act>
-      <Act label="Annotate" pressed={annotating} run={toggleAnnotate}><AnnotateIcon /></Act>
+      {!draft && <><Act label="Edit picture" pressed={editing} run={toggleEdit}><Icon name="highlight" size={14} /></Act>
+      <Act label="Annotate" pressed={annotating} run={toggleAnnotate}><AnnotateIcon /></Act></>}
       {picture.file || picture.saves
         ? <><Act label="Copy" run={copy}><Icon name="copy" /></Act><Act label="Save to Downloads" run={save}><Icon name="save" /></Act></>
         : !picture.url.startsWith("data:") && <Act label="Open in browser" run={() => void invoke("open_url", { url: picture.url }).catch(() => {})}><OutIcon /></Act>}
@@ -285,10 +287,10 @@ function PicturesPage({
         <ViewerImage key={comparing && live.compareIteration ? `cmp:${live.compareIteration.key}` : `${at}:${live.activeIteration?.key ?? ""}`} picture={shownPic} />
         {comparing && live.compareIteration && <span className="cc-cmp-pill" role="status">{`Comparing: ${live.compareIteration.badge}`}</span>}
       </div>
-      {editing && <ImageHighlightOverlay container={body} history={highlights} setHistory={setHighlights} onFocusRegion={setFocusedRegionId} onClose={() => setEditing(false)} />}
+      {editing && <ImageHighlightOverlay container={body} history={highlights} setHistory={setHighlights} onFocusRegion={setFocusedRegionId} onClose={draft ? close : () => setEditing(false)} />}
       {annotating && <AnnotateOverlay container={body} source={{ kind: "picture", name: pictureName(picture) }} onClose={() => setAnnotating(false)} />}
     </div>
-    {editing && <ImageEditBar
+    {editing && <ImageEditBar draft={draft}
       container={body}
       picture={picture}
       iteration={live.activeIteration}

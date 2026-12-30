@@ -631,11 +631,13 @@ export function availableEditModels(
 
 // ---------- Positive Set-of-Mark prompt preparation ----------
 
+const ATTACHED_BASE = "the first attached image";
 const GUIDE_PROMPT_MARKER = "image 2 to locate the colored";
 
-/// True when `promptText` was sent with an attached color-marked guide copy (`image 2`).
-export function isGuideEditPrompt(promptText: string): boolean {
-  return promptText.includes(GUIDE_PROMPT_MARKER);
+/// A stored picture is referenced by ID. An unsent original precedes its guide.
+export function guideAttachmentPlace(promptText: string): number | null {
+  if (!promptText.includes(GUIDE_PROMPT_MARKER)) return null;
+  return promptText.includes(`Use image 1 (${ATTACHED_BASE})`) ? 2 : 1;
 }
 
 export interface PreparedEditInput {
@@ -681,13 +683,14 @@ export function prepareImageEditPrompt(input: PreparedEditInput): string {
   }
 
   const directives: string[] = [];
+  const base = input.mentionTag ? "the @picture file_id" : ATTACHED_BASE;
   if (hasGuide) {
     directives.push(
-      "Use image 1 (the clean @picture file_id) as the base image and image 2 to locate the colored boxes and highlights; name each marked object from image 2 in image_gen's prompt and keep everything outside those regions identical to image 1.",
+      `Use image 1 (${base}) as the base image and image 2 to locate the colored boxes and highlights; name each marked object from image 2 in image_gen's prompt and keep everything outside those regions identical to image 1.`,
     );
   } else {
     directives.push(
-      "Edit image 1 (the @picture file_id) with image_gen, stating only the requested change and keeping unmarked details identical to image 1.",
+      `Edit image 1 (${base}) with image_gen, stating only the requested change and keeping unmarked details identical to image 1.`,
     );
   }
 

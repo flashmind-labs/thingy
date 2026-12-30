@@ -10,6 +10,7 @@ import { Icon } from "../ui/icons.tsx";
 import { commandKey } from "../ui/platform.ts";
 import { invoke } from "../ui/tauri.ts";
 import { fitSize, type Rect } from "./annotate-state.ts";
+import type { AttachmentEdit } from "./panel-state.ts";
 import { MAX_IMAGES, PIC_SIDE, attachError, attachPicture, attachedCount, canvasJpeg } from "./attach.ts";
 import { body, focusAsk } from "./chat.ts";
 import { chatAsk } from "./chat-shell.tsx";
@@ -17,7 +18,7 @@ import {
   CUSTOM_MODEL_PICK, EMPTY_HIGHLIGHTS, HIGHLIGHT_SIZES, REGION_COLORS,
   addColorRegion, addHighlightMark, analyzeIterations, availableEditModels,
   brushOutline, clampUnit, clearHighlights, createPointRegion,
-  findIterationByKey, findIterationForPic, hasAnyAnnotations, isGuideEditPrompt,
+  findIterationByKey, findIterationForPic, hasAnyAnnotations, guideAttachmentPlace,
   nextRegionColor, normalizeUnitBox, parseGeneratedMeta, prepareImageEditPrompt,
   redoHighlight, removeColorRegion, shortModelLabel, undoHighlight, updateColorRegion,
   userPictureKey,
@@ -51,7 +52,7 @@ export function isTransientGuidePicture(
   if ("url" in image && sentGuideUrls.has(image.url)) return true;
   const fileId = "id" in image ? image.id : null;
   if (guideKeys.has(userPictureKey(fileId, turnIndex, place))) return true;
-  return place === 1 && isGuideEditPrompt(turnPromptText);
+  return place === guideAttachmentPlace(turnPromptText);
 }
 
 // ---------- Connected model options cache ----------
@@ -80,7 +81,7 @@ function loadConnectedEditModels(): Promise<readonly ImageEditModelOption[]> {
   return fetchingModels;
 }
 
-function useImageEditModels(): readonly ImageEditModelOption[] {
+export function useImageEditModels(): readonly ImageEditModelOption[] {
   const [models, setModels] = useState<readonly ImageEditModelOption[]>(
     () => cachedModels ?? availableEditModels(null, null),
   );
@@ -105,13 +106,12 @@ export function entriesFromTurns(turns: readonly TurnView[]): ChatPictureEntry[]
   for (let turnIndex = 0; turnIndex < turns.length; turnIndex++) {
     const view = turns[turnIndex];
     const prompt = turnState(view.turn).question ?? "";
-    const hasPicMention = view.mentions.some(m => m.kind === "picture");
-    const guideTurn = (hasPicMention || isGuideEditPrompt(prompt)) && isGuideEditPrompt(prompt);
+    const guidePlace = guideAttachmentPlace(prompt);
 
     if (view.pictures) {
       for (let i = 0; i < view.pictures.length; i++) {
         const pic = view.pictures[i];
-        const isGuide = ("url" in pic && sentGuideUrls.has(pic.url)) || (guideTurn && view.pictures.length === 1);
+        const isGuide = ("url" in pic && sentGuideUrls.has(pic.url)) || i + 1 === guidePlace;
         if ("id" in pic) {
           entries.push({
             kind: "user",
@@ -847,6 +847,7 @@ export function ImageHighlightOverlay({
 // ---------- Multi-modification edit bar + model picker + pixel lock ----------
 
 export function ImageEditBar({
+  draft = null,
   container,
   picture,
   iteration,
@@ -858,6 +859,7 @@ export function ImageEditBar({
 }: {
   container: RefObject<HTMLDivElement | null>;
   picture: ViewerPic;
+  draft?: AttachmentEdit | null;
   iteration: ImageIteration | null;
   history: HighlightHistory;
   setHistory(next: HighlightHistory | ((prev: HighlightHistory) => HighlightHistory)): void;
@@ -887,6 +889,30 @@ export function ImageEditBar({
       }
     }
   }, [focusedRegionId, history.regions.length]);
+
+  useLayoutEffect(() => {
+    if (!draft) return;
+    draft.prepare = (text, model) => {
+      if (!text && !hasRegionText && !history.marks.length) {
+        setError("Describe what to change in the chat or a marked region.");
+        return null;
+      }
+      if (hasMarks && attachedCount() >= MAX_IMAGES) {
+        setError("Remove an attachment to make room for the guide.");
+        return null;
+      }
+      const guide = hasMarks ? renderPictureFromStage(container.current, history) : null;
+      if (hasMarks && !guide) {
+        setError("Could not capture the marked regions.");
+        return null;
+      }
+      if (guide) sentGuideUrls.add(guide);
+      return { guide, text: prepareImageEditPrompt({
+        mentionTag: null, overallNote: text, history, model, lockPixels: lockPixels && hasMarks,
+      }) };
+    };
+    return () => { draft.prepare = null; };
+  }, [draft, container, history, hasMarks, hasRegionText, lockPixels]);
 
   const resolvedModel = selectedModel === CUSTOM_MODEL_PICK
     ? (customModel.trim() || null)
@@ -957,7 +983,7 @@ export function ImageEditBar({
   };
 
   const onEnterSubmit = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter" && !event.shiftKey) {
+    if (!draft && event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       event.stopPropagation();
       commit("send");
@@ -970,7 +996,7 @@ export function ImageEditBar({
     <div className="cc-iedit-meta">
       <span className="cc-iedit-target">{`Editing ${targetBadge}`}</span>
 
-      <select
+      {!draft && <select
         className="cc-iedit-model"
         aria-label="Image editing model"
         value={selectedModel}
@@ -979,7 +1005,7 @@ export function ImageEditBar({
         <option value="">Auto (Default model)</option>
         {models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
         <option value={CUSTOM_MODEL_PICK}>Custom service:model...</option>
-      </select>
+      </select>}
 
       {hasMarks && <label className="cc-iedit-lock" title="Composite only the marked boxes onto the base image so untouched pixels never drift">
         <input
@@ -1032,7 +1058,7 @@ export function ImageEditBar({
       </div>)}
     </div>}
 
-    <div className="cc-iedit-row">
+    {!draft && <div className="cc-iedit-row">
       <input
         ref={overallRef}
         type="text"
@@ -1047,7 +1073,7 @@ export function ImageEditBar({
       />
       <button type="button" className="dbtn" disabled={!canSubmit} onClick={() => commit("add")}>Add</button>
       <button type="button" className="dbtn pri" disabled={!canSubmit} onClick={() => commit("send")}>Apply edit</button>
-    </div>
+    </div>}
   </div>;
 }
 

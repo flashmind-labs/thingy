@@ -110,6 +110,45 @@ test.describe("on a phone", () => {
   });
 });
 
+test("edit an unsent image with the composer and the image provider picker", async ({ page }) => {
+  const errors = pageErrors(page);
+  await openChat(page);
+  const chooser = page.waitForEvent("filechooser");
+  await choose(page, "Files…");
+  await (await chooser).setFiles({ name: "dot.png", mimeType: "image/png", buffer: PNG });
+  const ask = page.locator("#ask");
+  await ask.fill("Make this blue");
+  const pencil = page.getByRole("button", { name: "Edit image 1" });
+  await pencil.click();
+  await expect(page.getByLabel("Highlight canvas")).toBeVisible();
+  await pencil.click();
+  await expect(ask).toHaveValue("Make this blue");
+  await pencil.click();
+  await expect(ask).toHaveAttribute("placeholder", "Describe your changes…");
+  await expect(page.locator("#side-panel .cc-iedit-input")).toHaveCount(0);
+  await page.locator("#modelAsk").click();
+  const picker = page.getByRole("dialog", { name: "Image editing model" });
+  await expect(picker.getByRole("radiogroup")).toHaveCount(0);
+  await picker.getByRole("button", { name: "OpenRouter" }).click();
+  await picker.getByRole("combobox").fill("Qwen-Image-3 (OpenRouter)");
+  await picker.getByRole("combobox").press("Enter");
+  await expect(page.locator("#modelAsk")).toContainText("Qwen-Image-3 (OpenRouter)");
+  await page.getByLabel("Highlight canvas").click();
+  await page.getByLabel("Red box modification").fill("Lighten this spot");
+  await ask.press("Enter");
+  await expect.poll(async () => (await sent(page)).length).toBe(1);
+  expect((await sent(page))[0]).toMatchObject({
+    message: expect.stringContaining("openrouter:qwen/qwen-image-3"),
+    images: [expect.stringMatching(/^data:image\/jpeg;base64,/), expect.stringMatching(/^data:image\/jpeg;base64,/)],
+  });
+  const message = String((await sent(page))[0].message);
+  expect(message).toContain("Make this blue");
+  expect(message).toContain("Lighten this spot");
+  expect(message).toContain("edit_boxes");
+  await expect(page.locator(".dpicwrap")).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
 test("iterative image editing shows only the first image card in chat and sends multi-region edits from the side panel", async ({ page }) => {
   const errors = pageErrors(page);
   const svg320 = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#4f7754"/></svg>`;
