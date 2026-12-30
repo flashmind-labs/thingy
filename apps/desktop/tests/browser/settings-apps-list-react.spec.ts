@@ -23,6 +23,19 @@ test("a token typed into the add form is sent once and not kept", async ({ page 
   await expect(settings.locator("#mtoken")).toHaveValue("");
 });
 
+test("a failed sign-in shows on the server's row, and a server that is not connected still opens", async ({ page }) => {
+  const expired = { ...server, connected: false, sign_in: true, tools: [], transport: { kind: "http", url: server.url, auth: { kind: "sign_in" } } };
+  await openDesktop(page, { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [expired], list_mcp_tools: { tools: [] } });
+  await page.evaluate(() => window.__navigation.rejectWith("connect_mcp_server", "Notes offers no browser sign-in."));
+  const settings = await openSettings(page);
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+  const row = settings.locator("[data-mopen=notes]");
+  await row.getByRole("button", { name: "Sign in" }).click();
+  await expect(row.getByRole("alert")).toHaveText("Notes offers no browser sign-in.");
+  await row.click();
+  await expect(settings.getByRole("button", { name: "Change sign-in" })).toBeVisible();
+});
+
 test("a command server is split into its words, runs on this Mac unless moved, and gets the saved secrets picked for it", async ({ page }) => {
   const stdio = { ...server, id: "files", name: "Filesystem", url: "npx -y @modelcontextprotocol/server-filesystem '/srv/my files'", transport: { kind: "stdio", command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/my files"], env: ["API_KEY"], place: "mac" }, process: { kind: "stopped" } };
   await openDesktop(page, { settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false }, list_apps: [app], list_mcp_servers: [server], add_mcp_server_with: stdio, list_secrets: [{ name: "GITHUB_TOKEN", hosts: ["api.github.com"], created_at: 0, updated_at: 0, unreadable: false, always: [] }] });

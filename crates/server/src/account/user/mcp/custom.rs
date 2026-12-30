@@ -1080,13 +1080,7 @@ impl User {
             return Ok(connect);
         }
 
-        let auth_url = match self.start_sign_in(name, &custom, redirect_uri).await {
-            Ok(auth_url) => auth_url,
-            Err(error) => {
-                log::info!("mcp: goes on without a sign-in; server={name} error={error}");
-                return Ok(connect);
-            }
-        };
+        let auth_url = self.start_sign_in(name, &custom, redirect_uri).await?;
 
         Ok(McpConnect {
             server: McpServer {
@@ -1231,14 +1225,30 @@ impl User {
             ApiError::bad_request(format!("{} is busy. Try again in a moment.", custom.label))
         })?;
         let registry = self.custom_registry().await;
-        let started = registry.start_auth(name, redirect_uri).await;
-        let auth_url = match started {
-            Ok(url) => url,
-            Err(error) => {
-                permit.finish(custom_mcp::outcome_of(&error));
-                log::info!("mcp: no sign-in; server={name} error={error:#}");
-                return Err(ApiError::bad_request(no_sign_in(&custom.label)));
+        let mut last_error = None;
+        let mut auth_url = None;
+
+        // Some servers allow only some redirects, so each
+        // address the app can take the redirect on is tried in turn.
+        for redirect in redirect_choices(redirect_uri) {
+            match registry.start_auth(name, &redirect).await {
+                Ok(url) => {
+                    auth_url = Some(url);
+                    break;
+                }
+                Err(error) => {
+                    log::info!("mcp: sign-in refused; server={name}");
+                    last_error = Some(error);
+                }
             }
+        }
+
+        let Some(auth_url) = auth_url else {
+            // There is always one choice, so a failed sign-in left its error.
+            if let Some(error) = &last_error {
+                permit.finish(custom_mcp::outcome_of(error));
+            }
+            return Err(ApiError::bad_request(no_sign_in(&custom.label)));
         };
         permit.finish(Outcome::Ok);
         let Some(state) = state_of(&auth_url) else {
@@ -1394,6 +1404,25 @@ impl User {
         // Nobody listening just means the phone is offline.
         let _ = self.notifications.send(notice);
     }
+}
+
+/// The redirects to try for a sign-in, in order: `redirect_uri`, the same port on `localhost`
+/// when it names `127.0.0.1`, then `MCP_APP_CALLBACK`, which the desktop also takes.
+fn redirect_choices(redirect_uri: &str) -> Vec<String> {
+    let mut choices = vec![redirect_uri.to_owned()];
+
+    if let Ok(mut url) = reqwest::Url::parse(redirect_uri)
+        && url.host_str() == Some("127.0.0.1")
+        && url.set_host(Some("localhost")).is_ok()
+    {
+        choices.push(url.to_string());
+    }
+
+    if redirect_uri != MCP_APP_CALLBACK {
+        choices.push(MCP_APP_CALLBACK.to_owned());
+    }
+
+    choices
 }
 
 /// Where a sign-in comes back: the loopback address the app listens on, or

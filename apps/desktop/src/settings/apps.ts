@@ -692,6 +692,7 @@ async function serverAction(kind: "connect" | "remove", id: string) {
   if (A.busy) return;
   A.busy = id;
   A.error = "";
+  A.refresh.delete(id);
   drawApps();
 
   try {
@@ -702,7 +703,9 @@ async function serverAction(kind: "connect" | "remove", id: string) {
       await invoke("remove_mcp_server", { id });
     }
   } catch (e) {
-    A.error = String(e);
+    // A failed sign-in shows on the server's own row, where the user clicked.
+    if (kind === "connect") A.refresh.set(id, { kind: "failed", message: String(e) });
+    else A.error = String(e);
   }
 
   A.busy = null;

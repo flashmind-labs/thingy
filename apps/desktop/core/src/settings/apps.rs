@@ -322,6 +322,13 @@ impl SignIn {
 
         let state = state_of(&url);
         open_url(&url)?;
+
+        // The server falls back to `thingy://oauth` when the MCP server refuses a loopback
+        // redirect. That link comes back through `open_link`, so nothing listens here.
+        if !redirects_to_loopback(&url) {
+            return Ok(connect.server);
+        }
+
         let thingy = self.thingy.clone();
         let task = tokio::spawn(async move {
             let finished = loopback
@@ -671,6 +678,14 @@ fn state_of(url: &str) -> Option<String> {
     url.query_pairs()
         .find(|(key, _)| key == "state")
         .map(|(_, value)| value.into_owned())
+}
+
+/// Whether sign-in page `url` sends the browser back to a loopback address.
+fn redirects_to_loopback(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|url| {
+        url.query_pairs()
+            .any(|(key, value)| key == "redirect_uri" && value.starts_with("http://"))
+    })
 }
 
 /// Listens on a loopback port, starts the sign-in with it and passes the

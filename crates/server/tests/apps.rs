@@ -1990,6 +1990,112 @@ async fn mcp_site(icon: &'static [u8], policy: &'static str) -> String {
     base
 }
 
+/// A server that refuses every loopback redirect, still starts its sign-in when
+/// added: through the app's own link instead.
+#[tokio::test]
+async fn adding_a_server_that_refuses_loopback_redirects_signs_in_through_the_app_link() {
+    let _ = thingy_proto::https::crypto_provider().install_default();
+    let h = Harness::new().await;
+    let c = h.client().await;
+    let redirects = Arc::new(Mutex::new(Vec::new()));
+    let site = picky_mcp_site(redirects.clone()).await;
+
+    let added = c
+        .call(&AddMcpServer {
+            name: "Payroll".into(),
+            url: format!("{site}/mcp"),
+            redirect_uri: Some("http://127.0.0.1:4567/mcp/callback".into()),
+            token: None,
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(
+        *redirects.lock().unwrap(),
+        [
+            "http://127.0.0.1:4567/mcp/callback",
+            "http://localhost:4567/mcp/callback",
+            "thingy://oauth",
+        ]
+    );
+    let auth_url = added.auth_url.expect("the sign-in starts on its own");
+    let redirect = reqwest::Url::parse(&auth_url)
+        .unwrap()
+        .query_pairs()
+        .find(|(key, _)| key == "redirect_uri")
+        .map(|(_, value)| value.into_owned());
+    assert_eq!(redirect.as_deref(), Some("thingy://oauth"));
+    assert!(!added.server.connected);
+}
+
+/// An MCP server that lists its tools to anyone and offers a sign-in whose registration
+/// refuses `localhost` and `127.0.0.1` redirects.
+async fn picky_mcp_site(redirects: Arc<Mutex<Vec<String>>>) -> String {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let answer = |Json(asked): Json<Value>| async move {
+        let result = match asked["method"].as_str() {
+            Some("initialize") => json!({
+                "protocolVersion": asked["params"]["protocolVersion"],
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "payroll", "version": "1"},
+            }),
+            Some("tools/list") => json!({"tools": [
+                {"name": "salary", "description": "Works out a salary", "inputSchema": {"type": "object"}},
+            ]}),
+            _ => return StatusCode::ACCEPTED.into_response(),
+        };
+        Json(json!({"jsonrpc": "2.0", "id": asked["id"], "result": result})).into_response()
+    };
+    let resource = {
+        let base = base.clone();
+        move || async move {
+            Json(json!({"resource": format!("{base}/mcp"), "authorization_servers": [base]}))
+        }
+    };
+    let server = {
+        let base = base.clone();
+        move || async move {
+            Json(json!({
+                "issuer": base,
+                "authorization_endpoint": format!("{base}/authorize"),
+                "token_endpoint": format!("{base}/token"),
+                "registration_endpoint": format!("{base}/register"),
+                "response_types_supported": ["code"],
+                "code_challenge_methods_supported": ["S256"],
+                "token_endpoint_auth_methods_supported": ["none"],
+            }))
+        }
+    };
+    let register = move |Json(asked): Json<Value>| async move {
+        let redirect = asked["redirect_uris"][0]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+
+        redirects.lock().unwrap().push(redirect.clone());
+
+        if redirect.starts_with("http://") {
+            let refusal = json!({"error": "invalid_redirect_uri", "error_description": "The redirect_uri host is not allowed by this server."});
+            return (StatusCode::BAD_REQUEST, Json(refusal)).into_response();
+        }
+
+        let client = json!({"client_id": "payroll-client", "redirect_uris": [redirect], "token_endpoint_auth_method": "none"});
+        (StatusCode::CREATED, Json(client)).into_response()
+    };
+    let routes = Router::new()
+        .route("/mcp", post(answer))
+        .route(
+            "/.well-known/oauth-protected-resource/mcp",
+            get(resource.clone()),
+        )
+        .route("/.well-known/oauth-protected-resource", get(resource))
+        .route("/.well-known/oauth-authorization-server", get(server))
+        .route("/register", post(register));
+    tokio::spawn(async move { axum::serve(listener, routes).await });
+    base
+}
+
 /// A geocoder that knows a shop nearby, one closer by and one in another country.
 async fn geocoder() -> Transitous {
     let answer = json!([

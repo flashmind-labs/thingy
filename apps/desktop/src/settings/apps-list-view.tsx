@@ -141,11 +141,12 @@ function AppRow({ app, p }: { app: App; p: Props }) {
   </>;
 }
 function ServerRow({ server, p }: { server: McpServer; p: Props }) {
-  const openable = server.connected && p.waiting !== server.id && p.busy !== server.id, open = () => p.openServer(server.id);
+  // A server that is not connected opens too, so its sign-in can be changed, for example to a token.
+  const openable = p.waiting !== server.id && p.busy !== server.id, open = () => p.openServer(server.id);
   const refresh = p.refresh.get(server.id) ?? null, failed = refresh?.kind === "failed" ? refresh.message : null;
   return <div className={`dappr${openable ? " on" : ""}`} data-mopen={openable ? server.id : undefined} role={openable ? "button" : undefined} tabIndex={openable ? 0 : undefined} onClick={openable ? open : undefined} onKeyDown={openable ? e => openOnKey(e, open) : undefined}>
     <ServerIcon server={server} /><span className="tt"><b>{server.name}</b>{failed ? <small className="derr" role="alert">{failed}</small> : <small className={server.transport?.kind === "stdio" ? "dmono" : undefined}>{serverSubtitle(server)}</small>}</span>
-    {p.waiting === server.id ? <Waiting cancel={p.cancelServer} /> : p.busy === server.id ? <span className="dmuted"><Spinner /></span> : server.connected ? <><span className="dtag ok">{plural(server.tools.length, "tool", "tools")}</span><RefreshButton name={server.name} refresh={refresh} run={() => p.refreshServer(server.id)} /><Chevron /></> : <><span className="dtag ask">{server.sign_in ? "Sign-in expired" : "Not connected"}</span><button className="dbtn pri" disabled={!!p.busy} onClick={() => p.connectServer(server.id)}>{server.sign_in ? "Sign in" : "Retry"}</button><button className="dbtn quiet warn" disabled={!!p.busy} onClick={() => p.removeServer(server.id)}>Remove</button></>}
+    {p.waiting === server.id ? <Waiting cancel={p.cancelServer} /> : p.busy === server.id ? <span className="dmuted"><Spinner /></span> : server.connected ? <><span className="dtag ok">{plural(server.tools.length, "tool", "tools")}</span><RefreshButton name={server.name} refresh={refresh} run={() => p.refreshServer(server.id)} /><Chevron /></> : <><span className="dtag ask">{server.sign_in ? "Sign-in expired" : "Not connected"}</span><button className="dbtn pri" disabled={!!p.busy} onClick={e => { e.stopPropagation(); p.connectServer(server.id); }} onKeyDown={e => e.stopPropagation()}>{server.sign_in ? "Sign in" : "Retry"}</button><button className="dbtn quiet warn" disabled={!!p.busy} onClick={e => { e.stopPropagation(); p.removeServer(server.id); }} onKeyDown={e => e.stopPropagation()}>Remove</button><Chevron /></>}
   </div>;
 }
 /// Reads an app's or server's tools again; a spinner while it does.
