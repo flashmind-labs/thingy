@@ -403,8 +403,15 @@ impl Tool for ImageTool {
         let images: Vec<String> = loaded.into_iter().map(|pic| pic.url).collect();
         // Only one compositor owns the boxes. Flashmind feathers them on full-image edits.
         let (images, edit_boxes, crop) = if args.crop_edit {
-            match tokio::task::spawn_blocking(move || Crop::prepare(images, args.edit_boxes))
-                .await?
+            let model = crop::TileModel {
+                provider: picked.client.provider(),
+                model: picked.model.clone(),
+                parameters: self.media.services.image_parameters(&picked).await,
+            };
+            match tokio::task::spawn_blocking(move || {
+                Crop::prepare(images, args.edit_boxes, &model)
+            })
+            .await?
             {
                 Ok((images, crop)) => (images, Vec::new(), Some(crop)),
                 Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),

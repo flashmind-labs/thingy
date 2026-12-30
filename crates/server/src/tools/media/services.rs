@@ -14,7 +14,13 @@ use flashmind::{
 };
 use rust_decimal::Decimal;
 use secrecy::{ExposeSecret, SecretString};
-use std::{collections::HashMap, str::FromStr, sync::Arc};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, HashMap},
+    str::FromStr,
+    sync::Arc,
+    time::Duration,
+};
 
 /// What a call makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,8 +210,8 @@ fn openrouter(key: &str) -> OpenRouterProvider {
 #[derive(Clone, Default)]
 pub(crate) struct Services {
     clients: Vec<(Service, Arc<dyn LlmProvider>)>,
-    /// OpenRouter once more, as only it publishes what a video costs.
-    prices: Option<Arc<OpenRouterProvider>>,
+    /// Native catalog for image parameters and video prices.
+    catalog: Option<Arc<OpenRouterProvider>>,
 }
 
 /// A model of a service with a key.
@@ -229,16 +235,51 @@ impl Services {
         });
         Self {
             clients: clients.collect(),
-            prices: key(Service::OpenRouter).map(|key| Arc::new(openrouter(key.expose_secret()))),
+            catalog: key(Service::OpenRouter).map(|key| Arc::new(openrouter(key.expose_secret()))),
         }
     }
 
     #[cfg(test)]
-    pub(super) fn for_test(clients: Vec<(Service, Arc<dyn LlmProvider>)>) -> Self {
+    pub(super) fn for_test(
+        clients: Vec<(Service, Arc<dyn LlmProvider>)>,
+        catalog: Arc<OpenRouterProvider>,
+    ) -> Self {
         Self {
             clients,
-            prices: None,
+            catalog: Some(catalog),
         }
+    }
+
+    /// Only these catalogs expose image parameters. A slow catalog must not block an edit.
+    pub(super) async fn image_parameters(
+        &self,
+        picked: &Picked,
+    ) -> Option<BTreeMap<String, Value>> {
+        let lookup = async {
+            match picked.service {
+                Service::OpenRouter => self
+                    .catalog
+                    .as_ref()?
+                    .list_image_models()
+                    .await
+                    .ok()?
+                    .into_iter()
+                    .find(|entry| entry.id == picked.model)
+                    .map(|entry| entry.supported_parameters),
+                Service::Venice => picked
+                    .client
+                    .list_models()
+                    .await?
+                    .into_iter()
+                    .find(|entry| entry.id == picked.model)
+                    .map(|entry| entry.image.parameters),
+                _ => None,
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(2), lookup)
+            .await
+            .ok()
+            .flatten()
     }
 
     /// About what `request` costs with `picked` in dollars, or `None` where nobody says.
@@ -251,7 +292,7 @@ impl Services {
             return None;
         }
 
-        let models = match self.prices.as_ref()?.list_video_models().await {
+        let models = match self.catalog.as_ref()?.list_video_models().await {
             Ok(models) => models,
             Err(error) => {
                 log::warn!("media: unable to read the video prices: {error:#}");

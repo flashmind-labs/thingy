@@ -6,7 +6,11 @@ use crate::{
     store::{TestDb, test_chat, test_turn},
     tools::media::services::Service,
 };
-use axum::{Json, Router, extract::State, routing::post};
+use axum::{
+    Json, Router,
+    extract::State,
+    routing::{get, post},
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flashmind::{
     llm::OpenRouterProvider,
@@ -92,6 +96,10 @@ impl Setup {
             reply_patch: Mutex::new(reply_patch),
         });
         let app = Router::new()
+            .route("/images/models", get(|| async { Json(json!({"data": [{
+                "id": "google/gemini-nano-banana-3",
+                "supported_parameters": {"resolution": {"type": "enum", "values": ["2K", "512", "1K"]}}
+            }]})) }))
             .route(
                 "/images",
                 post(
@@ -118,10 +126,13 @@ impl Setup {
             OpenRouterProvider::new("test-key".into()).with_base_url(url.parse().unwrap()),
         );
         let fal = Arc::new(FakeFal::default());
-        let services = Services::for_test(vec![
-            (Service::OpenRouter, openrouter),
-            (Service::Fal, fal.clone()),
-        ]);
+        let services = Services::for_test(
+            vec![
+                (Service::OpenRouter, openrouter.clone()),
+                (Service::Fal, fal.clone()),
+            ],
+            openrouter,
+        );
         let sent = SentPictures::default();
         let media = Media {
             user: user.clone(),
@@ -469,7 +480,7 @@ async fn crop_edit_rejects_incompatible_options_and_unsafe_inputs() {
 #[tokio::test]
 async fn crop_edit_keeps_a_native_photo_larger_than_the_tile_limit() {
     let green = Rgba([0, 180, 0, 255]);
-    let setup = Setup::new(solid_image(64, 64, green)).await;
+    let setup = Setup::new(solid_image(512, 512, green)).await;
     let mut bytes = Cursor::new(Vec::new());
     image::GrayImage::new(4006, 5333)
         .write_to(&mut bytes, ImageFormat::Png)
@@ -496,7 +507,8 @@ async fn crop_edit_keeps_a_native_photo_larger_than_the_tile_limit() {
         assert_eq!(refs.len(), 2);
         for picture in refs {
             let tile = decode_data_url(picture["image_url"]["url"].as_str().unwrap());
-            assert_eq!(tile.dimensions(), (60, 60));
+            // The catalog offers 512 below this model's default 1K tier.
+            assert_eq!(tile.dimensions(), (512, 512));
         }
     }
 

@@ -1,16 +1,17 @@
 //! Only the crop and its aligned guide go to the image editor.
 
-use std::io::Cursor;
+use std::{collections::BTreeMap, io::Cursor};
 
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use flashmind::types::{EDIT_BOX_SCALE, EditBox, validate_edit_boxes};
+use flashmind::types::{EDIT_BOX_SCALE, EditBox, ImageEditProfile, Provider, validate_edit_boxes};
 use image::{
     DynamicImage, GenericImage, GenericImageView, ImageDecoder, ImageFormat, ImageReader, Limits,
     RgbaImage,
     imageops::{FilterType, resize, sample_bilinear},
     math::Rect,
 };
+use serde_json::Value;
 
 use super::job::Made;
 use crate::tools::files::MAX_FILE;
@@ -19,6 +20,12 @@ const MAX_SIDE: u32 = 8192;
 const MAX_TILE_PIXELS: u32 = 4096 * 4096;
 const MAX_SOURCE_PIXELS: u32 = 32 * 1024 * 1024;
 
+pub(super) struct TileModel {
+    pub provider: Provider,
+    pub model: String,
+    pub parameters: Option<BTreeMap<String, Value>>,
+}
+
 pub(super) struct Crop {
     base: RgbaImage,
     frame: Rect,
@@ -26,7 +33,11 @@ pub(super) struct Crop {
 }
 
 impl Crop {
-    pub(super) fn prepare(images: Vec<String>, boxes: Vec<EditBox>) -> Result<(Vec<String>, Self)> {
+    pub(super) fn prepare(
+        images: Vec<String>,
+        boxes: Vec<EditBox>,
+        model: &TileModel,
+    ) -> Result<(Vec<String>, Self)> {
         ensure!(!boxes.is_empty(), "crop_edit requires edit_boxes");
         validate_edit_boxes(&boxes).map_err(anyhow::Error::msg)?;
 
@@ -45,7 +56,7 @@ impl Crop {
             .into_iter()
             .map(|bounds| region(bounds, width, height))
             .collect::<Result<Vec<_>>>()?;
-        let frame = frame(&regions, width, height)?;
+        let frame = frame(&regions, width, height, model)?;
         ensure!(
             safe_dimensions(frame.width, frame.height, MAX_TILE_PIXELS),
             "The marked area is too large for one tile. Select a smaller area."
@@ -214,7 +225,7 @@ fn region(bounds: EditBox, width: u32, height: u32) -> Result<Rect> {
     })
 }
 
-fn frame(regions: &[Rect], width: u32, height: u32) -> Result<Rect> {
+fn frame(regions: &[Rect], width: u32, height: u32, model: &TileModel) -> Result<Rect> {
     let mut bounds = *regions.first().context("crop_edit requires edit_boxes")?;
 
     for region in &regions[1..] {
@@ -229,10 +240,29 @@ fn frame(regions: &[Rect], width: u32, height: u32) -> Result<Rect> {
     // Add a quarter of the longer span on each side. Keep a square whenever the selection fits.
     let span = bounds.width.max(bounds.height);
     let padded = span + 2 * span.div_ceil(4);
-    let side = if span <= width.min(height) {
-        padded.min(width).min(height)
-    } else {
+    let available = width.min(height).min(MAX_TILE_PIXELS.isqrt());
+    let choose = |minimum| {
+        ImageEditProfile::context_tile_side(
+            &model.provider,
+            &model.model,
+            model.parameters.as_ref(),
+            minimum,
+            available,
+        )
+    };
+    // Drop optional padding before refusing a selection near an input limit.
+    let square = choose(padded.min(available))
+        .or_else(|| choose(span.min(available)))
+        .context("This selection cannot fit the model's input limits at native resolution")?;
+    let side = if span > width.min(height) {
+        // A wide or tall selection must use the original aspect ratio at the short edge.
         padded
+    } else {
+        ensure!(
+            square >= span,
+            "The marked area exceeds one tile. Select a smaller area."
+        );
+        square
     };
     let w = side.min(width);
     let h = side.min(height);
