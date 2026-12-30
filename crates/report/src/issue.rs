@@ -11,7 +11,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tokio::time::timeout;
 
-pub const REPO: &str = "flashmind-labs/beep";
+pub const REPO: &str = "flashmind-labs/thingy";
 pub const LABEL: &str = "report";
 
 const SHORT_ID: usize = 8;
