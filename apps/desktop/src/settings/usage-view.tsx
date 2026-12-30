@@ -1,14 +1,16 @@
 import { lazy, Suspense } from "react";
+import { Dropdown } from "../ui/dropdown.tsx";
 import { formatAgo } from "../ui/format.ts";
 import { Spinner } from "../ui/kit.tsx";
 import { usageColor, UsageChart } from "./usage-chart.tsx";
 import {
   agentName, allTokens, COLORED, cost, GROUPS, logLine, PERIODS, share, subjectAbout, subjectKey, subjectName, sumRows, sumTotals, tokens, usageLines, within,
-  type AgentLogEntry, type Loaded, type Period, type UsageAsk, type UsageGroup, type UsageRow, type UsageShown, type UsageState, type UsageSubject,
+  type AgentLogEntry, type Loaded, type UsageAsk, type UsageGroup, type UsageRow, type UsageShown, type UsageState, type UsageSubject,
 } from "./usage-state.ts";
 import { shortModelName } from "../chat/model-state.ts";
 
 const Explained = lazy(() => import("./explained.tsx"));
+const ALL = "";
 
 export interface UsageProps {
   state: UsageState;
@@ -70,19 +72,24 @@ function Filters({ ask, shown, pick }: { ask: UsageAsk; shown: UsageShown | null
   return <div className="us-bar">
     {period}
     <Choices label="Group by" choices={GROUPS} chosen={ask.by} pick={by => pick({ ...ask, by })} />
-    <span className="us-gap" />
-    <span className="dfilter"><select aria-label="Agent" value={ask.agent ?? ""} onChange={e => pick({ ...ask, agent: agentChoices.find(agent => agent === e.currentTarget.value) ?? null })}>
-      <option value="">All agents</option>
-      {agentChoices.map(agent => <option key={agent} value={agent}>{agentName(agent)}</option>)}
-    </select></span>
-    <span className="dfilter"><select aria-label="Model" value={ask.model ?? ""} onChange={e => pick({ ...ask, model: e.currentTarget.value || null })}>
-      <option value="">All models</option>
-      {modelChoices.map(model => <option key={model} value={model}>{shortModelName(model)}</option>)}
-    </select></span>
+    <span className="us-picks">
+      <Dropdown
+        label="Agent"
+        options={[{ id: ALL, label: "All agents" }, ...agentChoices.map(agent => ({ id: agent, label: agentName(agent) }))]}
+        value={ask.agent ?? ALL}
+        active={ask.agent !== null}
+        onChange={value => pick({ ...ask, agent: agentChoices.find(agent => agent === value) ?? null })}
+      />
+      <Dropdown
+        label="Model"
+        options={[{ id: ALL, label: "All models" }, ...modelChoices.map(model => ({ id: model, label: shortModelName(model) }))]}
+        value={ask.model ?? ALL}
+        active={ask.model !== null}
+        onChange={value => pick({ ...ask, model: value || null })}
+      />
+    </span>
   </div>;
 }
-
-const CHART_TITLES: Record<Period, string> = { day: "Tokens an hour", week: "Tokens every 3 hours", month: "Tokens a day" };
 
 function Use({ shown, ask, pick, openChat }: { shown: UsageShown; ask: UsageAsk; pick(ask: UsageAsk): void; openChat(id: string): void }) {
   const rows = shown.kind === "spans" ? shown.use.rows : sumRows(shown.metrics[ask.period]);
@@ -102,7 +109,7 @@ function Use({ shown, ask, pick, openChat }: { shown: UsageShown; ask: UsageAsk;
   return <>
     <Tiles rows={rows} />
     {shown.kind === "spans"
-      ? <OverTime period={shown.ask.period} starts={shown.starts} rows={rows} />
+      ? <UsageChart period={shown.ask.period} starts={shown.starts} lines={usageLines(rows)} />
       : <p className="dmuted">Update the Thingy server to see tokens over time, and by model, provider and chat.</p>}
     <UsageTable by={by} rows={rows} open={open} />
   </>;
@@ -120,18 +127,6 @@ function Tiles({ rows }: { rows: UsageRow[] }) {
   return <dl className="us-tiles" aria-label="Totals">
     {tiles.map(([label, value, note]) => <div key={label}><dt>{label}</dt><dd><b>{value}</b><small>{note}</small></dd></div>)}
   </dl>;
-}
-
-function OverTime({ period, starts, rows }: { period: Period; starts: number[]; rows: UsageRow[] }) {
-  const lines = usageLines(rows), title = CHART_TITLES[period];
-
-  return <>
-    <h4 className="us-h">{title}</h4>
-    <ul className="us-key" aria-label="Lines">
-      {lines.map((line, i) => <li key={i} style={usageColor(line.color)}><i /><span>{line.name}</span></li>)}
-    </ul>
-    <UsageChart period={period} starts={starts} lines={lines} label={title} />
-  </>;
 }
 
 const TABLE_TITLES: Record<UsageGroup, [title: string, column: string]> = {

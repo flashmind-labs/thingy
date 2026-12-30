@@ -119,22 +119,78 @@ export const NEW_USAGE: UsageState = { ask: { period: "day", by: "agent", agent:
 
 export const GROUPS: ReadonlyArray<[UsageGroup, string]> = [["agent", "Agent"], ["model", "Model"], ["provider", "Provider"], ["chat", "Chat"]];
 
-const HOUR_MS = 3_600_000;
+const HALF_HOUR_MS = 1_800_000;
+const DAY_HOURS = Array.from({ length: 24 }, (_, hour) => hour);
+const THREE_HOURS = [0, 3, 6, 9, 12, 15, 18, 21];
 
-/// When the time spans of `period` begin, up to `now`: each hour, every 3 hours, or each day, on
-/// the user's own clock.
+/// When the time spans of `period` begin, up to `now`: every 30 minutes for 24 hours,
+/// each hour for 7 days, or every 3 hours for 30 days, on the user's own clock.
 export function spanStarts(period: Period, now: number): number[] {
   const at = new Date(now);
 
   if (period === "day") {
-    const hour = new Date(now).setMinutes(0, 0, 0);
-    return Array.from({ length: 24 }, (_, i) => hour - (23 - i) * HOUR_MS);
+    at.setMinutes(at.getMinutes() < 30 ? 0 : 30, 0, 0);
+    const slot = at.getTime();
+    return Array.from({ length: 48 }, (_, i) => slot - (47 - i) * HALF_HOUR_MS);
   }
 
-  const [days, hours] = period === "week" ? [7, [0, 3, 6, 9, 12, 15, 18, 21]] : [30, [0]];
-  return Array.from({ length: days }, (_, i) => at.getDate() - (days - 1 - i))
-    .flatMap(day => hours.map(hour => new Date(at.getFullYear(), at.getMonth(), day, hour).getTime()))
-    .filter(start => start <= now);
+  const [days, hours] = period === "week" ? [7, DAY_HOURS] : [30, THREE_HOURS];
+  const starts: number[] = [];
+
+  for (let i = 0; i < days; i++) {
+    const day = at.getDate() - (days - 1 - i);
+    for (const hour of hours) {
+      const start = new Date(at.getFullYear(), at.getMonth(), day, hour).getTime();
+      if (start > now) break;
+      // Keep strictly rising across DST spring-forward boundaries.
+      if (starts.length === 0 || start > (starts[starts.length - 1] ?? 0)) starts.push(start);
+    }
+  }
+
+  return starts;
+}
+
+/// Minutes one fetched span of `period` covers.
+export function spanMinutes(period: Period): number {
+  switch (period) {
+    case "day": return 30;
+    case "week": return 60;
+    case "month": return 180;
+  }
+}
+
+/// How many fetched spans one drawn point combines so `count` spans fit in `most` points.
+export function spanGroup(period: Period, count: number, most: number): number {
+  const choices = period === "day" ? [1, 2, 4] : period === "week" ? [1, 2, 3, 6, 12, 24] : [1, 2, 4, 8];
+  return choices.find(group => Math.ceil(count / group) <= most) ?? choices[choices.length - 1] ?? 1;
+}
+
+/// Combines every `group` adjacent spans into one point for the chart.
+export function groupSpans(starts: number[], lines: UsageLine[], group: number): { starts: number[]; lines: UsageLine[] } {
+  if (group <= 1 || starts.length <= 1) return { starts, lines };
+
+  const groupedStarts: number[] = [];
+  for (let i = 0; i < starts.length; i += group) groupedStarts.push(starts[i] ?? 0);
+
+  const groupedLines = lines.map(line => {
+    const grouped: number[] = [];
+    for (let i = 0; i < starts.length; i += group) {
+      let sum = 0;
+      for (let j = i; j < Math.min(i + group, starts.length); j++) sum += line.tokens[j] ?? 0;
+      grouped.push(sum);
+    }
+    return { ...line, tokens: grouped };
+  });
+
+  return { starts: groupedStarts, lines: groupedLines };
+}
+
+/// "Tokens every 30 minutes", "Tokens an hour", "Tokens every 3 hours" or "Tokens a day".
+export function chartTitle(minutes: number): string {
+  if (minutes < 60) return `Tokens every ${minutes} minutes`;
+  if (minutes === 60) return "Tokens an hour";
+  if (minutes === 24 * 60) return "Tokens a day";
+  return `Tokens every ${minutes / 60} hours`;
 }
 
 /// `page` with the older entries of `older` after it.

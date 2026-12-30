@@ -624,8 +624,24 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .us[aria-busy="true"] { opacity: .55 }
 .us-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 14px }
 .us-bar .dsegs { margin: 0 }
-.us-bar select { width: 104px; text-overflow: ellipsis }
-.us-gap { flex: 1 }
+.us-picks { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-left: auto }
+/* Shared single-choice dropdowns. React Aria owns focus, selection and dismissal. */
+.dropdown-trigger { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 28px; max-width: 200px; white-space: nowrap; cursor: pointer }
+.dropdown-trigger > span { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.dropdown-trigger > svg { flex: none; width: 12px; height: 12px; color: var(--muted) }
+.dropdown-trigger[data-pressed], .dropdown-trigger[aria-expanded="true"] { background: color-mix(in srgb, var(--fg) 9%, transparent); color: var(--fg) }
+.dropdown-trigger[data-filtered] { color: var(--fg); background: color-mix(in srgb, var(--accent) 12%, transparent) }
+.dropdown-trigger[data-filtered]:hover { background: color-mix(in srgb, var(--accent) 18%, transparent) }
+.dropdown-trigger[data-focus-visible] { outline: 2px solid var(--accent); outline-offset: 2px }
+.dropdown-trigger[data-disabled] { opacity: .5; cursor: default }
+.dropdown-popover { z-index: 60; display: flex; flex-direction: column; min-width: 190px; max-width: min(300px, calc(100vw - 16px)); padding: 5px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--elev); color: var(--fg); box-shadow: var(--shadow-pop, 0 8px 24px color-mix(in srgb, var(--shade) 35%, transparent)); font: 12.5px var(--body, inherit) }
+.dropdown-menu { outline: none; max-height: 320px; min-height: 0; overflow: auto }
+.dropdown-option { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 5px 9px; border-radius: var(--radius-sm); outline: none; cursor: pointer }
+.dropdown-option[data-focused], .dropdown-option[data-hovered] { background: color-mix(in srgb, var(--fg) 8%, transparent) }
+.dropdown-check { display: grid; place-items: center; width: 14px; flex: none; visibility: hidden; color: var(--accent) }
+.dropdown-option[data-selected] .dropdown-check { visibility: visible }
+.dropdown-option[data-selected] { font-weight: 500 }
+.dropdown-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .us-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; margin: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; background: var(--border) }
 .us-tiles > div { padding: 12px 14px; background: var(--surface) }
 .us-tiles :is(dt, small) { color: var(--muted); font-size: 12px; line-height: 17px }
