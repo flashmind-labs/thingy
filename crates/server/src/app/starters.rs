@@ -4,7 +4,7 @@ use super::{App, TurnKind};
 use crate::agent::metering::for_job;
 use crate::{
     account::user::User,
-    memory::starters::{Done, LocalTime, MAX_DONE, MemoryNote, StarterContext},
+    memory::starters::{Done, LocalTime, MAX_DONE, MAX_MEMORIES, MemoryNote, StarterContext},
     protocol::PromptSuggestions,
 };
 use chrono::Utc;
@@ -28,14 +28,13 @@ impl App {
 
 /// What the model is told; a `refresh` also gets the set it replaces.
 async fn starter_context(user: &User, refresh: bool) -> StarterContext {
-    let today = user.today().await;
     let shown = if refresh {
         user.shown_starters().await
     } else {
         Vec::new()
     };
     let (memories, sessions, apps, actions) = tokio::join!(
-        user.memory_rows(),
+        user.newest_memories(MAX_MEMORIES),
         user.sessions(),
         user.apps(),
         user.recent_actions(MAX_DONE as i64)
@@ -51,7 +50,6 @@ async fn starter_context(user: &User, refresh: bool) -> StarterContext {
     let memories = memories
         .unwrap_or_default()
         .into_iter()
-        .filter(|memory| !memory.valid.ended(today))
         .map(|memory| MemoryNote {
             category: memory.category,
             content: memory.content,

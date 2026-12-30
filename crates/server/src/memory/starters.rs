@@ -27,7 +27,7 @@ pub(crate) const STARTER_REFRESH_WINDOW: Duration = Duration::from_secs(10 * 60)
 const COUNT: usize = 4;
 const MAX_TITLE_CHARS: usize = 28;
 const MAX_PROMPT_CHARS: usize = 400;
-const MAX_MEMORIES: usize = 40;
+pub(crate) const MAX_MEMORIES: usize = 40;
 const MAX_MEMORY_CHARS: usize = 200;
 const MAX_TITLES: usize = 8;
 /// How many recent actions the model sees.

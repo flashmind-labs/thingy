@@ -12,7 +12,7 @@ use crate::{
         AgentAction, AgentName, CompactionSettings, LanguageChoice, Memory, ModelUse,
         SpeakingLanguages,
     },
-    store::{Fact, MEMORY_CATEGORIES, MemoryKind, MemoryRow, Noted, SkillPatch, SkillRow},
+    store::{Fact, MemoryKind, MemoryRow, Noted, Pick, SkillPatch, SkillRow},
     tools::skill_folder,
     voice::stt::{Languages, SPEAKING_CHOICES},
 };
@@ -180,13 +180,8 @@ impl User {
             return Ok(0);
         }
 
-        let rows: Vec<MemoryRow> = self
-            .memory_rows()
-            .await?
-            .into_iter()
-            .filter(|row| !MEMORY_CATEGORIES.contains(&row.category.as_str()))
-            .take(MAX_FILED)
-            .collect();
+        let mut rows = self.picked_memories(Pick::Unfiled).await?;
+        rows.truncate(MAX_FILED);
         let filed: Vec<(String, &str)> = stream::iter(rows)
             .map(|row| async move { self.file(&row.content).await.map(|c| (row.id, c)) })
             .buffer_unordered(FILE_CONCURRENCY)
@@ -215,7 +210,25 @@ impl User {
 
     /// Every memory of the user, most recently changed first.
     pub async fn memory_rows(&self) -> Result<Vec<MemoryRow>> {
-        self.store.memory_rows(&self.key).await
+        self.picked_memories(Pick::All).await
+    }
+
+    /// The memories of the user in `pick`, most recently changed first.
+    pub(crate) async fn picked_memories(&self, pick: Pick) -> Result<Vec<MemoryRow>> {
+        self.store.memory_rows(&self.key, pick).await
+    }
+
+    /// When each memory in `pick` last changed.
+    pub(crate) async fn memory_changes(&self, pick: Pick) -> Result<Vec<Option<DateTime<Utc>>>> {
+        self.store.memory_changes(&self.key, pick).await
+    }
+
+    /// The `limit` most recently changed memories that are not over.
+    pub(crate) async fn newest_memories(&self, limit: usize) -> Result<Vec<MemoryRow>> {
+        let today = self.today().await;
+        self.store
+            .newest_memories(&self.key, today, None, None, limit)
+            .await
     }
 
     /// The memory profile for a chat's context, `None` when it is empty.

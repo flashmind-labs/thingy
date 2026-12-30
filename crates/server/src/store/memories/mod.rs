@@ -6,10 +6,14 @@ pub(crate) use meta::time_text;
 use meta::{Meta, expiry, meta_map, now_text, owned_by, row_from};
 pub use scope::Scope;
 
+mod checks;
 mod graph;
 mod improvements;
+mod pages;
 pub(crate) use improvements::Improvement;
+pub(crate) use pages::Pick;
 mod search;
+pub(super) use checks::init_checks;
 pub(super) use graph::init_graph;
 pub(crate) use graph::{Candidates, ObservationWrite};
 mod spaces;
@@ -40,7 +44,7 @@ use uuid::Uuid;
 
 /// Memories whose days are over are kept this long, then deleted.
 const ENDED_KEPT_DAYS: u64 = 30;
-/// Most memories read for one user at once.
+/// Most memories one improvement job covers.
 pub(crate) const MAX_ROWS: usize = 10_000;
 
 const USER: &str = "user";
@@ -467,20 +471,6 @@ impl Store {
         .await
     }
 
-    /// Every memory of a user, most recently changed first.
-    pub(crate) async fn memory_rows(&self, user: &UserKey) -> Result<Vec<MemoryRow>> {
-        let records = self
-            .memories
-            .any()
-            .records()
-            .filter(USER, user.as_ref())
-            .limit(MAX_ROWS)
-            .await?;
-        let mut rows: Vec<MemoryRow> = records.into_iter().map(MemoryRow::from).collect();
-        rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-        Ok(rows)
-    }
-
     /// Marks the log `id` merged into the summary `by`, keeping its change date; returns whether it changed.
     pub(crate) async fn set_merged(&self, user: &UserKey, id: &str, by: &str) -> Result<bool> {
         self.retag(user, id, |row| row.merged_into = Some(by.to_owned()))
@@ -590,7 +580,7 @@ impl Store {
     /// Every memory for the Memories screen, most recently changed first.
     /// A memory learned in a chat names it while the user still has it.
     pub(crate) async fn list_memories(&self, user: &UserKey) -> Result<Vec<Memory>> {
-        let rows = self.memory_rows(user).await?;
+        let rows = self.memory_rows(user, Pick::All).await?;
         let chat_of = |row: &MemoryRow| {
             row.origin
                 .as_ref()

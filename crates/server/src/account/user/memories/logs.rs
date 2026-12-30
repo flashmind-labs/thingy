@@ -7,7 +7,7 @@ use crate::{
     memory::memories::{LOG_MERGE_SYSTEM, clip, local_hour, log_merge_prompt},
     memory::starters::Generator,
     protocol::{AgentAction, AgentName, MemorySource},
-    store::{Fact, MemoryKind, MemoryRow, Origin, Scope, merge_refs},
+    store::{Fact, MemoryKind, MemoryRow, Origin, Pick, Scope, merge_refs},
 };
 use anyhow::{Result, bail};
 use chrono::{NaiveDate, Utc};
@@ -54,11 +54,7 @@ impl User {
         let recent_since = within.map(|within| now - within);
         let mut clusters: BTreeMap<(Uuid, NaiveDate), Vec<MemoryRow>> = BTreeMap::new();
 
-        for row in self.memory_rows().await? {
-            if !row.kind.is_log() || row.merged_into.is_some() {
-                continue;
-            }
-
+        for row in self.picked_memories(Pick::UnmergedLogs).await? {
             let Some(chat) = row
                 .origin
                 .as_ref()

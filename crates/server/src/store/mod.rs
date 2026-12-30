@@ -112,7 +112,7 @@ pub use listeners::{ListenerRow, NewListener, UpdateListener};
 pub use location::Location;
 pub use members::{Access, Seat};
 pub(crate) use memories::MAX_ROWS as MAX_MEMORY_ROWS;
-pub(crate) use memories::{Candidates, Improvement, Moved, ObservationWrite, time_text};
+pub(crate) use memories::{Candidates, Improvement, Moved, ObservationWrite, Pick, time_text};
 pub use memories::{Fact, Scope, Scored, Superseded, WORDS, WORDS_32, WordEmbedder};
 pub use merge::{Invite, Inviter, Merge, MergeInto};
 pub use messages::{Role, Step, StepBody, StepThought, StoredBody, StoredMessage, TurnRecord};
@@ -199,6 +199,7 @@ impl Store {
         let memories = memories::Spaces::connect(&pool, embedders).await?;
         memories.adopt_legacy(&pool).await?;
         memories::init_graph(&pool).await?;
+        memories::init_checks(&pool).await?;
         memories::backfill_times(&pool).await?;
         let access = Arc::new(Self::load_access(&pool).await?);
         Ok(Self {

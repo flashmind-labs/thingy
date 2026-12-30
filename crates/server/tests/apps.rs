@@ -11,7 +11,7 @@ use chrono::{Days, Utc};
 use flashmind::cron::{CronJob, CronRegistry, JobSchedule};
 use flashmind::types::{
     AgentLlmConfig, CompletionRequest, CompletionStream, ContentPart, FinishReason, LlmProvider,
-    Provider, Role, StreamEvent, SttRequest, TokenUsage,
+    Provider, ReasoningLevel, Role, StreamEvent, SttRequest, TokenUsage,
 };
 use futures::StreamExt;
 use iroh::{EndpointId, SecretKey};
@@ -31,6 +31,7 @@ use thingy_server::{
     api::http,
     app::{App, Reach, ServerTools, UserNotice, admin},
     browser::BrowserHost,
+    memory::starters::Generator,
     protocol::{
         AddHighlight, AddMcpServer, AgentName, ApiError, AppEvent, BrowserEvent, BrowserInput,
         CancelRun, Chat, CreateCron, DeleteLocation, DeletePlace, DeleteTurnsFrom, DeviceKind,
@@ -52,7 +53,7 @@ use thingy_server::{
     push::Pulse,
     routines::cron,
     routines::wake::{self, Event as WakeEvent},
-    store::{CreateRun, Fact, MemoryKind, NewPlace, TestDb},
+    store::{CreateRun, Fact, MemoryKind, NewPlace, Scope, TestDb},
     tools::Transitous,
 };
 use tokio::{
@@ -118,10 +119,11 @@ impl LlmProvider for ProviderStub {
             })
             .collect();
 
-        // Forgets all it is shown.
+        // Forgets all it is shown but what the user said themselves.
         if system.starts_with("You tidy the long-term memory") {
             let ops: Vec<_> = listed
                 .iter()
+                .filter(|(_, line)| !line.contains(", user, "))
                 .map(|(id, _)| json!({"op": "forget", "id": id}))
                 .collect();
             return Box::pin(async_stream::stream! {
@@ -1065,6 +1067,105 @@ async fn past_plans_and_events_are_found_by_when_they_happened() {
     assert!(on(&met).await.contains("Luis"));
 
     h.app.shutdown().await;
+}
+
+/// The stub model forgets every learned memory it is shown, so those left are what no pass read.
+#[tokio::test]
+async fn cleanup_reaches_old_memories_and_reads_past_ten_thousand() {
+    let h = Harness::new().await;
+    let user = h.app.user(&h.alice_id).unwrap();
+    let mut db = h.db.connection().await.unwrap();
+
+    // More of the user's own words than one pass reads, which it may not forget, and a big project.
+    for (from, to, scope) in [(1, 210, ""), (211, 10_300, "project:bulk")] {
+        sqlx::query(
+            "WITH made AS (
+                 INSERT INTO memories (id, content, created_at)
+                 SELECT gen_random_uuid()::text, 'Filler ' || n, 1000 + n FROM generate_series($1, $2) n
+                 RETURNING id
+             )
+             INSERT INTO memory_meta (memory_id, key, value)
+             SELECT id, key, value FROM made, (VALUES ('user', $3), ('source', 'user'), ('kind', 'fact'),
+                 ('category', 'work'), ('updated', '2025-01-01 00:00:00'), ('scope', $4)) AS meta (key, value)
+             WHERE value <> ''",
+        )
+        .bind(from)
+        .bind(to)
+        .bind(&h.alice_id)
+        .bind(scope)
+        .execute(&mut db)
+        .await
+        .unwrap();
+    }
+
+    // As autovacuum does on a live server; without it the planner guesses at the rows just added.
+    sqlx::query("ANALYZE").execute(&mut db).await.unwrap();
+
+    let mut ids = Vec::new();
+
+    for (content, source) in [
+        ("Collects rare stamps", MemorySource::Learned {}),
+        ("Collects rare stamps and coins", MemorySource::Learned {}),
+        ("Lives near the harbour", MemorySource::Learned {}),
+        ("Plays chess", MemorySource::Learned {}),
+        ("Collects rare stamps from Peru", MemorySource::User {}),
+    ] {
+        let fact = Fact {
+            content,
+            category: None,
+            source,
+            valid: None,
+            origin: None,
+            scope: None,
+            at: None,
+            kind: None,
+            refs: Vec::new(),
+        };
+        ids.push(user.add_memory(fact).await.unwrap());
+    }
+
+    // All but the last are the oldest there are, and the harbour is in the profile.
+    sqlx::query(
+        "UPDATE memory_meta SET value = '2020-01-01 00:00:00' WHERE key = 'updated' AND memory_id = ANY($1)",
+    )
+    .bind(&ids[..4])
+    .execute(&mut db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO memory_meta (memory_id, key, value) VALUES ($1, 'core', '1')")
+        .bind(&ids[2])
+        .execute(&mut db)
+        .await
+        .unwrap();
+    assert_eq!(user.memory_rows().await.unwrap().len(), 10_305);
+
+    let llm = AgentLlmConfig::new("openai:test".parse().unwrap());
+    let generator = Generator {
+        provider: &*h.provider,
+        llm: &llm,
+        user: &h.alice_id,
+        reasoning: ReasoningLevel::Off,
+    };
+    let learned = async || {
+        let mut left: Vec<String> = user
+            .memory_rows()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|row| row.source == MemorySource::Learned {})
+            .map(|row| row.content)
+            .collect();
+        left.sort();
+        left
+    };
+
+    // The first pass reads the profile, and the old memories closest to the new one.
+    user.curate_scope(generator, &Scope::User).await.unwrap();
+    assert_eq!(learned().await, ["Plays chess"]);
+
+    // The next one starts with what no pass has read.
+    user.curate_scope(generator, &Scope::User).await.unwrap();
+    assert!(learned().await.is_empty());
 }
 
 #[tokio::test]

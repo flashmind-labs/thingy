@@ -314,10 +314,9 @@ impl Store {
              JOIN memories m ON m.id=o.memory_id
              WHERE (o.reviewed OR o.observation IS NOT NULL)
                AND (m.expires_at IS NULL OR m.expires_at > extract(epoch FROM now()))
-             ORDER BY m.created_at DESC, m.id LIMIT $2",
+             ORDER BY m.created_at DESC, m.id",
         )
         .bind(user.as_ref())
-        .bind(i64::try_from(super::MAX_ROWS)?)
         .fetch_all(&self.pool)
         .await?;
         let mut audit = MemoryAudit {

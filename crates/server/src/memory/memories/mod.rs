@@ -73,8 +73,12 @@ const PURGE_SWEEP: Duration = Duration::from_secs(60 * 60);
 
 /// A learned skill nobody loaded for this long is switched off.
 pub const SKILL_IDLE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-/// Newest memories one curation pass reads.
+/// Most memories one curation pass reads.
 pub(crate) const MAX_CURATED: usize = 200;
+/// How many of them, those waiting longest, are read beside their closest memories.
+pub(crate) const CURATED_SEEDS: usize = 50;
+/// Closest memories read beside each of those.
+pub(crate) const CLOSEST_PER_SEED: usize = 2;
 const MAX_CURATE_OPS: usize = 40;
 /// Most memories curation may put in the profile.
 const MAX_CORE: usize = 15;

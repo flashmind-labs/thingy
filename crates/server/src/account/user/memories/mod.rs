@@ -6,23 +6,26 @@ use crate::protocol::{AgentAction, AgentName};
 use crate::{
     memory::memories::embeddings::Cut,
     memory::memories::{
-        CURATE_MAX_TOKENS, CURATE_TIMEOUT, Change, CurateOp, Exchange, Hit, LEARN_RULES, LearnKind,
-        LearnOp, Learned, MAX_CURATED, MAX_SCOPES_PER_SWEEP, READING_LEARN_TIMEOUT, Reading,
-        Remembered, Signal, Step, asks_about_past, clip, core_ids, crowded_scopes, curate_prompt,
-        curate_system, curation_needs, current, hit, parse_curation, parse_learn_ops,
-        plan_curation, reading_prompt, settle,
+        CLOSEST_PER_SEED, CURATE_MAX_TOKENS, CURATE_TIMEOUT, CURATED_SEEDS, Change, CurateOp,
+        Exchange, Hit, LEARN_RULES, LearnKind, LearnOp, Learned, MAX_CURATED, MAX_SCOPES_PER_SWEEP,
+        READING_LEARN_TIMEOUT, Reading, Remembered, Signal, Step, asks_about_past, clip, core_ids,
+        crowded_scopes, curate_prompt, curate_system, curation_needs, current, hit, parse_curation,
+        parse_learn_ops, plan_curation, reading_prompt, settle,
     },
     memory::starters::{Generator, background_paused},
     protocol::{EmbeddingSettings, MemorySource},
     store::{
-        Candidates, Fact, MAX_MEMORY_ROWS, MemoryKind, MemoryRef, MemoryRow, Moved, Origin, Scope,
-        Scored, Superseded, merge_refs, time_text,
+        Candidates, Fact, MemoryKind, MemoryRef, MemoryRow, Moved, Origin, Pick, Scope, Scored,
+        Superseded, merge_refs, time_text,
     },
 };
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use chrono::{DateTime, Utc};
 use flashmind::memory::search::rrf_fuse;
-use std::{collections::HashMap, time::Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Instant,
+};
 use uuid::Uuid;
 
 mod improvements;
@@ -328,13 +331,10 @@ impl User {
 
         if query.is_empty() {
             return Ok(self
-                .memory_rows()
+                .store
+                .newest_memories(&self.key, today, category, scope, limit)
                 .await?
                 .into_iter()
-                .filter(holds)
-                .filter(|row| category.is_none_or(|c| row.category == c))
-                .filter(|row| scope.is_none_or(|scope| row.scope == *scope))
-                .take(limit)
                 .map(hit)
                 .collect());
         }
@@ -699,35 +699,78 @@ impl User {
     async fn curated_rows(&self) -> Result<Vec<MemoryRow>> {
         let today = self.today().await;
         Ok(self
-            .memory_rows()
+            .picked_memories(Pick::Curated)
             .await?
             .into_iter()
-            .filter(|row| {
-                !row.kind.is_record() && !(row.kind == MemoryKind::Plan && row.valid.ended(today))
-            })
+            .filter(|row| !(row.kind == MemoryKind::Plan && row.valid.ended(today)))
             .collect())
     }
 
-    /// Curates one scope, keeping what it replaces as history; returns how many changed.
+    /// The part of `rows`, all in one scope, that one pass reads: every one when they fit, else
+    /// the profile, then those waiting longest for curation beside the ones closest to them.
+    async fn curation_batch(&self, rows: Vec<MemoryRow>) -> Result<Vec<MemoryRow>> {
+        if rows.len() <= MAX_CURATED {
+            return Ok(rows);
+        }
+
+        let checks = self.store.memory_checks(&self.key).await?;
+        let waiting = waiting_longest(&rows, &checks);
+        let seeds = &waiting[..waiting.len().min(CURATED_SEEDS)];
+        let all: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+        let close = self
+            .store
+            .closest_among(&self.key, seeds, &all, CLOSEST_PER_SEED)
+            .await?;
+
+        // The pass picks the profile among what it reads, so it must see what is in it now.
+        let core = rows
+            .iter()
+            .filter(|row| row.core)
+            .map(|row| row.id.as_str());
+        let mut batch: HashSet<&str> = HashSet::new();
+
+        for id in core
+            .chain(seeds.iter().copied())
+            .chain(close.iter().map(String::as_str))
+            .chain(waiting.iter().copied())
+        {
+            if batch.len() == MAX_CURATED {
+                break;
+            }
+
+            batch.insert(id);
+        }
+
+        let batch: HashSet<String> = batch.into_iter().map(str::to_owned).collect();
+        Ok(rows
+            .into_iter()
+            .filter(|row| batch.contains(&row.id))
+            .collect())
+    }
+
+    /// Curates one scope, or the part of a big one that waited longest, keeping what it replaces
+    /// as history; returns how many changed.
     pub async fn curate_scope(&self, generator: Generator<'_>, scope: &Scope) -> Result<usize> {
         let rows: Vec<MemoryRow> = self
             .curated_rows()
             .await?
             .into_iter()
             .filter(|row| row.scope == *scope)
-            .take(MAX_CURATED)
             .collect();
-        self.curate_rows(generator, scope, rows, Pass::Full).await
+        let rows = self.curation_batch(rows).await?;
+        let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
+        let curated = self.curate_rows(generator, scope, rows, Pass::Full).await;
+
+        // After a failure too, so memories the model fails on do not hold back the rest.
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        self.store.mark_checked(&self.key, &ids).await?;
+        curated
     }
 
     /// Curates every existing memory once, in batches of one category so duplicates meet,
-    /// then picks the profile from the user's newest memories; returns how many changed.
+    /// then picks the profile; returns how many changed.
     pub(crate) async fn tidy_memories(&self, generator: Generator<'_>) -> Result<usize> {
         let rows = self.curated_rows().await?;
-        ensure!(
-            rows.len() < MAX_MEMORY_ROWS,
-            "too many memories for a complete tidy pass"
-        );
         let mut groups: HashMap<(Scope, String), Vec<MemoryRow>> = HashMap::new();
 
         for row in rows {
@@ -751,6 +794,7 @@ impl User {
 
         for ((scope, _), rows) in groups {
             for batch in rows.chunks(MAX_CURATED) {
+                let ids: Vec<&str> = batch.iter().map(|row| row.id.as_str()).collect();
                 let mut batch = batch.to_vec();
 
                 if scope == Scope::User {
@@ -765,6 +809,7 @@ impl User {
                 changed += self
                     .curate_rows(generator, &scope, batch, Pass::Tidy)
                     .await?;
+                self.store.mark_checked(&self.key, &ids).await?;
             }
         }
 
@@ -775,10 +820,6 @@ impl User {
     /// Reviews every existing memory in bounded batches, applying only splits.
     pub(crate) async fn split_existing_memories(&self, generator: Generator<'_>) -> Result<usize> {
         let rows = self.curated_rows().await?;
-        ensure!(
-            rows.len() < MAX_MEMORY_ROWS,
-            "too many memories for a complete split pass"
-        );
         let mut scopes: HashMap<Scope, Vec<MemoryRow>> = HashMap::new();
 
         for row in rows {
@@ -1072,6 +1113,27 @@ impl User {
     pub(crate) async fn heal_memory_vectors(&self, batch: usize) -> Result<usize> {
         self.store.heal_vectors(&self.key, batch).await
     }
+}
+
+/// The ids of `rows` in the order curation should read them: never read or changed since first,
+/// newest first as `rows` are, then by how long ago they were read.
+fn waiting_longest<'a>(
+    rows: &'a [MemoryRow],
+    checks: &HashMap<String, DateTime<Utc>>,
+) -> Vec<&'a str> {
+    let read_at = |row: &MemoryRow| {
+        checks
+            .get(&row.id)
+            .copied()
+            .filter(|read| row.changed_at().is_none_or(|changed| changed <= *read))
+    };
+    let mut waiting: Vec<(Option<DateTime<Utc>>, &str)> = rows
+        .iter()
+        .map(|row| (read_at(row), row.id.as_str()))
+        .collect();
+    // Stable, and `None` sorts first.
+    waiting.sort_by_key(|(read, _)| *read);
+    waiting.into_iter().map(|(_, id)| id).collect()
 }
 
 /// What one curation pass over some memories may do.

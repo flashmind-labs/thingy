@@ -20,7 +20,7 @@ use crate::{
     },
     protocol::{MemoryLink, PersonRelation, ProfileActivityEvent, ProfileSection, ProfileSource},
     store::{
-        Location, MemoryRow, NewPersonProfile, NewProfileEntry, PersonProfileRow,
+        Location, MemoryRow, NewPersonProfile, NewProfileEntry, PersonProfileRow, Pick,
         ProfileCurationState, ProfileEntryRow, SavedPlace, Scope,
     },
 };
@@ -175,16 +175,11 @@ const PROFILE_CHANGES: usize = 5;
 const PROFILE_STALE: TimeDelta = TimeDelta::days(7);
 
 async fn needs_curation(user: &User) -> Result<bool> {
-    let (state, rows, audit) = tokio::try_join!(
+    let (state, changed_at, audit) = tokio::try_join!(
         user.profile_curation_state(),
-        user.memory_rows(),
+        user.memory_changes(Pick::Lasting),
         user.memory_audit()
     )?;
-    let changed_at: Vec<Option<DateTime<Utc>>> = rows
-        .iter()
-        .filter(|row| row.scope == Scope::User && !row.kind.is_episode())
-        .map(MemoryRow::changed_at)
-        .collect();
     let relations = audit.links.iter().filter(|l| l.scope.is_empty()).count();
 
     Ok(due(&state, &changed_at, relations, Utc::now()))
@@ -291,8 +286,8 @@ async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Resu
         }
     }
 
-    let (rows, audit, entries, people, location, places, timezone) = tokio::try_join!(
-        user.memory_rows(),
+    let (user_memories, audit, entries, people, location, places, timezone) = tokio::try_join!(
+        user.picked_memories(Pick::Lasting),
         user.memory_audit(),
         user.list_profile_entries(),
         user.list_person_profiles(),
@@ -301,10 +296,6 @@ async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Resu
         user.get_timezone(),
     )?;
 
-    let user_memories: Vec<MemoryRow> = rows
-        .into_iter()
-        .filter(|row| row.scope == Scope::User && !row.kind.is_episode())
-        .collect();
     let user_links: Vec<MemoryLink> = audit
         .links
         .into_iter()
@@ -454,15 +445,9 @@ async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Resu
 
     if result.is_ok() || has_curated {
         let (final_mem_count, final_obs_count) =
-            match tokio::try_join!(user.memory_rows(), user.memory_audit()) {
-                Ok((final_rows, final_audit)) => (
-                    i32::try_from(
-                        final_rows
-                            .iter()
-                            .filter(|row| row.scope == Scope::User && !row.kind.is_episode())
-                            .count(),
-                    )
-                    .unwrap_or(i32::MAX),
+            match tokio::try_join!(user.memory_changes(Pick::Lasting), user.memory_audit()) {
+                Ok((final_memories, final_audit)) => (
+                    i32::try_from(final_memories.len()).unwrap_or(i32::MAX),
                     i32::try_from(
                         final_audit
                             .links
