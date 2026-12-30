@@ -79,7 +79,12 @@ impl Frames {
             page,
             loaded: false,
         });
-        format!("{SCHEME}://localhost/{key}/{INDEX}")
+        // Android WebView routes custom protocols through local HTTP hosts.
+        if cfg!(target_os = "android") {
+            format!("http://{SCHEME}.localhost/{key}/{INDEX}")
+        } else {
+            format!("{SCHEME}://localhost/{key}/{INDEX}")
+        }
     }
 
     /// Whether `url` is a page's address that has not loaded yet. It is used up.

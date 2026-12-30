@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { openDesktop } from "./harness.ts";
@@ -99,8 +100,9 @@ const pageHtml = `<!doctype html><script src="thingy.js"></script>
 </script>`;
 
 async function openPageDashboard(page: Page, responses: Record<string, unknown> = {}) {
+  const csp: string = JSON.parse(readFileSync(new URL("../../../mobile/src-tauri/tauri.conf.json", import.meta.url), "utf8")).app.security.csp;
   let loads = 0;
-  await page.route("https://board.test/**", async route => {
+  await page.route("http://thingyboard.localhost/**", async route => {
     const script = new URL(route.request().url()).pathname.endsWith("/thingy.js");
     if (!script) loads++;
     await route.fulfill(script
@@ -111,10 +113,10 @@ async function openPageDashboard(page: Page, responses: Record<string, unknown> 
     status: linked,
     list_dashboards: [pageDashboard],
     get_dashboard: pageDashboard,
-    open_dashboard_page: "https://board.test/key/index.html",
+    open_dashboard_page: "http://thingyboard.localhost/key/index.html",
     query_dashboard_data: JSON.stringify({ total: 42 }),
     ...responses,
-  });
+  }, "full", csp);
   await page.locator(".cc-grp.dashboards").getByRole("button", { name: "Sales page" }).click();
   return { frame: page.frameLocator("iframe.dash-frame"), loads: () => loads };
 }
