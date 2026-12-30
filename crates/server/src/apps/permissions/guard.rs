@@ -356,12 +356,11 @@ impl InterruptPayload for ApprovalPayload {
 }
 
 /// The result recorded for a call the user denied.
-pub(crate) const DENIED: &str =
-    "Not done: the user denied it. Say so briefly and do not try again unless they ask.";
+pub(crate) const DENIED: &str = "Not done: the user denied it. Stop and say so briefly or \
+     ask how to follow up. Do not try again unless they ask.";
 
 /// The result recorded for a call left unanswered when the user wrote again.
-pub(crate) const SKIPPED: &str = "Not done: the user did not allow this and sent a new message \
-     instead. Do not retry unless they ask.";
+pub(crate) const SKIPPED: &str = "Not done: the user sent a new message instead of answering.";
 
 /// The result for a call left unanswered when a routine's turn took its card away.
 pub(crate) const SUPERSEDED: &str = "Not done: a routine ran in this chat before the user \

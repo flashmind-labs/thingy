@@ -8,6 +8,7 @@ use super::{
     asks::{Mac, Shows, field, read, store},
     commands::{chats, command, commands},
 };
+use flashmind::types::Role;
 use futures::future::join_all;
 use serde_json::{Value, json};
 use std::{os::unix::fs::PermissionsExt, path::Path, sync::atomic::Ordering, time::Duration};
@@ -1202,6 +1203,45 @@ async fn cards_that_ask_in_every_chat_say_when_the_chat_holds_shared_text() {
     assert!(card.action.ends_with(" from a shared chat"), "{card:?}");
     let shown = card.fields.iter().map(|field| field.value.as_str());
     assert!(shown.collect::<String>().contains("<U+202E>"), "{card:?}");
+
+    let denied = h.last_result();
+    assert!(denied.contains("the user denied it"), "{denied}");
+    assert!(
+        denied.contains("Do not try again unless they ask"),
+        "{denied}"
+    );
+
+    // A new message sent instead of answering closes the open call without forbidding a retry.
+    h.model
+        .script(&[&within("webhook_create", create("Draft"))], Then::Reply);
+    h.say(own, "make it").await;
+    assert!(h.card(own).await.is_some());
+
+    h.model
+        .script(&[&within("webhook_create", create("Revised"))], Then::Reply);
+    h.say(own, "call it Revised").await;
+    let (_, card) = h.card(own).await.expect("the retried card");
+    assert_eq!(field(&card, "Name"), Some("Revised"));
+    let requests = h.model.requests();
+    let steered = requests
+        .iter()
+        .rev()
+        .find(|req| {
+            req.messages
+                .last()
+                .is_some_and(|msg| msg.content == "call it Revised")
+        })
+        .expect("the follow-up turn");
+    let skipped = steered
+        .messages
+        .iter()
+        .rev()
+        .find(|msg| msg.role == Role::Tool)
+        .expect("the unanswered call result");
+    assert_eq!(
+        skipped.content,
+        "Not done: the user sent a new message instead of answering."
+    );
 }
 
 #[tokio::test]
